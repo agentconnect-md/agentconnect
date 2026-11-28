@@ -105,6 +105,33 @@ function structuredCase(prompt: string, context: CallApiContextParams | undefine
   })
 }
 
+/** Checkpoint answers are scored locally. Only the Boolean verdict leaves the per-turn evidence. */
+function gradingFor(evaluationCase: EvaluationCase, vars?: CallApiContextParams['vars']) {
+  const control = vars?.memoryOffExpected
+  const checkpointControl = vars?.checkpointMemoryOffExpected
+  if (control !== undefined && (typeof control !== 'string' || !control.trim())) {
+    throw new Error('memoryOffExpected must be a non-empty string')
+  }
+  const turnId = vars?.checkpointTurn
+  const expected = vars?.checkpointExpected
+  if (turnId === undefined && expected === undefined && checkpointControl === undefined) {
+    return { control: control?.trim() }
+  }
+  if (control !== undefined || checkpointControl !== undefined) {
+    if (!control || typeof checkpointControl !== 'string' || !checkpointControl.trim())
+      throw new Error('checkpoint controls require memoryOffExpected and checkpointMemoryOffExpected')
+  }
+  if (typeof turnId !== 'string' || !turnId.trim() || typeof expected !== 'string' || !expected.trim())
+    throw new Error('checkpointTurn and checkpointExpected must both be non-empty strings')
+  const matches = evaluationCase.turns.filter((turn) => turn.turnId === turnId)
+  if (matches.length !== 1 || matches[0] === evaluationCase.turns.at(-1))
+    throw new Error('checkpointTurn must select one intermediate turn')
+  return {
+    control: control?.trim(),
+    checkpoint: { turnId, expected: expected.trim(), control: checkpointControl?.trim() }
+  }
+}
+
 function tokenUsage(result: EvaluationCaseResult): ProviderResponse['tokenUsage'] | undefined {
   const prompt = result.metrics.promptTokens
   const completion = result.metrics.completionTokens
@@ -171,8 +198,10 @@ export default class AgentConnectProvider implements ApiProvider {
   ): Promise<ProviderResponse> {
     const secrets = environmentSecrets()
     let evaluationCase: EvaluationCase
+    let grading: ReturnType<typeof gradingFor>
     try {
       evaluationCase = structuredCase(prompt, context, this.config.agentId)
+      grading = gradingFor(evaluationCase, context?.vars)
     } catch (error) {
       return {
         error: providerError(error, secrets),
@@ -253,7 +282,33 @@ export default class AgentConnectProvider implements ApiProvider {
           tokenUsage: tokenUsage(result)
         }
       }
-      return { output: result.output, metadata, tokenUsage: tokenUsage(result) }
+      let checkpointMatched: boolean | undefined
+      let controlMatched =
+        grading.control !== undefined && treatment.name === 'daemon-core'
+          ? result.output.trim() === grading.control
+          : undefined
+      if (grading.checkpoint) {
+        const checkpoint = grading.checkpoint
+        const turn = result.turns.find((candidate) => candidate.turnId === checkpoint.turnId)
+        if (!turn)
+          return {
+            error: 'completed evaluation is missing the declared checkpoint turn',
+            metadata: { ...metadata, status: 'infra_error' },
+            tokenUsage: tokenUsage(result)
+          }
+        const answer = turn.output.trim()
+        checkpointMatched = answer === checkpoint.expected
+        if (controlMatched !== undefined) controlMatched = controlMatched && answer === checkpoint.control
+      }
+      return {
+        output: result.output,
+        metadata: {
+          ...metadata,
+          ...(checkpointMatched !== undefined ? { checkpointMatched } : {}),
+          ...(controlMatched !== undefined ? { controlMatched } : {})
+        },
+        tokenUsage: tokenUsage(result)
+      }
     } catch (error) {
       return {
         error: providerError(error, secrets),

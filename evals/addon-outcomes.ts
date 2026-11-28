@@ -7,6 +7,9 @@ export interface AddonMeasurement {
 
 export interface PairedEffect {
   matchedPairs: number
+  higher: number
+  equal: number
+  lower: number
   excludedPairs: number
   unkeyedTrials: number
   delta?: number
@@ -20,6 +23,8 @@ const AXES = {
 export type AddonEffects = Partial<Record<keyof typeof AXES, PairedEffect>>
 
 interface AddonResultRow {
+  testCase?: unknown
+  response?: unknown
   error?: unknown
   failureReason?: unknown
   gradingResult?: unknown
@@ -27,13 +32,19 @@ interface AddonResultRow {
   testIdx?: unknown
 }
 
+function record(value: unknown): Record<string, unknown> {
+  return value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : {}
+}
+
 // The outcome assertion passes even at zero. A failed assertion or missing named metric did not measure an outcome.
 export function scoreAddonTrial(
-  reportedStatus: unknown,
   row: AddonResultRow,
-  feature?: unknown
-): AddonMeasurement & { status: string } {
-  const status = typeof reportedStatus === 'string' ? reportedStatus : 'passed'
+  treatment: string | undefined
+): AddonMeasurement & { status: string; controlMatched?: boolean } {
+  const testCase = record(row.testCase)
+  const feature = record(testCase.metadata).feature
+  const metadata = record(record(row.response).metadata)
+  const status = typeof metadata.status === 'string' ? metadata.status : 'passed'
   const { testIdx, namedScores, gradingResult } = row
   const identity: AddonMeasurement = {}
   if (typeof testIdx === 'number' && Number.isSafeInteger(testIdx) && testIdx >= 0) identity.testIdx = testIdx
@@ -46,6 +57,10 @@ export function scoreAddonTrial(
     gradingResult && typeof gradingResult === 'object' && 'pass' in gradingResult && gradingResult.pass === false
   if (row.error || row.failureReason || failed || typeof outcome !== 'number' || !Number.isFinite(outcome)) {
     return { status: 'grader_error', ...identity }
+  }
+  if (treatment === 'daemon-core' && record(testCase.vars).memoryOffExpected !== undefined) {
+    if (typeof metadata.controlMatched !== 'boolean') return { status: 'missing_control_verdict', ...identity }
+    return { status, score: outcome, controlMatched: metadata.controlMatched, ...identity }
   }
   return { status, score: outcome, ...identity }
 }
@@ -69,14 +84,22 @@ function pairedEffect(control: readonly AddonMeasurement[], treatment: readonly 
     }
   }
   let sum = 0
-  let matchedPairs = 0
+  let higher = 0
+  let equal = 0
+  let lower = 0
   for (const pair of pairs.values()) {
     if (pair.control === undefined || pair.treatment === undefined) continue
     sum += pair.treatment - pair.control
-    matchedPairs++
+    if (pair.treatment > pair.control) higher++
+    else if (pair.treatment < pair.control) lower++
+    else equal++
   }
+  const matchedPairs = higher + equal + lower
   return {
     matchedPairs,
+    higher,
+    equal,
+    lower,
     excludedPairs: pairs.size - matchedPairs,
     unkeyedTrials,
     ...(matchedPairs ? { delta: Number((sum / matchedPairs).toFixed(12)) } : {})

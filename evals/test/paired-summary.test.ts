@@ -96,6 +96,8 @@ describe('Promptfoo paired evaluation reporting', () => {
       failed,
       core(12, 1),
       core(11, 0), // +1 and -1
+      mem(16, 1),
+      core(16, 1), // equal
       core(13, 1),
       mem(13, 1, 'infra_error'), // excluded, infrastructure
       mem(14, 1), // excluded, missing control
@@ -105,12 +107,12 @@ describe('Promptfoo paired evaluation reporting', () => {
     ]
     const { summary } = await writeSummary(rows)
     const result = summary.cases['memory-collab-handoff']
-    const expected = { matchedPairs: 2, excludedPairs: 3, unkeyedTrials: 0, delta: 0 }
+    const expected = { matchedPairs: 3, higher: 1, equal: 1, lower: 1, excludedPairs: 3, unkeyedTrials: 0, delta: 0 }
     expect(result.pairs).toEqual({ memory: expected })
     expect(result.deltas).toEqual({ memory: 0 })
     expect(result.treatments['memory-only']).toMatchObject({
-      validTrials: 5,
-      meanScore: 0.8,
+      validTrials: 6,
+      meanScore: 5 / 6,
       statuses: { agent_failed: 1, infra_error: 1 }
     })
     const nightlyTrials = readAddons({ results: { results: rows } })
@@ -118,6 +120,25 @@ describe('Promptfoo paired evaluation reporting', () => {
     for (const cell of summarizeCells(nightlyTrials)) {
       expect(result.treatments[cell.treatment!]).toMatchObject({ validTrials: cell.valid, meanScore: cell.meanScore })
     }
+  })
+
+  it('excludes missing control evidence in both reports and retains the common score for an incorrect control answer', async () => {
+    const control = (id: number) => {
+      const row = evalResult('daemon-core', 0, id)
+      row.testCase = { vars: { memoryOffExpected: 'UNAVAILABLE' }, metadata: { memoryOffTarget: 0 } }
+      return row
+    }
+    const wrong = control(1)
+    wrong.response!.metadata!.controlMatched = false
+    const rows = [wrong, evalResult('memory-only', 1, 1), control(2), evalResult('memory-only', 1, 2)]
+    const { summary } = await writeSummary(rows)
+    const cases = summary.cases['memory-collab-handoff']
+    const nightly = readAddons({ results: { results: rows } })
+    expect(nightly[0]).toMatchObject({ valid: true, met: false, score: 0 })
+    expect(nightly[2]).toMatchObject({ valid: false, invalidReason: 'missing_control_verdict' })
+    expect(cases.treatments['daemon-core'].statuses).toEqual({ passed: 1, missing_control_verdict: 1 })
+    expect(cases.pairs.memory).toMatchObject({ matchedPairs: 1, excludedPairs: 1, delta: 1 })
+    expect(cases.pairs.memory).toEqual(pairedEffects(nightly)[0]!.memory)
   })
 
   it('excludes missing outcome metrics and grader failures instead of counting the default row score', async () => {
@@ -130,7 +151,14 @@ describe('Promptfoo paired evaluation reporting', () => {
     const result = summary.cases['memory-collab-handoff']
     expect(result.treatments['memory-only']).toMatchObject({ validTrials: 0, statuses: { grader_error: 4 } })
     expect(result.deltas).toEqual({})
-    expect(result.pairs.memory).toEqual({ matchedPairs: 0, excludedPairs: 4, unkeyedTrials: 0 })
+    expect(result.pairs.memory).toEqual({
+      matchedPairs: 0,
+      higher: 0,
+      equal: 0,
+      lower: 0,
+      excludedPairs: 4,
+      unkeyedTrials: 0
+    })
     const trials = readAddons({ results: { results: rows } })
     expect(trials.map((trial) => trial.invalidReason)).toEqual(Array(4).fill('grader_error'))
   })
@@ -153,7 +181,9 @@ describe('Promptfoo paired evaluation reporting', () => {
     const row = evalResult('daemon-core', 0)
     row.testCase.metadata = { feature }
     const { summary } = await writeSummary([row])
-    const expected = { [feature]: { matchedPairs: 0, excludedPairs: 1, unkeyedTrials: 0 } }
+    const expected = {
+      [feature]: { matchedPairs: 0, higher: 0, equal: 0, lower: 0, excludedPairs: 1, unkeyedTrials: 0 }
+    }
     expect(summary.cases['memory-collab-handoff'].pairs).toEqual(expected)
     expect(pairedEffects(readAddons({ results: { results: [row] } }))).toEqual([
       { caseId: 'memory-collab-handoff', ...expected }

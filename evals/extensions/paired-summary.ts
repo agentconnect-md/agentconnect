@@ -40,7 +40,7 @@ export async function afterAll(context: AfterAllExtensionHookContext): Promise<v
   for (const result of context.results) {
     const caseId = caseOf(result)
     const treatment = treatmentOf(result)
-    const measurement = scoreAddonTrial(result.response?.metadata?.status, result, result.testCase?.metadata?.feature)
+    const measurement = scoreAddonTrial(result, treatment)
     if (!caseId || !treatment) {
       const metadata = result.response?.metadata
       const provider = result.provider.label ?? result.provider.id

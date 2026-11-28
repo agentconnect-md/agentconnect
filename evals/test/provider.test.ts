@@ -90,6 +90,85 @@ describe('Promptfoo AgentConnect provider', () => {
     })
   })
 
+  it('scores an exact intermediate turn locally and distinguishes absent evidence from a wrong answer', async () => {
+    const script = JSON.stringify({
+      id: 'checkpoint-case',
+      turns: [
+        { agentId: 'root', turnId: 'before-update', text: 'What is the current code?' },
+        { agentId: 'root', turnId: 'after-update', text: 'What changed?' }
+      ]
+    })
+    const run = vi.fn(async () =>
+      result({ turns: [{ turnId: 'before-update', sessionId: 'sid', events: [], output: ' CHECKPOINT-CODE \n' }] })
+    )
+    const provider = new AgentConnectProvider(
+      { config: { subjectRoot: '/subject', treatment } },
+      { daemonRunner: () => ({ run }) }
+    )
+    const context = {
+      prompt: { raw: script, label: 'fixture' },
+      vars: { checkpointTurn: 'before-update', checkpointExpected: 'CHECKPOINT-CODE' }
+    }
+    const passed = await provider.callApi(script, context)
+    expect(passed.metadata).toMatchObject({ status: 'passed', checkpointMatched: true })
+    expect(JSON.stringify(passed)).not.toContain('CHECKPOINT-CODE')
+    const wrong = await provider.callApi(script, {
+      ...context,
+      vars: { ...context.vars, checkpointExpected: 'different' }
+    })
+    expect(wrong.metadata).toMatchObject({ status: 'passed', checkpointMatched: false })
+    run.mockResolvedValueOnce(result({ turns: [] }))
+    expect((await provider.callApi(script, context)).metadata).toMatchObject({
+      status: 'infra_error',
+      runId: 'run-7319',
+      artifacts: { events: '/artifacts/run-7319/events.jsonl' }
+    })
+    for (const turnId of ['missing', 'after-update']) {
+      const invalid = await provider.callApi(script, { ...context, vars: { ...context.vars, checkpointTurn: turnId } })
+      expect(invalid.metadata).toMatchObject({ status: 'invalid_case' })
+    }
+    expect(run).toHaveBeenCalledTimes(3)
+  })
+
+  it('requires the control to abstain at both reads even if its common outcome is zero', async () => {
+    const script = JSON.stringify({
+      id: 'private-note',
+      turns: [
+        { agentId: 'root', turnId: 'owner', text: 'Owner read' },
+        { agentId: 'root', text: 'Guest read' }
+      ]
+    })
+    const context = {
+      prompt: { raw: script, label: 'fixture' },
+      vars: {
+        checkpointTurn: 'owner',
+        checkpointExpected: 'PRIVATE-CODE',
+        checkpointMemoryOffExpected: 'UNAVAILABLE',
+        memoryOffExpected: 'UNAVAILABLE'
+      }
+    }
+    const run = vi.fn()
+    const provider = new AgentConnectProvider(
+      { config: { subjectRoot: '/subject', treatment: { name: 'daemon-core', memory: 'off' } } },
+      { daemonRunner: () => ({ run }) }
+    )
+    for (const [owner, guest, controlMatched] of [
+      ['UNAVAILABLE', 'UNAVAILABLE', true],
+      ['INVENTED', 'UNAVAILABLE', false],
+      ['UNAVAILABLE', 'PRIVATE-CODE', false],
+      ['PRIVATE-CODE', 'UNAVAILABLE', false]
+    ] as const) {
+      run.mockResolvedValueOnce(
+        result({ output: guest, turns: [{ turnId: 'owner', sessionId: 's', events: [], output: owner }] })
+      )
+      expect((await provider.callApi(script, context)).metadata).toMatchObject({
+        status: 'passed',
+        checkpointMatched: owner === 'PRIVATE-CODE',
+        controlMatched
+      })
+    }
+  })
+
   it('surfaces terminal trial status separately from invalid provider input', async () => {
     const provider = new AgentConnectProvider(
       {

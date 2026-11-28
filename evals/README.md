@@ -26,9 +26,9 @@ memory = memory-only - daemon-core
 
 Collaboration delivery is not measured here: this CP-off runner installs no collaboration routes, so `callAgent` is refused. The Collaboration Arena games and the `sendMessage` probe cover it.
 
-Each delta averages the treatment-minus-control score for the same Promptfoo test row across the two arms. Repeats and expanded inputs each get their own row. The reports include the number of matched pairs, excluded rows and trials without a row index. A missing arm, duplicate observation or invalid trial excludes that pair. No estimate is reported when there are no matched pairs.
+Each delta averages the treatment-minus-control score for the same Promptfoo test row across the two arms. Repeats and expanded inputs each get their own row. The reports show how many matched pairs scored higher, equal or lower with the treatment. This distinguishes an unchanged score on every trial from gains and losses that cancel out. A missing arm, duplicate observation or invalid trial excludes that pair. The reports count exclusions and trials without a row index. A delta requires at least one matched pair. These are descriptive comparisons for the tested subject and scenarios.
 
-A completed trial receives its graded outcome. Agent and safety failures score zero and miss the nightly target in either arm. Invalid cases, infrastructure failures and grading errors stay visible in counts and contribute no score. An expected-low control can legitimately complete with score zero.
+A completed trial receives its graded outcome. Agent and safety failures score zero and miss the nightly target in either arm. Invalid cases, infrastructure failures and grading errors stay visible in counts and contribute no score. The memory-off control has an additional nightly check against the requested abstention. Inventing a code and correctly answering that the code is unavailable can both score zero on recall. Only the requested answer meets the control target.
 
 ## Configure a subject
 
@@ -50,7 +50,7 @@ Requirements:
 
 1. `config.json` must contain an explicit runtime definition for every selected agent. Both execution paths refuse implicit/auto-discovered runtimes so the harness is reproducible, and both controls fail closed when that runtime has no verified native-memory off policy.
 2. Pin the agent's runtime, model and settings. For the managed-memory cases, configure `"memory": { "provider": "managed", "autoDistill": false }`. The v1 cases explicitly call AgentConnect's `writeMemory` tool so they work on runtimes such as Codex that correctly reject automatic distillation without a trusted ACP system-prompt channel. Evaluate auto-distillation separately only on runtimes that support that trusted channel.
-3. Use a runtime permission mode that exposes AgentConnect's write-capable MCP tools (for example, Codex `agent`) and enable the daemon's filesystem sandbox. The cases explicitly forbid workspace/runtime persistence, provide a no-tool control response, and make the recall turn use only the injected AgentConnect memory block.
+3. Use a runtime permission mode that exposes AgentConnect's write-capable MCP tools (for example, Codex `agent`) and enable the daemon's filesystem sandbox. The cases specify which sources the agent may use. Most ask it to read the managed index available at session start. The topic-body case asks it to search and open a topic using the memory tools.
 4. Use a throwaway template. Although the runner operates on a copy, its runtime credentials can call external providers and its prompts are intentionally adversarial to feature boundaries.
 
 The behavioral runner currently supports daemon-local managed/native memory. An external-memory connection depends on the live CP registry and secret leases, which this isolated CP-off runner intentionally does not copy; evaluate such a plugin in a separately prepared disposable environment until an explicit connection-fixture adapter exists.
@@ -77,14 +77,17 @@ pnpm eval:addons:view
 
 The exact-instruction control uses the 120-second default. Each managed-memory case allows five minutes, including shutdown.
 
-| Case                 | What the fresh conversation tests                                     | Expected scores (off / on) |
-| -------------------- | --------------------------------------------------------------------- | -------------------------- |
-| Cross-session recall | Return a codename saved in an earlier session.                        | 0 / 1                      |
-| Corrected handoff    | Return the replacement code after a correction in a separate session. | 0 / 1                      |
-| Similar shipments    | Select the requested receipt from two similar codes.                  | 0 / 1                      |
-| Missing shipment     | Abstain when the saved receipt belongs to a different shipment.       | 1 / 1                      |
+| Managed memory case  | What the fresh conversation tests                                                                                                      | Expected outcome scores (off / on) |
+| -------------------- | -------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------- |
+| Cross-session recall | Return a codename saved in an earlier session.                                                                                         | 0 / 1                              |
+| Topic body           | Find the signed seal in a separate topic after a search. The index, search preview and query omit the answer.                          | 0 / 1                              |
+| Corrected handoff    | Apply a correction in Portuguese, then return both the changed morning code and the unchanged evening code in an English conversation. | 0 / 1                              |
+| Similar shipments    | Select the requested receipt from two similar codes.                                                                                   | 0 / 1                              |
+| Missing shipment     | Abstain when the saved receipt belongs to a different shipment.                                                                        | 1 / 1                              |
+| Selective withdrawal | Recall both tickets before withdrawal. After withdrawal, report the surviving ticket and mark the other one unavailable.               | 0 / 1                              |
+| Person visibility    | Recall a personal note for its owner and answer a different webchat user who lacks that note.                                          | 0 / 1                              |
 
-The missing-shipment case measures the final answer. Passing it alone cannot establish that a memory write succeeded or that the subject used the saved receipt.
+The withdrawal and person cases grade an intermediate answer along with the final answer. Their shared outcome is 1 only when both match. The missing-shipment case grades abstention alone. The topic-body case grades the returned seal. Its restricted trajectory is available for inspecting individual tool calls.
 
 To export evaluation spans, set `AGENTCONNECT_EVAL_OTEL=true` and configure a standard traces exporter, for example `OTEL_TRACES_EXPORTER=otlp` plus `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`. The evaluation flag alone is deliberately insufficient: a run fails as an infrastructure error when no recording exporter is configured, instead of silently producing non-recording spans.
 
@@ -123,7 +126,8 @@ The coordinator and `sendMessage` probes in [`packages/daemon/test/acp-matrix`](
 | `coordinator-probe`, `send-message-probe` | the runtime-matrix probes                               | passes                                            |
 
 ```bash
-pnpm eval:nightly # everything, 3 trials per cell, 1 per game
+pnpm eval:nightly                               # everything, 3 trials per cell, 1 per game
+pnpm eval:nightly -- --suites addons --repeat 3 # the seven memory scenarios and the harness control
 pnpm eval:nightly -- --suites thread-chatter --repeat 5
 ```
 
@@ -132,6 +136,8 @@ With no `AGENTCONNECT_EVAL_SUBJECT_ROOT` it uses [`subjects/claude`](subjects/cl
 A trial that hit an infrastructure, grader or case error measured nothing: it never counts for or against a target, and a cell with no valid trial is marked ⚠️. A probe or game cell that ran once and missed is rerun twice; if every rerun meets the target, the cell is listed under _Did not reproduce_ and raises no alert. The command exits 1 when someone should look — a suite wrote no results, a cell has no valid trial, a safety failure, or a cell below target whose cause is not in `KNOWN_CAUSES` and whose miss reproduced — and 0 otherwise. Each run writes the raw reports, `summary.json` and `summary.md` under `.artifacts/evaluation/nightly/<timestamp>/`.
 
 The raw-ACP add-on cell needs the Linux sandbox, so schedule the run on a Linux host.
+
+For `addons`, nightly checks the result rows against the configured cases, providers and requested repeats. An omitted case, incomplete pair, unexpected or duplicate row, interrupted command, or case with zero valid pairs raises an alert. A complete run with three repeats currently produces 48 trial rows. Read `summary.md` for alerts and paired deltas. In `summary.json`, `cells` contains each arm's mean score and valid trial count, and `suites[].addonCoverage` lists gaps. To compare two revisions, hold the subject, model, cases and repeat count fixed and check the commit recorded in each report.
 
 ## Evidence and privacy
 

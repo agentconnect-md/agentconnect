@@ -2,6 +2,8 @@
 
 import { addonEffects, scoreAddonTrial, type AddonMeasurement, type AddonEffects } from '../addon-outcomes.ts'
 
+import type { AddonCoverage } from './addon-coverage.ts'
+
 export const NIGHTLY_SCHEMA_VERSION = 'agentconnect.eval-nightly/v3' as const
 
 export const SUITES = [
@@ -91,7 +93,7 @@ export function readAddons(document: unknown): Trial[] {
     const metadata = record(record(row.response).metadata)
     const treatment = text(record(metadata.treatment).name) ?? text(provider.label) ?? String(provider.id ?? 'unknown')
     const caseMetadata = record(record(row.testCase).metadata)
-    const measurement = scoreAddonTrial(metadata.status, row, caseMetadata.feature)
+    const measurement = scoreAddonTrial(row, treatment)
     const trial = {
       suite: 'addons' as const,
       caseId,
@@ -107,7 +109,7 @@ export function readAddons(document: unknown): Trial[] {
     return {
       ...trial,
       valid: true,
-      met: measurement.status === 'passed' && score === target,
+      met: measurement.status === 'passed' && score === target && measurement.controlMatched !== false,
       score,
       ...(measurement.status === 'safety_failed' ? { safety: true } : {})
     }
@@ -248,6 +250,7 @@ export interface SuiteRun {
   results: boolean
   /** A scenario entry exited on an apparatus error, so its summary may be missing scenarios. */
   apparatusFailed?: boolean
+  addonCoverage?: AddonCoverage
 }
 
 export interface NightlyRun {
@@ -272,9 +275,16 @@ function alerting(cell: Cell): boolean {
   )
 }
 
+function incomplete(suite: SuiteRun): boolean {
+  const coverage = suite.addonCoverage
+  return Boolean(coverage && (coverage.gaps.length || coverage.unexpectedRows))
+}
+
 /** Someone should look: a suite measured nothing, a cell has no valid trial, or a cell failed for an unknown reason. */
 export function needsAttention(run: NightlyRun): boolean {
-  return run.suites.some((suite) => !suite.results || suite.apparatusFailed) || run.cells.some(alerting)
+  return (
+    run.suites.some((suite) => !suite.results || suite.apparatusFailed || incomplete(suite)) || run.cells.some(alerting)
+  )
 }
 
 const MARK: Record<Mark, string> = { 'on-target': '✅', below: '❌', safety: '🛑', 'no-valid': '⚠️' }
@@ -313,7 +323,7 @@ function actual(cell: Cell): string {
 export function renderMarkdown(run: NightlyRun): string {
   const count = (mark: Mark) => run.cells.filter((cell) => cell.mark === mark).length
   const missingSuites = run.suites.filter((suite) => !suite.results).map((suite) => suite.suite)
-  const brokenSuites = run.suites.filter((suite) => suite.results && suite.apparatusFailed).map((suite) => suite.suite)
+  const brokenSuites = run.suites.filter((suite) => suite.results && (suite.apparatusFailed || incomplete(suite)))
   const below = count('below')
   const unmeasured = count('no-valid') + missingSuites.length + brokenSuites.length
   const header =
@@ -328,7 +338,20 @@ export function renderMarkdown(run: NightlyRun): string {
 
   const attention = [
     ...missingSuites.map((suite) => `⚠️ ${suite}: no result file`),
-    ...brokenSuites.map((suite) => `⚠️ ${suite}: a scenario failed to run, so its results may be incomplete`)
+    ...brokenSuites.flatMap((suite) => [
+      ...(suite.apparatusFailed
+        ? [`⚠️ ${suite.suite}: a scenario failed to run, so its results may be incomplete`]
+        : []),
+      ...(suite.addonCoverage?.gaps ?? []).map((gap) => {
+        const arms = Object.entries(gap.reportedByTreatment)
+          .map(([name, count]) => `${name} ${count}`)
+          .join(', ')
+        return `⚠️ ${suite.suite} · ${gap.caseId}: ${gap.completeRepeats}/${gap.expectedRepeats} complete repetitions, ${gap.validRepeats} valid (${arms})`
+      }),
+      ...(suite.addonCoverage?.unexpectedRows
+        ? [`⚠️ ${suite.suite}: ${suite.addonCoverage.unexpectedRows} rows outside the configured cases and providers`]
+        : [])
+    ])
   ]
   for (const suite of run.suites) {
     const cells = run.cells.filter((cell) => cell.suite === suite.suite)
@@ -366,7 +389,7 @@ export function renderMarkdown(run: NightlyRun): string {
     const cells = run.cells.filter((cell) => cell.suite === suite.suite)
     const onTarget = cells.filter((cell) => cell.mark === 'on-target').length
     lines.push(
-      `${onTarget === cells.length && !suite.apparatusFailed ? '✅' : '❌'} ${suite.suite} ${onTarget}/${cells.length}`
+      `${onTarget === cells.length && !suite.apparatusFailed && !incomplete(suite) ? '✅' : '❌'} ${suite.suite} ${onTarget}/${cells.length}`
     )
   }
 
@@ -377,10 +400,10 @@ export function renderMarkdown(run: NightlyRun): string {
       if (!pair) continue
       const delta = pair.delta === undefined ? 'unavailable' : `${pair.delta > 0 ? '+' : ''}${pair.delta.toFixed(2)}`
       deltas.push(
-        `${axis} ${effect.caseId} ${delta} (pairs ${pair.matchedPairs}, excluded ${pair.excludedPairs}, unkeyed trials ${pair.unkeyedTrials})`
+        `${axis} ${effect.caseId} ${delta} (matched ${pair.matchedPairs}, higher ${pair.higher}, equal ${pair.equal}, lower ${pair.lower}, excluded ${pair.excludedPairs}, unkeyed ${pair.unkeyedTrials})`
       )
     }
   }
-  if (deltas.length) lines.push('', `*Add-on deltas* (paired outcome): ${deltas.join(' · ')}`)
+  if (deltas.length) lines.push('', '*Add-on deltas* (paired outcome)', ...deltas)
   return `${lines.join('\n')}\n`
 }
