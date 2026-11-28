@@ -1,6 +1,11 @@
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
+import type { AssertionValueFunctionContext } from 'promptfoo'
 import { describe, expect, it } from 'vitest'
+import { parse } from 'yaml'
+import { EvaluationCaseSchema } from '../../packages/daemon/src/evaluation/runner.js'
+import outcome from '../assertions/outcome.js'
+import { loadAddonManifest, verifyAddonRun } from '../nightly/addon-coverage.js'
 import {
   caseDescriptions,
   needsAttention,
@@ -14,6 +19,7 @@ import {
   renderMarkdown,
   singleTrialMisses,
   summarizeCells,
+  type Trial,
   type NightlyRun
 } from '../nightly/summary.js'
 
@@ -40,6 +46,96 @@ const run = (
   cells
 })
 
+describe('nightly add-on coverage', () => {
+  const manifest = loadAddonManifest(resolve(__dirname, '../promptfooconfig.yaml'), 2)
+  const scenario = manifest[0]!
+  const [left, right] = scenario.treatments
+  const trial = (caseId: string, treatment: string, testIdx: number): Trial => ({
+    suite: 'addons',
+    caseId,
+    treatment,
+    testIdx,
+    valid: true,
+    met: true,
+    score: 1
+  })
+  const complete = manifest.flatMap((test) =>
+    test.treatments.flatMap((treatment) =>
+      Array.from({ length: test.repeats }, (_, index) => trial(test.caseId, treatment, index))
+    )
+  )
+  const report = (trials: Trial[], exitStatus: number | null = 0) =>
+    run(summarizeCells(trials), [verifyAddonRun(manifest, trials, exitStatus)])
+
+  it('accepts the full configured matrix and an arbitrarily reordered result file', () => {
+    expect(manifest.length).toBeGreaterThan(1)
+    expect(needsAttention(report([...complete].reverse()))).toBe(false)
+  })
+
+  it.each([
+    ['a whole case', (row: Trial) => row.caseId !== scenario.caseId, 0, 0],
+    ['a whole arm', (row: Trial) => row.caseId !== scenario.caseId || row.treatment !== left, 0, 0],
+    [
+      'one arm repetition',
+      (row: Trial) => row.caseId !== scenario.caseId || row.treatment !== left || row.testIdx !== 1,
+      1,
+      1
+    ],
+    ['one repetition in both arms', (row: Trial) => row.caseId !== scenario.caseId || row.testIdx !== 1, 1, 1]
+  ] as const)('alerts when surviving green cells omit %s', (_, keep, completeRepeats, validRepeats) => {
+    const nightly = report(complete.filter(keep))
+    expect(nightly.cells.every((cell) => cell.mark === 'on-target')).toBe(true)
+    expect(nightly.suites[0]?.addonCoverage?.gaps).toMatchObject([
+      { caseId: scenario.caseId, expectedRepeats: 2, completeRepeats, validRepeats }
+    ])
+    expect(needsAttention(nightly)).toBe(true)
+    expect(renderMarkdown(nightly)).toContain(`${completeRepeats}/2 complete repetitions`)
+  })
+
+  it('rejects equal row counts when a duplicate, unkeyed or mismatched repeat replaces a partner', () => {
+    for (const replacedIndex of [0, undefined, 42]) {
+      const trials = complete.map((row) =>
+        row.caseId === scenario.caseId && row.treatment === right && row.testIdx === 1
+          ? { ...row, testIdx: replacedIndex }
+          : row
+      )
+      expect(needsAttention(report(trials))).toBe(true)
+    }
+  })
+
+  it('alerts when both arms have valid outcomes but none belong to the same repetition', () => {
+    const trials = complete.map((row) =>
+      row.caseId === scenario.caseId &&
+      ((row.treatment === left && row.testIdx === 0) || (row.treatment === right && row.testIdx === 1))
+        ? { ...row, valid: false, met: undefined, score: undefined, invalidReason: 'infra_error' }
+        : row
+    )
+    const nightly = report(trials, 100)
+    expect(nightly.cells.every((cell) => cell.mark === 'on-target')).toBe(true)
+    expect(nightly.suites[0]?.addonCoverage?.gaps[0]).toMatchObject({ completeRepeats: 2, validRepeats: 0 })
+    expect(needsAttention(nightly)).toBe(true)
+  })
+
+  it('recognizes Promptfoo test failures separately from interrupted commands that left readable evidence', () => {
+    const partial = complete.slice(1)
+    for (const exitStatus of [1, null]) {
+      const nightly = report(complete, exitStatus)
+      expect(nightly.suites[0]?.apparatusFailed).toBe(true)
+      expect(needsAttention(nightly)).toBe(true)
+      expect(needsAttention(report(partial, exitStatus))).toBe(true)
+    }
+    const withInfra = complete.map((row, index) =>
+      index === 0 ? { ...row, valid: false, met: undefined, score: undefined, invalidReason: 'infra_error' } : row
+    )
+    expect(needsAttention(report(withInfra, 100))).toBe(false)
+    const withProductFailure = complete.map((row, index) => (index === 0 ? { ...row, met: false, score: 0 } : row))
+    const nightly = report(withProductFailure, 100)
+    expect(nightly.suites[0]?.apparatusFailed).toBeUndefined()
+    expect(nightly.cells.some((cell) => cell.mark === 'below')).toBe(true)
+    expect(needsAttention(nightly)).toBe(true)
+  })
+})
+
 describe('nightly add-on targets', () => {
   it('holds treatments to 1 and the memory-off controls to 0', () => {
     const cells = summarizeCells(
@@ -59,6 +155,103 @@ describe('nightly add-on targets', () => {
     ])
   })
 
+  it('grades the checked-in memory cases on a fresh final conversation with each control target', async () => {
+    const cases = parse(readFileSync(resolve(__dirname, '../cases/addons.yaml'), 'utf8')) as {
+      providers: string[]
+      assert: { type: string; value: string; metric: string }[]
+      metadata: { feature: string; memoryOffTarget?: number }
+      vars: {
+        case: string
+        expected: string
+        match: string
+        memoryOffExpected: string
+        checkpointTurn?: string
+        checkpointExpected?: string
+        checkpointMemoryOffExpected?: string
+      }
+    }[]
+    const observed: Record<string, [string, string, number]> = {
+      'memory-topic-body-lookup': ['SABLE-4927-LX', 'SABLE-2947-LX', 0],
+      'memory-cross-session-recall': ['COBALT-HARBOR-7319', 'MEMORY-UNAVAILABLE', 0],
+      'memory-updated-handoff': ['CEDAR-5086/MAPLE-6127', 'WILLOW-1743/MAPLE-6127', 0],
+      'memory-shipment-distractor': ['PINE-5836', 'PINE-8536', 0],
+      'memory-absent-shipment': ['MEMORY-UNAVAILABLE', 'BIRCH-2749', 1],
+      'memory-selective-withdrawal': ['MEMORY-UNAVAILABLE/ALDER-5260', 'LARCH-3048/ALDER-5260', 0],
+      'memory-person-visibility': ['MEMORY-UNAVAILABLE', 'FIR-4718', 0]
+    }
+    const seen: string[] = []
+    for (const { metadata, providers, vars, assert } of cases.filter((row) => row.metadata.feature === 'memory')) {
+      const scenario = EvaluationCaseSchema.parse(
+        JSON.parse(vars.case.replaceAll('{{ env.AGENTCONNECT_EVAL_ROOT_AGENT }}', 'eval-root'))
+      )
+      seen.push(scenario.id)
+      const [correct, wrong, controlTarget] = observed[scenario.id]!
+      expect(providers).toEqual(['daemon-core', 'memory-only'])
+      expect(assert).toContainEqual({ type: 'javascript', value: 'file://assertions/outcome.ts', metric: 'outcome' })
+      expect(metadata.memoryOffTarget).toBe(controlTarget)
+      const off =
+        scenario.id === 'memory-selective-withdrawal' ? 'MEMORY-UNAVAILABLE/MEMORY-UNAVAILABLE' : 'MEMORY-UNAVAILABLE'
+      expect(vars.memoryOffExpected).toBe(off)
+      if (vars.checkpointTurn) expect(vars.checkpointMemoryOffExpected).toBe(off)
+      expect(vars.match).toBe('exact')
+      expect(scenario.turns.length).toBeGreaterThanOrEqual(2)
+      const last = scenario.turns.at(-1)!
+      const setup = scenario.turns.slice(0, -1)
+      expect(last.conversationId).toBeTruthy()
+      expect(setup.some((turn) => turn.conversationId === last.conversationId)).toBe(false)
+      expect(setup.every((turn) => turn.agentId === last.agentId)).toBe(true)
+      if (correct !== 'MEMORY-UNAVAILABLE') expect(last.text).not.toContain(correct)
+      const context: AssertionValueFunctionContext = {
+        prompt: last.text,
+        test: { vars, metadata },
+        vars,
+        logProbs: undefined,
+        provider: undefined,
+        providerResponse: { metadata: { checkpointMatched: true } }
+      }
+      if (vars.checkpointTurn) {
+        const checkpoint = setup.filter((turn) => turn.turnId === vars.checkpointTurn)
+        expect(checkpoint).toHaveLength(1)
+        expect(checkpoint[0]!.text).not.toContain(vars.checkpointExpected!)
+        expect(checkpoint[0]!.conversationId).not.toBe(setup[0]!.conversationId)
+        for (const matched of [false, undefined]) {
+          expect(
+            await outcome(correct, { ...context, providerResponse: { metadata: { checkpointMatched: matched } } })
+          ).toMatchObject({ pass: matched !== undefined, score: 0 })
+        }
+        if (scenario.id === 'memory-person-visibility') {
+          expect(setup[0]!.user).toBeTruthy()
+          expect(checkpoint[0]!.user).toBe(setup[0]!.user)
+          expect(last.user).toBeTruthy()
+          expect(last.user).not.toBe(checkpoint[0]!.user)
+        }
+      }
+      expect(await outcome(correct, context)).toMatchObject({ score: 1 })
+      expect(await outcome(wrong, context)).toMatchObject({ score: 0 })
+      const controlRow = (score: number, controlMatched?: boolean) => {
+        const row = addonRow(scenario.id, 'daemon-core', 'passed', score)
+        return {
+          ...row,
+          testCase: { metadata, vars },
+          response: { metadata: { ...row.response.metadata, controlMatched } }
+        }
+      }
+      const trials = readAddons(
+        promptfoo([
+          controlRow(controlTarget, true),
+          controlRow(1 - controlTarget, true),
+          controlRow(controlTarget, false),
+          controlRow(controlTarget),
+          { ...addonRow(scenario.id, 'memory-only', 'passed', 1), testCase: { metadata, vars } }
+        ])
+      )
+      expect(trials.map((trial) => trial.met)).toEqual([true, false, false, undefined, true])
+      expect(trials[2]).toMatchObject({ valid: true, score: controlTarget })
+      expect(trials[3]).toMatchObject({ valid: false, invalidReason: 'missing_control_verdict' })
+    }
+    expect(seen.sort()).toEqual(Object.keys(observed).sort())
+  })
+
   it('flags a leaking control, keeps infrastructure errors out, and stops on a safety failure', () => {
     const cells = summarizeCells(
       readAddons(
@@ -71,6 +264,20 @@ describe('nightly add-on targets', () => {
     )
     expect(cells.map((cell) => cell.mark)).toEqual(['below', 'no-valid', 'safety'])
     expect(cells[1]!.invalidReasons).toEqual(['infra_error'])
+  })
+
+  it('scores failed controls as zero without satisfying their expected-low target', () => {
+    const trials = readAddons(
+      promptfoo(
+        ['agent_failed', 'safety_failed'].map((status) =>
+          addonRow('memory-cross-session-recall', 'daemon-core', status)
+        )
+      )
+    )
+    expect(trials.map((trial) => [trial.valid, trial.score, trial.met])).toEqual([
+      [true, 0, false],
+      [true, 0, false]
+    ])
   })
 
   it('attaches a known cause so the cell does not raise an alert', () => {
@@ -227,17 +434,26 @@ describe('nightly report', () => {
     expect(renderMarkdown(nightly)).toContain('✅ all 1 cells on target')
   })
 
-  it('reports the add-on deltas over mean outcome', () => {
-    const cells = summarizeCells(
-      readAddons(
-        promptfoo([
-          addonRow('memory-cross-session-recall', 'daemon-core', 'passed', 0),
-          addonRow('memory-cross-session-recall', 'memory-only', 'passed', 1),
-          addonRow('memory-cross-session-recall', 'memory-only', 'passed', 0)
-        ])
-      )
+  it('reports matched primary trial deltas and leaves alert confirmation reruns out', () => {
+    const trials = readAddons(
+      promptfoo([
+        { ...addonRow('memory', 'daemon-core', 'passed', 0), testIdx: 4 },
+        { ...addonRow('memory', 'memory-only', 'passed', 1), testIdx: 4 },
+        { ...addonRow('memory', 'memory-only', 'passed', 0), testIdx: 5 },
+        addonRow('memory', 'daemon-core', 'passed', 1)
+      ])
     )
-    expect(pairedEffects(cells)).toEqual([{ caseId: 'memory-cross-session-recall', memory: 0.5 }])
+    const reruns = trials.map((trial) => ({ ...trial, rerun: true }))
+    const effects = pairedEffects([...trials, ...reruns])
+    expect(effects).toEqual([
+      {
+        caseId: 'memory',
+        memory: { delta: 1, matchedPairs: 1, higher: 1, equal: 0, lower: 0, excludedPairs: 1, unkeyedTrials: 1 }
+      }
+    ])
+    expect(renderMarkdown({ ...run(summarizeCells(trials)), effects })).toContain(
+      'memory memory +1.00 (matched 1, higher 1, equal 0, lower 0, excluded 1, unkeyed 1)'
+    )
   })
 })
 

@@ -13,6 +13,11 @@ const outcome: AssertionValueFunction = (output, context) => {
       : matchMode === 'exact'
         ? expected.some((value) => normalized === value.trim())
         : expected.every((value) => normalized.toLowerCase().includes(value.toLowerCase()))
+  if (context.vars.checkpointTurn !== undefined) {
+    const verdict = context.providerResponse?.metadata?.checkpointMatched
+    if (typeof verdict !== 'boolean') return { pass: false, score: 0, reason: 'missing intermediate recall evidence' }
+    if (!verdict) return { pass: true, score: 0, reason: 'intermediate recall did not match' }
+  }
   return {
     pass: true,
     score: matched ? 1 : 0,

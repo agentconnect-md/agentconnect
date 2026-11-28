@@ -2,11 +2,14 @@ import { spawnSync } from 'node:child_process'
 import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { loadAddonManifest, verifyAddonRun } from './nightly/addon-coverage.ts'
 import {
+  NIGHTLY_SCHEMA_VERSION,
   RERUNS,
   SUITES,
   caseDescriptions,
   needsAttention,
+  pairedEffects,
   readAddons,
   readGames,
   readNightCollection,
@@ -174,9 +177,23 @@ const SINGLE_TRIAL_RERUNS = {
     readProbe('send-message-probe', probe('sendMessage', 'AC_RUNTIME_MATRIX_SENDMESSAGE', 'send-message-probe', ids))
 }
 
+let addonResult
 const SUITE_RUNNERS = {
-  addons: () =>
-    readAddons(promptfoo('evals/run-addons.mjs', join(runDir, 'addons.json'), ['--repeat', String(options.repeat)])),
+  addons: () => {
+    const manifest = loadAddonManifest(join(repositoryRoot, 'evals/promptfooconfig.yaml'), options.repeat)
+    const output = join(runDir, 'addons.json')
+    const status = run(
+      process.execPath,
+      ['evals/run-addons.mjs', '--output', output, '--repeat', String(options.repeat)],
+      {
+        ...env,
+        PROMPTFOO_FAILED_TEST_EXIT_CODE: '100'
+      }
+    )
+    const trials = readAddons(readJson(output))
+    addonResult = verifyAddonRun(manifest, trials, status)
+    return trials
+  },
   counting: () =>
     readGames(
       'counting',
@@ -233,11 +250,15 @@ for (const name of options.suites) {
     console.error(`eval:nightly: rerunning ${missed.join(', ')} ${RERUNS} more times`)
     suiteTrials.push(...SINGLE_TRIAL_RERUNS[name](missed).map((trial) => ({ ...trial, rerun: true })))
   }
-  suites.push({
-    suite: name,
-    results: suiteTrials.length > 0,
-    ...(apparatusFailures.has(name) ? { apparatusFailed: true } : {})
-  })
+  suites.push(
+    name === 'addons'
+      ? addonResult
+      : {
+          suite: name,
+          results: suiteTrials.length > 0,
+          ...(apparatusFailures.has(name) ? { apparatusFailed: true } : {})
+        }
+  )
   trials.push(...suiteTrials)
 }
 
@@ -247,6 +268,7 @@ const rootAgent = readJson(
 )
 const adapter = (subjectConfig?.runtimes?.[rootAgent?.runtime]?.args ?? []).find((arg) => /@[\d.]+$/.test(arg))
 const nightly = {
+  schemaVersion: NIGHTLY_SCHEMA_VERSION,
   at,
   durationMs: Date.now() - startedAt,
   commit: env.AGENTCONNECT_EVAL_COMMIT?.trim() || git(['rev-parse', '--verify', 'HEAD']) || 'unknown',
@@ -258,7 +280,8 @@ const nightly = {
       .join(' · ') || 'unknown',
   repeat: options.repeat,
   suites,
-  cells: summarizeCells(trials)
+  cells: summarizeCells(trials),
+  effects: pairedEffects(trials)
 }
 
 const markdown = renderMarkdown(nightly)
