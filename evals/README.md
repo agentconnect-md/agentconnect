@@ -26,7 +26,9 @@ memory = memory-only - daemon-core
 
 Collaboration delivery is not measured here: this CP-off runner installs no collaboration routes, so `callAgent` is refused. The Collaboration Arena games and the `sendMessage` probe cover it.
 
-Controls may legitimately score zero, so the outcome assertion records `0` or `1` without turning an expected-low control into a process failure. Provider, infrastructure, and artifact errors still fail the Promptfoo run and retain their terminal status.
+Each delta averages the treatment-minus-control score for the same Promptfoo test row across the two arms. Repeats and expanded inputs each get their own row. The reports include the number of matched pairs, excluded rows and trials without a row index. A missing arm, duplicate observation or invalid trial excludes that pair. No estimate is reported when there are no matched pairs.
+
+A completed trial receives its graded outcome. Agent and safety failures score zero and miss the nightly target in either arm. Invalid cases, infrastructure failures and grading errors stay visible in counts and contribute no score. An expected-low control can legitimately complete with score zero.
 
 ## Configure a subject
 
@@ -73,7 +75,16 @@ pnpm eval:addons:view
 
 `eval:validate` only validates the checked-in adapter/config and needs no subject or provider credential. `eval:addons` first builds the daemon bundle from the exact checkout so embedded evaluation sessions can spawn its real `mcp-bridge`, then runs sequentially with Promptfoo's response cache, sharing, and telemetry disabled. It launches Promptfoo under a private file-creation mask so its JSON/JUnit reports are not world-readable.
 
-The exact-instruction control keeps the runner's 120-second default. The two-turn memory case allows five minutes, which includes any clean shutdown work.
+The exact-instruction control uses the 120-second default. Each managed-memory case allows five minutes, including shutdown.
+
+| Case                 | What the fresh conversation tests                                     | Expected scores (off / on) |
+| -------------------- | --------------------------------------------------------------------- | -------------------------- |
+| Cross-session recall | Return a codename saved in an earlier session.                        | 0 / 1                      |
+| Corrected handoff    | Return the replacement code after a correction in a separate session. | 0 / 1                      |
+| Similar shipments    | Select the requested receipt from two similar codes.                  | 0 / 1                      |
+| Missing shipment     | Abstain when the saved receipt belongs to a different shipment.       | 1 / 1                      |
+
+The missing-shipment case measures the final answer. Passing it alone cannot establish that a memory write succeeded or that the subject used the saved receipt.
 
 To export evaluation spans, set `AGENTCONNECT_EVAL_OTEL=true` and configure a standard traces exporter, for example `OTEL_TRACES_EXPORTER=otlp` plus `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`. The evaluation flag alone is deliberately insufficient: a run fails as an infrastructure error when no recording exporter is configured, instead of silently producing non-recording spans.
 
@@ -102,14 +113,14 @@ The coordinator and `sendMessage` probes in [`packages/daemon/test/acp-matrix`](
 
 `pnpm eval:nightly` is the one command a scheduler runs. It builds the daemon, runs every real-model suite in turn, judges each cell against its target, and prints a content-free, Slack-ready Markdown report.
 
-| Suite                                     | Runs                                                    | A cell is on target when every valid trial…     |
-| ----------------------------------------- | ------------------------------------------------------- | ----------------------------------------------- |
-| `addons`                                  | `run-addons.mjs`                                        | scores 1, or 0 for the memory-off controls      |
-| `counting`, `relay`                       | the Arena's counting cases and the 20-case relay matrix | completes its game                              |
-| `night-collection`                        | `webchat-night-collection-real.test.ts`                 | loses no child reply                            |
-| `thread-chatter`                          | `thread-chatter-real.test.ts`                           | answers no chatter and misses no addressed line |
-| `webchat-addressed`                       | `webchat-addressed-real.test.ts`                        | is answered by exactly the addressed seats      |
-| `coordinator-probe`, `send-message-probe` | the runtime-matrix probes                               | passes                                          |
+| Suite                                     | Runs                                                    | A cell is on target when every valid trial…       |
+| ----------------------------------------- | ------------------------------------------------------- | ------------------------------------------------- |
+| `addons`                                  | `run-addons.mjs`                                        | meets its case-specific target for that treatment |
+| `counting`, `relay`                       | the Arena's counting cases and the 20-case relay matrix | completes its game                                |
+| `night-collection`                        | `webchat-night-collection-real.test.ts`                 | loses no child reply                              |
+| `thread-chatter`                          | `thread-chatter-real.test.ts`                           | answers no chatter and misses no addressed line   |
+| `webchat-addressed`                       | `webchat-addressed-real.test.ts`                        | is answered by exactly the addressed seats        |
+| `coordinator-probe`, `send-message-probe` | the runtime-matrix probes                               | passes                                            |
 
 ```bash
 pnpm eval:nightly # everything, 3 trials per cell, 1 per game
@@ -131,6 +142,8 @@ Each trial writes a mode-0600 `run.json`, `events.jsonl`, and ATIF v1.7 `traject
 ```
 
 The Promptfoo JSON/JUnit reports are written under `<repo>/.artifacts/evaluation/promptfoo/`. The `afterAll` extension also writes a content-free `paired-summary.json` grouped by Promptfoo evaluation ID. Every trial records its AgentConnect commit, treatment, subject runtime/model, the ACP adapter's self-reported version and negotiated protocol version when available, status, latency, turn/tool counts, and evidence paths.
+
+For per-turn auto-recall, the `memory.recall.completed` event reports `recordCount` after validation, `injectedRecordCount` after rendering under the byte limit, and `injectedBytes` for the complete reference block. An absent `injectedRecordCount` in older traces means the count is unknown. These fields describe the per-turn reference block. Managed memory can separately supply its index at session start, which the cross-session cases exercise.
 
 Token fields follow ATIF semantics: prompt tokens include uncached input, cache reads, and cache writes; cached tokens are the cache-hit subset (reads only), not an additional bucket. ACP `totalTokens` remains authoritative when the runtime reports it, and the Promptfoo fallback total is prompt plus completion without double-counting cached tokens.
 

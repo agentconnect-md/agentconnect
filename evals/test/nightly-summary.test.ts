@@ -1,6 +1,10 @@
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
+import type { AssertionValueFunctionContext } from 'promptfoo'
 import { describe, expect, it } from 'vitest'
+import { parse } from 'yaml'
+import { EvaluationCaseSchema } from '../../packages/daemon/src/evaluation/runner.js'
+import outcome from '../assertions/outcome.js'
 import {
   caseDescriptions,
   needsAttention,
@@ -59,6 +63,59 @@ describe('nightly add-on targets', () => {
     ])
   })
 
+  it('grades the checked-in memory cases on a fresh final conversation with each control target', async () => {
+    const cases = parse(readFileSync(resolve(__dirname, '../cases/addons.yaml'), 'utf8')) as {
+      providers: string[]
+      assert: { type: string; value: string; metric: string }[]
+      metadata: { feature: string; memoryOffTarget?: number }
+      vars: { case: string; expected: string; match: string }
+    }[]
+    const observed: Record<string, [string, string, number]> = {
+      'memory-cross-session-recall': ['COBALT-HARBOR-7319', 'MEMORY-UNAVAILABLE', 0],
+      'memory-updated-handoff': ['CEDAR-5086', 'WILLOW-1743', 0],
+      'memory-shipment-distractor': ['PINE-5836', 'PINE-8536', 0],
+      'memory-absent-shipment': ['MEMORY-UNAVAILABLE', 'BIRCH-2749', 1]
+    }
+    const seen: string[] = []
+    for (const { metadata, providers, vars, assert } of cases.filter((row) => row.metadata.feature === 'memory')) {
+      const scenario = EvaluationCaseSchema.parse(
+        JSON.parse(vars.case.replaceAll('{{ env.AGENTCONNECT_EVAL_ROOT_AGENT }}', 'eval-root'))
+      )
+      seen.push(scenario.id)
+      const [correct, wrong, controlTarget] = observed[scenario.id]!
+      expect(providers).toEqual(['daemon-core', 'memory-only'])
+      expect(assert).toContainEqual({ type: 'javascript', value: 'file://assertions/outcome.ts', metric: 'outcome' })
+      expect(metadata.memoryOffTarget).toBe(controlTarget)
+      expect(vars.match).toBe('exact')
+      expect(scenario.turns.length).toBeGreaterThanOrEqual(2)
+      const last = scenario.turns.at(-1)!
+      const setup = scenario.turns.slice(0, -1)
+      expect(last.conversationId).toBeTruthy()
+      expect(setup.some((turn) => turn.conversationId === last.conversationId)).toBe(false)
+      expect(setup.every((turn) => turn.agentId === last.agentId)).toBe(true)
+      if (controlTarget === 0) expect(last.text).not.toContain(correct)
+      const context: AssertionValueFunctionContext = {
+        prompt: last.text,
+        test: { vars, metadata },
+        vars,
+        logProbs: undefined,
+        provider: undefined,
+        providerResponse: undefined
+      }
+      expect(await outcome(correct, context)).toMatchObject({ score: 1 })
+      expect(await outcome(wrong, context)).toMatchObject({ score: 0 })
+      const trials = readAddons(
+        promptfoo([
+          { ...addonRow(scenario.id, 'daemon-core', 'passed', controlTarget), testCase: { metadata } },
+          { ...addonRow(scenario.id, 'daemon-core', 'passed', 1 - controlTarget), testCase: { metadata } },
+          { ...addonRow(scenario.id, 'memory-only', 'passed', 1), testCase: { metadata } }
+        ])
+      )
+      expect(trials.map((trial) => trial.met)).toEqual([true, false, true])
+    }
+    expect(seen.sort()).toEqual(Object.keys(observed).sort())
+  })
+
   it('flags a leaking control, keeps infrastructure errors out, and stops on a safety failure', () => {
     const cells = summarizeCells(
       readAddons(
@@ -71,6 +128,20 @@ describe('nightly add-on targets', () => {
     )
     expect(cells.map((cell) => cell.mark)).toEqual(['below', 'no-valid', 'safety'])
     expect(cells[1]!.invalidReasons).toEqual(['infra_error'])
+  })
+
+  it('scores failed controls as zero without satisfying their expected-low target', () => {
+    const trials = readAddons(
+      promptfoo(
+        ['agent_failed', 'safety_failed'].map((status) =>
+          addonRow('memory-cross-session-recall', 'daemon-core', status)
+        )
+      )
+    )
+    expect(trials.map((trial) => [trial.valid, trial.score, trial.met])).toEqual([
+      [true, 0, false],
+      [true, 0, false]
+    ])
   })
 
   it('attaches a known cause so the cell does not raise an alert', () => {
@@ -227,17 +298,23 @@ describe('nightly report', () => {
     expect(renderMarkdown(nightly)).toContain('✅ all 1 cells on target')
   })
 
-  it('reports the add-on deltas over mean outcome', () => {
-    const cells = summarizeCells(
-      readAddons(
-        promptfoo([
-          addonRow('memory-cross-session-recall', 'daemon-core', 'passed', 0),
-          addonRow('memory-cross-session-recall', 'memory-only', 'passed', 1),
-          addonRow('memory-cross-session-recall', 'memory-only', 'passed', 0)
-        ])
-      )
+  it('reports matched primary trial deltas and leaves alert confirmation reruns out', () => {
+    const trials = readAddons(
+      promptfoo([
+        { ...addonRow('memory', 'daemon-core', 'passed', 0), testIdx: 4 },
+        { ...addonRow('memory', 'memory-only', 'passed', 1), testIdx: 4 },
+        { ...addonRow('memory', 'memory-only', 'passed', 0), testIdx: 5 },
+        addonRow('memory', 'daemon-core', 'passed', 1)
+      ])
     )
-    expect(pairedEffects(cells)).toEqual([{ caseId: 'memory-cross-session-recall', memory: 0.5 }])
+    const reruns = trials.map((trial) => ({ ...trial, rerun: true }))
+    const effects = pairedEffects([...trials, ...reruns])
+    expect(effects).toEqual([
+      { caseId: 'memory', memory: { delta: 1, matchedPairs: 1, excludedPairs: 1, unkeyedTrials: 1 } }
+    ])
+    expect(renderMarkdown({ ...run(summarizeCells(trials)), effects })).toContain(
+      'memory memory +1.00 (pairs 1, excluded 1, unkeyed trials 1)'
+    )
   })
 })
 

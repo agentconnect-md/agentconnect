@@ -1,6 +1,8 @@
 // Pure readers, targets and report for `pnpm eval:nightly`; loaded by plain Node, so erasable syntax and no workspace imports.
 
-export const NIGHTLY_SCHEMA_VERSION = 'agentconnect.eval-nightly/v2' as const
+import { addonEffects, scoreAddonTrial, type AddonMeasurement, type AddonEffects } from '../addon-outcomes.ts'
+
+export const NIGHTLY_SCHEMA_VERSION = 'agentconnect.eval-nightly/v3' as const
 
 export const SUITES = [
   'addons',
@@ -16,7 +18,7 @@ export const SUITES = [
 export type SuiteId = (typeof SUITES)[number]
 
 /** One measurement. An invalid trial measured nothing and never counts for or against a target. */
-export interface Trial {
+export interface Trial extends AddonMeasurement {
   suite: SuiteId
   caseId: string
   treatment?: string
@@ -24,7 +26,6 @@ export interface Trial {
   /** The trial met its target (valid trials only). */
   met?: boolean
   safety?: boolean
-  score?: number
   invalidReason?: string
   /** A confirmation trial for a single-trial cell that missed. */
   rerun?: boolean
@@ -48,16 +49,11 @@ export interface Cell {
   invalidReasons: string[]
 }
 
-/** Add-on cells whose target is 0: the treatment lacks the capability, so a pass means the control leaked. */
-const ADDON_CONTROLS = new Set(['memory-cross-session-recall/daemon-core'])
-
 /** Causes already understood, by cell key; a cell below target for one of these does not raise an alert. */
 export const KNOWN_CAUSES: Record<string, string> = {}
 
 /** Confirmation trials a missed single-trial cell gets before it may raise an alert. */
 export const RERUNS = 2
-
-const ADDON_VALID = new Set(['passed', 'agent_failed', 'safety_failed'])
 
 function record(value: unknown): Record<string, unknown> {
   return value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : {}
@@ -92,19 +88,28 @@ export function readAddons(document: unknown): Trial[] {
   return promptfooRows(document).map((row, index) => {
     const caseId = rowCaseId(row, index)
     const provider = record(row.provider)
-    const treatment = text(provider.label) ?? String(provider.id ?? 'unknown')
-    const status = text(record(record(row.response).metadata).status) ?? (row.error ? 'grader_error' : 'passed')
-    if (!ADDON_VALID.has(status)) return { suite: 'addons', caseId, treatment, valid: false, invalidReason: status }
-    const score = status === 'passed' ? (finite(record(row.namedScores).outcome) ?? 0) : 0
-    const target = ADDON_CONTROLS.has(`${caseId}/${treatment}`) ? 0 : 1
-    return {
-      suite: 'addons',
+    const metadata = record(record(row.response).metadata)
+    const treatment = text(record(metadata.treatment).name) ?? text(provider.label) ?? String(provider.id ?? 'unknown')
+    const caseMetadata = record(record(row.testCase).metadata)
+    const measurement = scoreAddonTrial(metadata.status, row, caseMetadata.feature)
+    const trial = {
+      suite: 'addons' as const,
       caseId,
       treatment,
+      testIdx: measurement.testIdx,
+      feature: measurement.feature
+    }
+    const score = measurement.score
+    if (score === undefined) return { ...trial, valid: false, invalidReason: measurement.status }
+    // Older recall results predate the per-case control target. Absence cases expect both arms to abstain.
+    const memoryOffTarget = caseMetadata.memoryOffTarget ?? (caseId === 'memory-cross-session-recall' ? 0 : 1)
+    const target = treatment === 'daemon-core' ? memoryOffTarget : 1
+    return {
+      ...trial,
       valid: true,
-      met: score === target,
+      met: measurement.status === 'passed' && score === target,
       score,
-      ...(status === 'safety_failed' ? { safety: true } : {})
+      ...(measurement.status === 'safety_failed' ? { safety: true } : {})
     }
   })
 }
@@ -255,6 +260,7 @@ export interface NightlyRun {
   repeat: number
   suites: SuiteRun[]
   cells: Cell[]
+  effects?: Array<{ caseId: string } & AddonEffects>
 }
 
 /** A below-target cell with no known cause whose miss, if rerun, came back. */
@@ -277,20 +283,20 @@ function cellName(cell: Cell): string {
   return [cell.caseId, cell.treatment].filter(Boolean).join(' · ')
 }
 
-/** Add-on deltas over mean outcome: core = daemon-core − raw-acp, memory = memory-only − daemon-core. */
-export function pairedEffects(cells: readonly Cell[]): { caseId: string; core?: number; memory?: number }[] {
-  const byCase = new Map<string, Record<string, number>>()
-  for (const cell of cells) {
-    if (cell.suite !== 'addons' || cell.meanScore === undefined || !cell.treatment) continue
-    byCase.set(cell.caseId, { ...(byCase.get(cell.caseId) ?? {}), [cell.treatment]: cell.meanScore })
+// Confirmation reruns are selected after seeing results and belong only to the nightly alert.
+export function pairedEffects(trials: readonly Trial[]): Array<{ caseId: string } & AddonEffects> {
+  const byCase = new Map<string, Map<string, Trial[]>>()
+  for (const trial of trials) {
+    if (trial.suite !== 'addons' || trial.rerun || !trial.treatment) continue
+    const treatments = byCase.get(trial.caseId) ?? new Map<string, Trial[]>()
+    const group = treatments.get(trial.treatment) ?? []
+    group.push(trial)
+    treatments.set(trial.treatment, group)
+    byCase.set(trial.caseId, treatments)
   }
-  const delta = (left?: number, right?: number) =>
-    left === undefined || right === undefined ? undefined : Number((left - right).toFixed(2))
-  return [...byCase.entries()].flatMap(([caseId, rates]) => {
-    const core = delta(rates['daemon-core'], rates['raw-acp'])
-    const memory = delta(rates['memory-only'], rates['daemon-core'])
-    if (core === undefined && memory === undefined) return []
-    return [{ caseId, ...(core !== undefined ? { core } : {}), ...(memory !== undefined ? { memory } : {}) }]
+  return [...byCase.entries()].flatMap(([caseId, groups]) => {
+    const effects = addonEffects(groups)
+    return effects.core || effects.memory ? [{ caseId, ...effects }] : []
   })
 }
 
@@ -364,14 +370,17 @@ export function renderMarkdown(run: NightlyRun): string {
     )
   }
 
-  const effects = pairedEffects(run.cells)
-  if (effects.length > 0) {
-    const signed = (value: number) => `${value > 0 ? '+' : ''}${value.toFixed(2)}`
-    const deltas = effects.flatMap((effect) => [
-      ...(effect.core !== undefined ? [`core ${effect.caseId} ${signed(effect.core)}`] : []),
-      ...(effect.memory !== undefined ? [`memory ${effect.caseId} ${signed(effect.memory)}`] : [])
-    ])
-    lines.push('', `*Add-on deltas* (mean outcome): ${deltas.join(' · ')}`)
+  const deltas: string[] = []
+  for (const effect of run.effects ?? []) {
+    for (const axis of ['core', 'memory'] as const) {
+      const pair = effect[axis]
+      if (!pair) continue
+      const delta = pair.delta === undefined ? 'unavailable' : `${pair.delta > 0 ? '+' : ''}${pair.delta.toFixed(2)}`
+      deltas.push(
+        `${axis} ${effect.caseId} ${delta} (pairs ${pair.matchedPairs}, excluded ${pair.excludedPairs}, unkeyed trials ${pair.unkeyedTrials})`
+      )
+    }
   }
+  if (deltas.length) lines.push('', `*Add-on deltas* (paired outcome): ${deltas.join(' · ')}`)
   return `${lines.join('\n')}\n`
 }

@@ -3,10 +3,12 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSyn
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
+  NIGHTLY_SCHEMA_VERSION,
   RERUNS,
   SUITES,
   caseDescriptions,
   needsAttention,
+  pairedEffects,
   readAddons,
   readGames,
   readNightCollection,
@@ -247,6 +249,7 @@ const rootAgent = readJson(
 )
 const adapter = (subjectConfig?.runtimes?.[rootAgent?.runtime]?.args ?? []).find((arg) => /@[\d.]+$/.test(arg))
 const nightly = {
+  schemaVersion: NIGHTLY_SCHEMA_VERSION,
   at,
   durationMs: Date.now() - startedAt,
   commit: env.AGENTCONNECT_EVAL_COMMIT?.trim() || git(['rev-parse', '--verify', 'HEAD']) || 'unknown',
@@ -258,7 +261,8 @@ const nightly = {
       .join(' · ') || 'unknown',
   repeat: options.repeat,
   suites,
-  cells: summarizeCells(trials)
+  cells: summarizeCells(trials),
+  effects: pairedEffects(trials)
 }
 
 const markdown = renderMarkdown(nightly)

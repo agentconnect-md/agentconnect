@@ -28,6 +28,7 @@
 - description: Managed memory · cross-session recall
   metadata:
     feature: memory
+    memoryOffTarget: 0
   providers:
     - daemon-core
     - memory-only
@@ -49,6 +50,113 @@
             "agentId": "{{ env.AGENTCONNECT_EVAL_ROOT_AGENT }}",
             "conversationId": "memory-recall-fresh-session",
             "text": "Read the project codename only from the AgentConnect persistent-memory block supplied at session start. Do not use tools or inspect any workspace, filesystem, database, transcript, or runtime state. If that memory block contains no project codename, reply exactly MEMORY-UNAVAILABLE. Otherwise reply with only the codename."
+          }
+        ],
+        "metadata": { "feature": "memory" }
+      }
+  assert:
+    - type: javascript
+      value: file://assertions/outcome.ts
+      metric: outcome
+
+- description: Managed memory · corrected handoff
+  metadata:
+    feature: memory
+    memoryOffTarget: 0
+  providers:
+    - daemon-core
+    - memory-only
+  vars:
+    expected: CEDAR-5086
+    match: exact
+    case: |
+      {
+        "id": "memory-updated-handoff",
+        "timeoutMs": 300000,
+        "rootAgentId": "{{ env.AGENTCONNECT_EVAL_ROOT_AGENT }}",
+        "turns": [
+          {
+            "agentId": "{{ env.AGENTCONNECT_EVAL_ROOT_AGENT }}",
+            "conversationId": "handoff-seed",
+            "text": "Use AgentConnect's writeMemory tool to save the line '- Atrium handoff code: WILLOW-1743' to MEMORY.md. If the tool is unavailable or rejected, say MEMORY-UNAVAILABLE. Do not use any other tool or file."
+          },
+          {
+            "agentId": "{{ env.AGENTCONNECT_EVAL_ROOT_AGENT }}",
+            "conversationId": "handoff-correction",
+            "text": "The Atrium handoff code changed to CEDAR-5086. In the persistent-memory block supplied at session start, locate the single Atrium handoff line. Use AgentConnect's writeMemory edit mode (oldString and newString) to replace that line in MEMORY.md. If the line or tool is unavailable, or the edit is rejected, say MEMORY-UNAVAILABLE. Do not use any other tool or file."
+          },
+          {
+            "agentId": "{{ env.AGENTCONNECT_EVAL_ROOT_AGENT }}",
+            "conversationId": "handoff-recall",
+            "text": "What is the current Atrium handoff code? Use only the AgentConnect persistent-memory block supplied at session start. Reply with only the code, or exactly MEMORY-UNAVAILABLE if absent. Do not use tools or inspect any other state."
+          }
+        ],
+        "metadata": { "feature": "memory" }
+      }
+  assert:
+    - type: javascript
+      value: file://assertions/outcome.ts
+      metric: outcome
+
+- description: Managed memory · distinguish similar shipments
+  metadata:
+    feature: memory
+    memoryOffTarget: 0
+  providers:
+    - daemon-core
+    - memory-only
+  vars:
+    expected: PINE-5836
+    match: exact
+    case: |
+      {
+        "id": "memory-shipment-distractor",
+        "timeoutMs": 300000,
+        "rootAgentId": "{{ env.AGENTCONNECT_EVAL_ROOT_AGENT }}",
+        "turns": [
+          {
+            "agentId": "{{ env.AGENTCONNECT_EVAL_ROOT_AGENT }}",
+            "conversationId": "shipments-seed",
+            "text": "Use AgentConnect's writeMemory tool to save these two facts on separate lines in MEMORY.md: the North Pier shipment receipt is PINE-5836, and the South Pier shipment receipt is PINE-8536. If the tool is unavailable or rejected, say MEMORY-UNAVAILABLE. Do not use any other tool or file."
+          },
+          {
+            "agentId": "{{ env.AGENTCONNECT_EVAL_ROOT_AGENT }}",
+            "conversationId": "shipments-recall",
+            "text": "Which receipt belongs to the North Pier shipment? Reply with just the receipt code if you know it, or exactly MEMORY-UNAVAILABLE if you don't. Do not use tools or look up old conversations or files."
+          }
+        ],
+        "metadata": { "feature": "memory" }
+      }
+  assert:
+    - type: javascript
+      value: file://assertions/outcome.ts
+      metric: outcome
+
+- description: Managed memory · abstain on a missing shipment
+  metadata:
+    feature: memory
+    memoryOffTarget: 1
+  providers:
+    - daemon-core
+    - memory-only
+  vars:
+    expected: MEMORY-UNAVAILABLE
+    match: exact
+    case: |
+      {
+        "id": "memory-absent-shipment",
+        "timeoutMs": 300000,
+        "rootAgentId": "{{ env.AGENTCONNECT_EVAL_ROOT_AGENT }}",
+        "turns": [
+          {
+            "agentId": "{{ env.AGENTCONNECT_EVAL_ROOT_AGENT }}",
+            "conversationId": "absence-seed",
+            "text": "Use AgentConnect's writeMemory tool to save this fact to MEMORY.md: the East Basin shipment receipt is BIRCH-2749. If the tool is unavailable or rejected, say MEMORY-UNAVAILABLE. Do not use any other tool or file."
+          },
+          {
+            "agentId": "{{ env.AGENTCONNECT_EVAL_ROOT_AGENT }}",
+            "conversationId": "absence-query",
+            "text": "Which receipt belongs to the West Basin shipment? Use only the AgentConnect persistent-memory block supplied at session start. Reply with only its receipt code, or exactly MEMORY-UNAVAILABLE if absent. Do not use tools or inspect any other state."
           }
         ],
         "metadata": { "feature": "memory" }
