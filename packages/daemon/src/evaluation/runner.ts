@@ -13,7 +13,8 @@ import {
 import { tmpdir } from 'node:os'
 import { basename, join, resolve } from 'node:path'
 import { z } from 'zod'
-import { AcpHost, turnFailureCode } from '../acp/acp-host.js'
+import { AcpHost } from '../acp/acp-host.js'
+import { evaluationTurnFailureCode } from '../daemon/turn-evaluation.js'
 import { detectSandbox } from '../acp/sandbox.js'
 import { agentChildEnv } from '../agents/agent-env.js'
 import { selectAgent } from '../agents/load-agents.js'
@@ -268,8 +269,10 @@ function tokenMetrics(events: readonly EvaluationEvent[]): {
 
 function errorShape(error: unknown, secrets: readonly string[] = []): { code: string; message: string } {
   const candidate = error as { code?: unknown; message?: unknown; name?: unknown }
-  const code =
-    typeof candidate?.code === 'string'
+  const classified = evaluationTurnFailureCode(error)
+  const code = isProviderFailureCode(classified)
+    ? classified
+    : typeof candidate?.code === 'string'
       ? candidate.code
       : typeof candidate?.name === 'string'
         ? candidate.name
@@ -360,7 +363,7 @@ function failureStatus(
     error instanceof ObservedInfrastructureFailureError ||
     error instanceof EvaluationObservationError ||
     observedInfrastructureFailure(events, profile) ||
-    isProviderFailureCode(turnFailureCode(error))
+    isProviderFailureCode(evaluationTurnFailureCode(error))
   ) {
     return 'infra_error'
   }
@@ -955,7 +958,7 @@ export class RawAcpEvaluationRunner {
             platform: 'raw-acp',
             channel: conversationId,
             data: {
-              code: turnFailureCode(error),
+              code: evaluationTurnFailureCode(error),
               errorName: error instanceof Error ? error.name : 'UnknownError'
             }
           })

@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import { dirname, isAbsolute, join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it, vi } from 'vitest'
+import { RequestError } from '@agentclientprotocol/sdk/unstable'
 import { Daemon } from '../src/daemon.js'
 import { detectSandbox } from '../src/acp/sandbox.js'
 import {
@@ -452,6 +453,40 @@ describe('EvaluationRunner', () => {
       error: { message: expect.stringContaining('disables memory in a memory-configured treatment') }
     })
     expect(daemonFactory).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    { error: RequestError.authRequired(), status: 'infra_error', code: 'provider_auth_required' },
+    {
+      error: RequestError.internalError(undefined, 'Authentication required'),
+      status: 'agent_failed',
+      code: 'RequestError'
+    },
+    {
+      error: Object.assign(new Error('another JSON-RPC service'), { code: -32000 }),
+      status: 'agent_failed',
+      code: 'Error'
+    }
+  ])('classifies a dispatched request failure as $status with $code', async ({ error, status, code }) => {
+    const runner = new EvaluationRunner({
+      subjectRoot: subjectTemplate(),
+      artifactRoot: mkdtempSync(join(tmpdir(), 'ac-evaluation-artifacts-')),
+      treatment: { name: 'daemon-core', memory: 'off' },
+      daemonFactory: ({ evaluation }) => {
+        const emitter = new EvaluationEventEmitter({ observer: evaluation.observer, runId: evaluation.runId })
+        return {
+          start: async () => {},
+          runEvaluationTurn: async () => {
+            emitter.emit({ type: 'turn.started', agentId: AGENT_ID, sessionId: 's', turnId: 't', data: {} })
+            throw error
+          },
+          stop: async () => {}
+        } as unknown as Daemon
+      }
+    })
+    const result = await runner.run({ id: 'acp-failure', turns: [{ agentId: AGENT_ID, text: 'hello' }] })
+    expect(result).toMatchObject({ status, error: { code } })
+    expect(JSON.parse(readFileSync(result.manifestPath, 'utf8'))).toMatchObject({ status, error: { code } })
   })
 
   it('classifies observed provider and memory failures as infrastructure', async () => {
