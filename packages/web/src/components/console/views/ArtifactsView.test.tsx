@@ -332,11 +332,11 @@ describe('ArtifactsView row actions', () => {
       (await openMenu(`[data-artifact-row="${id(1)}"]`)).find((el) => el.getAttribute('data-action') === 'delete')
     )
     const dialog = document.body.querySelector('[role="dialog"]')!
-    expect(dialog.textContent).toContain('every revision of it, and every share link to it')
+    expect(dialog.textContent).toContain('all of its revisions, and all of its share links')
     expect(dialog.textContent).toContain('can’t be undone')
     expect(api.deleteArtifact).not.toHaveBeenCalled()
     api.listArtifacts.mockResolvedValue(page([row(2)]))
-    await click([...dialog.querySelectorAll('button')].find((el) => el.textContent === 'Delete artifact'))
+    await click([...dialog.querySelectorAll('button')].find((el) => el.textContent === 'Delete'))
     expect(api.deleteArtifact).toHaveBeenCalledWith(id(1))
     expect(rowIds()).toEqual([id(2)])
   })

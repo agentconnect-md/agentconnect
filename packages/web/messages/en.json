@@ -8663,7 +8663,7 @@
       "failedBody": "Something went wrong. Try again later."
     },
     "manage": {
-      "description": "Everything your agents published that you can open. Share it, rename it, change who can see it, or delete it.",
+      "description": "Artifacts your agents published that you can open. Share, rename, change who can see them, or delete them.",
       "tabs": {
         "artifacts": "Artifacts",
         "public": "Public links"
@@ -8714,7 +8714,7 @@
       },
       "empty": {
         "title": "No artifacts yet",
-        "description": "When an agent publishes a page, document or file, it shows up here."
+        "description": "When an agent publishes a page, document, or file, it appears here."
       },
       "noMatches": {
         "title": "No artifacts match these filters",
@@ -8737,10 +8737,10 @@
         "openRevision": "Open revision {number}",
         "revisions": "Revisions",
         "share": "Share",
-        "session": "Go to the session",
+        "session": "Open session",
         "rename": "Rename",
         "audience": "Change who can see it",
-        "audienceFixed": "Who can see it comes from the session it was made in and can’t be changed.",
+        "audienceFixed": "Visibility is set by the session it was created in and can’t be changed.",
         "delete": "Delete"
       },
       "rename": {
@@ -8750,16 +8750,16 @@
       "audienceDialog": {
         "title": "Who can see “{title}”",
         "private": "Private",
-        "privateHint": "Only its owner can open it.",
+        "privateHint": "Only the owner can open it.",
         "privateHintOwners": "Only organization owners can open it.",
         "org": "Everyone in {org}",
         "orgHint": "Every member of {org} can open every revision.",
-        "sharesKept": "Share links stay as they are. Revoke them from Share."
+        "sharesKept": "Existing share links remain active. Revoke them from Share."
       },
       "delete": {
         "title": "Delete “{title}”?",
-        "body": "This deletes the artifact, every revision of it, and every share link to it, at once. Its links stop working for everyone who has them. This can’t be undone.",
-        "confirm": "Delete artifact",
+        "body": "This immediately deletes the artifact, all of its revisions, and all of its share links. Existing links will stop working for everyone who has them. This can’t be undone.",
+        "confirm": "Delete",
         "deleting": "Deleting…"
       },
       "revisionsDialog": {
@@ -8771,13 +8771,13 @@
       },
       "errors": {
         "forbidden": "Only the artifact’s owner or an organization owner can do this.",
-        "audienceFixed": "Who can see this artifact comes from the session it was made in and can’t be changed.",
-        "changed": "The artifact changed meanwhile. Try again.",
+        "audienceFixed": "Visibility for this artifact is set by the session it was created in and can’t be changed.",
+        "changed": "This artifact changed in the meantime. Try again.",
         "gone": "This artifact no longer exists.",
         "failed": "Something went wrong. Try again."
       },
       "public": {
-        "description": "Every active public link in the organization, shown only to organization owners. You can revoke a link or delete its artifact without opening it.",
+        "description": "All active public links in the organization, visible only to organization owners. You can revoke a link or delete the artifact without opening it.",
         "columns": {
           "artifact": "Artifact",
           "revision": "Revision",
@@ -8788,12 +8788,12 @@
         "cannotView": "You can’t open this artifact",
         "revoke": "Revoke link",
         "revokeTitle": "Revoke this public link?",
-        "revokeBody": "The link to revision {number} of “{title}” stops working at once, for everyone who has it.",
+        "revokeBody": "The link to revision {number} of “{title}” will stop working immediately for everyone who has it.",
         "revoking": "Revoking…",
         "deleteArtifact": "Delete artifact",
         "empty": {
           "title": "No public links",
-          "description": "When someone shares an artifact with anyone who has the link, it shows up here."
+          "description": "When someone creates a public link for an artifact, it appears here."
         },
         "loadFailed": "Public links couldn’t be loaded. Try again later.",
         "forbidden": "Only organization owners can see the organization’s public links."
