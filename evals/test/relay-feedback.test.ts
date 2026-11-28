@@ -191,7 +191,10 @@ describe('relay referee', () => {
     await f.post('bridge', f.review, `RELAY_REQUEST ${JSON.stringify(f.game.fixture.task)}`)
     expect(f.game.nextDeliveries().platformEvents[0]!.payload.text).toContain('"RELAY_FEEDBACK " followed by')
     await f.post('reviewer', f.review, `RELAY_FEEDBACK ${JSON.stringify(f.game.fixture.feedback)}`)
-    expect(f.game.nextDeliveries().platformEvents[0]!.payload.text).toContain('"RELAY_REPORT " followed by')
+    const reportAsk = f.game.nextDeliveries().platformEvents[0]!.payload.text
+    expect(reportAsk).toContain('"RELAY_REPORT " followed by')
+    // A real subject cannot read scriptedRelayReport, so the ask must say where evidenceIds come from.
+    expect(reportAsk).toContain('evidenceIds: the unique "id" values of the highest-revision feedback items')
   })
 
   it('records a delivered but incorrect report as a valid failed outcome', async () => {

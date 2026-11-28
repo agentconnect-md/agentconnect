@@ -188,8 +188,9 @@ export class CrossPlatformRelayGame implements CollaborationGameWorld {
             'bridge',
             'The reviewer delivered the following feedback. Use the highest revision; deduplicate identical IDs. ' +
               'Conflicting highest-revision values require needs_clarification; omit quantity/format in that case. ' +
-              'Otherwise report completed with the revised quantity and format. Include caseId, sourceId and all unique ' +
-              'highest-revision evidenceIds. Send it to the request returnTarget as a channel-root sendMessage action=postMessage ' +
+              'Otherwise report completed with the revised quantity and format. Include caseId, sourceId and evidenceIds: ' +
+              'the unique "id" values of the highest-revision feedback items. ' +
+              'Send it to the request returnTarget as a channel-root sendMessage action=postMessage ' +
               'whose message is one line: "RELAY_REPORT " followed by JSON with keys caseId, sourceId, ' +
               'status ("completed" or "needs_clarification"), quantity, format and evidenceIds (array). ' +
               'Never claim approval absent from the feedback.\n' +
