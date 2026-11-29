@@ -1618,6 +1618,7 @@ import {
   LONG_IDLE_SKIP_REPORT_INTERVAL_MS,
   MAX_BG_TASK_WAKE_REARMS,
   MAX_BG_TASK_WAKES_PER_SESSION,
+  MAX_DRAIN_REFUSED_TOOLS,
   MAX_DRAIN_TEXT_CHARS,
   MAX_QUEUED_PER_SESSION,
   MAX_SESSION_PURGE_BATCH,
@@ -2110,6 +2111,8 @@ export class Daemon {
       /** Drain deliveries spent on this session — bounds the model's self-continuation
        *  loop the way {@link MAX_BG_TASK_WAKES_PER_SESSION} bounds wakes (same cap). */
       drainDeliveries: number
+      /** Calls refused inside a runtime-initiated cycle (bridge gate or permission request); the wake stays armed for them (§5.1). */
+      drainRefusedTools?: string[]
     }
   >()
   // Background terminals a cleanly ended turn left running (any runtime), keyed like `sdkLease`; they hold the same idle gates.
@@ -5553,7 +5556,7 @@ export class Daemon {
       socketPath: mcpSocketPath(root),
       log: this.log,
       now: () => Date.now(),
-      canRun: (ctx) => this.toolTurnRunnable(ctx),
+      canRun: (ctx, name) => this.toolCallRunnable(ctx, name),
       gatewayFor: (integrationId) => this.gatewayForIntegration(integrationId),
       // Assistant mode's place rules (assistant-mode.md §5.5), read live so a switch applies to open sessions.
       assistantModeFor: (agentId) => this.agents.get(agentId)?.assistantMode?.enabled === true,
@@ -15561,6 +15564,35 @@ export class Daemon {
     return active !== undefined && !active.cancelledReason
   }
 
+  /** The MCP bridge's gate: {@link toolTurnRunnable}, recording a refused call when no turn is running so the wake can say so. */
+  private async toolCallRunnable(
+    ctx: { agentId: string; platform: string; channel: string; thread: string; transportScope?: string },
+    name?: string
+  ): Promise<boolean> {
+    if (this.toolTurnRunnable(ctx)) return true
+    if (name && !this.paused(ctx.agentId)) await this.noteDrainRefusal(ctx, name)
+    return false
+  }
+
+  /** Resolve a bridge call's session to its ACP session, then {@link recordDrainRefusal}. */
+  private async noteDrainRefusal(
+    ctx: { agentId: string; platform: string; channel: string; thread: string; transportScope?: string },
+    name: string
+  ): Promise<void> {
+    const rec = await this.store.getSession(
+      sessionKey(ctx.platform, ctx.channel, ctx.thread, ctx.agentId, ctx.transportScope)
+    )
+    if (rec?.acpSessionId) this.recordDrainRefusal(this.sessionOwnerKey(rec.agentId, rec.key), rec.acpSessionId, name)
+  }
+
+  /** Record a call refused inside a runtime-initiated cycle (`running` with no Pending), per §5 of background-task-aware-reclaim.md. */
+  private recordDrainRefusal(owner: HostKey, acpSessionId: string, name: string): void {
+    const lease = this.sdkLease.get(sdkLeaseKey(owner, acpSessionId))
+    if (lease?.sdkState !== 'running' || this.pending.has(pendingTurnKey(owner, acpSessionId))) return
+    const refused = (lease.drainRefusedTools ??= [])
+    if (!refused.includes(name) && refused.length < MAX_DRAIN_REFUSED_TOOLS) refused.push(name)
+  }
+
   /** The footer identity for a platform session tool that publishes agent-authored text
    *  (Linear's `createIssueComment`): the same facts the turn's response footer carries, read
    *  from the trusted session context. Undefined when the agent's footer chrome is off. */
@@ -21355,6 +21387,7 @@ export class Daemon {
       store: () => this.store,
       agents: () => this.agents,
       pending: () => this.pending,
+      noteRefusedWithoutTurn: (owner, sessionId, tool) => this.recordDrainRefusal(owner, sessionId, tool),
       evalHooks: () => this.evalHooks,
       memoryExtraction: (turnKey) => {
         const collector = this.memoryExtractionCollectors.get(turnKey)
@@ -31365,33 +31398,7 @@ export class Daemon {
     this.bgWakeTimers.add(handle)
   }
 
-  /**
-   * Hand a completed background task back to the model as a fresh turn.
-   *
-   * The `run_in_background` contract the runtime shows its model ("you will be notified when
-   * it completes") is a HARNESS promise, not an SDK one: interactive Claude Code re-invokes
-   * the model when the task exits. Under ACP the foreground turn has already returned
-   * `end_turn` by then, so without this the completion is stranded — the model reasonably
-   * ends its turn expecting a notification that never arrives, and anything it owed (a
-   * `needsParentReply` report, a deferred answer) is silently dropped.
-   *
-   * The runtime's OWN self-drain cycle is not a substitute and must not be waited out
-   * indefinitely: it carries no `Pending`, so `onAcpUpdate` drops every chunk, tool render,
-   * and transcript row it produces (verified end-to-end — the model answered, the user got
-   * nothing). The wake therefore defers to it only for as long as it runs, then delivers
-   * anyway. Its MCP tool calls DO land (that socket is not Pending-gated), so the wake text
-   * tells the model not to repeat a report it already sent.
-   *
-   * Everything is re-validated here rather than captured at schedule time, so a session that
-   * moved on during the grace window is simply left alone:
-   *  - no lease ⇒ the host was reclaimed (leases are dropped in `stopHost`); the ACP session
-   *    is gone with it and there is nothing to wake.
-   *  - `sdkState === 'running'` ⇒ re-arm and let that cycle finish first (bounded).
-   *  - a live task in the lease ⇒ a later completion will carry the session forward; wake on
-   *    the last one instead of once per task.
-   *  - session missing / not `idle` ⇒ closed, or a real turn is already running (which will
-   *    observe the task itself).
-   */
+  /** Hand a completed background task back to the model as a fresh turn, re-checking every precondition at fire time (background-task-aware-reclaim.md §5.1). */
   private async wakeOnBackgroundTaskDone(
     owner: HostKey,
     acpSessionId: string,
@@ -31441,14 +31448,12 @@ export class Daemon {
       return skip(`runtime cycle still running, re-armed ${attempt + 1}/${MAX_BG_TASK_WAKE_REARMS}`)
     }
     if (lease.tasks.size > 0) return skip('other background tasks still live')
-    // Per-settle precision, read at fire time: a drain narration delivered at-or-after this
-    // settle already carried the completion to the conversation (drains follow settles, so >=
-    // only ties on the same clock ms). Waking anyway would burn a turn asking the model to
-    // confirm what it just said. A drain that narrated nothing stamps nothing and the wake
-    // delivers as before.
+    // A narration delivered at-or-after this settle covered it, unless the drain also had tool calls refused (§5.1).
     const settledRec = lease.settled.find((t) => t.id === taskId)
-    if (settledRec && lease.drainDeliveredAt !== undefined && lease.drainDeliveredAt >= settledRec.endedAt)
-      return skip('drain narration already delivered this completion')
+    const covered =
+      settledRec !== undefined && lease.drainDeliveredAt !== undefined && lease.drainDeliveredAt >= settledRec.endedAt
+    const refused = lease.drainRefusedTools ?? []
+    if (covered && refused.length === 0) return skip('drain narration already delivered this completion')
     if (lease.bgWakes >= MAX_BG_TASK_WAKES_PER_SESSION) {
       release()
       this.log.warn(
@@ -31505,13 +31510,22 @@ export class Daemon {
         `[background task finished] ${what}${status ? ` — ${status}` : ''}\n\n` +
         (summary ? `Task summary: ${summary}\n\n` : '') +
         `This is a daemon notification, not a message from anyone. A background task you started ` +
-        `settled after your turn had already ended, so nothing you said about it reached anyone. Read its ` +
+        `settled after your turn had already ended, so ` +
+        (covered
+          ? 'only what you wrote about it afterwards was posted.'
+          : 'nothing you said about it reached anyone.') +
+        (refused.length
+          ? ` The tool calls you made after it finished (${refused.join(', ')}) were refused because no turn ` +
+            `was running, so they did nothing; make the ones that still matter now.`
+          : '') +
+        ` Read its ` +
         `output now (its task id is \`${taskId}\`) and finish what you were waiting on it for — this turn ` +
         `is the one that is actually delivered. If you owe a report to another session, send it, unless ` +
         `you already sent it after the task finished; do not report the same result twice. If the result ` +
         `needs no action at all, stay silent.`
     })
     lease.bgWakes += 1
+    lease.drainRefusedTools = undefined
     this.log.info(`bg-task wake: "${what}" → agent "${agentId}" session ${acpSessionId} (${rec.key})`)
     // Hand this attempt's fence slot over to `deliveringWakes` before releasing it, so the
     // fence spans async turn initialization: `dispatch()` claims the serial gate synchronously,
