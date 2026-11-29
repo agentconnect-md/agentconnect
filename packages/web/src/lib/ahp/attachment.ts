@@ -11,7 +11,11 @@ import {
 } from '@microsoft/agent-host-protocol'
 import { AhpClient, type AhpTransport, type Subscription } from '@microsoft/agent-host-protocol/client'
 import { WebSocketTransport } from '@microsoft/agent-host-protocol/ws'
-import { AHP_WEBSOCKET_PROTOCOL, AHP_WEBCHAT_TOKEN_PREFIX } from '@agentconnect.md/protocol/ahp-constants'
+import {
+  AHP_PROTOCOL_VERSIONS,
+  AHP_WEBSOCKET_PROTOCOL,
+  AHP_WEBCHAT_TOKEN_PREFIX
+} from '@agentconnect.md/protocol/ahp-constants'
 import type { McpAppRpc, McpAppRpcResult } from '@agentconnect.md/protocol'
 import { randomUuid } from '@/lib/random-uuid'
 import { WEBCHAT_CONNECT_FAILED } from '@/lib/webchat-stream'
@@ -86,12 +90,14 @@ export class AhpAttachment {
     client.connect()
     const current = () => !this.stopped && generation === this.generation && this.client === client
     try {
-      const initialized = await client.initialize({ clientId: this.clientId, protocolVersions: ['1.0.0'] })
+      const protocolVersions = [...AHP_PROTOCOL_VERSIONS]
+      const initialized = await client.initialize({ clientId: this.clientId, protocolVersions })
       if (!current()) {
         await client.shutdown()
         return
       }
-      if (initialized.protocolVersion !== '1.0.0') throw new Error('The conversation uses an unsupported version.')
+      if (!protocolVersions.includes(initialized.protocolVersion))
+        throw new Error('The conversation uses an unsupported version.')
       this.setView({ extensions: initialized._meta })
       if (!sessionUri) {
         const catalog = await client.request('listSessions', { channel: 'ahp-root://' })

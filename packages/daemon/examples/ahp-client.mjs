@@ -69,7 +69,8 @@ async function run() {
     client = new AhpClient(WebSocketTransport.fromSocket(socket), { requestTimeoutMs: 10_000 })
     client.connect()
     const clientId = randomUUID()
-    const initialized = await client.initialize({ clientId, protocolVersions: ['1.0.0'], initialSubscriptions: [root] })
+    const protocolVersions = ['1.1.0', '1.0.0']
+    const initialized = await client.initialize({ clientId, protocolVersions, initialSubscriptions: [root] })
     const provider = initialized.snapshots?.find((snapshot) => snapshot.resource === root)?.state.agents?.[0]?.provider
     if (!provider) throw new Error('Agent unavailable')
     let session = values.session
