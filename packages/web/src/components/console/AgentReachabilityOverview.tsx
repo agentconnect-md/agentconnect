@@ -4,206 +4,99 @@ import Link from 'next/link'
 import { useEffect, useMemo, useState } from 'react'
 import { useTranslations } from 'next-intl'
 import type { Agent, DaemonRow } from '@/lib/data'
-import { agentLabel, effectiveAgentStatus, status } from '@/lib/data'
-import {
-  buildAgentReachabilityGraph,
-  reachabilityNeighborhood,
-  type AgentReachabilityGraph
-} from '@/lib/agent-reachability'
+import { agentLabel, effectiveAgentStatus, modelLabel, runtimeLabel, status } from '@/lib/data'
+import { buildAgentReachabilityGraph, connectedAgentIds, reachabilityTrace } from '@/lib/agent-reachability'
 import { useOrgs } from '@/lib/org-context'
 import { AgentIconView, LoadingState } from '@/components/marks'
+import type { AgentSummary } from '@/components/console/reachability/AgentFacts'
+import { AgentSearch } from '@/components/console/reachability/AgentSearch'
+import { layoutGraph } from '@/components/console/reachability/layout'
+import { ReachabilityCanvas } from '@/components/console/reachability/ReachabilityCanvas'
+import { ReachabilityInspector } from '@/components/console/reachability/ReachabilityInspector'
 
-const NODE_WIDTH = 196
-const NODE_HEIGHT = 66
-const NODE_GAP = 18
-const COMPONENT_GAP = 42
-const LAYER_GAP = 124
-const COLUMN_GAP = 72
-const GRAPH_PADDING = 36
-
-interface PositionedNode {
-  agentId: string
-  x: number
-  y: number
+export interface AgentPlacementText {
+  runtime: string
+  model: string
+  daemon: string
 }
 
-interface ReachabilityLayout {
-  width: number
-  height: number
-  nodes: Map<string, PositionedNode>
-}
-
-interface LayerPlan {
-  components: AgentReachabilityGraph['components']
-  columns: string[][]
-  width: number
-  height: number
-}
-
-/**
- * A single-column layer keeps the original stacked look (with component gaps);
- * a crowded layer wraps into balanced sub-columns so shallow-but-wide
- * topologies (many roots, one large mutual group) grow sideways rather than
- * into one tall column.
- */
-function planLayer(components: AgentReachabilityGraph['components']): LayerPlan {
-  const agentIds = components.flatMap((component) => component.agentIds)
-  const rowCap = Math.max(3, Math.ceil(Math.sqrt(agentIds.length * 1.2)))
-  const columnCount = Math.ceil(agentIds.length / rowCap)
-
-  if (columnCount <= 1) {
-    const height = components.reduce(
-      (total, component, index) =>
-        total +
-        component.agentIds.length * NODE_HEIGHT +
-        Math.max(0, component.agentIds.length - 1) * NODE_GAP +
-        (index === 0 ? 0 : COMPONENT_GAP),
-      0
-    )
-    return { components, columns: [agentIds], width: NODE_WIDTH, height }
-  }
-
-  const rows = Math.ceil(agentIds.length / columnCount)
-  const columns: string[][] = []
-  for (let index = 0; index < agentIds.length; index += rows) {
-    columns.push(agentIds.slice(index, index + rows))
-  }
-  return {
-    components,
-    columns,
-    width: columnCount * NODE_WIDTH + (columnCount - 1) * COLUMN_GAP,
-    height: rows * NODE_HEIGHT + (rows - 1) * NODE_GAP
-  }
-}
-
-export function layoutGraph(graph: AgentReachabilityGraph): ReachabilityLayout {
-  const layers = new Map<number, typeof graph.components>()
-  for (const component of graph.components) {
-    const layer = layers.get(component.layer) ?? []
-    layer.push(component)
-    layers.set(component.layer, layer)
-  }
-
-  const orderedLayers = [...layers.keys()].sort((a, b) => a - b)
-  const plans = orderedLayers.map((layer) => planLayer(layers.get(layer)!))
-  const contentHeight = Math.max(248, ...plans.map((plan) => plan.height))
-  const nodes = new Map<string, PositionedNode>()
-
-  let x = GRAPH_PADDING
-  for (const plan of plans) {
-    const yTop = GRAPH_PADDING + (contentHeight - plan.height) / 2
-    if (plan.columns.length === 1) {
-      let y = yTop
-      for (const component of plan.components) {
-        for (const agentId of component.agentIds) {
-          nodes.set(agentId, { agentId, x, y })
-          y += NODE_HEIGHT + NODE_GAP
-        }
-        y += COMPONENT_GAP - NODE_GAP
-      }
-    } else {
-      plan.columns.forEach((column, columnIndex) => {
-        column.forEach((agentId, rowIndex) => {
-          nodes.set(agentId, {
-            agentId,
-            x: x + columnIndex * (NODE_WIDTH + COLUMN_GAP),
-            y: yTop + rowIndex * (NODE_HEIGHT + NODE_GAP)
-          })
-        })
-      })
-    }
-    x += plan.width + LAYER_GAP
-  }
-
-  return {
-    width: Math.max(680, x - LAYER_GAP + GRAPH_PADDING),
-    height: contentHeight + GRAPH_PADDING * 2,
-    nodes
-  }
-}
-
-function edgePath(source: PositionedNode, target: PositionedNode): string {
-  const startY = source.y + NODE_HEIGHT / 2
-  const endY = target.y + NODE_HEIGHT / 2
-
-  if (source.x === target.x) {
-    const sourceAbove = source.y < target.y
-    const startX = sourceAbove ? source.x + NODE_WIDTH : source.x
-    const endX = startX
-    const bendX = sourceAbove ? startX + 48 : startX - 48
-    return `M ${startX} ${startY} C ${bendX} ${startY}, ${bendX} ${endY}, ${endX} ${endY}`
-  }
-
-  if (source.x < target.x) {
-    const startX = source.x + NODE_WIDTH
-    const endX = target.x
-    const curve = Math.max(48, (endX - startX) / 2)
-    // A gap wider than a node means the edge skips over a column — bow it
-    // upward so it skims between rows instead of crossing the nodes.
-    const bow = endX - startX > NODE_WIDTH ? -56 : 0
-    return `M ${startX} ${startY} C ${startX + curve} ${startY + bow}, ${endX - curve} ${endY + bow}, ${endX} ${endY}`
-  }
-
-  // Backward edge (a cycle member placed in an earlier column): leave the
-  // source's left edge and enter the target's right edge so the curve stays in
-  // the gutters, bowing downward when it skips over a column.
-  const startX = source.x
-  const endX = target.x + NODE_WIDTH
-  const curve = Math.max(48, (startX - endX) / 2)
-  const bow = startX - endX > NODE_WIDTH ? 56 : 0
-  return `M ${startX} ${startY} C ${startX - curve} ${startY + bow}, ${endX + curve} ${endY + bow}, ${endX} ${endY}`
-}
+const UNCONNECTED_PREVIEW = 12
+const UNCONNECTED_PREVIEW_COMPACT = 6
 
 export function AgentReachabilityOverview({
   agents,
   daemons,
   loading,
-  compact = false
+  compact = false,
+  describeAgent
 }: {
   agents: Agent[]
   daemons: DaemonRow[]
   loading: boolean
   compact?: boolean
+  describeAgent?: (agent: Agent) => AgentPlacementText
 }) {
   const t = useTranslations('Agents.reachability')
+  const tAgents = useTranslations('Agents')
   const { orgPath } = useOrgs()
-  const [focusAgentId, setFocusAgentId] = useState('')
-  const [focusCycleComponentId, setFocusCycleComponentId] = useState<number | null>(null)
+  const [selectedAgentId, setSelectedAgentId] = useState('')
+  const [showAllUnconnected, setShowAllUnconnected] = useState(false)
+  const [expanded, setExpanded] = useState(false)
   const graph = useMemo(() => buildAgentReachabilityGraph(agents), [agents])
   const layout = useMemo(() => layoutGraph(graph), [graph])
+  const connected = useMemo(() => connectedAgentIds(graph), [graph])
   const agentById = useMemo(() => new Map(agents.map((agent) => [agent.id, agent])), [agents])
   const orderedAgents = useMemo(() => [...agents].sort((a, b) => agentLabel(a).localeCompare(agentLabel(b))), [agents])
-  const cycleComponents = useMemo(() => graph.components.filter((component) => component.cyclic), [graph.components])
-
-  useEffect(() => {
-    if (focusAgentId && !agentById.has(focusAgentId)) setFocusAgentId('')
-  }, [agentById, focusAgentId])
-
-  useEffect(() => {
-    if (
-      focusCycleComponentId !== null &&
-      !cycleComponents.some((component) => component.id === focusCycleComponentId)
-    ) {
-      setFocusCycleComponentId(null)
-    }
-  }, [cycleComponents, focusCycleComponentId])
-
-  const neighborhood = useMemo(
-    () => (focusAgentId ? reachabilityNeighborhood(graph, focusAgentId) : null),
-    [focusAgentId, graph]
+  const connectedAgents = useMemo(
+    () => orderedAgents.filter((agent) => connected.has(agent.id)),
+    [connected, orderedAgents]
   )
-  const relatedAgentIds = useMemo(() => {
-    if (!focusAgentId || !neighborhood) return null
-    return new Set([focusAgentId, ...neighborhood.upstreamAgentIds, ...neighborhood.downstreamAgentIds])
-  }, [focusAgentId, neighborhood])
-  const focusedCycleAgentIds = useMemo(() => {
-    if (focusCycleComponentId === null) return null
-    const component = cycleComponents.find((candidate) => candidate.id === focusCycleComponentId)
-    return component ? new Set(component.agentIds) : null
-  }, [cycleComponents, focusCycleComponentId])
-  const highlightedAgentIds = relatedAgentIds ?? focusedCycleAgentIds
-  const cycleCount = cycleComponents.length
-  const rootCount = graph.agentIds.filter((agentId) => graph.incomingByAgentId.get(agentId)?.length === 0).length
+  const unconnectedAgents = useMemo(
+    () => orderedAgents.filter((agent) => !connected.has(agent.id)),
+    [connected, orderedAgents]
+  )
+
+  const summaries = useMemo(() => {
+    const statusLabels: Record<string, string> = {
+      online: tAgents('status.online'),
+      offline: tAgents('status.offline'),
+      paused: tAgents('status.paused'),
+      upgrading: tAgents('status.upgrading'),
+      restarting: tAgents('status.restarting')
+    }
+    return new Map(
+      agents.map((agent): [string, AgentSummary] => {
+        const owningDaemon = daemons.find((daemon) => daemon.daemonId === agent.daemon)
+        const statusKey = effectiveAgentStatus(agent, owningDaemon)
+        const placement = describeAgent?.(agent) ?? {
+          runtime: runtimeLabel(agent.runtime),
+          model: modelLabel(agent.model),
+          daemon: owningDaemon?.name ?? agent.daemonName ?? '—'
+        }
+        return [
+          agent.id,
+          {
+            ...placement,
+            label: agentLabel(agent),
+            statusDot: status(statusKey).dot,
+            statusLabel: statusLabels[statusKey] ?? statusKey
+          }
+        ]
+      })
+    )
+  }, [agents, daemons, describeAgent, tAgents])
+
+  // A selection only means something for an agent that is still on the graph.
+  useEffect(() => {
+    if (selectedAgentId && !connected.has(selectedAgentId)) setSelectedAgentId('')
+  }, [connected, selectedAgentId])
+
+  const selectedAgent = selectedAgentId ? agentById.get(selectedAgentId) : undefined
+  const selectedSummary = selectedAgentId ? summaries.get(selectedAgentId) : undefined
+  const trace = useMemo(
+    () => (selectedAgentId && connected.has(selectedAgentId) ? reachabilityTrace(graph, selectedAgentId, 'all') : null),
+    [connected, graph, selectedAgentId]
+  )
 
   if (loading && agents.length === 0) {
     return (
@@ -230,208 +123,95 @@ export function AgentReachabilityOverview({
     )
   }
 
+  const unconnectedPreview = compact ? UNCONNECTED_PREVIEW_COMPACT : UNCONNECTED_PREVIEW
+  const shownUnconnected = showAllUnconnected ? unconnectedAgents : unconnectedAgents.slice(0, unconnectedPreview)
+
   return (
     <div className={compact ? 'mx-4 pb-6' : ''}>
-      <div className="mb-[14px] grid grid-cols-2 gap-3 desktop:grid-cols-4 desktop:gap-[14px]">
-        {[
-          { label: t('visibleAgents'), value: agents.length },
-          { label: t('directPaths'), value: graph.edges.length },
-          { label: t('rootAgents'), value: rootCount },
-          { label: t('cycleGroups'), value: cycleCount }
-        ].map((metric) => (
-          <div key={metric.label} className="card stat">
-            <div className="statlbl">{metric.label}</div>
-            <div className="statval">{metric.value}</div>
-          </div>
-        ))}
-      </div>
-
       <div className="card overflow-hidden">
-        <div className="flex flex-col gap-3 border-b border-(--border-subtle) px-4 py-3 desktop:flex-row desktop:items-center desktop:justify-between">
-          <div className="min-w-0">
-            <div className="font-sans text-[14px] font-semibold leading-normal text-(--text-primary)">
-              {t('configuredTopology')}
-            </div>
-            <div className="mt-1 font-sans text-[12px] font-normal leading-[1.45] text-(--text-tertiary)">
-              {t('directCallPaths')}
-            </div>
-          </div>
-          <label className="flex flex-none items-center gap-2">
-            <span className="font-sans text-[12px] font-medium leading-normal text-(--text-secondary)">
-              {t('focus')}
-            </span>
-            <select
-              value={focusAgentId}
-              onChange={(event) => {
-                setFocusAgentId(event.target.value)
-                setFocusCycleComponentId(null)
-              }}
-              className="h-8 min-w-[180px] rounded-md border border-(--border-subtle) bg-(--surface-card) px-2 font-sans text-[12.5px] font-medium leading-normal text-(--text-primary) outline-none focus:border-(--border-default) focus:shadow-(--focus-shadow)"
+        <div className={expanded ? 'fixed inset-0 z-[100] flex flex-col bg-(--surface-card)' : 'relative'}>
+          {connected.size > 0 && (
+            <div
+              className={
+                expanded
+                  ? 'flex flex-none items-center gap-3 border-b border-(--border-subtle) px-3 pt-[max(10px,env(safe-area-inset-top))] pb-[10px]'
+                  : 'flex flex-none items-center gap-3 border-b border-(--border-subtle) px-3 py-[10px]'
+              }
             >
-              <option value="">{t('allAgents')}</option>
-              {orderedAgents.map((agent) => (
-                <option key={agent.id} value={agent.id}>
-                  {agentLabel(agent)}
-                </option>
-              ))}
-            </select>
-          </label>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-x-5 gap-y-2 border-b border-(--border-subtle) bg-(--surface-sunken) px-4 py-2 font-sans text-[11.5px] font-normal leading-normal text-(--text-tertiary)">
-          <span className="flex items-center gap-[6px]">
-            <span className="h-px w-7 bg-(--text-tertiary)" />
-            {t('directCallPath')}
-          </span>
-        </div>
-
-        <div className="overflow-auto bg-(--surface-app)">
-          <div className="relative mx-auto" style={{ width: layout.width, height: layout.height }}>
-            <svg
-              aria-hidden="true"
-              className="absolute inset-0"
-              width={layout.width}
-              height={layout.height}
-              viewBox={`0 0 ${layout.width} ${layout.height}`}
-            >
-              <defs>
-                <marker
-                  id="reachability-arrow"
-                  viewBox="0 0 10 10"
-                  refX="8"
-                  refY="5"
-                  markerWidth="7"
-                  markerHeight="7"
-                  orient="auto-start-reverse"
-                >
-                  <path d="M 0 0 L 10 5 L 0 10 z" fill="var(--text-tertiary)" />
-                </marker>
-                <marker
-                  id="reachability-arrow-active"
-                  viewBox="0 0 10 10"
-                  refX="8"
-                  refY="5"
-                  markerWidth="7"
-                  markerHeight="7"
-                  orient="auto-start-reverse"
-                >
-                  <path d="M 0 0 L 10 5 L 0 10 z" fill="var(--brand)" />
-                </marker>
-              </defs>
-              {graph.edges.map((edge) => {
-                const source = layout.nodes.get(edge.fromAgentId)!
-                const target = layout.nodes.get(edge.toAgentId)!
-                const active = highlightedAgentIds?.has(edge.fromAgentId) && highlightedAgentIds.has(edge.toAgentId)
-                const dimmed = highlightedAgentIds !== null && !active
-                return (
-                  <path
-                    key={`${edge.fromAgentId}:${edge.toAgentId}`}
-                    d={edgePath(source, target)}
-                    fill="none"
-                    stroke={active ? 'var(--brand)' : 'var(--text-tertiary)'}
-                    strokeWidth={active ? 1.8 : 1.25}
-                    strokeOpacity={dimmed ? 0.14 : active ? 0.9 : 0.48}
-                    markerEnd={active ? 'url(#reachability-arrow-active)' : 'url(#reachability-arrow)'}
-                  />
-                )
-              })}
-            </svg>
-
-            {graph.agentIds.map((agentId) => {
-              const agent = agentById.get(agentId)!
-              const node = layout.nodes.get(agentId)!
-              const owningDaemon = daemons.find((daemon) => daemon.daemonId === agent.daemon)
-              const agentStatus = status(effectiveAgentStatus(agent, owningDaemon))
-              const isFocus = focusAgentId === agentId
-              const isFocusedCycleMember = focusedCycleAgentIds?.has(agentId) ?? false
-              const dimmed = highlightedAgentIds !== null && !highlightedAgentIds.has(agentId)
-              const incoming = graph.incomingByAgentId.get(agentId)?.length ?? 0
-              const outgoing = graph.outgoingByAgentId.get(agentId)?.length ?? 0
-              return (
-                <Link
-                  key={agentId}
-                  href={orgPath(`/agents/${agentId}`)}
-                  aria-label={t('openAgentAria', { agent: agentLabel(agent), incoming, outgoing })}
-                  title={t('openAgentDetails')}
-                  className={`${
-                    isFocus || isFocusedCycleMember
-                      ? 'absolute flex items-center gap-[10px] rounded-md border border-(--border-strong) bg-(--surface-hover) px-3 py-[9px] no-underline shadow-(--shadow-xs)'
-                      : 'absolute flex items-center gap-[10px] rounded-md border border-(--border-subtle) bg-(--surface-card) px-3 py-[9px] no-underline shadow-(--shadow-xs)'
-                  } ${dimmed ? 'opacity-30' : 'opacity-100'}`}
-                  style={{
-                    left: node.x,
-                    top: node.y,
-                    width: NODE_WIDTH,
-                    height: NODE_HEIGHT
-                  }}
-                >
-                  <span className="relative flex h-9 w-9 flex-none items-center justify-center rounded-sm border border-(--border-subtle) bg-(--surface-sunken) [&>svg]:h-full [&>svg]:w-full">
-                    <AgentIconView icon={agent.icon} runtime={agent.runtime} size={36} />
-                    <span
-                      className="absolute -right-[3px] -bottom-[3px] h-[10px] w-[10px] rounded-full border-2 border-(--surface-card)"
-                      style={{ background: agentStatus.dot }}
-                    />
-                  </span>
-                  <span className="flex min-w-0 flex-1 flex-col gap-[3px]">
-                    <span className="truncate font-sans text-[13px] font-semibold leading-normal text-(--text-primary)">
-                      {agentLabel(agent)}
-                    </span>
-                    <span className="font-mono text-[10.5px] font-normal leading-normal text-(--text-tertiary)">
-                      {t('pathsSummary', { incoming, outgoing })}
-                    </span>
-                  </span>
-                </Link>
-              )
-            })}
-          </div>
-        </div>
-
-        <div className="flex flex-col gap-[10px] border-t border-(--border-subtle) px-4 py-3 desktop:flex-row desktop:items-center desktop:justify-between">
-          {cycleCount > 0 ? (
-            <>
-              <div className="min-w-0">
-                <div className="font-sans text-[12px] font-semibold leading-normal text-(--text-secondary)">
-                  {t('mutualReachability', { count: cycleCount })}
-                </div>
-                <div className="mt-1 font-sans text-[11.5px] font-normal leading-[1.45] text-(--text-tertiary)">
-                  {t('selectGroupHint')}
-                </div>
-              </div>
-              <div className="flex flex-wrap gap-2" role="group" aria-label={t('mutualReachabilityGroups')}>
-                {cycleComponents.map((component, index) => {
-                  const selected = focusCycleComponentId === component.id
-                  const names = component.agentIds.map((agentId) => agentLabel(agentById.get(agentId)!)).join(' · ')
-                  return (
-                    <button
-                      key={component.id}
-                      type="button"
-                      aria-pressed={selected}
-                      title={names}
-                      onClick={() => {
-                        setFocusAgentId('')
-                        setFocusCycleComponentId((current) => (current === component.id ? null : component.id))
-                      }}
-                      className={
-                        selected
-                          ? 'flex max-w-[280px] items-center gap-[6px] rounded-full border border-(--border-strong) bg-(--surface-hover) px-[10px] py-[6px] text-left text-(--text-primary)'
-                          : 'flex max-w-[280px] items-center gap-[6px] rounded-full border border-(--border-subtle) bg-(--surface-card) px-[10px] py-[6px] text-left text-(--text-secondary) hover:border-(--border-strong) hover:bg-(--surface-hover)'
-                      }
-                    >
-                      <span className="flex-none font-mono text-[10px] font-semibold leading-normal">
-                        {t('groupNumber', { number: index + 1 })}
-                      </span>
-                      <span className="truncate font-sans text-[11px] font-normal leading-normal">{names}</span>
-                    </button>
-                  )
-                })}
-              </div>
-            </>
-          ) : (
-            <div className="font-sans text-[12px] font-normal leading-[1.45] text-(--text-tertiary)">
-              {t('noMutualGroups')}
+              <AgentSearch agents={connectedAgents} onPick={setSelectedAgentId} />
+              <span className="ml-auto flex-none font-mono text-[11px] font-normal leading-normal text-(--text-tertiary) max-desktop:hidden">
+                {t('summary', { agents: connected.size, paths: graph.edges.length })}
+              </span>
             </div>
           )}
+          <div className={expanded ? 'relative min-h-0 flex-1' : 'relative'}>
+            <ReachabilityCanvas
+              graph={graph}
+              layout={layout}
+              agentById={agentById}
+              summaries={summaries}
+              selectedAgentId={selectedAgentId}
+              trace={trace}
+              inspector={!selectedAgent ? 'none' : compact ? 'sheet' : 'side'}
+              compact={compact}
+              expanded={expanded}
+              onToggleExpanded={() => setExpanded((current) => !current)}
+              onSelect={setSelectedAgentId}
+            />
+            {selectedAgent && selectedSummary && (
+              <ReachabilityInspector
+                agent={selectedAgent}
+                summary={selectedSummary}
+                graph={graph}
+                agentById={agentById}
+                summaries={summaries}
+                href={orgPath(`/agents/${selectedAgent.id}`)}
+                compact={compact}
+                onSelect={setSelectedAgentId}
+                onClose={() => setSelectedAgentId('')}
+              />
+            )}
+          </div>
         </div>
+
+        {unconnectedAgents.length > 0 && (
+          <div className="flex flex-col gap-[10px] border-t border-(--border-subtle) px-4 py-3">
+            <div className="flex items-center justify-between gap-3">
+              <div className="font-sans text-[12px] font-semibold leading-normal text-(--text-secondary)">
+                {t('unconnectedTitle', { count: unconnectedAgents.length })}
+              </div>
+              {unconnectedAgents.length > unconnectedPreview && (
+                <button
+                  type="button"
+                  className="lnk text-[12px] font-medium text-(--text-secondary)"
+                  aria-expanded={showAllUnconnected}
+                  onClick={() => setShowAllUnconnected((current) => !current)}
+                >
+                  {showAllUnconnected ? t('showFewer') : t('showAll')}
+                </button>
+              )}
+            </div>
+            <div className="flex flex-wrap gap-2">
+              {shownUnconnected.map((agent) => (
+                <Link
+                  key={agent.id}
+                  href={orgPath(`/agents/${agent.id}`)}
+                  data-unconnected-agent={agent.id}
+                  className="chip flex max-w-[220px] items-center gap-[7px] py-1 pr-[10px] pl-1 text-(--text-primary) no-underline"
+                >
+                  <span className="flex h-5 w-5 flex-none items-center justify-center overflow-hidden rounded-full [&>svg]:h-full [&>svg]:w-full">
+                    <AgentIconView icon={agent.icon} runtime={agent.runtime} size={20} />
+                  </span>
+                  <span className="truncate">{agentLabel(agent)}</span>
+                  <span
+                    className="h-[7px] w-[7px] flex-none rounded-full"
+                    style={{ background: summaries.get(agent.id)?.statusDot }}
+                  />
+                </Link>
+              ))}
+            </div>
+          </div>
+        )}
       </div>
     </div>
   )

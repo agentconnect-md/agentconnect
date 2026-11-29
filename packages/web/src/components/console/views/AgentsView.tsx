@@ -246,6 +246,11 @@ export default function AgentsView() {
   if (holdForOnboarding) return <LoadingState fill />
 
   if (view === 'topology') {
+    const describeAgent = (agent: Agent) => ({
+      runtime: runtimeLabel(agent.runtime, acpRuntime(acpRegistry, agent.runtime)?.name),
+      model: agentModelDisplay(agentCapabilitySource(agent, daemons, memberSets), agent.runtime, agent.model),
+      daemon: daemonName(agent)
+    })
     if (isMobile) {
       return (
         <div className="pb-24">
@@ -265,7 +270,13 @@ export default function AgentsView() {
               </button>
             ))}
           </div>
-          <AgentReachabilityOverview agents={agents} daemons={daemons} loading={agentsLoading} compact />
+          <AgentReachabilityOverview
+            agents={agents}
+            daemons={daemons}
+            loading={agentsLoading}
+            describeAgent={describeAgent}
+            compact
+          />
         </div>
       )
     }
@@ -293,7 +304,12 @@ export default function AgentsView() {
             {t('addAgent')}
           </Button>
         </div>
-        <AgentReachabilityOverview agents={agents} daemons={daemons} loading={agentsLoading} />
+        <AgentReachabilityOverview
+          agents={agents}
+          daemons={daemons}
+          loading={agentsLoading}
+          describeAgent={describeAgent}
+        />
       </div>
     )
   }
