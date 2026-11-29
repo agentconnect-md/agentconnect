@@ -9,6 +9,7 @@ import { agentHostKey, sessionHostKey, sessionKeyDirName } from '../src/acp/host
 import { Daemon } from '../src/daemon.js'
 import { LONG_IDLE_SKIP_AFTER_TTLS, LONG_IDLE_SKIP_REPORT_INTERVAL_MS } from '../src/daemon/constants.js'
 import { buildCpClientDeps } from '../src/cp/cp-client-deps.js'
+import { executeTool } from '../src/mcp/ops.js'
 import { ExecutorPlane } from '../src/execution/executor-plane.js'
 import { TaskViolationError } from '../src/cp/task-reader.js'
 import { configFilesDir } from '../src/shim/config-file-env.js'
@@ -592,7 +593,7 @@ describe('Daemon session lifecycle (#118)', () => {
           reason: 'escape'
         })
 
-        // The publish tool walks the same fenced area on the pod, and a fetch replaces one outputs directory there (artifacts.md §5.3, §7.1).
+        // The publish tool walks the same fenced area on the pod, and a fetch lands in an outputs directory of its own there (artifacts.md §5.3, §7.1).
         pod.dirs.add(`${outputs}/site`)
         pod.files.set(`${outputs}/site/index.html`, '<p>hi</p>')
         pod.files.set(`${outputs}/site/app.js`, 'x')
@@ -604,9 +605,9 @@ describe('Daemon session lifecycle (#118)', () => {
         expect(await single.tree.read('', 1000)).toEqual({ bytes: png })
         expect(await artifacts.source(ctx, 'files:outputs/../home/x')).toEqual({ ok: false, reason: 'escape' })
         expect(
-          await artifacts.writeOutputs(ctx, 'report-0f8fad5b', (put: any) => put('img/a.svg', Buffer.from('<svg/>')))
-        ).toEqual({ ok: true, path: `${outputs}/report-0f8fad5b`, name: 'files:outputs/report-0f8fad5b' })
-        expect(String(pod.files.get(`${outputs}/report-0f8fad5b/img/a.svg`))).toBe('<svg/>')
+          await artifacts.writeOutputs(ctx, 'report-0f8fad5b-r1', (put: any) => put('img/a.svg', Buffer.from('<svg/>')))
+        ).toEqual({ ok: true, path: `${outputs}/report-0f8fad5b-r1`, name: 'files:outputs/report-0f8fad5b-r1' })
+        expect(String(pod.files.get(`${outputs}/report-0f8fad5b-r1/img/a.svg`))).toBe('<svg/>')
 
         // No pod of the agent bound: both refuse rather than fall back to this member's own disk.
         bound = false
@@ -3493,6 +3494,43 @@ describe('Daemon idle sweep — background-task lease', () => {
       const woken = JSON.stringify((host.prompt as any).mock.calls[1])
       expect(woken).toContain('nothing you said')
       expect(woken).toContain('t2')
+      await daemon.stop()
+    })
+
+    // The gate refuses a drain cycle's daemon tools (no turn is running), so a covered settle still wakes to redo them.
+    it('still wakes after a delivered narration when the drain had a daemon tool refused', async () => {
+      const clock = new FakeClock()
+      const { daemon, host, conn } = await bootWithTurn(clock, {
+        agentIdleTimeoutMs: 10_000_000,
+        idleSweepMs: 10_000_000
+      })
+      await (daemon as any).store.setOutputModeOverride(KEY, 'low')
+      const ctx = { agentId: 'bot-a', platform: 'slack', channel: 'C1', thread: 'T1', transportScope: TRANSPORT_SCOPE }
+      const call = () => executeTool(ctx as any, 'sendMessage', {}, (daemon as any).mcp.deps)
+      await (daemon as any).onSdkLifecycle('bot-a', 'acp-1', evt('task_started', { task_id: 't1' }))
+      await expect(call()).rejects.toThrow(/this agent turn has been stopped/)
+      expect((daemon as any).sdkLease.get(LEASE_KEY)?.drainRefusedTools).toBeUndefined() // not a drain cycle yet
+      await (daemon as any).onSdkLifecycle('bot-a', 'acp-1', evt('task_notification', { task_id: 't1' }))
+      await (daemon as any).onSdkLifecycle('bot-a', 'acp-1', evt('session_state_changed', { state: 'running' }))
+      await expect(call()).rejects.toThrow(/this agent turn has been stopped/)
+      await expect(call()).rejects.toThrow(/this agent turn has been stopped/)
+      // A runtime that asks first is cancelled at the permission step instead, which counts the same.
+      const asked = await (daemon as any).permissions.onAcpPermission('bot-a', 'acp-1', {
+        sessionId: 'acp-1',
+        toolCall: { toolCallId: 'tc-bash', title: 'Bash' },
+        options: [{ optionId: 'allow', name: 'Allow', kind: 'allow_once' }]
+      })
+      expect(asked).toEqual({ outcome: { outcome: 'cancelled' } })
+      await (daemon as any).onAcpUpdate('bot-a', 'acp-1', chunk('report; the hand-off failed'))
+      clock.advance(10)
+      await (daemon as any).onSdkLifecycle('bot-a', 'acp-1', evt('session_state_changed', { state: 'idle' }))
+      await vi.waitFor(() => expect(conn.postMessage).toHaveBeenCalledTimes(1), WAIT)
+      clock.advance(4000)
+      await vi.waitFor(() => expect(host.prompt).toHaveBeenCalledTimes(2), WAIT)
+      const woken = JSON.stringify((host.prompt as any).mock.calls[1])
+      expect(woken).toContain('only what you wrote about it afterwards was posted')
+      expect(woken).toContain('(sendMessage, Bash) were refused')
+      expect((daemon as any).sdkLease.get(LEASE_KEY)?.drainRefusedTools).toBeUndefined()
       await daemon.stop()
     })
 

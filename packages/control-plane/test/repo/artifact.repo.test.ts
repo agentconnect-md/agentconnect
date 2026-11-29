@@ -1,8 +1,10 @@
 // Artifacts and revisions in PostgreSQL (artifacts.md §4): idempotent publish, revision numbering, and list predicates.
+import { randomUUID } from 'node:crypto'
 import { describe, expect, it } from 'vitest'
 import { prisma } from '../setup.db.js'
 import {
   ArtifactIdempotencyConflictError,
+  ArtifactStaleBaseError,
   PgArtifactRepo,
   decodeArtifactCursor,
   encodeArtifactCursor
@@ -38,6 +40,8 @@ const revision = (key: string, patch: Partial<NewArtifactRevision> = {}): NewArt
   producedInSessionId: 'session-1',
   initiatedBy: 'user:alice',
   idempotencyKey: key,
+  baseRevision: null,
+  uploadsSignedAt: new Date(),
   ...patch
 })
 
@@ -62,7 +66,7 @@ describe('PgArtifactRepo (real Postgres)', () => {
     const repo = new PgArtifactRepo(prisma)
     const first = await repo.create(fresh(), revision('k1'))
     expect(first.replayed).toBe(false)
-    expect(first.artifact.latestRevision).toBe(0)
+    expect(first.artifact).toMatchObject({ latestRevision: 0, producedByAgentId: AGENT })
     expect(first.revision).toMatchObject({
       number: 1,
       state: 'pending',
@@ -74,8 +78,11 @@ describe('PgArtifactRepo (real Postgres)', () => {
     expect(await repo.listVisible(viewer, { limit: 10 })).toEqual([])
 
     const ready = await repo.markReady(ORG, first.artifact.id, 1)
-    expect(ready?.latestRevision).toBe(1)
-    expect(await repo.markReady(ORG, first.artifact.id, 1)).toMatchObject({ latestRevision: 1 })
+    expect(ready).toMatchObject({ state: 'ready', artifact: { latestRevision: 1 } })
+    expect(await repo.markReady(ORG, first.artifact.id, 1)).toMatchObject({
+      state: 'ready',
+      artifact: { latestRevision: 1 }
+    })
     expect((await repo.listVisible(viewer, { limit: 10 })).map((a) => a.id)).toEqual([first.artifact.id])
 
     const retried = await repo.create({ ...fresh(), title: 'ignored' }, revision('k1'))
@@ -119,22 +126,83 @@ describe('PgArtifactRepo (real Postgres)', () => {
     expect(await repo.appendRevision(ORG, '00000000-0000-4000-8000-000000000000', revision('x5'))).toBeNull()
   })
 
-  it('never moves latestRevision back and lists only ready revisions, newest first', async () => {
+  it('makes revisions ready in number order, closing a late replacement and releasing its key', async () => {
     const repo = new PgArtifactRepo(prisma)
     const { artifact } = await repo.create(fresh(), revision('r1'))
     await repo.appendRevision(ORG, artifact.id, revision('r2'))
     await repo.appendRevision(ORG, artifact.id, revision('r3'))
-    await repo.markReady(ORG, artifact.id, 3)
-    expect((await repo.markReady(ORG, artifact.id, 2))?.latestRevision).toBe(3)
+    expect(await repo.markReady(ORG, artifact.id, 3)).toMatchObject({ state: 'ready', artifact: { latestRevision: 3 } })
+    expect(await repo.markReady(ORG, artifact.id, 2)).toMatchObject({
+      state: 'closed',
+      artifact: { latestRevision: 3 }
+    })
+    expect(await repo.markReady(ORG, artifact.id, 2)).toMatchObject({ state: 'closed' })
     expect(await repo.markReady(OTHER_ORG, artifact.id, 1)).toBeNull()
     expect(await repo.markReady(ORG, artifact.id, 9)).toBeNull()
-    expect((await repo.listRevisions(ORG, artifact.id)).map((r) => r.number)).toEqual([3, 2])
+    expect((await repo.listRevisions(ORG, artifact.id)).map((r) => r.number)).toEqual([3])
     expect(await repo.listRevisions(OTHER_ORG, artifact.id)).toEqual([])
+    expect(await repo.getRevision(ORG, artifact.id, 2)).toMatchObject({ state: 'closed', idempotencyKey: null })
     expect((await repo.getRevision(ORG, artifact.id, 1))?.state).toBe('pending')
-    expect((await repo.getRevision(ORG, artifact.id, 2))?.manifest.entry).toBe('index.html')
+    // The released key starts a new revision rather than replaying the closed one.
+    const again = await repo.appendRevision(ORG, artifact.id, revision('r2'))
+    expect(again).toMatchObject({ replayed: false, revision: { number: 4, state: 'pending', idempotencyKey: 'r2' } })
   })
 
-  it('renames, moves only between private and org, and deletes with its revisions', async () => {
+  it('checks a base against the newest ready revision at begin and again at completion', async () => {
+    const repo = new PgArtifactRepo(prisma)
+    const { artifact } = await repo.create(fresh(), revision('b1'))
+    await repo.markReady(ORG, artifact.id, 1)
+    const one = await repo.appendRevision(ORG, artifact.id, revision('b2', { baseRevision: 1 }))
+    const two = await repo.appendRevision(ORG, artifact.id, revision('b3', { baseRevision: 1 }))
+    expect([one?.revision.baseRevision, two?.revision.number]).toEqual([1, 3])
+    expect(await repo.markReady(ORG, artifact.id, 3)).toMatchObject({ state: 'ready', artifact: { latestRevision: 3 } })
+    expect(await repo.markReady(ORG, artifact.id, 2)).toMatchObject({
+      state: 'closed',
+      artifact: { latestRevision: 3 }
+    })
+    const stale = await repo.appendRevision(ORG, artifact.id, revision('b4', { baseRevision: 1 })).catch((e) => e)
+    expect(stale).toBeInstanceOf(ArtifactStaleBaseError)
+    expect(stale).toMatchObject({ latestRevision: 3 })
+    expect(await prisma.artifactRevision.count({ where: { artifactId: artifact.id } })).toBe(3)
+    expect(await repo.appendRevision(ORG, artifact.id, revision('b4', { baseRevision: 3 }))).toMatchObject({
+      revision: { number: 4, baseRevision: 3 }
+    })
+  })
+
+  it('answers a same-key append that raced past the replay lookup from its revision, though its base is now stale', async () => {
+    const { artifact } = await new PgArtifactRepo(prisma).create(fresh(), revision('race1'))
+    await new PgArtifactRepo(prisma).markReady(ORG, artifact.id, 1)
+    const recorded = await new PgArtifactRepo(prisma).appendRevision(
+      ORG,
+      artifact.id,
+      revision('race2', { baseRevision: 1 })
+    )
+    await new PgArtifactRepo(prisma).markReady(ORG, artifact.id, 2)
+    // The first lookup misses, as for a begin that read the key before the other one committed and completed.
+    let hidden = true
+    const revisions = new Proxy(prisma.artifactRevision, {
+      get(target, prop) {
+        if (prop === 'findUnique' && hidden) {
+          hidden = false
+          return async () => null
+        }
+        const value: unknown = Reflect.get(target, prop)
+        return typeof value === 'function' ? value.bind(target) : value
+      }
+    })
+    const db = new Proxy(prisma, {
+      get(target, prop) {
+        if (prop === 'artifactRevision') return revisions
+        const value: unknown = Reflect.get(target, prop)
+        return typeof value === 'function' ? value.bind(target) : value
+      }
+    })
+    const raced = await new PgArtifactRepo(db).appendRevision(ORG, artifact.id, revision('race2', { baseRevision: 1 }))
+    expect(hidden).toBe(false)
+    expect(raced).toMatchObject({ replayed: true, revision: { id: recorded!.revision.id, state: 'ready' } })
+  })
+
+  it('renames and moves only between private and org', async () => {
     const repo = new PgArtifactRepo(prisma)
     const { artifact } = await repo.create(fresh({ ownerIdentity: 'user:alice' }), revision('m1'))
     expect((await repo.rename(ORG, artifact.id, 'Renamed'))?.title).toBe('Renamed')
@@ -145,10 +213,50 @@ describe('PgArtifactRepo (real Postgres)', () => {
       revision('m2')
     )
     expect(await repo.setVisibility(ORG, scoped.artifact.id, 'org')).toBeNull()
-    expect(await repo.delete(OTHER_ORG, artifact.id)).toBe(false)
-    expect(await repo.delete(ORG, artifact.id)).toBe(true)
+  })
+
+  it('deletes the rows at once, recording every revision’s keys until the last sweep drops them', async () => {
+    const repo = new PgArtifactRepo(prisma)
+    const { artifact } = await repo.create(fresh(), revision('d1'))
+    await repo.markReady(ORG, artifact.id, 1)
+    await repo.appendRevision(ORG, artifact.id, revision('d2'))
+    await prisma.artifactShare.create({
+      data: {
+        id: randomUUID(),
+        orgId: ORG,
+        artifactId: artifact.id,
+        revisionNumber: 1,
+        tokenHash: 'f'.repeat(64),
+        displayTail: '…abcdef',
+        audience: 'public',
+        createdByIdentity: 'user:alice'
+      }
+    })
+    const deletedAt = new Date('2026-11-27T10:00:00.000Z')
+    const purgeAfter = new Date('2026-11-27T10:20:00.000Z')
+    expect(await repo.deleteRecording(OTHER_ORG, artifact.id, { deletedAt, purgeAfter })).toBeNull()
+    const recorded = await repo.deleteRecording(ORG, artifact.id, { deletedAt, purgeAfter })
+    expect(recorded).toMatchObject({ id: artifact.id, orgId: ORG, deletedAt, purgeAfter, sweptAt: null })
+    // The pending revision 2 is recorded too, since its PUTs may still land.
+    expect([...recorded!.objectKeys].sort()).toEqual(
+      [1, 2].flatMap((n) => [
+        `src/${ORG}/artifact/${artifact.id}/${n}//app.js`,
+        `src/${ORG}/artifact/${artifact.id}/${n}//index.html`
+      ])
+    )
     expect(await repo.get(ORG, artifact.id)).toBeNull()
     expect(await prisma.artifactRevision.count({ where: { artifactId: artifact.id } })).toBe(0)
+    expect(await prisma.artifactShare.count({ where: { artifactId: artifact.id } })).toBe(0)
+    expect(await repo.deleteRecording(ORG, artifact.id, { deletedAt, purgeAfter })).toBeNull()
+
+    // Due until its first sweep succeeds, then again once purgeAfter has passed.
+    const before = new Date('2026-11-27T10:05:00.000Z')
+    expect((await repo.dueDeletions(before, 10)).map((d) => d.id)).toEqual([artifact.id])
+    await repo.markDeletionSwept(artifact.id, before)
+    expect(await repo.dueDeletions(before, 10)).toEqual([])
+    expect((await repo.dueDeletions(purgeAfter, 10)).map((d) => d.sweptAt)).toEqual([before])
+    await repo.dropDeletion(artifact.id)
+    expect(await repo.dueDeletions(purgeAfter, 10)).toEqual([])
   })
 
   it('refuses an audience whose copied scope does not match its tier', async () => {
@@ -178,7 +286,7 @@ describe('PgArtifactRepo (real Postgres)', () => {
         { ...entry, title: `a${index}`, originSessionId: null },
         revision(`v${index}`)
       )
-      stored.push((await repo.markReady(entry.orgId, artifact.id, 1))!)
+      stored.push((await repo.markReady(entry.orgId, artifact.id, 1))!.artifact)
     }
     const access = (allowed: string[]) => ({
       policies: [{ provider: 'slack', readFenceRev: null }],
@@ -265,7 +373,7 @@ describe('PgArtifactRepo (real Postgres)', () => {
         { ...fresh({ orgId: org }), originSessionId: sessionId },
         revision(key, { producedInSessionId: sessionId })
       )
-      return (await repo.markReady(org, artifact.id, 1))!
+      return (await repo.markReady(org, artifact.id, 1))!.artifact
     }
     const first = await ready('p1', 'session-a')
     const second = await ready('p2', 'session-a')
@@ -306,7 +414,11 @@ describe('PgArtifactRepo (real Postgres)', () => {
     const repo = new PgArtifactRepo(prisma)
     const ready = async (key: string, patch: Partial<ArtifactAudience>, rev: Partial<NewArtifactRevision> = {}) => {
       const { artifact } = await repo.create(fresh(patch), revision(key, rev))
-      return (await repo.markReady(ORG, artifact.id, 1))!
+      // No membership rows exist here, so create drops a `user:` owner (§6.3); set it directly for the filters.
+      if (patch.ownerIdentity) {
+        await prisma.artifact.update({ where: { id: artifact.id }, data: { ownerIdentity: patch.ownerIdentity } })
+      }
+      return (await repo.markReady(ORG, artifact.id, 1))!.artifact
     }
     const alices = await ready('f1', { ownerIdentity: 'user:alice' })
     const scoped = await ready('f2', { visibility: 'external', externalProvider: 'slack', externalScopeId: S1 })

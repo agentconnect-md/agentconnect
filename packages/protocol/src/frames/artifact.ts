@@ -7,11 +7,15 @@ import { TransferNetwork } from './file-transfer.js'
 export const ARTIFACTS_FEATURE = 'artifacts-v1'
 /** This CP also answers `artifact/share` and `artifact/unshare`, and lists active shares (artifacts.md §7.1, §8.3). */
 export const ARTIFACT_SHARES_FEATURE = 'artifact-shares-v1'
+/** This CP also answers `artifact/delete` (artifacts.md §7.1, D13). */
+export const ARTIFACT_DELETE_FEATURE = 'artifact-delete-v1'
+/** This CP checks an update's `baseRevision` or `replace` at begin and completion, refusing a stale one as `stale-base` (artifacts.md §5.6). */
+export const ARTIFACT_BASE_FEATURE = 'artifact-base-v1'
 
-/** Files one revision may hold (artifacts.md §10.2, P4). */
+/** Files one revision may hold (artifacts.md §10.2). */
 export const ARTIFACT_MAX_FILES = 200
-/** Bytes one revision may hold across its files (artifacts.md §10.2, P4). */
-export const ARTIFACT_MAX_BYTES = 50 * 1024 * 1024
+/** Bytes one revision may hold across its files (artifacts.md §10.2). */
+export const ARTIFACT_MAX_BYTES = 200 * 1024 * 1024
 /** UTF-8 bytes of one manifest path, so the whole object key stays inside S3's 1024-byte limit. */
 export const ARTIFACT_PATH_MAX_BYTES = 768
 /** UTF-8 bytes of one path segment, the common filesystem limit. */
@@ -21,6 +25,8 @@ export const ARTIFACT_TITLE_MAX = 200
 export const ARTIFACT_LIST_PAGE_MAX = 25
 /** Active shares one list entry carries at most, newest first. */
 export const ARTIFACT_LIST_SHARES_MAX = 20
+/** Paths one `stale-base` refusal lists at most, across added, changed and removed (artifacts.md §5.6). */
+export const ARTIFACT_STALE_PATHS_MAX = 50
 
 const CONTROL_RE = /[\u0000-\u001f\u007f]/
 const utf8 = new TextEncoder()
@@ -42,6 +48,35 @@ export function artifactPathProblem(path: string): string | undefined {
     if (utf8Bytes(segment) > ARTIFACT_SEGMENT_MAX_BYTES)
       return `a path segment is longer than ${ARTIFACT_SEGMENT_MAX_BYTES} bytes`
   }
+  return undefined
+}
+
+/** Bytes as whole MB when they divide evenly, so a refusal reads `200 MB` rather than a byte count. */
+export function formatArtifactBytes(bytes: number): string {
+  const mb = 1024 * 1024
+  return bytes >= mb && bytes % mb === 0 ? `${bytes / mb} MB` : `${bytes} bytes`
+}
+
+/** A per-revision limit a manifest breaks (§10.2), or undefined; the CP refuses it at begin as `revision-limit`. */
+export function artifactRevisionLimitProblem(manifest: {
+  files: ReadonlyArray<{ bytes: number }>
+}): { rule: 'files' | 'bytes'; limit: number; actual: number; message: string } | undefined {
+  const count = manifest.files.length
+  if (count > ARTIFACT_MAX_FILES)
+    return {
+      rule: 'files',
+      limit: ARTIFACT_MAX_FILES,
+      actual: count,
+      message: `a revision holds at most ${ARTIFACT_MAX_FILES} files, and this one has ${count}`
+    }
+  const total = manifest.files.reduce((sum, file) => sum + file.bytes, 0)
+  if (total > ARTIFACT_MAX_BYTES)
+    return {
+      rule: 'bytes',
+      limit: ARTIFACT_MAX_BYTES,
+      actual: total,
+      message: `a revision holds at most ${formatArtifactBytes(ARTIFACT_MAX_BYTES)}, and this one has ${total} bytes`
+    }
   return undefined
 }
 
@@ -72,22 +107,20 @@ export const ArtifactManifestFile = z.object({
   path: ArtifactPath,
   sha256: ArtifactSha256,
   // An empty file has nothing to sign a checksum PUT for; the daemon leaves it out.
-  bytes: z.number().int().positive().max(ARTIFACT_MAX_BYTES),
+  bytes: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
   mediaType: ArtifactMediaType
 })
 export type ArtifactManifestFile = z.infer<typeof ArtifactManifestFile>
 
-/** One revision's content (artifacts.md §4, §5.4): paths unique after folding, no file inside another, the entry one of them. */
+/** One revision's content (§4, §5.4); the §10.2 limits are `artifactRevisionLimitProblem`, so the CP can refuse them by name. */
 export const ArtifactManifest = z
   .object({
     entry: ArtifactPath,
-    files: z.array(ArtifactManifestFile).min(1).max(ARTIFACT_MAX_FILES)
+    files: z.array(ArtifactManifestFile).min(1)
   })
   .superRefine((manifest, ctx) => {
     const folded = new Map<string, string>()
-    let total = 0
     for (const file of manifest.files) {
-      total += file.bytes
       const key = artifactPathFoldKey(file.path)
       const clash = folded.get(key)
       if (clash !== undefined) {
@@ -105,9 +138,6 @@ export const ArtifactManifest = z
           return
         }
       }
-    }
-    if (total > ARTIFACT_MAX_BYTES) {
-      ctx.addIssue({ code: z.ZodIssueCode.custom, message: `a revision holds at most ${ARTIFACT_MAX_BYTES} bytes` })
     }
     if (!manifest.files.some((file) => file.path === manifest.entry)) {
       ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'the entry must be one of the files', path: ['entry'] })
@@ -176,19 +206,32 @@ export const ArtifactIdempotencyKey = z
   .regex(/^[A-Za-z0-9._:-]+$/)
 
 /** D→C REQ: record a pending revision, a new artifact when `artifactId` is absent, and presign one PUT per file. */
-export const ArtifactPublishBeginReq = z.object({
-  agentId: z.string().uuid(),
-  sessionId: z.string().min(1).max(200),
-  /** Append to this artifact; the agent must have produced its revision 1 and the session must reach it. */
-  artifactId: z.string().uuid().optional(),
-  /** Required to create; an append keeps the artifact's title, which only people rename. */
-  title: ArtifactTitle.optional(),
-  manifest: ArtifactManifest,
-  idempotencyKey: ArtifactIdempotencyKey,
-  network: TransferNetwork,
-  /** Absent for a turn no person or trigger started: the artifact then has no owner. */
-  initiator: ArtifactInitiator.optional()
-})
+export const ArtifactPublishBeginReq = z
+  .object({
+    agentId: z.string().uuid(),
+    sessionId: z.string().min(1).max(200),
+    /** Append to this artifact; the agent must have produced its revision 1 and the session must reach it. */
+    artifactId: z.string().uuid().optional(),
+    /** Required to create; an append keeps the artifact's title, which only people rename. */
+    title: ArtifactTitle.optional(),
+    manifest: ArtifactManifest,
+    idempotencyKey: ArtifactIdempotencyKey,
+    network: TransferNetwork,
+    /** Absent for a turn no person or trigger started: the artifact then has no owner. */
+    initiator: ArtifactInitiator.optional(),
+    /** An update built on this revision, accepted only while it is the latest (§5.6); send only to a CP with `artifact-base-v1`. */
+    baseRevision: z.number().int().positive().optional(),
+    /** An update meant to stand in for the latest, with no base compared; an update with neither is one too, as older daemons send. */
+    replace: z.literal(true).optional()
+  })
+  .superRefine((req, ctx) => {
+    if (req.baseRevision !== undefined && req.replace) {
+      ctx.addIssue({ code: 'custom', message: 'name a base revision or replace, not both', path: ['replace'] })
+    }
+    if (req.artifactId === undefined && (req.baseRevision !== undefined || req.replace)) {
+      ctx.addIssue({ code: 'custom', message: 'a base revision or replace needs an artifactId', path: ['artifactId'] })
+    }
+  })
 export type ArtifactPublishBeginReq = z.infer<typeof ArtifactPublishBeginReq>
 
 /** C→D REP: PUTs for a pending revision, or the ready result a replayed key already reached. */
@@ -214,9 +257,32 @@ export const ArtifactPublishCompleteReq = z.object({
 })
 export type ArtifactPublishCompleteReq = z.infer<typeof ArtifactPublishCompleteReq>
 
-/** C→D REP: the ready revision; a repeated complete answers the same. */
+/** C→D REP: the ready revision; a repeated complete answers the same, and one refused as `stale-base` is refused again. */
 export const ArtifactPublishCompleteOk = ArtifactPublished
 export type ArtifactPublishCompleteOk = z.infer<typeof ArtifactPublishCompleteOk>
+
+/** The `details` of a `stale-base` refusal beside `reason`: the revision that got there first and what changed (§5.6). */
+export const ArtifactStaleBase = z.object({
+  /** The base the publish named; absent for a replacement. */
+  baseRevision: z.number().int().positive().optional(),
+  latest: z.object({
+    revision: z.number().int().positive(),
+    producedByAgentId: z.string().uuid(),
+    producedByAgentName: z.string(),
+    createdAt: z.string().datetime()
+  }),
+  /** Paths between the base's manifest and the latest's; absent for a replacement or a base no longer kept (§10.1). */
+  changes: z
+    .object({
+      added: z.array(ArtifactPath).max(ARTIFACT_STALE_PATHS_MAX),
+      changed: z.array(ArtifactPath).max(ARTIFACT_STALE_PATHS_MAX),
+      removed: z.array(ArtifactPath).max(ARTIFACT_STALE_PATHS_MAX),
+      /** Paths left out past `ARTIFACT_STALE_PATHS_MAX`. */
+      omitted: z.number().int().nonnegative()
+    })
+    .optional()
+})
+export type ArtifactStaleBase = z.infer<typeof ArtifactStaleBase>
 
 /** D→C REQ: presign GETs for one ready revision the session reaches; the latest when `revision` is absent. */
 export const ArtifactFetchReq = z.object({
@@ -336,6 +402,24 @@ export const ArtifactUnshareOk = z.object({
 })
 export type ArtifactUnshareOk = z.infer<typeof ArtifactUnshareOk>
 
+/** D→C REQ: delete an artifact this agent produced and the session reaches, every revision and share, as the turn's member (§7.3). */
+export const ArtifactDeleteReq = z.object({
+  agentId: z.string().uuid(),
+  sessionId: z.string().min(1).max(200),
+  artifactId: z.string().uuid(),
+  /** Whose §6.3 authority the deletion uses; absent, or not resolving to a member, is refused. */
+  initiator: ArtifactInitiator.optional()
+})
+export type ArtifactDeleteReq = z.infer<typeof ArtifactDeleteReq>
+
+/** C→D REP: the artifact is gone from every list, read and share link; its bytes follow (artifacts.md §10.1). */
+export const ArtifactDeleteOk = z.object({
+  artifactId: z.string().uuid(),
+  title: ArtifactTitle,
+  deletedAt: z.string().datetime()
+})
+export type ArtifactDeleteOk = z.infer<typeof ArtifactDeleteOk>
+
 /** `details.reason` of an `error` reply to an artifact frame; a string on the wire so a newer CP's reason still parses. */
 export const ArtifactRefusalReason = z.enum([
   /** The deployment does not offer artifacts: it has no transfer bucket or no content domain (artifacts.md §12). */
@@ -352,6 +436,10 @@ export const ArtifactRefusalReason = z.enum([
   'not-producer',
   /** A file is larger than one transfer may carry. */
   'too-large',
+  /** The revision breaks §10.2's file-count or size limit; `details` carry `rule` (`files` or `bytes`), `limit` and `actual`. */
+  'revision-limit',
+  /** The revision would take the organization past its total; `details` carry `limit`, `used` and `bytes` (§10.2). */
+  'org-limit',
   /** The idempotency key was already used for a different publication. */
   'idempotency-conflict',
   /** A create named no title. */
@@ -364,8 +452,12 @@ export const ArtifactRefusalReason = z.enum([
   'share-forbidden',
   /** The revision is still uploading. */
   'revision-not-ready',
+  /** A newer revision got there first: the base is no longer the latest, or a replacement found a higher one ready; `details` are `ArtifactStaleBase` (§5.6). */
+  'stale-base',
   /** No such share on that artifact. */
-  'share-not-found'
+  'share-not-found',
+  /** The member may not delete it under §6.3: only the artifact's owner or an organization owner may. */
+  'delete-forbidden'
 ])
 export type ArtifactRefusalReason = z.infer<typeof ArtifactRefusalReason>
 

@@ -271,7 +271,7 @@ const client = new AhpClient(
 );
 client.connect();
 try {
-  await client.initialize({ clientId: randomUUID(), protocolVersions: ["1.0.0"] });
+  await client.initialize({ clientId: randomUUID(), protocolVersions: ["1.1.0", "1.0.0"] });
   const sessions = await client.request("listSessions", { channel: "ahp-root://" });
   console.log(sessions.items);
 } finally {

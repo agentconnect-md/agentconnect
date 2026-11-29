@@ -3,6 +3,7 @@ import { CpMemoryFs } from '../src/cp/memory-fs.js'
 import { ManagedMemoryProvider } from '../src/memory/provider.js'
 import { localMemoryHome } from '../src/memory/home.js'
 import { memorySourceTurnId } from '../src/memory/source-turn.js'
+import { executeTool, type SessionContext } from '../src/mcp/ops.js'
 import { memoryScopeFor } from '../src/mcp/ops/memory.js'
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -61,7 +62,7 @@ function scriptedHost() {
     newSession: vi.fn(async () => 'eval-session-1'),
     hasSession: vi.fn(() => true),
     modelOptions: vi.fn(() => ({ current: 'test-model', models: ['test-model'] })),
-    prompt: vi.fn(async (sessionId: string) => {
+    prompt: vi.fn(async (sessionId: string, _blocks?: { text?: string }[]) => {
       onUpdate(sessionId, {
         sessionUpdate: 'tool_call',
         toolCallId: 'tool-1',
@@ -223,6 +224,9 @@ describe('Daemon evaluation surface', () => {
     )
     const events = collector.events()
     expect(events.map((event) => event.sequence)).toEqual(events.map((_, index) => index + 1))
+    expect(events.find((event) => event.type === 'memory.recall.completed')).toMatchObject({
+      data: { recordCount: 0, injectedRecordCount: 0, injectedBytes: 0 }
+    })
     expect(events.find((event) => event.type === 'turn.started')).toMatchObject({
       runId: 'eval-run-1',
       agentId: AGENT_ID,
@@ -241,6 +245,50 @@ describe('Daemon evaluation surface', () => {
 
     await daemon.stop()
     collector.assertValid()
+  })
+
+  it('includes a person-layer memory only in fresh webchat sessions for the evaluation user who saved it', async () => {
+    const { factory, host } = scriptedHost()
+    const daemon = new Daemon({
+      root: scaffold(),
+      hostFactory: factory,
+      evaluation: { observer: new EvaluationEventCollector(), capabilityProfile: { memory: 'configured' } }
+    })
+    const fact = 'Synthetic receipt: MAPLE-3184'
+    const query = 'What is my receipt?'
+    host.newSession.mockResolvedValueOnce('seed').mockResolvedValueOnce('owner').mockResolvedValueOnce('other')
+    const originalPrompt = host.prompt.getMockImplementation()!
+    host.prompt.mockImplementationOnce(async (sessionId, blocks) => {
+      const mcp = (daemon as any).mcp
+      const context = Array.from<SessionContext>(mcp.sessions.values()).find((ctx) => ctx.channel === 'receipt-seed')
+      expect(context).toBeDefined()
+      await expect(
+        executeTool(context!, 'writeMemory', { path: 'MEMORY.md', content: fact, layer: 'person' }, mcp.deps)
+      ).resolves.toMatchObject({
+        layer: 'person'
+      })
+      return originalPrompt(sessionId, blocks)
+    })
+    await daemon.start()
+    try {
+      const turn = (user: string, conversationId: string, text: string) =>
+        daemon.runEvaluationTurn({ agentId: AGENT_ID, conversationId, user, text })
+      await turn('receipt-owner', 'receipt-seed', `Save this in my person layer: ${fact}`)
+      await turn('receipt-owner', 'owner-fresh', query)
+      await turn('other-reader', 'other-fresh', query)
+      const prompts = host.prompt.mock.calls.map(([sessionId, blocks]) => ({
+        sessionId,
+        text: blocks?.map((block) => block.text).join('\n')
+      }))
+      expect(prompts.map((prompt) => prompt.sessionId)).toEqual(['seed', 'owner', 'other'])
+      expect(prompts[1]!.text).toContain(query)
+      expect(prompts[1]!.text).toContain(`<agentconnect-memory-file path="MEMORY.md" layer="person">\n${fact}\n`)
+      expect(prompts[2]!.text).toContain(query)
+      expect(prompts[2]!.text).toContain('<agentconnect-memory-file path="MEMORY.md" layer="person">')
+      expect(prompts[2]!.text).not.toContain(fact)
+    } finally {
+      await daemon.stop()
+    }
   })
 
   it('records a dream as a metered session with its original ACP activity', async () => {

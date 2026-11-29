@@ -11,10 +11,12 @@ import {
   API_AHP_HANDSHAKE_V1_FEATURE,
   API_AHP_IDENTITIES_V1_FEATURE,
   API_AHP_V1_FEATURE,
+  AHP_BASELINE_VERSIONS,
   AHP_GRANT_MAX_AGE_MS,
   AHP_MAX_MESSAGE_BYTES,
   AHP_WEBSOCKET_PROTOCOL,
   AHP_WEBCHAT_TOKEN_PREFIX,
+  negotiateAhpVersion,
   type AhpHandshake,
   type AhpMode,
   type RcVerifyResult,
@@ -493,8 +495,10 @@ export function createAhpServer(app: FastifyInstance, deps: AhpServerDeps) {
           fail(id, INVALID_PARAMS, 'Invalid method parameters')
           return end('invalid_message')
         }
-        if (!parsed.data.protocolVersions.includes('1.0.0')) {
-          fail(id, UNSUPPORTED_VERSION, 'AHP 1.0.0 is required', { supportedVersions: ['1.0.0'] })
+        // The daemon adopts this client without renegotiating, so both sides answer with the same rule.
+        const protocolVersion = negotiateAhpVersion(parsed.data.protocolVersions)
+        if (!protocolVersion) {
+          fail(id, UNSUPPORTED_VERSION, 'AHP 1.x is required', { supportedVersions: AHP_BASELINE_VERSIONS })
           return end('invalid_message')
         }
         // Other initial subscriptions are dropped as unauthorized; the daemon replaces this placeholder agent.
@@ -507,7 +511,7 @@ export function createAhpServer(app: FastifyInstance, deps: AhpServerDeps) {
           protectedResources: [metadata]
         }
         const snapshots = client.root ? [{ resource: ROOT, state: { agents: [agent] }, fromSeq: 0 }] : []
-        return send({ jsonrpc: '2.0', id, result: { protocolVersion: '1.0.0', serverSeq: 0, snapshots } })
+        return send({ jsonrpc: '2.0', id, result: { protocolVersion, serverSeq: 0, snapshots } })
       }
       // Clients that pipeline requests or notifications (VS Code) keep the socket; only the bounds end it.
       if (id === undefined) return

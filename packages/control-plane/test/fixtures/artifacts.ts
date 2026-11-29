@@ -4,7 +4,7 @@ import type { ArtifactInitiator, ArtifactManifest, ArtifactPublishBeginOk } from
 import type { SourceCacheObjectHead } from '@agentconnect.md/object-store'
 import { prisma } from '../setup.db.js'
 import { seedAgent, seedDaemon, seedSessionMeta } from './seed.js'
-import { createArtifactService } from '../../src/artifacts/service.js'
+import { createArtifactService, type ArtifactServiceDeps } from '../../src/artifacts/service.js'
 import { ArtifactShareCodec, ArtifactShareService } from '../../src/artifacts/shares.js'
 import { systemClock } from '../../src/domain/clock.js'
 import { FileTransferConfigSchema } from '../../src/file-transfer/config.js'
@@ -17,7 +17,7 @@ import {
   PgSessionRepo,
   PgUserRepo
 } from '../../src/persistence/index.js'
-import type { AgentRecord, CronRecord, OrgMemberRole } from '../../src/persistence/ports.js'
+import type { AgentRecord, ArtifactRepo, CronRecord, OrgMemberRole } from '../../src/persistence/ports.js'
 import { AgentId, OrgId } from '../../src/domain/ids.js'
 import { DEFAULT_ORG_ID } from '../../prisma/seed.js'
 import { TEST_API_KEY_PEPPER } from '../fakes/build-http.js'
@@ -36,8 +36,16 @@ export const manifestOf = (...files: Array<[string, string, string?]>): Artifact
 })
 
 // A real signer over an in-memory bucket: the test "uploads" a signed PUT by recording its signed length and checksum.
-export function harness(crons: CronRecord[] = []) {
+export function harness(
+  crons: CronRecord[] = [],
+  artifacts: ArtifactRepo = new PgArtifactRepo(prisma),
+  extra: Partial<ArtifactServiceDeps> = {}
+) {
   const objects = new Map<string, SourceCacheObjectHead>()
+  // The service's clock, every DELETE in order, and a switch that makes the bucket refuse them.
+  const clock = { now: T0 }
+  const deletes: string[] = []
+  const bucket = { failDeletes: false }
   const transfer = createFileTransfer({
     config: FileTransferConfigSchema.parse({
       version: 1,
@@ -51,7 +59,11 @@ export function harness(crons: CronRecord[] = []) {
     credentials: { source: 'static', get: async () => ({ accessKeyId: 'AKIDEXAMPLE', secretAccessKey: 'secret' }) },
     objects: {
       head: async (key) => objects.get(key) ?? { exists: false },
-      delete: async (key) => void objects.delete(key),
+      delete: async (key) => {
+        if (bucket.failDeletes) throw new Error('bucket unavailable')
+        deletes.push(key)
+        objects.delete(key)
+      },
       createMultipartUpload: async () => 'mp'
     },
     enabled: () => true,
@@ -59,7 +71,7 @@ export function harness(crons: CronRecord[] = []) {
   })
   const service = createArtifactService({
     transfer,
-    artifacts: new PgArtifactRepo(prisma),
+    artifacts,
     sessions: new PgSessionRepo(prisma),
     users: new PgUserRepo(prisma),
     agents: new PgAgentRepo(prisma),
@@ -73,7 +85,10 @@ export function harness(crons: CronRecord[] = []) {
       clock: systemClock,
       webAppUrl: 'https://console.example.test'
     }),
-    webAppUrl: 'https://console.example.test'
+    webAppUrl: 'https://console.example.test',
+    uploadUrlSeconds: 900,
+    now: () => clock.now,
+    ...extra
   })
   const upload = (ok: ArtifactPublishBeginOk) => {
     if (ok.state !== 'pending') throw new Error('nothing to upload')
@@ -86,7 +101,7 @@ export function harness(crons: CronRecord[] = []) {
       })
     }
   }
-  return { service, objects, upload }
+  return { service, objects, upload, clock, deletes, bucket }
 }
 
 export async function makeUser(sub: string, role: OrgMemberRole): Promise<string> {
@@ -104,7 +119,7 @@ export async function agentAndSession(
   const agentId = await seedAgent(prisma, randomUUID(), { daemonId })
   const sessionId = await newSession(agentId, opts)
   const agent = (await new PgAgentRepo(prisma).get(OrgId(DEFAULT_ORG_ID), AgentId(agentId))) as AgentRecord
-  return { agent, agentId, sessionId }
+  return { agent, agentId, sessionId, daemonId }
 }
 
 export const newSession = (
@@ -121,18 +136,23 @@ export async function publish(
   h: ReturnType<typeof harness>,
   agent: AgentRecord,
   sessionId: string,
-  extra: { artifactId?: string; initiator?: ArtifactInitiator; manifest?: ArtifactManifest } = {}
+  extra: { artifactId?: string; initiator?: ArtifactInitiator; manifest?: ArtifactManifest; daemonId?: string } = {}
 ) {
-  const begun = await h.service.begin(DEFAULT_ORG_ID, agent, {
-    agentId: agent.id,
-    sessionId,
-    title: 'Weekly report',
-    manifest: extra.manifest ?? manifestOf(['index.html', '<p>hi</p>']),
-    idempotencyKey: `key-${randomUUID()}`,
-    network: 'cluster',
-    ...(extra.artifactId ? { artifactId: extra.artifactId } : {}),
-    ...(extra.initiator ? { initiator: extra.initiator } : {})
-  })
+  const begun = await h.service.begin(
+    DEFAULT_ORG_ID,
+    agent,
+    {
+      agentId: agent.id,
+      sessionId,
+      title: 'Weekly report',
+      manifest: extra.manifest ?? manifestOf(['index.html', '<p>hi</p>']),
+      idempotencyKey: `key-${randomUUID()}`,
+      network: 'cluster',
+      ...(extra.artifactId ? { artifactId: extra.artifactId } : {}),
+      ...(extra.initiator ? { initiator: extra.initiator } : {})
+    },
+    extra.daemonId
+  )
   h.upload(begun)
   if (begun.state !== 'pending') throw new Error('expected a pending revision')
   return await h.service.complete(DEFAULT_ORG_ID, {

@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest'
 import {
   ARTIFACT_MAX_BYTES,
   ARTIFACT_MAX_FILES,
+  artifactRevisionLimitProblem,
+  formatArtifactBytes,
   ArtifactManifest,
   ArtifactPublishBeginOk,
   ArtifactListEntry,
@@ -11,6 +13,10 @@ import {
   ArtifactShareReq,
   ArtifactTitle,
   ArtifactUnshareReq,
+  ArtifactDeleteOk,
+  ArtifactDeleteReq,
+  ArtifactStaleBase,
+  ARTIFACT_STALE_PATHS_MAX,
   artifactPathProblem,
   buildEnvelope,
   decodeEnvelope,
@@ -88,14 +94,36 @@ describe('ArtifactManifest', () => {
     expect(ArtifactManifest.safeParse({ entry: 'a', files: [file('a'), file('A/b')] }).success).toBe(false)
   })
 
-  it('bounds the file count and the total size', () => {
+  it('leaves the file count and the total size to the named limit check', () => {
     const many = Array.from({ length: ARTIFACT_MAX_FILES + 1 }, (_, i) => file(`f${i}.txt`))
-    expect(ArtifactManifest.safeParse({ entry: 'f0.txt', files: many }).success).toBe(false)
+    expect(ArtifactManifest.safeParse({ entry: 'f0.txt', files: many }).success).toBe(true)
+    expect(artifactRevisionLimitProblem({ files: many })).toMatchObject({
+      rule: 'files',
+      limit: ARTIFACT_MAX_FILES,
+      actual: ARTIFACT_MAX_FILES + 1,
+      message: `a revision holds at most 200 files, and this one has 201`
+    })
     const atLimit = Array.from({ length: ARTIFACT_MAX_FILES }, (_, i) => file(`f${i}.txt`))
-    expect(ArtifactManifest.safeParse({ entry: 'f0.txt', files: atLimit }).success).toBe(true)
+    expect(artifactRevisionLimitProblem({ files: atLimit })).toBeUndefined()
+  })
+
+  it('holds a revision to 200 MB in total', () => {
+    expect(ARTIFACT_MAX_BYTES).toBe(200 * 1024 * 1024)
     const half = Math.ceil(ARTIFACT_MAX_BYTES / 2) + 1
-    expect(ArtifactManifest.safeParse({ entry: 'a', files: [file('a', half), file('b', half)] }).success).toBe(false)
-    expect(ArtifactManifest.safeParse({ entry: 'a', files: [file('a', ARTIFACT_MAX_BYTES)] }).success).toBe(true)
+    const over = [file('a', half), file('b', half)]
+    expect(ArtifactManifest.safeParse({ entry: 'a', files: over }).success).toBe(true)
+    expect(artifactRevisionLimitProblem({ files: over })).toMatchObject({
+      rule: 'bytes',
+      limit: ARTIFACT_MAX_BYTES,
+      actual: 2 * half,
+      message: `a revision holds at most 200 MB, and this one has ${2 * half} bytes`
+    })
+    expect(artifactRevisionLimitProblem({ files: [file('a', ARTIFACT_MAX_BYTES)] })).toBeUndefined()
+  })
+
+  it('formats whole megabytes and leaves other sizes in bytes', () => {
+    expect(formatArtifactBytes(ARTIFACT_MAX_BYTES)).toBe('200 MB')
+    expect(formatArtifactBytes(1024 * 1024 + 1)).toBe('1048577 bytes')
   })
 
   it('refuses an empty file, an upper-case digest and a media type with parameters', () => {
@@ -119,14 +147,15 @@ describe('artifact frames', () => {
     initiator: { kind: 'console', userId: 'u-1' }
   }
 
-  it('registers the six request/reply pairs', () => {
+  it('registers the seven request/reply pairs', () => {
     for (const type of [
       'artifact/publish/begin',
       'artifact/publish/complete',
       'artifact/fetch',
       'artifact/list',
       'artifact/share',
-      'artifact/unshare'
+      'artifact/unshare',
+      'artifact/delete'
     ]) {
       expect(isFrameType(type)).toBe(true)
       expect(isFrameType(`${type}/ok`)).toBe(true)
@@ -145,6 +174,35 @@ describe('artifact frames', () => {
     expect(ArtifactPublishBeginReq.safeParse({ ...begin, title: '   ' }).success).toBe(false)
     expect(ArtifactTitle.safeParse('line one\nline two').success).toBe(false)
     expect(ArtifactPublishBeginReq.safeParse({ ...begin, idempotencyKey: 'short' }).success).toBe(false)
+  })
+
+  it('carries a base revision or a replace mark on an update, never both and never on a create', () => {
+    const update = { ...begin, title: undefined, artifactId: ARTIFACT }
+    expect(ArtifactPublishBeginReq.safeParse({ ...update, baseRevision: 3 }).success).toBe(true)
+    expect(ArtifactPublishBeginReq.safeParse({ ...update, replace: true }).success).toBe(true)
+    // Neither is what an older daemon sends; the CP treats it as a replacement.
+    expect(ArtifactPublishBeginReq.safeParse(update).success).toBe(true)
+    expect(ArtifactPublishBeginReq.safeParse({ ...update, baseRevision: 3, replace: true }).success).toBe(false)
+    expect(ArtifactPublishBeginReq.safeParse({ ...update, baseRevision: 0 }).success).toBe(false)
+    expect(ArtifactPublishBeginReq.safeParse({ ...update, replace: false }).success).toBe(false)
+    expect(ArtifactPublishBeginReq.safeParse({ ...begin, baseRevision: 1 }).success).toBe(false)
+    expect(ArtifactPublishBeginReq.safeParse({ ...begin, replace: true }).success).toBe(false)
+  })
+
+  it('describes a stale base with the latest revision and a capped list of changed paths', () => {
+    const latest = {
+      revision: 4,
+      producedByAgentId: AGENT,
+      producedByAgentName: 'Reporter',
+      createdAt: '2026-11-28T10:00:00.000Z'
+    }
+    const changes = { added: ['b.css'], changed: ['index.html'], removed: [], omitted: 0 }
+    expect(ArtifactStaleBase.safeParse({ baseRevision: 3, latest, changes }).success).toBe(true)
+    // A replacement, or a base no longer kept, describes only the latest.
+    expect(ArtifactStaleBase.safeParse({ latest }).success).toBe(true)
+    const tooMany = Array.from({ length: ARTIFACT_STALE_PATHS_MAX + 1 }, (_, i) => `f${i}.txt`)
+    expect(ArtifactStaleBase.safeParse({ latest, changes: { ...changes, added: tooMany } }).success).toBe(false)
+    expect(ArtifactRefusalReason.safeParse('stale-base').success).toBe(true)
   })
 
   it('answers either PUTs for a pending revision or a replayed ready result', () => {
@@ -221,9 +279,32 @@ describe('artifact share frames', () => {
       { shareId: SHARE, revision: 1, audience: 'public', displayTail: '…abcdef', createdAt: entry.updatedAt }
     ]
     expect(ArtifactListEntry.safeParse({ ...entry, shares }).success).toBe(true)
-    for (const reason of ['no-member-authority', 'share-forbidden', 'revision-not-ready', 'share-not-found']) {
+    for (const reason of [
+      'no-member-authority',
+      'share-forbidden',
+      'revision-not-ready',
+      'share-not-found',
+      'revision-limit',
+      'org-limit'
+    ]) {
       expect(ArtifactRefusalReason.safeParse(reason).success).toBe(true)
     }
+  })
+})
+
+describe('artifact delete frames', () => {
+  const del = { agentId: AGENT, sessionId: 'webchat:s-1', artifactId: ARTIFACT }
+
+  it('round-trips a delete by artifact id, with or without an initiator, and names its refusal', () => {
+    const withInitiator = { ...del, initiator: { kind: 'console', userId: 'u-1' } }
+    const decoded = decodeEnvelope(encode(buildEnvelope('artifact/delete', withInitiator)))
+    expect(decoded.ok && decoded.frame.payload).toEqual(withInitiator)
+    expect(ArtifactDeleteReq.safeParse(del).success).toBe(true)
+    expect(ArtifactDeleteReq.safeParse({ ...del, artifactId: 'not-a-uuid' }).success).toBe(false)
+    const ok = { artifactId: ARTIFACT, title: 'Q3 report', deletedAt: '2026-11-27T10:00:00.000Z' }
+    expect(ArtifactDeleteOk.safeParse(ok).success).toBe(true)
+    expect(ArtifactDeleteOk.safeParse({ ...ok, deletedAt: 'yesterday' }).success).toBe(false)
+    expect(ArtifactRefusalReason.safeParse('delete-forbidden').success).toBe(true)
   })
 })
 

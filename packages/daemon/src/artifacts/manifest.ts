@@ -6,6 +6,8 @@ import {
   ArtifactManifest,
   artifactPathFoldKey,
   artifactPathProblem,
+  artifactRevisionLimitProblem,
+  formatArtifactBytes,
   type ArtifactManifestFile
 } from '@agentconnect.md/protocol'
 import type { WorkspaceFsKind } from '../workspace/workspace-fs.js'
@@ -112,7 +114,7 @@ async function walk(tree: ArtifactSourceTree, label: string): Promise<{ files: s
       files.push(rel)
       if (files.length > ARTIFACT_MAX_FILES)
         throw new ArtifactToolError(
-          `publishArtifact: "${label}" holds more than ${ARTIFACT_MAX_FILES} files; an artifact revision holds at most ${ARTIFACT_MAX_FILES}.`
+          `publishArtifact: "${label}" holds more than ${ARTIFACT_MAX_FILES} files; an artifact revision holds at most ${ARTIFACT_MAX_FILES}. Nothing was uploaded.`
         )
     }
   }
@@ -182,6 +184,8 @@ export async function buildArtifactManifest(
   const checked = ArtifactManifest.safeParse(manifest)
   if (!checked.success)
     throw new ArtifactToolError(`publishArtifact: ${checked.error.issues[0]?.message ?? 'the manifest is invalid'}.`)
+  const over = artifactRevisionLimitProblem(checked.data)
+  if (over) throw new ArtifactToolError(`publishArtifact: ${over.message}; nothing was uploaded.`)
   return { manifest: checked.data, files, skipped }
 }
 
@@ -207,18 +211,21 @@ function tooLarge(path: string, size: number, total: number, maxFileBytes: numbe
     return new ArtifactToolError(
       `publishArtifact: "${path}" is ${size} bytes, over this deployment's ${maxFileBytes}-byte limit per file.`
     )
+  const max = formatArtifactBytes(ARTIFACT_MAX_BYTES)
   return new ArtifactToolError(
-    `publishArtifact: the files add up to more than ${ARTIFACT_MAX_BYTES} bytes (${total + size} at "${path}"); an artifact revision holds at most ${ARTIFACT_MAX_BYTES}.`
+    `publishArtifact: the files add up to more than ${max} (${total + size} bytes at "${path}"); an artifact revision holds at most ${max}. Nothing was uploaded.`
   )
 }
 
-/** A retry key unique to this turn's publication of exactly this content, so a retried call gets the same revision. */
+/** A retry key unique to this turn's publication of exactly this content on this base, so a retried call gets the same revision. */
 export function artifactIdempotencyKey(parts: {
   agentId: string
   sessionId: string
   turn: string
   artifactId?: string
   title?: string
+  /** The base sent with the update, or `replace`; absent when neither travels (artifacts.md §5.6). */
+  base?: number | 'replace'
   manifest: ArtifactManifest
 }): string {
   const files = [...parts.manifest.files].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0))
@@ -231,15 +238,16 @@ export function artifactIdempotencyKey(parts: {
         parts.artifactId ?? null,
         parts.title ?? null,
         parts.manifest.entry,
-        files.map((f) => [f.path, f.sha256, f.bytes, f.mediaType])
+        files.map((f) => [f.path, f.sha256, f.bytes, f.mediaType]),
+        ...(parts.base !== undefined ? [parts.base] : [])
       ])
     )
     .digest('hex')
   return `pub-${digest.slice(0, 48)}`
 }
 
-/** The `outputs/` directory a fetch lands in: the title made safe, then the id's first block, so two artifacts never share one. */
-export function artifactDirName(title: string, artifactId: string): string {
+/** The `outputs/` directory a fetch lands in: the title made safe, the id's first block and the revision, so no two revisions share one. */
+export function artifactDirName(title: string, artifactId: string, revision: number): string {
   const safe = title
     .normalize('NFKC')
     .replace(/[^\p{L}\p{N}._ -]+/gu, '-')
@@ -250,6 +258,6 @@ export function artifactDirName(title: string, artifactId: string): string {
     .slice(0, 60)
     .join('')
     .replace(/[-.]+$/, '')
-  const id = artifactId.slice(0, 8)
+  const id = `${artifactId.slice(0, 8)}-r${revision}`
   return slug ? `${slug}-${id}` : `artifact-${id}`
 }

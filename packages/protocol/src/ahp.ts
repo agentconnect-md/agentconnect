@@ -3,10 +3,13 @@ import { ChatCallerRole } from './frames/agent.js'
 import { AHP_MAX_MESSAGE_BYTES } from './ahp-constants.js'
 
 export {
+  AHP_BASELINE_VERSIONS,
   AHP_GRANT_MAX_AGE_MS,
   AHP_MAX_MESSAGE_BYTES,
+  AHP_PROTOCOL_VERSIONS,
   AHP_WEBSOCKET_PROTOCOL,
-  AHP_WEBCHAT_TOKEN_PREFIX
+  AHP_WEBCHAT_TOKEN_PREFIX,
+  negotiateAhpVersion
 } from './ahp-constants.js'
 
 export const AhpMode = z.enum(['off', 'shadow', 'on'])

@@ -1,6 +1,8 @@
 // Artifacts over the wire (artifacts.md §5.3, §6.1, §7.2): the CP authorizes, records and signs; bytes go daemon → bucket.
 import type {
   ArtifactAudienceSummary,
+  ArtifactDeleteOk,
+  ArtifactDeleteReq,
   ArtifactFetchOk,
   ArtifactFetchReq,
   ArtifactInitiator as WireInitiator,
@@ -14,11 +16,18 @@ import type {
   ArtifactRefusalReason,
   ArtifactShareOk,
   ArtifactShareReq,
+  ArtifactStaleBase,
   ArtifactUnshareOk,
   ArtifactUnshareReq,
   ErrorCode
 } from '@agentconnect.md/protocol'
-import { ARTIFACT_LIST_PAGE_MAX, ARTIFACT_LIST_SHARES_MAX } from '@agentconnect.md/protocol'
+import {
+  ARTIFACT_LIST_PAGE_MAX,
+  ARTIFACT_LIST_SHARES_MAX,
+  artifactRevisionLimitProblem,
+  formatArtifactBytes
+} from '@agentconnect.md/protocol'
+import { SOURCE_CACHE_GRACE_SECONDS } from '@agentconnect.md/object-store'
 import {
   agentCanReachArtifact,
   ArtifactAction,
@@ -36,19 +45,25 @@ import {
   artifactObjectKey,
   artifactRevisionPrefix,
   FileTransferError,
+  isTransferObjectKey,
   type FileTransfer,
   type TransferUrl
 } from '../file-transfer/transfer.js'
 import type { ReadAccessResolver } from '../orchestrator/readAccess.js'
 import type { ArtifactShareService } from './shares.js'
+import { revisionExpired, unfinishedRevisionExpired } from './retention.js'
+import { manifestChanges } from './stale-base.js'
 import {
   ArtifactIdempotencyConflictError,
+  ArtifactOrgLimitError,
+  ArtifactStaleBaseError,
   decodeArtifactCursor,
   encodeArtifactCursor
 } from '../persistence/repositories/artifact.repo.js'
 import type {
   AgentRecord,
   AgentRepo,
+  ArtifactDeletionRecord,
   ArtifactManifest,
   ArtifactRecord,
   ArtifactRepo,
@@ -64,6 +79,16 @@ import type {
 
 /** HEADs one complete runs at once. */
 const HEAD_CONCURRENCY = 16
+/** Object DELETEs one sweep runs at once. */
+const DELETE_CONCURRENCY = 16
+/** Deletions one reaper pass sweeps. */
+const REAP_BATCH = 50
+/** Expired revisions one retention pass removes. */
+export const PRUNE_BATCH = 100
+/** Unfinished revisions one cleanup pass removes. */
+export const UNFINISHED_BATCH = 100
+/** The longest upload URL the transfer config admits, for a service built without its own value. */
+const MAX_UPLOAD_URL_SECONDS = 3600
 
 /** A refusal the WS handler answers as an error frame whose `details.reason` names the rule. */
 export class ArtifactRefusal extends Error {
@@ -105,14 +130,24 @@ export interface ArtifactServiceDeps {
   shares?: ArtifactShareService
   /** Absent gives a member only their `user:` identity, no `external` access, and edit rights read here. */
   memberAccess?: ArtifactMemberAccess
+  /** The organization's artifact total in bytes, null for none; absent sets no total (artifacts.md §10.2). */
+  orgBytesLimit?: (orgId: string) => Promise<number | null>
   /** The console's origin, for absolute links. */
   webAppUrl?: string
+  /** The PUT lifetime the bucket signs (`limits.putUrlSeconds`); a deletion sweeps once more after it. */
+  uploadUrlSeconds?: number
+  now?: () => number
   log?: { warn(obj: unknown, msg: string): void }
 }
 
 export interface ArtifactService {
-  /** `artifact/publish/begin`; the caller has checked that the daemon serves `agent`. */
-  begin(orgId: string, agent: AgentRecord, req: ArtifactPublishBeginReq): Promise<ArtifactPublishBeginOk>
+  /** `artifact/publish/begin` from `daemonId`, whose retention ages the revision; the caller has checked that it serves `agent`. */
+  begin(
+    orgId: string,
+    agent: AgentRecord,
+    req: ArtifactPublishBeginReq,
+    daemonId?: string
+  ): Promise<ArtifactPublishBeginOk>
   /** `artifact/publish/complete`; HEADs every object before the revision becomes ready. */
   complete(orgId: string, req: ArtifactPublishCompleteReq): Promise<ArtifactPublished>
   /** `artifact/fetch`: GETs for a ready revision the session reaches. */
@@ -123,6 +158,16 @@ export interface ArtifactService {
   share(orgId: string, req: ArtifactShareReq): Promise<ArtifactShareOk>
   /** `artifact/unshare`: revoke one share, with the turn member's §6.3 authority (§7.3). */
   unshare(orgId: string, req: ArtifactUnshareReq): Promise<ArtifactUnshareOk>
+  /** `artifact/delete`: delete an artifact this agent produced, with the turn member's §6.3 authority (§7.3). */
+  delete(orgId: string, req: ArtifactDeleteReq): Promise<ArtifactDeleteOk>
+  /** Delete the artifact's rows at once and then its objects (§10.1); the caller has checked §6.3. Null when it is gone. */
+  deleteArtifact(orgId: string, artifactId: string): Promise<{ deletedAt: Date } | null>
+  /** Sweep the objects of deletions due now, dropping each record after its last sweep; returns how many were dropped. */
+  reap(): Promise<number>
+  /** Remove up to `PRUNE_BATCH` revisions past their installation's retention, objects right after (§10.1); returns how many. */
+  prune(): Promise<number>
+  /** Remove up to `UNFINISHED_BATCH` pending or closed revisions whose PUTs have expired plus the grace (§10.1); returns how many. */
+  removeUnfinished(): Promise<number>
   /** A browser GET for one file of a ready revision, downloaded as an attachment; undefined without a bucket. */
   fileDownload(revision: ArtifactRevisionRecord, path: string): Promise<TransferUrl | undefined>
 }
@@ -181,6 +226,8 @@ function decodeCursor(cursor: string | undefined): { updatedAt: Date; id: string
 
 export function createArtifactService(deps: ArtifactServiceDeps): ArtifactService {
   const { transfer, artifacts } = deps
+  const now = deps.now ?? Date.now
+  const purgeDelayMs = ((deps.uploadUrlSeconds ?? MAX_UPLOAD_URL_SECONDS) + SOURCE_CACHE_GRACE_SECONDS) * 1000
 
   const requireTransfer = (): FileTransfer => {
     if (!transfer)
@@ -308,18 +355,18 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
     return deps.shares
   }
 
-  /** §7.2 for a change: an artifact the session reaches and whose revision 1 this agent produced. */
+  /** §7.2 for a change: an artifact the session reaches and this agent produced. */
   const ownArtifact = async (
     orgId: string,
     agentId: string,
     artifactId: string,
-    session: SessionMetaRecord
+    session: SessionMetaRecord,
+    verb = 'shares'
   ): Promise<ArtifactRecord> => {
     const artifact = await artifacts.get(orgId, artifactId)
     if (!artifact || artifact.latestRevision === 0 || !(await reaches(artifact, session))) throw notFound()
-    const first = await artifacts.getRevision(orgId, artifact.id, 1)
-    if (first?.producedByAgentId !== agentId)
-      throw new ArtifactRefusal('not-producer', 'SCOPE_DENIED', 'an agent shares only the artifacts it produced')
+    if (artifact.producedByAgentId !== agentId)
+      throw new ArtifactRefusal('not-producer', 'SCOPE_DENIED', `an agent ${verb} only the artifacts it produced`)
     return artifact
   }
 
@@ -338,7 +385,7 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
       throw new ArtifactRefusal(
         'no-member-authority',
         'SCOPE_DENIED',
-        'only a turn started by an organization member, or a trigger a member set up, may share or unshare'
+        'only a turn started by an organization member, or a trigger a member set up, may share, unshare or delete'
       )
     }
     const principal = { userId, role: member.role }
@@ -348,6 +395,36 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
       : null
     const editableAgentIds = new Set(editors && canEdit(editors, principal) ? [editors.id as string] : [])
     return { orgId, principal, identitySet: new Set([`user:${userId}`]), editableAgentIds }
+  }
+
+  /** Delete every key, then drop the record if this sweep began after `purgeAfter`, else mark it swept; throws on a failed delete. */
+  const sweep = async (bucket: FileTransfer, deletion: ArtifactDeletionRecord): Promise<boolean> => {
+    const startedAt = now()
+    // Keys were built from validated prefixes and manifest paths; anything else is skipped rather than sent.
+    const keys = deletion.objectKeys.filter(isTransferObjectKey)
+    await mapLimited(keys, DELETE_CONCURRENCY, (key) => bucket.deleteObject(key))
+    if (startedAt >= deletion.purgeAfter.getTime()) {
+      await artifacts.dropDeletion(deletion.id)
+      return true
+    }
+    await artifacts.markDeletionSwept(deletion.id, new Date(startedAt))
+    return false
+  }
+
+  const deleteArtifact = async (orgId: string, artifactId: string): Promise<{ deletedAt: Date } | null> => {
+    const deletedAt = new Date(now())
+    const deletion = await artifacts.deleteRecording(orgId, artifactId, {
+      deletedAt,
+      purgeAfter: new Date(deletedAt.getTime() + purgeDelayMs)
+    })
+    if (!deletion) return null
+    // The first sweep cuts off GETs signed before the deletion; a failure is left to the reaper.
+    if (transfer) {
+      await sweep(transfer, deletion).catch((err: unknown) => {
+        deps.log?.warn({ err, artifactId }, 'artifact deletion sweep failed; the reaper retries it')
+      })
+    }
+    return { deletedAt }
   }
 
   const published = async (artifact: ArtifactRecord, revision: number): Promise<ArtifactPublished> => {
@@ -364,9 +441,47 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
     }
   }
 
+  /** The `stale-base` refusal (§5.6): the latest revision, and the paths changed since `baseRevision` while it is still kept. */
+  const staleBase = async (
+    orgId: string,
+    artifactId: string,
+    latestRevision: number,
+    baseRevision: number | null
+  ): Promise<ArtifactRefusal> => {
+    const [latest, base] = await Promise.all([
+      artifacts.getRevision(orgId, artifactId, latestRevision),
+      baseRevision === null ? null : artifacts.getRevision(orgId, artifactId, baseRevision)
+    ])
+    if (latest?.state !== 'ready') return notFound()
+    const details: ArtifactStaleBase = {
+      ...(baseRevision === null ? {} : { baseRevision }),
+      latest: {
+        revision: latest.number,
+        producedByAgentId: latest.producedByAgentId,
+        producedByAgentName: latest.producedByAgentName,
+        createdAt: latest.createdAt.toISOString()
+      },
+      ...(base?.state === 'ready' ? { changes: manifestChanges(base.manifest, latest.manifest) } : {})
+    }
+    const by = `${latest.producedByAgentName} at ${details.latest.createdAt}`
+    const message =
+      baseRevision === null
+        ? `revision ${latest.number} (published by ${by}) became ready after this replacement began; publish again`
+        : `revision ${latest.number} (published by ${by}) is now the latest, not revision ${baseRevision} this update was built on; fetch revision ${latest.number}, reapply the change and publish again on it`
+    return new ArtifactRefusal('stale-base', 'CONFLICT', message, false, details)
+  }
+
   return {
-    async begin(orgId, agent, req) {
+    async begin(orgId, agent, req, daemonId) {
       const bucket = requireTransfer()
+      const over = artifactRevisionLimitProblem(req.manifest)
+      if (over) {
+        throw new ArtifactRefusal('revision-limit', 'BAD_PAYLOAD', over.message, false, {
+          rule: over.rule,
+          limit: over.limit,
+          actual: over.actual
+        })
+      }
       const oversized = req.manifest.files.find((file) => file.bytes > bucket.maxBytes)
       if (oversized) {
         throw new ArtifactRefusal(
@@ -386,9 +501,14 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
         producedByAgentName: agent.displayName ?? agent.name,
         producedInSessionId: req.sessionId,
         initiatedBy,
-        idempotencyKey: req.idempotencyKey
+        idempotencyKey: req.idempotencyKey,
+        uploadsSignedAt: new Date(now()),
+        // Neither a base nor `replace` is a replacement, which is what a daemon older than §5.6 sends.
+        baseRevision: req.baseRevision ?? null,
+        ...(daemonId ? { publishedByDaemonId: daemonId } : {})
       }
 
+      const limits = { orgBytesLimit: (await deps.orgBytesLimit?.(orgId)) ?? null }
       let result
       try {
         if (req.artifactId === undefined) {
@@ -398,31 +518,59 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
             { ...reachSessionOf(session), ownerIdentity: session.ownerIdentity },
             initiator
           )
-          result = await artifacts.create({ ...audience, title: req.title, originSessionId: req.sessionId }, revision)
+          result = await artifacts.create(
+            { ...audience, title: req.title, originSessionId: req.sessionId },
+            revision,
+            limits
+          )
         } else {
           // Reach first, so an artifact the session may not see reads as absent rather than as someone else's.
           const artifact = await artifacts.get(orgId, req.artifactId)
           if (!artifact || !(await reaches(artifact, session))) throw notFound()
-          const first = await artifacts.getRevision(orgId, artifact.id, 1)
-          if (first?.producedByAgentId !== agent.id) {
+          if (artifact.producedByAgentId !== agent.id) {
             throw new ArtifactRefusal('not-producer', 'SCOPE_DENIED', 'an agent revises only the artifacts it produced')
           }
-          result = await artifacts.appendRevision(orgId, artifact.id, revision)
+          result = await artifacts.appendRevision(orgId, artifact.id, revision, limits)
           if (!result) throw notFound()
         }
       } catch (err) {
         if (err instanceof ArtifactIdempotencyConflictError) {
           throw new ArtifactRefusal('idempotency-conflict', 'CONFLICT', err.message)
         }
+        if (err instanceof ArtifactStaleBaseError && req.artifactId !== undefined) {
+          // A base before any revision is ready names nothing the session could have fetched.
+          if (err.latestRevision === 0) throw notFound()
+          throw await staleBase(orgId, req.artifactId, err.latestRevision, req.baseRevision ?? null)
+        }
+        if (err instanceof ArtifactOrgLimitError) {
+          throw new ArtifactRefusal(
+            'org-limit',
+            'CONFLICT',
+            `the organization’s artifacts may hold at most ${formatArtifactBytes(err.limit)}; ${err.used} bytes are in use and this revision adds ${err.bytes} bytes`,
+            false,
+            { limit: err.limit, used: err.used, bytes: err.bytes }
+          )
+        }
         throw err
       }
 
+      // A replay is answered from what its key recorded, before any base comparison (§5.6).
       if (result.replayed) {
         if (canonicalManifest(result.revision.manifest) !== canonicalManifest(req.manifest)) {
           throw new ArtifactRefusal('idempotency-conflict', 'CONFLICT', 'the idempotency key recorded another manifest')
         }
+        if (result.revision.baseRevision !== (req.baseRevision ?? null)) {
+          throw new ArtifactRefusal('idempotency-conflict', 'CONFLICT', 'the idempotency key recorded another base')
+        }
         if (result.revision.state === 'ready') {
           return { state: 'ready', ...(await published(result.artifact, result.revision.number)) }
+        }
+        // Fresh PUTs restart the cleanup clock; one completed meanwhile answers ready, one the reaper removed is gone.
+        const { artifactId, number } = result.revision
+        if (!(await artifacts.touchUploads(orgId, artifactId, number, new Date(now())))) {
+          const settled = await artifacts.getRevision(orgId, artifactId, number)
+          if (settled?.state === 'ready') return { state: 'ready', ...(await published(result.artifact, number)) }
+          throw notFound()
         }
       }
       const { storagePrefix, artifactId, number } = result.revision
@@ -439,6 +587,8 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
             return { path: file.path, url: put.url, headers: put.headers, expiresAt: put.expiresAt }
           })
         )
+        // A deletion that landed while signing wins and no URL leaves, so its last sweep only waits out URLs signed before it.
+        if (!(await artifacts.get(orgId, artifactId))) throw notFound()
         return {
           state: 'pending',
           artifactId,
@@ -455,7 +605,14 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
       const bucket = requireTransfer()
       const revision = await artifacts.getRevision(orgId, req.artifactId, req.revision)
       if (!revision || revision.producedByAgentId !== req.agentId) throw notFound()
-      if (revision.state !== 'ready') {
+      // Staleness only grows, so one seen without the lock skips the HEADs; the locked check below closes it.
+      const current = await artifacts.get(orgId, req.artifactId)
+      if (!current) throw notFound()
+      const stale =
+        revision.baseRevision === null
+          ? current.latestRevision > revision.number
+          : current.latestRevision !== revision.baseRevision
+      if (revision.state === 'pending' && !stale) {
         const missing = (
           await mapLimited(revision.manifest.files, HEAD_CONCURRENCY, async (file) =>
             (await bucket.holds({
@@ -479,9 +636,12 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
           )
         }
       }
-      const artifact = await artifacts.markReady(orgId, req.artifactId, req.revision)
-      if (!artifact) throw notFound()
-      return await published(artifact, req.revision)
+      const settled = await artifacts.markReady(orgId, req.artifactId, req.revision)
+      if (!settled) throw notFound()
+      if (settled.state === 'closed') {
+        throw await staleBase(orgId, req.artifactId, settled.artifact.latestRevision, revision.baseRevision)
+      }
+      return await published(settled.artifact, req.revision)
     },
 
     async fetch(orgId, req) {
@@ -526,7 +686,6 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
       const page = rows.slice(0, ARTIFACT_LIST_PAGE_MAX)
       const entries = await mapLimited(page, HEAD_CONCURRENCY, async (row): Promise<ArtifactListEntry | null> => {
         const latest = await artifacts.getRevision(orgId, row.id, row.latestRevision)
-        const first = row.latestRevision === 1 ? latest : await artifacts.getRevision(orgId, row.id, 1)
         if (!latest) return null
         const entry = latest.manifest.files.find((f) => f.path === latest.manifest.entry)
         const shares = deps.shares
@@ -542,7 +701,7 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
           artifactId: row.id,
           title: row.title,
           audience: audienceSummary(row),
-          producedByAgent: first?.producedByAgentId === req.agentId,
+          producedByAgent: row.producedByAgentId === req.agentId,
           updatedAt: row.updatedAt.toISOString(),
           latest: {
             revision: latest.number,
@@ -589,6 +748,7 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
         audience: req.audience,
         createdByIdentity: `user:${viewer.principal.userId}`
       })
+      if (!created) throw notFound()
       return {
         shareId: created.share.id,
         artifactId: artifact.id,
@@ -624,6 +784,88 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
         audience: revoked.audience,
         revokedAt: revoked.revokedAt.toISOString()
       }
+    },
+
+    async delete(orgId, req) {
+      const session = await agentSession(orgId, req.agentId, req.sessionId)
+      const artifact = await ownArtifact(orgId, req.agentId, req.artifactId, session, 'deletes')
+      const viewer = await memberAuthority(orgId, req.agentId, req.initiator, artifact)
+      if (!canActOnArtifact(ArtifactAction.Delete, artifact, viewer)) {
+        throw new ArtifactRefusal(
+          'delete-forbidden',
+          'SCOPE_DENIED',
+          'only the artifact’s owner or an organization owner may delete it'
+        )
+      }
+      const deleted = await deleteArtifact(orgId, artifact.id)
+      if (!deleted) throw notFound()
+      return { artifactId: artifact.id, title: artifact.title, deletedAt: deleted.deletedAt.toISOString() }
+    },
+
+    deleteArtifact,
+
+    async reap() {
+      if (!transfer) return 0
+      let dropped = 0
+      let failure: unknown
+      for (const deletion of await artifacts.dueDeletions(new Date(now()), REAP_BATCH)) {
+        // One failed deletion never blocks the rest; its record stays for the next pass.
+        try {
+          if (await sweep(transfer, deletion)) dropped += 1
+        } catch (err) {
+          failure ??= err
+        }
+      }
+      if (failure !== undefined) throw failure
+      return dropped
+    },
+
+    async prune() {
+      if (!transfer) return 0
+      const at = new Date(now())
+      let pruned = 0
+      let failure: unknown
+      for (const key of await artifacts.expiredRevisions(at, PRUNE_BATCH)) {
+        try {
+          // Re-decided under the artifact's lock: a share created or a retention changed since the scan keeps it.
+          const deletion = await artifacts.expireRecording(key, { deletedAt: at, purgeAfter: at }, (facts) =>
+            revisionExpired(facts, at.getTime())
+          )
+          if (!deletion) continue
+          pruned += 1
+          await sweep(transfer, deletion).catch((err: unknown) => {
+            deps.log?.warn({ err, ...key }, 'expired artifact revision sweep failed; the reaper retries it')
+          })
+        } catch (err) {
+          failure ??= err
+        }
+      }
+      if (failure !== undefined) throw failure
+      return pruned
+    },
+
+    async removeUnfinished() {
+      if (!transfer) return 0
+      const at = new Date(now())
+      let removed = 0
+      let failure: unknown
+      for (const key of await artifacts.unfinishedRevisions(new Date(at.getTime() - purgeDelayMs), UNFINISHED_BATCH)) {
+        try {
+          // Every PUT signed for it has expired, so one sweep is the last; a replay since the scan keeps it.
+          const deletion = await artifacts.removeUnfinished(key, { deletedAt: at, purgeAfter: at }, (facts) =>
+            unfinishedRevisionExpired(facts, at.getTime(), purgeDelayMs)
+          )
+          if (!deletion) continue
+          removed += 1
+          await sweep(transfer, deletion).catch((err: unknown) => {
+            deps.log?.warn({ err, ...key }, 'unfinished artifact revision sweep failed; the reaper retries it')
+          })
+        } catch (err) {
+          failure ??= err
+        }
+      }
+      if (failure !== undefined) throw failure
+      return removed
     },
 
     async fileDownload(revision, path) {

@@ -13,12 +13,15 @@ const TOLERATED_UNSUPPORTED = new Set(['getNetworkDiagnosticsInfo'])
 // The second default turn writes `docs/notes.txt` and reports the edit as a fragment, as a search-and-replace tool does.
 // With AHP_HARNESS_SIGN_IN the relay's endpoint fronts the daemon and VS Code signs in through the AgentConnect extension.
 const signIn = !!process.env.AHP_HARNESS_SIGN_IN
+// With AHP_HARNESS_CURRENT_VERSION VS Code offers the protocol version it is built against ahead of the 1.0.0 baseline.
+const offersCurrent = !!process.env.AHP_HARNESS_CURRENT_VERSION
 const prompts = process.argv.slice(2).length
   ? process.argv.slice(2)
   : signIn
     ? ['hello from the harness']
     : ['hello from the harness', 'edit a file [ahp:write]']
 const browses = !signIn && prompts.some((prompt) => prompt.includes('[ahp:write]'))
+const thinks = prompts.some((prompt) => prompt.includes('[ahp:think]'))
 type DriverEntry = {
   step: string
   reason?: string
@@ -107,6 +110,13 @@ const host = await startVsCodeHost(
 let failed = false
 try {
   mkdirSync(join(workspace, '.vscode'), { recursive: true })
+  if (offersCurrent) {
+    mkdirSync(join(profile, 'User'), { recursive: true })
+    writeFileSync(
+      join(profile, 'User', 'settings.json'),
+      JSON.stringify({ 'chat.agentHost.multipleChatProviders.enabled': true })
+    )
+  }
   writeFileSync(
     join(workspace, '.vscode', 'settings.json'),
     JSON.stringify({ 'chat.workspaceRemoteAgentHosts': [{ name: 'AHP harness', address: host.url }] })
@@ -231,6 +241,19 @@ try {
       ]
     )
   }
+  if (thinks) {
+    // The connection that created the session is VS Code's; a second client only joins later.
+    const timing = host.records.flatMap((entry) =>
+      entry.dir === 'out' && entry.connection === session?.connection && entry.reasoningTiming
+        ? [entry.reasoningTiming]
+        : []
+    )
+    checks.push([
+      'VS Code was sent reasoning with its start and its duration',
+      timing.includes('startedAt') && timing.includes('duration'),
+      timing.join(', ') || 'no timed reasoning'
+    ])
+  }
   if (browses)
     checks.push(
       [
@@ -254,8 +277,21 @@ try {
         `${contentRefs.length} content refs`
       ]
     )
+  const negotiated = [
+    ...new Set(
+      host.records.flatMap((entry) => (entry.dir === 'out' && entry.protocolVersion ? [entry.protocolVersion] : []))
+    )
+  ]
+  // One answer above the baseline is VS Code's, as the second client offers only 1.0.0; the relay's own answer is unrecorded.
+  if (offersCurrent && !signIn)
+    checks.push([
+      'VS Code negotiated a version above the 1.0.0 baseline',
+      negotiated.some((version) => version !== '1.0.0'),
+      negotiated.join(', ')
+    ])
   const sent = [...new Set(host.records.flatMap((entry) => (entry.dir === 'in' ? [entry.method] : [])))].sort()
-  console.log(`\nMethods VS Code sent: ${sent.join(', ')}`)
+  console.log(`\nNegotiated AHP: ${negotiated.join(', ') || (signIn ? 'answered by the relay, not recorded' : 'none')}`)
+  console.log(`Methods VS Code sent: ${sent.join(', ')}`)
   const other = refused.filter((entry) => entry.code !== METHOD_NOT_FOUND)
   const tally = new Map<string, number>()
   for (const entry of other)

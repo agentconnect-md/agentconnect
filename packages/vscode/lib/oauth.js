@@ -45,7 +45,7 @@ function probeProtectedResource(address, { timeoutMs = 10_000, WebSocketImpl = g
           params: {
             channel: 'ahp-root://',
             clientId: crypto.randomUUID(),
-            protocolVersions: ['1.0.0'],
+            protocolVersions: ['1.1.0', '1.0.0'],
             initialSubscriptions: ['ahp-root://']
           }
         })

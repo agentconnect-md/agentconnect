@@ -1,8 +1,9 @@
 # Artifacts
 
-**Status:** Steps 1 to 4 implemented (#4442); step 5 and the concurrent-update rule (§5.6)
-are not yet built. Product decisions recorded 2026-11-24 and 2026-11-26 (§3); the open
-questions are in §13 and the rollout in §14.
+**Status:** Steps 1 to 4 and the concurrent-update rule's base check and agent tools (§5.6)
+implemented (#4442); step 5 and the removal of unfinished revisions are not yet built.
+Product decisions recorded 2026-11-24 and 2026-11-26 (§3); the open questions are in §13
+and the rollout in §14.
 
 **Builds on:** [agent-authored-attachments.md](agent-authored-attachments.md) (`shareFile`
 and the session snapshot), [source-cache-file-transfer.md](source-cache-file-transfer.md)
@@ -132,13 +133,14 @@ The Control Plane stores metadata only, never file bytes.
 | `visibility`, audience scope | `private`, `org`, `external` with its recorded source scope, or `editors` with its agent (§6.2) |
 | `originSessionId`            | The session it was created in; used for the back link only, and may dangle after a purge        |
 | `latestRevision`             | Number of the newest ready revision; it only moves forward (§5.6)                               |
+| `producedByAgentId`          | The agent that created it, the one that may change it (§7.2); kept after revision 1 is pruned   |
 
 **Revision**
 
 | Field                                    | Meaning                                                                       |
 | ---------------------------------------- | ----------------------------------------------------------------------------- |
 | `artifactId`, `number`                   | Numbered from 1 and increasing; a number can be skipped (§5.6)                |
-| `state`                                  | `pending` while its files upload, then `ready`; only a ready revision opens   |
+| `state`                                  | `pending` while uploading, then `ready`, or `closed` if refused (§5.6)        |
 | `baseRevision`                           | The revision an update was built on; null for revision 1 and a replacement    |
 | `manifest`                               | Entry path, and each file's relative path, SHA-256, size and media type       |
 | `storageMode`, `storagePrefix`           | Where the bytes live (§5.2); every revision is `signed` today                 |
@@ -376,14 +378,22 @@ The CP checks twice:
 
 Of two concurrent updates, the one that completes first becomes the latest and the other is
 refused. Revisions therefore become ready in number order, and `latestRevision` only moves
-forward. A number is taken at step 3, under the same row lock, which also gives each
-publish its own storage prefix. A publish that is refused at step 5, or abandoned, leaves
+forward. A number is taken at step 3, under the same row lock, from a counter on the artifact
+that removing a revision never lowers, which also gives each publish its own storage prefix. A publish that is refused at step 5, or abandoned, leaves
 its number unused, so numbers can skip.
 
 **What the refusal carries.** It names the rule and describes the revision that got there
 first: its number, the agent that produced it and when. The CP holds both manifests, so it
 also lists the paths added, changed and removed between the base and the latest, up to a
 cap. If the base is no longer kept (§10.1), only the latest is described.
+
+On the wire the refusal is an `error` reply whose `details.reason` is `stale-base`; the rest
+of `details` is the protocol's `ArtifactStaleBase`: the base named, the latest revision's
+number, producing agent id and name and creation time, and `changes`. A path is changed when
+its SHA-256 differs. The cap is 50 paths across the three lists (`ARTIFACT_STALE_PATHS_MAX`),
+filled added first, then changed, then removed, with a count of the paths left out. A
+replacement refused at step 5 has no base, so it too describes only the latest. A base on an
+artifact with no ready revision yet is refused as `not-found`.
 
 **What the agent does.** It fetches the latest revision, reapplies its own change to it,
 and publishes again with that revision as the base. A fetch lands in a directory of its own
@@ -396,8 +406,11 @@ what its change meant.
 
 - **Retries.** A replayed idempotency key is answered from the revision it recorded before
   any comparison, so retrying a publish that already succeeded returns that revision, not a
-  refusal. A revision refused at step 5 is closed and its key released, so publishing the
-  same content again starts a new revision.
+  refusal. The key names the base too: the same key with another base is an
+  `idempotency-conflict`. A revision refused at step 5 is closed, its state `closed` and its
+  key cleared, so publishing the same content again starts a new revision. A closed revision
+  never opens, stops counting toward the organization total at once, and is removed with
+  the other unfinished revisions (§10.1); a repeated completion of it is refused again.
 - **Deletion.** Deleting an artifact wins over a publish still uploading to it: its
   completion finds no artifact and is refused. PUTs signed before the deletion can still
   land afterwards, so the deletion is recorded and the artifact's prefix is cleared once
@@ -407,9 +420,9 @@ what its change meant.
 - **Title and audience.** These are single fields changed by people; the last write wins.
 
 **Compatibility.** The base and the replace mark travel in the publish frame behind a CP
-feature of their own, so a daemon sends them only to a CP that checks them. A publish that
-carries neither is treated as a replacement, which is what a daemon older than this rule
-sends.
+feature of their own, `artifact-base-v1`, so a daemon sends them only to a CP that checks
+them. A publish that carries neither is treated as a replacement, which is what a daemon
+older than this rule sends.
 
 **The object store takes no part.** Three of its mechanisms were considered and left out:
 
@@ -504,15 +517,20 @@ sees: an artifact is a deliverable the organization may still need, not a conver
 | Tool    | Input                                                                                                                                              | Effect                                                                                                                          |
 | ------- | -------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
 | Publish | Path (file or directory), title, entry file for a directory, optional artifact id; with an artifact id, the base revision or a replace mark (§5.6) | Creates an artifact, or appends a revision to the given one. Returns the id, revision number, console link and current audience |
-| Fetch   | Artifact id, optional revision                                                                                                                     | Puts that revision's files into a directory of its own under the session's `outputs/`, and returns its number                   |
+| Fetch   | Artifact id, optional revision                                                                                                                     | Puts that revision's files into a directory of its own under the session's `outputs/`, and returns its number and path          |
 | List    | None                                                                                                                                               | The artifacts the agent may see, with their latest revision                                                                     |
 | Delete  | Artifact id                                                                                                                                        | Deletes the artifact: every revision, its bytes and its shares                                                                  |
 | Share   | Artifact id, revision, audience                                                                                                                    | Creates a share and returns its link                                                                                            |
 | Unshare | Artifact id, share id                                                                                                                              | Revokes one share                                                                                                               |
 
 Fetch is what makes "the agent can always revise" hold: workspaces are reclaimed, and the
-stored copy is the reliable source. Each fetched revision gets its own directory, so
-fetching a newer revision to merge with leaves the agent's working files alone (§5.6).
+stored copy is the reliable source. Each fetched revision gets its own directory,
+`outputs/<title>-<id>-r<n>/` (the title made path-safe, the id's first eight characters,
+then the revision number), so fetching a newer revision to merge with leaves the agent's
+working files alone (§5.6). Fetching the same revision again replaces its directory once
+every file has arrived. An update without a base or a replace mark is refused by the tool
+before anything uploads, and the refusal of a stale base tells the agent which revision to
+fetch, which files changed and that it publishes again with that revision as the base.
 
 Share defaults to the latest ready revision. Its link carries the token and is returned only
 once; List carries each artifact's active shares by id, revision, audience and the token's
@@ -635,7 +653,7 @@ browser and components the console already has:
 | Case                               | Rule                                                                                            |
 | ---------------------------------- | ----------------------------------------------------------------------------------------------- |
 | The artifact                       | Never expires on its own; kept until deleted                                                    |
-| An older revision                  | Removed once older than the session retention window (`sessions.retention`, 90 days by default) |
+| An older revision                  | Removed once older than the publishing daemon's `sessions.retention` (default: 90 days; see P3) |
 | The latest revision                | Always kept                                                                                     |
 | A revision with an active share    | Kept                                                                                            |
 | A revision that never became ready | Removed once its upload URLs have expired, plus a grace period; refused or abandoned alike      |
@@ -644,17 +662,51 @@ browser and components the console already has:
 | Deletion                           | Removes every revision, its bytes and its shares at once; not recoverable                       |
 
 The CP deletes the objects first and the rows second, so a failed delete is retried, as for
-session snapshots. `sessions.retention` is a daemon-side setting today; which value the CP
-uses is open question P3.
+session snapshots. A deletion is the exception that keeps D13 immediate: it removes the
+artifact's rows at once, so its reads answer 404 and its share links answer 404
+`ARTIFACT_SHARE_NOT_FOUND` like a link that never existed, and records every revision's
+object keys in a deletion record that stays until the objects are gone. The keys are deleted
+right away, retried until a sweep succeeds, and deleted once more after the upload URL
+lifetime plus a grace period (§5.6); only then is the record dropped.
+
+An older revision ages from its creation against the `sessions.retention` (the console's
+"Expire sessions") the CP delivers to the daemon that published it. Per-session and
+per-organization history windows are ignored, and `never` keeps every revision (P3). Each
+revision records the publishing daemon and its value at publish. The CP reads the daemon's
+current value and falls back to the recorded one once the daemon is removed, as a retired pool
+member is; a revision with neither is kept. The deletion reaper starts each tick, every five
+minutes, with a retention pass over at most 100 revisions. It decides each one again under the
+artifact's row lock, swaps the revision row for a deletion record in one transaction and sweeps
+the objects as for a deletion; the record goes once they are gone. A share is created under the
+same lock, so no share can pin a removed revision. Revoked shares on it stay, and their links
+answer 410 until the artifact is deleted. A pinned link to a removed revision opens the latest
+one (§8.2). Deleting an organization records every artifact of it for the reaper in the
+transaction that deletes the organization, so its links stop at once and the objects follow.
+
+A revision that never became ready, pending or closed, ages from the last time PUTs were signed
+for it (`uploadsSignedAt`), at begin or when a replay re-signs them, not from its creation. The
+same tick removes up to 100 whose last signing is older than the upload URL lifetime plus the
+300-second grace, decided again under the artifact's row lock and swapped for a deletion record
+the same way. Those URLs have already expired, so one successful sweep is the last. A completion
+or replay that arrives afterwards is refused as `not-found`. An artifact whose only revisions were
+removed this way never had a ready revision, was never listed or readable, and is removed with
+the last of them.
 
 ### 10.2 Limits
 
-- A revision has a file-count and a total-size limit; a publish over either is refused as a
-  whole, naming the rule.
-- An organization has a total artifact size limit; once reached, new publications are
-  refused and nothing old is evicted. Pending revisions count toward it (§5.6).
-- A revision holds at most 200 files and 50 MB (`ARTIFACT_MAX_FILES`, `ARTIFACT_MAX_BYTES` in
-  the protocol package); the organization total is open question P4.
+- A revision holds at most 200 files and 200 MB (`ARTIFACT_MAX_FILES`, `ARTIFACT_MAX_BYTES` in
+  the protocol package). The daemon checks both before it uploads anything, and the CP checks
+  them again at step 3, refusing with `revision-limit` and the rule (`files` or `bytes`) and
+  its limit. A deployment's per-file transfer cap can be lower and is refused as `too-large`.
+- An organization may have a total artifact size: the bytes of every ready and pending
+  revision it holds. A publish that would pass it is refused at step 3 with `org-limit`,
+  the limit and the bytes in use; nothing old is evicted. The check runs under a lock per
+  organization, so concurrent publishes cannot pass it together (§5.6). A pending revision
+  counts until it becomes ready or is removed (§10.1); one closed at completion stops
+  counting when it is closed.
+- No total is set by default. It is the `artifactBytesLimit` field of the organization's
+  policy, which the managed service delivers per plan
+  ([org-session-policy.md](org-session-policy.md)); an operator can deliver one the same way.
 
 ## 11. Console
 
@@ -760,13 +812,10 @@ the loopback address with a locally trusted certificate.
 
 ## 13. Open questions
 
-| #   | Question                                                                                                                                                                              | Proposal                                                                                                                                                 |
-| --- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| P1  | Manifest in the database or as an object in the bucket                                                                                                                                | The database. File counts are bounded, and paths, sizes and digests are metadata of the same kind `session_file_snapshot` holds                          |
-| P3  | Which retention value the CP applies to revisions                                                                                                                                     | The `sessions.retention` the CP delivers to the installation, ignoring per-session overrides; `never` keeps everything                                   |
-| P4  | Limit values                                                                                                                                                                          | 200 files and 50 MB per revision to start; no default organization total, with the managed service setting one per plan                                  |
-| P5  | Whether the daemon also checks that the session fetched or published the base it names. The refusal tells the agent the latest number, so an agent can name it without merging (§5.6) | Not at first: the refusal tells the agent to fetch and reapply. Add the check if agents are seen skipping the merge                                      |
-| P6  | Where a fetched revision lands. Today one directory per artifact under `outputs/` is replaced by each fetch, which would discard the working copy during a merge (§5.6)               | One directory per revision under `outputs/`, named by the artifact and the revision number. The extra entries in the session's outputs list are accepted |
+| #   | Question                                                                                                                                                                              | Proposal                                                                                                                        |
+| --- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| P1  | Manifest in the database or as an object in the bucket                                                                                                                                | The database. File counts are bounded, and paths, sizes and digests are metadata of the same kind `session_file_snapshot` holds |
+| P5  | Whether the daemon also checks that the session fetched or published the base it names. The refusal tells the agent the latest number, so an agent can name it without merging (§5.6) | Not at first: the refusal tells the agent to fetch and reapply. Add the check if agents are seen skipping the merge             |
 
 ### 13.1 Settled: P2, the content domain in current engines
 
@@ -807,6 +856,30 @@ to the shipped defaults. Its WebKit is the Linux port, not Safari: Safari adds I
 Tracking Prevention, which can delete a site's script-writable storage after seven days
 without interaction. That costs only a registration, since the shim registers on every load,
 but step 2 still needs one manual pass in Safari on macOS and iOS.
+
+### 13.2 Settled: P3, the retention value
+
+Settled by the owner on 2026-11-27 as proposed: old revisions follow the `sessions.retention`
+the CP delivers to the installation, ignoring per-session overrides, and `never` keeps
+everything. The installation is the daemon that published the revision; §10.1 describes the
+sweep.
+
+### 13.3 Settled: P4, the limit values
+
+Settled by the owner on 2026-11-27: a revision holds at most 200 files and 200 MB, raised from
+the proposed 50 MB. There is no default organization total; the managed service sets one per
+plan. §10.2 describes how both are enforced.
+
+### 13.4 Settled: P6, where a fetched revision lands
+
+Settled by implementing the proposal, not by an owner decision: each fetch lands in a
+directory of its own under the session's `outputs/`, `<title>-<id>-r<n>/`, the title made
+path-safe, then the artifact id's first eight characters and the revision number (§7.1).
+Before this, one directory per artifact was replaced by every fetch, which would have
+discarded the working copy during a merge (§5.6). Each fetched revision is one more entry in
+the session's outputs list, which the proposal accepted; fetching the same revision again
+replaces its own directory, and directories left by earlier daemons, named without the
+revision, are left alone.
 
 ## 14. Rollout
 

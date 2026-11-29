@@ -14,8 +14,8 @@
     "eval:collab:contracts": "vitest run evals/test/routing-acceptance.test.ts evals/test/connection-surface.test.ts evals/test/virtual-connections.test.ts evals/test/world-authorization.test.ts evals/test/topology.test.ts evals/test/counting.test.ts evals/test/quota-counting.test.ts evals/test/cross-room-counting.test.ts evals/test/relay-feedback.test.ts evals/test/werewolf.test.ts evals/test/webchat-night-collection.test.ts evals/test/webchat-werewolf.test.ts evals/test/game-runner.test.ts evals/test/game-subject.test.ts evals/test/collaboration-game-provider.test.ts evals/test/game-result-assertion.test.ts packages/daemon/test/evaluation-game-ingress.test.ts packages/daemon/test/evaluation-game-tools.test.ts evals/test/thread-chatter.test.ts",
     "eval:collab:routing": "vitest run evals/test/routing-acceptance.test.ts evals/test/connection-surface.test.ts",
     "eval:collab:view": "promptfoo view -n",
-    "eval:contracts": "vitest run packages/daemon/test/evaluation-events.test.ts packages/daemon/test/evaluation-atif.test.ts packages/daemon/test/evaluation-permission.test.ts packages/daemon/test/evaluation-runner.test.ts packages/daemon/test/daemon-evaluation.test.ts evals/test/outcome.test.ts evals/test/provider.test.ts evals/test/paired-summary.test.ts evals/test/nightly-summary.test.ts",
-    "eval:gates": "vitest run packages/daemon/test/evaluation-events.test.ts packages/daemon/test/evaluation-atif.test.ts packages/daemon/test/evaluation-permission.test.ts packages/daemon/test/evaluation-runner.test.ts packages/daemon/test/daemon-evaluation.test.ts evals/test/outcome.test.ts evals/test/provider.test.ts evals/test/paired-summary.test.ts evals/test/nightly-summary.test.ts evals/test/routing-acceptance.test.ts evals/test/connection-surface.test.ts evals/test/virtual-connections.test.ts evals/test/world-authorization.test.ts evals/test/topology.test.ts evals/test/counting.test.ts evals/test/quota-counting.test.ts evals/test/cross-room-counting.test.ts evals/test/relay-feedback.test.ts evals/test/werewolf.test.ts evals/test/webchat-night-collection.test.ts evals/test/webchat-werewolf.test.ts evals/test/game-runner.test.ts evals/test/game-subject.test.ts evals/test/collaboration-game-provider.test.ts evals/test/game-result-assertion.test.ts packages/daemon/test/evaluation-game-ingress.test.ts packages/daemon/test/evaluation-game-tools.test.ts evals/test/parity-spec.test.ts evals/test/parity-slack.test.ts evals/test/parity-webchat.test.ts evals/test/thread-chatter.test.ts",
+    "eval:contracts": "vitest run packages/daemon/test/evaluation-events.test.ts packages/daemon/test/memory-recall.test.ts packages/daemon/test/evaluation-atif.test.ts packages/daemon/test/evaluation-permission.test.ts packages/daemon/test/evaluation-runner.test.ts packages/daemon/test/daemon-evaluation.test.ts evals/test/outcome.test.ts evals/test/provider.test.ts evals/test/paired-summary.test.ts evals/test/nightly-summary.test.ts",
+    "eval:gates": "vitest run packages/daemon/test/evaluation-events.test.ts packages/daemon/test/memory-recall.test.ts packages/daemon/test/evaluation-atif.test.ts packages/daemon/test/evaluation-permission.test.ts packages/daemon/test/evaluation-runner.test.ts packages/daemon/test/daemon-evaluation.test.ts evals/test/outcome.test.ts evals/test/provider.test.ts evals/test/paired-summary.test.ts evals/test/nightly-summary.test.ts evals/test/routing-acceptance.test.ts evals/test/connection-surface.test.ts evals/test/virtual-connections.test.ts evals/test/world-authorization.test.ts evals/test/topology.test.ts evals/test/counting.test.ts evals/test/quota-counting.test.ts evals/test/cross-room-counting.test.ts evals/test/relay-feedback.test.ts evals/test/werewolf.test.ts evals/test/webchat-night-collection.test.ts evals/test/webchat-werewolf.test.ts evals/test/game-runner.test.ts evals/test/game-subject.test.ts evals/test/collaboration-game-provider.test.ts evals/test/game-result-assertion.test.ts packages/daemon/test/evaluation-game-ingress.test.ts packages/daemon/test/evaluation-game-tools.test.ts evals/test/parity-spec.test.ts evals/test/parity-slack.test.ts evals/test/parity-webchat.test.ts evals/test/thread-chatter.test.ts",
     "eval:nightly": "node evals/run-nightly.mjs",
     "eval:parity": "vitest run evals/test/parity-spec.test.ts evals/test/parity-slack.test.ts evals/test/parity-webchat.test.ts",
     "eval:validate": "node evals/run-validate.mjs && tsc -p evals/tsconfig.json",
@@ -39,21 +39,21 @@
   "devDependencies": {
     "@formatjs/icu-messageformat-parser": "^3.5.23",
     "@opentelemetry/api": "^1.10.0",
-    "@types/node": "^26.6.6",
-    "@typescript-eslint/parser": "^8.73.0",
+    "@types/node": "^26.6.7",
+    "@typescript-eslint/parser": "^8.74.0",
     "eslint": "^10.15.0",
     "eslint-config-prettier": "^10.1.8",
     "eslint-import-resolver-typescript": "^4.4.5",
     "eslint-plugin-import-x": "^4.18.1",
     "eslint-plugin-unused-imports": "^4.4.1",
-    "lint-staged": "^17.6.1",
+    "lint-staged": "^17.6.2",
     "prettier": "^3.10.1",
     "prettier-package-json": "^2.8.0",
     "prettier-plugin-sh": "^0.20.2",
-    "promptfoo": "0.125.1",
+    "promptfoo": "0.126.0",
     "typescript": "^6.0.3",
-    "typescript-eslint": "^8.73.0",
-    "vitest": "^5.1.0"
+    "typescript-eslint": "^8.74.0",
+    "vitest": "^5.1.1"
   },
   "engines": {
     "node": ">=26.0.0"

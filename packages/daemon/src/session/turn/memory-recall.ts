@@ -1,5 +1,5 @@
 import type { ContentBlock } from '@agentclientprotocol/sdk/unstable'
-import { recalledMemoryBlock, sanitizeRecallRecords } from '../../memory/recall.js'
+import { renderRecalledMemory, sanitizeRecallRecords } from '../../memory/recall.js'
 import type { memoryKindOf, MemoryProvider, MemoryScope } from '../../memory/provider.js'
 import type { RecallPolicy } from '../../memory/types.js'
 
@@ -20,7 +20,10 @@ export type MemoryRecallLifecycleEvent =
       sessionId: string
       turnId: string
       provider: ReturnType<typeof memoryKindOf>
+      /** In-scope records accepted before rendering against the complete block budget. */
       recordCount: number
+      /** Records present in the reference block appended to this turn. */
+      injectedRecordCount: number
       injectedBytes: number
     }
   | {
@@ -136,18 +139,19 @@ export async function runTurnRecall(input: TurnRecallInput): Promise<ContentBloc
     })
     const raw = await Promise.race([abortable(() => input.memory.recallForTurn(scope, req), signal), timeout])
     const records = sanitizeRecallRecords(raw, scope, req)
-    const reference = recalledMemoryBlock(records, req.maxBytes)
-    const injectedBytes = reference?.type === 'text' ? Buffer.byteLength(reference.text) : 0
-    if (reference?.type === 'text') observer.injected(injectedBytes)
+    const rendered = renderRecalledMemory(records, req.maxBytes)
+    const injectedBytes = rendered ? Buffer.byteLength(rendered.block.text) : 0
+    if (rendered) observer.injected(injectedBytes)
     observer.lifecycle({
       kind: 'completed',
       sessionId: scope.sessionId,
       turnId,
       provider,
       recordCount: records.length,
+      injectedRecordCount: rendered?.injectedRecordCount ?? 0,
       injectedBytes
     })
-    return reference ?? undefined
+    return rendered?.block
   } catch (error) {
     observer.lifecycle({
       kind: 'failed',

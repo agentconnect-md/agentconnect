@@ -109,6 +109,7 @@ import type { LeaseWaiter } from '../domain/computerLeaseQueue.js'
 import type { ComputerAllocation, ComputerPoolPhase } from '../domain/computerPool.js'
 import type { SessionKey } from '../domain/sessionKey.js'
 import type { ArtifactAudience, ArtifactReachSession, ArtifactViewer } from '../authorization/artifact-policy.js'
+import type { RevisionRetentionFacts, UnfinishedRevisionFacts } from '../artifacts/retention.js'
 import type { ApiKeyPermission } from '../domain/api-key-permission.js'
 import type { DutyMemberKey, DutyReconcilePlan, DutyEdge, AgentSeed } from '../domain/duty.js'
 import type { PlacementKind, PlacementRef, PlacementTarget } from '../domain/placement.js'
@@ -1038,13 +1039,15 @@ export interface ArtifactManifest {
 }
 
 export type ArtifactStorageMode = 'signed'
-export type ArtifactRevisionState = 'pending' | 'ready'
+export type ArtifactRevisionState = 'pending' | 'ready' | 'closed'
 
 /** An agent-published deliverable (artifacts.md §4); its audience was copied from the session at creation. */
 export interface ArtifactRecord extends ArtifactAudience {
   id: string
   title: string
   originSessionId: string | null
+  /** The agent that produced revision 1, which alone may change the artifact (§7.2); null only for a row with no revision. */
+  producedByAgentId: string | null
   /** The newest ready revision's number; 0 until the first one is ready. */
   latestRevision: number
   createdAt: Date
@@ -1066,7 +1069,10 @@ export interface ArtifactRevisionRecord {
   totalBytes: number
   fileCount: number
   state: ArtifactRevisionState
-  idempotencyKey: string
+  /** The revision an update was built on; null for revision 1 and a replacement (§5.6). */
+  baseRevision: number | null
+  /** Null once the revision is closed, which releases the key. */
+  idempotencyKey: string | null
   createdAt: Date
 }
 
@@ -1087,6 +1093,18 @@ export interface NewArtifactRevision {
   producedInSessionId: string
   initiatedBy: string | null
   idempotencyKey: string
+  /** The revision an update is built on, compared with `latestRevision` at begin and completion; null for a replacement (§5.6). */
+  baseRevision: number | null
+  /** The daemon publishing it, whose `sessions.retention` the repository snapshots beside it (§10.1). */
+  publishedByDaemonId?: string
+  /** When its PUTs are signed; the reaper removes it once they have expired if it never becomes ready (§10.1). */
+  uploadsSignedAt: Date
+}
+
+/** What completing a revision settled: `ready`, or `closed` because its base is stale or a higher revision is ready. */
+export interface ArtifactCompletion {
+  artifact: ArtifactRecord
+  state: Exclude<ArtifactRevisionState, 'pending'>
 }
 
 export interface ArtifactPublishResult {
@@ -1094,6 +1112,24 @@ export interface ArtifactPublishResult {
   revision: ArtifactRevisionRecord
   /** True when the idempotency key had already recorded this revision. */
   replayed: boolean
+}
+
+/** A deleted artifact's or expired revision's object keys, kept until the bucket no longer holds them (artifacts.md §5.6, §10.1). */
+export interface ArtifactDeletionRecord {
+  id: string
+  orgId: string
+  objectKeys: string[]
+  deletedAt: Date
+  /** When upload URLs signed before the deletion have expired. */
+  purgeAfter: Date
+  sweptAt: Date | null
+}
+
+/** One revision of one artifact, as the retention sweep names it. */
+export interface ArtifactRevisionKey {
+  orgId: string
+  artifactId: string
+  number: number
 }
 
 /** Newest-updated first; the cursor is the last row of the previous page. */
@@ -1124,17 +1160,28 @@ export interface ArtifactChange {
   visibility?: 'private' | 'org'
 }
 
+/** The organization total a new revision is held to under the org's lock; past it throws `ArtifactOrgLimitError` (§10.2). */
+export interface ArtifactPublishLimits {
+  /** Bytes of all the org's ready and pending revisions, this one included; null is no limit. */
+  orgBytesLimit: number | null
+}
+
 export interface ArtifactRepo {
   /** Create an artifact with pending revision 1; a replayed key returns what that agent recorded under it. */
-  create(artifact: NewArtifact, revision: NewArtifactRevision): Promise<ArtifactPublishResult>
-  /** Append a pending revision; null when the artifact is gone, and a key already used on another artifact throws `ArtifactIdempotencyConflictError`. */
+  create(
+    artifact: NewArtifact,
+    revision: NewArtifactRevision,
+    limits?: ArtifactPublishLimits
+  ): Promise<ArtifactPublishResult>
+  /** Append a pending revision; null when gone, a key used elsewhere throws `ArtifactIdempotencyConflictError`, a stale base `ArtifactStaleBaseError`. */
   appendRevision(
     orgId: string,
     artifactId: string,
-    revision: NewArtifactRevision
+    revision: NewArtifactRevision,
+    limits?: ArtifactPublishLimits
   ): Promise<ArtifactPublishResult | null>
-  /** Mark a revision ready and advance `latestRevision`; idempotent, null when the revision is gone. */
-  markReady(orgId: string, artifactId: string, number: number): Promise<ArtifactRecord | null>
+  /** Under the artifact's row lock, mark a pending revision ready or close it when a newer one got there first (§5.6); null when gone. */
+  markReady(orgId: string, artifactId: string, number: number): Promise<ArtifactCompletion | null>
   get(orgId: string, id: string): Promise<ArtifactRecord | null>
   getRevision(orgId: string, artifactId: string, number: number): Promise<ArtifactRevisionRecord | null>
   /** Ready revisions, newest first. */
@@ -1149,8 +1196,35 @@ export interface ArtifactRepo {
     expected: Pick<ArtifactAudience, 'visibility' | 'ownerIdentity'>,
     change: ArtifactChange
   ): Promise<ArtifactRecord | null>
-  /** Delete the rows; the caller deletes the objects first (artifacts.md §10.1). */
-  delete(orgId: string, id: string): Promise<boolean>
+  /** Record every revision's object keys and delete the rows, revisions and shares, at once; null when the artifact is gone. */
+  deleteRecording(
+    orgId: string,
+    id: string,
+    at: { deletedAt: Date; purgeAfter: Date }
+  ): Promise<ArtifactDeletionRecord | null>
+  /** Ready revisions older than their installation's retention, neither latest nor actively shared, oldest first (§10.1). */
+  expiredRevisions(now: Date, limit: number): Promise<ArtifactRevisionKey[]>
+  /** Re-check `expired` under the artifact's row lock, then record the revision's object keys and delete its row; null when kept or gone. */
+  expireRecording(
+    key: ArtifactRevisionKey,
+    at: { deletedAt: Date; purgeAfter: Date },
+    expired: (facts: RevisionRetentionFacts) => boolean
+  ): Promise<ArtifactDeletionRecord | null>
+  /** Stamp a pending revision's PUTs as signed again at `at` before a replay signs them; false when it is no longer pending. */
+  touchUploads(orgId: string, artifactId: string, number: number, at: Date): Promise<boolean>
+  /** Pending or closed revisions whose PUTs were last signed before `signedBefore`, oldest first (§10.1). */
+  unfinishedRevisions(signedBefore: Date, limit: number): Promise<ArtifactRevisionKey[]>
+  /** Re-check `expired` under the artifact's row lock, then record the keys and delete the row, and a never-ready artifact left empty. */
+  removeUnfinished(
+    key: ArtifactRevisionKey,
+    at: { deletedAt: Date; purgeAfter: Date },
+    expired: (facts: UnfinishedRevisionFacts) => boolean
+  ): Promise<ArtifactDeletionRecord | null>
+  /** Deletions whose first sweep has not succeeded, or whose `purgeAfter` has passed, oldest first. */
+  dueDeletions(now: Date, limit: number): Promise<ArtifactDeletionRecord[]>
+  markDeletionSwept(id: string, at: Date): Promise<void>
+  /** Drop a deletion record once its last sweep succeeded. */
+  dropDeletion(id: string): Promise<void>
   /** Artifacts with a ready revision that `viewer` can view (`canViewArtifact`), narrowed by `filter`. */
   listVisible(viewer: ArtifactViewer, page: ArtifactPageQuery, filter?: ArtifactListFilter): Promise<ArtifactRecord[]>
   /** The distinct external scopes and editors agents the organization's artifacts were given. */
@@ -1198,8 +1272,8 @@ export interface NewArtifactShare {
 }
 
 export interface ArtifactShareRepo {
-  /** Throws P2003 when the artifact is gone. */
-  create(share: NewArtifactShare): Promise<ArtifactShareRecord>
+  /** Null when the artifact or its ready revision is gone; the artifact's share lock orders it against a retention sweep. */
+  create(share: NewArtifactShare): Promise<ArtifactShareRecord | null>
   /** Unrevoked shares of one artifact, newest first. */
   listActive(orgId: string, artifactId: string): Promise<ArtifactShareRecord[]>
   get(orgId: string, artifactId: string, id: string): Promise<ArtifactShareRecord | null>
@@ -3290,6 +3364,8 @@ export interface OrgSessionPolicyInput {
   monthlySessionLimit: number | null
   historyRetentionDays: number | null
   enforce: boolean
+  /** Bytes the org's artifacts may hold across ready and pending revisions; absent or null is no limit (artifacts.md §10.2). */
+  artifactBytesLimit?: number | null
 }
 
 /** Sessions an org started this UTC month beside its policy, read in one statement at `asOf` (org-session-policy.md). */
@@ -3329,6 +3405,8 @@ export interface OrgSessionPolicyRepo {
   sessionMayAct(orgId: string, agentId: string, sessionId: string): Promise<boolean>
   /** The stored history retention of each listed org that has a policy; an org without one is absent. */
   historyRetention(orgIds: readonly string[]): Promise<OrgHistoryRetentionRow[]>
+  /** The org's artifact total in bytes; null without a policy or a limit (artifacts.md §10.2). */
+  artifactBytesLimit(orgId: string): Promise<number | null>
 }
 
 /** One org's stored history retention and the policy revision it came with; null days is unlimited. */
@@ -6158,6 +6236,14 @@ export interface BotCredentialWriter {
     at: Date,
     options?: { restoreRevokedMemberships?: boolean }
   ): Promise<number>
+  /** Replace the signing secret alone while the bot still carries `fence.revision` and is not revoked; null ⇒ it moved and nothing was written. */
+  restampSigningSecret(
+    orgId: OrgId,
+    botId: BotId,
+    signingSecret: string,
+    at: Date,
+    fence: { revision: number }
+  ): Promise<number | null>
   /** Apply a definitive revocation behind its generation fence, recording how it was learned and flipping the bot and its active installs together. */
   revoke(
     botId: BotId,

@@ -198,6 +198,8 @@ export interface PermissionCoreHost {
   ): Promise<ChatActorVerdict>
   /** Live turns keyed by `pendingTurnKey(agentId, acpSessionId)`. */
   pending(): ReadonlyMap<string, Pending>
+  /** Record a request cancelled because no turn was running, so a background-task wake can name it. */
+  noteRefusedWithoutTurn?(owner: HostKey, sessionId: string, tool: string): void
   evalHooks(): DaemonEvaluationHooks
   /** The live extraction turn on this key, if any: only its bound bridge tools may be granted (#2091). */
   memoryExtraction(turnKey: string): MemoryExtractionTurn | undefined
@@ -2951,6 +2953,7 @@ export class PermissionCoordinator {
       this.permissionEvaluationDetails.set(evaluationParams, {
         reason: p?.outputSuppressed ?? 'permission_without_live_turn'
       })
+      if (!p) this.host.noteRefusedWithoutTurn?.(owner, sessionId, permissionRequestParts(params).tool.slice(0, 80))
       return { outcome: { outcome: 'cancelled' } }
     }
     // codex-acp asks to approve an MCP call by id and kind alone; every card names it by what the call said (#3289).
@@ -3092,6 +3095,8 @@ export class PermissionCoordinator {
     // A check and a coordinator ask no one.
     if (refusesEveryAsk(p.plan.sessionThread)) return { action: 'decline' }
     const isApproval = isMcpToolApprovalElicitation(params)
+    // An evaluation world with no one to answer a question declines it, or the turn would wait out the run.
+    if (!isApproval && this.host.evalHooks().asksGoUnanswered) return { action: 'decline' }
     if (isApproval && this.callerAnswers(p)) {
       return await this.askCaller<CreateElicitationResponse>(p, sessionId, this.elicitationParts(agentId, params, p), {
         allow: () => ({ action: 'accept' }),

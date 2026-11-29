@@ -25,6 +25,7 @@ time, by hand, as "Unknown method".
   from it, and the edit's before and after snapshots read back as whole files.
 - A second client then has the agent edit that file, and the editor VS Code holds open shows the new
   content.
+- With an `[ahp:think]` prompt, VS Code was sent reasoning carrying both its start and its duration.
 
 VS Code reads files and snapshots only when something asks for them, so after the turns the driver asks
 through `vscode.workspace.fs` and `openTextDocument`, which is the path the UI takes.
@@ -40,6 +41,16 @@ the daemon, with a stand-in for the Control Plane's OAuth server, and loads
 - The extension added the agent's workspace to the Explorer.
 
 The driver passes the sign-in command a fetch in place of the browser, so nothing opens outside VS Code.
+
+## Current protocol version
+
+By default VS Code offers only the released baselines, so the daemon answers `1.0.0`.
+`pnpm --filter @agentconnect.md/daemon test:vscode:current` turns on
+`chat.agentHost.multipleChatProviders.enabled` in the throwaway profile, which makes VS Code offer the
+protocol version it is built against first, and also checks that the daemon answered above `1.0.0`.
+Every run prints the negotiated version, except with sign-in: there the relay answers `initialize`
+itself, ahead of the frames the harness records, so `AHP_HARNESS_CURRENT_VERSION=1` with
+`test:vscode:sign-in` exercises that path without checking the version.
 
 The run also prints every method VS Code sent, which is the list to compare against the daemon's
 `switch` when VS Code updates.

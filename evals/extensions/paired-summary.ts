@@ -1,14 +1,14 @@
 import { resolve } from 'node:path'
 import type { AfterAllExtensionHookContext, EvaluateResult } from 'promptfoo'
 import { atomicWrite } from '../../packages/daemon/src/evaluation/index.js'
+import { addonEffects, scoreAddonTrial, type AddonMeasurement } from '../addon-outcomes.js'
 
-export const EVALUATION_SUMMARY_SCHEMA_VERSION = 'agentconnect.eval-summary/v1' as const
+export const EVALUATION_SUMMARY_SCHEMA_VERSION = 'agentconnect.eval-summary/v2' as const
 
-interface TrialEvidence {
+interface TrialEvidence extends AddonMeasurement {
   provider: string
   treatment: string
   status: string
-  score?: number
   runId?: string
   artifacts?: Record<string, string>
 }
@@ -18,11 +18,6 @@ interface TreatmentSummary {
   validTrials: number
   statuses: Record<string, number>
   trials: TrialEvidence[]
-}
-
-function finiteScore(result: EvaluateResult): number | undefined {
-  const score = result.namedScores.outcome ?? result.score
-  return Number.isFinite(score) ? score : undefined
 }
 
 function treatmentOf(result: EvaluateResult): string | undefined {
@@ -38,34 +33,30 @@ function mean(values: number[]): number | undefined {
   return values.length ? values.reduce((sum, value) => sum + value, 0) / values.length : undefined
 }
 
-function delta(left: number | undefined, right: number | undefined): number | undefined {
-  return left === undefined || right === undefined ? undefined : roundMetric(left - right)
-}
-
-function roundMetric(value: number): number {
-  return Number(value.toFixed(12))
-}
-
-/** Write one compact, content-free paired report next to the restricted run
- * artifacts. Raw prompts and outputs remain in the per-trial evidence only. */
+// Write content-free trial evidence and paired effects beside the restricted run artifacts.
 export async function afterAll(context: AfterAllExtensionHookContext): Promise<void> {
   const grouped = new Map<string, Map<string, TrialEvidence[]>>()
+  const unassignedStatuses = new Map<string, number>()
   for (const result of context.results) {
     const caseId = caseOf(result)
     const treatment = treatmentOf(result)
-    if (!caseId || !treatment) continue
-    const status =
-      typeof result.response?.metadata?.status === 'string'
-        ? result.response.metadata.status
-        : result.error
-          ? 'grader_error'
-          : 'passed'
+    const measurement = scoreAddonTrial(result, treatment)
+    if (!caseId || !treatment) {
+      const metadata = result.response?.metadata
+      const provider = result.provider.label ?? result.provider.id
+      if (
+        metadata?.schemaVersion === 'agentconnect.promptfoo/v1' ||
+        ['raw-acp', 'daemon-core', 'memory-only'].includes(provider ?? '')
+      ) {
+        unassignedStatuses.set(measurement.status, (unassignedStatuses.get(measurement.status) ?? 0) + 1)
+      }
+      continue
+    }
     const artifacts = result.response?.metadata?.artifacts
     const evidence: TrialEvidence = {
       provider: result.provider.label ?? result.provider.id ?? 'unknown',
       treatment,
-      status,
-      ...(finiteScore(result) !== undefined ? { score: finiteScore(result) } : {}),
+      ...measurement,
       ...(typeof result.response?.metadata?.runId === 'string' ? { runId: result.response.metadata.runId } : {}),
       ...(artifacts && typeof artifacts === 'object' ? { artifacts: artifacts as Record<string, string> } : {})
     }
@@ -75,15 +66,13 @@ export async function afterAll(context: AfterAllExtensionHookContext): Promise<v
     byTreatment.set(treatment, trials)
     grouped.set(caseId, byTreatment)
   }
-  if (grouped.size === 0) return
+  if (grouped.size === 0 && unassignedStatuses.size === 0) return
 
   const cases = Object.fromEntries(
     [...grouped.entries()].map(([caseId, treatmentTrials]) => {
       const treatments = Object.fromEntries(
         [...treatmentTrials.entries()].map(([treatment, trials]) => {
-          const validScores = trials
-            .filter((trial) => trial.status === 'passed' && trial.score !== undefined)
-            .map((trial) => trial.score!)
+          const validScores = trials.flatMap((trial) => (trial.score === undefined ? [] : [trial.score]))
           const statuses: Record<string, number> = {}
           for (const trial of trials) statuses[trial.status] = (statuses[trial.status] ?? 0) + 1
           const summary: TreatmentSummary = {
@@ -95,18 +84,17 @@ export async function afterAll(context: AfterAllExtensionHookContext): Promise<v
           return [treatment, summary]
         })
       )
-      const score = (name: string) => (treatments[name] as TreatmentSummary | undefined)?.meanScore
-      // Collaboration is not a treatment axis: every daemon cell runs the
-      // production collaboration surface, so only the core and memory deltas exist.
-      const deltas = {
-        core: delta(score('daemon-core'), score('raw-acp')),
-        memory: delta(score('memory-only'), score('daemon-core'))
-      }
+      const pairs = addonEffects(treatmentTrials)
       return [
         caseId,
         {
           treatments,
-          deltas: Object.fromEntries(Object.entries(deltas).filter(([, value]) => value !== undefined))
+          pairs,
+          deltas: Object.fromEntries(
+            Object.entries(pairs).flatMap(([axis, effect]) =>
+              effect.delta === undefined ? [] : [[axis, effect.delta]]
+            )
+          )
         }
       ]
     })
@@ -125,6 +113,7 @@ export async function afterAll(context: AfterAllExtensionHookContext): Promise<v
         schemaVersion: EVALUATION_SUMMARY_SCHEMA_VERSION,
         evalId: context.evalId,
         generatedAt: new Date().toISOString(),
+        unassignedStatuses: Object.fromEntries(unassignedStatuses),
         cases
       },
       null,
