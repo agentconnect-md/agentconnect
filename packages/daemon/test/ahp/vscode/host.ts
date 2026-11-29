@@ -39,6 +39,8 @@ type Frame =
       contentRefs?: string[]
       /** Which reasoning timing field the action carries: its name, never its value. */
       reasoningTiming?: 'startedAt' | 'duration'
+      /** The version an `initialize` answer selected. */
+      protocolVersion?: string
     }
 /** One frame without its payload; `connection` counts sockets, since request ids restart on each. */
 export type HostRecord = Frame & { at: number; connection: number }
@@ -99,6 +101,7 @@ function describe(dir: 'in' | 'out', text: string): Frame | undefined {
       channel?: string
       action?: { type?: string; duration?: unknown; part?: { kind?: string; startedAt?: unknown } }
     }
+    result?: { protocolVersion?: unknown }
     error?: { code: number; message: string }
   }
   try {
@@ -127,7 +130,13 @@ function describe(dir: 'in' | 'out', text: string): Frame | undefined {
       ...(contentRefs.length ? { contentRefs } : {}),
       ...(reasoningTiming ? { reasoningTiming } : {})
     }
-  return { dir, id: message.id, ...(message.error ? { error: message.error } : {}) }
+  const protocolVersion = message.result?.protocolVersion
+  return {
+    dir,
+    id: message.id,
+    ...(message.error ? { error: message.error } : {}),
+    ...(typeof protocolVersion === 'string' ? { protocolVersion } : {})
+  }
 }
 
 /** With `signIn`, the relay's own AHP endpoint fronts the daemon: clients authenticate in-band with a token `accepts` admits. */

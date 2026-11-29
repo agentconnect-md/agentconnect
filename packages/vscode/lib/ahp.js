@@ -65,7 +65,7 @@ function sessionWorkspaces({ endpoint, resource, token, timeoutMs = 15_000, WebS
         await call('initialize', {
           channel: 'ahp-root://',
           clientId: crypto.randomUUID(),
-          protocolVersions: ['1.0.0'],
+          protocolVersions: ['1.1.0', '1.0.0'],
           initialSubscriptions: ['ahp-root://']
         })
         if (token) await call('authenticate', { channel: 'ahp-root://', resource, token })

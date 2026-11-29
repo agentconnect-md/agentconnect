@@ -8,6 +8,7 @@ import {
   MessageKind,
   TurnState,
   chatReducer,
+  negotiateProtocolVersion,
   type ChatAction,
   type ChatState,
   type Turn
@@ -131,12 +132,29 @@ describe('AHP official SDK handshake', () => {
     expect(frames.map((frame) => JSON.parse(frame)).filter((frame) => frame.method === 'action')).toHaveLength(1)
   })
 
+  it('answers the highest 1.x version offered, as the SDK host helper selects it', async () => {
+    for (const [protocolVersions, expected] of [
+      [['1.1.0'], '1.1.0'],
+      [['1.0.0', '1.1.0'], '1.1.0'],
+      [['0.9.0', '1.0.0'], '1.0.0'],
+      [['1.1.0', '1.4.2'], '1.4.2']
+    ] as const) {
+      const { client } = await fixture()
+      const init = await client.initialize({ clientId: 'one', protocolVersions: [...protocolVersions] })
+      expect(init.protocolVersion).toBe(expected)
+      expect(negotiateProtocolVersion(protocolVersions)).toBe(expected)
+    }
+  })
+
   it('rejects unsupported versions and closes the transport', async () => {
-    const { client, closed } = await fixture()
-    await expect(client.initialize({ clientId: 'one', protocolVersions: ['0.9.0'] })).rejects.toMatchObject({
-      code: AhpErrorCodes.UnsupportedProtocolVersion
-    })
-    expect(closed).toHaveBeenCalledWith('invalid_message')
+    for (const protocolVersions of [['0.9.0'], ['2.0.0'], ['1.1']]) {
+      const { client, closed } = await fixture()
+      await expect(client.initialize({ clientId: 'one', protocolVersions })).rejects.toMatchObject({
+        code: AhpErrorCodes.UnsupportedProtocolVersion,
+        data: { supportedVersions: ['1.0.0'] }
+      })
+      expect(closed).toHaveBeenCalledWith('invalid_message')
+    }
   })
 })
 
