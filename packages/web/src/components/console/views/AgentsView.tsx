@@ -513,18 +513,6 @@ export default function AgentsView() {
         </div>
         <div className="flex items-center gap-2">
           <div className="pillbar">
-            {views.map((option) => (
-              <button
-                key={option.key}
-                type="button"
-                className={option.key === view ? 'pill on' : 'pill'}
-                onClick={() => setView(option.key)}
-              >
-                {option.label}
-              </button>
-            ))}
-          </div>
-          <div className="pillbar">
             {scopes.map((sg) => (
               <button
                 key={sg.key}
@@ -548,6 +536,19 @@ export default function AgentsView() {
               </button>
             ))}
           </div>
+        </div>
+        {/* The view switch sits next to Add agent in both views, so it stays put when the list's filters come and go. */}
+        <div className="pillbar">
+          {views.map((option) => (
+            <button
+              key={option.key}
+              type="button"
+              className={option.key === view ? 'pill on' : 'pill'}
+              onClick={() => setView(option.key)}
+            >
+              {option.label}
+            </button>
+          ))}
         </div>
         <Button size="sm" onClick={() => openModal('agent')}>
           <Icon name="plus" size={15} />
