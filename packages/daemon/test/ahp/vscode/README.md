@@ -25,6 +25,7 @@ time, by hand, as "Unknown method".
   from it, and the edit's before and after snapshots read back as whole files.
 - A second client then has the agent edit that file, and the editor VS Code holds open shows the new
   content.
+- With an `[ahp:think]` prompt, VS Code was sent reasoning carrying both its start and its duration.
 
 VS Code reads files and snapshots only when something asks for them, so after the turns the driver asks
 through `vscode.workspace.fs` and `openTextDocument`, which is the path the UI takes.

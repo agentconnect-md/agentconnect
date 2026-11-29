@@ -77,6 +77,14 @@ async function prompt(id, params) {
     if (!run.cancelled) text(params.sessionId, `input: ${JSON.stringify(result)}\n`)
   }
   if (!run.cancelled && input.includes('[ahp:hold]')) await stopped
+  // Two thought chunks a moment apart, so a host that times reasoning records a duration above zero.
+  if (!run.cancelled && input.includes('[ahp:think]')) {
+    const thought = (text) =>
+      update(params.sessionId, { sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text } })
+    thought('Considering the fixture. ')
+    await Promise.race([new Promise((resolve) => setTimeout(resolve, 1200)), stopped])
+    if (!run.cancelled) thought('Decided.')
+  }
   if (!run.cancelled && input.includes('[ahp:edit]')) {
     update(params.sessionId, {
       sessionUpdate: 'tool_call',

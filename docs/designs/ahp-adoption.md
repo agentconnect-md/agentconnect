@@ -376,7 +376,15 @@ continuation rules. Deep links and outward addressing continue to use `sessionId
 | `chat/toolCallConfirmed`                         | Use the existing approval policy and first-valid-answer settlement shared by all surfaces. Subscription alone confers no approval rights.                                                                                                                                                                                                      |
 | `chat/inputRequested`, answer/completion actions | Project supported input requests; validate answers and settle through the existing request owner. Do not advertise unsupported input variants.                                                                                                                                                                                                 |
 | `chat/responsePart`, `chat/delta`, tool actions  | Project already-masked output while retaining message boundaries, tools, and intermediate work.                                                                                                                                                                                                                                                |
+| `chat/reasoning`                                 | Carry reasoning timing from the daemon clock, as the runtime stream reports none: the part's `startedAt` when a contiguous run opens, and its `duration` when the run closes at the next text, tool call, boundary, or turn end.                                                                                                               |
 | Reconnect/subscription                           | Re-authorize access, then return a consistent replay or snapshot of authorized channels.                                                                                                                                                                                                                                                       |
+
+Reasoning timing uses only the optional fields AHP 1.1.0 added to the existing
+reasoning part and `chat/reasoning` action, never a new action type: the action
+journal is broadcast to every connection with no per-connection version filter,
+so a client that negotiated 1.0.0 receives the same actions. Timing survives a
+regenerated answer and a checkpoint. A run cut short by a daemon restart, and
+imported legacy history, carry no `duration`, because one would be invented.
 
 Capabilities must be explicit. Do not claim arbitrary multi-chat creation,
 automation, filesystem, terminal, or MCP forwarding support simply because the

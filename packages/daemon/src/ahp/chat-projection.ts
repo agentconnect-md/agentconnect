@@ -23,7 +23,7 @@ export class AhpChatProjection {
   private value: ChatState
   private generation = -1
   private partSequence = 0
-  private part?: { id: string; kind: 'text' | 'reasoning' }
+  private part?: { id: string; kind: 'text' | 'reasoning'; startedAt?: number }
   private readonly edits = new Map<string, ToolEdit[]>()
 
   constructor(
@@ -52,7 +52,7 @@ export class AhpChatProjection {
     return structuredClone(this.value)
   }
 
-  apply(action: ChatAction): void {
+  apply(action: ChatAction, at: number): void {
     if (action.type === ActionType.ChatTurnStarted && !this.value.activeTurn) {
       this.generation = 0
       this.part = undefined
@@ -62,7 +62,10 @@ export class AhpChatProjection {
       action.type === ActionType.ChatTurnCancelled ||
       action.type === ActionType.ChatError
     ) {
-      if (this.value.activeTurn?.id === action.turnId) this.settlePending()
+      if (this.value.activeTurn?.id === action.turnId) {
+        this.endPart(action.turnId, at)
+        this.settlePending()
+      }
     }
     this.emit(action)
   }
@@ -87,10 +90,10 @@ export class AhpChatProjection {
     switch (event.kind) {
       case 'discarded': {
         if (event.nextGeneration <= this.generation) return
-        const settled = active.responseParts
+        this.endPart(turnId, event.at)
+        const settled = this.value.activeTurn?.responseParts ?? []
         this.emit({ type: ActionType.ChatTruncated, turnId: this.value.turns.at(-1)?.id })
         this.generation = event.nextGeneration
-        this.part = undefined
         // The restarted turn keeps its start, so a live "Working for" does not reset when an answer is regenerated.
         this.emit({ type: ActionType.ChatTurnStarted, turnId, startedAt: active.startedAt, message: active.message })
         // The discarded answer goes, but the work it did stands, as the saved transcript keeps it.
@@ -98,20 +101,21 @@ export class AhpChatProjection {
         return
       }
       case 'boundary':
-        this.part = undefined
+        this.endPart(turnId, event.at)
         return
       case 'text':
       case 'reasoning': {
-        if (!this.part || this.part.kind !== event.kind) {
-          this.part = { id: `${turnId}:${this.generation}:${++this.partSequence}`, kind: event.kind }
+        if (this.part?.kind !== event.kind) {
+          this.endPart(turnId, event.at)
+          const id = `${turnId}:${this.generation}:${++this.partSequence}`
+          this.part = { id, kind: event.kind, ...(event.kind === 'reasoning' ? { startedAt: event.at } : {}) }
           this.emit({
             type: ActionType.ChatResponsePart,
             turnId,
-            part: {
-              kind: event.kind === 'text' ? ResponsePartKind.Markdown : ResponsePartKind.Reasoning,
-              id: this.part.id,
-              content: ''
-            }
+            part:
+              event.kind === 'text'
+                ? { kind: ResponsePartKind.Markdown, id, content: '' }
+                : { kind: ResponsePartKind.Reasoning, id, content: '', startedAt: new Date(event.at).toISOString() }
           })
         }
         this.emit({
@@ -123,7 +127,7 @@ export class AhpChatProjection {
         return
       }
       case 'tool': {
-        this.part = undefined
+        this.endPart(turnId, event.at)
         const toolCallId = `runtime:${event.id}`
         if (event.edits) this.edits.set(toolCallId, event.edits)
         let tool = this.tool(toolCallId)
@@ -181,7 +185,7 @@ export class AhpChatProjection {
         return
       }
       case 'permission':
-        this.part = undefined
+        this.endPart(turnId, event.at)
         if (this.tool(event.requestId)) return
         this.emit({
           type: ActionType.ChatToolCallStart,
@@ -237,7 +241,7 @@ export class AhpChatProjection {
         return
       }
       case 'elicitation':
-        this.part = undefined
+        this.endPart(turnId, event.at)
         this.emit({ type: ActionType.ChatInputRequested, request: ahpInputRequest(event) })
         return
       case 'elicitation_resolved': {
@@ -261,6 +265,7 @@ export class AhpChatProjection {
       case 'finished': {
         this.edits.clear()
         const duration = Math.max(0, event.at - Date.parse(active.startedAt))
+        this.endPart(turnId, event.at)
         this.settlePending()
         if (event.outcome === 'failed')
           this.emit({
@@ -278,7 +283,6 @@ export class AhpChatProjection {
             turnId,
             duration
           })
-        this.part = undefined
       }
     }
   }
@@ -295,6 +299,20 @@ export class AhpChatProjection {
         ...this.value,
         turnsNextCursor: `archive:${Buffer.from(this.value.turns[0]!.id).toString('base64url')}`
       }
+  }
+
+  // A reasoning run that ends records how long it lasted by the daemon clock; an empty delta carries only the timing.
+  private endPart(turnId: string, at: number): void {
+    const part = this.part
+    this.part = undefined
+    if (part?.startedAt === undefined) return
+    this.emit({
+      type: ActionType.ChatReasoning,
+      turnId,
+      partId: part.id,
+      content: '',
+      duration: Math.max(0, Math.round(at - part.startedAt))
+    })
   }
 
   private settlePending(): void {
@@ -325,12 +343,19 @@ export class AhpChatProjection {
   private replayWork(turnId: string, part: ResponsePart): void {
     if (part.kind === ResponsePartKind.Reasoning) {
       const id = `${turnId}:${this.generation}:${++this.partSequence}`
+      const { startedAt, duration } = part
       this.emit({
         type: ActionType.ChatResponsePart,
         turnId,
-        part: { kind: ResponsePartKind.Reasoning, id, content: '' }
+        part: { kind: ResponsePartKind.Reasoning, id, content: '', ...(startedAt !== undefined ? { startedAt } : {}) }
       })
-      this.emit({ type: ActionType.ChatReasoning, turnId, partId: id, content: part.content })
+      this.emit({
+        type: ActionType.ChatReasoning,
+        turnId,
+        partId: id,
+        content: part.content,
+        ...(duration !== undefined ? { duration } : {})
+      })
       return
     }
     if (part.kind !== ResponsePartKind.ToolCall || part.toolCall.status !== ToolCallStatus.Completed) return
