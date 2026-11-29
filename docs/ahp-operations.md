@@ -94,6 +94,14 @@ The endpoint is `wss://<relay-origin>/ahp/agents/<agent-uuid>`. It carries stand
 AHP JSON-RPC text, without public `rd/*` envelopes. Keep any deployment routing
 prefix consistent with bootstrap and proxy rewrites. Query strings are rejected.
 
+`initialize` answers the highest AHP 1.x version the client offered, exactly as
+offered, on both paths below; a client that offers none receives
+`UnsupportedProtocolVersion` (`-32005`) with `supportedVersions: ["1.0.0"]` and
+the connection closes. The host sends nothing newer than the 1.0 baseline that a
+client has not asked for, so a `1.1.0` answer changes no behavior for a 1.0
+client. First-party clients offer `1.1.0` then `1.0.0`, which lets them attach
+to a daemon or relay that still answers only `1.0.0`.
+
 Native clients that can set upgrade headers send:
 
 ```http
@@ -107,7 +115,7 @@ Code offer none; `ahp` is selected and echoed when offered). The relay admits
 that upgrade into a pre-authentication state it answers itself; nothing reaches
 a daemon until the key is verified:
 
-1. `initialize` returns protocol `1.0.0`, `serverSeq: 0` and, when the client
+1. `initialize` returns the negotiated protocol version, `serverSeq: 0` and, when the client
    subscribes to `ahp-root://`, a placeholder agent whose `protectedResources`
    names `https://<dialed-host>/ahp/agents/<agent-uuid>` with `required: true`.
    When the relay sets `AHP_AUTHORIZATION_SERVER`, the entry also lists that
@@ -335,6 +343,8 @@ echo. Legacy escalation remains a separate parity requirement.
 against a local daemon with a scripted runtime and fails on a request the daemon
 does not support ([harness](../packages/daemon/test/ahp/vscode/README.md)). It
 covers the daemon's protocol surface, not the relay, sign-in or a deployment.
+`test:vscode:current` repeats the run with VS Code offering the protocol version
+it is built against, and checks that the daemon answered above the baseline.
 
 **Independent-client gate: pending.** No completed VS Code validation against a
 deployment is recorded here. Test a real independently maintained client without an AgentConnect reducer

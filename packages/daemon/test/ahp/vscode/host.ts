@@ -37,6 +37,8 @@ type Frame =
       error?: { code: number; message: string }
       /** Content references a file edit carries: identifiers, which a client reads back with `resourceRead`. */
       contentRefs?: string[]
+      /** The version an `initialize` answer selected. */
+      protocolVersion?: string
     }
 /** One frame without its payload; `connection` counts sockets, since request ids restart on each. */
 export type HostRecord = Frame & { at: number; connection: number }
@@ -94,6 +96,7 @@ function describe(dir: 'in' | 'out', text: string): Frame | undefined {
     id?: string | number
     method?: string
     params?: { channel?: string; action?: { type?: string } }
+    result?: { protocolVersion?: unknown }
     error?: { code: number; message: string }
   }
   try {
@@ -108,7 +111,13 @@ function describe(dir: 'in' | 'out', text: string): Frame | undefined {
       : undefined
   const contentRefs = [...new Set(text.match(/session-db:\/\/[^"\\]+/g) ?? [])]
   if (message.method) return { dir, method: message.method, action, ...(contentRefs.length ? { contentRefs } : {}) }
-  return { dir, id: message.id, ...(message.error ? { error: message.error } : {}) }
+  const protocolVersion = message.result?.protocolVersion
+  return {
+    dir,
+    id: message.id,
+    ...(message.error ? { error: message.error } : {}),
+    ...(typeof protocolVersion === 'string' ? { protocolVersion } : {})
+  }
 }
 
 /** With `signIn`, the relay's own AHP endpoint fronts the daemon: clients authenticate in-band with a token `accepts` admits. */
