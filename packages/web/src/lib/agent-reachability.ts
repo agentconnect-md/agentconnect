@@ -170,3 +170,74 @@ export function reachabilityNeighborhood(
     downstreamAgentIds: traverse(focusAgentId, graph.outgoingByAgentId)
   }
 }
+
+export interface ReachabilityLink {
+  fromAgentId: string
+  toAgentId: string
+  mutual: boolean
+}
+
+/** One drawable link per agent pair; a mutual pair collapses into a single double-headed link. */
+export function reachabilityLinks(graph: AgentReachabilityGraph): ReachabilityLink[] {
+  const directed = new Set(graph.edges.map((edge) => `${edge.fromAgentId}\u0000${edge.toAgentId}`))
+  const order = new Map(graph.agentIds.map((agentId, index) => [agentId, index]))
+  const links: ReachabilityLink[] = []
+  for (const edge of graph.edges) {
+    const mutual = directed.has(`${edge.toAgentId}\u0000${edge.fromAgentId}`)
+    if (mutual && order.get(edge.fromAgentId)! > order.get(edge.toAgentId)!) continue
+    links.push({ fromAgentId: edge.fromAgentId, toAgentId: edge.toAgentId, mutual })
+  }
+  return links
+}
+
+/** Agents with at least one direct path; the rest have nothing to draw in a call graph. */
+export function connectedAgentIds(graph: AgentReachabilityGraph): Set<string> {
+  return new Set(graph.edges.flatMap((edge) => [edge.fromAgentId, edge.toAgentId]))
+}
+
+export type ReachabilityTraceDepth = 'all' | 'direct'
+
+export interface ReachabilityTrace {
+  focusAgentId: string
+  depth: ReachabilityTraceDepth
+  upstreamAgentIds: Set<string>
+  downstreamAgentIds: Set<string>
+  agentIds: Set<string>
+}
+
+/** The callers and callees of one agent: every hop (`all`) or only its direct paths. */
+export function reachabilityTrace(
+  graph: AgentReachabilityGraph,
+  focusAgentId: string,
+  depth: ReachabilityTraceDepth
+): ReachabilityTrace {
+  const { upstreamAgentIds, downstreamAgentIds } =
+    depth === 'all'
+      ? reachabilityNeighborhood(graph, focusAgentId)
+      : {
+          upstreamAgentIds: new Set(graph.incomingByAgentId.get(focusAgentId) ?? []),
+          downstreamAgentIds: new Set(graph.outgoingByAgentId.get(focusAgentId) ?? [])
+        }
+  return {
+    focusAgentId,
+    depth,
+    upstreamAgentIds,
+    downstreamAgentIds,
+    agentIds: new Set([focusAgentId, ...upstreamAgentIds, ...downstreamAgentIds])
+  }
+}
+
+/** True when a directed edge lies on a path into or out of the traced agent, not merely between two related agents. */
+export function isTraceEdge(trace: ReachabilityTrace, fromAgentId: string, toAgentId: string): boolean {
+  const { focusAgentId, upstreamAgentIds, downstreamAgentIds } = trace
+  if (trace.depth === 'direct') {
+    return (
+      (toAgentId === focusAgentId && upstreamAgentIds.has(fromAgentId)) ||
+      (fromAgentId === focusAgentId && downstreamAgentIds.has(toAgentId))
+    )
+  }
+  const leadsIn = upstreamAgentIds.has(fromAgentId) && (toAgentId === focusAgentId || upstreamAgentIds.has(toAgentId))
+  const leadsOut =
+    downstreamAgentIds.has(toAgentId) && (fromAgentId === focusAgentId || downstreamAgentIds.has(fromAgentId))
+  return leadsIn || leadsOut
+}

@@ -1,7 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import {
   buildAgentReachabilityGraph,
+  connectedAgentIds,
+  isTraceEdge,
+  reachabilityLinks,
   reachabilityNeighborhood,
+  reachabilityTrace,
   type ReachabilityAgentPolicy
 } from './agent-reachability'
 
@@ -92,5 +96,52 @@ describe('agent reachability graph', () => {
     const neighborhood = reachabilityNeighborhood(graph, 'a')
     expect([...neighborhood.upstreamAgentIds]).toEqual(['b'])
     expect([...neighborhood.downstreamAgentIds]).toEqual(['b'])
+  })
+
+  it('collapses a mutual pair into one link and keeps one-way paths directed', () => {
+    const graph = buildAgentReachabilityGraph([
+      selected('a', { allowedCallerAgentIds: ['b'], allowedTargetAgentIds: ['b', 'c'] }),
+      selected('b', { allowedCallerAgentIds: ['a'], allowedTargetAgentIds: ['a'] }),
+      selected('c', { allowedCallerAgentIds: ['a'] })
+    ])
+
+    expect(graph.edges).toHaveLength(3)
+    expect(reachabilityLinks(graph)).toEqual([
+      { fromAgentId: 'a', toAgentId: 'b', mutual: true },
+      { fromAgentId: 'a', toAgentId: 'c', mutual: false }
+    ])
+  })
+
+  it('separates connected agents from those with no call paths', () => {
+    const graph = buildAgentReachabilityGraph([
+      selected('a', { allowedTargetAgentIds: ['b'] }),
+      selected('b', { allowedCallerAgentIds: ['a'] }),
+      selected('lonely')
+    ])
+
+    expect([...connectedAgentIds(graph)].sort()).toEqual(['a', 'b'])
+  })
+
+  it('traces only edges on a path through the focus agent', () => {
+    // a → b → focus → d, plus a → d which bypasses the focus.
+    const graph = buildAgentReachabilityGraph([
+      selected('a', { allowedTargetAgentIds: ['b', 'd'] }),
+      selected('b', { allowedCallerAgentIds: ['a'], allowedTargetAgentIds: ['focus'] }),
+      selected('focus', { allowedCallerAgentIds: ['b'], allowedTargetAgentIds: ['d'] }),
+      selected('d', { allowedCallerAgentIds: ['focus', 'a'] })
+    ])
+
+    const all = reachabilityTrace(graph, 'focus', 'all')
+    expect([...all.agentIds].sort()).toEqual(['a', 'b', 'd', 'focus'])
+    expect(isTraceEdge(all, 'a', 'b')).toBe(true)
+    expect(isTraceEdge(all, 'b', 'focus')).toBe(true)
+    expect(isTraceEdge(all, 'focus', 'd')).toBe(true)
+    expect(isTraceEdge(all, 'a', 'd')).toBe(false)
+
+    const direct = reachabilityTrace(graph, 'focus', 'direct')
+    expect([...direct.agentIds].sort()).toEqual(['b', 'd', 'focus'])
+    expect(isTraceEdge(direct, 'a', 'b')).toBe(false)
+    expect(isTraceEdge(direct, 'b', 'focus')).toBe(true)
+    expect(isTraceEdge(direct, 'focus', 'd')).toBe(true)
   })
 })
