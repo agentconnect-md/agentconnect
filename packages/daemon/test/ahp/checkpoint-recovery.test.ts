@@ -148,6 +148,35 @@ describe('AHP checkpoint integration', () => {
     })
   })
 
+  it('keeps reasoning timing through a checkpoint save and restore', async () => {
+    const { state, checkpoints, store } = await fixture()
+    await state.add(binding)
+    const first = { sessionId: 'physical', turnId: 'first', generation: 0 }
+    await state.accept({ ...first, at: 1000, kind: 'started', text: 'Hello', origin: 'user' })
+    await state.accept({ ...first, at: 1200, kind: 'reasoning', text: 'Planning' })
+    await state.accept({ ...first, at: 1700, kind: 'text', text: 'Answer' })
+    await state.accept({ ...first, at: 2000, kind: 'finished', outcome: 'complete' })
+    const second = { ...first, turnId: 'second' }
+    await state.accept({ ...second, at: 3000, kind: 'started', text: 'Again', origin: 'user' })
+    await state.accept({ ...second, at: 3100, kind: 'reasoning', text: 'Interrupted' })
+    const settled = { kind: 'reasoning', content: 'Planning', startedAt: new Date(1200).toISOString(), duration: 500 }
+    const open = { kind: 'reasoning', content: 'Interrupted', startedAt: new Date(3100).toISOString() }
+    const saved = await checkpoints.load('physical')
+    expect(saved?.turns[0]?.responseParts[0]).toMatchObject(settled)
+    expect(saved?.activeTurn?.responseParts[0]).toMatchObject(open)
+    const journal = await AhpActionJournal.create({
+      reserve: (size) => store.reserveAhpSequenceBlock('org', 'agent', size)
+    })
+    const restored = new AhpAgentState(state.provider, journal, () => 9000, checkpoints)
+    await restored.add(binding)
+    const [kept, failed] = (restored.snapshot(chat) as ChatState).turns
+    expect(kept?.responseParts[0]).toMatchObject(settled)
+    // The daemon stopped mid-thought, so when that run ended is unknown and no duration is made up for it.
+    expect(failed?.responseParts[0]).toMatchObject(open)
+    expect(failed?.responseParts[0]).not.toHaveProperty('duration')
+    expect(failed?.state).toBe(TurnState.Error)
+  })
+
   it('keeps only the latest bounded plan snapshot on the session channel', async () => {
     const { state } = await fixture()
     await state.add(binding)

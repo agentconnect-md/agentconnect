@@ -37,6 +37,8 @@ type Frame =
       error?: { code: number; message: string }
       /** Content references a file edit carries: identifiers, which a client reads back with `resourceRead`. */
       contentRefs?: string[]
+      /** Which reasoning timing field the action carries: its name, never its value. */
+      reasoningTiming?: 'startedAt' | 'duration'
       /** The version an `initialize` answer selected. */
       protocolVersion?: string
     }
@@ -95,7 +97,10 @@ function describe(dir: 'in' | 'out', text: string): Frame | undefined {
   let message: {
     id?: string | number
     method?: string
-    params?: { channel?: string; action?: { type?: string } }
+    params?: {
+      channel?: string
+      action?: { type?: string; duration?: unknown; part?: { kind?: string; startedAt?: unknown } }
+    }
     result?: { protocolVersion?: unknown }
     error?: { code: number; message: string }
   }
@@ -110,7 +115,21 @@ function describe(dir: 'in' | 'out', text: string): Frame | undefined {
       ? { dir, id: message.id, method: message.method, channel: message.params?.channel, action }
       : undefined
   const contentRefs = [...new Set(text.match(/session-db:\/\/[^"\\]+/g) ?? [])]
-  if (message.method) return { dir, method: message.method, action, ...(contentRefs.length ? { contentRefs } : {}) }
+  const sent = message.params?.action
+  const reasoningTiming =
+    sent?.part?.kind === 'reasoning' && typeof sent.part.startedAt === 'string'
+      ? ('startedAt' as const)
+      : action === 'chat/reasoning' && Number.isSafeInteger(sent?.duration)
+        ? ('duration' as const)
+        : undefined
+  if (message.method)
+    return {
+      dir,
+      method: message.method,
+      action,
+      ...(contentRefs.length ? { contentRefs } : {}),
+      ...(reasoningTiming ? { reasoningTiming } : {})
+    }
   const protocolVersion = message.result?.protocolVersion
   return {
     dir,

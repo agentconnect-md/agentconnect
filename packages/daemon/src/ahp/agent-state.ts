@@ -290,7 +290,7 @@ export class AhpAgentState {
       await this.persist(entry.binding.sessionId, entry)
       await this.journal.append({ channel, action, origin })
     } else {
-      entry.projection.apply(action as ChatAction)
+      entry.projection.apply(action as ChatAction, this.now())
       await this.persist(entry.binding.sessionId, entry)
       await this.flush(entry, origin, action)
     }

@@ -21,6 +21,7 @@ const prompts = process.argv.slice(2).length
     ? ['hello from the harness']
     : ['hello from the harness', 'edit a file [ahp:write]']
 const browses = !signIn && prompts.some((prompt) => prompt.includes('[ahp:write]'))
+const thinks = prompts.some((prompt) => prompt.includes('[ahp:think]'))
 type DriverEntry = {
   step: string
   reason?: string
@@ -239,6 +240,19 @@ try {
         JSON.stringify(driver().find((entry) => entry.step === 'workspace') ?? driver().at(-1) ?? null)
       ]
     )
+  }
+  if (thinks) {
+    // The connection that created the session is VS Code's; a second client only joins later.
+    const timing = host.records.flatMap((entry) =>
+      entry.dir === 'out' && entry.connection === session?.connection && entry.reasoningTiming
+        ? [entry.reasoningTiming]
+        : []
+    )
+    checks.push([
+      'VS Code was sent reasoning with its start and its duration',
+      timing.includes('startedAt') && timing.includes('duration'),
+      timing.join(', ') || 'no timed reasoning'
+    ])
   }
   if (browses)
     checks.push(
