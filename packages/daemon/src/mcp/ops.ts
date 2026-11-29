@@ -259,9 +259,8 @@ export interface OpsDeps
     ArtifactToolDeps {
   /** Rejected tool arguments are logged here at debug, key names only — the sole trace of them (#1921). */
   log?: Pick<Logger, 'debug'>
-  /** Fail-closed turn gate checked before every daemon bridge tool. Used to make
-   *  pause/cancel/loop interrupts terminal even while the runtime is still unwinding. */
-  canRun?: (ctx: SessionContext) => boolean | Promise<boolean>
+  /** Fail-closed turn gate checked before every daemon bridge tool; `name` is the tool asked for, so a refusal can be recorded. */
+  canRun?: (ctx: SessionContext, name?: string) => boolean | Promise<boolean>
   /** The live connection a platform's OWN session tools (`read-ports.ts` `sessionTools`) act
    *  through — ANY platform's, unlike `gatewayFor`, whose reply-surface registry deliberately
    *  omits a platform with no free-text surface (Linear). Absent ⇒ those tools cannot run. */
@@ -477,7 +476,7 @@ export async function authorizeSessionPublication(
   target: WriteTarget,
   deps: OpsDeps
 ): Promise<void> {
-  if (deps.canRun && !(await deps.canRun(ctx))) throw new Error('this agent turn has been stopped')
+  if (deps.canRun && !(await deps.canRun(ctx, name))) throw new Error('this agent turn has been stopped')
   if (!deps.shareTarget?.(ctx)?.ok) throw new Error(`${name}: this turn has no visible conversation to publish into`)
   await judgePlaceWrite(ctx, name, target, deps)
 }
@@ -499,7 +498,7 @@ export async function executeTool(
   args: Record<string, unknown>,
   deps: OpsDeps
 ): Promise<unknown> {
-  if (deps.canRun && !(await deps.canRun(ctx))) throw new Error('this agent turn has been stopped')
+  if (deps.canRun && !(await deps.canRun(ctx, name))) throw new Error('this agent turn has been stopped')
   // assistant-mode.md §5.12: a follow-up's check runs only the read tools it was offered, whatever name the runtime sends.
   if (isCheckCoordinate(ctx.thread) && !ctx.tools.some((tool) => tool.name === name))
     throw new Error(`${name} is not available in a follow-up’s read-only check`)

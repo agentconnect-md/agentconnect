@@ -199,9 +199,12 @@ required: `running` without a pending dispatch is a self-drain cycle (§5.2),
 and a pending dispatch past `idle` is finalization the model has already left.
 
 A drain cycle's non-text updates (tool renders, the webchat sink) are still
-not routed, and its MCP tool calls still land: that socket is not
-`Pending`-gated, so side effects a self-drain performs — including a
-`sendMessage` report — do land. §5.1 and §5.2 depend on these halves.
+not routed, and its calls that need the daemon are refused. The MCP bridge's
+gate admits a call only inside a turn the daemon is running, so a self-drain's
+`sendMessage` report fails with "this agent turn has been stopped". A runtime
+that asks permission first is cancelled one step earlier, because a permission
+request with no live turn has nobody to answer it. Both refusals record the
+tool name on the lease, and the wake (§5.1) is what carries those calls out.
 
 ### 5.1 Waking the session
 
@@ -223,7 +226,9 @@ The daemon therefore delivers it, as a new turn into the same session:
   completion summary when `task_notification` supplied one, says THIS turn is
   the one actually delivered, and permits silence when the result needs no
   action. A completion the drain narration already covered never reaches this
-  text — its wake is skipped at fire time (§5.2).
+  text — its wake is skipped at fire time (§5.2) — unless the drain had calls
+  refused (§5). Then the text says the narration was posted, names the refused
+  tools, and asks the model to make the ones that still matter.
 - It carries **no** `CallMeta`. It is not an agent call and must not look like
   one. A child woken this way still reaches its parent, because
   `replyToSession` authorizes against the origin persisted on the session
@@ -245,7 +250,7 @@ is re-checked when it fires, never captured when it is armed:
 | Another timer still armed   | Several tasks settled on one edge; the last one delivers for all. Skip.                   |
 | `sdkState == "running"`     | The runtime's self-drain cycle is in flight. **Re-arm**, up to `MAX_BG_TASK_WAKE_REARMS`. |
 | `tasks.size > 0`            | Another task is still live; its completion carries the session forward. Skip.             |
-| Drain covered this settle   | `drainDeliveredAt` ≥ this task's settle: the narration already said it (§5.2). Skip.      |
+| Drain covered this settle   | `drainDeliveredAt` ≥ this task's settle and no drain call was refused (§5.2). Skip.       |
 | Budget exhausted            | Warn and skip (see below).                                                                |
 | A turn is in flight         | **Defer** — retry this attempt once the active dispatch settles.                          |
 | Session missing or not idle | Closed. Skip.                                                                             |
@@ -360,7 +365,8 @@ The wake stays armed either way (§5.1) — a drain may narrate nothing — and 
 `drainDeliveredAt` at fire time: a wake whose settle the narration already
 covered (delivered at-or-after that settle) is skipped, saving the model round
 trip and the extra turn chrome; a drain that narrated nothing leaves the wake
-to deliver as before.
+to deliver as before. A covered settle still wakes when the drain had a call
+refused (§5), because the narration cannot carry the call out.
 
 ## 6. Fallback and Runtime Limits
 

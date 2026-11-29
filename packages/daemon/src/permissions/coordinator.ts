@@ -198,6 +198,8 @@ export interface PermissionCoreHost {
   ): Promise<ChatActorVerdict>
   /** Live turns keyed by `pendingTurnKey(agentId, acpSessionId)`. */
   pending(): ReadonlyMap<string, Pending>
+  /** Record a request cancelled because no turn was running, so a background-task wake can name it. */
+  noteRefusedWithoutTurn?(owner: HostKey, sessionId: string, tool: string): void
   evalHooks(): DaemonEvaluationHooks
   /** The live extraction turn on this key, if any: only its bound bridge tools may be granted (#2091). */
   memoryExtraction(turnKey: string): MemoryExtractionTurn | undefined
@@ -2951,6 +2953,7 @@ export class PermissionCoordinator {
       this.permissionEvaluationDetails.set(evaluationParams, {
         reason: p?.outputSuppressed ?? 'permission_without_live_turn'
       })
+      if (!p) this.host.noteRefusedWithoutTurn?.(owner, sessionId, permissionRequestParts(params).tool.slice(0, 80))
       return { outcome: { outcome: 'cancelled' } }
     }
     // codex-acp asks to approve an MCP call by id and kind alone; every card names it by what the call said (#3289).
