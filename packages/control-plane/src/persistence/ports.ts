@@ -1067,7 +1067,8 @@ export interface ArtifactRevisionRecord {
   storagePrefix: string
   producedByAgentId: string
   producedByAgentName: string
-  producedInSessionId: string
+  /** Null for a fork made at the click, which has no publishing session (§11.7). */
+  producedInSessionId: string | null
   initiatedBy: string | null
   totalBytes: number
   fileCount: number
@@ -1095,7 +1096,7 @@ export interface NewArtifactRevision {
   storagePrefix: (at: { artifactId: string; number: number }) => string
   producedByAgentId: string
   producedByAgentName: string
-  producedInSessionId: string
+  producedInSessionId: string | null
   initiatedBy: string | null
   idempotencyKey: string
   /** The revision an update is built on, compared with `latestRevision` at begin and completion; null for a replacement (§5.6). */
@@ -1185,6 +1186,19 @@ export interface ArtifactRepo {
     revision: NewArtifactRevision,
     limits?: ArtifactPublishLimits
   ): Promise<ArtifactPublishResult | null>
+  /** Create a fork made at the click with pending revision 1, holding `source` under its row lock; null when the source revision is gone (§11.7). */
+  createFork(
+    source: ArtifactRevisionKey,
+    artifact: NewArtifact & { forkedFrom: { artifactId: string; revision: number } },
+    revision: NewArtifactRevision,
+    limits?: ArtifactPublishLimits
+  ): Promise<ArtifactPublishResult | null>
+  /** `markReady` for a fork made at the click, only while its source revision still exists; `source-gone` otherwise (D13). */
+  markForkReady(
+    orgId: string,
+    artifactId: string,
+    source: ArtifactRevisionKey
+  ): Promise<ArtifactCompletion | 'source-gone' | null>
   /** What the agent already recorded under an idempotency key, with its artifact; null when nothing is. */
   recorded(producedByAgentId: string, idempotencyKey: string): Promise<ArtifactPublishResult | null>
   /** Under the artifact's row lock, mark a pending revision ready or close it when a newer one got there first (§5.6); null when gone. */

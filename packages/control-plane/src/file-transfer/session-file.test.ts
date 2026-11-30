@@ -35,6 +35,7 @@ function bucket(opts: { held?: boolean; enabled?: boolean; seen?: unknown[]; fai
       seen.push({ holds: input })
       return opts.held ?? false
     },
+    copyObject: async () => {},
     deleteObject: async (key) => {
       if (key === opts.failDelete) throw new Error('denied')
       seen.push({ delete: key })

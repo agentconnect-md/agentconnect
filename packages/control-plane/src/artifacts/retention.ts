@@ -21,11 +21,14 @@ export interface RevisionRetentionFacts {
   retention: string | null
   /** Whether a live revision link pins this revision; off links and `latest` links pin nothing. */
   activelyShared: boolean
+  /** Whether a fork made at the click is still copying it (§11.7); a deletion still wins, retention waits. */
+  heldByFork: boolean
 }
 
-/** True when a ready, older, unshared revision has outlived its installation's window; a pending or closed one is the publish path's. */
+/** True when a ready, older, unshared, unforked revision has outlived its installation's window; a pending or closed one is the publish path's. */
 export function revisionExpired(facts: RevisionRetentionFacts, now: number): boolean {
-  if (facts.state !== 'ready' || facts.number >= facts.latestRevision || facts.activelyShared) return false
+  if (facts.state !== 'ready' || facts.number >= facts.latestRevision || facts.activelyShared || facts.heldByFork)
+    return false
   const window = retentionWindowMs(facts.retention)
   return window !== null && facts.createdAt.getTime() + window < now
 }

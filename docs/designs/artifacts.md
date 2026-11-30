@@ -1,8 +1,9 @@
 # Artifacts
 
 **Status:** Steps 1 to 5, the concurrent-update rule (§5.6), the share links of D27 (§8.3)
-and the forks of D28 (§7.4) are implemented (#4442). Editing with the agent (D29, §11.7) is
-designed and not yet built.
+and the forks of D28 (§7.4) are implemented (#4442). For editing with the agent (D29, §11.7),
+the Control Plane's button state and fork route are implemented; the console's buttons are not
+yet built.
 Product decisions recorded 2026-11-24 and 2026-11-26 (§3); the open questions are in §13
 and the rollout in §14.
 
@@ -143,16 +144,16 @@ The Control Plane stores metadata only, never file bytes.
 
 **Revision**
 
-| Field                                    | Meaning                                                                       |
-| ---------------------------------------- | ----------------------------------------------------------------------------- |
-| `artifactId`, `number`                   | Numbered from 1 and increasing; a number can be skipped (§5.6)                |
-| `state`                                  | `pending` while uploading, then `ready`, or `closed` if refused (§5.6)        |
-| `baseRevision`                           | The revision an update was built on; null for revision 1 and a replacement    |
-| `manifest`                               | Entry path, and each file's relative path, SHA-256, size and media type       |
-| `storageMode`, `storagePrefix`           | Where the bytes live (§5.2); every revision is `signed` today                 |
-| `producedByAgentId`, agent name snapshot | The producer; the snapshot keeps the name readable after the agent is deleted |
-| `producedInSessionId`, `initiatedBy`     | The session and the identity that started the turn that published it          |
-| `createdAt`, `totalBytes`, `fileCount`   | For retention and limits                                                      |
+| Field                                    | Meaning                                                                                                               |
+| ---------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| `artifactId`, `number`                   | Numbered from 1 and increasing; a number can be skipped (§5.6)                                                        |
+| `state`                                  | `pending` while uploading, then `ready`, or `closed` if refused (§5.6)                                                |
+| `baseRevision`                           | The revision an update was built on; null for revision 1 and a replacement                                            |
+| `manifest`                               | Entry path, and each file's relative path, SHA-256, size and media type                                               |
+| `storageMode`, `storagePrefix`           | Where the bytes live (§5.2); every revision is `signed` today                                                         |
+| `producedByAgentId`, agent name snapshot | The producer; the snapshot keeps the name readable after the agent is deleted                                         |
+| `producedInSessionId`, `initiatedBy`     | The session and the identity that started the turn that published it; no session for a fork made at the click (§11.7) |
+| `createdAt`, `totalBytes`, `fileCount`   | For retention and limits                                                                                              |
 
 **Share**
 
@@ -940,6 +941,19 @@ page and in the standalone page's header; the in-session viewer does not need it
 - **Not on share pages.** A share page offers no Fork (P13); the button lives only on the
   Artifacts page and the standalone page.
 
+**On the wire.** `getArtifact`, `listArtifacts` and `listSessionArtifacts` carry `edit` for the
+latest revision: `action` (`edit`, `fork` or `none`), `reason` (`agent-deleted` or
+`agent-unavailable`) when the agent makes it Fork, `agentId` (null when the person must pick
+one) and, for Edit, `session`, the conversation to reopen or null for a new web session. The
+console turns Edit into Fork for an older revision itself, from `latestRevision`. Using an
+agent is `resource.view` on it, as minting a webchat token is. Of the sessions
+`canContinueSession` admits, P12 and the list above leave only the person's own top-level web
+conversation with the producing agent, so that is the one session Edit reopens. The fork is
+`POST /orgs/:orgId/artifacts/:artifactId/forks` with the revision shown, an `agentId` when one
+must be picked, and an idempotency key scoped to the person. Its revision 1 records no session,
+no daemon and so no retention, as §10.1 keeps a revision with neither; a pending fork holds its
+source revision against the retention pass, and completion fails once the source is gone.
+
 ## 12. Deployment requirements
 
 Artifacts are offered only when the deployment has both a transfer bucket and a content
@@ -960,7 +974,7 @@ the loopback address with a locally trusted certificate.
 | Managed service | Provided: a wildcard content domain on its own registrable domain, on the Public Suffix List                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | Helm chart      | `artifacts.contentDomain`; DNS and a wildcard certificate for it; the chart renders a separate HTTPRoute for the wildcard host with web as its only backend, as it does for the MCP host                                                                                                                                                                                                                                                                                                                                                       |
 | Compose         | The content-domain variable (`ARTIFACTS_CONTENT_DOMAIN`) and a site block of its own on port 443, since revision origins carry no port; DNS and a wildcard certificate for it. With a public domain, Caddy obtains a wildcard certificate only through a DNS challenge, so the operator configures their DNS provider for it. The LAN overlay (`compose.logto.https.yaml`, `tls internal`) can serve a wildcard name from Caddy's internal CA when the LAN resolves it; on an IP address or single-label host it cannot, and artifacts are off |
-| Any deployment  | A transfer bucket ([source-cache-file-transfer.md](source-cache-file-transfer.md)); nothing in it becomes public. A fork made at the click (§11.7) copies objects inside it, so the CP's credentials need read and write on `src/<org>/artifact/` keys, beyond the `src/*/transfer/` rights that document's §8 lists                                                                                                                                                                                                                           |
+| Any deployment  | A transfer bucket ([source-cache-file-transfer.md](source-cache-file-transfer.md)); nothing in it becomes public. The CP signs artifact PUTs and GETs and deletes and, for a fork made at the click (§11.7), copies objects (CopyObject) under `src/*/artifact/`, so its credentials need there the rights that document's §7 lists for `src/*/transfer/`                                                                                                                                                                                      |
 
 ## 13. Open questions
 

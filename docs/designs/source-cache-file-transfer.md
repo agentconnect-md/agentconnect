@@ -338,7 +338,9 @@ session must outlive the longest URL it signs plus 6 minutes. When
 sum; the chart's `sourceCache.credentials.serviceAccount.sessionDurationSeconds` pins it
 for both the CP and the pool. The CP needs `s3:PutObject`, `s3:PutObjectTagging`,
 `s3:GetObject` and `s3:DeleteObject` (to release session snapshots) under
-`src/*/transfer/`, and `s3:GetLifecycleConfiguration` on the bucket.
+`src/*/transfer/`, the same under `src/*/artifact/` for artifacts, whose forks it copies
+inside the bucket ([artifacts.md](artifacts.md) §11.7), and `s3:GetLifecycleConfiguration`
+on the bucket.
 
 The bucket also needs a CORS rule admitting the console origin for `GET`, `PUT` and
 `POST` with the `x-amz-checksum-sha256`, `x-amz-tagging` and `content-type` headers,

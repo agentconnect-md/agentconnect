@@ -5351,6 +5351,7 @@ model Artifact {
   @@index([orgId, editorsAgentId])
   @@index([orgId, ownerIdentity])
   @@index([originSessionId])
+  @@index([forkedFromArtifactId])
   @@map("artifact")
 }
 
@@ -5366,7 +5367,8 @@ model ArtifactRevision {
   // No foreign keys, so the revision outlives the agent and the session; the name snapshot keeps the producer readable.
   producedByAgentId   String                @db.Uuid
   producedByAgentName String
-  producedInSessionId String
+  // Null for a fork made at the click, which the CP copies with no publishing session (artifacts.md §11.7).
+  producedInSessionId String?
   // The identity that started the publishing turn; null for a turn with none.
   initiatedBy         String?
   // The daemon that published it; its current `sessions.retention` ages the revision (artifacts.md §10.1, P3).

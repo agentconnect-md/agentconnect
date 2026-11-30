@@ -1,4 +1,4 @@
-// Artifact reads, the Artifacts page, share management and deletion (artifacts.md §6.3, §8.1, §8.3, §11.5): an artifact the caller may not act on reads as 404.
+// Artifact reads, the Artifacts page, share management, deletion and forks (artifacts.md §6.3, §8.1, §8.3, §11.5, §11.7): an artifact the caller may not act on reads as 404.
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import { z } from 'zod'
 import type { ZodTypeProvider } from '../plugins/zod.js'
@@ -12,16 +12,20 @@ import {
   isArtifactOwner,
   type ArtifactViewer
 } from '../../authorization/artifact-policy.js'
-import { canViewSession } from '../../authorization/policy.js'
-import { SessionId } from '../../domain/ids.js'
+import { canView, canViewSession } from '../../authorization/policy.js'
+import { AgentId, SessionId } from '../../domain/ids.js'
+import { artifactEditAction, editReopensSession } from '../../artifacts/edit.js'
 import { artifactKind } from '../../artifacts/kind.js'
+import { ArtifactRefusal } from '../../artifacts/service.js'
 import type { ArtifactLink } from '../../artifacts/shares.js'
 import type {
+  AgentRecord,
   ArtifactListFilter,
   ArtifactRecord,
   ArtifactRevisionRecord,
   ArtifactShareRecord,
-  ArtifactShareTarget
+  ArtifactShareTarget,
+  SessionMetaRecord
 } from '../../persistence/ports.js'
 import { decodeArtifactCursor, encodeArtifactCursor } from '../../persistence/repositories/artifact.repo.js'
 import { makeSessionAccessResolver, type SessionAccessSubject } from '../session-access.js'
@@ -40,6 +44,8 @@ import {
   ArtifactShareDto,
   ArtifactShareListDto,
   ArtifactShareParams,
+  ArtifactForkDto,
+  CreateArtifactForkBody,
   CreateArtifactShareBody,
   CreatedArtifactShareDto,
   ErrorDto,
@@ -212,6 +218,67 @@ export function artifactRoutes(deps: HttpDeps) {
       }
     }
 
+    /** Agent and session rows one request reads for the Edit button, memoized across its artifacts. */
+    interface EditLookups {
+      agents: Map<string, Promise<AgentRecord | null>>
+      sessions: Map<string, Promise<SessionMetaRecord | null>>
+    }
+    const newLookups = (): EditLookups => ({ agents: new Map(), sessions: new Map() })
+    const memo = <T>(cache: Map<string, Promise<T>>, key: string, load: () => Promise<T>): Promise<T> => {
+      let found = cache.get(key)
+      if (!found) {
+        found = load()
+        cache.set(key, found)
+      }
+      return found
+    }
+
+    /** The Edit with agent button on the latest revision (§11.7): the CP decides D28 and the agent, the console the revision shown. */
+    const editOf = async (
+      req: FastifyRequest,
+      artifact: ArtifactRecord,
+      viewer: ArtifactViewer,
+      latest: ArtifactRevisionRecord | undefined,
+      lookups: EditLookups
+    ) => {
+      const producerId = artifact.producedByAgentId
+      const agent = producerId
+        ? await memo(lookups.agents, producerId, () => deps.repos.agent.get(orgOf(req), AgentId(producerId)))
+        : null
+      const { action, reason } = artifactEditAction({
+        canView: canViewArtifact(artifact, viewer),
+        mayChange: canActOnArtifact(ArtifactAction.Update, artifact, viewer),
+        agent: !agent ? 'deleted' : canView(agent, ctxOf(req)) ? 'usable' : 'unavailable'
+      })
+      const agentId = action === 'none' || reason !== null ? null : (producerId as string)
+      if (action !== 'edit') return { action, reason, agentId, session: null }
+      const sessionId = latest?.producedInSessionId
+      const session = sessionId
+        ? await memo(lookups.sessions, sessionId, () => deps.repos.session.get(orgOf(req), SessionId(sessionId)))
+        : null
+      const reopens = session !== null && editReopensSession(session, agentId!, viewer.identitySet)
+      return {
+        action,
+        reason,
+        agentId,
+        session: reopens ? { id: session.id as string, conversationId: session.channel! } : null
+      }
+    }
+
+    /** `getArtifact`'s body: the summary, the Edit button and the ready revisions. */
+    const artifactBody = async (req: FastifyRequest, artifact: ArtifactRecord, viewer: ArtifactViewer) => {
+      const [summary, revisions] = await Promise.all([
+        forkSourceTitles(req, [artifact]).then((sources) => summaryOf(req, artifact, viewer, sources)),
+        deps.repos.artifact.listRevisions(orgOf(req), artifact.id)
+      ])
+      const latest = revisions.find((revision) => revision.number === artifact.latestRevision)
+      return {
+        ...summary,
+        edit: await editOf(req, artifact, viewer, latest, newLookups()),
+        revisions: revisions.map(revisionSummary)
+      }
+    }
+
     /** The session gate the session routes use; an invisible session reads as absent. */
     const sessionVisible = async (req: FastifyRequest, sessionId: string): Promise<boolean> => {
       const session = await deps.repos.session.get(orgOf(req), SessionId(sessionId))
@@ -361,9 +428,11 @@ export function artifactRoutes(deps: HttpDeps) {
           )
         ])
         const members: Members = new Map()
+        const lookups = newLookups()
         const artifacts = await Promise.all(
           picked.map(async ({ artifact, latest }) => ({
             ...(await summaryOf(req, artifact, viewer, sources, members)),
+            edit: await editOf(req, artifact, viewer, latest, lookups),
             latest: revisionSummary(latest),
             kind: kindOf(latest),
             shared: {
@@ -430,11 +499,7 @@ export function artifactRoutes(deps: HttpDeps) {
             message: 'the artifact’s owner or audience changed meanwhile; try again'
           })
         }
-        const [summary, revisions] = await Promise.all([
-          summaryOf(req, updated, viewer, await forkSourceTitles(req, [updated])),
-          deps.repos.artifact.listRevisions(orgOf(req), updated.id)
-        ])
-        return { ...summary, revisions: revisions.map(revisionSummary) }
+        return await artifactBody(req, updated, viewer)
       }
     )
 
@@ -514,12 +579,7 @@ export function artifactRoutes(deps: HttpDeps) {
         if (!deps.artifacts) return reply.code(409).send(notEnabled)
         const found = await visible(req, req.params.artifactId)
         if (!found) return reply.code(404).send(notFound)
-        const { artifact, viewer } = found
-        const [summary, revisions] = await Promise.all([
-          summaryOf(req, artifact, viewer, await forkSourceTitles(req, [artifact])),
-          deps.repos.artifact.listRevisions(orgOf(req), artifact.id)
-        ])
-        return { ...summary, revisions: revisions.map(revisionSummary) }
+        return await artifactBody(req, found.artifact, found.viewer)
       }
     )
 
@@ -554,13 +614,19 @@ export function artifactRoutes(deps: HttpDeps) {
         const shown = page.filter((artifact) => canViewArtifact(artifact, viewer))
         const sources = await forkSourceTitles(req, shown)
         const members: Members = new Map()
+        const lookups = newLookups()
         const listed = await Promise.all(
           shown.map(async (artifact) => {
             const [summary, latest] = await Promise.all([
               summaryOf(req, artifact, viewer, sources, members),
               deps.repos.artifact.getRevision(orgOf(req), artifact.id, artifact.latestRevision)
             ])
-            return latest?.state === 'ready' ? { ...summary, latest: revisionSummary(latest) } : null
+            if (latest?.state !== 'ready') return null
+            return {
+              ...summary,
+              edit: await editOf(req, artifact, viewer, latest, lookups),
+              latest: revisionSummary(latest)
+            }
           })
         )
         const last = page.at(-1)
@@ -621,6 +687,116 @@ export function artifactRoutes(deps: HttpDeps) {
         const get = await artifacts.fileDownload(found.revision, file.path)
         if (!get) return reply.code(404).send(notFound)
         return { ...file, url: get.url, expiresAt: new Date(get.expiresAt).toISOString() }
+      }
+    )
+
+    r.post(
+      '/artifacts/:artifactId/forks',
+      {
+        schema: {
+          tags: [Tag.Artifacts],
+          summary: 'Fork an artifact revision',
+          description:
+            'Copies one ready revision into a new artifact owned by the caller and visible only to them, whose `forkedFrom` names the source and revision, for the Fork button of the Artifacts page and the standalone page. The files are copied inside the bucket and checked against the manifest before revision 1 is ready, so the answer carries a fork that opens. Anyone who can view the artifact may fork it; anyone else gets 404. The fork’s producer is the source’s producing agent; when that agent was deleted or the caller cannot use it (`edit.reason` on the reads), `agentId` must name an agent the caller can use, and otherwise may only repeat the producer. Repeating `idempotencyKey` returns the same fork with 200, and finishes a copy an earlier request left. Answers `getArtifact`’s body for the fork, its console `linkPath` and the `agentId` to open a session with. 400 `ARTIFACT_FORK_AGENT_FIXED` for another agent than an available producer, `ARTIFACT_FORK_AGENT_INVALID` for an agent that does not exist or the caller cannot use; 404 when the revision is not ready or kept, and `ARTIFACT_FORK_SOURCE_GONE` when the artifact or revision was deleted before the fork was ready (the fork is removed); 409 `ARTIFACT_FORK_AGENT_REQUIRED` with `details.reason` when an agent must be picked, `ARTIFACT_ORG_LIMIT` with the limit and bytes in use, `ARTIFACT_IDEMPOTENCY_CONFLICT` for a key that made another fork; 503 `ARTIFACT_FORK_COPY_FAILED` when the copy failed, to retry with the same key.',
+          operationId: 'createArtifactFork',
+          params: ArtifactParams,
+          body: CreateArtifactForkBody,
+          response: {
+            200: ArtifactForkDto,
+            201: ArtifactForkDto,
+            400: ErrorDto,
+            404: ErrorDto,
+            409: ErrorDto,
+            503: ErrorDto
+          }
+        }
+      },
+      async (req, reply) => {
+        const artifacts = deps.artifacts
+        if (!artifacts) return reply.code(409).send(notEnabled)
+        // A fork is a copy its maker owns, so it needs a view; D28's change right alone grants none (§6.3).
+        const found = await visibleRevision(req, req.params.artifactId, req.body.revision)
+        if (!found) return reply.code(404).send(notFound)
+        const { artifact } = found
+        const ctx = ctxOf(req)
+        const usable = async (id: string) => {
+          const agent = await deps.repos.agent.get(orgOf(req), AgentId(id))
+          return agent && canView(agent, ctx) ? agent : null
+        }
+        const producer = artifact.producedByAgentId ? await usable(artifact.producedByAgentId) : null
+        let agent = producer
+        if (producer) {
+          if (req.body.agentId !== undefined && req.body.agentId !== producer.id) {
+            return reply.code(400).send({
+              error: 'Bad Request',
+              statusCode: 400,
+              code: 'ARTIFACT_FORK_AGENT_FIXED',
+              message: 'a fork’s producer is the artifact’s producing agent while the caller can use it'
+            })
+          }
+        } else {
+          if (req.body.agentId === undefined) {
+            const deleted =
+              !artifact.producedByAgentId ||
+              !(await deps.repos.agent.get(orgOf(req), AgentId(artifact.producedByAgentId)))
+            return reply.code(409).send({
+              error: 'Conflict',
+              statusCode: 409,
+              code: 'ARTIFACT_FORK_AGENT_REQUIRED',
+              message: 'the producing agent is not available to the caller; pick an agent for the fork',
+              details: { reason: deleted ? 'agent-deleted' : 'agent-unavailable' }
+            })
+          }
+          agent = await usable(req.body.agentId)
+          if (!agent) {
+            return reply.code(400).send({
+              error: 'Bad Request',
+              statusCode: 400,
+              code: 'ARTIFACT_FORK_AGENT_INVALID',
+              message: 'the chosen agent does not exist or the caller cannot use it'
+            })
+          }
+        }
+        let forked
+        try {
+          forked = await artifacts.fork({
+            orgId: orgOf(req),
+            source: artifact,
+            revision: found.revision.number,
+            agent: agent!,
+            userId: ctx.userId,
+            idempotencyKey: req.body.idempotencyKey
+          })
+        } catch (err) {
+          if (!(err instanceof ArtifactRefusal)) throw err
+          const refusal = (status: 404 | 409 | 503, code: string | undefined, details?: Record<string, unknown>) =>
+            reply.code(status).send({
+              error: status === 404 ? 'Not Found' : status === 409 ? 'Conflict' : 'Service Unavailable',
+              statusCode: status,
+              ...(code ? { code } : {}),
+              message: err.message,
+              ...(details ? { details } : {})
+            })
+          switch (err.reason) {
+            case 'not-found':
+              return err.details.sourceGone ? refusal(404, 'ARTIFACT_FORK_SOURCE_GONE') : reply.code(404).send(notFound)
+            case 'org-limit':
+              return refusal(409, 'ARTIFACT_ORG_LIMIT', err.details)
+            case 'idempotency-conflict':
+              return refusal(409, 'ARTIFACT_IDEMPOTENCY_CONFLICT')
+            case 'transfer-unavailable':
+            case 'incomplete':
+              return refusal(503, 'ARTIFACT_FORK_COPY_FAILED')
+            default:
+              throw err
+          }
+        }
+        const viewer = await viewerOf(req, [forked.artifact])
+        return reply.code(forked.replayed ? 200 : 201).send({
+          ...(await artifactBody(req, forked.artifact, viewer)),
+          linkPath: forked.linkPath,
+          agentId: agent!.id
+        })
       }
     )
 

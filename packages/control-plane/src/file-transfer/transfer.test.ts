@@ -51,6 +51,7 @@ function transfer(
     credentials,
     objects: {
       delete: async () => {},
+      copy: async () => {},
       head: async () => head,
       createMultipartUpload: async (key, tagging) => {
         opts.started?.push(`${key} ${tagging}`)
@@ -203,6 +204,7 @@ describe('file transfer signing', () => {
       credentials,
       objects: {
         delete: async () => {},
+        copy: async () => {},
         head: async (key) => {
           heads.push(key)
           return key === transferUploadKey(ORG, AGENT, UPLOAD_ID)
@@ -428,11 +430,13 @@ describe('session file snapshots', () => {
     expect(await transfer(held).holds({ key, size: 6, sha256: SHA })).toBe(false)
     expect(await transfer({ exists: false }).holds({ key, size: 5, sha256: SHA })).toBe(false)
     const deleted: string[] = []
+    const copied: string[] = []
     const t = createFileTransfer({
       config: config({ publicEndpoint: 'https://store.example.test' }),
       credentials,
       objects: {
         delete: async (k) => void deleted.push(k),
+        copy: async (from, to, tagging) => void copied.push(`${from} ${to} ${tagging}`),
         head: async () => ({ exists: false }),
         createMultipartUpload: async () => 'mp'
       },
@@ -441,6 +445,12 @@ describe('session file snapshots', () => {
     })
     await t.deleteObject(key)
     expect(deleted).toEqual([key])
+    // A fork made at the click copies a revision's objects inside the bucket under the live tag (artifacts.md §11.7).
+    const from = artifactObjectKey(artifactRevisionPrefix(ORG, AGENT, 1), 'index.html')
+    const to = artifactObjectKey(artifactRevisionPrefix(ORG, UPLOAD_ID, 1), 'index.html')
+    await t.copyObject({ from, to })
+    expect(copied).toEqual([`${from} ${to} ac-cache=live`])
+    await expect(t.copyObject({ from, to: 'src/x/other' as typeof to })).rejects.toThrow(/not a transfer key/)
   })
 })
 

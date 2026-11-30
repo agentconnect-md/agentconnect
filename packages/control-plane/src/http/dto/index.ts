@@ -5544,8 +5544,20 @@ export const ArtifactRevisionSummaryDto = z.object({
   fileCount: z.number().int(),
   totalBytes: z.number().int(),
   producedBy: ArtifactProducerDto,
-  producedInSessionId: z.string(),
+  /** Null for revision 1 of a fork made at the click, which no session published (artifacts.md §11.7). */
+  producedInSessionId: z.string().nullable(),
   createdAt: z.string()
+})
+/** The Edit with agent button for the caller on the latest revision (artifacts.md §11.7, D29); an older revision is always Fork. */
+export const ArtifactEditDto = z.object({
+  /** `edit` opens the producing agent on the latest revision; `fork` copies the revision shown into an artifact of the caller's; `none` offers neither. */
+  action: z.enum(['edit', 'fork', 'none']),
+  /** Why the latest revision is Fork: the producing agent was deleted, or the caller cannot use it; the fork then needs a picked `agentId`. */
+  reason: z.enum(['agent-deleted', 'agent-unavailable']).nullable(),
+  /** The agent to open a session with, and a fork's producer; null when the caller must pick one, or for `none`. */
+  agentId: z.string().nullable(),
+  /** For `edit`: the caller's own web conversation that published the latest revision, to reopen; null opens a new web session with `agentId`. */
+  session: z.object({ id: z.string(), conversationId: z.string() }).nullable()
 })
 export const ArtifactDto = z.object({
   id: z.string(),
@@ -5571,6 +5583,7 @@ export const ArtifactDto = z.object({
   forkedFrom: z.object({ artifactId: z.string(), revision: z.number().int(), title: z.string().nullable() }).nullable(),
   createdAt: z.string(),
   updatedAt: z.string(),
+  edit: ArtifactEditDto,
   /** Ready revisions, newest first. */
   revisions: z.array(ArtifactRevisionSummaryDto)
 })
@@ -5627,6 +5640,18 @@ export const UpdateArtifactBody = z
   .object({ title: ArtifactTitle.optional(), audience: z.enum(['private', 'org']).optional() })
   .strict()
   .refine((body) => body.title !== undefined || body.audience !== undefined, 'name a title, an audience or both')
+export const CreateArtifactForkBody = z
+  .object({
+    /** The ready revision to copy: the one the caller is looking at. */
+    revision: z.number().int().positive(),
+    /** Required when the producing agent was deleted or the caller cannot use it; otherwise absent or that agent. */
+    agentId: z.string().uuid().optional(),
+    /** One per confirmation; repeating it returns the same fork. */
+    idempotencyKey: z.string().min(8).max(128)
+  })
+  .strict()
+/** `getArtifact`'s body for the new fork, its console path, and the agent to open a session with. */
+export const ArtifactForkDto = ArtifactDto.extend({ linkPath: z.string(), agentId: z.string() })
 export const ArtifactRevisionDto = ArtifactRevisionSummaryDto.extend({
   artifactId: z.string(),
   latestRevision: z.number().int(),
