@@ -388,6 +388,11 @@ export function artifactGuide(offered: boolean): Record<string, unknown> {
         'again with it as `baseRevision`. Nothing is merged for you. Pass `replace: true` instead of a base only ' +
         'when your files should stand in for the latest revision, such as a report regenerated from scratch, or ' +
         'when the person wants their version to win.',
+      'An update lands only when the person who started the turn may change the artifact: an organization member ' +
+        'who can view it, or an organization owner; a schedule or hook acts as its creator. Another member’s update ' +
+        'is published as a new artifact of theirs, a fork whose result carries `forkedFrom`: tell them, and give its ' +
+        'link; the original is unchanged. An update from someone outside the organization, an unlinked chat account, ' +
+        'or a schedule or hook whose creator may not change it is refused, and nothing is published.',
       'A directory publishes every regular file in it (`.git` is left out) as one revision and needs `entry`, the ' +
         'file that opens first. Up to 200 files and 200 MB per revision. Empty files, links and special files are ' +
         'refused by name. The console opens the entry file alone, so make an HTML page self-contained.',

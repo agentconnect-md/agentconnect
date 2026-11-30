@@ -188,6 +188,7 @@ import {
   ARTIFACT_DELETE_FEATURE,
   ARTIFACT_BASE_FEATURE,
   ARTIFACT_LINKS_FEATURE,
+  ARTIFACT_FORK_FEATURE,
   type ArtifactDeleteOk,
   type ArtifactDeleteReq,
   type ArtifactFetchOk,
@@ -1335,6 +1336,11 @@ export class CpClient {
   /** Whether the connected CP also serves D27 links (`kind`, `turnedOn`, unshare's `reset`); the share tools send them only then. */
   supportsArtifactLinks(): boolean {
     return this.supportsArtifactShares() && this.supportsServerFeature(ARTIFACT_LINKS_FEATURE)
+  }
+
+  /** Whether the connected CP forks another member's update and refuses others as `cannot-change`; the publish tool words a fork only then. */
+  supportsArtifactFork(): boolean {
+    return this.supportsArtifacts() && this.supportsServerFeature(ARTIFACT_FORK_FEATURE)
   }
 
   /** Record a pending revision and presign one PUT per file, or the ready result a replayed key reached. */

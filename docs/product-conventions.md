@@ -972,7 +972,10 @@ conversation can reach.
   and its links stay as they were. An update from someone outside the organization, a chat
   account not linked to a member, a turn that names nobody, or a schedule or hook whose
   creator may not change the artifact fails, and nothing is published
-  ([artifacts.md](designs/artifacts.md) §7.4).
+  ([artifacts.md](designs/artifacts.md) §7.4). The agent is told which happened so it can tell
+  the person: a fork's result names the original and gives the new artifact's link, and a
+  refusal says why, including that linking a chat account lets an unlinked sender change
+  artifacts.
 - **An update names its base.** Toward a control plane that checks bases, an update carries
   the revision it was built on, the one the agent fetched or last published, or a replace
   mark when its files stand in for the latest without building on it, such as a regenerated
