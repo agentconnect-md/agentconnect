@@ -2875,7 +2875,7 @@
     "reachability": {
       "noAgents": "No agents to map yet",
       "addAgentHint": "Add an agent to start building the topology.",
-      "summary": "{agents} agents · {paths} call paths",
+      "summary": "{agents, plural, one {# agent} other {# agents}} · {paths, plural, one {# call path} other {# call paths}}",
       "findAgent": "Find agent…",
       "noMatches": "No matching agents",
       "canvasLabel": "Agent call topology. Arrow keys pan, plus and minus zoom, zero fits the graph.",
@@ -2895,9 +2895,9 @@
       "closeDetails": "Close details",
       "canCallCount": "Can call · {count}",
       "callableByCount": "Callable by · {count}",
-      "noDirectTargets": "Cannot call any agent.",
-      "noDirectCallers": "No agent can call it.",
-      "unconnectedTitle": "Not connected · {count}",
+      "noDirectTargets": "Can't call any agents.",
+      "noDirectCallers": "No agents can call this agent.",
+      "unconnectedTitle": "No call paths · {count}",
       "showAll": "Show all",
       "showFewer": "Show fewer"
     },
@@ -3014,7 +3014,7 @@
       "state": "No agents in this state."
     },
     "sortBy": "Sort by {label}",
-    "topologyDescription": "Which agents can call each other. Select one to trace its call paths.",
+    "topologyDescription": "See which agents can call each other. Select one to trace its call paths.",
     "restrictedHint": "Selected: only shared members and organization owners can see this agent",
     "creatorLabel": "Creator: {name}",
     "metrics": {

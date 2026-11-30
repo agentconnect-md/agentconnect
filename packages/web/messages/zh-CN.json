@@ -2875,7 +2875,7 @@
     "reachability": {
       "noAgents": "暂无可映射的 Agent",
       "addAgentHint": "添加 Agent 以开始构建拓扑。",
-      "summary": "{agents} 个 Agent · {paths} 条调用路径",
+      "summary": "{agents, plural, other {# 个 Agent}} · {paths, plural, other {# 条调用路径}}",
       "findAgent": "查找 Agent…",
       "noMatches": "没有匹配的 Agent",
       "canvasLabel": "Agent 调用拓扑。方向键平移，加号和减号缩放，数字 0 适应视图。",
@@ -2884,8 +2884,8 @@
       "fitView": "适应视图",
       "enterFullscreen": "全屏",
       "exitFullscreen": "退出全屏",
-      "noPathsTitle": "尚无调用路径",
-      "noPathsHint": "当某个 Agent 被允许调用另一个 Agent 后，它们会显示在这里。",
+      "noPathsTitle": "暂无调用路径",
+      "noPathsHint": "允许 Agent 调用其他 Agent 后，它们会显示在这里。",
       "selectAgentAria": "{agent}。{incoming} 条入站、{outgoing} 条出站直接路径。",
       "pathsSummary": "{incoming} 入站 · {outgoing} 出站",
       "linkOneWay": "{from} 可调用 {to}",
@@ -2895,9 +2895,9 @@
       "closeDetails": "关闭详情",
       "canCallCount": "可调用 · {count}",
       "callableByCount": "可被调用 · {count}",
-      "noDirectTargets": "无法调用任何 Agent。",
-      "noDirectCallers": "没有 Agent 可以调用它。",
-      "unconnectedTitle": "未连接 · {count}",
+      "noDirectTargets": "不能调用任何 Agent。",
+      "noDirectCallers": "没有 Agent 可以调用此 Agent。",
+      "unconnectedTitle": "无调用路径 · {count}",
       "showAll": "显示全部",
       "showFewer": "收起"
     },
@@ -3014,7 +3014,7 @@
       "state": "没有处于此状态的 Agent。"
     },
     "sortBy": "按 {label} 排序",
-    "topologyDescription": "哪些 Agent 可以相互调用。选择一个以追踪其调用路径。",
+    "topologyDescription": "查看哪些 Agent 可以相互调用。选择任意 Agent 追踪其调用路径。",
     "restrictedHint": "指定成员：仅指定成员和组织所有者可以查看此 Agent",
     "creatorLabel": "创建者：{name}",
     "metrics": {
