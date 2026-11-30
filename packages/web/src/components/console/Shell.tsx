@@ -297,13 +297,6 @@ function RailAccount({
             {display.email && (
               <div className="mono truncate px-3 pt-2 pb-[6px] text-[11px] text-(--text-tertiary)">{display.email}</div>
             )}
-            {searchable && (
-              <OrgSearchField
-                value={orgQuery}
-                onChange={setOrgQuery}
-                className="mx-[3px] mt-[2px] mb-1 rounded-md border border-(--border-default) px-[9px] py-[6px]"
-              />
-            )}
             {/* Cap the org list so a long membership scrolls instead of pushing the menu off-screen. */}
             <div className="max-h-[min(320px,40vh)] overflow-y-auto">
               {searchable && shownOrgs.length === 0 && (
@@ -333,6 +326,13 @@ function RailAccount({
                 </button>
               ))}
             </div>
+            {searchable && (
+              <OrgSearchField
+                value={orgQuery}
+                onChange={setOrgQuery}
+                className="mx-[3px] mt-1 mb-[2px] rounded-md border border-(--border-default) px-[9px] py-[6px]"
+              />
+            )}
             {canCreateOrg && (
               <button
                 className="dmi"
