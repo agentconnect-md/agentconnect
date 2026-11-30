@@ -1421,13 +1421,14 @@ export class CollabCoordinator {
         reason: 'invalid_target'
       })
     }
-    // A self wake is a postless delegation (§5.6) or a channel-root wake whose post `sendMessage` published; one without either is a loop.
-    const pairedChannelRootSelfWake =
-      req.toAgentId === req.callerAgentId &&
+    // A wake paired with the channel-root post `sendMessage` published, whose thread is that post's own conversation.
+    const pairedChannelRootWake =
       req.postless !== true &&
       req.transcriptTs !== undefined &&
       !req.transcriptTs.startsWith('local-') &&
       req.agentCallDeliveryId !== undefined
+    // A self wake is a postless delegation (§5.6) or a paired channel-root wake; one without either is a loop.
+    const pairedChannelRootSelfWake = req.toAgentId === req.callerAgentId && pairedChannelRootWake
     const selfDelegation = this.selfDelegation(req)
     if (req.toAgentId === req.callerAgentId && !pairedChannelRootSelfWake && !selfDelegation) {
       const fallbackThread = req.thread ?? `agentcall:${req.channel}:self`
@@ -1631,8 +1632,8 @@ export class CollabCoordinator {
       originCodeHostReplyTarget,
       originCoords,
       ...(externalOrigin ? { externalOrigin } : {}),
-      // session-visibility.md §4.2: a self-post channel root binds where it landed, as the postMessage seed does.
-      ...(pairedChannelRootSelfWake ? { platformOrigin: true as const } : {}),
+      // session-visibility.md §4.2: a channel root binds where it landed, whoever it wakes; a substituted coordinate is not that place.
+      ...(pairedChannelRootWake && coordChannel === req.channel ? { platformOrigin: true as const } : {}),
       // §5.3: `toAgent.needsReply` — tell the child to report its outcome back to that origin.
       // Meaningless without an origin to reply into, so it rides the same condition.
       ...(needsReply && originSessionId !== undefined ? { needsReply: true } : {}),
