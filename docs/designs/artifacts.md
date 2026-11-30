@@ -1,7 +1,7 @@
 # Artifacts
 
-**Status:** Steps 1 to 4 and the concurrent-update rule's base check and agent tools (§5.6)
-implemented (#4442); step 5 and the removal of unfinished revisions are not yet built.
+**Status:** Steps 1 to 5 and the concurrent-update rule (§5.6) are implemented (#4442); the
+share links of D27 (§8.3) are designed and not yet built.
 Product decisions recorded 2026-11-24 and 2026-11-26 (§3); the open questions are in §13
 and the rollout in §14.
 
@@ -154,14 +154,14 @@ The Control Plane stores metadata only, never file bytes.
 
 The shape [session-visibility.md](session-visibility.md) §8 reserved for share-by-link:
 
-| Field                                         | Meaning                                                                                                                                 |
-| --------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
-| `artifactId`, `kind`                          | `latest`: follows the newest ready revision; `revision`: stays on one revision. At most one live link of each per artifact and revision |
-| `revisionNumber`                              | Set for a `revision` link; null for `latest`                                                                                            |
-| `tokenHash`, `displayTail`                    | The token is derived from the share id and a server secret (§8.3), so it can be shown again; the hash serves lookups                    |
-| `legacy`                                      | A link made before D27, whose token was never stored and cannot be shown again; it stays a `revision` link until turned off             |
-| `audience`                                    | `public` or `org`                                                                                                                       |
-| `enabledByIdentity`, `createdAt`, `revokedAt` | Who last turned it on; `revokedAt` set means off. "Public" is the existence of a live `public` link, not a state on the artifact        |
+| Field                                         | Meaning                                                                                                                                                    |
+| --------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `artifactId`, `kind`                          | `latest`: follows the newest ready revision; `revision`: stays on one revision. One row per artifact, kind and revision, live or off, under a unique index |
+| `revisionNumber`                              | Set for a `revision` link; null for `latest`                                                                                                               |
+| `tokenHash`, `displayTail`                    | A random token stored encrypted through the CP's secrets provider (§8.3), so it can be shown again; the hash serves lookups                                |
+| `legacy`                                      | A link made before D27, whose token was never stored and cannot be shown again; it stays a `revision` link until turned off                                |
+| `audience`                                    | `public` or `org`                                                                                                                                          |
+| `enabledByIdentity`, `createdAt`, `revokedAt` | Who last turned it on; `revokedAt` set means off. "Public" is the existence of a live `public` link, not a state on the artifact                           |
 
 Where the manifest is stored is open question P1.
 
@@ -508,7 +508,7 @@ artifact with no owner is managed by organization owners within the same limit.
 
 Turning a link off only narrows access, so the member who last turned it on may always turn
 it off, even after the artifact was narrowed away from them; switching its audience stays with
-the owner. Copying a link needs a view of the artifact, so an organization owner who
+the owner, and the owner's switch makes them the one who last turned it on. Copying a link needs a view of the artifact, so an organization owner who
 moderates a link without viewing cannot copy it.
 
 When a member leaves the organization, their artifacts pass to the organization owners:
@@ -539,8 +539,9 @@ before anything uploads, and the refusal of a stale base tells the agent which r
 fetch, which files changed and that it publishes again with that revision as the base.
 
 Share without a revision returns the artifact's latest link, and with one returns that
-revision's link: it turns the link on if needed, sets the audience and returns the same link
-every time. List carries each artifact's live links by id, kind, revision, audience and the
+revision's link. It turns an off or new link on with the audience asked for, under §6.3; it
+never changes a live link's audience, and returns the link with the audience it has. Unshare
+with the reset option gives the link a new address and leaves it on (P7). List carries each artifact's live links by id, kind, revision, audience and the
 token's last characters, so the agent can unshare a link someone pastes.
 
 ### 7.2 What an agent can reach
@@ -563,8 +564,9 @@ every other file the agent can read; the person asking is responsible (D19).
 
 Appending a revision does not depend on the session's audience (D19): a person may ask for
 an update to an organization-wide artifact from a private session. The publish result
-reports the artifact's current audience so the agent can tell the person who will see the
-new revision.
+reports the artifact's current audience and every live link with its audience, so the agent
+can tell the person who will see the new revision, including anyone outside the
+organization through a public `latest` link (§8.3).
 
 ### 7.3 Whose authority
 
@@ -575,10 +577,13 @@ non-member or an unlinked sender may publish and fetch, which are the agent's ow
 but cannot share, unshare or delete. This matches **What people can do in chat**
 ([product-conventions.md](../product-conventions.md)): console permissions apply only where
 the product can tell who someone is. People and agents follow one rule set, so nothing a
-person may not do becomes possible by asking the agent.
+person may not do becomes possible by asking the agent, with one exception the design
+accepts until P8 is answered: once the owner turns on a public `latest` link, a turn that
+may publish also decides what the public sees next (§8.3).
 
 Known risk: an agent steered by instructions hidden in content it read could publish or
-delete without the authorized person noticing. These rules do not prevent that. If it
+delete without the authorized person noticing. With a public `latest` link live, such a
+publish is public at once, not only visible inside the organization. These rules do not prevent that. If it
 becomes necessary, the three tools can go through the existing tool approval
 (allow / approve / block); the first version does not.
 
@@ -611,7 +616,8 @@ newer one exists the viewer offers to switch.
   the newest ready revision at the time it is opened, and at most one live link per revision,
   which stays on that revision. Sharing gives the `latest` link unless the person has switched
   the viewer to an older revision; sharing while viewing the newest revision gives the
-  `latest` link.
+  `latest` link, and the dialog also offers that revision's own link for someone who needs a
+  fixed version, such as one sent for sign-off.
 - **One link each, copied at any time.** Sharing again returns the same link. The dialog
   switches its audience; it never mints a second link of the same kind.
 - `public`: anyone with the link. It is served by a read-only route outside every
@@ -622,10 +628,18 @@ newer one exists the viewer offers to switch.
   "Revision N". It shows no session, conversation or workspace.
 - Switching a link's audience keeps the link.
 - **Off and on.** Turning a link off stops it at once (410). Sharing the same artifact or
-  revision again turns that link back on, with the same address, as the owner chose.
+  revision again turns that link back on, with the same address, as the owner chose. Turning
+  on takes the artifact's row lock, as creation does; an off revision link no longer protects
+  its revision (§10.1), so turning it on after that revision aged out is refused.
 - **Reset link** (P7). The owner and organization owners can reset a link: it gets a new
   address at once, the old address answers 410, and the link keeps its kind, revision and
   audience. Agents reset through Unshare's reset option, with the same authority.
+- **Who moves a public `latest` link.** Publishing is not an owner right (§7.2, §7.3), so a
+  live `public` `latest` link makes each later revision public as soon as it is ready,
+  whoever started the turn that published it. Whether a revision published from a turn
+  without the right to make links public moves a public `latest` link at once is open
+  question P8. The publish result and the conversation card name every live link and its
+  audience, so the agent and the people in the session can see what became public.
 - Before a link becomes `public`, the dialog says that copies already downloaded cannot be
   recalled, and for a `latest` link that everyone holding it will see each revision published
   after it, as soon as it is published.
@@ -633,14 +647,13 @@ newer one exists the viewer offers to switch.
   content domain on the share page too (§5.5).
 - **Links made before D27** keep working on their revision. Their token was never stored, so
   they cannot be copied again; they are listed apart and can be turned off but not on.
-- **The token.** A token is an HMAC of the share id under a key derived from the CP's token
-  signing root (`TOKEN_SIGNING_SECRET`, or `API_KEY_PEPPER` without it), which is not in the
-  database; the database keeps the share id and a peppered hash for lookup. The database alone
-  reveals no link. The secret alone reveals none without share ids, which only members who can
-  view the artifact see. Both together reveal every live link, a cost the owner accepted on 2026-11-30.
-  Rotating the secret changes every link.
-- Someone viewing a public share may also be signed in to the console, so HTML runs on the
-  content domain on the share page too (§5.5).
+- **The token.** A token is random, as before, and is stored encrypted through the CP's secrets
+  provider beside its peppered hash, which serves lookups. The database alone reveals no link;
+  the database together with the provider's key reveals every live link, the cost the owner
+  accepted on 2026-11-30 for links that can be copied at any time. Share ids are not secret
+  and protect nothing. Rotating the provider's key re-wraps tokens and keeps every address.
+  Turning a link on and off keeps its row and token; a reset (P7) writes a new token on the
+  same row and leaves the link on.
 
 ### 8.4 Files uploaded to a chat platform
 
@@ -839,10 +852,11 @@ the loopback address with a locally trusted certificate.
 
 ## 13. Open questions
 
-| #   | Question                                                                                                                                                                              | Proposal                                                                                                                        |
-| --- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
-| P1  | Manifest in the database or as an object in the bucket                                                                                                                                | The database. File counts are bounded, and paths, sizes and digests are metadata of the same kind `session_file_snapshot` holds |
-| P5  | Whether the daemon also checks that the session fetched or published the base it names. The refusal tells the agent the latest number, so an agent can name it without merging (§5.6) | Not at first: the refusal tells the agent to fetch and reapply. Add the check if agents are seen skipping the merge             |
+| #   | Question                                                                                                                                                                                                         | Proposal                                                                                                                                               |
+| --- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| P1  | Manifest in the database or as an object in the bucket                                                                                                                                                           | The database. File counts are bounded, and paths, sizes and digests are metadata of the same kind `session_file_snapshot` holds                        |
+| P5  | Whether the daemon also checks that the session fetched or published the base it names. The refusal tells the agent the latest number, so an agent can name it without merging (§5.6)                            | Not at first: the refusal tells the agent to fetch and reapply. Add the check if agents are seen skipping the merge                                    |
+| P8  | Whether a revision published from a turn whose initiator may not make links public (a member who is not the owner, a non-member, an unlinked sender, a trigger) moves a live public `latest` link at once (§8.3) | It moves at once, as the owner chose for `latest` links; the publish result and card say it is public, and the owner can turn the link off or reset it |
 
 ### 13.1 Settled: P2, the content domain in current engines
 
