@@ -15328,6 +15328,7 @@ export class Daemon {
     return {
       served: () => this.cpClient?.supportsArtifacts?.() === true,
       sharesServed: () => this.cpClient?.supportsArtifactShares?.() === true,
+      linksServed: () => this.cpClient?.supportsArtifactLinks?.() === true,
       deleteServed: () => this.cpClient?.supportsArtifactDelete?.() === true,
       baseServed: () => this.cpClient?.supportsArtifactBase?.() === true,
       turn: (ctx) => this.artifactTurn(ctx),

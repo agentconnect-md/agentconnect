@@ -391,15 +391,21 @@ export function artifactGuide(offered: boolean): Record<string, unknown> {
       'A directory publishes every regular file in it (`.git` is left out) as one revision and needs `entry`, the ' +
         'file that opens first. Up to 200 files and 200 MB per revision. Empty files, links and special files are ' +
         'refused by name. The console opens the entry file alone, so make an HTML page self-contained.',
-      'Give the person the returned `link` in your reply, and say who can open it from `whoCanOpen`. On a chat ' +
-        'platform publishing posts nothing by itself; in the console the conversation also shows a card.',
+      'Give the person the returned `link` in your reply, and say who can open it from `whoCanOpen`. When the ' +
+        'result has `shareLinksNotice`, also say who sees the new revision through live share links: everyone ' +
+        'holding a public latest link sees it at once. On a chat platform publishing posts nothing by itself; in the ' +
+        'console the conversation also shows a card.',
       'fetchArtifact downloads a revision into a directory of its own, `files:outputs/<title>-<id>-r<revision>/`, so ' +
         'you can keep working after the workspace was cleaned up or merge with a newer revision without losing your ' +
         'files; fetching the same revision again replaces its directory. listArtifacts shows what this conversation ' +
         'can reach, with each artifact’s latest revision.',
-      'Where offered, shareArtifact makes a link to one revision for people outside this conversation: "org" for ' +
-        'signed-in members, "public" for anyone with the link (only when asked; downloaded copies cannot be ' +
-        'recalled). unshareArtifact revokes one. Both act for the organization member who started the turn.',
+      'Where offered, shareArtifact gives a link for people outside this conversation. Each artifact has one latest ' +
+        'link, which always opens its newest revision, and each revision has one link that stays on it; sharing ' +
+        'again returns the same link. "org" admits signed-in members, "public" anyone with the link: only when ' +
+        'asked, since downloaded copies cannot be recalled and a public latest link also shows every later revision. ' +
+        'A live link keeps its audience; only the owner switches it, in the console. unshareArtifact turns a link ' +
+        'off, and sharing again brings the same address back; with `reset: true` it gives a leaked link a new ' +
+        'address. Both act for the organization member who started the turn.',
       'Where offered, deleteArtifact removes an artifact you published for good — every revision, its files and ' +
         'its share links — so use it only when the person asks to delete it; only its owner or an organization ' +
         'owner may.'

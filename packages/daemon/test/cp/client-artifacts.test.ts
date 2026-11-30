@@ -3,6 +3,7 @@ import { describe, it, expect } from 'vitest'
 import {
   ARTIFACT_DELETE_FEATURE,
   ARTIFACT_BASE_FEATURE,
+  ARTIFACT_LINKS_FEATURE,
   ARTIFACT_SHARES_FEATURE,
   ARTIFACTS_FEATURE,
   buildEnvelope
@@ -216,6 +217,18 @@ describe('CpClient artifact requests', () => {
     older.client.stop()
     const { client } = await ready([ARTIFACTS_FEATURE, ARTIFACT_BASE_FEATURE])
     expect(client.supportsArtifactBase()).toBe(true)
+    client.stop()
+  })
+
+  it('reports D27 links only toward a CP that advertises artifact-links-v2 beside the share frames', async () => {
+    const older = await ready([ARTIFACTS_FEATURE, ARTIFACT_SHARES_FEATURE])
+    expect(older.client.supportsArtifactLinks()).toBe(false)
+    older.client.stop()
+    const noShares = await ready([ARTIFACTS_FEATURE, ARTIFACT_LINKS_FEATURE])
+    expect(noShares.client.supportsArtifactLinks()).toBe(false)
+    noShares.client.stop()
+    const { client } = await ready([ARTIFACTS_FEATURE, ARTIFACT_SHARES_FEATURE, ARTIFACT_LINKS_FEATURE])
+    expect(client.supportsArtifactLinks()).toBe(true)
     client.stop()
   })
 
