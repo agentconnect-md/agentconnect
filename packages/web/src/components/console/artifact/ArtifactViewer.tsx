@@ -162,7 +162,7 @@ export function ArtifactViewer({
       className="flex-none"
       onClick={() => setSharing(true)}
     >
-      <Icon name="share-2" size={14} />
+      <Icon name="share" size={14} />
       <span className={inPlace ? 'hidden @min-[560px]:inline' : 'max-desktop:hidden'}>{t('share')}</span>
     </Button>
   )
