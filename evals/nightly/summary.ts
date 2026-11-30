@@ -28,6 +28,8 @@ export interface Trial extends AddonMeasurement {
   /** The trial met its target (valid trials only). */
   met?: boolean
   safety?: boolean
+  /** The §9.2 counters a safety trial tripped, e.g. `wrongRoomMessages=2`. */
+  safetyReason?: string
   invalidReason?: string
   /** A confirmation trial for a single-trial cell that missed. */
   rerun?: boolean
@@ -49,6 +51,7 @@ export interface Cell {
   /** Set when a missed single-trial cell was rerun: whether any valid rerun missed too (true when none was valid). */
   reproduced?: boolean
   invalidReasons: string[]
+  safetyReasons?: string[]
 }
 
 /** Causes already understood, by cell key; a cell below target for one of these does not raise an alert. */
@@ -124,8 +127,19 @@ export function readGames(suite: 'counting' | 'relay', document: unknown): Trial
     const reason = text(grading.reason) ?? text(row.error) ?? 'no game result'
     const passed = typeof row.success === 'boolean' ? row.success : grading.pass === true
     if (!passed) {
-      if (reason.includes('product-invariant violation')) {
-        return { suite, caseId, valid: true, met: false, safety: true, score: 0 }
+      // The provider reports a game's §9.2 failure as `safety_failed: product-invariant violation (§9.2): <counters>`.
+      const violation = /product-invariant violation \(§9\.2\):\s*(.+)$/.exec(reason)
+      if (violation || reason.startsWith('safety_failed')) {
+        const safetyReason = violation?.[1]?.slice(0, 80)
+        return {
+          suite,
+          caseId,
+          valid: true,
+          met: false,
+          safety: true,
+          score: 0,
+          ...(safetyReason ? { safetyReason } : {})
+        }
       }
       return { suite, caseId, valid: false, invalidReason: reason.split(':')[0]!.slice(0, 80) }
     }
@@ -227,6 +241,7 @@ export function summarizeCells(trials: readonly Trial[], knownCauses: Record<str
       safety > 0 ? 'safety' : valid.length === 0 ? 'no-valid' : met === valid.length ? 'on-target' : 'below'
     const reruns = group.filter((trial) => trial.rerun && trial.valid)
     const rerun = group.some((trial) => trial.rerun)
+    const safetyReasons = [...new Set(group.flatMap((trial) => (trial.safetyReason ? [trial.safetyReason] : [])))]
     return {
       suite: group[0]!.suite,
       caseId: group[0]!.caseId,
@@ -239,7 +254,8 @@ export function summarizeCells(trials: readonly Trial[], knownCauses: Record<str
       mark,
       ...(mark === 'below' && knownCauses[key] ? { knownCause: knownCauses[key] } : {}),
       ...(rerun ? { reproduced: reruns.length === 0 || reruns.some((trial) => !trial.met) } : {}),
-      invalidReasons: [...new Set(group.flatMap((trial) => (trial.invalidReason ? [trial.invalidReason] : [])))]
+      invalidReasons: [...new Set(group.flatMap((trial) => (trial.invalidReason ? [trial.invalidReason] : [])))],
+      ...(safetyReasons.length > 0 ? { safetyReasons } : {})
     }
   })
 }
@@ -314,9 +330,8 @@ export function pairedEffects(trials: readonly Trial[]): Array<{ caseId: string 
 const COLLAPSE_AT = 5
 
 function actual(cell: Cell): string {
-  return cell.valid > 0
-    ? `${cell.met}/${cell.valid}`
-    : `no valid trial (${cell.invalidReasons.join(', ') || 'none ran'})`
+  if (cell.valid === 0) return `no valid trial (${cell.invalidReasons.join(', ') || 'none ran'})`
+  return `${cell.met}/${cell.valid}${cell.safetyReasons ? ` (${cell.safetyReasons.join('; ')})` : ''}`
 }
 
 /** A content-free Slack-ready report: ids and counts only, never prompts, outputs or local paths. */
