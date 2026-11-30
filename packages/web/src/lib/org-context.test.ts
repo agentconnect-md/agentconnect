@@ -87,9 +87,13 @@ describe('filterOrgs', () => {
     expect(filterOrgs(orgs, '  ')).toBe(orgs)
   })
 
-  it('matches the display name or the slug case-insensitively', () => {
+  it('matches the shown label case-insensitively: the name, or the slug when unnamed', () => {
     expect(filterOrgs(orgs, 'BILLING').map((o) => o.id)).toEqual(['a'])
     expect(filterOrgs(orgs, 'dz-').map((o) => o.id)).toEqual(['b'])
     expect(filterOrgs(orgs, 'nothing')).toEqual([])
+  })
+
+  it('ignores the hidden slug of a named org', () => {
+    expect(filterOrgs(orgs, 'billing-one')).toEqual([])
   })
 })

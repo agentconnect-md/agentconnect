@@ -113,11 +113,11 @@ export function orgColor(orgId: string): string {
 /** Org switchers show a search box once membership outgrows their ~8-row scroll cap. */
 export const ORG_SEARCH_THRESHOLD = 8
 
-/** Case-insensitive substring match on an org's display name or slug. */
+/** Case-insensitive substring match on the label the switcher shows (name, else slug). */
 export function filterOrgs(orgs: OrgDto[], query: string): OrgDto[] {
   const q = query.trim().toLowerCase()
   if (!q) return orgs
-  return orgs.filter((o) => (o.name ?? '').toLowerCase().includes(q) || o.slug.toLowerCase().includes(q))
+  return orgs.filter((o) => (o.name ?? o.slug).toLowerCase().includes(q))
 }
 
 /** Resolve the organization for the current URL. A real org segment is an
