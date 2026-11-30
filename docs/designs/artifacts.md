@@ -598,8 +598,9 @@ only with the work of people who may change the artifact.
 
 - **Who may change an artifact:** an organization member who can view it, and organization
   owners. A cron or hook run counts as its creator: its update is the creator's own change
-  and never forks. What happens when that creator may not change the artifact is open
-  question P10.
+  and never forks. When that creator may not change the artifact (they cannot view it,
+  or have left the organization so the trigger has no creator), the update is refused and the
+  publish result tells the agent why; nothing forks (P10).
 - **Non-members and unlinked senders cannot update an artifact.** Their update fails: no
   fork is made, since a fork would have no owner to give it to, and the original is
   untouched. The publish result tells the agent that only organization members who can view
@@ -894,12 +895,11 @@ the loopback address with a locally trusted certificate.
 
 ## 13. Open questions
 
-| #   | Question                                                                                                                                                                                                                                                                   | Proposal                                                                                                                        |
-| --- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
-| P1  | Manifest in the database or as an object in the bucket                                                                                                                                                                                                                     | The database. File counts are bounded, and paths, sizes and digests are metadata of the same kind `session_file_snapshot` holds |
-| P5  | Whether the daemon also checks that the session fetched or published the base it names. The refusal tells the agent the latest number, so an agent can name it without merging (§5.6)                                                                                      | Not at first: the refusal tells the agent to fetch and reapply. Add the check if agents are seen skipping the merge             |
-| P10 | What a cron or hook run's update does when its creator may not change the artifact: the creator cannot view it, or has left the organization so the trigger has no creator. The owner said trigger changes are the creator's own and never fork, but not what happens then | Refuse the update and tell the agent why, as for a non-member, since a trigger never forks                                      |
-| P11 | Whether a non-member or an unlinked participant of a shared channel conversation may update the artifacts that conversation produced, as an exception to P9. If yes, such a turn changes a live public `latest` link at once, the concern P8 raised                        | Waiting on the owner; until then P9 applies and their updates fail                                                              |
+| #   | Question                                                                                                                                                                                                                                            | Proposal                                                                                                                        |
+| --- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| P1  | Manifest in the database or as an object in the bucket                                                                                                                                                                                              | The database. File counts are bounded, and paths, sizes and digests are metadata of the same kind `session_file_snapshot` holds |
+| P5  | Whether the daemon also checks that the session fetched or published the base it names. The refusal tells the agent the latest number, so an agent can name it without merging (§5.6)                                                               | Not at first: the refusal tells the agent to fetch and reapply. Add the check if agents are seen skipping the merge             |
+| P11 | Whether a non-member or an unlinked participant of a shared channel conversation may update the artifacts that conversation produced, as an exception to P9. If yes, such a turn changes a live public `latest` link at once, the concern P8 raised | Waiting on the owner; until then P9 applies and their updates fail                                                              |
 
 ### 13.1 Settled: P2, the content domain in current engines
 
@@ -972,15 +972,16 @@ keeps its address (D27), so resetting is the one way to replace a leaked address
 organization owners reset from the Share dialog or the owners' public-links view, and an agent
 resets through Unshare's reset option (§7.1, §8.3).
 
-### 13.6 Settled: P8 and P9, who may update an artifact
+### 13.6 Settled: P8, P9 and P10, who may update an artifact
 
 The owner decided on 2026-11-30 that people who may change an artifact publish to it directly
 and everyone else forks it (D28, §7.4): "may change" means an organization member who can view
 the artifact, or an organization owner; the rule applies to every update; a fork is created by
 itself, records its source and is shown as "Fork of". On P9 the owner decided the same day
 that a non-member's or an unlinked sender's update fails without a fork, and that a cron or
-hook run counts as its creator and never forks; P10 asks what such a run does when its
-creator may not change the artifact.
+hook run counts as its creator and never forks; on P10 the owner decided that such a run's
+update is refused when its creator may not change the artifact. P11, a shared channel
+conversation's non-member and unlinked participants, stays open.
 
 ## 14. Rollout
 
