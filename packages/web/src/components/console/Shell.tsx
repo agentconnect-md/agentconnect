@@ -282,29 +282,32 @@ function RailAccount({
             {display.email && (
               <div className="mono truncate px-3 pt-2 pb-[6px] text-[11px] text-(--text-tertiary)">{display.email}</div>
             )}
-            {orgs.map((o) => (
-              <button
-                key={o.id}
-                className="dmi justify-between"
-                onClick={() => {
-                  setActiveOrg(o.id)
-                  setOpen(false)
-                }}
-              >
-                <span className="inline-flex min-w-0 items-center gap-[9px]">
-                  <OrgIconView
-                    icon={o.icon}
-                    iconUrl={o.iconUrl}
-                    label={o.name ?? o.slug}
-                    fallbackColor={orgColor(o.id)}
-                    size={22}
-                    className="rounded-[5px] text-[11px]"
-                  />
-                  <span className="truncate">{o.name ?? o.slug}</span>
-                </span>
-                {o.id === activeOrg?.id && <Icon name="check" size={15} color="var(--brand)" className="flex-none" />}
-              </button>
-            ))}
+            {/* Cap the org list so a long membership scrolls instead of pushing the menu off-screen. */}
+            <div className="max-h-[min(320px,40vh)] overflow-y-auto">
+              {orgs.map((o) => (
+                <button
+                  key={o.id}
+                  className="dmi justify-between"
+                  onClick={() => {
+                    setActiveOrg(o.id)
+                    setOpen(false)
+                  }}
+                >
+                  <span className="inline-flex min-w-0 items-center gap-[9px]">
+                    <OrgIconView
+                      icon={o.icon}
+                      iconUrl={o.iconUrl}
+                      label={o.name ?? o.slug}
+                      fallbackColor={orgColor(o.id)}
+                      size={22}
+                      className="rounded-[5px] text-[11px]"
+                    />
+                    <span className="truncate">{o.name ?? o.slug}</span>
+                  </span>
+                  {o.id === activeOrg?.id && <Icon name="check" size={15} color="var(--brand)" className="flex-none" />}
+                </button>
+              ))}
+            </div>
             {canCreateOrg && (
               <button
                 className="dmi"
