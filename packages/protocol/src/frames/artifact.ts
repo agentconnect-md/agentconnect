@@ -13,6 +13,8 @@ export const ARTIFACT_DELETE_FEATURE = 'artifact-delete-v1'
 export const ARTIFACT_BASE_FEATURE = 'artifact-base-v1'
 /** This CP serves D27 links: one `latest` link per artifact and one per revision, the same link every time, and unshare's `reset` (artifacts.md §7.1, §8.3). */
 export const ARTIFACT_LINKS_FEATURE = 'artifact-links-v2'
+/** This CP lands an update only for someone who may change the artifact, forks another member's and refuses the rest as `cannot-change` (artifacts.md §7.4). */
+export const ARTIFACT_FORK_FEATURE = 'artifact-fork-v1'
 
 /** Files one revision may hold (artifacts.md §10.2). */
 export const ARTIFACT_MAX_FILES = 200
@@ -199,6 +201,15 @@ export const ArtifactShareSummary = z.object({
 })
 export type ArtifactShareSummary = z.infer<typeof ArtifactShareSummary>
 
+/** The artifact a fork was made from and the revision it was built on (artifacts.md §7.4). */
+export const ArtifactForkedFrom = z.object({
+  artifactId: z.string().uuid(),
+  revision: z.number().int().positive(),
+  /** The source's title, which the publishing session could reach; absent once the source is deleted. */
+  title: ArtifactTitle.optional()
+})
+export type ArtifactForkedFrom = z.infer<typeof ArtifactForkedFrom>
+
 /** A ready revision as the publish result reports it. */
 export const ArtifactPublished = z.object({
   artifactId: z.string().uuid(),
@@ -210,7 +221,9 @@ export const ArtifactPublished = z.object({
   link: z.string().url().optional(),
   audience: ArtifactAudienceSummary,
   /** Every live link and its audience, so the agent can tell who sees this revision (§7.2); absent from a CP without `artifact-links-v2`. */
-  links: z.array(ArtifactShareSummary).max(ARTIFACT_LIST_SHARES_MAX).optional()
+  links: z.array(ArtifactShareSummary).max(ARTIFACT_LIST_SHARES_MAX).optional(),
+  /** Set when the update's person may not change the artifact it named, so this is revision 1 of their fork of it (§7.4). */
+  forkedFrom: ArtifactForkedFrom.optional()
 })
 export type ArtifactPublished = z.infer<typeof ArtifactPublished>
 
@@ -268,7 +281,9 @@ export const ArtifactPublishBeginOk = z.discriminatedUnion('state', [
     /** One per manifest file, in manifest order. */
     uploads: z.array(ArtifactUpload).max(ARTIFACT_MAX_FILES),
     /** When the PUTs stop being accepted, epoch milliseconds. */
-    expiresAt: z.number().int()
+    expiresAt: z.number().int(),
+    /** Set when this pending revision 1 is a fork of the artifact the update named; upload to `artifactId` as usual (§7.4). */
+    forkedFrom: ArtifactForkedFrom.optional()
   }),
   ArtifactPublished.extend({ state: z.literal('ready') })
 ])
@@ -308,6 +323,21 @@ export const ArtifactStaleBase = z.object({
     .optional()
 })
 export type ArtifactStaleBase = z.infer<typeof ArtifactStaleBase>
+
+/** Whose update a `cannot-change` refusal turned away, so the daemon can word it (artifacts.md §7.4). */
+export const ArtifactCannotChangeWho = z.enum([
+  /** Someone the CP cannot place in the organization: a guest, a bot, a non-member console user, or a turn with no initiator. */
+  'non-member',
+  /** A chat sender who has not linked a console member. */
+  'unlinked',
+  /** A cron or hook whose creator cannot view the artifact or has left the organization. */
+  'trigger-creator'
+])
+export type ArtifactCannotChangeWho = z.infer<typeof ArtifactCannotChangeWho>
+
+/** The `details` of a `cannot-change` refusal beside `reason`. */
+export const ArtifactCannotChange = z.object({ who: ArtifactCannotChangeWho })
+export type ArtifactCannotChange = z.infer<typeof ArtifactCannotChange>
 
 /** D→C REQ: presign GETs for one ready revision the session reaches; the latest when `revision` is absent. */
 export const ArtifactFetchReq = z.object({
@@ -497,7 +527,9 @@ export const ArtifactRefusalReason = z.enum([
   /** The member may not delete it under §6.3: only the artifact's owner or an organization owner may. */
   'delete-forbidden',
   /** A link made before D27, whose address was never stored: it can be turned off, not reset (artifacts.md §8.3). */
-  'share-legacy'
+  'share-legacy',
+  /** The update's person may not change the artifact and gets no fork; `details` are `ArtifactCannotChange` (§7.4). */
+  'cannot-change'
 ])
 export type ArtifactRefusalReason = z.infer<typeof ArtifactRefusalReason>
 

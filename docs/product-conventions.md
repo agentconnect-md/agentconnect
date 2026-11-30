@@ -965,6 +965,14 @@ conversation can reach.
 - **Revisions, not copies.** A new artifact needs a title. Publishing again with its id adds
   a revision and keeps the title, which only people rename; an agent revises only the
   artifacts it created. A retried call within the same turn returns the same revision.
+- **Who may update.** An update lands only when the person behind the turn may change the
+  artifact: an organization member who can view it, or an organization owner; a schedule or
+  hook counts as its creator. Another member's update is published as a new artifact of
+  theirs, its revision 1, which records the artifact and revision it came from; the original
+  and its links stay as they were. An update from someone outside the organization, a chat
+  account not linked to a member, a turn that names nobody, or a schedule or hook whose
+  creator may not change the artifact fails, and nothing is published
+  ([artifacts.md](designs/artifacts.md) §7.4).
 - **An update names its base.** Toward a control plane that checks bases, an update carries
   the revision it was built on, the one the agent fetched or last published, or a replace
   mark when its files stand in for the latest without building on it, such as a regenerated

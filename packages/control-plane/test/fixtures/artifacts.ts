@@ -19,10 +19,13 @@ import {
 } from '../../src/persistence/index.js'
 import type { AgentRecord, ArtifactRepo, CronRecord, OrgMemberRole } from '../../src/persistence/ports.js'
 import { AgentId, OrgId } from '../../src/domain/ids.js'
-import { DEFAULT_ORG_ID } from '../../prisma/seed.js'
+import { DEFAULT_ORG_ID, DEFAULT_OWNER_ID } from '../../prisma/seed.js'
 import { TEST_API_KEY_PEPPER, TEST_SEALING_CIPHER } from '../fakes/build-http.js'
 
 export const T0 = Date.parse('2026-11-25T10:00:00.000Z')
+
+/** The seeded organization owner, who may update any artifact (artifacts.md §7.4). */
+export const ORG_OWNER = { kind: 'console', userId: DEFAULT_OWNER_ID } as const
 
 export const hex = (text: string) => createHash('sha256').update(text).digest('hex')
 export const manifestOf = (...files: Array<[string, string, string?]>): ArtifactManifest => ({
@@ -132,7 +135,7 @@ export const newSession = (
     ...(opts.ownerIdentity ? { ownerIdentity: opts.ownerIdentity } : {})
   })
 
-/** Begin, upload and complete one revision. */
+/** Begin, upload and complete one revision; an update without an initiator comes from the organization owner. */
 export async function publish(
   h: ReturnType<typeof harness>,
   agent: AgentRecord,
@@ -150,7 +153,7 @@ export async function publish(
       idempotencyKey: `key-${randomUUID()}`,
       network: 'cluster',
       ...(extra.artifactId ? { artifactId: extra.artifactId } : {}),
-      ...(extra.initiator ? { initiator: extra.initiator } : {})
+      ...(extra.initiator ? { initiator: extra.initiator } : extra.artifactId ? { initiator: ORG_OWNER } : {})
     },
     extra.daemonId
   )

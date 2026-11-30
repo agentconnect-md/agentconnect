@@ -1,10 +1,12 @@
-// Artifacts over the wire (artifacts.md §5.3, §6.1, §7.2): the CP authorizes, records and signs; bytes go daemon → bucket.
+// Artifacts over the wire (artifacts.md §5.3, §6.1, §7.2, §7.4): the CP authorizes, records and signs; bytes go daemon → bucket.
 import type {
   ArtifactAudienceSummary,
+  ArtifactCannotChangeWho,
   ArtifactDeleteOk,
   ArtifactDeleteReq,
   ArtifactFetchOk,
   ArtifactFetchReq,
+  ArtifactForkedFrom,
   ArtifactInitiator as WireInitiator,
   ArtifactListEntry,
   ArtifactListOk,
@@ -106,6 +108,37 @@ export class ArtifactRefusal extends Error {
     this.name = 'ArtifactRefusal'
   }
 }
+
+/** `initiatorOf`'s answer; `unlinked` and `lookupFailed` say why a chat sender resolved to no member. */
+interface ResolvedInitiator {
+  initiator: ArtifactInitiator
+  initiatedBy: string | null
+  unlinked?: true
+  lookupFailed?: true
+}
+
+/** How an update lands under D28 (§7.4): on the artifact, as the person's fork, or not at all. */
+type UpdateAuthority = 'direct' | 'fork' | { refused: ArtifactCannotChangeWho; retryable: boolean }
+
+const CANNOT_CHANGE: Record<ArtifactCannotChangeWho, string> = {
+  'non-member':
+    'only organization members who can view this artifact may change it, and the person who started this turn is not one (a guest, a bot, or someone outside the organization); nothing was published and no fork was made',
+  unlinked:
+    'only organization members who can view this artifact may change it, and the person who started this turn has not linked their chat account to a console member; nothing was published and no fork was made',
+  'trigger-creator':
+    'this schedule or hook acts as its creator, who cannot view this artifact or has left the organization; nothing was published and no fork was made'
+}
+
+const cannotChange = ({ refused, retryable }: Exclude<UpdateAuthority, string>) =>
+  new ArtifactRefusal(
+    'cannot-change',
+    'SCOPE_DENIED',
+    retryable
+      ? 'the control plane could not tell who started this turn, so the update was not published; try again'
+      : CANNOT_CHANGE[refused],
+    retryable,
+    { who: refused }
+  )
 
 const notFound = () =>
   new ArtifactRefusal('not-found', 'SCOPE_DENIED', 'no such artifact or revision is reachable from this session')
@@ -304,12 +337,12 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
     return agentCanReachArtifact(artifact, reachSessionOf(session), owner)
   }
 
-  /** Who started the turn, as §6.1 needs it, and the identity the revision records as its initiator. */
+  /** Who started the turn, as §6.1 needs it, the identity the revision records, and why a chat sender is no member. */
   const initiatorOf = async (
     orgId: string,
     agentId: string,
     initiator: WireInitiator | undefined
-  ): Promise<{ initiator: ArtifactInitiator; initiatedBy: string | null }> => {
+  ): Promise<ResolvedInitiator> => {
     const nonMember = { initiator: { kind: 'nonMember' } as const, initiatedBy: null }
     switch (initiator?.kind) {
       case undefined:
@@ -331,16 +364,17 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
             },
             orgId
           )
-          return answer.asker === 'linked' && answer.consoleUserId
-            ? {
-                initiator: { kind: 'member', userId: answer.consoleUserId },
-                initiatedBy: `user:${answer.consoleUserId}`
-              }
-            : nonMember
+          if (answer.asker === 'linked' && answer.consoleUserId) {
+            return {
+              initiator: { kind: 'member', userId: answer.consoleUserId },
+              initiatedBy: `user:${answer.consoleUserId}`
+            }
+          }
+          return answer.asker === 'unlinked' ? { ...nonMember, unlinked: true } : nonMember
         } catch (err) {
           // An identity lookup that fails gives no owner rather than failing the publish.
           deps.log?.warn({ err, agentId }, 'artifact initiator lookup failed')
-          return nonMember
+          return { ...nonMember, lookupFailed: true }
         }
       }
       case 'cron': {
@@ -385,6 +419,16 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
     return artifact
   }
 
+  /** A member as a viewer of `artifact`, with the identities and provider decisions its audience needs. */
+  const memberViewer = async (orgId: string, principal: ViewCtx, artifact: ArtifactRecord): Promise<ArtifactViewer> => {
+    if (deps.memberAccess) return { orgId, principal, ...(await deps.memberAccess(orgId, principal, artifact)) }
+    const editors = artifact.editorsAgentId
+      ? await deps.agents.get(OrgId(orgId), AgentId(artifact.editorsAgentId))
+      : null
+    const editableAgentIds = new Set(editors && canEdit(editors, principal) ? [editors.id as string] : [])
+    return { orgId, principal, identitySet: new Set([`user:${principal.userId}`]), editableAgentIds }
+  }
+
   /** §7.3: the initiator, or a trigger's creator, as a viewer of `artifact` — only while they are an organization member. */
   const memberAuthority = async (
     orgId: string,
@@ -403,13 +447,44 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
         'only a turn started by an organization member, or a trigger a member set up, may share, unshare or delete'
       )
     }
-    const principal = { userId, role: member.role }
-    if (deps.memberAccess) return { orgId, principal, ...(await deps.memberAccess(orgId, principal, artifact)) }
-    const editors = artifact.editorsAgentId
-      ? await deps.agents.get(OrgId(orgId), AgentId(artifact.editorsAgentId))
-      : null
-    const editableAgentIds = new Set(editors && canEdit(editors, principal) ? [editors.id as string] : [])
-    return { orgId, principal, identitySet: new Set([`user:${userId}`]), editableAgentIds }
+    return await memberViewer(orgId, { userId, role: member.role }, artifact)
+  }
+
+  /** D28 (§7.4): an update lands for someone who may change the artifact, forks for another member, and is refused otherwise. */
+  const updateAuthority = async (
+    orgId: string,
+    resolved: ResolvedInitiator,
+    artifact: ArtifactRecord
+  ): Promise<UpdateAuthority> => {
+    const { initiator } = resolved
+    if (initiator.kind === 'nonMember') {
+      return { refused: resolved.unlinked ? 'unlinked' : 'non-member', retryable: resolved.lookupFailed === true }
+    }
+    // A cron or hook run counts as its creator, who must still be a member.
+    const userId = initiator.kind === 'member' ? initiator.userId : initiator.createdByUserId
+    const member = userId ? await deps.users.activeMember(orgId, userId) : null
+    if (userId && member) {
+      const viewer = await memberViewer(orgId, { userId, role: member.role }, artifact)
+      if (canActOnArtifact(ArtifactAction.Update, artifact, viewer)) return 'direct'
+    }
+    if (initiator.kind === 'trigger') return { refused: 'trigger-creator', retryable: false }
+    return member ? 'fork' : { refused: 'non-member', retryable: false }
+  }
+
+  /** The source of a fork's revision 1, as the publish result reports it; undefined for anything else. */
+  const forkedFromOf = async (
+    artifact: ArtifactRecord,
+    revision: number
+  ): Promise<{ forkedFrom: ArtifactForkedFrom } | undefined> => {
+    if (revision !== 1 || artifact.forkedFromArtifactId === null || artifact.forkedFromRevision === null) return
+    const source = await artifacts.get(artifact.orgId, artifact.forkedFromArtifactId)
+    return {
+      forkedFrom: {
+        artifactId: artifact.forkedFromArtifactId,
+        revision: artifact.forkedFromRevision,
+        ...(source ? { title: source.title } : {})
+      }
+    }
   }
 
   /** Delete every key, then drop the record if this sweep began after `purgeAfter`, else mark it swept; throws on a failed delete. */
@@ -463,7 +538,8 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
       linkPath,
       ...(base ? { link: `${base}${linkPath}` } : {}),
       audience: audienceSummary(artifact),
-      ...(links ? { links } : {})
+      ...(links ? { links } : {}),
+      ...(await forkedFromOf(artifact, revision))
     }
   }
 
@@ -517,7 +593,8 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
         )
       }
       const session = await agentSession(orgId, agent.id, req.sessionId)
-      const { initiator, initiatedBy } = await initiatorOf(orgId, agent.id, req.initiator)
+      const resolved = await initiatorOf(orgId, agent.id, req.initiator)
+      const { initiator, initiatedBy } = resolved
       const revision = {
         manifest: req.manifest,
         storageMode: 'signed' as const,
@@ -535,20 +612,27 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
       }
 
       const limits = { orgBytesLimit: (await deps.orgBytesLimit?.(orgId)) ?? null }
+      // §6.1 for this session and turn, for a new artifact and a fork alike.
+      const create = (title: string, forkedFrom?: { artifactId: string; revision: number }) =>
+        artifacts.create(
+          {
+            ...artifactAudienceFromSession(
+              { ...reachSessionOf(session), ownerIdentity: session.ownerIdentity },
+              initiator
+            ),
+            title,
+            originSessionId: req.sessionId,
+            ...(forkedFrom ? { forkedFrom } : {})
+          },
+          revision,
+          limits
+        )
       let result
       try {
         if (req.artifactId === undefined) {
           if (req.title === undefined)
             throw new ArtifactRefusal('title-required', 'BAD_PAYLOAD', 'a new artifact needs a title')
-          const audience = artifactAudienceFromSession(
-            { ...reachSessionOf(session), ownerIdentity: session.ownerIdentity },
-            initiator
-          )
-          result = await artifacts.create(
-            { ...audience, title: req.title, originSessionId: req.sessionId },
-            revision,
-            limits
-          )
+          result = await create(req.title)
         } else {
           // Reach first, so an artifact the session may not see reads as absent rather than as someone else's.
           const artifact = await artifacts.get(orgId, req.artifactId)
@@ -556,8 +640,22 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
           if (artifact.producedByAgentId !== agent.id) {
             throw new ArtifactRefusal('not-producer', 'SCOPE_DENIED', 'an agent revises only the artifacts it produced')
           }
-          result = await artifacts.appendRevision(orgId, artifact.id, revision, limits)
-          if (!result) throw notFound()
+          // A replayed key keeps what was decided when it began, a fork included; completion does not decide again.
+          result = await artifacts.recorded(agent.id, req.idempotencyKey)
+          if (!result) {
+            const authority = await updateAuthority(orgId, resolved, artifact)
+            if (authority === 'direct') {
+              result = await artifacts.appendRevision(orgId, artifact.id, revision, limits)
+              if (!result) throw notFound()
+            } else if (authority === 'fork') {
+              // The base rule does not apply to a fork: its base is recorded as its source, never compared.
+              const base = req.baseRevision ?? artifact.latestRevision
+              if (artifact.latestRevision === 0 || base > artifact.latestRevision) throw notFound()
+              result = await create(req.title ?? artifact.title, { artifactId: artifact.id, revision: base })
+            } else {
+              throw cannotChange(authority)
+            }
+          }
         }
       } catch (err) {
         if (err instanceof ArtifactIdempotencyConflictError) {
@@ -581,11 +679,21 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
       }
 
       // A replay is answered from what its key recorded, before any base comparison (§5.6).
+      const fork = req.artifactId !== undefined && result.artifact.id !== req.artifactId
       if (result.replayed) {
+        const sameTarget = fork
+          ? result.artifact.forkedFromArtifactId === req.artifactId && result.revision.number === 1
+          : req.artifactId !== undefined || result.artifact.forkedFromArtifactId === null
+        if (!sameTarget) {
+          throw new ArtifactRefusal('idempotency-conflict', 'CONFLICT', 'the idempotency key recorded another artifact')
+        }
         if (canonicalManifest(result.revision.manifest) !== canonicalManifest(req.manifest)) {
           throw new ArtifactRefusal('idempotency-conflict', 'CONFLICT', 'the idempotency key recorded another manifest')
         }
-        if (result.revision.baseRevision !== (req.baseRevision ?? null)) {
+        const sameBase = fork
+          ? req.baseRevision === undefined || req.baseRevision === result.artifact.forkedFromRevision
+          : result.revision.baseRevision === (req.baseRevision ?? null)
+        if (!sameBase) {
           throw new ArtifactRefusal('idempotency-conflict', 'CONFLICT', 'the idempotency key recorded another base')
         }
         if (result.revision.state === 'ready') {
@@ -620,7 +728,8 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
           artifactId,
           revision: number,
           uploads: uploads.map(({ path, url, headers }) => ({ path, url, headers })),
-          expiresAt: Math.min(...uploads.map((u) => u.expiresAt))
+          expiresAt: Math.min(...uploads.map((u) => u.expiresAt)),
+          ...(fork ? await forkedFromOf(result.artifact, number) : {})
         }
       } catch (err) {
         throw refusalOf(err)

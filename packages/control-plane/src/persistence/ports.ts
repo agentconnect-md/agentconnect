@@ -1050,6 +1050,9 @@ export interface ArtifactRecord extends ArtifactAudience {
   producedByAgentId: string | null
   /** The newest ready revision's number; 0 until the first one is ready. */
   latestRevision: number
+  /** The artifact this one was forked from, which may since be gone, and the revision it was built on (§7.4). */
+  forkedFromArtifactId: string | null
+  forkedFromRevision: number | null
   createdAt: Date
   updatedAt: Date
 }
@@ -1080,6 +1083,8 @@ export interface ArtifactRevisionRecord {
 export interface NewArtifact extends ArtifactAudience {
   title: string
   originSessionId: string | null
+  /** Set for a fork: its source and the revision the update was built on (§7.4). */
+  forkedFrom?: { artifactId: string; revision: number }
 }
 
 /** A revision to record as pending; its size and file count come from the manifest. */
@@ -1180,6 +1185,8 @@ export interface ArtifactRepo {
     revision: NewArtifactRevision,
     limits?: ArtifactPublishLimits
   ): Promise<ArtifactPublishResult | null>
+  /** What the agent already recorded under an idempotency key, with its artifact; null when nothing is. */
+  recorded(producedByAgentId: string, idempotencyKey: string): Promise<ArtifactPublishResult | null>
   /** Under the artifact's row lock, mark a pending revision ready or close it when a newer one got there first (§5.6); null when gone. */
   markReady(orgId: string, artifactId: string, number: number): Promise<ArtifactCompletion | null>
   get(orgId: string, id: string): Promise<ArtifactRecord | null>

@@ -81,6 +81,8 @@ export function toArtifact(row: Artifact): ArtifactRecord {
     originSessionId: row.originSessionId,
     producedByAgentId: row.producedByAgentId,
     latestRevision: row.latestRevision,
+    forkedFromArtifactId: row.forkedFromArtifactId,
+    forkedFromRevision: row.forkedFromRevision,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt
   }
@@ -276,20 +278,19 @@ async function memberOwnerIdentity(tx: PrismaLike, orgId: string, ownerIdentity:
 export class PgArtifactRepo implements ArtifactRepo {
   constructor(private readonly db: PrismaLike) {}
 
-  /** What an agent already recorded under a key, with its artifact. */
-  private async replay(revision: NewArtifactRevision): Promise<ArtifactPublishResult | null> {
+  async recorded(producedByAgentId: string, idempotencyKey: string): Promise<ArtifactPublishResult | null> {
     const row = await this.db.artifactRevision.findUnique({
-      where: {
-        producedByAgentId_idempotencyKey: {
-          producedByAgentId: revision.producedByAgentId,
-          idempotencyKey: revision.idempotencyKey
-        }
-      },
+      where: { producedByAgentId_idempotencyKey: { producedByAgentId, idempotencyKey } },
       include: { artifact: true }
     })
     if (!row) return null
     const { artifact, ...rest } = row
     return { artifact: toArtifact(artifact), revision: toRevision(rest), replayed: true }
+  }
+
+  /** What an agent already recorded under a key, with its artifact. */
+  private replay(revision: NewArtifactRevision): Promise<ArtifactPublishResult | null> {
+    return this.recorded(revision.producedByAgentId, revision.idempotencyKey)
   }
 
   private async replayFor(
@@ -326,7 +327,9 @@ export class PgArtifactRepo implements ArtifactRepo {
             editorsAgentId: artifact.editorsAgentId,
             originSessionId: artifact.originSessionId,
             producedByAgentId: revision.producedByAgentId,
-            revisionCounter: 1
+            revisionCounter: 1,
+            forkedFromArtifactId: artifact.forkedFrom?.artifactId ?? null,
+            forkedFromRevision: artifact.forkedFrom?.revision ?? null
           }
         })
         const retention = await daemonRetention(tx, revision.publishedByDaemonId)

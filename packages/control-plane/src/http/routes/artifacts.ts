@@ -164,14 +164,29 @@ export function artifactRoutes(deps: HttpDeps) {
       return { userId: null, displayName: null, email: null, platform }
     }
 
-    /** `getArtifact`'s fields other than the revision list. */
+    /** The titles of the fork sources among `artifacts` that the caller can view, by source id (artifacts.md §7.4). */
+    const forkSourceTitles = async (
+      req: FastifyRequest,
+      artifacts: readonly ArtifactRecord[]
+    ): Promise<Map<string, string>> => {
+      const ids = [...new Set(artifacts.flatMap((a) => (a.forkedFromArtifactId ? [a.forkedFromArtifactId] : [])))]
+      const found = await Promise.all(ids.map((id) => deps.repos.artifact.get(orgOf(req), id)))
+      const sources = found.filter((source): source is ArtifactRecord => source !== null && source.latestRevision > 0)
+      if (sources.length === 0) return new Map()
+      const viewer = await viewerOf(req, sources)
+      return new Map(sources.filter((source) => canViewArtifact(source, viewer)).map((s) => [s.id, s.title]))
+    }
+
+    /** `getArtifact`'s fields other than the revision list; `sources` holds the fork source titles the caller may see. */
     const summaryOf = async (
       req: FastifyRequest,
       artifact: ArtifactRecord,
       viewer: ArtifactViewer,
+      sources: ReadonlyMap<string, string>,
       members: Members = new Map()
     ) => {
       const owner = artifact.ownerIdentity ? await personOf(req, artifact.ownerIdentity, members) : null
+      const { forkedFromArtifactId, forkedFromRevision } = artifact
       return {
         id: artifact.id,
         title: artifact.title,
@@ -184,6 +199,14 @@ export function artifactRoutes(deps: HttpDeps) {
         viewerIsOwner: isArtifactOwner(artifact, viewer.identitySet),
         originSessionId: artifact.originSessionId,
         latestRevision: artifact.latestRevision,
+        forkedFrom:
+          forkedFromArtifactId !== null && forkedFromRevision !== null
+            ? {
+                artifactId: forkedFromArtifactId,
+                revision: forkedFromRevision,
+                title: sources.get(forkedFromArtifactId) ?? null
+              }
+            : null,
         createdAt: artifact.createdAt.toISOString(),
         updatedAt: artifact.updatedAt.toISOString()
       }
@@ -326,17 +349,21 @@ export function artifactRoutes(deps: HttpDeps) {
           cursor = { updatedAt: last.updatedAt, id: last.id }
         }
         const ids = picked.map(({ artifact }) => artifact.id)
-        const [audiences, sessions] = await Promise.all([
+        const [audiences, sessions, sources] = await Promise.all([
           deps.artifactShares.activeAudiences(orgOf(req), ids),
           visibleSessions(
             req,
             picked.flatMap(({ artifact }) => (artifact.originSessionId ? [artifact.originSessionId] : []))
+          ),
+          forkSourceTitles(
+            req,
+            picked.map(({ artifact }) => artifact)
           )
         ])
         const members: Members = new Map()
         const artifacts = await Promise.all(
           picked.map(async ({ artifact, latest }) => ({
-            ...(await summaryOf(req, artifact, viewer, members)),
+            ...(await summaryOf(req, artifact, viewer, sources, members)),
             latest: revisionSummary(latest),
             kind: kindOf(latest),
             shared: {
@@ -404,7 +431,7 @@ export function artifactRoutes(deps: HttpDeps) {
           })
         }
         const [summary, revisions] = await Promise.all([
-          summaryOf(req, updated, viewer),
+          summaryOf(req, updated, viewer, await forkSourceTitles(req, [updated])),
           deps.repos.artifact.listRevisions(orgOf(req), updated.id)
         ])
         return { ...summary, revisions: revisions.map(revisionSummary) }
@@ -477,7 +504,7 @@ export function artifactRoutes(deps: HttpDeps) {
           tags: [Tag.Artifacts],
           summary: 'Get an artifact',
           description:
-            'An artifact’s title, owner, audience and ready revisions, newest first, each with its entry file, size and the agent that produced it. The caller must be an organization member in the artifact’s audience; anything else, including an artifact whose first revision is not ready yet, is not found. Every artifact route answers 409 `ARTIFACTS_NOT_ENABLED` on a deployment without a transfer bucket and a content domain.',
+            'An artifact’s title, owner, audience and ready revisions, newest first, each with its entry file, size and the agent that produced it. A fork names in `forkedFrom` the artifact it was made from and the revision it was built on, with that artifact’s title only when the caller can view it. The caller must be an organization member in the artifact’s audience; anything else, including an artifact whose first revision is not ready yet, is not found. Every artifact route answers 409 `ARTIFACTS_NOT_ENABLED` on a deployment without a transfer bucket and a content domain.',
           operationId: 'getArtifact',
           params: ArtifactParams,
           response: { 200: ArtifactDto, 404: ErrorDto, 409: ErrorDto }
@@ -489,7 +516,7 @@ export function artifactRoutes(deps: HttpDeps) {
         if (!found) return reply.code(404).send(notFound)
         const { artifact, viewer } = found
         const [summary, revisions] = await Promise.all([
-          summaryOf(req, artifact, viewer),
+          summaryOf(req, artifact, viewer, await forkSourceTitles(req, [artifact])),
           deps.repos.artifact.listRevisions(orgOf(req), artifact.id)
         ])
         return { ...summary, revisions: revisions.map(revisionSummary) }
@@ -524,17 +551,17 @@ export function artifactRoutes(deps: HttpDeps) {
         })
         const page = rows.slice(0, limit)
         const viewer = await viewerOf(req, page)
+        const shown = page.filter((artifact) => canViewArtifact(artifact, viewer))
+        const sources = await forkSourceTitles(req, shown)
         const members: Members = new Map()
         const listed = await Promise.all(
-          page
-            .filter((artifact) => canViewArtifact(artifact, viewer))
-            .map(async (artifact) => {
-              const [summary, latest] = await Promise.all([
-                summaryOf(req, artifact, viewer, members),
-                deps.repos.artifact.getRevision(orgOf(req), artifact.id, artifact.latestRevision)
-              ])
-              return latest?.state === 'ready' ? { ...summary, latest: revisionSummary(latest) } : null
-            })
+          shown.map(async (artifact) => {
+            const [summary, latest] = await Promise.all([
+              summaryOf(req, artifact, viewer, sources, members),
+              deps.repos.artifact.getRevision(orgOf(req), artifact.id, artifact.latestRevision)
+            ])
+            return latest?.state === 'ready' ? { ...summary, latest: revisionSummary(latest) } : null
+          })
         )
         const last = page.at(-1)
         return {
