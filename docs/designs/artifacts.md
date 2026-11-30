@@ -606,6 +606,13 @@ only with the work of people who may change the artifact.
   the artifact may change it, so it can tell the person. This settles updates only; a new
   artifact they publish stays as §6.1 describes, ownerless and managed by organization
   owners, since the owner's answer did not cover it.
+- **A shared channel conversation is collaboration.** A session bound to a chat channel that
+  is not private has the organization's audience, or an `external` scope for a channel
+  shared with outsiders (§6.1), and the artifacts it produces take that audience. Every
+  member who can see the conversation can therefore view and change them, and their updates
+  from it go straight into the artifact; they never fork (the owner, 2026-11-30). Whether a
+  non-member or an unlinked participant of such a conversation may update its artifacts, as
+  an exception to the rule below, is open question P11.
 - **Every update follows the rule**, whether or not the artifact has a live link.
 - **A fork** is a new artifact whose revision 1 is the files of that publish. Its owner and
   audience follow §6.1 for the session and turn that published it, as for any new artifact.
@@ -892,6 +899,7 @@ the loopback address with a locally trusted certificate.
 | P1  | Manifest in the database or as an object in the bucket                                                                                                                                                                                                                     | The database. File counts are bounded, and paths, sizes and digests are metadata of the same kind `session_file_snapshot` holds |
 | P5  | Whether the daemon also checks that the session fetched or published the base it names. The refusal tells the agent the latest number, so an agent can name it without merging (§5.6)                                                                                      | Not at first: the refusal tells the agent to fetch and reapply. Add the check if agents are seen skipping the merge             |
 | P10 | What a cron or hook run's update does when its creator may not change the artifact: the creator cannot view it, or has left the organization so the trigger has no creator. The owner said trigger changes are the creator's own and never fork, but not what happens then | Refuse the update and tell the agent why, as for a non-member, since a trigger never forks                                      |
+| P11 | Whether a non-member or an unlinked participant of a shared channel conversation may update the artifacts that conversation produced, as an exception to P9. If yes, such a turn changes a live public `latest` link at once, the concern P8 raised                        | Waiting on the owner; until then P9 applies and their updates fail                                                              |
 
 ### 13.1 Settled: P2, the content domain in current engines
 
