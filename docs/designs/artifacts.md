@@ -1,8 +1,8 @@
 # Artifacts
 
 **Status:** Steps 1 to 5, the concurrent-update rule (§5.6), the share links of D27 (§8.3)
-and the forks of D28 (§7.4) are implemented (#4442), apart from the wording the daemon's
-publish result gives a fork or a refusal (F2).
+and the forks of D28 (§7.4) are implemented (#4442). Editing with the agent (D29, §11.7) is
+designed and not yet built.
 Product decisions recorded 2026-11-24 and 2026-11-26 (§3); the open questions are in §13
 and the rollout in §14.
 
@@ -503,6 +503,7 @@ that agent is deleted, the audience becomes the organization owners; it never wi
 | Make a link `public`, switch a link's audience, rename, change the artifact's audience between `private` and `org` | The owner; organization owners, only on an artifact they can view         |
 | Turn a link off, reset a link, delete                                                                              | The owner and organization owners, including without viewing the artifact |
 | Turn off a link they turned on                                                                                     | The member who last turned it on, including without viewing the artifact  |
+| Fork from the Artifacts page or the standalone page (§11.7)                                                        | Anyone who can view                                                       |
 
 An organization owner sees no other member's private artifact, as with private sessions,
 and cannot widen it or share it publicly, since either would let them read it. They keep
@@ -513,7 +514,9 @@ artifact with no owner is managed by organization owners within the same limit.
 Turning a link off only narrows access, so the member who last turned it on may always turn
 it off, even after the artifact was narrowed away from them; switching its audience stays with
 the owner, and the owner's switch makes them the one who last turned it on. Copying a link needs a view of the artifact, so an organization owner who
-moderates a link without viewing cannot copy it.
+moderates a link without viewing cannot copy it. Forking from the console (§11.7) needs a view
+too: a fork is a copy its maker owns and may share publicly, where on the source a viewer may
+only turn on an `org` link; downloading and republishing already allow the same (D19).
 
 When a member leaves the organization, their artifacts pass to the organization owners:
 the owner is cleared, and the private ones become visible to and manageable by organization
@@ -558,7 +561,7 @@ One agent often serves many people, so its reach is bounded twice:
   can view; an `org` session reaches `org` artifacts; an `editors` session reaches `org`
   artifacts and `editors` artifacts of the same agent; an `external` session, whose audience
   may include non-members, reaches only artifacts with the same `external` scope.
-- **It changes and deletes only artifacts it produced.** After the agent is deleted its
+- **It changes and deletes only artifacts recorded as its producer.** After the agent is deleted its
   artifacts remain; people view, share and delete them as before, but no agent can append
   to them.
 
@@ -896,28 +899,44 @@ keeps its composer:
 The owner asked for this on 2026-11-30 (D29). The button sits on each row of the Artifacts
 page and in the standalone page's header; the in-session viewer does not need it.
 
-- **Who sees which button.** "Edit with agent" for someone who may change the artifact (D28:
-  an organization member who can view it, or an organization owner), and Fork for everyone
-  else who sees the button. An older revision is never edited: on an older revision the
-  button is Fork for everyone, since an update always builds on the latest revision (§5.6).
-- **Which session.** The producing agent, working on the latest revision. If the person can see
-  the session that published the latest revision, Edit opens it; otherwise it opens a new
-  session with that agent. When that session is a chat-platform conversation the console cannot
-  post into, or no longer exists, Edit opens a new web session with the producing agent
-  (P12).
+- **Who sees which button.** Only someone who can view the artifact sees either button; an
+  organization owner looking at a moderation row they cannot view sees neither, since a fork
+  would be a read §6.3 forbids. Among viewers, the button is "Edit with agent" for someone who
+  may change the artifact (D28) and can use its producing agent. It is Fork on an older
+  revision, for everyone, since an update always builds on the latest revision (§5.6); when
+  the producing agent was deleted; and when the person cannot use the producing agent, as an
+  agent may be shared with only some members. Every viewer may change an artifact (D28), so
+  the "you may not change it" confirmation appears only in those cases. The CP sends with each
+  artifact whether the person may edit, fork or neither, so the console does not restate D28.
+- **Which session.** The producing agent, working on the latest revision. Edit opens the
+  session that published the latest revision only when the person may continue it: their own
+  web conversation, or a session the console lets them continue (`canContinueSession`). Seeing
+  a session is not enough, since a web conversation has one human owner and continuing a
+  chat-platform session is a right of its own. Everything else opens a new web session with
+  the producing agent: someone else's conversation, a chat-platform conversation (Edit never
+  posts through the bot into a channel or thread), a cron or hook run, a task, a session
+  between agents, or one that no longer exists (P12).
 - **A new session** opens with the composer filled in, not sent, naming the artifact and its
-  latest revision, so the person adds what to change; the agent fetches the latest revision
+  latest revision. The console builds the text from the artifact id and revision number,
+  never from free text in a link or from the title as an instruction, so the person adds what to change; the agent fetches the latest revision
   and publishes with it as the base (§5.6, §7.1).
 - **Fork.** As the session opens, a confirmation says the person may not change the artifact,
   or that an older revision cannot be changed, and that it will be forked. On confirming, the
   fork is made at once, before any agent turn: a new artifact whose revision 1 is the revision
   shown, recording its source (§7.4). Its files are copied inside the bucket, so the bytes
-  never pass through the CP and no agent has to fetch and republish them (P14). It belongs to
+  never pass through the CP and no agent has to fetch and republish them (P14). The copy goes
+  through the publish states: a pending revision, the copies, a check against the manifest,
+  then ready. The organization limit is checked under its lock first, a copy that never
+  finishes is cleaned up like an unfinished publish (§10.1), the source revision is held
+  against retention and deletion while it is copied, and the copies carry the `ac-cache=live`
+  tag. Each click carries an idempotency key, so a repeated click returns the same fork. A
+  fork made this way has no publishing session or daemon (§4). It belongs to
   the person who clicked and only they can see it, until they widen it (P16). Its producer is
   the source's producing agent, so that agent may publish to it; the fork opens beside a chat
   session with it.
-- **A deleted producing agent.** No agent can append to the artifact, so the button is Fork, and
-  the person picks an agent they can use, which becomes the fork's producer (P15).
+- **A deleted or unavailable producing agent.** When the producing agent was deleted, or the
+  person cannot use it, the button is Fork and the person picks an agent they can use, which
+  becomes the fork's producer (P15); the CP checks the picked agent.
 - **Not on share pages.** A share page offers no Fork (P13); the button lives only on the
   Artifacts page and the standalone page.
 
@@ -941,7 +960,7 @@ the loopback address with a locally trusted certificate.
 | Managed service | Provided: a wildcard content domain on its own registrable domain, on the Public Suffix List                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | Helm chart      | `artifacts.contentDomain`; DNS and a wildcard certificate for it; the chart renders a separate HTTPRoute for the wildcard host with web as its only backend, as it does for the MCP host                                                                                                                                                                                                                                                                                                                                                       |
 | Compose         | The content-domain variable (`ARTIFACTS_CONTENT_DOMAIN`) and a site block of its own on port 443, since revision origins carry no port; DNS and a wildcard certificate for it. With a public domain, Caddy obtains a wildcard certificate only through a DNS challenge, so the operator configures their DNS provider for it. The LAN overlay (`compose.logto.https.yaml`, `tls internal`) can serve a wildcard name from Caddy's internal CA when the LAN resolves it; on an IP address or single-label host it cannot, and artifacts are off |
-| Any deployment  | A transfer bucket ([source-cache-file-transfer.md](source-cache-file-transfer.md)); nothing in it becomes public                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| Any deployment  | A transfer bucket ([source-cache-file-transfer.md](source-cache-file-transfer.md)); nothing in it becomes public                                                                                                                                                                                                                                                                                                                                                                                                                               |     | Any deployment | A transfer bucket ([source-cache-file-transfer.md](source-cache-file-transfer.md)); nothing in it becomes public; a fork made at the click (§11.7) copies objects inside it, so the CP's bucket credentials need read on the source and write on the target, as listed in [source-cache-file-transfer.md](source-cache-file-transfer.md) §8 |
 
 ## 13. Open questions
 
@@ -1054,6 +1073,7 @@ Each step can be verified on its own:
 | 3    | In-session viewer: the dock's Artifacts tab, the left-pane viewer, opening by itself, revision switching                                                                                                                                                                                                                                                                                                                                                                                              | Viewing while revising                                                                   |
 | 4    | Sharing: `public` and `org` links, the share page, the agent's share and unshare tools                                                                                                                                                                                                                                                                                                                                                                                                                | Handing a revision to people outside the session                                         |
 | 5    | Management: the Artifacts page, deletion including the agent's delete tool, retention cleanup, limits                                                                                                                                                                                                                                                                                                                                                                                                 | Long-term upkeep                                                                         |
+| 6    | Editing with the agent: the Edit and Fork buttons on the Artifacts page and the standalone page, and the fork made at the click (§11.7)                                                                                                                                                                                                                                                                                                                                                               |                                                                                          |
 
 Step 1 alone is a complete path; each later step adds to it. Step 2 changes deployment
 requirements: once it ships, a deployment without a content domain stops offering
