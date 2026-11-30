@@ -32,6 +32,8 @@ export const ArtifactAction = {
   /** Between `private` and `org` only (artifacts.md §6.3). */
   ChangeAudience: 'artifact.audience.change',
   RevokeShare: 'artifact.share.revoke',
+  /** A new address for a link (P7). */
+  ResetShare: 'artifact.share.reset',
   Delete: 'artifact.delete'
 } as const
 
@@ -63,7 +65,7 @@ export function isArtifactOwner(artifact: Pick<ArtifactAudience, 'ownerIdentity'
   return artifact.ownerIdentity !== null && identitySet.has(artifact.ownerIdentity)
 }
 
-/** §6.3: organization owners widen, share publicly and rename only what they can view, and revoke or delete anything. */
+/** §6.3: organization owners widen, share publicly and rename only what they can view, and revoke, reset or delete anything. */
 export function canActOnArtifact(action: ArtifactAction, artifact: ArtifactAudience, viewer: ArtifactViewer): boolean {
   if (artifact.orgId !== viewer.orgId) return false
   const owner = isArtifactOwner(artifact, viewer.identitySet)
@@ -81,20 +83,21 @@ export function canActOnArtifact(action: ArtifactAction, artifact: ArtifactAudie
         (owner || (orgOwner && canViewArtifact(artifact, viewer)))
       )
     case ArtifactAction.RevokeShare:
+    case ArtifactAction.ResetShare:
     case ArtifactAction.Delete:
       return owner || orgOwner
   }
 }
 
-/** §6.3: whoever may revoke any of the artifact's shares, or the member who created this one, since revoking only narrows access. */
+/** §6.3: whoever may turn off any of the artifact's links, or the member who last turned this one on, since turning off only narrows access. */
 export function canRevokeArtifactShare(
   artifact: ArtifactAudience,
-  share: { createdByIdentity: string },
+  share: { enabledByIdentity: string },
   viewer: ArtifactViewer
 ): boolean {
   if (artifact.orgId !== viewer.orgId) return false
   return (
-    canActOnArtifact(ArtifactAction.RevokeShare, artifact, viewer) || viewer.identitySet.has(share.createdByIdentity)
+    canActOnArtifact(ArtifactAction.RevokeShare, artifact, viewer) || viewer.identitySet.has(share.enabledByIdentity)
   )
 }
 

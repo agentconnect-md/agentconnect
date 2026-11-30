@@ -19,7 +19,7 @@ export interface RevisionRetentionFacts {
   latestRevision: number
   /** The publishing daemon's current `sessions.retention`, else the value it had at publish; null when neither is known. */
   retention: string | null
-  /** Whether an unrevoked share pins this revision. */
+  /** Whether a live revision link pins this revision; off links and `latest` links pin nothing. */
   activelyShared: boolean
 }
 

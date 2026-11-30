@@ -1212,6 +1212,7 @@ export function buildContainer(
   const artifactShares = new ArtifactShareService({
     shares: repos.artifactShare,
     codec: new ArtifactShareCodec(config.API_KEY_PEPPER),
+    cipher: secretCipher,
     clock,
     ...(webAppUrl ? { webAppUrl } : {})
   })

@@ -15,6 +15,7 @@ import type {
   ArtifactPublished,
   ArtifactRefusalReason,
   ArtifactShareOk,
+  ArtifactShareSummary,
   ArtifactShareReq,
   ArtifactStaleBase,
   ArtifactUnshareOk,
@@ -68,6 +69,8 @@ import type {
   ArtifactRecord,
   ArtifactRepo,
   ArtifactRevisionRecord,
+  ArtifactShareRecord,
+  ArtifactShareTarget,
   CronRepo,
   HookRepo,
   OrgRepo,
@@ -154,9 +157,9 @@ export interface ArtifactService {
   fetch(orgId: string, req: ArtifactFetchReq): Promise<ArtifactFetchOk>
   /** `artifact/list`: a page of what the session reaches. */
   list(orgId: string, req: ArtifactListReq): Promise<ArtifactListOk>
-  /** `artifact/share`: a share link to a ready revision, with the turn member's §6.3 authority (§7.3). */
+  /** `artifact/share`: turn on or get the latest link or a revision's link, with the turn member's §6.3 authority (§7.3). */
   share(orgId: string, req: ArtifactShareReq): Promise<ArtifactShareOk>
-  /** `artifact/unshare`: revoke one share, with the turn member's §6.3 authority (§7.3). */
+  /** `artifact/unshare`: turn one link off or reset it, with the turn member's §6.3 authority (§7.3). */
   unshare(orgId: string, req: ArtifactUnshareReq): Promise<ArtifactUnshareOk>
   /** `artifact/delete`: delete an artifact this agent produced, with the turn member's §6.3 authority (§7.3). */
   delete(orgId: string, req: ArtifactDeleteReq): Promise<ArtifactDeleteOk>
@@ -189,6 +192,18 @@ export function audienceSummary(artifact: ArtifactAudience): ArtifactAudienceSum
       ? { externalProvider: artifact.externalProvider }
       : {}),
     owned: artifact.ownerIdentity !== null
+  }
+}
+
+/** A link as the agent sees it; a `latest` link names the newest ready revision, which it opens now. */
+function shareSummary(share: ArtifactShareRecord, latestRevision: number): ArtifactShareSummary {
+  return {
+    shareId: share.id,
+    kind: share.kind,
+    revision: share.revisionNumber ?? latestRevision,
+    audience: share.audience,
+    displayTail: share.displayTail,
+    createdAt: share.createdAt.toISOString()
   }
 }
 
@@ -427,17 +442,28 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
     return { deletedAt }
   }
 
+  /** The artifact's live links, at most `ARTIFACT_LIST_SHARES_MAX`; undefined without share links. */
+  const liveLinks = async (artifact: ArtifactRecord): Promise<ArtifactShareSummary[] | undefined> =>
+    deps.shares
+      ? (await deps.shares.listActive(artifact.orgId, artifact.id))
+          .slice(0, ARTIFACT_LIST_SHARES_MAX)
+          .map((share) => shareSummary(share, artifact.latestRevision))
+      : undefined
+
   const published = async (artifact: ArtifactRecord, revision: number): Promise<ArtifactPublished> => {
     const slug = (await deps.orgs.slugById(artifact.orgId)) ?? artifact.orgId
     const linkPath = `/${encodeURIComponent(slug)}/artifacts/${artifact.id}?revision=${revision}`
     const base = deps.webAppUrl?.replace(/\/+$/, '')
+    // Every live link and its audience, so the agent can tell who sees this revision (§7.2).
+    const links = await liveLinks(artifact)
     return {
       artifactId: artifact.id,
       revision,
       title: artifact.title,
       linkPath,
       ...(base ? { link: `${base}${linkPath}` } : {}),
-      audience: audienceSummary(artifact)
+      audience: audienceSummary(artifact),
+      ...(links ? { links } : {})
     }
   }
 
@@ -688,15 +714,7 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
         const latest = await artifacts.getRevision(orgId, row.id, row.latestRevision)
         if (!latest) return null
         const entry = latest.manifest.files.find((f) => f.path === latest.manifest.entry)
-        const shares = deps.shares
-          ? (await deps.shares.listActive(orgId, row.id)).slice(0, ARTIFACT_LIST_SHARES_MAX).map((share) => ({
-              shareId: share.id,
-              revision: share.revisionNumber,
-              audience: share.audience,
-              displayTail: share.displayTail,
-              createdAt: share.createdAt.toISOString()
-            }))
-          : undefined
+        const shares = await liveLinks(row)
         return {
           artifactId: row.id,
           title: row.title,
@@ -727,37 +745,46 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
       const session = await agentSession(orgId, req.agentId, req.sessionId)
       const artifact = await ownArtifact(orgId, req.agentId, req.artifactId, session)
       const viewer = await memberAuthority(orgId, req.agentId, req.initiator, artifact)
-      const action = req.audience === 'public' ? ArtifactAction.SharePublic : ArtifactAction.ShareOrg
-      if (!canActOnArtifact(action, artifact, viewer)) {
+      // Getting a link copies it, which needs a view of the artifact (§6.3).
+      if (!canActOnArtifact(ArtifactAction.ShareOrg, artifact, viewer)) {
         throw new ArtifactRefusal(
           'share-forbidden',
           'SCOPE_DENIED',
-          req.audience === 'public'
-            ? 'only the artifact’s owner, or an organization owner who can view it, may share it publicly'
-            : 'the person who started this turn cannot view this artifact'
+          'the person who started this turn cannot view this artifact'
         )
       }
-      const revision = await artifacts.getRevision(orgId, artifact.id, req.revision ?? artifact.latestRevision)
-      if (!revision) throw notFound()
-      if (revision.state !== 'ready')
-        throw new ArtifactRefusal('revision-not-ready', 'CONFLICT', 'this revision is still uploading')
-      const created = await shares.create({
+      // Without `kind`, an older daemon's request: the link of the named revision, or of the latest ready one.
+      let target: ArtifactShareTarget = { kind: 'latest' }
+      if (req.kind !== 'latest') {
+        const revision = await artifacts.getRevision(orgId, artifact.id, req.revision ?? artifact.latestRevision)
+        if (!revision) throw notFound()
+        if (revision.state !== 'ready')
+          throw new ArtifactRefusal('revision-not-ready', 'CONFLICT', 'this revision is still uploading')
+        target = { kind: 'revision', revisionNumber: revision.number }
+      }
+      const outcome = await shares.turnOn({
         orgId,
         artifactId: artifact.id,
-        revisionNumber: revision.number,
+        target,
         audience: req.audience,
-        createdByIdentity: `user:${viewer.principal.userId}`
+        enabledByIdentity: `user:${viewer.principal.userId}`,
+        // A live link is returned as it is; turning one on as `public` is the owner's (§6.3).
+        mayTurnOn: req.audience === 'org' || canActOnArtifact(ArtifactAction.SharePublic, artifact, viewer)
       })
-      if (!created) throw notFound()
+      if (outcome.state === 'gone') throw notFound()
+      if (outcome.state === 'forbidden') {
+        throw new ArtifactRefusal(
+          'share-forbidden',
+          'SCOPE_DENIED',
+          'only the artifact’s owner, or an organization owner who can view it, may share it publicly'
+        )
+      }
       return {
-        shareId: created.share.id,
+        ...shareSummary(outcome.share, artifact.latestRevision),
         artifactId: artifact.id,
-        revision: created.share.revisionNumber,
-        audience: created.share.audience,
-        displayTail: created.share.displayTail,
-        createdAt: created.share.createdAt.toISOString(),
-        linkPath: created.linkPath,
-        ...(created.link ? { link: created.link } : {})
+        linkPath: outcome.link.linkPath,
+        ...(outcome.link.link ? { link: outcome.link.link } : {}),
+        turnedOn: outcome.turnedOn
       }
     },
 
@@ -768,11 +795,44 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
       const viewer = await memberAuthority(orgId, req.agentId, req.initiator, artifact)
       const share = await shares.get(orgId, artifact.id, req.shareId)
       if (!share) throw shareNotFound()
+      if (req.reset) {
+        if (!canActOnArtifact(ArtifactAction.ResetShare, artifact, viewer)) {
+          throw new ArtifactRefusal(
+            'share-forbidden',
+            'SCOPE_DENIED',
+            'only the artifact’s owner or an organization owner may reset a link'
+          )
+        }
+        const reset = await shares.reset(orgId, artifact.id, share.id)
+        if (reset === null) throw shareNotFound()
+        if (reset === 'legacy') {
+          throw new ArtifactRefusal(
+            'share-legacy',
+            'CONFLICT',
+            'this link was made before links could be shown again; turn it off and share the artifact again instead'
+          )
+        }
+        // Copying the new address needs a view of the artifact, as copying any link does (§6.3).
+        const link = canActOnArtifact(ArtifactAction.View, artifact, viewer) ? await shares.linkOf(reset) : null
+        const { shareId, kind, revision, audience } = shareSummary(reset, artifact.latestRevision)
+        return {
+          shareId,
+          artifactId: artifact.id,
+          ...(kind ? { kind } : {}),
+          revision,
+          audience,
+          reset: {
+            displayTail: reset.displayTail,
+            live: reset.revokedAt === null,
+            ...(link ? { linkPath: link.linkPath, ...(link.link ? { link: link.link } : {}) } : {})
+          }
+        }
+      }
       if (!canRevokeArtifactShare(artifact, share, viewer)) {
         throw new ArtifactRefusal(
           'share-forbidden',
           'SCOPE_DENIED',
-          'only the artifact’s owner, an organization owner, or the person who created the share may revoke it'
+          'only the artifact’s owner, an organization owner, or the person who last turned the link on may turn it off'
         )
       }
       const revoked = await shares.revoke(orgId, artifact.id, share.id)
@@ -780,7 +840,8 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
       return {
         shareId: revoked.id,
         artifactId: artifact.id,
-        revision: revoked.revisionNumber,
+        kind: revoked.kind,
+        revision: revoked.revisionNumber ?? artifact.latestRevision,
         audience: revoked.audience,
         revokedAt: revoked.revokedAt.toISOString()
       }

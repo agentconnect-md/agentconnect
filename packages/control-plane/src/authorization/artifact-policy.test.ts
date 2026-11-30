@@ -174,6 +174,12 @@ describe('canActOnArtifact (artifacts.md §6.3)', () => {
     expect(actual.join('')).toBe(expected)
   })
 
+  it.each(table)('%s as %s may reset a link exactly when they may turn links off', (name, viewer) => {
+    expect(canActOnArtifact(ArtifactAction.ResetShare, artifacts[name], viewers[viewer])).toBe(
+      canActOnArtifact(ArtifactAction.RevokeShare, artifacts[name], viewers[viewer])
+    )
+  })
+
   it('names the owner by identity-set membership only', () => {
     expect(isArtifactOwner(artifacts.privateTuple, viewers.alice.identitySet)).toBe(true)
     expect(isArtifactOwner(artifacts.privateOwnerless, viewers.olga.identitySet)).toBe(false)
@@ -181,10 +187,10 @@ describe('canActOnArtifact (artifacts.md §6.3)', () => {
 })
 
 describe('canRevokeArtifactShare (artifacts.md §6.3)', () => {
-  const byBob = { createdByIdentity: 'user:bob' }
-  const byVera = { createdByIdentity: 'user:vera' }
+  const byBob = { enabledByIdentity: 'user:bob' }
+  const byVera = { enabledByIdentity: 'user:vera' }
 
-  it('lets the share’s creator revoke it beside the owner and organization owners, even without viewing', () => {
+  it('lets the member who last turned the link on turn it off beside the owner and organization owners, even without viewing', () => {
     expect(canRevokeArtifactShare(artifacts.orgAlice, byBob, viewers.bob)).toBe(true)
     expect(canRevokeArtifactShare(artifacts.orgAlice, byVera, viewers.bob)).toBe(false)
     expect(canRevokeArtifactShare(artifacts.orgAlice, byBob, viewers.alice)).toBe(true)
@@ -196,7 +202,7 @@ describe('canRevokeArtifactShare (artifacts.md §6.3)', () => {
   })
 
   it('holds the organization boundary for a creator identity too', () => {
-    expect(canRevokeArtifactShare(artifacts.orgOwnerless, { createdByIdentity: 'user:alice' }, viewers.mallory)).toBe(
+    expect(canRevokeArtifactShare(artifacts.orgOwnerless, { enabledByIdentity: 'user:alice' }, viewers.mallory)).toBe(
       false
     )
   })

@@ -20,7 +20,7 @@ import {
 import type { AgentRecord, ArtifactRepo, CronRecord, OrgMemberRole } from '../../src/persistence/ports.js'
 import { AgentId, OrgId } from '../../src/domain/ids.js'
 import { DEFAULT_ORG_ID } from '../../prisma/seed.js'
-import { TEST_API_KEY_PEPPER } from '../fakes/build-http.js'
+import { TEST_API_KEY_PEPPER, TEST_SEALING_CIPHER } from '../fakes/build-http.js'
 
 export const T0 = Date.parse('2026-11-25T10:00:00.000Z')
 
@@ -82,6 +82,7 @@ export function harness(
     shares: new ArtifactShareService({
       shares: new PgArtifactShareRepo(prisma),
       codec: new ArtifactShareCodec(TEST_API_KEY_PEPPER),
+      cipher: TEST_SEALING_CIPHER,
       clock: systemClock,
       webAppUrl: 'https://console.example.test'
     }),

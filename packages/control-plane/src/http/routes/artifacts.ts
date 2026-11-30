@@ -15,11 +15,13 @@ import {
 import { canViewSession } from '../../authorization/policy.js'
 import { SessionId } from '../../domain/ids.js'
 import { artifactKind } from '../../artifacts/kind.js'
+import type { ArtifactLink } from '../../artifacts/shares.js'
 import type {
   ArtifactListFilter,
   ArtifactRecord,
   ArtifactRevisionRecord,
-  ArtifactShareRecord
+  ArtifactShareRecord,
+  ArtifactShareTarget
 } from '../../persistence/ports.js'
 import { decodeArtifactCursor, encodeArtifactCursor } from '../../persistence/repositories/artifact.repo.js'
 import { makeSessionAccessResolver, type SessionAccessSubject } from '../session-access.js'
@@ -50,6 +52,7 @@ import { Tag } from '../plugins/openapi.js'
 
 const notFound = { error: 'Not Found', statusCode: 404, message: 'artifact not found' }
 const shareNotFound = { error: 'Not Found', statusCode: 404, message: 'share not found' }
+const revisionNotFound = { error: 'Not Found', statusCode: 404, message: 'revision not found' }
 const invalidCursor = { error: 'Bad Request', statusCode: 400, message: 'invalid cursor' }
 // A type filter applies after the audience query, so a filtered list reads rows in batches, at most this many per request.
 const LIST_SCAN_BATCH = 100
@@ -239,17 +242,38 @@ export function artifactRoutes(deps: HttpDeps) {
       )
     }
 
-    const shareDto = async (req: FastifyRequest, share: ArtifactShareRecord, members: Members = new Map()) => ({
+    /** A link as its managers see it; `link` is the address, given only to a caller who can view the artifact (§6.3). */
+    const shareDto = async (
+      req: FastifyRequest,
+      share: ArtifactShareRecord,
+      members: Members = new Map(),
+      link: ArtifactLink | null = null
+    ) => ({
       id: share.id,
       artifactId: share.artifactId,
+      kind: share.kind,
       revision: share.revisionNumber,
       audience: share.audience,
+      live: share.revokedAt === null,
+      legacy: share.legacy,
       displayTail: share.displayTail,
+      enabledBy: await personOf(req, share.enabledByIdentity, members),
       createdBy: await personOf(req, share.createdByIdentity, members),
       createdAt: share.createdAt.toISOString(),
       updatedAt: share.updatedAt.toISOString(),
-      revokedAt: share.revokedAt?.toISOString() ?? null
+      revokedAt: share.revokedAt?.toISOString() ?? null,
+      token: link?.token ?? null,
+      linkPath: link?.linkPath ?? null,
+      link: link?.link ?? null
     })
+
+    /** `shareDto` with the address when the caller can view the artifact. */
+    const managedShareDto = async (
+      req: FastifyRequest,
+      share: ArtifactShareRecord,
+      canView: boolean,
+      members: Members = new Map()
+    ) => shareDto(req, share, members, canView ? await deps.artifactShares.linkOf(share) : null)
 
     r.get(
       '/artifacts',
@@ -394,7 +418,7 @@ export function artifactRoutes(deps: HttpDeps) {
           tags: [Tag.Artifacts],
           summary: 'List the organization’s public shares',
           description:
-            'For organization owners, who moderate public links: every active `public` share in the organization, newest first, with its revision, creator and creation time and its artifact’s id, title and owner, including artifacts the caller cannot view. It never carries a manifest, a file or a token; `artifact.viewerCanView` says whether the caller may open the artifact. Revoke one through `revokeArtifactShare`, which an organization owner may do without viewing the artifact. 403 `ARTIFACT_MODERATION_FORBIDDEN` for anyone who is not an organization owner. Pass a page’s `nextCursor` back as `cursor` for older shares.',
+            'For organization owners, who moderate public links: every live `public` link in the organization, newest first, with its kind (`latest` or `revision`), revision, who last turned it on, creation time and its artifact’s id, title and owner, including artifacts the caller cannot view. It never carries a manifest, a file or an address (`token`, `linkPath` and `link` are null); `artifact.viewerCanView` says whether the caller may open the artifact. Turn one off through `revokeArtifactShare` or give it a new address through `resetArtifactShare`, which an organization owner may do without viewing the artifact. 403 `ARTIFACT_MODERATION_FORBIDDEN` for anyone who is not an organization owner. Pass a page’s `nextCursor` back as `cursor` for older links.',
           operationId: 'listOrgArtifactShares',
           querystring: OrgArtifactShareListQuery,
           response: { 200: OrgArtifactSharePageDto, 400: ErrorDto, 403: ErrorDto, 409: ErrorDto }
@@ -578,13 +602,19 @@ export function artifactRoutes(deps: HttpDeps) {
       {
         schema: {
           tags: [Tag.Artifacts],
-          summary: 'Share an artifact revision',
+          summary: 'Turn on or get an artifact link',
           description:
-            'Creates a link to one ready revision. An `org` link admits signed-in members of the organization and may be created by anyone who can view the artifact; a `public` link admits anyone who has it and may be created by the artifact’s owner, or by an organization owner who can view it. The response carries the link token and the console path `/share/<token>` exactly once; only a hash of the token is stored. The share stays on this revision when a newer one is published. 403 `ARTIFACT_SHARE_FORBIDDEN` when the caller can view the artifact but may not create this audience; 404 when they cannot view it or the revision does not exist; 409 `ARTIFACT_REVISION_NOT_READY` while the revision is still uploading.',
+            'Returns the artifact’s `latest` link, which opens the newest ready revision whenever it is opened, or with `revision` that revision’s own link, which stays on it. An artifact has one link of each, so this returns the same link every time, address included: 200 when it was already live, with the audience it has, which this never changes (switch it through `updateArtifactShare`); 201 when this request turned it on, a new link or one that was off, with the requested audience and the same address it had before. Anyone who can view the artifact may get a live link and turn one on as `org`; turning one on as `public` is for the artifact’s owner, or an organization owner who can view it. 403 `ARTIFACT_SHARE_FORBIDDEN` when the caller can view the artifact but may not turn the link on with this audience; 404 when they cannot view it, or the revision does not exist or is no longer kept; 409 `ARTIFACT_REVISION_NOT_READY` while the revision is still uploading.',
           operationId: 'createArtifactShare',
           params: ArtifactParams,
           body: CreateArtifactShareBody,
-          response: { 201: CreatedArtifactShareDto, 403: ErrorDto, 404: ErrorDto, 409: ErrorDto }
+          response: {
+            200: CreatedArtifactShareDto,
+            201: CreatedArtifactShareDto,
+            403: ErrorDto,
+            404: ErrorDto,
+            409: ErrorDto
+          }
         }
       },
       async (req, reply) => {
@@ -592,34 +622,35 @@ export function artifactRoutes(deps: HttpDeps) {
         const found = await managed(req, req.params.artifactId)
         if (!found) return reply.code(404).send(notFound)
         const { artifact, viewer, canView } = found
-        const action = req.body.audience === 'public' ? ArtifactAction.SharePublic : ArtifactAction.ShareOrg
-        if (!canActOnArtifact(action, artifact, viewer)) return refuse(reply, canView)
-        const revision = await deps.repos.artifact.getRevision(orgOf(req), artifact.id, req.body.revision)
-        if (!revision)
-          return reply.code(404).send({ error: 'Not Found', statusCode: 404, message: 'revision not found' })
-        if (revision.state !== 'ready') {
-          return reply.code(409).send({
-            error: 'Conflict',
-            statusCode: 409,
-            code: 'ARTIFACT_REVISION_NOT_READY',
-            message: 'this revision is still uploading'
-          })
+        // Getting a link copies it, which needs a view of the artifact (§6.3).
+        if (!canView) return reply.code(404).send(notFound)
+        let target: ArtifactShareTarget = { kind: 'latest' }
+        if (req.body.revision !== undefined) {
+          const revision = await deps.repos.artifact.getRevision(orgOf(req), artifact.id, req.body.revision)
+          if (!revision) return reply.code(404).send(revisionNotFound)
+          if (revision.state !== 'ready') {
+            return reply.code(409).send({
+              error: 'Conflict',
+              statusCode: 409,
+              code: 'ARTIFACT_REVISION_NOT_READY',
+              message: 'this revision is still uploading'
+            })
+          }
+          target = { kind: 'revision', revisionNumber: revision.number }
         }
-        const created = await deps.artifactShares.create({
+        const outcome = await deps.artifactShares.turnOn({
           orgId: orgOf(req),
           artifactId: artifact.id,
-          revisionNumber: revision.number,
+          target,
           audience: req.body.audience,
-          createdByIdentity: `user:${ctxOf(req).userId}`
+          enabledByIdentity: `user:${ctxOf(req).userId}`,
+          mayTurnOn: req.body.audience === 'org' || canActOnArtifact(ArtifactAction.SharePublic, artifact, viewer)
         })
-        if (!created)
-          return reply.code(404).send({ error: 'Not Found', statusCode: 404, message: 'revision not found' })
-        return reply.code(201).send({
-          ...(await shareDto(req, created.share)),
-          token: created.token,
-          linkPath: created.linkPath,
-          link: created.link ?? null
-        })
+        if (outcome.state === 'gone') return reply.code(404).send(revisionNotFound)
+        if (outcome.state === 'forbidden') return refuse(reply, canView)
+        return reply
+          .code(outcome.turnedOn ? 201 : 200)
+          .send({ ...(await shareDto(req, outcome.share, new Map(), outcome.link)), turnedOn: outcome.turnedOn })
       }
     )
 
@@ -628,9 +659,9 @@ export function artifactRoutes(deps: HttpDeps) {
       {
         schema: {
           tags: [Tag.Artifacts],
-          summary: 'List an artifact’s shares',
+          summary: 'List an artifact’s links',
           description:
-            'The artifact’s active share links, newest first, each with its revision, audience, the tail of its token and who created it; never the token itself. Open to whoever can view the artifact, and to its owner and organization owners, who can revoke a share without viewing the artifact. Anyone else gets 404.',
+            'The artifact’s links: its `latest` link and each revision’s link, live or off, then the live links made before one link per kind (`legacy`), each with its kind, revision, audience, whether it is live, the tail of its token and who last turned it on. A caller who can view the artifact also gets each non-legacy link’s address (`token`, `linkPath`, `link`), which can be copied at any time; a legacy link’s address was never stored. Open to whoever can view the artifact, and to its owner and organization owners, who can turn links off and reset them without viewing the artifact and then get no address. Anyone else gets 404.',
           operationId: 'listArtifactShares',
           params: ArtifactParams,
           response: { 200: ArtifactShareListDto, 404: ErrorDto, 409: ErrorDto }
@@ -645,8 +676,8 @@ export function artifactRoutes(deps: HttpDeps) {
           return reply.code(404).send(notFound)
         }
         const members: Members = new Map()
-        const shares = await deps.artifactShares.listActive(orgOf(req), artifact.id)
-        return { shares: await Promise.all(shares.map((share) => shareDto(req, share, members))) }
+        const shares = await deps.artifactShares.listForArtifact(orgOf(req), artifact.id)
+        return { shares: await Promise.all(shares.map((share) => managedShareDto(req, share, canView, members))) }
       }
     )
 
@@ -655,9 +686,9 @@ export function artifactRoutes(deps: HttpDeps) {
       {
         schema: {
           tags: [Tag.Artifacts],
-          summary: 'Change a share’s audience',
+          summary: 'Switch a link’s audience',
           description:
-            'Moves an active share between `public` and `org`; the link stays the same. Only the artifact’s owner, or an organization owner who can view it, may do this. 403 `ARTIFACT_SHARE_FORBIDDEN` for anyone else who can view the artifact; 404 when the caller cannot view it, or the share does not exist or is revoked.',
+            'Moves a live link between `public` and `org`; the address stays the same, and the caller becomes the one who last turned it on. Only the artifact’s owner, or an organization owner who can view it, may do this. 403 `ARTIFACT_SHARE_FORBIDDEN` for anyone else who can view the artifact; 404 when the caller cannot view it, or the link does not exist or is off.',
           operationId: 'updateArtifactShare',
           params: ArtifactShareParams,
           body: UpdateArtifactShareBody,
@@ -674,10 +705,49 @@ export function artifactRoutes(deps: HttpDeps) {
           orgOf(req),
           artifact.id,
           req.params.shareId,
-          req.body.audience
+          req.body.audience,
+          `user:${ctxOf(req).userId}`
         )
         if (!share) return reply.code(404).send(shareNotFound)
-        return shareDto(req, share)
+        return managedShareDto(req, share, canView)
+      }
+    )
+
+    r.post(
+      '/artifacts/:artifactId/shares/:shareId/reset',
+      {
+        schema: {
+          tags: [Tag.Artifacts],
+          summary: 'Reset a link',
+          description:
+            'Gives a link a new address at once, for one that leaked: the old address answers 410 `ARTIFACT_SHARE_REVOKED` from then on, and the link keeps its kind, revision, audience and whether it is on. The artifact’s owner and organization owners may reset, including an organization owner who cannot view the artifact, who then gets no address back. 403 `ARTIFACT_SHARE_FORBIDDEN` for anyone else who can view the artifact; 404 when the caller cannot view it or the link does not exist; 409 `ARTIFACT_SHARE_LEGACY` for a link made before one link per kind, whose address was never stored: turn it off instead.',
+          operationId: 'resetArtifactShare',
+          params: ArtifactShareParams,
+          response: { 200: ArtifactShareDto, 403: ErrorDto, 404: ErrorDto, 409: ErrorDto }
+        }
+      },
+      async (req, reply) => {
+        if (!deps.artifacts) return reply.code(409).send(notEnabled)
+        const found = await managed(req, req.params.artifactId)
+        if (!found) return reply.code(404).send(notFound)
+        const { artifact, viewer, canView } = found
+        const share = await deps.artifactShares.get(orgOf(req), artifact.id, req.params.shareId)
+        if (!share) {
+          const manages = canView || canActOnArtifact(ArtifactAction.ResetShare, artifact, viewer)
+          return reply.code(404).send(manages ? shareNotFound : notFound)
+        }
+        if (!canActOnArtifact(ArtifactAction.ResetShare, artifact, viewer)) return refuse(reply, canView)
+        const reset = await deps.artifactShares.reset(orgOf(req), artifact.id, share.id)
+        if (reset === null) return reply.code(404).send(shareNotFound)
+        if (reset === 'legacy') {
+          return reply.code(409).send({
+            error: 'Conflict',
+            statusCode: 409,
+            code: 'ARTIFACT_SHARE_LEGACY',
+            message: 'this link was made before links could be shown again; turn it off instead'
+          })
+        }
+        return managedShareDto(req, reset, canView)
       }
     )
 
@@ -686,9 +756,9 @@ export function artifactRoutes(deps: HttpDeps) {
       {
         schema: {
           tags: [Tag.Artifacts],
-          summary: 'Revoke a share',
+          summary: 'Turn a link off',
           description:
-            'Revokes a share link; the next read of the link answers 410 `ARTIFACT_SHARE_REVOKED`. The artifact’s owner and organization owners may revoke, including an organization owner who cannot view the artifact, and so may the member who created the share. Revoking a revoked share succeeds again. 403 `ARTIFACT_SHARE_FORBIDDEN` for anyone else who can view the artifact; 404 when the caller cannot view it or the share does not exist.',
+            'Turns a link off; the next read of the link answers 410 `ARTIFACT_SHARE_REVOKED`. Turning it on again through `createArtifactShare` brings back the same address, except for a legacy link, which stays off. The artifact’s owner and organization owners may turn a link off, including an organization owner who cannot view the artifact, and so may the member who last turned it on. Turning off a link that is off succeeds again. 403 `ARTIFACT_SHARE_FORBIDDEN` for anyone else who can view the artifact; 404 when the caller cannot view it or the link does not exist.',
           operationId: 'revokeArtifactShare',
           params: ArtifactShareParams,
           response: { 204: z.null(), 403: ErrorDto, 404: ErrorDto, 409: ErrorDto }

@@ -452,5 +452,22 @@ export async function rewrapAllSecrets(
     }
     done('azure_devops_user_identity_state', rows, rows, skipped)
   }
+  {
+    // Artifact link tokens (artifacts.md §8.3): a rewrap keeps every address; legacy links stored none.
+    let rows = 0
+    let skipped = 0
+    for (const r of await prisma.artifactShare.findMany({
+      where: { sealedToken: { not: null } },
+      select: { id: true, orgId: true, sealedToken: true }
+    })) {
+      const res = await prisma.artifactShare.updateMany({
+        where: { id: r.id, sealedToken: r.sealedToken },
+        data: { sealedToken: await resealNullable(r.sealedToken, orgScope(OrgId(r.orgId))) }
+      })
+      if (res.count === 0) skipped += 1
+      else rows += 1
+    }
+    done('artifact_share', rows, rows, skipped)
+  }
   return stats
 }
