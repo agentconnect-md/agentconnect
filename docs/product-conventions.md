@@ -879,9 +879,24 @@ can open it, can also rename it and move it between private and the whole organi
 audience copied from a channel or editors-only session says it cannot be changed. The owner
 and organization owners can delete it after a confirmation that says every revision and
 every share link go with it at once, for good. Organization owners also get a **Public
-links** tab listing every active public link with its artifact's title and owner, the
-revision, who shared it and when, and can revoke the link or delete the artifact without
-being able to open it. On a phone the rows are cards and the actions open in a bottom sheet.
+links** tab listing every active public link with its artifact's title and owner, whether it
+is the latest link or a revision's, who last turned it on and when, and can revoke or reset the
+link or delete the artifact without being able to open it; the tab never shows an address. On a
+phone the rows are cards and the actions open in a bottom sheet.
+
+The **Share** dialog gives one link ([artifacts.md](designs/artifacts.md) §8.3): the artifact's
+latest link while the newest revision is shown, with the newest revision's own link offered
+instead for a fixed version, or the shown revision's link when an older one is shown. A live
+link shows its address with **Copy**, who can open it (switched only by the owner, or an
+organization owner who can open it, and otherwise read-only with the reason), **Turn off**
+and **Reset link**, whose confirmation says the old address stops working. An off link offers
+**Share** again and says the same address comes back. Before a link goes public the dialog says
+downloaded copies cannot be recalled and, for the latest link, that everyone holding it sees
+each later revision as soon as it is published. Below it are the artifact's other live links,
+and its older links made before links could be shown again, which can only be turned off.
+The viewer's info line and the conversation card name each live link's kind and audience,
+never its address. A share page names "Latest revision (rN)" or "Revision N", and reloads
+itself when a latest link moves on while it is open.
 
 ### Publishing files to an explicit destination
 

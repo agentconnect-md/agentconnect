@@ -22,6 +22,7 @@ import {
 } from '@/lib/artifact'
 import { memberFileUrl } from '@/lib/artifact-download'
 import { ArtifactBody, ArtifactBodyNotice } from './ArtifactBody'
+import { ArtifactLinksSummary } from './ArtifactLinks'
 import { ArtifactShareDialog } from './ArtifactShareDialog'
 import { useArtifactDownload } from './useArtifactDownload'
 
@@ -167,7 +168,12 @@ export function ArtifactViewer({
     </Button>
   )
   const shareDialog = sharing ? (
-    <ArtifactShareDialog artifact={artifact} revision={revision} onClose={() => setSharing(false)} />
+    <ArtifactShareDialog
+      artifact={artifact}
+      revision={revision}
+      newest={revision === artifact.latestRevision}
+      onClose={() => setSharing(false)}
+    />
   ) : null
 
   const downloadButton = (
@@ -198,6 +204,7 @@ export function ArtifactViewer({
       <span title={format.dateTime(new Date(summary.createdAt), { dateStyle: 'medium', timeStyle: 'short' })}>
         {t('updated', { time: format.relativeTime(new Date(summary.createdAt), { now: Date.now() }) })}
       </span>
+      <ArtifactLinksSummary artifactId={artifact.id} lead />
     </>
   )
 

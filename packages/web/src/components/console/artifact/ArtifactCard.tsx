@@ -20,6 +20,7 @@ import {
   type ArtifactMarker
 } from '@/lib/artifact'
 import { useIsMobile } from '@/lib/use-is-mobile'
+import { ArtifactLinksSummary } from './ArtifactLinks'
 import { useArtifactDownload } from './useArtifactDownload'
 import { useArtifactOpener, useArtifactPlacement } from './artifact-opener'
 
@@ -97,6 +98,9 @@ export function ArtifactCard({ marker }: { marker: ArtifactMarker }) {
           </div>
           <div className="mt-[2px] flex min-w-0 flex-wrap items-center gap-x-2 gap-y-[2px] font-sans text-[12px] font-normal leading-normal text-(--text-tertiary)">
             <span>{meta.join(' · ')}</span>
+            {state === 'latest' || state === 'newer' || state === 'aged-out' ? (
+              <ArtifactLinksSummary artifactId={artifactId} lead />
+            ) : null}
             {state === 'newer' && (
               <span className="inline-flex items-center gap-1 font-medium text-(--text-secondary)">
                 <Icon name="circle-arrow-up" size={12} />

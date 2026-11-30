@@ -1,6 +1,6 @@
 'use client'
 
-// The Artifacts page's dialogs (artifacts.md §6.3, §11.5): rename, audience change, revisions, delete and revoking a moderated link.
+// The Artifacts page's dialogs (artifacts.md §6.3, §11.5): rename, audience change, revisions, delete, and revoking or resetting a moderated link.
 import { useId, useState, type ReactNode } from 'react'
 import Link from 'next/link'
 import useSWR from 'swr'
@@ -10,7 +10,14 @@ import { Spinner } from '@/components/marks'
 import { Scrim } from '@/components/console/Scrim'
 import { ConfirmationDialog } from '@/components/console/ConfirmationDialog'
 import { formatFileSize } from '@/components/console/FileBrowser'
-import { ApiError, deleteArtifact, getArtifact, revokeArtifactShare, updateArtifact } from '@/lib/api'
+import {
+  ApiError,
+  deleteArtifact,
+  getArtifact,
+  resetArtifactShare,
+  revokeArtifactShare,
+  updateArtifact
+} from '@/lib/api'
 import { artifactPath, type OrgArtifactDto, type OrgArtifactShareDto } from '@/lib/artifact'
 import {
   ARTIFACT_TITLE_MAX,
@@ -19,6 +26,7 @@ import {
   ARTIFACT_DELETE_FORBIDDEN,
   ARTIFACT_UPDATE_FORBIDDEN
 } from '@/lib/artifacts-page'
+import { ARTIFACT_SHARE_LEGACY } from '@/lib/artifact-share'
 import { useOrgs } from '@/lib/org-context'
 import { consoleKeys } from '@/lib/swr-keys'
 
@@ -309,7 +317,7 @@ export function RevokePublicShareDialog({
   onDone,
   onClose
 }: {
-  share: Pick<OrgArtifactShareDto, 'id' | 'revision' | 'artifact'>
+  share: Pick<OrgArtifactShareDto, 'id' | 'kind' | 'revision' | 'artifact'>
   onDone: () => void
   onClose: () => void
 }) {
@@ -348,8 +356,54 @@ export function RevokePublicShareDialog({
       onClose={onClose}
     >
       <span data-artifact-dialog="revoke">
-        {t('public.revokeBody', { number: share.revision, title: share.artifact.title })}
+        {share.kind === 'latest' || share.revision === null
+          ? t('public.revokeLatestBody', { title: share.artifact.title })
+          : t('public.revokeBody', { number: share.revision, title: share.artifact.title })}
       </span>
+    </ConfirmationDialog>
+  )
+}
+
+/** A new address for a moderated link (P7); organization owners reset without being able to open the artifact. */
+export function ResetPublicShareDialog({
+  share,
+  onDone,
+  onClose
+}: {
+  share: Pick<OrgArtifactShareDto, 'id' | 'artifact'>
+  onDone: () => void
+  onClose: () => void
+}) {
+  const t = useTranslations('Artifacts.manage')
+  const refusal = useRefusal()
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const confirm = async () => {
+    if (busy) return
+    setBusy(true)
+    setError(null)
+    try {
+      await resetArtifactShare(share.artifact.id, share.id)
+      onDone()
+      onClose()
+    } catch (e) {
+      setError(e instanceof ApiError && e.code === ARTIFACT_SHARE_LEGACY ? t('public.resetLegacy') : refusal(e))
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <ConfirmationDialog
+      title={t('public.resetTitle')}
+      confirmLabel={t('public.reset')}
+      busy={busy}
+      busyLabel={t('public.resetting')}
+      error={error}
+      destructive
+      onConfirm={() => void confirm()}
+      onClose={onClose}
+    >
+      <span data-artifact-dialog="reset">{t('public.resetBody', { title: share.artifact.title })}</span>
     </ConfirmationDialog>
   )
 }

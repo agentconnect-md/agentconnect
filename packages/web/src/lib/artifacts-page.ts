@@ -1,10 +1,11 @@
 // The Artifacts page (artifacts.md §6.3, §11.5): URL-backed filters, paging, and which row actions the caller gets.
-import type {
-  ArtifactDto,
-  ArtifactKind,
-  ArtifactListFilters,
-  OrgArtifactDto,
-  OrgArtifactShareDto
+import {
+  artifactPath,
+  type ArtifactDto,
+  type ArtifactKind,
+  type ArtifactListFilters,
+  type OrgArtifactDto,
+  type OrgArtifactShareDto
 } from '@/lib/artifact'
 
 export const ARTIFACT_UPDATE_FORBIDDEN = 'ARTIFACT_UPDATE_FORBIDDEN'
@@ -148,11 +149,17 @@ export function artifactRowActions(
   }
 }
 
-/** A moderated share: revoke and delete never need a view of the artifact, opening it does. */
-export function moderationActions(share: Pick<OrgArtifactShareDto, 'artifact'>): {
+/** A moderated link: revoke, reset and delete never need a view of the artifact, opening it does; a legacy link has no reset. */
+export function moderationActions(share: Pick<OrgArtifactShareDto, 'artifact' | 'legacy'>): {
   open: boolean
   revoke: true
+  reset: boolean
   delete: true
 } {
-  return { open: share.artifact.viewerCanView, revoke: true, delete: true }
+  return { open: share.artifact.viewerCanView, revoke: true, reset: !share.legacy, delete: true }
+}
+
+/** Where a moderated link opens: a `latest` link at the newest revision, a revision link at its own. */
+export function moderatedSharePath(share: Pick<OrgArtifactShareDto, 'artifact' | 'revision'>): string {
+  return artifactPath(share.artifact.id, share.revision ?? undefined)
 }

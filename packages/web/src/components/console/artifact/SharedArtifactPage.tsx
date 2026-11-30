@@ -6,12 +6,17 @@ import { useRouter } from 'next/navigation'
 import { useFormatter, useTranslations } from 'next-intl'
 import { Button, Icon } from '@/components/ui'
 import { Spinner, Wordmark } from '@/components/marks'
-import { readSharedArtifact } from '@/lib/api'
+import { ApiError, readSharedArtifact } from '@/lib/api'
 import { getUser, isAuthConfigured, resetSession } from '@/lib/auth'
 import { writeFlowState } from '@/lib/flow-state'
 import { artifactsContentDomain, type SharedArtifactDto } from '@/lib/artifact'
 import { sharedFileUrl } from '@/lib/artifact-download'
-import { sharePageProblem, shareTokenOf, type SharePageProblem } from '@/lib/artifact-share'
+import {
+  ARTIFACT_SHARE_REVISION_CHANGED,
+  sharePageProblem,
+  shareTokenOf,
+  type SharePageProblem
+} from '@/lib/artifact-share'
 import { readViewerPath, VIEWER_PATH_PARAM } from '@/lib/artifact-content/viewer-path'
 import { ArtifactBody } from './ArtifactBody'
 import { useArtifactDownload } from './useArtifactDownload'
@@ -29,6 +34,8 @@ export function SharedArtifactPage({ token: segment }: { token: string }) {
   const token = shareTokenOf(segment)
   const enabled = artifactsContentDomain() !== undefined
   const [loaded, setLoaded] = useState<Loaded>({ status: 'loading' })
+  // Bumped when a `latest` link moved on mid-view, to read it again without a spinner in between.
+  const [reads, setReads] = useState(0)
 
   useEffect(() => {
     if (!enabled || !token) {
@@ -36,7 +43,7 @@ export function SharedArtifactPage({ token: segment }: { token: string }) {
       return
     }
     let live = true
-    setLoaded({ status: 'loading' })
+    if (reads === 0) setLoaded({ status: 'loading' })
     readSharedArtifact(token).then(
       (shared) => live && setLoaded({ status: 'ready', shared }),
       (error: unknown) => live && setLoaded({ status: sharePageProblem(error) })
@@ -44,7 +51,8 @@ export function SharedArtifactPage({ token: segment }: { token: string }) {
     return () => {
       live = false
     }
-  }, [enabled, token])
+  }, [enabled, token, reads])
+  const reread = useCallback(() => setReads((n) => n + 1), [])
 
   // An `org` link opened signed out goes through the normal sign-in and lands back here.
   const signIn = loaded.status === 'signIn'
@@ -53,7 +61,11 @@ export function SharedArtifactPage({ token: segment }: { token: string }) {
   }, [signIn, router])
 
   if (loaded.status === 'ready')
-    return token ? <SharedArtifact token={token} shared={loaded.shared} /> : <ShareProblem problem="notFound" />
+    return token ? (
+      <SharedArtifact key={loaded.shared.revision.number} token={token} shared={loaded.shared} onMoved={reread} />
+    ) : (
+      <ShareProblem problem="notFound" />
+    )
   if (loaded.status === 'loading')
     return (
       <div className="flex min-h-dvh items-center justify-center bg-(--surface-app)" aria-busy="true">
@@ -119,13 +131,32 @@ function ShareProblem({ problem }: { problem: SharePageProblem }) {
   )
 }
 
-function SharedArtifact({ token, shared }: { token: string; shared: SharedArtifactDto }) {
+function SharedArtifact({
+  token,
+  shared,
+  onMoved
+}: {
+  token: string
+  shared: SharedArtifactDto
+  /** A `latest` link's file read found a newer revision: read the link again. */
+  onMoved: () => void
+}) {
   const t = useTranslations('Artifacts.sharePage')
   const tv = useTranslations('Artifacts.viewer')
   const format = useFormatter()
   const { revision, title } = shared
   const organization = shared.organization.name
-  const fileUrl = useMemo(() => sharedFileUrl(token), [token])
+  const fileUrl = useMemo(() => {
+    const read = sharedFileUrl(token, revision.number)
+    return async (path: string) => {
+      try {
+        return await read(path)
+      } catch (error) {
+        if (error instanceof ApiError && error.code === ARTIFACT_SHARE_REVISION_CHANGED) onMoved()
+        throw error
+      }
+    }
+  }, [token, revision.number, onMoved])
   const download = useArtifactDownload({ fileUrl, files: revision.manifest.files }, title)
   // Read once, client-side only: the site page to open first, so a reload keeps it.
   const [opened] = useState(() => readViewerPath(new URLSearchParams(window.location.search).get(VIEWER_PATH_PARAM)))
@@ -186,7 +217,11 @@ function SharedArtifact({ token, shared }: { token: string; shared: SharedArtifa
           <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-[2px] font-sans text-[12.5px] font-normal leading-normal text-(--text-tertiary)">
             <span className="truncate">{organization}</span>
             <span aria-hidden>·</span>
-            <span>{tv('revision', { number: revision.number })}</span>
+            <span data-share-kind={shared.kind}>
+              {shared.kind === 'latest'
+                ? t('latestRevision', { number: revision.number })
+                : tv('revision', { number: revision.number })}
+            </span>
             <span aria-hidden>·</span>
             <span title={format.dateTime(new Date(shared.sharedAt), { dateStyle: 'medium', timeStyle: 'short' })}>
               {t('sharedOn', { date: format.dateTime(new Date(shared.sharedAt), { dateStyle: 'medium' }) })}

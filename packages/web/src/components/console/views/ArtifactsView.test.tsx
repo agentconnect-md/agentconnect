@@ -12,6 +12,7 @@ const api = vi.hoisted(() => ({
   deleteArtifact: vi.fn(),
   updateArtifact: vi.fn(),
   revokeArtifactShare: vi.fn(),
+  resetArtifactShare: vi.fn(),
   getArtifact: vi.fn()
 }))
 const nav = vi.hoisted(() => ({ search: '', replace: vi.fn() }))
@@ -82,18 +83,27 @@ const page = (artifacts: OrgArtifactDto[], nextCursor: string | null = null): Or
   artifacts,
   nextCursor
 })
-function share(n: number, viewerCanView: boolean): OrgArtifactShareDto {
+function share(n: number, viewerCanView: boolean, over: Partial<OrgArtifactShareDto> = {}): OrgArtifactShareDto {
+  const grace = { userId: 'user-2', displayName: 'Grace', email: null, platform: null }
   return {
     id: `share-${n}`,
     artifactId: id(n),
+    kind: 'revision',
     revision: 1,
     audience: 'public',
+    live: true,
+    legacy: false,
     displayTail: '…abc123',
-    createdBy: { userId: 'user-2', displayName: 'Grace', email: null, platform: null },
+    enabledBy: grace,
+    createdBy: grace,
     createdAt: '2026-11-25T10:00:00.000Z',
     updatedAt: '2026-11-25T10:00:00.000Z',
     revokedAt: null,
-    artifact: { id: id(n), title: `Shared ${n}`, owner: null, viewerCanView }
+    token: null,
+    linkPath: null,
+    link: null,
+    artifact: { id: id(n), title: `Shared ${n}`, owner: null, viewerCanView },
+    ...over
   }
 }
 
@@ -375,7 +385,7 @@ describe('ArtifactsView public links', () => {
     expect(visible!.querySelector('a')?.getAttribute('href')).toBe(`/acme/artifacts/${id(2)}?revision=1`)
 
     const items = await openMenu('[data-public-share="share-1"]')
-    expect(actionKeys(items)).toEqual(['revoke', 'delete'])
+    expect(actionKeys(items)).toEqual(['revoke', 'reset', 'delete'])
     await click(items[0])
     api.listOrgArtifactShares.mockResolvedValue({ shares: [share(2, true)], nextCursor: null })
     await click(
@@ -383,6 +393,32 @@ describe('ArtifactsView public links', () => {
     )
     expect(api.revokeArtifactShare).toHaveBeenCalledWith(id(1), 'share-1')
     expect(container.querySelectorAll('[data-public-share]')).toHaveLength(1)
+  })
+
+  it('names each link’s kind, opens a latest link at the newest revision, and resets one after confirming', async () => {
+    env.role = 'owner'
+    api.listOrgArtifactShares.mockResolvedValue({
+      shares: [share(1, true, { kind: 'latest', revision: null }), share(2, true, { legacy: true })],
+      nextCursor: null
+    })
+    api.resetArtifactShare.mockResolvedValue(share(1, true, { kind: 'latest', revision: null }))
+    await renderView('tab=public')
+    const [latest, legacy] = [...container.querySelectorAll<HTMLElement>('[data-public-share]')]
+    expect(latest!.querySelector('[data-public-share-kind="latest"]')!.textContent).toBe('Latest')
+    expect(latest!.querySelector('a')?.getAttribute('href')).toBe(`/acme/artifacts/${id(1)}`)
+    expect(legacy!.querySelector('[data-public-share-kind="revision"]')!.textContent).toBe('r1')
+    // Never an address, only the token's tail.
+    expect(container.querySelector('[data-public-shares]')!.textContent).not.toContain('/share/')
+
+    const items = await openMenu('[data-public-share="share-1"]')
+    expect(actionKeys(items)).toEqual(['open', 'revoke', 'reset', 'delete'])
+    await click(items[2])
+    const dialog = document.body.querySelector('[data-artifact-dialog="reset"]')!
+    expect(dialog.textContent).toContain('The old address stops working immediately')
+    await click(
+      [...document.body.querySelectorAll('[role="dialog"] button')].find((el) => el.textContent === 'Reset link')
+    )
+    expect(api.resetArtifactShare).toHaveBeenCalledWith(id(1), 'share-1')
   })
 
   it('shows the empty public-links state', async () => {
