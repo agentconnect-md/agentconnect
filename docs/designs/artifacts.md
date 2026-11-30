@@ -902,21 +902,24 @@ page and in the standalone page's header; the in-session viewer does not need it
   button is Fork for everyone, since an update always builds on the latest revision (§5.6).
 - **Which session.** The producing agent, working on the latest revision. If the person can see
   the session that published the latest revision, Edit opens it; otherwise it opens a new
-  session with that agent. What happens when that session is a chat-platform conversation the
-  console cannot post into, or no longer exists, is open question P12.
+  session with that agent. When that session is a chat-platform conversation the console cannot
+  post into, or no longer exists, Edit opens a new web session with the producing agent
+  (P12).
 - **A new session** opens with the composer filled in, not sent, naming the artifact and its
   latest revision, so the person adds what to change; the agent fetches the latest revision
   and publishes with it as the base (§5.6, §7.1).
 - **Fork.** As the session opens, a confirmation says the person may not change the artifact,
   or that an older revision cannot be changed, and that it will be forked. On confirming, the
-  fork is made at once: a new artifact whose revision 1 is the revision shown, recording its
-  source (§7.4). It opens beside a chat session with the producing agent, which may then
-  publish to it. How its files are copied is open question P14; its owner and audience
-  follow the clicking person, as for a fork their own turn would make (§6.1): open question
-  P16 asks the owner to confirm.
-- **Where Fork does not appear yet.** A share page shows content to someone who may not see the
-  artifact itself; whether it offers Fork is open question P13. An artifact whose producing
-  agent was deleted has no agent to edit with; open question P15.
+  fork is made at once, before any agent turn: a new artifact whose revision 1 is the revision
+  shown, recording its source (§7.4). Its files are copied inside the bucket, so the bytes
+  never pass through the CP and no agent has to fetch and republish them (P14). It belongs to
+  the person who clicked and only they can see it, until they widen it (P16). Its producer is
+  the source's producing agent, so that agent may publish to it; the fork opens beside a chat
+  session with it.
+- **A deleted producing agent.** No agent can append to the artifact, so the button is Fork, and
+  the person picks an agent they can use, which becomes the fork's producer (P15).
+- **Not on share pages.** A share page offers no Fork (P13); the button lives only on the
+  Artifacts page and the standalone page.
 
 ## 12. Deployment requirements
 
@@ -946,11 +949,6 @@ the loopback address with a locally trusted certificate.
 | --- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
 | P1  | Manifest in the database or as an object in the bucket                                                                                                                                | The database. File counts are bounded, and paths, sizes and digests are metadata of the same kind `session_file_snapshot` holds |
 | P5  | Whether the daemon also checks that the session fetched or published the base it names. The refusal tells the agent the latest number, so an agent can name it without merging (§5.6) | Not at first: the refusal tells the agent to fetch and reapply. Add the check if agents are seen skipping the merge             |
-| P12 | Edit when the session that published the latest revision is a chat-platform conversation the console cannot post into, or no longer exists                                            | Open a new web session with the producing agent                                                                                 |
-| P13 | Whether a share page offers Fork to a signed-in member who can open the shared revision but not the artifact                                                                          | Waiting on the owner                                                                                                            |
-| P14 | How a fork made at the click copies its files: a copy inside the bucket keeps bytes out of the CP                                                                                     | Copy the revision's objects inside the bucket                                                                                   |
-| P15 | Edit or Fork on an artifact whose producing agent was deleted                                                                                                                         | Fork, choosing an agent the person can use, which becomes the fork's producer                                                   |
-| P16 | Owner and audience of a fork made at the click, outside any session                                                                                                                   | The clicking person, private to them                                                                                            |
 
 ### 13.1 Settled: P2, the content domain in current engines
 
@@ -1035,6 +1033,15 @@ update is refused when its creator may not change the artifact. On P11 the owner
 that a shared channel conversation is collaboration for members, whose updates go straight in,
 and no exception for anyone else: a non-member's or an unlinked sender's update fails there as
 everywhere.
+
+### 13.7 Settled: P12 to P16, editing with the agent
+
+The owner decided on 2026-11-30, as proposed except P13: a chat-platform or expired last
+session opens a new web session (P12); share pages offer no Fork (P13); a fork made at the
+click copies its files inside the bucket (P14); with the producing agent deleted, Fork lets
+the person pick an agent they can use as the fork's producer (P15); such a fork belongs to the
+person who clicked, visible only to them (P16). An older revision is forked, never edited, for
+everyone.
 
 ## 14. Rollout
 
