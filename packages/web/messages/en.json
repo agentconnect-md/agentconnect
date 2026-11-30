@@ -5807,6 +5807,7 @@
         }
       },
       "trialEnds": "Trial ends {date}",
+      "trialEnded": "Trial ended {date}",
       "trial": {
         "badge": "Trial",
         "cancel": "Cancel trial",
@@ -5816,7 +5817,10 @@
         "monthlyPrice": "{price}/month",
         "cancelled": "Free after trial",
         "noCharge": "No plan charge",
-        "switching": "Switches to {plan}"
+        "switching": "Switches to {plan}",
+        "paymentDueBadge": "Payment due",
+        "paymentDue": "First payment not received",
+        "paymentDueHint": "Plan limits stay for now. If the card was declined, pay from the payment email sent to the owner."
       }
     }
   },

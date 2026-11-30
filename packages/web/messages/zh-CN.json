@@ -5807,6 +5807,7 @@
         }
       },
       "trialEnds": "试用 {date} 结束",
+      "trialEnded": "试用已于 {date} 结束",
       "trial": {
         "badge": "试用中",
         "cancel": "取消试用",
@@ -5816,7 +5817,10 @@
         "monthlyPrice": "{price}/月",
         "cancelled": "试用结束后转为 Free",
         "noCharge": "无订阅费",
-        "switching": "切换到 {plan}"
+        "switching": "切换到 {plan}",
+        "paymentDueBadge": "待付款",
+        "paymentDue": "首笔付款尚未到账",
+        "paymentDueHint": "套餐额度暂时保留。如果卡被拒，请通过发给组织所有者的付款邮件完成支付。"
       }
     }
   },

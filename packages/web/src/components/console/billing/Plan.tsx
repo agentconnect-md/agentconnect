@@ -225,11 +225,14 @@ export function PlanCard({
   // A failed read hides only the sessions block; nothing else on the card depends on it.
   const usage = reads.usage.error ? undefined : reads.usage.data
   const trialEndsAt = sub?.trialEndsAt ?? null
+  const ended = !!sub && trialOver(sub)
+  const paymentDue = !!sub && trialPaymentDue(sub)
   // An unpaid pay-now blocks every other change, so its withdrawal takes Cancel trial's place.
   const trialPending = trialEndsAt && sub?.pendingChange?.kind === 'upgrade' ? sub.pendingChange : null
-  const cancelTrial = role === 'owner' && onChangePlan && !(trialPending && onCancelPending) ? onCancelTrial : undefined
+  const cancelTrial =
+    role === 'owner' && onChangePlan && !ended && !(trialPending && onCancelPending) ? onCancelTrial : undefined
   const billingDate = trialEndsAt
-    ? t('trialEnds', { date: day(trialEndsAt) })
+    ? t(ended ? 'trialEnded' : 'trialEnds', { date: day(trialEndsAt) })
     : sub && (sub.priceCents === null || sub.priceCents > 0) && sub.paidThrough
       ? t(sub.priceCents === null || sub.scheduled?.tierId === FREE_TIER_ID ? 'ends' : 'renews', {
           date: day(sub.paidThrough)
@@ -318,9 +321,10 @@ export function PlanCard({
             {trialEndsAt ? (
               <span
                 data-plan-trial="true"
-                className="mb-2.5 inline-flex h-[19px] shrink-0 items-center rounded-[4px] bg-(--brand-soft) px-[7px] font-mono text-[10.5px] font-semibold tracking-[0.04em] text-(--brand-soft-text) uppercase"
+                data-plan-payment-due={paymentDue ? true : undefined}
+                className={`mb-2.5 inline-flex h-[19px] shrink-0 items-center rounded-[4px] px-[7px] font-mono text-[10.5px] font-semibold tracking-[0.04em] uppercase ${paymentDue ? 'bg-(--status-paused-soft) text-(--text-primary)' : 'bg-(--brand-soft) text-(--brand-soft-text)'}`}
               >
-                {t('trial.badge')}
+                {t(paymentDue ? 'trial.paymentDueBadge' : 'trial.badge')}
               </span>
             ) : (
               <span
@@ -395,6 +399,7 @@ function PlanChangeStatus({
   const { scheduled, trialEndsAt } = sub
   const plan = scheduled ? planLabel(scheduled) : null
   const trialCancelled = !!trialEndsAt && scheduled?.tierId === FREE_TIER_ID
+  const paymentDue = trialPaymentDue(sub)
   const trialAction = !!trialEndsAt && !scheduled && onCancelTrial
   const detail = trialCancelled
     ? t('trial.noCharge')
@@ -404,9 +409,11 @@ function PlanChangeStatus({
   const message = trialEndsAt
     ? trialCancelled
       ? t('trial.cancelled')
-      : plan
-        ? t('trial.switching', { plan })
-        : t('trial.renews')
+      : paymentDue
+        ? t('trial.paymentDue')
+        : plan
+          ? t('trial.switching', { plan })
+          : t('trial.renews')
     : plan &&
       (sub.paidThrough ? t('switching', { plan, date: day(sub.paidThrough) }) : t('switchingAtRenewal', { plan }))
   return (
@@ -423,6 +430,11 @@ function PlanChangeStatus({
               &#32;·&#32;
             </span>
             {detail}
+          </span>
+        )}
+        {paymentDue && (
+          <span data-plan-payment-due-hint="true" className="mt-0.5 block font-normal text-(--text-secondary)">
+            {t('trial.paymentDueHint')}
           </span>
         )}
         {error && (
@@ -453,6 +465,16 @@ function PlanChangeStatus({
       )}
     </div>
   )
+}
+
+/** The trial is over but Billing keeps `trialEndsAt` until the first charge settles (or the cancelled trial lapses). */
+function trialOver(sub: BillingSubscription): boolean {
+  return !!sub.trialEndsAt && Date.parse(sub.trialEndsAt) <= Date.now()
+}
+
+/** An ended, uncancelled trial whose first charge has not settled: still pending or declined. */
+function trialPaymentDue(sub: BillingSubscription): boolean {
+  return trialOver(sub) && sub.scheduled?.tierId !== FREE_TIER_ID
 }
 
 const RETENTION_STRIP = {
@@ -782,7 +804,10 @@ export function PlanCreditStrip({ sub, balanceMicro }: { sub: BillingSubscriptio
         onClick={() => setOpen(true)}
         className="grid h-[76px] w-full cursor-pointer grid-cols-[1fr_1fr_1fr_14px] items-start desktop:row-start-4 gap-3 rounded-b-[10px] border-0 bg-transparent px-[18px] pt-2 text-left transition-colors hover:bg-(--surface-hover)"
       >
-        <Stat label={t(sub.trialEndsAt ? 'trialCredits' : 'planCredits')} value={fmtMicroUsd(split.planMicro)} />
+        <Stat
+          label={t(sub.trialEndsAt && !trialOver(sub) ? 'trialCredits' : 'planCredits')}
+          value={fmtMicroUsd(split.planMicro)}
+        />
         <Stat label={t('topUps')} value={fmtMicroUsd(split.topUpMicro)} />
         <Stat
           label={next ? t('expiringOn', { date: day(next.expiresAt) }) : t('expiring')}
