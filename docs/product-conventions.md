@@ -978,9 +978,12 @@ conversation can reach.
   neither, every update replaces as before, and a named base earns a notice that it was not
   checked. A retry keeps its base: the same call in the same turn returns the same revision.
 - **The link is the agent's to give.** The result carries a console link pinned to the
-  revision and who can open it, in a sentence the agent repeats. Publishing posts nothing
-  to a chat platform; the agent puts the link in its reply. Every publication leaves one
-  card row in the session transcript, committed before a console turn shows it.
+  revision and who can open it, in a sentence the agent repeats. Toward a control plane with
+  the latest-link model it also lists every live share link with its kind and audience, and
+  says who now sees the new revision through them: everyone holding a public `latest` link
+  sees it at once, while links fixed to an earlier revision stay there. Publishing posts
+  nothing to a chat platform; the agent puts the link in its reply. Every publication leaves
+  one card row in the session transcript, committed before a console turn shows it.
 - **Each fetched revision has its own directory.** A fetch writes into
   `files:outputs/<title>-<id>-r<revision>/`, verifying each file's size and checksum, so
   fetching a newer revision to merge with never touches the files the agent was working on.
@@ -994,11 +997,24 @@ conversation can reach.
   session gets `shareArtifact` and `unshareArtifact`, for artifacts the agent created and the
   conversation can reach. They act with the authority of the person who started the turn,
   or of a schedule's or hook's creator, and only when that person is an organization member:
-  a guest, an unlinked chat account or a turn with no member behind it is refused (§7.3). A
-  `public` link needs the owner or an organization owner; an `org` link, anyone who can view.
-  The link is returned once; `listArtifacts` shows active shares by the link's last
-  characters, never the link. The owner, organization owners and the share's creator may
-  revoke it.
+  a guest, an unlinked chat account or a turn with no member behind it is refused (§7.3).
+  Turning a link on as `public` needs the owner or an organization owner; as `org`, anyone
+  who can view.
+- **One link each, the same every time.** Toward a control plane with the latest-link model
+  (D27), `shareArtifact` without a revision returns the artifact's one `latest` link, which
+  always opens the newest revision, and with a revision returns that revision's one link,
+  which stays on it. Sharing again returns the same link, so the agent can give it out again;
+  the result says which kind it is, whether this call turned it on or it was already live,
+  and who it admits. A live link keeps its audience: when it differs from the one asked for,
+  the result says so plainly and that only the owner can switch it, in the console.
+  `unshareArtifact` turns a link off, and sharing again brings the same address back; with
+  `reset` it gives the link a new address and leaves it on or off, returning the new address
+  only to a member who can view the artifact. The owner, organization owners and whoever last
+  turned the link on may turn it off; only the owner and organization owners may reset it,
+  and a link made before this model can only be turned off. `listArtifacts` shows each live
+  link's kind, audience and the revision it opens now by the link's last characters, never
+  the link. Toward an older control plane each share is a new link to one revision, shown
+  once, and reset is refused before anything is sent.
 - **Deleting is final and acts for a member.** Toward a control plane that also serves
   deletion, the session gets `deleteArtifact` for artifacts the agent created and the
   conversation can reach. Its description says the deletion removes every revision, the
