@@ -15331,6 +15331,7 @@ export class Daemon {
       linksServed: () => this.cpClient?.supportsArtifactLinks?.() === true,
       deleteServed: () => this.cpClient?.supportsArtifactDelete?.() === true,
       baseServed: () => this.cpClient?.supportsArtifactBase?.() === true,
+      forkServed: () => this.cpClient?.supportsArtifactFork?.() === true,
       turn: (ctx) => this.artifactTurn(ctx),
       begin: (req) => client().beginArtifactPublish(req, this.orgForAgent(req.agentId)),
       complete: (req) => client().completeArtifactPublish(req, this.orgForAgent(req.agentId)),

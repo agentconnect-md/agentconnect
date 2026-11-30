@@ -59,6 +59,7 @@ function harness(root: FakeNode, overrides: Partial<ArtifactPort> = {}) {
     linksServed: () => true,
     deleteServed: () => true,
     baseServed: () => true,
+    forkServed: () => true,
     turn: async () => ({ sessionId: 'session-1', turn: 'msg-1', initiator: { kind: 'console', userId: 'user-1' } }),
     begin: async (req) => {
       begins.push(req)
@@ -475,6 +476,150 @@ describe('publishArtifact base revision', () => {
     ).rejects.toThrow(
       /a newer revision of this artifact got there first \(revision 5 is now the latest\); nothing was published\. Fetch the latest revision/
     )
+  })
+})
+
+describe('publishArtifact fork', () => {
+  const FORK = '3b9d2a4e-6c1f-4e8a-9b7d-2f5c8e1a0d43'
+  const forkPublished = (forkedFrom: { artifactId: string; revision: number; title?: string }) => ({
+    ...published(),
+    artifactId: FORK,
+    linkPath: `/example-org/artifacts/${FORK}?revision=1`,
+    link: `https://console.example.test/example-org/artifacts/${FORK}?revision=1`,
+    forkedFrom
+  })
+  const forked = (
+    forkedFrom: { artifactId: string; revision: number; title?: string },
+    overrides: Partial<ArtifactPort> = {}
+  ) =>
+    harness('x', {
+      begin: async (req) => ({
+        state: 'pending',
+        artifactId: FORK,
+        revision: 1,
+        uploads: req.manifest.files.map((f) => ({
+          path: f.path,
+          url: `https://store.example.test/fork/${f.path}`,
+          headers: {}
+        })),
+        expiresAt: 0,
+        forkedFrom
+      }),
+      complete: async () => forkPublished(forkedFrom),
+      ...overrides
+    })
+  const update = { path: 'a.md', artifactId: ARTIFACT, baseRevision: 3, title: 'Renamed' }
+
+  it('uploads to the fork begin names and words the result as a new artifact of the person’s', async () => {
+    const source = { artifactId: ARTIFACT, revision: 3, title: 'Q3 report' }
+    const completes: unknown[] = []
+    const h = forked(source, {
+      complete: async (req) => {
+        completes.push(req)
+        return forkPublished(source)
+      }
+    })
+    const result = (await publishArtifact(ctx(), update, h.deps)) as Record<string, unknown>
+    expect(h.puts.map((p) => p.url)).toEqual(['https://store.example.test/fork/a.md'])
+    expect(completes).toEqual([{ agentId: ctx().agentId, artifactId: FORK, revision: 1 }])
+    expect(parseArtifactMarker(h.cards[0]!)?.artifact).toMatchObject({ artifactId: FORK, revision: 1 })
+    expect(result).toMatchObject({
+      artifactId: FORK,
+      revision: 1,
+      link: forkPublished({ artifactId: ARTIFACT, revision: 3 }).link,
+      forkedFrom: { artifactId: ARTIFACT, revision: 3, title: 'Q3 report' }
+    })
+    expect(result.notice).toBe(
+      'The person who started this turn may not change "Q3 report", so these files were published as a new ' +
+        `artifact of theirs: "Q3 report", revision 1, https://console.example.test/example-org/artifacts/${FORK}?revision=1. ` +
+        'The original and its links are unchanged; to change the original, ask someone who can view it. Tell the ' +
+        'person so, and publish later changes to this new artifact with its `artifactId` and `baseRevision: 1`.'
+    )
+    expect(result.notice).not.toMatch(/keeps the artifact’s title/)
+  })
+
+  it('names the original as "the artifact" when its title is not given', async () => {
+    const h = forked({ artifactId: ARTIFACT, revision: 3 })
+    const result = (await publishArtifact(ctx(), update, h.deps)) as { notice: string }
+    expect(result.notice).toMatch(/^The person who started this turn may not change the artifact, so these files/)
+  })
+
+  it('words a fork a replayed key answers ready, from the ready result alone', async () => {
+    const forkedFrom = { artifactId: ARTIFACT, revision: 3, title: 'Q3 report' }
+    const h = harness('x', { begin: async () => ({ state: 'ready', ...forkPublished(forkedFrom) }) })
+    const result = (await publishArtifact(ctx(), update, h.deps)) as Record<string, unknown>
+    expect(h.puts).toHaveLength(0)
+    expect(result).toMatchObject({ artifactId: FORK, forkedFrom })
+    expect(result.notice).toMatch(/published as a new artifact of theirs/)
+  })
+
+  it('takes the fork from begin when completion leaves it out, and drops the base notice', async () => {
+    const forkedFrom = { artifactId: ARTIFACT, revision: 3, title: 'Q3 report' }
+    const { forkedFrom: _f, ...bare } = forkPublished(forkedFrom)
+    const h = forked(forkedFrom, { complete: async () => bare, baseServed: () => false })
+    const result = (await publishArtifact(ctx(), update, h.deps)) as Record<string, unknown>
+    expect(result.forkedFrom).toEqual(forkedFrom)
+    expect(result.notice).not.toMatch(/does not check base revisions/)
+  })
+
+  it('toward a CP without artifact-fork-v1, reads no forkedFrom', async () => {
+    const h = forked({ artifactId: ARTIFACT, revision: 3, title: 'Q3 report' }, { forkServed: () => false })
+    const result = (await publishArtifact(ctx(), update, h.deps)) as Record<string, unknown>
+    expect(result).not.toHaveProperty('forkedFrom')
+    expect(result.notice).toMatch(/keeps the artifact’s title "Q3 report"/)
+    expect(result.notice).not.toMatch(/new artifact of theirs/)
+  })
+
+  it('words each cannot-change refusal by whose update it turned away', async () => {
+    const cases: [Record<string, unknown>, boolean, string][] = [
+      [
+        { who: 'unlinked' },
+        false,
+        'publishArtifact: the person who started this turn has not linked their chat account to a member of the ' +
+          'organization, so they cannot change artifacts; nothing was published or changed. Tell them that linking ' +
+          'their chat account in the AgentConnect console lets them.'
+      ],
+      [
+        { who: 'non-member' },
+        false,
+        'publishArtifact: only members of the organization who can view this artifact may change it, and the person ' +
+          'who started this turn is not one; nothing was published or changed.'
+      ],
+      [
+        { who: 'non-member' },
+        true,
+        'publishArtifact: the control plane could not confirm who started this turn, so nothing was published or ' +
+          'changed. Try again.'
+      ],
+      [
+        { who: 'trigger-creator' },
+        false,
+        'publishArtifact: this scheduled task or hook acts as the person who set it up, and that person can no ' +
+          'longer change this artifact (they cannot view it, or have left the organization); nothing was published.'
+      ],
+      [
+        {},
+        false,
+        'publishArtifact: the person who started this turn may not change this artifact (boom); nothing was published.'
+      ]
+    ]
+    for (const [details, retryable, text] of cases) {
+      const h = harness('x', {
+        begin: async () => {
+          throw new WireError('SCOPE_DENIED', 'boom', retryable, { reason: 'cannot-change', ...details })
+        }
+      })
+      await expect(publishArtifact(ctx(), update, h.deps)).rejects.toThrow(text)
+      expect(h.puts).toHaveLength(0)
+    }
+  })
+
+  it('says who may update in the tool description and the guide', async () => {
+    const description = ARTIFACT_TOOLS.find((t) => t.name === 'publishArtifact')!.description
+    expect(description).toMatch(/an update lands only when they may change the artifact/)
+    expect(description).toMatch(/`forkedFrom`/)
+    const guide = (await getToolGuide(ctx(), { tool: 'publishArtifact' }, {})) as { rules: string[] }
+    expect(guide.rules.join(' ')).toMatch(/a fork whose result carries `forkedFrom`/)
   })
 })
 

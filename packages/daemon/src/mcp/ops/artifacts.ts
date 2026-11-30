@@ -1,10 +1,11 @@
-// The artifact tools (artifacts.md §7): publish, fetch and list toward `artifacts-v1` (an update's base toward `artifact-base-v1`), share and unshare toward `artifact-shares-v1` (D27 links toward `artifact-links-v2`), delete toward `artifact-delete-v1`.
+// The artifact tools (artifacts.md §7): publish, fetch and list toward `artifacts-v1` (an update's base toward `artifact-base-v1`), share and unshare toward `artifact-shares-v1` (D27 links toward `artifact-links-v2`), delete toward `artifact-delete-v1`, fork wording toward `artifact-fork-v1`.
 import { createHash } from 'node:crypto'
 import { WireError } from '@agentconnect.md/connection'
 import {
   ARTIFACT_PATH_MAX_BYTES,
   ARTIFACT_TITLE_MAX,
   artifactPathProblem,
+  ArtifactCannotChange,
   ArtifactStaleBase,
   formatArtifactMarker,
   type ArtifactAudienceSummary,
@@ -12,6 +13,7 @@ import {
   type ArtifactDeleteReq,
   type ArtifactFetchOk,
   type ArtifactFetchReq,
+  type ArtifactForkedFrom,
   type ArtifactInitiator,
   type ArtifactListOk,
   type ArtifactListReq,
@@ -77,6 +79,8 @@ export interface ArtifactPort {
   deleteServed(): boolean
   /** Whether it also checks an update's `baseRevision` or `replace` (artifacts.md §5.6). */
   baseServed(): boolean
+  /** Whether it forks another member's update and refuses others as `cannot-change` (artifacts.md §7.4). */
+  forkServed(): boolean
   turn(ctx: SessionContext): Promise<ArtifactTurn | undefined>
   begin(req: ArtifactPublishBeginReq): Promise<ArtifactPublishBeginOk>
   complete(req: ArtifactPublishCompleteReq): Promise<ArtifactPublishCompleteOk>
@@ -180,7 +184,11 @@ export const PUBLISH_ARTIFACT_TOOL: ToolDescriptor = {
     '`artifactId` and the `baseRevision` your files were built on (the revision you fetched or last published): ' +
     'that adds a revision rather than a near-duplicate, and is refused if a newer revision got there first, so ' +
     'no change is lost. Pass `replace: true` instead only when your files are meant to stand in for the current ' +
-    'revision without building on it, such as a report regenerated from scratch. The result’s `link` is what you give the ' +
+    'revision without building on it, such as a report regenerated from scratch. You act for the person who started ' +
+    'this turn: an update lands only when they may change the artifact (an organization member who can view it, or ' +
+    'an organization owner). Another member’s update is published as a new artifact of theirs, a fork, and the ' +
+    'result’s `forkedFrom` and `notice` say so; someone outside the organization, an unlinked chat account, or a ' +
+    'schedule or hook whose creator may not change it is refused. The result’s `link` is what you give the ' +
     'person: put it in your reply, because publishing posts nothing to a chat platform. Tell them who can open it, ' +
     'from `whoCanOpen`, and who sees this revision through live share links, from `shareLinksNotice` when present. ' +
     'A directory publishes every file in it as one revision and needs `entry`, the file that ' +
@@ -429,6 +437,31 @@ function staleBaseText(name: string, err: WireError): string {
 
 type Refusal = (name: string, err: WireError) => string
 
+/** The `cannot-change` refusal (artifacts.md §7.4), worded by whose update it turned away. */
+function cannotChangeText(name: string, err: WireError): string {
+  const parsed = ArtifactCannotChange.safeParse(err.details ?? {})
+  const who = parsed.success ? parsed.data.who : undefined
+  if (who !== 'trigger-creator' && err.retryable)
+    return `${name}: the control plane could not confirm who started this turn, so nothing was published or changed. Try again.`
+  if (who === 'unlinked')
+    return (
+      `${name}: the person who started this turn has not linked their chat account to a member of the organization, ` +
+      'so they cannot change artifacts; nothing was published or changed. Tell them that linking their chat account ' +
+      'in the AgentConnect console lets them.'
+    )
+  if (who === 'non-member')
+    return (
+      `${name}: only members of the organization who can view this artifact may change it, and the person who ` +
+      'started this turn is not one; nothing was published or changed.'
+    )
+  if (who === 'trigger-creator')
+    return (
+      `${name}: this scheduled task or hook acts as the person who set it up, and that person can no longer change ` +
+      'this artifact (they cannot view it, or have left the organization); nothing was published.'
+    )
+  return `${name}: the person who started this turn may not change this artifact (${err.message}); nothing was published.`
+}
+
 /** What each `ArtifactRefusalReason` tells the agent; the CP's own message follows where it adds detail. */
 const REFUSALS: Record<string, Refusal> = {
   'not-enabled': (name) =>
@@ -454,6 +487,7 @@ const REFUSALS: Record<string, Refusal> = {
     `${name}: ${err.message}; nothing was published, and nothing already published was removed. Tell the person: ` +
     'an artifact’s owner or an organization owner can free space by deleting artifacts that are no longer needed.',
   'stale-base': staleBaseText,
+  'cannot-change': cannotChangeText,
   'idempotency-conflict': (name) =>
     `${name}: an earlier publication in this turn used the same request key with other files or another base, so ` +
     'this one was refused and nothing was published. Check listArtifacts for the latest revision: if your change ' +
@@ -690,11 +724,17 @@ export const publishArtifact: ToolHandler<ArtifactToolDeps> = async (ctx, args, 
     )
   }
 
+  // A fork is revision 1 of the person's own artifact, so the title and base notices do not apply (artifacts.md §7.4).
+  const forkedFrom = port.forkServed()
+    ? (published.forkedFrom ?? (begun.state === 'pending' ? begun.forkedFrom : undefined))
+    : undefined
+  const link = published.link ?? published.linkPath
   const notices: string[] = []
-  if (!creating && a.title !== undefined && a.title !== published.title)
+  if (forkedFrom) notices.push(forkNotice(forkedFrom, published, link))
+  if (!forkedFrom && !creating && a.title !== undefined && a.title !== published.title)
     notices.push(`A new revision keeps the artifact’s title "${published.title}"; only people rename it.`)
   if (built.skipped.length) notices.push(`Left out: ${built.skipped.join(', ')}.`)
-  if (a.baseRevision !== undefined && !checked)
+  if (!forkedFrom && a.baseRevision !== undefined && !checked)
     notices.push(
       'This control plane does not check base revisions yet, so this revision became the latest without checking ' +
         `that revision ${a.baseRevision} was still the latest.`
@@ -719,7 +759,8 @@ export const publishArtifact: ToolHandler<ArtifactToolDeps> = async (ctx, args, 
     artifactId: published.artifactId,
     revision: published.revision,
     title: published.title,
-    link: published.link ?? published.linkPath,
+    link,
+    ...(forkedFrom ? { forkedFrom } : {}),
     audience: published.audience,
     whoCanOpen: whoCanOpen(published.audience),
     ...(published.links
@@ -733,6 +774,17 @@ export const publishArtifact: ToolHandler<ArtifactToolDeps> = async (ctx, args, 
     bytes: built.files.reduce((sum, f) => sum + f.bytes, 0),
     ...(notices.length ? { notice: notices.join(' ') } : {})
   }
+}
+
+/** What a fork's result tells the agent to pass on: whose artifact it is now and how to change the original (artifacts.md §7.4). */
+function forkNotice(source: ArtifactForkedFrom, fork: ArtifactPublished, link: string): string {
+  const original = source.title ? `"${source.title}"` : 'the artifact'
+  return (
+    `The person who started this turn may not change ${original}, so these files were published as a new artifact ` +
+    `of theirs: "${fork.title}", revision ${fork.revision}, ${link}. The original and its links are unchanged; to ` +
+    'change the original, ask someone who can view it. Tell the person so, and publish later changes to this new ' +
+    `artifact with its \`artifactId\` and \`baseRevision: ${fork.revision}\`.`
+  )
 }
 
 export const fetchArtifact: ToolHandler<ArtifactToolDeps> = async (ctx, args, deps) => {
