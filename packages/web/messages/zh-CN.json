@@ -1320,7 +1320,9 @@
     },
     "organization": {
       "title": "组织",
-      "count": "{count, plural, other {# 个组织}}"
+      "count": "{count, plural, other {# 个组织}}",
+      "search": "搜索组织",
+      "noMatch": "没有匹配的组织"
     },
     "notices": {
       "githubInstalled": "GitHub 安装已连接。",

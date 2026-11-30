@@ -1320,7 +1320,9 @@
     },
     "organization": {
       "title": "Organization",
-      "count": "{count, plural, one {# organization} other {# organizations}}"
+      "count": "{count, plural, one {# organization} other {# organizations}}",
+      "search": "Search organizations",
+      "noMatch": "No matching organizations"
     },
     "notices": {
       "githubInstalled": "GitHub installation connected.",

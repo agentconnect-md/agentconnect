@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { mutate } from 'swr'
-import { cacheCreatedOrg, resolveOrgTarget, switchOrgTarget } from './org-context'
+import { cacheCreatedOrg, filterOrgs, resolveOrgTarget, switchOrgTarget } from './org-context'
 import type { OrgDto } from './api'
 
 const org = (id: string, slug: string) => ({ id, slug }) as OrgDto
@@ -73,5 +73,23 @@ describe('cacheCreatedOrg', () => {
     await mutate('console:orgs', [existing], { revalidate: false })
     expect(await cacheCreatedOrg(created)).toEqual([existing, created])
     expect(await cacheCreatedOrg(created)).toEqual([existing, created])
+  })
+})
+
+describe('filterOrgs', () => {
+  const orgs = [
+    { id: 'a', slug: 'billing-one', name: 'Billing Test Org 1' },
+    { id: 'b', slug: 'dz-test3', name: null },
+    { id: 'c', slug: 'acme', name: 'Acme Corp' }
+  ] as OrgDto[]
+
+  it('returns every org for a blank query', () => {
+    expect(filterOrgs(orgs, '  ')).toBe(orgs)
+  })
+
+  it('matches the display name or the slug case-insensitively', () => {
+    expect(filterOrgs(orgs, 'BILLING').map((o) => o.id)).toEqual(['a'])
+    expect(filterOrgs(orgs, 'dz-').map((o) => o.id)).toEqual(['b'])
+    expect(filterOrgs(orgs, 'nothing')).toEqual([])
   })
 })

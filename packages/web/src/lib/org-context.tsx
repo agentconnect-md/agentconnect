@@ -110,6 +110,16 @@ export function orgColor(orgId: string): string {
   return ORG_COLORS[h % ORG_COLORS.length]!
 }
 
+/** Org switchers show a search box once membership outgrows their ~8-row scroll cap. */
+export const ORG_SEARCH_THRESHOLD = 8
+
+/** Case-insensitive substring match on an org's display name or slug. */
+export function filterOrgs(orgs: OrgDto[], query: string): OrgDto[] {
+  const q = query.trim().toLowerCase()
+  if (!q) return orgs
+  return orgs.filter((o) => (o.name ?? '').toLowerCase().includes(q) || o.slug.toLowerCase().includes(q))
+}
+
 /** Resolve the organization for the current URL. A real org segment is an
  * explicit choice; a bare entry is a proxy rewrite and must restore the
  * account's server-ordered preference instead of treating the rewritten `-`
