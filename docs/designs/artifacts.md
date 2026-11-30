@@ -497,7 +497,7 @@ that agent is deleted, the audience becomes the organization owners; it never wi
 | View, download                                                                                                     | Organization members in the audience                                      |
 | Turn on a link as `org`, copy a link                                                                               | Anyone who can view                                                       |
 | Make a link `public`, switch a link's audience, rename, change the artifact's audience between `private` and `org` | The owner; organization owners, only on an artifact they can view         |
-| Turn a link off, delete                                                                                            | The owner and organization owners, including without viewing the artifact |
+| Turn a link off, reset a link, delete                                                                              | The owner and organization owners, including without viewing the artifact |
 | Turn off a link they turned on                                                                                     | The member who last turned it on, including without viewing the artifact  |
 
 An organization owner sees no other member's private artifact, as with private sessions,
@@ -527,7 +527,7 @@ sees: an artifact is a deliverable the organization may still need, not a conver
 | List    | None                                                                                                                                               | The artifacts the agent may see, with their latest revision                                                                     |
 | Delete  | Artifact id                                                                                                                                        | Deletes the artifact: every revision, its bytes and its shares                                                                  |
 | Share   | Artifact id, optional revision, audience                                                                                                           | Turns on the artifact's latest link, or the revision's link, with that audience, and returns it                                 |
-| Unshare | Artifact id, share id                                                                                                                              | Turns one link off                                                                                                              |
+| Unshare | Artifact id, share id, optional reset                                                                                                              | Turns one link off                                                                                                              |
 
 Fetch is what makes "the agent can always revise" hold: workspaces are reclaimed, and the
 stored copy is the reliable source. Each fetched revision gets its own directory,
@@ -622,8 +622,10 @@ newer one exists the viewer offers to switch.
   "Revision N". It shows no session, conversation or workspace.
 - Switching a link's audience keeps the link.
 - **Off and on.** Turning a link off stops it at once (410). Sharing the same artifact or
-  revision again turns that link back on, with the same address, as the owner chose; a
-  leaked link has no separate reset (open question P7).
+  revision again turns that link back on, with the same address, as the owner chose.
+- **Reset link** (P7). The owner and organization owners can reset a link: it gets a new
+  address at once, the old address answers 410, and the link keeps its kind, revision and
+  audience. Agents reset through Unshare's reset option, with the same authority.
 - Before a link becomes `public`, the dialog says that copies already downloaded cannot be
   recalled, and for a `latest` link that everyone holding it will see each revision published
   after it, as soon as it is published.
@@ -841,7 +843,6 @@ the loopback address with a locally trusted certificate.
 | --- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
 | P1  | Manifest in the database or as an object in the bucket                                                                                                                                | The database. File counts are bounded, and paths, sizes and digests are metadata of the same kind `session_file_snapshot` holds |
 | P5  | Whether the daemon also checks that the session fetched or published the base it names. The refusal tells the agent the latest number, so an agent can name it without merging (§5.6) | Not at first: the refusal tells the agent to fetch and reapply. Add the check if agents are seen skipping the merge             |
-| P7  | A leaked link cannot be replaced: turning it off and on keeps its address (D27). Whether the owner gets a separate "Reset link" that issues a new address and kills the old one       | A "Reset link" action for the owner and organization owners, with a confirmation, also offered to agents as an unshare option   |
 
 ### 13.1 Settled: P2, the content domain in current engines
 
@@ -906,6 +907,13 @@ discarded the working copy during a merge (§5.6). Each fetched revision is one 
 the session's outputs list, which the proposal accepted; fetching the same revision again
 replaces its own directory, and directories left by earlier daemons, named without the
 revision, are left alone.
+
+### 13.5 Settled: P7, resetting a leaked link
+
+The owner chose a separate "Reset link" on 2026-11-30, as proposed. Turning a link off and on
+keeps its address (D27), so resetting is the one way to replace a leaked address: the owner and
+organization owners reset from the Share dialog or the owners' public-links view, and an agent
+resets through Unshare's reset option (§7.1, §8.3).
 
 ## 14. Rollout
 
