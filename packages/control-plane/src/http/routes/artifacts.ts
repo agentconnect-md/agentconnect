@@ -795,7 +795,8 @@ export function artifactRoutes(deps: HttpDeps) {
         return reply.code(forked.replayed ? 200 : 201).send({
           ...(await artifactBody(req, forked.artifact, viewer)),
           linkPath: forked.linkPath,
-          agentId: agent!.id
+          // A repeated click answers with the agent its first click picked.
+          agentId: forked.artifact.producedByAgentId ?? agent!.id
         })
       }
     )

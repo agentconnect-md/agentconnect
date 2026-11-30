@@ -1033,8 +1033,8 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
             producedByAgentName: agent.displayName ?? agent.name,
             producedInSessionId: null,
             initiatedBy: owner,
-            // Scoped to the person, so another member's key never answers with their fork.
-            idempotencyKey: `fork:${userId}:${idempotencyKey}`,
+            // Scoped to the organization and person, so another member's key never answers with their fork.
+            idempotencyKey: `fork:${orgId}:${userId}:${idempotencyKey}`,
             baseRevision: null,
             uploadsSignedAt: new Date(now())
           },

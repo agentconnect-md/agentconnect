@@ -1186,7 +1186,7 @@ export interface ArtifactRepo {
     revision: NewArtifactRevision,
     limits?: ArtifactPublishLimits
   ): Promise<ArtifactPublishResult | null>
-  /** Create a fork made at the click with pending revision 1, holding `source` under its row lock; null when the source revision is gone (§11.7). */
+  /** Create a fork made at the click with pending revision 1, holding `source` under its row lock; null when the source revision is gone (§11.7). Its key is replayed whichever agent produced it. */
   createFork(
     source: ArtifactRevisionKey,
     artifact: NewArtifact & { forkedFrom: { artifactId: string; revision: number } },

@@ -262,8 +262,17 @@ describe('the fork made at the click', () => {
       'ARTIFACT_FORK_AGENT_INVALID'
     )
 
-    const picked = await forkAs(erin, h, id, { revision: 2, agentId: other })
+    const idempotencyKey = `click-${randomUUID()}`
+    const picked = await forkAs(erin, h, id, { revision: 2, agentId: other, idempotencyKey })
     expect(picked.statusCode, picked.body).toBe(201)
+    // The key names one fork whichever agent a repeated click picks.
+    const third = await seedAgent(prisma, randomUUID(), { daemonId })
+    const repeated = await forkAs(erin, h, id, { revision: 2, agentId: third, idempotencyKey })
+    expect(repeated.statusCode).toBe(200)
+    expect(repeated.json()).toMatchObject({ id: picked.json().id, agentId: other })
+    const changed = await forkAs(erin, h, id, { revision: 1, agentId: third, idempotencyKey })
+    expect(changed.statusCode).toBe(409)
+    expect(changed.json().code).toBe('ARTIFACT_IDEMPOTENCY_CONFLICT')
     expect(picked.json()).toMatchObject({
       agentId: other,
       edit: { action: 'edit', agentId: other },
