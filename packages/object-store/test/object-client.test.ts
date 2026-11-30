@@ -4,7 +4,7 @@ import type { CredentialsProvider } from '../src/credentials.js'
 import { compositeSha256, createObjectClient, headHolds, SourceCacheObjectError } from '../src/object-client.js'
 import { canonicalUri, sha256Hex } from '../src/sigv4.js'
 
-// Header-signed HEAD, PutObjectTagging, DELETE and lifecycle read (source-cache.md §9, §10), against a fake fetch.
+// Header-signed HEAD, PutObjectTagging, CopyObject, DELETE and lifecycle read (source-cache.md §9, §10), against a fake fetch.
 
 const NOW = Date.UTC(2026, 9, 3, 12, 0, 0)
 const KEY = 'src/org_1/cred/github:42/bundles/0b5c3f8e-8d0a-4c4e-9a1e-0123456789ab.bundle'
@@ -138,6 +138,46 @@ describe('Source Cache object client', () => {
     ).rejects.toMatchObject({ code: 'NoUploadId' })
   })
 
+  it('copies inside the bucket with a signed copy source, replaced tag and SHA-256 checksum', async () => {
+    const response = new Response('<CopyObjectResult><ETag>"e"</ETag></CopyObjectResult>', { status: 200 })
+    const dest = 'src/org_1/cred/github:42/bundles/1b5c3f8e-8d0a-4c4e-9a1e-0123456789ab.bundle'
+    const { client, captured } = harness({ response, forcePathStyle: false })
+    await client.copy(KEY, dest, 'ac-cache=live')
+    const [req] = captured
+    expect(req!.method).toBe('PUT')
+    expect(req!.url).toBe(`https://cache.s3.example.com${canonicalUri(`/agentconnect/${dest}`)}`)
+    // The source names the bucket even when the request is virtual-hosted.
+    expect(req!.headers['x-amz-copy-source']).toBe(canonicalUri(`/cache/agentconnect/${KEY}`))
+    expect(req!.headers['x-amz-copy-source']).toContain('github%3A42')
+    expect(req!.headers['x-amz-tagging-directive']).toBe('REPLACE')
+    expect(req!.headers['x-amz-tagging']).toBe('ac-cache=live')
+    expect(req!.headers['x-amz-checksum-algorithm']).toBe('SHA256')
+    expect(req!.body).toBeUndefined()
+    expect(req!.headers.authorization).toContain(
+      'SignedHeaders=host;x-amz-checksum-algorithm;x-amz-content-sha256;x-amz-copy-source;x-amz-date;x-amz-tagging;x-amz-tagging-directive,'
+    )
+  })
+
+  it('refuses a copy the store refused, including a 200 that carries an error', async () => {
+    const denied = new Response('<Error><Code>AccessDenied</Code></Error>', { status: 403 })
+    await expect(harness({ response: denied }).client.copy(KEY, KEY, 'ac-cache=live')).rejects.toMatchObject({
+      status: 403,
+      code: 'AccessDenied'
+    })
+    const missing = new Response('<Error><Code>NoSuchKey</Code></Error>', { status: 404 })
+    await expect(harness({ response: missing }).client.copy(KEY, KEY, 'ac-cache=live')).rejects.toMatchObject({
+      code: 'NoSuchKey'
+    })
+    const late = new Response('<Error><Code>InternalError</Code></Error>', { status: 200 })
+    await expect(harness({ response: late }).client.copy(KEY, KEY, 'ac-cache=live')).rejects.toMatchObject({
+      status: 200,
+      code: 'InternalError'
+    })
+    await expect(
+      harness({ response: new Response('', { status: 200 }) }).client.copy(KEY, KEY, 'ac-cache=live')
+    ).rejects.toMatchObject({ code: 'NoResult' })
+  })
+
   it('addresses virtual-hosted style when not forced to path style', async () => {
     const { client, captured } = harness({ forcePathStyle: false, prefix: '' })
     await client.head(KEY)
@@ -234,6 +274,8 @@ describe('Source Cache object client', () => {
     await expect(client.head(pointer)).rejects.toThrow(/may touch/)
     await expect(client.putTagging(pointer, 'ac-cache=live')).rejects.toThrow(/may touch/)
     await expect(client.delete(pointer)).rejects.toThrow(/may touch/)
+    await expect(client.copy(pointer, KEY, 'ac-cache=live')).rejects.toThrow(/may touch/)
+    await expect(client.copy(KEY, pointer, 'ac-cache=live')).rejects.toThrow(/may touch/)
     await expect(client.head('src/../x')).rejects.toThrow(/may touch/)
     expect(captured).toEqual([])
   })

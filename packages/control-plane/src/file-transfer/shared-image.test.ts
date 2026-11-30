@@ -26,6 +26,7 @@ function bucket(opts: { enabled?: boolean; stored?: boolean; seen?: unknown[] } 
     uploadedFileUrl: async () => undefined,
     holds: async () => false,
     deleteObject: async () => {},
+    copyObject: async () => {},
     cachedDownload: async () => undefined,
     signPut: async (input) => {
       seen.push({ signPut: input })

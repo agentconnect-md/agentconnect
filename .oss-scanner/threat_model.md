@@ -280,6 +280,21 @@ whatever authorized its trigger, and is meant to run in `microsandbox` or a pool
   deletion follow the same §6.3 table (`canActOnArtifact` in `authorization/artifact-policy.ts`):
   owner rights need a member identity, and organization owners delete without viewing but never widen
   or publicly share what they cannot view.
+- **Artifact updates and forks** (`artifacts.md` D28, D29, §7.4, §11.7; `artifacts/service.ts`,
+  `artifacts/edit.ts`, `http/routes/artifacts.ts`): an agent's update lands only when the member behind
+  the turn may change the artifact (`canActOnArtifact(Update)`: a member who can view it, or an
+  organization owner, who gains no view by appending); another member's update becomes their own fork,
+  and a non-member's, an unlinked sender's or a trigger whose creator may not change it is refused, so a
+  live `latest` link moves only with work of people who may change the artifact. The console's fork
+  route needs a view, never the change right alone, since the fork is a private copy its maker may
+  share publicly; it answers 404 to anyone else, including an organization owner on a moderation row.
+  The fork's producer is the source's producing agent, or, only when that agent is deleted or not the
+  caller's to use (`resource.view`), an agent the caller can use. Its files are copied inside the
+  bucket by CopyObject, so no byte reaches the CP; the copies are checked against the manifest before
+  revision 1 is ready. Its idempotency key is scoped to the caller, so another member's key never
+  returns their fork. A deletion of the source wins over a fork still copying: completion takes the
+  source's row lock, and a fork that finds it gone is deleted with its copies. Edit reopens only the
+  caller's own top-level web conversation with the producing agent and never posts through a bot.
 
 - **Session files** (`inbound-file-attachments.md` §2.4): a session's `uploads/` and `outputs/` sit
   beside its checkout. `shareFile`, `sendMessage` attachments and the console's `root: 'uploads' |

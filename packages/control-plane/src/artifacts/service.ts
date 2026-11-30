@@ -70,6 +70,7 @@ import type {
   ArtifactManifest,
   ArtifactRecord,
   ArtifactRepo,
+  ArtifactRevisionKey,
   ArtifactRevisionRecord,
   ArtifactShareRecord,
   ArtifactShareTarget,
@@ -84,6 +85,8 @@ import type {
 
 /** HEADs one complete runs at once. */
 const HEAD_CONCURRENCY = 16
+/** CopyObjects one fork made at the click runs at once. */
+const COPY_CONCURRENCY = 8
 /** Object DELETEs one sweep runs at once. */
 const DELETE_CONCURRENCY = 16
 /** Deletions one reaper pass sweeps. */
@@ -142,6 +145,11 @@ const cannotChange = ({ refused, retryable }: Exclude<UpdateAuthority, string>) 
 
 const notFound = () =>
   new ArtifactRefusal('not-found', 'SCOPE_DENIED', 'no such artifact or revision is reachable from this session')
+/** The source of a fork made at the click was deleted, or its revision removed, before the fork was ready (D13). */
+const sourceGone = () =>
+  new ArtifactRefusal('not-found', 'SCOPE_DENIED', 'the artifact or revision being forked no longer exists', false, {
+    sourceGone: true
+  })
 const shareNotFound = () => new ArtifactRefusal('share-not-found', 'SCOPE_DENIED', 'no such share on this artifact')
 
 /** A member's identities and provider decisions for one artifact, as the console resolves them for that member. */
@@ -150,6 +158,23 @@ export type ArtifactMemberAccess = (
   principal: ViewCtx,
   artifact: ArtifactAudience
 ) => Promise<Pick<ArtifactViewer, 'identitySet' | 'externalAccess' | 'editableAgentIds'>>
+
+/** A fork made at the click (artifacts.md §11.7); the caller has checked that `userId` views `source` and may use `agent`. */
+export interface ArtifactForkRequest {
+  orgId: string
+  source: ArtifactRecord
+  revision: number
+  agent: AgentRecord
+  userId: string
+  idempotencyKey: string
+}
+
+/** The fork's artifact once revision 1 is ready, its console path, and whether the key had already made it. */
+export interface ArtifactForkResult {
+  artifact: ArtifactRecord
+  linkPath: string
+  replayed: boolean
+}
 
 export interface ArtifactServiceDeps {
   transfer?: FileTransfer
@@ -196,6 +221,8 @@ export interface ArtifactService {
   unshare(orgId: string, req: ArtifactUnshareReq): Promise<ArtifactUnshareOk>
   /** `artifact/delete`: delete an artifact this agent produced, with the turn member's §6.3 authority (§7.3). */
   delete(orgId: string, req: ArtifactDeleteReq): Promise<ArtifactDeleteOk>
+  /** Fork a ready revision into a new private artifact of `userId`, copying its objects inside the bucket (§11.7). */
+  fork(req: ArtifactForkRequest): Promise<ArtifactForkResult>
   /** Delete the artifact's rows at once and then its objects (§10.1); the caller has checked §6.3. Null when it is gone. */
   deleteArtifact(orgId: string, artifactId: string): Promise<{ deletedAt: Date } | null>
   /** Sweep the objects of deletions due now, dropping each record after its last sweep; returns how many were dropped. */
@@ -525,9 +552,13 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
           .map((share) => shareSummary(share, artifact.latestRevision))
       : undefined
 
-  const published = async (artifact: ArtifactRecord, revision: number): Promise<ArtifactPublished> => {
+  const linkPathOf = async (artifact: ArtifactRecord, revision: number): Promise<string> => {
     const slug = (await deps.orgs.slugById(artifact.orgId)) ?? artifact.orgId
-    const linkPath = `/${encodeURIComponent(slug)}/artifacts/${artifact.id}?revision=${revision}`
+    return `/${encodeURIComponent(slug)}/artifacts/${artifact.id}?revision=${revision}`
+  }
+
+  const published = async (artifact: ArtifactRecord, revision: number): Promise<ArtifactPublished> => {
+    const linkPath = await linkPathOf(artifact, revision)
     const base = deps.webAppUrl?.replace(/\/+$/, '')
     // Every live link and its audience, so the agent can tell who sees this revision (§7.2).
     const links = await liveLinks(artifact)
@@ -970,6 +1001,131 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
       const deleted = await deleteArtifact(orgId, artifact.id)
       if (!deleted) throw notFound()
       return { artifactId: artifact.id, title: artifact.title, deletedAt: deleted.deletedAt.toISOString() }
+    },
+
+    async fork({ orgId, source, revision: number, agent, userId, idempotencyKey }) {
+      const bucket = requireTransfer()
+      const from = await artifacts.getRevision(orgId, source.id, number)
+      if (from?.state !== 'ready') throw notFound()
+      const key: ArtifactRevisionKey = { orgId, artifactId: source.id, number }
+      const owner = `user:${userId}`
+      let result
+      try {
+        result = await artifacts.createFork(
+          key,
+          {
+            orgId,
+            title: source.title,
+            // The person who clicked owns it and alone sees it until they widen it (P16).
+            visibility: 'private',
+            ownerIdentity: owner,
+            externalProvider: null,
+            externalScopeId: null,
+            editorsAgentId: null,
+            originSessionId: null,
+            forkedFrom: { artifactId: source.id, revision: number }
+          },
+          {
+            manifest: from.manifest,
+            storageMode: 'signed',
+            storagePrefix: (at) => artifactRevisionPrefix(orgId, at.artifactId, at.number),
+            producedByAgentId: agent.id,
+            producedByAgentName: agent.displayName ?? agent.name,
+            producedInSessionId: null,
+            initiatedBy: owner,
+            // Scoped to the organization and person, so another member's key never answers with their fork.
+            idempotencyKey: `fork:${orgId}:${userId}:${idempotencyKey}`,
+            baseRevision: null,
+            uploadsSignedAt: new Date(now())
+          },
+          { orgBytesLimit: (await deps.orgBytesLimit?.(orgId)) ?? null }
+        )
+      } catch (err) {
+        if (err instanceof ArtifactIdempotencyConflictError) {
+          throw new ArtifactRefusal('idempotency-conflict', 'CONFLICT', 'the idempotency key recorded another fork')
+        }
+        if (err instanceof ArtifactOrgLimitError) {
+          throw new ArtifactRefusal(
+            'org-limit',
+            'CONFLICT',
+            `the organization’s artifacts may hold at most ${formatArtifactBytes(err.limit)}; ${err.used} bytes are in use and this fork adds ${err.bytes} bytes`,
+            false,
+            { limit: err.limit, used: err.used, bytes: err.bytes }
+          )
+        }
+        throw err
+      }
+      if (!result) throw sourceGone()
+      const fork = result.artifact
+      const done = async (artifact: ArtifactRecord) => ({
+        artifact,
+        linkPath: await linkPathOf(artifact, 1),
+        replayed: result.replayed
+      })
+      if (result.replayed) {
+        if (result.revision.state === 'ready') return await done(fork)
+        // A repeated click finishes what an earlier one left, and restarts its cleanup clock (§10.1).
+        if (!(await artifacts.touchUploads(orgId, fork.id, 1, new Date(now())))) {
+          const settled = await artifacts.get(orgId, fork.id)
+          if (settled && settled.latestRevision >= 1) return await done(settled)
+          throw notFound()
+        }
+      }
+      // A deletion wins over a copy in flight: the fork is removed and fails as the source does (D13).
+      const failIfSourceGone = async () => {
+        const still = await artifacts.getRevision(orgId, source.id, number)
+        if (still?.state === 'ready') return
+        await deleteArtifact(orgId, fork.id)
+        throw sourceGone()
+      }
+      const target = result.revision.storagePrefix
+      let missing: string[]
+      try {
+        await mapLimited(from.manifest.files, COPY_CONCURRENCY, (file) =>
+          bucket.copyObject({
+            from: artifactObjectKey(from.storagePrefix, file.path),
+            to: artifactObjectKey(target, file.path)
+          })
+        )
+        missing = (
+          await mapLimited(from.manifest.files, HEAD_CONCURRENCY, async (file) =>
+            (await bucket.holds({
+              key: artifactObjectKey(target, file.path),
+              size: file.bytes,
+              sha256: hexToBase64(file.sha256)
+            }))
+              ? null
+              : file.path
+          )
+        ).filter((path): path is string => path !== null)
+      } catch (err) {
+        await failIfSourceGone()
+        // Left pending: the same key copies again, and the cleanup of unfinished revisions removes it otherwise.
+        deps.log?.warn({ err, artifactId: fork.id }, 'artifact fork copy failed')
+        throw new ArtifactRefusal(
+          'transfer-unavailable',
+          'SCOPE_DENIED',
+          'the files could not be copied; try again',
+          true
+        )
+      }
+      if (missing.length > 0) {
+        await failIfSourceGone()
+        throw new ArtifactRefusal(
+          'incomplete',
+          'CONFLICT',
+          `${missing.length} copied file(s) differ from the manifest; try again`,
+          true,
+          { paths: missing.slice(0, 20) }
+        )
+      }
+      const settled = await artifacts.markForkReady(orgId, fork.id, key)
+      if (settled === 'source-gone') {
+        await deleteArtifact(orgId, fork.id)
+        throw sourceGone()
+      }
+      if (settled?.state !== 'ready') throw notFound()
+      return await done(settled.artifact)
     },
 
     deleteArtifact,

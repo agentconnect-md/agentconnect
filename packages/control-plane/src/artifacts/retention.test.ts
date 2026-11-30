@@ -17,6 +17,7 @@ const facts = (over: Partial<RevisionRetentionFacts> = {}): RevisionRetentionFac
   latestRevision: 2,
   retention: '90d',
   activelyShared: false,
+  heldByFork: false,
   ...over
 })
 
@@ -48,6 +49,10 @@ describe('revisionExpired', () => {
 
   it('keeps a revision an active share pins', () => {
     expect(revisionExpired(facts({ activelyShared: true }), NOW)).toBe(false)
+  })
+
+  it('keeps a revision a fork made at the click is still copying', () => {
+    expect(revisionExpired(facts({ heldByFork: true }), NOW)).toBe(false)
   })
 
   it('leaves a revision that never became ready to the publish path', () => {

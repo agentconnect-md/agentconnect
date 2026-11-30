@@ -4,7 +4,7 @@ import { bucketEndpoint, SOURCE_CACHE_GRACE_SECONDS, type BucketLocation } from 
 import type { CredentialsProvider } from './credentials.js'
 import { amzDate, canonicalQuery, canonicalUri, sha256Hex, signHeaders } from './sigv4.js'
 
-// Header-signed requests made with the bucket's own credentials (source-cache.md §9, §10): HEAD, retag, delete, multipart start, and the lifecycle read.
+// Header-signed requests made with the bucket's own credentials (source-cache.md §9, §10): HEAD, retag, copy, delete, multipart start, and the lifecycle read.
 
 export type SourceCacheLifecycleTag = 'ac-cache=live' | 'ac-cache=unreferenced'
 
@@ -40,6 +40,8 @@ export function compositeSha256(parts: readonly string[]): string {
 export interface SourceCacheObjectClient<K extends string = string> {
   head(key: K): Promise<SourceCacheObjectHead>
   putTagging(key: K, tagging: SourceCacheLifecycleTag): Promise<void>
+  /** Copy an object inside the bucket (CopyObject), tagged `tagging` and SHA-256-checksummed; the bytes never leave the store. */
+  copy(source: K, destination: K, tagging: SourceCacheLifecycleTag): Promise<void>
   /** Start a SHA-256-checksummed multipart upload tagged `tagging` (`k=v`), returning the store's upload id. */
   createMultipartUpload(key: K, tagging: string): Promise<string>
   /** Delete an object; an object already gone resolves too. */
@@ -120,6 +122,11 @@ export function createObjectClient<K extends string>(opts: ObjectClientOptions<K
     if (!opts.isKey(key)) throw new Error('object key is not one this client may touch')
     return `${address.basePath}${config.prefix ? `${config.prefix}/` : ''}${key}`
   }
+  // `x-amz-copy-source` names the bucket in the path whatever the addressing style, each segment encoded once.
+  const copySource = (key: K): string => {
+    if (!opts.isKey(key)) throw new Error('object key is not one this client may touch')
+    return canonicalUri(`/${config.bucket}/${config.prefix ? `${config.prefix}/` : ''}${key}`)
+  }
 
   const send = async (input: {
     method: 'HEAD' | 'PUT' | 'POST' | 'DELETE' | 'GET'
@@ -195,6 +202,28 @@ export function createObjectClient<K extends string>(opts: ObjectClientOptions<K
       if (res.status < 200 || res.status >= 300)
         throw new SourceCacheObjectError(res.status, await errorCode(res), 'retag')
       await res.body?.cancel().catch(() => undefined)
+    },
+    async copy(source, destination, tagging) {
+      const res = await send({
+        method: 'PUT',
+        key: destination,
+        headers: {
+          'x-amz-copy-source': copySource(source),
+          'x-amz-tagging-directive': 'REPLACE',
+          'x-amz-tagging': tagging,
+          'x-amz-checksum-algorithm': 'SHA256'
+        }
+      })
+      if (res.status !== 200) throw new SourceCacheObjectError(res.status, await errorCode(res), 'copy')
+      // S3 may answer a failed copy 200 with an `<Error>` body, so only a CopyObjectResult counts.
+      const body = (await boundedText(res, 64 * 1024)) ?? ''
+      if (!/<CopyObjectResult[\s>]/.test(body)) {
+        throw new SourceCacheObjectError(
+          res.status,
+          /<Code>([A-Za-z0-9.]{1,64})<\/Code>/.exec(body)?.[1] ?? 'NoResult',
+          'copy'
+        )
+      }
     },
     async createMultipartUpload(key, tagging) {
       const res = await send({

@@ -150,7 +150,7 @@ export interface MultipartGrant {
 export interface FileTransferDeps {
   config: FileTransferConfig
   credentials: CredentialsProvider
-  objects: Pick<SourceCacheObjectClient<TransferObjectKey>, 'head' | 'createMultipartUpload' | 'delete'>
+  objects: Pick<SourceCacheObjectClient<TransferObjectKey>, 'head' | 'createMultipartUpload' | 'delete' | 'copy'>
   /** False while the bucket's pending rule is missing (nothing collects a transfer) or too short (live links break). */
   enabled: () => boolean
   /** False while no lifecycle rule aborts unfinished multipart uploads, so an abandoned one's parts would never be reaped. */
@@ -213,6 +213,8 @@ export interface FileTransfer {
   holds(input: { key: TransferObjectKey; size: number; sha256: string }): Promise<boolean>
   /** Delete an object; one already gone resolves too. */
   deleteObject(key: TransferObjectKey): Promise<void>
+  /** Copy an object inside the bucket under a tag no lifecycle rule collects; the bytes never reach the CP. */
+  copyObject(input: { from: TransferObjectKey; to: TransferObjectKey }): Promise<void>
   /** Presign the browser's GET that downloads the object as an attachment named `name`. */
   signDownload(input: { key: TransferObjectKey; name: string }): Promise<TransferUrl>
   /** Presign a daemon's plain GET on the network it names; the caller checks authority, the reader the digest. */
@@ -461,6 +463,11 @@ export function createFileTransfer(deps: FileTransferDeps): FileTransfer {
 
     async deleteObject(key) {
       await objects.delete(key)
+    },
+
+    async copyObject({ from, to }) {
+      if (!isTransferObjectKey(from) || !isTransferObjectKey(to)) throw new Error('not a transfer key')
+      await objects.copy(from, to, LIVE_TAGGING)
     },
 
     async storedDownload({ key, size, sha256, name }) {

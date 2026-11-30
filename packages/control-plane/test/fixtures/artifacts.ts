@@ -1,7 +1,7 @@
 // Shared artifact test harness: a real signer over an in-memory bucket, members, sessions and a full publish.
 import { createHash, randomUUID } from 'node:crypto'
 import type { ArtifactInitiator, ArtifactManifest, ArtifactPublishBeginOk } from '@agentconnect.md/protocol'
-import type { SourceCacheObjectHead } from '@agentconnect.md/object-store'
+import { SourceCacheObjectError, type SourceCacheObjectHead } from '@agentconnect.md/object-store'
 import { prisma } from '../setup.db.js'
 import { seedAgent, seedDaemon, seedSessionMeta } from './seed.js'
 import { createArtifactService, type ArtifactServiceDeps } from '../../src/artifacts/service.js'
@@ -45,10 +45,14 @@ export function harness(
   extra: Partial<ArtifactServiceDeps> = {}
 ) {
   const objects = new Map<string, SourceCacheObjectHead>()
-  // The service's clock, every DELETE in order, and a switch that makes the bucket refuse them.
+  // The service's clock, every DELETE and COPY in order, switches that make the bucket refuse them, and a hook run before each copy.
   const clock = { now: T0 }
   const deletes: string[] = []
-  const bucket = { failDeletes: false }
+  const copies: Array<{ from: string; to: string; tagging: string }> = []
+  const bucket: { failDeletes: boolean; failCopies: boolean; beforeCopy?: () => Promise<void> } = {
+    failDeletes: false,
+    failCopies: false
+  }
   const transfer = createFileTransfer({
     config: FileTransferConfigSchema.parse({
       version: 1,
@@ -67,7 +71,16 @@ export function harness(
         deletes.push(key)
         objects.delete(key)
       },
-      createMultipartUpload: async () => 'mp'
+      createMultipartUpload: async () => 'mp',
+      // A server-side copy keeps the bytes, so the copy reports the source's length and checksum.
+      copy: async (from, to, tagging) => {
+        await bucket.beforeCopy?.()
+        if (bucket.failCopies) throw new SourceCacheObjectError(503, 'SlowDown', 'copy')
+        const source = objects.get(from)
+        if (!source?.exists) throw new SourceCacheObjectError(404, 'NoSuchKey', 'copy')
+        copies.push({ from, to, tagging })
+        objects.set(to, { ...source })
+      }
     },
     enabled: () => true,
     now: () => T0
@@ -105,7 +118,7 @@ export function harness(
       })
     }
   }
-  return { service, objects, upload, clock, deletes, bucket }
+  return { service, objects, upload, clock, deletes, copies, bucket }
 }
 
 export async function makeUser(sub: string, role: OrgMemberRole): Promise<string> {
