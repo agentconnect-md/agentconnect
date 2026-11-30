@@ -271,7 +271,7 @@ function ArtifactListBody({
     const items: RowMenuItem[] = [
       { key: 'open', label: t('actions.open'), icon: 'external-link', href: orgPath(artifactPath(row.id)) },
       { key: 'revisions', label: t('actions.revisions'), icon: 'clock-arrow-left', onSelect: open('revisions') },
-      { key: 'share', label: t('actions.share'), icon: 'share-2', onSelect: open('share') }
+      { key: 'share', label: t('actions.share'), icon: 'share', onSelect: open('share') }
     ]
     if (can.session && row.originSessionId)
       items.push({
