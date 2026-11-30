@@ -506,7 +506,8 @@ export class PgArtifactRepo implements ArtifactRepo {
         AND r."createdAt" + make_interval(days => w.days) < ${now}
         AND NOT EXISTS (
           SELECT 1 FROM "artifact_share" s
-          WHERE s."artifactId" = r."artifactId" AND s."revisionNumber" = r."number" AND s."revokedAt" IS NULL
+          WHERE s."artifactId" = r."artifactId" AND s."kind" = 'revision' AND s."revisionNumber" = r."number"
+            AND s."revokedAt" IS NULL
         )
       ORDER BY r."createdAt", r."id"
       LIMIT ${limit}`
@@ -532,8 +533,9 @@ export class PgArtifactRepo implements ArtifactRepo {
         revision.publishedByDaemonId
           ? tx.daemon.findUnique({ where: { id: revision.publishedByDaemonId }, select: { sessionRetention: true } })
           : null,
+        // Only a live revision link keeps its revision; a `latest` link protects nothing extra (§10.1).
         tx.artifactShare.count({
-          where: { artifactId: key.artifactId, revisionNumber: key.number, revokedAt: null }
+          where: { artifactId: key.artifactId, kind: 'revision', revisionNumber: key.number, revokedAt: null }
         })
       ])
       const facts: RevisionRetentionFacts = {

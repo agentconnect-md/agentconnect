@@ -234,6 +234,33 @@ async function seedAllSecretTables(): Promise<void> {
   await prisma.providerKeyHeader.create({
     data: { orgId: DEFAULT_ORG_ID, provider: 'typesafe', name: 'x-extra-key', value: 'example-header-value' }
   })
+  // A legacy link stored no token, so only the non-legacy one is re-sealed.
+  const artifact = await prisma.artifact.create({
+    data: { id: randomUUID(), orgId: DEFAULT_ORG_ID, title: 'Report', visibility: 'org', latestRevision: 1 }
+  })
+  const link = { orgId: DEFAULT_ORG_ID, artifactId: artifact.id, displayTail: '…abcdef', audience: 'public' as const }
+  const identities = { createdByIdentity: 'user:alice', enabledByIdentity: 'user:alice' }
+  await prisma.artifactShare.create({
+    data: {
+      ...link,
+      ...identities,
+      id: randomUUID(),
+      kind: 'latest',
+      tokenHash: 'a'.repeat(64),
+      sealedToken: 'link-plain'
+    }
+  })
+  await prisma.artifactShare.create({
+    data: {
+      ...link,
+      ...identities,
+      id: randomUUID(),
+      kind: 'revision',
+      revisionNumber: 1,
+      tokenHash: 'b'.repeat(64),
+      legacy: true
+    }
+  })
 }
 
 describe('rewrapAllSecrets — converge lazy migration / post-rotation rewrap (real Postgres)', () => {
@@ -254,6 +281,7 @@ describe('rewrapAllSecrets — converge lazy migration / post-rotation rewrap (r
     expect((await prisma.providerKeyHeader.findFirstOrThrow()).value).toBe('sealed:example-header-value')
     expect(stats.map((s) => s.table).sort()).toEqual([
       'agent_secret',
+      'artifact_share',
       'azure_devops_user_identity',
       'azure_devops_user_identity_state',
       'bot_secret',
@@ -321,6 +349,10 @@ describe('rewrapAllSecrets — converge lazy migration / post-rotation rewrap (r
     })
     expect((await prisma.externalMemoryGrant.findFirstOrThrow()).key).toBe('sealed:memgrant-plain')
     expect((await prisma.organizationEnvironmentSecret.findFirstOrThrow()).value).toBe('sealed:org-secret-plain')
+    expect((await prisma.artifactShare.findMany({ orderBy: { kind: 'asc' } })).map((r) => r.sealedToken)).toEqual([
+      'sealed:link-plain',
+      null
+    ])
 
     // The typed seams (same cipher) still hand back the original plaintexts.
     expect(await new PgBotSecretStore(prisma, cipher).get(OrgId(DEFAULT_ORG_ID), BotId(BOT))).toEqual({

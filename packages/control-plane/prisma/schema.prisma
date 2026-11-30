@@ -5397,28 +5397,53 @@ enum ArtifactShareAudience {
   org // signed-in members of the artifact's organization
 }
 
-// A link to one revision of an artifact (artifacts.md §4, §8.3); "public" is an unrevoked public share, not an artifact state.
+enum ArtifactShareKind {
+  latest // follows the newest ready revision
+  revision // stays on one revision
+}
+
+// An artifact's links (artifacts.md §4, §8.3): one per artifact, kind and revision, live or off, under partial unique indexes in the migration (non-legacy rows only).
 model ArtifactShare {
-  id                String                @id @db.Uuid
+  id                String                      @id @db.Uuid
   orgId             String
-  artifactId        String                @db.Uuid
-  // Pinned at creation; a newer revision never moves it.
-  revisionNumber    Int
-  // Peppered HMAC of the link token; the token itself is returned once and never stored.
-  tokenHash         String                @unique
+  artifactId        String                      @db.Uuid
+  kind              ArtifactShareKind
+  // Set for a `revision` link, null for `latest`; a newer revision never moves it.
+  revisionNumber    Int?
+  // Peppered HMAC of the link token, for lookups.
+  tokenHash         String                      @unique
+  // The token sealed through the secret cipher under the organization's scope, so it can be shown again; null for a legacy link.
+  sealedToken       String?
   displayTail       String
   audience          ArtifactShareAudience
-  // session-visibility.md §2 form of the member who created it.
+  // Made before D27: its token was never stored, so it can be turned off but never on, copied or reset.
+  legacy            Boolean                     @default(false)
+  // session-visibility.md §2 form of the member who created the row; kept for audit.
   createdByIdentity String
-  createdAt         DateTime              @default(now()) @db.Timestamptz(3)
-  updatedAt         DateTime              @default(now()) @db.Timestamptz(3)
-  revokedAt         DateTime?             @db.Timestamptz(3)
+  // The member who last turned it on or switched its audience; they may turn it off (§6.3).
+  enabledByIdentity String
+  createdAt         DateTime                    @default(now()) @db.Timestamptz(3)
+  updatedAt         DateTime                    @default(now()) @db.Timestamptz(3)
+  revokedAt         DateTime?                   @db.Timestamptz(3)
 
-  artifact Artifact @relation(fields: [artifactId], references: [id], onDelete: Cascade)
+  artifact      Artifact                    @relation(fields: [artifactId], references: [id], onDelete: Cascade)
+  retiredTokens ArtifactShareRetiredToken[]
 
   @@index([artifactId, revisionNumber])
   @@index([orgId, audience])
   @@map("artifact_share")
+}
+
+// A token a reset replaced (artifacts.md §8.3, P7), so its old address answers 410 until the link's artifact is deleted.
+model ArtifactShareRetiredToken {
+  tokenHash String   @id
+  shareId   String   @db.Uuid
+  retiredAt DateTime @db.Timestamptz(3)
+
+  share ArtifactShare @relation(fields: [shareId], references: [id], onDelete: Cascade)
+
+  @@index([shareId])
+  @@map("artifact_share_retired_token")
 }
 
 // A deleted artifact's or expired revision's object keys, kept until the bucket no longer holds them (artifacts.md §5.6, §10.1).

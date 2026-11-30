@@ -12,7 +12,10 @@ import {
   ArtifactShareOk,
   ArtifactShareReq,
   ArtifactTitle,
+  ArtifactUnshareOk,
   ArtifactUnshareReq,
+  ArtifactPublished,
+  ARTIFACT_LINKS_FEATURE,
   ArtifactDeleteOk,
   ArtifactDeleteReq,
   ArtifactStaleBase,
@@ -238,6 +241,55 @@ describe('artifact share frames', () => {
     expect(ArtifactShareReq.safeParse({ ...share, audience: 'private' }).success).toBe(false)
   })
 
+  it('asks for the latest link with no revision, or for one revision’s link', () => {
+    expect(ARTIFACT_LINKS_FEATURE).toBe('artifact-links-v2')
+    const latest = { ...share, kind: 'latest' }
+    const decoded = decodeEnvelope(encode(buildEnvelope('artifact/share', latest)))
+    expect(decoded.ok && decoded.frame.payload).toEqual(latest)
+    expect(ArtifactShareReq.safeParse({ ...share, kind: 'revision', revision: 2 }).success).toBe(true)
+    expect(ArtifactShareReq.safeParse({ ...latest, revision: 2 }).success).toBe(false)
+    expect(ArtifactShareReq.safeParse({ ...share, kind: 'pinned' }).success).toBe(false)
+  })
+
+  it('resets a link by id and answers the new address, or answers a link turned off', () => {
+    const unshare = { agentId: AGENT, sessionId: 'webchat:s-1', artifactId: ARTIFACT, shareId: SHARE }
+    expect(ArtifactUnshareReq.safeParse({ ...unshare, reset: true }).success).toBe(true)
+    expect(ArtifactUnshareReq.safeParse({ ...unshare, reset: false }).success).toBe(false)
+    const base = { shareId: SHARE, artifactId: ARTIFACT, kind: 'latest', revision: 3, audience: 'public' }
+    expect(ArtifactUnshareOk.safeParse({ ...base, revokedAt: '2026-11-27T10:00:00.000Z' }).success).toBe(true)
+    expect(
+      ArtifactUnshareOk.safeParse({
+        ...base,
+        reset: { displayTail: '…abcdef', live: true, linkPath: '/share/token' }
+      }).success
+    ).toBe(true)
+    // An organization owner who cannot view the artifact resets without receiving the address.
+    expect(ArtifactUnshareOk.safeParse({ ...base, reset: { displayTail: '…abcdef', live: false } }).success).toBe(true)
+  })
+
+  it('reports every live link with the publish result', () => {
+    const published = {
+      artifactId: ARTIFACT,
+      revision: 2,
+      title: 'Q3 report',
+      linkPath: `/acme/artifacts/${ARTIFACT}?revision=2`,
+      audience: { visibility: 'org', owned: true },
+      links: [
+        {
+          shareId: SHARE,
+          kind: 'latest',
+          revision: 2,
+          audience: 'public',
+          displayTail: '…abcdef',
+          createdAt: '2026-11-27T10:00:00.000Z'
+        }
+      ]
+    }
+    expect(ArtifactPublished.safeParse(published).success).toBe(true)
+    const { links: _links, ...older } = published
+    expect(ArtifactPublished.safeParse(older).success).toBe(true)
+  })
+
   it('answers a share with its link and unshares by share id', () => {
     const ok = {
       shareId: SHARE,
@@ -285,7 +337,8 @@ describe('artifact share frames', () => {
       'revision-not-ready',
       'share-not-found',
       'revision-limit',
-      'org-limit'
+      'org-limit',
+      'share-legacy'
     ]) {
       expect(ArtifactRefusalReason.safeParse(reason).success).toBe(true)
     }

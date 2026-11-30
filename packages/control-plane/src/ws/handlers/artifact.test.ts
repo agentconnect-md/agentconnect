@@ -86,6 +86,13 @@ describe('artifact/* handlers', () => {
     await handleArtifactUnshare(unshare, c, deps)
     expect(artifacts.unshare).toHaveBeenCalledWith(orgId, unshare.payload)
     expect(conn.replyTo).toHaveBeenLastCalledWith(unshare, 'artifact/unshare/ok', { shareId })
+    // A D27 latest link and a reset ride the same frames (artifact-links-v2).
+    const latest = frameOf('artifact/share', { ...share.payload, kind: 'latest' })
+    await handleArtifactShare(latest, c, deps)
+    expect(artifacts.share).toHaveBeenLastCalledWith(orgId, latest.payload)
+    const reset = frameOf('artifact/unshare', { ...unshare.payload, reset: true })
+    await handleArtifactUnshare(reset, c, deps)
+    expect(artifacts.unshare).toHaveBeenLastCalledWith(orgId, reset.payload)
     await handleArtifactDelete(del, c, deps)
     expect(artifacts.delete).toHaveBeenCalledWith(orgId, del.payload)
     expect(conn.replyTo).toHaveBeenLastCalledWith(del, 'artifact/delete/ok', { artifactId })

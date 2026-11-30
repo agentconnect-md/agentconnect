@@ -5631,33 +5631,54 @@ export const ArtifactRevisionDto = ArtifactRevisionSummaryDto.extend({
   manifest: z.object({ entry: z.string(), files: z.array(ArtifactManifestFileDto) })
 })
 export const ArtifactFileUrlDto = ArtifactManifestFileDto.extend({ url: z.string(), expiresAt: z.string() })
-// ── Artifact shares (artifacts.md §4, §8.3): a link to one revision, `public` or `org` ──
+// ── Artifact links (artifacts.md §4, §8.3): the artifact's `latest` link and one link per revision, `public` or `org` ──
 export const ArtifactShareAudienceDto = z.enum(['public', 'org'])
+export const ArtifactShareKindDto = z.enum(['latest', 'revision'])
 export const ArtifactShareParams = ArtifactParams.extend({ shareId: z.string().uuid() })
 export const CreateArtifactShareBody = z
-  .object({ revision: z.number().int().positive(), audience: ArtifactShareAudienceDto })
+  .object({
+    /** The revision whose link to return; absent, the artifact's `latest` link. */
+    revision: z.number().int().positive().optional(),
+    /** The audience an off or new link is turned on with; a live link keeps its own. */
+    audience: ArtifactShareAudienceDto
+  })
   .strict()
 export const UpdateArtifactShareBody = z.object({ audience: ArtifactShareAudienceDto }).strict()
-/** One share as its managers see it; the token is never included after creation. */
+const ArtifactSharePersonDto = z.object({
+  userId: z.string().nullable(),
+  displayName: z.string().nullable(),
+  email: z.string().nullable(),
+  platform: z.string().nullable()
+})
+/** One link as its managers see it; the address only for a caller who can view the artifact. */
 export const ArtifactShareDto = z.object({
   id: z.string(),
   artifactId: z.string(),
-  /** The pinned revision; a newer revision never moves it. */
-  revision: z.number().int(),
+  /** `latest` opens the newest ready revision when it is opened; `revision` stays on `revision`. */
+  kind: ArtifactShareKindDto,
+  /** The link's own revision; null for a `latest` link. */
+  revision: z.number().int().nullable(),
   audience: ArtifactShareAudienceDto,
+  /** Whether the link opens; an off link answers 410 until it is turned on again. */
+  live: z.boolean(),
+  /** Made before D27: its address was never stored, so it can be turned off but not on, copied or reset. */
+  legacy: z.boolean(),
   /** The token's last six characters behind an ellipsis, to tell links apart. */
   displayTail: z.string(),
-  /** `userId` is null for a creator known only by a platform identity. */
-  createdBy: z.object({
-    userId: z.string().nullable(),
-    displayName: z.string().nullable(),
-    email: z.string().nullable(),
-    platform: z.string().nullable()
-  }),
+  /** Who last turned it on or switched its audience; `userId` is null for one known only by a platform identity. */
+  enabledBy: ArtifactSharePersonDto,
+  /** Who created the row. */
+  createdBy: ArtifactSharePersonDto,
   createdAt: z.string(),
   updatedAt: z.string(),
-  /** Null while the share is active. */
-  revokedAt: z.string().nullable()
+  /** Null while the link is on. */
+  revokedAt: z.string().nullable(),
+  /** The link token; null for a legacy link, in moderation lists and for a caller who cannot view the artifact. */
+  token: z.string().nullable(),
+  /** The console path that opens the link, `/share/<token>`; null with `token`. */
+  linkPath: z.string().nullable(),
+  /** `linkPath` on the console origin; null with `token` or when the deployment does not know that origin. */
+  link: z.string().nullable()
 })
 export const ArtifactShareListDto = z.object({ shares: z.array(ArtifactShareDto) })
 export const OrgArtifactShareListQuery = z.object({
@@ -5666,7 +5687,7 @@ export const OrgArtifactShareListQuery = z.object({
   limit: z.coerce.number().int().min(1).max(ARTIFACT_PAGE_MAX).default(25),
   cursor: z.string().min(1).max(200).optional()
 })
-/** A moderated share: the share and its artifact's metadata, never its manifest or files. */
+/** A moderated link: the link and its artifact's metadata, never its manifest, files or address. */
 export const OrgArtifactShareDto = ArtifactShareDto.extend({
   artifact: z.object({
     id: z.string(),
@@ -5682,23 +5703,26 @@ export const OrgArtifactSharePageDto = z.object({
   nextCursor: z.string().nullable()
 })
 export const CreatedArtifactShareDto = ArtifactShareDto.extend({
-  /** The link token, returned only here; the console page is `linkPath`. */
-  token: z.string(),
-  /** The console path that opens the share, `/share/<token>`. */
-  linkPath: z.string(),
-  /** `linkPath` on the console origin; null when the deployment does not know that origin. */
-  link: z.string().nullable()
+  /** Whether this request turned the link on; false when it was already live and kept its audience. */
+  turnedOn: z.boolean()
 })
 /** The share token travels in the body so it stays out of request URLs, traces and access logs. */
 export const SharedArtifactBody = z.object({ token: z.string().min(1).max(256) }).strict()
 export const SharedArtifactFileBody = z
-  .object({ token: z.string().min(1).max(256), path: z.string().min(1).max(1024) })
+  .object({
+    token: z.string().min(1).max(256),
+    path: z.string().min(1).max(1024),
+    /** The revision the page read; a `latest` link that has moved on since answers 409 rather than mix revisions. */
+    revision: z.number().int().positive().optional()
+  })
   .strict()
-/** What a share link shows (artifacts.md §8.3): the artifact and its pinned revision, no session, owner or conversation. */
+/** What a share link shows (artifacts.md §8.3): the artifact and one revision, no session, owner or conversation. */
 export const SharedArtifactDto = z.object({
   /** Names the revision's content-domain origin (§5.5); grants nothing by itself. */
   artifactId: z.string(),
   title: z.string(),
+  /** `latest`: `revision` is the newest ready revision at this request; `revision`: the link's own. */
+  kind: ArtifactShareKindDto,
   audience: ArtifactShareAudienceDto,
   /** The source organization's display name, for the user-generated-content banner. */
   organization: z.object({ name: z.string() }),

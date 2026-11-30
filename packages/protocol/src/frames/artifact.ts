@@ -11,6 +11,8 @@ export const ARTIFACT_SHARES_FEATURE = 'artifact-shares-v1'
 export const ARTIFACT_DELETE_FEATURE = 'artifact-delete-v1'
 /** This CP checks an update's `baseRevision` or `replace` at begin and completion, refusing a stale one as `stale-base` (artifacts.md §5.6). */
 export const ARTIFACT_BASE_FEATURE = 'artifact-base-v1'
+/** This CP serves D27 links: one `latest` link per artifact and one per revision, the same link every time, and unshare's `reset` (artifacts.md §7.1, §8.3). */
+export const ARTIFACT_LINKS_FEATURE = 'artifact-links-v2'
 
 /** Files one revision may hold (artifacts.md §10.2). */
 export const ARTIFACT_MAX_FILES = 200
@@ -23,7 +25,7 @@ export const ARTIFACT_SEGMENT_MAX_BYTES = 255
 export const ARTIFACT_TITLE_MAX = 200
 /** Artifacts one `artifact/list` page holds at most. */
 export const ARTIFACT_LIST_PAGE_MAX = 25
-/** Active shares one list entry carries at most, newest first. */
+/** Live links one list entry or publish result carries at most, newest first. */
 export const ARTIFACT_LIST_SHARES_MAX = 20
 /** Paths one `stale-base` refusal lists at most, across added, changed and removed (artifacts.md §5.6). */
 export const ARTIFACT_STALE_PATHS_MAX = 50
@@ -176,6 +178,27 @@ export const ArtifactAudienceSummary = z.object({
 })
 export type ArtifactAudienceSummary = z.infer<typeof ArtifactAudienceSummary>
 
+export const ArtifactShareAudience = z.enum(['public', 'org'])
+export type ArtifactShareAudience = z.infer<typeof ArtifactShareAudience>
+
+/** `latest` follows the newest ready revision; `revision` stays on one revision (artifacts.md D27, §8.3). */
+export const ArtifactShareKind = z.enum(['latest', 'revision'])
+export type ArtifactShareKind = z.infer<typeof ArtifactShareKind>
+
+/** A live link as the agent sees it; never its token, which only a share or reset reply carries. */
+export const ArtifactShareSummary = z.object({
+  shareId: z.string().uuid(),
+  /** Absent from a CP without `artifact-links-v2`, where every link is a `revision` link. */
+  kind: ArtifactShareKind.optional(),
+  /** The revision the link opens now: a `revision` link's own, or the newest ready one for a `latest` link. */
+  revision: z.number().int().positive(),
+  audience: ArtifactShareAudience,
+  /** The token's last characters, so a person can tell links apart. */
+  displayTail: z.string().min(1).max(16),
+  createdAt: z.string().datetime()
+})
+export type ArtifactShareSummary = z.infer<typeof ArtifactShareSummary>
+
 /** A ready revision as the publish result reports it. */
 export const ArtifactPublished = z.object({
   artifactId: z.string().uuid(),
@@ -185,7 +208,9 @@ export const ArtifactPublished = z.object({
   linkPath: z.string().min(1).max(512),
   /** The same link on the console's origin, when the CP knows it. */
   link: z.string().url().optional(),
-  audience: ArtifactAudienceSummary
+  audience: ArtifactAudienceSummary,
+  /** Every live link and its audience, so the agent can tell who sees this revision (§7.2); absent from a CP without `artifact-links-v2`. */
+  links: z.array(ArtifactShareSummary).max(ARTIFACT_LIST_SHARES_MAX).optional()
 })
 export type ArtifactPublished = z.infer<typeof ArtifactPublished>
 
@@ -317,20 +342,6 @@ export const ArtifactListReq = z.object({
 })
 export type ArtifactListReq = z.infer<typeof ArtifactListReq>
 
-export const ArtifactShareAudience = z.enum(['public', 'org'])
-export type ArtifactShareAudience = z.infer<typeof ArtifactShareAudience>
-
-/** An active share as the agent sees it; never its token, which only the creating reply carries. */
-export const ArtifactShareSummary = z.object({
-  shareId: z.string().uuid(),
-  revision: z.number().int().positive(),
-  audience: ArtifactShareAudience,
-  /** The token's last characters, so a person can tell links apart. */
-  displayTail: z.string().min(1).max(16),
-  createdAt: z.string().datetime()
-})
-export type ArtifactShareSummary = z.infer<typeof ArtifactShareSummary>
-
 export const ArtifactListEntry = z.object({
   artifactId: z.string().uuid(),
   title: ArtifactTitle,
@@ -347,7 +358,7 @@ export const ArtifactListEntry = z.object({
     producedByAgentName: z.string(),
     createdAt: z.string().datetime()
   }),
-  /** Its active shares, newest first; absent from a CP without `artifact-shares-v1`. */
+  /** Its live links, newest first; absent from a CP without `artifact-shares-v1`. */
   shares: z.array(ArtifactShareSummary).max(ARTIFACT_LIST_SHARES_MAX).optional()
 })
 export type ArtifactListEntry = z.infer<typeof ArtifactListEntry>
@@ -359,46 +370,73 @@ export const ArtifactListOk = z.object({
 })
 export type ArtifactListOk = z.infer<typeof ArtifactListOk>
 
-/** D→C REQ: share one ready revision of an artifact this agent produced and the session reaches, as the turn's member (§7.3). */
-export const ArtifactShareReq = z.object({
-  agentId: z.string().uuid(),
-  sessionId: z.string().min(1).max(200),
-  artifactId: z.string().uuid(),
-  /** Absent shares the latest ready revision. */
-  revision: z.number().int().positive().optional(),
-  audience: ArtifactShareAudience,
-  /** Whose §6.3 authority the share uses; absent, or not resolving to a member, is refused. */
-  initiator: ArtifactInitiator.optional()
-})
+/** D→C REQ: turn on or get a link of an artifact this agent produced and the session reaches, as the turn's member (§7.1, §7.3). */
+export const ArtifactShareReq = z
+  .object({
+    agentId: z.string().uuid(),
+    sessionId: z.string().min(1).max(200),
+    artifactId: z.string().uuid(),
+    /** `latest` asks for the artifact's latest link and names no revision; send it only to a CP with `artifact-links-v2`. */
+    kind: ArtifactShareKind.optional(),
+    /** The revision whose link to return; absent without `kind`, the latest ready revision's link, as older daemons ask. */
+    revision: z.number().int().positive().optional(),
+    /** The audience an off or new link is turned on with; a live link keeps its own. */
+    audience: ArtifactShareAudience,
+    /** Whose §6.3 authority the share uses; absent, or not resolving to a member, is refused. */
+    initiator: ArtifactInitiator.optional()
+  })
+  .superRefine((req, ctx) => {
+    if (req.kind === 'latest' && req.revision !== undefined) {
+      ctx.addIssue({ code: 'custom', message: 'a latest link names no revision', path: ['revision'] })
+    }
+  })
 export type ArtifactShareReq = z.infer<typeof ArtifactShareReq>
 
-/** C→D REP: the new share and its link, which carries the token and is returned only here. */
+/** C→D REP: the link, the same one every time; its `audience` is the link's own, which may differ from the one asked for. */
 export const ArtifactShareOk = ArtifactShareSummary.extend({
   artifactId: z.string().uuid(),
   /** The console path, `/share/<token>` (artifacts.md §8.3). */
   linkPath: z.string().min(1).max(512),
   /** The same link on the console's origin, when the CP knows it. */
-  link: z.string().url().optional()
+  link: z.string().url().optional(),
+  /** Whether this request turned the link on; false when it was already live. Absent from a CP without `artifact-links-v2`. */
+  turnedOn: z.boolean().optional()
 })
 export type ArtifactShareOk = z.infer<typeof ArtifactShareOk>
 
-/** D→C REQ: revoke one share, by its id, of an artifact this agent produced and the session reaches. */
+/** D→C REQ: turn one link off, or with `reset` give it a new address, by its id, on an artifact this agent produced and the session reaches. */
 export const ArtifactUnshareReq = z.object({
   agentId: z.string().uuid(),
   sessionId: z.string().min(1).max(200),
   artifactId: z.string().uuid(),
   shareId: z.string().uuid(),
+  /** Replace the link's address instead of turning it off, leaving it on or off as it is (P7); send it only to a CP with `artifact-links-v2`. */
+  reset: z.literal(true).optional(),
   initiator: ArtifactInitiator.optional()
 })
 export type ArtifactUnshareReq = z.infer<typeof ArtifactUnshareReq>
 
-/** C→D REP: the revoked share; repeating an unshare answers the first revocation again. */
+/** C→D REP: the link turned off, where repeating it answers the first time again, or the link after a reset. */
 export const ArtifactUnshareOk = z.object({
   shareId: z.string().uuid(),
   artifactId: z.string().uuid(),
+  /** Absent from a CP without `artifact-links-v2`. */
+  kind: ArtifactShareKind.optional(),
+  /** As `ArtifactShareSummary.revision`. */
   revision: z.number().int().positive(),
   audience: ArtifactShareAudience,
-  revokedAt: z.string().datetime()
+  /** When the link was turned off; absent after a reset. */
+  revokedAt: z.string().datetime().optional(),
+  /** Present after a reset: the new address, carried only when the member can view the artifact. */
+  reset: z
+    .object({
+      displayTail: z.string().min(1).max(16),
+      /** Whether the link is on; a reset leaves an off link off. */
+      live: z.boolean(),
+      linkPath: z.string().min(1).max(512).optional(),
+      link: z.string().url().optional()
+    })
+    .optional()
 })
 export type ArtifactUnshareOk = z.infer<typeof ArtifactUnshareOk>
 
@@ -448,7 +486,7 @@ export const ArtifactRefusalReason = z.enum([
   'incomplete',
   /** The turn has no organization member's authority: a non-member, an unlinked sender, or a trigger without a member creator (§7.3). */
   'no-member-authority',
-  /** The member may not do this under §6.3, such as a `public` share by someone who is not the owner. */
+  /** The member may not do this under §6.3, such as turning a link on as `public`, or a reset, by someone who is not the owner. */
   'share-forbidden',
   /** The revision is still uploading. */
   'revision-not-ready',
@@ -457,7 +495,9 @@ export const ArtifactRefusalReason = z.enum([
   /** No such share on that artifact. */
   'share-not-found',
   /** The member may not delete it under §6.3: only the artifact's owner or an organization owner may. */
-  'delete-forbidden'
+  'delete-forbidden',
+  /** A link made before D27, whose address was never stored: it can be turned off, not reset (artifacts.md §8.3). */
+  'share-legacy'
 ])
 export type ArtifactRefusalReason = z.infer<typeof ArtifactRefusalReason>
 
