@@ -3,7 +3,16 @@ import { randomUUID } from 'node:crypto'
 import { afterEach, describe, expect, it } from 'vitest'
 import { prisma } from '../setup.db.js'
 import { buildHttpApp, type HttpApp } from '../fakes/build-http.js'
-import { agentAndSession, harness, makeUser, manifestOf, newSession, publish, T0 } from '../fixtures/artifacts.js'
+import {
+  agentAndSession,
+  harness,
+  ORG_OWNER,
+  makeUser,
+  manifestOf,
+  newSession,
+  publish,
+  T0
+} from '../fixtures/artifacts.js'
 import { ArtifactRefusal } from '../../src/artifacts/service.js'
 import { attachmentDisposition } from '../../src/file-transfer/transfer.js'
 import { PgArtifactRepo } from '../../src/persistence/index.js'
@@ -171,7 +180,8 @@ describe('artifact publishing', () => {
     expect((await publish(h, agent, later, { artifactId: first.artifactId })).revision).toBe(2)
     // D19: a private session reaches what its owner can view, so its owner may ask for revision 3.
     const danaPrivate = await newSession(agentId, { visibility: 'private', ownerIdentity: `user:${dana}` })
-    expect((await publish(h, agent, danaPrivate, { artifactId: first.artifactId })).revision).toBe(3)
+    const asDana = { kind: 'console', userId: dana } as const
+    expect((await publish(h, agent, danaPrivate, { artifactId: first.artifactId, initiator: asDana })).revision).toBe(3)
 
     // Another agent reaches the org artifact but did not produce it.
     const other = await agentAndSession()
@@ -422,6 +432,7 @@ describe('artifact read routes', () => {
       agentId,
       sessionId,
       artifactId: notHere.artifactId,
+      initiator: ORG_OWNER,
       manifest: manifestOf(['index.html', 'draft']),
       idempotencyKey: `pending-${randomUUID()}`,
       network: 'cluster'

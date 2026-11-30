@@ -5567,6 +5567,8 @@ export const ArtifactDto = z.object({
   viewerIsOwner: z.boolean(),
   originSessionId: z.string().nullable(),
   latestRevision: z.number().int(),
+  /** Null unless a fork (artifacts.md §7.4): its source and the revision it was built on; `title` only when the caller can view the source. */
+  forkedFrom: z.object({ artifactId: z.string(), revision: z.number().int(), title: z.string().nullable() }).nullable(),
   createdAt: z.string(),
   updatedAt: z.string(),
   /** Ready revisions, newest first. */

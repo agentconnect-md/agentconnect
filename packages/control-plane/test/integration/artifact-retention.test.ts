@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { afterEach, describe, expect, it } from 'vitest'
 import { prisma } from '../setup.db.js'
 import { buildHttpApp, type HttpApp } from '../fakes/build-http.js'
-import { agentAndSession, harness, manifestOf, publish, T0 } from '../fixtures/artifacts.js'
+import { agentAndSession, harness, ORG_OWNER, manifestOf, publish, T0 } from '../fixtures/artifacts.js'
 import { revisionExpired } from '../../src/artifacts/retention.js'
 import { artifactRevisionPrefix } from '../../src/file-transfer/transfer.js'
 import { PgArtifactRepo, PgArtifactShareRepo, PgOrgRepo } from '../../src/persistence/index.js'
@@ -270,6 +270,7 @@ describe('the retention sweep', () => {
         agentId: org.agent.id,
         sessionId: org.sessionId,
         artifactId: id,
+        initiator: ORG_OWNER,
         manifest: manifestOf(['index.html', 'v4']),
         idempotencyKey: `key-${randomUUID()}`,
         network: 'cluster'

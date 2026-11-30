@@ -140,34 +140,35 @@ describe('canActOnArtifact (artifacts.md §6.3)', () => {
     ArtifactAction.Rename,
     ArtifactAction.ChangeAudience,
     ArtifactAction.RevokeShare,
-    ArtifactAction.Delete
+    ArtifactAction.Delete,
+    ArtifactAction.Update
   ] as const
-  // One letter per action in ACTIONS order: view, org share, public share, rename, audience, revoke, delete.
+  // One letter per action in ACTIONS order: view, org share, public share, rename, audience, revoke, delete, update.
   const table: Array<[ArtifactName, ViewerName, string]> = [
-    ['privateAlice', 'alice', 'TTTTTTT'],
-    ['privateTuple', 'alice', 'TTTTTTT'],
-    // An organization owner who cannot view keeps only moderation.
-    ['privateAlice', 'olga', 'FFFFFTT'],
-    ['privateAlice', 'bob', 'FFFFFFF'],
-    ['privateOwnerless', 'olga', 'TTTTTTT'],
-    ['privateOwnerless', 'alice', 'FFFFFFF'],
-    ['orgAlice', 'bob', 'TTFFFFF'],
-    ['orgAlice', 'vera', 'TTFFFFF'],
-    ['orgAlice', 'olga', 'TTTTTTT'],
+    ['privateAlice', 'alice', 'TTTTTTTT'],
+    ['privateTuple', 'alice', 'TTTTTTTT'],
+    // An organization owner who cannot view keeps moderation, and may update without gaining a view.
+    ['privateAlice', 'olga', 'FFFFFTTT'],
+    ['privateAlice', 'bob', 'FFFFFFFF'],
+    ['privateOwnerless', 'olga', 'TTTTTTTT'],
+    ['privateOwnerless', 'alice', 'FFFFFFFF'],
+    ['orgAlice', 'bob', 'TTFFFFFT'],
+    ['orgAlice', 'vera', 'TTFFFFFT'],
+    ['orgAlice', 'olga', 'TTTTTTTT'],
     // Ownership, not role: a viewer-role owner keeps owner rights.
-    ['orgVera', 'vera', 'TTTTTTT'],
-    ['orgOwnerless', 'alice', 'TTFFFFF'],
-    ['orgOwnerless', 'olga', 'TTTTTTT'],
-    // The owner keeps owner rights without channel access; only private and org audiences change.
-    ['externalAlice', 'alice', 'FFTTFTT'],
-    ['externalAlice', 'bob', 'TTFFFFF'],
-    ['externalAlice', 'olga', 'FFFFFTT'],
-    ['editorsA1', 'olga', 'TTTTFTT'],
-    ['editorsA1', 'bob', 'TTFFFFF'],
-    ['editorsGone', 'olga', 'TTTTFTT'],
-    ['editorsGone', 'bob', 'FFFFFFF'],
-    ['privateAlice', 'mallory', 'FFFFFFF'],
-    ['orgOwnerless', 'mallory', 'FFFFFFF']
+    ['orgVera', 'vera', 'TTTTTTTT'],
+    ['orgOwnerless', 'alice', 'TTFFFFFT'],
+    ['orgOwnerless', 'olga', 'TTTTTTTT'],
+    // The owner keeps owner rights without channel access, except updating (§7.4); only private and org audiences change.
+    ['externalAlice', 'alice', 'FFTTFTTF'],
+    ['externalAlice', 'bob', 'TTFFFFFT'],
+    ['externalAlice', 'olga', 'FFFFFTTT'],
+    ['editorsA1', 'olga', 'TTTTFTTT'],
+    ['editorsA1', 'bob', 'TTFFFFFT'],
+    ['editorsGone', 'olga', 'TTTTFTTT'],
+    ['editorsGone', 'bob', 'FFFFFFFF'],
+    ['privateAlice', 'mallory', 'FFFFFFFF'],
+    ['orgOwnerless', 'mallory', 'FFFFFFFF']
   ]
   it.each(table)('%s as %s is %s', (name, viewer, expected) => {
     const actual = ACTIONS.map((action) => (canActOnArtifact(action, artifacts[name], viewers[viewer]) ? 'T' : 'F'))

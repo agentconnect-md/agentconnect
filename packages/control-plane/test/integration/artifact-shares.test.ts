@@ -7,7 +7,15 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
 import { prisma } from '../setup.db.js'
 import { buildHttpApp, TEST_API_KEY_PEPPER, type HttpApp } from '../fakes/build-http.js'
 import type { ArtifactInitiator } from '@agentconnect.md/protocol'
-import { agentAndSession, harness, makeUser, manifestOf, newSession, publish } from '../fixtures/artifacts.js'
+import {
+  agentAndSession,
+  harness,
+  ORG_OWNER,
+  makeUser,
+  manifestOf,
+  newSession,
+  publish
+} from '../fixtures/artifacts.js'
 import { ArtifactRefusal } from '../../src/artifacts/service.js'
 import { ArtifactShareCodec } from '../../src/artifacts/shares.js'
 import { attachmentDisposition } from '../../src/file-transfer/transfer.js'
@@ -307,6 +315,7 @@ describe('artifact link management', () => {
       agentId: org.agent.id,
       sessionId: org.sessionId,
       artifactId: orgArtifact.artifactId,
+      initiator: ORG_OWNER,
       manifest: manifestOf(['index.html', '<p>v2</p>']),
       idempotencyKey: `pending-${randomUUID()}`,
       network: 'cluster'
@@ -984,6 +993,7 @@ describe('agent share tools', () => {
       agentId: org.agent.id,
       sessionId: org.sessionId,
       artifactId: orgArtifact.artifactId,
+      initiator: ORG_OWNER,
       manifest: manifestOf(['index.html', '<p>v2</p>']),
       idempotencyKey: `pending-${randomUUID()}`,
       network: 'cluster'

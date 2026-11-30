@@ -128,15 +128,16 @@ The Control Plane stores metadata only, never file bytes.
 
 **Artifact**
 
-| Field                        | Meaning                                                                                         |
-| ---------------------------- | ----------------------------------------------------------------------------------------------- |
-| `id`, `orgId`                | Belongs to one organization                                                                     |
-| `title`                      | Given at publication; may be renamed                                                            |
-| `ownerIdentity`              | The owner as a namespaced identity, as `session_meta.ownerIdentity` (§6.1); nullable            |
-| `visibility`, audience scope | `private`, `org`, `external` with its recorded source scope, or `editors` with its agent (§6.2) |
-| `originSessionId`            | The session it was created in; used for the back link only, and may dangle after a purge        |
-| `latestRevision`             | Number of the newest ready revision; it only moves forward (§5.6)                               |
-| `producedByAgentId`          | The agent that created it, the one that may change it (§7.2); kept after revision 1 is pruned   |
+| Field                                        | Meaning                                                                                         |
+| -------------------------------------------- | ----------------------------------------------------------------------------------------------- |
+| `id`, `orgId`                                | Belongs to one organization                                                                     |
+| `title`                                      | Given at publication; may be renamed                                                            |
+| `ownerIdentity`                              | The owner as a namespaced identity, as `session_meta.ownerIdentity` (§6.1); nullable            |
+| `visibility`, audience scope                 | `private`, `org`, `external` with its recorded source scope, or `editors` with its agent (§6.2) |
+| `originSessionId`                            | The session it was created in; used for the back link only, and may dangle after a purge        |
+| `latestRevision`                             | Number of the newest ready revision; it only moves forward (§5.6)                               |
+| `producedByAgentId`                          | The agent that created it, the one that may change it (§7.2); kept after revision 1 is pruned   |
+| `forkedFromArtifactId`, `forkedFromRevision` | For a fork, its source and the revision it was built on (§7.4); the source may since be gone    |
 
 **Revision**
 
@@ -636,6 +637,17 @@ v2.19.0 lets the producing agent update an artifact from any session that reache
 D28, such an update becomes a fork when it comes from another member, and fails when it comes
 from a non-member, an unlinked sender, or a trigger whose creator may not change the artifact;
 no stored data changes.
+
+**On the wire.** The CP decides at step 3, when the revision would take its number, and
+completion does not decide again: a change to the artifact's audience or to the person's
+membership while the files upload does not stop it, like any audience change (§5.6), and a
+retried begin is answered from what its key recorded, a fork included. A fork's begin and
+completion results describe its revision 1 and carry `forkedFrom` (the source's id, the
+revision and its title). A refusal is an `error` reply whose `details.reason` is
+`cannot-change`, with `details.who` naming `non-member`, `unlinked` or `trigger-creator`
+for the daemon to word. A CP that does this advertises `artifact-fork-v1`; it applies the
+rule to every daemon, and one older than it shows a fork as a new artifact at revision 1 and
+a refusal by the CP's message.
 
 ## 8. Opening and sharing
 

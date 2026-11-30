@@ -34,7 +34,9 @@ export const ArtifactAction = {
   RevokeShare: 'artifact.share.revoke',
   /** A new address for a link (P7). */
   ResetShare: 'artifact.share.reset',
-  Delete: 'artifact.delete'
+  Delete: 'artifact.delete',
+  /** Append a revision through the agent (artifacts.md §7.4, D28). */
+  Update: 'artifact.update'
 } as const
 
 export type ArtifactAction = (typeof ArtifactAction)[keyof typeof ArtifactAction]
@@ -65,7 +67,7 @@ export function isArtifactOwner(artifact: Pick<ArtifactAudience, 'ownerIdentity'
   return artifact.ownerIdentity !== null && identitySet.has(artifact.ownerIdentity)
 }
 
-/** §6.3: organization owners widen, share publicly and rename only what they can view, and revoke, reset or delete anything. */
+/** §6.3: organization owners widen, share publicly and rename only what they can view, and revoke, reset, delete or update anything (§7.4). */
 export function canActOnArtifact(action: ArtifactAction, artifact: ArtifactAudience, viewer: ArtifactViewer): boolean {
   if (artifact.orgId !== viewer.orgId) return false
   const owner = isArtifactOwner(artifact, viewer.identitySet)
@@ -86,6 +88,9 @@ export function canActOnArtifact(action: ArtifactAction, artifact: ArtifactAudie
     case ArtifactAction.ResetShare:
     case ArtifactAction.Delete:
       return owner || orgOwner
+    case ArtifactAction.Update:
+      // Appending gives an organization owner no view of the content (Rule 5), so they may update without one.
+      return orgOwner || canViewArtifact(artifact, viewer)
   }
 }
 

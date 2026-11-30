@@ -4,7 +4,16 @@ import { afterEach, describe, expect, it } from 'vitest'
 import type { ArtifactInitiator } from '@agentconnect.md/protocol'
 import { prisma } from '../setup.db.js'
 import { buildHttpApp, type HttpApp } from '../fakes/build-http.js'
-import { agentAndSession, harness, makeUser, manifestOf, newSession, publish, T0 } from '../fixtures/artifacts.js'
+import {
+  agentAndSession,
+  harness,
+  ORG_OWNER,
+  makeUser,
+  manifestOf,
+  newSession,
+  publish,
+  T0
+} from '../fixtures/artifacts.js'
 import { ArtifactRefusal } from '../../src/artifacts/service.js'
 import { PgArtifactRepo } from '../../src/persistence/index.js'
 import type { CronRecord } from '../../src/persistence/ports.js'
@@ -230,6 +239,7 @@ describe('a publish racing a deletion', () => {
       agentId: org.agentId,
       sessionId: org.sessionId,
       artifactId: id,
+      initiator: ORG_OWNER,
       manifest: manifestOf(['late.html', '<p>late</p>']),
       idempotencyKey: `inflight-${randomUUID()}`,
       network: 'cluster'
@@ -287,6 +297,7 @@ describe('a publish racing a deletion', () => {
         agentId: org.agentId,
         sessionId: org.sessionId,
         artifactId: orgArtifact.artifactId,
+        initiator: ORG_OWNER,
         manifest: manifestOf(['index.html', '<p>v2</p>']),
         idempotencyKey: `race-${randomUUID()}`,
         network: 'cluster'

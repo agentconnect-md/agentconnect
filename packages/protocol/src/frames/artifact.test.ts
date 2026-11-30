@@ -19,6 +19,7 @@ import {
   ArtifactDeleteOk,
   ArtifactDeleteReq,
   ArtifactStaleBase,
+  ArtifactCannotChange,
   ARTIFACT_STALE_PATHS_MAX,
   artifactPathProblem,
   buildEnvelope,
@@ -342,6 +343,35 @@ describe('artifact share frames', () => {
     ]) {
       expect(ArtifactRefusalReason.safeParse(reason).success).toBe(true)
     }
+  })
+})
+
+describe('artifact fork results (artifacts.md §7.4)', () => {
+  const SOURCE = '33333333-3333-4333-8333-333333333333'
+
+  it('names a fork’s source on a pending or ready revision 1, and the title only while the source exists', () => {
+    const forkedFrom = { artifactId: SOURCE, revision: 2, title: 'Q3 report' }
+    const pending = { state: 'pending', artifactId: ARTIFACT, revision: 1, uploads: [], expiresAt: 1, forkedFrom }
+    expect(ArtifactPublishBeginOk.safeParse(pending).success).toBe(true)
+    const ready = {
+      state: 'ready',
+      artifactId: ARTIFACT,
+      revision: 1,
+      title: 'Q3 report',
+      linkPath: `/acme/artifacts/${ARTIFACT}?revision=1`,
+      audience: { visibility: 'org', owned: true },
+      forkedFrom: { artifactId: SOURCE, revision: 2 }
+    }
+    expect(ArtifactPublishBeginOk.safeParse(ready).success).toBe(true)
+    expect(ArtifactPublishBeginOk.safeParse({ ...pending, forkedFrom: { artifactId: SOURCE } }).success).toBe(false)
+  })
+
+  it('names who a cannot-change refusal turned away', () => {
+    expect(ArtifactRefusalReason.safeParse('cannot-change').success).toBe(true)
+    for (const who of ['non-member', 'unlinked', 'trigger-creator']) {
+      expect(ArtifactCannotChange.safeParse({ who }).success).toBe(true)
+    }
+    expect(ArtifactCannotChange.safeParse({ who: 'member' }).success).toBe(false)
   })
 })
 

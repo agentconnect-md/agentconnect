@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { describe, expect, it } from 'vitest'
 import type { ArtifactManifest, ArtifactPublishBeginOk } from '@agentconnect.md/protocol'
 import { prisma } from '../setup.db.js'
-import { agentAndSession, harness, manifestOf } from '../fixtures/artifacts.js'
+import { agentAndSession, harness, ORG_OWNER, manifestOf } from '../fixtures/artifacts.js'
 import { ArtifactRefusal } from '../../src/artifacts/service.js'
 import { PgOrgSessionPolicyRepo } from '../../src/persistence/repositories/org-session-policy.repo.js'
 import type { AgentRecord } from '../../src/persistence/ports.js'
@@ -44,6 +44,7 @@ async function setup(h: Harness = harness()) {
       agentId: agent.id,
       sessionId,
       artifactId: created.artifactId,
+      initiator: ORG_OWNER,
       manifest: update.manifest ?? V1,
       idempotencyKey: update.idempotencyKey ?? `key-${randomUUID()}`,
       network: 'cluster',
@@ -231,6 +232,7 @@ describe('concurrent updates', () => {
         agentId: agent.id,
         sessionId,
         artifactId: first.artifactId,
+        initiator: ORG_OWNER,
         baseRevision: 1,
         manifest: V1,
         idempotencyKey: `key-${randomUUID()}`,

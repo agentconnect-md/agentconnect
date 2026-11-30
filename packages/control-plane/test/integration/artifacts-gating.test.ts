@@ -9,6 +9,7 @@ import {
   ARTIFACT_BASE_FEATURE,
   ARTIFACT_DELETE_FEATURE,
   ARTIFACT_LINKS_FEATURE,
+  ARTIFACT_FORK_FEATURE,
   ARTIFACT_SHARES_FEATURE,
   ARTIFACTS_FEATURE,
   isFrame,
@@ -114,6 +115,7 @@ describe('artifact feature gating', () => {
     expect(both.features).toContain(ARTIFACT_DELETE_FEATURE)
     expect(both.features).toContain(ARTIFACT_BASE_FEATURE)
     expect(both.features).toContain(ARTIFACT_LINKS_FEATURE)
+    expect(both.features).toContain(ARTIFACT_FORK_FEATURE)
     expect(both.artifacts).toEqual({ enabled: true, contentDomain: 'example-usercontent.net' })
 
     const halves: Record<string, string>[] = [
@@ -127,6 +129,7 @@ describe('artifact feature gating', () => {
       expect(off.features).not.toContain(ARTIFACT_DELETE_FEATURE)
       expect(off.features).not.toContain(ARTIFACT_BASE_FEATURE)
       expect(off.features).not.toContain(ARTIFACT_LINKS_FEATURE)
+      expect(off.features).not.toContain(ARTIFACT_FORK_FEATURE)
       expect(off.artifacts).toEqual({ enabled: false, contentDomain: null })
     }
   })
