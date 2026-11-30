@@ -18,7 +18,8 @@ const TURN_SECRET = process.env.COMPUTER_TEST_TURN_SECRET
 const stream = { subscribe: () => () => undefined } as unknown as ScreenStream
 const opened: Array<() => Promise<unknown> | void> = []
 afterEach(async () => {
-  for (const close of opened.splice(0)) await close()
+  // LIFO: a viewer's candidate poll must stop before the sessions it reads are stopped.
+  for (const close of opened.splice(0).reverse()) await close()
 })
 
 function sessions(reauthorize?: (token: string) => ViewerPrincipal | undefined) {
