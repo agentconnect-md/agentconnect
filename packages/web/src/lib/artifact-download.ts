@@ -22,9 +22,9 @@ export function memberFileUrl(artifactId: string, revision: number): ArtifactFil
   return (path) => getArtifactFileUrl(artifactId, revision, path)
 }
 
-/** A share link's reads, admitted by the link instead of membership (artifacts.md §8.3). */
-export function sharedFileUrl(token: string): ArtifactFileUrl {
-  return (path) => getSharedArtifactFileUrl(token, path)
+/** A share link's reads of the revision the page read, admitted by the link instead of membership (artifacts.md §8.3). */
+export function sharedFileUrl(token: string, revision?: number): ArtifactFileUrl {
+  return (path) => getSharedArtifactFileUrl(token, path, revision)
 }
 
 /** One manifest file's bytes as a blob typed by its manifest media type, never by the store's attachment headers. */

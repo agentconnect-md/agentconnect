@@ -30,6 +30,8 @@ export interface ArtifactDto {
   viewerIsOwner: boolean
   originSessionId: string | null
   latestRevision: number
+  /** Null unless a fork (artifacts.md §7.4); `title` only when the caller can view the source. */
+  forkedFrom: { artifactId: string; revision: number; title: string | null } | null
   createdAt: string
   updatedAt: string
   revisions: ArtifactRevisionSummary[]
@@ -93,18 +95,41 @@ export interface ArtifactFileUrlDto extends ArtifactManifestFile {
 /** Who a share link admits (artifacts.md §8.3): anyone holding it, or signed-in members of the artifact's organization. */
 export type ArtifactShareAudience = 'public' | 'org'
 
-/** One share as its managers list it; the token itself is never listed, only its tail. */
+/** `latest` opens the newest ready revision whenever it is opened; `revision` stays on its own revision (artifacts.md D27). */
+export type ArtifactShareKind = 'latest' | 'revision'
+
+/** Who last turned a link on, or who created it. */
+export interface ArtifactSharePerson {
+  userId: string | null
+  displayName: string | null
+  email: string | null
+  platform: string | null
+}
+
+/** One link as its managers list it; the address only for non-legacy links and callers who can view the artifact. */
 export interface ArtifactShareDto {
   id: string
   artifactId: string
-  revision: number
+  kind: ArtifactShareKind
+  /** The link's own revision; null for a `latest` link. */
+  revision: number | null
   audience: ArtifactShareAudience
+  /** An off link answers 410 until it is turned on again, at the same address. */
+  live: boolean
+  /** Made before D27: its address was never stored, so it can be turned off but not on, copied or reset. */
+  legacy: boolean
   /** The token's last characters behind an ellipsis, to tell links apart. */
   displayTail: string
-  createdBy: { userId: string | null; displayName: string | null; email: string | null; platform: string | null }
+  enabledBy: ArtifactSharePerson
+  createdBy: ArtifactSharePerson
   createdAt: string
   updatedAt: string
   revokedAt: string | null
+  token: string | null
+  /** `/share/<token>` on the console origin; null with `token`. */
+  linkPath: string | null
+  /** `linkPath` on the console origin; null with `token` or when the deployment does not know that origin. */
+  link: string | null
 }
 
 /** One active `public` share as organization owners moderate it, with its artifact's metadata only (artifacts.md §6.3). */
@@ -117,18 +142,17 @@ export interface OrgArtifactSharePageDto {
   nextCursor: string | null
 }
 
-/** `POST /artifacts/:artifactId/shares`: the only answer that carries the token, so the link can be copied only now. */
+/** `POST /artifacts/:artifactId/shares`: the link, and whether this request turned it on (201) or found it live (200). */
 export interface CreatedArtifactShareDto extends ArtifactShareDto {
-  token: string
-  /** `/share/<token>` on the console origin. */
-  linkPath: string
-  link: string | null
+  turnedOn: boolean
 }
 
 /** `POST /artifact-shares/read`: what a share link shows; no session, owner or newer revision. */
 export interface SharedArtifactDto {
   artifactId: string
   title: string
+  /** `latest`: `revision` is the newest ready revision at this read; `revision`: the link's own. */
+  kind: ArtifactShareKind
   audience: ArtifactShareAudience
   organization: { name: string }
   sharedAt: string

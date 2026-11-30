@@ -116,8 +116,8 @@ describe('downloadArtifactRevision', () => {
 
 describe('downloadArtifactFiles', () => {
   it('reads every file through the resolver it is given, as a share page does', async () => {
-    await downloadArtifactFiles(sharedFileUrl('tok'), 'Notes', [file('notes.md', 'text/markdown')])
-    expect(api.sharedUrl).toHaveBeenCalledWith('tok', 'notes.md')
+    await downloadArtifactFiles(sharedFileUrl('tok', 4), 'Notes', [file('notes.md', 'text/markdown')])
+    expect(api.sharedUrl).toHaveBeenCalledWith('tok', 'notes.md', 4)
     expect(api.fileUrl).not.toHaveBeenCalled()
     expect(saved.save.mock.calls[0]![1]).toBe('notes.md')
   })

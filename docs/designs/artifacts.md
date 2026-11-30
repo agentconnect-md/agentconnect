@@ -1,7 +1,8 @@
 # Artifacts
 
-**Status:** Steps 1 to 5 and the concurrent-update rule (§5.6) are implemented (#4442); the
-share links of D27 (§8.3) are designed and not yet built.
+**Status:** Steps 1 to 5, the concurrent-update rule (§5.6), the share links of D27 (§8.3)
+and the forks of D28 (§7.4) are implemented (#4442), apart from the wording the daemon's
+publish result gives a fork or a refusal (F2).
 Product decisions recorded 2026-11-24 and 2026-11-26 (§3); the open questions are in §13
 and the rollout in §14.
 

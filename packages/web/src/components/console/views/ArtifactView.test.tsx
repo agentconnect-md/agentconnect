@@ -62,6 +62,7 @@ const ARTIFACT: ArtifactDto = {
   viewerIsOwner: true,
   originSessionId: 'session-1',
   latestRevision: 3,
+  forkedFrom: null,
   createdAt: '2026-11-21T10:00:00.000Z',
   updatedAt: '2026-11-23T10:00:00.000Z',
   revisions: [summary(3, 'Atlas'), summary(2, 'Hermes')]
