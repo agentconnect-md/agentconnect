@@ -115,6 +115,7 @@ artifacts exist.
 | D26 | The content domain is served by the existing web service, which answers only the shim and its service worker on that domain; there is no separate artifact server                                                                                                                                                                                                                                          |
 | D27 | Sharing gives the artifact's one latest link by default; sharing while viewing an older revision gives that revision's one link. Each link is copied at any time and switched between `org` and `public`; turning a link off and sharing again brings the same link back (2026-11-30, replaces one link per share)                                                                                         |
 | D28 | An update lands on the artifact only when the person behind the turn may change it: an organization member who can view it, or an organization owner. Another member's update becomes a fork, an artifact of their own that records its source; a non-member's or an unlinked sender's update fails; a cron or hook run counts as its creator. The original and its links are untouched (§7.4; 2026-11-30) |
+| D29 | The Artifacts page and the standalone page offer "Edit with agent": it opens a session with the producing agent on the latest revision, the last session when the person can see it, else a new one. Where the person may not change the artifact, or is on an older revision, it is Fork: a confirmation, then the fork is made and opened beside a chat session (§11.7; 2026-11-30)                      |
 
 Also settled, with details in their sections: every file is read through a short-lived
 presigned URL fetched by the console, and nothing in the bucket is publicly readable (§5.2);
@@ -890,6 +891,33 @@ keeps its composer:
 | Share page              | `public` and `org` links                            | Artifact, title and download; the user-generated-content banner with the source organization; revoked link; an `org` link opened by a non-member |
 | Artifacts page          | The console's main navigation                       | List and filters; empty; row actions; delete confirmation stating it is final; phone                                                             |
 
+### 11.7 Editing with the agent
+
+The owner asked for this on 2026-11-30 (D29). The button sits on each row of the Artifacts
+page and in the standalone page's header; the in-session viewer does not need it.
+
+- **Who sees which button.** "Edit with agent" for someone who may change the artifact (D28:
+  an organization member who can view it, or an organization owner), and Fork for everyone
+  else who sees the button. An older revision is never edited: on an older revision the
+  button is Fork for everyone, since an update always builds on the latest revision (§5.6).
+- **Which session.** The producing agent, working on the latest revision. If the person can see
+  the session that published the latest revision, Edit opens it; otherwise it opens a new
+  session with that agent. What happens when that session is a chat-platform conversation the
+  console cannot post into, or no longer exists, is open question P12.
+- **A new session** opens with the composer filled in, not sent, naming the artifact and its
+  latest revision, so the person adds what to change; the agent fetches the latest revision
+  and publishes with it as the base (§5.6, §7.1).
+- **Fork.** As the session opens, a confirmation says the person may not change the artifact,
+  or that an older revision cannot be changed, and that it will be forked. On confirming, the
+  fork is made at once: a new artifact whose revision 1 is the revision shown, recording its
+  source (§7.4). It opens beside a chat session with the producing agent, which may then
+  publish to it. How its files are copied is open question P14; its owner and audience
+  follow the clicking person, as for a fork their own turn would make (§6.1): open question
+  P16 asks the owner to confirm.
+- **Where Fork does not appear yet.** A share page shows content to someone who may not see the
+  artifact itself; whether it offers Fork is open question P13. An artifact whose producing
+  agent was deleted has no agent to edit with; open question P15.
+
 ## 12. Deployment requirements
 
 Artifacts are offered only when the deployment has both a transfer bucket and a content
@@ -918,6 +946,11 @@ the loopback address with a locally trusted certificate.
 | --- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
 | P1  | Manifest in the database or as an object in the bucket                                                                                                                                | The database. File counts are bounded, and paths, sizes and digests are metadata of the same kind `session_file_snapshot` holds |
 | P5  | Whether the daemon also checks that the session fetched or published the base it names. The refusal tells the agent the latest number, so an agent can name it without merging (§5.6) | Not at first: the refusal tells the agent to fetch and reapply. Add the check if agents are seen skipping the merge             |
+| P12 | Edit when the session that published the latest revision is a chat-platform conversation the console cannot post into, or no longer exists                                            | Open a new web session with the producing agent                                                                                 |
+| P13 | Whether a share page offers Fork to a signed-in member who can open the shared revision but not the artifact                                                                          | Waiting on the owner                                                                                                            |
+| P14 | How a fork made at the click copies its files: a copy inside the bucket keeps bytes out of the CP                                                                                     | Copy the revision's objects inside the bucket                                                                                   |
+| P15 | Edit or Fork on an artifact whose producing agent was deleted                                                                                                                         | Fork, choosing an agent the person can use, which becomes the fork's producer                                                   |
+| P16 | Owner and audience of a fork made at the click, outside any session                                                                                                                   | The clicking person, private to them                                                                                            |
 
 ### 13.1 Settled: P2, the content domain in current engines
 
