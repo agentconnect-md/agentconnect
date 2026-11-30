@@ -578,7 +578,7 @@ but cannot share, unshare or delete. This matches **What people can do in chat**
 ([product-conventions.md](../product-conventions.md)): console permissions apply only where
 the product can tell who someone is. People and agents follow one rule set, so nothing a
 person may not do becomes possible by asking the agent, with one exception the design
-accepts until P8 is answered: once the owner turns on a public `latest` link, a turn that
+accepts until P8 is settled: once the owner turns on a public `latest` link, a turn that
 may publish also decides what the public sees next (§8.3).
 
 Known risk: an agent steered by instructions hidden in content it read could publish or
@@ -636,9 +636,8 @@ newer one exists the viewer offers to switch.
   audience. Agents reset through Unshare's reset option, with the same authority.
 - **Who moves a public `latest` link.** Publishing is not an owner right (§7.2, §7.3), so a
   live `public` `latest` link makes each later revision public as soon as it is ready,
-  whoever started the turn that published it. Whether a revision published from a turn
-  without the right to make links public moves a public `latest` link at once is open
-  question P8. The publish result and the conversation card name every live link and its
+  whoever started the turn that published it. Who may move it, and what happens to a change from
+  someone who may not, is open question P8. The publish result and the conversation card name every live link and its
   audience, so the agent and the people in the session can see what became public.
 - Before a link becomes `public`, the dialog says that copies already downloaded cannot be
   recalled, and for a `latest` link that everyone holding it will see each revision published
@@ -852,11 +851,11 @@ the loopback address with a locally trusted certificate.
 
 ## 13. Open questions
 
-| #   | Question                                                                                                                                                                                                         | Proposal                                                                                                                                               |
-| --- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| P1  | Manifest in the database or as an object in the bucket                                                                                                                                                           | The database. File counts are bounded, and paths, sizes and digests are metadata of the same kind `session_file_snapshot` holds                        |
-| P5  | Whether the daemon also checks that the session fetched or published the base it names. The refusal tells the agent the latest number, so an agent can name it without merging (§5.6)                            | Not at first: the refusal tells the agent to fetch and reapply. Add the check if agents are seen skipping the merge                                    |
-| P8  | Whether a revision published from a turn whose initiator may not make links public (a member who is not the owner, a non-member, an unlinked sender, a trigger) moves a live public `latest` link at once (§8.3) | It moves at once, as the owner chose for `latest` links; the publish result and card say it is public, and the owner can turn the link off or reset it |
+| #   | Question                                                                                                                                                                                                                                                                                                                                                                                     | Proposal                                                                                                                          |
+| --- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| P1  | Manifest in the database or as an object in the bucket                                                                                                                                                                                                                                                                                                                                       | The database. File counts are bounded, and paths, sizes and digests are metadata of the same kind `session_file_snapshot` holds   |
+| P5  | Whether the daemon also checks that the session fetched or published the base it names. The refusal tells the agent the latest number, so an agent can name it without merging (§5.6)                                                                                                                                                                                                        | Not at first: the refusal tells the agent to fetch and reapply. Add the check if agents are seen skipping the merge               |
+| P8  | Who moves a live `latest` link, public or not (§8.3). The owner's direction (2026-11-30): people who may change the artifact publish to it directly; people who may not can only fork it into an artifact of their own and share that. Open: which right counts as "may change", whether it applies to every update, what non-members, unlinked senders and triggers get, and what a fork is | A separate design change to §6.3, §7.2 and §7.3; until it lands, every publish the agent may make moves the `latest` link at once |
 
 ### 13.1 Settled: P2, the content domain in current engines
 
