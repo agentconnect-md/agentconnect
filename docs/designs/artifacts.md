@@ -601,24 +601,23 @@ only with the work of people who may change the artifact.
   and never forks. When that creator may not change the artifact (they cannot view it,
   or have left the organization so the trigger has no creator), the update is refused and the
   publish result tells the agent why; nothing forks (P10).
-- **Outside that case, non-members and unlinked senders cannot update an artifact.** Their
-  update fails: no
-  fork is made, since a fork would have no owner to give it to, and the original is
+- **Non-members and unlinked senders cannot update an artifact**, in a channel conversation
+  or anywhere else. Their update fails with an error saying the artifact cannot be changed:
+  no fork is made, since a fork would have no owner to give it to, and the original is
   untouched. The publish result tells the agent that only organization members who can view
-  the artifact may change it, so it can tell the person. This settles updates only; a new
-  artifact they publish stays as §6.1 describes, ownerless and managed by organization
-  owners, since the owner's answer did not cover it.
-- **A shared channel conversation is collaboration.** A shared channel conversation is a
-  session bound to a chat channel, not a direct message, whose audience is not private: the
-  organization, or an `external` scope for a channel shared with outsiders (§6.1). The
-  artifacts it produces take that audience. An update to such an artifact, from a turn in
-  the same conversation that produced it, goes straight in, whoever started the turn: a
-  member, a non-member or an unlinked participant (the owner, 2026-11-30, P11). It never
-  forks and never fails on who asked. This is the one exception to the non-member rule
-  below; an update from that conversation to an artifact produced elsewhere follows the
-  general rule. The revision records who asked, as every revision does (§4), so the card
-  and the Artifacts page can show it; nothing asks for approval. With a public `latest`
-  link live, such a turn changes the public page at once, which the owner accepted.
+  the artifact may change it, so it can tell the person. The case is always detectable: a
+  chat turn carries its sender's platform identity, which the CP resolves to a member or not
+  as it does for sharing (§7.3); a bot or app sender is not a member, and a turn whose daemon
+  sends no initiator is treated as a non-member's. This settles updates only; a new artifact
+  they publish stays as §6.1 describes, ownerless and managed by organization owners, since
+  the owner's answer did not cover it.
+- **A shared channel conversation is collaboration among members.** A shared channel
+  conversation is a session bound to a chat channel, not a direct message, whose audience is
+  not private: the organization, or an `external` scope for a channel shared with outsiders
+  (§6.1). The artifacts it produces take that audience, so every member who can see the
+  conversation can view and change them; their updates go straight in and never fork (the
+  owner, 2026-11-30). It is no exception for anyone else: a turn there from a non-member or an
+  unlinked sender fails as above (P11).
 - **Every update follows the rule**, whether or not the artifact has a live link.
 - **A fork** is a new artifact whose revision 1 is the files of that publish. Its owner and
   audience follow §6.1 for the session and turn that published it, as for any new artifact.
@@ -985,8 +984,9 @@ itself, records its source and is shown as "Fork of". On P9 the owner decided th
 that a non-member's or an unlinked sender's update fails without a fork, and that a cron or
 hook run counts as its creator and never forks; on P10 the owner decided that such a run's
 update is refused when its creator may not change the artifact. On P11 the owner decided
-that in a shared channel conversation every participant's update to an artifact that
-conversation produced goes straight in, including a non-member's or an unlinked sender's.
+that a shared channel conversation is collaboration for members, whose updates go straight in,
+and no exception for anyone else: a non-member's or an unlinked sender's update fails there as
+everywhere.
 
 ## 14. Rollout
 
