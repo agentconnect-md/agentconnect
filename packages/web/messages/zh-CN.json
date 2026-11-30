@@ -8684,6 +8684,10 @@
       "public": "公开",
       "org": "所有人"
     },
+    "fork": {
+      "of": "派生自 <source>{title}</source>",
+      "ofHidden": "派生自一个你无法打开的 Artifact"
+    },
     "sharePage": {
       "metadataTitle": "分享的 Artifact",
       "ugcBanner": "由 {organization} 分享。其内容由该组织的用户及其 Agent 创建，而非本站。请勿在其中输入密码或其他敏感信息。",

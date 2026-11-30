@@ -71,6 +71,7 @@ const artifact = (latest: number, kept: number[]): ArtifactDto => ({
   viewerIsOwner: true,
   originSessionId: 'session-1',
   latestRevision: latest,
+  forkedFrom: null,
   createdAt: '2026-11-25T10:00:00.000Z',
   updatedAt: '2026-11-25T10:00:00.000Z',
   revisions: kept.map((n) => revision(n))
@@ -162,6 +163,29 @@ describe('ArtifactCard', () => {
     const links = card.querySelector('[data-artifact-links]')!
     expect(links.textContent).toBe('Latest link · Publicr1 link · Everyone')
     expect(card.textContent).not.toContain('/share/')
+  })
+
+  it('names a fork’s source, linked only when the viewer can open it', async () => {
+    const SOURCE = '5e1f2c3d-4b5a-4c6d-8e7f-9a0b1c2d3e4f'
+    api.getArtifact.mockResolvedValue({
+      ...artifact(2, [2, 1]),
+      forkedFrom: { artifactId: SOURCE, revision: 4, title: 'Q3 dashboard (team)' }
+    })
+    let card = await renderCard(2)
+    const fork = card.querySelector('[data-artifact-fork-of="visible"]')!
+    expect(fork.textContent).toBe('Fork of Q3 dashboard (team)')
+    expect(fork.querySelector('a')!.getAttribute('href')).toBe(`/acme/artifacts/${SOURCE}`)
+
+    api.getArtifact.mockResolvedValue({
+      ...artifact(2, [2, 1]),
+      forkedFrom: { artifactId: SOURCE, revision: 4, title: null }
+    })
+    act(() => root.unmount())
+    root = createRoot(container)
+    card = await renderCard(2)
+    const hidden = card.querySelector('[data-artifact-fork-of="hidden"]')!
+    expect(hidden.textContent).toBe('Fork of an artifact you can’t open')
+    expect(hidden.querySelector('a')).toBeNull()
   })
 
   it('names no links when none is live', async () => {

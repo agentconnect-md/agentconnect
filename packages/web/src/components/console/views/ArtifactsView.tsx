@@ -11,6 +11,7 @@ import { LoadingState } from '@/components/marks'
 import { AnchoredFlyout } from '@/components/ui/AnchoredFlyout'
 import { useMobileFilterSlot } from '@/components/console/Shell'
 import { formatFileSize } from '@/components/console/FileBrowser'
+import { ArtifactForkOf } from '@/components/console/artifact/ArtifactForkOf'
 import { ArtifactShareDialog } from '@/components/console/artifact/ArtifactShareDialog'
 import { useAudienceLabel } from '@/components/console/artifact/ArtifactViewer'
 import { ArtifactRowMenu, type RowMenuItem } from '@/components/console/artifact/ArtifactRowMenu'
@@ -462,6 +463,12 @@ function ArtifactRow({ row, first, items }: { row: OrgArtifactDto; first: boolea
           <span className="block truncate font-sans text-[13px] font-semibold leading-normal max-desktop:text-[14px]">
             {row.title}
           </span>
+          {/* The row is a link already, so the source's title is not one. */}
+          {row.forkedFrom ? (
+            <span className="flex min-w-0 font-sans text-[11.5px] font-normal leading-normal text-(--text-tertiary)">
+              <ArtifactForkOf forkedFrom={row.forkedFrom} link={false} />
+            </span>
+          ) : null}
           <span className="block truncate font-sans text-[11.5px] font-normal leading-normal text-(--text-tertiary) desktop:hidden">
             {[t(`types.${row.kind}`), row.latest.producedBy.name, updated(row.updatedAt)].join(' · ')}
           </span>

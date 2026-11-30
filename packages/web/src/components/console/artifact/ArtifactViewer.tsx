@@ -22,6 +22,7 @@ import {
 } from '@/lib/artifact'
 import { memberFileUrl } from '@/lib/artifact-download'
 import { ArtifactBody, ArtifactBodyNotice } from './ArtifactBody'
+import { ArtifactForkOf } from './ArtifactForkOf'
 import { ArtifactLinksSummary } from './ArtifactLinks'
 import { ArtifactShareDialog } from './ArtifactShareDialog'
 import { useArtifactDownload } from './useArtifactDownload'
@@ -200,6 +201,7 @@ export function ArtifactViewer({
       </span>
       <span aria-hidden>·</span>
       <span>{audienceLabel(artifact.audience)}</span>
+      <ArtifactForkOf forkedFrom={artifact.forkedFrom} lead />
       <span aria-hidden>·</span>
       <span title={format.dateTime(new Date(summary.createdAt), { dateStyle: 'medium', timeStyle: 'short' })}>
         {t('updated', { time: format.relativeTime(new Date(summary.createdAt), { now: Date.now() }) })}

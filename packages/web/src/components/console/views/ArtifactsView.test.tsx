@@ -61,6 +61,7 @@ function row(n: number, over: Partial<OrgArtifactDto> = {}): OrgArtifactDto {
     originSessionId: 'session-1',
     originSessionVisible: false,
     latestRevision: 2,
+    forkedFrom: null,
     createdAt: '2026-11-20T10:00:00.000Z',
     updatedAt: new Date(Date.now() - 5 * 60_000).toISOString(),
     latest: {
@@ -359,6 +360,19 @@ describe('ArtifactsView row actions', () => {
     const sheet = container.querySelector('[data-artifact-actions-sheet]')
     expect(sheet).toBeTruthy()
     expect(actionKeys([...sheet!.querySelectorAll('[data-action]')])).toEqual(['open', 'revisions', 'share'])
+  })
+})
+
+describe('ArtifactsView forks', () => {
+  it('names a fork’s source on its row without nesting a link in the row', async () => {
+    api.listArtifacts.mockResolvedValue(
+      page([row(1, { forkedFrom: { artifactId: id(9), revision: 2, title: 'Source plan' } }), row(2)])
+    )
+    await renderView()
+    const fork = container.querySelector(`[data-artifact-row="${id(1)}"] [data-artifact-fork-of]`)!
+    expect(fork.textContent).toBe('Fork of Source plan')
+    expect(fork.querySelector('a')).toBeNull()
+    expect(container.querySelector(`[data-artifact-row="${id(2)}"] [data-artifact-fork-of]`)).toBeNull()
   })
 })
 

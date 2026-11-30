@@ -898,6 +898,11 @@ The viewer's info line and the conversation card name each live link's kind and 
 never its address. A share page names "Latest revision (rN)" or "Revision N", and reloads
 itself when a latest link moves on while it is open.
 
+A fork ([artifacts.md](designs/artifacts.md) §7.4) names its source as "Fork of <title>" on
+the conversation card, in the viewer's info line and on its Artifacts page row. The title links
+to the source on the card and in the viewer, and only for someone who can open the source;
+anyone else reads "Fork of an artifact you can't open".
+
 ### Publishing files to an explicit destination
 
 `sendMessage` with `action: "postMessage"` accepts up to ten `attachments`. Each item

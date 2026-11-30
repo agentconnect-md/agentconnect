@@ -30,6 +30,8 @@ export interface ArtifactDto {
   viewerIsOwner: boolean
   originSessionId: string | null
   latestRevision: number
+  /** Null unless a fork (artifacts.md §7.4); `title` only when the caller can view the source. */
+  forkedFrom: { artifactId: string; revision: number; title: string | null } | null
   createdAt: string
   updatedAt: string
   revisions: ArtifactRevisionSummary[]

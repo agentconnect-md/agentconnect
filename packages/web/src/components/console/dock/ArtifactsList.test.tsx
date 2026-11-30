@@ -60,6 +60,7 @@ const row = (n: number, entryMediaType = 'text/html', entry = 'index.html'): Ses
   viewerIsOwner: true,
   originSessionId: SESSION,
   latestRevision: n,
+  forkedFrom: null,
   createdAt: '2026-11-25T10:00:00.000Z',
   updatedAt: new Date(Date.now() - 5 * 60_000).toISOString(),
   latest: {
