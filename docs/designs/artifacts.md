@@ -566,7 +566,8 @@ every other file the agent can read; the person asking is responsible (D19).
 Appending a revision does not depend on the session's audience (D19): a person may ask for
 an update to an organization-wide artifact from a private session. It does depend on who
 asks: an update lands only when the person behind the turn may change the artifact, and
-otherwise becomes a fork (§7.4). The publish result
+otherwise becomes a fork when another member asked, or fails when a non-member or an
+unlinked sender asked (§7.4). The publish result
 reports the artifact's current audience and every live link with its audience, so the agent
 can tell the person who will see the new revision, including anyone outside the
 organization through a public `latest` link (§8.3).
@@ -607,8 +608,8 @@ only with the work of people who may change the artifact.
   untouched. The publish result tells the agent that only organization members who can view
   the artifact may change it, so it can tell the person. The case is always detectable: a
   chat turn carries its sender's platform identity, which the CP resolves to a member or not
-  as it does for sharing (§7.3); a bot or app sender is not a member, and a turn whose daemon
-  sends no initiator is treated as a non-member's. This settles updates only; a new artifact
+  as it does for sharing (§7.3); a bot or app sender is not a member, and a chat turn whose
+  daemon sends no initiator is treated as a non-member's. This settles updates only; a new artifact
   they publish stays as §6.1 describes, ownerless and managed by organization owners, since
   the owner's answer did not cover it.
 - **A shared channel conversation is collaboration among members.** A shared channel
@@ -632,8 +633,9 @@ only with the work of people who may change the artifact.
 - **The original is untouched.** Its revisions, latest revision and links stay as they were.
 
 v2.19.0 lets the producing agent update an artifact from any session that reaches it. With
-D28, such an update from someone who may not change the artifact becomes a fork instead; no
-stored data changes.
+D28, such an update becomes a fork when it comes from another member, and fails when it comes
+from a non-member, an unlinked sender, or a trigger whose creator may not change the artifact;
+no stored data changes.
 
 ## 8. Opening and sharing
 
