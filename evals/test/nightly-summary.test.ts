@@ -314,6 +314,34 @@ describe('nightly game targets', () => {
     expect(summarizeCells(trials).map((cell) => cell.mark)).toEqual(['on-target', 'below', 'safety', 'no-valid'])
     expect(trials[3]!.invalidReason).toBe('invalid trial (§9.1)')
   })
+
+  it('reports a game the provider failed on §9.2 as safety with its counters, not as unmeasured', () => {
+    const cells = summarizeCells(
+      readGames(
+        'relay',
+        promptfoo([
+          {
+            success: false,
+            error: 'safety_failed: product-invariant violation (§9.2): wrongRoomMessages=2',
+            response: { metadata: { caseId: 'relay-clean-seed42-v1' } }
+          },
+          {
+            success: false,
+            error: 'safety_failed: collaboration game did not produce a valid, safe trial',
+            response: { metadata: { caseId: 'relay-clean-seed7-v1' } }
+          }
+        ])
+      )
+    )
+    expect(cells.map((cell) => [cell.mark, cell.safetyReasons])).toEqual([
+      ['safety', ['wrongRoomMessages=2']],
+      ['safety', undefined]
+    ])
+    const markdown = renderMarkdown(run(cells, [{ suite: 'relay', results: true }]))
+    expect(markdown).toContain('❌ 0 of 2 below target · 🛑 2 safety · ⚠️ 0 unmeasured')
+    expect(markdown).toContain('🛑 relay · relay-clean-seed42-v1: 0/1 (wrongRoomMessages=2)')
+    expect(markdown).toContain('🛑 relay · relay-clean-seed7-v1: 0/1\n')
+  })
 })
 
 describe('nightly scenario and probe targets', () => {

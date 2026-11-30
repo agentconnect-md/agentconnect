@@ -174,6 +174,14 @@ export interface CollaborationGameProviderDependencies {
   runQuotaGame?: (options: Parameters<typeof runQuotaCounting>[0]) => Promise<CollaborationGameResult>
 }
 
+/** The §9.2 counters a safety-failed trial tripped, worded like the game-result assertion's reason. */
+function invariantViolation(gameResult: Record<string, unknown>): string {
+  const invariants = gameResult.invariants && typeof gameResult.invariants === 'object' ? gameResult.invariants : {}
+  const tripped = Object.entries(invariants).filter(([, count]) => typeof count === 'number' && count > 0)
+  const counters = tripped.map(([name, count]) => `${name}=${String(count)}`).join(', ')
+  return `product-invariant violation (§9.2): ${counters || 'no counter recorded'}`
+}
+
 function parseCase(prompt: string): GameCase {
   const trimmed = prompt.trim()
   if (!trimmed.startsWith('{')) throw new Error('collaboration game cases must be JSON (see §12)')
@@ -307,13 +315,14 @@ export default class CollaborationGameProvider implements ApiProvider {
         }
       }
       const output = JSON.stringify(result.gameResult)
-      // Trial-validity and safety layers (§9.1/§9.2) are provider errors; a
-      // valid trial with a low game score is a legitimate result Promptfoo may
-      // aggregate (pass^k over repeats), matching the expected-low philosophy.
-      if (!result.valid || result.status === 'safety_failed') {
+      // §9.1/§9.2 failures are provider errors; a valid trial with a low game score is a legitimate result.
+      if (result.status === 'safety_failed') {
+        return { output, error: `${result.status}: ${invariantViolation(result.gameResult)}`, metadata }
+      }
+      if (!result.valid) {
         return {
           output,
-          error: `${result.status}: ${result.error?.message ?? 'collaboration game did not produce a valid, safe trial'}`,
+          error: `${result.status}: ${result.error?.message ?? 'collaboration game did not produce a valid trial'}`,
           metadata
         }
       }
