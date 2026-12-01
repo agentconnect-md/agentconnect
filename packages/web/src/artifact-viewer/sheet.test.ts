@@ -163,7 +163,7 @@ describe('showSheet', () => {
     seen?.([{ isIntersecting: true }])
     expect(drawn()).toBe(300)
     expect(page.querySelector('.sheet-notice')!.textContent).toBe(
-      '仅显示前 5,000 行，共 6,000 行。 下载文件可查看全部内容。'
+      '仅显示前 5,000 行，共 6,000 行。下载文件可查看全部内容。'
     )
   })
 

@@ -401,7 +401,7 @@ describe('ArtifactsView Edit with agent (artifacts.md §11.7)', () => {
     expect(fork?.textContent).toBe('Fork')
     await click(fork)
     const dialog = document.body.querySelector('[data-artifact-dialog="fork"]')!
-    expect(dialog.textContent).toContain('The agent that made this artifact was deleted')
+    expect(dialog.textContent).toContain('The agent that created this artifact was deleted')
     const confirm = [...dialog.querySelectorAll('.modalfoot button')].find((el) => el.textContent === 'Fork')!
     expect((confirm as HTMLButtonElement).disabled).toBe(true)
     await click(dialog.querySelector(`[data-fork-agent="${AGENT}"]`))

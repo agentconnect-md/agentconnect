@@ -214,7 +214,9 @@ describe('ArtifactBody', () => {
     const frame = container.querySelector('iframe')!
     expect(frame.getAttribute('src')).toBe(`https://a${ID.replaceAll('-', '')}r1.example-usercontent.net/__ac/shim`)
     const notice = container.querySelector('[data-artifact-approximate]')!
-    expect(notice.textContent).toContain('Approximate preview. Layout, fonts and charts may differ from the file.')
+    expect(notice.textContent).toContain(
+      'Approximate preview. Layout, fonts, and charts may differ from the original file.'
+    )
     expect(notice.querySelector('button')!.textContent).toBe('Download')
     expect(bytes.fetch).not.toHaveBeenCalled()
   })

@@ -73,7 +73,7 @@ function notice(model: SheetModel, lang: Lang): string | null {
   if (model.totalRows === null) parts.push(text.rowsOnly(count(model.rows)))
   else if (model.totalRows > model.rows) parts.push(text.rows(count(model.rows), count(model.totalRows)))
   if (model.totalCols > model.cols) parts.push(text.cols(count(model.cols), count(model.totalCols)))
-  return parts.length > 0 ? [...parts, text.more].join(' ') : null
+  return parts.length > 0 ? [...parts, text.more].join(lang === 'zh-CN' ? '' : ' ') : null
 }
 
 /** One sheet as a table; rows past the first few are added as the reader scrolls toward them. */

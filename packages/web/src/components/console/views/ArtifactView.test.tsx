@@ -322,8 +322,8 @@ describe('ArtifactView', () => {
       expect(editButton()?.getAttribute('data-artifact-edit')).toBe('fork')
       await clickEdit()
       const dialog = document.body.querySelector('[data-artifact-dialog="fork"]')!
-      expect(dialog.textContent).toContain('An older revision can’t be changed, so revision 2 will be forked')
-      expect(dialog.textContent).toContain('It opens beside a new chat with Atlas.')
+      expect(dialog.textContent).toContain('Older revisions can’t be edited. This will fork revision 2')
+      expect(dialog.textContent).toContain('It will open alongside a new chat with Atlas.')
       expect(dialog.querySelector('[role="radiogroup"]')).toBeNull()
     })
 

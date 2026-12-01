@@ -261,7 +261,7 @@ describe('BillingView plan layout', () => {
     const dialog = document.querySelector('[role="dialog"]')!.textContent!
     expect(dialog).toContain('Add a card')
     // The card is added so the plan can renew on it: the dialog must not promise it is never charged.
-    expect(dialog).toContain('the plan then renews on this card')
+    expect(dialog).toContain('keep your plan and renew it on this card')
     expect(dialog).not.toContain("You won't be charged")
   })
 
