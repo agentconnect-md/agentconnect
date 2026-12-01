@@ -8603,6 +8603,9 @@
       "noPreview": "No preview for this file type",
       "pdfUnsupported": "This browser can’t show the PDF here.",
       "previewFailed": "This file could not be previewed",
+      "viewAs": "View as",
+      "viewTable": "Table",
+      "viewSource": "Source",
       "previewTooLarge": "Over the {limit} preview limit",
       "siteFallback": "This browser can’t load the rest of this site here, so only its first page is shown. Download it to see every page.",
       "share": "Share"
@@ -8759,6 +8762,7 @@
         "page": "Page",
         "document": "Document",
         "slides": "Slides",
+        "spreadsheet": "Spreadsheet",
         "image": "Image",
         "pdf": "PDF",
         "code": "Code",

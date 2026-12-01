@@ -2,6 +2,7 @@
 
 // An entry drawn by one of the console's viewers on the revision's own origin (artifact-file-preview.md §7.2); `fallback` shows when none can.
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { useLocale } from 'next-intl'
 import { Spinner } from '@/components/marks'
 import { fetchArtifactFile, type ArtifactFileUrl } from '@/lib/artifact-download'
 import { artifactContentOrigin, SHIM_PATH } from '@/lib/artifact-content/protocol'
@@ -73,6 +74,7 @@ function PreviewFrame({
   build
 }: PreviewProps & { build: string }) {
   const { entry, files } = revision.manifest
+  const locale = useLocale()
   const origin = artifactContentOrigin(artifactId, revision.number, domain)
   const server = useMemo(
     () =>
@@ -91,7 +93,7 @@ function PreviewFrame({
     origin,
     server,
     disabled: state === 'failed',
-    entry: () => viewerEntryPath(build, kind, entry),
+    entry: () => viewerEntryPath(build, kind, entry, locale),
     onTimeout: () => setState('failed'),
     onMessage: (message) => {
       if (message.t === 'unsupported') setState('failed')

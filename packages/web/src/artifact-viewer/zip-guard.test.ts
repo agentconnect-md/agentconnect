@@ -35,6 +35,18 @@ describe('readZipEntries', () => {
     expect(Object.keys((await JSZip.loadAsync(bytes)).files)).toEqual(['aaaaaaaaaaaaaaaaaaaaa.txt'])
   })
 
+  it('answers null when the local header and the directory disagree on the method or the size', async () => {
+    const stored = await zip({ 'a.txt': 'alpha' }, 'STORE')
+    // The local header at offset 0 claims deflate where the directory says stored.
+    const method = stored.slice()
+    new DataView(method.buffer).setUint16(8, 8, true)
+    expect(readZipEntries(method)).toBeNull()
+    const size = stored.slice()
+    new DataView(size.buffer).setUint32(18, 1, true)
+    expect(readZipEntries(size)).toBeNull()
+    expect(readZipEntries(stored)).toHaveLength(1)
+  })
+
   it.each([
     ['empty bytes', new Uint8Array()],
     ['text', new TextEncoder().encode('this is not a container, only some text that is long enough')]
@@ -145,8 +157,10 @@ describe('measureZip', () => {
     let at = bytes.byteLength - 22
     while (view.getUint32(at, true) !== 0x06054b50) at -= 1
     const record = view.getUint32(at + 16, true)
+    // The directory and the local header agree on a size that runs past the end.
     const sized = bytes.slice()
     new DataView(sized.buffer).setUint32(record + 20, bytes.byteLength, true)
+    new DataView(sized.buffer).setUint32(18, bytes.byteLength, true)
     await expect(measureZip(sized, LIMITS)).rejects.toThrow('outside itself')
     view.setUint32(record + 42, bytes.byteLength, true)
     await expect(measureZip(bytes, LIMITS)).rejects.toThrow('not a readable ZIP')

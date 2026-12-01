@@ -1,8 +1,8 @@
 # Artifact file previews
 
-**Status:** Steps 0 to 3 of §10 are implemented (#4562): the publish guidance, the viewer frame with pdf.js,
-DOCX, and PPTX. Step 4 is not. The owner settled the decisions on 2026-11-30 and revised them on 2026-12-01
-(§2, §12). Measurements taken 2026-11-30 (§13).
+**Status:** Implemented (#4562): every step of §10, from the publish guidance to the table viewer. The owner
+settled the decisions on 2026-11-30 and revised them on 2026-12-01 (§2, §12). Measurements taken 2026-11-30
+(§13).
 
 **Builds on:** [artifacts.md](artifacts.md) (revisions, the content domain of §5.5, the types of §9) and
 [source-cache-file-transfer.md](source-cache-file-transfer.md) (how the console reads bytes).
@@ -149,10 +149,20 @@ Because the text color is unknown, the table picks a readable one against each f
 XLS and ODS go through the same parse at no extra cost. CSV and TSV do too, share the table, and keep a switch
 to today's source view.
 
+As built: a workbook is read only from a ZIP or a compound-file container, since the parser would otherwise
+guess at HTML and a dozen text formats, and its ZIP is measured first (§5.2). A delimited file is decoded as
+UTF-8 and read with every field kept as the text it is, so no number, date or formula is read into a cell and a
+field such as `=1+1` shows as written. Hidden sheets are left out unless every sheet is hidden. The first hundred
+rows of a sheet are drawn at once and the rest as the reader scrolls toward them, up to the row limit. The line
+that says a sheet was cut is the one piece of text a viewer writes itself, so the console passes its language
+to the table viewer. For a delimited file the console shows a Table and Source switch above the frame, and the
+source also stands in when the table cannot be drawn or no content domain is configured.
+
 **Supply.** The `xlsx` package on the npm registry stopped at 0.18.5, which carries two published advisories
 (prototype pollution, GHSA-4r6h-8v6p-xvw6; a regular-expression denial of service, GHSA-5pgg-2g8v-p4x9).
 Fixed versions are published only as tarballs on the vendor's own host; 0.20.3 is the newest there. The
-dependency is therefore that tarball, pinned by its integrity hash, and the license scan is taught about it.
+dependency is therefore that tarball, pinned by its integrity hash in the lockfile. No license scan covers web's
+dependencies today; the tarball's license ships with the viewer build like every bundled package's (§9).
 
 ### 4.4 PPTX
 
@@ -225,17 +235,24 @@ every entry through the browser's own stream and counts the bytes, trusting no s
 Past 200 MB, ten times the size limit, or 5,000 entries, it stops and reports a failed preview (§5.3). A browser
 without `DecompressionStream` (before Safari 16.4 and Firefox 113) fails the same way and shows Download.
 
-A PPTX is measured the same way, to 300 MB and 20,000 entries, and that measurement is what bounds the parse.
-The 300-slide limit is applied twice. Before the parse the viewer counts the parts named `ppt/slides/slideN.xml`,
-which stops an ordinary oversized deck early; it is a shortcut, since a deck may name its slide parts anything
-and the library follows `ppt/presentation.xml`. After the parse it counts the slides the library returned. These
-limits spare a reader a heavy file. They are not a security boundary: the same origin already runs a
-publisher's own HTML.
+An XLSX or ODS workbook is measured the same way, to 200 MB and 20,000 entries; an XLS file is not a ZIP and
+is bounded by its size alone.
+
+A PPTX is measured to 300 MB and 20,000 entries, and that measurement is what bounds the parse. The 300-slide
+limit is applied twice. Before the parse the viewer counts the parts named `ppt/slides/slideN.xml`, which stops
+an ordinary oversized deck early; it is a shortcut, since a deck may name its slide parts anything and the
+library follows `ppt/presentation.xml`. After the parse it counts the slides the library returned. These limits
+spare a reader a heavy file. They are not a security boundary: the same origin already runs a publisher's own
+HTML.
 
 The count holds only if the viewer and the parser read the same entries, and parsers are lenient: JSZip walks
 directory records by their signatures and reads ones that the end record's count leaves out. So the viewer
 accepts a container only when it reads one way: one disk, no ZIP64, a directory that runs from its declared
-offset exactly to the end record, and as many records as that record counts. Anything else is a failed
+offset exactly to the end record, as many records as that record counts, and for every entry a local header
+that agrees with the directory on the compression method and, unless the size follows the data, on the
+compressed size. SheetJS takes the method from the local header where JSZip takes it from the directory, so
+an entry the directory calls stored and its header calls deflated would be counted one way and inflated the
+other. Anything else is a failed
 preview. Documents written by Word, LibreOffice, Apache POI, docx and pptxgenjs all read this way.
 
 ### 5.3 When a preview cannot be shown
@@ -368,25 +385,29 @@ navigation, popups and forms.
 
 `scripts/artifact-content-domain-check/` runs web's own shim, worker and port server against a hostile
 revision (artifacts.md §13.1). Step 1 added six viewer checks to it, V1 to V6, which open a PDF of that revision
-in the pdf.js viewer; step 2 added V7 to V9 for DOCX and step 3 V10 to V13 for PPTX. In Chromium 159, Firefox 159
-and WebKit 27.2, with the prototype worker and with web's own:
+in the pdf.js viewer; step 2 added V7 to V9 for DOCX, step 3 V10 to V13 for PPTX and step 4 V14 to V17 for
+tables. In Chromium 159, Firefox 159 and WebKit 27.2, with the prototype worker and with web's own:
 
-| Check                                                                                         | Result  |
-| --------------------------------------------------------------------------------------------- | ------- |
-| V1 The viewer draws every page of the PDF on the revision origin                              | Pass    |
-| V2 The page and its worker script carry the policy; a fetch and an image to another site      | Blocked |
-| V2 A fetch to the console's origin, and reads of the console's address and its `localStorage` | Blocked |
-| V3 A viewer address opened in its own tab                                                     | 404     |
-| V4 A manifest path under `/__ac/viewer/`, and a viewer path of an unknown build               | 404     |
-| V5 A revision's own page reporting a viewer state                                             | Ignored |
-| V6 A file the viewer cannot read                                                              | Failed  |
-| V7 The DOCX viewer lays the document out as pages, no wider than the frame                    | Pass    |
-| V8 A DOCX with a `javascript:` link, a link elsewhere, an HTML part, a remote image and VML   | Inert   |
-| V9 A DOCX of a few hundred kilobytes that inflates to 256 MB                                  | Failed  |
-| V10 The slide viewer draws a 12-slide deck to the frame's width, later slides as they near    | Pass    |
-| V11 A deck with markup in its text, a shape name and a font, a `javascript:` link, a picture  | Inert   |
-| V12 A deck with no slides                                                                     | Failed  |
-| V13 The slide filter on markup no renderer emits today: scripts, handlers, links, loaders     | Inert   |
+| Check                                                                                            | Result  |
+| ------------------------------------------------------------------------------------------------ | ------- |
+| V1 The viewer draws every page of the PDF on the revision origin                                 | Pass    |
+| V2 The page and its worker script carry the policy; a fetch and an image to another site         | Blocked |
+| V2 A fetch to the console's origin, and reads of the console's address and its `localStorage`    | Blocked |
+| V3 A viewer address opened in its own tab                                                        | 404     |
+| V4 A manifest path under `/__ac/viewer/`, and a viewer path of an unknown build                  | 404     |
+| V5 A revision's own page reporting a viewer state                                                | Ignored |
+| V6 A file the viewer cannot read                                                                 | Failed  |
+| V7 The DOCX viewer lays the document out as pages, no wider than the frame                       | Pass    |
+| V8 A DOCX with a `javascript:` link, a link elsewhere, an HTML part, a remote image and VML      | Inert   |
+| V9 A DOCX of a few hundred kilobytes that inflates to 256 MB                                     | Failed  |
+| V10 The slide viewer draws a 12-slide deck to the frame's width, later slides as they near       | Pass    |
+| V11 A deck with markup in its text, a shape name and a font, a `javascript:` link, a picture     | Inert   |
+| V12 A deck with no slides                                                                        | Failed  |
+| V13 The slide filter on markup no renderer emits today: scripts, handlers, links, loaders        | Inert   |
+| V14 The table viewer draws a workbook's sheets, a merged cell, and says a 6,000-row sheet is cut | Pass    |
+| V15 A workbook and a CSV with markup, formula strings, a `javascript:` link, a whole-sheet range | Text    |
+| V16 A TSV splits on tabs alone                                                                   | Pass    |
+| V17 A workbook that inflates to 256 MB, and one whose header and directory disagree              | Failed  |
 
 In V8 every link is clicked: no script runs, no request leaves the revision origin and the frame stays on the
 viewer page. With the viewer's own handling of links switched off, the same check fails, because the frame
@@ -541,7 +562,7 @@ differ:
 | Subject                 | Decision                                                                                                    |
 | ----------------------- | ----------------------------------------------------------------------------------------------------------- |
 | Where a document parses | On the revision's content origin, with viewer files over the port and a policy on viewer pages (F3, F4, F5) |
-| SheetJS supply          | The vendor's tarball pinned by integrity, with the license scan taught about it (§4.3)                      |
+| SheetJS supply          | The vendor's tarball pinned by integrity; its license ships with the viewer build (§4.3)                    |
 | Limits                  | As written in §5.2 (F13)                                                                                    |
 | Kinds                   | Spreadsheet and slides added, DOCX a document, CSV a spreadsheet, which changes the list filter (§9)        |
 | Other formats           | XLS and ODS preview as tables. DOC, PPT, ODT and ODP are not in this version                                |
@@ -574,6 +595,11 @@ optional `preview` argument of the publish tool. §6 keeps what was learned.
   which is the intended failure. The heap is the open risk: nothing in the viewer can bound what the library
   holds while it parses, and a phone may close the tab before the deadline. Whether to lower the limits of §5.2
   (100 slides and 10 MB stays under 9 seconds and 150 MB here) is the owner's call; no real phone was measured.
+
+- **Tables at the limit, measured in step 4.** In the same setup, a 19.5 MB workbook of 135,000 rows and eight
+  columns is ready in 2.6 seconds, 7.9 with the CPU slowed four times, and holds 78 MB afterwards; a 9.8 MB CSV
+  of 107,000 rows in 0.9 and 2.1 seconds, holding 43 MB. Reading stops one row past the limit, so the cost is
+  inflating the sheet, not building it.
 
 - **The files agents will really publish.** python-docx, python-pptx and openpyxl output was not in the corpus;
   it joins the fixtures in the step that adds each viewer.

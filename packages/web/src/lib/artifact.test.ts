@@ -56,7 +56,7 @@ describe('artifactKind', () => {
     expect(artifactKind('image/svg+xml', 'chart.svg')).toBe('image')
     expect(artifactKind('application/pdf', 'report.pdf')).toBe('pdf')
     expect(artifactKind('application/json', 'data.json')).toBe('code')
-    expect(artifactKind('text/csv; charset=utf-8', 'data.csv')).toBe('code')
+    expect(artifactKind('text/x-python', 'job.py')).toBe('code')
     expect(artifactKind('application/vnd.api+json', 'x')).toBe('code')
     expect(artifactKind('application/vnd.ms-powerpoint', 'deck.ppt')).toBe('other')
   })
@@ -77,6 +77,24 @@ describe('artifactKind', () => {
     expect(officeFormat('application/msword', 'report.doc')).toBeNull()
     expect(officeFormat('application/vnd.ms-powerpoint', 'deck.ppt')).toBeNull()
     expect(officeFormat('text/markdown', 'notes.md')).toBeNull()
+  })
+
+  it.each([
+    ['application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'book', 'xlsx'],
+    ['application/octet-stream', 'Book.XLSX', 'xlsx'],
+    ['application/vnd.ms-excel', 'book.xls', 'xls'],
+    ['application/octet-stream', 'book.ods', 'ods'],
+    ['text/csv; charset=utf-8', 'data', 'csv'],
+    ['application/octet-stream', 'data.csv', 'csv'],
+    ['text/tab-separated-values', 'data.tsv', 'tsv']
+  ])('opens %s at %s as a spreadsheet', (mediaType, path, format) => {
+    expect(officeFormat(mediaType, path)).toBe(format)
+    expect(artifactKind(mediaType, path)).toBe('spreadsheet')
+  })
+
+  it('leaves a delimited name under a text type as source', () => {
+    expect(artifactKind('text/plain', 'data.csv')).toBe('code')
+    expect(officeFormat('application/json', 'data.csv')).toBeNull()
   })
 })
 

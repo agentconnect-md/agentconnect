@@ -254,8 +254,8 @@ as `/assets/app.js` resolve inside the revision, and no build setting is require
 Non-HTML entries render in the console from bytes it fetched (§9): images from typed `blob:`
 URLs, PDF likewise where the browser has a PDF viewer of its own, SVG from a `data:` URL,
 Markdown and source as text. An HTML entry, single file or site, runs on the **content
-domain**. So does a PDF on the phone layout or in a browser without a PDF viewer, and a DOCX
-or PPTX everywhere: the console's own viewer page draws it there
+domain**. So does a PDF on the phone layout or in a browser without a PDF viewer, and a DOCX,
+a PPTX, a workbook or a delimited file everywhere: the console's own viewer page draws it there
 ([artifact-file-preview.md](artifact-file-preview.md) §7).
 
 **The content domain.** A wildcard domain on a registrable domain of its own, for example
@@ -742,22 +742,25 @@ of scope.
 The entry file's type decides how a revision opens. The first version uses only the
 browser and components the console already has:
 
-| Entry                          | Opens as                     | With                                                                                       |
-| ------------------------------ | ---------------------------- | ------------------------------------------------------------------------------------------ |
-| HTML (single or multi-file)    | A running page               | The content domain (§5.5)                                                                  |
-| Markdown                       | A rendered document          | The console's existing Markdown component                                                  |
-| Image, SVG                     | An image                     | `<img>` (SVG loaded as an image runs no script)                                            |
-| PDF                            | An embedded document         | The browser's PDF viewer on a desktop that has one; pdf.js on the content domain elsewhere |
-| DOCX                           | An approximate document      | docx-preview on the content domain, under a notice that it is approximate                  |
-| PPTX                           | Approximate slides           | `@jvmr/pptx-to-html` on the content domain, sanitized, under the same notice               |
-| Code, plain text, JSON, CSV    | Highlighted source           | The console's existing highlighter                                                         |
-| Anything else (XLSX, archives) | Name and size, with download | Nothing                                                                                    |
+| Entry                       | Opens as                     | With                                                                                       |
+| --------------------------- | ---------------------------- | ------------------------------------------------------------------------------------------ |
+| HTML (single or multi-file) | A running page               | The content domain (§5.5)                                                                  |
+| Markdown                    | A rendered document          | The console's existing Markdown component                                                  |
+| Image, SVG                  | An image                     | `<img>` (SVG loaded as an image runs no script)                                            |
+| PDF                         | An embedded document         | The browser's PDF viewer on a desktop that has one; pdf.js on the content domain elsewhere |
+| DOCX                        | An approximate document      | docx-preview on the content domain, under a notice that it is approximate                  |
+| PPTX                        | Approximate slides           | `@jvmr/pptx-to-html` on the content domain, sanitized, under the same notice               |
+| XLSX, XLS, ODS              | A read-only table            | SheetJS on the content domain, one tab a sheet                                             |
+| CSV, TSV                    | A table, or its source       | The same table, with a switch to highlighted source                                        |
+| Code, plain text, JSON      | Highlighted source           | The console's existing highlighter                                                         |
+| Anything else (archives)    | Name and size, with download | Nothing                                                                                    |
 
-- **A DOCX or a PPTX opens in a viewer of the console's own**, on the content domain. A DOCX
-  counts as a document and a PPTX as slides in the Artifacts page's type filter. The preview
-  is approximate and says so, with Download beside it
-  ([artifact-file-preview.md](artifact-file-preview.md) §4.2, §4.4, §5.1). Workbooks have no
-  viewer yet: an agent publishes the original either way, and no conversion is asked of it.
+- **Office and delimited files open in viewers of the console's own**, on the content domain.
+  A DOCX counts as a document, a PPTX as slides, and a workbook, CSV or TSV as a spreadsheet
+  in the Artifacts page's type filter. A DOCX or PPTX preview is approximate and says so, with
+  Download beside it; a table shows values, number formats, merged cells and fills, and says
+  when it shows only part of a sheet ([artifact-file-preview.md](artifact-file-preview.md) §4,
+  §5.1). An agent publishes the original, and no conversion is asked of it.
 - **Local images a Markdown entry references** are loaded from the revision's files and shown
   from `blob:` URLs (`data:` for SVG).
 - **Mobile** is mobile web reading: full-screen view and download. Some mobile browsers do
@@ -894,18 +897,18 @@ keeps its composer:
 
 ### 11.6 Screens and states for design
 
-| Screen                  | Where                                               | States                                                                                                                                           |
-| ----------------------- | --------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Artifact card           | The main conversation; a task thread in the dock    | Latest; newer revision available; deleted; no access; icons for page, document, slides, image, PDF, code and other file; phone width             |
-| Artifacts tab list      | The right dock                                      | With content; empty; link to the Artifacts page                                                                                                  |
-| Viewer in the dock      | The right dock                                      | Header and info line; revision menu open; More menu; how the actions collapse at the dock's 380px minimum                                        |
-| Viewer in the left pane | The left pane, task thread kept in the dock         | As above, wide                                                                                                                                   |
-| Viewer body             | Both of the above and the standalone page           | Page (sandboxed frame); Markdown; image; PDF; DOCX and PPTX under their notice; source; download-only file; loading; failed to load              |
-| Viewer notices          | As above                                            | "Updated to vN"; viewing an older revision with a newer one available; zipping a multi-file download                                             |
-| Standalone page         | An agent's link, Full screen, phone, Artifacts page | Desktop and phone; no access; revision aged out so the latest opened; deleted                                                                    |
-| Share dialog            | The viewer; the Artifacts page                      | Latest or revision link; switching the audience; copying; turning off and on; other and older links; not allowed to go `public`; the notices     |
-| Share page              | `public` and `org` links                            | Artifact, title and download; the user-generated-content banner with the source organization; revoked link; an `org` link opened by a non-member |
-| Artifacts page          | The console's main navigation                       | List and filters; empty; row actions; delete confirmation stating it is final; phone                                                             |
+| Screen                  | Where                                               | States                                                                                                                                                                               |
+| ----------------------- | --------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Artifact card           | The main conversation; a task thread in the dock    | Latest; newer revision available; deleted; no access; icons for page, document, slides, spreadsheet, image, PDF, code and other file; phone width                                    |
+| Artifacts tab list      | The right dock                                      | With content; empty; link to the Artifacts page                                                                                                                                      |
+| Viewer in the dock      | The right dock                                      | Header and info line; revision menu open; More menu; how the actions collapse at the dock's 380px minimum                                                                            |
+| Viewer in the left pane | The left pane, task thread kept in the dock         | As above, wide                                                                                                                                                                       |
+| Viewer body             | Both of the above and the standalone page           | Page (sandboxed frame); Markdown; image; PDF; DOCX and PPTX under their notice; a table, with the source switch for CSV and TSV; source; download-only file; loading; failed to load |
+| Viewer notices          | As above                                            | "Updated to vN"; viewing an older revision with a newer one available; zipping a multi-file download                                                                                 |
+| Standalone page         | An agent's link, Full screen, phone, Artifacts page | Desktop and phone; no access; revision aged out so the latest opened; deleted                                                                                                        |
+| Share dialog            | The viewer; the Artifacts page                      | Latest or revision link; switching the audience; copying; turning off and on; other and older links; not allowed to go `public`; the notices                                         |
+| Share page              | `public` and `org` links                            | Artifact, title and download; the user-generated-content banner with the source organization; revoked link; an `org` link opened by a non-member                                     |
+| Artifacts page          | The console's main navigation                       | List and filters; empty; row actions; delete confirmation stating it is final; phone                                                                                                 |
 
 ### 11.7 Editing with the agent
 
@@ -1026,13 +1029,16 @@ got the artifact from the console's worker in Chromium and Firefox until the wor
 Both modes end with the hostile-artifact checks H1–H11: revision 1 carries a site that tries every
 escape §5.5 withholds, and each attempt must fail. In `--web` mode the port checks (H8, H9, H11) test
 the viewer's port server, and H7 requires web's console to refuse framing. The viewer checks
-V1–V13 follow: the PDF viewer draws every page on the revision origin, a viewer page and its
+V1–V17 follow: the PDF viewer draws every page on the revision origin, a viewer page and its
 worker script carry the viewer policy and reach no other origin, a viewer address in its own tab
 is a 404, no revision file stands in for a viewer file, a revision's own page cannot report a
 viewer state, an unreadable file reports failed, the DOCX viewer lays a document out as pages,
 a hostile DOCX runs nothing and reaches nothing, one that inflates past its limit reports
 failed, the slide viewer draws a deck slide by slide, a hostile deck is inert, an empty deck
-reports failed, and the slide filter leaves nothing live in markup built to get past it.
+reports failed, the slide filter leaves nothing live in markup built to get past it, the
+table viewer draws a workbook's sheets and says when one is cut, a hostile workbook and CSV
+show as text, a TSV splits on tabs, and a workbook that inflates past its limit or disagrees
+with itself reports failed.
 `.oss-scanner/threat_model.md` lists the checks with the invariants they attack.
 
 These are Playwright 1.65.1's builds. Playwright turns Chromium's storage partitioning off

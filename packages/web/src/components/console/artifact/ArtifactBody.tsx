@@ -14,6 +14,7 @@ import {
   onPhoneLayout,
   pdfOpensInBrowserViewer,
   PREVIEW_MAX_BYTES,
+  previewHasSource,
   previewIsApproximate,
   previewKind,
   type PreviewKind
@@ -175,8 +176,9 @@ export function ArtifactBody({
   // PDF keeps the browser's viewer on a desktop that has one and opens in pdf.js everywhere else (artifact-file-preview.md F6).
   const inBrowser = preview === 'pdf' && pdfOpensInBrowserViewer(phone, browserShowsPdf())
   const framed: PreviewKind | null = contentDomain === undefined || inBrowser ? null : preview
-  // An Office file draws only in its viewer, so without a content domain it is a file to download.
-  const unshown = kind === 'other' || (preview !== null && preview !== 'pdf' && framed === null)
+  // An Office file draws only in its viewer, so without a content domain it is a file to download; a delimited one is still text.
+  const needsViewer = preview !== null && preview !== 'pdf' && !previewHasSource(preview)
+  const unshown = kind === 'other' || (needsViewer && framed === null)
   const loaded = useEntryBlob(files, unshown || site || framed ? undefined : entry)
 
   if (unshown || !entry)
@@ -215,6 +217,19 @@ export function ArtifactBody({
     )
     if (entry.bytes > PREVIEW_MAX_BYTES[framed])
       return unpreviewed(t('previewTooLarge', { limit: formatFileSize(PREVIEW_MAX_BYTES[framed]) }))
+    if (previewHasSource(framed))
+      return (
+        <ArtifactDelimited
+          key={`${artifactId}:${revision.number}`}
+          artifactId={artifactId}
+          revision={revision}
+          title={title}
+          domain={contentDomain}
+          kind={framed}
+          fileUrl={files}
+          entry={entry}
+        />
+      )
     return (
       <ArtifactPreview
         key={`${artifactId}:${revision.number}`}
@@ -298,6 +313,88 @@ function ArtifactPdf({ blob, title, download }: { blob: Blob; title: string; dow
       </ArtifactBodyNotice>
     </object>
   )
+}
+
+/** A delimited file as a table in its viewer, with a switch to the text it is; the text also stands in when the table cannot be drawn. */
+function ArtifactDelimited({
+  artifactId,
+  revision,
+  title,
+  domain,
+  kind,
+  fileUrl,
+  entry
+}: {
+  artifactId: string
+  revision: ArtifactBodyRevision
+  title: string
+  domain: string
+  kind: 'csv' | 'tsv'
+  fileUrl: ArtifactFileUrl
+  entry: ArtifactManifestFile
+}) {
+  const t = useTranslations('Artifacts.viewer')
+  const [view, setView] = useState<'table' | 'source'>('table')
+  const source = <ArtifactSourceFile fileUrl={fileUrl} entry={entry} />
+  const bar = (
+    <div
+      data-artifact-view-switch=""
+      className="flex flex-none items-center border-b border-(--border-subtle) bg-(--surface-sunken) px-3 py-[6px]"
+    >
+      <div className="pillbar" role="radiogroup" aria-label={t('viewAs')}>
+        {(['table', 'source'] as const).map((value) => (
+          <button
+            key={value}
+            type="button"
+            role="radio"
+            aria-checked={view === value}
+            className={view === value ? 'pill on' : 'pill'}
+            onClick={() => setView(value)}
+          >
+            {t(value === 'table' ? 'viewTable' : 'viewSource')}
+          </button>
+        ))}
+      </div>
+    </div>
+  )
+  if (view === 'source')
+    return (
+      <>
+        {bar}
+        {source}
+      </>
+    )
+  return (
+    <ArtifactPreview
+      artifactId={artifactId}
+      revision={revision}
+      title={title}
+      domain={domain}
+      kind={kind}
+      fileUrl={fileUrl}
+      notice={bar}
+      fallback={source}
+    />
+  )
+}
+
+/** An entry's text as source, fetched when it is asked for. */
+function ArtifactSourceFile({ fileUrl, entry }: { fileUrl: ArtifactFileUrl; entry: ArtifactManifestFile }) {
+  const t = useTranslations('Artifacts.viewer')
+  const loaded = useEntryBlob(fileUrl, entry)
+  if (loaded.status === 'loading')
+    return (
+      <div className="flex flex-1 items-center justify-center py-12" aria-busy="true">
+        <Spinner size={30} />
+      </div>
+    )
+  if (loaded.status === 'failed')
+    return (
+      <ArtifactBodyNotice icon="triangle-exclamation-point" tone="error">
+        {t('loadFailed')}
+      </ArtifactBodyNotice>
+    )
+  return <ArtifactSource blob={loaded.blob} name={entry.path} />
 }
 
 /** The browser's viewer for an entry whose bytes are not fetched yet: what pdf.js falls back to where the browser has one. */

@@ -28,6 +28,7 @@ Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
 const ID = '0b6d1d55-5f43-4c8e-9a51-2f0a8f5b1c3d'
 const DOCX = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
 const PPTX = 'application/vnd.openxmlformats-officedocument.presentationml.presentation'
+const XLSX = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
 
 function revisionOf(entry: string, files: Record<string, [string, string]>): ArtifactRevisionDto {
   const manifest: ArtifactManifestFile[] = Object.entries(files).map(([path, [mediaType, body]]) => ({
@@ -300,6 +301,63 @@ describe('ArtifactBody', () => {
     })
     await settle()
     expect(container.textContent).toContain('Over the 30.0 MB preview limit')
+    expect(container.querySelector('iframe')).toBeNull()
+    expect(bytes.fetch).not.toHaveBeenCalled()
+  })
+
+  it('opens a workbook in the viewer frame with no approximate notice', async () => {
+    browser()
+    await renderBody('book.xlsx', { 'book.xlsx': [XLSX, 'PK'] }, 'example-usercontent.net')
+    expect(container.querySelector('iframe')).not.toBeNull()
+    expect(container.querySelector('[data-artifact-approximate]')).toBeNull()
+    expect(container.querySelector('[data-artifact-view-switch]')).toBeNull()
+    expect(bytes.fetch).not.toHaveBeenCalled()
+  })
+
+  it('opens a CSV as a table with a switch to its source', async () => {
+    browser()
+    await renderBody('data.csv', { 'data.csv': ['text/csv', 'a,b\n1,2'] }, 'example-usercontent.net')
+    expect(container.querySelector('iframe')).not.toBeNull()
+    const [table, source] = [
+      ...container.querySelectorAll<HTMLButtonElement>('[data-artifact-view-switch] [role="radio"]')
+    ]
+    expect([table!.textContent, table!.getAttribute('aria-checked')]).toEqual(['Table', 'true'])
+    expect(bytes.fetch).not.toHaveBeenCalled()
+    await act(async () => source!.click())
+    await settle()
+    expect(container.querySelector('iframe')).toBeNull()
+    expect(container.querySelector('pre.hljs code')!.textContent).toBe('a,b\n1,2')
+    expect(container.querySelector('[data-artifact-view-switch] [aria-checked="true"]')!.textContent).toBe('Source')
+    await act(async () =>
+      container.querySelector<HTMLButtonElement>('[data-artifact-view-switch] [role="radio"]')!.click()
+    )
+    expect(container.querySelector('iframe')).not.toBeNull()
+  })
+
+  it('shows a CSV as source where no content domain can draw the table, and a workbook as a download', async () => {
+    await renderBody('data.csv', { 'data.csv': ['text/csv', 'a,b\n1,2'] })
+    expect(container.querySelector('pre.hljs code')!.textContent).toBe('a,b\n1,2')
+    expect(container.querySelector('[data-artifact-view-switch]')).toBeNull()
+    await renderBody('book.xlsx', { 'book.xlsx': [XLSX, 'PK'] })
+    expect(container.textContent).toContain('No preview')
+  })
+
+  it('offers Download, and parses nothing, for a CSV past its limit', async () => {
+    const revision = revisionOf('data.csv', { 'data.csv': ['text/csv', 'a,b'] })
+    revision.manifest.files[0]!.bytes = 10 * 1024 * 1024 + 1
+    await act(async () => {
+      root.render(
+        <ArtifactBody
+          artifactId={ID}
+          revision={revision}
+          title="Data"
+          download={<button type="button">Download</button>}
+          contentDomain="example-usercontent.net"
+        />
+      )
+    })
+    await settle()
+    expect(container.textContent).toContain('Over the 10.0 MB preview limit')
     expect(container.querySelector('iframe')).toBeNull()
     expect(bytes.fetch).not.toHaveBeenCalled()
   })

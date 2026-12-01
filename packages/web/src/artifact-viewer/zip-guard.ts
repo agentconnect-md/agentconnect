@@ -58,7 +58,12 @@ export function readZipEntries(bytes: Uint8Array): ZipEntry[] | null {
     // The name is the local header's, which is where JSZip takes an ordinary entry's name from.
     if (offset + 30 > bytes.byteLength || view.getUint32(offset, true) !== LOCAL_ENTRY) return null
     const name = names.decode(bytes.subarray(offset + 30, offset + 30 + view.getUint16(offset + 26, true)))
-    entries.push({ name, method: view.getUint16(at + 10, true), compressedSize, offset })
+    const method = view.getUint16(at + 10, true)
+    // One parser takes the method and size from the directory and another from the local header, so the two must agree.
+    if (view.getUint16(offset + 8, true) !== method) return null
+    const sizedLater = (view.getUint16(offset + 6, true) & 0x08) !== 0
+    if (!sizedLater && view.getUint32(offset + 18, true) !== compressedSize) return null
+    entries.push({ name, method, compressedSize, offset })
     at += 46 + view.getUint16(at + 28, true) + view.getUint16(at + 30, true) + view.getUint16(at + 32, true)
   }
   // The records found by signature must be the ones the end record counts, or a parser would read more than was measured.

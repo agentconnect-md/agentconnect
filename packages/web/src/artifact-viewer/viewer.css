@@ -54,3 +54,117 @@ body {
 .pptx-slide > .slide {
   isolation: isolate;
 }
+
+/* The table viewer fills the frame and scrolls inside it, so its headers can stick. */
+.sheet-view {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  background: #fff;
+}
+
+.sheet-tabs {
+  display: flex;
+  flex: none;
+  gap: 2px;
+  overflow-x: auto;
+  padding: 4px 6px 0;
+  border-bottom: 1px solid #d5d9df;
+  background: #f3f4f6;
+}
+
+.sheet-tabs button {
+  flex: none;
+  max-width: 220px;
+  overflow: hidden;
+  padding: 5px 12px;
+  border: 1px solid transparent;
+  border-bottom: 0;
+  border-radius: 6px 6px 0 0;
+  background: transparent;
+  color: #4b5563;
+  font: inherit;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.sheet-tabs button[aria-selected='true'] {
+  border-color: #d5d9df;
+  background: #fff;
+  color: #111827;
+  font-weight: 600;
+}
+
+.sheet-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+
+.sheet-notice,
+.sheet-empty {
+  position: sticky;
+  left: 0;
+  margin: 0;
+  padding: 6px 10px;
+  color: #4b5563;
+}
+
+.sheet-notice {
+  border-bottom: 1px solid #e5e7eb;
+  background: #fffbeb;
+}
+
+.sheet-table {
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.sheet-table th,
+.sheet-table td {
+  box-sizing: border-box;
+  max-width: 420px;
+  overflow: hidden;
+  padding: 3px 8px;
+  border-right: 1px solid #e5e7eb;
+  border-bottom: 1px solid #e5e7eb;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sheet-table td {
+  height: 22px;
+  background: #fff;
+}
+
+.sheet-table th {
+  background: #f3f4f6;
+  color: #6b7280;
+  font-weight: 500;
+  text-align: center;
+}
+
+.sheet-table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+}
+
+.sheet-table tbody th {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  min-width: 40px;
+}
+
+.sheet-table thead th:first-child {
+  left: 0;
+  z-index: 3;
+}
+
+.sheet-more {
+  height: 1px;
+}

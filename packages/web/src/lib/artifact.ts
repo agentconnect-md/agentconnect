@@ -247,7 +247,7 @@ export function isArtifactId(value: string): boolean {
 }
 
 /** How an entry opens (artifacts.md §9), which also picks the card's icon. */
-export type ArtifactKind = 'page' | 'document' | 'slides' | 'image' | 'pdf' | 'code' | 'other'
+export type ArtifactKind = 'page' | 'document' | 'slides' | 'spreadsheet' | 'image' | 'pdf' | 'code' | 'other'
 
 const TEXT_TYPES = new Set([
   'application/json',
@@ -264,10 +264,15 @@ const TEXT_TYPES = new Set([
   'application/x-ndjson'
 ])
 const MARKDOWN_RE = /\.(md|markdown)$/i
-/** The Office formats a viewer opens, by media type and by the extension that decides under a generic type. */
+/** The document, deck and table formats a viewer opens, by media type and by the extension that decides under a generic type. */
 const OFFICE_FORMATS = {
   docx: ['application/vnd.openxmlformats-officedocument.wordprocessingml.document', /\.docx$/i],
-  pptx: ['application/vnd.openxmlformats-officedocument.presentationml.presentation', /\.pptx$/i]
+  pptx: ['application/vnd.openxmlformats-officedocument.presentationml.presentation', /\.pptx$/i],
+  xlsx: ['application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', /\.xlsx$/i],
+  xls: ['application/vnd.ms-excel', /\.xls$/i],
+  ods: ['application/vnd.oasis.opendocument.spreadsheet', /\.ods$/i],
+  csv: ['text/csv', /\.csv$/i],
+  tsv: ['text/tab-separated-values', /\.tsv$/i]
 } as const
 export type OfficeFormat = keyof typeof OFFICE_FORMATS
 
@@ -276,7 +281,7 @@ const bareType = (mediaType: string): string => mediaType.toLowerCase().split(';
 /** The types a publisher gives a file it does not know, where the name decides. */
 const GENERIC_TYPES = new Set(['', 'application/octet-stream', 'application/zip'])
 
-/** Which Office format an entry is, by its media type or, under a generic one, its name; null for any other file. */
+/** Which of those formats an entry is, by its media type or, under a generic one, its name; null for any other file. */
 export function officeFormat(mediaType: string, path: string): OfficeFormat | null {
   const type = bareType(mediaType)
   const generic = GENERIC_TYPES.has(type)
@@ -287,7 +292,15 @@ export function officeFormat(mediaType: string, path: string): OfficeFormat | nu
   return null
 }
 
-const OFFICE_KIND: Record<OfficeFormat, ArtifactKind> = { docx: 'document', pptx: 'slides' }
+const OFFICE_KIND: Record<OfficeFormat, ArtifactKind> = {
+  docx: 'document',
+  pptx: 'slides',
+  xlsx: 'spreadsheet',
+  xls: 'spreadsheet',
+  ods: 'spreadsheet',
+  csv: 'spreadsheet',
+  tsv: 'spreadsheet'
+}
 
 export function artifactKind(mediaType: string, path: string): ArtifactKind {
   const type = bareType(mediaType)
@@ -305,6 +318,7 @@ export const ARTIFACT_KIND_ICON: Record<ArtifactKind, string> = {
   page: 'app-window',
   document: 'file-text',
   slides: 'presentation',
+  spreadsheet: 'sheet',
   image: 'image',
   pdf: 'book-open',
   code: 'file-code',

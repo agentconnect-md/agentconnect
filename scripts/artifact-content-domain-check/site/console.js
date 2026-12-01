@@ -208,10 +208,113 @@ function hostilePptx(evil) {
   })
 }
 
+const SML = 'xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"'
+const cellRef = (row, col) => `${String.fromCharCode(65 + col)}${row + 1}`
+// One row of a sheet: a number stays a number, anything else is an inline string, written as given.
+const sheetRow = (row, values) =>
+  `<row r="${row + 1}">${values
+    .map((value, col) =>
+      typeof value === 'number'
+        ? `<c r="${cellRef(row, col)}"><v>${value}</v></c>`
+        : `<c r="${cellRef(row, col)}" t="inlineStr"><is><t>${value}</t></is></c>`
+    )
+    .join('')}</row>`
+
+// A workbook of `sheets`, each a name with the XML of its sheet part.
+function xlsx(sheets, extra = {}) {
+  const names = Object.keys(sheets)
+  const parts = {
+    '[Content_Types].xml':
+      '<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">' +
+      '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/>' +
+      '<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>' +
+      names
+        .map(
+          (_, index) =>
+            `<Override PartName="/xl/worksheets/sheet${index + 1}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`
+        )
+        .join('') +
+      '</Types>',
+    '_rels/.rels': `<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="${REL}/officeDocument" Target="xl/workbook.xml"/></Relationships>`,
+    'xl/workbook.xml': `<?xml version="1.0" encoding="UTF-8"?><workbook ${SML} ${R}><sheets>${names
+      .map((name, index) => `<sheet name="${name}" sheetId="${index + 1}" r:id="rId${index + 1}"/>`)
+      .join('')}</sheets></workbook>`,
+    'xl/_rels/workbook.xml.rels': `<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${names
+      .map(
+        (_, index) =>
+          `<Relationship Id="rId${index + 1}" Type="${REL}/worksheet" Target="worksheets/sheet${index + 1}.xml"/>`
+      )
+      .join('')}</Relationships>`
+  }
+  names.forEach((name, index) => {
+    parts[`xl/worksheets/sheet${index + 1}.xml`] = sheets[name]
+  })
+  return zip({ ...parts, ...extra })
+}
+
+const sheetXml = (rows, { dimension = '', after = '' } = {}) =>
+  `<?xml version="1.0" encoding="UTF-8"?><worksheet ${SML} ${R}>${dimension}<sheetData>${rows.join('')}</sheetData>${after}</worksheet>`
+
+// A summary sheet with a merged title, and a sheet longer than the viewer shows.
+const reportXlsx = () =>
+  xlsx({
+    Summary: sheetXml(
+      [sheetRow(0, ['Table check']), sheetRow(1, ['Segment', 'Revenue']), sheetRow(2, ['Enterprise', 4200])],
+      {
+        after: '<mergeCells count="1"><mergeCell ref="A1:B1"/></mergeCells>'
+      }
+    ),
+    Big: sheetXml(
+      Array.from({ length: 6000 }, (_, row) => sheetRow(row, [row + 1, `row ${row + 1}`])),
+      {
+        dimension: '<dimension ref="A1:B6000"/>'
+      }
+    )
+  })
+
+const MARKUP = '&lt;img src=x onerror="window.__sheetRan=1"&gt;&lt;script&gt;window.__sheetRan=2&lt;/script&gt;'
+
+// Markup in cells and in a sheet's name, a link that would run a script, and a range that claims every cell there is.
+const hostileXlsx = (evil) =>
+  xlsx(
+    {
+      '&lt;b onclick=&quot;window.__sheetRan=3&quot;&gt;tab&lt;/b&gt;': sheetXml(
+        [sheetRow(0, ['Hostile sheet', MARKUP]), sheetRow(1, [`=HYPERLINK(&quot;${evil}/formula&quot;)`, 7])],
+        {
+          dimension: '<dimension ref="A1:XFD1048576"/>',
+          after: '<hyperlinks><hyperlink ref="A1" r:id="rId1"/></hyperlinks>'
+        }
+      ),
+      Second: sheetXml([sheetRow(0, ['second'])])
+    },
+    {
+      'xl/worksheets/_rels/sheet1.xml.rels': `<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="${REL}/hyperlink" Target="javascript:window.__sheetRan=4" TargetMode="External"/></Relationships>`
+    }
+  )
+
+const hostileCsv = (evil) =>
+  [
+    'name,value',
+    `"=HYPERLINK(""${evil}/csv"",""click"")",=1+1`,
+    '@SUM(1+1),+cmd|calc',
+    '"<img src=x onerror=""window.__sheetRan=5"">",<script>window.__sheetRan=6</script>'
+  ].join('\n')
+
+// The same container with its directory changed to call the first entry stored, where its local header says deflate.
+function mismatched(container) {
+  const out = container.slice()
+  const view = new DataView(out.buffer)
+  let end = out.length - 22
+  while (view.getUint32(end, true) !== 0x06054b50) end -= 1
+  view.setUint16(view.getUint32(end + 16, true) + 10, 0, true)
+  return out
+}
+
 const page = (title, body) => enc(`<!doctype html><meta charset="utf-8"><title>${title}</title><body>${body}</body>`)
 
 const DOCX_TYPE = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
 const PPTX_TYPE = 'application/vnd.openxmlformats-officedocument.presentationml.presentation'
+const XLSX_TYPE = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
 
 const MAIN = {
   entry: '/index.html',
@@ -266,6 +369,10 @@ const MAIN = {
     },
     '/hostile.pptx': { type: PPTX_TYPE, body: hostilePptx(`http://evil.localhost:${location.port}`) },
     '/empty.pptx': { type: PPTX_TYPE, body: pptx([]) },
+    '/book.xlsx': { type: XLSX_TYPE, body: reportXlsx() },
+    '/hostile.xlsx': { type: XLSX_TYPE, body: hostileXlsx(`http://evil.localhost:${location.port}`) },
+    '/hostile.csv': { type: 'text/csv', body: enc(hostileCsv(`http://evil.localhost:${location.port}`)) },
+    '/data.tsv': { type: 'text/tab-separated-values', body: enc('name\tnote\nalpha\tone, two\n') },
     // A manifest path the Control Plane would refuse: it must not stand in for a viewer file.
     '/__ac/viewer/shadow.html': { type: 'text/html', body: page('shadow', '<h1 id="h">shadow</h1>') }
   }
@@ -292,7 +399,16 @@ const contentOrigin = `http://${label}.localhost:${location.port}`
 const MANIFEST = label.endsWith('r2') ? OTHER : MAIN
 // `?view=<file>` opens that manifest file in the console's viewer for its type instead of the site.
 const VIEW = params.get('view')
-const VIEW_KIND = { docx: 'docx', pptx: 'pptx' }[VIEW?.split('.').pop()] ?? 'pdf'
+const VIEW_KINDS = {
+  docx: 'docx',
+  pptx: 'pptx',
+  xlsx: 'workbook',
+  xls: 'workbook',
+  ods: 'workbook',
+  csv: 'csv',
+  tsv: 'tsv'
+}
+const VIEW_KIND = VIEW_KINDS[VIEW?.split('.').pop()] ?? 'pdf'
 let viewerEntry = null
 // Every console tab answers viewer files, since the worker asks whichever tab's port it holds.
 let viewerFiles = null
@@ -334,6 +450,13 @@ async function start() {
   if (MANIFEST === MAIN) {
     const deflated = new Uint8Array(await (await fetch('/fixtures/zeros.deflate')).arrayBuffer())
     MAIN.files['/bomb.docx'] = { type: DOCX_TYPE, body: zip({ 'word/document.xml': { deflated, size: 1024 } }) }
+    const bomb = xlsx({ Sheet1: { deflated, size: 1024 } })
+    MAIN.files['/bomb.xlsx'] = { type: XLSX_TYPE, body: bomb }
+    // The bomb again, with the entry order turned so the sheet comes first and the directory calls it stored.
+    MAIN.files['/mismatch.xlsx'] = {
+      type: XLSX_TYPE,
+      body: mismatched(zip({ 'xl/worksheets/sheet1.xml': { deflated, size: 1024 }, 'xl/workbook.xml': 'x' }))
+    }
   }
   if (VIEW) {
     const build = product ? await product.loadViewerBuild() : (await viewerTable()).build
