@@ -140,7 +140,7 @@ describe('payment method card', () => {
     expect(host.innerHTML).toContain('Your plan is charged to this card')
     expect(host.innerHTML).not.toContain('Never charged on its own')
     await act(async () => button('Replace')!.click())
-    expect(host.innerHTML).toContain('A renewal that is still unpaid is charged to it right away')
+    expect(host.innerHTML).toContain('Any unpaid renewal will be charged right away')
     expect(host.innerHTML).not.toContain("You won't be charged")
   })
 
@@ -175,9 +175,7 @@ describe('payment method card', () => {
     expect(host.querySelector('[data-card-plan-note]')).toBeNull()
     await act(async () => button('Remove')!.click())
     expect(document.querySelector('[role="dialog"]')?.textContent).toContain('Remove this card?')
-    expect(document.querySelector('[role="dialog"]')?.textContent).toContain(
-      'add a card again before you can keep the plan'
-    )
+    expect(document.querySelector('[role="dialog"]')?.textContent).toContain('add a card again before you can keep it')
     await act(async () => inDialog('Cancel')!.click())
     expect(document.querySelector('[role="dialog"]')).toBeNull()
     expect(mocks.removeCard).not.toHaveBeenCalled()
