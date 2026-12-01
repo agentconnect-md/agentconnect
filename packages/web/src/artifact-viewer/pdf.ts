@@ -19,7 +19,7 @@ interface PageSlot {
 
 const asset = (path: string): string => new URL(path, import.meta.url).href
 
-/** Draw `file`, a path of this origin, into `root`; resolves once the first page is on screen. */
+/** Draw `file`, a path of this origin, into `root`; resolves once the first page is on screen and rejects if it cannot be drawn. */
 export async function showPdf(root: HTMLElement, file: string): Promise<void> {
   GlobalWorkerOptions.workerSrc = asset('./pdfjs/pdf.worker.min.mjs')
   const response = await fetch(file)
@@ -107,12 +107,15 @@ export async function showPdf(root: HTMLElement, file: string): Promise<void> {
     try {
       await slot.task.promise
     } catch (error) {
-      // A cancelled render is a page that scrolled away or was redrawn; anything else leaves the page blank.
-      if ((error as { name?: string } | null)?.name !== 'RenderingCancelledException') console.error(error)
+      // A cancelled render is a page that scrolled away or was redrawn; any other failure is the caller's to report.
+      if ((error as { name?: string } | null)?.name !== 'RenderingCancelledException') throw error
     } finally {
       if (slot.canvas === canvas) slot.task = null
     }
   }
+
+  // A later page that fails stays blank and is logged; only the first page decides whether the preview opened.
+  const drawLater = (slot: PageSlot): void => void draw(slot).catch((error: unknown) => console.error(error))
 
   const bySlot = new Map<Element, PageSlot>(slots.map((slot) => [slot.el, slot]))
   const observer = new IntersectionObserver(
@@ -122,7 +125,7 @@ export async function showPdf(root: HTMLElement, file: string): Promise<void> {
         if (!slot) continue
         if (entry.isIntersecting) {
           near.add(slot)
-          void draw(slot)
+          drawLater(slot)
         } else near.delete(slot)
       }
     },
@@ -139,7 +142,7 @@ export async function showPdf(root: HTMLElement, file: string): Promise<void> {
     window.clearTimeout(timer)
     timer = window.setTimeout(() => {
       for (const slot of slots) layout(slot)
-      for (const slot of near) void draw(slot)
+      for (const slot of near) drawLater(slot)
     }, RESIZE_MS)
   }).observe(root)
 }
