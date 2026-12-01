@@ -178,7 +178,9 @@ export const PUBLISH_ARTIFACT_TOOL: ToolDescriptor = {
   name: 'publishArtifact',
   description:
     'Publish a file or a directory as an artifact: a versioned deliverable people open, keep and share from the ' +
-    'AgentConnect console, such as an HTML page, a report, a Markdown document, a chart, a PDF or source. Use it ' +
+    'AgentConnect console, such as an HTML page, a report, a Markdown document, a chart, a PDF, a Word document, a ' +
+    'deck, a spreadsheet or source. Publish the original file as it is: the console previews what it can, an Office ' +
+    'file approximately, and Download always gives the original. Use it ' +
     'when the person should open the result or come back to it later; use shareFile to drop a file into this ' +
     'conversation instead. To change something you published, edit the files and publish again with its ' +
     '`artifactId` and the `baseRevision` your files were built on (the revision you fetched or last published): ' +

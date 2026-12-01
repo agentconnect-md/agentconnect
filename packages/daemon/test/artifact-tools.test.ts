@@ -12,6 +12,7 @@ import {
   fetchArtifact,
   listArtifacts,
   publishArtifact,
+  PUBLISH_ARTIFACT_TOOL,
   shareArtifact,
   shareLinksNotice,
   unshareArtifact,
@@ -1271,6 +1272,14 @@ describe('artifact tool gating', () => {
   it('refuses without a session the CP knows', async () => {
     const h = harness('x', { turn: async () => undefined })
     await expect(listArtifacts(ctx(), {}, h.deps)).rejects.toThrow(/no live turn the control plane knows yet/)
+  })
+
+  it('tells the agent to publish the original file, without steering it to PDF', async () => {
+    const guide = (await getToolGuide(ctx(), { tool: 'publishArtifact' }, {})) as { rules: string[] }
+    const rules = guide.rules.join(' ')
+    expect(rules).toMatch(/Publish the original file as it is: a DOCX, PPTX, XLSX, CSV or PDF/)
+    expect(rules).toMatch(/Download always gives the original/)
+    expect(`${rules} ${PUBLISH_ARTIFACT_TOOL.description}`).not.toMatch(/convert/i)
   })
 
   it('serves a publishArtifact guide that says when the tools are not offered', async () => {

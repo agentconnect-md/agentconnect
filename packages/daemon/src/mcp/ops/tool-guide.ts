@@ -376,8 +376,10 @@ export function artifactGuide(offered: boolean): Record<string, unknown> {
     ...(offered ? {} : { availability: 'Unavailable here: this session is not offered the artifact tools.' }),
     rules: [
       'An artifact is a deliverable people open in the console, come back to, and share: a report, an HTML page, a ' +
-        'Markdown document, a chart, a PDF. shareFile instead drops one file into this conversation. Both may be used ' +
-        'for the same result.',
+        'Markdown document, a chart, a PDF, a Word document, a deck, a spreadsheet. shareFile instead drops one file ' +
+        'into this conversation. Both may be used for the same result.',
+      'Publish the original file as it is: a DOCX, PPTX, XLSX, CSV or PDF. The console previews what it can, an ' +
+        'Office file approximately, and Download always gives the original.',
       'Work in your session outputs (`files:outputs/…`), then publish the file or directory. Nothing is published ' +
         'implicitly, and outputs are cleaned up with the workspace; the published revision is kept.',
       'A new artifact needs `title`. To change it later, publish again with its `artifactId`: each publication is a ' +
