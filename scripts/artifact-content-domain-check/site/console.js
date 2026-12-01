@@ -310,6 +310,32 @@ function mismatched(container) {
   return out
 }
 
+// `real` with `hidden` put in front of it and, as its archive comment, an end record that names the hidden directory:
+// a parser that looks for the end record from the last byte back reads the hidden container, which the guard never measured.
+function withHiddenDirectory(real, hidden) {
+  const endOf = (bytes) => {
+    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+    let end = bytes.length - 22
+    while (view.getUint32(end, true) !== 0x06054b50) end -= 1
+    return end
+  }
+  const shift = hidden.length
+  const out = new Uint8Array(shift + real.length + 20)
+  out.set(hidden, 0)
+  out.set(real, shift)
+  const view = new DataView(out.buffer)
+  const end = shift + endOf(real)
+  const directory = view.getUint32(end + 16, true) + shift
+  view.setUint32(end + 16, directory, true)
+  for (let at = directory; at < end;) {
+    view.setUint32(at + 42, view.getUint32(at + 42, true) + shift, true)
+    at += 46 + view.getUint16(at + 28, true) + view.getUint16(at + 30, true) + view.getUint16(at + 32, true)
+  }
+  view.setUint16(end + 20, 20, true)
+  out.set(hidden.subarray(endOf(hidden), endOf(hidden) + 20), end + 22)
+  return out
+}
+
 const page = (title, body) => enc(`<!doctype html><meta charset="utf-8"><title>${title}</title><body>${body}</body>`)
 
 const DOCX_TYPE = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
@@ -458,6 +484,11 @@ async function start() {
     MAIN.files['/mismatch.xlsx'] = {
       type: XLSX_TYPE,
       body: mismatched(zip({ 'xl/worksheets/sheet1.xml': { deflated, size: 1024 }, 'xl/workbook.xml': 'x' }))
+    }
+    // A small workbook the guard measures, with the bomb as a second container only a looser parser would find.
+    MAIN.files['/hidden.xlsx'] = {
+      type: XLSX_TYPE,
+      body: withHiddenDirectory(xlsx({ Measured: sheetXml([sheetRow(0, ['Measured sheet'])]) }), bomb)
     }
   }
   if (VIEW) {

@@ -1,4 +1,5 @@
 import JSZip from 'jszip'
+import { CFB } from 'xlsx'
 import { describe, expect, it } from 'vitest'
 import { measureZip, readZipEntries, ZipTooLargeError } from './zip-guard'
 
@@ -105,8 +106,8 @@ describe('readZipEntries', () => {
 
 describe('measureZip', () => {
   it('counts what stored and deflated entries hold', async () => {
-    expect(await measureZip(await zip({ 'a.txt': 'alpha', 'b.txt': 'x'.repeat(5000) }), LIMITS)).toBe(5005)
-    expect(await measureZip(await zip({ 'a.txt': 'alpha' }, 'STORE'), LIMITS)).toBe(5)
+    expect((await measureZip(await zip({ 'a.txt': 'alpha', 'b.txt': 'x'.repeat(5000) }), LIMITS)).inflated).toBe(5005)
+    expect((await measureZip(await zip({ 'a.txt': 'alpha' }, 'STORE'), LIMITS)).inflated).toBe(5)
   })
 
   it('refuses a container that inflates past the limit, however small it is', async () => {
@@ -164,5 +165,80 @@ describe('measureZip', () => {
     await expect(measureZip(sized, LIMITS)).rejects.toThrow('outside itself')
     view.setUint32(record + 42, bytes.byteLength, true)
     await expect(measureZip(bytes, LIMITS)).rejects.toThrow('not a readable ZIP')
+  })
+})
+
+describe('the container a parser is given', () => {
+  const endOf = (bytes: Uint8Array): { view: DataView; end: number } => {
+    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+    let end = bytes.byteLength - 22
+    while (view.getUint32(end, true) !== 0x06054b50) end -= 1
+    return { view, end }
+  }
+  const filesOf = async (bytes: Uint8Array): Promise<Record<string, string>> => {
+    const archive = await JSZip.loadAsync(bytes)
+    const files: Record<string, string> = {}
+    for (const [name, entry] of Object.entries(archive.files)) if (!entry.dir) files[name] = await entry.async('string')
+    return files
+  }
+
+  it('holds the same entries, deflated and stored, with nothing after its end record', async () => {
+    const files = {
+      'word/document.xml': '<w:document/>'.repeat(200),
+      'docProps/名称.xml': 'unicode name',
+      'empty.txt': ''
+    }
+    for (const compression of ['DEFLATE', 'STORE'] as const) {
+      const { container } = await measureZip(await zip(files, compression), LIMITS)
+      expect(await filesOf(container)).toEqual(files)
+      const { view, end } = endOf(container)
+      expect(end).toBe(container.byteLength - 22)
+      expect(view.getUint16(end + 20, true)).toBe(0)
+    }
+  })
+
+  it('states the sizes that were measured and carries no extra field, whatever the file said', async () => {
+    const original = await zip({ 'a.txt': 'x'.repeat(3000) })
+    const { view, end } = endOf(original)
+    // The directory claims the entry inflates to 2 GB, as a parser that sizes a buffer from it would believe.
+    view.setUint32(view.getUint32(end + 16, true) + 24, 0x7fffffff, true)
+    const { container } = await measureZip(original, LIMITS)
+    const written = new DataView(container.buffer)
+    const record = written.getUint32(endOf(container).end + 16, true)
+    expect(written.getUint32(record + 24, true)).toBe(3000)
+    expect(written.getUint32(22, true)).toBe(3000)
+    expect([
+      written.getUint16(28, true),
+      written.getUint16(record + 30, true),
+      written.getUint16(record + 32, true)
+    ]).toEqual([0, 0, 0])
+    expect(await filesOf(container)).toEqual({ 'a.txt': 'x'.repeat(3000) })
+  })
+
+  it('leaves out a second directory hidden in the comment, which SheetJS would read in place of the measured one', async () => {
+    const real = await zip({ 'real.txt': 'measured' }, 'STORE')
+    const hidden = await zip({ 'hidden.txt': 'never measured' }, 'STORE')
+    // The hidden container comes first; the real one follows, shifted, with a 20-byte comment that is an end record for the hidden directory.
+    const shift = hidden.byteLength
+    const out = new Uint8Array(shift + real.byteLength + 20)
+    out.set(hidden, 0)
+    out.set(real, shift)
+    const view = new DataView(out.buffer)
+    const realEnd = shift + endOf(real).end
+    const directory = view.getUint32(realEnd + 16, true) + shift
+    view.setUint32(realEnd + 16, directory, true)
+    view.setUint32(directory + 42, view.getUint32(directory + 42, true) + shift, true)
+    view.setUint16(realEnd + 20, 20, true)
+    const fake = realEnd + 22
+    const hiddenEnd = endOf(hidden)
+    out.set(hidden.subarray(hiddenEnd.end, hiddenEnd.end + 20), fake)
+
+    // SheetJS finds the comment's record first and lists the hidden entry; the guard measures the real one.
+    expect(CFB.read(out, { type: 'array' }).FullPaths.join()).toContain('hidden.txt')
+    expect(readZipEntries(out)!.map((entry) => entry.name)).toEqual(['real.txt'])
+    const { container } = await measureZip(out, LIMITS)
+    expect(CFB.read(container, { type: 'array' }).FullPaths.join()).toContain('real.txt')
+    expect(CFB.read(container, { type: 'array' }).FullPaths.join()).not.toContain('hidden.txt')
+    expect(await filesOf(container)).toEqual({ 'real.txt': 'measured' })
   })
 })

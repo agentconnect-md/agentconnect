@@ -13,13 +13,14 @@ export async function showDocx(root: HTMLElement, file: string): Promise<void> {
   const response = await fetch(file)
   if (!response.ok) throw new Error(`the file could not be read (${response.status})`)
   const bytes = new Uint8Array(await response.arrayBuffer())
-  await measureZip(bytes, DOCX_ZIP_LIMITS)
+  // The parser is given the container as it was measured, not the file as it came.
+  const { container } = await measureZip(bytes, DOCX_ZIP_LIMITS)
 
   const styles = document.createElement('div')
   const body = document.createElement('div')
   body.className = 'docx-body'
   root.append(styles, body)
-  await renderAsync(bytes, body, styles, {
+  await renderAsync(container, body, styles, {
     className: 'docx',
     inWrapper: true,
     breakPages: true,

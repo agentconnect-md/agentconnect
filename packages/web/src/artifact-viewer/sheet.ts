@@ -16,7 +16,8 @@ const ZIP_MAGIC = [0x50, 0x4b, 0x03, 0x04]
 const CFB_MAGIC = [0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]
 const startsWith = (bytes: Uint8Array, magic: number[]): boolean => magic.every((byte, at) => bytes[at] === byte)
 
-const TEXT = {
+/** The lines the table viewer writes itself; a console language not listed here reads the English ones. */
+export const SHEET_TEXT = {
   en: {
     rows: (shown: string, total: string) => `Showing the first ${shown} of ${total} rows.`,
     rowsOnly: (shown: string) => `Showing the first ${shown} rows.`,
@@ -32,7 +33,7 @@ const TEXT = {
     empty: '此工作表为空。'
   }
 } as const
-type Lang = keyof typeof TEXT
+type Lang = keyof typeof SHEET_TEXT
 
 /** Parse the bytes as the kind says: a workbook by its container, a delimited file as fields of text. */
 export async function readSheets(bytes: Uint8Array, kind: SheetKind): Promise<WorkBook> {
@@ -44,10 +45,11 @@ export async function readSheets(bytes: Uint8Array, kind: SheetKind): Promise<Wo
     return { SheetNames: ['Sheet1'], Sheets: { Sheet1: { '!data': data } as WorkSheet } }
   }
   // Only the two workbook containers are read; the parser would otherwise guess at HTML and a dozen text formats.
-  if (startsWith(bytes, ZIP_MAGIC)) await measureZip(bytes, WORKBOOK_ZIP_LIMITS)
-  else if (!startsWith(bytes, CFB_MAGIC)) throw new Error('the file is not a workbook')
+  if (!startsWith(bytes, ZIP_MAGIC) && !startsWith(bytes, CFB_MAGIC)) throw new Error('the file is not a workbook')
+  // A ZIP is given to the parser as it was measured, not as it came.
+  const book = startsWith(bytes, ZIP_MAGIC) ? (await measureZip(bytes, WORKBOOK_ZIP_LIMITS)).container : bytes
   // One row past the limit is read, so a sheet that holds more is known to.
-  return read(bytes, {
+  return read(book, {
     type: 'array',
     dense: true,
     sheetRows: SHEET_MAX_ROWS + 1,
@@ -65,7 +67,7 @@ export function visibleSheets(book: WorkBook): string[] {
 }
 
 function notice(model: SheetModel, lang: Lang): string | null {
-  const text = TEXT[lang]
+  const text = SHEET_TEXT[lang]
   const count = (value: number): string => value.toLocaleString(lang)
   const parts: string[] = []
   if (model.totalRows === null) parts.push(text.rowsOnly(count(model.rows)))
@@ -89,7 +91,7 @@ function drawSheet(scroller: HTMLElement, model: SheetModel, lang: Lang): void {
   if (model.rows === 0 || model.cols === 0) {
     const empty = document.createElement('p')
     empty.className = 'sheet-empty'
-    empty.textContent = TEXT[lang].empty
+    empty.textContent = SHEET_TEXT[lang].empty
     scroller.append(empty)
     return
   }

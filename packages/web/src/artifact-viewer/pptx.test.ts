@@ -9,7 +9,7 @@ const purify = vi.hoisted(() => ({ sanitize: vi.fn() }))
 vi.mock('dompurify', () => ({ default: purify }))
 vi.mock('./zip-guard', async (original) => {
   const actual = await original<typeof import('./zip-guard')>()
-  return { ...actual, measureZip: vi.fn(async () => 0) }
+  return { ...actual, measureZip: vi.fn(async (bytes: Uint8Array) => ({ inflated: 0, container: bytes })) }
 })
 
 import { countSlides, MAX_SLIDES, PPTX_ZIP_LIMITS, showPptx, slideNodes } from './pptx'
@@ -93,7 +93,9 @@ describe('showPptx', () => {
       }
     )
     renderer.pptxToHtml.mockReset()
-    vi.mocked(measureZip).mockReset().mockResolvedValue(0)
+    vi.mocked(measureZip)
+      .mockReset()
+      .mockImplementation(async (bytes) => ({ inflated: 0, container: bytes }))
     root = document.createElement('div')
     document.body.append(root)
   })

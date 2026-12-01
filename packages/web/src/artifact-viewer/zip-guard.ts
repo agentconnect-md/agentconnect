@@ -1,4 +1,4 @@
-// What a ZIP container inflates to, measured before a parser holds all of it in memory (artifact-file-preview.md §5.2).
+// What a ZIP container inflates to, measured before a parser holds all of it in memory, and written again so the parser reads only what was measured (artifact-file-preview.md §5.2).
 
 export interface ZipLimits {
   maxEntries: number
@@ -16,11 +16,21 @@ export class ZipTooLargeError extends Error {
 
 export interface ZipEntry {
   name: string
+  /** The name as the local header holds it, and whether the directory marks it UTF-8. */
+  nameBytes: Uint8Array
+  utf8: boolean
   /** 0 is stored, 8 is deflate. */
   method: number
   compressedSize: number
+  crc: number
   /** Where the entry's local header starts. */
   offset: number
+}
+
+/** A measured container: what it inflates to, and the same entries written as a container with one reading. */
+export interface MeasuredZip {
+  inflated: number
+  container: Uint8Array
 }
 
 const END_RECORD = 0x06054b50
@@ -57,13 +67,16 @@ export function readZipEntries(bytes: Uint8Array): ZipEntry[] | null {
     if (compressedSize === 0xffffffff || offset === 0xffffffff) return null
     // The name is the local header's, which is where JSZip takes an ordinary entry's name from.
     if (offset + 30 > bytes.byteLength || view.getUint32(offset, true) !== LOCAL_ENTRY) return null
-    const name = names.decode(bytes.subarray(offset + 30, offset + 30 + view.getUint16(offset + 26, true)))
+    const nameBytes = bytes.subarray(offset + 30, offset + 30 + view.getUint16(offset + 26, true))
+    const name = names.decode(nameBytes)
+    const utf8 = (view.getUint16(at + 8, true) & 0x0800) !== 0
+    const crc = view.getUint32(at + 16, true)
     const method = view.getUint16(at + 10, true)
     // One parser takes the method and size from the directory and another from the local header, so the two must agree.
     if (view.getUint16(offset + 8, true) !== method) return null
     const sizedLater = (view.getUint16(offset + 6, true) & 0x08) !== 0
     if (!sizedLater && view.getUint32(offset + 18, true) !== compressedSize) return null
-    entries.push({ name, method, compressedSize, offset })
+    entries.push({ name, nameBytes, utf8, method, compressedSize, crc, offset })
     at += 46 + view.getUint16(at + 28, true) + view.getUint16(at + 30, true) + view.getUint16(at + 32, true)
   }
   // The records found by signature must be the ones the end record counts, or a parser would read more than was measured.
@@ -101,20 +114,75 @@ async function inflatedSize(data: Uint8Array, budget: number): Promise<number> {
   }
 }
 
-/** Inflate every entry and count: rejects with `ZipTooLargeError` past a limit, and with an error for a container it cannot read. */
-export async function measureZip(bytes: Uint8Array, limits: ZipLimits): Promise<number> {
+/** DOS date 1980-01-01, the earliest a header can state. */
+const NO_DATE = 0x21
+
+/** The measured entries as a container of its own: one directory, no extra fields, no comment, and the sizes that were measured. */
+function writeZip(parts: { entry: ZipEntry; data: Uint8Array; size: number }[]): Uint8Array {
+  let dataBytes = 0
+  let directoryBytes = 0
+  for (const { entry, data } of parts) {
+    dataBytes += 30 + entry.nameBytes.byteLength + data.byteLength
+    directoryBytes += 46 + entry.nameBytes.byteLength
+  }
+  const out = new Uint8Array(dataBytes + directoryBytes + END_RECORD_BYTES)
+  const view = new DataView(out.buffer)
+  /** The fields a local header and a directory record share, written at `at`. */
+  const fields = (at: number, { entry, data, size }: (typeof parts)[number]): void => {
+    view.setUint16(at, 20, true)
+    view.setUint16(at + 2, entry.utf8 ? 0x0800 : 0, true)
+    view.setUint16(at + 4, entry.method, true)
+    view.setUint16(at + 8, NO_DATE, true)
+    view.setUint32(at + 10, entry.crc, true)
+    view.setUint32(at + 14, data.byteLength, true)
+    view.setUint32(at + 18, size, true)
+    view.setUint16(at + 22, entry.nameBytes.byteLength, true)
+  }
+  let at = 0
+  let record = dataBytes
+  for (const part of parts) {
+    const name = part.entry.nameBytes
+    view.setUint32(record, CENTRAL_ENTRY, true)
+    view.setUint16(record + 4, 20, true)
+    fields(record + 6, part)
+    view.setUint32(record + 42, at, true)
+    out.set(name, record + 46)
+    record += 46 + name.byteLength
+    view.setUint32(at, LOCAL_ENTRY, true)
+    fields(at + 4, part)
+    out.set(name, at + 30)
+    out.set(part.data, at + 30 + name.byteLength)
+    at += 30 + name.byteLength + part.data.byteLength
+  }
+  view.setUint32(record, END_RECORD, true)
+  view.setUint16(record + 8, parts.length, true)
+  view.setUint16(record + 10, parts.length, true)
+  view.setUint32(record + 12, directoryBytes, true)
+  view.setUint32(record + 16, dataBytes, true)
+  // A parser looks for the end record from the last byte back; the record's own numbers must not spell a second one.
+  for (let look = record + 1; look <= out.byteLength - 4; look += 1)
+    if (view.getUint32(look, true) === END_RECORD) throw new Error('the container cannot be written with one reading')
+  return out
+}
+
+/** Inflate every entry and count, then write them again as the container a parser is given; rejects with `ZipTooLargeError` past a limit. */
+export async function measureZip(bytes: Uint8Array, limits: ZipLimits): Promise<MeasuredZip> {
   const entries = readZipEntries(bytes)
   if (!entries) throw new Error('the file is not a readable ZIP container')
   if (entries.length > limits.maxEntries) throw new ZipTooLargeError()
   let total = 0
+  const parts: { entry: ZipEntry; data: Uint8Array; size: number }[] = []
   for (const entry of entries) {
     const data = entryData(bytes, entry)
     if (!data) throw new Error('the container names an entry outside itself')
     // The directory's own sizes are not trusted: a stored entry is as long as its bytes, a deflated one as long as it inflates.
-    if (entry.method === 0) total += data.byteLength
-    else if (entry.method === 8) total += await inflatedSize(data, limits.maxBytes - total)
-    else throw new Error(`the container uses compression method ${entry.method}`)
+    let size = data.byteLength
+    if (entry.method === 8) size = await inflatedSize(data, limits.maxBytes - total)
+    else if (entry.method !== 0) throw new Error(`the container uses compression method ${entry.method}`)
+    total += size
     if (total > limits.maxBytes) throw new ZipTooLargeError()
+    parts.push({ entry, data, size })
   }
-  return total
+  // Parsers disagree on where a directory is, which header to believe and what a stated size means; this one leaves them nothing to disagree on.
+  return { inflated: total, container: writeZip(parts) }
 }

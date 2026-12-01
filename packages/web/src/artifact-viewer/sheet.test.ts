@@ -3,7 +3,7 @@ import { DecompressionStream as NodeDecompressionStream } from 'node:stream/web'
 import { utils, write } from 'xlsx'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { SHEET_MAX_ROWS } from './sheet-model'
-import { readSheets, showSheet, visibleSheets } from './sheet'
+import { readSheets, SHEET_TEXT, showSheet, visibleSheets } from './sheet'
 
 function workbook(
   sheets: Record<string, unknown[][]>,
@@ -83,6 +83,14 @@ describe('readSheets', () => {
     const rows = Array.from({ length: SHEET_MAX_ROWS + 300 }, (_, index) => [index])
     const book = await readSheets(workbook({ Big: rows }), 'workbook')
     expect((book.Sheets.Big!['!data'] as unknown[]).length).toBe(SHEET_MAX_ROWS + 1)
+  })
+})
+
+describe('the lines the viewer writes itself', () => {
+  it('has every line in each language the viewer speaks', () => {
+    const [english, ...others] = Object.values(SHEET_TEXT).map((lines) => Object.keys(lines).sort())
+    expect(others.length).toBeGreaterThan(0)
+    for (const keys of others) expect(keys).toEqual(english)
   })
 })
 

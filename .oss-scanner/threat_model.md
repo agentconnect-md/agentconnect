@@ -252,8 +252,8 @@ whatever authorized its trigger, and is meant to run in `microsandbox` or a pool
   worker gives every response under that prefix, worker scripts included, a policy that admits only the
   revision's own origin (`protocol.ts` `VIEWER_POLICY`, `artifact-file-preview.md` §7.3), so a document
   parsed by a viewer (pdf.js, docx-preview, `@jvmr/pptx-to-html`, SheetJS) cannot load or send anything elsewhere; the
-  DOCX, PPTX and workbook viewers also inflate a container against a byte and entry limit before parsing it, accepting
-  only a directory that reads one way (`web/src/artifact-viewer/zip-guard.ts`), and leave no link that
+  DOCX, PPTX and workbook viewers also inflate a container against a byte and entry limit before parsing it and hand
+  the parser a container written from what was measured, never the file as it came (`web/src/artifact-viewer/zip-guard.ts`), and leave no link that
   navigates, no embedded HTML part and no element that loads or submits by itself (`inert.ts`); slide markup
   passes DOMPurify first (`pptx.ts`), and a table is built from cell text alone, a delimited file split
   into fields by the viewer itself with no format guessed (`sheet.ts`, `delimited.ts`); the shim relays a viewer's
@@ -480,7 +480,8 @@ picture is inert; an empty deck reports `failed`; and the slide filter, bundled 
 that runs, navigates or fetches in markup built to get past it. V14–V17 cover tables: a workbook's sheets
 are drawn and a long one says it is cut; a workbook and a CSV carrying markup, formula strings and a
 `javascript:` link show as text; a TSV splits on tabs and a CSV that begins `<table>` stays fields; a workbook that inflates to 256 MB, and one whose
-local header and directory disagree on the method, report `failed` unparsed:
+local header and directory disagree on the method, report `failed` unparsed; and one whose archive comment
+holds a second directory with a 256 MB sheet shows the sheet that was measured:
 
 ```sh
 cd /src/scripts/artifact-content-domain-check && npm install --no-package-lock && npx playwright install

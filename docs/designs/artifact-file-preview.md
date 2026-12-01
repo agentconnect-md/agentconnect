@@ -166,6 +166,10 @@ source also stands in when the table cannot be drawn or no content domain is con
 Fixed versions are published only as tarballs on the vendor's own host; 0.20.3 is the newest there. The
 dependency is therefore that tarball, pinned by its integrity hash in the lockfile. No license scan covers web's
 dependencies today; the tarball's license ships with the viewer build like every bundled package's (§9).
+Three things follow from a URL tarball, and none is solved here: every install that is not filtered to another
+package needs the vendor's host to be reachable; Dependabot does not follow it; and the workspace's minimum
+release age does not apply to it. Until someone owns watching the vendor's releases and advisories, the check
+is part of any change to the viewer packages (§11).
 
 ### 4.4 PPTX
 
@@ -248,15 +252,19 @@ library follows `ppt/presentation.xml`. After the parse it counts the slides the
 spare a reader a heavy file. They are not a security boundary: the same origin already runs a publisher's own
 HTML.
 
-The count holds only if the viewer and the parser read the same entries, and parsers are lenient: JSZip walks
-directory records by their signatures and reads ones that the end record's count leaves out. So the viewer
-accepts a container only when it reads one way: one disk, no ZIP64, a directory that runs from its declared
-offset exactly to the end record, as many records as that record counts, and for every entry a local header
-that agrees with the directory on the compression method and, unless the size follows the data, on the
-compressed size. SheetJS takes the method from the local header where JSZip takes it from the directory, so
-an entry the directory calls stored and its header calls deflated would be counted one way and inflated the
-other. Anything else is a failed
-preview. Documents written by Word, LibreOffice, Apache POI, docx and pptxgenjs all read this way.
+The count holds only if the parser reads the entries that were counted, and parsers are lenient, each in its
+own way. JSZip walks directory records by their signatures and reads ones the end record's count leaves out.
+SheetJS takes an entry's method from its local header where JSZip takes it from the directory, looks for the
+end record from the last byte back, so an archive comment can hold a second one, takes sizes from a ZIP64
+field wherever it finds one, and sizes a buffer from the size an entry states. Matching every parser rule by
+rule does not end, so the viewer does not try. It reads the container its own strict way: one disk, no ZIP64,
+a directory that runs from its declared offset exactly to the end record, as many records as that record
+counts, and local headers that agree with the directory on the method and the compressed size. A container
+that does not read that way is a failed preview. It inflates and counts the entries it read, and then writes
+them again as a container of its own, with one directory, no extra fields, no comment and the sizes it
+measured, and that container is what the parser is given. The parser never sees the file as it came, so it
+can read nothing that was not counted. Documents written by Word, LibreOffice, Apache POI, docx and pptxgenjs
+all pass the strict reading.
 
 ### 5.3 When a preview cannot be shown
 
@@ -391,26 +399,27 @@ revision (artifacts.md §13.1). Step 1 added six viewer checks to it, V1 to V6, 
 in the pdf.js viewer; step 2 added V7 to V9 for DOCX, step 3 V10 to V13 for PPTX and step 4 V14 to V17 for
 tables. In Chromium 159, Firefox 159 and WebKit 27.2, with the prototype worker and with web's own:
 
-| Check                                                                                            | Result  |
-| ------------------------------------------------------------------------------------------------ | ------- |
-| V1 The viewer draws every page of the PDF on the revision origin                                 | Pass    |
-| V2 The page and its worker script carry the policy; a fetch and an image to another site         | Blocked |
-| V2 A fetch to the console's origin, and reads of the console's address and its `localStorage`    | Blocked |
-| V3 A viewer address opened in its own tab                                                        | 404     |
-| V4 A manifest path under `/__ac/viewer/`, and a viewer path of an unknown build                  | 404     |
-| V5 A revision's own page reporting a viewer state                                                | Ignored |
-| V6 A file the viewer cannot read                                                                 | Failed  |
-| V7 The DOCX viewer lays the document out as pages, no wider than the frame                       | Pass    |
-| V8 A DOCX with a `javascript:` link, a link elsewhere, an HTML part, a remote image and VML      | Inert   |
-| V9 A DOCX of a few hundred kilobytes that inflates to 256 MB                                     | Failed  |
-| V10 The slide viewer draws a 12-slide deck to the frame's width, later slides as they near       | Pass    |
-| V11 A deck with markup in its text, a shape name and a font, a `javascript:` link, a picture     | Inert   |
-| V12 A deck with no slides                                                                        | Failed  |
-| V13 The slide filter on markup no renderer emits today: scripts, handlers, links, loaders        | Inert   |
-| V14 The table viewer draws a workbook's sheets, a merged cell, and says a 6,000-row sheet is cut | Pass    |
-| V15 A workbook and a CSV with markup, formula strings, a `javascript:` link, a whole-sheet range | Text    |
-| V16 A TSV splits on tabs alone; a CSV that begins `<table>` or `ID` stays the fields it is       | Pass    |
-| V17 A workbook that inflates to 256 MB, and one whose header and directory disagree              | Failed  |
+| Check                                                                                            | Result                   |
+| ------------------------------------------------------------------------------------------------ | ------------------------ |
+| V1 The viewer draws every page of the PDF on the revision origin                                 | Pass                     |
+| V2 The page and its worker script carry the policy; a fetch and an image to another site         | Blocked                  |
+| V2 A fetch to the console's origin, and reads of the console's address and its `localStorage`    | Blocked                  |
+| V3 A viewer address opened in its own tab                                                        | 404                      |
+| V4 A manifest path under `/__ac/viewer/`, and a viewer path of an unknown build                  | 404                      |
+| V5 A revision's own page reporting a viewer state                                                | Ignored                  |
+| V6 A file the viewer cannot read                                                                 | Failed                   |
+| V7 The DOCX viewer lays the document out as pages, no wider than the frame                       | Pass                     |
+| V8 A DOCX with a `javascript:` link, a link elsewhere, an HTML part, a remote image and VML      | Inert                    |
+| V9 A DOCX of a few hundred kilobytes that inflates to 256 MB                                     | Failed                   |
+| V10 The slide viewer draws a 12-slide deck to the frame's width, later slides as they near       | Pass                     |
+| V11 A deck with markup in its text, a shape name and a font, a `javascript:` link, a picture     | Inert                    |
+| V12 A deck with no slides                                                                        | Failed                   |
+| V13 The slide filter on markup no renderer emits today: scripts, handlers, links, loaders        | Inert                    |
+| V14 The table viewer draws a workbook's sheets, a merged cell, and says a 6,000-row sheet is cut | Pass                     |
+| V15 A workbook and a CSV with markup, formula strings, a `javascript:` link, a whole-sheet range | Text                     |
+| V16 A TSV splits on tabs alone; a CSV that begins `<table>` or `ID` stays the fields it is       | Pass                     |
+| V17 A workbook that inflates to 256 MB, and one whose header and directory disagree              | Failed                   |
+| V17 A workbook with a second directory in its comment, holding a 256 MB sheet                    | Shows the measured sheet |
 
 In V8 every link is clicked: no script runs, no request leaves the revision origin and the frame stays on the
 viewer page. With the viewer's own handling of links switched off, the same check fails, because the frame

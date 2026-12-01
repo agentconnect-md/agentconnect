@@ -1061,10 +1061,16 @@ await step(
 )
 
 await step(
-  'V17 a workbook that inflates past its limit, or whose headers disagree, reports failed unparsed',
+  'V17 a workbook past its limit or at odds with itself fails unparsed, and one with a hidden directory shows only what was measured',
   async () => {
     const bomb = await openViewer('bomb.xlsx')
     const mismatch = await openViewer('mismatch.xlsx')
+    const started = Date.now()
+    const hidden = await openViewer('hidden.xlsx')
+    const took = Date.now() - started
+    const shown = await within(hidden.f.evaluate(() => document.querySelector('.sheet-view')?.textContent ?? '')).catch(
+      () => ''
+    )
     const why = (said, text) => said.find((line) => line.includes(text)) ?? said.at(-1) ?? 'nothing logged'
     const limit = why(bomb.said, 'preview limit')
     const unreadable = why(mismatch.said, 'not a readable ZIP')
@@ -1073,8 +1079,12 @@ await step(
         bomb.state === 'failed' &&
         limit.includes('preview limit') &&
         mismatch.state === 'failed' &&
-        unreadable.includes('not a readable ZIP'),
-      note: `bomb ${bomb.state}: ${limit.slice(0, 70)}; mismatch ${mismatch.state}: ${unreadable.slice(0, 70)}`
+        unreadable.includes('not a readable ZIP') &&
+        // The parser is handed the measured container, so the 256 MB sheet behind the comment is never inflated.
+        hidden.state === 'ready' &&
+        shown.includes('Measured sheet') &&
+        took < 5000,
+      note: `bomb ${bomb.state}: ${limit.slice(0, 60)}; mismatch ${mismatch.state}: ${unreadable.slice(0, 60)}; hidden ${hidden.state} in ${took} ms showing "${shown.slice(0, 40)}"`
     }
   }
 )
