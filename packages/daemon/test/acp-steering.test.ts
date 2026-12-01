@@ -97,9 +97,22 @@ describe('steer admission policy', () => {
 
   it('steers only into a turn answering in the arrival’s own channel (auto-session-mode.md §6.8)', () => {
     const origin = pending({ plan: { sessionKey: 'slack:C1:T1:bot-a', channel: 'C1' } as never })
-    expect(selectSteerTarget([origin], 'slack:C1:T1:bot-a', 3, 'C1')).toBe(origin)
+    expect(selectSteerTarget([origin], 'slack:C1:T1:bot-a', 3, { channel: 'C1' })).toBe(origin)
     // A message in the code channel the task holds waits for its own turn there.
-    expect(selectSteerTarget([origin], 'slack:C1:T1:bot-a', 3, 'C2')).toBeUndefined()
+    expect(selectSteerTarget([origin], 'slack:C1:T1:bot-a', 3, { channel: 'C2' })).toBeUndefined()
+  })
+
+  it('queues a message handed in from another thread, so its answer lands in its own thread (auto-session-mode.md §6.4)', () => {
+    const live = pending({ plan: { sessionKey: 'slack:C1:T1:bot-a', channel: 'C1', thread: 'T1' } as never })
+    expect(selectSteerTarget([live], 'slack:C1:T1:bot-a', 3, { channel: 'C1', thread: 'T1' })).toBe(live)
+    expect(selectSteerTarget([live], 'slack:C1:T1:bot-a', 3, { channel: 'C1', thread: 'T2' })).toBeUndefined()
+    expect(selectSteerTarget([live], 'slack:C1:T1:bot-a', 3, { channel: 'C1', thread: 'T2', replyThread: 'T1' })).toBe(
+      live
+    )
+    // A threadless arrival, or a turn at the root, keeps steering as before.
+    expect(selectSteerTarget([live], 'slack:C1:T1:bot-a', 3, { channel: 'C1' })).toBe(live)
+    const root = pending({ plan: { sessionKey: 'slack:C1:T1:bot-a', channel: 'C1' } as never })
+    expect(selectSteerTarget([root], 'slack:C1:T1:bot-a', 3, { channel: 'C1', thread: 'T2' })).toBe(root)
   })
 
   it('stops steering once the per-turn budget is spent', () => {

@@ -639,7 +639,9 @@ open background tasks of its own, and those may not open more.
 
 A threaded task can hold several threads, one more for each `messageTask` with a `messageId`. A
 message in any of them reaches the task, and the answer goes to the thread it came from (the delivery
-coordinate is unchanged, [channel-session-mode.md](channel-session-mode.md) §3.1). In a room without
+coordinate is unchanged, [channel-session-mode.md](channel-session-mode.md) §3.1). A message that
+arrives while a turn answering another of its threads runs is never steered into that turn, whose
+answer would go only to that other thread; it waits for a turn of its own. In a room without
 threads every handed message adds one, so such a task's list grows with its traffic (§6.10).
 
 ### 6.5 Lifetime
