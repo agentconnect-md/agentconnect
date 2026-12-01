@@ -18,6 +18,21 @@ vi.mock('../src/skills/offline-sandbox.js', async (importOriginal) => ({
   probeOfflineSandboxHost: () => ({ available: false, reason: 'pinned off for this test' })
 }))
 
+// Linux lets a read-only directory be renamed within its parent and macOS does not, so the helper runs under macOS's rule here.
+const fault = vi.hoisted(() => ({ name: '' }))
+vi.mock('node:child_process', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:child_process')>()
+  const preload = new URL('./fixtures/macos-rename-preload.mjs', import.meta.url).href
+  const spawn = ((command: string, args: string[], options: { env?: NodeJS.ProcessEnv }) =>
+    command === process.execPath
+      ? actual.spawn(command, ['--import', preload, ...args], {
+          ...options,
+          env: { ...options.env, AC_TEST_FAULT: fault.name }
+        })
+      : actual.spawn(command, args, options)) as unknown as typeof actual.spawn
+  return { ...actual, spawn }
+})
+
 const BUNDLE = '.claude/skills/doc-skill'
 const SKILL = '---\nname: doc-skill\ndescription: fixture\n---\n'
 const sha256 = (body: string): string => createHash('sha256').update(body).digest('hex')
@@ -51,8 +66,24 @@ describe.skipIf(process.platform === 'win32')('an installed skill bundle is read
   })
 
   afterEach(async () => {
+    fault.name = ''
     await removeTree(root)
   })
+
+  const installV1 = async (): Promise<void> => {
+    await reconcileSkillBundles({
+      ...options,
+      fingerprint: 'v1',
+      candidates: [await candidate(join(root, 'v1'), 'doc:v1', { 'SKILL.md': SKILL, 'references/a.md': 'a1\n' })]
+    })
+  }
+
+  const expectReadOnlyV1 = async (): Promise<void> => {
+    expect(await readFile(join(target, 'references/a.md'), 'utf8')).toBe('a1\n')
+    expect(await mode(target)).toBe(0o500)
+    expect(await mode(join(target, 'references'))).toBe(0o500)
+    expect(await mode(join(target, 'references/a.md'))).toBe(0o400)
+  }
 
   it('publishes without owner-write, so a runtime cannot leave a directory inside it', async () => {
     await reconcileSkillBundles({
@@ -96,5 +127,29 @@ describe.skipIf(process.platform === 'win32')('an installed skill bundle is read
     const removed = await reconcileSkillBundles({ ...options, fingerprint: 'v3', candidates: [] })
     expect(removed.conflicts).toEqual([])
     expect(existsSync(target)).toBe(false)
+  })
+
+  it('restores a replaced bundle read-only when its replacement cannot be published', async () => {
+    await installV1()
+    fault.name = 'write'
+
+    await expect(
+      reconcileSkillBundles({
+        ...options,
+        fingerprint: 'v2',
+        candidates: [await candidate(join(root, 'v2'), 'doc:v2', { 'SKILL.md': SKILL, 'references/a.md': 'a2\n' })]
+      })
+    ).rejects.toThrow('confined skill workspace mutation was refused (EIO)')
+    await expectReadOnlyV1()
+  })
+
+  it('locks the bundle again when it was unlocked for a rename that then failed', async () => {
+    await installV1()
+    fault.name = 'rename'
+
+    await expect(reconcileSkillBundles({ ...options, fingerprint: 'v2', candidates: [] })).rejects.toThrow(
+      'confined skill workspace mutation was refused (EACCES)'
+    )
+    await expectReadOnlyV1()
   })
 })

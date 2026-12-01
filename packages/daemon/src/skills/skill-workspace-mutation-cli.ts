@@ -427,6 +427,7 @@ async function reserve(spec: ReserveSpec): Promise<ReservationAuthority> {
     const current = await fsp.lstat(target, { bigint: true })
     if (!spec.prior || !sameIdentity(identity(current), spec.prior.identity)) fail('refusing to replace unowned skill')
     await inspectOwnedBundle(target, spec.prior)
+    await unlockRootForRename(target, spec.prior.identity)
     await fsp.rename(target, quarantine)
     await syncParent(quarantine)
     const quarantined = await inspectBundle(quarantine, spec.prior)
@@ -533,6 +534,18 @@ async function setBundleReadOnly(root: string, receipt: BundleReceipt): Promise<
   for (const dir of receiptDirectories(root, receipt)) await fsp.chmod(dir, 0o500)
 }
 
+// macOS renames a directory only when that directory itself is writable, so a read-only bundle root gets owner-write back first.
+async function unlockRootForRename(root: string, expected: PathIdentity): Promise<void> {
+  if (process.platform === 'win32') return
+  const handle = await fsp.open(root, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW)
+  try {
+    if (!sameIdentity(identity(await handle.stat({ bigint: true })), expected)) fail('skill changed while unlocking')
+    await handle.chmod(0o700)
+  } finally {
+    await handle.close()
+  }
+}
+
 async function setTreeWritable(root: string): Promise<void> {
   if (process.platform === 'win32') return
   await fsp.chmod(root, 0o700)
@@ -622,6 +635,7 @@ async function apply(spec: ApplySpec): Promise<Record<string, PathIdentity | und
       if (!spec.prior || !sameIdentity(identity(current), spec.prior.identity))
         fail('refusing to replace unowned skill')
       await inspectOwnedBundle(target, spec.prior)
+      await unlockRootForRename(target, spec.prior.identity)
       await fsp.rename(target, quarantine)
       await syncParent(quarantine)
       quarantineIdentity = await inspectBundle(quarantine, spec.prior)
@@ -791,6 +805,7 @@ async function cleanup(spec: CleanupSpec): Promise<void> {
   if (quarantineExists) {
     const found = await inspectBundle(quarantine, spec.expected)
     if (!sameIdentity(found, spec.expected.identity)) fail('cleanup target was replaced')
+    await unlockRootForRename(quarantine, spec.expected.identity)
     await fsp.rename(quarantine, tombstone)
     await syncParent(tombstone)
     await removeExpectedArtifact(tombstone, spec.expected, true)
@@ -840,25 +855,31 @@ async function restore(spec: RestoreSpec): Promise<PathIdentity> {
   if (!SAFE_OPERATION.test(spec.operationId) || !SAFE_QUARANTINE.test(spec.quarantineName)) fail('invalid restore')
   const target = await safeTarget(spec.cwd, spec.relativeRoot, false, spec.workspaceIdentity)
   const quarantine = join(dirname(target), spec.quarantineName)
+  let inPlace = false
   try {
     const live = await inspectBundle(target, spec.prior)
-    if (sameIdentity(live, spec.prior.identity)) return live
-    fail('restore target was replaced')
+    if (!sameIdentity(live, spec.prior.identity)) fail('restore target was replaced')
+    inPlace = true
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
   }
-  // A mutation that failed before quarantining leaves nothing here; say so rather than surfacing a bare ENOENT on a name only this journal knows.
-  if (!(await pathExists(quarantine))) fail('no quarantined prior skill to restore')
-  const found = await inspectBundle(quarantine, spec.prior)
-  if (!sameIdentity(found, spec.prior.identity)) fail('restore source was replaced')
-  try {
-    await fsp.lstat(target)
-    fail('refusing to overwrite content planted during recovery')
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+  if (!inPlace) {
+    // A mutation that failed before quarantining leaves nothing here; say so rather than surfacing a bare ENOENT on a name only this journal knows.
+    if (!(await pathExists(quarantine))) fail('no quarantined prior skill to restore')
+    const found = await inspectBundle(quarantine, spec.prior)
+    if (!sameIdentity(found, spec.prior.identity)) fail('restore source was replaced')
+    try {
+      await fsp.lstat(target)
+      fail('refusing to overwrite content planted during recovery')
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+    }
+    await unlockRootForRename(quarantine, spec.prior.identity)
+    await fsp.rename(quarantine, target)
+    await syncParent(target)
   }
-  await fsp.rename(quarantine, target)
-  await syncParent(target)
+  // Unlocked for a rename that then failed, or moved back unlocked: either way it goes back to read-only.
+  await setBundleReadOnly(target, spec.prior)
   const restored = await inspectBundle(target, spec.prior)
   if (!sameIdentity(restored, spec.prior.identity)) fail('restored skill identity changed')
   await checkedWorkspace(spec.cwd, spec.workspaceIdentity)
