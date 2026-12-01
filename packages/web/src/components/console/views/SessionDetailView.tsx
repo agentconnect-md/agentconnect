@@ -2375,8 +2375,8 @@ export default function SessionDetailView() {
     }
   }, [visibleTailReady, sessionBusy, refreshTail])
 
-  // Only the detail tells a webchat coordinator's task from its conversation, so a page read from a list row waits for it.
-  const pageKindKnown = detailId === null || currentSessionDetail !== null || sessionDetailError !== undefined
+  // Only a loaded detail tells a webchat coordinator's task from its conversation, so a page read from a list row dials nothing before one.
+  const pageKindKnown = detailId === null || currentSessionDetail !== null
   // Probe for a still-streaming turn on load and on each activity, since a turn started in another tab never reaches this socket.
   useEffect(() => {
     if (!sid || !session || session.platform !== 'webchat' || session.subsession) return
@@ -3015,16 +3015,18 @@ export default function SessionDetailView() {
   // Continuations excluded: their channelId is a platform coordinate, not a
   // webchat conversation id, and a targeted conversation has no remote MCP.
   const webchatConversationId = isPg || isWebchat ? session.channelId : undefined
-  // A webchat coordinator's task asks in its coordinator's conversation, so its owner answers its cards on that conversation's socket, as the thread panel does.
-  const taskConversation =
+  // The session of the webchat conversation that owns this task, where this reader owns that conversation: they answer the task's requests and cards through it.
+  const ownedTaskOwnerId =
     taskOwnPage &&
-    !taskPage &&
-    session.platform === 'webchat' &&
-    session.channelId &&
     taskOwnerSessionId &&
     taskOwnerDetail?.platform === 'webchat' &&
     taskOwnerDetail.ownsConversation === true
-      ? { sessionId: taskOwnerSessionId, conversationId: session.channelId }
+      ? taskOwnerSessionId
+      : null
+  // A webchat coordinator's task asks in its coordinator's conversation, so its owner answers its cards on that conversation's socket, as the thread panel does.
+  const taskConversation =
+    ownedTaskOwnerId && !taskPage && session.platform === 'webchat' && session.channelId
+      ? { sessionId: ownedTaskOwnerId, conversationId: session.channelId }
       : undefined
   // The socket a card of this page is answered on, and the conversation it waits in.
   const cardSessionId = taskConversation?.sessionId ?? session.id
@@ -3769,13 +3771,7 @@ export default function SessionDetailView() {
   )
   // On a task's own page that owner answers the task's requests through the owning conversation, since the task's own coordinate is refused there.
   const taskOwnerApprovals = Boolean(
-    !canReviewApprovals &&
-    taskOwnPage &&
-    taskOwnerSessionId &&
-    taskOwnerDetail?.platform === 'webchat' &&
-    taskOwnerDetail.ownsConversation === true &&
-    owner &&
-    !owner.name.startsWith(MOCK_PREFIX)
+    !canReviewApprovals && ownedTaskOwnerId && owner && !owner.name.startsWith(MOCK_PREFIX)
   )
   // A webchat conversation's proposals, the live Playground's included (assistant-mode.md §5.10): whoever may continue it and editors decide them here; the CP refuses anyone else.
   const conversationProposals = Boolean(

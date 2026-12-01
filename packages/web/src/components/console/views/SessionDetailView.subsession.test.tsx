@@ -731,13 +731,16 @@ describe('a webchat conversation’s own page', () => {
     expect([sessionId, agentId, conversationId]).toEqual(['session-1', 'agent-1', 'conv-1'])
   })
 
-  it('waits for the detail that tells it from a task before dialing its socket', async () => {
+  it.each([
+    ['is still unanswered', () => new Promise(() => {})],
+    ['failed to load', () => Promise.reject(new Error('detail unavailable'))]
+  ])('dials no socket from a list row while the detail that tells it from a task %s', async (_state, answer) => {
+    // The list row alone reads as an ordinary webchat session, and a socket dialed for it would carry the first send.
     wire.rows = [listRow(WEBCHAT_THREAD_TASK)]
-    // Unanswered: the list row alone reads as an ordinary webchat session.
-    wire.detail = new Promise(() => {})
+    wire.detail = answer()
     await act(async () => {
       root?.render(
-        <SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}>
+        <SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0, shouldRetryOnError: false }}>
           <SessionDetailView />
         </SWRConfig>
       )

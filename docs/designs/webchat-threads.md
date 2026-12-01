@@ -492,6 +492,21 @@ As implemented (PR 11):
   reader may continue the conversation, it can resume, its agent's daemon advertises `webchat-threads-v1`,
   and the relay's `ready` frame, once read, lists it (`getPgRelayFeatures`).
 
+As implemented (a task's own page):
+
+- **The page is a task's by the Control Plane's `task` mark** (§5.4), not by its coordinate, so a
+  webchat coordinator's task is never read as a plain webchat conversation, whose channel it shares.
+  Its composer, its notices and its runtime changes use the session-targeted continuation.
+- **It dials no conversation socket.** A row read from a list cannot tell a task from its
+  conversation, so the page's attach probe waits for a loaded detail and skips a task. The task's
+  rows arrive through the transcript reads; a turn sent from the page streams on its continuation.
+- **Cards.** The task's question, Fill and MCP App cards wait in the coordinator's conversation. The
+  conversation's owner answers them on that conversation's socket, keyed by the owning session as
+  the thread panel does. For anyone else who may continue the task, its question and App cards are
+  inert there.
+- **Write approvals.** The MCP write-approval card on the page lists only the operations the task
+  itself raised, and its decision notice goes to the task.
+
 ## 7. A Slack coordinator's page has Slack's shape
 
 A coordinator on Slack is drawn with the same components and rules as §6:
