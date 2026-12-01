@@ -82,6 +82,61 @@ const dm = (channel: string, thread: string, ts: string, text: string) => ({
   trigger: 'dm' as const
 })
 
+/** A started daemon holding two Slack agents, `bot-a` and `bot-b`, each with a connection of its own. */
+async function startTwoSlackAgents() {
+  const root = scaffold()
+  const agentDir = join(root, 'agents', 'bot-b')
+  mkdirSync(agentDir, { recursive: true })
+  writeFileSync(
+    join(agentDir, 'agent.json'),
+    JSON.stringify({
+      id: 'bot-b',
+      name: 'bot-b',
+      status: 'active',
+      runtime: 'claude',
+      workspace: { mode: 'from-scratch', path: join(agentDir, 'workspace') },
+      integrations: [],
+      output: { mode: 'medium' }
+    })
+  )
+  let sessions = 0
+  const host = {
+    start: vi.fn(async () => {}),
+    newSession: vi.fn(async () => `acp-${++sessions}`),
+    hasSession: vi.fn(() => true),
+    modelOptions: vi.fn(() => null),
+    prompt: vi.fn(async () => ({ stopReason: 'end_turn' })),
+    cancel: vi.fn(async () => {}),
+    stop: vi.fn(async () => {})
+  }
+  const daemon = new Daemon({ slackAppFactory: fakeSlackAppFactory(), root, hostFactory: () => host as any })
+  await daemon.start()
+  // A file-watch reconcile landing mid-test would revert the integrations injected below, so stop the watcher.
+  await (daemon as any).watcher.close()
+  ;(daemon as any).watcher = undefined
+  clearTimeout((daemon as any).debounceTimer)
+  for (const [agentId, integrationId] of [
+    [AGENT_ID, 'int-a'],
+    ['bot-b', 'int-b']
+  ] as const) {
+    ;(daemon as any).agents.get(agentId).integrations = [
+      {
+        id: integrationId,
+        platform: 'slack',
+        core: { mode: 'direct', bindRules: [] },
+        config: { botToken: `b-${agentId}`, appToken: `p-${agentId}` }
+      }
+    ]
+    ;(daemon as any).connByIntegration.set(integrationId, {
+      workspaceId: vi.fn(() => 'T1'),
+      setStatus: vi.fn(async () => {}),
+      postMessage: vi.fn(async () => undefined)
+    })
+  }
+
+  return { daemon, host }
+}
+
 describe('Daemon interrupt safety gates', () => {
   it('emits one webchat done when cancel lands after Pending but before prompt', async () => {
     let releaseOverride!: () => void
@@ -917,57 +972,7 @@ describe('Daemon interrupt safety gates', () => {
   })
 
   it('shares one Slack top-level loop circuit across agents and fresh message roots', async () => {
-    const root = scaffold()
-    const agentDir = join(root, 'agents', 'bot-b')
-    mkdirSync(agentDir, { recursive: true })
-    writeFileSync(
-      join(agentDir, 'agent.json'),
-      JSON.stringify({
-        id: 'bot-b',
-        name: 'bot-b',
-        status: 'active',
-        runtime: 'claude',
-        workspace: { mode: 'from-scratch', path: join(agentDir, 'workspace') },
-        integrations: [],
-        output: { mode: 'medium' }
-      })
-    )
-    let sessions = 0
-    const host = {
-      start: vi.fn(async () => {}),
-      newSession: vi.fn(async () => `acp-${++sessions}`),
-      hasSession: vi.fn(() => true),
-      modelOptions: vi.fn(() => null),
-      prompt: vi.fn(async () => ({ stopReason: 'end_turn' })),
-      cancel: vi.fn(async () => {}),
-      stop: vi.fn(async () => {})
-    }
-    const daemon = new Daemon({ slackAppFactory: fakeSlackAppFactory(), root, hostFactory: () => host as any })
-    await daemon.start()
-    // Per-turn config rematerialization touches agents/**; on a slow runner the
-    // debounced file-watch reconcile can then land mid-loop and revert the
-    // in-memory integrations injected below (session source turns 'unavailable').
-    await (daemon as any).watcher.close()
-    ;(daemon as any).watcher = undefined
-    clearTimeout((daemon as any).debounceTimer)
-    for (const [agentId, integrationId] of [
-      [AGENT_ID, 'int-a'],
-      ['bot-b', 'int-b']
-    ] as const) {
-      ;(daemon as any).agents.get(agentId).integrations = [
-        {
-          id: integrationId,
-          platform: 'slack',
-          core: { mode: 'direct', bindRules: [] },
-          config: { botToken: `b-${agentId}`, appToken: `p-${agentId}` }
-        }
-      ]
-      ;(daemon as any).connByIntegration.set(integrationId, {
-        workspaceId: vi.fn(() => 'T1'),
-        setStatus: vi.fn(async () => {}),
-        postMessage: vi.fn(async () => undefined)
-      })
-    }
+    const { daemon, host } = await startTwoSlackAgents()
 
     try {
       const topLevelMention = (n: number) => {
@@ -1042,6 +1047,60 @@ describe('Daemon interrupt safety gates', () => {
       expect(conn.postMessage).toHaveBeenCalledWith('C-loop', expect.stringContaining('Resumed'), '9', {
         chrome: true
       })
+    } finally {
+      await daemon.stop()
+    }
+  })
+
+  it('charges a top-level post once when two dedicated bots each receive it', async () => {
+    const { daemon, host } = await startTwoSlackAgents()
+    try {
+      const bots = (
+        [
+          [AGENT_ID, 'int-a'],
+          ['bot-b', 'int-b']
+        ] as const
+      ).map(([agentId, integrationId]) => ({
+        agentId,
+        integrationId,
+        transportScope: (daemon as any).transportScopeForIntegrationIds([integrationId]) as string
+      }))
+      expect(bots[0]!.transportScope).not.toBe(bots[1]!.transportScope)
+      // The same post from another app, as each agent's own app delivers it.
+      const copies = (n: number) =>
+        bots.map(({ agentId, integrationId, transportScope }) => ({
+          agentId,
+          integrationId,
+          msg: {
+            msgId: `slack:C-feed:${n}`,
+            traceId: String(n),
+            source: 'user' as const,
+            platform: 'slack' as const,
+            channel: 'C-feed',
+            thread: String(n),
+            sender: { id: 'B-FEED', isBot: true },
+            text: `feed post ${n}`,
+            mentionedBots: [] as string[],
+            isDm: false,
+            trigger: 'auto' as const,
+            transportScope
+          }
+        }))
+
+      for (let n = 1; n <= 8; n++) {
+        for (const { agentId, integrationId, msg } of copies(n)) {
+          await expect((daemon as any).dispatch(agentId, msg, integrationId)).resolves.toEqual(expect.any(String))
+        }
+      }
+      expect(await (daemon as any).store.isLoopGuardOpen('slack:C-feed:top-level')).toBe(false)
+      expect(host.prompt).toHaveBeenCalledTimes(16)
+
+      // The ninth distinct post still opens the circuit, for both agents.
+      for (const { agentId, integrationId, msg } of copies(9)) {
+        await expect((daemon as any).dispatch(agentId, msg, integrationId)).resolves.toBeNull()
+      }
+      expect(await (daemon as any).store.isLoopGuardOpen('slack:C-feed:top-level')).toBe(true)
+      expect(host.prompt).toHaveBeenCalledTimes(16)
     } finally {
       await daemon.stop()
     }
