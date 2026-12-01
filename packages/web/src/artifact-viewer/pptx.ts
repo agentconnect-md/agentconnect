@@ -7,12 +7,12 @@ import { measureZip, readZipEntries, type ZipLimits } from './zip-guard'
 
 /** What a deck may inflate to: ten times the size the console previews. */
 export const PPTX_ZIP_LIMITS: ZipLimits = { maxEntries: 20_000, maxBytes: 300 * 1024 * 1024 }
-/** Decks past this many slides are not parsed (§5.2). */
+/** Decks past this many slides are not shown (§5.2); the count before the parse is a shortcut for decks with ordinary part names. */
 export const MAX_SLIDES = 300
 const RESIZE_MS = 150
 const SLIDE_PART = /^ppt\/slides\/slide\d+\.xml$/
 
-/** How many slide parts a container lists, read from its directory before anything is inflated. */
+/** How many parts named as slides usually are a container lists; a deck may name them otherwise, which the count after the parse catches. */
 export function countSlides(bytes: Uint8Array): number {
   return (readZipEntries(bytes) ?? []).filter((entry) => SLIDE_PART.test(entry.name)).length
 }

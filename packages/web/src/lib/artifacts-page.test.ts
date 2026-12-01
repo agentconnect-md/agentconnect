@@ -14,6 +14,7 @@ import {
   moderationActions,
   parseArtifactFilterKey,
   readArtifactFilters,
+  rowKind,
   readArtifactsTab,
   uniqueRows
 } from './artifacts-page'
@@ -66,6 +67,14 @@ describe('filters in the page URL', () => {
 
   it('keeps the title cap in step with the protocol', () => {
     expect(ARTIFACT_TITLE_MAX).toBe(PROTOCOL_TITLE_MAX)
+  })
+})
+
+describe('rowKind', () => {
+  it('shows a kind this console does not know as a file, and leaves the ones it knows', () => {
+    expect(rowKind('slides')).toBe('slides')
+    expect(rowKind('pdf')).toBe('pdf')
+    expect(rowKind('hologram')).toBe('other')
   })
 })
 

@@ -34,6 +34,11 @@ export type ArtifactsPageTab = 'artifacts' | 'public'
 const isKind = (value: string | null): value is ArtifactKind =>
   value !== null && (ARTIFACT_KINDS as readonly string[]).includes(value)
 
+/** A row's kind as this console knows it: a Control Plane ahead of the console may name one it does not, which shows as a file. */
+export function rowKind(kind: string): ArtifactKind {
+  return isKind(kind) ? kind : 'other'
+}
+
 /** The filters a page URL names; anything unrecognised reads as unset. */
 export function readArtifactFilters(params: Pick<URLSearchParams, 'get'>): ArtifactsPageFilters {
   const type = params.get('type')

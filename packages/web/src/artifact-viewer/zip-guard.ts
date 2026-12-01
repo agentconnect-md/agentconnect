@@ -55,7 +55,7 @@ export function readZipEntries(bytes: Uint8Array): ZipEntry[] | null {
     const compressedSize = view.getUint32(at + 20, true)
     const offset = view.getUint32(at + 42, true)
     if (compressedSize === 0xffffffff || offset === 0xffffffff) return null
-    // The name is the local header's, which is the one a parser extracts under.
+    // The name is the local header's, which is where JSZip takes an ordinary entry's name from.
     if (offset + 30 > bytes.byteLength || view.getUint32(offset, true) !== LOCAL_ENTRY) return null
     const name = names.decode(bytes.subarray(offset + 30, offset + 30 + view.getUint16(offset + 26, true)))
     entries.push({ name, method: view.getUint16(at + 10, true), compressedSize, offset })
