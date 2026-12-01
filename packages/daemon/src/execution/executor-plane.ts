@@ -14,6 +14,7 @@ import { ChannelBinder } from '../remote/channel-binder.js'
 import { LaunchRegistry } from '../remote/launch-registry.js'
 import { sandboxSubjectSessionLeaf, sessionSandboxSubject, type SandboxSubject } from '../remote/sandbox-subject.js'
 import { RemoteShimDriver } from '../remote/shim-driver.js'
+import { LaunchRetiredError } from '../remote/shim-endpoint.js'
 import { TunnelBinder } from '../remote/tunnel-binder.js'
 import { spawnSubject } from '../shim/binding.js'
 import { ShimFileSink, type ShimRequester } from '../shim/channels.js'
@@ -113,6 +114,8 @@ export class ExecutorPlane implements ExecutionPlane {
   readonly workspacesOffDisk = true
   private readonly placements = new Map<string, PlacedSession>()
   private readonly bySubject = new Map<string, PlacedSession>()
+  /** Launches the executor answered as retired, so the bind that was dialing one can tell that from a link that failed. */
+  private readonly retired = new WeakSet<ExecutorLaunch>()
   private readonly registry: LaunchRegistry<ExecutorLaunch>
   private readonly binder: ChannelBinder<ExecutorLaunch>
   private readonly endpoints: ExecutorEndpoints
@@ -163,11 +166,18 @@ export class ExecutorPlane implements ExecutionPlane {
       metrics: clusterMetrics,
       channelTimeoutMs: deps.channelTimeoutMs ?? CHANNEL_TIMEOUT_MS,
       connectChannel: async (record, address, timeoutMs) => {
+        const launch = this.registry.currentLaunch(spawnSubject(record))
         try {
           return await this.dialer.connect(address, record, timeoutMs)
         } catch (error) {
-          // The executor answered and the pipe would not open: the session does NOT move (§7), but this launch is given up so the next turn prepares a new one.
+          // The executor answered and the pipe would not open: the session does NOT move (§7), but this launch is given up so the next bind prepares a new one.
           this.forgetLaunch(spawnSubject(record), 'its pipe could not be opened')
+          // The executor let the launch go before this bind reached it, so nothing ran on it and the bind itself may prepare the next.
+          if (launch && this.retired.delete(launch)) {
+            throw new LaunchRetiredError(
+              `the executor retired the launch of ${spawnSubject(record)} before it was bound`
+            )
+          }
           throw error
         }
       },
@@ -614,6 +624,7 @@ export class ExecutorPlane implements ExecutionPlane {
     const socket = await this.endpoints.connect(launch).catch(async (error: unknown) => {
       // A restarted executor never opens this launch's pipe again, and the dialer would retry it forever: give the launch up so the next turn prepares a new one.
       if (this.registry.currentLaunch(launch.subject) === launch && !(await this.endpoints.stillHeld(launch))) {
+        this.retired.add(launch)
         this.forgetLaunch(launch.subject, 'its executor no longer holds the environment')
       }
       throw error

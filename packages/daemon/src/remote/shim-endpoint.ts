@@ -30,3 +30,11 @@ export class LaunchTimeoutError extends Error {
     this.name = 'LaunchTimeoutError'
   }
 }
+
+/** A bind found its launch already let go by whatever hosts it, before anything ran on it: the bind may prepare a new launch at once. */
+export class LaunchRetiredError extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = 'LaunchRetiredError'
+  }
+}
