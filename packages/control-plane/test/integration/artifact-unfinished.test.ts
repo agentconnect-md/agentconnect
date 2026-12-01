@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { describe, expect, it } from 'vitest'
 import type { ArtifactManifest, ArtifactPublishBeginOk } from '@agentconnect.md/protocol'
 import { prisma } from '../setup.db.js'
-import { agentAndSession, harness, hex, manifestOf, publish, T0 } from '../fixtures/artifacts.js'
+import { agentAndSession, harness, ORG_OWNER, hex, manifestOf, publish, T0 } from '../fixtures/artifacts.js'
 import { ArtifactRefusal } from '../../src/artifacts/service.js'
 import { unfinishedRevisionExpired } from '../../src/artifacts/retention.js'
 import { PgArtifactRepo } from '../../src/persistence/index.js'
@@ -40,7 +40,7 @@ async function setup(h: Harness = harness()) {
     h.service.begin(DEFAULT_ORG_ID, agent, {
       agentId: agent.id,
       sessionId,
-      ...(extra.artifactId ? { artifactId: extra.artifactId } : { title: 'Weekly report' }),
+      ...(extra.artifactId ? { artifactId: extra.artifactId, initiator: ORG_OWNER } : { title: 'Weekly report' }),
       ...(extra.baseRevision !== undefined ? { baseRevision: extra.baseRevision } : {}),
       manifest: extra.manifest ?? manifestOf(['index.html', '<p>draft</p>'], ['app.js', 'go()', 'text/javascript']),
       idempotencyKey: extra.idempotencyKey ?? `key-${randomUUID()}`,

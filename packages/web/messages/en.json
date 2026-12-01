@@ -1320,7 +1320,9 @@
     },
     "organization": {
       "title": "Organization",
-      "count": "{count, plural, one {# organization} other {# organizations}}"
+      "count": "{count, plural, one {# organization} other {# organizations}}",
+      "search": "Search organizations",
+      "noMatch": "No matching organizations"
     },
     "notices": {
       "githubInstalled": "GitHub installation connected.",
@@ -2875,7 +2877,7 @@
     "reachability": {
       "noAgents": "No agents to map yet",
       "addAgentHint": "Add an agent to start building the topology.",
-      "summary": "{agents} agents · {paths} call paths",
+      "summary": "{agents, plural, one {# agent} other {# agents}} · {paths, plural, one {# call path} other {# call paths}}",
       "findAgent": "Find agent…",
       "noMatches": "No matching agents",
       "canvasLabel": "Agent call topology. Arrow keys pan, plus and minus zoom, zero fits the graph.",
@@ -2895,9 +2897,9 @@
       "closeDetails": "Close details",
       "canCallCount": "Can call · {count}",
       "callableByCount": "Callable by · {count}",
-      "noDirectTargets": "Cannot call any agent.",
-      "noDirectCallers": "No agent can call it.",
-      "unconnectedTitle": "Not connected · {count}",
+      "noDirectTargets": "Can't call any agents.",
+      "noDirectCallers": "No agents can call this agent.",
+      "unconnectedTitle": "No call paths · {count}",
       "showAll": "Show all",
       "showFewer": "Show fewer"
     },
@@ -3014,7 +3016,7 @@
       "state": "No agents in this state."
     },
     "sortBy": "Sort by {label}",
-    "topologyDescription": "Which agents can call each other. Select one to trace its call paths.",
+    "topologyDescription": "See which agents can call each other. Select one to trace its call paths.",
     "restrictedHint": "Selected: only shared members and organization owners can see this agent",
     "creatorLabel": "Creator: {name}",
     "metrics": {
@@ -5807,6 +5809,7 @@
         }
       },
       "trialEnds": "Trial ends {date}",
+      "trialEnded": "Trial ended {date}",
       "trial": {
         "badge": "Trial",
         "cancel": "Cancel trial",
@@ -5816,7 +5819,10 @@
         "monthlyPrice": "{price}/month",
         "cancelled": "Free after trial",
         "noCharge": "No plan charge",
-        "switching": "Switches to {plan}"
+        "switching": "Switches to {plan}",
+        "paymentDueBadge": "Payment due",
+        "paymentDue": "First payment not received",
+        "paymentDueHint": "Plan limits remain active for now. If the card was declined, follow the payment email sent to the owner."
       }
     }
   },
@@ -8619,7 +8625,14 @@
     "share": {
       "title": "Share “{title}”",
       "close": "Close",
-      "newLink": "New link to revision {number}",
+      "latestHeading": "Latest revision link",
+      "latestHint": "Always opens the newest revision (currently r{number}).",
+      "revisionHeading": "Link to revision {number}",
+      "revisionHint": "Stays on revision {number}, even after newer revisions are published.",
+      "useRevision": "Link to revision {number} instead",
+      "useRevisionHint": "A fixed version, for example one sent for sign-off.",
+      "useLatest": "Use the latest revision link instead",
+      "audienceLabel": "Who can open it",
       "audience": {
         "org": "Everyone in {org}",
         "orgHint": "People signed in to {org} can open it.",
@@ -8627,33 +8640,59 @@
         "publicHint": "No sign-in needed."
       },
       "publicNotAllowed": "Only the artifact’s owner or an organization owner can share it with anyone.",
-      "recallNotice": "Anyone with the link can open and download this revision. Copies already downloaded can’t be recalled, even after you revoke the link.",
-      "create": "Create link",
-      "createPublic": "Create public link",
-      "createdNotice": "New link for {audience}. Copy it now: it won’t be shown again.",
+      "audienceLocked": "Only the artifact’s owner or an organization owner can change who can open it.",
+      "recallNotice": "Anyone with the link can open and download this revision. Copies already downloaded can’t be recalled, even after you turn the link off.",
+      "recallNoticeLatest": "Anyone with the link can open and download this artifact. Copies already downloaded can’t be recalled, even after you turn the link off.",
+      "latestNotice": "Anyone with this link will also see future revisions as soon as they’re published.",
+      "share": "Share",
+      "sharePublic": "Share publicly",
+      "sameAddress": "This link was shared before. Sharing it again brings back the same address.",
+      "alreadyOn": "This link was already on for {audience}.",
       "linkLabel": "Share link",
       "copy": "Copy",
       "copied": "Copied",
       "copyFailed": "Couldn’t copy. Select the link and copy it manually.",
-      "links": "Links",
-      "noLinks": "No links yet.",
-      "listFailed": "Links couldn’t be loaded. Try again later.",
-      "shareMeta": "r{number} · {creator} · {date}",
+      "makePublic": "Make public",
+      "turnOff": "Turn off",
+      "turnOffConfirm": "Turn off this link? It will stop working immediately for everyone who has it. Sharing it again brings back the same address.",
+      "turnOffLegacyConfirm": "Turn off this link? It will stop working immediately for everyone who has it, and it can’t be turned on again.",
+      "reset": "Reset link",
+      "resetConfirm": "Give this link a new address? The old address will stop working immediately, so anyone who has it will need the new one.",
+      "cancel": "Cancel",
+      "otherLinks": "Other links",
+      "legacyLinks": "Older links",
+      "legacyHint": "Created before links could be viewed again, so their addresses can’t be copied. You can still turn them off.",
+      "kind": {
+        "latest": "Latest revision",
+        "revision": "Revision {number}"
+      },
+      "enabledMeta": "Turned on by {by} · {date}",
+      "createdMeta": "Created by {by} · {date}",
       "you": "You",
       "unknownCreator": "Unknown",
-      "makePublic": "Make public",
-      "makeOrg": "Limit to members",
-      "revoke": "Revoke",
-      "revokeConfirm": "Revoke this link? It will stop working immediately for everyone who has it.",
-      "cancel": "Cancel",
+      "listFailed": "Links couldn’t be loaded. Try again later.",
       "forbidden": "Only the artifact’s owner or an organization owner can do this.",
       "notReady": "This revision is still uploading. Try again in a moment.",
+      "legacyReset": "This link was created before links could be reset. Turn it off instead.",
+      "gone": "This link or revision is no longer available.",
       "failed": "Something went wrong. Try again."
+    },
+    "links": {
+      "label": "Live links",
+      "latest": "Latest link · {audience}",
+      "revision": "r{number} link · {audience}",
+      "public": "Public",
+      "org": "Everyone"
+    },
+    "fork": {
+      "of": "Fork of <source>{title}</source>",
+      "ofHidden": "Fork of an artifact you can’t open"
     },
     "sharePage": {
       "metadataTitle": "Shared artifact",
       "ugcBanner": "Shared by {organization}. This content was created by the organization’s users and agents, not by this site. Don’t enter passwords or other sensitive information.",
       "sharedOn": "Shared {date}",
+      "latestRevision": "Latest revision (r{number})",
       "notEnabledTitle": "Artifacts are not enabled",
       "notEnabledBody": "Artifacts are not enabled on this deployment, so this link can’t be opened here.",
       "revokedTitle": "This link has been revoked",
@@ -8785,10 +8824,10 @@
         "failed": "Something went wrong. Try again."
       },
       "public": {
-        "description": "All active public links in the organization, visible only to organization owners. You can revoke a link or delete the artifact without opening it.",
+        "description": "All active public links in the organization, visible only to organization owners. You can revoke or reset a link, or delete the artifact, without opening it.",
         "columns": {
           "artifact": "Artifact",
-          "revision": "Revision",
+          "revision": "Link",
           "createdBy": "Shared by",
           "sharedAt": "Shared"
         },
@@ -8797,7 +8836,13 @@
         "revoke": "Revoke link",
         "revokeTitle": "Revoke this public link?",
         "revokeBody": "The link to revision {number} of “{title}” will stop working immediately for everyone who has it.",
+        "revokeLatestBody": "The latest revision link for “{title}” will stop working immediately for everyone who has it.",
         "revoking": "Revoking…",
+        "reset": "Reset link",
+        "resetTitle": "Reset this public link?",
+        "resetBody": "The link to “{title}” will get a new address. The old address will stop working immediately for everyone who has it.",
+        "resetting": "Resetting…",
+        "resetLegacy": "This link was created before links could be reset. Revoke it instead.",
         "deleteArtifact": "Delete artifact",
         "empty": {
           "title": "No public links",

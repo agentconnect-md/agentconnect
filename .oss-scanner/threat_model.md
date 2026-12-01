@@ -251,15 +251,50 @@ whatever authorized its trigger, and is meant to run in `microsandbox` or a pool
   console response refuses a framer other than its own origin (`frame-ancestors 'self'`,
   `X-Frame-Options: SAMEORIGIN`, `web/src/proxy.ts`), since the page can frame any site at its real
   origin.
-- **Artifact controls not yet built** (`artifacts.md` §6.3, §7.3, §8.3; #4442 phases 4 and 5): these
-  are design requirements with no code at this head; report one only against code that claims to
-  implement it. Share pages refuse every framer but their own origin, as the console does. Sharing and
-  management: owner rights (a public share, rename, an audience change) need a
-  member identity; organization owners revoke and delete without viewing, and never widen or publicly
-  share what they cannot view; an agent changes only its own artifacts and shares, unshares or deletes
-  only with the authority of a member who started the turn; a share link returns its one revision and
-  nothing of the session. The rules exist as pure functions (`canActOnArtifact` in
-  `authorization/artifact-policy.ts`); the routes, tools and share pages that apply them do not.
+- **Artifact links** (`artifacts.md` §6.3, §7.3, §8.3, D27; `artifacts/shares.ts`,
+  `artifact-share.repo.ts`, `http/routes/artifacts.ts`, `http/routes/artifact-shares.ts`): an artifact
+  has one `latest` link, which opens the newest ready revision when it is read, and one link per
+  revision, which stays on it; one row each, live or off, under partial unique indexes, so a share
+  returns the same address every time and never mints a second one. The token is 256 random bits; the
+  row keeps its peppered HMAC for lookups and the token itself sealed through the secret cipher under
+  the organization's scope (`SECRET_CIPHER=none` stores it as plaintext, as every other secret), so
+  the database together with the cipher's key reveals every live link, the cost the design accepts
+  for links that can be copied again. Share ids are not secret and grant nothing. Getting a link's
+  address needs a view of the artifact, so an organization owner moderating without view and the
+  moderation list never receive one; turning a link on as `public` and switching its audience are
+  owner rights (the owner, or an organization owner who can view); a request never changes a live
+  link's audience; turning off and resetting are for the owner and organization owners, including
+  without viewing, and turning off also for the member who last turned the link on. An off link and an
+  address a reset replaced (`artifact_share_retired_token`) answer 410; deleting the artifact removes
+  both, and they answer 404. Turning a revision link on takes the artifact's share lock and refuses a
+  revision retention removed; only a live revision link keeps its revision. Links made before D27
+  (`legacy`) have no stored token: they keep opening their revision, can be turned off, and are never
+  turned on, copied or reset. The read routes sit outside `/orgs/:orgId`, admit a `public` link without
+  credentials and an `org` link only for a signed-in member, return one revision and nothing of the
+  session, and send `X-Robots-Tag: noindex` and `Cache-Control: no-store`; share pages refuse every
+  framer but their own origin, as the console does. An agent turns links on, off or resets them only
+  for artifacts it produced and its session reaches, with the authority of the member who started the
+  turn (`artifacts/service.ts`). Accepted until P8 is settled: once the owner turns on a public
+  `latest` link, any publish the agent may make is public as soon as it is ready; the publish result
+  lists every live link and its audience so the session can see it. Rename, audience change and
+  deletion follow the same §6.3 table (`canActOnArtifact` in `authorization/artifact-policy.ts`):
+  owner rights need a member identity, and organization owners delete without viewing but never widen
+  or publicly share what they cannot view.
+- **Artifact updates and forks** (`artifacts.md` D28, D29, §7.4, §11.7; `artifacts/service.ts`,
+  `artifacts/edit.ts`, `http/routes/artifacts.ts`): an agent's update lands only when the member behind
+  the turn may change the artifact (`canActOnArtifact(Update)`: a member who can view it, or an
+  organization owner, who gains no view by appending); another member's update becomes their own fork,
+  and a non-member's, an unlinked sender's or a trigger whose creator may not change it is refused, so a
+  live `latest` link moves only with work of people who may change the artifact. The console's fork
+  route needs a view, never the change right alone, since the fork is a private copy its maker may
+  share publicly; it answers 404 to anyone else, including an organization owner on a moderation row.
+  The fork's producer is the source's producing agent, or, only when that agent is deleted or not the
+  caller's to use (`resource.view`), an agent the caller can use. Its files are copied inside the
+  bucket by CopyObject, so no byte reaches the CP; the copies are checked against the manifest before
+  revision 1 is ready. Its idempotency key is scoped to the caller, so another member's key never
+  returns their fork. A deletion of the source wins over a fork still copying: completion takes the
+  source's row lock, and a fork that finds it gone is deleted with its copies. Edit reopens only the
+  caller's own top-level web conversation with the producing agent and never posts through a bot.
 
 - **Session files** (`inbound-file-attachments.md` §2.4): a session's `uploads/` and `outputs/` sit
   beside its checkout. `shareFile`, `sendMessage` attachments and the console's `root: 'uploads' |

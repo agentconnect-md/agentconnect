@@ -1050,6 +1050,9 @@ export interface ArtifactRecord extends ArtifactAudience {
   producedByAgentId: string | null
   /** The newest ready revision's number; 0 until the first one is ready. */
   latestRevision: number
+  /** The artifact this one was forked from, which may since be gone, and the revision it was built on (§7.4). */
+  forkedFromArtifactId: string | null
+  forkedFromRevision: number | null
   createdAt: Date
   updatedAt: Date
 }
@@ -1064,7 +1067,8 @@ export interface ArtifactRevisionRecord {
   storagePrefix: string
   producedByAgentId: string
   producedByAgentName: string
-  producedInSessionId: string
+  /** Null for a fork made at the click, which has no publishing session (§11.7). */
+  producedInSessionId: string | null
   initiatedBy: string | null
   totalBytes: number
   fileCount: number
@@ -1080,6 +1084,8 @@ export interface ArtifactRevisionRecord {
 export interface NewArtifact extends ArtifactAudience {
   title: string
   originSessionId: string | null
+  /** Set for a fork: its source and the revision the update was built on (§7.4). */
+  forkedFrom?: { artifactId: string; revision: number }
 }
 
 /** A revision to record as pending; its size and file count come from the manifest. */
@@ -1090,7 +1096,7 @@ export interface NewArtifactRevision {
   storagePrefix: (at: { artifactId: string; number: number }) => string
   producedByAgentId: string
   producedByAgentName: string
-  producedInSessionId: string
+  producedInSessionId: string | null
   initiatedBy: string | null
   idempotencyKey: string
   /** The revision an update is built on, compared with `latestRevision` at begin and completion; null for a replacement (§5.6). */
@@ -1180,6 +1186,21 @@ export interface ArtifactRepo {
     revision: NewArtifactRevision,
     limits?: ArtifactPublishLimits
   ): Promise<ArtifactPublishResult | null>
+  /** Create a fork made at the click with pending revision 1, holding `source` under its row lock; null when the source revision is gone (§11.7). Its key is replayed whichever agent produced it. */
+  createFork(
+    source: ArtifactRevisionKey,
+    artifact: NewArtifact & { forkedFrom: { artifactId: string; revision: number } },
+    revision: NewArtifactRevision,
+    limits?: ArtifactPublishLimits
+  ): Promise<ArtifactPublishResult | null>
+  /** `markReady` for a fork made at the click, only while its source revision still exists; `source-gone` otherwise (D13). */
+  markForkReady(
+    orgId: string,
+    artifactId: string,
+    source: ArtifactRevisionKey
+  ): Promise<ArtifactCompletion | 'source-gone' | null>
+  /** What the agent already recorded under an idempotency key, with its artifact; null when nothing is. */
+  recorded(producedByAgentId: string, idempotencyKey: string): Promise<ArtifactPublishResult | null>
   /** Under the artifact's row lock, mark a pending revision ready or close it when a newer one got there first (§5.6); null when gone. */
   markReady(orgId: string, artifactId: string, number: number): Promise<ArtifactCompletion | null>
   get(orgId: string, id: string): Promise<ArtifactRecord | null>
@@ -1247,53 +1268,98 @@ export interface ArtifactRepo {
 /** Who a share link admits (artifacts.md §8.3). */
 export type ArtifactShareAudience = 'public' | 'org'
 
-/** A link to one revision (artifacts.md §4); the token is never stored, only its peppered hash. */
+export type ArtifactShareKind = 'latest' | 'revision'
+
+/** One link of an artifact (artifacts.md §4, §8.3). */
 export interface ArtifactShareRecord {
   id: string
   orgId: string
   artifactId: string
-  revisionNumber: number
+  kind: ArtifactShareKind
+  /** Null for a `latest` link. */
+  revisionNumber: number | null
   displayTail: string
   audience: ArtifactShareAudience
+  /** Made before D27; its token was never stored. */
+  legacy: boolean
+  /** The token sealed under the organization's secret scope; null for a legacy link. */
+  sealedToken: string | null
   createdByIdentity: string
+  enabledByIdentity: string
   createdAt: Date
   updatedAt: Date
   revokedAt: Date | null
 }
 
-export interface NewArtifactShare {
-  orgId: string
-  artifactId: string
-  revisionNumber: number
+/** Which of an artifact's links: its `latest` one, or one revision's. */
+export type ArtifactShareTarget = { kind: 'latest' } | { kind: 'revision'; revisionNumber: number }
+
+/** A token minted for a new row or a reset: its hash, its sealed form and its tail. */
+export interface ArtifactShareToken {
   tokenHash: string
+  sealedToken: string
   displayTail: string
-  audience: ArtifactShareAudience
-  createdByIdentity: string
 }
 
+export interface ArtifactShareTurnOn {
+  orgId: string
+  artifactId: string
+  target: ArtifactShareTarget
+  audience: ArtifactShareAudience
+  enabledByIdentity: string
+  /** False when the caller may only get a live link, not turn one on with this audience. */
+  mayTurnOn: boolean
+  /** The token a new row gets; absent, a missing row answers `needs-token`. */
+  fresh?: ArtifactShareToken
+}
+
+export type ArtifactShareTurnOnResult =
+  /** The artifact, its ready revision for a `revision` link, or any ready revision, is gone. */
+  | { state: 'gone' }
+  /** The link is off or missing and `mayTurnOn` was false. */
+  | { state: 'forbidden' }
+  /** No row exists and no `fresh` token was given, or a concurrent change means the caller should start over. */
+  | { state: 'needs-token' }
+  | { state: 'live'; share: ArtifactShareRecord; turnedOn: boolean }
+
 export interface ArtifactShareRepo {
-  /** Null when the artifact or its ready revision is gone; the artifact's share lock orders it against a retention sweep. */
-  create(share: NewArtifactShare): Promise<ArtifactShareRecord | null>
-  /** Unrevoked shares of one artifact, newest first. */
+  /** Turn a link on or return it live, under the artifact's share lock so a retention sweep cannot remove its revision meanwhile. */
+  turnOn(input: ArtifactShareTurnOn): Promise<ArtifactShareTurnOnResult>
+  /** The non-legacy row of one link, live or off. */
+  find(orgId: string, artifactId: string, target: ArtifactShareTarget): Promise<ArtifactShareRecord | null>
+  /** Unrevoked links of one artifact, newest first. */
   listActive(orgId: string, artifactId: string): Promise<ArtifactShareRecord[]>
+  /** Every non-legacy link of one artifact, live or off, and its live legacy links: `latest` first, then by revision, newest first. */
+  listForArtifact(orgId: string, artifactId: string): Promise<ArtifactShareRecord[]>
   get(orgId: string, artifactId: string, id: string): Promise<ArtifactShareRecord | null>
-  /** Change an unrevoked share's audience; null when it is gone or revoked. */
+  /** Change a live link's audience and record who did; null when it is gone or off. */
   setAudience(
     orgId: string,
     artifactId: string,
     id: string,
-    audience: ArtifactShareAudience
+    audience: ArtifactShareAudience,
+    enabledByIdentity: string
   ): Promise<ArtifactShareRecord | null>
-  /** Revoke once; a revoked share keeps its first `revokedAt`, and null means no such share. */
+  /** Turn off once; an off link keeps its first `revokedAt`, and null means no such link. */
   revoke(orgId: string, artifactId: string, id: string, at: Date): Promise<ArtifactShareRecord | null>
-  /** The share holding `tokenHash`, revoked or not, with its artifact. */
+  /** Give a non-legacy link a new token, retiring the old one's hash; `legacy` for a legacy link, null when there is none. */
+  reset(
+    orgId: string,
+    artifactId: string,
+    id: string,
+    token: ArtifactShareToken,
+    at: Date
+  ): Promise<ArtifactShareRecord | 'legacy' | null>
+  /** The link holding `tokenHash`, off or not, with its artifact. */
   findByTokenHash(tokenHash: string): Promise<{ share: ArtifactShareRecord; artifact: ArtifactRecord } | null>
-  /** The audiences of the given artifacts' unrevoked shares, one row per artifact and audience. */
+  /** Whether `tokenHash` is a token a reset replaced. */
+  isRetiredToken(tokenHash: string): Promise<boolean>
+  /** The audiences of the given artifacts' unrevoked links, one row per artifact and audience. */
   activeAudiences(
     orgId: string,
     artifactIds: readonly string[]
   ): Promise<Array<{ artifactId: string; audience: ArtifactShareAudience }>>
-  /** Every unrevoked share of one audience in the organization, newest first, with its artifact. */
+  /** Every unrevoked link of one audience in the organization, newest first, with its artifact. */
   listActiveInOrg(
     orgId: string,
     audience: ArtifactShareAudience,

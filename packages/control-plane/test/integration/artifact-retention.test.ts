@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { afterEach, describe, expect, it } from 'vitest'
 import { prisma } from '../setup.db.js'
 import { buildHttpApp, type HttpApp } from '../fakes/build-http.js'
-import { agentAndSession, harness, manifestOf, publish, T0 } from '../fixtures/artifacts.js'
+import { agentAndSession, harness, ORG_OWNER, manifestOf, publish, T0 } from '../fixtures/artifacts.js'
 import { revisionExpired } from '../../src/artifacts/retention.js'
 import { artifactRevisionPrefix } from '../../src/file-transfer/transfer.js'
 import { PgArtifactRepo, PgArtifactShareRepo, PgOrgRepo } from '../../src/persistence/index.js'
@@ -191,18 +191,19 @@ describe('the retention sweep', () => {
     const { h, id } = await threeRevisions()
     expect(await h.service.prune()).toBe(1)
     const shares = new PgArtifactShareRepo(prisma)
-    const share = {
-      orgId: DEFAULT_ORG_ID,
-      artifactId: id,
-      revisionNumber: 1,
-      audience: 'org' as const,
-      tokenHash: randomUUID(),
-      displayTail: 'abcd',
-      createdByIdentity: `user:${DEFAULT_OWNER_ID}`
-    }
-    expect(await shares.create(share)).toBeNull()
-    expect(await shares.create({ ...share, revisionNumber: 3 })).not.toBeNull()
-    expect(await shares.create({ ...share, artifactId: randomUUID() })).toBeNull()
+    const turnOn = (revisionNumber: number, artifactId = id) =>
+      shares.turnOn({
+        orgId: DEFAULT_ORG_ID,
+        artifactId,
+        target: { kind: 'revision', revisionNumber },
+        audience: 'org',
+        enabledByIdentity: `user:${DEFAULT_OWNER_ID}`,
+        mayTurnOn: true,
+        fresh: { tokenHash: randomUUID(), sealedToken: 'sealed', displayTail: 'abcd' }
+      })
+    expect(await turnOn(1)).toEqual({ state: 'gone' })
+    expect(await turnOn(3)).toMatchObject({ state: 'live', turnedOn: true })
+    expect(await turnOn(1, randomUUID())).toEqual({ state: 'gone' })
     const refused = await appAs(h).inject({
       method: 'POST',
       url: `${ORG}/artifacts/${id}/shares`,
@@ -211,19 +212,49 @@ describe('the retention sweep', () => {
     expect(refused.statusCode).toBe(404)
   })
 
+  it('protects a revision only by its live revision link: neither a latest link nor an off link keeps it', async () => {
+    const { h, id } = await threeRevisions()
+    await age(id, 2, 120)
+    const app = appAs(h)
+    const share = async (payload: object) =>
+      (await app.inject({ method: 'POST', url: `${ORG}/artifacts/${id}/shares`, payload })).json()
+    // The latest link follows revision 3, which is always kept; it pins neither 1 nor 2.
+    const latest = await share({ audience: 'public' })
+    expect(latest).toMatchObject({ kind: 'latest', revision: null, turnedOn: true })
+    const pinned = await share({ revision: 2, audience: 'org' })
+    expect(pinned).toMatchObject({ kind: 'revision', revision: 2 })
+    const off = await share({ revision: 1, audience: 'org' })
+    await app.inject({ method: 'DELETE', url: `${ORG}/artifacts/${id}/shares/${off.id}` })
+
+    expect(await h.service.prune()).toBe(1)
+    expect(await numbers(id)).toEqual([2, 3])
+    expect((await app.inject({ method: 'POST', url: READ, payload: { token: latest.token } })).json()).toMatchObject({
+      kind: 'latest',
+      revision: { number: 3 }
+    })
+    // The off link's revision aged out, so it cannot be turned on again; its address still answers 410.
+    const again = await app.inject({
+      method: 'POST',
+      url: `${ORG}/artifacts/${id}/shares`,
+      payload: { revision: 1, audience: 'org' }
+    })
+    expect(again.statusCode).toBe(404)
+    expect((await app.inject({ method: 'POST', url: READ, payload: { token: off.token } })).statusCode).toBe(410)
+  })
+
   it('re-decides under the lock, so a revision shared after the scan is kept', async () => {
     const { h, id } = await threeRevisions()
     const repo = new PgArtifactRepo(prisma)
     const [key] = await repo.expiredRevisions(new Date(T0), 10)
     expect(key).toEqual({ orgId: DEFAULT_ORG_ID, artifactId: id, number: 1 })
-    await new PgArtifactShareRepo(prisma).create({
+    await new PgArtifactShareRepo(prisma).turnOn({
       orgId: DEFAULT_ORG_ID,
       artifactId: id,
-      revisionNumber: 1,
+      target: { kind: 'revision', revisionNumber: 1 },
       audience: 'org',
-      tokenHash: randomUUID(),
-      displayTail: 'abcd',
-      createdByIdentity: `user:${DEFAULT_OWNER_ID}`
+      enabledByIdentity: `user:${DEFAULT_OWNER_ID}`,
+      mayTurnOn: true,
+      fresh: { tokenHash: randomUUID(), sealedToken: 'sealed', displayTail: 'abcd' }
     })
     const at = { deletedAt: new Date(T0), purgeAfter: new Date(T0) }
     expect(await repo.expireRecording(key!, at, (facts) => revisionExpired(facts, T0))).toBeNull()
@@ -239,6 +270,7 @@ describe('the retention sweep', () => {
         agentId: org.agent.id,
         sessionId: org.sessionId,
         artifactId: id,
+        initiator: ORG_OWNER,
         manifest: manifestOf(['index.html', 'v4']),
         idempotencyKey: `key-${randomUUID()}`,
         network: 'cluster'

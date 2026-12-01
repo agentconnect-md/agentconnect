@@ -10,7 +10,7 @@
  * assumed. Documented in the PR description.
  */
 import type { CollabRoutesSnapshot, CollabAgentPlacement, CollabOrgAgent } from '@agentconnect.md/protocol'
-import { originKindOf } from '@agentconnect.md/protocol'
+import { isMintedChannel, originKindOf } from '@agentconnect.md/protocol'
 import type { AgentMentionIdentity } from '@agentconnect.md/message'
 import { mentionAddressFor } from '../platforms/mention-address.js'
 
@@ -18,20 +18,9 @@ export interface CollabResolved extends CollabAgentPlacement {
   orgId: string
 }
 
-/**
- * The verdict of {@link CpCollabRoutes.coordsDecision} (agent-collaboration §6.2).
- * Three outcomes, not two, because a channel-free wake must neither be rejected nor be
- * allowed to keep the coordinate it named:
- *  - `reject`    — the assertion is not admissible; NAK / refuse the wake `not_allowed`.
- *  - `asserted`  — use the coordinate as given (a channel row the caller is in).
- *  - `synthetic` — admissible, but the woken session must key off `channel` (derived from
- *                  the TRUSTED caller) instead of the asserted one.
- *
- * This daemon is where the session key is MINTED, so it is the side that acts on
- * `synthetic`; the relay's byte-identical twin (`packages/relay/src/collaboration-router.ts`)
- * only rejects. Change one, change both.
- */
-export type CoordsVerdict = { verdict: 'reject' } | { verdict: 'asserted' } | { verdict: 'synthetic'; channel: string }
+/** {@link CpCollabRoutes.coordsDecision}'s verdict: refuse, keep the asserted coordinate, or key the woken session off the caller-derived `channel` (`headless`: it has nowhere to post); the relay's twin must match. */
+export type CoordsVerdict =
+  { verdict: 'reject' } | { verdict: 'asserted' } | { verdict: 'synthetic'; channel: string; headless?: true }
 
 /**
  * The coordinate a channel-free wake lands on: derived from the TRUSTED caller, never from
@@ -219,85 +208,7 @@ export class CpCollabRoutes {
     return this.channels.get(this.key(orgId, platform, channelId))?.get(agentId)
   }
 
-  /**
-   * COORDINATE INTEGRITY for a wake (§2.5 #4 / agent-collaboration §6.2), as ONE atomic
-   * decision: may `callerAgentId` assert the delivery coordinate `(orgId, platform,
-   * channelId)`, and if so, which channel may the woken session actually key off?
-   *
-   * Channel stopped being an authorization key — A2A delivery is postless (#854) — but it
-   * is still the woken peer's SESSION key, so an asserted `coords` the caller cannot reach
-   * would let it RESUME (and, with `needsReply`, read back) a target session living in a
-   * channel it has no access to. Three branches, evaluated in this order:
-   *
-   * (1) KNOWN coordinate — the snapshot holds a NON-EMPTY membership at (org, channel id):
-   *     the caller must be in one of them, else `reject`. Otherwise `asserted`, which
-   *     preserves the deliberate "land in the same thread a human sees" behavior. This
-   *     branch is PLATFORM-FREE (below), so a DIRECT conversation counts wherever its row
-   *     exists: `IntegrationChannel.kind` is `channel | im | mpim` and
-   *     `IntegrationRepo.channelPlacements` selects the rows with NO `kind` filter, so an
-   *     `im`/`mpim` row is an ordinary KNOWN coordinate with its owning integration's agent
-   *     as a member.
-   *
-   * (2) UNKNOWN on any CHAT-SHAPED platform — every id outside the enumerated
-   *     session-identity set (`isSessionIdentityPlatform`), including ids this build does
-   *     not know — `reject`, FAIL CLOSED. An unrecorded chat coordinate is either a
-   *     conversation the caller cannot reach or a stale/departed row; admitting it is
-   *     exactly what let a caller alias an existing platform session, and admitting an
-   *     UNKNOWN id would reopen that hole for every future platform (S1a §6.1 replaced the
-   *     old enumerate-the-IM-platforms shape, which silently admitted unknown ids). A brief
-   *     snapshot lag can therefore transiently reject a genuine wake — the correct
-   *     direction for a security boundary, and the caller retries.
-   *     ACCEPTED RECALL LOSS (agent-collaboration §2.5 "what the fail-closed branch actually
-   *     covers", §2.7 item 5): a direct-conversation row is written only after something
-   *     observes it. `reportObservedConversation` and the CP shared-bot
-   *     `reportConversation` now emit rows for every visibility, so an ordinary DM becomes
-   *     known after its first inbound message; a wake that races ahead of observation is
-   *     still refused here. Deliberate, and not a regression: the `hasMembers(caller,
-   *     target)` check this replaced refused the identical wake.
-   *
-   * (3) UNKNOWN and channel-free (exactly the session-identity platforms: `webchat`,
-   *     `dream`, a target-less `hook` session's own platform) — `synthetic`. NOT a reject:
-   *     this is the case the org-scoped directory exists for. Instead the asserted channel
-   *     never becomes the session coordinate at all; {@link a2aCoordChannel} derives it
-   *     from the trusted caller, which cannot alias any platform session. An unrecognised
-   *     id does NOT land here — it is chat-shaped until the registry says otherwise (2).
-   *
-   * Branch (1) running FIRST and platform-free is what keeps (3) from being an escape hatch:
-   * relabelling a real channel's coordinate as `webchat` still hits branch 1 and still
-   * demands membership.
-   *
-   * PLATFORM-FREE KEY, platform-keyed BRANCH. The lookup key does NOT include the coordinate
-   * platform. Historically it COULD not: session keys were computed through the deleted
-   * `narrowPlatform` helper, which folded `feishu` — and any value it did not recognise —
-   * into `'slack'`, while snapshot rows are keyed by the INTEGRATION platform, so a
-   * platform-keyed lookup searched a different key space than the session key it protects
-   * and the old "unknown coordinate passes" branch silently swallowed the mismatch in BOTH
-   * directions (`coords.platform:'feishu'` over a Slack channel id; an honest narrowed
-   * `'slack'` over a `feishu` row). Session keys now carry the raw platform (S1a §6.3), but
-   * the channel-id-only match stays: it is what closes the relabelling dodge in both
-   * directions regardless of key regime, and it keeps this and the relay's copy — which
-   * never had a fold — expressing literally the same rule. Re-keying the lookup by platform
-   * is a separate decision for the registry-driven rewrite, not a consequence of the fold's
-   * removal. The platform is consulted ONLY to pick between branch 2 and branch 3, and only
-   * for a coordinate branch 1 already found nothing for, where the collapse cannot help an
-   * attacker because branch 3 hands back a caller-derived channel rather than the asserted
-   * one.
-   *
-   * A NON-EMPTY member map is what counts as "known": an agent-less row is not a channel
-   * anyone in this org can reach, so gating on it would reject every call naming it while
-   * protecting nothing.
-   *
-   * The relay applies a BYTE-IDENTICAL twin on the ingress side, and all three wake paths
-   * here (`handleRelayAgentMsg` terminal-verify, `localWakeDecision`, and through it
-   * `wakeRejectionReason`'s preflight) go through this one method.
-   *
-   * Coordinates carry the RAW session platform end-to-end (S1b, post-fleet-gate): a
-   * target-less `hook`/`dream` session's cross-daemon wake now asserts its real platform,
-   * takes branch 3 on the relay AND on this twin — exactly like the same-daemon path —
-   * and the woken child keys off the caller-derived channel. (Until the S1a fleet gate
-   * passed, the daemon clamped these to `'slack'` on emission because an un-upgraded peer
-   * read `coords.platform` as a closed enum; that clamp is deleted.)
-   */
+  /** Coordinate integrity for every wake path (agent-collaboration-implementation.md §2.5): a known channel needs the caller in it, an unrecorded chat coordinate is refused unless a daemon minted it, and the rest key off the caller. */
   coordsDecision(orgId: string, platform: string, channelId: string, callerAgentId: string): CoordsVerdict {
     const sharing = this.byOrgChannel.get(this.coordsKey(orgId, channelId))
     let known = false
@@ -307,15 +218,10 @@ export class CpCollabRoutes {
       if (members.has(callerAgentId)) return { verdict: 'asserted' }
     }
     if (known) return { verdict: 'reject' }
-    // Registry-driven fail-closed default (§6.1): the platform's ORIGIN KIND decides the
-    // branch — wire-carried classification (snapshot `platformKinds`, for ids a newer CP
-    // introduces) overlaid on the protocol seed, defaulting to 'chat' for an id neither
-    // classifies. 'chat' ⇒ an unrecorded coordinate is refused, fail-closed. Any other
-    // classified kind is channel-free ⇒ synthetic, which is safe for kinds this build
-    // has never heard of too: the substituted coordinate derives from the TRUSTED caller
-    // and can never alias a platform session.
-    if (this.originKindFor(platform) === 'chat') return { verdict: 'reject' }
-    return { verdict: 'synthetic', channel: a2aCoordChannel(callerAgentId) }
+    const synthetic = { verdict: 'synthetic' as const, channel: a2aCoordChannel(callerAgentId) }
+    if (this.originKindFor(platform) !== 'chat') return synthetic
+    // A minted chat coordinate names no conversation, so it cannot alias one, and the child has nowhere to post.
+    return isMintedChannel(channelId) ? { ...synthetic, headless: true } : { verdict: 'reject' }
   }
 
   /** Directory name of `agentId` from the latest snapshot (across any channel), or undefined. */

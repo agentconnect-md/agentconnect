@@ -6,12 +6,13 @@ import { SWRConfig } from 'swr'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ArtifactDto } from '@/lib/artifact'
 
-const api = vi.hoisted(() => ({ getArtifact: vi.fn() }))
+const api = vi.hoisted(() => ({ getArtifact: vi.fn(), listShares: vi.fn() }))
 const download = vi.hoisted(() => ({ run: vi.fn() }))
 
 vi.mock('@/lib/api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/api')>()),
-  getArtifact: api.getArtifact
+  getArtifact: api.getArtifact,
+  listArtifactShares: api.listShares
 }))
 vi.mock('@/lib/artifact-download', () => ({ downloadArtifactRevision: download.run }))
 vi.mock('@/lib/org-context', () => ({
@@ -70,6 +71,7 @@ const artifact = (latest: number, kept: number[]): ArtifactDto => ({
   viewerIsOwner: true,
   originSessionId: 'session-1',
   latestRevision: latest,
+  forkedFrom: null,
   createdAt: '2026-11-25T10:00:00.000Z',
   updatedAt: '2026-11-25T10:00:00.000Z',
   revisions: kept.map((n) => revision(n))
@@ -115,6 +117,7 @@ beforeEach(() => {
   })) as unknown as typeof window.matchMedia
   window.__AC_ENV = { ARTIFACTS_CONTENT_DOMAIN: 'example-usercontent.net' }
   api.getArtifact.mockReset()
+  api.listShares.mockReset().mockResolvedValue([])
   download.run.mockReset()
   container = document.createElement('div')
   document.body.append(container)
@@ -128,6 +131,69 @@ afterEach(() => {
 })
 
 describe('ArtifactCard', () => {
+  it('names each live link’s kind and audience, never its address', async () => {
+    api.getArtifact.mockResolvedValue(artifact(2, [2, 1]))
+    const link = (id: string, kind: 'latest' | 'revision', revision: number | null, audience: 'public' | 'org') => ({
+      id,
+      artifactId: ID,
+      kind,
+      revision,
+      audience,
+      live: id !== 'off',
+      legacy: false,
+      displayTail: '…abcdef',
+      enabledBy: { userId: null, displayName: null, email: null, platform: null },
+      createdBy: { userId: null, displayName: null, email: null, platform: null },
+      createdAt: '2026-11-25T10:00:00.000Z',
+      updatedAt: '2026-11-25T10:00:00.000Z',
+      revokedAt: null,
+      token: 'tok',
+      linkPath: '/share/tok',
+      link: 'https://console.example.test/share/tok'
+    })
+    api.listShares.mockResolvedValue([
+      link('r1', 'revision', 1, 'org'),
+      link('latest', 'latest', null, 'public'),
+      link('off', 'revision', 2, 'public')
+    ])
+    const card = await renderCard(2)
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0))
+    })
+    const links = card.querySelector('[data-artifact-links]')!
+    expect(links.textContent).toBe('Latest link · Publicr1 link · Everyone')
+    expect(card.textContent).not.toContain('/share/')
+  })
+
+  it('names a fork’s source, linked only when the viewer can open it', async () => {
+    const SOURCE = '5e1f2c3d-4b5a-4c6d-8e7f-9a0b1c2d3e4f'
+    api.getArtifact.mockResolvedValue({
+      ...artifact(2, [2, 1]),
+      forkedFrom: { artifactId: SOURCE, revision: 4, title: 'Q3 dashboard (team)' }
+    })
+    let card = await renderCard(2)
+    const fork = card.querySelector('[data-artifact-fork-of="visible"]')!
+    expect(fork.textContent).toBe('Fork of Q3 dashboard (team)')
+    expect(fork.querySelector('a')!.getAttribute('href')).toBe(`/acme/artifacts/${SOURCE}`)
+
+    api.getArtifact.mockResolvedValue({
+      ...artifact(2, [2, 1]),
+      forkedFrom: { artifactId: SOURCE, revision: 4, title: null }
+    })
+    act(() => root.unmount())
+    root = createRoot(container)
+    card = await renderCard(2)
+    const hidden = card.querySelector('[data-artifact-fork-of="hidden"]')!
+    expect(hidden.textContent).toBe('Fork of an artifact you can’t open')
+    expect(hidden.querySelector('a')).toBeNull()
+  })
+
+  it('names no links when none is live', async () => {
+    api.getArtifact.mockResolvedValue(artifact(2, [2, 1]))
+    const card = await renderCard(2)
+    expect(card.querySelector('[data-artifact-links]')).toBeNull()
+  })
+
   it('shows the latest revision with its type, size, Open pinned to the revision, and Download', async () => {
     api.getArtifact.mockResolvedValue(artifact(2, [2, 1]))
     const card = await renderCard(2)

@@ -39,7 +39,7 @@ const ASKS_EVERY_WRITE: Readonly<Record<string, string>> = Object.freeze({ 'clau
 export function coordinatorPermissionMode(runtime: string, offered: readonly string[]): string | undefined {
   const asking = Object.prototype.hasOwnProperty.call(ASKS_EVERY_WRITE, runtime) ? ASKS_EVERY_WRITE[runtime] : undefined
   if (asking && offered.includes(asking)) return asking
-  const readOnly = readOnlyExtractionMode([...offered])
+  const readOnly = readOnlyExtractionMode([...offered], runtime)
   if (readOnly) return readOnly
   const kinds = Object.prototype.hasOwnProperty.call(ASSISTANT_MODE_PERMISSION_MODES, runtime)
     ? ASSISTANT_MODE_PERMISSION_MODES[runtime]!

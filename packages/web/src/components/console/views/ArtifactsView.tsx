@@ -11,6 +11,7 @@ import { LoadingState } from '@/components/marks'
 import { AnchoredFlyout } from '@/components/ui/AnchoredFlyout'
 import { useMobileFilterSlot } from '@/components/console/Shell'
 import { formatFileSize } from '@/components/console/FileBrowser'
+import { ArtifactForkOf } from '@/components/console/artifact/ArtifactForkOf'
 import { ArtifactShareDialog } from '@/components/console/artifact/ArtifactShareDialog'
 import { useAudienceLabel } from '@/components/console/artifact/ArtifactViewer'
 import { ArtifactRowMenu, type RowMenuItem } from '@/components/console/artifact/ArtifactRowMenu'
@@ -19,6 +20,7 @@ import {
   ArtifactRevisionsDialog,
   DeleteArtifactDialog,
   RenameArtifactDialog,
+  ResetPublicShareDialog,
   RevokePublicShareDialog
 } from '@/components/console/artifact/ArtifactManageDialogs'
 import { ApiError, listArtifacts, listOrgArtifactShares } from '@/lib/api'
@@ -43,6 +45,7 @@ import {
   artifactSharedState,
   artifactsPageQuery,
   followNextPage,
+  moderatedSharePath,
   moderationActions,
   parseArtifactFilterKey,
   readArtifactFilters,
@@ -219,7 +222,7 @@ function StateText({ children }: { children: ReactNode }) {
 
 type Dialog =
   | { kind: 'rename' | 'audience' | 'delete' | 'revisions' | 'share'; row: OrgArtifactDto }
-  | { kind: 'revoke'; share: OrgArtifactShareDto }
+  | { kind: 'revoke' | 'reset'; share: OrgArtifactShareDto }
   | { kind: 'deleteModerated'; share: OrgArtifactShareDto }
   | null
 
@@ -271,7 +274,7 @@ function ArtifactListBody({
     const items: RowMenuItem[] = [
       { key: 'open', label: t('actions.open'), icon: 'external-link', href: orgPath(artifactPath(row.id)) },
       { key: 'revisions', label: t('actions.revisions'), icon: 'clock-arrow-left', onSelect: open('revisions') },
-      { key: 'share', label: t('actions.share'), icon: 'share-2', onSelect: open('share') }
+      { key: 'share', label: t('actions.share'), icon: 'share', onSelect: open('share') }
     ]
     if (can.session && row.originSessionId)
       items.push({
@@ -379,9 +382,10 @@ function ArtifactListBody({
         <ArtifactShareDialog
           artifact={dialog.row}
           revision={dialog.row.latest.number}
+          newest
           onClose={() => {
             setDialog(null)
-            // A link made or revoked there changes the Shared column.
+            // A link turned on or off there changes the Shared column.
             refresh()
           }}
         />
@@ -459,6 +463,12 @@ function ArtifactRow({ row, first, items }: { row: OrgArtifactDto; first: boolea
           <span className="block truncate font-sans text-[13px] font-semibold leading-normal max-desktop:text-[14px]">
             {row.title}
           </span>
+          {/* The row is a link already, so the source's title is not one. */}
+          {row.forkedFrom ? (
+            <span className="flex min-w-0 font-sans text-[11.5px] font-normal leading-normal text-(--text-tertiary)">
+              <ArtifactForkOf forkedFrom={row.forkedFrom} link={false} />
+            </span>
+          ) : null}
           <span className="block truncate font-sans text-[11.5px] font-normal leading-normal text-(--text-tertiary) desktop:hidden">
             {[t(`types.${row.kind}`), row.latest.producedBy.name, updated(row.updatedAt)].join(' · ')}
           </span>
@@ -813,8 +823,9 @@ function PublicShares() {
     }
   )
   const refresh = () => void list.mutate()
+  // Who last turned the link on; a link turned off and on again names the second sharer.
   const creatorName = (share: OrgArtifactShareDto) => {
-    const by = share.createdBy
+    const by = share.enabledBy
     if (by.displayName || by.email) return (by.displayName || by.email)!
     if (by.platform) return platformLabel(by.platform)?.name ?? by.platform
     return t('owner.unknown')
@@ -829,9 +840,10 @@ function PublicShares() {
         ? [
             {
               key: 'open',
-              label: t('actions.openRevision', { number: share.revision }),
+              label:
+                share.revision === null ? t('actions.open') : t('actions.openRevision', { number: share.revision }),
               icon: 'external-link',
-              href: orgPath(artifactPath(share.artifact.id, share.revision))
+              href: orgPath(moderatedSharePath(share))
             }
           ]
         : []),
@@ -841,6 +853,16 @@ function PublicShares() {
         icon: 'link-2-off',
         onSelect: () => setDialog({ kind: 'revoke', share })
       },
+      ...(can.reset
+        ? [
+            {
+              key: 'reset',
+              label: t('public.reset'),
+              icon: 'refresh-cw',
+              onSelect: () => setDialog({ kind: 'reset', share })
+            }
+          ]
+        : []),
       {
         key: 'delete',
         label: t('public.deleteArtifact'),
@@ -890,7 +912,8 @@ function PublicShares() {
             </div>
             {list.rows.map((share, index) => {
               const can = moderationActions(share)
-              const when = format.dateTime(new Date(share.createdAt), { dateStyle: 'medium' })
+              const when = format.dateTime(new Date(share.updatedAt), { dateStyle: 'medium' })
+              const linkKind = share.revision === null ? t('revisionsDialog.latest') : `r${share.revision}`
               const title = (
                 <span className="min-w-0 flex-1">
                   <span className="flex min-w-0 items-center gap-[6px]">
@@ -907,7 +930,7 @@ function PublicShares() {
                     {share.displayTail}
                   </span>
                   <span className="block truncate font-sans text-[11.5px] font-normal leading-normal text-(--text-tertiary) desktop:hidden">
-                    {`r${share.revision} · ${ownerName(share.artifact.owner)}`}
+                    {`${linkKind} · ${ownerName(share.artifact.owner)}`}
                   </span>
                   <span className="block truncate font-sans text-[11.5px] font-normal leading-normal text-(--text-tertiary) desktop:hidden">
                     {t('public.sharedBy', { name: creatorName(share), date: when })}
@@ -924,7 +947,7 @@ function PublicShares() {
                 >
                   {can.open ? (
                     <Link
-                      href={orgPath(artifactPath(share.artifact.id, share.revision))}
+                      href={orgPath(moderatedSharePath(share))}
                       className="flex min-w-0 items-center gap-[10px] text-(--text-primary) no-underline max-desktop:flex-1"
                     >
                       <ShareTile />
@@ -939,14 +962,17 @@ function PublicShares() {
                   <span className="hidden truncate font-sans text-[12px] text-(--text-secondary) desktop:block">
                     {ownerName(share.artifact.owner)}
                   </span>
-                  <span className="mono hidden text-[12px] text-(--text-secondary) desktop:block">
-                    {`r${share.revision}`}
+                  <span
+                    data-public-share-kind={share.kind}
+                    className="hidden truncate font-sans text-[12px] text-(--text-secondary) desktop:block"
+                  >
+                    {linkKind}
                   </span>
                   <span className="hidden truncate font-sans text-[12px] text-(--text-secondary) desktop:block">
                     {creatorName(share)}
                   </span>
                   <span
-                    title={new Date(share.createdAt).toLocaleString()}
+                    title={new Date(share.updatedAt).toLocaleString()}
                     className="hidden truncate font-sans text-[12px] text-(--text-secondary) desktop:block"
                   >
                     {when}
@@ -979,6 +1005,9 @@ function PublicShares() {
       )}
       {dialog?.kind === 'revoke' && (
         <RevokePublicShareDialog share={dialog.share} onDone={refresh} onClose={() => setDialog(null)} />
+      )}
+      {dialog?.kind === 'reset' && (
+        <ResetPublicShareDialog share={dialog.share} onDone={refresh} onClose={() => setDialog(null)} />
       )}
       {dialog?.kind === 'deleteModerated' && (
         <DeleteArtifactDialog artifact={dialog.share.artifact} onDone={refresh} onClose={() => setDialog(null)} />

@@ -409,12 +409,14 @@ Notes:
   agent. The child takes the parent's `visibility` + `ownerIdentity` at
   ingest; §4.5 defines the durable reconciliation semantics for out-of-order
   arrival and later parent changes.
-- **A self-post channel root binds where it landed, not where it came from.**
+- **A channel root binds where it landed, not where it came from.**
   An agent's channel-ROOT post seeds a new session for the thread it just
   created, so that thread's own conversation is its external source scope. The
-  origin session travels as lineage only: inheriting its scope would bind the
-  seed to a conversation it does not live in — readable by that channel's
-  audience, and rejecting the first human reply as a cross-source turn.
+  same holds for the session a `callAgent` with `channel` wakes in that thread,
+  whether it wakes the posting agent or a peer, and on whichever daemon the
+  target runs. The origin session travels as lineage only: inheriting its scope
+  would bind the seed to a conversation it does not live in — readable by that
+  channel's audience, and rejecting the first human reply as a cross-source turn.
   Such a row reports `directDestination` and is classified here rather than by
   inheritance, even though it keeps `parentSessionId`: a DM destination (which
   binds no audience by design) becomes `private`, any other conversation `org`,

@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { describe, expect, it, vi } from 'vitest'
 import { ARTIFACT_MAX_BYTES, ARTIFACT_MAX_FILES, type ArtifactManifest } from '@agentconnect.md/protocol'
 import { prisma } from '../setup.db.js'
-import { agentAndSession, harness, hex } from '../fixtures/artifacts.js'
+import { agentAndSession, harness, ORG_OWNER, hex } from '../fixtures/artifacts.js'
 import { ArtifactRefusal } from '../../src/artifacts/service.js'
 import { ArtifactOrgLimitError, PgArtifactRepo } from '../../src/persistence/repositories/artifact.repo.js'
 import { PgOrgSessionPolicyRepo } from '../../src/persistence/repositories/org-session-policy.repo.js'
@@ -43,7 +43,7 @@ const begin = (
   h.service.begin(DEFAULT_ORG_ID, agent, {
     agentId: agent.id,
     sessionId,
-    ...(extra.artifactId ? { artifactId: extra.artifactId } : { title: 'Build output' }),
+    ...(extra.artifactId ? { artifactId: extra.artifactId, initiator: ORG_OWNER } : { title: 'Build output' }),
     manifest,
     idempotencyKey: extra.idempotencyKey ?? `key-${randomUUID()}`,
     network: 'cluster'

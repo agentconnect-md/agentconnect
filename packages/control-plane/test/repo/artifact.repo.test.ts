@@ -229,7 +229,10 @@ describe('PgArtifactRepo (real Postgres)', () => {
         tokenHash: 'f'.repeat(64),
         displayTail: '…abcdef',
         audience: 'public',
-        createdByIdentity: 'user:alice'
+        kind: 'revision',
+        legacy: true,
+        createdByIdentity: 'user:alice',
+        enabledByIdentity: 'user:alice'
       }
     })
     const deletedAt = new Date('2026-11-27T10:00:00.000Z')
@@ -438,7 +441,10 @@ describe('PgArtifactRepo (real Postgres)', () => {
         tokenHash: 'h'.repeat(64),
         displayTail: '…abcdef',
         audience: 'public',
-        createdByIdentity: 'user:alice'
+        kind: 'revision',
+        legacy: true,
+        createdByIdentity: 'user:alice',
+        enabledByIdentity: 'user:alice'
       }
     })
     const keys = await repo.audienceKeys(ORG)

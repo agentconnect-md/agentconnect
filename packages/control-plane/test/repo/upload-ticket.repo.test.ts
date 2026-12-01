@@ -36,6 +36,7 @@ function signer(signed: string[]): FileTransfer {
     storedDownload: async () => undefined,
     holds: async () => false,
     deleteObject: async () => {},
+    copyObject: async () => {},
     cachedDownload: async () => undefined,
     signPut: async (input) => {
       signed.push(input.key)

@@ -1320,7 +1320,9 @@
     },
     "organization": {
       "title": "组织",
-      "count": "{count, plural, other {# 个组织}}"
+      "count": "{count, plural, other {# 个组织}}",
+      "search": "搜索组织",
+      "noMatch": "没有匹配的组织"
     },
     "notices": {
       "githubInstalled": "GitHub 安装已连接。",
@@ -2875,7 +2877,7 @@
     "reachability": {
       "noAgents": "暂无可映射的 Agent",
       "addAgentHint": "添加 Agent 以开始构建拓扑。",
-      "summary": "{agents} 个 Agent · {paths} 条调用路径",
+      "summary": "{agents, plural, other {# 个 Agent}} · {paths, plural, other {# 条调用路径}}",
       "findAgent": "查找 Agent…",
       "noMatches": "没有匹配的 Agent",
       "canvasLabel": "Agent 调用拓扑。方向键平移，加号和减号缩放，数字 0 适应视图。",
@@ -2884,8 +2886,8 @@
       "fitView": "适应视图",
       "enterFullscreen": "全屏",
       "exitFullscreen": "退出全屏",
-      "noPathsTitle": "尚无调用路径",
-      "noPathsHint": "当某个 Agent 被允许调用另一个 Agent 后，它们会显示在这里。",
+      "noPathsTitle": "暂无调用路径",
+      "noPathsHint": "允许 Agent 调用其他 Agent 后，它们会显示在这里。",
       "selectAgentAria": "{agent}。{incoming} 条入站、{outgoing} 条出站直接路径。",
       "pathsSummary": "{incoming} 入站 · {outgoing} 出站",
       "linkOneWay": "{from} 可调用 {to}",
@@ -2895,9 +2897,9 @@
       "closeDetails": "关闭详情",
       "canCallCount": "可调用 · {count}",
       "callableByCount": "可被调用 · {count}",
-      "noDirectTargets": "无法调用任何 Agent。",
-      "noDirectCallers": "没有 Agent 可以调用它。",
-      "unconnectedTitle": "未连接 · {count}",
+      "noDirectTargets": "不能调用任何 Agent。",
+      "noDirectCallers": "没有 Agent 可以调用此 Agent。",
+      "unconnectedTitle": "无调用路径 · {count}",
       "showAll": "显示全部",
       "showFewer": "收起"
     },
@@ -3014,7 +3016,7 @@
       "state": "没有处于此状态的 Agent。"
     },
     "sortBy": "按 {label} 排序",
-    "topologyDescription": "哪些 Agent 可以相互调用。选择一个以追踪其调用路径。",
+    "topologyDescription": "查看哪些 Agent 可以相互调用。选择任意 Agent 追踪其调用路径。",
     "restrictedHint": "指定成员：仅指定成员和组织所有者可以查看此 Agent",
     "creatorLabel": "创建者：{name}",
     "metrics": {
@@ -5807,6 +5809,7 @@
         }
       },
       "trialEnds": "试用 {date} 结束",
+      "trialEnded": "试用已于 {date} 结束",
       "trial": {
         "badge": "试用中",
         "cancel": "取消试用",
@@ -5816,7 +5819,10 @@
         "monthlyPrice": "{price}/月",
         "cancelled": "试用结束后转为 Free",
         "noCharge": "无订阅费",
-        "switching": "切换到 {plan}"
+        "switching": "切换到 {plan}",
+        "paymentDueBadge": "待付款",
+        "paymentDue": "首笔付款尚未到账",
+        "paymentDueHint": "当前套餐限额暂时保留。如果银行卡扣款被拒，请通过发给组织所有者的付款邮件完成付款。"
       }
     }
   },
@@ -8619,7 +8625,14 @@
     "share": {
       "title": "分享“{title}”",
       "close": "关闭",
-      "newLink": "为修订版本 {number} 创建新链接",
+      "latestHeading": "最新修订版本链接",
+      "latestHint": "始终打开最新的修订版本，当前为 r{number}。",
+      "revisionHeading": "修订版本 {number} 的链接",
+      "revisionHint": "即使之后发布了更新的修订版本，也始终打开修订版本 {number}。",
+      "useRevision": "改用修订版本 {number} 的链接",
+      "useRevisionHint": "固定指向此版本，例如发给他人确认时使用。",
+      "useLatest": "改用最新修订版本链接",
+      "audienceLabel": "谁可以打开",
       "audience": {
         "org": "{org} 的所有人",
         "orgHint": "已登录的 {org} 成员可以打开。",
@@ -8627,37 +8640,63 @@
         "publicHint": "无需登录。"
       },
       "publicNotAllowed": "只有此 Artifact 的所有者或组织所有者可以公开分享。",
-      "recallNotice": "任何拥有链接的人都可以打开并下载此修订版本。即使之后撤销链接，已下载的副本也无法收回。",
-      "create": "创建链接",
-      "createPublic": "创建公开链接",
-      "createdNotice": "已创建新链接（{audience}）。请立即复制，之后不会再次显示。",
+      "audienceLocked": "只有此 Artifact 的所有者或组织所有者可以更改访问权限。",
+      "recallNotice": "任何拥有链接的人都可以打开并下载此修订版本。即使之后关闭链接，已下载的副本也无法收回。",
+      "recallNoticeLatest": "任何拥有链接的人都可以打开并下载此 Artifact。即使之后关闭链接，已下载的副本也无法收回。",
+      "latestNotice": "任何拥有此链接的人都会在后续修订版本发布后立即看到新版本。",
+      "share": "分享",
+      "sharePublic": "公开分享",
+      "sameAddress": "此链接之前分享过。再次分享会恢复相同的地址。",
+      "alreadyOn": "此链接已开启（{audience}）。",
       "linkLabel": "分享链接",
       "copy": "复制",
       "copied": "已复制",
       "copyFailed": "复制失败。请选中链接后手动复制。",
-      "links": "链接",
-      "noLinks": "还没有链接。",
-      "listFailed": "无法加载链接，请稍后重试。",
-      "shareMeta": "r{number} · {creator} · {date}",
+      "makePublic": "设为公开",
+      "turnOff": "关闭",
+      "turnOffConfirm": "关闭此链接？此链接将立即对所有人失效，再次分享会恢复相同的地址。",
+      "turnOffLegacyConfirm": "关闭此链接？此链接将立即对所有人失效，且无法再次开启。",
+      "reset": "重置链接",
+      "resetConfirm": "为此链接生成新地址？旧地址会立即失效，拥有旧地址的人需要使用新地址。",
+      "cancel": "取消",
+      "otherLinks": "其他链接",
+      "legacyLinks": "较早的链接",
+      "legacyHint": "这些链接创建于支持重复查看地址之前，无法复制地址，但可以关闭。",
+      "kind": {
+        "latest": "最新修订版本",
+        "revision": "修订版本 {number}"
+      },
+      "enabledMeta": "{by} 开启 · {date}",
+      "createdMeta": "{by} 创建 · {date}",
       "you": "你",
       "unknownCreator": "未知",
-      "makePublic": "设为公开",
-      "makeOrg": "设为仅限成员",
-      "revoke": "撤销",
-      "revokeConfirm": "撤销此链接？此链接将立即对所有人失效。",
-      "cancel": "取消",
+      "listFailed": "无法加载链接，请稍后重试。",
       "forbidden": "只有此 Artifact 的所有者或组织所有者可以执行此操作。",
       "notReady": "此修订版本仍在上传，请稍后重试。",
+      "legacyReset": "此链接创建于支持重置之前，请改为关闭。",
+      "gone": "此链接或修订版本已不可用。",
       "failed": "出错了，请重试。"
+    },
+    "links": {
+      "label": "已开启的链接",
+      "latest": "最新链接 · {audience}",
+      "revision": "r{number} 链接 · {audience}",
+      "public": "公开",
+      "org": "所有人"
+    },
+    "fork": {
+      "of": "派生自 <source>{title}</source>",
+      "ofHidden": "派生自你无法打开的 Artifact"
     },
     "sharePage": {
       "metadataTitle": "分享的 Artifact",
       "ugcBanner": "由 {organization} 分享。内容由该组织的用户和 Agent 创建，并非本站提供。请勿在其中输入密码或其他敏感信息。",
       "sharedOn": "分享于 {date}",
+      "latestRevision": "最新修订版本（r{number}）",
       "notEnabledTitle": "未启用 Artifact",
       "notEnabledBody": "此部署未启用 Artifact，因此无法打开此链接。",
       "revokedTitle": "此链接已被撤销",
-      "revokedBody": "分享者已撤销此链接。请向对方索取新链接。",
+      "revokedBody": "分享者已关闭此链接。请向对方索取新链接。",
       "notFoundTitle": "此链接无效",
       "notFoundBody": "链接可能有误，或分享的内容已不可用。",
       "membersOnlyTitle": "仅成员可以打开此链接",
@@ -8785,10 +8824,10 @@
         "failed": "出错了，请重试。"
       },
       "public": {
-        "description": "组织内所有有效的公开链接，仅组织所有者可见。无需打开即可撤销链接或删除对应 Artifact。",
+        "description": "组织内所有有效的公开链接，仅组织所有者可见。无需打开即可撤销或重置链接，或删除对应 Artifact。",
         "columns": {
           "artifact": "Artifact",
-          "revision": "修订版本",
+          "revision": "链接",
           "createdBy": "分享者",
           "sharedAt": "分享时间"
         },
@@ -8797,7 +8836,13 @@
         "revoke": "撤销链接",
         "revokeTitle": "撤销此公开链接？",
         "revokeBody": "“{title}”修订版本 {number} 的公开链接将立即对所有人失效。",
+        "revokeLatestBody": "“{title}”的最新修订版本链接将立即对所有人失效。",
         "revoking": "正在撤销…",
+        "reset": "重置链接",
+        "resetTitle": "重置此公开链接？",
+        "resetBody": "“{title}”的链接将更换为新地址，旧地址将立即对所有人失效。",
+        "resetting": "正在重置…",
+        "resetLegacy": "此链接创建于支持重置之前，请改为撤销。",
         "deleteArtifact": "删除 Artifact",
         "empty": {
           "title": "没有公开链接",

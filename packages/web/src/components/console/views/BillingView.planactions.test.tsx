@@ -960,6 +960,29 @@ describe('plan trial', () => {
     expect(mocks.quote).not.toHaveBeenCalled()
   })
 
+  it('shows an ended trial whose first charge has not settled as payment due, with no cancel', async () => {
+    vi.setSystemTime(new Date('2026-12-11T10:00:00.000Z'))
+    mocks.subscription.mockResolvedValue({ ...TRIAL, planCreditMicro: 0 })
+    await render()
+    expect(q('[data-plan-trial]')!.textContent).toBe('Payment due')
+    expect(q('[data-plan-payment-due]')).not.toBeNull()
+    expect(q('[data-plan-billing-date]')!.textContent).toBe('Trial ended Dec 10')
+    expect(q('[data-plan-trial-status]')!.textContent).toContain('First payment not received · $40/month')
+    expect(q('[data-plan-payment-due-hint]')!.textContent).toContain('follow the payment email sent to the owner')
+    expect(q('[data-plan-cancel-trial]')).toBeNull()
+    expect(q('[data-plan-credits]')!.textContent).toContain('Plan credits')
+  })
+
+  it('shows a cancelled trial past its end as ended, not as payment due', async () => {
+    vi.setSystemTime(new Date('2026-12-11T10:00:00.000Z'))
+    mocks.subscription.mockResolvedValue({ ...TRIAL, scheduled: FREE_REF })
+    await render()
+    expect(q('[data-plan-trial]')!.textContent).toBe('Trial')
+    expect(q('[data-plan-payment-due]')).toBeNull()
+    expect(q('[data-plan-billing-date]')!.textContent).toBe('Trial ended Dec 10')
+    expect(q('[data-plan-trial-status]')!.textContent).toContain('Free after trial')
+  })
+
   it('shows a member the trial but no way to cancel it', async () => {
     mocks.role = 'member'
     mocks.subscription.mockResolvedValue(TRIAL)

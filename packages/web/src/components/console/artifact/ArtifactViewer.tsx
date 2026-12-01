@@ -22,6 +22,8 @@ import {
 } from '@/lib/artifact'
 import { memberFileUrl } from '@/lib/artifact-download'
 import { ArtifactBody, ArtifactBodyNotice } from './ArtifactBody'
+import { ArtifactForkOf } from './ArtifactForkOf'
+import { ArtifactLinksSummary } from './ArtifactLinks'
 import { ArtifactShareDialog } from './ArtifactShareDialog'
 import { useArtifactDownload } from './useArtifactDownload'
 
@@ -162,12 +164,17 @@ export function ArtifactViewer({
       className="flex-none"
       onClick={() => setSharing(true)}
     >
-      <Icon name="share-2" size={14} />
+      <Icon name="share" size={14} />
       <span className={inPlace ? 'hidden @min-[560px]:inline' : 'max-desktop:hidden'}>{t('share')}</span>
     </Button>
   )
   const shareDialog = sharing ? (
-    <ArtifactShareDialog artifact={artifact} revision={revision} onClose={() => setSharing(false)} />
+    <ArtifactShareDialog
+      artifact={artifact}
+      revision={revision}
+      newest={revision === artifact.latestRevision}
+      onClose={() => setSharing(false)}
+    />
   ) : null
 
   const downloadButton = (
@@ -194,10 +201,12 @@ export function ArtifactViewer({
       </span>
       <span aria-hidden>·</span>
       <span>{audienceLabel(artifact.audience)}</span>
+      <ArtifactForkOf forkedFrom={artifact.forkedFrom} lead />
       <span aria-hidden>·</span>
       <span title={format.dateTime(new Date(summary.createdAt), { dateStyle: 'medium', timeStyle: 'short' })}>
         {t('updated', { time: format.relativeTime(new Date(summary.createdAt), { now: Date.now() }) })}
       </span>
+      <ArtifactLinksSummary artifactId={artifact.id} lead />
     </>
   )
 

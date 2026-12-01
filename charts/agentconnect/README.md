@@ -314,7 +314,8 @@ a web identity, the role must also trust the Control Plane's ServiceAccount. Its
 needs:
 
 - `s3:PutObject`, `s3:PutObjectTagging`, `s3:GetObject` and `s3:DeleteObject` under
-  `<prefix>/src/*/transfer/`;
+  `<prefix>/src/*/transfer/`, and under `<prefix>/src/*/artifact/` for artifacts, whose
+  forks the Control Plane copies inside the bucket;
 - `s3:GetLifecycleConfiguration` on the bucket.
 
 Transfer objects are tagged `ac-cache=pending`, so the 2-day `pending` lifecycle rule

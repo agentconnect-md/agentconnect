@@ -17,7 +17,15 @@ import { SWRConfig } from 'swr'
 import Link from 'next/link'
 import { useParams, usePathname, useRouter, useSearchParams } from 'next/navigation'
 import { ConsoleDataProvider, useConsoleData } from '@/lib/data-context'
-import { ACCOUNT_PATH, OrgProvider, useOrgs, orgColor, subPath } from '@/lib/org-context'
+import {
+  ACCOUNT_PATH,
+  filterOrgs,
+  ORG_SEARCH_THRESHOLD,
+  OrgProvider,
+  useOrgs,
+  orgColor,
+  subPath
+} from '@/lib/org-context'
 import { OrgGate } from './OrgGate'
 import { getMyAccess, type OrgDto } from '@/lib/api'
 import { CONSOLE_SWR_CONFIG } from '@/lib/console-swr'
@@ -234,13 +242,19 @@ function RailAccount({
 }) {
   const t = useTranslations('Shell')
   const [open, setOpen] = useState(false)
+  const [orgQuery, setOrgQuery] = useState('')
   const orgName = activeOrg ? (activeOrg.name ?? activeOrg.slug) : ''
+  const searchable = orgs.length > ORG_SEARCH_THRESHOLD
+  const shownOrgs = searchable ? filterOrgs(orgs, orgQuery) : orgs
 
   return (
     <div className="relative min-w-0 flex-1">
       <button
         type="button"
-        onClick={() => setOpen((v) => !v)}
+        onClick={() => {
+          setOrgQuery('')
+          setOpen((v) => !v)
+        }}
         className="pfbtn"
         title={collapsed ? display.name : t('actions.account')}
         aria-haspopup="menu"
@@ -278,33 +292,47 @@ function RailAccount({
       {open && (
         <>
           <div className="fixed inset-0 z-45" onClick={() => setOpen(false)} />
+          <EscapeLayer onEscape={() => setOpen(false)} />
           <div className="absolute bottom-[calc(100%_+_8px)] left-0 z-50 w-[238px] rounded-[9px] border border-(--border-default) bg-(--surface-card) p-[5px] shadow-(--shadow-lg)">
             {display.email && (
               <div className="mono truncate px-3 pt-2 pb-[6px] text-[11px] text-(--text-tertiary)">{display.email}</div>
             )}
-            {orgs.map((o) => (
-              <button
-                key={o.id}
-                className="dmi justify-between"
-                onClick={() => {
-                  setActiveOrg(o.id)
-                  setOpen(false)
-                }}
-              >
-                <span className="inline-flex min-w-0 items-center gap-[9px]">
-                  <OrgIconView
-                    icon={o.icon}
-                    iconUrl={o.iconUrl}
-                    label={o.name ?? o.slug}
-                    fallbackColor={orgColor(o.id)}
-                    size={22}
-                    className="rounded-[5px] text-[11px]"
-                  />
-                  <span className="truncate">{o.name ?? o.slug}</span>
-                </span>
-                {o.id === activeOrg?.id && <Icon name="check" size={15} color="var(--brand)" className="flex-none" />}
-              </button>
-            ))}
+            {/* Cap the org list so a long membership scrolls instead of pushing the menu off-screen. */}
+            <div className="max-h-[min(320px,40vh)] overflow-y-auto">
+              {searchable && shownOrgs.length === 0 && (
+                <div className="px-[10px] py-2 text-[12.5px] text-(--text-tertiary)">{t('organization.noMatch')}</div>
+              )}
+              {shownOrgs.map((o) => (
+                <button
+                  key={o.id}
+                  className="dmi justify-between"
+                  onClick={() => {
+                    setActiveOrg(o.id)
+                    setOpen(false)
+                  }}
+                >
+                  <span className="inline-flex min-w-0 items-center gap-[9px]">
+                    <OrgIconView
+                      icon={o.icon}
+                      iconUrl={o.iconUrl}
+                      label={o.name ?? o.slug}
+                      fallbackColor={orgColor(o.id)}
+                      size={22}
+                      className="rounded-[5px] text-[11px]"
+                    />
+                    <span className="truncate">{o.name ?? o.slug}</span>
+                  </span>
+                  {o.id === activeOrg?.id && <Icon name="check" size={15} color="var(--brand)" className="flex-none" />}
+                </button>
+              ))}
+            </div>
+            {searchable && (
+              <OrgSearchField
+                value={orgQuery}
+                onChange={setOrgQuery}
+                className="mx-[3px] mt-1 mb-[2px] rounded-md border border-(--border-default) px-[9px] py-[6px]"
+              />
+            )}
             {canCreateOrg && (
               <button
                 className="dmi"
@@ -345,6 +373,38 @@ function RailAccount({
         </>
       )}
     </div>
+  )
+}
+
+/** Org switcher filter; Escape clears a query before it reaches the menu's own Escape. */
+function OrgSearchField({
+  value,
+  onChange,
+  className
+}: {
+  value: string
+  onChange: (value: string) => void
+  className: string
+}) {
+  const t = useTranslations('Shell')
+  return (
+    <label className={`flex items-center gap-2 ${className}`}>
+      <Icon name="search" size={14} color="var(--text-tertiary)" className="flex-none" />
+      <input
+        autoFocus
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === 'Escape' && value) {
+            e.preventDefault()
+            onChange('')
+          }
+        }}
+        placeholder={t('organization.search')}
+        aria-label={t('organization.search')}
+        className="min-w-0 flex-1 border-0 bg-transparent font-sans text-[13px] text-(--text-primary) outline-none"
+      />
+    </label>
   )
 }
 

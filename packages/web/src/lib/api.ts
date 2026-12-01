@@ -3562,22 +3562,22 @@ export function getArtifactFileUrl(artifactId: string, revision: number, path: s
   )
 }
 
-/** The artifact's active share links, newest first (artifacts.md §8.3). */
+/** The artifact's links, live or off, then its live legacy ones (artifacts.md §8.3). */
 export async function listArtifactShares(artifactId: string): Promise<ArtifactShareDto[]> {
   return (
     await apiGet<{ shares: ArtifactShareDto[] }>(`${orgBase()}/artifacts/${encodeURIComponent(artifactId)}/shares`)
   ).shares
 }
 
-/** A link to one ready revision; 403 `ARTIFACT_SHARE_FORBIDDEN` when §6.3 refuses this audience to the caller. */
+/** Turns on or gets the artifact's `latest` link, or with `revision` that revision's link; 403 `ARTIFACT_SHARE_FORBIDDEN` when §6.3 refuses the audience. */
 export function createArtifactShare(
   artifactId: string,
-  input: { revision: number; audience: ArtifactShareAudience }
+  input: { revision?: number; audience: ArtifactShareAudience }
 ): Promise<CreatedArtifactShareDto> {
   return apiPost<CreatedArtifactShareDto>(`${orgBase()}/artifacts/${encodeURIComponent(artifactId)}/shares`, input)
 }
 
-/** Moves a share between `public` and `org`; its link stays the same. */
+/** Moves a live link between `public` and `org`; its address stays the same. */
 export function updateArtifactShare(
   artifactId: string,
   shareId: string,
@@ -3589,10 +3589,18 @@ export function updateArtifactShare(
   )
 }
 
-/** Revokes a share; its link answers "revoked" from the next read on. */
+/** Turns a link off; it answers "revoked" from the next read on, and sharing again brings the same address back. */
 export function revokeArtifactShare(artifactId: string, shareId: string): Promise<void> {
   return apiDelete<void>(
     `${orgBase()}/artifacts/${encodeURIComponent(artifactId)}/shares/${encodeURIComponent(shareId)}`
+  )
+}
+
+/** Gives a link a new address; the old one answers "revoked". 409 `ARTIFACT_SHARE_LEGACY` for a link made before D27. */
+export function resetArtifactShare(artifactId: string, shareId: string): Promise<ArtifactShareDto> {
+  return apiPost<ArtifactShareDto>(
+    `${orgBase()}/artifacts/${encodeURIComponent(artifactId)}/shares/${encodeURIComponent(shareId)}/reset`,
+    {}
   )
 }
 
@@ -3613,9 +3621,13 @@ export function readSharedArtifact(token: string): Promise<SharedArtifactDto> {
   return sharePost<SharedArtifactDto>('/artifact-shares/read', { token })
 }
 
-/** A short-lived signed GET for one file of a shared revision, admitted as `readSharedArtifact` is. */
-export function getSharedArtifactFileUrl(token: string, path: string): Promise<ArtifactFileUrlDto> {
-  return sharePost<ArtifactFileUrlDto>('/artifact-shares/file', { token, path })
+/** A signed GET for one file of the revision the page read; 409 `ARTIFACT_SHARE_REVISION_CHANGED` once a `latest` link moved on. */
+export function getSharedArtifactFileUrl(token: string, path: string, revision?: number): Promise<ArtifactFileUrlDto> {
+  return sharePost<ArtifactFileUrlDto>('/artifact-shares/file', {
+    token,
+    path,
+    ...(revision === undefined ? {} : { revision })
+  })
 }
 
 /** Resolve a shared image's cached original for this viewer: its current state and, when ready, a fresh temporary GET. */

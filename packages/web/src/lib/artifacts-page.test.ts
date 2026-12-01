@@ -10,6 +10,7 @@ import {
   artifactSharedState,
   artifactsPageQuery,
   followNextPage,
+  moderatedSharePath,
   moderationActions,
   parseArtifactFilterKey,
   readArtifactFilters,
@@ -164,13 +165,21 @@ describe('row actions', () => {
     expect(actions).toMatchObject({ rename: false, audience: 'hidden', delete: true })
   })
 
-  it('opens a moderated share only for a viewer of the artifact', () => {
+  it('opens a moderated share only for a viewer of the artifact, and resets only a non-legacy one', () => {
     const artifact = { id: 'a', title: 'T', owner: null }
-    expect(moderationActions({ artifact: { ...artifact, viewerCanView: false } })).toEqual({
+    expect(moderationActions({ artifact: { ...artifact, viewerCanView: false }, legacy: false })).toEqual({
       open: false,
       revoke: true,
+      reset: true,
       delete: true
     })
-    expect(moderationActions({ artifact: { ...artifact, viewerCanView: true } }).open).toBe(true)
+    expect(moderationActions({ artifact: { ...artifact, viewerCanView: true }, legacy: false }).open).toBe(true)
+    expect(moderationActions({ artifact: { ...artifact, viewerCanView: true }, legacy: true }).reset).toBe(false)
+  })
+
+  it('opens a latest link at the newest revision and a revision link at its own', () => {
+    const artifact = { id: 'a', title: 'T', owner: null, viewerCanView: true }
+    expect(moderatedSharePath({ artifact, revision: null })).toBe('/artifacts/a')
+    expect(moderatedSharePath({ artifact, revision: 3 })).toBe('/artifacts/a?revision=3')
   })
 })

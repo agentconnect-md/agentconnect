@@ -81,6 +81,8 @@ export function toArtifact(row: Artifact): ArtifactRecord {
     originSessionId: row.originSessionId,
     producedByAgentId: row.producedByAgentId,
     latestRevision: row.latestRevision,
+    forkedFromArtifactId: row.forkedFromArtifactId,
+    forkedFromRevision: row.forkedFromRevision,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt
   }
@@ -273,23 +275,41 @@ async function memberOwnerIdentity(tx: PrismaLike, orgId: string, ownerIdentity:
   return member.length > 0 ? ownerIdentity : null
 }
 
+/** The artifacts forked from one revision, as a Prisma filter. */
+const forkOf = (source: ArtifactRevisionKey) => ({
+  orgId: source.orgId,
+  forkedFromArtifactId: source.artifactId,
+  forkedFromRevision: source.number
+})
+
+/** Under a share lock on the source's row, which a deletion or a retention removal must wait for: whether the revision is still ready. */
+async function holdSource(tx: PrismaLike, source: ArtifactRevisionKey): Promise<boolean> {
+  const locked = await tx.$queryRaw<Array<{ id: string }>>`
+    SELECT "id" FROM "artifact" WHERE "id" = ${source.artifactId}::uuid AND "orgId" = ${source.orgId} FOR SHARE`
+  if (locked.length === 0) return false
+  const revision = await tx.artifactRevision.findUnique({
+    where: { artifactId_number: { artifactId: source.artifactId, number: source.number } },
+    select: { state: true }
+  })
+  return revision?.state === 'ready'
+}
+
 export class PgArtifactRepo implements ArtifactRepo {
   constructor(private readonly db: PrismaLike) {}
 
-  /** What an agent already recorded under a key, with its artifact. */
-  private async replay(revision: NewArtifactRevision): Promise<ArtifactPublishResult | null> {
+  async recorded(producedByAgentId: string, idempotencyKey: string): Promise<ArtifactPublishResult | null> {
     const row = await this.db.artifactRevision.findUnique({
-      where: {
-        producedByAgentId_idempotencyKey: {
-          producedByAgentId: revision.producedByAgentId,
-          idempotencyKey: revision.idempotencyKey
-        }
-      },
+      where: { producedByAgentId_idempotencyKey: { producedByAgentId, idempotencyKey } },
       include: { artifact: true }
     })
     if (!row) return null
     const { artifact, ...rest } = row
     return { artifact: toArtifact(artifact), revision: toRevision(rest), replayed: true }
+  }
+
+  /** What an agent already recorded under a key, with its artifact. */
+  private replay(revision: NewArtifactRevision): Promise<ArtifactPublishResult | null> {
+    return this.recorded(revision.producedByAgentId, revision.idempotencyKey)
   }
 
   private async replayFor(
@@ -310,31 +330,8 @@ export class PgArtifactRepo implements ArtifactRepo {
     const isFirst = (found: ArtifactPublishResult) => found.revision.number === 1
     const replayed = await this.replayFor(revision, isFirst)
     if (replayed) return replayed
-    const id = randomUUID()
     try {
-      return await withAmbientTx(this.db, async (tx) => {
-        await holdOrgTotal(tx, artifact.orgId, manifestBytes(revision.manifest), limits)
-        const created = await tx.artifact.create({
-          data: {
-            id,
-            orgId: artifact.orgId,
-            title: artifact.title,
-            ownerIdentity: await memberOwnerIdentity(tx, artifact.orgId, artifact.ownerIdentity),
-            visibility: artifact.visibility,
-            externalProvider: artifact.externalProvider,
-            externalScopeId: artifact.externalScopeId,
-            editorsAgentId: artifact.editorsAgentId,
-            originSessionId: artifact.originSessionId,
-            producedByAgentId: revision.producedByAgentId,
-            revisionCounter: 1
-          }
-        })
-        const retention = await daemonRetention(tx, revision.publishedByDaemonId)
-        const first = await tx.artifactRevision.create({
-          data: { ...revisionData(revision, id, 1, retention), baseRevision: null }
-        })
-        return { artifact: toArtifact(created), revision: toRevision(first), replayed: false }
-      })
+      return await withAmbientTx(this.db, (tx) => this.insertFirst(tx, artifact, revision, limits))
     } catch (err) {
       // A same-key begin that committed while this one waited is a replay, even when its bytes now fill the total.
       if (!isUniqueViolation(err) && !(err instanceof ArtifactOrgLimitError)) throw err
@@ -342,6 +339,83 @@ export class PgArtifactRepo implements ArtifactRepo {
       if (raced) return raced
       throw err
     }
+  }
+
+  async createFork(
+    source: ArtifactRevisionKey,
+    artifact: NewArtifact & { forkedFrom: { artifactId: string; revision: number } },
+    revision: NewArtifactRevision,
+    limits?: ArtifactPublishLimits
+  ): Promise<ArtifactPublishResult | null> {
+    // A replay must be revision 1 of a fork of the same source revision.
+    const sameFork = (found: ArtifactPublishResult) =>
+      found.revision.number === 1 &&
+      found.artifact.orgId === artifact.orgId &&
+      found.artifact.forkedFromArtifactId === source.artifactId &&
+      found.artifact.forkedFromRevision === source.number
+    // Looked up by key alone, whichever agent the earlier click picked; a partial unique index backs it.
+    const replay = async () => {
+      const row = await this.db.artifactRevision.findFirst({
+        where: {
+          idempotencyKey: revision.idempotencyKey,
+          producedInSessionId: null,
+          artifact: { orgId: artifact.orgId }
+        },
+        include: { artifact: true }
+      })
+      if (!row) return null
+      const { artifact: found, ...rest } = row
+      const result = { artifact: toArtifact(found), revision: toRevision(rest), replayed: true }
+      if (!sameFork(result)) throw new ArtifactIdempotencyConflictError()
+      return result
+    }
+    const replayed = await replay()
+    if (replayed) return replayed
+    try {
+      return await withAmbientTx(this.db, async (tx) => {
+        // The source's row lock comes before the organization's, as an append takes them; retention now sees this fork.
+        if (!(await holdSource(tx, source))) return null
+        return await this.insertFirst(tx, artifact, revision, limits)
+      })
+    } catch (err) {
+      if (!isUniqueViolation(err) && !(err instanceof ArtifactOrgLimitError)) throw err
+      const raced = await replay()
+      if (raced) return raced
+      throw err
+    }
+  }
+
+  /** A new artifact and its pending revision 1, held to the organization total, in the caller's transaction. */
+  private async insertFirst(
+    tx: PrismaLike,
+    artifact: NewArtifact,
+    revision: NewArtifactRevision,
+    limits?: ArtifactPublishLimits
+  ): Promise<ArtifactPublishResult> {
+    const id = randomUUID()
+    await holdOrgTotal(tx, artifact.orgId, manifestBytes(revision.manifest), limits)
+    const created = await tx.artifact.create({
+      data: {
+        id,
+        orgId: artifact.orgId,
+        title: artifact.title,
+        ownerIdentity: await memberOwnerIdentity(tx, artifact.orgId, artifact.ownerIdentity),
+        visibility: artifact.visibility,
+        externalProvider: artifact.externalProvider,
+        externalScopeId: artifact.externalScopeId,
+        editorsAgentId: artifact.editorsAgentId,
+        originSessionId: artifact.originSessionId,
+        producedByAgentId: revision.producedByAgentId,
+        revisionCounter: 1,
+        forkedFromArtifactId: artifact.forkedFrom?.artifactId ?? null,
+        forkedFromRevision: artifact.forkedFrom?.revision ?? null
+      }
+    })
+    const retention = await daemonRetention(tx, revision.publishedByDaemonId)
+    const first = await tx.artifactRevision.create({
+      data: { ...revisionData(revision, id, 1, retention), baseRevision: null }
+    })
+    return { artifact: toArtifact(created), revision: toRevision(first), replayed: false }
   }
 
   async appendRevision(
@@ -390,40 +464,60 @@ export class PgArtifactRepo implements ArtifactRepo {
   }
 
   async markReady(orgId: string, artifactId: string, number: number): Promise<ArtifactCompletion | null> {
-    return withAmbientTx(this.db, async (tx) => {
-      // The same row lock as begin, so of two updates that both passed begin only the first to complete is ready.
-      const locked = await tx.$queryRaw<Array<{ latestRevision: number }>>`
-        SELECT "latestRevision" FROM "artifact" WHERE "id" = ${artifactId}::uuid AND "orgId" = ${orgId} FOR UPDATE`
-      const latestRevision = locked[0]?.latestRevision
-      if (latestRevision === undefined) return null
-      const revision = await tx.artifactRevision.findUnique({
-        where: { artifactId_number: { artifactId, number } },
-        select: { id: true, state: true, baseRevision: true }
-      })
-      if (!revision) return null
-      let state = revision.state
-      if (state === 'pending') {
-        // A base must still be the latest; a replacement must find no higher revision ready, so `latestRevision` only moves forward.
-        const current =
-          revision.baseRevision === null ? latestRevision < number : revision.baseRevision === latestRevision
-        if (current) {
-          await tx.artifactRevision.update({ where: { id: revision.id }, data: { state: 'ready' } })
-          await tx.$executeRaw`
-            UPDATE "artifact" SET "latestRevision" = ${number}, "updatedAt" = now()
-            WHERE "id" = ${artifactId}::uuid AND "latestRevision" < ${number}`
-          state = 'ready'
-        } else {
-          // Closed and its key released, so the same content can start a new revision; it never opens and counts no bytes.
-          await tx.artifactRevision.update({
-            where: { id: revision.id },
-            data: { state: 'closed', idempotencyKey: null }
-          })
-          state = 'closed'
-        }
-      }
-      const row = await tx.artifact.findUniqueOrThrow({ where: { id: artifactId } })
-      return { artifact: toArtifact(row), state }
+    const settled = await withAmbientTx(this.db, (tx) => this.settle(tx, orgId, artifactId, number))
+    return settled === 'source-gone' ? null : settled
+  }
+
+  async markForkReady(
+    orgId: string,
+    artifactId: string,
+    source: ArtifactRevisionKey
+  ): Promise<ArtifactCompletion | 'source-gone' | null> {
+    // The fork's row first, then the source's: a deletion committed before this wins and the fork fails (D13).
+    return withAmbientTx(this.db, (tx) => this.settle(tx, orgId, artifactId, 1, () => holdSource(tx, source)))
+  }
+
+  /** Under the artifact's row lock, mark a pending revision ready or close it; `ok` is asked once the lock is held. */
+  private async settle(
+    tx: PrismaLike,
+    orgId: string,
+    artifactId: string,
+    number: number,
+    ok?: () => Promise<boolean>
+  ): Promise<ArtifactCompletion | 'source-gone' | null> {
+    // The same row lock as begin, so of two updates that both passed begin only the first to complete is ready.
+    const locked = await tx.$queryRaw<Array<{ latestRevision: number }>>`
+      SELECT "latestRevision" FROM "artifact" WHERE "id" = ${artifactId}::uuid AND "orgId" = ${orgId} FOR UPDATE`
+    const latestRevision = locked[0]?.latestRevision
+    if (latestRevision === undefined) return null
+    const revision = await tx.artifactRevision.findUnique({
+      where: { artifactId_number: { artifactId, number } },
+      select: { id: true, state: true, baseRevision: true }
     })
+    if (!revision) return null
+    let state = revision.state
+    if (state === 'pending' && ok && !(await ok())) return 'source-gone'
+    if (state === 'pending') {
+      // A base must still be the latest; a replacement must find no higher revision ready, so `latestRevision` only moves forward.
+      const current =
+        revision.baseRevision === null ? latestRevision < number : revision.baseRevision === latestRevision
+      if (current) {
+        await tx.artifactRevision.update({ where: { id: revision.id }, data: { state: 'ready' } })
+        await tx.$executeRaw`
+          UPDATE "artifact" SET "latestRevision" = ${number}, "updatedAt" = now()
+          WHERE "id" = ${artifactId}::uuid AND "latestRevision" < ${number}`
+        state = 'ready'
+      } else {
+        // Closed and its key released, so the same content can start a new revision; it never opens and counts no bytes.
+        await tx.artifactRevision.update({
+          where: { id: revision.id },
+          data: { state: 'closed', idempotencyKey: null }
+        })
+        state = 'closed'
+      }
+    }
+    const row = await tx.artifact.findUniqueOrThrow({ where: { id: artifactId } })
+    return { artifact: toArtifact(row), state }
   }
 
   async get(orgId: string, id: string): Promise<ArtifactRecord | null> {
@@ -506,7 +600,13 @@ export class PgArtifactRepo implements ArtifactRepo {
         AND r."createdAt" + make_interval(days => w.days) < ${now}
         AND NOT EXISTS (
           SELECT 1 FROM "artifact_share" s
-          WHERE s."artifactId" = r."artifactId" AND s."revisionNumber" = r."number" AND s."revokedAt" IS NULL
+          WHERE s."artifactId" = r."artifactId" AND s."kind" = 'revision' AND s."revisionNumber" = r."number"
+            AND s."revokedAt" IS NULL
+        )
+        AND NOT EXISTS (
+          SELECT 1 FROM "artifact" f JOIN "artifact_revision" fr ON fr."artifactId" = f."id"
+          WHERE f."forkedFromArtifactId" = r."artifactId" AND f."forkedFromRevision" = r."number"
+            AND fr."state" = 'pending' AND fr."producedInSessionId" IS NULL
         )
       ORDER BY r."createdAt", r."id"
       LIMIT ${limit}`
@@ -528,13 +628,16 @@ export class PgArtifactRepo implements ArtifactRepo {
         where: { artifactId_number: { artifactId: key.artifactId, number: key.number } }
       })
       if (!revision) return null
-      const [daemon, activeShares] = await Promise.all([
+      const [daemon, activeShares, copyingForks] = await Promise.all([
         revision.publishedByDaemonId
           ? tx.daemon.findUnique({ where: { id: revision.publishedByDaemonId }, select: { sessionRetention: true } })
           : null,
+        // Only a live revision link keeps its revision; a `latest` link protects nothing extra (§10.1).
         tx.artifactShare.count({
-          where: { artifactId: key.artifactId, revisionNumber: key.number, revokedAt: null }
-        })
+          where: { artifactId: key.artifactId, kind: 'revision', revisionNumber: key.number, revokedAt: null }
+        }),
+        // A fork made at the click holds its source while it copies; it takes this row's lock first (§11.7).
+        tx.artifactRevision.count({ where: { state: 'pending', producedInSessionId: null, artifact: forkOf(key) } })
       ])
       const facts: RevisionRetentionFacts = {
         state: revision.state,
@@ -542,7 +645,8 @@ export class PgArtifactRepo implements ArtifactRepo {
         createdAt: revision.createdAt,
         latestRevision,
         retention: daemon?.sessionRetention ?? revision.publishedRetention,
-        activelyShared: activeShares > 0
+        activelyShared: activeShares > 0,
+        heldByFork: copyingForks > 0
       }
       if (!expired(facts)) return null
       const recorded = await tx.artifactDeletion.create({

@@ -107,7 +107,7 @@ import {
   PgAgentMemoryFileRepo,
   PgAgentMemoryHistoryRepo
 } from '../../src/persistence/repositories/agent-memory.repo.js'
-import { PlaintextSecretCipher } from '../../src/secrets/cipher.js'
+import { PlaintextSecretCipher, type SecretCipher } from '../../src/secrets/cipher.js'
 import { runWithSharedTx, withSharedTxRouting } from '../../src/persistence/ambient-tx.js'
 import { AgentSpecAssembler } from '../../src/orchestrator/agentSpecAssembler.js'
 import { DaemonRegistryService } from '../../src/registry/registryService.js'
@@ -242,6 +242,16 @@ import { DEFAULT_OWNER_ID } from '../../prisma/seed.js'
 import { FeishuAppRegistrationService } from '../../src/http/feishu-registration.js'
 
 export const TEST_API_KEY_PEPPER = 'test-api-key-pepper-0123456789abcdef'
+
+/** A reversible cipher that keeps the plaintext out of the stored value and binds it to the scope, as an encrypting provider does. */
+export const TEST_SEALING_CIPHER: SecretCipher = {
+  seal: async (plaintext, scope) => `test-sealed:${JSON.stringify(scope)}:${Buffer.from(plaintext).toString('hex')}`,
+  open: async (stored, scope) => {
+    const prefix = `test-sealed:${JSON.stringify(scope)}:`
+    if (!stored.startsWith(prefix)) throw new Error('sealed under another scope')
+    return Buffer.from(stored.slice(prefix.length), 'hex').toString()
+  }
+}
 
 /**
  * The per-platform provider seams a suite may stub — the offline injectability
@@ -791,6 +801,7 @@ export function buildHttpApp(
     artifactShares: new ArtifactShareService({
       shares: new PgArtifactShareRepo(prisma),
       codec: new ArtifactShareCodec(TEST_API_KEY_PEPPER),
+      cipher: TEST_SEALING_CIPHER,
       clock,
       webAppUrl: 'https://console.example.test'
     }),

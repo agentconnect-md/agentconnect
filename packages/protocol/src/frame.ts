@@ -668,7 +668,7 @@ export const FRAME_SCHEMAS = {
   'artifact/fetch/ok': ArtifactFetchOk,
   'artifact/list': ArtifactListReq,
   'artifact/list/ok': ArtifactListOk,
-  // artifacts.md §7.1, §8.3: behind `artifact-shares-v1`, with the turn initiator's authority.
+  // artifacts.md §7.1, §8.3: behind `artifact-shares-v1` (D27 links and `reset` behind `artifact-links-v2`), with the turn initiator's authority.
   'artifact/share': ArtifactShareReq,
   'artifact/share/ok': ArtifactShareOk,
   'artifact/unshare': ArtifactUnshareReq,

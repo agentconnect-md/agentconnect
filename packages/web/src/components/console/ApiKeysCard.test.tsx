@@ -226,14 +226,15 @@ describe('ApiKeysCard permissions', () => {
 
 describe('ApiKeysCard edit and regenerate', () => {
   it('edits name, expiry and permission in place and sends only what changed', async () => {
-    mocks.keys = [key({ id: 'k1', name: 'before', expiresAt: '2026-12-01T00:00:00.000Z' })]
+    const expiresAt = new Date(Date.now() + 30 * 86_400_000).toISOString()
+    mocks.keys = [key({ id: 'k1', name: 'before', expiresAt })]
     await render()
     await click('Edit')
     // The dialog opens on the key's own values: org fixed, name filled, expiry kept, permission Full access.
     expect(field('Organization').disabled).toBe(true)
     expect(field('Organization').textContent).toBe('Acme')
     expect((document.querySelector('input.inp') as HTMLInputElement).value).toBe('before')
-    expect(field('Expires').textContent).toBe('expires 2026-12-01T00:00:00.000Z')
+    expect(field('Expires').textContent).toBe(`expires ${expiresAt}`)
 
     // Nothing changed: Save just closes, no request.
     await clickLast('Save')

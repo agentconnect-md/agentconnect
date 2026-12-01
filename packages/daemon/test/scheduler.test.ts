@@ -1,4 +1,5 @@
 import { describe, it, expect, vi } from 'vitest'
+import { isMintedChannel } from '@agentconnect.md/protocol'
 import {
   buildSyntheticMessage,
   cronAnchorText,
@@ -74,6 +75,12 @@ describe('buildSyntheticMessage', () => {
     // The key is platform-shaped for continuity, so the message has to SAY it reaches no conversation.
     expect(msg.syntheticChannel).toBe(true)
     expect(msg.text.endsWith('post health report')).toBe(true)
+  })
+
+  it('mints the headless channel in the namespace an agent call treats as channel-free', () => {
+    const headless = buildSyntheticMessage('bot-a', cron('daily', { target: undefined }), 't', FIRED_AT).msg
+    expect(isMintedChannel(headless.channel)).toBe(true)
+    expect(isMintedChannel(buildSyntheticMessage('bot-a', cron('daily'), 't', FIRED_AT).msg.channel)).toBe(false)
   })
 
   it("recognizes a headless fire's session by its channel being its own cron sender", () => {

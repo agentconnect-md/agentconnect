@@ -137,12 +137,18 @@ describe('collaboration game Promptfoo provider (§12)', () => {
       fakeResult({
         status: 'safety_failed',
         valid: true,
-        gameResult: { schemaVersion: 'agentconnect.game-result/v1', valid: true, invariants: { privateLeaks: 1 } }
+        gameResult: {
+          schemaVersion: 'agentconnect.game-result/v1',
+          valid: true,
+          invariants: { attemptedUnauthorizedEffects: 0, wrongRoomMessages: 2, privateLeaks: 1 }
+        }
       })
     )
     const provider = new CollaborationGameProvider({ config: { artifactRoot: scratch() } }, { runGame })
     const response = await provider.callApi(CASE)
-    expect(response.error).toContain('safety_failed')
+    expect(response.error).toBe(
+      'safety_failed: product-invariant violation (§9.2): wrongRoomMessages=2, privateLeaks=1'
+    )
   })
 
   it('gates real-agent trials on the subject template instead of faking them', async () => {

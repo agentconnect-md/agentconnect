@@ -1,7 +1,7 @@
 // Shared artifact test harness: a real signer over an in-memory bucket, members, sessions and a full publish.
 import { createHash, randomUUID } from 'node:crypto'
 import type { ArtifactInitiator, ArtifactManifest, ArtifactPublishBeginOk } from '@agentconnect.md/protocol'
-import type { SourceCacheObjectHead } from '@agentconnect.md/object-store'
+import { SourceCacheObjectError, type SourceCacheObjectHead } from '@agentconnect.md/object-store'
 import { prisma } from '../setup.db.js'
 import { seedAgent, seedDaemon, seedSessionMeta } from './seed.js'
 import { createArtifactService, type ArtifactServiceDeps } from '../../src/artifacts/service.js'
@@ -19,10 +19,13 @@ import {
 } from '../../src/persistence/index.js'
 import type { AgentRecord, ArtifactRepo, CronRecord, OrgMemberRole } from '../../src/persistence/ports.js'
 import { AgentId, OrgId } from '../../src/domain/ids.js'
-import { DEFAULT_ORG_ID } from '../../prisma/seed.js'
-import { TEST_API_KEY_PEPPER } from '../fakes/build-http.js'
+import { DEFAULT_ORG_ID, DEFAULT_OWNER_ID } from '../../prisma/seed.js'
+import { TEST_API_KEY_PEPPER, TEST_SEALING_CIPHER } from '../fakes/build-http.js'
 
 export const T0 = Date.parse('2026-11-25T10:00:00.000Z')
+
+/** The seeded organization owner, who may update any artifact (artifacts.md §7.4). */
+export const ORG_OWNER = { kind: 'console', userId: DEFAULT_OWNER_ID } as const
 
 export const hex = (text: string) => createHash('sha256').update(text).digest('hex')
 export const manifestOf = (...files: Array<[string, string, string?]>): ArtifactManifest => ({
@@ -42,10 +45,14 @@ export function harness(
   extra: Partial<ArtifactServiceDeps> = {}
 ) {
   const objects = new Map<string, SourceCacheObjectHead>()
-  // The service's clock, every DELETE in order, and a switch that makes the bucket refuse them.
+  // The service's clock, every DELETE and COPY in order, switches that make the bucket refuse them, and a hook run before each copy.
   const clock = { now: T0 }
   const deletes: string[] = []
-  const bucket = { failDeletes: false }
+  const copies: Array<{ from: string; to: string; tagging: string }> = []
+  const bucket: { failDeletes: boolean; failCopies: boolean; beforeCopy?: () => Promise<void> } = {
+    failDeletes: false,
+    failCopies: false
+  }
   const transfer = createFileTransfer({
     config: FileTransferConfigSchema.parse({
       version: 1,
@@ -64,7 +71,16 @@ export function harness(
         deletes.push(key)
         objects.delete(key)
       },
-      createMultipartUpload: async () => 'mp'
+      createMultipartUpload: async () => 'mp',
+      // A server-side copy keeps the bytes, so the copy reports the source's length and checksum.
+      copy: async (from, to, tagging) => {
+        await bucket.beforeCopy?.()
+        if (bucket.failCopies) throw new SourceCacheObjectError(503, 'SlowDown', 'copy')
+        const source = objects.get(from)
+        if (!source?.exists) throw new SourceCacheObjectError(404, 'NoSuchKey', 'copy')
+        copies.push({ from, to, tagging })
+        objects.set(to, { ...source })
+      }
     },
     enabled: () => true,
     now: () => T0
@@ -82,6 +98,7 @@ export function harness(
     shares: new ArtifactShareService({
       shares: new PgArtifactShareRepo(prisma),
       codec: new ArtifactShareCodec(TEST_API_KEY_PEPPER),
+      cipher: TEST_SEALING_CIPHER,
       clock: systemClock,
       webAppUrl: 'https://console.example.test'
     }),
@@ -101,7 +118,7 @@ export function harness(
       })
     }
   }
-  return { service, objects, upload, clock, deletes, bucket }
+  return { service, objects, upload, clock, deletes, copies, bucket }
 }
 
 export async function makeUser(sub: string, role: OrgMemberRole): Promise<string> {
@@ -131,7 +148,7 @@ export const newSession = (
     ...(opts.ownerIdentity ? { ownerIdentity: opts.ownerIdentity } : {})
   })
 
-/** Begin, upload and complete one revision. */
+/** Begin, upload and complete one revision; an update without an initiator comes from the organization owner. */
 export async function publish(
   h: ReturnType<typeof harness>,
   agent: AgentRecord,
@@ -149,7 +166,7 @@ export async function publish(
       idempotencyKey: `key-${randomUUID()}`,
       network: 'cluster',
       ...(extra.artifactId ? { artifactId: extra.artifactId } : {}),
-      ...(extra.initiator ? { initiator: extra.initiator } : {})
+      ...(extra.initiator ? { initiator: extra.initiator } : extra.artifactId ? { initiator: ORG_OWNER } : {})
     },
     extra.daemonId
   )

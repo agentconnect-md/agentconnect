@@ -58,11 +58,18 @@ async function allPages(userId: string, service: Service, query: string) {
   return { ids, pages }
 }
 
-const share = async (userId: string, service: Service, artifactId: string, audience: 'public' | 'org') => {
+/** Turns on one revision's link, or the artifact's `latest` link when `revision` is null. */
+const share = async (
+  userId: string,
+  service: Service,
+  artifactId: string,
+  audience: 'public' | 'org',
+  revision: number | null = 1
+) => {
   const res = await appAs(userId, service).inject({
     method: 'POST',
     url: `${ORG}/artifacts/${artifactId}/shares`,
-    payload: { revision: 1, audience }
+    payload: { ...(revision === null ? {} : { revision }), audience }
   })
   expect(res.statusCode, res.body).toBe(201)
   return res.json().id as string
@@ -332,10 +339,12 @@ describe('public share moderation', () => {
     const org = await agentAndSession()
     const orgArtifact = await publish(h, org.agent, org.sessionId, { initiator: { kind: 'console', userId: dana } })
 
-    const hidden = await share(dana, h.service, danaPrivate.artifactId, 'public')
+    await publish(h, org.agent, org.sessionId, { artifactId: orgArtifact.artifactId })
+
+    const hidden = await share(dana, h.service, danaPrivate.artifactId, 'public', null)
     const visible = await share(erin, h.service, orgArtifact.artifactId, 'org')
-    const publicOrg = await share(dana, h.service, orgArtifact.artifactId, 'public')
-    const revoked = await share(dana, h.service, orgArtifact.artifactId, 'public')
+    const publicOrg = await share(dana, h.service, orgArtifact.artifactId, 'public', null)
+    const revoked = await share(dana, h.service, orgArtifact.artifactId, 'public', 2)
     await appAs(dana, h.service).inject({
       method: 'DELETE',
       url: `${ORG}/artifacts/${orgArtifact.artifactId}/shares/${revoked}`
@@ -353,17 +362,24 @@ describe('public share moderation', () => {
     expect(body.shares[1]).toMatchObject({
       id: hidden,
       artifactId: danaPrivate.artifactId,
-      revision: 1,
+      kind: 'latest',
+      revision: null,
       audience: 'public',
+      live: true,
+      legacy: false,
       displayTail: expect.stringMatching(/^….{6}$/),
+      enabledBy: { userId: dana, platform: null },
       createdBy: { userId: dana, platform: null },
       createdAt: new Date(T0).toISOString(),
       revokedAt: null,
       artifact: { id: danaPrivate.artifactId, title: 'Weekly report', owner: { userId: dana }, viewerCanView: false }
     })
+    expect(body.shares[0]).toMatchObject({ kind: 'latest', revision: null })
     expect(Object.keys(body.shares[1]!.artifact as object).sort()).toEqual(['id', 'owner', 'title', 'viewerCanView'])
     expect(body.shares[0]).toMatchObject({ artifact: { id: orgArtifact.artifactId, viewerCanView: true } })
-    expect(JSON.stringify(body)).not.toMatch(/manifest|token|index\.html/)
+    // Moderation never carries an address, even for an artifact the owner can view.
+    expect(body.shares.every((s) => s.token === null && s.linkPath === null && s.link === null)).toBe(true)
+    expect(JSON.stringify(body)).not.toMatch(/manifest|\/share\/|index\.html/)
     expect(body.shares.map((s) => s.id)).not.toContain(visible)
 
     // Without viewing the private artifact, the organization owner revokes its public link.
@@ -389,8 +405,12 @@ describe('public share moderation', () => {
     const h = harness()
     const { agent, sessionId } = await agentAndSession()
     const done = await publish(h, agent, sessionId, { initiator: { kind: 'console', userId: DEFAULT_OWNER_ID } })
+    for (let i = 0; i < 3; i += 1) await publish(h, agent, sessionId, { artifactId: done.artifactId })
+    // One link per kind and revision: the latest link and each of the four revisions' links.
     const created: string[] = []
-    for (let i = 0; i < 5; i += 1) created.push(await share(DEFAULT_OWNER_ID, h.service, done.artifactId, 'public'))
+    for (const revision of [null, 1, 2, 3, 4]) {
+      created.push(await share(DEFAULT_OWNER_ID, h.service, done.artifactId, 'public', revision))
+    }
     for (const [i, id] of created.entries()) {
       await prisma.artifactShare.update({ where: { id }, data: { createdAt: new Date(T0 + i * 1000) } })
     }

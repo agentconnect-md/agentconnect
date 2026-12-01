@@ -25,11 +25,12 @@ const notFound = {
   code: 'ARTIFACT_SHARE_NOT_FOUND',
   message: 'this link does not exist'
 }
+// An off link, and an address a reset replaced, answer alike (artifacts.md §8.3).
 const revoked = {
   error: 'Gone',
   statusCode: 410,
   code: 'ARTIFACT_SHARE_REVOKED',
-  message: 'this link has been revoked'
+  message: 'this link has been turned off or replaced'
 }
 // Only someone already holding the token learns that it is an `org` link they are not a member for.
 const membersOnly = {
@@ -70,7 +71,7 @@ export function artifactShareReadRoutes(deps: HttpDeps) {
       return !(await refuseWithoutOrgSso(deps.orgSsoSession, req, reply, orgId))
     }
 
-    /** The active share a token names and its pinned ready revision, once the caller is admitted; null once it replied. */
+    /** The live link a token names and the ready revision it opens now, once the caller is admitted; null once it replied. */
     const open = async (
       req: FastifyRequest,
       reply: FastifyReply,
@@ -85,6 +86,10 @@ export function artifactShareReadRoutes(deps: HttpDeps) {
         void reply.code(404).send(notFound)
         return null
       }
+      if (resolved.state === 'replaced') {
+        void reply.code(410).send(revoked)
+        return null
+      }
       const { share, artifact } = resolved
       if (share.revokedAt) {
         void reply.code(410).send(revoked)
@@ -92,7 +97,9 @@ export function artifactShareReadRoutes(deps: HttpDeps) {
       }
       // A `public` link never reads the caller's credentials, so a missing or stale bearer cannot refuse it.
       if (share.audience === 'org' && !(await admitMember(req, reply, share.orgId))) return null
-      const revision = await deps.repos.artifact.getRevision(share.orgId, share.artifactId, share.revisionNumber)
+      // A `latest` link opens the newest ready revision at this request; a `revision` link stays on its own.
+      const number = share.revisionNumber ?? artifact.latestRevision
+      const revision = await deps.repos.artifact.getRevision(share.orgId, share.artifactId, number)
       if (revision?.state !== 'ready') {
         void reply.code(404).send(notFound)
         return null
@@ -109,7 +116,7 @@ export function artifactShareReadRoutes(deps: HttpDeps) {
           tags: [Tag.Artifacts],
           summary: 'Open a shared artifact',
           description:
-            'What a share link shows: the artifact’s title, the source organization’s display name and the pinned revision with its manifest; never the session, the owner or the conversation, and nothing about newer revisions. The token travels in the body to keep it out of URLs. A `public` link needs no credentials. An `org` link needs a signed-in member of the artifact’s organization: 401 without sign-in, 404 `ARTIFACT_SHARE_MEMBERS_ONLY` for anyone else. 404 `ARTIFACT_SHARE_NOT_FOUND` for an unknown token or a revision that is gone; 410 `ARTIFACT_SHARE_REVOKED` once revoked; 409 `ARTIFACTS_NOT_ENABLED` on a deployment without artifacts. Every response carries `X-Robots-Tag: noindex` and `Cache-Control: no-store`.',
+            'What a share link shows: the artifact’s title, the source organization’s display name, the link’s `kind` and one revision with its manifest; never the session, the owner or the conversation. A `latest` link shows the newest ready revision at the time of the request; a `revision` link shows its own revision and nothing about newer ones. The token travels in the body to keep it out of URLs. A `public` link needs no credentials. An `org` link needs a signed-in member of the artifact’s organization: 401 without sign-in, 404 `ARTIFACT_SHARE_MEMBERS_ONLY` for anyone else. 404 `ARTIFACT_SHARE_NOT_FOUND` for an unknown token or a revision that is gone; 410 `ARTIFACT_SHARE_REVOKED` once the link is off, or for an address a reset replaced; 409 `ARTIFACTS_NOT_ENABLED` on a deployment without artifacts. Every response carries `X-Robots-Tag: noindex` and `Cache-Control: no-store`.',
           operationId: 'readSharedArtifact',
           body: SharedArtifactBody,
           response: { 200: SharedArtifactDto, ...READ_ROUTE_RESPONSES }
@@ -125,6 +132,7 @@ export function artifactShareReadRoutes(deps: HttpDeps) {
         return {
           artifactId: share.artifactId,
           title,
+          kind: share.kind,
           audience: share.audience,
           organization: { name: organization },
           sharedAt: share.createdAt.toISOString(),
@@ -149,7 +157,7 @@ export function artifactShareReadRoutes(deps: HttpDeps) {
           tags: [Tag.Artifacts],
           summary: 'Get a signed download for a shared artifact file',
           description:
-            'A short-lived signed URL for one file of the shared revision, named by its manifest path, served by the object store as an `application/octet-stream` attachment exactly as `getArtifactFileUrl`. Admission and status codes are those of `readSharedArtifact`; 404 `ARTIFACT_SHARE_NOT_FOUND` also when the path is not in the manifest.',
+            'A short-lived signed URL for one file of the revision the link shows, named by its manifest path, served by the object store as an `application/octet-stream` attachment exactly as `getArtifactFileUrl`. Admission and status codes are those of `readSharedArtifact`; 404 `ARTIFACT_SHARE_NOT_FOUND` also when the path is not in the manifest. With `revision`, the revision the page read, 409 `ARTIFACT_SHARE_REVISION_CHANGED` once a `latest` link shows a newer one, so the page reloads instead of mixing revisions.',
           operationId: 'getSharedArtifactFileUrl',
           body: SharedArtifactFileBody,
           response: { 200: ArtifactFileUrlDto, ...READ_ROUTE_RESPONSES }
@@ -158,6 +166,14 @@ export function artifactShareReadRoutes(deps: HttpDeps) {
       async (req, reply) => {
         const opened = await open(req, reply, req.body.token)
         if (!opened) return reply
+        if (req.body.revision !== undefined && req.body.revision !== opened.revision.number) {
+          return reply.code(409).send({
+            error: 'Conflict',
+            statusCode: 409,
+            code: 'ARTIFACT_SHARE_REVISION_CHANGED',
+            message: 'this link now shows a newer revision; open it again'
+          })
+        }
         const file = opened.revision.manifest.files.find((f) => f.path === req.body.path)
         const get = file ? await deps.artifacts!.fileDownload(opened.revision, file.path) : null
         if (!file || !get) return reply.code(404).send(notFound)

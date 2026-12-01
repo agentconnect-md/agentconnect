@@ -140,38 +140,45 @@ describe('canActOnArtifact (artifacts.md §6.3)', () => {
     ArtifactAction.Rename,
     ArtifactAction.ChangeAudience,
     ArtifactAction.RevokeShare,
-    ArtifactAction.Delete
+    ArtifactAction.Delete,
+    ArtifactAction.Update
   ] as const
-  // One letter per action in ACTIONS order: view, org share, public share, rename, audience, revoke, delete.
+  // One letter per action in ACTIONS order: view, org share, public share, rename, audience, revoke, delete, update.
   const table: Array<[ArtifactName, ViewerName, string]> = [
-    ['privateAlice', 'alice', 'TTTTTTT'],
-    ['privateTuple', 'alice', 'TTTTTTT'],
-    // An organization owner who cannot view keeps only moderation.
-    ['privateAlice', 'olga', 'FFFFFTT'],
-    ['privateAlice', 'bob', 'FFFFFFF'],
-    ['privateOwnerless', 'olga', 'TTTTTTT'],
-    ['privateOwnerless', 'alice', 'FFFFFFF'],
-    ['orgAlice', 'bob', 'TTFFFFF'],
-    ['orgAlice', 'vera', 'TTFFFFF'],
-    ['orgAlice', 'olga', 'TTTTTTT'],
+    ['privateAlice', 'alice', 'TTTTTTTT'],
+    ['privateTuple', 'alice', 'TTTTTTTT'],
+    // An organization owner who cannot view keeps moderation, and may update without gaining a view.
+    ['privateAlice', 'olga', 'FFFFFTTT'],
+    ['privateAlice', 'bob', 'FFFFFFFF'],
+    ['privateOwnerless', 'olga', 'TTTTTTTT'],
+    ['privateOwnerless', 'alice', 'FFFFFFFF'],
+    ['orgAlice', 'bob', 'TTFFFFFT'],
+    ['orgAlice', 'vera', 'TTFFFFFT'],
+    ['orgAlice', 'olga', 'TTTTTTTT'],
     // Ownership, not role: a viewer-role owner keeps owner rights.
-    ['orgVera', 'vera', 'TTTTTTT'],
-    ['orgOwnerless', 'alice', 'TTFFFFF'],
-    ['orgOwnerless', 'olga', 'TTTTTTT'],
-    // The owner keeps owner rights without channel access; only private and org audiences change.
-    ['externalAlice', 'alice', 'FFTTFTT'],
-    ['externalAlice', 'bob', 'TTFFFFF'],
-    ['externalAlice', 'olga', 'FFFFFTT'],
-    ['editorsA1', 'olga', 'TTTTFTT'],
-    ['editorsA1', 'bob', 'TTFFFFF'],
-    ['editorsGone', 'olga', 'TTTTFTT'],
-    ['editorsGone', 'bob', 'FFFFFFF'],
-    ['privateAlice', 'mallory', 'FFFFFFF'],
-    ['orgOwnerless', 'mallory', 'FFFFFFF']
+    ['orgVera', 'vera', 'TTTTTTTT'],
+    ['orgOwnerless', 'alice', 'TTFFFFFT'],
+    ['orgOwnerless', 'olga', 'TTTTTTTT'],
+    // The owner keeps owner rights without channel access, except updating (§7.4); only private and org audiences change.
+    ['externalAlice', 'alice', 'FFTTFTTF'],
+    ['externalAlice', 'bob', 'TTFFFFFT'],
+    ['externalAlice', 'olga', 'FFFFFTTT'],
+    ['editorsA1', 'olga', 'TTTTFTTT'],
+    ['editorsA1', 'bob', 'TTFFFFFT'],
+    ['editorsGone', 'olga', 'TTTTFTTT'],
+    ['editorsGone', 'bob', 'FFFFFFFF'],
+    ['privateAlice', 'mallory', 'FFFFFFFF'],
+    ['orgOwnerless', 'mallory', 'FFFFFFFF']
   ]
   it.each(table)('%s as %s is %s', (name, viewer, expected) => {
     const actual = ACTIONS.map((action) => (canActOnArtifact(action, artifacts[name], viewers[viewer]) ? 'T' : 'F'))
     expect(actual.join('')).toBe(expected)
+  })
+
+  it.each(table)('%s as %s may reset a link exactly when they may turn links off', (name, viewer) => {
+    expect(canActOnArtifact(ArtifactAction.ResetShare, artifacts[name], viewers[viewer])).toBe(
+      canActOnArtifact(ArtifactAction.RevokeShare, artifacts[name], viewers[viewer])
+    )
   })
 
   it('names the owner by identity-set membership only', () => {
@@ -181,10 +188,10 @@ describe('canActOnArtifact (artifacts.md §6.3)', () => {
 })
 
 describe('canRevokeArtifactShare (artifacts.md §6.3)', () => {
-  const byBob = { createdByIdentity: 'user:bob' }
-  const byVera = { createdByIdentity: 'user:vera' }
+  const byBob = { enabledByIdentity: 'user:bob' }
+  const byVera = { enabledByIdentity: 'user:vera' }
 
-  it('lets the share’s creator revoke it beside the owner and organization owners, even without viewing', () => {
+  it('lets the member who last turned the link on turn it off beside the owner and organization owners, even without viewing', () => {
     expect(canRevokeArtifactShare(artifacts.orgAlice, byBob, viewers.bob)).toBe(true)
     expect(canRevokeArtifactShare(artifacts.orgAlice, byVera, viewers.bob)).toBe(false)
     expect(canRevokeArtifactShare(artifacts.orgAlice, byBob, viewers.alice)).toBe(true)
@@ -196,7 +203,7 @@ describe('canRevokeArtifactShare (artifacts.md §6.3)', () => {
   })
 
   it('holds the organization boundary for a creator identity too', () => {
-    expect(canRevokeArtifactShare(artifacts.orgOwnerless, { createdByIdentity: 'user:alice' }, viewers.mallory)).toBe(
+    expect(canRevokeArtifactShare(artifacts.orgOwnerless, { enabledByIdentity: 'user:alice' }, viewers.mallory)).toBe(
       false
     )
   })
