@@ -6,7 +6,7 @@
 
 import { useEffect, useState, type ReactNode } from 'react'
 import { useTranslations } from 'next-intl'
-import { removeBillingCard, type BillingAccount, type BillingCard } from '@/lib/billing-api'
+import { BillingError, removeBillingCard, type BillingAccount, type BillingCard } from '@/lib/billing-api'
 import { cardBrandName, cardExpiry, cardSavedKind, type CardSetupReturn } from '@/lib/card-setup'
 import { openCardSetup } from '@/lib/use-card-setup-return'
 import { Button, Icon } from '@/components/ui'
@@ -31,13 +31,21 @@ function Fact({ icon, brand, title, body }: { icon: string; brand?: boolean; tit
   )
 }
 
-/** What saving a card means, shared by the dialog and the onboarding step. The free-credit row shows only while the org can still get it. */
-export function CardFacts({ orgName, promoAvailable }: { orgName: string; promoAvailable: boolean }) {
+/** What saving a card means, shared by the dialog and the onboarding step. The free-credit row shows only while the org can still get it; a card a plan renews on never promises no charge. */
+export function CardFacts({
+  orgName,
+  promoAvailable,
+  onPlan
+}: {
+  orgName: string
+  promoAvailable: boolean
+  onPlan?: boolean
+}) {
   const t = useTranslations('Billing.card.facts')
   return (
     <div className="rounded-[10px] border border-(--border-subtle) bg-(--surface-card)">
       {promoAvailable && <Fact icon="gift" brand title={t('creditTitle')} body={t('creditBody', { org: orgName })} />}
-      <Fact icon="receipt" title={t('noChargeTitle')} body={t('noChargeBody')} />
+      {!onPlan && <Fact icon="receipt" title={t('noChargeTitle')} body={t('noChargeBody')} />}
       <Fact icon="lock" title={t('securedTitle')} body={t('securedBody')} />
     </div>
   )
@@ -123,7 +131,7 @@ export function AddCardDialog({
           <p className="m-0 mb-3.5 font-sans text-[13.5px] font-normal leading-[1.6] text-(--text-secondary)">
             {replacing ? t(onPlan ? 'replaceBodyPlan' : 'replaceBody') : t('body')}
           </p>
-          <CardFacts orgName={orgName} promoAvailable={promoAvailable} />
+          <CardFacts orgName={orgName} promoAvailable={promoAvailable} onPlan={onPlan} />
           {error && (
             <div className="mt-2.5 font-sans text-[12px] font-normal leading-[1.5] text-(--status-error)">{error}</div>
           )}
@@ -160,13 +168,14 @@ export function PaymentMethodCard({
   const t = useTranslations('Billing.card')
   const [removing, setRemoving] = useState(false)
   const [removeFailed, setRemoveFailed] = useState(false)
+  const [refused, setRefused] = useState(false)
   // Absent ⇒ a service that predates cards: there is nothing true to say about one.
   if (acct.card === undefined) return null
   const card = acct.card
   const offer = acct.cardPromoAvailable === true
   const onPlan = acct.cardUsedByPlan === true
   // A plan that will renew keeps its card; an older service says nothing and the card is removable.
-  const locked = acct.cardRemovable === false
+  const locked = acct.cardRemovable === false || refused
 
   const remove = async () => {
     if (removing) return
@@ -177,9 +186,15 @@ export function PaymentMethodCard({
     try {
       await removeBillingCard(orgId)
       onRemoved()
-    } catch {
-      // The service detaches first and changes nothing on failure, so the card is still on file.
-      setRemoveFailed(true)
+    } catch (e) {
+      // 409 is the plan keeping its card (the flags here were stale), not a failure to retry: say so and reread.
+      if (e instanceof BillingError && e.status === 409) {
+        setRefused(true)
+        onRemoved()
+      } else {
+        // The service detaches first and changes nothing on failure, so the card is still on file.
+        setRemoveFailed(true)
+      }
     }
     setRemoving(false)
   }
@@ -255,7 +270,7 @@ export function PaymentMethodCard({
       {canManage && (
         <div className="flex gap-2 border-t border-(--border-subtle) px-4 py-[11px] font-sans text-[11.5px] font-normal leading-normal text-(--text-tertiary)">
           <Icon name="lock" size={13} />
-          {card ? t('prefillNote') : t('hostedNote')}
+          {card ? t(onPlan ? 'prefillNotePlan' : 'prefillNote') : t('hostedNote')}
         </div>
       )}
     </div>

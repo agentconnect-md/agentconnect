@@ -1172,7 +1172,8 @@ export default function BillingView() {
             // Already paid or expired: the reread shows where it landed.
             if (!(e instanceof BillingError && (e.status === 404 || e.status === 409))) throw e
           }
-          await Promise.all([plan.subscription.mutate(), catalog.mutate()])
+          // The account too: what the owner may do with the card follows the plan.
+          await Promise.all([plan.subscription.mutate(), catalog.mutate(), account.mutate()])
         }
       : undefined
   const openChangePlan = () => {
@@ -1535,7 +1536,7 @@ export default function BillingView() {
                   needsCard={acct.planNeedsCard === true}
                   onCancelScheduled={async () => {
                     await revokeBillingScheduledChange(orgId)
-                    await Promise.all([plan.subscription.mutate(), catalog.mutate()])
+                    await Promise.all([plan.subscription.mutate(), catalog.mutate(), account.mutate()])
                   }}
                   onCancelTrial={
                     freeOption

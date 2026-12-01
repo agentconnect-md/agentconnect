@@ -5548,6 +5548,7 @@
       "ownersOnly": "只有所有者可以更改这张卡。",
       "hostedNote": "卡信息在 Stripe 的页面上填写，不会经过 AgentConnect。",
       "prefillNote": "充值时会在 Stripe 的页面上自动填好。不会自动扣费。",
+      "prefillNotePlan": "套餐费用从这张卡扣款。充值时也会在 Stripe 的页面上自动填好。",
       "facts": {
         "creditTitle": "免费额度",
         "creditBody": "卡验证通过后计入 {org}。",

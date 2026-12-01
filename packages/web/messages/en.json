@@ -5548,6 +5548,7 @@
       "ownersOnly": "Only owners can change the card.",
       "hostedNote": "Entered on Stripe's page. Card details never touch AgentConnect.",
       "prefillNote": "Filled in for you on Stripe's page when you add credits. Never charged on its own.",
+      "prefillNotePlan": "Your plan is charged to this card. It's also filled in for you on Stripe's page when you add credits.",
       "facts": {
         "creditTitle": "Free credit",
         "creditBody": "Added to {org} once your card is verified.",
