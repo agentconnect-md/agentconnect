@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto'
 import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
-import { dirname, extname, join, relative } from 'node:path'
+import { dirname, extname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { build } from 'esbuild'
 
@@ -30,6 +30,7 @@ const stage = mkdtempSync(join(tmpdir(), 'artifact-viewer-'))
 try {
   const result = await build({
     entryPoints: { main: join(web, 'src/artifact-viewer/main.ts') },
+    absWorkingDir: web,
     bundle: true,
     splitting: true,
     format: 'esm',
@@ -39,7 +40,8 @@ try {
     entryNames: '[name]-[hash]',
     chunkNames: 'chunk-[hash]',
     metafile: true,
-    legalComments: 'none',
+    // The notices the bundled packages carry stay with their code, at the end of each chunk.
+    legalComments: 'eof',
     define: { 'process.env.NODE_ENV': '"production"' },
     logLevel: 'warning'
   })
@@ -47,6 +49,19 @@ try {
   const script = outputs.find((path) => /^main-[A-Z0-9]+\.js$/.test(path))
   const style = outputs.find((path) => /^main-[A-Z0-9]+\.css$/.test(path))
   if (!script || !style) throw new Error('the viewer build produced no entry script or style')
+
+  // Every package the bundle draws on ships its license beside it, as licenses/<package>.txt.
+  const bundled = new Map()
+  for (const input of Object.keys(result.metafile.inputs)) {
+    const found = /^(.*node_modules\/((?:@[^/]+\/)?[^/]+))\//.exec(input)
+    if (found) bundled.set(found[2], resolve(web, found[1]))
+  }
+  mkdirSync(join(stage, 'licenses'))
+  for (const [name, dir] of bundled) {
+    const license = readdirSync(dir).find((file) => /^licen[cs]e/i.test(file))
+    if (!license) throw new Error(`${name} is bundled into the viewer but ships no license file`)
+    cpSync(join(dir, license), join(stage, 'licenses', `${name.replace(/^@/, '').replace('/', '-')}.txt`))
+  }
 
   // pdf.js loads its worker and decoding data by URL, so they ship as files beside the bundle, licenses included.
   const pdfjs = dirname(require.resolve('pdfjs-dist/package.json'))

@@ -3,6 +3,7 @@ import { createServer, request } from 'node:http'
 import { existsSync, readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { dirname, extname, join, normalize, sep } from 'node:path'
+import { deflateRawSync } from 'node:zlib'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const read = (f) => readFileSync(join(here, 'site', f))
@@ -21,6 +22,9 @@ const VIEWER_POLICY = /VIEWER_POLICY =\s*"([^"]+)"/.exec(
   readFileSync(join(webDir, 'src/lib/artifact-content/protocol.ts'), 'utf8')
 )[1]
 const VIEWER_TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css' }
+
+// 256 MB of zeros as a raw deflate stream, made before the server listens: what every console tab wraps into its size-bomb container.
+const ZEROS = deflateRawSync(Buffer.alloc(256 * 1024 * 1024))
 
 // Web's port server, viewer-path and viewer-bundle logic for the console in --web mode, bundled from source as `window.AcProduct`.
 async function productBundle() {
@@ -106,6 +110,7 @@ export async function startServer({ port = 0, ancestors = true, web } = {}) {
           : (VIEWER_TYPES[extname(file)] ?? 'application/octet-stream')
         return send(200, type, readFileSync(file))
       }
+      if (url.pathname === '/fixtures/zeros.deflate') return send(200, 'application/octet-stream', ZEROS)
       // The hostile site's files, which the console puts into revision 1's manifest.
       if (/^\/hostile\/[a-z-]+\.(html|js)$/.test(url.pathname))
         return send(200, 'text/plain', read(url.pathname.slice(1)))

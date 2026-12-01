@@ -24,6 +24,8 @@ interface PreviewProps {
   domain: string
   kind: PreviewKind
   fileUrl: ArtifactFileUrl
+  /** A bar above the frame, shown while the viewer has the entry and gone with it when `fallback` takes over. */
+  notice?: ReactNode
   /** The body when the viewer cannot draw the entry: its files are missing, the frame cannot be routed, or it did not answer. */
   fallback: ReactNode
 }
@@ -66,6 +68,7 @@ function PreviewFrame({
   domain,
   kind,
   fileUrl,
+  notice,
   fallback,
   build
 }: PreviewProps & { build: string }) {
@@ -104,17 +107,20 @@ function PreviewFrame({
 
   if (state === 'failed') return <>{fallback}</>
   return (
-    <div className="relative flex min-h-0 flex-1 flex-col">
-      <iframe
-        ref={frame}
-        title={title}
-        sandbox={ARTIFACT_SITE_SANDBOX}
-        src={`${origin}${SHIM_PATH}`}
-        referrerPolicy="no-referrer"
-        data-testid="artifact-preview-frame"
-        className="block min-h-0 w-full flex-1 border-0 bg-white"
-      />
-      {state === 'loading' && <Loading />}
-    </div>
+    <>
+      {notice}
+      <div className="relative flex min-h-0 flex-1 flex-col">
+        <iframe
+          ref={frame}
+          title={title}
+          sandbox={ARTIFACT_SITE_SANDBOX}
+          src={`${origin}${SHIM_PATH}`}
+          referrerPolicy="no-referrer"
+          data-testid="artifact-preview-frame"
+          className="block min-h-0 w-full flex-1 border-0 bg-white"
+        />
+        {state === 'loading' && <Loading />}
+      </div>
+    </>
   )
 }

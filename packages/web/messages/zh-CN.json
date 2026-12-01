@@ -8598,6 +8598,7 @@
       "backToList": "返回 Artifact 列表",
       "backToConversation": "返回会话",
       "fullScreen": "全屏",
+      "approximatePreview": "近似预览。版式、字体和图表可能与原文件不同。",
       "loadFailed": "无法加载此 Artifact，请稍后重试。",
       "noPreview": "此文件类型无法预览",
       "pdfUnsupported": "此浏览器无法在这里显示 PDF。",

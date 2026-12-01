@@ -3,7 +3,7 @@
 // A frame gets a window but never navigates, so nothing reaches the network; a stub stands in for the shim.
 
 import { MessageChannel as NodeChannel } from 'node:worker_threads'
-import { act } from 'react'
+import { act, type ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ArtifactManifestFile, ArtifactRevisionDto } from '@/lib/artifact'
@@ -57,7 +57,7 @@ async function flush() {
   for (let i = 0; i < 4; i++) await act(async () => await Promise.resolve())
 }
 
-async function render() {
+async function render(notice?: ReactNode) {
   await act(async () => {
     root.render(
       <ArtifactPreview
@@ -67,6 +67,7 @@ async function render() {
         domain={DOMAIN}
         kind="pdf"
         fileUrl={FILE_URL}
+        notice={notice}
         fallback={<p data-testid="fallback">Download</p>}
       />
     )
@@ -160,6 +161,24 @@ describe('ArtifactPreview', () => {
     fromShim({ t: 'viewer', state: 'failed' })
     expect(fellBack()).toBe(true)
     expect(container.querySelector('iframe')).toBeNull()
+  })
+
+  it('keeps its notice above the frame while the viewer has the entry, and drops it with the frame', async () => {
+    await render(<p data-testid="notice">Approximate</p>)
+    const shown = () => container.querySelector('[data-testid="notice"]') !== null
+    expect(shown()).toBe(true)
+    fromShim({ t: 'ready' })
+    fromShim({ t: 'viewer', state: 'ready' })
+    expect(shown()).toBe(true)
+    expect(container.querySelector('iframe')).not.toBeNull()
+  })
+
+  it('shows the fallback without the notice when the viewer fails', async () => {
+    await render(<p data-testid="notice">Approximate</p>)
+    fromShim({ t: 'ready' })
+    fromShim({ t: 'viewer', state: 'failed' })
+    expect(fellBack()).toBe(true)
+    expect(container.querySelector('[data-testid="notice"]')).toBeNull()
   })
 
   it('falls back when the viewer never answers', async () => {

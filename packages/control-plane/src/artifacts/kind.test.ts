@@ -18,7 +18,11 @@ describe('artifactKind', () => {
     ['application/vnd.api+json', 'data.json', 'code'],
     ['application/atom+xml', 'feed.xml', 'code'],
     ['APPLICATION/X-YAML', 'config.yaml', 'code'],
-    ['application/vnd.openxmlformats-officedocument.wordprocessingml.document', 'report.docx', 'other'],
+    ['application/vnd.openxmlformats-officedocument.wordprocessingml.document', 'report', 'document'],
+    ['application/octet-stream', 'Report.DOCX', 'document'],
+    ['application/zip', 'report.docx', 'document'],
+    ['text/plain', 'notes.docx', 'code'],
+    ['application/msword', 'report.doc', 'other'],
     ['application/zip', 'bundle.zip', 'other'],
     ['', 'blob', 'other']
   ])('%s at %s opens as %s', (mediaType, path, kind) => {

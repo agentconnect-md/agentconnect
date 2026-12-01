@@ -172,8 +172,12 @@ describe('organization artifact list', () => {
     const unowned = await publish(h, first.agent, first.sessionId, {
       manifest: manifestOf(['data.json', '{}', 'application/json'])
     })
+    // A Word document is a document by its name, whatever generic type it was published under.
     const docx = await publish(h, second.agent, second.sessionId, {
       manifest: manifestOf(['notes.docx', 'docx', 'application/octet-stream'])
+    })
+    const archive = await publish(h, second.agent, second.sessionId, {
+      manifest: manifestOf(['bundle.zip', 'zip', 'application/zip'])
     })
     // A later revision by the same agent turns the page into Markdown: the type follows the latest revision.
     const revised = await publish(h, first.agent, first.sessionId)
@@ -191,9 +195,9 @@ describe('organization artifact list', () => {
     )
     expect(await idsOf(dana, h.service, '?type=pdf')).toEqual(new Set([danaPdf.artifactId]))
     expect(await idsOf(dana, h.service, '?type=page')).toEqual(new Set([danaPage.artifactId]))
-    expect(await idsOf(dana, h.service, '?type=document')).toEqual(new Set([revised.artifactId]))
+    expect(await idsOf(dana, h.service, '?type=document')).toEqual(new Set([revised.artifactId, docx.artifactId]))
     expect(await idsOf(dana, h.service, '?type=code')).toEqual(new Set([unowned.artifactId]))
-    expect(await idsOf(dana, h.service, '?type=other')).toEqual(new Set([docx.artifactId]))
+    expect(await idsOf(dana, h.service, '?type=other')).toEqual(new Set([archive.artifactId]))
     expect(await idsOf(dana, h.service, '?publiclyShared=true')).toEqual(new Set([danaPdf.artifactId]))
     expect(await idsOf(dana, h.service, `?scope=mine&agentId=${second.agentId}&publiclyShared=true`)).toEqual(
       new Set([danaPdf.artifactId])

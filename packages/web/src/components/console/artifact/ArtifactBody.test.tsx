@@ -26,6 +26,7 @@ import { ArtifactBody } from './ArtifactBody'
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
 
 const ID = '0b6d1d55-5f43-4c8e-9a51-2f0a8f5b1c3d'
+const DOCX = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
 
 function revisionOf(entry: string, files: Record<string, [string, string]>): ArtifactRevisionDto {
   const manifest: ArtifactManifestFile[] = Object.entries(files).map(([path, [mediaType, body]]) => ({
@@ -202,6 +203,53 @@ describe('ArtifactBody', () => {
     expect(container.textContent).toContain('Over the 50.0 MB preview limit')
     expect(container.textContent).toContain('Download')
     expect(container.querySelector('iframe')).toBeNull()
+    expect(bytes.fetch).not.toHaveBeenCalled()
+  })
+
+  it('opens a Word document in the viewer frame under the approximate notice, on a desktop too', async () => {
+    browser()
+    await renderBody('report.docx', { 'report.docx': [DOCX, 'PK'] }, 'example-usercontent.net')
+    const frame = container.querySelector('iframe')!
+    expect(frame.getAttribute('src')).toBe(`https://a${ID.replaceAll('-', '')}r1.example-usercontent.net/__ac/shim`)
+    const notice = container.querySelector('[data-artifact-approximate]')!
+    expect(notice.textContent).toContain('Approximate preview. Layout, fonts and charts may differ from the file.')
+    expect(notice.querySelector('button')!.textContent).toBe('Download')
+    expect(bytes.fetch).not.toHaveBeenCalled()
+  })
+
+  it('shows no approximate notice above a PDF, which is the file itself', async () => {
+    browser({ phone: true })
+    await renderBody('report.pdf', { 'report.pdf': ['application/pdf', '%PDF-1.7'] }, 'example-usercontent.net')
+    expect(container.querySelector('iframe')).not.toBeNull()
+    expect(container.querySelector('[data-artifact-approximate]')).toBeNull()
+  })
+
+  it('offers a Word document as a download where no content domain can draw it', async () => {
+    await renderBody('report.docx', { 'report.docx': ['application/octet-stream', 'PK'] })
+    expect(container.textContent).toContain('report.docx')
+    expect(container.textContent).toContain('No preview')
+    expect(container.querySelector('iframe')).toBeNull()
+    expect(bytes.fetch).not.toHaveBeenCalled()
+  })
+
+  it('offers Download, and parses nothing, for a Word document past its limit', async () => {
+    const revision = revisionOf('report.docx', { 'report.docx': [DOCX, 'PK'] })
+    revision.manifest.files[0]!.bytes = 20 * 1024 * 1024 + 1
+    await act(async () => {
+      root.render(
+        <ArtifactBody
+          artifactId={ID}
+          revision={revision}
+          title="Report"
+          download={<button type="button">Download</button>}
+          contentDomain="example-usercontent.net"
+        />
+      )
+    })
+    await settle()
+    expect(container.textContent).toContain('Over the 20.0 MB preview limit')
+    expect(container.querySelector('iframe')).toBeNull()
+    expect(container.querySelector('[data-artifact-approximate]')).toBeNull()
     expect(bytes.fetch).not.toHaveBeenCalled()
   })
 

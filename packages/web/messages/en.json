@@ -8598,6 +8598,7 @@
       "backToList": "Back to artifacts",
       "backToConversation": "Back to the conversation",
       "fullScreen": "Full screen",
+      "approximatePreview": "Approximate preview. Layout, fonts and charts may differ from the file.",
       "loadFailed": "This artifact couldn’t be loaded. Try again later.",
       "noPreview": "No preview for this file type",
       "pdfUnsupported": "This browser can’t show the PDF here.",

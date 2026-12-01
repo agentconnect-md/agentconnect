@@ -251,7 +251,9 @@ whatever authorized its trigger, and is meant to run in `microsandbox` or a pool
   plain path segments only, no fallback to the entry, and a manifest path there is already refused. The
   worker gives every response under that prefix, worker scripts included, a policy that admits only the
   revision's own origin (`protocol.ts` `VIEWER_POLICY`, `artifact-file-preview.md` §7.3), so a document
-  parsed by a viewer (pdf.js today) cannot load or send anything elsewhere; the shim relays a viewer's
+  parsed by a viewer (pdf.js, docx-preview) cannot load or send anything elsewhere; the DOCX viewer also
+  inflates a container against a byte and entry limit before parsing it, draws no embedded HTML part and
+  leaves no link that navigates (`web/src/artifact-viewer/docx.ts`, `zip-guard.ts`); the shim relays a viewer's
   `ready` or `failed` only while its nested frame shows a viewer page. The viewer takes shim messages only from the frame it
   embedded at the content origin and coalesces path writes to the console URL (`viewer-path.ts`). Every
   console response refuses a framer other than its own origin (`frame-ancestors 'self'`,
@@ -466,11 +468,14 @@ build:viewer` first): every page is drawn on the revision origin; the viewer pag
 carry the viewer policy, and fetches to another site and to the console, an image from another site and
 reads of the console's address and storage are all blocked; a viewer address in its own tab is the
 server's 404; a manifest path under `/__ac/viewer/` and an unknown build answer 404; a revision's own
-page cannot report a viewer state; an unreadable file reports `failed`:
+page cannot report a viewer state; an unreadable file reports `failed`. V7–V9 open DOCX files: one is
+laid out as pages; one with a `javascript:` link, a link to another site, an HTML part, a remote image
+and VML runs nothing, requests nothing elsewhere and keeps the frame on the viewer page after every link
+is clicked; one that inflates to 256 MB reports `failed` unparsed:
 
 ```sh
 cd /src/scripts/artifact-content-domain-check && npm install --no-package-lock && npx playwright install
-node run.mjs chromium      # the prototype shim and worker; checks 0–8, the hostile site H1–H11, the viewer V1–V6
+node run.mjs chromium      # the prototype shim and worker; checks 0–8, the hostile site H1–H11, the viewers V1–V9
 node run.mjs firefox --web # web's shim, worker and port server; build web first
 ```
 

@@ -2,12 +2,11 @@
 import './viewer.css'
 import { entryFile } from './entry-file'
 
-type ViewerKind = 'pdf'
-
 const signal = (state: 'ready' | 'failed'): void => window.parent.postMessage({ t: 'viewer', state }, location.origin)
 
 async function show(root: HTMLElement, kind: string | null, file: string): Promise<void> {
-  if ((kind as ViewerKind) === 'pdf') return (await import('./pdf')).showPdf(root, file)
+  if (kind === 'pdf') return (await import('./pdf')).showPdf(root, file)
+  if (kind === 'docx') return (await import('./docx')).showDocx(root, file)
   throw new Error(`no viewer for ${kind}`)
 }
 
@@ -18,7 +17,8 @@ function main(): void {
   show(root, new URLSearchParams(location.search).get('kind'), file).then(
     () => signal('ready'),
     (error: unknown) => {
-      console.error(error)
+      // The reason as text too, since each browser's console shows an error object its own way.
+      console.error(`The preview failed: ${String(error)}`, error)
       signal('failed')
     }
   )

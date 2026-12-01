@@ -5,6 +5,9 @@ import {
   loadViewerBuild,
   onPhoneLayout,
   pdfOpensInBrowserViewer,
+  PREVIEW_MAX_BYTES,
+  previewIsApproximate,
+  previewKind,
   readViewerManifest,
   resetViewerFiles,
   VIEWER_REFRESH_MS,
@@ -36,6 +39,29 @@ describe('which viewer shows a PDF', () => {
     const matchMedia = vi.fn((query: string) => ({ matches: query === '(max-width: 768px)' }) as MediaQueryList)
     expect(onPhoneLayout({ matchMedia })).toBe(true)
     expect(onPhoneLayout({ matchMedia: () => ({ matches: false }) as MediaQueryList })).toBe(false)
+  })
+})
+
+describe('previewKind', () => {
+  const docx = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+
+  it.each([
+    ['application/pdf', 'report.pdf', 'pdf'],
+    ['application/pdf; qs=1', 'report', 'pdf'],
+    [docx, 'report.docx', 'docx'],
+    ['application/octet-stream', 'report.docx', 'docx'],
+    ['text/html', 'page.docx', null],
+    ['application/pdf', 'notes.md', null],
+    ['text/markdown', 'notes.md', null],
+    ['application/msword', 'report.doc', null],
+    ['text/html', 'index.html', null]
+  ])('%s at %s opens in %s', (mediaType, path, kind) => expect(previewKind(mediaType, path)).toBe(kind))
+
+  it('marks only the Office viewers as approximate, and gives each its limit', () => {
+    expect(previewIsApproximate('docx')).toBe(true)
+    expect(previewIsApproximate('pdf')).toBe(false)
+    expect(PREVIEW_MAX_BYTES.docx).toBe(20 * 1024 * 1024)
+    expect(PREVIEW_MAX_BYTES.pdf).toBe(50 * 1024 * 1024)
   })
 })
 
