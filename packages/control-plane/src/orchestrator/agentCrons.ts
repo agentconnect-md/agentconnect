@@ -92,7 +92,8 @@ export function agentCronView(cron: CronRecord): AgentCronView {
       ? {
           platform: toDbPlatform(cron.targetPlatform),
           channel: cron.targetChannel,
-          integrationId: cron.targetIntegrationId
+          integrationId: cron.targetIntegrationId,
+          thread: cron.targetThread
         }
       : null,
     lastRunAt: cron.lastRunAt ? cron.lastRunAt.toISOString() : null
@@ -157,11 +158,16 @@ export class AgentCronService {
         ...(targetPlatform ? { targetPlatform } : {}),
         // An edit without a target keeps the one the cron has.
         ...(input.target
-          ? { targetChannel: input.target.channel, ...(targetIntegrationId ? { targetIntegrationId } : {}) }
+          ? {
+              targetChannel: input.target.channel,
+              ...(targetIntegrationId ? { targetIntegrationId } : {}),
+              ...(input.target.thread ? { targetThread: input.target.thread } : {})
+            }
           : input.target === undefined && existing?.targetChannel
             ? {
                 targetChannel: existing.targetChannel,
-                ...(existing.targetIntegrationId ? { targetIntegrationId: existing.targetIntegrationId } : {})
+                ...(existing.targetIntegrationId ? { targetIntegrationId: existing.targetIntegrationId } : {}),
+                ...(existing.targetThread ? { targetThread: existing.targetThread } : {})
               }
             : {}),
         trigger: input.trigger,

@@ -129,7 +129,9 @@ export const CronDefSchema = z.object({
       // §6.8 open id; the daemon serves any platform it has a connection for.
       platform: z.string().min(1),
       channel: z.string(),
-      integrationId: z.string().optional()
+      integrationId: z.string().optional(),
+      // A thread root in `channel`: the anchor posts inside it instead of at the channel root.
+      thread: z.string().min(1).optional()
     })
     .optional(),
   trigger: z.string(),

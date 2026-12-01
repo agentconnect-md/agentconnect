@@ -195,6 +195,10 @@ export function cronRoutes(deps: HttpDeps) {
             targetPlatform,
             ...(req.body.targetChannel ? { targetChannel: req.body.targetChannel } : {}),
             ...(targetIntegrationId ? { targetIntegrationId } : {}),
+            // The console does not edit threads: an edit that keeps the channel keeps the thread an agent saved.
+            ...(req.body.targetChannel && existing?.targetThread && existing.targetChannel === req.body.targetChannel
+              ? { targetThread: existing.targetThread }
+              : {}),
             trigger: req.body.trigger,
             enabled: req.body.enabled,
             ...(!existing && req.body.visibility ? { visibility: req.body.visibility } : {}),

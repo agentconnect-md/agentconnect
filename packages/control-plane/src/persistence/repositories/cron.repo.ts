@@ -49,6 +49,7 @@ function toRecord(c: CronWithUsers): CronRecord {
     targetPlatform: c.targetPlatform as Platform,
     targetChannel: c.targetChannel,
     targetIntegrationId: c.targetIntegrationId ? IntegrationId(c.targetIntegrationId) : null,
+    targetThread: c.targetThread,
     trigger: c.trigger,
     enabled: c.enabled,
     lastRunAt: c.lastRunAt,
@@ -79,6 +80,8 @@ export class PgCronRepo implements CronRepo {
       targetPlatform: toDbPlatform(input.targetPlatform ?? 'slack'),
       targetChannel: input.targetChannel ?? null,
       targetIntegrationId: input.targetIntegrationId ?? null,
+      // A thread lives in its channel: no channel, no thread.
+      targetThread: input.targetChannel ? (input.targetThread ?? null) : null,
       trigger: input.trigger,
       enabled: input.enabled ?? true
     }

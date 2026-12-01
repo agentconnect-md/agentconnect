@@ -3604,6 +3604,8 @@ export interface UpsertCronInput {
   /** The agent integration whose connection posts the anchor (validated against
    *  the cron's agent at the API); absent ⇒ daemon falls back to the first. */
   targetIntegrationId?: IntegrationId
+  /** A thread root in `targetChannel` each run posts inside; absent ⇒ a new post at the channel root. */
+  targetThread?: string
   trigger: CronUpsert['trigger']
   enabled?: boolean
   /** Creator (WebUI user) — stamped on CREATE only; an edit through the same
@@ -3628,6 +3630,7 @@ export interface CronRecord {
   targetPlatform: Platform
   targetChannel: string | null
   targetIntegrationId: IntegrationId | null // null ⇒ legacy / integration uninstalled (SetNull)
+  targetThread: string | null // null ⇒ each run starts a new post at the channel root
   trigger: string
   enabled: boolean
   lastRunAt: Date | null

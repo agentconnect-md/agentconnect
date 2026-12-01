@@ -112,6 +112,23 @@ describe('a run posting into the target an editor configured', () => {
     await w.store.close()
   })
 
+  it('posts a schedule’s anchor inside the thread its target names, and runs its turn in that thread', async () => {
+    const w = await world()
+    w.conn.joinChannel(TARGET)
+    await w.daemon.onCronFire(AGENT, w.run('cron'), {
+      id: 'recheck',
+      trigger: 'recheck the ingest',
+      schedule: '0 9 * * 1',
+      target: { platform: 'slack', channel: TARGET, integrationId: INT, thread: '1690000000.000200' }
+    })
+    expect(w.conn.postMessage).toHaveBeenCalledTimes(1)
+    expect(w.conn.postMessage.mock.calls[0]![0]).toBe(TARGET)
+    expect((w.conn.postMessage.mock.calls[0] as unknown[])[2]).toBe('1690000000.000200')
+    const fired = (w.dispatch.mock.calls[0] as unknown as [string, NormalizedMessage])[1]
+    expect(fired).toMatchObject({ channel: TARGET, thread: '1690000000.000200', transcriptTs: '1700000000.000100' })
+    await w.store.close()
+  })
+
   it('joins a hook’s public target the same way', async () => {
     const w = await world()
     const anchored = await w.daemon

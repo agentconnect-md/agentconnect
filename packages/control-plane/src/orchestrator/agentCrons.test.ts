@@ -23,6 +23,7 @@ function row(input: UpsertCronInput): CronRecord {
     targetPlatform: input.targetPlatform ?? 'slack',
     targetChannel: input.targetChannel ?? null,
     targetIntegrationId: input.targetIntegrationId ?? null,
+    targetThread: input.targetThread ?? null,
     trigger: input.trigger,
     enabled: input.enabled ?? true,
     lastRunAt: null,
@@ -129,6 +130,17 @@ describe('an agent’s own crons', () => {
       trigger: 'a2'
     })
     expect(edited).toMatchObject({ status: 'ok', cron: { schedule: '0 10 * * *', target: { channel: 'C9' } } })
+    const threaded = await service.save(agent, {
+      cronId: mine.id,
+      schedule: '0 10 * * *',
+      timezone: 'UTC',
+      trigger: 'a2',
+      target: { integrationId: INTEGRATION, channel: 'C9', thread: '1700000000.000100' }
+    })
+    expect(threaded).toMatchObject({ cron: { target: { channel: 'C9', thread: '1700000000.000100' } } })
+    // An edit that leaves the target alone keeps its thread.
+    const kept = await service.save(agent, { cronId: mine.id, schedule: '0 11 * * *', timezone: 'UTC', trigger: 'a3' })
+    expect(kept).toMatchObject({ cron: { target: { channel: 'C9', thread: '1700000000.000100' } } })
     const headless = await service.save(agent, {
       cronId: mine.id,
       schedule: '0 10 * * *',

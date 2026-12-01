@@ -713,7 +713,11 @@ that serves the named agent (`orchestrator/agentCrons.ts`).
   the console. It cannot touch another agent's cron or bind one to another agent, and a target must be a
   channel of one of its own integrations. There is no cap and no minimum interval beyond what a console cron has.
 - **Where it posts.** A new task in a chat conversation posts each run into that conversation unless the agent
-  says `postHere: false`; elsewhere it is headless. An edit keeps the cron's target unless told otherwise.
+  says `postHere: false`; elsewhere it is headless. With `inThread: true` the target also names the thread the
+  agent is answering in (`target.thread`, a thread root), and each run's anchor posts inside that thread instead
+  of starting a new post at the channel root; it is refused in a DM and on a platform that cannot post into an
+  existing thread. An edit keeps the cron's target, thread included, unless told otherwise; a console edit that
+  keeps the channel keeps the thread.
 - **One-shot tasks.** `runAt` (an ISO-8601 instant with an offset, at least a minute ahead) is stored as the
   wall-clock time in the cron's timezone (`2026-11-12T09:00:00`), which croner fires once. The CP deletes a
   one-shot cron, with its run history, when its run's completion report arrives. Retirement is fenced twice:

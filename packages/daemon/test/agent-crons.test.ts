@@ -90,6 +90,36 @@ describe('the agent cron tools', () => {
     ).rejects.toThrow(/no chat integration/)
   })
 
+  it('posts each run inside the thread it was asked in when inThread is set', async () => {
+    const { sent, deps } = harness()
+    await executeTool(
+      { ...slack, deliveryThread: '1700000000.000100' } as SessionContext,
+      'saveSchedule',
+      { runAt: '2026-11-12T09:00:00+08:00', timezone: 'UTC', prompt: 'recheck', inThread: true },
+      deps
+    )
+    expect(sent[0]).toMatchObject({
+      cron: { target: { integrationId: INTEGRATION, channel: 'C1', thread: '1700000000.000100' } }
+    })
+    await expect(
+      executeTool(
+        { ...slack, deliveryThread: '1700000000.000100' } as SessionContext,
+        'saveSchedule',
+        { runAt: '2026-11-12T09:00:00+08:00', timezone: 'UTC', prompt: 'x', postHere: false, inThread: true },
+        deps
+      )
+    ).rejects.toThrow(/inThread needs postHere/)
+    await expect(
+      executeTool(
+        { ...slack, isDm: true, deliveryThread: '1700000000.000100' } as SessionContext,
+        'saveSchedule',
+        { runAt: '2026-11-12T09:00:00+08:00', timezone: 'UTC', prompt: 'x', inThread: true },
+        deps
+      )
+    ).rejects.toThrow(/no thread a run can post into/)
+    expect(sent).toHaveLength(1)
+  })
+
   it('keeps an edited task where it posts unless told otherwise', async () => {
     const { sent, deps } = harness()
     await executeTool(

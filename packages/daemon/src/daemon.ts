@@ -788,9 +788,11 @@ import type {
 import { compoundMentionAddressesFor } from './platforms/mention-address.js'
 import { buildWelcome } from './platforms/welcome.js'
 import {
+  offersThreadUpdates,
   rootPostNeedsThreadMaterialization,
   rootPostThreadName,
   threadKeyForPost,
+  threadKeyForUpdate,
   threadRootResolver
 } from './platforms/thread-keys.js'
 import { isMalformedPlatformTurn } from './platforms/malformed-turn.js'
@@ -34423,7 +34425,7 @@ export class Daemon {
   private async anchorTrigger(
     agentId: string,
     msg: NormalizedMessage,
-    target: { channel?: string; integrationId?: string } | undefined,
+    target: { channel?: string; integrationId?: string; thread?: string } | undefined,
     anchorText: string,
     label: string,
     safetyReviewLane?: string
@@ -34489,19 +34491,36 @@ export class Daemon {
                 ...(agent.iconUrl ? { iconUrl: agent.iconUrl } : {})
               })
             : undefined
+          // A target thread is joined where the platform can post into one; elsewhere the anchor opens its own post.
+          const intoThread =
+            target.thread !== undefined && offersThreadUpdates(msg.platform)
+              ? threadKeyForUpdate(msg.platform, target.channel, target.thread)
+              : undefined
+          if (target.thread !== undefined && intoThread === undefined)
+            this.log.warn(`${label}: ${msg.platform} cannot post inside a thread — anchoring at the channel root`)
           postAttempted = true
           const ts = await this.postIntoConfiguredTarget(conn, target.channel, label, () =>
             options
-              ? (conn as SlackConnection).postMessage(target.channel!, anchorText, undefined, {
-                  ...options,
-                  ...(msg.sourceRepository ? { sourceRepository: msg.sourceRepository } : {})
-                })
-              : conn.postMessage(target.channel!, anchorText)
+              ? (conn as SlackConnection).postMessage(
+                  target.channel!,
+                  anchorText,
+                  intoThread ? target.thread : undefined,
+                  {
+                    ...options,
+                    ...(msg.sourceRepository ? { sourceRepository: msg.sourceRepository } : {})
+                  }
+                )
+              : intoThread
+                ? conn.postMessage(target.channel!, anchorText, target.thread)
+                : conn.postMessage(target.channel!, anchorText)
           )
           if (ts) {
-            const mustMaterializeThread = !isDmTarget && rootPostNeedsThreadMaterialization(msg.platform)
+            const mustMaterializeThread =
+              intoThread === undefined && !isDmTarget && rootPostNeedsThreadMaterialization(msg.platform)
             let thread: string | undefined
-            if (mustMaterializeThread) {
+            if (intoThread !== undefined) {
+              thread = intoThread
+            } else if (mustMaterializeThread) {
               try {
                 thread = await (
                   conn as {
@@ -34575,7 +34594,7 @@ export class Daemon {
   private async fireTrigger(
     agentId: string,
     msg: NormalizedMessage,
-    target: { channel?: string; integrationId?: string } | undefined,
+    target: { channel?: string; integrationId?: string; thread?: string } | undefined,
     anchorText: string,
     label: string,
     onSessionReady?: (sessionId: string) => void,

@@ -7,8 +7,10 @@ import {
   isGettingToKnowCoordinate,
   isResearchCoordinate
 } from '../../session/subsession-coordinate.js'
+import { offersThreadUpdates } from '../../platforms/thread-keys.js'
 import { parseArgs, requiredString } from './args.js'
 import type { SessionContext, ToolHandler } from './context.js'
+import type { GatewayDeps } from './gateway.js'
 
 export interface AgentCronToolDeps {
   agentCrons?: {
@@ -16,6 +18,8 @@ export interface AgentCronToolDeps {
     offered(ctx: SessionContext): boolean
     call(ctx: SessionContext, req: AgentCronReq): Promise<AgentCronResult>
   }
+  deliveryThreadNow?: GatewayDeps['deliveryThreadNow']
+  deliveryChannelNow?: GatewayDeps['deliveryChannelNow']
 }
 
 const OFFSET_INSTANT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})$/
@@ -40,7 +44,8 @@ export const SAVE_SCHEDULE_ARGS = z
     timezone: requiredString('timezone').max(100),
     prompt: requiredString('prompt').max(20_000, 'argument prompt must be at most 20000 characters'),
     enabled: z.boolean('argument enabled must be a boolean').optional(),
-    postHere: z.boolean('argument postHere must be a boolean').optional()
+    postHere: z.boolean('argument postHere must be a boolean').optional(),
+    inThread: z.boolean('argument inThread must be a boolean').optional()
   })
   .refine((args) => (args.schedule === undefined) !== (args.runAt === undefined), {
     message: 'give exactly one of schedule (recurring) or runAt (once)'
@@ -94,6 +99,12 @@ export const SAVE_SCHEDULE_TOOL: ToolDescriptor = {
         description:
           'true (the default for a new task in a chat conversation) posts each run into this conversation; false ' +
           'runs it without posting anywhere. Omit on an edit to keep where it posts.'
+      },
+      inThread: {
+        type: 'boolean',
+        description:
+          'With postHere: true posts each run as a reply inside the thread you are answering now, so a follow-up ' +
+          'lands where it was asked for; false (the default) starts a new post in the channel for each run.'
       }
     },
     ['timezone', 'prompt']
@@ -136,9 +147,15 @@ export const saveSchedule: ToolHandler<AgentCronToolDeps> = async (ctx, args, de
   const postHere = a.postHere ?? (a.cronId === undefined && ctx.integrationId !== undefined)
   if (a.postHere === true && ctx.integrationId === undefined)
     throw new Error('this conversation has no chat integration to post into; set postHere to false')
+  if (a.inThread === true && !postHere) throw new Error('inThread needs postHere: a run posts into this thread only')
+  // The thread and channel this turn answers in, not the session's: a session may span several threads.
+  const channel = a.inThread === true ? (deps.deliveryChannelNow?.(ctx) ?? ctx.channel) : ctx.channel
+  const thread = a.inThread === true ? (deps.deliveryThreadNow?.(ctx) ?? ctx.deliveryThread) : undefined
+  if (a.inThread === true && (ctx.isDm || !offersThreadUpdates(ctx.platform) || !thread))
+    throw new Error('this conversation has no thread a run can post into; omit inThread to post in the channel')
   const target =
     postHere && ctx.integrationId !== undefined
-      ? { integrationId: ctx.integrationId, channel: ctx.channel }
+      ? { integrationId: ctx.integrationId, channel, ...(thread ? { thread } : {}) }
       : a.postHere === false || a.cronId === undefined
         ? null
         : undefined

@@ -12,8 +12,8 @@ import { Platform } from './route.js'
  * with the CP down.
  *
  * `target` is OPTIONAL output routing: when present, the daemon posts an anchor
- * (`name` + fire time, never the `trigger` prompt) in that channel and the
- * agent's session replies in its thread; when absent the fire is headless.
+ * (`name` + fire time, never the `trigger` prompt) in that channel — inside
+ * `target.thread` when the cron names one — and the agent's session replies in its thread; when absent the fire is headless.
  */
 
 export const CronTarget = z.object({
@@ -29,13 +29,17 @@ export const CronTarget = z.object({
 })
 export type CronTarget = z.infer<typeof CronTarget>
 
+// A cron's target may name a thread root in its channel: the anchor then posts inside that thread instead of at the channel root.
+export const CronUpsertTarget = CronTarget.extend({ thread: z.string().min(1).max(200).optional() })
+export type CronUpsertTarget = z.infer<typeof CronUpsertTarget>
+
 export const CronUpsert = z.object({
   orgId: z.string().min(1).max(64).optional(),
   cronId: z.string().uuid(),
   agentId: z.string().uuid(), // the agent this cron drives — routes the def to its daemon
   schedule: z.string(), // croner expression interpreted in `timezone`
   timezone: z.string().min(1), // resolved IANA timezone; daemon converts ticks to UTC instants
-  target: CronTarget.optional(), // absent ⇒ headless fire
+  target: CronUpsertTarget.optional(), // absent ⇒ headless fire
   trigger: z.string(), // synthetic prompt text injected on fire
   // Console display name; a targeted fire's channel anchor shows it (with the fire time) instead of `trigger`.
   name: z.string().min(1).max(120).optional(),
@@ -117,7 +121,14 @@ export const AgentCronView = z.object({
   once: z.boolean(),
   trigger: z.string(),
   enabled: z.boolean(),
-  target: z.object({ platform: z.string(), channel: z.string(), integrationId: z.string().nullable() }).nullable(),
+  target: z
+    .object({
+      platform: z.string(),
+      channel: z.string(),
+      integrationId: z.string().nullable(),
+      thread: z.string().nullable().optional()
+    })
+    .nullable(),
   lastRunAt: z.string().datetime().nullable()
 })
 export type AgentCronView = z.infer<typeof AgentCronView>
@@ -132,9 +143,13 @@ export const AgentCronSave = z.object({
   timezone: z.string().min(1).max(100),
   trigger: z.string().min(1).max(20_000),
   enabled: z.boolean().optional(),
-  // A channel of one of the agent's integrations to post each run into; null makes it headless, absent keeps an edited cron's.
+  // A channel of one of the agent's integrations to post each run into, optionally inside one of its threads; null makes it headless, absent keeps an edited cron's.
   target: z
-    .object({ integrationId: z.string().uuid(), channel: z.string().min(1).max(200) })
+    .object({
+      integrationId: z.string().uuid(),
+      channel: z.string().min(1).max(200),
+      thread: z.string().min(1).max(200).optional()
+    })
     .nullable()
     .optional()
 })
