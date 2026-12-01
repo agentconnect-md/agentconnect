@@ -176,6 +176,21 @@ describe('payment method card', () => {
     Reflect.deleteProperty(window, 'confirm')
   })
 
+  it('lets a later account read unlock a card a refusal had locked', async () => {
+    mocks.account = { ...mocks.account, card: CARD, cardPromoAvailable: false }
+    const { BillingError } = await import('@/lib/billing-api')
+    mocks.removeCard.mockRejectedValue(new BillingError('this card pays for the plan', 409))
+    await render()
+    // The owner cancelled the plan meanwhile: the reread after the refusal says the card may go.
+    mocks.account = { ...mocks.account, cardUsedByPlan: true, cardRemovable: true }
+    await act(async () => button('Remove')!.click())
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0)
+    })
+    expect(button('Remove')!.disabled).toBe(false)
+    expect(host.querySelector('[data-card-plan-note]')).toBeNull()
+  })
+
   it('gives a member the card and nothing to press', async () => {
     mocks.role = 'member'
     mocks.account = { ...mocks.account, card: CARD, cardPromoAvailable: false }

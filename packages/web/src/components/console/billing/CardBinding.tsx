@@ -168,14 +168,15 @@ export function PaymentMethodCard({
   const t = useTranslations('Billing.card')
   const [removing, setRemoving] = useState(false)
   const [removeFailed, setRemoveFailed] = useState(false)
-  const [refused, setRefused] = useState(false)
+  // The account read a removal was refused against; a later read is the service's own answer and wins.
+  const [refusedFor, setRefusedFor] = useState<BillingAccount | null>(null)
   // Absent ⇒ a service that predates cards: there is nothing true to say about one.
   if (acct.card === undefined) return null
   const card = acct.card
   const offer = acct.cardPromoAvailable === true
   const onPlan = acct.cardUsedByPlan === true
   // A plan that will renew keeps its card; an older service says nothing and the card is removable.
-  const locked = acct.cardRemovable === false || refused
+  const locked = acct.cardRemovable === false || refusedFor === acct
 
   const remove = async () => {
     if (removing) return
@@ -189,7 +190,7 @@ export function PaymentMethodCard({
     } catch (e) {
       // 409 is the plan keeping its card (the flags here were stale), not a failure to retry: say so and reread.
       if (e instanceof BillingError && e.status === 409) {
-        setRefused(true)
+        setRefusedFor(acct)
         onRemoved()
       } else {
         // The service detaches first and changes nothing on failure, so the card is still on file.
