@@ -95,6 +95,7 @@ import type { SessionFileArea } from '@/lib/shared-file'
 import type {
   ArtifactDto,
   ArtifactFileUrlDto,
+  ArtifactForkDto,
   ArtifactRevisionDto,
   ArtifactShareAudience,
   ArtifactShareDto,
@@ -3537,6 +3538,14 @@ export function updateArtifact(
   input: { title?: string; audience?: 'private' | 'org' }
 ): Promise<ArtifactDto> {
   return apiPatch<ArtifactDto>(`${orgBase()}/artifacts/${encodeURIComponent(artifactId)}`, input)
+}
+
+/** Forks one ready revision into a private artifact of the caller's (artifacts.md §11.7); repeating `idempotencyKey` returns the same fork. */
+export function createArtifactFork(
+  artifactId: string,
+  input: { revision: number; agentId?: string; idempotencyKey: string }
+): Promise<ArtifactForkDto> {
+  return apiPost<ArtifactForkDto>(`${orgBase()}/artifacts/${encodeURIComponent(artifactId)}/forks`, input)
 }
 
 /** Deletes an artifact with every revision and share at once; there is no undo. */

@@ -15,11 +15,23 @@ export interface ArtifactRevisionSummary {
   fileCount: number
   totalBytes: number
   producedBy: { agentId: string; name: string }
-  producedInSessionId: string
+  /** Null for revision 1 of a fork made at the click, which no session published (artifacts.md §11.7). */
+  producedInSessionId: string | null
   createdAt: string
 }
 
 export type ArtifactVisibility = 'private' | 'org' | 'external' | 'editors'
+
+/** The Edit with agent button on the latest revision (artifacts.md §11.7, D29); the console makes an older revision Fork itself. */
+export interface ArtifactEdit {
+  action: 'edit' | 'fork' | 'none'
+  /** Why the latest revision is Fork; the person then picks the fork's agent. */
+  reason: 'agent-deleted' | 'agent-unavailable' | null
+  /** The agent to open a session with and a fork's producer; null when one must be picked. */
+  agentId: string | null
+  /** For `edit`: the person's own web conversation to reopen; null opens a new web session. */
+  session: { id: string; conversationId: string } | null
+}
 
 /** `GET /artifacts/:artifactId`; revisions are the ready ones, newest first. */
 export interface ArtifactDto {
@@ -34,7 +46,14 @@ export interface ArtifactDto {
   forkedFrom: { artifactId: string; revision: number; title: string | null } | null
   createdAt: string
   updatedAt: string
+  edit: ArtifactEdit
   revisions: ArtifactRevisionSummary[]
+}
+
+/** `POST /artifacts/:artifactId/forks`: the new fork, its console path and the agent to open a session with. */
+export interface ArtifactForkDto extends ArtifactDto {
+  linkPath: string
+  agentId: string
 }
 
 /** One row of `GET /sessions/:sessionId/artifacts`: the artifact with its latest ready revision. */

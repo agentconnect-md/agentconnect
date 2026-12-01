@@ -8688,6 +8688,34 @@
       "of": "Fork of <source>{title}</source>",
       "ofHidden": "Fork of an artifact you can’t open"
     },
+    "edit": {
+      "edit": "Edit with agent",
+      "fork": "Fork",
+      "prompt": "Update artifact `{id}` (latest revision r{revision}): ",
+      "agentMissing": "This agent isn’t available to you right now. Try again in a moment.",
+      "forkDialog": {
+        "title": "Fork “{title}”?",
+        "older": "An older revision can’t be changed, so revision {number} will be forked: a copy that belongs to you and only you can see.",
+        "agent-deleted": "The agent that made this artifact was deleted, so it can’t be changed. Revision {number} will be forked: a copy that belongs to you and only you can see.",
+        "agent-unavailable": "You can’t use the agent that made this artifact, so you can’t change it. Revision {number} will be forked: a copy that belongs to you and only you can see.",
+        "no-change": "You can’t change this artifact, so revision {number} will be forked: a copy that belongs to you and only you can see.",
+        "opensWith": "It opens beside a new chat with {agent}.",
+        "opensBeside": "It opens beside a new chat with its agent.",
+        "pick": "Pick an agent to work on the fork",
+        "noAgents": "You have no agents to work on a fork with.",
+        "forking": "Forking…"
+      },
+      "errors": {
+        "agentRequired": "The artifact’s agent isn’t available to you. Pick an agent to work on the fork.",
+        "agentInvalid": "You can’t use that agent. Pick another one.",
+        "changed": "This artifact changed in the meantime. Close this and try again.",
+        "sourceGone": "The artifact or this revision was deleted before the fork was ready.",
+        "notFound": "This revision is no longer available to fork.",
+        "orgLimit": "Your organization has used all of its artifact storage. Delete artifacts you no longer need, then try again.",
+        "copyFailed": "Copying the artifact’s files failed. Try again.",
+        "failed": "The fork couldn’t be made. Try again."
+      }
+    },
     "sharePage": {
       "metadataTitle": "Shared artifact",
       "ugcBanner": "Shared by {organization}. This content was created by the organization’s users and agents, not by this site. Don’t enter passwords or other sensitive information.",

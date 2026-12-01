@@ -44,7 +44,7 @@ function useRefusal(): (error: unknown) => string {
   }
 }
 
-function DialogFrame({
+export function DialogFrame({
   title,
   busy,
   onClose,
@@ -85,7 +85,7 @@ function DialogFrame({
   )
 }
 
-function DialogError({ message }: { message: string | null }) {
+export function DialogError({ message }: { message: string | null }) {
   if (!message) return null
   return (
     <div role="alert" className="mt-[10px] font-sans text-[12px] font-normal leading-[1.5] text-(--status-error)">

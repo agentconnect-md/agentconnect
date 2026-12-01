@@ -9,7 +9,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ArtifactDto } from '@/lib/artifact'
 
 const api = vi.hoisted(() => ({ getArtifact: vi.fn(), getArtifactRevision: vi.fn() }))
-const nav = vi.hoisted(() => ({ search: '', replace: vi.fn() }))
+const nav = vi.hoisted(() => ({ search: '', replace: vi.fn(), push: vi.fn() }))
+const pg = vi.hoisted(() => ({ open: vi.fn(), setInput: vi.fn() }))
 
 vi.mock('@/lib/api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/api')>()),
@@ -27,7 +28,13 @@ vi.mock('next/navigation', () => ({
   useParams: () => ({ id: ID }),
   useSearchParams: () => new URLSearchParams(nav.search),
   usePathname: () => `/acme/artifacts/${ID}`,
-  useRouter: () => ({ replace: nav.replace, push: vi.fn(), back: vi.fn() })
+  useRouter: () => ({ replace: nav.replace, push: nav.push, back: vi.fn() })
+}))
+vi.mock('@/components/console/PlaygroundProvider', () => ({
+  usePlayground: () => ({ openPlayground: pg.open, setPgInput: pg.setInput })
+}))
+vi.mock('@/lib/data-context', () => ({
+  useConsoleData: () => ({ agents: [{ id: AGENT, name: 'atlas', displayName: 'Atlas' }] })
 }))
 vi.mock('@/lib/org-context', () => ({
   useOrgs: () => ({ activeOrg: { id: 'org-1' }, orgPath: (path: string) => `/acme${path}` })
@@ -44,6 +51,7 @@ import { PATH_SYNC_MS } from '@/lib/artifact-content/viewer-path'
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
 
 const ID = '0b6d1d55-5f43-4c8e-9a51-2f0a8f5b1c3d'
+const AGENT = '7d0c6c1e-3f0a-4b8e-9f51-0a1b2c3d4e5f'
 const summary = (number: number, agent: string) => ({
   number,
   entry: 'notes.txt',
@@ -65,6 +73,7 @@ const ARTIFACT: ArtifactDto = {
   forkedFrom: null,
   createdAt: '2026-11-21T10:00:00.000Z',
   updatedAt: '2026-11-23T10:00:00.000Z',
+  edit: { action: 'edit', reason: null, agentId: AGENT, session: null },
   revisions: [summary(3, 'Atlas'), summary(2, 'Hermes')]
 }
 
@@ -111,6 +120,10 @@ beforeEach(() => {
     }
   }))
   nav.replace.mockReset()
+  nav.push.mockReset()
+  pg.open.mockReset().mockReturnValue(`pg_${AGENT}_new`)
+  pg.setInput.mockReset()
+  sessionStorage.clear()
   container = document.createElement('div')
   document.body.append(container)
   root = createRoot(container)
@@ -270,6 +283,57 @@ describe('ArtifactView', () => {
       expect(nav.replace).not.toHaveBeenCalled()
       expect(container.textContent).toContain('A newer revision (r4) is available.')
       expect(container.textContent).not.toContain('Updated to')
+    })
+  })
+
+  describe('Edit with agent and Fork (artifacts.md §11.7)', () => {
+    const editButton = () => container.querySelector('[data-artifact-edit]')
+    const clickEdit = async () => {
+      await act(async () => {
+        ;(editButton()!.querySelector('button') as HTMLButtonElement).click()
+      })
+      await settle()
+    }
+
+    it('offers Edit on the latest revision and opens a new session with the composer filled in, not sent', async () => {
+      await renderView('')
+      expect(editButton()?.getAttribute('data-artifact-edit')).toBe('edit')
+      expect(editButton()!.textContent).toBe('Edit with agent')
+      await clickEdit()
+      const text = `Update artifact \`${ID}\` (latest revision r3): `
+      expect(pg.setInput).toHaveBeenCalledWith(`pg_${AGENT}_new`, text)
+      expect(sessionStorage.getItem(`ac.composerDraft.pg:${AGENT}`)).toBe(text)
+      expect(nav.push).toHaveBeenCalledWith(`/acme/sessions/pg_${AGENT}_new?artifact=${ID}`)
+    })
+
+    it('reopens the person’s own conversation when the CP names it', async () => {
+      api.getArtifact.mockResolvedValue({
+        ...ARTIFACT,
+        edit: { ...ARTIFACT.edit, session: { id: 'webchat-session-1', conversationId: 'conv-1' } }
+      })
+      await renderView('')
+      await clickEdit()
+      expect(pg.open).not.toHaveBeenCalled()
+      expect(nav.push).toHaveBeenCalledWith(`/acme/sessions/webchat-session-1?artifact=${ID}`)
+    })
+
+    it('makes an older revision Fork, saying it cannot be changed', async () => {
+      await renderView('revision=2')
+      expect(editButton()?.getAttribute('data-artifact-edit')).toBe('fork')
+      await clickEdit()
+      const dialog = document.body.querySelector('[data-artifact-dialog="fork"]')!
+      expect(dialog.textContent).toContain('An older revision can’t be changed, so revision 2 will be forked')
+      expect(dialog.textContent).toContain('It opens beside a new chat with Atlas.')
+      expect(dialog.querySelector('[role="radiogroup"]')).toBeNull()
+    })
+
+    it('shows neither button to someone the CP gives none', async () => {
+      api.getArtifact.mockResolvedValue({
+        ...ARTIFACT,
+        edit: { action: 'none', reason: null, agentId: null, session: null }
+      })
+      await renderView('revision=2')
+      expect(editButton()).toBeNull()
     })
   })
 })

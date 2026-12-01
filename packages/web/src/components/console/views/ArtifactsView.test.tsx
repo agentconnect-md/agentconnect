@@ -13,9 +13,11 @@ const api = vi.hoisted(() => ({
   updateArtifact: vi.fn(),
   revokeArtifactShare: vi.fn(),
   resetArtifactShare: vi.fn(),
-  getArtifact: vi.fn()
+  getArtifact: vi.fn(),
+  createArtifactFork: vi.fn()
 }))
-const nav = vi.hoisted(() => ({ search: '', replace: vi.fn() }))
+const nav = vi.hoisted(() => ({ search: '', replace: vi.fn(), push: vi.fn() }))
+const pg = vi.hoisted(() => ({ open: vi.fn(), setInput: vi.fn() }))
 const env = vi.hoisted(() => ({ role: 'collaborator' as string, mobile: false }))
 
 vi.mock('@/lib/api', async (importOriginal) => ({
@@ -25,7 +27,10 @@ vi.mock('@/lib/api', async (importOriginal) => ({
 vi.mock('next/navigation', () => ({
   useSearchParams: () => new URLSearchParams(nav.search),
   usePathname: () => '/acme/artifacts',
-  useRouter: () => ({ replace: nav.replace, push: vi.fn(), back: vi.fn() })
+  useRouter: () => ({ replace: nav.replace, push: nav.push, back: vi.fn() })
+}))
+vi.mock('@/components/console/PlaygroundProvider', () => ({
+  usePlayground: () => ({ openPlayground: pg.open, setPgInput: pg.setInput })
 }))
 vi.mock('@/lib/org-context', () => ({
   useOrgs: () => ({
@@ -64,6 +69,7 @@ function row(n: number, over: Partial<OrgArtifactDto> = {}): OrgArtifactDto {
     forkedFrom: null,
     createdAt: '2026-11-20T10:00:00.000Z',
     updatedAt: new Date(Date.now() - 5 * 60_000).toISOString(),
+    edit: { action: 'none', reason: null, agentId: null, session: null },
     latest: {
       number: 2,
       entry: 'index.html',
@@ -149,6 +155,9 @@ const actionKeys = (items: Element[]) => items.map((el) => el.getAttribute('data
 beforeEach(() => {
   for (const fn of Object.values(api)) fn.mockReset()
   nav.replace.mockReset()
+  nav.push.mockReset()
+  pg.open.mockReset().mockImplementation((agent: { id: string }) => `pg_${agent.id}_new`)
+  pg.setInput.mockReset()
   env.role = 'collaborator'
   env.mobile = false
   window.__AC_ENV = { ARTIFACTS_CONTENT_DOMAIN: 'content.example.test' }
@@ -360,6 +369,62 @@ describe('ArtifactsView row actions', () => {
     const sheet = container.querySelector('[data-artifact-actions-sheet]')
     expect(sheet).toBeTruthy()
     expect(actionKeys([...sheet!.querySelectorAll('[data-action]')])).toEqual(['open', 'revisions', 'share'])
+  })
+})
+
+describe('ArtifactsView Edit with agent (artifacts.md §11.7)', () => {
+  const editable = { action: 'edit' as const, reason: null, agentId: AGENT, session: null }
+
+  it('puts Edit with agent after Open and opens a new session with the composer filled in', async () => {
+    api.listArtifacts.mockResolvedValue(page([row(1, { edit: editable })]))
+    await renderView()
+    const items = await openMenu('[data-artifact-row]')
+    expect(actionKeys(items)).toEqual(['open', 'edit', 'revisions', 'share'])
+    await click(items.find((el) => el.getAttribute('data-action') === 'edit'))
+    expect(pg.setInput).toHaveBeenCalledWith(`pg_${AGENT}_new`, `Update artifact \`${id(1)}\` (latest revision r2): `)
+    expect(nav.push).toHaveBeenCalledWith(`/acme/sessions/pg_${AGENT}_new?artifact=${id(1)}`)
+  })
+
+  it('forks with a picked agent when the producing agent was deleted, then opens the fork beside a new chat', async () => {
+    api.listArtifacts.mockResolvedValue(
+      page([row(1, { edit: { action: 'fork', reason: 'agent-deleted', agentId: null, session: null } })])
+    )
+    api.createArtifactFork.mockResolvedValue({
+      ...row(7),
+      latestRevision: 1,
+      linkPath: '/acme/artifacts/x',
+      agentId: AGENT
+    })
+    await renderView()
+    const items = await openMenu('[data-artifact-row]')
+    const fork = items.find((el) => el.getAttribute('data-action') === 'fork')
+    expect(fork?.textContent).toBe('Fork')
+    await click(fork)
+    const dialog = document.body.querySelector('[data-artifact-dialog="fork"]')!
+    expect(dialog.textContent).toContain('The agent that made this artifact was deleted')
+    const confirm = [...dialog.querySelectorAll('.modalfoot button')].find((el) => el.textContent === 'Fork')!
+    expect((confirm as HTMLButtonElement).disabled).toBe(true)
+    await click(dialog.querySelector(`[data-fork-agent="${AGENT}"]`))
+    await click(confirm)
+    await settle()
+    expect(api.createArtifactFork).toHaveBeenCalledWith(id(1), {
+      revision: 2,
+      agentId: AGENT,
+      idempotencyKey: expect.any(String)
+    })
+    expect(pg.setInput).toHaveBeenCalledWith(`pg_${AGENT}_new`, `Update artifact \`${id(7)}\` (latest revision r1): `)
+    expect(nav.push).toHaveBeenCalledWith(`/acme/sessions/pg_${AGENT}_new?artifact=${id(7)}`)
+  })
+
+  it('offers Edit in the phone’s bottom sheet and opens the chat without the dock', async () => {
+    env.mobile = true
+    api.listArtifacts.mockResolvedValue(page([row(1, { edit: editable })]))
+    await renderView()
+    await click(container.querySelector('[data-artifact-actions]'))
+    const sheet = container.querySelector('[data-artifact-actions-sheet]')!
+    expect(actionKeys([...sheet.querySelectorAll('[data-action]')])).toEqual(['open', 'edit', 'revisions', 'share'])
+    await click(sheet.querySelector('[data-action="edit"]'))
+    expect(nav.push).toHaveBeenCalledWith(`/acme/sessions/pg_${AGENT}_new`)
   })
 })
 

@@ -15,6 +15,7 @@ import { ArtifactForkOf } from '@/components/console/artifact/ArtifactForkOf'
 import { ArtifactShareDialog } from '@/components/console/artifact/ArtifactShareDialog'
 import { useAudienceLabel } from '@/components/console/artifact/ArtifactViewer'
 import { ArtifactRowMenu, type RowMenuItem } from '@/components/console/artifact/ArtifactRowMenu'
+import { useArtifactEdit, useArtifactEditLabel } from '@/components/console/artifact/ArtifactEdit'
 import {
   ArtifactAudienceDialog,
   ArtifactRevisionsDialog,
@@ -252,6 +253,8 @@ function ArtifactListBody({
   const t = useTranslations('Artifacts.manage')
   const { activeOrg, orgPath } = useOrgs()
   const [dialog, setDialog] = useState<Dialog>(null)
+  const editor = useArtifactEdit()
+  const editLabel = useArtifactEditLabel()
   const list = usePagedRows<OrgArtifactDto>(
     (cursor) => consoleKeys.orgArtifacts(activeOrg?.id, filterKey, cursor),
     async ([, orgId, , key, cursor]) => {
@@ -272,10 +275,16 @@ function ArtifactListBody({
     const can = artifactRowActions(row)
     const open = (kind: 'rename' | 'audience' | 'delete' | 'revisions' | 'share') => () => setDialog({ kind, row })
     const items: RowMenuItem[] = [
-      { key: 'open', label: t('actions.open'), icon: 'external-link', href: orgPath(artifactPath(row.id)) },
+      { key: 'open', label: t('actions.open'), icon: 'external-link', href: orgPath(artifactPath(row.id)) }
+    ]
+    // A row shows the latest revision, so it is Edit or the CP's Fork (§11.7).
+    const chosen = editor.button(row, row.latest.number)
+    const edit = editLabel(chosen)
+    if (edit) items.push({ key: chosen.kind, ...edit, onSelect: () => editor.begin(row, row.latest.number) })
+    items.push(
       { key: 'revisions', label: t('actions.revisions'), icon: 'clock-arrow-left', onSelect: open('revisions') },
       { key: 'share', label: t('actions.share'), icon: 'share', onSelect: open('share') }
-    ]
+    )
     if (can.session && row.originSessionId)
       items.push({
         key: 'session',
@@ -366,6 +375,7 @@ function ArtifactListBody({
           ) : null}
         </>
       )}
+      {editor.dialog}
       {dialog?.kind === 'rename' && (
         <RenameArtifactDialog artifact={dialog.row} onDone={refresh} onClose={() => setDialog(null)} />
       )}

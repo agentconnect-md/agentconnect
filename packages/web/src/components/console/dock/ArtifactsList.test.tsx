@@ -63,6 +63,7 @@ const row = (n: number, entryMediaType = 'text/html', entry = 'index.html'): Ses
   forkedFrom: null,
   createdAt: '2026-11-25T10:00:00.000Z',
   updatedAt: new Date(Date.now() - 5 * 60_000).toISOString(),
+  edit: { action: 'none', reason: null, agentId: null, session: null },
   latest: {
     number: n,
     entry,

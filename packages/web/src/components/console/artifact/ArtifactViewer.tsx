@@ -1,7 +1,7 @@
 'use client'
 
 // The viewer: header with the revision menu, Share and Download, the info line, notices, and the entry (artifacts.md §11.3–§11.4, §11.6).
-import { useMemo, useState } from 'react'
+import { useMemo, useState, type ReactNode } from 'react'
 import Link from 'next/link'
 import useSWR from 'swr'
 import { useFormatter, useTranslations } from 'next-intl'
@@ -118,7 +118,8 @@ export function ArtifactViewer({
   onClose,
   fullScreenHref,
   updatedTo,
-  onDismissUpdated
+  onDismissUpdated,
+  edit
 }: {
   artifact: ArtifactDto
   revision: number
@@ -135,6 +136,8 @@ export function ArtifactViewer({
   /** The revision the viewer just followed to, for its "Updated to rN" notice (§11.4). */
   updatedTo?: number | null
   onDismissUpdated?: () => void
+  /** The standalone page's Edit with agent or Fork button (§11.7); the in-session viewer has none. */
+  edit?: ReactNode
 }) {
   const t = useTranslations('Artifacts.viewer')
   const format = useFormatter()
@@ -368,6 +371,7 @@ export function ArtifactViewer({
           )}
         </div>
         <div className="flex flex-none items-center gap-2">
+          {edit}
           <RevisionMenu revisions={artifact.revisions} shown={revision} onSelect={onRevision} />
           {shareButton}
           {downloadButton}
