@@ -23,6 +23,9 @@ describe('artifactKind', () => {
     ['application/zip', 'report.docx', 'document'],
     ['text/plain', 'notes.docx', 'code'],
     ['application/msword', 'report.doc', 'other'],
+    ['application/vnd.openxmlformats-officedocument.presentationml.presentation', 'deck', 'slides'],
+    ['application/octet-stream', 'Deck.PPTX', 'slides'],
+    ['application/vnd.ms-powerpoint', 'deck.ppt', 'other'],
     ['application/zip', 'bundle.zip', 'other'],
     ['', 'blob', 'other']
   ])('%s at %s opens as %s', (mediaType, path, kind) => {

@@ -5,7 +5,7 @@ import {
   artifactMarkerKey,
   artifactPath,
   artifactZipName,
-  isDocx,
+  officeFormat,
   markdownImageRefs,
   parseArtifactMarker,
   resolveArtifactRef
@@ -61,17 +61,22 @@ describe('artifactKind', () => {
     expect(artifactKind('application/vnd.ms-powerpoint', 'deck.ppt')).toBe('other')
   })
 
-  it('opens a Word document as a document, by its media type or its name', () => {
+  it('opens a Word document as a document and a deck as slides, by media type or name', () => {
     const docx = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+    const pptx = 'application/vnd.openxmlformats-officedocument.presentationml.presentation'
     expect(artifactKind(docx, 'report')).toBe('document')
     expect(artifactKind('application/octet-stream', 'Report.DOCX')).toBe('document')
-    expect(isDocx(`${docx}; charset=binary`, 'report')).toBe(true)
-    expect(isDocx('application/zip', 'report.docx')).toBe(true)
-    expect(isDocx('text/html', 'page.docx')).toBe(false)
+    expect(artifactKind(pptx, 'deck')).toBe('slides')
+    expect(artifactKind('application/zip', 'deck.pptx')).toBe('slides')
+    expect(officeFormat(`${docx}; charset=binary`, 'report')).toBe('docx')
+    expect(officeFormat('application/zip', 'report.docx')).toBe('docx')
+    expect(officeFormat(pptx, 'deck.bin')).toBe('pptx')
+    expect(officeFormat('text/html', 'page.docx')).toBeNull()
     expect(artifactKind('text/html', 'page.docx')).toBe('page')
-    expect(artifactKind('text/plain', 'notes.docx')).toBe('code')
-    expect(isDocx('application/msword', 'report.doc')).toBe(false)
-    expect(isDocx('text/markdown', 'notes.md')).toBe(false)
+    expect(artifactKind('text/plain', 'notes.pptx')).toBe('code')
+    expect(officeFormat('application/msword', 'report.doc')).toBeNull()
+    expect(officeFormat('application/vnd.ms-powerpoint', 'deck.ppt')).toBeNull()
+    expect(officeFormat('text/markdown', 'notes.md')).toBeNull()
   })
 })
 

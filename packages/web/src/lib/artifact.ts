@@ -247,7 +247,7 @@ export function isArtifactId(value: string): boolean {
 }
 
 /** How an entry opens (artifacts.md §9), which also picks the card's icon. */
-export type ArtifactKind = 'page' | 'document' | 'image' | 'pdf' | 'code' | 'other'
+export type ArtifactKind = 'page' | 'document' | 'slides' | 'image' | 'pdf' | 'code' | 'other'
 
 const TEXT_TYPES = new Set([
   'application/json',
@@ -264,25 +264,37 @@ const TEXT_TYPES = new Set([
   'application/x-ndjson'
 ])
 const MARKDOWN_RE = /\.(md|markdown)$/i
-const DOCX_TYPE = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
-const DOCX_RE = /\.docx$/i
+/** The Office formats a viewer opens, by media type and by the extension that decides under a generic type. */
+const OFFICE_FORMATS = {
+  docx: ['application/vnd.openxmlformats-officedocument.wordprocessingml.document', /\.docx$/i],
+  pptx: ['application/vnd.openxmlformats-officedocument.presentationml.presentation', /\.pptx$/i]
+} as const
+export type OfficeFormat = keyof typeof OFFICE_FORMATS
 
 const bareType = (mediaType: string): string => mediaType.toLowerCase().split(';')[0]!.trim()
 
 /** The types a publisher gives a file it does not know, where the name decides. */
 const GENERIC_TYPES = new Set(['', 'application/octet-stream', 'application/zip'])
 
-/** Whether an entry is a Word document, by its media type or, under a generic one, its name. */
-export function isDocx(mediaType: string, path: string): boolean {
+/** Which Office format an entry is, by its media type or, under a generic one, its name; null for any other file. */
+export function officeFormat(mediaType: string, path: string): OfficeFormat | null {
   const type = bareType(mediaType)
-  return type === DOCX_TYPE || (GENERIC_TYPES.has(type) && DOCX_RE.test(path))
+  const generic = GENERIC_TYPES.has(type)
+  for (const format of Object.keys(OFFICE_FORMATS) as OfficeFormat[]) {
+    const [formatType, extension] = OFFICE_FORMATS[format]
+    if (type === formatType || (generic && extension.test(path))) return format
+  }
+  return null
 }
+
+const OFFICE_KIND: Record<OfficeFormat, ArtifactKind> = { docx: 'document', pptx: 'slides' }
 
 export function artifactKind(mediaType: string, path: string): ArtifactKind {
   const type = bareType(mediaType)
   if (type === 'text/html' || type === 'application/xhtml+xml') return 'page'
   if (type === 'text/markdown' || type === 'text/x-markdown' || MARKDOWN_RE.test(path)) return 'document'
-  if (isDocx(type, path)) return 'document'
+  const office = officeFormat(type, path)
+  if (office) return OFFICE_KIND[office]
   if (type.startsWith('image/')) return 'image'
   if (type === 'application/pdf') return 'pdf'
   if (type.startsWith('text/') || TEXT_TYPES.has(type) || type.endsWith('+json') || type.endsWith('+xml')) return 'code'
@@ -292,6 +304,7 @@ export function artifactKind(mediaType: string, path: string): ArtifactKind {
 export const ARTIFACT_KIND_ICON: Record<ArtifactKind, string> = {
   page: 'app-window',
   document: 'file-text',
+  slides: 'presentation',
   image: 'image',
   pdf: 'book-open',
   code: 'file-code',

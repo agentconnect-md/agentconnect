@@ -11,35 +11,8 @@ vi.mock('./zip-guard', async (original) => {
   return { ...actual, measureZip: vi.fn(actual.measureZip) }
 })
 
-import { disarm, DOCX_ZIP_LIMITS, showDocx } from './docx'
+import { DOCX_ZIP_LIMITS, showDocx } from './docx'
 import { measureZip, ZipTooLargeError } from './zip-guard'
-
-describe('disarm', () => {
-  it('unlinks every link that leaves the document and keeps its address as a tooltip', () => {
-    const body = document.createElement('div')
-    body.innerHTML =
-      '<a id="web" href="https://example.test/a">web</a>' +
-      '<a id="mail" href="mailto:someone@example.test">mail</a>' +
-      '<a id="script" href="javascript:alert(1)">script</a>' +
-      '<a id="data" href="data:text/html,x">data</a>' +
-      '<a id="inner" href="#chapter-2">inner</a>'
-    disarm(body)
-    expect(body.querySelector('#web')!.hasAttribute('href')).toBe(false)
-    expect(body.querySelector('#web')!.getAttribute('title')).toBe('https://example.test/a')
-    expect(body.querySelector('#mail')!.getAttribute('title')).toBe('mailto:someone@example.test')
-    expect(body.querySelector('#script')!.hasAttribute('href')).toBe(false)
-    expect(body.querySelector('#script')!.hasAttribute('title')).toBe(false)
-    expect(body.querySelector('#data')!.hasAttribute('href')).toBe(false)
-    expect(body.querySelector('#inner')!.getAttribute('href')).toBe('#chapter-2')
-  })
-
-  it('removes anything that would load or run on its own', () => {
-    const body = document.createElement('div')
-    body.innerHTML = '<p>kept</p><iframe srcdoc="x"></iframe><object data="x"></object><embed src="x"><form></form>'
-    disarm(body)
-    expect(body.innerHTML).toBe('<p>kept</p>')
-  })
-})
 
 describe('showDocx', () => {
   let root: HTMLElement

@@ -1,7 +1,7 @@
 # Artifact file previews
 
-**Status:** Steps 0 to 2 of §10 are implemented (#4562): the publish guidance, the viewer frame with pdf.js,
-and DOCX. Steps 3 and 4 are not. The owner settled the decisions on 2026-11-30 and revised them on 2026-12-01
+**Status:** Steps 0 to 3 of §10 are implemented (#4562): the publish guidance, the viewer frame with pdf.js,
+DOCX, and PPTX. Step 4 is not. The owner settled the decisions on 2026-11-30 and revised them on 2026-12-01
 (§2, §12). Measurements taken 2026-11-30 (§13).
 
 **Builds on:** [artifacts.md](artifacts.md) (revisions, the content domain of §5.5, the types of §9) and
@@ -189,6 +189,13 @@ pinned to an exact version, runs only inside the viewer frame, and sits behind t
 replacing it later touches one file. The HTML it returns is sanitized before it is inserted, and the frame's
 policy would stop a script in it regardless. Slides are inserted as they scroll into view.
 
+As built, the viewer asks the library for no target size, so every slide comes back at the size the deck
+declares, 4:3 decks included, and the page zooms the deck out to the frame. Each slide's HTML goes through DOMPurify and
+then through the viewers' own filter, which unlinks every link (HTML or SVG, by `href` or `xlink:href`), removes
+what loads or submits by itself (frames, objects, forms, image maps, media) and drops every picture address that
+is not an inlined `data:` image. The library escapes the text and names it reads today; the filter is there for
+the day it does not. A deck is counted and measured before it is parsed, as §5.2 says.
+
 ## 5. In the console
 
 ### 5.1 The approximate-preview notice
@@ -217,6 +224,13 @@ A DOCX is a ZIP container, and a small one can inflate to gigabytes. Before any 
 every entry through the browser's own stream and counts the bytes, trusting no size the container declares.
 Past 200 MB, ten times the size limit, or 5,000 entries, it stops and reports a failed preview (§5.3). A browser
 without `DecompressionStream` (before Safari 16.4 and Firefox 113) fails the same way and shows Download.
+
+A PPTX is measured the same way, to 300 MB and 20,000 entries, and that measurement is what bounds the parse.
+The 300-slide limit is applied twice. Before the parse the viewer counts the parts named `ppt/slides/slideN.xml`,
+which stops an ordinary oversized deck early; it is a shortcut, since a deck may name its slide parts anything
+and the library follows `ppt/presentation.xml`. After the parse it counts the slides the library returned. These
+limits spare a reader a heavy file. They are not a security boundary: the same origin already runs a
+publisher's own HTML.
 
 The count holds only if the viewer and the parser read the same entries, and parsers are lenient: JSZip walks
 directory records by their signatures and reads ones that the end record's count leaves out. So the viewer
@@ -354,8 +368,8 @@ navigation, popups and forms.
 
 `scripts/artifact-content-domain-check/` runs web's own shim, worker and port server against a hostile
 revision (artifacts.md §13.1). Step 1 added six viewer checks to it, V1 to V6, which open a PDF of that revision
-in the pdf.js viewer; step 2 added V7 to V9 for DOCX. In Chromium 159, Firefox 159 and WebKit 27.2, with the
-prototype worker and with web's own:
+in the pdf.js viewer; step 2 added V7 to V9 for DOCX and step 3 V10 to V13 for PPTX. In Chromium 159, Firefox 159
+and WebKit 27.2, with the prototype worker and with web's own:
 
 | Check                                                                                         | Result  |
 | --------------------------------------------------------------------------------------------- | ------- |
@@ -369,10 +383,21 @@ prototype worker and with web's own:
 | V7 The DOCX viewer lays the document out as pages, no wider than the frame                    | Pass    |
 | V8 A DOCX with a `javascript:` link, a link elsewhere, an HTML part, a remote image and VML   | Inert   |
 | V9 A DOCX of a few hundred kilobytes that inflates to 256 MB                                  | Failed  |
+| V10 The slide viewer draws a 12-slide deck to the frame's width, later slides as they near    | Pass    |
+| V11 A deck with markup in its text, a shape name and a font, a `javascript:` link, a picture  | Inert   |
+| V12 A deck with no slides                                                                     | Failed  |
+| V13 The slide filter on markup no renderer emits today: scripts, handlers, links, loaders     | Inert   |
 
 In V8 every link is clicked: no script runs, no request leaves the revision origin and the frame stays on the
 viewer page. With the viewer's own handling of links switched off, the same check fails, because the frame
 follows the link.
+
+V11 passes with the sanitizer bypassed too, because the library escapes everything that deck carries. V13 is
+the check that holds the filter to account: it runs the viewer's own filter, bundled from source, on markup the
+library does not emit today (inline handlers, scripts in HTML, SVG and MathML, `javascript:` and SVG `xlink:href`
+links, an image map, a form, a frame, remote pictures by `src`, `srcset`, `poster` and `background`), clicks every
+node that is left, and requires that nothing runs, the page stays where it is and no request reaches the other
+host. Its first run failed on the SVG link and the image map, which the filter now removes.
 
 Before step 1, a stand-in for the shim, worker and port ran pdf.js, docx-preview, a table and a slide renderer
 on a revision origin under the same policy, in the same three engines, with the same results for V2. The slide
@@ -480,7 +505,10 @@ and are taken in that order.
   path; a revision's own page cannot replace a viewer file.
 - **Failure.** A file the viewer cannot read shows Download; a frame that never answers shows Download within
   its time limit; an over-limit entry shows its notice and never starts a parse.
-- **Engines.** Chromium, Firefox and WebKit in CI.
+- **Engines.** Chromium, Firefox and WebKit, by hand: no workflow runs `scripts/artifact-content-domain-check/`,
+  and the unit tests stand in for DOMPurify, which needs a browser's parser. A version bump of a viewer package
+  (`pdfjs-dist`, `docx-preview`, `jszip`, `@jvmr/pptx-to-html`, `dompurify`, `xlsx`) therefore carries a run of
+  the check in the three engines, recorded on the pull request, until a workflow runs it.
 - **On the test environment, after each step merges** (F16): an agent publishes an entry of the step's type,
   and the entry is opened in a browser in the dock, on the standalone page, on a share page and at phone
   width, with a screenshot of each kept on the tracking issue. An artifact published before the step is opened
@@ -531,6 +559,22 @@ optional `preview` argument of the publish tool. §6 keeps what was learned.
 - **Safari itself.** §7.4 ran web's own shim and worker in Playwright's WebKit, which is not Safari.
 - **Large and unusual files.** The biggest inputs were a 40-page PDF, a 3-slide deck and a 2,000-row sheet.
   The limits were decided without files at the limit, which the tests of each step add.
+- **Decks at the limit, measured in step 3.** The slide library reads the layout and master again for every
+  slide, renders every slide before the first is shown, and inlines each picture into every slide that shows
+  it. Decks written by pptxgenjs, each with a 200 KB picture on the master, in Chromium 159 at a phone's
+  viewport on a desktop machine, to the moment the viewer reports ready:
+
+  | Deck                                  | Full speed         | CPU slowed four times |
+  | ------------------------------------- | ------------------ | --------------------- |
+  | 300 slides, 2.1 MB                    | 3.5 s, 190 MB heap | 14.9 s                |
+  | 100 slides, 9.7 MB, one picture each  | 2.3 s, 150 MB heap | 8.6 s                 |
+  | 300 slides, 28.7 MB, one picture each | 5.9 s, 330 MB heap | 21.5 s, 390 MB heap   |
+
+  On a slow phone a deck near the limit therefore passes the 15 second deadline of §5.3 and shows Download,
+  which is the intended failure. The heap is the open risk: nothing in the viewer can bound what the library
+  holds while it parses, and a phone may close the tab before the deadline. Whether to lower the limits of §5.2
+  (100 slides and 10 MB stays under 9 seconds and 150 MB here) is the owner's call; no real phone was measured.
+
 - **The files agents will really publish.** python-docx, python-pptx and openpyxl output was not in the corpus;
   it joins the fixtures in the step that adds each viewer.
 - **The slide renderer's range.** It was tried on two decks. Animations, embedded video, SmartArt and grouped

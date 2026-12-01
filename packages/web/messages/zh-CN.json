@@ -8758,6 +8758,7 @@
       "types": {
         "page": "页面",
         "document": "文档",
+        "slides": "幻灯片",
         "image": "图片",
         "pdf": "PDF",
         "code": "代码",

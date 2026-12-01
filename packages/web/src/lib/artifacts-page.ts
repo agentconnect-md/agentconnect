@@ -20,7 +20,7 @@ export const ARTIFACT_TITLE_MAX = 200
 /** Rows the page asks for at a time, and how many more each "Load more" draws. */
 export const ARTIFACTS_PAGE_SIZE = 25
 
-export const ARTIFACT_KINDS: readonly ArtifactKind[] = ['page', 'document', 'image', 'pdf', 'code', 'other']
+export const ARTIFACT_KINDS: readonly ArtifactKind[] = ['page', 'document', 'slides', 'image', 'pdf', 'code', 'other']
 
 export interface ArtifactsPageFilters {
   scope: 'mine' | 'org'
@@ -33,6 +33,11 @@ export type ArtifactsPageTab = 'artifacts' | 'public'
 
 const isKind = (value: string | null): value is ArtifactKind =>
   value !== null && (ARTIFACT_KINDS as readonly string[]).includes(value)
+
+/** A row's kind as this console knows it: a Control Plane ahead of the console may name one it does not, which shows as a file. */
+export function rowKind(kind: string): ArtifactKind {
+  return isKind(kind) ? kind : 'other'
+}
 
 /** The filters a page URL names; anything unrecognised reads as unset. */
 export function readArtifactFilters(params: Pick<URLSearchParams, 'get'>): ArtifactsPageFilters {

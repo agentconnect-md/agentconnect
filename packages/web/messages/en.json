@@ -8758,6 +8758,7 @@
       "types": {
         "page": "Page",
         "document": "Document",
+        "slides": "Slides",
         "image": "Image",
         "pdf": "PDF",
         "code": "Code",

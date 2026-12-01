@@ -50,9 +50,28 @@ async function productBundle() {
   return out.outputFiles[0].text
 }
 
+// The slide viewer's markup filter, bundled from source as `window.AcViewerLib`, so a check can hand it markup no renderer emits today.
+async function viewerLibBundle() {
+  const { build } = await import('esbuild')
+  const out = await build({
+    stdin: {
+      contents: "export { slideNodes } from './pptx'",
+      resolveDir: join(webDir, 'src/artifact-viewer/'),
+      loader: 'ts'
+    },
+    bundle: true,
+    format: 'iife',
+    globalName: 'AcViewerLib',
+    target: 'es2022',
+    write: false
+  })
+  return out.outputFiles[0].text
+}
+
 export async function startServer({ port = 0, ancestors = true, web } = {}) {
   const log = []
   const product = web ? await productBundle() : ''
+  const viewerLib = await viewerLibBundle()
   // A CP stand-in on its own origin: bearer auth only and CORS reflecting any origin without credentials, as the CP does.
   const cp = createServer((req, res) => {
     const auth = req.headers.authorization || ''
@@ -91,6 +110,7 @@ export async function startServer({ port = 0, ancestors = true, web } = {}) {
       }
       if (url.pathname === '/') return send(200, 'text/html', read('console.html'), noFrame)
       if (url.pathname === '/product.js') return send(200, 'text/javascript', product)
+      if (url.pathname === '/viewer-lib.js') return send(200, 'text/javascript', viewerLib)
       if (url.pathname === '/console.js')
         return send(
           200,

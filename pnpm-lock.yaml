@@ -912,6 +912,9 @@ importers:
         specifier: ^2.9.1
         version: 2.9.1
     devDependencies:
+      '@jvmr/pptx-to-html':
+        specifier: 1.1.2
+        version: 1.1.2
       '@tailwindcss/postcss':
         specifier: ^4.3.5
         version: 4.3.5
@@ -930,6 +933,9 @@ importers:
       docx-preview:
         specifier: 0.4.1
         version: 0.4.1
+      dompurify:
+        specifier: 3.5.0
+        version: 3.5.0
       esbuild:
         specifier: 0.28.2
         version: 0.28.2
@@ -2055,6 +2061,9 @@ packages:
 
   '@jsquash/webp@1.5.0':
     resolution: {integrity: sha512-KggLoj2MnRSfIqTeKe1EmbljTX2vuV7mh79k89PCL1pyqiDULcPM1L47twxXt0hkb68F70bXiL31MxsuoZtKFw==}
+
+  '@jvmr/pptx-to-html@1.1.2':
+    resolution: {integrity: sha512-ixZ6ikF8j7uNNA1QdF0wWnZUd7nzhJhBnzjzKILwrCr73xb8b1h8ciZW+BCae+9OwMMF/Af9SiIdWkq5Zcg7Yw==}
 
   '@keyv/bigmap@1.3.1':
     resolution: {integrity: sha512-WbzE9sdmQtKy8vrNPa9BRnwZh5UF4s1KTmSK0KUVLo3eff5BlQNNWDnFOouNpKfPKDnms9xynJjsMYjMaT/aFQ==}
@@ -10877,6 +10886,10 @@ snapshots:
   '@jsquash/webp@1.5.0':
     dependencies:
       wasm-feature-detect: 1.9.0
+
+  '@jvmr/pptx-to-html@1.1.2':
+    dependencies:
+      jszip: 3.10.2
 
   '@keyv/bigmap@1.3.1(keyv@5.6.0)':
     dependencies:

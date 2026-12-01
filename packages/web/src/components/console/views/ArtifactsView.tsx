@@ -50,6 +50,7 @@ import {
   moderationActions,
   parseArtifactFilterKey,
   readArtifactFilters,
+  rowKind,
   readArtifactsTab,
   uniqueRows,
   type ArtifactsPageFilters,
@@ -467,7 +468,7 @@ function ArtifactRow({ row, first, items }: { row: OrgArtifactDto; first: boolea
         className="flex min-w-0 items-center gap-[10px] text-(--text-primary) no-underline max-desktop:flex-1"
       >
         <span className="flex h-8 w-8 flex-none items-center justify-center rounded-md border border-(--border-subtle) bg-(--surface-sunken)">
-          <Icon name={ARTIFACT_KIND_ICON[row.kind]} size={16} color="var(--text-tertiary)" />
+          <Icon name={ARTIFACT_KIND_ICON[rowKind(row.kind)]} size={16} color="var(--text-tertiary)" />
         </span>
         <span className="min-w-0 flex-1">
           <span className="block truncate font-sans text-[13px] font-semibold leading-normal max-desktop:text-[14px]">
@@ -480,7 +481,7 @@ function ArtifactRow({ row, first, items }: { row: OrgArtifactDto; first: boolea
             </span>
           ) : null}
           <span className="block truncate font-sans text-[11.5px] font-normal leading-normal text-(--text-tertiary) desktop:hidden">
-            {[t(`types.${row.kind}`), row.latest.producedBy.name, updated(row.updatedAt)].join(' · ')}
+            {[t(`types.${rowKind(row.kind)}`), row.latest.producedBy.name, updated(row.updatedAt)].join(' · ')}
           </span>
           <span className="block truncate font-sans text-[11.5px] font-normal leading-normal text-(--text-tertiary) desktop:hidden">
             {[ownerName(row.owner, row.viewerIsOwner), formatFileSize(row.latest.totalBytes), files]
@@ -493,7 +494,7 @@ function ArtifactRow({ row, first, items }: { row: OrgArtifactDto; first: boolea
         </span>
       </Link>
       <span className="hidden truncate font-sans text-[12px] text-(--text-secondary) desktop:block">
-        {t(`types.${row.kind}`)}
+        {t(`types.${rowKind(row.kind)}`)}
       </span>
       <span className="mono hidden truncate text-[12px] text-(--text-secondary) desktop:block">
         {row.latest.producedBy.name}

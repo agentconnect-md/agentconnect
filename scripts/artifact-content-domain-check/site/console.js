@@ -159,9 +159,59 @@ function hostileDocx(evil) {
   })
 }
 
+const DML = 'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"'
+const PML = 'xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"'
+
+// A text box of one run on a slide; `run` and `name` go in as given, so a hostile deck can put markup in either.
+const textBox = (id, y, value, { name = `Text ${id}`, run = '' } = {}) =>
+  `<p:sp><p:nvSpPr><p:cNvPr id="${id}" name="${name}"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr>` +
+  `<p:spPr><a:xfrm><a:off x="914400" y="${y}"/><a:ext cx="7315200" cy="914400"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr>` +
+  `<p:txBody><a:bodyPr/><a:p><a:r><a:rPr lang="en-US" sz="2400">${run}</a:rPr><a:t>${value}</a:t></a:r></a:p></p:txBody></p:sp>`
+
+// A 16:9 deck with one slide for each entry of `slides`, a slide being the shapes of its tree.
+function pptx(slides, extra = {}) {
+  const parts = {
+    '[Content_Types].xml':
+      '<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">' +
+      '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/></Types>',
+    '_rels/.rels': `<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="${REL}/officeDocument" Target="ppt/presentation.xml"/></Relationships>`,
+    'ppt/presentation.xml': `<?xml version="1.0" encoding="UTF-8"?><p:presentation ${DML} ${PML} ${R}><p:sldSz cx="12192000" cy="6858000"/></p:presentation>`
+  }
+  slides.forEach((shapes, index) => {
+    parts[`ppt/slides/slide${index + 1}.xml`] =
+      `<?xml version="1.0" encoding="UTF-8"?><p:sld ${DML} ${PML} ${R}><p:cSld><p:spTree><p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/>` +
+      `${shapes}</p:spTree></p:cSld></p:sld>`
+  })
+  return zip({ ...parts, ...extra })
+}
+
+// A deck whose text, shape name, font, link and picture each try to run a script or reach another host.
+function hostilePptx(evil) {
+  const markup = '&lt;img src=x onerror="window.__pptxRan=1"&gt;&lt;script&gt;window.__pptxRan=2&lt;/script&gt;'
+  const breakout = `&quot;&gt;&lt;img src=${evil}/name.png onerror=window.__pptxRan=3&gt;`
+  const font = `<a:latin typeface="x&quot; onmouseover=&quot;window.__pptxRan=4&quot; style=&quot;background:url(${evil}/font.png)"/>`
+  const link = '<a:hlinkClick r:id="rId2"/>'
+  const picture =
+    '<p:pic><p:nvPicPr><p:cNvPr id="9" name="Picture"/><p:cNvPicPr/><p:nvPr/></p:nvPicPr><p:blipFill><a:blip r:embed="rId3" r:link="rId3"/><a:stretch><a:fillRect/></a:stretch></p:blipFill>' +
+    '<p:spPr><a:xfrm><a:off x="914400" y="4572000"/><a:ext cx="914400" cy="914400"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr></p:pic>'
+  const shapes =
+    textBox(2, 457200, 'Hostile deck') +
+    textBox(3, 1371600, markup) +
+    textBox(4, 2286000, 'named shape', { name: breakout }) +
+    textBox(5, 3200400, 'styled run', { run: font + link }) +
+    picture
+  return pptx([shapes], {
+    'ppt/slides/_rels/slide1.xml.rels':
+      '<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
+      `<Relationship Id="rId2" Type="${REL}/hyperlink" Target="javascript:window.__pptxRan=5" TargetMode="External"/>` +
+      `<Relationship Id="rId3" Type="${REL}/image" Target="${evil}/pixel.png" TargetMode="External"/></Relationships>`
+  })
+}
+
 const page = (title, body) => enc(`<!doctype html><meta charset="utf-8"><title>${title}</title><body>${body}</body>`)
 
 const DOCX_TYPE = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+const PPTX_TYPE = 'application/vnd.openxmlformats-officedocument.presentationml.presentation'
 
 const MAIN = {
   entry: '/index.html',
@@ -210,6 +260,12 @@ const MAIN = {
       body: docx(text('Docx page one') + '<w:p><w:r><w:br w:type="page"/></w:r></w:p>' + text('Docx page two'))
     },
     '/hostile.docx': { type: DOCX_TYPE, body: hostileDocx(`http://evil.localhost:${location.port}`) },
+    '/deck.pptx': {
+      type: PPTX_TYPE,
+      body: pptx(Array.from({ length: 12 }, (_, index) => textBox(2, 914400, `Deck slide ${index + 1}`)))
+    },
+    '/hostile.pptx': { type: PPTX_TYPE, body: hostilePptx(`http://evil.localhost:${location.port}`) },
+    '/empty.pptx': { type: PPTX_TYPE, body: pptx([]) },
     // A manifest path the Control Plane would refuse: it must not stand in for a viewer file.
     '/__ac/viewer/shadow.html': { type: 'text/html', body: page('shadow', '<h1 id="h">shadow</h1>') }
   }
@@ -236,7 +292,7 @@ const contentOrigin = `http://${label}.localhost:${location.port}`
 const MANIFEST = label.endsWith('r2') ? OTHER : MAIN
 // `?view=<file>` opens that manifest file in the console's viewer for its type instead of the site.
 const VIEW = params.get('view')
-const VIEW_KIND = VIEW?.endsWith('.docx') ? 'docx' : 'pdf'
+const VIEW_KIND = { docx: 'docx', pptx: 'pptx' }[VIEW?.split('.').pop()] ?? 'pdf'
 let viewerEntry = null
 // Every console tab answers viewer files, since the worker asks whichever tab's port it holds.
 let viewerFiles = null
