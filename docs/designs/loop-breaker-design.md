@@ -216,11 +216,19 @@ several of those agents is counted once: the budget measures messages in the
 conversation, not how many agents each one reaches. Otherwise a channel with four
 agents would trip on the third automatic post in a minute.
 
-| Event shape                                            | Scope key                                 | Rationale                                                                           |
-| ------------------------------------------------------ | ----------------------------------------- | ----------------------------------------------------------------------------------- |
-| DM on any platform                                     | `<platform>:<channel>:dm`                 | A malformed wrapper may lose the thread; the whole DM chat is the recovery boundary |
-| Top-level Slack channel message (`thread == event ts`) | `slack:<channel>:top-level`               | Prevent A/B from creating a new root every turn to evade a per-thread counter       |
-| Non-DM thread/reply                                    | `<platform>:<channel>:<canonical-thread>` | Isolate normal conversations                                                        |
+Agents on dedicated bots each receive a channel event on their own connection, and
+every copy carries its own bot scope. The DM and thread scopes include that bot
+scope, so each bot counts its own copies. The top-level Slack scope does not: it is
+one circuit for the whole channel, so its charge is keyed by the physical message
+(platform, channel and message id) and the copies of one post count once across
+bots. Keying it by the bot-scoped message id would charge one post once per bot,
+and two posts would open the circuit in a channel with five dedicated bots.
+
+| Event shape                                            | Scope key                                               | Rationale                                                                           |
+| ------------------------------------------------------ | ------------------------------------------------------- | ----------------------------------------------------------------------------------- |
+| DM on any platform                                     | `<platform>:<channel>:dm[:<bot-scope>]`                 | A malformed wrapper may lose the thread; the whole DM chat is the recovery boundary |
+| Top-level Slack channel message (`thread == event ts`) | `slack:<channel>:top-level`                             | Prevent A/B from creating a new root every turn to evade a per-thread counter       |
+| Non-DM thread/reply                                    | `<platform>:<channel>:<canonical-thread>[:<bot-scope>]` | Isolate normal conversations                                                        |
 
 The top-level Slack scope covers the channel, but thread replies still use their
 canonical thread scopes. Therefore, opening one top-level incident does not
@@ -403,9 +411,10 @@ Counter rows that are not OPEN and whose two windows have both expired are
 pruned. An OPEN incident is never pruned automatically.
 
 `loop_guard_charge` (`scopeKey`, `messageKey`, `chargedAt`) records which
-messages a scope has already counted, keyed by the stable message id, so the
-second and later agents admitting the same message do not charge it again. A
-row is pruned once its window has passed.
+messages a scope has already counted, so the second and later agents admitting
+the same message do not charge it again. The key is the stable message id, which
+carries the bot scope, except in the top-level Slack scope, where it is the
+physical message (§4.2). A row is pruned once its window has passed.
 
 ### 5.2 Inbox Accounting Marker
 
@@ -734,7 +743,7 @@ The console/CLI should eventually provide:
 Key regressions are covered by:
 
 - [`loop-guard.test.ts`](../../packages/daemon/test/loop-guard.test.ts):
-  counter, latch, reset, and pruning.
+  counter, latch, reset, pruning, and one charge per post across dedicated bots.
 - [`durable-inbox.test.ts`](../../packages/daemon/test/durable-inbox.test.ts):
   restart, legacy marker, pause purge, and trip/replay.
 - [`daemon-interrupt-safety.test.ts`](../../packages/daemon/test/daemon-interrupt-safety.test.ts):

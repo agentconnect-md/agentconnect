@@ -3,6 +3,15 @@ import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
+import {
+  isTrustedHumanTurn,
+  loopGuardChargeKey,
+  loopGuardScope,
+  LOOP_GUARD_WINDOW_MS,
+  MAX_AUTOMATIC_TURNS_PER_WINDOW,
+  MAX_TOTAL_TURNS_PER_WINDOW
+} from '../src/daemon/loop-guard-scope.js'
+import type { NormalizedMessage } from '../src/messages/normalized.js'
 import { LocalStore } from '../src/store/local-store.js'
 import { SqliteAsyncDatabase } from '../src/store/sqlite-async-database.js'
 
@@ -267,5 +276,116 @@ describe('LocalStore loop guard on a shared pool store (#1038)', () => {
     })
     expect(await a.getLoopGuard('slack:C1:T1')).toMatchObject({ totalCount: 1, trippedAt: 150, reason: 'incident' })
     await close()
+  })
+})
+
+describe('loop guard charges across dedicated bots', () => {
+  const limits = {
+    windowMs: LOOP_GUARD_WINDOW_MS,
+    maxTotal: MAX_TOTAL_TURNS_PER_WINDOW,
+    maxAutomatic: MAX_AUTOMATIC_TURNS_PER_WINDOW
+  }
+  // Five agents, each on an app of its own: every one receives the channel event on its own connection.
+  const BOTS = ['slack:bot-1', 'slack:bot-2', 'slack:bot-3', 'slack:bot-4', 'slack:bot-5']
+
+  /** One bot's copy of a post by another app. A post is a root when `thread` is its own ts. */
+  function botPost(transportScope: string, ts: string, over: Partial<NormalizedMessage> = {}): NormalizedMessage {
+    return {
+      msgId: `slack:C1:${ts}`,
+      traceId: ts,
+      source: 'user',
+      platform: 'slack',
+      channel: 'C1',
+      thread: ts,
+      sender: { id: 'B-FEED', isBot: true },
+      text: 'feed post',
+      mentionedBots: [],
+      isDm: false,
+      transportScope,
+      ...over
+    }
+  }
+
+  /** Charge a message exactly as admission does, with the scope and key the daemon derives from it. */
+  async function admit(s: LocalStore, msg: NormalizedMessage, at: number) {
+    return await s.recordLoopGuardTurn(
+      loopGuardScope(msg),
+      loopGuardChargeKey(msg),
+      at,
+      !isTrustedHumanTurn(msg),
+      limits
+    )
+  }
+
+  it('counts a top-level post once when every bot in the channel receives it', async () => {
+    const s = await LocalStore.open(dbPath())
+    for (const [i, bot] of BOTS.entries()) {
+      expect(await admit(s, botPost(bot, '100.000001'), 100 + i)).toMatchObject({
+        allowed: true,
+        totalCount: 1,
+        automaticCount: 1
+      })
+    }
+    for (const [i, bot] of BOTS.entries()) {
+      expect(await admit(s, botPost(bot, '100.000002'), 200 + i)).toMatchObject({
+        allowed: true,
+        totalCount: 2,
+        automaticCount: 2
+      })
+    }
+    expect(await s.isLoopGuardOpen('slack:C1:top-level')).toBe(false)
+    await s.close()
+  })
+
+  it('still opens on the ninth distinct automatic post, whichever bot admits it first', async () => {
+    const s = await LocalStore.open(dbPath())
+    for (let n = 1; n <= MAX_AUTOMATIC_TURNS_PER_WINDOW; n++) {
+      for (const [i, bot] of BOTS.entries()) {
+        expect(await admit(s, botPost(bot, `100.00000${n}`), n * 10 + i)).toMatchObject({
+          allowed: true,
+          automaticCount: n
+        })
+      }
+    }
+    expect(await s.isLoopGuardOpen('slack:C1:top-level')).toBe(false)
+    expect(await admit(s, botPost(BOTS[3]!, '100.000009'), 100)).toMatchObject({
+      allowed: false,
+      trippedNow: true,
+      automaticCount: MAX_AUTOMATIC_TURNS_PER_WINDOW + 1,
+      reason: 'automatic_turn_burst'
+    })
+    // The other bots' copies of the tripping post are refused without a second trip.
+    expect(await admit(s, botPost(BOTS[0]!, '100.000009'), 101)).toMatchObject({ allowed: false, trippedNow: false })
+    expect(await s.isLoopGuardOpen('slack:C1:top-level')).toBe(true)
+    await s.close()
+  })
+
+  it('charges the same timestamp in another channel separately', async () => {
+    const s = await LocalStore.open(dbPath())
+    const inC2 = (bot: string) => botPost(bot, '100.000001', { msgId: 'slack:C2:100.000001', channel: 'C2' })
+    expect(loopGuardChargeKey(botPost(BOTS[0]!, '100.000001'))).toBe(
+      loopGuardChargeKey(botPost(BOTS[1]!, '100.000001'))
+    )
+    expect(loopGuardChargeKey(botPost(BOTS[0]!, '100.000001'))).not.toBe(loopGuardChargeKey(inC2(BOTS[0]!)))
+    for (const bot of BOTS) await admit(s, botPost(bot, '100.000001'), 100)
+    for (const bot of BOTS) await admit(s, inC2(bot), 100)
+    expect(await s.getLoopGuard('slack:C1:top-level')).toMatchObject({ totalCount: 1, automaticCount: 1 })
+    expect(await s.getLoopGuard('slack:C2:top-level')).toMatchObject({ totalCount: 1, automaticCount: 1 })
+    await s.close()
+  })
+
+  it('leaves a thread reply on its own bot-scoped circuit and key', async () => {
+    const s = await LocalStore.open(dbPath())
+    const reply = (bot: string, ts: string) => botPost(bot, ts, { thread: '100.000001' })
+    expect(loopGuardScope(reply(BOTS[0]!, '100.000002'))).toBe('slack:C1:100.000001:slack:bot-1')
+    expect(loopGuardChargeKey(reply(BOTS[0]!, '100.000002'))).toBe('slack:bot-1\u001fslack:C1:100.000002')
+    // Each bot's thread circuit counts its own copy; one bot's redelivery does not count twice.
+    for (const bot of BOTS.slice(0, 2)) {
+      expect(await admit(s, reply(bot, '100.000002'), 100)).toMatchObject({ totalCount: 1, automaticCount: 1 })
+      expect(await admit(s, reply(bot, '100.000002'), 101)).toMatchObject({ totalCount: 1, automaticCount: 1 })
+      expect(await admit(s, reply(bot, '100.000003'), 102)).toMatchObject({ totalCount: 2, automaticCount: 2 })
+    }
+    expect(await s.getLoopGuard('slack:C1:top-level')).toBeUndefined()
+    await s.close()
   })
 })

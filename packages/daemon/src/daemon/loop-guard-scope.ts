@@ -1,5 +1,5 @@
 import { loopGuardScopesFor } from '../platforms/loop-guard.js'
-import type { NormalizedMessage } from '../messages/normalized.js'
+import { stableMessageId, type NormalizedMessage } from '../messages/normalized.js'
 
 // Last-resort feedback-loop protection. The lower automatic threshold catches
 // agent/system/platform-echo chains; the higher all-turn threshold still stops a
@@ -34,6 +34,12 @@ export function loopGuardScope(msg: NormalizedMessage): string {
   const { coarse, isRoot } = loopGuardScopesFor(msg)
   if (coarse && isRoot) return coarse
   return loopGuardScopeFromCoords(msg.platform, msg.channel, msg.thread ?? msg.msgId, msg.isDm, msg.transportScope)
+}
+
+/** The key one message is charged under: a transport-less scope keys the physical message, so each dedicated bot's copy counts once. */
+export function loopGuardChargeKey(msg: NormalizedMessage): string {
+  const { coarse, isRoot } = loopGuardScopesFor(msg)
+  return coarse && isRoot ? `${msg.platform}\u001f${msg.channel}\u001f${msg.msgId}` : stableMessageId(msg)
 }
 
 export function isTrustedHumanTurn(msg: NormalizedMessage): boolean {

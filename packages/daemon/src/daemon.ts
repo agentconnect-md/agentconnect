@@ -1480,6 +1480,7 @@ import { activityThreadOf, buildTurnPlan, type TurnPlan } from './daemon/turn-pl
 import { turnEvaluationReporter, type TurnEvaluationReporter } from './daemon/turn-evaluation.js'
 import {
   isTrustedHumanTurn,
+  loopGuardChargeKey,
   loopGuardScope,
   usesLoopGuard,
   LOOP_GUARD_WARNING,
@@ -22563,7 +22564,7 @@ export class Daemon {
       maxTotal: MAX_TOTAL_TURNS_PER_WINDOW,
       maxAutomatic: MAX_AUTOMATIC_TURNS_PER_WINDOW
     }
-    const messageKey = stableMessageId(msg)
+    const messageKey = loopGuardChargeKey(msg)
     const verdict = inboxReplayId
       ? await this.store.recordLoopGuardTurnForInbox(
           inboxReplayId,
