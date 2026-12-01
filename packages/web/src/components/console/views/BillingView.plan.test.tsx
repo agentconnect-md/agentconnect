@@ -59,6 +59,7 @@ const mocks = vi.hoisted(() => ({
   role: 'owner',
   subscription: vi.fn<() => Promise<unknown>>(),
   sessions: vi.fn<() => Promise<unknown>>(),
+  revoke: vi.fn<() => Promise<void>>(),
   account: {} as Record<string, unknown>
 }))
 
@@ -89,7 +90,8 @@ vi.mock('@/lib/billing-api', async () => ({
     ...mocks.account
   }),
   fetchBillingTransactions: async () => ({ items: [], nextCursor: null }),
-  fetchBillingSubscription: mocks.subscription
+  fetchBillingSubscription: mocks.subscription,
+  revokeBillingScheduledChange: mocks.revoke
 }))
 
 const { BillingError } = await import('@/lib/billing-api')
@@ -227,6 +229,23 @@ describe('BillingView plan layout', () => {
     expect(q('[data-plan-price]')!.textContent).toBe('$20 / month')
     expect(q('[data-plan-billing-date]')!.textContent).toBe('Ends Dec 4')
     expect(q('[data-plan-scheduled]')!.textContent).toBe('Switching to Free on Dec 4Cancel')
+  })
+
+  it('shows the undo as busy until the service answers, so a press is never silent', async () => {
+    mocks.subscription.mockResolvedValue({ ...SUB, scheduled: FREE })
+    let answer!: () => void
+    mocks.revoke.mockReturnValue(new Promise<void>((resolve) => (answer = resolve)))
+    await render()
+    const undo = () => q('[data-plan-scheduled] button') as HTMLButtonElement
+    expect(undo().getAttribute('aria-busy')).toBeNull()
+    await act(async () => undo().click())
+    expect(undo().disabled).toBe(true)
+    expect(undo().getAttribute('aria-busy')).toBe('true')
+    expect(undo().querySelector('.animate-spin')).not.toBeNull()
+    await act(async () => answer())
+    expect(undo().disabled).toBe(false)
+    expect(undo().getAttribute('aria-busy')).toBeNull()
+    expect(mocks.revoke).toHaveBeenCalledTimes(1)
   })
 
   it('offers Add card in place of the undo once the card was removed, and opens the card dialog', async () => {

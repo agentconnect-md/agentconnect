@@ -480,10 +480,12 @@ function PlanChangeStatus({
         onCancelScheduled && (
           <button
             type="button"
-            className="lnk max-w-[41%] text-end"
+            className="lnk max-w-[41%] text-end disabled:cursor-default disabled:opacity-60 disabled:hover:no-underline"
             disabled={busy || needsCard}
+            aria-busy={busy || undefined}
             onClick={() => void cancelScheduled()}
           >
+            {busy && <Icon name="loader" size={13} className="flex-none animate-spin" />}
             {trialCancelled ? t('trial.undo') : trialEndsAt ? t('trial.undoSwitch') : t('cancelScheduled')}
           </button>
         )
