@@ -13,6 +13,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -53,6 +54,7 @@ import {
 } from '@/lib/api'
 import { useOrgs } from '@/lib/org-context'
 import { randomUuid } from '@/lib/random-uuid'
+import { forgetQueuedThreadReply, noteQueuedThreadReply, renewUnsentThreadReplyLife } from '@/lib/unsent-thread-replies'
 import { resolveRoster, typedMentionIds, wireMentions } from '@/lib/conversation-addressing'
 import { leadingCommandToken } from '@/components/console/runtime-command-menu'
 import { sessionAfterModelSelection } from '@/lib/session-runtime-controls'
@@ -341,6 +343,8 @@ export function PlaygroundProvider({ children }: { children: ReactNode }) {
   // ahead of messages already shown as queued. Every pgQueueBy write updates
   // this ref in the same tick.
   const pgQueueRef = useRef<Record<string, QueuedTurn[]>>({})
+  // This provider starts with an empty queue, so any thread reply storage still lists was left unsent; a layout effect, ahead of the panels' own.
+  useLayoutEffect(() => renewUnsentThreadReplyLife(), [])
   const conns = useRef<Map<string, Conn>>(new Map())
   const conversationIds = useRef<Map<string, string>>(new Map())
   // Continuation lanes → the CP session their sockets mint for through the session-target token route.
@@ -2519,6 +2523,8 @@ export function PlaygroundProvider({ children }: { children: ReactNode }) {
         }
         pgQueueRef.current[id] = [...(pgQueueRef.current[id] ?? NO_QUEUE), queued]
         setPgQueueBy((cur) => ({ ...cur, [id]: [...(cur[id] ?? NO_QUEUE), queued] }))
+        // A thread's reply is drawn only in its panel, so a reload must be able to hand its text back.
+        noteQueuedThreadReply(queued)
         return true
       }
       sendTurn(id, agentForId, text, image, conversationId, knownParticipants, commandPick, files, thread, composer)
@@ -2619,6 +2625,8 @@ export function PlaygroundProvider({ children }: { children: ReactNode }) {
       const next = pgQueueRef.current[id]?.[0]
       if (!next || busyRef.current[id] || dispatchedQueueIds.current.has(next.queueId)) continue
       dispatchedQueueIds.current.add(next.queueId)
+      // Forgotten before it goes out, so a reload after this point can never offer a sent reply again.
+      forgetQueuedThreadReply(next.queueId)
       pgQueueRef.current[id] = (pgQueueRef.current[id] ?? NO_QUEUE).filter((q) => q.queueId !== next.queueId)
       setPgQueueBy((cur) => ({ ...cur, [id]: (cur[id] ?? NO_QUEUE).filter((q) => q.queueId !== next.queueId) }))
       sendTurn(
@@ -2638,6 +2646,7 @@ export function PlaygroundProvider({ children }: { children: ReactNode }) {
 
   const getPgQueue = useCallback((id: string) => pgQueueBy[id] ?? NO_QUEUE, [pgQueueBy])
   const pgCancelQueued = useCallback((id: string, queueId: string): void => {
+    forgetQueuedThreadReply(queueId)
     pgQueueRef.current[id] = (pgQueueRef.current[id] ?? NO_QUEUE).filter((q) => q.queueId !== queueId)
     setPgQueueBy((cur) => {
       const queue = cur[id]

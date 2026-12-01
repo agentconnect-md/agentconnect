@@ -483,6 +483,10 @@ As implemented (PR 11):
   thread and is busy only for a turn sent in it (`getPgTurnThread`).
 - **A thread message never steers**: one sent while a turn runs, or any message while a thread turn
   runs, queues and goes out in turn; the conversation's composer does not list a queued thread message.
+  The thread panel lists its own queued messages over its composer, each with Cancel. The tab's
+  `sessionStorage` mirrors a queued message's text until it is sent or cancelled. A page that loads
+  and still finds it there knows the message never went out. It returns the text to that thread's
+  draft, and nothing is sent automatically.
 - **Reconciling** (superseded by [webchat-transcript-refresh.md](webchat-transcript-refresh.md) §3, which retires by post id) was scoped (`liveThreadScope`): a thread's record retired its own turns, and the
   roots view retired the root's turns and a thread message the coordinator answered.
 - **Another member** writes in a held thread through the task's session-targeted continuation, now

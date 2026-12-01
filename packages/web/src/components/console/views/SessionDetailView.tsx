@@ -187,6 +187,7 @@ import {
   type TasksPanelVerdict
 } from '@/components/console/dock/TasksPanel'
 import { ThreadPanel } from '@/components/console/dock/ThreadPanel'
+import { QueuedTurns } from '@/components/console/QueuedTurns'
 import { resolveThreadServerUrl, sessionPlaceLink } from '@/components/console/place-link'
 import { RunningCommandsDock } from '@/components/console/RunningCommandsDock'
 import { StateIcon, sessionState } from '@/components/console/StateIcon'
@@ -195,7 +196,8 @@ import { SendButton } from '@/components/console/SendButton'
 import { SessionShareDialog, type ShareVisibility } from '@/components/console/SessionShareDialog'
 import { useIsMobile } from '@/lib/use-is-mobile'
 import { useMarkSessionsRead } from '@/lib/use-mark-sessions-read'
-import { moveComposerDraft, readComposerDraft, writeComposerDraft } from '@/lib/composer-draft'
+import { moveComposerDraft } from '@/lib/composer-draft'
+import { usePersistedDraft } from '@/lib/use-persisted-draft'
 import { RootThreadFooter, TaskThreadFooter } from '@/components/console/ThreadFooter'
 import {
   firstWords,
@@ -384,21 +386,7 @@ function ComposerTextarea({
   const draft = usePgDraft(sessionId)
   const { setPgInput, getPgSuggestion } = usePlayground()
   // A full-page round trip (a hosted checkout) empties memory, so the draft is restored from this tab's storage once per session.
-  const restoredFor = useRef<string | null>(null)
-  const restoring = useRef(false)
-  useEffect(() => {
-    if (restoredFor.current === sessionId) return
-    restoredFor.current = sessionId
-    const stored = readComposerDraft(sessionId)
-    restoring.current = !!stored && !draft
-    if (restoring.current) setPgInput(sessionId, stored)
-  }, [sessionId, draft, setPgInput])
-  useEffect(() => {
-    // This render's empty draft predates the restore above, so it must not erase what is being restored.
-    if (restoring.current && !draft) return
-    restoring.current = false
-    if (restoredFor.current === sessionId) writeComposerDraft(sessionId, draft)
-  }, [sessionId, draft])
+  usePersistedDraft(sessionId, draft, (text) => setPgInput(sessionId, text))
   // A phone has no Tab to take the runtime's predicted prompt, so it keeps the plain placeholder.
   const suggestion = useIsMobile() ? undefined : getPgSuggestion(sessionId)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
@@ -4701,36 +4689,12 @@ export default function SessionDetailView() {
                   }}
                 />
               )}
-              {/* Queued messages (Claude Code-style): sends accepted while a turn was
-                  still streaming wait here, dispatch in order as turns finish, and can
-                  be cancelled individually before they go out. */}
-              {pgQueue.length > 0 && (
-                <div className="mb-2 flex flex-col items-end gap-1">
-                  {pgQueue.map((q) => (
-                    <div
-                      key={q.queueId}
-                      className="group flex max-w-full items-center gap-2 rounded-[9px] border border-dashed border-(--border-default) bg-(--surface-card) py-[5px] pr-[5px] pl-3"
-                    >
-                      <Icon name="clock" size={13} color="var(--text-tertiary)" />
-                      <span
-                        className="min-w-0 truncate font-sans text-[13px] leading-normal text-(--text-tertiary)"
-                        title={q.text}
-                      >
-                        {q.text || q.image?.name || 'Image'}
-                      </span>
-                      <button
-                        type="button"
-                        className="flex h-6 w-6 flex-none cursor-pointer items-center justify-center rounded-md border-0 bg-transparent text-(--text-tertiary) opacity-0 group-hover:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-100 hover:bg-(--surface-hover) hover:text-(--text-secondary)"
-                        aria-label={t('cancelQueued')}
-                        title={t('cancelQueued')}
-                        onClick={() => pgCancelQueued(session.id, q.queueId)}
-                      >
-                        <Icon name="x" size={13} />
-                      </button>
-                    </div>
-                  ))}
-                </div>
-              )}
+              {/* The conversation's own queued sends; a thread's wait in its panel (webchat-threads.md §6.3). */}
+              <QueuedTurns
+                queue={pgQueue}
+                onCancel={(queueId) => pgCancelQueued(session.id, queueId)}
+                className="mb-2"
+              />
               {taskListAvailable && filesAgentId && tasksSessionId ? (
                 <RunningCommandsDock agentId={filesAgentId} sessionId={tasksSessionId} turnActive={focusBusy} />
               ) : null}

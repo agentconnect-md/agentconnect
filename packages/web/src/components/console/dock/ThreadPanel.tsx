@@ -13,6 +13,7 @@ import { usePgDraft, usePgDraftHasText, usePlayground } from '@/components/conso
 import { taskStateKey, taskTone, useTaskStops } from '@/components/console/task-list'
 import { StateIcon } from '@/components/console/StateIcon'
 import { SendButton } from '@/components/console/SendButton'
+import { QueuedTurns } from '@/components/console/QueuedTurns'
 import { taskStopKey } from '@/components/console/follow-up'
 import { exchangePromptMs, toggleWorkPanel, workPanelOpen } from '@/components/console/session-work'
 import { TranscriptApprovalsProvider, UnplacedApprovals } from '@/components/console/TurnApprovals'
@@ -64,6 +65,8 @@ import type { AgentIcon } from '@/lib/agent-icon'
 import { useOrgs } from '@/lib/org-context'
 import { SessionShareButton, SessionShareDialogFor } from '@/components/console/SessionShare'
 import { messageLink, useLocateMessage } from '@/lib/message-link'
+import { takeUnsentThreadReplies } from '@/lib/unsent-thread-replies'
+import { usePersistedDraft } from '@/lib/use-persisted-draft'
 import { approvalNotice, raisedIn, WebchatMcpApprovalCard } from '@/components/console/WebchatMcpApprovalCard'
 
 const HEADER_BTN =
@@ -161,6 +164,8 @@ export function ThreadPanel({
     setPgFiles,
     setPgImage,
     getPgTurnThread,
+    getPgQueue,
+    pgCancelQueued,
     isPgBusy,
     markSessionTarget,
     pgSend,
@@ -427,6 +432,19 @@ export function ThreadPanel({
     pgSend(holderId, agentId)
   }
 
+  // What this composer sent that still waits for a turn to end: the conversation's composer lists none of a thread's.
+  const queueSessionId = ownThread ? ownThread.sessionId : id
+  const queuedThread = ownThread ? ownThread.rootId : record && inThread ? record.rootId : undefined
+  const queued =
+    ownThread || holderId ? getPgQueue(queueSessionId).filter((turn) => turn.thread === queuedThread) : EMPTY
+  // A reply still queued when the page was left comes back to its reply box, never sent on its own.
+  const restoreThread = ownThread ? ownThread.rootId : record && inThread && holderId && canReply ? record.rootId : null
+  useEffect(() => {
+    if (!restoreThread) return
+    const unsent = takeUnsentThreadReplies(restoreThread)
+    if (unsent.length) setPgInput(draftId, [...unsent, getPgInput(draftId)].filter(Boolean).join('\n\n'))
+  }, [draftId, getPgInput, restoreThread, setPgInput])
+
   const title = row?.title ?? task?.title ?? summary?.task?.title ?? t('thread')
   const tone = row ? taskTone(row, null) : null
   const pageHref = holderId ? orgPath(`/sessions/${encodeURIComponent(holderId)}`) : null
@@ -679,6 +697,9 @@ export function ThreadPanel({
               : {})}
           stopLabel={tl('stop')}
           setDraft={(text) => setPgInput(draftId, text)}
+          // A thread's own draft is named by its root; a `pg_` session id would otherwise share its conversation's stored draft.
+          draftStorageId={ownThread ? `thread:${ownThread.rootId}` : draftId}
+          queue={<QueuedTurns queue={queued} onCancel={(queueId) => pgCancelQueued(queueSessionId, queueId)} />}
           // Writing here opens the task's own session, which is what reports the settings its picker offers.
           onFocus={() => {
             if (ownThread || !canReply) return
@@ -727,10 +748,14 @@ function ThreadComposer({
   runtime,
   context,
   attach,
-  dock
+  dock,
+  queue,
+  draftStorageId
 }: {
   /** Whose draft the box edits. */
   sessionId: string
+  /** What the draft is stored under across a reload. */
+  draftStorageId: string
   canReply: boolean
   checking: boolean
   placeholder: string
@@ -752,11 +777,15 @@ function ThreadComposer({
   attach?: { agentId: string; transfer: boolean }
   /** What the task runs in the background, docked over the box. */
   dock: ReactNode
+  /** The replies sent here that wait for a turn to end, over the box as on the conversation's composer. */
+  queue: ReactNode
 }) {
   const t = useTranslations('Sessions.detail')
   const draft = usePgDraft(sessionId)
   const hasText = usePgDraftHasText(sessionId)
   const { getPgImage, setPgImage, getPgFiles, setPgFiles } = usePlayground()
+  // Kept in this tab's storage as the conversation's draft is, so a reload keeps a half-written or handed-back reply.
+  usePersistedDraft(draftStorageId, draft, setDraft)
   const inputRef = useRef<HTMLInputElement>(null)
   const [preparing, setPreparing] = useState(false)
   const [attachError, setAttachError] = useState<string | null>(null)
@@ -823,6 +852,7 @@ function ThreadComposer({
     >
       {dropEnabled && fileDrop.over ? <FileDropOverlay /> : null}
       {dock}
+      <div className="mb-2 empty:hidden">{queue}</div>
       <div className="flex flex-col rounded-[11px] border border-(--border-default) bg-(--surface-card) shadow-(--shadow-xs) transition-[border-color,box-shadow] focus-within:border-(--border-strong) focus-within:shadow-(--focus-shadow)">
         {attach ? (
           <AttachmentCards
