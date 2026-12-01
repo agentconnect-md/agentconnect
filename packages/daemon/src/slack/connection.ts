@@ -470,7 +470,7 @@ export interface SlackDeps {
   group: ConsolidatedGroup
   /** The daemon's clock, for the conversations.info cache; absent ⇒ the wall clock. */
   now?: () => number
-  /** conversations.info answers shared with every member serving the workspace (store/slack-channel-infos.ts); absent ⇒ this process only. */
+  /** conversations.info answers shared with every member serving this bot (store/slack-channel-infos.ts); absent ⇒ this process only. */
   channelInfos?: Pick<SlackChannelInfos, 'get' | 'put'>
   onMessage: (msg: NormalizedMessage) => void
   onAppHomeOpened?: (channel: string) => Promise<void>
@@ -1150,6 +1150,8 @@ const CHANNEL_INFO_TTL_MS = 60_000
 const CHANNEL_INFO_REPORT_MS = 10 * 60_000
 /** How long Slack may take before a stored answer stands in: under the relay's 2 s answer deadline for a Slack event. */
 const CHANNEL_INFO_STALE_AFTER_MS = 1_500
+/** The oldest stored answer that may stand in for Slack: privacy and external sharing are read from it, so it never answers for long. */
+const CHANNEL_INFO_STALE_MAX_MS = 5 * 60_000
 
 function parseStoredInfo(json: string): SlackConversationInfo | undefined {
   try {
@@ -1241,24 +1243,23 @@ export class SlackConnection implements PlatformConnection {
     return await info
   }
 
-  /**
-   * The workspace's stored answer while it is fresh; otherwise Slack, whose answer is stored for every member. A stale
-   * answer stands in when Slack is slow or refuses (a rate limit waits its retry-after inside the client), so message
-   * intake never waits on Slack for a channel it has seen before; the late answer still lands in the store.
-   */
+  /** This bot's stored answer while fresh, else Slack (stored for every member); one under five minutes old stands in when Slack is slow or refuses. */
   private async sharedConversationInfo(channel: string): Promise<SlackConversationInfo> {
-    const store = this.deps.channelInfos
-    const team = this.teamId || 'unknown'
+    // The answer depends on the asking token, so only a known workspace and bot share one.
+    const store = this.teamId && this.botUserId ? this.deps.channelInfos : undefined
+    const team = this.teamId
+    const bot = this.botUserId
     const now = this.deps.now?.() ?? Date.now()
-    const stored = store ? await store.get(team, channel).catch(() => undefined) : undefined
-    const kept = stored ? parseStoredInfo(stored.info) : undefined
-    if (kept && stored && now - stored.fetchedAt < CHANNEL_INFO_TTL_MS) {
+    const stored = store ? await store.get(team, bot, channel).catch(() => undefined) : undefined
+    const age = stored ? now - stored.fetchedAt : Infinity
+    const kept = stored && age < CHANNEL_INFO_STALE_MAX_MS ? parseStoredInfo(stored.info) : undefined
+    if (kept && age < CHANNEL_INFO_TTL_MS) {
       this.channelInfoStoreHits += 1
       return kept
     }
     const live = this.app.client.conversations.info({ channel }).then((res) => {
       const info = res.channel ?? {}
-      void store?.put(team, channel, JSON.stringify(info), this.deps.now?.() ?? Date.now()).catch(() => undefined)
+      void store?.put(team, bot, channel, JSON.stringify(info), this.deps.now?.() ?? Date.now()).catch(() => undefined)
       return info
     })
     if (!kept) return await live

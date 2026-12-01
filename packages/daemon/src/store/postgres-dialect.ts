@@ -60,6 +60,7 @@ export const canonicalColumns = [
   'defaultModel',
   'detailJson',
   'fetchedAt',
+  'botUserId',
   'handedTo',
   'defaultPermissionMode',
   'deliveryReason',

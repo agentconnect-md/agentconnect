@@ -670,16 +670,17 @@ export class ConnectionReconciler {
     return ids.filter((id) => this.host.integrationConfigById(id)?.origin === 'cp')
   }
 
-  /** The deps every Slack SOCKET shares; `conn` is a thunk so each callback reads the connection it was built for, and `group` is the roster it opens with. */
   /** The store's conversations.info answers, read when used: a connection may be built before the store is reachable. */
   private sharedChannelInfos(): NonNullable<SlackDeps['channelInfos']> {
     return {
-      get: async (teamId, channel) => await this.host.store().slackChannelInfos.get(teamId, channel),
-      put: async (teamId, channel, info, fetchedAt) =>
-        await this.host.store().slackChannelInfos.put(teamId, channel, info, fetchedAt)
+      get: async (teamId, botUserId, channel) =>
+        await this.host.store().slackChannelInfos.get(teamId, botUserId, channel),
+      put: async (teamId, botUserId, channel, info, fetchedAt) =>
+        await this.host.store().slackChannelInfos.put(teamId, botUserId, channel, info, fetchedAt)
     }
   }
 
+  /** The deps every Slack SOCKET shares; `conn` is a thunk so each callback reads the connection it was built for, and `group` is the roster it opens with. */
   private slackSocketDeps(conn: () => SlackConnection, group: ConsolidatedGroup): Omit<SlackDeps, 'group'> {
     return {
       newTraceId: () => randomUUID(),
