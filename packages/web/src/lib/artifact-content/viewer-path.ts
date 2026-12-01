@@ -20,6 +20,7 @@ export function readShimMessage(data: unknown): ShimToConsole | null {
   if (d.t === 'path' && typeof d.path === 'string') return { t: 'path', path: d.path }
   if (d.t === 'unsupported' && (d.reason === 'no-service-worker' || d.reason === 'registration-failed'))
     return { t: 'unsupported', reason: d.reason }
+  if (d.t === 'viewer' && (d.state === 'ready' || d.state === 'failed')) return { t: 'viewer', state: d.state }
   return null
 }
 

@@ -12,6 +12,10 @@ vi.mock('@/lib/artifact-download', () => ({
   fetchArtifactFile: bytes.fetch,
   memberFileUrl: (id: string, revision: number) => `${id}@r${revision}`
 }))
+vi.mock('@/lib/artifact-preview', async (original) => ({
+  ...(await original<typeof import('@/lib/artifact-preview')>()),
+  loadViewerBuild: async () => 'b1'
+}))
 vi.mock('next/dynamic', async () => {
   const { default: MarkdownView } = await import('@/components/console/MarkdownView')
   return { default: () => MarkdownView }
@@ -57,6 +61,12 @@ async function settle() {
     })
 }
 
+/** The browser as a desktop with a PDF viewer unless told otherwise. */
+function browser(options: { phone?: boolean; pdfViewer?: boolean } = {}) {
+  vi.stubGlobal('matchMedia', () => ({ matches: options.phone === true }))
+  Object.defineProperty(navigator, 'pdfViewerEnabled', { configurable: true, value: options.pdfViewer ?? true })
+}
+
 async function renderBody(entry: string, files: Record<string, [string, string]>, contentDomain?: string) {
   bytes.fetch.mockImplementation(async (_fileUrl: unknown, file: { path: string; mediaType: string }) => {
     const found = files[file.path]
@@ -90,6 +100,8 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root.unmount())
   container.remove()
+  vi.unstubAllGlobals()
+  Reflect.deleteProperty(navigator, 'pdfViewerEnabled')
   vi.restoreAllMocks()
 })
 
@@ -141,6 +153,56 @@ describe('ArtifactBody', () => {
     expect(object.getAttribute('type')).toBe('application/pdf')
     expect(object.getAttribute('data')).toBe('blob:test/1')
     expect(object.textContent).toContain('Download')
+  })
+
+  it("keeps a PDF in the browser's viewer on a desktop that has one, content domain or not", async () => {
+    browser()
+    await renderBody('report.pdf', { 'report.pdf': ['application/pdf', '%PDF-1.7'] }, 'example-usercontent.net')
+    expect(container.querySelector('object')!.getAttribute('data')).toBe('blob:test/1')
+    expect(container.querySelector('iframe')).toBeNull()
+  })
+
+  it.each([
+    ['a phone', { phone: true }],
+    ['a browser without a PDF viewer', { pdfViewer: false }]
+  ])('opens a PDF in the viewer frame on %s, fetching nothing itself', async (_name, options) => {
+    browser(options)
+    await renderBody('report.pdf', { 'report.pdf': ['application/pdf', '%PDF-1.7'] }, 'example-usercontent.net')
+    const frame = container.querySelector('iframe')!
+    expect(frame.getAttribute('src')).toBe(`https://a${ID.replaceAll('-', '')}r1.example-usercontent.net/__ac/shim`)
+    expect(frame.getAttribute('sandbox')).toBe('allow-scripts allow-same-origin')
+    expect(container.querySelector('object')).toBeNull()
+    expect(bytes.fetch).not.toHaveBeenCalled()
+  })
+
+  it("embeds a PDF in the browser's viewer on a phone when no content domain is configured", async () => {
+    browser({ phone: true })
+    await renderBody('report.pdf', { 'report.pdf': ['application/pdf', '%PDF-1.7'] })
+    expect(container.querySelector('object')).not.toBeNull()
+    expect(container.querySelector('iframe')).toBeNull()
+  })
+
+  it('offers Download, and parses nothing, for a PDF past the preview limit', async () => {
+    browser({ phone: true })
+    const revision = revisionOf('report.pdf', { 'report.pdf': ['application/pdf', '%PDF-1.7'] })
+    revision.manifest.files[0]!.bytes = 50 * 1024 * 1024 + 1
+    await act(async () => {
+      root.render(
+        <ArtifactBody
+          artifactId={ID}
+          revision={revision}
+          title="Report"
+          download={<button type="button">Download</button>}
+          contentDomain="example-usercontent.net"
+        />
+      )
+    })
+    await settle()
+    expect(container.textContent).toContain('report.pdf')
+    expect(container.textContent).toContain('Over the 50.0 MB preview limit')
+    expect(container.textContent).toContain('Download')
+    expect(container.querySelector('iframe')).toBeNull()
+    expect(bytes.fetch).not.toHaveBeenCalled()
   })
 
   it('renders Markdown with local images swapped for blob URLs of the revision’s files', async () => {

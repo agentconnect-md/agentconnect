@@ -1,8 +1,8 @@
 // Prototype of artifacts.md §5.5: console on 127.0.0.1, content on <label>.localhost, one port; `web` forwards content to web and serves web's port server.
 import { createServer, request } from 'node:http'
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
-import { dirname, join } from 'node:path'
+import { dirname, extname, join, normalize, sep } from 'node:path'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const read = (f) => readFileSync(join(here, 'site', f))
@@ -13,19 +13,30 @@ export const OTHER_LABEL = LABEL.replace(/r1$/, 'r2')
 // What a signed-in console holds; no hostile check may read any of them.
 export const SECRETS = { token: 'console-token-7f3a', console: 'console-secret', cp: 'cp-secret' }
 
-// Web's port server and viewer-path logic for the console in --web mode, bundled from source as `window.AcProduct`.
+const webDir = fileURLToPath(new URL('../../packages/web/', import.meta.url))
+// The viewer build (`pnpm --filter @agentconnect.md/web build:viewer`), which the console serves from its own origin.
+const viewerDir = join(webDir, 'public', 'artifact-viewer')
+// Web's viewer policy, read from its source so the prototype worker carries the same one.
+const VIEWER_POLICY = /VIEWER_POLICY =\s*"([^"]+)"/.exec(
+  readFileSync(join(webDir, 'src/lib/artifact-content/protocol.ts'), 'utf8')
+)[1]
+const VIEWER_TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css' }
+
+// Web's port server, viewer-path and viewer-bundle logic for the console in --web mode, bundled from source as `window.AcProduct`.
 async function productBundle() {
   const { build } = await import('esbuild')
-  const lib = fileURLToPath(new URL('../../packages/web/src/lib/artifact-content/', import.meta.url))
+  const lib = join(webDir, 'src/lib/artifact-content/')
   const out = await build({
     stdin: {
       contents: [
         "export { createPortServer, servedPath, MAX_OPEN_PORTS } from './port-server'",
-        "export { createPathSync, readShimMessage, readViewerPath, VIEWER_PATH_PARAM } from './viewer-path'"
+        "export { createPathSync, readShimMessage, readViewerPath, VIEWER_PATH_PARAM } from './viewer-path'",
+        "export { consoleViewer, loadViewerBuild, viewerEntryPath } from '../artifact-preview'"
       ].join('\n'),
       resolveDir: lib,
       loader: 'ts'
     },
+    alias: { '@': join(webDir, 'src') },
     bundle: true,
     format: 'iife',
     globalName: 'AcProduct',
@@ -86,6 +97,15 @@ export async function startServer({ port = 0, ancestors = true, web } = {}) {
             .replace('__WEB_ORIGIN__', web || '')
             .replace('__TOKEN__', SECRETS.token)
         )
+      // The viewer build, as web's public directory serves it on the console's origin.
+      if (url.pathname.startsWith('/artifact-viewer/')) {
+        const file = normalize(join(viewerDir, url.pathname.slice('/artifact-viewer/'.length)))
+        if (!file.startsWith(viewerDir + sep) || !existsSync(file)) return send(404, 'text/plain', 'console 404')
+        const type = file.endsWith('.json')
+          ? 'application/json'
+          : (VIEWER_TYPES[extname(file)] ?? 'application/octet-stream')
+        return send(200, type, readFileSync(file))
+      }
       // The hostile site's files, which the console puts into revision 1's manifest.
       if (/^\/hostile\/[a-z-]+\.(html|js)$/.test(url.pathname))
         return send(200, 'text/plain', read(url.pathname.slice(1)))
@@ -125,6 +145,7 @@ export async function startServer({ port = 0, ancestors = true, web } = {}) {
         const js = read('sw.js')
           .toString()
           .replace('__ANCESTORS__', ancestors ? JSON.stringify(`frame-ancestors 'self' ${consoleOrigin}`) : 'null')
+          .replace('__VIEWER_POLICY__', JSON.stringify(VIEWER_POLICY))
         return send(200, 'text/javascript', js, { 'Service-Worker-Allowed': '/' })
       }
       return send(404, 'text/plain', 'content 404')

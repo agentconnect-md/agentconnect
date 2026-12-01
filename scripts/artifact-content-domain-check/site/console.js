@@ -24,6 +24,32 @@ function wav(seconds) {
   return new Uint8Array(buf)
 }
 
+// A small PDF with one line of Helvetica per page; the font is not embedded, so the viewer must fetch its standard fonts.
+function pdf(texts) {
+  const body = ['<< /Type /Catalog /Pages 2 0 R >>', null, '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>']
+  const kids = []
+  for (const text of texts) {
+    const stream = `BT /F1 24 Tf 72 720 Td (${text}) Tj ET`
+    body.push(`<< /Length ${stream.length} >>\nstream\n${stream}\nendstream`)
+    body.push(
+      `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents ${body.length} 0 R /Resources << /Font << /F1 3 0 R >> >> >>`
+    )
+    kids.push(`${body.length} 0 R`)
+  }
+  body[1] = `<< /Type /Pages /Kids [${kids.join(' ')}] /Count ${kids.length} >>`
+  let out = '%PDF-1.4\n'
+  const offsets = []
+  body.forEach((object, i) => {
+    offsets.push(out.length)
+    out += `${i + 1} 0 obj\n${object}\nendobj\n`
+  })
+  const xref = out.length
+  out += `xref\n0 ${body.length + 1}\n0000000000 65535 f \n`
+  out += offsets.map((offset) => `${String(offset).padStart(10, '0')} 00000 n \n`).join('')
+  out += `trailer\n<< /Size ${body.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`
+  return enc(out)
+}
+
 const page = (title, body) => enc(`<!doctype html><meta charset="utf-8"><title>${title}</title><body>${body}</body>`)
 
 const MAIN = {
@@ -65,7 +91,11 @@ const MAIN = {
     '/mod/main.js': { type: 'text/javascript', body: enc(`import { v } from './util.js'; window.__module = v;`) },
     '/mod/util.js': { type: 'text/javascript', body: enc(`export const v = 'ok';`) },
     '/data.json': { type: 'application/json', body: enc(JSON.stringify({ value: 'ok' })) },
-    '/media/tone.wav': { type: 'audio/wav', body: wav(90) }
+    '/media/tone.wav': { type: 'audio/wav', body: wav(90) },
+    '/report.pdf': { type: 'application/pdf', body: pdf(['Page one', 'Page two', 'Page three']) },
+    '/broken.pdf': { type: 'application/pdf', body: enc('not a pdf') },
+    // A manifest path the Control Plane would refuse: it must not stand in for a viewer file.
+    '/__ac/viewer/shadow.html': { type: 'text/html', body: page('shadow', '<h1 id="h">shadow</h1>') }
   }
 }
 
@@ -88,6 +118,18 @@ const P = product ? product.VIEWER_PATH_PARAM : 'p'
 const label = params.get('a') || 'a0123456789abcdef0123456789abcdefr1'
 const contentOrigin = `http://${label}.localhost:${location.port}`
 const MANIFEST = label.endsWith('r2') ? OTHER : MAIN
+// `?view=<file>` opens that manifest file in the console's PDF viewer instead of the site.
+const VIEW = params.get('view')
+let viewerEntry = null
+// Every console tab answers viewer files, since the worker asks whichever tab's port it holds.
+let viewerFiles = null
+const viewerTable = () =>
+  (viewerFiles ??= fetch('/artifact-viewer/manifest.json')
+    .then((r) => r.json())
+    .then((m) => ({
+      build: m.build,
+      files: new Map(Object.entries(m.files).map(([path, type]) => [`${m.build}/${path}`, type]))
+    })))
 const log = (window.__acLog = [])
 window.__acPorts = 0
 window.__acOpenPorts = 0
@@ -115,6 +157,13 @@ async function start() {
     }
     MAIN.files['/hostile/config.json'] = { type: 'application/json', body: enc(JSON.stringify(config)) }
   }
+  if (VIEW) {
+    const build = product ? await product.loadViewerBuild() : (await viewerTable()).build
+    viewerEntry = product
+      ? product.viewerEntryPath(build, 'pdf', VIEW)
+      : `/__ac/viewer/${build}/index.html?kind=pdf&file=${encodeURIComponent('/' + VIEW)}`
+    window.__acViewerBuild = build
+  }
   if (product) productConsole()
   frame.src = `${contentOrigin}/__ac/shim`
   document.body.append(frame)
@@ -137,9 +186,17 @@ function newPort() {
   live.push(ch.port1)
   window.__acPorts++
   // Bound to this revision: only its manifest is answered, whatever arrives.
-  ch.port1.onmessage = (e) => {
+  ch.port1.onmessage = async (e) => {
     const { id, path, navigate, range } = e.data || {}
     log.push({ path, navigate, range })
+    // A viewer path is answered from the viewer build alone, never from the manifest or the entry.
+    if (typeof path === 'string' && path.startsWith('/__ac/viewer/')) {
+      const rel = path.slice('/__ac/viewer/'.length)
+      const type = (await viewerTable()).files.get(rel)
+      if (type === undefined) return ch.port1.postMessage({ id, status: 404, type: 'text/plain', body: null })
+      const body = await (await fetch(`/artifact-viewer/${rel}`)).arrayBuffer()
+      return ch.port1.postMessage({ id, status: 200, type, body }, [body])
+    }
     let f = MANIFEST.files[path]
     if (!f && navigate) f = MANIFEST.files[MANIFEST.entry]
     if (!f) return ch.port1.postMessage({ id, status: 404, type: 'text/plain', body: null })
@@ -164,7 +221,12 @@ window.addEventListener('message', (e) => {
   if (product || e.source !== frame.contentWindow || e.origin !== contentOrigin) return
   const d = e.data || {}
   if (d.t === 'ready')
-    frame.contentWindow.postMessage({ t: 'port', entry: params.get(P) || MANIFEST.entry }, contentOrigin, [newPort()])
+    frame.contentWindow.postMessage(
+      { t: 'port', entry: viewerEntry || params.get(P) || MANIFEST.entry },
+      contentOrigin,
+      [newPort()]
+    )
+  if (d.t === 'viewer' && (d.state === 'ready' || d.state === 'failed')) window.__acViewer = d.state
   if (d.t === 'need-port') frame.contentWindow.postMessage({ t: 'port' }, contentOrigin, [newPort()])
   if (d.t === 'path' && typeof d.path === 'string' && d.path.startsWith('/') && !d.path.startsWith('/__ac/')) {
     window.__acPathMsgs++
@@ -204,13 +266,18 @@ function productConsole() {
     bytes: f.body.length
   }))
   const entry = MANIFEST.entry.slice(1)
-  const server = createPortServer({ files, entry, load: async (f) => MANIFEST.files[`/${f.path}`].body.slice().buffer })
+  const server = createPortServer({
+    files,
+    entry,
+    viewer: product.consoleViewer(),
+    load: async (f) => MANIFEST.files[`/${f.path}`].body.slice().buffer
+  })
   // Simulates a console that lost its ports without the shim noticing: the worker must time out and ask again.
   window.__acDropPorts = () => server.close()
 
   const entryPath = servedPath(entry)
   const opened = readViewerPath(params.get(P)) ?? entryPath
-  let current = opened
+  let current = viewerEntry ?? opened
   const sync = createPathSync(writePath, opened === entryPath ? null : opened)
   const send = (message) => frame.contentWindow?.postMessage(message, contentOrigin, [server.port()])
   window.addEventListener('message', (event) => {
@@ -220,6 +287,7 @@ function productConsole() {
     if (message.t === 'ready') send({ t: 'port', entry: current })
     else if (message.t === 'need-port') send({ t: 'port' })
     else if (message.t === 'unsupported') log.push({ unsupported: message.reason })
+    else if (message.t === 'viewer') window.__acViewer = message.state
     else {
       window.__acPathMsgs++
       const next = readViewerPath(message.path)

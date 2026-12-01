@@ -1,0 +1,28 @@
+html,
+body {
+  margin: 0;
+  background: #eceef1;
+  color: #111827;
+  font:
+    13px/1.4 system-ui,
+    sans-serif;
+}
+
+/* The page scrolls inside #root, so the viewers can observe it as their scroll root. */
+#root {
+  height: 100vh;
+  overflow: auto;
+}
+
+.pdf-page {
+  position: relative;
+  margin: 8px auto;
+  background: #fff;
+  box-shadow: 0 0 3px rgb(0 0 0 / 25%);
+}
+
+.pdf-page canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}

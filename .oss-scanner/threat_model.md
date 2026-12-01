@@ -246,7 +246,13 @@ whatever authorized its trigger, and is meant to run in `microsandbox` or a pool
   `allow-forms` (`ArtifactSite.tsx` `ARTIFACT_SITE_SANDBOX`). Each port server is bound to the revision
   it embedded and answers only that revision's manifest paths, whatever a port asks, with that
   revision's entry for a navigation outside the manifest, and keeps at most `MAX_OPEN_PORTS` ports open
-  (`lib/artifact-content/port-server.ts`). The viewer takes shim messages only from the frame it
+  (`lib/artifact-content/port-server.ts`). Beside the manifest every port server answers the console's
+  own viewer files under `/__ac/viewer/`, read from the console's origin (`lib/artifact-preview.ts`):
+  plain path segments only, no fallback to the entry, and a manifest path there is already refused. The
+  worker gives every response under that prefix, worker scripts included, a policy that admits only the
+  revision's own origin (`protocol.ts` `VIEWER_POLICY`, `artifact-file-preview.md` §7.3), so a document
+  parsed by a viewer (pdf.js today) cannot load or send anything elsewhere; the shim relays a viewer's
+  `ready` or `failed` only while its nested frame shows a viewer page. The viewer takes shim messages only from the frame it
   embedded at the content origin and coalesces path writes to the console URL (`viewer-path.ts`). Every
   console response refuses a framer other than its own origin (`frame-ancestors 'self'`,
   `X-Frame-Options: SAMEORIGIN`, `web/src/proxy.ts`), since the page can frame any site at its real
@@ -454,11 +460,17 @@ paths outside its manifest, post spoofed shim messages, install its own service 
 reports and port requests. `--web` swaps in web's own shim and worker under `next start`, and the
 harness console runs web's own `port-server.ts` and `viewer-path.ts` (bundled from source by
 `server.mjs`), wired as `ArtifactSite.tsx` wires them, so the port checks (H8, H9, H11) test product
-code; it adds H7, web's console refusing to be framed. Every attempt must fail:
+code; it adds H7, web's console refusing to be framed. Every attempt must fail. The viewer checks
+V1–V6 then open revision 1's PDF in the console's pdf.js viewer (`pnpm --filter @agentconnect.md/web
+build:viewer` first): every page is drawn on the revision origin; the viewer page and its worker script
+carry the viewer policy, and fetches to another site and to the console, an image from another site and
+reads of the console's address and storage are all blocked; a viewer address in its own tab is the
+server's 404; a manifest path under `/__ac/viewer/` and an unknown build answer 404; a revision's own
+page cannot report a viewer state; an unreadable file reports `failed`:
 
 ```sh
 cd /src/scripts/artifact-content-domain-check && npm install --no-package-lock && npx playwright install
-node run.mjs chromium      # the prototype shim and worker; checks 0–8, then the hostile site H1–H11
+node run.mjs chromium      # the prototype shim and worker; checks 0–8, the hostile site H1–H11, the viewer V1–V6
 node run.mjs firefox --web # web's shim, worker and port server; build web first
 ```
 

@@ -1,0 +1,27 @@
+// The viewer page's entry (artifact-file-preview.md §7.2): runs on a revision's own origin, reads one manifest file, and tells its shim how it went.
+import './viewer.css'
+import { entryFile } from './entry-file'
+
+type ViewerKind = 'pdf'
+
+const signal = (state: 'ready' | 'failed'): void => window.parent.postMessage({ t: 'viewer', state }, location.origin)
+
+async function show(root: HTMLElement, kind: string | null, file: string): Promise<void> {
+  if ((kind as ViewerKind) === 'pdf') return (await import('./pdf')).showPdf(root, file)
+  throw new Error(`no viewer for ${kind}`)
+}
+
+function main(): void {
+  const root = document.getElementById('root')
+  const file = entryFile(location.search, location.origin)
+  if (!root || !file) return signal('failed')
+  show(root, new URLSearchParams(location.search).get('kind'), file).then(
+    () => signal('ready'),
+    (error: unknown) => {
+      console.error(error)
+      signal('failed')
+    }
+  )
+}
+
+main()

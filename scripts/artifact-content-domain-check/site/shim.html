@@ -33,6 +33,16 @@
       })
       navigator.serviceWorker.startMessages()
       window.addEventListener('message', (e) => {
+        // A viewer page's state is relayed by the page the frame shows, not by `source`, which WebKit names as this window.
+        if (e.origin === location.origin) {
+          const s = e.data?.t === 'viewer' ? e.data.state : null
+          let viewer = false
+          try {
+            viewer = !!state.nested && state.nested.contentWindow.location.pathname.startsWith('/__ac/viewer/')
+          } catch {}
+          if ((s === 'ready' || s === 'failed') && viewer) parent.postMessage({ t: 'viewer', state: s }, CONSOLE)
+          return
+        }
         if (e.origin !== CONSOLE || e.source !== parent) return
         if (e.data?.t !== 'port' || !e.ports[0]) return
         if (e.data.entry && !state.nested) state.pendingEntry = e.data.entry
@@ -42,7 +52,7 @@
     })().catch((err) => parent.postMessage({ t: 'error', message: String(err) }, CONSOLE))
 
     function load(entry) {
-      if (!entry.startsWith('/') || entry.startsWith('/__ac/')) entry = '/'
+      if (!entry.startsWith('/') || (entry.startsWith('/__ac/') && !entry.startsWith('/__ac/viewer/'))) entry = '/'
       const f = document.createElement('iframe')
       f.addEventListener('load', () => {
         const l = f.contentWindow.location

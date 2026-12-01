@@ -1,7 +1,8 @@
 # Artifact file previews
 
-**Status:** Accepted, not implemented. The owner settled the decisions on 2026-11-30 and revised them on
-2026-12-01 (§2, §12); the rollout is in §10. Measurements taken 2026-11-30 (§13).
+**Status:** Steps 0 and 1 of §10 are implemented (#4562): the publish guidance, and the viewer frame with
+pdf.js. Steps 2 to 4 are not. The owner settled the decisions on 2026-11-30 and revised them on 2026-12-01
+(§2, §12). Measurements taken 2026-11-30 (§13).
 
 **Builds on:** [artifacts.md](artifacts.md) (revisions, the content domain of §5.5, the types of §9) and
 [source-cache-file-transfer.md](source-cache-file-transfer.md) (how the console reads bytes).
@@ -94,7 +95,10 @@ that report one (F6).
 
 The pdf.js viewer draws pages to canvases as they scroll into view, caps the canvas scale at device pixel ratio
 2, and fits the page to the frame's width. Character maps and standard fonts (2.5 MB on disk) are shipped as
-viewer files and fetched only when a document needs them.
+viewer files and fetched only when a document needs them. It never uses a system font in place of a standard
+one, so every device draws the same glyphs. The page scrolls inside an element of its own, which the viewer
+observes: a cross-origin frame's own viewport ignores an observer's margin, and pages would be drawn only once
+they were already on screen.
 
 ### 4.2 DOCX
 
@@ -282,6 +286,17 @@ own origin, its service worker, and a port to the console. Three things change.
    kind. The viewer reads the file with a same-origin `fetch`, which the worker routes through the port like
    any other request, `Range` included.
 
+Two details the browser check of §7.4 settled:
+
+- **Every tab answers viewer files.** The worker asks whichever tab's port it holds, so a tab showing the
+  revision as a site, or running an older build of the console, may be asked for a viewer file another tab
+  needs. Every port server therefore answers them, reading the console's viewer manifest on demand, and looks
+  again, at most once in 30 seconds, for a build newer than the one it knows.
+- **The shim relays a viewer's state by what its frame shows.** The viewer page tells its shim `ready` or
+  `failed`, and the shim passes that to the console only while its nested frame shows a viewer page. It cannot
+  go by the message's `source`: WebKit names the shim's own window there. Only documents of the revision's
+  origin can post with that origin, and a revision's own page is not a viewer page, so it cannot report one.
+
 Consequences:
 
 - The web service still answers only the shim and the worker on the content domain. A content address opened in
@@ -297,14 +312,17 @@ Consequences:
 
 ### 7.3 The viewer's policy
 
-HTML entries may load anything (D20). A viewer page has no reason to, so the worker adds this to navigations
-under `/__ac/viewer/`:
+HTML entries may load anything (D20). A viewer page has no reason to, so the worker adds this to every
+response under `/__ac/viewer/`:
 
 ```
 default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline';
 img-src 'self' blob: data:; font-src 'self' data:; connect-src 'self'; worker-src 'self' blob:;
-frame-ancestors 'self' <console origin>
+base-uri 'none'; form-action 'none'; frame-ancestors 'self' <console origin>
 ```
+
+Every response, not only the page: a worker takes its policy from its own script's response, and the pdf.js
+worker is where a PDF is parsed.
 
 A document that references a remote image, or a script that got past a parser or a sanitizer, cannot fetch
 from anywhere but the revision's own origin. `wasm-unsafe-eval` is for pdf.js's image decoders;
@@ -315,22 +333,26 @@ What remains: the nested frame may still navigate itself to another site and car
 HTML entry can. The data within reach is the artifact's own content. The frame's sandbox keeps withholding top
 navigation, popups and forms.
 
-### 7.4 Checked in a prototype
+### 7.4 Checked in a browser
 
-A stand-in for the shim, worker and port, with the policy above, ran four viewers on a revision origin
-cross-site from its console. In Chromium, Firefox and WebKit, at desktop and phone emulation:
+`scripts/artifact-content-domain-check/` runs web's own shim, worker and port server against a hostile
+revision (artifacts.md §13.1). Step 1 added six viewer checks to it, V1 to V6, which open a PDF of that revision
+in the pdf.js viewer. In Chromium 159, Firefox 159 and WebKit 27.2, with the prototype worker and with web's
+own:
 
-| Check                                                                                | Result  |
-| ------------------------------------------------------------------------------------ | ------- |
-| pdf.js with its module worker, docx-preview, the table and a slide renderer all draw | Pass    |
-| Every viewer file and the document arrive over the port                              | Pass    |
-| A fetch to another site from the viewer page                                         | Blocked |
-| A fetch to the console's origin                                                      | Blocked |
-| Reading the console's address or its `localStorage`                                  | Blocked |
+| Check                                                                                         | Result  |
+| --------------------------------------------------------------------------------------------- | ------- |
+| V1 The viewer draws every page of the PDF on the revision origin                              | Pass    |
+| V2 The page and its worker script carry the policy; a fetch and an image to another site      | Blocked |
+| V2 A fetch to the console's origin, and reads of the console's address and its `localStorage` | Blocked |
+| V3 A viewer address opened in its own tab                                                     | 404     |
+| V4 A manifest path under `/__ac/viewer/`, and a viewer path of an unknown build               | 404     |
+| V5 A revision's own page reporting a viewer state                                             | Ignored |
+| V6 A file the viewer cannot read                                                              | Failed  |
 
-This was not web's own shim and worker, and the slide renderer in it was pptxviewjs, not the one chosen in
-§4.4. Step 1 adds the same checks to `scripts/artifact-content-domain-check/`, in both of its modes, and step 3
-adds the chosen renderer to them.
+Before step 1, a stand-in for the shim, worker and port ran pdf.js, docx-preview, a table and a slide renderer
+on a revision origin under the same policy, in the same three engines, with the same results for V2. The slide
+renderer in it was pptxviewjs, not the one chosen in §4.4, which step 3 adds to the checks.
 
 ### 7.5 Alternatives not taken
 
@@ -386,18 +408,18 @@ require a content domain, so the viewers add no deployment requirement.
 
 ## 9. Changes by module
 
-| Module                                   | Change                                                                                                                                                                          |
-| ---------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `web`: `lib/artifact.ts`                 | Kinds for spreadsheet and slides; DOCX as a document; CSV and TSV as spreadsheets                                                                                               |
-| `web`: `components/console/artifact/`    | `ArtifactBody` routes previewable kinds to the content frame; the frame logic of `ArtifactSite` is shared; card icons; the approximate, over-limit and failed-preview notices   |
-| `web`: `lib/artifact-content/`           | `port-server.ts` answers the viewer table; `worker.ts` routes `/__ac/viewer/` to the port and adds §7.3's policy; `content-host.ts` is untouched                                |
-| `web`: a new viewer source tree          | The page, its loader, and the PDF, DOCX, slide and table viewers; the build step; dependencies `pdfjs-dist`, `docx-preview`, `jszip`, `@jvmr/pptx-to-html`, `dompurify`, `xlsx` |
-| `web`: messages                          | `en.json` and `zh-CN.json`                                                                                                                                                      |
-| `control-plane`: `artifacts/kind.ts`     | The mirror of the console's kinds, which the Artifacts page's type filter uses                                                                                                  |
-| `daemon`: `mcp/ops/tool-guide.ts`        | The guidance of §5.4                                                                                                                                                            |
-| `scripts/artifact-content-domain-check/` | The viewer checks of §11                                                                                                                                                        |
-| `.oss-scanner/threat_model.md`           | The viewer origin and its invariants                                                                                                                                            |
-| `docs/designs/artifacts.md`              | The amendments of §7.6                                                                                                                                                          |
+| Module                                   | Change                                                                                                                                                                                               |
+| ---------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `web`: `lib/artifact.ts`                 | Kinds for spreadsheet and slides; DOCX as a document; CSV and TSV as spreadsheets                                                                                                                    |
+| `web`: `components/console/artifact/`    | `ArtifactBody` routes previewable kinds to the content frame; the frame logic of `ArtifactSite` is shared; card icons; the approximate, over-limit and failed-preview notices                        |
+| `web`: `lib/artifact-content/`           | `port-server.ts` answers the viewer table; `worker.ts` routes `/__ac/viewer/` to the port and adds §7.3's policy; `shim.ts` opens a viewer page and relays its state; `content-host.ts` is untouched |
+| `web`: a new viewer source tree          | The page, its loader, and the PDF, DOCX, slide and table viewers; the build step; dependencies `pdfjs-dist`, `docx-preview`, `jszip`, `@jvmr/pptx-to-html`, `dompurify`, `xlsx`                      |
+| `web`: messages                          | `en.json` and `zh-CN.json`                                                                                                                                                                           |
+| `control-plane`: `artifacts/kind.ts`     | The mirror of the console's kinds, which the Artifacts page's type filter uses                                                                                                                       |
+| `daemon`: `mcp/ops/tool-guide.ts`        | The guidance of §5.4                                                                                                                                                                                 |
+| `scripts/artifact-content-domain-check/` | The viewer checks of §11                                                                                                                                                                             |
+| `.oss-scanner/threat_model.md`           | The viewer origin and its invariants                                                                                                                                                                 |
+| `docs/designs/artifacts.md`              | The amendments of §7.6                                                                                                                                                                               |
 
 The protocol, the relay, the publish path and every image are untouched. No message body, update stream or
 file byte reaches the Control Plane.
@@ -482,7 +504,7 @@ optional `preview` argument of the publish tool. §6 keeps what was learned.
 - **Real phones.** The emulated mobile browsers were desktop engines with a phone's viewport, pixel ratio and
   touch input. Neither has a PDF plugin, so the left panel of the PDF figure shows a browser without one, not
   a measurement of Safari on iOS or Chrome on Android. Playwright's WebKit is the Linux port, not Safari.
-- **Web's own shim and worker.** §7.4 used a stand-in; the real ones are exercised in step 1.
+- **Safari itself.** §7.4 ran web's own shim and worker in Playwright's WebKit, which is not Safari.
 - **Large and unusual files.** The biggest inputs were a 40-page PDF, a 3-slide deck and a 2,000-row sheet.
   The limits were decided without files at the limit, which the tests of each step add.
 - **The files agents will really publish.** python-docx, python-pptx and openpyxl output was not in the corpus;

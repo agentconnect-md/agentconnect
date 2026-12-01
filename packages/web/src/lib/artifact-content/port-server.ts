@@ -1,5 +1,5 @@
-// The console's end of a revision's ports (artifacts.md §5.5): answers manifest paths only, from bytes it fetched itself.
-import { resolveByteRange, type ContentAck, type ContentReply, type ContentRequest } from './protocol'
+// The console's end of a revision's ports (artifacts.md §5.5): answers manifest paths and its own viewer files only, from bytes it fetched itself.
+import { resolveByteRange, VIEWER_PREFIX, type ContentAck, type ContentReply, type ContentRequest } from './protocol'
 
 export interface PortServerFile {
   path: string
@@ -7,8 +7,25 @@ export interface PortServerFile {
   bytes: number
 }
 
+/** The console's viewer files (artifact-file-preview.md §7.2): a fixed table beside the manifest, read from the console's own assets. */
+export interface PortServerViewer {
+  /** One file by its path under `VIEWER_PREFIX`, or null when the console ships none there. */
+  read: (path: string) => Promise<{ mediaType: string; bytes: ArrayBuffer } | null>
+}
+
+const VIEWER_PATH_RE = /^[A-Za-z0-9._-]+(\/[A-Za-z0-9._-]+)*$/
+
+/** A viewer file's path under the prefix, or null for anything but plain segments. */
+export function viewerFilePath(requestPath: string): string | null {
+  const path = requestPath.slice(VIEWER_PREFIX.length)
+  if (!VIEWER_PATH_RE.test(path) || path.split('/').some((segment) => segment === '.' || segment === '..')) return null
+  return path
+}
+
 export interface PortServerOptions {
   files: readonly PortServerFile[]
+  /** The console's viewer files. The worker asks any open tab's port, so every server of a revision answers them alike. */
+  viewer?: PortServerViewer
   /** The manifest path a navigation outside the manifest is answered with. */
   entry: string
   /** One file's bytes, fetched through its signed URL after the access check. */
@@ -145,7 +162,26 @@ export function createPortServer(options: PortServerOptions): PortServer {
 
   const read = (file: PortServerFile) => cache.get(file.path, file.bytes, () => options.load(file))
 
+  // A viewer path is answered from the viewer table alone: no manifest lookup, no fallback to the entry, no range.
+  async function viewerFile(request: ContentRequest, post: PortPost): Promise<void> {
+    const { id } = request
+    const plain = (status: number) => post({ id, status, type: 'text/plain; charset=utf-8', body: null }, [])
+    const path = viewerFilePath(request.path)
+    if (path === null || !options.viewer) return plain(404)
+    post({ id, ack: true }, [])
+    let file: { mediaType: string; bytes: ArrayBuffer } | null
+    try {
+      file = await options.viewer.read(path)
+    } catch {
+      return plain(502)
+    }
+    if (!file) return plain(404)
+    const body = file.bytes.slice(0)
+    post({ id, status: 200, type: replyType(file.mediaType), body }, [body])
+  }
+
   async function handle(request: ContentRequest, post: PortPost): Promise<void> {
+    if (request.path.startsWith(VIEWER_PREFIX)) return viewerFile(request, post)
     const { id } = request
     const plain = (status: number) => post({ id, status, type: 'text/plain; charset=utf-8', body: null }, [])
     const path = manifestPathOf(request.path, (p) => files.has(p)) ?? (request.navigate ? options.entry : null)

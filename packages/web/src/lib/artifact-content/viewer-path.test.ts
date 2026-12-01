@@ -10,12 +10,18 @@ describe('readShimMessage', () => {
       t: 'unsupported',
       reason: 'no-service-worker'
     })
+    expect(readShimMessage({ t: 'viewer', state: 'ready', extra: 1 })).toEqual({ t: 'viewer', state: 'ready' })
+    expect(readShimMessage({ t: 'viewer', state: 'failed' })).toEqual({ t: 'viewer', state: 'failed' })
   })
 
-  it.each([null, 'ready', { t: 'port' }, { t: 'path', path: 1 }, { t: 'unsupported', reason: 'other' }])(
-    'refuses %j',
-    (data) => expect(readShimMessage(data)).toBeNull()
-  )
+  it.each([
+    null,
+    'ready',
+    { t: 'port' },
+    { t: 'path', path: 1 },
+    { t: 'unsupported', reason: 'other' },
+    { t: 'viewer', state: 'loading' }
+  ])('refuses %j', (data) => expect(readShimMessage(data)).toBeNull())
 })
 
 describe('readViewerPath', () => {

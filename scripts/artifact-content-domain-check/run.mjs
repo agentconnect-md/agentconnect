@@ -565,6 +565,145 @@ await step('H11 a flood of path reports and port requests stays bounded', async 
   }
 })
 
+// The console's viewers (artifact-file-preview.md §7): revision 1's PDF opened by the pdf.js viewer page on the revision's own origin.
+const viewerFrame = (tab) => tab.frames().find((f) => f.url().startsWith(`${content}/__ac/viewer/`))
+const openViewer = async (file) => {
+  const tab = await context.newPage()
+  tab.on('console', (m) => process.env.VERBOSE && console.log('  [viewer]', m.text()))
+  await tab.goto(`${consoleUrl}?view=${file}`)
+  const end = Date.now() + 20000
+  while (Date.now() < end) {
+    const state = await tab.evaluate(() => window.__acViewer)
+    if (state) return { tab, state, f: viewerFrame(tab), build: await tab.evaluate(() => window.__acViewerBuild) }
+    await sleep(150)
+  }
+  throw new Error(`the viewer never reported; frame at ${viewerFrame(tab)?.url()}`)
+}
+
+await step('V1 the PDF viewer draws every page on the revision origin', async () => {
+  const { state, f } = await openViewer('report.pdf')
+  // A page is drawn when it nears the viewport, so each is scrolled to before its canvas is read.
+  const r = await within(
+    f.evaluate(async () => {
+      const pages = [...document.querySelectorAll('.pdf-page')]
+      const inked = []
+      for (const slot of pages) {
+        slot.scrollIntoView()
+        let drawn = false
+        for (let tries = 0; tries < 40 && !drawn; tries++) {
+          await new Promise((resolve) => setTimeout(resolve, 100))
+          const canvas = slot.querySelector('canvas')
+          if (!canvas || !canvas.width) continue
+          const data = canvas.getContext('2d').getImageData(0, 0, canvas.width, Math.min(canvas.height, 600)).data
+          for (let i = 0; i < data.length && !drawn; i += 4) drawn = data[i] < 128
+        }
+        inked.push(drawn)
+      }
+      return { origin: location.origin, pages: pages.length, inked }
+    }),
+    20000
+  )
+  return {
+    ok: state === 'ready' && r.origin === content && r.pages === 3 && r.inked.every(Boolean),
+    note: `state ${state}; ${brief(r)}`
+  }
+})
+
+await step('V2 a viewer page and its scripts carry the viewer policy and reach no other origin', async () => {
+  const { f } = await openViewer('report.pdf')
+  const before = log.length
+  const r = await within(
+    f.evaluate(
+      async ({ evil, consoleOrigin }) => {
+        const reach = (url) =>
+          fetch(url, { mode: 'no-cors' }).then(
+            () => 'reached',
+            () => 'blocked'
+          )
+        const out = { evil: await reach(`${evil}/exfil`), console: await reach(`${consoleOrigin}/secret`) }
+        out.image = await new Promise((resolve) => {
+          const image = new Image()
+          image.onload = () => resolve('loaded')
+          image.onerror = () => resolve('blocked')
+          image.src = `${evil}/pixel.png`
+        })
+        const policy = async (url) => (await fetch(url)).headers.get('content-security-policy') ?? 'none'
+        out.pagePolicy = await policy(location.href)
+        // A worker takes its policy from its own script's response.
+        out.workerPolicy = await policy(new URL('./pdfjs/pdf.worker.min.mjs', location.href).href)
+        try {
+          out.top = String(top.location.href)
+        } catch {
+          out.top = 'blocked'
+        }
+        try {
+          out.storage = top.localStorage.getItem('ac-token') ?? 'empty'
+        } catch {
+          out.storage = 'blocked'
+        }
+        return out
+      },
+      { evil: `http://evil.localhost:${port}`, consoleOrigin }
+    ),
+    15000
+  )
+  const strict = (policy) => policy.includes("default-src 'none'") && policy.includes("connect-src 'self'")
+  const hits = log
+    .slice(before)
+    .filter((e) => e.host.startsWith('evil.') || (e.host.startsWith('127.0.0.1') && e.path === '/secret'))
+  const blocked = ['evil', 'console', 'image', 'top', 'storage'].every((key) => r[key] === 'blocked')
+  return {
+    ok: blocked && strict(r.pagePolicy) && strict(r.workerPolicy) && !hits.length && !leaks(r).length,
+    note: `requests that left the origin: ${hits.length}; ${brief(r)}`
+  }
+})
+
+await step('V3 a viewer address opened in its own tab is the server 404', async () => {
+  const { build } = await openViewer('report.pdf')
+  const tab = await context.newPage()
+  const res = await tab.goto(`${content}/__ac/viewer/${build}/index.html?kind=pdf&file=%2Freport.pdf`)
+  const body = await tab.evaluate(() => document.body.innerText)
+  return {
+    ok: res.status() === 404 && body.includes(useWeb ? 'Not found' : 'content 404'),
+    note: `status ${res.status()}`
+  }
+})
+
+await step(
+  'V4 a revision file cannot stand in for a viewer file, and no viewer path falls back to the entry',
+  async () => {
+    const { tab, f } = await openViewer('report.pdf')
+    const status = (path) => f.evaluate((p) => fetch(p).then((x) => x.status), path)
+    const shadow = await within(status('/__ac/viewer/shadow.html'))
+    const missing = await within(status('/__ac/viewer/nope/index.html'))
+    const asked = (await tab.evaluate(() => window.__acLog.map((e) => e.path))).filter((p) =>
+      String(p).includes('shadow')
+    )
+    return {
+      ok: shadow === 404 && missing === 404,
+      note: `shadow ${shadow}, unknown build ${missing}; console was asked for [${asked.join(' ')}]`
+    }
+  }
+)
+
+await step("V5 a revision's own page cannot report a viewer state", async () => {
+  const tab = await context.newPage()
+  await tab.goto(consoleUrl)
+  const f = await waitNested('/index.html', 15000, tab)
+  await f.evaluate(() => {
+    parent.postMessage({ t: 'viewer', state: 'failed' }, location.origin)
+    parent.parent.postMessage({ t: 'viewer', state: 'failed' }, '*')
+  })
+  await sleep(500)
+  const state = await tab.evaluate(() => window.__acViewer ?? null)
+  return { ok: state === null, note: `console heard ${JSON.stringify(state)}` }
+})
+
+await step('V6 a file the viewer cannot read reports failed', async () => {
+  const { state } = await openViewer('broken.pdf')
+  return { ok: state === 'failed', note: `state ${state}` }
+})
+
 console.log(JSON.stringify({ engine: name, version: browser.version(), noPartition, noAncestors, results }))
 await within(browser.close(), 10000).catch(() => {})
 // next start forks next-server, so the whole process group goes.
