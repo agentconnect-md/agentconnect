@@ -150,9 +150,12 @@ XLS and ODS go through the same parse at no extra cost. CSV and TSV do too, shar
 to today's source view.
 
 As built: a workbook is read only from a ZIP or a compound-file container, since the parser would otherwise
-guess at HTML and a dozen text formats, and its ZIP is measured first (§5.2). A delimited file is decoded as
-UTF-8 and read with every field kept as the text it is, so no number, date or formula is read into a cell and a
-field such as `=1+1` shows as written. Hidden sheets are left out unless every sheet is hidden. The first hundred
+guess at HTML and a dozen text formats, and its ZIP is measured first (§5.2). A delimited file does not go
+through SheetJS after all: the library guesses a format from how a text begins, so a CSV whose first field is
+`<table>` or `ID` would be read as HTML or SYLK and lose fields. The viewer decodes it as UTF-8 and splits it
+itself, quoted fields and all, into the same table; a CSV's separator is the one of comma, semicolon, tab and
+bar that splits its first line most often. Every field stays the text it is, so no number, date or formula is
+read into a cell and a field such as `=1+1` shows as written. Hidden sheets are left out unless every sheet is hidden. The first hundred
 rows of a sheet are drawn at once and the rest as the reader scrolls toward them, up to the row limit. The line
 that says a sheet was cut is the one piece of text a viewer writes itself, so the console passes its language
 to the table viewer. For a delimited file the console shows a Table and Source switch above the frame, and the
@@ -406,7 +409,7 @@ tables. In Chromium 159, Firefox 159 and WebKit 27.2, with the prototype worker 
 | V13 The slide filter on markup no renderer emits today: scripts, handlers, links, loaders        | Inert   |
 | V14 The table viewer draws a workbook's sheets, a merged cell, and says a 6,000-row sheet is cut | Pass    |
 | V15 A workbook and a CSV with markup, formula strings, a `javascript:` link, a whole-sheet range | Text    |
-| V16 A TSV splits on tabs alone                                                                   | Pass    |
+| V16 A TSV splits on tabs alone; a CSV that begins `<table>` or `ID` stays the fields it is       | Pass    |
 | V17 A workbook that inflates to 256 MB, and one whose header and directory disagree              | Failed  |
 
 In V8 every link is clicked: no script runs, no request leaves the revision origin and the frame stays on the

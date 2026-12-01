@@ -373,6 +373,8 @@ const MAIN = {
     '/hostile.xlsx': { type: XLSX_TYPE, body: hostileXlsx(`http://evil.localhost:${location.port}`) },
     '/hostile.csv': { type: 'text/csv', body: enc(hostileCsv(`http://evil.localhost:${location.port}`)) },
     '/data.tsv': { type: 'text/tab-separated-values', body: enc('name\tnote\nalpha\tone, two\n') },
+    // A CSV whose first field would make a format-guessing parser read it as an HTML table, and its second row as SYLK.
+    '/sniff.csv': { type: 'text/csv', body: enc('<table><tr><td>hello</td></tr></table>,literal\nID,second\n') },
     // A manifest path the Control Plane would refuse: it must not stand in for a viewer file.
     '/__ac/viewer/shadow.html': { type: 'text/html', body: page('shadow', '<h1 id="h">shadow</h1>') }
   }

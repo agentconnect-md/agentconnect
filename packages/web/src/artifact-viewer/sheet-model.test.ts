@@ -102,9 +102,11 @@ describe('sheetModel', () => {
     const wide = [Array.from({ length: SHEET_MAX_COLS + 20 }, (_, index) => index)]
     const model = sheetModel('Wide', roundTrip(utils.aoa_to_sheet(wide)))
     expect([model.cols, model.totalCols]).toEqual([SHEET_MAX_COLS, SHEET_MAX_COLS + 20])
-    const text = Array.from({ length: SHEET_MAX_ROWS + 50 }, (_, index) => `r${index},x`).join('\n')
-    const cut = read(text, { type: 'string', raw: true, dense: true, sheetRows: SHEET_MAX_ROWS + 1 })
-    const delimited = sheetModel('Sheet1', cut.Sheets[cut.SheetNames[0]!]!)
+    // A delimited file comes as rows with no declared range, so a cut one is only known to hold more.
+    const rows = Array.from({ length: SHEET_MAX_ROWS + 1 }, (_, index) => [
+      { t: 's' as const, v: `r${index}`, w: `r${index}` }
+    ])
+    const delimited = sheetModel('Sheet1', { '!data': rows } as WorkSheet)
     expect([delimited.rows, delimited.totalRows]).toEqual([SHEET_MAX_ROWS, null])
   })
 

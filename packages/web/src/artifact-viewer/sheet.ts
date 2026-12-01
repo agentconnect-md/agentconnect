@@ -1,5 +1,6 @@
-// The table viewer (artifact-file-preview.md §4.3): one SheetJS parse of a workbook or a delimited file, drawn as a read-only table the page owns.
-import { read, type WorkBook } from 'xlsx'
+// The table viewer (artifact-file-preview.md §4.3): a workbook parsed by SheetJS, or a delimited file split into fields, drawn as a read-only table the page owns.
+import { read, type WorkBook, type WorkSheet } from 'xlsx'
+import { parseDelimited, sniffSeparator } from './delimited'
 import { columnName, SHEET_MAX_ROWS, sheetModel, type SheetModel } from './sheet-model'
 import { measureZip, type ZipLimits } from './zip-guard'
 
@@ -33,19 +34,28 @@ const TEXT = {
 } as const
 type Lang = keyof typeof TEXT
 
-/** Parse the bytes as the kind says: a workbook by its container, a delimited file as text whose cells stay as written. */
+/** Parse the bytes as the kind says: a workbook by its container, a delimited file as fields of text. */
 export async function readSheets(bytes: Uint8Array, kind: SheetKind): Promise<WorkBook> {
-  // One row past the limit is read, so a sheet that holds more is known to.
-  const options = { dense: true, sheetRows: SHEET_MAX_ROWS + 1, cellFormula: false, cellHTML: false } as const
   if (kind !== 'workbook') {
+    // The viewer splits a delimited file itself: the library guesses a format from how a text begins, and would read `<table>` or `ID` as another one.
     const text = new TextDecoder().decode(bytes)
-    // `raw` keeps every field as the text it is: no number, date or formula is read into it.
-    return read(text, { ...options, type: 'string', raw: true, ...(kind === 'tsv' ? { FS: '\t' } : {}) })
+    const rows = parseDelimited(text, kind === 'tsv' ? '\t' : sniffSeparator(text), SHEET_MAX_ROWS + 1)
+    const data = rows.map((row) => row.map((value) => ({ t: 's' as const, v: value, w: value })))
+    return { SheetNames: ['Sheet1'], Sheets: { Sheet1: { '!data': data } as WorkSheet } }
   }
   // Only the two workbook containers are read; the parser would otherwise guess at HTML and a dozen text formats.
   if (startsWith(bytes, ZIP_MAGIC)) await measureZip(bytes, WORKBOOK_ZIP_LIMITS)
   else if (!startsWith(bytes, CFB_MAGIC)) throw new Error('the file is not a workbook')
-  return read(bytes, { ...options, type: 'array', cellStyles: true, bookVBA: false })
+  // One row past the limit is read, so a sheet that holds more is known to.
+  return read(bytes, {
+    type: 'array',
+    dense: true,
+    sheetRows: SHEET_MAX_ROWS + 1,
+    cellFormula: false,
+    cellHTML: false,
+    cellStyles: true,
+    bookVBA: false
+  })
 }
 
 /** The sheets a reader would see: hidden ones are left out unless every sheet is hidden. */

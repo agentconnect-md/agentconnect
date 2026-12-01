@@ -52,6 +52,20 @@ describe('readSheets', () => {
     expect(rows.flat().every((cell) => cell.t === 's' && cell.f === undefined)).toBe(true)
   })
 
+  it('reads a delimited file that begins like another format as the fields it is', async () => {
+    const values = async (text: string): Promise<string[][]> => {
+      const book = await readSheets(new TextEncoder().encode(text), 'csv')
+      return (book.Sheets[book.SheetNames[0]!]!['!data'] as { v: string }[][]).map((row) => row.map((cell) => cell.v))
+    }
+    expect(await values('<table><tr><td>hello</td></tr></table>,literal')).toEqual([
+      ['<table><tr><td>hello</td></tr></table>', 'literal']
+    ])
+    expect(await values('ID;name\n1;alpha')).toEqual([
+      ['ID', 'name'],
+      ['1', 'alpha']
+    ])
+  })
+
   it('splits a TSV on tabs alone', async () => {
     const book = await readSheets(new TextEncoder().encode('a,b\tc\n1\t2\n'), 'tsv')
     const rows = book.Sheets[book.SheetNames[0]!]!['!data'] as { v: string }[][]

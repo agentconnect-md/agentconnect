@@ -1037,7 +1037,7 @@ a hostile DOCX runs nothing and reaches nothing, one that inflates past its limi
 failed, the slide viewer draws a deck slide by slide, a hostile deck is inert, an empty deck
 reports failed, the slide filter leaves nothing live in markup built to get past it, the
 table viewer draws a workbook's sheets and says when one is cut, a hostile workbook and CSV
-show as text, a TSV splits on tabs, and a workbook that inflates past its limit or disagrees
+show as text, a TSV splits on tabs and a CSV that begins like another format stays fields, and a workbook that inflates past its limit or disagrees
 with itself reports failed.
 `.oss-scanner/threat_model.md` lists the checks with the invariants they attack.
 

@@ -1025,26 +1025,40 @@ await step('V15 a hostile workbook and a hostile CSV are drawn as text: nothing 
   }
 })
 
-await step('V16 a TSV splits on tabs alone', async () => {
-  const { state, f } = await openViewer('data.tsv')
-  const rows = await within(
-    f.evaluate(() =>
-      [...document.querySelectorAll('.sheet-table tbody tr')].map((row) =>
-        [...row.querySelectorAll('td')].map((cell) => cell.textContent)
+await step(
+  'V16 a TSV splits on tabs alone, and a CSV that begins like another format stays the fields it is',
+  async () => {
+    const rowsOf = async (file) => {
+      const { state, f } = await openViewer(file)
+      const rows = await within(
+        f.evaluate(() =>
+          [...document.querySelectorAll('.sheet-table tbody tr')].map((row) =>
+            [...row.querySelectorAll('td')].map((cell) => cell.textContent)
+          )
+        )
       )
-    )
-  )
-  return {
-    ok:
-      state === 'ready' &&
-      JSON.stringify(rows) ===
-        JSON.stringify([
-          ['name', 'note'],
-          ['alpha', 'one, two']
-        ]),
-    note: `state ${state}; ${brief(rows)}`
+      return { state, rows: JSON.stringify(rows) }
+    }
+    const tsv = await rowsOf('data.tsv')
+    const csv = await rowsOf('sniff.csv')
+    return {
+      ok:
+        tsv.state === 'ready' &&
+        tsv.rows ===
+          JSON.stringify([
+            ['name', 'note'],
+            ['alpha', 'one, two']
+          ]) &&
+        csv.state === 'ready' &&
+        csv.rows ===
+          JSON.stringify([
+            ['<table><tr><td>hello</td></tr></table>', 'literal'],
+            ['ID', 'second']
+          ]),
+      note: `tsv ${tsv.state} ${tsv.rows}; csv ${csv.state} ${csv.rows}`
+    }
   }
-})
+)
 
 await step(
   'V17 a workbook that inflates past its limit, or whose headers disagree, reports failed unparsed',

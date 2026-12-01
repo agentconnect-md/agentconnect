@@ -255,8 +255,8 @@ whatever authorized its trigger, and is meant to run in `microsandbox` or a pool
   DOCX, PPTX and workbook viewers also inflate a container against a byte and entry limit before parsing it, accepting
   only a directory that reads one way (`web/src/artifact-viewer/zip-guard.ts`), and leave no link that
   navigates, no embedded HTML part and no element that loads or submits by itself (`inert.ts`); slide markup
-  passes DOMPurify first (`pptx.ts`), and a table is built from cell text alone, a delimited file's fields
-  kept as written (`sheet.ts`); the shim relays a viewer's
+  passes DOMPurify first (`pptx.ts`), and a table is built from cell text alone, a delimited file split
+  into fields by the viewer itself with no format guessed (`sheet.ts`, `delimited.ts`); the shim relays a viewer's
   `ready` or `failed` only while its nested frame shows a viewer page. The viewer takes shim messages only from the frame it
   embedded at the content origin and coalesces path writes to the console URL (`viewer-path.ts`). Every
   console response refuses a framer other than its own origin (`frame-ancestors 'self'`,
@@ -479,7 +479,7 @@ slide by slide; a deck with markup in its text, shape name and font, a `javascri
 picture is inert; an empty deck reports `failed`; and the slide filter, bundled from source, leaves nothing
 that runs, navigates or fetches in markup built to get past it. V14–V17 cover tables: a workbook's sheets
 are drawn and a long one says it is cut; a workbook and a CSV carrying markup, formula strings and a
-`javascript:` link show as text; a TSV splits on tabs; a workbook that inflates to 256 MB, and one whose
+`javascript:` link show as text; a TSV splits on tabs and a CSV that begins `<table>` stays fields; a workbook that inflates to 256 MB, and one whose
 local header and directory disagree on the method, report `failed` unparsed:
 
 ```sh
