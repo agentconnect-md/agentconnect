@@ -903,6 +903,17 @@ the conversation card, in the viewer's info line and on its Artifacts page row. 
 to the source on the card and in the viewer, and only for someone who can open the source;
 anyone else reads "Fork of an artifact you can't open".
 
+Each Artifacts page row's menu and the artifact page's header offer **Edit with agent** or
+**Fork** ([artifacts.md](designs/artifacts.md) §11.7), never on a share page and never to
+someone who cannot open the artifact. **Edit with agent** reopens the person's own web
+conversation that published the latest revision, or else opens a new web session with the
+producing agent whose composer is filled in, not sent, with the artifact's id and latest
+revision number; on a desktop the artifact opens in the session's dock beside it. An older
+revision, a deleted producing agent, or one the person cannot use makes the button **Fork**:
+a confirmation says why, asks for an agent the person can use when the producing one is out of
+reach, and then makes a private copy of the shown revision for them, which opens the same way
+beside a new chat. A failed copy offers **Try again**, which returns the same fork.
+
 ### Publishing files to an explicit destination
 
 `sendMessage` with `action: "postMessage"` accepts up to ten `attachments`. Each item

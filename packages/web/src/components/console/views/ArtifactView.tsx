@@ -15,6 +15,7 @@ import { NotFound } from '@/components/console/NotFound'
 import { LoadingState } from '@/components/marks'
 import { Icon } from '@/components/ui'
 import { ArtifactViewer } from '@/components/console/artifact/ArtifactViewer'
+import { ArtifactEditHeaderButton } from '@/components/console/artifact/ArtifactEdit'
 import { useFollowLatest } from '@/components/console/artifact/useFollowLatest'
 import { readViewerPath, VIEWER_PATH_PARAM } from '@/lib/artifact-content/viewer-path'
 
@@ -131,6 +132,7 @@ export default function ArtifactView() {
         onPath={syncPath}
         updatedTo={follow.updatedTo}
         onDismissUpdated={follow.dismiss}
+        edit={<ArtifactEditHeaderButton artifact={artifact} revision={shown} />}
       />
     </div>
   )

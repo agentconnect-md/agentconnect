@@ -8688,6 +8688,34 @@
       "of": "派生自 <source>{title}</source>",
       "ofHidden": "派生自一个你无法打开的 Artifact"
     },
+    "edit": {
+      "edit": "让 Agent 修改",
+      "fork": "派生",
+      "prompt": "更新 Artifact `{id}`（最新修订版本 r{revision}）：",
+      "agentMissing": "你现在无法使用这个 Agent。请稍后再试。",
+      "forkDialog": {
+        "title": "派生“{title}”？",
+        "older": "旧的修订版本无法修改，因此将派生修订版本 {number}：生成一个归你所有、仅你可见的副本。",
+        "agent-deleted": "创建这个 Artifact 的 Agent 已被删除，因此无法修改。将派生修订版本 {number}：生成一个归你所有、仅你可见的副本。",
+        "agent-unavailable": "你无法使用创建这个 Artifact 的 Agent，因此无法修改它。将派生修订版本 {number}：生成一个归你所有、仅你可见的副本。",
+        "no-change": "你无法修改这个 Artifact，因此将派生修订版本 {number}：生成一个归你所有、仅你可见的副本。",
+        "opensWith": "副本会在与 {agent} 的新对话旁打开。",
+        "opensBeside": "副本会在与其 Agent 的新对话旁打开。",
+        "pick": "选择一个 Agent 来处理派生的副本",
+        "noAgents": "你没有可用于处理副本的 Agent。",
+        "forking": "正在派生…"
+      },
+      "errors": {
+        "agentRequired": "你无法使用这个 Artifact 的 Agent。请选择一个 Agent 来处理副本。",
+        "agentInvalid": "你无法使用这个 Agent。请选择其他 Agent。",
+        "changed": "这个 Artifact 刚刚发生了变化。请关闭后重试。",
+        "sourceGone": "在副本完成之前，这个 Artifact 或这个修订版本已被删除。",
+        "notFound": "这个修订版本已无法派生。",
+        "orgLimit": "你的组织已用完 Artifact 存储空间。请删除不再需要的 Artifact 后重试。",
+        "copyFailed": "复制 Artifact 的文件失败。请重试。",
+        "failed": "无法生成副本。请重试。"
+      }
+    },
     "sharePage": {
       "metadataTitle": "分享的 Artifact",
       "ugcBanner": "由 {organization} 分享。其内容由该组织的用户及其 Agent 创建，而非本站。请勿在其中输入密码或其他敏感信息。",
