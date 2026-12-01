@@ -6,10 +6,15 @@
 
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
+import { SWRConfig } from 'swr'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Agent, Session } from '@/lib/data'
 
-const wire = vi.hoisted(() => ({ messages: [] as unknown[] }))
+const wire = vi.hoisted(() => ({
+  messages: [] as unknown[],
+  /** The session details the Control Plane answers by id; a session without one reads as no detail. */
+  details: {} as Record<string, unknown>
+}))
 const live = vi.hoisted(() => ({ steps: [] as unknown[], answered: [] as unknown[] }))
 
 vi.mock('next/navigation', () => ({
@@ -35,7 +40,9 @@ vi.mock('@/lib/api', async (importOriginal) => {
   return {
     ...actual,
     fetchSessionMessages: vi.fn(() => Promise.resolve({ messages: wire.messages, nextCursor: null })),
-    fetchSessionDetail: vi.fn(() => Promise.reject(new Error('no detail'))),
+    fetchSessionDetail: vi.fn((id: string) =>
+      wire.details[id] ? Promise.resolve(wire.details[id]) : Promise.reject(new Error('no detail'))
+    ),
     // The card shows what its row carries when the request itself cannot be read.
     fetchCapabilityRequest: vi.fn(() => Promise.reject(new Error('no request'))),
     fetchMySessionIdentity: vi.fn(() => Promise.reject(new Error('no identity'))),
@@ -205,6 +212,7 @@ beforeEach(() => {
   // Every test asks the same request id, whose answer in progress the card would otherwise keep.
   forgetKeptAnswers()
   wire.messages = []
+  wire.details = {}
   live.steps = [CARD]
   live.answered = []
   window.matchMedia = ((query: string) => ({
@@ -925,6 +933,77 @@ describe('the agent’s elicitation card on the session page', () => {
 // URL mode (#1794 gap 4). Credentials, OAuth and payment take this seam precisely so the page
 // never reaches the model, the card, or the Control Plane — so what is asserted here is as much
 // about what the console does NOT do as about what it renders.
+describe('a webchat coordinator’s task asking on its own page', () => {
+  const detail = (id: string, more: Record<string, unknown>) => ({
+    id,
+    parentSession: null,
+    siblingSessions: [],
+    childSessions: [],
+    agentId: 'agent-1',
+    agentName: 'Ops bot',
+    platform: 'webchat',
+    channel: 'conv-1',
+    title: 'Upgrade the node',
+    status: 'idle',
+    lastActivityAt: '2026-10-01T00:00:00.000Z',
+    usage: null,
+    triggeredBy: 'sam',
+    daemonId: 'daemon-1',
+    ...more
+  })
+  const coordinator = { id: 'coordinator-1', agentId: 'agent-1', platform: 'webchat', title: 'Ship api 1.5' }
+  // Its own cache, so the details read here are not what a later test's page finds.
+  const renderTaskPage = async () => {
+    await act(async () => {
+      root?.render(
+        <SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}>
+          <SessionDetailView />
+        </SWRConfig>
+      )
+    })
+    for (let i = 0; i < 6; i++) await act(async () => await Promise.resolve())
+  }
+
+  // The card waits in the coordinator's conversation, while the page's composer continues the task by its session.
+  it('answers on its coordinator’s conversation, as the thread panel does', async () => {
+    wire.details = {
+      'session-1': detail('session-1', {
+        thread: '6f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4b',
+        task: true,
+        parentSession: coordinator,
+        canContinue: true,
+        continuationUnavailableReason: null
+      }),
+      'coordinator-1': detail('coordinator-1', { thread: 'append:coordinator-1700000000000', ownsConversation: true })
+    }
+    await renderTaskPage()
+
+    expect(buttonNamed('develop')?.disabled).toBe(false)
+    await act(async () => {
+      buttonNamed('develop')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    expect(live.answered).toEqual([['coordinator-1', 'agent-1', 'elicit-1', 'develop', 'conv-1']])
+  })
+
+  it('leaves the card inert for a reader who does not own that conversation', async () => {
+    wire.details = {
+      'session-1': detail('session-1', {
+        thread: '6f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4b',
+        task: true,
+        parentSession: coordinator,
+        canContinue: true,
+        continuationUnavailableReason: null
+      }),
+      'coordinator-1': detail('coordinator-1', { thread: 'append:coordinator-1700000000000', ownsConversation: false })
+    }
+    await renderTaskPage()
+
+    expect(text()).toContain('Which branch should I cut from?')
+    expect(buttonNamed('develop')?.disabled).toBe(true)
+    expect(live.answered).toEqual([])
+  })
+})
+
 describe('the agent’s URL-mode consent card', () => {
   const URL_CARD = {
     ...CARD,
