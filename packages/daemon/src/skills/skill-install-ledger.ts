@@ -3,6 +3,7 @@ import { constants as fsConstants, promises as fsp, type BigIntStats } from 'nod
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { under } from '../fs/contained-path.js'
+import { makeLogger } from '../log.js'
 import { inspectLocalSkillSource } from './skill-source-snapshot.js'
 import {
   MAX_SKILL_BUNDLES,
@@ -28,6 +29,7 @@ const MAX_LAYOUT_SEGMENTS = 8
 const SAFE_LAYOUT_SEGMENT = /^\.?[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9_-])?$/
 const SAFE_BUNDLE = /^[A-Za-z0-9](?:[A-Za-z0-9._-]{0,126}[A-Za-z0-9_-])?$/
 const RESERVED_FIRST = new Set(['.git', '.agentconnect'])
+const mutationLog = makeLogger('info')
 const SAFE_OPERATION = /^[a-f0-9-]{36}$/
 const SAFE_QUARANTINE = /^\.agentconnect-skill-(?:new|old|trash)-[a-f0-9-]{36}$/
 const CONTROL_RE = /[\u0000-\u001f\u007f-\u009f]/
@@ -806,7 +808,7 @@ async function mutate(
   try {
     return await runSkillWorkspaceMutation(spec, readRoots, signal)
   } catch (error) {
-    throw safety('confined skill workspace mutation was refused', error)
+    throw refusedMutation(error)
   }
 }
 
@@ -832,7 +834,7 @@ async function mutateAll(
     try {
       results.push(...(await runSkillWorkspaceMutations(batch, readRoots, signal)))
     } catch (error) {
-      throw safety('confined skill workspace mutation was refused', error)
+      throw refusedMutation(error)
     }
     batch = []
     bytes = 0
@@ -1576,6 +1578,26 @@ async function assertWorkspaceIdentity(
   ) {
     throw safety('skill workspace incarnation changed')
   }
+}
+
+// The full chain names host paths, so it goes to the daemon log; the error a chat shows carries only the errno.
+function refusedMutation(error: unknown): SkillLedgerSafetyError {
+  mutationLog.warn(`skill workspace mutation refused: ${messageChain(error)}`)
+  const code = errnoCode(error)
+  return safety(`confined skill workspace mutation was refused${code ? ` (${code})` : ''}`, error)
+}
+
+/** The first errno code down a cause chain, read from the error or from the helper's quoted message. */
+function errnoCode(error: unknown): string | undefined {
+  const seen = new Set<unknown>()
+  for (let current = error; current instanceof Error && !seen.has(current); current = current.cause) {
+    seen.add(current)
+    const code = (current as NodeJS.ErrnoException).code
+    if (typeof code === 'string' && /^E[A-Z0-9]+$/.test(code)) return code
+    const quoted = /\b(E[A-Z0-9]{2,}): /.exec(current.message)?.[1]
+    if (quoted) return quoted
+  }
+  return undefined
 }
 
 function safety(message: string, cause?: unknown): SkillLedgerSafetyError {

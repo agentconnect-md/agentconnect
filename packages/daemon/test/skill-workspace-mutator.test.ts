@@ -1,11 +1,12 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { lstat, mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises'
+import { lstat, mkdir, mkdtemp, realpath, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { canonicalSkillMutationRoot, runSkillWorkspaceMutation } from '../src/skills/skill-workspace-mutator.js'
 import { withSkillMutationHelperLease } from '../src/skills/skill-workspace-lock-lease.js'
 import { treeDigest } from '../src/skills/skill-install-ledger.js'
+import { removeTree } from './tree-support.js'
 
 // The start gate only exists inside the sandbox wrapper; pin the ungated launch so every host runs the race.
 vi.mock('../src/skills/offline-sandbox.js', async (importOriginal) => ({
@@ -29,7 +30,7 @@ function blockEventLoop(ms: number): void {
 }
 
 afterEach(async () => {
-  await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })))
+  await Promise.all(roots.splice(0).map((root) => removeTree(root)))
 })
 
 describe('canonicalSkillMutationRoot', () => {
