@@ -1534,6 +1534,7 @@ export default function BillingView() {
                   role={myRole}
                   onChangePlan={openChangePlan}
                   needsCard={acct.planNeedsCard === true}
+                  onAddCard={() => setCardDialog(true)}
                   onCancelScheduled={async () => {
                     await revokeBillingScheduledChange(orgId)
                     await Promise.all([plan.subscription.mutate(), catalog.mutate(), account.mutate()])
@@ -1631,6 +1632,7 @@ export default function BillingView() {
               promoAvailable={acct.cardPromoAvailable === true}
               replacing={acct.card != null}
               onPlan={acct.cardUsedByPlan === true}
+              planNeedsCard={acct.planNeedsCard === true}
               onClose={() => setCardDialog(false)}
             />
           )}

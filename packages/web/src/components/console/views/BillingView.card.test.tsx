@@ -164,16 +164,37 @@ describe('payment method card', () => {
       cardRemovable: true
     }
     mocks.removeCard.mockResolvedValue()
-    const confirm = vi.fn(() => false)
-    window.confirm = confirm
+    // The console's own dialog, never the browser's: a native confirm here would throw.
+    window.confirm = () => {
+      throw new Error('native confirm')
+    }
+    const inDialog = (label: string) =>
+      Array.from(document.querySelectorAll('[role="dialog"] button')).find((b) => b.textContent?.trim() === label) as
+        HTMLButtonElement | undefined
     await render()
     expect(host.querySelector('[data-card-plan-note]')).toBeNull()
     await act(async () => button('Remove')!.click())
+    expect(document.querySelector('[role="dialog"]')?.textContent).toContain('Remove this card?')
+    expect(document.querySelector('[role="dialog"]')?.textContent).toContain(
+      'add a card again before you can keep the plan'
+    )
+    await act(async () => inDialog('Cancel')!.click())
+    expect(document.querySelector('[role="dialog"]')).toBeNull()
     expect(mocks.removeCard).not.toHaveBeenCalled()
-    confirm.mockReturnValue(true)
     await act(async () => button('Remove')!.click())
+    await act(async () => inDialog('Remove')!.click())
     expect(mocks.removeCard).toHaveBeenCalledTimes(1)
+    expect(document.querySelector('[role="dialog"]')).toBeNull()
     Reflect.deleteProperty(window, 'confirm')
+  })
+
+  it('removes a card no plan uses at once, with nothing to confirm', async () => {
+    mocks.account = { ...mocks.account, card: CARD, cardPromoAvailable: false }
+    mocks.removeCard.mockResolvedValue()
+    await render()
+    await act(async () => button('Remove')!.click())
+    expect(document.querySelector('[role="dialog"]')).toBeNull()
+    expect(mocks.removeCard).toHaveBeenCalledTimes(1)
   })
 
   it('lets a later account read unlock a card a refusal had locked', async () => {
