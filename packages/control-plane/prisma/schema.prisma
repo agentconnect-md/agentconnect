@@ -2511,6 +2511,8 @@ model HookRun {
   status                    CronRunStatus      @default(running)
   durationMs                Float?             @db.DoublePrecision
   sessionId                 String? // Console session id when the delivery has one
+  anchorChannel             String? // #3674: the target thread the turn ran in, for the caller's read
+  anchorThread              String?
   reason                    String? // short failure text: daemon_offline / dispatch_timeout / orphaned / turn failure
   // Durable, metadata-only GitHub redelivery schedule. These fields are used
   // only for delivery-stage failures that are explicitly classified as safe

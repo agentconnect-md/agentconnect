@@ -182,6 +182,8 @@ function toRunRecord(r: HookRun): HookRunRecord {
     durationMs: r.durationMs,
     sessionId: r.sessionId,
     reason: r.reason,
+    anchorChannel: r.anchorChannel,
+    anchorThread: r.anchorThread,
     redeliveryAttempts: r.redeliveryAttempts,
     redeliveryLastRequestedAt: r.redeliveryLastRequestedAt,
     redeliveryNextAttemptAt: r.redeliveryNextAttemptAt
@@ -1847,6 +1849,7 @@ export class PgHookRepo implements HookRepo {
             durationMs: r.durationMs ?? null,
             sessionId: r.sessionId ?? null,
             reason: r.reason ?? null,
+            ...(r.anchor ? { anchorChannel: r.anchor.channel, anchorThread: r.anchor.thread } : {}),
             ...(r.publishedComment
               ? {
                   publishedCommentKind: r.publishedComment.kind,
@@ -1994,6 +1997,7 @@ export class PgHookRepo implements HookRepo {
               durationMs: r.durationMs ?? null,
               sessionId: r.sessionId ?? null,
               reason: r.reason ?? null,
+              ...(r.anchor ? { anchorChannel: r.anchor.channel, anchorThread: r.anchor.thread } : {}),
               ...(r.publishedComment
                 ? {
                     publishedCommentKind: r.publishedComment.kind,
@@ -2098,6 +2102,7 @@ export class PgHookRepo implements HookRepo {
             durationMs: r.durationMs ?? null,
             sessionId: r.sessionId ?? run.sessionId,
             reason: r.reason ?? null,
+            ...(r.anchor ? { anchorChannel: r.anchor.channel, anchorThread: r.anchor.thread } : {}),
             ...(r.publishedComment
               ? {
                   publishedCommentKind: r.publishedComment.kind,

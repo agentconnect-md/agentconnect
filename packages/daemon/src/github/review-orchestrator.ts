@@ -168,7 +168,9 @@ export interface GithubReviewHost {
     target: { channel?: string; integrationId?: string } | undefined,
     anchorText: string,
     label: string,
-    safetyReviewLane?: string
+    safetyReviewLane?: string,
+    /** A thread inside the target to continue instead of posting a new anchor (#3674). */
+    existingThread?: string
   ): Promise<AnchorTriggerResult>
   dispatch(
     agentId: string,
@@ -375,16 +377,23 @@ export class GithubReviewOrchestrator {
     const githubReply = codeHostReplyTarget(msg)
     if (githubReply) hookContext.githubReply = githubReply
     const reviewLane = reviewSubjectLane(hookContext, hookCoordinates(msg.agentId, nmsg, msg.target?.integrationId))
+    // A thread is honored only inside a target: the relay refuses one without, and a code-host fire never carries one.
+    const existingThread = msg.target?.channel !== undefined ? msg.targetThread : undefined
     const anchor = await this.host.anchorTrigger(
       msg.agentId,
       nmsg,
       msg.target,
       hookAnchorText(msg),
       `hook "${msg.hookId}"`,
-      reviewLane
+      reviewLane,
+      existingThread
     )
     const anchored = anchor.message
     if (!anchored) return { accepted: false, reason: anchor.postAttempted ? 'anchor_side_effect' : 'dropped' }
+    // Where the turn runs, for the caller's later read: the named thread, or the anchor actually posted
+    // (a failed anchor post leaves no transcript cursor and reports nothing).
+    if (msg.target?.channel !== undefined && anchored.thread && (existingThread !== undefined || anchored.transcriptTs))
+      hookContext.anchor = { channel: anchored.channel, thread: anchored.thread }
     // The assembled prompt rides beside the short form: a host whose delivery was supplemented (§8) batches that, not the summary.
     const batch = openReviewBatch(
       hookContext,

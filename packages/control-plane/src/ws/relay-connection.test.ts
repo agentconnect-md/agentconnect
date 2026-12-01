@@ -123,6 +123,7 @@ function build(
     onBotCredentialCheck?: ConstructorParameters<typeof RelayConnection>[1]['onBotCredentialCheck']
     /** `null` builds a CP without the tenant handler. */
     onBotTenant?: ConstructorParameters<typeof RelayConnection>[1]['onBotTenant'] | null
+    hookRunLookup?: ConstructorParameters<typeof RelayConnection>[1]['hookRunLookup']
     onComputerMediaUsage?: ConstructorParameters<typeof RelayConnection>[1]['onComputerMediaUsage']
     clock?: Clock
     log?: ConstructorParameters<typeof RelayConnection>[1]['log']
@@ -189,6 +190,7 @@ function build(
     onThreadAssign,
     onThreadParticipant,
     threadLookup: vi.fn(async (m) => ({ ...m, target: null, participants: [] })),
+    ...(over.hookRunLookup ? { hookRunLookup: over.hookRunLookup } : {}),
     onGithubInstallation: vi.fn(async () => {}),
     onPullRequestFeedback,
     onCodeHostFeedback: over.onCodeHostFeedback,
@@ -806,6 +808,38 @@ describe('RelayConnection FSM', () => {
     await Promise.resolve()
     expect(failing.transport.lastRep('rc/bot-tenant/ok')).toBeUndefined()
     expect(failing.transport.lastRep('error')!.payload).toMatchObject({ code: 'INTERNAL', retryable: true })
+  })
+
+  it("rc/hook-run-lookup in READY answers a webhook caller's read of one delivery (#3674)", async () => {
+    const req = { hookId: '33333333-3333-4333-8333-333333333333', deliveryKey: 'lead-42-reply-7' }
+    const hookRunLookup = vi.fn(async () => ({
+      ...req,
+      run: { status: 'success' as const, anchor: { channel: 'C1', thread: '1720000000.000100' } }
+    }))
+    const { transport } = build({ hookRunLookup })
+    await toReady(transport)
+    transport.feed('rc/hook-run-lookup', req)
+    await Promise.resolve()
+    expect(hookRunLookup).toHaveBeenCalledWith(req)
+    expect(transport.lastRep('rc/hook-run-lookup/ok')!.payload).toEqual({
+      ...req,
+      run: { status: 'success', anchor: { channel: 'C1', thread: '1720000000.000100' } }
+    })
+  })
+
+  it('rc/hook-run-lookup answers a retryable error on a store failure', async () => {
+    const req = { hookId: '33333333-3333-4333-8333-333333333333', deliveryKey: 'd-1' }
+    const { transport } = build({
+      hookRunLookup: vi.fn(async () => {
+        throw new Error('db down')
+      })
+    })
+    await toReady(transport)
+    transport.feed('rc/hook-run-lookup', req)
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(transport.lastRep('rc/hook-run-lookup/ok')).toBeUndefined()
+    expect(transport.lastRep('error')!.payload).toMatchObject({ code: 'INTERNAL', retryable: true })
   })
 
   it('rc/bot-credential-check in READY reaches its handler with the reporting relay and is acknowledged', async () => {

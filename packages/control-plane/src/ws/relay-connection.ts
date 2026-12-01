@@ -39,6 +39,8 @@ import type {
   RcThreadAssign,
   RcThreadParticipant,
   RcThreadLookup,
+  RcHookRunLookup,
+  RcHookRunLookupOk,
   RcThreadLookupOk,
   RcVerify,
   RcVerifyResult,
@@ -133,6 +135,9 @@ export interface RelayConnDeps {
    *  binding. May throw on a transient store error → the handler answers a retryable
    *  error REP without closing the shared relay link. */
   threadLookup: (m: RcThreadLookup) => Promise<RcThreadLookupOk>
+  /** Answer a relay `rc/hook-run-lookup`: a webhook caller's read of one delivery (#3674).
+   *  May throw on a transient store error → a retryable error REP. Absent ⇒ the CP does not offer it. */
+  hookRunLookup?: (m: RcHookRunLookup) => Promise<RcHookRunLookupOk>
   /** Apply a relay `rc/github-installation` doorbell poke (webhook-triggers
    *  decision 11). Fire-and-forget; store/GitHub errors must not close the link. */
   onGithubInstallation: (m: RcGithubInstallation) => Promise<void>
@@ -269,6 +274,9 @@ export class RelayConnection implements RelayChannel {
         case 'rc/thread-lookup':
           await this.handleThreadLookup(frame, frame.payload)
           return
+        case 'rc/hook-run-lookup':
+          await this.handleHookRunLookup(frame, frame.payload)
+          return
         case 'rc/github-installation':
           await this.handleGithubInstallation(frame.payload)
           return
@@ -331,6 +339,7 @@ export class RelayConnection implements RelayChannel {
           type === 'rc/thread-assign' ||
           type === 'rc/thread-participant' ||
           type === 'rc/thread-lookup' ||
+          (type === 'rc/hook-run-lookup' && this.deps.hookRunLookup !== undefined) ||
           type === 'rc/github-installation' ||
           type === 'rc/codehost-delivery' ||
           (type === 'rc/computer-media-usage' && this.deps.onComputerMediaUsage !== undefined) ||
@@ -517,6 +526,20 @@ export class RelayConnection implements RelayChannel {
       return
     }
     this.reply(frame, 'rc/thread-lookup/ok', result)
+  }
+
+  private async handleHookRunLookup(frame: RelayCpFrame, req: RcHookRunLookup): Promise<void> {
+    const lookup = this.deps.hookRunLookup
+    if (!lookup) return
+    let result: RcHookRunLookupOk
+    try {
+      result = await lookup(req)
+    } catch {
+      // Like handleThreadLookup: a store blip answers a retryable error and keeps the shared link.
+      this.sendError(frame.id, 'INTERNAL', 'hook run lookup failed', true)
+      return
+    }
+    this.reply(frame, 'rc/hook-run-lookup/ok', result)
   }
 
   private async handleVerify(frame: RelayCpFrame, req: RcVerify): Promise<void> {

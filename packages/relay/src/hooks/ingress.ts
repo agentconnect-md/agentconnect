@@ -39,11 +39,14 @@ import {
   RD_CODEHOST_RELEASE_V1,
   RD_HOOK_NOTICE_V1,
   RD_HOOK_INSTRUCTIONS_V1,
+  RD_HOOK_TARGET_THREAD_V1,
   type CodeHostHookMetadata,
   type CodeHostHookRule,
   type CodeHostProvider,
   type GithubHookMetadata,
   type RcHookAssign,
+  type RcHookRunLookup,
+  type RcHookRunLookupOk,
   type RcRunReport,
   type RdHookNotice,
   type RdMsgHook
@@ -80,7 +83,12 @@ export interface HookIngressDeps {
   limiter: HookRateLimiter
   clock: Clock
   log: Logger
+  /** Ask the CP for one delivery's run (#3674). Absent ⇒ the delivery read answers 404. */
+  lookupRun?: (m: RcHookRunLookup) => Promise<RcHookRunLookupOk>
 }
+
+/** Longest delivery key and thread a caller may send; the protocol bounds both the same way. */
+const HOOK_KEY_MAX = 200
 
 /** Relay-authored maintenance commands (§12): an older daemon would run them as model prompts. */
 function requiresGithubThreadWorktreeCleanup(event: string | undefined, github: GithubHookMetadata): boolean {
@@ -321,7 +329,9 @@ export async function dispatchHookFire(
         // very actor it was refused as. Host-neutral, because the post is.
         ...(dispatchMsg.notice !== undefined ? [RD_HOOK_NOTICE_V1] : []),
         // A daemon without it would ignore the instructions and run the payload as the instruction.
-        ...(dispatchMsg.instructions !== undefined ? [RD_HOOK_INSTRUCTIONS_V1] : [])
+        ...(dispatchMsg.instructions !== undefined ? [RD_HOOK_INSTRUCTIONS_V1] : []),
+        // A daemon without it would ignore the thread and open a new anchor post instead.
+        ...(dispatchMsg.targetThread !== undefined ? [RD_HOOK_TARGET_THREAD_V1] : [])
       ]
       if (required.some((feature) => !conn.supports(feature))) {
         deps.report({ ...base, status: 'failed', reason: 'rejected:unsupported' })
@@ -410,6 +420,22 @@ export function registerHookIngress(app: FastifyInstance, deps: HookIngressDeps)
             ? headerSubject
             : undefined
 
+        // #3674: a thread inside the hook's target channel. The caller never picks the channel, so a
+        // hook with no target has no thread to continue and refuses one rather than run it elsewhere.
+        const headerThread = req.headers['x-ac-thread']
+        let targetThread: string | undefined
+        if (headerThread !== undefined) {
+          if (typeof headerThread !== 'string' || headerThread.length === 0 || headerThread.length > HOOK_KEY_MAX)
+            return reply.code(400).send({ error: 'Bad Request', message: 'invalid X-AC-Thread', statusCode: 400 })
+          if (!rule.target?.channel)
+            return reply.code(400).send({
+              error: 'Bad Request',
+              message: 'X-AC-Thread needs a hook with a target channel',
+              statusCode: 400
+            })
+          targetThread = headerThread
+        }
+
         const text = raw.toString('utf8')
         const truncated = text.length > HOOK_BODY_EXCERPT_MAX
         const msg: RdMsgHook = {
@@ -427,13 +453,52 @@ export function registerHookIngress(app: FastifyInstance, deps: HookIngressDeps)
             truncated
           },
           ...(rule.webhook.instructions !== undefined ? { instructions: rule.webhook.instructions } : {}),
-          ...(rule.target ? { target: rule.target } : {})
+          ...(rule.target ? { target: rule.target } : {}),
+          ...(targetThread !== undefined ? { targetThread } : {})
         }
 
         // 202 now; the delivery verdict travels out-of-band (rc/run-report).
         void dispatchHookFire(deps, rule, msg)
         deps.log.info(`hook ingress: queued ${rule.hookId}:${deliveryKey}`)
         return reply.code(202).send({ deliveryKey })
+      }
+    )
+
+    // #3674: the caller's read of one delivery — its status and, once the daemon reported it, the
+    // target thread its turn ran in, so a later delivery can name that thread. Same capability URL,
+    // same uniform 404 for an unknown token, a failed signature (over the delivery key: a GET has no
+    // body) and a delivery the CP has no run for (yet). Its own rate key: polling never spends deliveries.
+    scope.get<{ Params: { token: string; deliveryKey: string } }>(
+      '/webhooks/in/:token/deliveries/:deliveryKey',
+      async (req, reply) => {
+        const rule = deps.table.getByToken(req.params.token)
+        if (!rule || rule.kind !== 'webhook' || !rule.webhook || !deps.lookupRun) return notFound(reply)
+        const { deliveryKey } = req.params
+        if (deliveryKey.length === 0 || deliveryKey.length > HOOK_KEY_MAX) return notFound(reply)
+        if (
+          rule.webhook.hmacSecret &&
+          !verifySha256Header(
+            rule.webhook.hmacSecret,
+            Buffer.from(deliveryKey, 'utf8'),
+            req.headers['x-ac-signature'] as string
+          )
+        )
+          return notFound(reply)
+        if (!deps.limiter.allow(`read:${rule.hookId}`)) {
+          return reply.code(429).send({ error: 'Too Many Requests', statusCode: 429 })
+        }
+        let found: RcHookRunLookupOk
+        try {
+          found = await deps.lookupRun({ hookId: rule.hookId, deliveryKey })
+        } catch {
+          return reply.code(503).send({ error: 'Service Unavailable', statusCode: 503 })
+        }
+        if (!found.run) return notFound(reply)
+        return reply.code(200).send({
+          deliveryKey,
+          status: found.run.status,
+          ...(found.run.anchor ? { anchor: found.run.anchor } : {})
+        })
       }
     )
   })

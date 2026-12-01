@@ -477,6 +477,13 @@ export const HOOK_REPORT_REASON_NOTICE_ALREADY_POSTED = 'notice_already_posted' 
  * still overwrite `orphaned`). The daemon retains a metadata-only outbox entry
  * until ACK. Keyed by `(hookId, deliveryKey)`.
  */
+/** Where a delivery's turn ran in its target: the anchor post's thread, or the thread the delivery named. No body crosses. */
+export const HookAnchor = z.object({
+  channel: z.string().min(1).max(200),
+  thread: z.string().min(1).max(200)
+})
+export type HookAnchor = z.infer<typeof HookAnchor>
+
 export const HookReport = z
   .object({
     hookId: z.string().uuid(),
@@ -502,7 +509,9 @@ export const HookReport = z
     // Exact public fallback location. The comment body remains daemon-owned.
     publishedComment: GithubPublishedComment.optional(),
     // Provider-neutral counterpart (one of the two, never both).
-    publishedOutput: PublishedHookOutput.optional()
+    publishedOutput: PublishedHookOutput.optional(),
+    // The target thread the turn ran in, so a caller can name it on a later delivery (#3674).
+    anchor: HookAnchor.optional()
   })
   .superRefine((report, ctx) => {
     if ((report.reviewAttemptId === undefined) !== (report.reviewResult === undefined)) {

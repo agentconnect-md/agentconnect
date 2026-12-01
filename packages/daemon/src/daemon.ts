@@ -20180,8 +20180,8 @@ export class Daemon {
         (await this.workspaces.sessionAdditionalRoots(agent, request)).length > 0,
       warmHostFor: (agentId) =>
         this.readyHosts.has(agentHostKey(agentId)) ? this.hosts.get(agentHostKey(agentId)) : undefined,
-      anchorTrigger: (agentId, msg, target, anchorText, label, safetyReviewLane) =>
-        this.anchorTrigger(agentId, msg, target, anchorText, label, safetyReviewLane),
+      anchorTrigger: (agentId, msg, target, anchorText, label, safetyReviewLane, existingThread) =>
+        this.anchorTrigger(agentId, msg, target, anchorText, label, safetyReviewLane, existingThread),
       dispatch: (agentId, msg, integrationId, webchat, callMeta, opts, githubReply, hookContext) =>
         this.dispatch(agentId, msg, integrationId, webchat, callMeta, opts, githubReply, hookContext),
       activeGithubTurn: (key) => this.activeGithubTurnMeta.get(key),
@@ -22208,7 +22208,8 @@ export class Daemon {
       ...extra,
       ...(review ? { reviewAttemptId: review.attemptId, reviewResult: review.result } : {}),
       ...(hook.publishedComment ? { publishedComment: hook.publishedComment } : {}),
-      ...(hook.publishedOutput ? { publishedOutput: hook.publishedOutput } : {})
+      ...(hook.publishedOutput ? { publishedOutput: hook.publishedOutput } : {}),
+      ...(hook.anchor ? { anchor: hook.anchor } : {})
     }
   }
 
@@ -34426,11 +34427,42 @@ export class Daemon {
     target: { channel?: string; integrationId?: string } | undefined,
     anchorText: string,
     label: string,
-    safetyReviewLane?: string
+    safetyReviewLane?: string,
+    existingThread?: string
   ): Promise<AnchorTriggerResult> {
     // A fire joins the session a person's message here would, so it keys under the same scope ingress gives that message.
     if (target?.integrationId !== undefined)
       msg.transportScope ??= this.transportScopeForIntegrationIds([target.integrationId])
+    // A fire naming a thread in its target continues that thread (#3674): it takes the thread's own
+    // coordinates BEFORE keySession, so append-mode rooms and task-held threads resolve exactly as a
+    // person's reply there would, and it posts no anchor. The gates below still apply.
+    const continuing = existingThread !== undefined && target?.channel !== undefined
+    let continuingConn: ContractConnection | undefined
+    if (continuing) {
+      const integrationId = target.integrationId ?? this.agents.get(agentId)?.integrations[0]?.id
+      continuingConn = integrationId === undefined ? undefined : this.gatewayForIntegration(integrationId)
+      if (!continuingConn) {
+        this.log.warn(`${label}: agent "${agentId}" has no live platform connection — cannot continue the named thread`)
+        return { message: null, postAttempted: false, notStarted: { status: 'failed', reason: 'no_connection' } }
+      }
+      const isDmTarget =
+        (
+          await (continuingConn as { getChannelInfo?: (ch: string) => Promise<{ isIm?: boolean } | undefined> })
+            .getChannelInfo?.(target.channel!)
+            .catch(() => undefined)
+        )?.isIm ?? msg.isDm
+      const threadUrl = sessionThreadUrlFor(
+        { ...msg, channel: target.channel!, thread: existingThread },
+        continuingConn as { workspaceUrl?: string }
+      )
+      msg = {
+        ...msg,
+        channel: target.channel!,
+        thread: existingThread,
+        ...(isDmTarget ? { isDm: true } : {}),
+        ...(threadUrl ? { threadUrl } : {})
+      }
+    }
     await this.keySession(agentId, target?.integrationId, msg)
     const key = sessionKey(msg.platform, sessionChannelOf(msg), sessionThreadOf(msg), agentId, msg.transportScope)
     // Gate BEFORE the anchor side effect. Cron scheduling remains registered while an
@@ -34450,6 +34482,16 @@ export class Daemon {
       return { message: null, postAttempted: false, notStarted: { status: 'skipped', reason: gate } }
     }
     let postAttempted = false
+    if (continuing) {
+      // The reply is still a post no event in that thread triggered, so the place is confirmed first, as for an anchor.
+      try {
+        await this.placeConfirmedInternal(agentId, target.integrationId, target.channel!, { dm: msg.isDm === true })
+      } catch (err) {
+        this.log.warn(`${label}: could not confirm ${target.channel} (${formatErr(err)}) — session not started`)
+        return { message: null, postAttempted, notStarted: { status: 'failed', reason: 'place_not_confirmed' } }
+      }
+      return { message: msg, postAttempted }
+    }
     if (target?.channel) {
       // The send tool's gateway, so a platform that posts outside a turn but has no reply surface here (Google Chat) is anchored too.
       const anchorIntegrationId = target.integrationId ?? this.agents.get(agentId)?.integrations[0]?.id

@@ -3913,6 +3913,9 @@ export interface HookRunRecord {
   durationMs: number | null
   sessionId: string | null
   reason: string | null
+  /** Where the turn ran in the hook's target (#3674); null until reported. */
+  anchorChannel: string | null
+  anchorThread: string | null
   redeliveryAttempts: number
   redeliveryLastRequestedAt: Date | null
   redeliveryNextAttemptAt: Date | null
@@ -4068,6 +4071,8 @@ export interface HookReportInput {
   verdict?: HookReviewVerdict
   reviewCommitId?: string
   publishedComment?: GithubPublishedComment
+  /** The target thread the turn ran in (#3674), read back by the webhook caller. */
+  anchor?: { channel: string; thread: string }
   /** Optional reporter convergence folded into the same transaction as the
    *  terminal HookRun update; applied only through the bound generation CAS. */
   projectionDesiredState?: string

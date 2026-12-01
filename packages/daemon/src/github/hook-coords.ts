@@ -18,6 +18,7 @@ import {
   type HookContext,
   type HookReport,
   type HookReviewResult,
+  type HookAnchor,
   type RdMsgHook
 } from '@agentconnect.md/protocol'
 import type { GithubReviewEffect, GithubReviewEvent, GithubReviewTarget, GithubReviewVerdict } from './review.js'
@@ -159,6 +160,8 @@ export interface HookDispatchContext {
   codeReview?: CodeReviewAttempt
   /** Its twin for an absent note — persisted WITH settlement so a replay cannot report success (§14.1). */
   notePublishFailure?: NotePublishFailure
+  /** The target thread the turn ran in (#3674): reported on hook/report so the caller can read it back. */
+  anchor?: HookAnchor
 }
 
 /**

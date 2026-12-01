@@ -310,7 +310,8 @@ async function main(): Promise<void> {
     report: (r) => client.emitRunReport(r),
     limiter,
     clock: systemClock,
-    log
+    log,
+    lookupRun: (m) => client.lookupHookRun(m)
   })
 
   // Live Issue/PR actor checks cost at least two GitHub calls. Keep their

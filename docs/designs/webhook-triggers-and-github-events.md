@@ -134,6 +134,7 @@ POST /webhooks/in/:token
 Content-Type: application/json
 X-AC-Delivery-Key: <caller-stable-id>        # optional (idempotency)
 X-AC-Session-Key: <caller-subject-id>        # optional (session affinity, perSubject mode)
+X-AC-Thread: <thread>                         # optional (continue a thread in the hook's target)
 X-AC-Signature: sha256=<hex>                 # required when HMAC is enabled
 ```
 
@@ -150,7 +151,8 @@ The relay:
 8. returns `202` with the delivery key.
 
 An unknown token and an invalid HMAC both return `404`, avoiding a token
-existence oracle. The route accepts JSON with a 128 KiB request limit. Payload
+existence oracle. An `X-AC-Thread` on a hook with no target channel, or one
+longer than 200 characters, returns `400`: the caller never picks the channel. The route accepts JSON with a 128 KiB request limit. Payload
 bodies are never logged.
 
 ### Message Semantics
@@ -194,6 +196,36 @@ The agent description remains standing context either way.
 
 An optional target integration and channel can anchor output using the same
 target model as scheduled triggers. Without a target, the turn is headless.
+
+### Continuing a Thread and Reading It Back
+
+A service often reacts to a conversation that already exists: a person and the
+agent discuss a record in a thread, and a later outside event about that record
+belongs in the same thread.
+
+- **Naming a thread.** A delivery to a hook with a target may carry
+  `X-AC-Thread`: a thread inside the target channel, as the daemon keys it (the
+  `thread` the read below returns; on Slack, the thread `ts`). The daemon posts
+  no anchor. It takes the thread's coordinates before `keySession`, so the turn
+  runs in the session a person's message in that thread would reach, append-mode
+  rooms and task-held threads included, and the reply lands in that thread. The
+  pause, drain and safety gates and the place confirmation apply as for an
+  anchor. In every other respect the delivery stays a hook trigger: the same
+  sender, dedup by delivery key, `HookRun` reporting and session
+  classification. Without the header a delivery opens a new anchor, as before.
+- **Reading a delivery back.** `GET /webhooks/in/:token/deliveries/:deliveryKey`
+  answers `{ deliveryKey, status, anchor? }`. `anchor` is `{ channel, thread }`:
+  the anchor post's thread, or the thread the delivery named. It appears once
+  the daemon's `hook/report` has recorded it, which is at turn completion; until
+  then the read answers `status: "running"` with no anchor. A caller that opened
+  a new thread stores `anchor.thread` and names it on later deliveries.
+  - The same capability token authenticates the read. With an HMAC secret,
+    `X-AC-Signature` signs the delivery key itself (a GET has no body).
+  - An unknown token, a failed signature, and a delivery the CP has no run row
+    for (unknown, or not yet reported `accepted`) all return `404`.
+  - Reads have their own rate bucket, so polling never spends delivery budget.
+  - `503` means the relay could not reach the CP; retry.
+  - The body is metadata only. No message text crosses the CP.
 
 ## GitHub Hooks
 
@@ -760,6 +792,11 @@ Informational Check projection and formal review details are defined in
 - `rc/hook-remove`: remove one rule.
 - `rc/snapshot-begin` / `rc/snapshot-end`: frame the full replay after registration.
 
+The relay asks the CP `rc/hook-run-lookup` `{ hookId, deliveryKey }` for a
+delivery read; the CP answers `rc/hook-run-lookup/ok` with the run's status and
+anchor, or `run: null`. A store error answers a retryable error and keeps the
+link; a CP without the handler does not admit the frame.
+
 A compiled rule includes:
 
 - hook, agent, and placed daemon identity;
@@ -786,8 +823,12 @@ The relay sends `rd/msg` with `source: "hook"`. It contains:
 - daemon deduplication key;
 - computed session key;
 - bounded context;
-- trusted, signature-verified GitHub revision metadata when applicable; and
-- the exact configuration/dispatch snapshot when available.
+- trusted, signature-verified GitHub revision metadata when applicable;
+- the exact configuration/dispatch snapshot when available; and
+- `targetThread` when a generic delivery named a thread in its target. The
+  relay sends it only to a daemon advertising `hook-target-thread-v1`; an older
+  daemon would ignore it and open a new anchor, so the run fails
+  `rejected:unsupported` instead.
 
 The daemon acknowledges message admission through `rd/ack`.
 
@@ -805,8 +846,9 @@ barrier.
 
 At turn completion, the daemon sends correlated `hook/report`. A metadata-only
 daemon outbox retains the report until the CP acknowledges it. The report
-closes the run with status, duration, session ID, and normalized review outcome
-when present.
+closes the run with status, duration, session ID, normalized review outcome
+when present, and `anchor` — the target thread the turn ran in — which the CP
+stores on the run (`anchorChannel`, `anchorThread`) for the delivery read.
 
 `HookRun` is unique on `(hookId, deliveryKey)`, so duplicate delivery reports
 and redeliveries converge on one record. A reaper marks stale running rows as
