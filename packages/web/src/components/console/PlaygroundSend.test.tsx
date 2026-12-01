@@ -43,6 +43,7 @@ vi.mock('@/lib/api', () => ({
 }))
 
 const { PlaygroundProvider, usePlayground } = await import('./PlaygroundProvider')
+const unsent = await import('@/lib/unsent-thread-replies')
 
 // The accepted path opens a socket; a stub that never settles keeps the test on
 // the synchronous return value instead of the streaming machinery.
@@ -3216,6 +3217,73 @@ describe('messages in a coordinator conversation’s threads (webchat-threads.md
     })
     expect(frames(socket).filter((frame) => frame.steer)).toEqual([])
     expect(getPgQueue('s1')).toMatchObject([{ text: 'and the notes?', thread: ROOT }])
+  })
+
+  describe('a queued thread message across a reload', () => {
+    const { takeUnsentThreadReplies } = unsent
+    beforeEach(() => sessionStorage.clear())
+    const reload = () => {
+      act(() => root.unmount())
+      root = createRoot(host)
+      act(() =>
+        root.render(
+          <PlaygroundProvider>
+            <Probe />
+          </PlaygroundProvider>
+        )
+      )
+    }
+    async function queueBehindATurn() {
+      const socket = await open(() => pgSend('s1', 'agent-1', 'plan the release', 'c1'))
+      const { turnId } = frames(socket).at(-1) as { turnId: string }
+      act(() => feed(socket, { type: 'ack', ack: { accepted: true, turnId, agentId: 'agent-1' } }))
+      act(() => {
+        pgSendThread('s1', 'agent-1', 'and the notes?', ROOT, 'c1')
+      })
+      expect(getPgQueue('s1')).toMatchObject([{ text: 'and the notes?', thread: ROOT }])
+      return { socket, turnId }
+    }
+    const sentInThread = (socket: ThreadSocket) =>
+      frames(socket).filter((frame) => frame.thread === ROOT && frame.text === 'and the notes?')
+
+    it('is handed back once by the next page, and the page that held it never offers it', async () => {
+      const { socket } = await queueBehindATurn()
+      // This page still holds it queued, so its own thread panel takes nothing.
+      expect(takeUnsentThreadReplies(ROOT)).toEqual([])
+      reload()
+      expect(getPgQueue('s1')).toEqual([])
+      expect(takeUnsentThreadReplies(ROOT)).toEqual(['and the notes?'])
+      expect(takeUnsentThreadReplies(ROOT)).toEqual([])
+      expect(sentInThread(socket)).toEqual([])
+    })
+
+    it('goes out exactly once when the turn ends, and a reload after that offers nothing', async () => {
+      const { socket, turnId } = await queueBehindATurn()
+      await act(async () => {
+        feed(socket, {
+          type: 'output',
+          output: {
+            turnId,
+            agentId: 'agent-1',
+            index: 0,
+            event: { kind: 'tool_call', toolCallId: 'tc-1', title: 'Plan' }
+          }
+        })
+        feed(socket, { type: 'done', done: { turnId, agentId: 'agent-1', lastIndex: 0 } })
+      })
+      expect(getPgQueue('s1')).toEqual([])
+      expect(sentInThread(socket)).toHaveLength(1)
+      reload()
+      expect(takeUnsentThreadReplies(ROOT)).toEqual([])
+    })
+
+    it('is forgotten when cancelled', async () => {
+      await queueBehindATurn()
+      act(() => pgCancelQueued('s1', getPgQueue('s1')[0]!.queueId))
+      reload()
+      expect(takeUnsentThreadReplies(ROOT)).toEqual([])
+      expect(sessionStorage.getItem('ac.unsentThreadReplies')).toBeNull()
+    })
   })
 
   it('writes a continuation’s message in its task’s thread, on the task’s own timeline', async () => {

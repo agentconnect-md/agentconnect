@@ -24,7 +24,8 @@ const wire = vi.hoisted(() => ({
   live: [] as unknown[],
   pg: null as null | ({ id: string; realSessionId?: string } & Record<string, unknown>),
   owns: true,
-  role: 'collaborator'
+  role: 'collaborator',
+  queue: [] as unknown[]
 }))
 const spies = vi.hoisted(() => ({ pgSendThread: vi.fn(() => true) }))
 
@@ -189,7 +190,7 @@ vi.mock('@/components/console/PlaygroundProvider', () => {
     getPgRelayFeatures: () => undefined,
     markSessionTarget: () => {},
     pgAttach: () => {},
-    getPgQueue: () => [],
+    getPgQueue: () => wire.queue,
     pgCancelQueued: () => {},
     pgAddAgent: () => {},
     pgSetModel: () => {},
@@ -357,6 +358,7 @@ beforeEach(() => {
   wire.pg = null
   wire.owns = true
   wire.role = 'collaborator'
+  wire.queue = []
   daemonFeatures.length = 0
   daemonFeatures.push('session-mode-auto-v1', 'webchat-threads-v1', 'session-thread-reads-v1')
   spies.pgSendThread.mockClear()
@@ -668,6 +670,20 @@ describe('writing in a thread (webchat-threads.md §6.3)', () => {
     wire.role = 'collaborator'
     await open(listRow, { ...detail, visibility: 'private' })
     expect(q('[data-reply-in-thread]')).toBeNull()
+  })
+
+  it('lists a message queued in a thread in its panel, never under the conversation’s composer', async () => {
+    conversation()
+    wire.queue = [
+      { queueId: 'q-root', agentId: 'agent-1', text: 'at the root' },
+      { queueId: 'q-thread', agentId: 'agent-1', text: 'and the cache key?', thread: ROOT }
+    ]
+    nav.search = `thread=${ROOT}`
+    await open()
+    const chips = [...(container?.querySelectorAll<HTMLElement>('[data-queued-turn]') ?? [])]
+    const inPanel = (chip: HTMLElement) => !!chip.closest(`[data-thread-panel="${ROOT}"]`)
+    expect(chips.filter(inPanel).map((chip) => chip.textContent)).toEqual(['and the cache key?'])
+    expect(chips.filter((chip) => !inPanel(chip)).map((chip) => chip.textContent)).toEqual(['at the root'])
   })
 
   it('opens a root’s menu on a long press on a phone, whose Reply in thread opens the thread', async () => {

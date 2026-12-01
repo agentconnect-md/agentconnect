@@ -517,7 +517,11 @@ turn was ending as the message arrived, the per-turn steering budget is spent, o
 the operator turned the `sessionSteering` feature off — the message waits behind
 the turn exactly as before. A console message with uploaded files is never steered
 or folded into the running turn: it waits and runs as its own turn, so the agent
-receives the files and not just their names. `!cancel` remains the way to abandon the work in
+receives the files and not just their names. A reply written in a console thread is never
+steered either. It waits in that thread's panel, over its composer, where it can still be
+cancelled; the conversation's composer does not list it. If the page reloads before it goes out,
+its text comes back as that thread's draft. It is never sent without the person sending it again,
+and a reply that already went out is never offered again. `!cancel` remains the way to abandon the work in
 progress rather than redirect it.
 
 ## A predicted next prompt is offered, never sent

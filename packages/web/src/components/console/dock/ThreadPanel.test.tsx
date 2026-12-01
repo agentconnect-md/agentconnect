@@ -9,7 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { SessionMessageDto } from '@/lib/api'
 import type { Agent, SessionStep } from '@/lib/data'
 import type { ComposerFile } from '@/lib/webchat-file'
-import type { PlaygroundData } from '@/components/console/playground/contract'
+import type { PlaygroundData, QueuedTurn } from '@/components/console/playground/contract'
 
 const taskRow = vi.hoisted(() => ({
   sessionId: 'ses_task',
@@ -38,7 +38,9 @@ const wire = vi.hoisted(() => ({
   turnThread: undefined as string | undefined,
   /** What the thread record route answers: a page, or an error status with its code. */
   record: null as null | { status: number; code?: string } | Record<string, unknown>,
-  recordReads: [] as string[]
+  recordReads: [] as string[],
+  /** What each session's socket holds queued behind its running turn. */
+  queue: {} as Record<string, QueuedTurn[]>
 }))
 
 vi.mock(import('@/lib/api'), async (importOriginal) => {
@@ -119,6 +121,8 @@ vi.mock('@/components/console/PlaygroundProvider', () => {
     getLiveSteps: () => wire.live,
     getPgInput: (id: string) => wire.drafts[id] ?? '',
     getPgTurnThread: () => wire.turnThread,
+    getPgQueue: (id: string) => wire.queue[id] ?? [],
+    pgCancelQueued: (id: string, queueId: string) => wire.calls.push(`cancelQueued:${id}:${queueId}`),
     isPgBusy: () => wire.busy,
     getPgImage: () => undefined,
     setPgImage: () => {},
@@ -225,6 +229,8 @@ beforeEach(() => {
   wire.turnThread = undefined
   wire.record = null
   wire.recordReads = []
+  wire.queue = {}
+  sessionStorage.clear()
   taskRow.state = 'open'
   props = {}
   withTask = true
@@ -1332,5 +1338,45 @@ describe('ThreadPanel for the conversation’s owner (webchat-threads.md §6.3)'
     await render()
     expect(container.querySelector('[data-thread-unreadable]')).not.toBeNull()
     expect(container.querySelector('textarea')).toBeNull()
+  })
+
+  it('lists only this thread’s queued messages over its composer, each of which Cancel takes back', async () => {
+    wire.record = recordPage()
+    withTask = false
+    props = { record: ref, writer }
+    wire.queue.ses_coordinator = [
+      { queueId: 'q-root', agentId: 'agent_1', text: 'at the root' },
+      { queueId: 'q-here', agentId: 'agent_1', text: 'and the cache key?', thread: 'post-root' },
+      { queueId: 'q-other', agentId: 'agent_1', text: 'in another thread', thread: 'post-other' }
+    ]
+    await render()
+    const chips = [...container.querySelectorAll<HTMLElement>('[data-thread-panel="post-root"] [data-queued-turn]')]
+    expect(chips.map((chip) => chip.textContent)).toEqual(['and the cache key?'])
+    act(() => chips[0]!.querySelector<HTMLButtonElement>('button[aria-label="Cancel queued message"]')!.click())
+    expect(wire.calls).toEqual(['cancelQueued:ses_coordinator:q-here'])
+  })
+
+  it('hands a reply an earlier page left queued back to this thread’s draft, once, and never sends it', async () => {
+    wire.record = recordPage()
+    withTask = false
+    props = { record: ref, writer }
+    sessionStorage.setItem(
+      'ac.unsentThreadReplies',
+      JSON.stringify([
+        { queueId: 'q-here', thread: 'post-root', text: 'and the cache key?', life: 'an earlier page' },
+        { queueId: 'q-other', thread: 'post-other', text: 'in another thread', life: 'an earlier page' }
+      ])
+    )
+    await render()
+    expect(wire.drafts['ses_coordinator#post-root']).toBe('and the cache key?')
+    expect(JSON.parse(sessionStorage.getItem('ac.unsentThreadReplies')!)).toMatchObject([{ queueId: 'q-other' }])
+    expect(wire.calls.filter((call) => call.startsWith('thread:'))).toEqual([])
+    // Kept as the thread's stored draft, so yet another reload still has it.
+    expect(sessionStorage.getItem('ac.composerDraft.s:thread:post-root')).toBe('and the cache key?')
+    // Another visit to the thread finds nothing more to hand back.
+    act(() => root.unmount())
+    root = createRoot(container)
+    await render()
+    expect(wire.drafts['ses_coordinator#post-root']).toBe('and the cache key?')
   })
 })
