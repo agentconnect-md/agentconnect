@@ -171,10 +171,14 @@ export async function measureZip(bytes: Uint8Array, limits: ZipLimits): Promise<
   if (!entries) throw new Error('the file is not a readable ZIP container')
   if (entries.length > limits.maxEntries) throw new ZipTooLargeError()
   let total = 0
+  let written = END_RECORD_BYTES
   const parts: { entry: ZipEntry; data: Uint8Array; size: number }[] = []
   for (const entry of entries) {
     const data = entryData(bytes, entry)
     if (!data) throw new Error('the container names an entry outside itself')
+    // Records may share one entry's bytes; written out they would each get a copy, so the copy may not outgrow the file.
+    written += 76 + 2 * entry.nameBytes.byteLength + data.byteLength
+    if (written > bytes.byteLength) throw new Error('the container lists the same bytes under several entries')
     // The directory's own sizes are not trusted: a stored entry is as long as its bytes, a deflated one as long as it inflates.
     let size = data.byteLength
     if (entry.method === 8) size = await inflatedSize(data, limits.maxBytes - total)

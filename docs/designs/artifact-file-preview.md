@@ -262,7 +262,8 @@ a directory that runs from its declared offset exactly to the end record, as man
 counts, and local headers that agree with the directory on the method and the compressed size. A container
 that does not read that way is a failed preview. It inflates and counts the entries it read, and then writes
 them again as a container of its own, with one directory, no extra fields, no comment and the sizes it
-measured, and that container is what the parser is given. The parser never sees the file as it came, so it
+measured, and that container is what the parser is given. It refuses to write one larger than the file, which
+only records that share one entry's bytes could cause. The parser never sees the file as it came, so it
 can read nothing that was not counted. Documents written by Word, LibreOffice, Apache POI, docx and pptxgenjs
 all pass the strict reading.
 

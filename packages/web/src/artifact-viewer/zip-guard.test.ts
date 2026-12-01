@@ -215,6 +215,25 @@ describe('the container a parser is given', () => {
     expect(await filesOf(container)).toEqual({ 'a.txt': 'x'.repeat(3000) })
   })
 
+  it('refuses records that share one entry’s bytes, which would be written out as a copy each', async () => {
+    const original = await zip({ 'a.txt': 'x'.repeat(4000) }, 'STORE')
+    const { view, end } = endOf(original)
+    const directory = view.getUint32(end + 16, true)
+    const record = original.subarray(directory, end)
+    // The one directory record three times over, each naming the same local entry.
+    const out = new Uint8Array(directory + 3 * record.byteLength + 22)
+    out.set(original.subarray(0, directory), 0)
+    for (let copy = 0; copy < 3; copy += 1) out.set(record, directory + copy * record.byteLength)
+    out.set(original.subarray(end, end + 22), directory + 3 * record.byteLength)
+    const tail = new DataView(out.buffer)
+    const newEnd = directory + 3 * record.byteLength
+    tail.setUint16(newEnd + 8, 3, true)
+    tail.setUint16(newEnd + 10, 3, true)
+    tail.setUint32(newEnd + 12, 3 * record.byteLength, true)
+    expect(readZipEntries(out)).toHaveLength(3)
+    await expect(measureZip(out, LIMITS)).rejects.toThrow('same bytes under several entries')
+  })
+
   it('leaves out a second directory hidden in the comment, which SheetJS would read in place of the measured one', async () => {
     const real = await zip({ 'real.txt': 'measured' }, 'STORE')
     const hidden = await zip({ 'hidden.txt': 'never measured' }, 'STORE')
