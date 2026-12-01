@@ -218,6 +218,12 @@ every entry through the browser's own stream and counts the bytes, trusting no s
 Past 200 MB, ten times the size limit, or 5,000 entries, it stops and reports a failed preview (§5.3). A browser
 without `DecompressionStream` (before Safari 16.4 and Firefox 113) fails the same way and shows Download.
 
+The count holds only if the viewer and the parser read the same entries, and parsers are lenient: JSZip walks
+directory records by their signatures and reads ones that the end record's count leaves out. So the viewer
+accepts a container only when it reads one way: one disk, no ZIP64, a directory that runs from its declared
+offset exactly to the end record, and as many records as that record counts. Anything else is a failed
+preview. Documents written by Word, LibreOffice, Apache POI, docx and pptxgenjs all read this way.
+
 ### 5.3 When a preview cannot be shown
 
 | Case                                                                       | The body shows                                                   |

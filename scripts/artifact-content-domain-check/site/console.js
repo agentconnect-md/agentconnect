@@ -112,18 +112,6 @@ function concat(parts) {
   return out
 }
 
-// `megabytes` of zeros as a raw deflate stream: a few hundred kilobytes that inflate to all of it.
-async function deflatedZeros(megabytes) {
-  const stream = new CompressionStream('deflate-raw')
-  const writer = stream.writable.getWriter()
-  const chunk = new Uint8Array(1024 * 1024)
-  void (async () => {
-    for (let i = 0; i < megabytes; i++) await writer.write(chunk)
-    await writer.close()
-  })()
-  return new Uint8Array(await new Response(stream.readable).arrayBuffer())
-}
-
 const W = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"'
 const R = 'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"'
 const REL = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'
@@ -286,12 +274,11 @@ async function start() {
     }
     MAIN.files['/hostile/config.json'] = { type: 'application/json', body: enc(JSON.stringify(config)) }
   }
-  // The size bomb is built only for the check that opens it: 256 MB of zeros behind a few hundred kilobytes.
-  if (VIEW === 'bomb.docx')
-    MAIN.files['/bomb.docx'] = {
-      type: DOCX_TYPE,
-      body: zip({ 'word/document.xml': { deflated: await deflatedZeros(256), size: 1024 } })
-    }
+  // The size bomb joins every tab's manifest, since the worker asks whichever tab's port it holds: a few hundred kilobytes that inflate to 256 MB.
+  if (MANIFEST === MAIN) {
+    const deflated = new Uint8Array(await (await fetch('/fixtures/zeros.deflate')).arrayBuffer())
+    MAIN.files['/bomb.docx'] = { type: DOCX_TYPE, body: zip({ 'word/document.xml': { deflated, size: 1024 } }) }
+  }
   if (VIEW) {
     const build = product ? await product.loadViewerBuild() : (await viewerTable()).build
     viewerEntry = product

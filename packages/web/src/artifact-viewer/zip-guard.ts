@@ -29,7 +29,7 @@ const LOCAL_ENTRY = 0x04034b50
 const END_RECORD_BYTES = 22
 const MAX_COMMENT_BYTES = 0xffff
 
-/** The entries a container's central directory lists; null when it has none to read, a ZIP64 one included. */
+/** The entries a container lists, or null unless it reads one way only: a parser walks records by signature, past any count the end record declares. */
 export function readZipEntries(bytes: Uint8Array): ZipEntry[] | null {
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
   let end = -1
@@ -42,19 +42,22 @@ export function readZipEntries(bytes: Uint8Array): ZipEntry[] | null {
   }
   if (end === -1) return null
   const count = view.getUint16(end + 10, true)
-  let at = view.getUint32(end + 16, true)
-  // These values mean a ZIP64 directory, which no document a viewer opens needs.
-  if (count === 0xffff || at === 0xffffffff) return null
+  const start = view.getUint32(end + 16, true)
+  const otherDisk = view.getUint16(end + 4, true) !== 0 || view.getUint16(end + 6, true) !== 0
+  // One disk, no ZIP64, and a directory that runs from its offset exactly to the end record.
+  if (otherDisk || view.getUint16(end + 8, true) !== count || count === 0xffff) return null
+  if (start + view.getUint32(end + 12, true) !== end) return null
   const entries: ZipEntry[] = []
-  for (let i = 0; i < count; i += 1) {
-    if (at + 46 > bytes.byteLength || view.getUint32(at, true) !== CENTRAL_ENTRY) return null
+  let at = start
+  while (at + 46 <= end && view.getUint32(at, true) === CENTRAL_ENTRY) {
     const compressedSize = view.getUint32(at + 20, true)
     const offset = view.getUint32(at + 42, true)
     if (compressedSize === 0xffffffff || offset === 0xffffffff) return null
     entries.push({ method: view.getUint16(at + 10, true), compressedSize, offset })
     at += 46 + view.getUint16(at + 28, true) + view.getUint16(at + 30, true) + view.getUint16(at + 32, true)
   }
-  return entries
+  // The records found by signature must be the ones the end record counts, or a parser would read more than was measured.
+  return at === end && entries.length === count ? entries : null
 }
 
 /** The entry's compressed bytes, or null when its local header points outside the container. */

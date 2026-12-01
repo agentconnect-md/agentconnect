@@ -30,6 +30,47 @@ describe('readZipEntries', () => {
     ['text', new TextEncoder().encode('this is not a container, only some text that is long enough')]
   ])('answers null for %s', (_, bytes) => expect(readZipEntries(bytes)).toBeNull())
 
+  // Where the end record starts, and a copy of the container to rewrite.
+  const endOf = (bytes: Uint8Array): { view: DataView; end: number } => {
+    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+    let end = bytes.byteLength - 22
+    while (view.getUint32(end, true) !== 0x06054b50) end -= 1
+    return { view, end }
+  }
+
+  it.each([
+    ['none', 0],
+    ['fewer', 1],
+    ['more', 3]
+  ])('answers null when the end record counts %s of the two records a parser would read', async (_, count) => {
+    const bytes = await zip({ 'a.txt': 'alpha', 'b.txt': 'beta' })
+    const { view, end } = endOf(bytes)
+    view.setUint16(end + 8, count, true)
+    view.setUint16(end + 10, count, true)
+    expect(readZipEntries(bytes)).toBeNull()
+    // The parser this guards still reads both entries of such a container.
+    expect(Object.keys((await JSZip.loadAsync(bytes)).files)).toHaveLength(2)
+  })
+
+  it('answers null when the directory does not run exactly to the end record', async () => {
+    const bytes = await zip({ 'a.txt': 'alpha' })
+    const prefixed = new Uint8Array(bytes.byteLength + 16)
+    prefixed.set(bytes, 16)
+    expect(readZipEntries(prefixed)).toBeNull()
+    const { view, end } = endOf(bytes)
+    view.setUint32(end + 12, view.getUint32(end + 12, true) - 1, true)
+    expect(readZipEntries(bytes)).toBeNull()
+  })
+
+  it('answers null for a container that names another disk or a ZIP64 directory', async () => {
+    const disk = await zip({ 'a.txt': 'alpha' })
+    endOf(disk).view.setUint16(endOf(disk).end + 4, 1, true)
+    expect(readZipEntries(disk)).toBeNull()
+    const zip64 = await zip({ 'a.txt': 'alpha' })
+    endOf(zip64).view.setUint32(endOf(zip64).end + 16, 0xffffffff, true)
+    expect(readZipEntries(zip64)).toBeNull()
+  })
+
   it('answers null for a directory cut short', async () => {
     const bytes = await zip({ 'a.txt': 'alpha', 'b.txt': 'beta' })
     const cut = bytes.slice()
@@ -70,6 +111,18 @@ describe('measureZip', () => {
     while (view.getUint32(at, true) !== 0x06054b50) at -= 1
     view.setUint32(view.getUint32(at + 16, true) + 24, 1, true)
     await expect(measureZip(bomb, LIMITS)).rejects.toBeInstanceOf(ZipTooLargeError)
+  })
+
+  it('refuses a bomb whose end record claims no entries, which a parser would still inflate', async () => {
+    const bomb = await zip({ 'word/document.xml': new Uint8Array(4 * 1024 * 1024) })
+    const view = new DataView(bomb.buffer, bomb.byteOffset, bomb.byteLength)
+    let end = bomb.byteLength - 22
+    while (view.getUint32(end, true) !== 0x06054b50) end -= 1
+    view.setUint16(end + 8, 0, true)
+    view.setUint16(end + 10, 0, true)
+    await expect(measureZip(bomb, LIMITS)).rejects.toThrow('not a readable ZIP')
+    const read = await (await JSZip.loadAsync(bomb)).file('word/document.xml')!.async('uint8array')
+    expect(read.byteLength).toBe(4 * 1024 * 1024)
   })
 
   it('rejects bytes that are no container', async () => {

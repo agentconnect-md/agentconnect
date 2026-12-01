@@ -17,7 +17,8 @@ function main(): void {
   show(root, new URLSearchParams(location.search).get('kind'), file).then(
     () => signal('ready'),
     (error: unknown) => {
-      console.error(error)
+      // The reason as text too, since each browser's console shows an error object its own way.
+      console.error(`The preview failed: ${String(error)}`, error)
       signal('failed')
     }
   )
