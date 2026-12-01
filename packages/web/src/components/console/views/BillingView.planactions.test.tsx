@@ -968,7 +968,7 @@ describe('plan trial', () => {
     expect(q('[data-plan-payment-due]')).not.toBeNull()
     expect(q('[data-plan-billing-date]')!.textContent).toBe('Trial ended Dec 10')
     expect(q('[data-plan-trial-status]')!.textContent).toContain('First payment not received · $40/month')
-    expect(q('[data-plan-payment-due-hint]')!.textContent).toContain('pay from the payment email sent to the owner')
+    expect(q('[data-plan-payment-due-hint]')!.textContent).toContain('follow the payment email sent to the owner')
     expect(q('[data-plan-cancel-trial]')).toBeNull()
     expect(q('[data-plan-credits]')!.textContent).toContain('Plan credits')
   })

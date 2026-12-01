@@ -80,6 +80,11 @@ export function originKindOf(p: string): OriginKind | undefined {
   return isKnownPlatform(p) ? 'chat' : undefined
 }
 
+/** A channel a daemon mints for a session with no conversation, on any platform: a headless schedule fire's `cron:<cronId>` or a pairwise `a2a:<callerAgentId>`. */
+export function isMintedChannel(channel: string): boolean {
+  return channel.startsWith('cron:') || channel.startsWith('a2a:')
+}
+
 /** The origin kinds a console composer may continue (webchat-cross-integration-continuation.md
  *  §2.2, §9): a supported chat thread, whose human turn is mirrored back to the platform, and a hook
  *  session — a code-host event or a generic webhook — whose only human surface IS the console.

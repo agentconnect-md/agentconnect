@@ -493,7 +493,7 @@ describe('ArtifactsView public links', () => {
     expect(actionKeys(items)).toEqual(['open', 'revoke', 'reset', 'delete'])
     await click(items[2])
     const dialog = document.body.querySelector('[data-artifact-dialog="reset"]')!
-    expect(dialog.textContent).toContain('The old address stops working immediately')
+    expect(dialog.textContent).toContain('The old address will stop working immediately')
     await click(
       [...document.body.querySelectorAll('[role="dialog"] button')].find((el) => el.textContent === 'Reset link')
     )

@@ -594,6 +594,160 @@ describe('Daemon transcript records the agent reply', () => {
     await daemon.stop()
   })
 
+  // The peer form of the case above: a scheduled run's callAgent to another agent posts its root, and that agent's thread binds there.
+  it('binds the thread a scheduled run’s callAgent post opens for a peer to the channel it posted in', async () => {
+    const { factory, host } = replyingHost('here is my answer')
+    const root = scaffold('medium')
+    const cdir = join(root, 'agents', 'bot-c')
+    mkdirSync(cdir, { recursive: true })
+    writeFileSync(
+      join(cdir, 'agent.json'),
+      JSON.stringify({
+        id: 'bot-c',
+        name: 'bot-c',
+        status: 'active',
+        runtime: 'claude',
+        workspace: { mode: 'from-scratch', path: join(cdir, 'workspace') },
+        integrations: [],
+        output: { mode: 'medium' }
+      })
+    )
+    const daemon = new Daemon({ slackAppFactory: fakeSlackAppFactory(), root, hostFactory: factory })
+    await daemon.start()
+    const conn = makeRoutable(daemon)
+
+    // The caller's scheduled run has no trusted destination, so it has no audience to hand down.
+    const callerKey = sessionKey('slack', 'cron:sched', 'cron:sched:run-1', 'bot-c')
+    await (daemon as any).store.upsertSession({
+      key: callerKey,
+      agentId: 'bot-c',
+      platform: 'slack',
+      channel: 'cron:sched',
+      thread: 'cron:sched:run-1',
+      acpSessionId: 'acp-caller-1',
+      sessionId: 'sid-caller-1',
+      state: 'prompting',
+      lastDeliveredTs: null,
+      updatedAt: Date.now()
+    })
+    const org = '00000000-0000-0000-0000-0000000000a1'
+    const member = (agentId: string) => ({
+      agentId,
+      daemonId: 'local-daemon',
+      orgId: org,
+      callPolicy: 'all',
+      allowedCallerAgentIds: [],
+      outboundPolicy: 'all',
+      allowedTargetAgentIds: []
+    })
+    ;(daemon as any).cpCollab.replace({
+      generation: 0,
+      channels: [{ orgId: org, platform: 'slack', channelId: 'C2', agents: [member('bot-a'), member('bot-c')] }],
+      agents: [member('bot-a'), member('bot-c')]
+    })
+
+    // sendMessage posted the root mentioning bot-a in C2, and this is its paired wake.
+    const res = await (daemon as any).collab.messageAgent({
+      callerAgentId: 'bot-c',
+      platform: 'slack',
+      callerChannel: 'cron:sched',
+      callerThread: 'cron:sched:run-1',
+      toAgentId: 'bot-a',
+      text: 'Please post the job in this thread.',
+      channel: 'C2',
+      thread: '300.1',
+      transcriptTs: '300.1',
+      agentCallDeliveryId: 'paired-peer-1'
+    })
+    expect(res).toMatchObject({ delivered: true })
+    const childKey = res.targetSession as string
+    await vi.waitFor(async () => {
+      expect(await (daemon as any).store.getSession(childKey)).toMatchObject({ sourceBindingKind: 'external' })
+    }, WAIT)
+    expect(await (daemon as any).store.getSession(childKey)).toMatchObject({
+      directDestination: 1,
+      externalProvider: 'slack',
+      externalRealmKey: 'T1',
+      externalResourceKind: 'conversation',
+      externalResourceKey: 'C2'
+    })
+
+    const reply = { ...channelMsg('400', 'prep a PR'), msgId: 'slack:C2:400', channel: 'C2', thread: '300.1' }
+    await (daemon as any).dispatch('bot-a', reply, 'int-a')
+
+    expect(conn.postMessage).not.toHaveBeenCalledWith(
+      'C2',
+      expect.stringContaining('already belongs to a session created from another source'),
+      '300.1'
+    )
+    expect(host.prompt).toHaveBeenCalledTimes(2)
+    await daemon.stop()
+  })
+
+  // The same post made from another daemon: its forwarded wake binds where the post landed.
+  it('binds the thread a remote agent’s callAgent post opens to the channel it posted in', async () => {
+    const { factory, host } = replyingHost('here is my answer')
+    const daemon = new Daemon({
+      slackAppFactory: fakeSlackAppFactory(),
+      root: scaffold('medium'),
+      hostFactory: factory
+    })
+    await daemon.start()
+    const conn = makeRoutable(daemon)
+    const org = '00000000-0000-0000-0000-0000000000a1'
+    const member = (agentId: string, daemonId: string) => ({
+      agentId,
+      daemonId,
+      orgId: org,
+      callPolicy: 'all',
+      allowedCallerAgentIds: [],
+      outboundPolicy: 'all',
+      allowedTargetAgentIds: []
+    })
+    const members = [member('bot-a', 'local-daemon'), member('bot-c', 'remote-daemon')]
+    ;(daemon as any).cpCollab.replace({
+      generation: 0,
+      channels: [{ orgId: org, platform: 'slack', channelId: 'C2', agents: members }],
+      agents: members
+    })
+
+    // A scheduled run on the caller's daemon has no audience, so the frame carries no externalOrigin.
+    const ack = await (daemon as any).handleRelayAgentMsg({
+      trustedFromAgentId: 'bot-c',
+      orgId: org,
+      toAgentId: 'bot-a',
+      text: 'Please post the job in this thread.',
+      coords: { platform: 'slack', channel: 'C2', thread: '300.1' },
+      hopCount: 1,
+      deliveryId: 'd-remote-1',
+      transcriptTs: '300.1',
+      originSessionId: 'sid-remote-caller'
+    })
+    expect(ack).toMatchObject({ delivered: true })
+    const childKey = ack.childSessionId as string
+    await vi.waitFor(async () => {
+      expect(await (daemon as any).store.getSession(childKey)).toMatchObject({ sourceBindingKind: 'external' })
+    }, WAIT)
+    expect(await (daemon as any).store.getSession(childKey)).toMatchObject({
+      directDestination: 1,
+      externalProvider: 'slack',
+      externalRealmKey: 'T1',
+      externalResourceKind: 'conversation',
+      externalResourceKey: 'C2'
+    })
+
+    const reply = { ...channelMsg('400', 'prep a PR'), msgId: 'slack:C2:400', channel: 'C2', thread: '300.1' }
+    await (daemon as any).dispatch('bot-a', reply, 'int-a')
+
+    expect(conn.postMessage).not.toHaveBeenCalledWith(
+      'C2',
+      expect.stringContaining('already belongs to a session created from another source'),
+      '300.1'
+    )
+    expect(host.prompt).toHaveBeenCalledTimes(2)
+    await daemon.stop()
+  })
+
   // session-visibility.md §5.1: managed memory is agent-scoped and shared across
   // users, so a private conversation must never be distilled into it. A DM is
   // private from its first turn, with no CP round-trip.

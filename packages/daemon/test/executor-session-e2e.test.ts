@@ -12,7 +12,12 @@ import type {
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { sessionHostKey, sessionKeyDirName } from '../src/acp/host-key.js'
 import type { SpawnedRuntime } from '../src/acp/spawn-driver.js'
-import { startExecutorFacet, type ExecutorFacet, type ExecutorFacetDeps } from '../src/execution/executor-facet.js'
+import {
+  IDLE_LINGER_MS,
+  startExecutorFacet,
+  type ExecutorFacet,
+  type ExecutorFacetDeps
+} from '../src/execution/executor-facet.js'
 import { ExecutorPlane } from '../src/execution/executor-plane.js'
 import type { PlacementChoice } from '../src/execution/executor-placement.js'
 import { hostShimEnv } from '../src/execution/host-shim.js'
@@ -102,7 +107,8 @@ describe('a session on another machine of the group', () => {
     daemonId: string,
     root?: string,
     seed?: SessionSeed,
-    runtimeLaunch?: ExecutorFacetDeps['runtimeLaunch']
+    runtimeLaunch?: ExecutorFacetDeps['runtimeLaunch'],
+    clock?: ExecutorFacetDeps['clock']
   ): Promise<Machine> {
     const daemonRoot = root ?? (await mkdtemp(join(tmpdir(), 'ac-xs-')))
     if (!root) dirs.push(daemonRoot)
@@ -167,6 +173,7 @@ describe('a session on another machine of the group', () => {
       daemonRoot,
       share: true,
       ...(runtimeLaunch ? { runtimeLaunch } : {}),
+      ...(clock ? { clock } : {}),
       strategies: () => ({
         ...effectiveStrategies({
           table: machineStrategies({ offered: { host: true, srt: true, microsandbox: false }, unavailable: {} })
@@ -575,5 +582,29 @@ describe('a session on another machine of the group', () => {
     await holder.ensureChannel(SUBJECT)
     expect(holder.shimGenerationFor(SUBJECT)).toBeGreaterThan(applied)
     expect(holder.mountFor(SUBJECT)).toBe(first.root)
+  })
+
+  it('binds a session whose first dial comes after the executor stopped its idle environment, in that one bind', async () => {
+    // The executor's linger is the one timer held back, so the test decides when the environment has sat undialed for too long.
+    const lingers: Array<() => void> = []
+    const held = {}
+    const clock: NonNullable<ExecutorFacetDeps['clock']> = {
+      now: () => Date.now(),
+      setTimeout: (fn, ms) => (ms === IDLE_LINGER_MS ? (lingers.push(fn), held) : setTimeout(fn, ms)) as never,
+      clearTimeout: (handle) => void (handle === held || clearTimeout(handle as never))
+    }
+    const executor = await machine(EXECUTOR_A, undefined, undefined, undefined, clock)
+    const holder = holderPlane(HOLDER, new Relay(new Map([[EXECUTOR_A, executor]])))
+    await holder.prepareAt(AGENT, KEY, [choice(EXECUTOR_A)])
+    const applied = holder.shimGenerationFor(SUBJECT)!
+    await vi.waitFor(() => expect(lingers.length).toBeGreaterThan(0), WAIT)
+
+    // Nothing dialed within the linger: the environment stops, and the key the holder kept from birth admits nothing.
+    lingers.at(-1)!()
+
+    // The dial is refused, the executor answers that the launch is retired, and the same bind prepares the next launch there.
+    await holder.ensureChannel(SUBJECT)
+    expect(holder.shimGenerationFor(SUBJECT)).toBeGreaterThan(applied)
+    expect(holder.mountFor(SUBJECT)).toBe(executor.root)
   })
 })
