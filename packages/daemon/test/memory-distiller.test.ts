@@ -26,6 +26,10 @@ describe('managed memory auto-distillation', () => {
     expect(readOnlyExtractionMode(['agent', 'read-only'])).toBe('read-only')
     expect(readOnlyExtractionMode(['default', 'plan'])).toBe('plan')
     expect(readOnlyExtractionMode(['default', 'agent'])).toBeUndefined()
+    // A plan mode that ends a turn only through an approval is not one an unattended pass can use (#4551).
+    expect(readOnlyExtractionMode(['default', 'plan'], 'omp')).toBeUndefined()
+    expect(readOnlyExtractionMode(['default', 'plan', 'read-only'], 'omp')).toBe('read-only')
+    expect(readOnlyExtractionMode(['default', 'plan'], 'claude-acp')).toBe('plan')
   })
 
   it('keeps the complete policy in trusted system context, separate from turn data', async () => {

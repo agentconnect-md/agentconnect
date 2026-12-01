@@ -40,5 +40,6 @@ describe('coordinatorPermissionMode', () => {
     expect(coordinatorPermissionMode('codex-acp', ['read-only', 'workspace-write', 'agent'])).toBe('read-only')
     expect(coordinatorPermissionMode('codebuddy-code', ['default', 'auto', 'bypassPermissions'])).toBe('auto')
     expect(coordinatorPermissionMode('antigravity-acp', ['default', 'yolo'])).toBeUndefined()
+    expect(coordinatorPermissionMode('omp', ['default', 'plan'])).toBeUndefined()
   })
 })
