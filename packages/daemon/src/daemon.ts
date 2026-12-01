@@ -21004,7 +21004,7 @@ export class Daemon {
    *  failed — leaves the caller on today's queue path. */
   private async steerIntoLiveTurn(key: string, entry: QueueEntry): Promise<boolean> {
     if (!this.cfg.features.sessionSteering || !steerEligibleEntry(entry)) return false
-    const target = selectSteerTarget(this.pending.values(), key, MAX_STEERS_PER_TURN, entry.msg.channel)
+    const target = selectSteerTarget(this.pending.values(), key, MAX_STEERS_PER_TURN, entry.msg)
     if (!target) return false
     // An approved run does the work its hash binds, so nobody's message joins it (auto-session-mode.md §6.9.1).
     if (target.entry.callMeta?.approvedProposal !== undefined) return false
