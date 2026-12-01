@@ -11,6 +11,7 @@ import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import { ORGANIZATION_SUGGESTION_REVIEW_FEATURE } from '@agentconnect.md/protocol'
 import { Daemon } from '../src/daemon.js'
+import { CANCEL_FORCE_MS, HEADLESS_PASS_LIMIT_MS } from '../src/daemon/constants.js'
 import { MEMORY_DISTILLATION_SYSTEM_PROMPT } from '../src/memory/distill.js'
 import { CLAUDE_HEADLESS_DISALLOWED_TOOLS } from '../src/runtime-defs/claude-runtime.js'
 import { EvaluationEventCollector } from '../src/evaluation/index.js'
@@ -24,14 +25,16 @@ const outwardId = async (daemon: any, acpSessionId: string): Promise<string> => 
 
 const AGENT_ID = 'evaluation-agent'
 
-function scaffold(opts: { runtimeCommand?: string; model?: string; autoAdopt?: boolean } = {}): string {
+function scaffold(
+  opts: { runtimeCommand?: string; runtimeArgs?: string[]; model?: string; autoAdopt?: boolean } = {}
+): string {
   const root = mkdtempSync(join(tmpdir(), 'ac-evaluation-daemon-'))
   writeFileSync(
     join(root, 'config.json'),
     JSON.stringify({
       version: 1,
       controlPlane: { enabled: false },
-      runtimes: { test: { command: opts.runtimeCommand ?? 'node', args: ['unused'] } }
+      runtimes: { test: { command: opts.runtimeCommand ?? 'node', args: opts.runtimeArgs ?? ['unused'] } }
     })
   )
   const agentDir = join(root, 'agents', AGENT_ID)
@@ -747,7 +750,12 @@ describe('Daemon evaluation surface', () => {
 
 describe('managed memory auto-distillation runtime support (#653)', () => {
   // A fake host whose distillation session emits the given JSON as its answer.
-  function distillHost(opts: { usesMetaSystemPrompt: boolean; modes?: string[]; promptFails?: boolean }) {
+  function distillHost(opts: {
+    usesMetaSystemPrompt: boolean
+    modes?: string[]
+    promptFails?: boolean
+    runtimeArgs?: string[]
+  }) {
     let onUpdate!: (sessionId: string, update: unknown) => void
     const discarded = new Set<string>()
     const sessions = new Set<string>()
@@ -778,7 +786,7 @@ describe('managed memory auto-distillation runtime support (#653)', () => {
       stop: vi.fn(async () => {})
     }
     const daemon = new Daemon({
-      root: scaffold(),
+      root: scaffold({ runtimeArgs: opts.runtimeArgs }),
       hostFactory: (_agent: unknown, update: (sessionId: string, update: unknown) => void) => {
         onUpdate = update
         return host as any
@@ -939,6 +947,48 @@ describe('managed memory auto-distillation runtime support (#653)', () => {
     expect((daemon as any).memoryExtractionTokens.size).toBe(0)
     expect((daemon as any).mcp.sessions.size).toBe(0)
     await daemon.stop()
+  })
+
+  it('does not take `plan` for read-only on a runtime whose plan mode waits for an approval (#4551)', async () => {
+    // The runtime id is the operator's own and the command a wrapper every machine has; the launch line identifies it.
+    const { host, daemon } = distillHost({
+      usesMetaSystemPrompt: false,
+      modes: ['default', 'plan'],
+      runtimeArgs: ['omp']
+    })
+    await daemon.start()
+    try {
+      await expect((daemon as any).runMemoryExtraction(AGENT_ID, 'DISTILL THIS')).rejects.toThrow(/read-only/)
+      expect(host.setSessionPermissionMode).not.toHaveBeenCalled()
+      expect(host.prompt).not.toHaveBeenCalled()
+    } finally {
+      await daemon.stop()
+    }
+  })
+
+  it('cancels a pass the runtime never ends at its time limit, then fails it (#4551)', async () => {
+    const { host, daemon } = distillHost({ usesMetaSystemPrompt: false })
+    const prompted = new Promise<void>((resolve) => {
+      host.prompt.mockImplementation(() => (resolve(), new Promise(() => {})))
+    })
+    await daemon.start()
+    vi.useFakeTimers()
+    try {
+      const pass = (daemon as any).runMemoryExtraction(AGENT_ID, 'DISTILL THIS')
+      const failed = expect(pass).rejects.toThrow('memory distillation exceeded its 10-minute limit')
+      await prompted
+      await vi.advanceTimersByTimeAsync(HEADLESS_PASS_LIMIT_MS - 1)
+      expect(host.cancel).not.toHaveBeenCalled()
+      await vi.advanceTimersByTimeAsync(1)
+      expect(host.cancel).toHaveBeenCalledWith('distill-session-1')
+      // This runtime ignores the cancel too, so the pass is detached rather than awaited forever.
+      await vi.advanceTimersByTimeAsync(CANCEL_FORCE_MS)
+      await failed
+      expect(host.discardSession).toHaveBeenCalledWith('distill-session-1')
+    } finally {
+      vi.useRealTimers()
+      await daemon.stop()
+    }
   })
 })
 

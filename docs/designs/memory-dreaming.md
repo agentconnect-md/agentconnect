@@ -339,10 +339,18 @@ interface DreamRecord {
 Cancel moves `pending|running → canceled` and aborts the ACP prompt (same
 cancellation path as a turn).
 
+Nobody watches an extraction, so its turn is bounded: after 60 minutes the
+daemon cancels the prompt and the dream fails. A turn's memory distillation and
+a commit-message draft carry the same bound at 10 minutes. A runtime that
+ignores the cancel is detached, as it is on a manual cancel.
+
 A runtime whose reported catalog offers no read-only or plan mode can never
 pass the extraction gate, so its scheduled ticks are skipped without a dream
 record and the console locks the dreaming switch off; before a catalog is
-reported, the schedule runs and the gate decides.
+reported, the schedule runs and the gate decides. A `plan` mode counts only
+where a turn can end in it unattended: a runtime whose plan mode ends a turn
+solely through an approved plan (today: omp) has no one to approve it, so its
+`plan` is not taken for read-only and the runtime needs a `read-only` mode.
 
 Turning dreaming off — `dreaming.enabled: false`, or a provider other than
 `managed` — cancels the dream in flight and retires every `completed`,

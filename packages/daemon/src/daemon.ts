@@ -679,6 +679,7 @@ import {
 } from './memory/tools.js'
 import { DREAM_TOPIC_RE } from './dream/dreamer.js'
 import { MEMORY_DISTILLATION_SYSTEM_PROMPT, readOnlyExtractionMode } from './memory/distill.js'
+import { runtimeMemoryPolicyId } from './memory/runtime/capabilities.js'
 import { coordinatorPermissionMode, coordinatorTarget } from './auto-session/coordinator-model.js'
 import {
   CoordinatorFilterEvaluationReader,
@@ -1611,6 +1612,8 @@ import {
   BG_TASK_WAKE_GRACE_MS,
   CANCEL_FORCE_MS,
   DEFAULT_WEB_APP_URL,
+  DREAM_EXTRACTION_LIMIT_MS,
+  HEADLESS_PASS_LIMIT_MS,
   FEISHU_STREAM_FLUSH_MS,
   SLACK_STREAM_FLUSH_MS,
   IDLE_FLUSH_MS,
@@ -14922,7 +14925,7 @@ export class Daemon {
           // Register before any await so early command advertisements stay internal (#1310).
           this.internalPassSessions.add(internalPassSlot.distill(cacheKey), pendingTurnKey(owner, sessionId))
           // Modes arrive with session/new, not initialize; never borrow another session's cached modes.
-          const readOnlyMode = readOnlyExtractionMode(host.permissionModeOptions(sessionId)?.modes ?? [])
+          const readOnlyMode = this.readOnlyPassMode(agent.runtime, host.permissionModeOptions(sessionId)?.modes ?? [])
           if (!readOnlyMode || !(await host.setSessionPermissionMode(sessionId, readOnlyMode))) {
             this.memoryExtractionUnavailable.add(host)
             throw new Error('runtime lacks a verified read-only memory-extraction mode')
@@ -14950,9 +14953,19 @@ export class Daemon {
         // Trusted runtimes received the policy as the session system prompt; for the
         // rest, prepend it inline so the untrusted-data policy still leads the turn.
         const text = trusted ? prompt : `${MEMORY_DISTILLATION_SYSTEM_PROMPT}\n\n${prompt}`
-        await host.prompt(sessionId, [{ type: 'text', text }])
-        // The runtime's notifications are handled off the prompt call, so drain this
-        // session's update chain before the pass reads what they collected.
+        // Nothing cancels a distillation, so the signal never fires; only the time limit ends a turn the runtime will not.
+        const never = new AbortController().signal
+        const detach = (detached: ReturnType<AcpHost['prompt']>) => void detached.catch(() => {})
+        await this.promptWithCancelBackstop(
+          host,
+          sessionId,
+          text,
+          never,
+          detach,
+          'memory distillation',
+          HEADLESS_PASS_LIMIT_MS
+        )
+        // Drain this session's update chain before reading what its notifications collected.
         await this.acpUpdateChains.get(acpUpdateChainKey(owner, sessionId))
         return chunks.join('')
       } catch (err) {
@@ -15012,7 +15025,7 @@ export class Daemon {
       this.internalPassSessions.add(internalPassSlot.commit(agentId, sessionId), key)
       try {
         // Even a cold utility host learns this session's modes before any untrusted diff is prompted.
-        const readOnlyMode = readOnlyExtractionMode(host.permissionModeOptions(sessionId)?.modes ?? [])
+        const readOnlyMode = this.readOnlyPassMode(agent.runtime, host.permissionModeOptions(sessionId)?.modes ?? [])
         if (!readOnlyMode) throw new Error('runtime lacks a verified read-only/plan mode')
         if (!(await host.setSessionPermissionMode(sessionId, readOnlyMode))) {
           throw new Error('runtime rejected the read-only/plan mode')
@@ -15039,7 +15052,8 @@ export class Daemon {
               this.retainCommitMessageTombstone(agentId, key)
               void detached.catch(() => {})
             },
-            'commit-message pass'
+            'commit-message pass',
+            HEADLESS_PASS_LIMIT_MS
           )
           // Token counts only, never content: this pass owns no session row to bill, so the operator's
           // only view of what a wand press cost is this line.
@@ -15844,7 +15858,7 @@ export class Daemon {
       // rule: every session the daemon opens for itself is registered, synchronously, right here.
       this.internalPassSessions.add(internalPassSlot.dream(agentId), pendingTurnKey(owner, sessionId))
       const modes = host.permissionModeOptions?.(sessionId)?.modes ?? host.permissionModeOptions?.()?.modes ?? []
-      const readOnlyMode = readOnlyExtractionMode(modes)
+      const readOnlyMode = this.readOnlyPassMode(agent.runtime, modes)
       await this.applyConfiguredRuntimeSettings(agent, host, sessionId, undefined, readOnlyMode)
       // Gate before the inputs land: a runtime that cannot dream safely never puts the mined transcripts on disk.
       if (!readOnlyMode || !(await host.setSessionPermissionMode(sessionId, readOnlyMode))) {
@@ -15940,7 +15954,7 @@ export class Daemon {
     })
     // Resolved before the start snapshot so the console shows the forced mode, not the agent's default (#2091).
     const modes = host.permissionModeOptions?.(sessionId)?.modes ?? host.permissionModeOptions?.()?.modes ?? []
-    const readOnlyMode = readOnlyExtractionMode(modes)
+    const readOnlyMode = this.readOnlyPassMode(agent.runtime, modes)
     await this.sessionMetadataOutbox.emitSessionMetadataSnapshot({
       sessionId,
       sessionKey: executionKey,
@@ -16096,32 +16110,56 @@ export class Daemon {
     }
   }
 
-  /** Await `host.prompt`, but stop waiting `CANCEL_FORCE_MS` after an abort
-   *  if the runtime never yields — so a runtime that ignores `session/cancel`
-   *  can't wedge this call (and its ACP session) forever. */
+  /** A wrapped or renamed launcher's known runtime id, matched by its command; else the configured id. */
+  private knownRuntimeId(runtime: string): string {
+    const def = this.runtimes[runtime]
+    return (def && runtimeMemoryPolicyId(def, runtime)) ?? runtime
+  }
+
+  /** The read-only mode a daemon-owned pass on this runtime runs under, when it offers one. */
+  private readOnlyPassMode(runtime: string, modes: string[]): string | undefined {
+    return readOnlyExtractionMode(modes, this.knownRuntimeId(runtime))
+  }
+
+  /** Await an unattended pass's `host.prompt`, canceling it at `limitMs` and detaching `CANCEL_FORCE_MS` after any cancel the runtime ignores. */
   private async promptWithCancelBackstop(
     host: AcpHost,
     sessionId: string,
     text: string,
     signal: AbortSignal,
     onDetached?: (prompt: ReturnType<AcpHost['prompt']>) => void,
-    /** Names the pass in the detach error — every caller here is an isolated, off-transcript turn. */
-    label = 'dream extraction'
+    /** Names the pass in its errors — every caller here is an isolated, off-transcript turn. */
+    label = 'dream extraction',
+    limitMs = DREAM_EXTRACTION_LIMIT_MS
   ): Promise<Awaited<ReturnType<AcpHost['prompt']>>> {
     const done = host.prompt(sessionId, [{ type: 'text', text }])
+    const overran = () => new Error(`${label} exceeded its ${Math.round(limitMs / 60_000)}-minute limit`)
+    let expired = false
     let timer: ReturnType<typeof setTimeout> | undefined
+    let arm: () => void = () => {}
     const backstop = new Promise<never>((_resolve, reject) => {
-      const arm = () =>
-        (timer = setTimeout(() => {
+      arm = () =>
+        (timer ??= setTimeout(() => {
           onDetached?.(done)
-          reject(new Error(`${label} ignored session/cancel; detached after backstop`))
+          reject(expired ? overran() : new Error(`${label} ignored session/cancel; detached after backstop`))
         }, CANCEL_FORCE_MS))
       if (signal.aborted) arm()
       else signal.addEventListener('abort', arm, { once: true })
     })
+    // A turn nobody watches has no one to stop it, so a runtime that never ends it would bill until killed (#4551).
+    const limit = setTimeout(() => {
+      expired = true
+      void host.cancel(sessionId).catch(() => {})
+      arm()
+    }, limitMs)
     try {
-      return await Promise.race([done, backstop])
+      const result = await Promise.race([done, backstop])
+      if (expired) throw overran()
+      return result
+    } catch (err) {
+      throw expired ? overran() : err
     } finally {
+      clearTimeout(limit)
       if (timer) clearTimeout(timer)
     }
   }
@@ -25312,9 +25350,9 @@ export class Daemon {
     const check = isCheckCoordinate(p.plan.sessionThread) || coordinatorThread
     const offeredModes = host.permissionModeOptions?.(sessionId)?.modes ?? []
     const checkMode = coordinatorThread
-      ? coordinatorPermissionMode(runtimeAgent?.runtime ?? agent.runtime, offeredModes)
+      ? coordinatorPermissionMode(this.knownRuntimeId(runtimeAgent?.runtime ?? agent.runtime), offeredModes)
       : check
-        ? readOnlyExtractionMode(offeredModes)
+        ? this.readOnlyPassMode(runtimeAgent?.runtime ?? agent.runtime, offeredModes)
         : undefined
     if (check && !checkMode) this.log.warn(`session ${key}: the runtime offers no read-only mode; it runs in its own`)
     const effectivePermissionMode = check
@@ -34612,7 +34650,8 @@ export class Daemon {
     // A runtime whose catalog offers no read-only/plan mode can only fail the extraction gate; an unknown catalog still tries.
     const runtime = this.agents.get(agentId)?.runtime
     const catalog = runtime ? this.runtimeFacts.modelCatalog(runtime) : undefined
-    if (catalog && !readOnlyExtractionMode((catalog.permissionModes ?? []).map((mode) => mode.value))) {
+    const offered = (catalog?.permissionModes ?? []).map((mode) => mode.value)
+    if (runtime && catalog && !this.readOnlyPassMode(runtime, offered)) {
       this.log.info(`scheduled dream skipped for agent "${agentId}": runtime "${runtime}" has no read-only/plan mode`)
       return
     }

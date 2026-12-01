@@ -35,17 +35,14 @@ ${READ_ONLY_MODE_MEMORY_WRITES_NOTE}
 
 ${MEMORY_FORMAT_GUIDANCE}`
 
-/** The verified non-mutating permission mode to run extraction under, or
- * undefined if the runtime advertises none. This is the ONE hard gate: the
- * distilled turn is attacker-controlled, so a prompt injection could drive the
- * runtime's native shell/file/network tools; a read-only/plan mode is required or
- * the extraction must not run. The trusted-system-prompt channel is a SEPARATE,
- * OBSERVED dimension handled by the caller (ride `_meta.systemPrompt` when the
- * runtime has it, else prepend the policy inline) — mirroring memory dreaming so
- * distillation, like dreams, supports every harness rather than failing closed on
- * runtimes (Codex/OpenCode) that carry no ACP system-prompt channel (#653). */
-export function readOnlyExtractionMode(modes: string[]): string | undefined {
-  return modes.find((mode) => mode === 'read-only') ?? modes.find((mode) => mode === 'plan')
+// Runtimes whose `plan` ends a turn only through an approval, which no unattended pass can give (#4551).
+const PLAN_NEEDS_APPROVER: ReadonlySet<string> = new Set(['omp'])
+
+/** The non-mutating mode an unattended pass runs under, the one hard gate on untrusted input; undefined when the runtime offers none it can end a turn in. */
+export function readOnlyExtractionMode(modes: string[], runtime?: string): string | undefined {
+  const readOnly = modes.find((mode) => mode === 'read-only')
+  if (readOnly) return readOnly
+  return runtime && PLAN_NEEDS_APPROVER.has(runtime) ? undefined : modes.find((mode) => mode === 'plan')
 }
 
 function clamp(text: string, bytes: number): string {
