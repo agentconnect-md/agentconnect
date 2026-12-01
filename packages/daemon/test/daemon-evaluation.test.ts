@@ -25,14 +25,16 @@ const outwardId = async (daemon: any, acpSessionId: string): Promise<string> => 
 
 const AGENT_ID = 'evaluation-agent'
 
-function scaffold(opts: { runtimeCommand?: string; model?: string; autoAdopt?: boolean } = {}): string {
+function scaffold(
+  opts: { runtimeCommand?: string; runtimeArgs?: string[]; model?: string; autoAdopt?: boolean } = {}
+): string {
   const root = mkdtempSync(join(tmpdir(), 'ac-evaluation-daemon-'))
   writeFileSync(
     join(root, 'config.json'),
     JSON.stringify({
       version: 1,
       controlPlane: { enabled: false },
-      runtimes: { test: { command: opts.runtimeCommand ?? 'node', args: ['unused'] } }
+      runtimes: { test: { command: opts.runtimeCommand ?? 'node', args: opts.runtimeArgs ?? ['unused'] } }
     })
   )
   const agentDir = join(root, 'agents', AGENT_ID)
@@ -752,7 +754,7 @@ describe('managed memory auto-distillation runtime support (#653)', () => {
     usesMetaSystemPrompt: boolean
     modes?: string[]
     promptFails?: boolean
-    runtimeCommand?: string
+    runtimeArgs?: string[]
   }) {
     let onUpdate!: (sessionId: string, update: unknown) => void
     const discarded = new Set<string>()
@@ -784,7 +786,7 @@ describe('managed memory auto-distillation runtime support (#653)', () => {
       stop: vi.fn(async () => {})
     }
     const daemon = new Daemon({
-      root: scaffold({ runtimeCommand: opts.runtimeCommand }),
+      root: scaffold({ runtimeArgs: opts.runtimeArgs }),
       hostFactory: (_agent: unknown, update: (sessionId: string, update: unknown) => void) => {
         onUpdate = update
         return host as any
@@ -948,11 +950,11 @@ describe('managed memory auto-distillation runtime support (#653)', () => {
   })
 
   it('does not take `plan` for read-only on a runtime whose plan mode waits for an approval (#4551)', async () => {
-    // The runtime id is the operator's own; the launcher's command is what identifies it.
+    // The runtime id is the operator's own and the command a wrapper every machine has; the launch line identifies it.
     const { host, daemon } = distillHost({
       usesMetaSystemPrompt: false,
       modes: ['default', 'plan'],
-      runtimeCommand: 'omp'
+      runtimeArgs: ['omp']
     })
     await daemon.start()
     try {
