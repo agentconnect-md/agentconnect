@@ -19692,10 +19692,12 @@ export class Daemon {
       ...this.collab.sessionInput(callMeta, msg.text, { visiblePost: msg.transcriptTs !== undefined }),
       mentionedBots: resolved?.botUserId ? [resolved.botUserId] : [],
       isDm: false,
-      // A `toAgent`+`channel` wake was preceded by a visible post the SOURCE daemon made; carry
-      // its real ts so this turn's transcript row collapses onto the post we fetch from the
-      // shared thread (`conversations.replies`) instead of duplicating at the delivery id.
-      ...(msg.transcriptTs !== undefined ? { transcriptTs: msg.transcriptTs } : {})
+      // A `toAgent`+`channel` wake follows the source daemon's visible post, whose ts this turn's transcript row collapses onto.
+      ...(msg.transcriptTs !== undefined ? { transcriptTs: msg.transcriptTs } : {}),
+      // A minted chat coordinate became the caller's pairwise key, which no platform conversation answers to.
+      ...(coordsVerdict.verdict === 'synthetic' && coordsVerdict.headless
+        ? { headless: true, syntheticChannel: true }
+        : {})
     }
 
     // §9.3: an id already recorded for another session is that message's, so this delivery is refused.

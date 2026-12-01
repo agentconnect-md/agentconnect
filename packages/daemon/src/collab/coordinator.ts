@@ -1261,24 +1261,10 @@ export class CollabCoordinator {
   }
 
   /** Agent→agent routing behind `messageAgent`: a direct wake with no visible thread event; trusted `CallMeta` carries hop limits. */
-  /**
-   * Side-effect-free authorization for a peer wake on the SAME-DAEMON path — the typed reason
-   * {@link messageAgent} would reject it with for a LOCALLY-decidable cause, or, when it is
-   * admitted, the CHANNEL the woken session may key off. `sendMessage` uses the rejection half
-   * as a preflight, so it never leaves a visible channel post for a `toAgent`+`channel` wake
-   * that will never be delivered; `messageAgent` uses BOTH halves, which is why they are one
-   * method — a coordinate decided twice could be decided differently. MUST stay in sync with
-   * the fail-closed guards in {@link messageAgent}: a reason added there but not here would let
-   * a doomed wake still post. A remote target's LOCAL agent config is not readable here (that
-   * verdict lives on the owning daemon) — but the org-scoped directory below covers a remote
-   * target too, because the CP snapshot is org-wide rather than per-daemon.
-   *
-   * Two independent checks, in order: the directional call POLICY (`admits`, channel-free)
-   * and the COORDINATE INTEGRITY of `req.channel` (`coordsDecision`). Dropping channel from
-   * the policy predicate did not drop it as a session coordinate, and this is the
-   * same-daemon twin of the relay/terminal-verify gate.
-   */
-  localWakeDecision(req: MessageAgentReq): { rejection: string } | { rejection: null; channel: string } {
+  /** A wake's locally decidable call policy and coordinate integrity, decided once for `sendMessage`'s preflight and `messageAgent` alike: the refusal, or the channel the woken session keys off and whether it has nowhere to post. */
+  localWakeDecision(
+    req: MessageAgentReq
+  ): { rejection: string } | { rejection: null; channel: string; headless?: true } {
     const caller = this.host.agents().get(req.callerAgentId)
     // A self-delegation (§5.6) is no inter-agent policy edge either; coordinate integrity below still applies.
     const selfWake = (req.toAgentId === req.callerAgentId && req.postless !== true) || this.selfDelegation(req)
@@ -1327,10 +1313,9 @@ export class CollabCoordinator {
     if (!selfWake && target?.callPolicy === 'selected' && !target.allowedCallerAgentIds.includes(req.callerAgentId)) {
       return { rejection: 'not_allowed' }
     }
-    // Branch 3 substitutes the coordinate rather than refusing the wake; branch 1 hands back
-    // `req.channel` untouched so a wake into a shared channel still lands in the thread a
-    // human sees.
-    return { rejection: null, channel: coords.verdict === 'synthetic' ? coords.channel : req.channel }
+    // A synthetic verdict substitutes the caller's coordinate; an asserted one keeps the shared thread a human sees.
+    if (coords.verdict !== 'synthetic') return { rejection: null, channel: req.channel }
+    return { rejection: null, channel: coords.channel, ...(coords.headless ? { headless: true as const } : {}) }
   }
 
   wakeRejectionReason(req: MessageAgentReq): string | null {
@@ -1674,7 +1659,9 @@ export class CollabCoordinator {
       // spawnChannelRootSession seed). Absent ⇒ transcriptCoords derives ts from the msgId.
       ...(req.transcriptTs !== undefined ? { transcriptTs: req.transcriptTs } : {}),
       // Headless for an intro fan-out (#536) and the postless `toAgent` form (send-message-routing-rework.md §3.1); the child still reports back.
-      ...(inbound?.deliverHeadless || req.postless ? { headless: true } : {})
+      ...(inbound?.deliverHeadless || req.postless ? { headless: true } : {}),
+      // A minted chat coordinate became the caller's pairwise key, which no platform conversation answers to.
+      ...(wake.headless ? { headless: true, syntheticChannel: true } : {})
     }
 
     // §9.3: an id already recorded for another recipient is that message's, so this delivery is refused.

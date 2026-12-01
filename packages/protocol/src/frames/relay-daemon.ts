@@ -1590,45 +1590,7 @@ export const RdAgentMsg = z.object({
 })
 export type RdAgentMsg = z.infer<typeof RdAgentMsg>
 
-/**
- * R→D REQ → `rd/agentmsg/ack`. The relay forwards the validated call to the TARGET's
- * owning daemon, replacing the untrusted `claimedFromAgentId` with a TRUSTED caller
- * claim the relay minted after snapshot validation: `trustedFromAgentId` + the `orgId`
- * the caller's own directory entry places it in (never an org the frame asserted). The
- * target daemon verifies the same-org claim against its LOCAL snapshot, then checks
- * directional policies for wakes or exact session ownership for origin-authorized replies.
- *
- * What `coords` is and is NOT: it is the ASSERTED delivery coordinate, not evidence of a
- * shared channel — A2A authorization is channel-free (postless delivery, #854), so caller and
- * target need share no channel and the target may have no IM integration at all. It is
- * integrity-checked on BOTH sides by one identical rule (`coordsDecision`), which has three
- * outcomes rather than two:
- *   (1) the snapshot holds a non-empty placement at `(orgId, channel)` ⇒ the caller must
- *       resolve in it, else the wake is refused `not_allowed`. A direct conversation counts
- *       wherever its row exists — placements are selected with no `kind` filter, so an
- *       `im`/`mpim` row is an ordinary placement. Admitted, and the woken session keys off
- *       `coords` as sent, which is how a wake deliberately lands in the same thread a human sees;
- *   (2) no such placement and `coords.platform` is a PERSISTED IM platform (slack / telegram /
- *       discord / feishu) ⇒ refused, FAIL CLOSED. An unrecorded IM coordinate is a channel the
- *       caller cannot reach, a departed row, or a guess, and admitting it is what would let a
- *       caller alias an existing platform session (and with `needsReply`, read it back). Note
- *       an `im`/`mpim` row is only WRITTEN for a GATED integration's not-yet-enabled
- *       conversations, so an ordinary integration's DM lands here — deliberate, and the same
- *       answer the channel-membership check this replaced gave;
- *   (3) no such placement and the platform is channel-free (`webchat`, and anything else) ⇒
- *       admitted, but the asserted channel NEVER becomes the session coordinate: the TARGET
- *       daemon keys the woken session off `a2a:<trustedFromAgentId>` instead, which cannot
- *       collide with any real conversation id. The relay forwards `coords` verbatim; only the
- *       daemon that mints the key substitutes, so the two can never disagree about it.
- * The row LOOKUP keys on the CHANNEL ID alone, deliberately NOT on `coords.platform`. That
- * closed a relabelling dodge under the daemon's old `narrowPlatform` fold (session keys were
- * narrowed while snapshot rows are keyed by the integration platform, so a platform-keyed
- * lookup searched a different key space than the key it protects); the fold is deleted
- * (S1a §6.3) and session keys carry the raw platform, but the channel-only match remains
- * the rule on both sides. The platform only picks between (2) and (3), for a coordinate (1)
- * already found nothing for. Read `coords` as "the caller may assert this", never as
- * "verified member of" — and never assume the woken session key echoes it (case 3).
- */
+/** R→D REQ → `rd/agentmsg/ack`: the validated call with the relay-minted caller claim, which the target re-verifies; `coords` is the asserted delivery coordinate, never proof of a shared channel, and both sides check it with one `coordsDecision` (agent-collaboration-implementation.md §2.5). */
 export const RdAgentMsgFwd = z.object({
   trustedFromAgentId: z.string().uuid(), // minted by the relay — the target may trust this
   // Org ids are opaque strings (normally cuid()), not UUIDs.

@@ -216,6 +216,32 @@ describe('CpCollabRoutes: org-scoped directory', () => {
     expect(r.coordsDecision(ORG, 'webchat', 'C1', 'b')).toEqual({ verdict: 'reject' })
   })
 
+  it('coordsDecision: a channel the daemon minted is channel-free on a chat platform, and its child is headless', () => {
+    const r = new CpCollabRoutes()
+    r.replace({
+      generation: 1,
+      channels: [{ orgId: ORG, platform: 'slack', channelId: 'C1', agents: [agent('a')] }],
+      agents: [agent('a'), agent('b')]
+    } as never)
+    // A headless scheduled run's own `cron:` key, and the `a2a:` key of a peer that run woke.
+    for (const minted of ['cron:sched-1', 'a2a:z']) {
+      expect(r.coordsDecision(ORG, 'slack', minted, 'a')).toEqual({
+        verdict: 'synthetic',
+        channel: 'a2a:a',
+        headless: true
+      })
+      expect(r.coordsDecision(ORG, 'telegram', minted, 'a')).toEqual({
+        verdict: 'synthetic',
+        channel: 'a2a:a',
+        headless: true
+      })
+    }
+    // A channel-free platform's minted key keeps its own output path, so nothing changes there.
+    expect(r.coordsDecision(ORG, 'webchat', 'a2a:z', 'a')).toEqual({ verdict: 'synthetic', channel: 'a2a:a' })
+    // Any other unrecorded chat coordinate still fails closed.
+    expect(r.coordsDecision(ORG, 'slack', 'C_NEVER_SEEN', 'a')).toEqual({ verdict: 'reject' })
+  })
+
   it('coordsDecision ignores the coordinate PLATFORM when LOOKING UP the row', () => {
     // The daemon's since-deleted `narrowPlatform` fold turned `feishu` (and any unrecognised
     // value) into 'slack' when computing the woken session key, while snapshot rows are keyed
