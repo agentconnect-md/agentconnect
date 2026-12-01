@@ -100,6 +100,7 @@
       "noOtherMembers": "暂无其他可共享成员",
       "everyoneSelected": "已选择所有成员",
       "noMembersMatch": "没有成员匹配“{query}”",
+      "serviceAccount": "服务账号",
       "canAccess": "{members} 可以访问此受限资源。",
       "restrictedResource": "指定成员及组织所有者可以访问此资源。",
       "agentsLabel": "Agent",
@@ -437,7 +438,12 @@
       "emailProvider": "邮箱来自你的登录服务商。",
       "cancel": "取消",
       "saving": "保存中…",
-      "save": "保存"
+      "save": "保存",
+      "deleteAccount": "删除账户",
+      "deleteAccountHint": "退出所有组织，并永久删除你的账户。",
+      "delete": "删除",
+      "confirmDelete": "确认删除",
+      "ownsOrganizations": "你是 {orgs} 的唯一所有者。请先删除这些组织，或把所有者交给其他成员。"
     },
     "account": "账户",
     "name": "姓名",
@@ -730,6 +736,7 @@
       "imageTooLarge": "图片过大（{size}），无法在此预览或下载。"
     },
     "list": {
+      "unread": "未读",
       "allAgents": "所有 Agent",
       "allIntegrations": "所有集成",
       "allChannels": "所有频道",
@@ -848,6 +855,7 @@
       "pullRequest": "PR",
       "openPullRequest": "在 GitHub 中打开拉取请求",
       "tasks": "任务",
+      "artifacts": "Artifact",
       "tryAgain": "重试",
       "backToSessions": "返回会话列表",
       "conversationNotFound": "未找到对话",
@@ -1180,7 +1188,8 @@
       "profile": "个人资料",
       "organizationSettings": "组织设置",
       "more": "更多",
-      "decisions": "决策"
+      "decisions": "决策",
+      "artifacts": "Artifact"
     },
     "brand": "AgentConnect",
     "brandAgent": "Agent",
@@ -1263,7 +1272,8 @@
       "linkCopied": "链接已复制",
       "cancel": "取消",
       "openMenu": "打开菜单",
-      "closeMenu": "关闭菜单"
+      "closeMenu": "关闭菜单",
+      "filterArtifacts": "筛选 Artifact"
     },
     "connectAi": {
       "title": "连接你的 AI",
@@ -1310,7 +1320,9 @@
     },
     "organization": {
       "title": "组织",
-      "count": "{count, plural, other {# 个组织}}"
+      "count": "{count, plural, other {# 个组织}}",
+      "search": "搜索组织",
+      "noMatch": "没有匹配的组织"
     },
     "notices": {
       "githubInstalled": "GitHub 安装已连接。",
@@ -1769,7 +1781,11 @@
     "dashboard": {
       "recent": "最近会话",
       "allSessions": "全部会话",
+      "scopeMine": "我的对话",
+      "scopeAll": "全部",
+      "unread": "未读",
       "noSessions": "暂无会话，在上方给 Agent 发条消息即可开始。",
+      "noReply": "暂无可显示的回复",
       "agentsTitle": "常用 Agent",
       "allAgents": "全部 Agent",
       "noAgents": "暂无 Agent。",
@@ -1792,7 +1808,18 @@
       "daemon": {
         "label": "连接 Daemon",
         "description": "在要运行 Agent 的机器上执行一条命令。它会保持连接，并通过 ACP 在本地运行 Agent。",
-        "action": "添加 Daemon"
+        "action": "添加 Daemon",
+        "waiting": "正在等待 Daemon 连接。如果还没在主机上运行命令，可以重新获取。",
+        "notConnected": "Daemon 已创建但从未连接。常见原因：主机上没有运行连接命令、进程已退出，或主机无法访问本控制台。请获取新的命令并在主机上运行。",
+        "reconnectAction": "获取连接命令"
+      },
+      "runtime": {
+        "label": "准备好一个 Runtime",
+        "description": "Agent 运行在 Claude Code、Codex 等编程 Runtime 上，需要在 Daemon 所在主机上安装并登录。",
+        "action": "查看 Runtime",
+        "checking": "Daemon 还没有确认任何可用的 Runtime，检查可能仍在进行；打开 Daemon 查看每个 Runtime 的状态。",
+        "login": "Daemon 上有 Runtime 需要登录。请在 Daemon 所在主机上运行登录命令。",
+        "loginAction": "显示登录命令"
       },
       "slack": {
         "label": "连接 Slack",
@@ -1844,6 +1871,7 @@
     "organization": {
       "step": "第 1 步，共 2 步",
       "signOut": "退出登录",
+      "profile": "个人资料",
       "brandAgent": "Agent",
       "brandConnect": "Connect",
       "title": "创建组织",
@@ -1982,6 +2010,12 @@
     "groupDm": "群组私信",
     "directMessage": "私信",
     "channelList": {
+      "ignoredBots": {
+        "label": "忽略的机器人",
+        "placeholder": "添加机器人",
+        "remove": "移除 {name}",
+        "addId": "添加 <code>{id}</code>"
+      },
       "nouns": {
         "channel": "频道",
         "channelPlural": "频道",
@@ -2700,6 +2734,10 @@
           "create": "在企业微信中创建智能机器人",
           "existing": "未使用的企业微信机器人"
         },
+        "mattermost": {
+          "create": "连接 Mattermost 机器人",
+          "existing": "未使用的 Mattermost 机器人"
+        },
         "email": {
           "create": "为此 Agent 选择邮箱地址",
           "existing": "邮箱地址不会转移给其他 Agent"
@@ -2839,23 +2877,31 @@
     "reachability": {
       "noAgents": "暂无可映射的 Agent",
       "addAgentHint": "添加 Agent 以开始构建拓扑。",
-      "visibleAgents": "可见 Agent",
-      "directPaths": "直接路径",
-      "rootAgents": "根 Agent",
-      "cycleGroups": "循环群组",
-      "configuredTopology": "已配置的拓扑",
-      "directCallPaths": "箭头表示直接调用路径。",
-      "focus": "聚焦",
-      "allAgents": "所有 Agent",
-      "directCallPath": "直接调用路径",
-      "openAgentAria": "打开 {agent}。{incoming} 条入站、{outgoing} 条出站直接路径。",
-      "openAgentDetails": "打开 Agent 详情",
+      "summary": "{agents, plural, other {# 个 Agent}} · {paths, plural, other {# 条调用路径}}",
+      "findAgent": "查找 Agent…",
+      "noMatches": "没有匹配的 Agent",
+      "canvasLabel": "Agent 调用拓扑。方向键平移，加号和减号缩放，数字 0 适应视图。",
+      "zoomIn": "放大",
+      "zoomOut": "缩小",
+      "fitView": "适应视图",
+      "enterFullscreen": "全屏",
+      "exitFullscreen": "退出全屏",
+      "noPathsTitle": "暂无调用路径",
+      "noPathsHint": "允许 Agent 调用其他 Agent 后，它们会显示在这里。",
+      "selectAgentAria": "{agent}。{incoming} 条入站、{outgoing} 条出站直接路径。",
       "pathsSummary": "{incoming} 入站 · {outgoing} 出站",
-      "mutualReachability": "相互可达 {count, plural, one {群组} other {群组}}",
-      "selectGroupHint": "选择群组以高亮其成员和内部路径。",
-      "mutualReachabilityGroups": "相互可达群组",
-      "groupNumber": "群组 {number}",
-      "noMutualGroups": "当前图中未检测到相互可达群组。"
+      "linkOneWay": "{from} 可调用 {to}",
+      "linkMutual": "{from} 与 {to} 可相互调用",
+      "groupLabel": "相互可达",
+      "detailsFor": "{agent} 的详情",
+      "closeDetails": "关闭详情",
+      "canCallCount": "可调用 · {count}",
+      "callableByCount": "可被调用 · {count}",
+      "noDirectTargets": "不能调用任何 Agent。",
+      "noDirectCallers": "没有 Agent 可以调用此 Agent。",
+      "unconnectedTitle": "无调用路径 · {count}",
+      "showAll": "显示全部",
+      "showFewer": "收起"
     },
     "workspaceFiles": {
       "rendering": "正在渲染…",
@@ -2970,7 +3016,7 @@
       "state": "没有处于此状态的 Agent。"
     },
     "sortBy": "按 {label} 排序",
-    "topologyDescription": "根据配置的出站和入站可见性策略展示调用拓扑。",
+    "topologyDescription": "查看哪些 Agent 可以相互调用。选择任意 Agent 追踪其调用路径。",
     "restrictedHint": "指定成员：仅指定成员和组织所有者可以查看此 Agent",
     "creatorLabel": "创建者：{name}",
     "metrics": {
@@ -4046,6 +4092,111 @@
           "readOnly": "仅此 Agent 的编辑者可以修改",
           "saving": "正在保存…"
         }
+      },
+      "toolPermissions": {
+        "restricted": "受限",
+        "summaryFull": "允许使用所有工具。",
+        "summaryAllowed": "允许 {count} 个",
+        "summaryApproval": "{count} 个需审批",
+        "summaryAsk": "{count} 个每次询问",
+        "summaryRestBlocked": "其余已阻止",
+        "edit": "编辑权限",
+        "title": "工具权限",
+        "presetLabel": "访问级别",
+        "presets": {
+          "full": "完全访问",
+          "readOnly": "只读",
+          "approveWrites": "写入需审批",
+          "askWrites": "写入每次询问",
+          "custom": "自定义"
+        },
+        "presetHints": {
+          "full": "允许使用所有工具，包括服务器以后新增的工具。",
+          "readOnly": "允许只读工具，阻止写入/删除工具和未标注的工具。",
+          "approveWrites": "允许只读工具。写入/删除工具和未标注的工具每次使用前都需要审批，自动审核模式下除外。",
+          "askWrites": "允许只读工具。写入/删除工具和未标注的工具每次使用都由人工批准，自动审核模式下也是如此。",
+          "custom": "为每个分组选择决定，并可单独覆盖某个工具。"
+        },
+        "groups": {
+          "readOnly": "只读工具",
+          "write": "写入/删除工具",
+          "other": "其他工具"
+        },
+        "groupDecision": "{group}的决定",
+        "toolDecision": "{tool} 的决定",
+        "decisions": {
+          "allow": {
+            "label": "始终允许",
+            "description": "Agent 无需询问即可使用。"
+          },
+          "approval": {
+            "label": "需要审批",
+            "description": "Agent 每次使用前都会询问，自动审核模式下除外。"
+          },
+          "ask": {
+            "label": "每次询问",
+            "description": "每次使用都由人工批准，自动审核模式下也是如此。"
+          },
+          "block": {
+            "label": "已阻止",
+            "description": "Agent 无法看到或使用它。"
+          }
+        },
+        "followsGroup": "跟随分组",
+        "overridden": "已覆盖 {count} 个",
+        "interactive": "交互式",
+        "destructive": "破坏性",
+        "showMore": "展开",
+        "showLess": "收起",
+        "catalog": {
+          "loading": "正在读取工具列表…",
+          "refreshing": "正在列出工具…",
+          "listed": "工具列表更新于 {when}",
+          "neverListed": "尚未获取工具列表",
+          "refresh": "刷新列表",
+          "failed": "上次刷新失败：{reason}"
+        },
+        "failures": {
+          "relay_unavailable": "当前无法获取工具列表。",
+          "relay_timeout": "获取工具列表超时。",
+          "unreachable": "无法连接到服务器。",
+          "upstream_rejected": "服务器拒绝了请求，请检查其凭据。",
+          "timeout": "服务器未能及时响应。",
+          "too_large": "服务器的工具列表过大，无法读取。",
+          "invalid_response": "服务器返回的工具列表无法读取。",
+          "blocked_address": "服务器地址被当前部署的网络策略阻止。",
+          "misconfigured": "此服务器在当前部署中的配置不完整。",
+          "unknown_provider": "此服务器尚未同步完成，请稍后重试。",
+          "other": "列出工具失败（{code}）。"
+        },
+        "noCatalog": "此服务器暂无工具列表。获取到工具列表后，分组设置才会生效；在此之前，可在下方手动添加工具并设置权限。",
+        "manualTitle": "手动填写的工具",
+        "manualPlaceholder": "tool_name",
+        "manualAdd": "添加工具",
+        "manualRemove": "移除 {tool}",
+        "manualDuplicate": "{tool} 已在列表中。",
+        "manualTooLong": "工具名称最多 256 个字符。",
+        "drift": {
+          "newTools": "{count, plural, other {# 个新工具}}在你审核之前保持阻止。",
+          "changedTools": "按当前设置，{count, plural, other {# 个工具}}的决定会发生变化。",
+          "missingTools": "{count, plural, other {# 个已保存的工具}}已不在服务器的列表中。",
+          "resave": "再次保存会将当前设置应用到所有列出的工具。"
+        },
+        "compat": {
+          "daemons": "服务此 Agent 的 {count, plural, other {# 个 Daemon}}无法附加受限的服务器（{names}）。升级之前，Agent 在这些 Daemon 上将无法使用此服务器。",
+          "relays": "{count, plural, other {# 个已连接的服务实例}}尚不支持工具权限。升级之前，此 Agent 经由它们的调用都会被拒绝。",
+          "daemonsApprovals": "服务此 Agent 的 {count, plural, other {# 个 Daemon}}尚不支持审批（{names}）。设为“需要审批”或“每次询问”的工具在这些 Daemon 上会被拒绝。",
+          "relaysApprovals": "{count, plural, other {# 个已连接的服务实例}}尚不支持审批。升级之前，此 Agent 经由它们调用设为“需要审批”或“每次询问”的工具都会被拒绝。"
+        },
+        "runtimeWarnings": {
+          "noAsking": "此 Agent 的会话以 {mode} 模式启动，在该模式下 {runtime} 调用工具前不会询问任何人。设为“需要审批”或“每次询问”的工具在该模式下会被拒绝。",
+          "reviewerOnly": "此 Agent 的会话以 {mode} 模式启动，在该模式下由 {runtime} 的审核器而不是人工批准工具调用。设为“每次询问”的工具在该模式下会被拒绝，设为“需要审批”的工具由审核器批准。",
+          "unsupported": "{runtime} 暂不支持在调用 MCP 工具前请求审批。此 Agent 设为“需要审批”或“每次询问”的工具都会被拒绝。"
+        },
+        "saving": "正在保存…",
+        "returnToFull": "恢复完全访问",
+        "confirmFull": "要重新允许此 Agent 使用 {provider} 的所有工具吗？",
+        "keepRestrictions": "保留限制"
       }
     }
   },
@@ -4437,6 +4588,14 @@
       "save": "保存",
       "create": "创建"
     },
+    "failingNotification": {
+      "title": "定时任务持续失败",
+      "message": "“{name}”最近 {count} 次运行均失败。",
+      "messageWithReason": "“{name}”最近 {count} 次运行均失败。最近一次原因：{reason}",
+      "action": "打开定时任务",
+      "resolvedTitle": "定时任务失败已解除",
+      "resolvedMessage": "“{name}”不再失败。"
+    },
     "detail": {
       "scheduleNotFound": "未找到定时任务",
       "agent": "Agent",
@@ -4466,6 +4625,8 @@
       "running": "运行中",
       "success": "成功",
       "failed": "失败",
+      "skipped": "已跳过",
+      "notRun": "未运行",
       "started": "开始时间",
       "status": "状态",
       "target": "目标",
@@ -4614,6 +4775,12 @@
     "rename": "重命名",
     "restart": "重启",
     "reconnect": "重新连接",
+    "runtimeBlocked": {
+      "login": "需要登录",
+      "loginHint": "在主机上登录之前，此 Daemon 上没有可运行 Agent 的 Runtime。点击显示登录命令。",
+      "missing": "无 Runtime",
+      "missingHint": "此 Daemon 所在主机上没有安装受支持的 Runtime，因此无法运行 Agent。"
+    },
     "reconnectModal": {
       "title": "重新连接 Daemon",
       "runOnHost": "请在 {daemon} 所在主机上运行此命令以重新连接，现有 Agent 会保留。",
@@ -4830,7 +4997,14 @@
         "upgradedAgo": "已升级到 {version} · {ago}",
         "failed": "自动升级到 {version} 失败：{outcome}",
         "failedNoReason": "自动升级到 {version} 失败",
-        "waiting": "等待空闲后自动升级到 {version}"
+        "waiting": "等待空闲后自动升级到 {version}",
+        "blocked": {
+          "cliNotFound": "自动升级不可用：找不到 CLI",
+          "noSupervisor": "自动升级不可用：未通过 agentconnect CLI 或服务启动",
+          "imageManaged": "自动升级不可用：版本由容器镜像决定",
+          "unknown": "自动升级不可用"
+        },
+        "blockedCliHint": "在 Daemon 所在主机上运行任意 agentconnect 命令（例如 agentconnect status）即可恢复。"
       }
     }
   },
@@ -5202,7 +5376,7 @@
     "metadata": {
       "title": "账单 · AgentConnect"
     },
-    "description": "此组织的预付余额与充值记录。",
+    "backToConversation": "返回会话",
     "notOffered": {
       "title": "账单功能适用于 AgentConnect Cloud",
       "body": "此部署为自托管模式，不会产生账单。你可以在“分析”页面查看自有 Runtime 的用量与花费。"
@@ -5215,6 +5389,7 @@
     "usd": "USD",
     "retry": "重试",
     "balance": "余额",
+    "ownersAddCredits": "由组织所有者充值",
     "lastDeduction": "上次扣费",
     "alertThreshold": "预警阈值",
     "statePill": {
@@ -5233,8 +5408,7 @@
       "unconfirmedTitle": "正在确认访问状态",
       "unconfirmedText": "此组织的计费状态变更正在同步中，稍后会自动恢复正常。",
       "settlingTitle": "{month}的用量仍在结算",
-      "settlingText": "{month}月末产生的用量可能需要最多 1 小时才能入账，{month}的总计将在 UTC 01:00 后最终确定。",
-      "addCredits": "充值"
+      "settlingText": "{month}月末产生的用量可能需要最多 1 小时才能入账，{month}的总计将在 UTC 01:00 后最终确定。"
     },
     "checkout": {
       "confirmingTitle": "正在确认你的付款",
@@ -5264,7 +5438,8 @@
       "rangeHint": "每次充值最低 ${min}，最高 ${max}。",
       "openingCheckout": "正在打开 Stripe 结账页面…",
       "addAmount": "充值 {amount}",
-      "addCreditsButton": "充值"
+      "addCreditsButton": "充值",
+      "close": "关闭"
     },
     "activity": {
       "title": "活动",
@@ -5314,7 +5489,8 @@
       "adjustment": "调整",
       "promo": "促销额度",
       "refund": "退款",
-      "subscription": "套餐额度"
+      "subscription": "套餐额度",
+      "grant_expiry": "套餐额度过期"
     },
     "transactions": {
       "title": "交易记录",
@@ -5416,6 +5592,238 @@
       "addCard": "添加卡",
       "copyBillingLink": "复制账单页链接",
       "copied": "已复制"
+    },
+    "outOfCredits": {
+      "title": "余额已用完。",
+      "neverFundedTitle": "尚未充值。",
+      "lead": "组织余额已用完，{agent} 无法回复。",
+      "neverFundedLead": "组织还没有充值过，{agent} 无法回复。",
+      "nextOwnerMove": "充值后可继续在 Cloud 上使用，或将它移到你自己的机器上运行。",
+      "nextOwner": "充值后可继续在 Cloud 上使用。",
+      "nextMemberMove": "请联系所有者充值，或将它移到你自己的机器上运行。",
+      "nextMember": "请联系所有者充值。",
+      "addCredits": "充值",
+      "moveToOwnMachine": "移到自己的机器",
+      "copyBillingLink": "复制账单页链接",
+      "copied": "已复制",
+      "noOwnMachine": "还没有连接你自己的机器，暂时无法迁移。",
+      "notFound": "这个 agent 已不存在，或你无权查看。",
+      "machinesUnreadable": "暂时无法读取你的机器，迁移暂不可用。"
+    },
+    "plan": {
+      "title": "套餐",
+      "loadError": "无法加载此组织的套餐：{error}",
+      "noneTitle": "尚未订阅套餐",
+      "noneBody": "此组织还没有套餐。",
+      "ownersChange": "由组织所有者更改套餐",
+      "price": "{price} / 月",
+      "contract": "按合同定价",
+      "renews": "{date} 续费",
+      "ends": "{date} 结束",
+      "sessions": "本月会话",
+      "resets": "{date} 重置",
+      "switching": "将于 {date} 切换到 {plan}",
+      "switchingAtRenewal": "将在下次续费时切换到 {plan}",
+      "syncing": "限额更新中",
+      "syncingHint": "新套餐的限额生效前，仍按原套餐的限额执行。",
+      "pending": {
+        "checkoutTitle": "套餐订阅正在等待付款",
+        "upgradeTitle": "套餐升级正在等待付款",
+        "body": "付款完成后套餐随即变更。",
+        "bodyNoLink": "付款页面正在准备中，请稍后再查看。",
+        "blocksChange": "请先完成或取消这笔付款，再变更套餐。",
+        "pay": "完成付款",
+        "cancel": "取消升级",
+        "cancelTitle": "取消这次升级？",
+        "cancelConfirm": "对应账单会作废，套餐保持不变。",
+        "cancelKeep": "保留升级",
+        "cancelBusy": "正在取消…",
+        "cancelError": "无法取消升级：{error}",
+        "trial": {
+          "title": "套餐付款待完成",
+          "body": "付款完成前，试用照常进行。",
+          "cancel": "取消付款",
+          "cancelTitle": "取消这笔付款？",
+          "cancelConfirm": "对应账单会作废，试用照常进行。",
+          "cancelKeep": "保留付款",
+          "cancelError": "无法取消付款：{error}"
+        }
+      },
+      "limitReached": {
+        "title": "已达会话上限",
+        "text": "新会话将于 {date} 恢复。现有会话继续运行，仍会消耗余额。"
+      },
+      "credits": {
+        "planCredits": "套餐额度",
+        "topUps": "充值",
+        "expiring": "即将到期",
+        "expiringOn": "{date} 到期",
+        "open": "按周期查看套餐额度",
+        "title": "套餐额度",
+        "close": "关闭",
+        "columns": {
+          "cycle": "周期",
+          "granted": "发放",
+          "remaining": "剩余",
+          "expires": "到期时间 (UTC)"
+        },
+        "cycle": "{date} 周期",
+        "tags": {
+          "next": "即将到期",
+          "active": "有效",
+          "expired": "已过期"
+        },
+        "empty": "当前没有套餐额度。",
+        "footer": "先使用最早到期的额度，再使用充值余额。",
+        "trialCredits": "试用额度"
+      },
+      "cancelScheduled": "取消",
+      "cancelScheduledError": "无法取消已安排的变更：{error}",
+      "retention": {
+        "deletes": "超过 {days, plural, other {# 天}}的历史记录将从 {date} 起删除。",
+        "awaiting": "历史记录保留期将缩短为 {days, plural, other {# 天}}；我们会至少提前 30 天发邮件通知你。",
+        "upgradeKeeps": "升级套餐可保留历史记录。"
+      },
+      "increase": {
+        "title": "提高上限",
+        "more": "需要更多？",
+        "contactSales": "联系销售",
+        "today": "今天 +{amount}",
+        "upgradeTo": "升级到 {tier}",
+        "tryFree": "免费试用 {tier} {days, plural, other {# 天}}"
+      },
+      "change": {
+        "title": "更改套餐",
+        "close": "关闭",
+        "cancel": "取消",
+        "back": "返回",
+        "loadError": "无法加载套餐列表：{error}",
+        "current": "当前",
+        "currentPlan": "当前套餐",
+        "selectedPlan": "已选套餐",
+        "perMonth": "/ 月",
+        "from": "<amount>{price}</amount> 起",
+        "custom": "定制",
+        "byContract": "按合同",
+        "credits": "每月 {amount} 额度",
+        "topUpsOnly": "仅限充值",
+        "sessions": "{sessions} 个会话",
+        "historyUnlimited": "历史记录不限期",
+        "historyDays": "历史记录保留 {days} 天",
+        "customCredits": "定制额度",
+        "customSessions": "定制会话数",
+        "orgSso": "组织 SSO",
+        "sessionsPerMonth": "每月会话数",
+        "details": "{plan} 详情",
+        "detailSummary": "{credits} · {history}",
+        "optionMeta": "{price} / 月",
+        "optionCurrent": "{meta} · 当前",
+        "contactNote": "按合同定价——会话上限、额度、保留期和组织 SSO。",
+        "salesPaused": "套餐购买和升级已暂停。你仍可在续费时切换到 Free、取消已安排的变更，或充值。",
+        "salesPausedFree": "付费套餐已暂停销售。你仍可以充值。",
+        "paused": "已暂停",
+        "contactUs": "联系我们",
+        "contract": {
+          "badge": "合同",
+          "ends": "到期",
+          "body": "合同套餐由销售团队管理，无法在此更改。如需变更或续约，请联系我们。"
+        },
+        "reviewChange": "查看变更",
+        "combo": "{plan} · {sessions} 个会话",
+        "review": {
+          "upgrade": "确认升级",
+          "scheduleTitle": "确认预约变更",
+          "newPlan": "新套餐",
+          "atRenewal": "续费时",
+          "dueToday": "今日应付",
+          "prorated": "按比例计费",
+          "creditsAdded": "新增额度",
+          "nextCharge": "下次扣费",
+          "nextChargeValue": "{date} · {price}",
+          "takesEffect": "生效时间",
+          "monthlyRenewal": "每月续费",
+          "historyWarning": "超过 {days, plural, other {# 天}}的历史记录将从 {date} 起删除。",
+          "cancelBefore": "{date} 之前可随时取消。",
+          "replacesScheduled": "此次升级会取代原定于 {date} 换到 {plan} 的预约。",
+          "replacesCancel": "此次升级会撤销原定于 {date} 的取消，套餐将继续续费。",
+          "refreshed": "原报价已过期，这是新的报价。付款前请核对金额。",
+          "pay": "支付 {amount}",
+          "quoting": "正在生成报价…",
+          "retry": "重试",
+          "schedule": "安排"
+        },
+        "paying": {
+          "title": "正在确认付款…",
+          "action": "你的银行需要你确认这笔付款。",
+          "pay": "完成付款",
+          "stalledTitle": "付款尚未确认",
+          "stalledText": "付款完成后套餐随即变更。现在可以关闭此窗口。",
+          "expiredTitle": "付款未完成",
+          "expiredText": "你的套餐没有变化。",
+          "errorTitle": "无法确认付款"
+        },
+        "done": {
+          "upgraded": "套餐已升级",
+          "active": "{plan} 套餐已生效。",
+          "scheduled": "已安排在 {date} 生效",
+          "scheduledAtRenewal": "已安排在下次续费时生效",
+          "done": "完成"
+        },
+        "trial": {
+          "badge": "试用中",
+          "offer": "免费试用 {days} 天",
+          "terms": "免费试用 {days, plural, other {# 天}}，之后 {price} / 月",
+          "start": "开始免费试用",
+          "subscribeNow": "立即订阅",
+          "payNow": "立即付费",
+          "switchOn": "{date} 切换",
+          "switchTitle": "试用结束时切换",
+          "cancel": "取消试用",
+          "current": "{plan} · 试用中",
+          "ends": "试用结束",
+          "then": "之后",
+          "credits": "试用额度",
+          "cardNote": "需要绑卡，今天不扣费。{date} 之前可随时取消。",
+          "addCard": "添加卡",
+          "label": "试用",
+          "endsNow": "立即结束",
+          "forfeit": "未用完的试用额度",
+          "includes": "包含本周期 {amount} 套餐额度。",
+          "replacesCancel": "立即付费会同时撤销此前的取消试用。",
+          "replacesScheduled": "立即付费会取代试用结束时切换到 {plan} 的预约。",
+          "atEnd": "{date}（试用结束）",
+          "firstCharge": "首次扣费",
+          "cancelTitle": "取消试用？",
+          "cancelSummary": "你可以继续使用 <strong>{plan} 至 {date}</strong>。之后将切换到 <strong>{free}</strong>，无需支付订阅费。",
+          "monthlyLimit": "每月会话上限",
+          "historyRetention": "历史记录保留",
+          "historyWarning": "超过 {days, plural, other {# 天}}的会话历史将从 {date} 起删除。",
+          "cancelNote": "{date} 之前，你可以随时在账单页面撤销取消。",
+          "keep": "保留试用",
+          "confirmCancel": "确认取消",
+          "confirmingCard": "正在确认你的卡…",
+          "started": "试用已开始",
+          "until": "{plan} 试用至 {date}。",
+          "subscribed": "已订阅 {plan}",
+          "noCredit": "这张卡已在其他组织领取过试用额度，因此这里没有发放。请先充值，以支付试用期间的用量。"
+        }
+      },
+      "trialEnds": "试用 {date} 结束",
+      "trialEnded": "试用已于 {date} 结束",
+      "trial": {
+        "badge": "试用中",
+        "cancel": "取消试用",
+        "undo": "撤销取消",
+        "undoSwitch": "撤销套餐切换",
+        "renews": "开始付费订阅",
+        "monthlyPrice": "{price}/月",
+        "cancelled": "试用结束后转为 Free",
+        "noCharge": "无订阅费",
+        "switching": "切换到 {plan}",
+        "paymentDueBadge": "待付款",
+        "paymentDue": "首笔付款尚未到账",
+        "paymentDueHint": "当前套餐限额暂时保留。如果银行卡扣款被拒，请通过发给组织所有者的付款邮件完成付款。"
+      }
     }
   },
   "Settings": {
@@ -5622,6 +6030,15 @@
           "unavailable": "请先为本部署配置 Microsoft 登录，再开启权限同步。",
           "unresolved": "{count, plural, other {已隐藏 # 个会话：缺少可信的对话来源。}}",
           "degraded": "Microsoft Teams 对话来源解析失败，新会话已自动隐藏。"
+        },
+        "mattermost": {
+          "name": "Mattermost",
+          "label": "要求 Mattermost 访问权限",
+          "description": "只有该频道或对话的成员才能看到它的会话。",
+          "details": "频道、多人私聊和一对一私聊按当前成员身份授权，由对话中的 Mattermost 机器人检查。\n请先在个人资料中关联 Mattermost 账号。Agent 此前学到的记忆不会被删除。\n缺少可信来源的历史会话会保持隐藏，直到有新的可信活动补齐来源。\n关闭后，此前同步的会话会被隐藏，重新开启即可恢复权限检查。",
+          "unavailable": "请先为本部署配置 Mattermost 登录，再开启权限同步。",
+          "unresolved": "{count, plural, other {已隐藏 # 个会话：缺少可信的对话来源。}}",
+          "degraded": "Mattermost 对话来源解析失败，新会话已自动隐藏。"
         }
       }
     },
@@ -7448,6 +7865,52 @@
       },
       "brand": "企业微信"
     },
+    "mattermost": {
+      "checking": "正在检查凭据…",
+      "connect": "连接",
+      "editions": {
+        "selfHosted": "自托管部署",
+        "cloud": "Mattermost Cloud"
+      },
+      "cloud": {
+        "step1": "在你的 Mattermost Cloud 工作区 → 系统控制台 → 集成 → 机器人账号中创建机器人并复制 Bot Account Token，并将其加入需要回复的团队和频道。",
+        "step2": "填写 Mattermost Cloud 工作区名称或地址和 Bot Token（连接必需）",
+        "workspaceOrUrl": "工作区名称或地址",
+        "workspaceOrUrlPlaceholder": "acme  或  https://acme.cloud.mattermost.com",
+        "tokenHint": "通过 HTTPS 与 WebSocket v4 主动外连，无需暴露公网 Webhook 或开放防火墙端口。"
+      },
+      "step1": "在 Mattermost 系统控制台 → 集成 → 机器人账号中创建机器人并复制 Token（推荐），也支持使用个人访问令牌（PAT）。请将机器人加入需要回复的团队和频道。",
+      "step2": "填写 Mattermost 服务器地址和 Bot Token（连接必需）",
+      "tokenHint": "推荐使用 Bot Account Token，也支持个人访问令牌（PAT）。支持自托管内网及 http:// 地址。",
+      "fields": {
+        "serverUrl": "服务器地址",
+        "serverUrlPlaceholder": "https://mattermost.example.com",
+        "botToken": "Bot Token",
+        "botTokenPlaceholder": "粘贴 Bot Account Token 或个人访问令牌"
+      },
+      "errors": {
+        "invalidServerUrl": "请输入有效的 http:// 或 https:// Mattermost 服务器地址（不能包含用户名、查询参数或片段）。支持内网和回环地址，禁止云元数据及链路本地地址。",
+        "invalidCredentials": "Mattermost 拒绝了此 Bot Token。请检查服务器地址并重新复制有效的 Bot Account Token 或个人访问令牌（PAT），然后再试。",
+        "botMismatch": "此 Token 属于另一个 Mattermost 账号，与当前已安装的机器人不一致。请粘贴同一机器人账号的 Token，或将其作为新机器人接入。",
+        "checkUnavailable": "AgentConnect 无法连接到你的 Mattermost 服务器进行校验，因此未保存任何内容。请检查服务器地址与网络连通性后重试。",
+        "alreadyInstalled": "此 Mattermost 机器人已连接。请先从使用它的 Agent 断开，再选择“未使用的 Mattermost 机器人”复用。若连接在其他组织中，须先在那边移除。"
+      },
+      "settings": {
+        "replace": "更换 Token",
+        "hint": "AgentConnect 会在不断开运行中机器人的情况下向你的 Mattermost 服务器校验新 Token，然后使用新 Token 重新连接。",
+        "websocketRepliesOnly": "仅通过 WebSocket 接收数字回复",
+        "websocketRepliesHint": "新卡片接受原线程或私聊中的回复，Mattermost 无需发送按钮回调。",
+        "replySettingsError": "无法保存回复设置。",
+        "newToken": "新的 Bot Token",
+        "save": "保存",
+        "checking": "正在校验…",
+        "close": "关闭",
+        "updated": "Token 已保存，机器人会使用它重新连接。",
+        "revoked": "Mattermost 拒绝了此机器人的 Token。请更换 Token 以重新连接。",
+        "rejected": "Mattermost 拒绝了此机器人的 Token（{code}）。请更换 Token 以重新连接。"
+      },
+      "brand": "Mattermost"
+    },
     "email": {
       "brand": "邮件",
       "address": "地址",
@@ -7466,6 +7929,7 @@
       "creating": "正在创建…",
       "done": "完成",
       "created": "成员使用登录邮箱发往此地址的邮件将送达该 Agent。",
+      "createdAnyone": "任何人发往此地址的邮件都将送达该 Agent。",
       "copy": "复制",
       "copied": "已复制",
       "copyAddress": "复制地址",
@@ -8103,6 +8567,290 @@
       "unsupported": "这台电脑无法填写该表单。",
       "cancelled": "已取消，没有填写任何内容。",
       "expired": "已过期，没有填写任何内容。"
+    }
+  },
+  "Artifacts": {
+    "card": {
+      "revision": "r{number}",
+      "files": "{count, plural, other {# 个文件}}",
+      "newer": "有更新的修订版本（r{number}）",
+      "agedOut": "此修订版本已不再保留",
+      "unavailable": "无法打开。它可能已被删除，或你没有访问权限。",
+      "notEnabled": "此部署未启用 Artifact。",
+      "open": "打开",
+      "download": "下载",
+      "downloadFailed": "下载失败，请重试。"
+    },
+    "viewer": {
+      "revision": "修订版本 {number}",
+      "revisionShort": "r{number}",
+      "revisions": "修订版本",
+      "download": "下载",
+      "zipping": "正在打包…",
+      "downloadFailed": "下载失败，请重试。",
+      "updated": "更新于 {time}",
+      "externalProvider": "外部",
+      "revisionGone": "修订版本 {missing} 已不再保留，现显示最新修订版本（r{number}）。",
+      "newerAvailable": "有更新的修订版本（r{number}）。",
+      "viewLatest": "查看最新版本",
+      "updatedTo": "已更新到 r{number}。",
+      "dismiss": "关闭",
+      "backToList": "返回 Artifact 列表",
+      "backToConversation": "返回会话",
+      "fullScreen": "全屏",
+      "loadFailed": "无法加载此 Artifact，请稍后重试。",
+      "noPreview": "此文件类型无法预览",
+      "pdfUnsupported": "此浏览器无法在这里显示 PDF。",
+      "siteFallback": "此浏览器无法在这里加载该网站的其余页面，因此仅显示首页。下载后可查看所有页面。",
+      "share": "分享"
+    },
+    "page": {
+      "kind": "ARTIFACT",
+      "unavailableTitle": "Artifact 不可用",
+      "unavailablePre": "Artifact ",
+      "unavailablePost": " 无法打开。它可能已被删除，或你没有访问权限。",
+      "notEnabledTitle": "未启用 Artifact",
+      "notEnabledBody": "此部署未启用 Artifact，因此无法在这里打开。",
+      "backHome": "返回首页",
+      "search": "搜索",
+      "loadFailed": "无法加载此 Artifact，请稍后重试。"
+    },
+    "list": {
+      "empty": "还没有 Artifact",
+      "loadFailed": "无法加载 Artifact，请稍后重试。",
+      "more": "显示更多",
+      "loadingMore": "正在加载…",
+      "allArtifacts": "所有 Artifact"
+    },
+    "share": {
+      "title": "分享“{title}”",
+      "close": "关闭",
+      "latestHeading": "最新修订版本链接",
+      "latestHint": "始终打开最新的修订版本，当前为 r{number}。",
+      "revisionHeading": "修订版本 {number} 的链接",
+      "revisionHint": "即使之后发布了更新的修订版本，也始终打开修订版本 {number}。",
+      "useRevision": "改用修订版本 {number} 的链接",
+      "useRevisionHint": "固定指向此版本，例如发给他人确认时使用。",
+      "useLatest": "改用最新修订版本链接",
+      "audienceLabel": "谁可以打开",
+      "audience": {
+        "org": "{org} 的所有人",
+        "orgHint": "登录 {org} 的成员可以打开。",
+        "public": "任何拥有链接的人",
+        "publicHint": "无需登录。"
+      },
+      "publicNotAllowed": "只有此 Artifact 的所有者或组织所有者可以将其分享给任何人。",
+      "audienceLocked": "只有此 Artifact 的所有者或组织所有者可以更改访问权限。",
+      "recallNotice": "任何拥有链接的人都可以打开并下载此修订版本。即使之后关闭链接，已下载的副本也无法收回。",
+      "recallNoticeLatest": "任何拥有链接的人都可以打开并下载此 Artifact。即使之后关闭链接，已下载的副本也无法收回。",
+      "latestNotice": "任何拥有此链接的人都会在后续修订版本发布后立即看到新版本。",
+      "share": "分享",
+      "sharePublic": "公开分享",
+      "sameAddress": "此链接之前分享过。再次分享会恢复相同的地址。",
+      "alreadyOn": "此链接已开启（{audience}）。",
+      "linkLabel": "分享链接",
+      "copy": "复制",
+      "copied": "已复制",
+      "copyFailed": "复制失败。请选中链接后手动复制。",
+      "makePublic": "设为公开",
+      "turnOff": "关闭",
+      "turnOffConfirm": "关闭此链接？此链接将立即对所有人失效，再次分享会恢复相同的地址。",
+      "turnOffLegacyConfirm": "关闭此链接？此链接将立即对所有人失效，且无法再次开启。",
+      "reset": "重置链接",
+      "resetConfirm": "为此链接生成新地址？旧地址会立即失效，拥有旧地址的人需要使用新地址。",
+      "cancel": "取消",
+      "otherLinks": "其他链接",
+      "legacyLinks": "较早的链接",
+      "legacyHint": "这些链接创建于支持重复查看地址之前，无法复制地址，但可以关闭。",
+      "kind": {
+        "latest": "最新修订版本",
+        "revision": "修订版本 {number}"
+      },
+      "enabledMeta": "{by} 开启 · {date}",
+      "createdMeta": "{by} 创建 · {date}",
+      "you": "你",
+      "unknownCreator": "未知",
+      "listFailed": "无法加载链接，请稍后重试。",
+      "forbidden": "只有此 Artifact 的所有者或组织所有者可以执行此操作。",
+      "notReady": "此修订版本仍在上传，请稍后重试。",
+      "legacyReset": "此链接创建于支持重置之前，请改为关闭。",
+      "gone": "此链接或修订版本已不可用。",
+      "failed": "出错了，请重试。"
+    },
+    "links": {
+      "label": "已开启的链接",
+      "latest": "最新链接 · {audience}",
+      "revision": "r{number} 链接 · {audience}",
+      "public": "公开",
+      "org": "所有人"
+    },
+    "fork": {
+      "of": "派生自 <source>{title}</source>",
+      "ofHidden": "派生自你无法打开的 Artifact"
+    },
+    "sharePage": {
+      "metadataTitle": "分享的 Artifact",
+      "ugcBanner": "由 {organization} 分享。其内容由该组织的用户及其 Agent 创建，而非本站。请勿在其中输入密码或其他敏感信息。",
+      "sharedOn": "分享于 {date}",
+      "latestRevision": "最新修订版本（r{number}）",
+      "notEnabledTitle": "未启用 Artifact",
+      "notEnabledBody": "此部署未启用 Artifact，因此无法在这里打开此链接。",
+      "revokedTitle": "此链接已被撤销",
+      "revokedBody": "分享者已关闭此链接。请向对方索取新链接。",
+      "notFoundTitle": "此链接无效",
+      "notFoundBody": "链接可能有误，或其分享的内容已不可用。",
+      "membersOnlyTitle": "仅成员可以打开此链接",
+      "membersOnlyBody": "只有分享此链接的组织的成员才能打开。如果你是成员，请使用你在该组织的账号登录。",
+      "membersOnlyBodyAs": "只有分享此链接的组织的成员才能打开，而 {email} 不是该组织成员。如果你是成员，请使用你在该组织的账号登录。",
+      "switchAccount": "使用其他账号登录",
+      "signInTitle": "登录后打开此链接",
+      "signInBody": "此链接仅向分享它的组织的成员开放。",
+      "signIn": "登录",
+      "failedTitle": "无法打开此链接",
+      "failedBody": "出错了，请稍后重试。"
+    },
+    "manage": {
+      "description": "Agent 发布且你可以打开的所有 Artifact。可在此分享、重命名、更改可见范围或删除。",
+      "tabs": {
+        "artifacts": "Artifact",
+        "public": "公开链接"
+      },
+      "scope": {
+        "label": "显示",
+        "org": "组织",
+        "mine": "我的"
+      },
+      "agent": "Agent",
+      "allAgents": "所有 Agent",
+      "type": "类型",
+      "allTypes": "所有类型",
+      "types": {
+        "page": "页面",
+        "document": "文档",
+        "image": "图片",
+        "pdf": "PDF",
+        "code": "代码",
+        "other": "文件"
+      },
+      "sharing": "分享",
+      "publicAny": "不限",
+      "publiclyShared": "已公开分享",
+      "clearFilters": "清除筛选",
+      "clearFilter": "移除“{filter}”筛选",
+      "filterTitle": "筛选 Artifact",
+      "showResults": "查看 Artifact",
+      "columns": {
+        "title": "标题",
+        "type": "类型",
+        "agent": "Agent",
+        "owner": "所有者",
+        "updated": "更新时间",
+        "size": "大小",
+        "shared": "分享"
+      },
+      "owner": {
+        "you": "你",
+        "orgOwners": "组织所有者",
+        "unknown": "未知",
+        "platform": "{platform} 账号"
+      },
+      "shared": {
+        "public": "公开链接",
+        "org": "成员",
+        "none": "未分享"
+      },
+      "empty": {
+        "title": "还没有 Artifact",
+        "description": "Agent 发布页面、文档或文件后，会显示在这里。"
+      },
+      "noMatches": {
+        "title": "没有符合筛选条件的 Artifact",
+        "description": "清除筛选条件以查看更多。"
+      },
+      "loadFailed": "无法加载 Artifact，请稍后重试。",
+      "retry": "重试",
+      "loadMore": "加载更多",
+      "loadingMore": "加载中…",
+      "notEnabledTitle": "未启用 Artifact",
+      "notEnabledBody": "此部署未启用 Artifact。",
+      "backHome": "返回首页",
+      "close": "关闭",
+      "save": "保存",
+      "saving": "正在保存…",
+      "actions": {
+        "menu": "“{title}”的操作",
+        "cancel": "取消",
+        "open": "打开",
+        "openRevision": "打开修订版本 {number}",
+        "revisions": "修订版本",
+        "share": "分享",
+        "session": "打开会话",
+        "rename": "重命名",
+        "audience": "更改可见范围",
+        "audienceFixed": "可见范围由所属会话决定，无法更改。",
+        "delete": "删除"
+      },
+      "rename": {
+        "title": "重命名 Artifact",
+        "label": "标题"
+      },
+      "audienceDialog": {
+        "title": "谁可以查看“{title}”",
+        "private": "私密",
+        "privateHint": "只有所有者可以打开。",
+        "privateHintOwners": "只有组织所有者可以打开。",
+        "org": "{org} 的所有人",
+        "orgHint": "所有 {org} 成员都可以打开全部修订版本。",
+        "sharesKept": "已有分享链接不受影响，可在“分享”中撤销。"
+      },
+      "delete": {
+        "title": "删除“{title}”？",
+        "body": "将立即删除此 Artifact、其所有修订版本及所有分享链接，现有链接将全部失效。此操作无法撤销。",
+        "confirm": "删除",
+        "deleting": "正在删除…"
+      },
+      "revisionsDialog": {
+        "title": "“{title}”的修订版本",
+        "revision": "修订版本 {number}",
+        "latest": "最新",
+        "meta": "{date} · {agent} · {size}",
+        "loadFailed": "无法加载修订版本，请稍后重试。"
+      },
+      "errors": {
+        "forbidden": "只有此 Artifact 的所有者或组织所有者可以执行此操作。",
+        "audienceFixed": "此 Artifact 的可见范围由所属会话决定，无法更改。",
+        "changed": "此 Artifact 刚刚已更新，请重试。",
+        "gone": "此 Artifact 已不存在。",
+        "failed": "出错了，请重试。"
+      },
+      "public": {
+        "description": "组织内所有有效的公开链接，仅组织所有者可见。无需打开即可撤销或重置链接，或删除对应 Artifact。",
+        "columns": {
+          "artifact": "Artifact",
+          "revision": "链接",
+          "createdBy": "分享者",
+          "sharedAt": "分享时间"
+        },
+        "sharedBy": "{name} 分享 · {date}",
+        "cannotView": "你无法打开此 Artifact",
+        "revoke": "撤销链接",
+        "revokeTitle": "撤销此公开链接？",
+        "revokeBody": "“{title}”修订版本 {number} 的公开链接将立即对所有人失效。",
+        "revokeLatestBody": "“{title}”的最新修订版本链接将立即对所有人失效。",
+        "revoking": "正在撤销…",
+        "reset": "重置链接",
+        "resetTitle": "重置此公开链接？",
+        "resetBody": "“{title}”的链接将更换为新地址，旧地址将立即对所有人失效。",
+        "resetting": "正在重置…",
+        "resetLegacy": "此链接创建于支持重置之前，请改为撤销。",
+        "deleteArtifact": "删除 Artifact",
+        "empty": {
+          "title": "没有公开链接",
+          "description": "有人为 Artifact 创建公开链接后，会显示在这里。"
+        },
+        "loadFailed": "无法加载公开链接，请稍后重试。",
+        "forbidden": "只有组织所有者可以查看组织的公开链接。"
+      }
     }
   }
 }

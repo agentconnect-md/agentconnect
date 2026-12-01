@@ -37,6 +37,7 @@ import { handleDaemonRuntimes } from './daemon-runtimes.js'
 import { handleMemoryConnections } from './memory-connections.js'
 import { handleUsageReport } from './usage-report.js'
 import { handleIntegrationChannels } from './integration-channels.js'
+import { handleIntegrationBotSender } from './integration-bot-sender.js'
 import { handleIntegrationRevoked } from './integration-revoked.js'
 import { handleIntegrationTenant } from './integration-tenant.js'
 import { handleIntegrationRoomGrant } from './integration-room-grant.js'
@@ -58,6 +59,8 @@ import { handleSessionActivity } from './event-session-activity.js'
 import { handleAgentActivity } from './agent-activity.js'
 import { handleAgentSkillStatus } from './agent-skill-status.js'
 import { handleSessionPurged } from './event-session-purged.js'
+import { handleSessionAdmit } from './session-admit.js'
+import { handleHistoryRetentionConfirm } from './history-retention-confirm.js'
 import { handleGitCredRequest } from './gitcred.js'
 import { handleLinearCredRequest } from './linearcred.js'
 import { handleProviderCredentials } from './provider-credentials.js'
@@ -72,6 +75,15 @@ import { handleCapabilityDecide, handleCapabilityRequest, handleCapabilityWithdr
 import { handleGithubReviewAuthorize } from './github-review-authorize.js'
 import { handleSessionFilePut, handleSharedImageGet, handleSharedImagePut } from './shared-image.js'
 import { handleTransferGet, handleTransferSettle, handleTransferSign } from './file-transfer.js'
+import {
+  handleArtifactFetch,
+  handleArtifactList,
+  handleArtifactPublishBegin,
+  handleArtifactPublishComplete,
+  handleArtifactShare,
+  handleArtifactUnshare,
+  handleArtifactDelete
+} from './artifact.js'
 import { handleGithubReviewResult } from './github-review-result.js'
 import { handleGithubReviewDeclare } from './github-review-declare.js'
 import { handleCodeHostNoteResult } from './codehost-note-result.js'
@@ -120,6 +132,7 @@ export class FrameRouter {
       'facts/memory-connections': handleMemoryConnections,
       'usage/report': handleUsageReport,
       'integration/channels': handleIntegrationChannels,
+      'integration/bot-sender': handleIntegrationBotSender,
       'integration/revoked': handleIntegrationRevoked,
       'integration/tenant': handleIntegrationTenant,
       'integration/room-grant': handleIntegrationRoomGrant,
@@ -154,6 +167,13 @@ export class FrameRouter {
       'image/original/put': handleSharedImagePut,
       'image/original/get': handleSharedImageGet,
       'session/file/put': handleSessionFilePut,
+      'artifact/publish/begin': handleArtifactPublishBegin,
+      'artifact/publish/complete': handleArtifactPublishComplete,
+      'artifact/fetch': handleArtifactFetch,
+      'artifact/list': handleArtifactList,
+      'artifact/share': handleArtifactShare,
+      'artifact/unshare': handleArtifactUnshare,
+      'artifact/delete': handleArtifactDelete,
       'github/review-result': handleGithubReviewResult,
       'github/review-declare': handleGithubReviewDeclare,
       'codehost/note-result': handleCodeHostNoteResult,
@@ -169,6 +189,8 @@ export class FrameRouter {
       'agent/activity': handleAgentActivity,
       'agent/skill-status': handleAgentSkillStatus,
       'event/session-purged': handleSessionPurged,
+      'session/admit': handleSessionAdmit,
+      'history-retention/confirm': handleHistoryRetentionConfirm,
       'gitcred/request': handleGitCredRequest,
       'linearcred/request': handleLinearCredRequest,
       'provider-credentials/request': handleProviderCredentials,
@@ -213,6 +235,7 @@ export {
   handleMemoryConnections,
   handleUsageReport,
   handleIntegrationChannels,
+  handleIntegrationBotSender,
   handleIntegrationRevoked,
   handleIntegrationTenant,
   handleIntegrationRoomGrant,
@@ -239,6 +262,8 @@ export {
   handleAgentActivity,
   handleAgentSkillStatus,
   handleSessionPurged,
+  handleSessionAdmit,
+  handleHistoryRetentionConfirm,
   handleWebchatMcpGrantIssue,
   handleWebchatMcpGrantAccept,
   handleWebchatMcpGrantRenew,

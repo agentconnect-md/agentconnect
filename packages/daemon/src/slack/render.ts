@@ -274,18 +274,16 @@ function capOutput(s: string): string {
   return t.length > MAX_TOOL_OUTPUT ? `${t.slice(0, MAX_TOOL_OUTPUT - 1)}…` : t
 }
 
-/**
- * A tool call's own TOP-LEVEL `rawInput` string, when the runtime sent one — the envelope a
- * runtime writes about its call, never the call's payload.
- *
- * A nested `arguments` object is deliberately NOT read: those keys belong to the tool, and a
- * tool is free to mean something else entirely by them. `gitlabMergeRequest` takes a
- * whole merge-request body as `arguments.description`, which is a document, not a step label.
- */
-function rawInputField(update: { rawInput?: unknown }, key: 'command' | 'description'): string {
+/** A TOP-LEVEL `rawInput` string the runtime wrote about its call; nested `arguments` belong to the tool (`gitlabMergeRequest`'s `description` is a document). */
+function rawInputField(update: { rawInput?: unknown }, key: 'command' | 'description' | 'command_description'): string {
   const raw = update.rawInput as Record<string, unknown> | undefined
   if (!raw || typeof raw !== 'object') return ''
   return typeof raw[key] === 'string' ? raw[key].trim() : ''
+}
+
+/** The runtime's own description of a call; Claude Code's shell tools may spell it `command_description`. */
+function rawInputDescription(update: { rawInput?: unknown }): string {
+  return rawInputField(update, 'description') || rawInputField(update, 'command_description')
 }
 
 /** Whether a runtime's description can stand as a card's one-line label. Even at the top level
@@ -528,30 +526,68 @@ export const CAPABILITY_OPEN_ACTION = 'ac_capability_open'
  *  interaction today, so there's no submit). */
 export const STATUS_MODAL_CALLBACK = 'ac_status_modal'
 
-/** Human label for the tool a permission request is about. ACP's `toolCall.title` is the
- *  intended display string, but some runtimes (e.g. codex) omit it at request time — fall
- *  back to the tool `kind`, then the `toolCallId`, then a generic phrase. */
+/** Human label for a permission request: the runtime's description, else `toolCall.title` (a shell title is the raw command), `kind`, `toolCallId`. */
 export function permToolLabel(params: RequestPermissionRequest): string {
   const tc = params.toolCall
-  const label = tc?.title?.trim() || tc?.kind?.trim() || tc?.toolCallId?.trim() || 'a tool call'
+  const label =
+    permDescription(params) || tc?.title?.trim() || tc?.kind?.trim() || tc?.toolCallId?.trim() || 'a tool call'
   return clampTo(label, 200)
 }
 
-/** Maximum length of a permission button label before collapsing into numbered body lines + compact labels. */
-export const SLACK_PERMISSION_BUTTON_LABEL_CAP = 40
-export const SLACK_PERMISSION_RULE_CAP = 300
+/** A shell request's one-line description, read only beside a `command`: an MCP tool's top-level input may have a `description` argument. */
+function permDescription(params: RequestPermissionRequest): string {
+  const tc = params.toolCall
+  if (!tc || !rawInputField(tc, 'command')) return ''
+  const description = rawInputDescription(tc)
+  return isStepLabel(description) ? description : ''
+}
 
-/** Slack button color for a permission option: green for one-time allow, neutral for always-allow,
- *  red for reject, default (gray) for anything else the runtime might send. */
+/** The command a described request will run, so a card never shows only the model's account of it; '' when the label is the title. */
+export function permToolCommand(params: RequestPermissionRequest): string {
+  const tc = params.toolCall
+  return tc && permDescription(params) ? rawInputField(tc, 'command') : ''
+}
+
+/** How much of a permission request's command a card shows. */
+export const PERMISSION_COMMAND_CAP = 1500
+
+/** {@link permToolCommand} clamped for a card, '' when there is none. */
+export function permCommandText(params: RequestPermissionRequest): string {
+  const command = permToolCommand(params)
+  return command ? clampTo(command, PERMISSION_COMMAND_CAP) : ''
+}
+
+/** `text` with the request's command on its own line, passed through `format`, for a plain-text card. */
+export function appendPermCommand(
+  text: string,
+  params: RequestPermissionRequest,
+  format: (command: string) => string = (command) => command
+): string {
+  const command = permCommandText(params)
+  return command ? `${text}\n${format(command)}` : text
+}
+
+/** A described request's command as its own code-block section (backtick runs split, since mrkdwn fences cannot grow); none otherwise. */
+function permCommandBlocks(params: RequestPermissionRequest): unknown[] {
+  const command = permCommandText(params)
+  if (!command) return []
+  const body = clampTo(escapeSlackMrkdwn(command.replace(/`(?=`)/g, '`\u200b')), SLACK_SECTION_TEXT_CAP - 8)
+  return [{ type: 'section', text: agentMrkdwn(`\`\`\`\n${body}\n\`\`\``) }]
+}
+
+/** Option labels longer than this move into numbered body lines above compact numbered buttons. */
+export const SLACK_PERMISSION_BUTTON_LABEL_CAP = 40
+
+/** Button color: green only for a one-time allow, red for reject, gray for always-allow and anything else. */
 function permOptionStyle(kind: string): 'primary' | 'danger' | undefined {
   if (kind === 'allow_once') return 'primary'
   if (kind === 'reject_once' || kind === 'reject_always') return 'danger'
   return undefined
 }
 
-/** Defuse agent-authored permission labels while preserving balanced single-line inline code spans. */
+/** Defuse an agent-authored option label for one mrkdwn line, keeping balanced inline code and every space the rule holds. */
 function formatSlackPermOption(raw: string): string {
-  const collapsed = raw.replace(/\s+/g, ' ').trim()
+  const collapsed = raw.trim().replace(/[\r\n]+/g, ' ')
   const backticks = (collapsed.match(/`/g) ?? []).length
   // An unbalanced backtick inside one option would capture subsequent lines/options in Slack mrkdwn.
   const balanced = backticks % 2 === 1 ? collapsed.replace(/`/g, "'") : collapsed
@@ -571,27 +607,12 @@ function formatSlackPermOption(raw: string): string {
   return out
 }
 
-/** How many option buttons one permission card offers. Slack allows 25 elements in one `actions`
- *  block and wraps them across lines, and this card puts nothing else in that block — so the cap
- *  is the block's own, not a row's. The 5 this used to slice to was neither. */
+/** Option buttons one card offers: an `actions` block's own 25-element cap, since the card puts nothing else in it. */
 export const SLACK_PERMISSION_MAX_OPTIONS = 25
+/** Sections the full option list may span before the card returns null instead. */
 const SLACK_PERMISSION_MAX_SECTIONS = 10
 
-/**
- * Build the interactive permission-request card: a header naming the tool the agent
- * wants to run, and an actions row of buttons — one per ACP PermissionOption, green for
- * allow_once / neutral for allow_always / red for reject. The choice rides each button `value`
- * (`<requestId>|<optionId>`); `requestId` ties the click back to the pending ACP request.
- * When any option label exceeds {@link SLACK_PERMISSION_BUTTON_LABEL_CAP} characters (e.g.
- * prefix command allow-rules in narrow thread sidebars), the full numbered options are placed
- * in one or more section blocks above compact numbered buttons so buttons never clip mid-rule.
- *
- * Null ⇒ this card cannot offer the whole list (empty, more than 25 options, or exceeds 10
- * section blocks), and the caller must put the request somewhere that can. NEVER a card built
- * from part of the list: the reader would decide from a menu they cannot see the end of, and
- * their pick would be reported as their decision on the FULL request — the agent unable to tell
- * it came from a truncated set (#1811, the permission half of #1794's gap 7). Pure — safe to unit-test.
- */
+/** The permission card: label, command, long options listed whole, one `<requestId>|<optionId>` button each; null when not every option fits whole, never a partial menu (#1811). */
 export function buildPermissionCard(
   requestId: string,
   params: RequestPermissionRequest,
@@ -605,27 +626,19 @@ export function buildPermissionCard(
 
   const sections: string[] = []
   if (hasLongOption) {
-    const lines = collapsed.map(
-      (label, i) => `${i + 1}. ${formatSlackPermOption(clampTo(label, SLACK_PERMISSION_RULE_CAP))}`
-    )
-    let current = header
-    let firstJoin = true
-    for (const line of lines) {
+    let current = ''
+    for (const [i, o] of params.options.entries()) {
+      const line = `${i + 1}. ${formatSlackPermOption(o.name.trim() ? o.name : collapsed[i]!)}`
       if (line.length > SLACK_SECTION_TEXT_CAP) return null
-      const sep = current ? (firstJoin ? '\n\n' : '\n') : ''
-      if (current.length + sep.length + line.length <= SLACK_SECTION_TEXT_CAP) {
-        current += sep + line
-        firstJoin = false
-      } else {
-        if (current) sections.push(current)
+      if (current && current.length + 1 + line.length > SLACK_SECTION_TEXT_CAP) {
+        sections.push(current)
         current = line
-        firstJoin = false
+      } else {
+        current = current ? `${current}\n${line}` : line
       }
     }
-    if (current) sections.push(current)
+    sections.push(current)
     if (sections.length > SLACK_PERMISSION_MAX_SECTIONS) return null
-  } else {
-    sections.push(header)
   }
 
   const buttons = params.options.map((o, i) => {
@@ -642,17 +655,14 @@ export function buildPermissionCard(
     }
   })
   return [
+    { type: 'section', text: agentMrkdwn(header) },
+    ...permCommandBlocks(params),
     ...sections.map((text) => ({ type: 'section', text: agentMrkdwn(text) })),
     { type: 'actions', ...(sessionTarget ? { block_id: sessionTarget } : {}), elements: buttons }
   ]
 }
 
-/**
- * Build the RESOLVED permission card (buttons removed) that replaces {@link
- * buildPermissionCard} in place once a choice is made — or when the turn is cancelled.
- * `decision` is the human label of what happened; `allowed` picks the icon (undefined ⇒
- * a neutral ⌛ for cancelled/expired). Pure.
- */
+/** The settled permission card, buttons replaced by `decision`; `allowed` picks the icon (undefined ⇒ ⌛ cancelled/expired). Pure. */
 export function buildPermissionResolvedCard(
   params: RequestPermissionRequest,
   decision: string,
@@ -665,7 +675,8 @@ export function buildPermissionResolvedCard(
       text: agentMrkdwn(
         `:lock: *Permission* — ${escapeSlackMrkdwn(permToolLabel(params))}\n${icon} ${escapeSlackMrkdwn(decision)}`
       )
-    }
+    },
+    ...permCommandBlocks(params)
   ]
 }
 
@@ -3098,7 +3109,7 @@ export class OutputConverger {
   private noteToolInput(update: { toolCallId?: string; rawInput?: unknown }): void {
     const id = update.toolCallId
     if (!id || update.rawInput === undefined) return
-    const description = rawInputField(update, 'description')
+    const description = rawInputDescription(update)
     const command = rawInputField(update, 'command')
     if (isStepLabel(description) && !this.toolDescriptions.has(id)) this.toolDescriptions.set(id, description)
     if (command && !this.toolCommands.has(id)) this.toolCommands.set(id, command)

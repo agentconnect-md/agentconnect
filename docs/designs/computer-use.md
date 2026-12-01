@@ -108,7 +108,7 @@ Proposed [GLOSSARY.md](../../GLOSSARY.md) entries:
 interface Computer {
   id: string // cmp_...
   orgId: string
-  name: string // display name, such as "Yulong's MacBook"
+  name: string // display name, such as "Alex's MacBook"
   ownerUserId: string // the registrant; required for a self-hosted computer
   kind: 'self-hosted' | 'managed' // only self-hosted in this stage
   isolation: 'none' | 'container' | 'vm' // none: the user's real desktop; container: the §3.8 image
@@ -412,7 +412,10 @@ and a full handshake gate a retryable `RATE_LIMITED` with `4429`, and the deskto
 the heartbeat with a write that applies only while the Computer and the channel's key are both unrevoked, so a
 revoke made elsewhere also ends the channel at its next heartbeat. A clean close marks the Computer `offline`. A live
 status whose `lastSeenAt` is older than three heartbeats is shown as `offline`. The desktop runs `doctor` in a child
-when it starts and every 30 minutes. The capabilities are derived from those checks and the screen size.
+when it starts, when its viewer or firewall changes, and every 30 minutes. The 30-minute run passes `--no-capture`: it
+skips the screenshot and ffmpeg capture probes and the macOS wake, because capturing the screen wakes a sleeping display
+(on GNOME Wayland too, through the portal), and keeps the last `screenshot` and `screen capture` results while their
+prerequisite still passes. The capabilities are derived from those checks and the screen size.
 
 **[implemented]** Registration on the desktop. `setup --register <token> --cp-url <url>` (or just `register`) spends
 the token and stores the key in `computer-key.json` in the data directory with mode 0600. Moving the key into the
@@ -812,8 +815,10 @@ then starts the browser. No extension and no DevTools protocol are involved.
   the master's live browser (measured), and gets an empty `First Run` file (§3.8), as does any profile the launcher
   creates empty.
 - **Sources.** Every other profile, running or not. A running source is read by copying its files (the SQLite file with
-  its journal, and the LevelDB directories, retried when a compaction races the copy); a running profile is never
-  written to. A source lags its browser by up to about 30 s, Chromium's cookie flush interval.
+  its journal, and the LevelDB directories, retried when a write or compaction races the copy); a running profile is
+  never written to. A source still unreadable after the retries, such as a sibling desktop's browser in its first
+  seconds, is skipped for this start with its baseline kept, so the browser starts and the next start takes it. A
+  source lags its browser by up to about 30 s, Chromium's cookie flush interval.
 - **Merge.** Cookies (SQLite) per unique key, localStorage (LevelDB) per origin, IndexedDB per origin directory. The rule
   is three-way: the target keeps, for each source, what it took at its previous fork (`ac-fork-baseline.json`); a source
   item is taken when it changed since that baseline, and otherwise the target keeps its own; a cookie that is in the
@@ -1899,7 +1904,7 @@ Control Plane, which only issues credentials:
   (RFC 8656, in process, `packages/relay/src/turn/`): UDP and TCP on that port, and TLS (`RELAY_TURN_TLS_*`) for
   networks that only let 443 out. It registers its public URLs (`RELAY_TURN_URLS`) on `rc/register` (`turnUrls`),
   but only once `rc/auth/ok` has handed it `computerTurnSecret`, the secret the CP mints credentials from (derived
-  from `API_KEY_PEPPER`, so there is nothing to configure); the CP keeps the URLs on the relay row and names up to two
+  from the token signing secret, so there is nothing to configure); the CP keeps the URLs on the relay row and names up to two
   relays to both peers in the same order, picked per Computer by rendezvous hashing so viewings spread over every
   relay, each as one ICE server with its own credentials. Credentials are the REST
   scheme below, checked as long-term credentials (RFC 8489 §9.2) on every Allocate, Refresh, CreatePermission and
@@ -2111,7 +2116,7 @@ an `Origin` (against cross-site browser calls); a CSP on the viewer page.
   When the CP WebSocket is lost, the desktop daemon accepts no new channels, keeps existing ones only until their
   credentials expire, and then stops input, screenshots, and viewers; so the worst-case revocation delay is one
   credential lifetime, in line with the authority lifetimes in [high-availability.md](high-availability.md).
-  **[implemented]** The channel key. The CP derives the key from `API_KEY_PEPPER`, the Computer, its key and a window,
+  **[implemented]** The channel key. The CP derives the key from the token signing secret, the Computer, its key and a window,
   so it stores nothing and every replica derives the same key. A new key starts every half lifetime and lasts one
   lifetime (`COMPUTER_CREDENTIAL_TTL_SEC`, default 300 s). The CP sends a renewal on the first heartbeat of each
   window, so consecutive keys overlap by half a lifetime. A desktop may lack the newest key until that heartbeat, so
@@ -2285,8 +2290,8 @@ allow; the daemon's bundle stays permissive, since Chrome is a separate program 
 
 ### 12.1 Code
 
-The prototype lived in `packages/desktop` (`@agentconnect.md/desktop`, now `packages/computer`, `@agentconnect.md/computer`) on the
-`dev/yulong/cua-driver-daemon-mcp` branch and merged in M0 (§14.3); the package is now versioned and published with
+The prototype lived in `packages/desktop` (`@agentconnect.md/desktop`, now `packages/computer`, `@agentconnect.md/computer`) on a
+development branch and merged in M0 (§14.3); the package is now versioned and published with
 each release (§3.5). Main files: `src/computer.ts` (lease, arbitration, pause, `uncertain`),
 `src/tools.ts` (`computer_*` and the `cua_*` pass-through), `src/http-server.ts`, `src/viewer.ts` /
 `src/viewer-page.ts`, `src/stream/` (`ffmpeg.ts`, `rtc.ts`, `screen-stream.ts`, `wayland-capture.ts`),

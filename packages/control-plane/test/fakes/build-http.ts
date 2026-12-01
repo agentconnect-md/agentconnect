@@ -21,6 +21,8 @@ import {
   PgHookSecretStore,
   PgRelayRepo,
   PgSessionRepo,
+  PgArtifactRepo,
+  PgArtifactShareRepo,
   PgSessionUsageRepo,
   PgOrgSessionPolicyRepo,
   PgWebchatConversationRepo,
@@ -66,6 +68,8 @@ import {
   PgMcpProviderRepo,
   PgMcpProviderSecretStore,
   PgMcpGrantRepo,
+  PgAgentMcpToolPolicyRepo,
+  PgMcpToolCatalogRepo,
   PgMcpProviderOauthRepo,
   PgMcpProviderOauthSecretStore,
   PgMcpProviderOauthStateStore,
@@ -103,7 +107,7 @@ import {
   PgAgentMemoryFileRepo,
   PgAgentMemoryHistoryRepo
 } from '../../src/persistence/repositories/agent-memory.repo.js'
-import { PlaintextSecretCipher } from '../../src/secrets/cipher.js'
+import { PlaintextSecretCipher, type SecretCipher } from '../../src/secrets/cipher.js'
 import { runWithSharedTx, withSharedTxRouting } from '../../src/persistence/ambient-tx.js'
 import { AgentSpecAssembler } from '../../src/orchestrator/agentSpecAssembler.js'
 import { DaemonRegistryService } from '../../src/registry/registryService.js'
@@ -121,6 +125,7 @@ import { WebchatTokenService } from '../../src/registry/webchatToken.js'
 import { WebchatMcpGrantTokenCodec } from '../../src/registry/webchatMcpGrantToken.js'
 import { OrgInviteLinkCodec } from '../../src/registry/orgInviteLink.js'
 import { OrgInviteLinkService } from '../../src/registry/orgInviteLinkService.js'
+import { ArtifactShareCodec, ArtifactShareService } from '../../src/artifacts/shares.js'
 import { WaitlistService } from '../../src/registry/waitlistService.js'
 import { EpochService } from '../../src/orchestrator/epoch.js'
 import { DUTY_LEASE_DEFAULTS } from '../../src/orchestrator/dutyLease.js'
@@ -129,6 +134,7 @@ import { AgentDelivery } from '../../src/orchestrator/agentDelivery.js'
 import { PlacementResolver } from '../../src/orchestrator/placementResolver.js'
 import { RelayRoster } from '../../src/orchestrator/relayRoster.js'
 import { RelayControlSender } from '../../src/orchestrator/relayControl.js'
+import { McpToolCatalogService } from '../../src/orchestrator/mcpToolCatalog.js'
 import { HttpBotOrchestrator } from '../../src/orchestrator/httpBot.js'
 import { CollabRoutesService } from '../../src/orchestrator/collabRoutes.service.js'
 import { AgentMutationGate } from '../../src/orchestrator/agentMutationGate.js'
@@ -158,6 +164,8 @@ import { weComCredentialRoutes } from '../../src/platforms/wecom/routes.js'
 import { createEmailCpProvider } from '../../src/platforms/email/provider.js'
 import { emailSettingsRoutes } from '../../src/platforms/email/settings-routes.js'
 import { emailAddressRoutes } from '../../src/platforms/email/routes.js'
+import { createMattermostCpProvider } from '../../src/platforms/mattermost/provider.js'
+import { mattermostCredentialRoutes } from '../../src/platforms/mattermost/routes.js'
 import { TENANTLESS_SENTINEL } from '../../src/persistence/ports.js'
 import { weChatLoginRoutes } from '../../src/platforms/wechat/routes.js'
 import { WeChatLoginService } from '../../src/platforms/wechat/login.js'
@@ -235,6 +243,16 @@ import { FeishuAppRegistrationService } from '../../src/http/feishu-registration
 
 export const TEST_API_KEY_PEPPER = 'test-api-key-pepper-0123456789abcdef'
 
+/** A reversible cipher that keeps the plaintext out of the stored value and binds it to the scope, as an encrypting provider does. */
+export const TEST_SEALING_CIPHER: SecretCipher = {
+  seal: async (plaintext, scope) => `test-sealed:${JSON.stringify(scope)}:${Buffer.from(plaintext).toString('hex')}`,
+  open: async (stored, scope) => {
+    const prefix = `test-sealed:${JSON.stringify(scope)}:`
+    if (!stored.startsWith(prefix)) throw new Error('sealed under another scope')
+    return Buffer.from(stored.slice(prefix.length), 'hex').toString()
+  }
+}
+
 /**
  * The per-platform provider seams a suite may stub — the offline injectability
  * that used to live as twelve platform-named fields on `HttpDeps` before the §9
@@ -282,6 +300,8 @@ export interface PlatformStubs {
   weComDial?: WeComDial
   /** The deployment's mail domain; absent ⇒ Email is not set up. */
   emailMailDomain?: string
+  /** Mattermost's REST API, stubbed; absent ⇒ every credential check is a connectivity failure. */
+  mattermostFetch?: typeof fetch
 }
 
 /** The keys `buildHttpApp` peels out of its overrides bag into
@@ -311,7 +331,8 @@ const PLATFORM_STUB_KEYS = [
   'msTeamsPlatformApp',
   'weChatLoginClient',
   'weComDial',
-  'emailMailDomain'
+  'emailMailDomain',
+  'mattermostFetch'
 ] as const satisfies readonly (keyof PlatformStubs)[]
 
 export interface HttpApp {
@@ -371,6 +392,7 @@ export function buildHttpApp(
   const epoch = new EpochService(daemonRepo, clock)
   const apiKeyService = new ApiKeyService(codec, apiKeyRepo, daemonRepo, auditRepo, clock, new PgOrgRepo(prisma))
   const computerRepo = new PgComputerRepo(prisma)
+  const agentMcpToolPolicyRepo = new PgAgentMcpToolPolicyRepo(prisma)
   const agentRepoForComputers = new PgAgentRepo(prisma)
   // A whole ComputerScreenshots also shortens retention on a policy change, as the container wires it.
   const screenshots = depsOverrides?.computerScreenshots
@@ -496,9 +518,17 @@ export function buildHttpApp(
     agentInstallationAuthRepo,
     new PgDecisionRepo(prisma),
     computerRepo,
-    new PgGithubAppRepo(prisma)
+    new PgGithubAppRepo(prisma),
+    agentMcpToolPolicyRepo
   )
-  const agentDelivery = new AgentDelivery({ control: sender, specs: agentSpecs, placement: placementResolver })
+  const agentDelivery = new AgentDelivery({
+    control: sender,
+    specs: agentSpecs,
+    placement: placementResolver,
+    // As `buildContainer` binds it: a pushed integration may settle a capability request.
+    integrationUpserted: (agentId, platform) =>
+      void depsOverrides?.capabilityRequests?.integrationUpserted(agentId, platform)
+  })
 
   // LATE-BOUND exactly as `buildContainer` binds it (§9): the providers below are
   // constructed WITH this dep bundle, because their funnel plugins are route
@@ -632,6 +662,7 @@ export function buildHttpApp(
       hookSecret: hookSecretStore,
       relay: new PgRelayRepo(prisma),
       session: sessionRepo,
+      artifact: new PgArtifactRepo(prisma),
       sessionUsage: sessionUsageRepo,
       orgSessionPolicy: new PgOrgSessionPolicyRepo(prisma),
       webchatConversation: webchatConversationRepo,
@@ -666,6 +697,8 @@ export function buildHttpApp(
       mcpProvider: new PgMcpProviderRepo(prisma),
       mcpProviderSecret: new PgMcpProviderSecretStore(prisma, cipher),
       mcpGrant: new PgMcpGrantRepo(prisma, cipher),
+      agentMcpToolPolicy: agentMcpToolPolicyRepo,
+      mcpToolCatalog: new PgMcpToolCatalogRepo(prisma),
       mcpProviderOauth: new PgMcpProviderOauthRepo(prisma),
       mcpProviderOauthSecret: new PgMcpProviderOauthSecretStore(prisma, cipher),
       mcpProviderOauthState: new PgMcpProviderOauthStateStore(prisma),
@@ -710,6 +743,7 @@ export function buildHttpApp(
     agentDelivery,
     placementResolver,
     relayControl,
+    mcpToolCatalog: new McpToolCatalogService({ relays: relayReg, catalogs: new PgMcpToolCatalogRepo(prisma), clock }),
     relayRoster: new RelayRoster(new PgRelayRepo(prisma), sender, clock, configOverrides?.RELAY_STALE_MS ?? 0),
     httpBot: new HttpBotOrchestrator(
       botRepo,
@@ -764,6 +798,13 @@ export function buildHttpApp(
     oauth: new OAuthService(oauthRepo, apiKeyService, codec, clock, new PgOrgRepo(prisma)),
     webchatTokens: new WebchatTokenService(TEST_API_KEY_PEPPER),
     inviteLinks,
+    artifactShares: new ArtifactShareService({
+      shares: new PgArtifactShareRepo(prisma),
+      codec: new ArtifactShareCodec(TEST_API_KEY_PEPPER),
+      cipher: TEST_SEALING_CIPHER,
+      clock,
+      webAppUrl: 'https://console.example.test'
+    }),
     waitlist,
     usageWriter: new SessionUsageWriter(sessionUsageRepo),
     events,
@@ -786,6 +827,11 @@ export function buildHttpApp(
       { provider: 'gitlab', available: false, resolve: async () => ({ allowedScopes: [], degraded: false }) },
       {
         provider: 'feishu',
+        available: false,
+        resolve: async () => ({ allowedScopes: [], degraded: false })
+      },
+      {
+        provider: 'mattermost',
         available: false,
         resolve: async () => ({ allowedScopes: [], degraded: false })
       }
@@ -941,6 +987,10 @@ export function buildHttpApp(
     if (!platformStubs.weComDial) throw new TypeError('no wecom dial stub installed')
     return platformStubs.weComDial(url, handlers)
   }
+  const mattermostFetch: typeof fetch = (input, init) =>
+    platformStubs.mattermostFetch
+      ? platformStubs.mattermostFetch(input, init)
+      : Promise.reject(new TypeError('no mattermost fetch stub installed'))
   const msTeamsRelayBase = relayHttpBase(configOverrides?.PUBLIC_RELAY_URL) ?? undefined
   const feishuSeams: FeishuRouteSeams = {
     verifyBot: async (appId, appSecret, region) =>
@@ -1087,6 +1137,12 @@ export function buildHttpApp(
         }),
         emailSettingsRoutes(deps)
       ]
+    }),
+    createMattermostCpProvider({
+      fetch: mattermostFetch,
+      installRoutes: [mattermostCredentialRoutes(deps, mattermostFetch)],
+      isInstalled: async (externalAppId, botUserId) =>
+        (await deps.repos.bot.getByExternalIdentity('mattermost', externalAppId, botUserId)) !== null
     })
   ])
 
@@ -1101,6 +1157,8 @@ export function buildHttpApp(
     linearCredentialReconciler,
     close: async () => {
       await app.close()
+      // A scheduled catalog refresh must not write into the next test's truncated database.
+      await deps.mcpToolCatalog?.settle()
     }
   }
 }

@@ -18,7 +18,7 @@ import { taskReachOf, type TaskReachDeps } from './task-reach.js'
 export type { GuideExample }
 
 /** The tools a guide documents; the entry point is shared so other tools can join later. */
-export const GUIDED_TOOLS = ['sendMessage'] as const
+export const GUIDED_TOOLS = ['sendMessage', 'publishArtifact'] as const
 
 export const GET_TOOL_GUIDE_ARGS = z.strictObject({
   tool: requiredEnum('tool', GUIDED_TOOLS),
@@ -28,12 +28,17 @@ export const GET_TOOL_GUIDE_ARGS = z.strictObject({
 export const GET_TOOL_GUIDE_TOOL: ToolDescriptor = {
   name: 'getToolGuide',
   description:
-    'Read the rules and runnable examples for an AgentConnect tool. Use it before an unfamiliar sendMessage call ' +
-    'or after a sendMessage argument error, then retry. Omit action for an overview of every action.',
+    'Read the rules and runnable examples for an AgentConnect tool. Use it before an unfamiliar sendMessage or ' +
+    'publishArtifact call or after an argument error, then retry. For sendMessage, omit action for an overview of ' +
+    'every action.',
   inputSchema: obj(
     {
       tool: { type: 'string', enum: [...GUIDED_TOOLS] },
-      action: { type: 'string', enum: [...SEND_MESSAGE_ACTIONS], description: 'One sendMessage action, in full.' }
+      action: {
+        type: 'string',
+        enum: [...SEND_MESSAGE_ACTIONS],
+        description: 'One sendMessage action, in full; not used for other tools.'
+      }
     },
     ['tool']
   )
@@ -364,5 +369,83 @@ export function sendMessageGuide(
   }
 }
 
-export const getToolGuide: ToolHandler<TaskReachDeps> = async (ctx, args, deps) =>
-  sendMessageGuide(ctx, parseArgs(GET_TOOL_GUIDE_ARGS, args).action, await taskReachOf(ctx, deps))
+/** When to publish an artifact rather than share a file, and how revisions, links and fetches work (artifacts.md §2.1, §7). */
+export function artifactGuide(offered: boolean): Record<string, unknown> {
+  return {
+    tool: 'publishArtifact',
+    ...(offered ? {} : { availability: 'Unavailable here: this session is not offered the artifact tools.' }),
+    rules: [
+      'An artifact is a deliverable people open in the console, come back to, and share: a report, an HTML page, a ' +
+        'Markdown document, a chart, a PDF. shareFile instead drops one file into this conversation. Both may be used ' +
+        'for the same result.',
+      'Work in your session outputs (`files:outputs/…`), then publish the file or directory. Nothing is published ' +
+        'implicitly, and outputs are cleaned up with the workspace; the published revision is kept.',
+      'A new artifact needs `title`. To change it later, publish again with its `artifactId`: each publication is a ' +
+        'new revision of the same artifact. You can revise only artifacts you created.',
+      'An update names what it was built on: `baseRevision` is the revision you fetched or last published. Another ' +
+        'conversation of yours may have published since; then the update is refused with the newer revision, who ' +
+        'published it and the files that changed. Fetch that revision, reapply your change to its files and publish ' +
+        'again with it as `baseRevision`. Nothing is merged for you. Pass `replace: true` instead of a base only ' +
+        'when your files should stand in for the latest revision, such as a report regenerated from scratch, or ' +
+        'when the person wants their version to win.',
+      'An update lands only when the person who started the turn may change the artifact: an organization member ' +
+        'who can view it, or an organization owner; a schedule or hook acts as its creator. Another member’s update ' +
+        'is published as a new artifact of theirs, a fork whose result carries `forkedFrom`: tell them, and give its ' +
+        'link; the original is unchanged. An update from someone outside the organization, an unlinked chat account, ' +
+        'or a schedule or hook whose creator may not change it is refused, and nothing is published.',
+      'A directory publishes every regular file in it (`.git` is left out) as one revision and needs `entry`, the ' +
+        'file that opens first. Up to 200 files and 200 MB per revision. Empty files, links and special files are ' +
+        'refused by name. The console opens the entry file alone, so make an HTML page self-contained.',
+      'Give the person the returned `link` in your reply, and say who can open it from `whoCanOpen`. When the ' +
+        'result has `shareLinksNotice`, also say who sees the new revision through live share links: everyone ' +
+        'holding a public latest link sees it at once. On a chat platform publishing posts nothing by itself; in the ' +
+        'console the conversation also shows a card.',
+      'fetchArtifact downloads a revision into a directory of its own, `files:outputs/<title>-<id>-r<revision>/`, so ' +
+        'you can keep working after the workspace was cleaned up or merge with a newer revision without losing your ' +
+        'files; fetching the same revision again replaces its directory. listArtifacts shows what this conversation ' +
+        'can reach, with each artifact’s latest revision.',
+      'Where offered, shareArtifact gives a link for people outside this conversation. Each artifact has one latest ' +
+        'link, which always opens its newest revision, and each revision has one link that stays on it; sharing ' +
+        'again returns the same link. "org" admits signed-in members, "public" anyone with the link: only when ' +
+        'asked, since downloaded copies cannot be recalled and a public latest link also shows every later revision. ' +
+        'A live link keeps its audience; only the owner switches it, in the console. unshareArtifact turns a link ' +
+        'off, and sharing again brings the same address back; with `reset: true` it gives a leaked link a new ' +
+        'address. Both act for the organization member who started the turn.',
+      'Where offered, deleteArtifact removes an artifact you published for good — every revision, its files and ' +
+        'its share links — so use it only when the person asks to delete it; only its owner or an organization ' +
+        'owner may.'
+    ],
+    examples: [
+      {
+        use: 'Publish a generated report',
+        arguments: { path: 'files:outputs/q3-report.html', title: 'Q3 revenue report' }
+      },
+      {
+        use: 'Publish a directory with an entry page',
+        arguments: { path: 'files:outputs/dashboard', title: 'Build dashboard', entry: 'index.html' }
+      },
+      {
+        use: 'Publish the next revision of an artifact you created, built on revision 3',
+        arguments: {
+          path: 'files:outputs/q3-report.html',
+          artifactId: '00000000-0000-4000-8000-000000000001',
+          baseRevision: 3
+        }
+      },
+      {
+        use: 'Replace the latest revision with a report regenerated from scratch',
+        arguments: {
+          path: 'files:outputs/q3-report.html',
+          artifactId: '00000000-0000-4000-8000-000000000001',
+          replace: true
+        }
+      }
+    ] satisfies GuideExample[]
+  }
+}
+
+export const getToolGuide: ToolHandler<TaskReachDeps> = async (ctx, args, deps) => {
+  const { tool, action } = parseArgs(GET_TOOL_GUIDE_ARGS, args)
+  if (tool === 'publishArtifact') return artifactGuide(ctx.tools.some((t) => t.name === 'publishArtifact'))
+  return sendMessageGuide(ctx, action, await taskReachOf(ctx, deps))
+}

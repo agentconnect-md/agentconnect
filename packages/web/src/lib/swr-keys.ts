@@ -33,6 +33,22 @@ export const consoleKeys = {
     consoleKey(orgId, 'organization-knowledge', includeArchived ? 'include-archived' : 'active'),
   organizationKnowledgeEntry: (orgId: string | null | undefined, id: string) =>
     consoleKey(orgId, 'organization-knowledge-entry', id),
+  /** One artifact's metadata, shared by every card and the viewer that names it. */
+  artifact: (orgId: string | null | undefined, id: string) => consoleKey(orgId, 'artifact', id),
+  /** One revision's manifest; a revision never changes, so this never needs revalidating. */
+  artifactRevision: (orgId: string | null | undefined, id: string, revision: number) =>
+    consoleKey(orgId, 'artifact-revision', id, String(revision)),
+  /** One artifact's active share links, for its Share dialog. */
+  artifactShares: (orgId: string | null | undefined, id: string) => consoleKey(orgId, 'artifact-shares', id),
+  /** One page of the Artifacts page's list under `filters` (`artifactFilterKey`); an empty cursor is the first page. */
+  orgArtifacts: (orgId: string | null | undefined, filters: string, cursor: string) =>
+    consoleKey(orgId, 'org-artifacts', filters, cursor),
+  /** One page of the organization's active public shares, for its owners. */
+  orgArtifactShares: (orgId: string | null | undefined, cursor: string) =>
+    consoleKey(orgId, 'org-artifact-shares', cursor),
+  /** One page of the artifacts a session published or updated; an empty cursor is the first page. */
+  sessionArtifacts: (orgId: string | null | undefined, sessionId: string, cursor: string) =>
+    consoleKey(orgId, 'session-artifacts', sessionId, cursor),
   /** The Handbook: research's status and the organization record's three entries. */
   organizationRecord: (orgId: string | null | undefined) => consoleKey(orgId, 'organization-record'),
   /** One capability request, as its page shows it. */
@@ -78,12 +94,14 @@ export const consoleKeys = {
   memoryPluginInstallations: (orgId: string | null | undefined) => consoleKey(orgId, 'memory-plugin-installations'),
   externalMemoryConnections: (orgId: string | null | undefined) => consoleKey(orgId, 'external-memory-connections'),
   members: (orgId: string | null | undefined) => consoleKey(orgId, 'members'),
+  serviceAccountMembers: (orgId: string | null | undefined) => consoleKey(orgId, 'serviceAccountMembers'),
   serviceAccounts: (orgId: string | null | undefined) => consoleKey(orgId, 'service-accounts'),
   serviceAccountKeys: (orgId: string | null | undefined, id: string) => consoleKey(orgId, 'service-account-keys', id),
   inviteLink: (orgId: string | null | undefined) => consoleKey(orgId, 'invite-link'),
   orgSso: (orgId: string | null | undefined) => consoleKey(orgId, 'org-sso'),
   sessionAccess: <
-    const Provider extends 'slack' | 'github' | 'gitlab' | 'feishu' | 'telegram' | 'discord' | 'googlechat' | 'msteams'
+    const Provider extends
+      'slack' | 'github' | 'gitlab' | 'feishu' | 'telegram' | 'discord' | 'googlechat' | 'msteams' | 'mattermost'
   >(
     orgId: string | null | undefined,
     provider: Provider
@@ -112,6 +130,12 @@ export const consoleKeys = {
    *  have lost days a 24-hour answer carries in full. */
   billingActivity: <const Range extends string>(orgId: string | null | undefined, range: Range) =>
     consoleKey(orgId, 'billing-activity', range),
+  billingSubscription: (orgId: string | null | undefined) => consoleKey(orgId, 'billing-subscription'),
+  billingPlans: (orgId: string | null | undefined) => consoleKey(orgId, 'billing-plans'),
+  /** The Increase-limit preview's quote, per target option. */
+  billingUpgradeQuote: (orgId: string | null | undefined, tierId: string, optionId: string) =>
+    consoleKey(orgId, 'billing-upgrade-quote', tierId, optionId),
+  sessionMonthUsage: (orgId: string | null | undefined) => consoleKey(orgId, 'usage-sessions'),
   sessions: (
     orgId: string | null | undefined,
     cursor: string,

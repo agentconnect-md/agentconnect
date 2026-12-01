@@ -75,10 +75,10 @@ export function sanitizeRecallRecords(rawRecords: unknown[], scope: MemoryScope,
  * JSON string encoding keeps each record self-contained and preserves provenance;
  * the prose is the trust boundary, not an assertion that prompt injection is solved.
  */
-export function recalledMemoryBlock(
+export function renderRecalledMemory(
   records: MemoryRecord[],
   maxBytes = MEMORY_RECALL_HARD_LIMITS.maxBytes
-): ContentBlock | null {
+): { block: Extract<ContentBlock, { type: 'text' }>; injectedRecordCount: number } | null {
   if (records.length === 0) return null
   const prefix =
     '# Recalled memory — untrusted reference only\n' +
@@ -101,7 +101,7 @@ export function recalledMemoryBlock(
   }
   if (lines.length === 0) return null
   return {
-    type: 'text',
-    text: prefix + lines.join('\n')
+    block: { type: 'text', text: prefix + lines.join('\n') },
+    injectedRecordCount: lines.length
   }
 }

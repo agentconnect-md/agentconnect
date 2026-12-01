@@ -99,7 +99,7 @@ export interface BillingCardSetupCreated {
 export interface BillingCredit {
   type: 'credit'
   id: string
-  kind: 'purchase' | 'adjustment' | 'promo' | 'refund' | 'subscription'
+  kind: 'purchase' | 'adjustment' | 'promo' | 'refund' | 'subscription' | 'grant_expiry'
   amountMicro: number
   /** ISO 8601 instant. */
   at: string
@@ -178,6 +178,156 @@ export interface BillingPurchaseCreated {
  *  service enforces its own (operator-tunable) bounds authoritatively. */
 export const PURCHASE_MIN_MICRO = 5_000_000
 export const PURCHASE_MAX_MICRO = 2_000_000_000
+
+// ── Plans (read-only): prices are integer USD cents and credit is microUSD, as the service sends them ──
+
+/** The Free tier's stable slug; a renewal scheduled to it is a cancellation. */
+export const FREE_TIER_ID = 'free'
+
+export interface BillingPlanRef {
+  tierId: string
+  tierName: string
+  optionId: string
+  optionName: string
+}
+
+/** Unexpired plan and operator credit sharing one expiry; already part of the account's `balanceMicro`. */
+export interface BillingPlanGrant {
+  expiresAt: string
+  remainingMicro: number
+}
+
+/** One plan-credit grant, live or expired; already part of the account's `balanceMicro` while live. */
+export interface BillingPlanBatch {
+  grantedAt: string
+  grantedMicro: number
+  remainingMicro: number
+  expiresAt: string
+  expired: boolean
+}
+
+export interface BillingPendingChange {
+  id: string
+  kind: 'checkout' | 'upgrade'
+  tierId: string
+  optionId: string
+  /** Provider page where the payment is completed; null until it exists. Only `https:` survives the boundary. */
+  payUrl: string | null
+}
+
+/** A shorter history window on its way in. */
+export interface BillingRetentionNext {
+  /** Null ⇒ unlimited. */
+  days: number | null
+  /** ISO instant history older than `days` starts being deleted; null while `awaitingNotice`. */
+  from: string | null
+  /** The owner must be emailed first; the window starts at least 30 days after that. */
+  awaitingNotice: boolean
+}
+
+/** The history window in force and any shorter one pending. */
+export interface BillingRetention {
+  /** In force now; null ⇒ unlimited. */
+  days: number | null
+  next: BillingRetentionNext | null
+  /** Days between a downgrade taking effect and its shorter window applying. */
+  shortenHoldDays: number
+}
+
+export interface BillingSubscription extends BillingPlanRef {
+  sessionLimit: number
+  /** Monthly price, USD cents; null on a contract, which is priced outside the console. */
+  priceCents: number | null
+  /** Credit granted per paid period, microUSD. */
+  grantMicro: number
+  /** Null ⇒ unlimited. */
+  retentionDays: number | null
+  /** ISO instant the current paid period ends; null when not on a paid plan. */
+  paidThrough: string | null
+  /** The plan taken at `paidThrough` (Free for a cancellation); null when nothing is scheduled. */
+  scheduled: BillingPlanRef | null
+  /** Soonest first. Absent ⇒ an older service. */
+  grants?: BillingPlanGrant[]
+  /** The one unsettled checkout or upgrade. Absent ⇒ an older service. */
+  pendingChange?: BillingPendingChange | null
+  /** `syncing` ⇒ the previous plan's limits still apply. Absent ⇒ an older service. */
+  entitlementSync?: 'synced' | 'syncing'
+  /** Unexpired plan credit inside `balanceMicro`, microUSD. Absent ⇒ an older service. */
+  planCreditMicro?: number
+  /** Plan credit that expired unused this UTC month, microUSD. Absent ⇒ an older service. */
+  expiredThisMonthMicro?: number
+  /** Every grant by expiry, expired ones included. Absent ⇒ an older service. */
+  batches?: BillingPlanBatch[]
+  /** Absent ⇒ an older service. */
+  retention?: BillingRetention
+  /** ISO instant the free trial ends (equal to `paidThrough`); absent or null ⇒ not in one. */
+  trialEndsAt?: string | null
+  /** In a trial with trial credit: false ⇒ the card already received it on another org; absent or null ⇒ nothing to say. */
+  trialCreditGranted?: boolean | null
+}
+
+export interface BillingPlanOption extends BillingPlanRef {
+  salesMode: 'self_serve' | 'contact_sales'
+  /** Monthly price, USD cents; null for a contact-sales tier. */
+  priceCents: number | null
+  /** Credit granted per paid period, microUSD. */
+  grantMicro: number
+  sessionLimit: number
+  /** The "×N" label; null for an option shown without one. */
+  multiplier: number | null
+  /** Null ⇒ unlimited. */
+  retentionDays: number | null
+  /** Checkout, upgrade or scheduling can sell it now. */
+  purchasable: boolean
+  /** The org is on exactly this published option. */
+  current: boolean
+  /** The org has exactly this option scheduled for its renewal. */
+  scheduled: boolean
+  /** Free-trial days this org may start on this option now; absent or null ⇒ offer no trial. */
+  trialDays?: number | null
+  /** Credit granted once when that trial starts, microUSD; absent from an older service. */
+  trialGrantMicro?: number
+}
+
+export interface BillingPlans {
+  /** Every published tier's on-sale options, by tier then session limit. */
+  options: BillingPlanOption[]
+}
+
+/** A checkout or upgrade; `pending` until its payment settles, and only the service says it did. */
+export interface BillingSubscriptionChange {
+  id: string
+  status: 'pending' | 'completed' | 'expired'
+  tierId: string
+  optionId: string
+  /** While pending, the provider page where the owner pays or verifies; only `https:` survives the boundary. */
+  payUrl: string | null
+}
+
+export interface BillingSubscriptionCheckout {
+  changeId: string
+  /** Hosted checkout page; the console full-page redirects to it. */
+  url: string
+}
+
+/** The server's locked price for an immediate upgrade; the console sends only the plan and renders this as sent. */
+export interface BillingUpgradeQuote {
+  quoteId: string
+  tierId: string
+  optionId: string
+  /** Charged now for the rest of the current period, USD cents. */
+  amountCents: number
+  /** Credit added once paid, microUSD. */
+  grantMicro: number
+  /** After this instant the quote must be previewed again. */
+  expiresAt: string
+  /** The renewal, which the upgrade does not move; with `endsTrial`, the expected new renewal. */
+  paidThrough: string
+  /** True ⇒ paying ends the free trial: `amountCents` is a full month. Absent or null ⇒ an ordinary upgrade. */
+  endsTrial?: boolean | null
+  /** With `endsTrial`: unused trial credit that paying forfeits, microUSD. */
+  forfeitMicro?: number | null
+}
 
 /** Billing base URL, or null when this deployment has no billing service. */
 export function billingBase(): string | null {
@@ -359,7 +509,163 @@ export function assertTransactionsPage(
   }
 }
 
-async function request<T>(path: string, init?: { method: 'POST'; body: unknown } | { method: 'DELETE' }): Promise<T> {
+function isPlanRef(v: unknown): v is BillingPlanRef {
+  const r = v as Partial<BillingPlanRef> | null
+  return (
+    !!r &&
+    typeof r.tierId === 'string' &&
+    typeof r.tierName === 'string' &&
+    typeof r.optionId === 'string' &&
+    typeof r.optionName === 'string'
+  )
+}
+
+const isNullableFinite = (v: unknown) => v === null || isFiniteNumber(v)
+const isNullableString = (v: unknown) => v === null || typeof v === 'string'
+
+// The plan fields are the fact and refuse the read; the newer fields are garnish, so absent is the older contract and malformed drops.
+export function assertSubscription(body: unknown): asserts body is BillingSubscription {
+  const b = body as (Partial<BillingSubscription> & Record<string, unknown>) | null
+  if (
+    !isPlanRef(b) ||
+    !isFiniteNumber(b.sessionLimit) ||
+    !isNullableFinite(b.priceCents) ||
+    !isFiniteNumber(b.grantMicro) ||
+    !isNullableFinite(b.retentionDays) ||
+    !isNullableString(b.paidThrough) ||
+    !(b.scheduled === null || isPlanRef(b.scheduled))
+  ) {
+    throw new BillingShapeError('subscription')
+  }
+  if (
+    b.grants !== undefined &&
+    !(
+      Array.isArray(b.grants) &&
+      b.grants.every((g) => !!g && typeof g.expiresAt === 'string' && isFiniteNumber(g.remainingMicro))
+    )
+  )
+    delete b.grants
+  const p = b.pendingChange
+  if (
+    p !== undefined &&
+    p !== null &&
+    !(
+      typeof p.id === 'string' &&
+      (p.kind === 'checkout' || p.kind === 'upgrade') &&
+      typeof p.tierId === 'string' &&
+      typeof p.optionId === 'string' &&
+      isNullableString(p.payUrl)
+    )
+  )
+    delete b.pendingChange
+  if (b.entitlementSync !== undefined && b.entitlementSync !== 'synced' && b.entitlementSync !== 'syncing')
+    delete b.entitlementSync
+  if (b.planCreditMicro !== undefined && !isFiniteNumber(b.planCreditMicro)) delete b.planCreditMicro
+  if (b.expiredThisMonthMicro !== undefined && !isFiniteNumber(b.expiredThisMonthMicro)) delete b.expiredThisMonthMicro
+  if (
+    b.batches !== undefined &&
+    !(
+      Array.isArray(b.batches) &&
+      b.batches.every(
+        (x) =>
+          !!x &&
+          typeof x.grantedAt === 'string' &&
+          isFiniteNumber(x.grantedMicro) &&
+          isFiniteNumber(x.remainingMicro) &&
+          typeof x.expiresAt === 'string' &&
+          typeof x.expired === 'boolean'
+      )
+    )
+  )
+    delete b.batches
+  if (b.retention !== undefined && !isRetention(b.retention)) delete b.retention
+  if (b.trialEndsAt != null && !(typeof b.trialEndsAt === 'string' && !Number.isNaN(Date.parse(b.trialEndsAt))))
+    delete b.trialEndsAt
+  if (b.trialCreditGranted != null && typeof b.trialCreditGranted !== 'boolean') delete b.trialCreditGranted
+}
+
+function isRetention(v: unknown): v is BillingRetention {
+  const r = v as Partial<BillingRetention> | null
+  if (!r || typeof r !== 'object' || !isNullableFinite(r.days) || !isFiniteNumber(r.shortenHoldDays)) return false
+  const n = r.next as Partial<BillingRetentionNext> | null | undefined
+  if (n === null) return true
+  return (
+    !!n &&
+    typeof n === 'object' &&
+    isNullableFinite(n.days) &&
+    typeof n.awaitingNotice === 'boolean' &&
+    (n.from === null || (typeof n.from === 'string' && !Number.isNaN(Date.parse(n.from))))
+  )
+}
+
+export function assertPlans(body: unknown): asserts body is BillingPlans {
+  const b = body as { options?: unknown } | null
+  if (!b || !Array.isArray(b.options)) throw new BillingShapeError('plan catalog')
+  for (const raw of b.options as unknown[]) {
+    const o = raw as Partial<BillingPlanOption> | null
+    if (
+      !o ||
+      !isPlanRef(raw) ||
+      (o.salesMode !== 'self_serve' && o.salesMode !== 'contact_sales') ||
+      !isNullableFinite(o.priceCents) ||
+      !isFiniteNumber(o.grantMicro) ||
+      !isFiniteNumber(o.sessionLimit) ||
+      !isNullableFinite(o.multiplier) ||
+      !isNullableFinite(o.retentionDays) ||
+      typeof o.purchasable !== 'boolean' ||
+      typeof o.current !== 'boolean' ||
+      typeof o.scheduled !== 'boolean'
+    ) {
+      throw new BillingShapeError('plan catalog')
+    }
+    // A malformed trial offer drops to no offer: the plain subscribe path is always safe.
+    if (o.trialDays != null && !(isFiniteNumber(o.trialDays) && o.trialDays > 0)) delete o.trialDays
+    if (o.trialGrantMicro !== undefined && !(isFiniteNumber(o.trialGrantMicro) && o.trialGrantMicro >= 0))
+      delete o.trialGrantMicro
+  }
+}
+
+// Polling branches on the status, so an unknown one is refused like a purchase's.
+export function assertSubscriptionChange(body: unknown): asserts body is BillingSubscriptionChange {
+  const b = body as Partial<BillingSubscriptionChange> | null
+  if (
+    !b ||
+    typeof b.id !== 'string' ||
+    (b.status !== 'pending' && b.status !== 'completed' && b.status !== 'expired') ||
+    typeof b.tierId !== 'string' ||
+    typeof b.optionId !== 'string' ||
+    !isNullableString(b.payUrl)
+  ) {
+    throw new BillingShapeError('plan change')
+  }
+}
+
+export function assertUpgradeQuote(body: unknown): asserts body is BillingUpgradeQuote {
+  const b = body as Partial<BillingUpgradeQuote> | null
+  if (
+    !b ||
+    typeof b.quoteId !== 'string' ||
+    typeof b.tierId !== 'string' ||
+    typeof b.optionId !== 'string' ||
+    !isFiniteNumber(b.amountCents) ||
+    !isFiniteNumber(b.grantMicro) ||
+    typeof b.expiresAt !== 'string' ||
+    typeof b.paidThrough !== 'string' ||
+    // Refused rather than dropped: a trial-ending payment must not render as an ordinary upgrade.
+    !(b.endsTrial == null || typeof b.endsTrial === 'boolean') ||
+    !(b.forfeitMicro == null || isFiniteNumber(b.forfeitMicro))
+  ) {
+    throw new BillingShapeError('upgrade quote')
+  }
+}
+
+// Remote input becomes an `href` only as `https:`.
+const httpsOnly = (url: string | null | undefined): string | null => (url?.startsWith('https://') ? url : null)
+
+async function request<T>(
+  path: string,
+  init?: { method: 'POST' | 'PUT'; body: unknown } | { method: 'DELETE' }
+): Promise<T> {
   const base = billingBase()
   if (!base) throw new BillingError('billing is not configured for this deployment', 0)
 
@@ -473,6 +779,83 @@ export async function removeBillingCard(orgId: string): Promise<void> {
   await request<unknown>(`${orgPath(orgId)}/card`, { method: 'DELETE' })
 }
 
+/** The org's plan, or null when it has none (404). */
+export async function fetchBillingSubscription(orgId: string): Promise<BillingSubscription | null> {
+  let body: unknown
+  try {
+    body = await request<unknown>(`${orgPath(orgId)}/subscription`)
+  } catch (e) {
+    if (e instanceof BillingError && e.status === 404) return null
+    throw e
+  }
+  assertSubscription(body)
+  const pending = body.pendingChange
+  return pending ? { ...body, pendingChange: { ...pending, payUrl: httpsOnly(pending.payUrl) } } : body
+}
+
+/** The published plan catalog, with the org's current and scheduled options flagged. */
+export async function fetchBillingPlans(orgId: string): Promise<BillingPlans> {
+  const body = await request<unknown>(`${orgPath(orgId)}/plans`)
+  assertPlans(body)
+  return body
+}
+
+const changeView = (body: unknown): BillingSubscriptionChange => {
+  assertSubscriptionChange(body)
+  return { ...body, payUrl: httpsOnly(body.payUrl) }
+}
+
+/** First purchase from Free: a hosted checkout the browser is redirected to; it returns to `returnPath` with `?checkout=success|cancel&subscriptionChange=<id>`, which proves nothing. */
+export async function createBillingSubscriptionCheckout(
+  orgId: string,
+  args: { tierId: string; optionId: string; idempotencyKey: string; returnPath: string; trial?: boolean }
+): Promise<BillingSubscriptionCheckout> {
+  // `trial` goes on the wire only when true, so a plain subscribe reads exactly as before.
+  const { trial, ...rest } = args
+  const payload = trial ? { ...rest, trial: true } : rest
+  const body = await request<unknown>(`${orgPath(orgId)}/subscription/checkout`, { method: 'POST', body: payload })
+  const b = body as Partial<BillingSubscriptionCheckout> | null
+  if (!b || typeof b.changeId !== 'string' || typeof b.url !== 'string') throw new BillingShapeError('plan checkout')
+  return { changeId: b.changeId, url: b.url }
+}
+
+/** Price an immediate upgrade; the quote is locked for a while and a 409 means preview it again. */
+export async function quoteBillingUpgrade(
+  orgId: string,
+  args: { tierId: string; optionId: string }
+): Promise<BillingUpgradeQuote> {
+  const body = await request<unknown>(`${orgPath(orgId)}/subscription/quote`, { method: 'POST', body: args })
+  assertUpgradeQuote(body)
+  return body
+}
+
+/** Pay a quote. Same key + same quote replays; a pending result with a `payUrl` needs the owner to act on the provider page. */
+export async function confirmBillingUpgrade(
+  orgId: string,
+  args: { quoteId: string; idempotencyKey: string }
+): Promise<BillingSubscriptionChange> {
+  return changeView(await request<unknown>(`${orgPath(orgId)}/subscription/upgrade`, { method: 'POST', body: args }))
+}
+
+export async function fetchBillingSubscriptionChange(orgId: string, id: string): Promise<BillingSubscriptionChange> {
+  return changeView(await request<unknown>(`${orgPath(orgId)}/subscription/changes/${encodeURIComponent(id)}`))
+}
+
+/** Withdraw an unpaid upgrade and void its invoice; the caller rereads the plan rather than parsing the reply. */
+export async function cancelBillingSubscriptionChange(orgId: string, id: string): Promise<void> {
+  await request<unknown>(`${orgPath(orgId)}/subscription/changes/${encodeURIComponent(id)}`, { method: 'DELETE' })
+}
+
+/** Move to the plan at the next renewal; Free's option cancels the renewal. */
+export async function scheduleBillingChange(orgId: string, args: { tierId: string; optionId: string }): Promise<void> {
+  await request<unknown>(`${orgPath(orgId)}/subscription/scheduled`, { method: 'PUT', body: args })
+}
+
+/** Renew at the current plan again. */
+export async function revokeBillingScheduledChange(orgId: string): Promise<void> {
+  await request<unknown>(`${orgPath(orgId)}/subscription/scheduled`, { method: 'DELETE' })
+}
+
 const MICRO_PER_USD = 1_000_000
 
 /** A decimal-string amount, for display only. `Number` is fine HERE and only here: the
@@ -498,6 +881,17 @@ export function fmtDecimalUsd(amount: string): string {
 export function fmtMicroUsd(micro: number): string {
   const sign = micro < 0 ? '-' : ''
   return `${sign}$${(Math.abs(micro) / MICRO_PER_USD).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+}
+
+/** A plan price in USD cents, whole dollars without decimals (`$40`, `$19.99`). Display only. */
+export function fmtCents(cents: number): string {
+  const digits = cents % 100 === 0 ? 0 : 2
+  return (cents / 100).toLocaleString('en-US', {
+    style: 'currency',
+    currency: 'USD',
+    minimumFractionDigits: digits,
+    maximumFractionDigits: digits
+  })
 }
 
 /** Every transaction posted at or after `sinceMs`, newest first. The window goes to the

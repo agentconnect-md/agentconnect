@@ -22,7 +22,7 @@ afterEach(async () => {
   vi.unstubAllGlobals()
   vi.useRealTimers()
 })
-function fixture(snapshot = empty, extensions?: Record<string, unknown>) {
+function fixture(snapshot = empty, extensions?: Record<string, unknown>, protocolVersion = '1.0.0') {
   const received: Array<{ method: string; params: Record<string, unknown> }> = []
   const servers: AhpTransport[] = []
   let clientId = ''
@@ -38,7 +38,7 @@ function fixture(snapshot = empty, extensions?: Record<string, unknown>) {
         let result: unknown
         if (request.method === 'initialize') {
           clientId = request.params.clientId
-          result = { protocolVersion: '1.0.0', serverSeq: 10, snapshots: [], _meta: extensions }
+          result = { protocolVersion, serverSeq: 10, snapshots: [], _meta: extensions }
         } else if (request.method === 'subscribe')
           result = {
             snapshot: {
@@ -83,6 +83,17 @@ function fixture(snapshot = empty, extensions?: Record<string, unknown>) {
   return { attachment, received, servers, action }
 }
 describe('official SDK attachment', () => {
+  it('offers 1.1.0 ahead of 1.0.0 and attaches only on a version it offered', async () => {
+    for (const version of ['1.1.0', '1.0.0']) {
+      const f = fixture(empty, undefined, version)
+      await f.attachment.attach(SESSION)
+      expect(f.received[0]).toMatchObject({ method: 'initialize', params: { protocolVersions: ['1.1.0', '1.0.0'] } })
+      expect(f.attachment.snapshot.connected).toBe(true)
+    }
+    const newer = fixture(empty, undefined, '2.0.0')
+    await expect(newer.attachment.attach(SESSION)).rejects.toThrow('unsupported version')
+    expect(newer.attachment.snapshot.connected).toBe(false)
+  })
   it('closes after the echo deadline and does not retry an unconfirmed action', async () => {
     const f = fixture()
     await f.attachment.attach(SESSION)

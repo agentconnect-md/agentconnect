@@ -67,6 +67,15 @@ spec:
             - name: RELAY_URL
               value: {{ include "agentconnect.relayPublicUrl" . | quote }}
             {{- end }}
+            {{- with .Values.artifacts.contentDomain }}
+            # Artifact content domain (the -artifacts HTTPRoute): web answers only the shim and its worker there, framed by the console origin.
+            - name: ARTIFACTS_CONTENT_DOMAIN
+              value: {{ include "agentconnect.artifactsContentDomain" $ | quote }}
+            {{- if $.Values.publicUrl }}
+            - name: PUBLIC_WEB_URL
+              value: {{ trimSuffix "/" $.Values.publicUrl | quote }}
+            {{- end }}
+            {{- end }}
             {{- with (include "agentconnect.emailFrom" .) }}
             # Mirrors the CP's WAITLIST_FROM_EMAIL (both from `waitlistFromEmail`) so the
             # browser-side waitlist copy names the same verified sender the activation mail
@@ -81,10 +90,12 @@ spec:
             {{- if .Values.features.daemonPool }}{{- $flags = append $flags "daemon-pool" }}{{- end }}
             {{- if .Values.features.managed }}{{- $flags = append $flags "managed" }}{{- end }}
             {{- if .Values.features.billing }}{{- $flags = append $flags "billing" }}{{- end }}
+            {{- if .Values.features.subscriptions }}{{- $flags = append $flags "subscriptions" }}{{- end }}
             {{- if .Values.features.gitUrl }}{{- $flags = append $flags "git-url" }}{{- end }}
             {{- if .Values.features.qq }}{{- $flags = append $flags "qq" }}{{- end }}
             {{- if .Values.features.wechat }}{{- $flags = append $flags "wechat" }}{{- end }}
             {{- if .Values.features.wecom }}{{- $flags = append $flags "wecom" }}{{- end }}
+            {{- if .Values.features.mattermost }}{{- $flags = append $flags "mattermost" }}{{- end }}
             {{- if .Values.features.email }}{{- $flags = append $flags "email" }}{{- end }}
             {{- if .Values.features.googleChatDeploymentApp }}{{- $flags = append $flags "google-chat-deployment-app" }}{{- end }}
             {{- if .Values.features.repositoryDecision }}{{- $flags = append $flags "repository-decision" }}{{- end }}

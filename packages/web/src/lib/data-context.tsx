@@ -114,6 +114,7 @@ import {
   fetchCrons,
   fetchUsage,
   fetchMembers,
+  fetchServiceAccountMembers,
   setMemberDirectory,
   type MemberDto,
   type UsageDto,
@@ -220,6 +221,8 @@ interface ConsoleData {
   members: MemberDto[]
   /** Whether the member directory has returned successfully at least once. */
   membersLoaded: boolean
+  /** Org service accounts, which a Selected audience may name beside members. Empty until loaded. */
+  serviceAccounts: MemberDto[]
   /** Forget a free bot (record + stored tokens; the CP 409s while installed), then re-pull. */
   deleteBot: (id: string) => Promise<void>
   /** Last-24h usage rollup (GET /usage?range=d1); null until loaded / on failure. */
@@ -272,6 +275,8 @@ interface ConsoleData {
   /** Save a By decision gate (trigger + binding in one PATCH) and project the returned row. */
   setChannelDecision: (integrationId: string, channelId: string, gate: ChannelDecisionGate) => Promise<void>
   setChannelSessionMode: (integrationId: string, channelId: string, sessionMode: ChannelSessionMode) => Promise<void>
+  /** Replace the bots a conversation ignores; a shared bot's conversation moves on every install. */
+  setChannelBlockedBotSenders: (integrationId: string, channelId: string, senders: string[]) => Promise<void>
   /** Per-conversation default agent for a shared bot (PATCH), applied locally. */
   setChannelAgent: (integrationId: string, channelId: string, agentId: string) => Promise<void>
   /** Forget a conversation row without touching the platform. */
@@ -321,6 +326,8 @@ interface ConsoleData {
   sessionsLoadingMore: boolean
   daemonsLoading: boolean
   cronsLoading: boolean
+  /** The schedule list has answered at least once; false through a failed first read, unlike `!cronsLoading`. */
+  cronsLoaded: boolean
   loadMoreSessions: () => Promise<void>
   error: string | null
 }
@@ -328,6 +335,8 @@ interface ConsoleData {
 const Ctx = createContext<ConsoleData | null>(null)
 const SESSION_EVENT_REFRESH_DEBOUNCE_MS = 500
 const DAEMON_REFRESH_MS = 15_000
+/** Re-read agent and daemon presence this long after the session stream recovers; daemons redial within a 10 s CP handoff window. */
+const STREAM_RECOVERY_PRESENCE_RECHECK_MS = [3_000, 10_000]
 /** Capability changes on connect/upgrade/re-probe, all of which already revalidate the
  *  fleet, so this is a backstop rather than the way a change is noticed. */
 const DAEMON_CAPABILITY_REFRESH_MS = 300_000
@@ -335,6 +344,7 @@ const RESOURCE_REFRESH_MS = 30_000
 // A stable empty bot list while the first pull is outstanding, so memos keyed on it do not recompute every render.
 const NO_BOTS: BotDto[] = []
 const NO_MCP_PROVIDERS: McpProviderDto[] = []
+const NO_CRONS: CronDto[] = []
 
 const EMPTY_SESSION_FACETS: SessionFacets = {
   agentIds: [],
@@ -392,6 +402,7 @@ export function integrationRowFromDto(
       decisionBinding: c.decisionBinding ?? null,
       decision: c.decision ?? null,
       sessionMode: c.sessionMode,
+      blockedBotSenders: c.blockedBotSenders ?? [],
       agentId: c.agentId
     }))
   }
@@ -886,13 +897,16 @@ export function ConsoleDataProvider({ children }: { children: ReactNode }) {
     [mutateDaemonLiveness, mutateDaemonCapabilities, mutateCache]
   )
   const {
-    data: realCrons = [],
+    data: cronsData,
     error: cronsError,
     isLoading: cronsIsLoading,
     mutate: mutateCrons
   } = useSWR<CronDto[]>(consoleKeys.crons(orgKey), ([, orgId]) => fetchCrons(orgId as string), {
     refreshInterval: RESOURCE_REFRESH_MS
   })
+  const realCrons = cronsData ?? NO_CRONS
+  // A failed first read ends loading with nothing loaded; only an answered read may resolve a notification.
+  const cronsLoaded = MOCK_MODE || cronsData !== undefined
   const {
     data: realIntegrations,
     error: integrationsError,
@@ -948,6 +962,10 @@ export function ConsoleDataProvider({ children }: { children: ReactNode }) {
     isLoading: membersIsLoading,
     mutate: mutateMembers
   } = useSWR<MemberDto[]>(MOCK_MODE ? null : consoleKeys.members(orgKey), ([, orgId]) => fetchMembers(orgId as string))
+  const { data: fetchedServiceAccounts } = useSWR<MemberDto[]>(
+    MOCK_MODE ? null : consoleKeys.serviceAccountMembers(orgKey),
+    ([, orgId]) => fetchServiceAccountMembers(orgId as string)
+  )
   // No interval: the SSE `session-state` event and the reconnect revalidation are the only triggers.
   const { data: pendingApprovalSessionsData, mutate: mutatePendingApprovals } = useSWR<PendingApprovalSession[]>(
     MOCK_MODE ? null : consoleKeys.pendingApprovals(orgKey),
@@ -1071,10 +1089,21 @@ export function ConsoleDataProvider({ children }: { children: ReactNode }) {
         void drainSessionRefreshes(generation)
       }, SESSION_EVENT_REFRESH_DEBOUNCE_MS)
     }
+    // A reconnect after the first one follows a gap, often a Control Plane restart whose daemons are still re-registering.
+    let connected = false
+    let presenceRechecks: ReturnType<typeof setTimeout>[] = []
+    const recheckPresence = () => {
+      presenceRechecks.forEach(clearTimeout)
+      presenceRechecks = STREAM_RECOVERY_PRESENCE_RECHECK_MS.map((ms) =>
+        setTimeout(() => settleInBackground(mutateAgents(), mutateDaemons()), ms)
+      )
+    }
     const unsubscribe = subscribeSessionEvents(activeOrg.id, {
       onConnect: () => {
         scheduleSessionRefresh()
         setSessionStreamGeneration((current) => current + 1)
+        if (connected) recheckPresence()
+        connected = true
       },
       onSession: scheduleSessionRefresh,
       onActivity: ({ sessionId }) =>
@@ -1088,15 +1117,17 @@ export function ConsoleDataProvider({ children }: { children: ReactNode }) {
       sessionRefreshGenerationRef.current++
       sessionRefreshDirtyRef.current = false
       unsubscribe()
+      presenceRechecks.forEach(clearTimeout)
       if (sessionRefreshTimerRef.current) {
         clearTimeout(sessionRefreshTimerRef.current)
         sessionRefreshTimerRef.current = null
       }
     }
-  }, [orgLoading, activeOrg?.id, ssoGated, drainSessionRefreshes, mutatePendingApprovals])
+  }, [orgLoading, activeOrg?.id, ssoGated, drainSessionRefreshes, mutatePendingApprovals, mutateAgents, mutateDaemons])
 
   const members = MOCK_MODE ? MOCK_MEMBERS : (fetchedMembers ?? [])
   const membersLoaded = MOCK_MODE || fetchedMembers !== undefined
+  const serviceAccounts = useMemo(() => fetchedServiceAccounts ?? [], [fetchedServiceAccounts])
   const usage24h = usage24hData ?? null
   const usageAccessSnapshot = useMemo(
     () =>
@@ -1485,6 +1516,35 @@ export function ConsoleDataProvider({ children }: { children: ReactNode }) {
     [mutateSkillSources]
   )
 
+  const setChannelBlockedBotSenders = useCallback(
+    async (integrationId: string, channelId: string, senders: string[]) => {
+      const updated = await apiUpdateIntegrationChannel(integrationId, channelId, { blockedBotSenders: senders })
+      const blockedBotSenders = updated.blockedBotSenders ?? senders
+      settleInBackground(
+        mutateIntegrations(
+          (rows) => {
+            const source = rows?.find((row) => row.id === integrationId)
+            if (!rows || !source) return rows
+            // Bot-scoped on a shared bot, like the session mode below.
+            const botWide = realBots.some((bot) => bot.id === source.botId && bot.shareable)
+            return rows.map((row) =>
+              (botWide ? row.botId === source.botId : row.id === integrationId)
+                ? {
+                    ...row,
+                    channels: row.channels.map((channel) =>
+                      channel.channelId === channelId ? { ...channel, blockedBotSenders } : channel
+                    )
+                  }
+                : row
+            )
+          },
+          { revalidate: false }
+        )
+      )
+    },
+    [mutateIntegrations, realBots]
+  )
+
   // Flip one conversation's trigger. Shared bots project it bot-wide. Avoid a full
   // re-pull so the toggle does not flash.
   const setChannelSessionMode = useCallback(
@@ -1718,11 +1778,13 @@ export function ConsoleDataProvider({ children }: { children: ReactNode }) {
   const setDaemonAutoUpgrade = useCallback(
     async (daemonId: string, enabled: boolean) => {
       const updated = await apiUpdateDaemonAutoUpgrade(daemonId, enabled)
-      const { autoUpgrade, autoUpgradeSupported, lastAutoUpgrade } = updated
+      const { autoUpgrade, autoUpgradeSupported, autoUpgradeBlocked, lastAutoUpgrade } = updated
       await mutateDaemonLiveness(
         (rows) =>
           rows?.map((row) =>
-            row.daemonId === daemonId ? { ...row, autoUpgrade, autoUpgradeSupported, lastAutoUpgrade } : row
+            row.daemonId === daemonId
+              ? { ...row, autoUpgrade, autoUpgradeSupported, autoUpgradeBlocked, lastAutoUpgrade }
+              : row
           ),
         { revalidate: false }
       )
@@ -1836,6 +1898,7 @@ export function ConsoleDataProvider({ children }: { children: ReactNode }) {
       reconnectConnectorConnection,
       members,
       membersLoaded,
+      serviceAccounts,
       usage24h,
       sessionAccessSnapshot,
       usageAccessSnapshot,
@@ -1861,6 +1924,7 @@ export function ConsoleDataProvider({ children }: { children: ReactNode }) {
       setChannelTrigger,
       setChannelDecision,
       setChannelSessionMode,
+      setChannelBlockedBotSenders,
       forgetChannel,
       leaveConversation,
       setChannelAgent,
@@ -1885,6 +1949,7 @@ export function ConsoleDataProvider({ children }: { children: ReactNode }) {
       sessionsLoading,
       daemonsLoading,
       cronsLoading,
+      cronsLoaded,
       sessionsLoadingMore,
       loadMoreSessions,
       error
@@ -1929,6 +1994,7 @@ export function ConsoleDataProvider({ children }: { children: ReactNode }) {
       reconnectConnectorConnection,
       members,
       membersLoaded,
+      serviceAccounts,
       usage24h,
       sessionAccessSnapshot,
       usageAccessSnapshot,
@@ -1977,6 +2043,7 @@ export function ConsoleDataProvider({ children }: { children: ReactNode }) {
       loadMoreSessions,
       daemonsLoading,
       cronsLoading,
+      cronsLoaded,
       error
     ]
   )

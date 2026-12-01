@@ -2,6 +2,7 @@ import type { AgentCronService } from '../orchestrator/agentCrons.js'
 import type { FileTransferService } from '../file-transfer/service.js'
 import type { SharedImageService } from '../file-transfer/shared-image.js'
 import type { SessionFileService } from '../file-transfer/session-file.js'
+import type { ArtifactService } from '../artifacts/service.js'
 import type { AgentMemoryTransactionService } from '../agent-memory/transaction.service.js'
 /**
  * `DaemonWsDeps` — the dependency bundle every connection actor and frame
@@ -39,7 +40,8 @@ import type {
   AgentMemoryHistoryRepo,
   ProviderKeyStore,
   DecisionRepo,
-  AgentSkillSourceStatusRepo
+  AgentSkillSourceStatusRepo,
+  OrgSessionPolicyRepo
 } from '../persistence/ports.js'
 import type { AgentMemoryStoreService } from '../agent-memory/store.service.js'
 import type { UsageWriter } from '../usage/writer.js'
@@ -134,6 +136,12 @@ export interface DaemonWsDeps {
   usageWriter: UsageWriter
   /** Persists milestones from `event/session` EVT or acknowledged sync request. */
   session: SessionRepo
+  /** Admits a new session for its org and gates session grants under an enforced limit (org-session-policy.md); absent ⇒ `session/admit` is neither advertised nor answered. */
+  sessionAdmission?: Pick<OrgSessionPolicyRepo, 'admit' | 'sessionMayAct'>
+  /** Reads the served orgs' history retention for `register/ok` (org-session-policy.md, History retention); absent ⇒ the field is never sent. */
+  orgHistoryRetention?: Pick<OrgSessionPolicyRepo, 'historyRetention'>
+  /** The install's reclaim switch, sent beside that snapshot to a daemon that reads it (org-session-policy.md, Reclaim); absent ⇒ off. */
+  orgHistoryReclaim?: boolean
   /** Resolves a webchat conversation's owning user for session-visibility ingest
    *  (session-visibility.md §4.2); absent ⇒ webchat sessions record no owner
    *  (null — visible to no one until a repair/backfill). */
@@ -226,7 +234,7 @@ export interface DaemonWsDeps {
   /** Assembles one agent's complete installable definition for `duty/fetch` —
    *  the same bundle an `agent/activate` carries; absent ⇒ the fetch answers
    *  empty and the member installs nothing. */
-  agentBundle?: (agent: AgentRecord) => Promise<DutyAgentBundle>
+  agentBundle?: (agent: AgentRecord, features: readonly string[] | undefined) => Promise<DutyAgentBundle>
   /** Stamps `lastRunAt` from the `cron/report` EVT (daemon-scoped, latest-wins). */
   cron: CronRepo
   /** An agent's own crons (`cron/self`) and a one-shot's retirement after its run; absent ⇒ refused and not advertised. */
@@ -274,6 +282,8 @@ export interface DaemonWsDeps {
   sharedImages?: SharedImageService
   /** Shared-file snapshots (agent-authored-attachments.md §4.1); absent ⇒ `session/file/put` answers SCOPE_DENIED. */
   sessionFiles?: SessionFileService
+  /** Artifacts (artifacts.md §12): set only with a bucket and a content domain; absent ⇒ `artifact/*` refuses `not-enabled`, `artifacts-v1` unadvertised. */
+  artifacts?: ArtifactService
   /** R1 action-time formal-review broker; absent ⇒ review/start REQs fail closed. */
   githubReviewBroker?: GithubReviewBrokerService
   /** Provider-neutral formal reviews: publication lease, operation ledger, outcome

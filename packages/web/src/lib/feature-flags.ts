@@ -7,6 +7,8 @@ export type FeatureFlagId =
   | 'managed'
   // Offers billing where a billing service exists; BILLING_URL separately identifies its endpoint.
   | 'billing'
+  // Shows the org's plan, session limit and plan credits on the billing page; needs `billing` too.
+  | 'subscriptions'
   // Offers Git URL workspaces where clone origins allow them; existing Git URL workspaces remain visible.
   | 'git-url'
   // The QQ integration's install entry points; existing QQ bots keep their Bots tab.
@@ -15,6 +17,8 @@ export type FeatureFlagId =
   | 'wechat'
   // The WeCom integration's console install entry points; existing WeCom bots keep their Bots tab.
   | 'wecom'
+  // The Mattermost integration's console install entry points; existing Mattermost bots keep their Bots tab.
+  | 'mattermost'
   // The Email integration's console install entry points, offered only where the deployment has a mail domain too.
   | 'email'
   // The built-in agent offers the deployment's Google Chat app first, through its Marketplace listing; otherwise it connects its own app.

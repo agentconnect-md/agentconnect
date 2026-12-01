@@ -24,6 +24,7 @@ import {
   type MemberChatRelease,
   type MemberRemovalPreview,
   type MemberRemovalResult,
+  type AccountMembershipRecord,
   type OrgMemberRecord,
   type OrgMemberRole,
   type VisibilityResourceKind,
@@ -311,7 +312,8 @@ async function removeMembershipTx(
   orgId: string,
   userId: string,
   actingUserId: string,
-  chat: MemberChatRelease = NO_MEMBER_CHAT_RELEASE
+  chat: MemberChatRelease = NO_MEMBER_CHAT_RELEASE,
+  linkedIdentities: readonly string[] = []
 ): Promise<MemberRemovalResult> {
   await lockOrgOwnerTransition(tx, orgId)
   const membershipSnapshot = await tx.membership.findMany({
@@ -320,9 +322,10 @@ async function removeMembershipTx(
     orderBy: [{ createdAt: 'asc' }, { userId: 'asc' }]
   })
   const activeSnapshot = membershipSnapshot.filter((membership) => membership.suspendedAt === null)
-  const actor = activeSnapshot.find((membership) => membership.userId === actingUserId)
-  const departing = membershipSnapshot.find((membership) => membership.userId === userId)
   const leaving = userId === actingUserId
+  // A suspended member may still leave; only acting on someone else needs an active membership.
+  const actor = (leaving ? membershipSnapshot : activeSnapshot).find((membership) => membership.userId === actingUserId)
+  const departing = membershipSnapshot.find((membership) => membership.userId === userId)
   if (!departing || !actor || (!leaving && actor.role !== 'owner')) throw new OrgMembershipMissing()
 
   const replacementUserId = chooseAudienceReplacement(activeSnapshot, userId, actingUserId)
@@ -350,6 +353,11 @@ async function removeMembershipTx(
     data: { revokedAt: endedAt, revokedReason: 'member removed' }
   })
   await tx.oAuthGrant.updateMany({ where: { orgId, userId, revokedAt: null }, data: { revokedAt: endedAt } })
+  // Their artifacts pass to organization owners for good (artifacts.md §6.3); coming back does not restore them.
+  await tx.artifact.updateMany({
+    where: { orgId, ownerIdentity: { in: [`user:${userId}`, ...linkedIdentities] } },
+    data: { ownerIdentity: null }
+  })
   // A membership-delete trigger ends GitLab OAuth authority (§9.4) on every removal path.
   await tx.membership.delete({ where: { orgId_userId: { orgId, userId } } })
   return { computerAgents, removedIntegrationIds, closedDirectMessages }
@@ -897,14 +905,54 @@ export class PgUserRepo implements UserRepo {
     orgId: string,
     userId: string,
     actingUserId: string,
-    chat?: MemberChatRelease
+    chat?: MemberChatRelease,
+    linkedIdentities?: readonly string[]
   ): Promise<MemberRemovalResult> {
     return withAmbientTx(this.db, async (tx) => {
       await assertUserKind(tx, userId, 'human')
-      const removed = await removeMembershipTx(tx, orgId, userId, actingUserId, chat)
+      const removed = await removeMembershipTx(tx, orgId, userId, actingUserId, chat, linkedIdentities)
       const action = userId === actingUserId ? 'member_left' : 'member_removed'
       await auditMemberChange(tx, orgId, actingUserId, action, { userId })
       return removed
+    })
+  }
+
+  async listAccountMemberships(userId: string): Promise<AccountMembershipRecord[]> {
+    const rows = await this.db.membership.findMany({
+      where: { userId },
+      include: {
+        org: {
+          select: {
+            slug: true,
+            name: true,
+            members: {
+              where: { role: 'owner', userId: { not: userId }, ...ACTIVE_MEMBERSHIP },
+              select: { userId: true }
+            }
+          }
+        }
+      },
+      orderBy: [{ createdAt: 'asc' }, { orgId: 'asc' }]
+    })
+    return rows.map((row) => ({
+      orgId: row.orgId,
+      slug: row.org.slug,
+      name: row.org.name,
+      role: row.role as OrgMemberRole,
+      soleOwner: row.org.members.length === 0
+    }))
+  }
+
+  async deleteAccount(userId: string, cutoffAt: Date, expiresAt: Date): Promise<void> {
+    await withAmbientTx(this.db, async (tx) => {
+      await assertUserKind(tx, userId, 'human')
+      const row = await tx.user.findUnique({ where: { id: userId }, select: { oidcSubject: true } })
+      if (!row) return
+      // Recorded with the delete so a still-live bearer cannot re-provision the account on another replica.
+      if (row.oidcSubject) await new PgUserRepo(tx).recordDeletedIdentity(row.oidcSubject, cutoffAt, expiresAt)
+      // A membership this cascade removes skipped `removeMember`, so its artifacts pass to organization owners here.
+      await tx.artifact.updateMany({ where: { ownerIdentity: `user:${userId}` }, data: { ownerIdentity: null } })
+      await tx.user.delete({ where: { id: userId } })
     })
   }
 

@@ -1030,6 +1030,24 @@ export function runtimeWarning(
   return profile.authRequired === true ? 'auth-required' : null
 }
 
+/** Usable only once a probe completed ACP initialize and no install or login issue is reported; a pending probe is not ready. */
+export function runtimeUsable(
+  profile: Pick<DaemonRow['runtimeModels'][number], 'authRequired' | 'unavailableReason' | 'acpProtocolVersion'>
+): boolean {
+  return runtimeWarning(profile) === null && profile.acpProtocolVersion != null
+}
+
+/** Online, and every reported runtime has an install or login issue: not ready, with a fix to show. */
+export function daemonRuntimesBlocked(daemon: Pick<DaemonRow, 'status' | 'runtimeModels'>): boolean {
+  const rts = daemon.runtimeModels
+  return daemon.status === 'online' && rts.length > 0 && rts.every((r) => runtimeWarning(r) !== null)
+}
+
+/** A heartbeat was ever recorded; an offline daemon that once connected still counts. */
+export function daemonEverConnected(daemon: Pick<DaemonRow, 'status' | 'lastSeenAt'>): boolean {
+  return daemon.lastSeenAt != null || daemon.status === 'online'
+}
+
 export function imageBinaryMissingRuntimeIds(daemon: Pick<DaemonRow, 'runtimeModels'> | undefined): string[] {
   return (daemon?.runtimeModels ?? [])
     .filter((r) => r.unavailableReason === 'image-binary-missing')
@@ -1250,8 +1268,18 @@ export function agentPermissionDisplay(
 ): string {
   const catalog = daemon?.runtimeModels.find((r) => r.runtime === runtime)?.modelCatalog ?? undefined
   const choices = permissionModeChoicesFor(runtime, catalog)
-  const mode = permissionMode || catalog?.defaultPermissionMode || permissionModeDefault(runtime)
+  const mode = agentPermissionMode(daemon, runtime, permissionMode)
   return choices.find((o) => o.v === mode)?.l ?? permissionModeLabel(runtime, permissionMode)
+}
+
+/** The mode an agent's sessions start in: the stored mode, else the catalog's default, else the static runtime default. */
+export function agentPermissionMode(
+  daemon: Pick<DaemonRow, 'runtimeModels'> | undefined,
+  runtime: string,
+  permissionMode: string
+): string {
+  const catalog = daemon?.runtimeModels.find((r) => r.runtime === runtime)?.modelCatalog ?? undefined
+  return permissionMode || catalog?.defaultPermissionMode || permissionModeDefault(runtime)
 }
 
 export interface SessionFile {
@@ -1490,6 +1518,8 @@ export interface Session {
   hookKind?: HookKind
   /** Session-level visibility (lock badge / detail toggle); absent on mock and pre-feature rows, read as 'org'. */
   visibility?: 'private' | 'org' | 'external' | 'editors'
+  /** A webchat session with activity after the signed-in member last had it open. */
+  unread?: boolean
   duration: string
   tokens: string
   cost: string
@@ -2325,6 +2355,8 @@ export interface IntegrationChannelRow {
   decision?: ChannelDecisionView | null
   /** Which session a message here joins: one per thread, the conversation's one session, or the coordinator's choice (`auto`). */
   sessionMode?: 'createNew' | 'append' | 'auto'
+  /** Platform bot ids whose posts activate no agent here. */
+  blockedBotSenders?: string[]
   /** Effective per-conversation owner for a shared bot. */
   agentId?: string | null
 }
@@ -2520,6 +2552,8 @@ export interface DaemonRow {
   autoUpgrade: boolean
   /** The daemon advertised auto-upgrade: supervised by the service or CLI, and not a pool member. */
   autoUpgradeSupported: boolean
+  /** The daemon's own reason for not advertising auto-upgrade (`cli-not-found`, …); null when it gave none. */
+  autoUpgradeBlocked: string | null
   /** The most recent automatic upgrade, or null when there has been none. */
   lastAutoUpgrade: DaemonAutoUpgradeResult | null
   /** Actual daemon connection/readiness. Never replaced by a presentation-only lifecycle state. */
@@ -2578,6 +2612,10 @@ export interface DaemonRow {
   hostedSessions: number | null
   conns: string
   uptime: string
+  /** ISO time of the last heartbeat; null when the daemon has never connected. */
+  lastSeenAt: string | null
+  /** ISO creation time; `createdAt` is its display form. */
+  createdAtIso: string
   /** Creator's userId — resolved to a name / "You" at render via creatorLabel; '' for CLI/self-registered. */
   createdBy: string
   createdAt: string

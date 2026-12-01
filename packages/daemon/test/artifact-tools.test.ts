@@ -1,0 +1,1319 @@
+// The artifact tools against a fake CP client (artifacts.md §5.3, §5.6, §7): upload and complete, the card row, bases, refusals, fetch, gating.
+import { createHash } from 'node:crypto'
+import { describe, expect, it } from 'vitest'
+import { WireError } from '@agentconnect.md/connection'
+import { parseArtifactMarker, type ArtifactPublishBeginReq, type ArtifactShareSummary } from '@agentconnect.md/protocol'
+import {
+  ARTIFACT_DELETE_TOOLS,
+  ARTIFACT_SHARE_TOOLS,
+  ARTIFACT_TOOLS,
+  artifactToolsFor,
+  deleteArtifact,
+  fetchArtifact,
+  listArtifacts,
+  publishArtifact,
+  shareArtifact,
+  shareLinksNotice,
+  unshareArtifact,
+  whoCanOpen,
+  type ArtifactPort
+} from '../src/mcp/ops/artifacts.js'
+import { PutObjectError } from '../src/source-cache/put-object.js'
+import { getToolGuide } from '../src/mcp/ops/tool-guide.js'
+import type { SessionContext } from '../src/mcp/ops/context.js'
+import { checkCoordinate, gettingToKnowCoordinate } from '../src/session/subsession-coordinate.js'
+import { fakeTree, type FakeNode } from './artifact-tree-support.js'
+
+const ARTIFACT = '0f8fad5b-d9cb-469f-a165-70867728950e'
+const SHARE = '7d444840-9dc0-41d0-8a3c-3a7b3e6f5b01'
+const sha = (bytes: Buffer | string): string => createHash('sha256').update(bytes).digest('hex')
+
+const ctx = (thread = 'T1'): SessionContext => ({
+  agentId: '11111111-1111-4111-8111-111111111111',
+  platform: 'slack',
+  channel: 'C1',
+  thread,
+  deliveryThread: thread,
+  isDm: false,
+  tools: ARTIFACT_TOOLS
+})
+
+const published = (revision = 1) => ({
+  artifactId: ARTIFACT,
+  revision,
+  title: 'Q3 report',
+  linkPath: `/example-org/artifacts/${ARTIFACT}?revision=${revision}`,
+  link: `https://console.example.test/example-org/artifacts/${ARTIFACT}?revision=${revision}`,
+  audience: { visibility: 'org' as const, owned: true }
+})
+
+function harness(root: FakeNode, overrides: Partial<ArtifactPort> = {}) {
+  const tree = fakeTree(root)
+  const begins: ArtifactPublishBeginReq[] = []
+  const puts: { url: string; headers: Record<string, string>; body: string }[] = []
+  const cards: string[] = []
+  const completes: unknown[] = []
+  const port: ArtifactPort = {
+    served: () => true,
+    sharesServed: () => true,
+    linksServed: () => true,
+    deleteServed: () => true,
+    baseServed: () => true,
+    forkServed: () => true,
+    turn: async () => ({ sessionId: 'session-1', turn: 'msg-1', initiator: { kind: 'console', userId: 'user-1' } }),
+    begin: async (req) => {
+      begins.push(req)
+      return {
+        state: 'pending',
+        artifactId: ARTIFACT,
+        revision: 1,
+        uploads: req.manifest.files.map((f) => ({
+          path: f.path,
+          url: `https://store.example.test/${f.path}`,
+          headers: { 'x-amz-checksum-sha256': f.sha256 }
+        })),
+        expiresAt: 0
+      }
+    },
+    complete: async (req) => {
+      completes.push(req)
+      return published()
+    },
+    fetch: async () => {
+      throw new Error('unused')
+    },
+    list: async () => ({ artifacts: [] }),
+    share: async () => {
+      throw new Error('unused')
+    },
+    unshare: async () => {
+      throw new Error('unused')
+    },
+    delete: async () => {
+      throw new Error('unused')
+    },
+    network: () => 'public',
+    maxFileBytes: () => 50 * 1024 * 1024,
+    normalizePath: async (_ctx, path) => path,
+    source: async () => ({ ok: true, tree }),
+    recordCard: async (_ctx, text) => {
+      cards.push(text)
+    },
+    writeOutputs: async () => ({ ok: true, path: '/x', name: 'files:outputs/x' }),
+    put: async (upload, bytes) => {
+      puts.push({ url: upload.url, headers: upload.headers, body: bytes.toString() })
+    },
+    download: async () => Buffer.alloc(0),
+    cards: new Set(),
+    ...overrides
+  }
+  return { port, deps: { artifacts: port }, tree, begins, puts, cards, completes }
+}
+
+describe('publishArtifact', () => {
+  it('begins with the manifest, PUTs each file with its signed headers, completes, and records the card', async () => {
+    const h = harness({ 'index.html': '<p>hi</p>', 'style.css': 'p{}' })
+    const result = await publishArtifact(
+      ctx(),
+      { path: 'files:outputs/site', title: 'Q3 report', entry: 'index.html' },
+      h.deps
+    )
+    expect(h.begins).toHaveLength(1)
+    expect(h.begins[0]).toMatchObject({
+      agentId: ctx().agentId,
+      sessionId: 'session-1',
+      title: 'Q3 report',
+      network: 'public',
+      initiator: { kind: 'console', userId: 'user-1' },
+      manifest: { entry: 'index.html' }
+    })
+    expect(h.begins[0]!.idempotencyKey).toMatch(/^pub-/)
+    expect(h.puts.map((p) => [p.url, p.headers['x-amz-checksum-sha256'], p.body]).sort()).toEqual([
+      ['https://store.example.test/index.html', sha('<p>hi</p>'), '<p>hi</p>'],
+      ['https://store.example.test/style.css', sha('p{}'), 'p{}']
+    ])
+    expect(h.completes).toEqual([{ agentId: ctx().agentId, artifactId: ARTIFACT, revision: 1 }])
+    expect(h.cards).toHaveLength(1)
+    expect(parseArtifactMarker(h.cards[0]!)?.artifact).toEqual({
+      artifactId: ARTIFACT,
+      revision: 1,
+      title: 'Q3 report'
+    })
+    expect(result).toEqual({
+      artifactId: ARTIFACT,
+      revision: 1,
+      title: 'Q3 report',
+      link: published().link,
+      audience: { visibility: 'org', owned: true },
+      whoCanOpen: 'Every member of the organization can open it.',
+      entry: 'index.html',
+      files: 2,
+      bytes: 12
+    })
+  })
+
+  it('falls back to the link path when the CP knows no console origin', async () => {
+    const { link: _link, ...bare } = published()
+    const h = harness('# notes', { complete: async () => bare })
+    const result = (await publishArtifact(ctx(), { path: 'notes.md', title: 'Notes' }, h.deps)) as { link: string }
+    expect(result.link).toBe(bare.linkPath)
+  })
+
+  it('reports every live link, so the agent can say who sees the new revision', async () => {
+    const links = [
+      {
+        shareId: LATEST_SHARE,
+        kind: 'latest' as const,
+        revision: 1,
+        audience: 'public' as const,
+        displayTail: 'pub111',
+        createdAt: '2026-11-30T10:00:00.000Z'
+      },
+      {
+        shareId: SHARE,
+        kind: 'revision' as const,
+        revision: 1,
+        audience: 'org' as const,
+        displayTail: 'org222',
+        createdAt: '2026-11-29T10:00:00.000Z'
+      }
+    ]
+    const h = harness('# notes', { complete: async () => ({ ...published(), links }) })
+    const result = (await publishArtifact(ctx(), { path: 'notes.md', title: 'Notes' }, h.deps)) as Record<
+      string,
+      unknown
+    >
+    expect(result.shareLinks).toEqual([
+      expect.objectContaining({ shareId: LATEST_SHARE, kind: 'latest', audience: 'public' }),
+      expect.objectContaining({ shareId: SHARE, kind: 'revision', audience: 'org' })
+    ])
+    expect(result.shareLinksNotice).toMatch(
+      /Anyone with the public latest link \(ending pub111\) now sees this revision, without signing in\./
+    )
+    const none = harness('# notes', { complete: async () => ({ ...published(), links: [] }) })
+    const quiet = (await publishArtifact(ctx(), { path: 'notes.md', title: 'Notes' }, none.deps)) as Record<
+      string,
+      unknown
+    >
+    expect(quiet).toMatchObject({ shareLinks: [], shareLinksNotice: expect.stringMatching(/No share link is live/) })
+  })
+
+  it('needs a title to create, and keeps the title on a revision', async () => {
+    const h = harness('x')
+    await expect(publishArtifact(ctx(), { path: 'a.md' }, h.deps)).rejects.toThrow(/a new artifact needs a `title`/)
+    expect(h.begins).toHaveLength(0)
+    const result = (await publishArtifact(
+      ctx(),
+      { path: 'a.md', artifactId: ARTIFACT, baseRevision: 1, title: 'Renamed' },
+      h.deps
+    )) as { notice?: string }
+    expect(h.begins[0]).not.toHaveProperty('title')
+    expect(h.begins[0]!.artifactId).toBe(ARTIFACT)
+    expect(result.notice).toMatch(/keeps the artifact’s title "Q3 report"/)
+  })
+
+  it('skips the uploads when the key replays a ready revision, and leaves one card per revision', async () => {
+    const h = harness('x', { begin: async () => ({ state: 'ready', ...published() }) })
+    await publishArtifact(ctx(), { path: 'a.md', title: 'Q3 report' }, h.deps)
+    await publishArtifact(ctx(), { path: 'a.md', title: 'Q3 report' }, h.deps)
+    expect(h.puts).toHaveLength(0)
+    expect(h.completes).toHaveLength(0)
+    expect(h.cards).toHaveLength(1)
+  })
+
+  it('refuses a file that changed between hashing and upload', async () => {
+    const h = harness('first')
+    const read = h.tree.read.bind(h.tree)
+    let calls = 0
+    h.tree.read = async (rel, max) => (++calls === 1 ? read(rel, max) : { bytes: Buffer.from('other') })
+    await expect(publishArtifact(ctx(), { path: 'a.md', title: 'A' }, h.deps)).rejects.toThrow(
+      /"a.md" changed while it was being published/
+    )
+    expect(h.completes).toHaveLength(0)
+  })
+
+  it('retries a dropped PUT once, and reports a refused one', async () => {
+    let attempts = 0
+    const flaky = harness('x', {
+      put: async () => {
+        if (++attempts === 1) throw new PutObjectError('upload-failed', 'ECONNRESET')
+      }
+    })
+    await publishArtifact(ctx(), { path: 'a.md', title: 'A' }, flaky.deps)
+    expect(attempts).toBe(2)
+    const refused = harness('x', {
+      put: async () => {
+        throw new PutObjectError('upload-refused', 'HTTP 403 AccessDenied')
+      }
+    })
+    await expect(publishArtifact(ctx(), { path: 'a.md', title: 'A' }, refused.deps)).rejects.toThrow(
+      /uploading "a.md" failed \(HTTP 403 AccessDenied\); nothing was published/
+    )
+  })
+
+  it('maps the fence refusals', async () => {
+    for (const [reason, pattern] of [
+      ['sandboxed', /sandbox is not reachable/],
+      ['not-found', /no file or directory at "out\/x"/],
+      ['escape', /never `.git` or a path that leaves them/]
+    ] as const) {
+      const h = harness('x', { source: async () => ({ ok: false, reason }) })
+      await expect(publishArtifact(ctx(), { path: 'out/x', title: 'A' }, h.deps)).rejects.toThrow(pattern)
+    }
+  })
+
+  it('maps every refusal reason to a sentence the agent can act on', async () => {
+    const cases: [string, RegExp, Record<string, unknown>?][] = [
+      ['not-enabled', /artifacts are not enabled on this deployment\. Use shareFile/],
+      ['transfer-unavailable', /artifact storage is unavailable right now.*use shareFile/],
+      ['session-unknown', /does not know this session yet/],
+      ['session-denied', /may not use artifacts/],
+      ['not-found', /no such artifact or revision that this conversation can reach/],
+      ['not-producer', /only of artifacts you created\. Leave out artifactId/],
+      ['too-large', /over this deployment’s size limit \(boom\)/],
+      ['revision-limit', /publishArtifact: boom; nothing was published\. Publish fewer or smaller files/],
+      ['org-limit', /publishArtifact: boom; nothing was published, and nothing already published was removed/],
+      [
+        'idempotency-conflict',
+        /same request key with other files or another base.*publish again with its number as `baseRevision`/
+      ],
+      ['title-required', /needs a `title`/],
+      ['incomplete', /did not complete for "a.md"; nothing was published/, { paths: ['a.md'] }],
+      ['some-new-reason', /did not complete the request \(boom\)/]
+    ]
+    for (const [reason, pattern, extra] of cases) {
+      const h = harness('x', {
+        begin: async () => {
+          throw new WireError('CONFLICT', 'boom', false, { reason, ...extra })
+        }
+      })
+      await expect(publishArtifact(ctx(), { path: 'a.md', title: 'A' }, h.deps)).rejects.toThrow(pattern)
+    }
+    const offline = harness('x', {
+      complete: async () => {
+        throw new Error('socket closed')
+      }
+    })
+    await expect(publishArtifact(ctx(), { path: 'a.md', title: 'A' }, offline.deps)).rejects.toThrow(
+      /control plane is not reachable right now/
+    )
+  })
+
+  it('refuses a revision over 200 files before asking the control plane', async () => {
+    const many = Object.fromEntries(Array.from({ length: 201 }, (_, i) => [`f${i}.txt`, 'x']))
+    const h = harness(many)
+    await expect(publishArtifact(ctx(), { path: 'site', title: 'A', entry: 'f0.txt' }, h.deps)).rejects.toThrow(
+      /holds more than 200 files; an artifact revision holds at most 200\. Nothing was uploaded/
+    )
+    expect(h.begins).toEqual([])
+    expect(h.puts).toEqual([])
+  })
+
+  it('relays the organization total the control plane names', async () => {
+    const message =
+      'the organization’s artifacts may hold at most 1 GB; 1073741000 bytes are in use and this revision adds 2000 bytes'
+    const h = harness('x', {
+      begin: async () => {
+        throw new WireError('CONFLICT', message, false, {
+          reason: 'org-limit',
+          limit: 1024 ** 3,
+          used: 1073741000,
+          bytes: 2000
+        })
+      }
+    })
+    await expect(publishArtifact(ctx(), { path: 'a.md', title: 'A' }, h.deps)).rejects.toThrow(
+      `publishArtifact: ${message}; nothing was published, and nothing already published was removed.`
+    )
+    expect(h.puts).toEqual([])
+  })
+
+  it('reports a card that could not be recorded as a notice, not a failure', async () => {
+    const h = harness('x', {
+      recordCard: async () => {
+        throw new Error('disk full')
+      }
+    })
+    const result = (await publishArtifact(ctx(), { path: 'a.md', title: 'A' }, h.deps)) as { notice?: string }
+    expect(result.notice).toMatch(/card could not be added to this conversation; the link works/)
+    expect(h.port.cards.size).toBe(0)
+  })
+})
+
+describe('publishArtifact base revision', () => {
+  const STALE = {
+    reason: 'stale-base',
+    baseRevision: 3,
+    latest: {
+      revision: 5,
+      producedByAgentId: '11111111-1111-4111-8111-111111111111',
+      producedByAgentName: 'Analyst',
+      createdAt: '2026-11-28T10:00:00.000Z'
+    },
+    changes: { added: ['img/new.png'], changed: ['index.html', 'app.js'], removed: [], omitted: 0 }
+  }
+  const staleAt = (details: Record<string, unknown>) =>
+    harness('x', {
+      begin: async () => {
+        throw new WireError('CONFLICT', 'revision 5 is now the latest', false, details)
+      }
+    })
+
+  it('refuses an update with neither a base nor replace before asking the control plane', async () => {
+    const h = harness('x')
+    await expect(publishArtifact(ctx(), { path: 'a.md', artifactId: ARTIFACT }, h.deps)).rejects.toThrow(
+      /an update needs `baseRevision`, the revision your files were built on.*Pass `replace: true` instead only if.*nothing was published/
+    )
+    expect(h.begins).toEqual([])
+  })
+
+  it('refuses both together, and either without an artifactId', async () => {
+    const h = harness('x')
+    await expect(
+      publishArtifact(ctx(), { path: 'a.md', artifactId: ARTIFACT, baseRevision: 2, replace: true }, h.deps)
+    ).rejects.toThrow(/pass `baseRevision` or `replace: true`, not both/)
+    await expect(publishArtifact(ctx(), { path: 'a.md', title: 'A', baseRevision: 2 }, h.deps)).rejects.toThrow(
+      /apply only to a new revision of an existing artifact; pass its `artifactId` too/
+    )
+    await expect(publishArtifact(ctx(), { path: 'a.md', title: 'A', replace: true }, h.deps)).rejects.toThrow(
+      /apply only to a new revision/
+    )
+    await expect(
+      publishArtifact(ctx(), { path: 'a.md', artifactId: ARTIFACT, baseRevision: 0 }, h.deps)
+    ).rejects.toThrow(/baseRevision must be 1 or more/)
+    expect(h.begins).toEqual([])
+  })
+
+  it('sends the base or the replace mark, and keys each base apart while a retry keeps its key', async () => {
+    const h = harness('x')
+    await publishArtifact(ctx(), { path: 'a.md', artifactId: ARTIFACT, baseRevision: 3 }, h.deps)
+    await publishArtifact(ctx(), { path: 'a.md', artifactId: ARTIFACT, baseRevision: 3 }, h.deps)
+    await publishArtifact(ctx(), { path: 'a.md', artifactId: ARTIFACT, baseRevision: 4 }, h.deps)
+    await publishArtifact(ctx(), { path: 'a.md', artifactId: ARTIFACT, replace: true }, h.deps)
+    await publishArtifact(ctx(), { path: 'a.md', artifactId: ARTIFACT, baseRevision: 2, replace: false }, h.deps)
+    const [first, retry, other, replaced, falseReplace] = h.begins
+    expect(first).toMatchObject({ artifactId: ARTIFACT, baseRevision: 3 })
+    expect(first).not.toHaveProperty('replace')
+    expect(replaced).toMatchObject({ artifactId: ARTIFACT, replace: true })
+    expect(replaced).not.toHaveProperty('baseRevision')
+    expect(falseReplace).toMatchObject({ baseRevision: 2 })
+    expect(falseReplace).not.toHaveProperty('replace')
+    expect(retry!.idempotencyKey).toBe(first!.idempotencyKey)
+    const keys = new Set([first, other, replaced, falseReplace].map((b) => b!.idempotencyKey))
+    expect(keys.size).toBe(4)
+  })
+
+  it('toward a control plane without artifact-base-v1, sends neither and publishes as before', async () => {
+    const h = harness('x', { baseServed: () => false })
+    const plain = (await publishArtifact(ctx(), { path: 'a.md', artifactId: ARTIFACT }, h.deps)) as {
+      notice?: string
+    }
+    const based = (await publishArtifact(ctx(), { path: 'a.md', artifactId: ARTIFACT, baseRevision: 3 }, h.deps)) as {
+      notice?: string
+    }
+    await publishArtifact(ctx(), { path: 'a.md', artifactId: ARTIFACT, replace: true }, h.deps)
+    for (const begin of h.begins) {
+      expect(begin).not.toHaveProperty('baseRevision')
+      expect(begin).not.toHaveProperty('replace')
+    }
+    expect(new Set(h.begins.map((b) => b.idempotencyKey)).size).toBe(1)
+    expect(plain.notice).toBeUndefined()
+    expect(based.notice).toMatch(/does not check base revisions yet.*revision 3 was still the latest/)
+  })
+
+  it('turns a stale-base refusal into the newer revision, who made it, what changed and how to merge', async () => {
+    const h = staleAt(STALE)
+    await expect(
+      publishArtifact(ctx(), { path: 'a.md', artifactId: ARTIFACT, baseRevision: 3 }, h.deps)
+    ).rejects.toThrow(
+      'publishArtifact: revision 5 (published by Analyst at 2026-11-28T10:00:00.000Z) is now the latest, not ' +
+        'revision 3 this update was built on, so nothing was published. Since revision 3: added "img/new.png"; ' +
+        'changed "index.html", "app.js". Call fetchArtifact with revision 5: it lands in a directory of its own and ' +
+        'leaves your files alone. Then reapply your change to its files and publish that directory with ' +
+        '`baseRevision: 5`. Nothing is merged automatically. If the person wants your version to stand over it ' +
+        'instead, publish your files with `replace: true`.'
+    )
+    expect(h.puts).toEqual([])
+  })
+
+  it('counts the omitted paths, and says when the base is no longer kept', async () => {
+    const capped = staleAt({ ...STALE, changes: { added: [], changed: ['a.md'], removed: ['b.md'], omitted: 49 } })
+    await expect(
+      publishArtifact(ctx(), { path: 'a.md', artifactId: ARTIFACT, baseRevision: 3 }, capped.deps)
+    ).rejects.toThrow(/Since revision 3: changed "a.md"; removed "b.md" \(and 49 more paths\)\./)
+    const { changes: _changes, ...pruned } = STALE
+    await expect(
+      publishArtifact(ctx(), { path: 'a.md', artifactId: ARTIFACT, baseRevision: 3 }, staleAt(pruned).deps)
+    ).rejects.toThrow(
+      /Revision 3 is no longer kept, so the files changed since it cannot be listed\. Call fetchArtifact with revision 5/
+    )
+  })
+
+  it('tells a refused replacement it may replace again or reapply on the newer revision', async () => {
+    const { baseRevision: _b, changes: _c, ...replacement } = STALE
+    await expect(
+      publishArtifact(ctx(), { path: 'a.md', artifactId: ARTIFACT, replace: true }, staleAt(replacement).deps)
+    ).rejects.toThrow(
+      /revision 5 \(published by Analyst at .*\) became ready while this replacement was uploading, so nothing was published\. Call fetchArtifact with revision 5.*publish your files again with `replace: true`; otherwise reapply your change to its files and publish that directory with `baseRevision: 5`\./
+    )
+  })
+
+  it('refuses at completion with the same text, and falls back when the details are unreadable', async () => {
+    const late = harness('x', {
+      complete: async () => {
+        throw new WireError('CONFLICT', 'boom', false, STALE)
+      }
+    })
+    await expect(
+      publishArtifact(ctx(), { path: 'a.md', artifactId: ARTIFACT, baseRevision: 3 }, late.deps)
+    ).rejects.toThrow(/revision 5 \(published by Analyst/)
+    await expect(
+      publishArtifact(
+        ctx(),
+        { path: 'a.md', artifactId: ARTIFACT, baseRevision: 3 },
+        staleAt({ reason: 'stale-base' }).deps
+      )
+    ).rejects.toThrow(
+      /a newer revision of this artifact got there first \(revision 5 is now the latest\); nothing was published\. Fetch the latest revision/
+    )
+  })
+})
+
+describe('publishArtifact fork', () => {
+  const FORK = '3b9d2a4e-6c1f-4e8a-9b7d-2f5c8e1a0d43'
+  const forkPublished = (forkedFrom: { artifactId: string; revision: number; title?: string }) => ({
+    ...published(),
+    artifactId: FORK,
+    linkPath: `/example-org/artifacts/${FORK}?revision=1`,
+    link: `https://console.example.test/example-org/artifacts/${FORK}?revision=1`,
+    forkedFrom
+  })
+  const forked = (
+    forkedFrom: { artifactId: string; revision: number; title?: string },
+    overrides: Partial<ArtifactPort> = {}
+  ) =>
+    harness('x', {
+      begin: async (req) => ({
+        state: 'pending',
+        artifactId: FORK,
+        revision: 1,
+        uploads: req.manifest.files.map((f) => ({
+          path: f.path,
+          url: `https://store.example.test/fork/${f.path}`,
+          headers: {}
+        })),
+        expiresAt: 0,
+        forkedFrom
+      }),
+      complete: async () => forkPublished(forkedFrom),
+      ...overrides
+    })
+  const update = { path: 'a.md', artifactId: ARTIFACT, baseRevision: 3, title: 'Renamed' }
+
+  it('uploads to the fork begin names and words the result as a new artifact of the person’s', async () => {
+    const source = { artifactId: ARTIFACT, revision: 3, title: 'Q3 report' }
+    const completes: unknown[] = []
+    const h = forked(source, {
+      complete: async (req) => {
+        completes.push(req)
+        return forkPublished(source)
+      }
+    })
+    const result = (await publishArtifact(ctx(), update, h.deps)) as Record<string, unknown>
+    expect(h.puts.map((p) => p.url)).toEqual(['https://store.example.test/fork/a.md'])
+    expect(completes).toEqual([{ agentId: ctx().agentId, artifactId: FORK, revision: 1 }])
+    expect(parseArtifactMarker(h.cards[0]!)?.artifact).toMatchObject({ artifactId: FORK, revision: 1 })
+    expect(result).toMatchObject({
+      artifactId: FORK,
+      revision: 1,
+      link: forkPublished({ artifactId: ARTIFACT, revision: 3 }).link,
+      forkedFrom: { artifactId: ARTIFACT, revision: 3, title: 'Q3 report' }
+    })
+    expect(result.notice).toBe(
+      'The person who started this turn may not change "Q3 report", so these files were published as a new ' +
+        `artifact of theirs: "Q3 report", revision 1, https://console.example.test/example-org/artifacts/${FORK}?revision=1. ` +
+        'The original and its links are unchanged; to change the original, ask someone who can view it. Tell the ' +
+        'person so, and publish later changes to this new artifact with its `artifactId` and `baseRevision: 1`.'
+    )
+    expect(result.notice).not.toMatch(/keeps the artifact’s title/)
+  })
+
+  it('names the original as "the artifact" when its title is not given', async () => {
+    const h = forked({ artifactId: ARTIFACT, revision: 3 })
+    const result = (await publishArtifact(ctx(), update, h.deps)) as { notice: string }
+    expect(result.notice).toMatch(/^The person who started this turn may not change the artifact, so these files/)
+  })
+
+  it('words a fork a replayed key answers ready, from the ready result alone', async () => {
+    const forkedFrom = { artifactId: ARTIFACT, revision: 3, title: 'Q3 report' }
+    const h = harness('x', { begin: async () => ({ state: 'ready', ...forkPublished(forkedFrom) }) })
+    const result = (await publishArtifact(ctx(), update, h.deps)) as Record<string, unknown>
+    expect(h.puts).toHaveLength(0)
+    expect(result).toMatchObject({ artifactId: FORK, forkedFrom })
+    expect(result.notice).toMatch(/published as a new artifact of theirs/)
+  })
+
+  it('takes the fork from begin when completion leaves it out, and drops the base notice', async () => {
+    const forkedFrom = { artifactId: ARTIFACT, revision: 3, title: 'Q3 report' }
+    const { forkedFrom: _f, ...bare } = forkPublished(forkedFrom)
+    const h = forked(forkedFrom, { complete: async () => bare, baseServed: () => false })
+    const result = (await publishArtifact(ctx(), update, h.deps)) as Record<string, unknown>
+    expect(result.forkedFrom).toEqual(forkedFrom)
+    expect(result.notice).not.toMatch(/does not check base revisions/)
+  })
+
+  it('toward a CP without artifact-fork-v1, reads no forkedFrom', async () => {
+    const h = forked({ artifactId: ARTIFACT, revision: 3, title: 'Q3 report' }, { forkServed: () => false })
+    const result = (await publishArtifact(ctx(), update, h.deps)) as Record<string, unknown>
+    expect(result).not.toHaveProperty('forkedFrom')
+    expect(result.notice).toMatch(/keeps the artifact’s title "Q3 report"/)
+    expect(result.notice).not.toMatch(/new artifact of theirs/)
+  })
+
+  it('words each cannot-change refusal by whose update it turned away', async () => {
+    const cases: [Record<string, unknown>, boolean, string][] = [
+      [
+        { who: 'unlinked' },
+        false,
+        'publishArtifact: the person who started this turn has not linked their chat account to a member of the ' +
+          'organization, so they cannot change artifacts; nothing was published or changed. Tell them that linking ' +
+          'their chat account in the AgentConnect console lets them.'
+      ],
+      [
+        { who: 'non-member' },
+        false,
+        'publishArtifact: only members of the organization who can view this artifact may change it, and the person ' +
+          'who started this turn is not one; nothing was published or changed.'
+      ],
+      [
+        { who: 'non-member' },
+        true,
+        'publishArtifact: the control plane could not confirm who started this turn, so nothing was published or ' +
+          'changed. Try again.'
+      ],
+      [
+        { who: 'trigger-creator' },
+        false,
+        'publishArtifact: this scheduled task or hook acts as the person who set it up, and that person can no ' +
+          'longer change this artifact (they cannot view it, or have left the organization); nothing was published.'
+      ],
+      [
+        {},
+        false,
+        'publishArtifact: the person who started this turn may not change this artifact (boom); nothing was published.'
+      ]
+    ]
+    for (const [details, retryable, text] of cases) {
+      const h = harness('x', {
+        begin: async () => {
+          throw new WireError('SCOPE_DENIED', 'boom', retryable, { reason: 'cannot-change', ...details })
+        }
+      })
+      await expect(publishArtifact(ctx(), update, h.deps)).rejects.toThrow(text)
+      expect(h.puts).toHaveLength(0)
+    }
+  })
+
+  it('says who may update in the tool description and the guide', async () => {
+    const description = ARTIFACT_TOOLS.find((t) => t.name === 'publishArtifact')!.description
+    expect(description).toMatch(/an update lands only when they may change the artifact/)
+    expect(description).toMatch(/`forkedFrom`/)
+    const guide = (await getToolGuide(ctx(), { tool: 'publishArtifact' }, {})) as { rules: string[] }
+    expect(guide.rules.join(' ')).toMatch(/a fork whose result carries `forkedFrom`/)
+  })
+})
+
+describe('fetchArtifact', () => {
+  const files = { 'index.html': '<p>v2</p>', 'img/logo.svg': '<svg/>' }
+  const fetched = (override: Partial<Record<keyof typeof files, string>> = {}) => ({
+    artifactId: ARTIFACT,
+    revision: 2,
+    title: 'Q3 report',
+    manifest: {
+      entry: 'index.html',
+      files: Object.entries(files).map(([path, body]) => ({
+        path,
+        sha256: sha(body),
+        bytes: Buffer.byteLength(body),
+        mediaType: 'text/html'
+      }))
+    },
+    downloads: Object.keys(files).map((path) => ({ path, url: `https://store.example.test/${path}` })),
+    expiresAt: 0,
+    served: { ...files, ...override }
+  })
+
+  function fetchHarness(answer: ReturnType<typeof fetched>) {
+    const written = new Map<string, string>()
+    const dirs: string[] = []
+    const { served, ...reply } = answer
+    const h = harness('x', {
+      fetch: async () => reply,
+      download: async (url, max) => {
+        const body = Buffer.from(served[url.replace('https://store.example.test/', '') as keyof typeof files])
+        return body.subarray(0, max)
+      },
+      writeOutputs: async (_ctx, dirName, fill) => {
+        dirs.push(dirName)
+        const staged = new Map<string, string>()
+        await fill(async (path, bytes) => void staged.set(path, bytes.toString()))
+        for (const [k, v] of staged) written.set(`${dirName}/${k}`, v)
+        return { ok: true, path: `/session/files/outputs/${dirName}`, name: `files:outputs/${dirName}` }
+      }
+    })
+    return { ...h, written, dirs }
+  }
+
+  it('downloads each file, verifies it, and lands the revision in an outputs directory of its own', async () => {
+    const h = fetchHarness(fetched())
+    const result = await fetchArtifact(ctx(), { artifactId: ARTIFACT.toUpperCase() }, h.deps)
+    expect(h.dirs).toEqual(['Q3-report-0f8fad5b-r2'])
+    expect([...h.written]).toEqual([
+      ['Q3-report-0f8fad5b-r2/index.html', '<p>v2</p>'],
+      ['Q3-report-0f8fad5b-r2/img/logo.svg', '<svg/>']
+    ])
+    expect(result).toEqual({
+      artifactId: ARTIFACT,
+      revision: 2,
+      title: 'Q3 report',
+      path: 'files:outputs/Q3-report-0f8fad5b-r2',
+      entry: 'files:outputs/Q3-report-0f8fad5b-r2/index.html',
+      files: 2
+    })
+  })
+
+  it('lands a newer revision beside the earlier one, never over it', async () => {
+    const h = fetchHarness(fetched())
+    const asked: unknown[] = []
+    const reply = await h.port.fetch({} as never)
+    h.port.fetch = async (req) => {
+      asked.push(req.revision)
+      return { ...reply, revision: req.revision ?? 7 }
+    }
+    await fetchArtifact(ctx(), { artifactId: ARTIFACT, revision: 3 }, h.deps)
+    const latest = (await fetchArtifact(ctx(), { artifactId: ARTIFACT }, h.deps)) as { revision: number; path: string }
+    expect(asked).toEqual([3, undefined])
+    expect(h.dirs).toEqual(['Q3-report-0f8fad5b-r3', 'Q3-report-0f8fad5b-r7'])
+    expect(latest).toMatchObject({ revision: 7, path: 'files:outputs/Q3-report-0f8fad5b-r7' })
+    expect([...h.written.keys()].filter((k) => k.endsWith('index.html'))).toEqual([
+      'Q3-report-0f8fad5b-r3/index.html',
+      'Q3-report-0f8fad5b-r7/index.html'
+    ])
+  })
+
+  it('refuses a file whose bytes do not match the manifest, writing nothing', async () => {
+    const h = fetchHarness(fetched({ 'img/logo.svg': '<svg>' }))
+    await expect(fetchArtifact(ctx(), { artifactId: ARTIFACT }, h.deps)).rejects.toThrow(
+      /"img\/logo.svg" did not match its recorded size and checksum; nothing was written/
+    )
+    expect(h.written.size).toBe(0)
+  })
+
+  it('maps a write refusal', async () => {
+    const h = harness('x', {
+      fetch: async () => {
+        const { served: _s, ...reply } = fetched()
+        return reply
+      },
+      writeOutputs: async () => ({ ok: false, reason: 'sandboxed' })
+    })
+    await expect(fetchArtifact(ctx(), { artifactId: ARTIFACT }, h.deps)).rejects.toThrow(/sandbox is not reachable/)
+  })
+})
+
+const LATEST_SHARE = '9a1b2c3d-4e5f-4a6b-8c7d-0e1f2a3b4c5d'
+
+const listEntry = (shares: ArtifactShareSummary[]) => ({
+  artifactId: ARTIFACT,
+  title: 'Q3 report',
+  audience: { visibility: 'private' as const, owned: true },
+  producedByAgent: true,
+  updatedAt: '2026-11-20T10:00:00.000Z',
+  latest: {
+    revision: 3,
+    entry: 'index.html',
+    entryMediaType: 'text/html',
+    fileCount: 2,
+    totalBytes: 120,
+    producedByAgentName: 'Analyst',
+    createdAt: '2026-11-20T10:00:00.000Z'
+  },
+  shares
+})
+
+describe('listArtifacts', () => {
+  it('passes the cursor and answers a compact page', async () => {
+    const asked: unknown[] = []
+    const h = harness('x', {
+      list: async (req) => {
+        asked.push(req)
+        return {
+          artifacts: [
+            listEntry([
+              {
+                shareId: SHARE,
+                revision: 3,
+                audience: 'public',
+                displayTail: '…abcdef',
+                createdAt: '2026-11-21T10:00:00.000Z'
+              }
+            ])
+          ],
+          nextCursor: 'next-page'
+        }
+      }
+    })
+    const result = await listArtifacts(ctx(), { cursor: 'page-1' }, h.deps)
+    expect(asked).toEqual([{ agentId: ctx().agentId, sessionId: 'session-1', cursor: 'page-1' }])
+    expect(result).toEqual({
+      artifacts: [
+        {
+          artifactId: ARTIFACT,
+          title: 'Q3 report',
+          revision: 3,
+          entry: 'index.html',
+          mediaType: 'text/html',
+          files: 2,
+          bytes: 120,
+          visibility: 'private',
+          canRevise: true,
+          updatedAt: '2026-11-20T10:00:00.000Z',
+          // An older CP's links are all revision links.
+          shares: [
+            {
+              shareId: SHARE,
+              kind: 'revision',
+              revision: 3,
+              audience: 'public',
+              displayTail: '…abcdef',
+              createdAt: '2026-11-21T10:00:00.000Z'
+            }
+          ]
+        }
+      ],
+      nextCursor: 'next-page'
+    })
+  })
+
+  it('shows each live link’s kind, audience and the revision it opens now', async () => {
+    const h = harness('x', {
+      list: async () => ({
+        artifacts: [
+          listEntry([
+            {
+              shareId: LATEST_SHARE,
+              kind: 'latest',
+              revision: 3,
+              audience: 'public',
+              displayTail: 'zzz999',
+              createdAt: '2026-11-30T10:00:00.000Z'
+            },
+            {
+              shareId: SHARE,
+              kind: 'revision',
+              revision: 1,
+              audience: 'org',
+              displayTail: 'abc123',
+              createdAt: '2026-11-29T10:00:00.000Z'
+            }
+          ])
+        ]
+      })
+    })
+    const result = (await listArtifacts(ctx(), {}, h.deps)) as { artifacts: { shares: unknown[] }[] }
+    expect(result.artifacts[0]!.shares).toEqual([
+      expect.objectContaining({ shareId: LATEST_SHARE, kind: 'latest', revision: 3, audience: 'public' }),
+      expect.objectContaining({ shareId: SHARE, kind: 'revision', revision: 1, audience: 'org' })
+    ])
+  })
+})
+
+const shareOk = (over: Record<string, unknown> = {}) => ({
+  shareId: LATEST_SHARE,
+  artifactId: ARTIFACT,
+  kind: 'latest' as const,
+  revision: 3,
+  audience: 'org' as const,
+  displayTail: 'abcdef',
+  createdAt: '2026-11-30T10:00:00.000Z',
+  linkPath: '/share/token-abcdef',
+  link: 'https://console.example.test/share/token-abcdef',
+  turnedOn: true,
+  ...over
+})
+
+describe('shareArtifact', () => {
+  it('asks for the latest link without a revision, and says it follows new revisions and was just turned on', async () => {
+    const asked: unknown[] = []
+    const h = harness('x', {
+      share: async (req) => {
+        asked.push(req)
+        return shareOk({ audience: req.audience })
+      }
+    })
+    const result = await shareArtifact(ctx(), { artifactId: ARTIFACT.toUpperCase(), audience: 'public' }, h.deps)
+    expect(asked).toEqual([
+      {
+        agentId: ctx().agentId,
+        sessionId: 'session-1',
+        artifactId: ARTIFACT,
+        kind: 'latest',
+        audience: 'public',
+        initiator: { kind: 'console', userId: 'user-1' }
+      }
+    ])
+    expect(result).toEqual({
+      shareId: LATEST_SHARE,
+      artifactId: ARTIFACT,
+      kind: 'latest',
+      revision: 3,
+      audience: 'public',
+      link: 'https://console.example.test/share/token-abcdef',
+      displayTail: 'abcdef',
+      opens: expect.stringMatching(
+        /always opens the latest revision \(revision 3 now\), including revisions published later/
+      ),
+      turnedOn: true,
+      status: expect.stringMatching(/This request turned the link on.*same address again/),
+      whoCanOpen: expect.stringMatching(
+        /Anyone who has the link can open the latest revision without signing in, and sees each revision published later.*cannot be recalled/
+      )
+    })
+  })
+
+  it('asks for a revision’s own link with a revision, and says it is fixed and was already live', async () => {
+    const h = harness('x', {
+      share: async (req) => {
+        expect(req).toMatchObject({ kind: 'revision', revision: 2, audience: 'org' })
+        return shareOk({ shareId: SHARE, kind: 'revision', revision: 2, turnedOn: false })
+      }
+    })
+    const result = await shareArtifact(ctx(), { artifactId: ARTIFACT, audience: 'org', revision: 2 }, h.deps)
+    expect(result).toMatchObject({
+      shareId: SHARE,
+      kind: 'revision',
+      revision: 2,
+      opens: 'Fixed to revision 2: later revisions do not change what it opens.',
+      turnedOn: false,
+      status: 'The link was already live; this is the same link as before.',
+      whoCanOpen: 'Signed-in members of the organization who have the link can open revision 2.'
+    })
+    expect(result).not.toHaveProperty('notice')
+  })
+
+  it('says plainly when a live link kept an audience other than the one asked for', async () => {
+    const narrow = harness('x', { share: async () => shareOk({ audience: 'org', turnedOn: false }) })
+    const kept = await shareArtifact(ctx(), { artifactId: ARTIFACT, audience: 'public' }, narrow.deps)
+    expect(kept).toMatchObject({
+      audience: 'org',
+      notice: expect.stringMatching(
+        /You asked for "public", but this link was already live and stays organization members only.*Only the artifact’s owner.*in the console/
+      )
+    })
+    const wide = harness('x', { share: async () => shareOk({ audience: 'public', turnedOn: false }) })
+    const stays = await shareArtifact(ctx(), { artifactId: ARTIFACT, audience: 'org' }, wide.deps)
+    expect(stays).toMatchObject({
+      audience: 'public',
+      notice: expect.stringMatching(
+        /You asked for "org", but this link was already live and stays public \(anyone with the link/
+      ),
+      whoCanOpen: expect.stringMatching(/^Anyone who has the link/)
+    })
+  })
+
+  it('toward a CP without artifact-links-v2, sends no kind and answers as before', async () => {
+    const h = harness('x', {
+      linksServed: () => false,
+      turn: async () => ({ sessionId: 'session-1', turn: 'msg-1' }),
+      share: async (req) => {
+        expect(req).not.toHaveProperty('initiator')
+        expect(req).not.toHaveProperty('kind')
+        expect(req.revision).toBe(1)
+        const { kind: _k, turnedOn: _t, link: _l, ...old } = shareOk({ revision: 1, audience: 'org' })
+        return old
+      }
+    })
+    const result = await shareArtifact(ctx(), { artifactId: ARTIFACT, audience: 'org', revision: 1 }, h.deps)
+    expect(result).toEqual({
+      shareId: LATEST_SHARE,
+      artifactId: ARTIFACT,
+      revision: 1,
+      audience: 'org',
+      link: '/share/token-abcdef',
+      displayTail: 'abcdef',
+      whoCanOpen: 'Signed-in members of the organization who have the link can open this revision.'
+    })
+    const latest = harness('x', {
+      linksServed: () => false,
+      share: async (req) => {
+        expect(req).not.toHaveProperty('kind')
+        expect(req).not.toHaveProperty('revision')
+        const { kind: _k, turnedOn: _t, ...old } = shareOk({ audience: 'public' })
+        return old
+      }
+    })
+    expect(await shareArtifact(ctx(), { artifactId: ARTIFACT, audience: 'public' }, latest.deps)).toMatchObject({
+      whoCanOpen: expect.stringMatching(/open this revision without signing in.*even after the link is revoked/)
+    })
+  })
+
+  it('refuses a bad audience before asking the control plane', async () => {
+    const h = harness('x')
+    await expect(shareArtifact(ctx(), { artifactId: ARTIFACT, audience: 'private' }, h.deps)).rejects.toThrow(
+      /audience must be "org" or "public"/
+    )
+  })
+
+  it('maps the share refusals to sentences the agent can act on', async () => {
+    const cases: [string, RegExp][] = [
+      ['no-member-authority', /only an organization member can share or unshare/],
+      ['share-forbidden', /may not do this \(boom\)\. An "org" share is open/],
+      ['revision-not-ready', /still uploading/],
+      ['not-producer', /share and unshare only artifacts you created/],
+      [
+        'not-found',
+        /or that revision is no longer kept and cannot be shared again.*omit `revision` for the latest link/
+      ]
+    ]
+    for (const [reason, pattern] of cases) {
+      const h = harness('x', {
+        share: async () => {
+          throw new WireError('SCOPE_DENIED', 'boom', false, { reason })
+        }
+      })
+      await expect(
+        shareArtifact(ctx(), { artifactId: ARTIFACT, audience: 'org', revision: 1 }, h.deps)
+      ).rejects.toThrow(pattern)
+    }
+  })
+})
+
+describe('unshareArtifact', () => {
+  it('turns the link off by id with the turn’s initiator, and says sharing again brings the same address back', async () => {
+    const asked: unknown[] = []
+    const h = harness('x', {
+      unshare: async (req) => {
+        asked.push(req)
+        return {
+          shareId: LATEST_SHARE,
+          artifactId: ARTIFACT,
+          kind: 'latest',
+          revision: 3,
+          audience: 'public',
+          revokedAt: '2026-11-30T10:00:00.000Z'
+        }
+      }
+    })
+    const result = await unshareArtifact(ctx(), { artifactId: ARTIFACT, shareId: LATEST_SHARE }, h.deps)
+    expect(asked).toEqual([
+      {
+        agentId: ctx().agentId,
+        sessionId: 'session-1',
+        artifactId: ARTIFACT,
+        shareId: LATEST_SHARE,
+        initiator: { kind: 'console', userId: 'user-1' }
+      }
+    ])
+    expect(result).toEqual({
+      shareId: LATEST_SHARE,
+      artifactId: ARTIFACT,
+      kind: 'latest',
+      revision: 3,
+      audience: 'public',
+      revokedAt: '2026-11-30T10:00:00.000Z',
+      notice: expect.stringMatching(/no longer opens.*not recalled.*same address.*reset it with `reset: true`/)
+    })
+    await expect(
+      unshareArtifact(ctx(), { artifactId: ARTIFACT, shareId: 'https://console.example.test/share/x' }, h.deps)
+    ).rejects.toThrow(/shareId must be a share id/)
+  })
+
+  it('leaves out a missing revokedAt rather than reporting it undefined', async () => {
+    const h = harness('x', {
+      unshare: async () => ({ shareId: SHARE, artifactId: ARTIFACT, kind: 'revision', revision: 1, audience: 'org' })
+    })
+    const result = await unshareArtifact(ctx(), { artifactId: ARTIFACT, shareId: SHARE }, h.deps)
+    expect(result).not.toHaveProperty('revokedAt')
+  })
+
+  it('resets a live link and returns its new address', async () => {
+    const asked: unknown[] = []
+    const h = harness('x', {
+      unshare: async (req) => {
+        asked.push(req)
+        return {
+          shareId: LATEST_SHARE,
+          artifactId: ARTIFACT,
+          kind: 'latest',
+          revision: 3,
+          audience: 'public',
+          reset: {
+            displayTail: 'new999',
+            live: true,
+            linkPath: '/share/token-new999',
+            link: 'https://console.example.test/share/token-new999'
+          }
+        }
+      }
+    })
+    const result = await unshareArtifact(ctx(), { artifactId: ARTIFACT, shareId: LATEST_SHARE, reset: true }, h.deps)
+    expect(asked).toEqual([expect.objectContaining({ shareId: LATEST_SHARE, reset: true })])
+    expect(result).toEqual({
+      shareId: LATEST_SHARE,
+      artifactId: ARTIFACT,
+      kind: 'latest',
+      revision: 3,
+      audience: 'public',
+      live: true,
+      displayTail: 'new999',
+      link: 'https://console.example.test/share/token-new999',
+      notice: expect.stringMatching(/new address and is still on.*old address no longer opens.*Give the new `link`/)
+    })
+  })
+
+  it('resets without an address when the member cannot view, and keeps an off link off', async () => {
+    const blind = harness('x', {
+      unshare: async () => ({
+        shareId: SHARE,
+        artifactId: ARTIFACT,
+        kind: 'revision',
+        revision: 1,
+        audience: 'org',
+        reset: { displayTail: 'new999', live: true }
+      })
+    })
+    const unseen = await unshareArtifact(ctx(), { artifactId: ARTIFACT, shareId: SHARE, reset: true }, blind.deps)
+    expect(unseen).not.toHaveProperty('link')
+    expect(unseen).toMatchObject({
+      live: true,
+      notice: expect.stringMatching(/cannot view the artifact.*Share dialog/)
+    })
+
+    const off = harness('x', {
+      unshare: async () => ({
+        shareId: SHARE,
+        artifactId: ARTIFACT,
+        kind: 'revision',
+        revision: 1,
+        audience: 'org',
+        reset: { displayTail: 'new999', live: false, linkPath: '/share/token-new999' }
+      })
+    })
+    const stillOff = await unshareArtifact(ctx(), { artifactId: ARTIFACT, shareId: SHARE, reset: true }, off.deps)
+    expect(stillOff).not.toHaveProperty('link')
+    expect(stillOff).toMatchObject({ live: false, notice: expect.stringMatching(/stays off.*at the new address/) })
+  })
+
+  it('maps the unshare and reset refusals to sentences the agent can act on', async () => {
+    const cases: [boolean, string, RegExp][] = [
+      [false, 'share-not-found', /no such share on this artifact/],
+      [false, 'share-forbidden', /may not turn this link off \(boom\)\. Nothing changed\./],
+      [true, 'share-forbidden', /only the artifact’s owner or an organization owner may reset a link.*\(boom\)/],
+      [true, 'share-legacy', /made before links could be shown again, so it cannot be reset.*can only be turned off/],
+      [true, 'no-member-authority', /only an organization member can share or unshare/]
+    ]
+    for (const [reset, reason, pattern] of cases) {
+      const h = harness('x', {
+        unshare: async () => {
+          throw new WireError('CONFLICT', 'boom', false, { reason })
+        }
+      })
+      await expect(
+        unshareArtifact(ctx(), { artifactId: ARTIFACT, shareId: SHARE, ...(reset ? { reset: true } : {}) }, h.deps)
+      ).rejects.toThrow(pattern)
+    }
+  })
+
+  it('toward a CP without artifact-links-v2, refuses a reset before asking and turns off as before', async () => {
+    const asked: unknown[] = []
+    const h = harness('x', {
+      linksServed: () => false,
+      unshare: async (req) => {
+        asked.push(req)
+        return {
+          shareId: SHARE,
+          artifactId: ARTIFACT,
+          revision: 1,
+          audience: 'public',
+          revokedAt: '2026-11-27T10:00:00.000Z'
+        }
+      }
+    })
+    await expect(unshareArtifact(ctx(), { artifactId: ARTIFACT, shareId: SHARE, reset: true }, h.deps)).rejects.toThrow(
+      /cannot reset a link yet/
+    )
+    expect(asked).toEqual([])
+    const result = await unshareArtifact(ctx(), { artifactId: ARTIFACT, shareId: SHARE }, h.deps)
+    expect(asked[0]).not.toHaveProperty('reset')
+    expect(result).toEqual({
+      shareId: SHARE,
+      artifactId: ARTIFACT,
+      revision: 1,
+      audience: 'public',
+      revokedAt: '2026-11-27T10:00:00.000Z',
+      notice: 'The link no longer opens. Copies already downloaded are not recalled.'
+    })
+  })
+})
+
+describe('deleteArtifact', () => {
+  it('deletes with the turn’s initiator and says the links stop opening and copies are not recalled', async () => {
+    const asked: unknown[] = []
+    const h = harness('x', {
+      delete: async (req) => {
+        asked.push(req)
+        return { artifactId: ARTIFACT, title: 'Q3 report', deletedAt: '2026-11-27T10:00:00.000Z' }
+      }
+    })
+    const result = await deleteArtifact(ctx(), { artifactId: ARTIFACT.toUpperCase() }, h.deps)
+    expect(asked).toEqual([
+      {
+        agentId: ctx().agentId,
+        sessionId: 'session-1',
+        artifactId: ARTIFACT,
+        initiator: { kind: 'console', userId: 'user-1' }
+      }
+    ])
+    expect(result).toMatchObject({
+      artifactId: ARTIFACT,
+      title: 'Q3 report',
+      deletedAt: '2026-11-27T10:00:00.000Z',
+      notice: /no longer open.*not recalled/
+    })
+    await expect(deleteArtifact(ctx(), { artifactId: 'Q3 report' }, h.deps)).rejects.toThrow(
+      /artifactId must be an artifact id/
+    )
+  })
+
+  it('warns that deletion is final in its description', () => {
+    const [tool] = ARTIFACT_DELETE_TOOLS
+    expect(tool?.name).toBe('deleteArtifact')
+    expect(tool?.description).toMatch(/for good/)
+    expect(tool?.description).toMatch(/every revision, its stored files and every share link/)
+    expect(tool?.description).toMatch(/cannot be recovered/)
+  })
+
+  it('maps the delete refusals to sentences the agent can act on', async () => {
+    const cases: [string, RegExp][] = [
+      ['no-member-authority', /only an organization member can delete/],
+      ['delete-forbidden', /only the artifact’s owner or an organization owner may delete it.*Nothing was deleted/],
+      ['not-producer', /you can delete only artifacts you created/],
+      ['not-found', /no such artifact or revision that this conversation can reach/]
+    ]
+    for (const [reason, pattern] of cases) {
+      const h = harness('x', {
+        delete: async () => {
+          throw new WireError('SCOPE_DENIED', 'boom', false, { reason })
+        }
+      })
+      await expect(deleteArtifact(ctx(), { artifactId: ARTIFACT }, h.deps)).rejects.toThrow(pattern)
+    }
+  })
+})
+
+describe('artifact tool gating', () => {
+  it('offers the tools only toward a CP that serves them, and never in a check, research or getting-to-know task', () => {
+    expect(artifactToolsFor(true, { thread: 'T1' }).map((t) => t.name)).toEqual([
+      'publishArtifact',
+      'fetchArtifact',
+      'listArtifacts'
+    ])
+    expect(artifactToolsFor(true, { thread: 'T1' }, true).map((t) => t.name)).toEqual([
+      'publishArtifact',
+      'fetchArtifact',
+      'listArtifacts',
+      'shareArtifact',
+      'unshareArtifact'
+    ])
+    expect(artifactToolsFor(true, { thread: 'T1' }, true, true).map((t) => t.name)).toEqual([
+      'publishArtifact',
+      'fetchArtifact',
+      'listArtifacts',
+      'shareArtifact',
+      'unshareArtifact',
+      'deleteArtifact'
+    ])
+    expect(artifactToolsFor(true, { thread: 'T1' }, false, true).map((t) => t.name)).toContain('deleteArtifact')
+    expect(artifactToolsFor(false, { thread: 'T1' }, true, true)).toEqual([])
+    expect(artifactToolsFor(true, { thread: checkCoordinate('d1') }, true, true)).toEqual([])
+    expect(artifactToolsFor(false, { thread: 'T1' }, true)).toEqual([])
+    expect(artifactToolsFor(true, { thread: checkCoordinate('d1') }, true)).toEqual([])
+    expect(artifactToolsFor(false, { thread: 'T1' })).toEqual([])
+    expect(artifactToolsFor(true, { thread: checkCoordinate('d1') })).toEqual([])
+    expect(artifactToolsFor(true, { thread: gettingToKnowCoordinate('d1') })).toEqual([])
+  })
+
+  it('refuses share and unshare at execution toward a CP without share links', async () => {
+    const h = harness('x', { sharesServed: () => false })
+    await expect(shareArtifact(ctx(), { artifactId: ARTIFACT, audience: 'org' }, h.deps)).rejects.toThrow(
+      /shareArtifact is not available in this session/
+    )
+    await expect(unshareArtifact(ctx(), { artifactId: ARTIFACT, shareId: SHARE }, h.deps)).rejects.toThrow(
+      /unshareArtifact is not available/
+    )
+    expect(ARTIFACT_SHARE_TOOLS.map((t) => t.name)).toEqual(['shareArtifact', 'unshareArtifact'])
+  })
+
+  it('refuses delete at execution toward a CP without it', async () => {
+    const h = harness('x', { deleteServed: () => false })
+    await expect(deleteArtifact(ctx(), { artifactId: ARTIFACT }, h.deps)).rejects.toThrow(
+      /deleteArtifact is not available in this session/
+    )
+  })
+
+  it('refuses at execution when the CP stopped serving them', async () => {
+    const h = harness('x', { served: () => false })
+    await expect(listArtifacts(ctx(), {}, h.deps)).rejects.toThrow(/listArtifacts is not available in this session/)
+    await expect(listArtifacts(ctx(), {}, {})).rejects.toThrow(/not available/)
+    await expect(listArtifacts(ctx(checkCoordinate('d1')), {}, harness('x').deps)).rejects.toThrow(/not available/)
+  })
+
+  it('refuses without a session the CP knows', async () => {
+    const h = harness('x', { turn: async () => undefined })
+    await expect(listArtifacts(ctx(), {}, h.deps)).rejects.toThrow(/no live turn the control plane knows yet/)
+  })
+
+  it('serves a publishArtifact guide that says when the tools are not offered', async () => {
+    const guide = (await getToolGuide(ctx(), { tool: 'publishArtifact' }, {})) as Record<string, unknown>
+    expect(guide.tool).toBe('publishArtifact')
+    expect(guide).not.toHaveProperty('availability')
+    const absent = (await getToolGuide({ ...ctx(), tools: [] }, { tool: 'publishArtifact' }, {})) as Record<
+      string,
+      unknown
+    >
+    expect(absent.availability).toMatch(/Unavailable here/)
+  })
+})
+
+describe('shareLinksNotice', () => {
+  const link = (kind: 'latest' | 'revision', revision: number, audience: 'public' | 'org', displayTail: string) => ({
+    shareId: SHARE,
+    kind,
+    revision,
+    audience,
+    displayTail,
+    createdAt: '2026-11-30T10:00:00.000Z'
+  })
+  it('names the latest links that now show the revision and the revision links that stay behind', () => {
+    expect(shareLinksNotice([link('latest', 4, 'org', 'mem111'), link('revision', 2, 'public', 'pub222')], 4)).toBe(
+      'Organization members with the latest link (ending mem111) now see this revision. Links fixed to an earlier ' +
+        'revision stay on it and do not show this one: revision 2 (public).'
+    )
+    expect(shareLinksNotice([link('revision', 4, 'public', 'pub333')], 4)).toBe(
+      'The public link to revision 4 opens it too.'
+    )
+  })
+})
+
+describe('whoCanOpen', () => {
+  it('says who can open the artifact now', () => {
+    expect(whoCanOpen({ visibility: 'private', owned: true })).toMatch(/Only its owner/)
+    expect(whoCanOpen({ visibility: 'private', owned: false })).toBe('Only organization owners can open it.')
+    expect(whoCanOpen({ visibility: 'external', externalProvider: 'slack', owned: true })).toMatch(
+      /can see the Slack conversation it came from/
+    )
+    expect(whoCanOpen({ visibility: 'editors', owned: false })).toMatch(
+      /People who can edit this agent can open it\. It has no owner, so organization owners manage it\./
+    )
+  })
+})

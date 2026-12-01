@@ -5,6 +5,7 @@
     "moduleResolution": "NodeNext",
     "customConditions": ["development"],
     "noEmit": true,
+    "allowImportingTsExtensions": true,
     "types": ["node"]
   },
   "include": ["**/*.ts"]

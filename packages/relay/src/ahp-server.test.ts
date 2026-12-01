@@ -293,6 +293,24 @@ it('admits a credential-less ahp upgrade only to initialize and advertise the pr
   expect(host.verify).not.toHaveBeenCalled()
   expect(host.conn.authorizeAhp).not.toHaveBeenCalled()
 })
+it('answers the highest 1.x version a credential-less client offers and refuses one that offers none', async () => {
+  const host = await fixture()
+  const hello = { channel: 'ahp-root://', clientId: 'third-party' }
+  for (const [protocolVersions, expected] of [
+    [['1.1.0'], '1.1.0'],
+    [['1.0.0', '1.1.0', '0.9.0'], '1.1.0']
+  ] as const) {
+    const current = await preauth(host.url)
+    const answer = await current.request('initialize', { ...hello, protocolVersions })
+    expect(answer.result).toEqual({ protocolVersion: expected, serverSeq: 0, snapshots: [] })
+    current.socket.close()
+  }
+  const legacy = await preauth(host.url)
+  const refused = await legacy.request('initialize', { ...hello, protocolVersions: ['0.9.0'] })
+  expect(refused.error).toMatchObject({ code: -32005, data: { supportedVersions: ['1.0.0'] } })
+  expect(await legacy.closed).toBe(1008)
+  expect(host.verify).not.toHaveBeenCalled()
+})
 it('answers reconnect with NotFound and refuses other requests without closing, ignoring notifications', async () => {
   const host = await fixture()
   const resuming = await preauth(host.url)

@@ -11,7 +11,7 @@ import {
 } from '../code-host.js'
 import { COMPUTER_TURN_URLS_MAX, ComputerStunUrl, ComputerTurnUrl } from '../computer-viewer.js'
 import { ErrorFrame } from './error.js'
-import { BindMatch, IntegrationChannel } from './integration.js'
+import { BindMatch, ChannelBlockedBotSenders, ChannelBotSender, IntegrationChannel } from './integration.js'
 import { CronTarget } from './cron.js'
 import { Platform } from './route.js'
 import { CollabRoutesSnapshot } from './collab.js'
@@ -106,7 +106,7 @@ export const RcMsTeamsDeploymentApp = z.object({
   tenantId: z.string().uuid(),
   /** Secret material, never logged. */
   clientSecret: z.string().min(1),
-  /** The base64url key every relay signs and checks conversation tickets with; derived from the CP's pepper, never logged. */
+  /** The base64url key every relay signs and checks conversation tickets with; derived from the CP's token signing root, never logged. */
   ticketKey: z.string().min(43),
   /** Present when the deployment configures agent bots; absent, the relay serves none. */
   blueprint: RcMsTeamsBlueprint.optional()
@@ -130,7 +130,7 @@ export const RcEmailDeployment = z.object({
   authservId: z.string().min(1).max(253),
   /** The most messages the whole deployment sends in a day (§6.3); absent, only the per-address and per-organization budgets apply. */
   dailySendLimit: z.number().int().positive().optional(),
-  /** The base64url key every relay signs and checks reply tickets with (§6.2); derived from the CP's pepper, never logged. */
+  /** The base64url key every relay signs and checks reply tickets with (§6.2); derived from the CP's token signing root, never logged. */
   ticketKey: z.string().min(43)
 })
 export type RcEmailDeployment = z.infer<typeof RcEmailDeployment>
@@ -164,7 +164,9 @@ export const RcAuthOk = z.object({
   serverTime: z.string().datetime(),
   deploymentConfig: RcDeploymentConfig.optional(),
   // The secret the CP mints viewer TURN credentials from, so a relay serving TURN can check them; secret, never logged.
-  computerTurnSecret: z.string().min(32).max(256).optional()
+  computerTurnSecret: z.string().min(32).max(256).optional(),
+  // CP-derived HMAC secret for verifying Mattermost interactive action button callbacks; secret, never logged.
+  mattermostActionSecret: z.string().min(32).max(256).optional()
 })
 export type RcAuthOk = z.infer<typeof RcAuthOk>
 
@@ -1183,6 +1185,8 @@ export const RcBotAssign = z.object({
   mutedChannels: z.array(z.string()).default([]),
   // The muted channels that are Off rather than a held decision: an addressed message there gets the §14.3 notice.
   offChannels: z.array(z.string()).default([]),
+  // Per conversation, the bot senders whose posts activate no agent of this bot there.
+  blockedBotSenders: z.array(ChannelBlockedBotSenders).optional(),
   // §14.3 gating notice in a CHANNEL: the relay that posts it, since a channel mention's two event copies may land on different pods; absent ⇒ no relay posts.
   noticeAuthority: z.string().uuid().optional(),
   // §14.10: ms left in which a gated member's own new room may still be opening, so an unrouted message in a room this bot owns is retried rather than refused.
@@ -1227,6 +1231,7 @@ export const RcRoutes = z.object({
   gatedAgentIds: z.array(z.string().uuid()).default([]), // §14 — see RcBotAssign.gatedAgentIds
   mutedChannels: z.array(z.string()).default([]), // Off channels — see RcBotAssign.mutedChannels
   offChannels: z.array(z.string()).default([]), // see RcBotAssign.offChannels
+  blockedBotSenders: z.array(ChannelBlockedBotSenders).optional(), // see RcBotAssign.blockedBotSenders
   noticeAuthority: z.string().uuid().optional(), // §14.3 — see RcBotAssign.noticeAuthority
   roomOpeningMs: z.number().int().positive().max(120_000).optional(), // §14.10 — see RcBotAssign.roomOpeningMs
   // Rides the hot update too: an owner edit converges through `syncRoutes` without a
@@ -1368,6 +1373,14 @@ export const RcBotConversation = z.object({
 })
 export type RcBotConversation = z.infer<typeof RcBotConversation>
 
+// R→C EVT (fire-and-forget): another bot posted in a conversation of a shared bot. A lost report heals on that bot's next post.
+export const RcBotSender = z.object({
+  botId: z.string().uuid(),
+  channel: z.string().min(1),
+  sender: ChannelBotSender
+})
+export type RcBotSender = z.infer<typeof RcBotSender>
+
 // R→C EVT (fire-and-forget) — durable thread-affinity REPORT leg (§10 step 3, the
 // 3-leg affinity dance). The relay tells the CP which agent now owns a (channel,
 // thread) `sessionKey` the first time it routes that thread, and again on a
@@ -1431,19 +1444,56 @@ export type RcThreadLookupOk = z.infer<typeof RcThreadLookupOk>
 export const RcCollabRoutes = CollabRoutesSnapshot
 export type RcCollabRoutes = z.infer<typeof RcCollabRoutes>
 
-// C→R EVT — load an MCP provider's proxy binding onto this relay (centralized-tool-management.md
-// §5.2). The relay reverse-proxies `/mcp/:providerId`, authenticates the agent-side bearer
-// against `grantKeyHashes`, and injects the real upstream `headers` on forward. Whole-pool
-// BROADCAST like rc/bot-assign (any relay may receive the agent's HTTPS request). `headers`
-// carry the UPSTREAM credential — NEVER log this frame. Mirrors rc/bot-assign + RcBotSecrets.
-export const RcMcpAssign = z.object({
-  providerId: z.string().uuid(),
-  upstreamUrl: z.string(),
-  headers: z.array(z.object({ name: z.string(), value: z.string() })).default([]),
-  // sha256 of the active grant keys; REQUIRED, ≥1 non-empty — a binding is the proxy's bearer-key
-  // allowlist, so an empty set is rejected (never "unrestricted"). Retire a single key via rc/mcp-unassign.
-  grantKeyHashes: z.array(z.string().min(1)).min(1)
+// C→R EVT — pool-wide MCP proxy binding (centralized-tool-management.md §5.2); `headers` carry the UPSTREAM credential — NEVER log this frame.
+/** The longest MCP tool name a decision table or catalog carries. */
+export const MCP_TOOL_NAME_MAX = 256
+/** The most tools one decision list or one catalog carries. */
+export const MCP_TOOL_LIST_MAX = 1_000
+
+const McpToolNames = z.array(z.string().min(1).max(MCP_TOOL_NAME_MAX)).max(MCP_TOOL_LIST_MAX).default([])
+
+/** One restricted grant's per-tool decisions (mcp-tool-permissions.md §6.1); a name in no list is Blocked. */
+export const McpToolPolicy = z.object({
+  allow: McpToolNames,
+  approval: McpToolNames,
+  ask: McpToolNames
 })
+export type McpToolPolicy = z.infer<typeof McpToolPolicy>
+
+/** The relay enforces per-agent tool tables and answers `rc/mcp-catalog` (mcp-tool-permissions.md §6). */
+export const MCP_TOOL_POLICY_V1_FEATURE = 'mcp-tool-policy-v1'
+
+/** Stage 6 approvals (mcp-tool-permissions.md §5.6): relays check the approval header, daemons keep `daemon`-custody grants from runtimes. */
+export const MCP_TOOL_APPROVAL_V1_FEATURE = 'mcp-tool-approval-v1'
+
+export const RcMcpAssign = z
+  .object({
+    providerId: z.string().uuid(),
+    upstreamUrl: z.string(),
+    headers: z.array(z.object({ name: z.string(), value: z.string() })).default([]),
+    // sha256 of the active unrestricted grant keys; never empty, because an empty allowlist must not read as "unrestricted".
+    grantKeyHashes: z.array(z.string().min(1)).min(1),
+    // Deduplicated decision tables, sent only to a relay advertising MCP_TOOL_POLICY_V1_FEATURE.
+    toolPolicies: z.array(McpToolPolicy).max(MCP_TOOL_LIST_MAX).optional(),
+    // Restricted agent grants: each hash is judged by its table, never treated as unrestricted.
+    restrictedGrants: z
+      .array(z.object({ grantKeyHash: z.string().min(1), policy: z.number().int().nonnegative() }))
+      .max(10_000)
+      .optional()
+  })
+  .superRefine((assign, ctx) => {
+    const unrestricted = new Set(assign.grantKeyHashes)
+    for (const [i, grant] of (assign.restrictedGrants ?? []).entries()) {
+      if (grant.policy >= (assign.toolPolicies?.length ?? 0))
+        ctx.addIssue({ code: 'custom', path: ['restrictedGrants', i, 'policy'], message: 'unknown tool policy' })
+      if (unrestricted.has(grant.grantKeyHash))
+        ctx.addIssue({
+          code: 'custom',
+          path: ['restrictedGrants', i],
+          message: 'a grant is restricted or not, never both'
+        })
+    }
+  })
 export type RcMcpAssign = z.infer<typeof RcMcpAssign>
 
 // C→R EVT — drop an MCP proxy binding: whole provider (`{providerId}`, deleted/revoked)
@@ -1453,6 +1503,46 @@ export const RcMcpUnassign = z.object({
   grantKeyHash: z.string().optional()
 })
 export type RcMcpUnassign = z.infer<typeof RcMcpUnassign>
+
+// C→R REQ → rc/mcp-catalog/ok — list a provider's tools through the relay's own binding and egress (mcp-tool-permissions.md §4).
+export const RcMcpCatalog = z.object({ providerId: z.string().uuid() })
+export type RcMcpCatalog = z.infer<typeof RcMcpCatalog>
+
+/** The longest tool description a catalog carries. */
+export const MCP_CATALOG_DESCRIPTION_MAX = 1_000
+
+/** One tool as the console groups it: its name, display text, annotation hints, and whether it renders an interface. */
+export const McpCatalogTool = z.object({
+  name: z.string().min(1).max(MCP_TOOL_NAME_MAX),
+  title: z.string().max(256).optional(),
+  description: z.string().max(MCP_CATALOG_DESCRIPTION_MAX).optional(),
+  readOnlyHint: z.boolean().optional(),
+  destructiveHint: z.boolean().optional(),
+  idempotentHint: z.boolean().optional(),
+  openWorldHint: z.boolean().optional(),
+  interactive: z.boolean()
+})
+export type McpCatalogTool = z.infer<typeof McpCatalogTool>
+
+/** Why a catalog fetch failed; a closed set that never carries a host or a secret. */
+export const McpCatalogFailure = z.enum([
+  'unknown_provider',
+  'misconfigured',
+  'blocked_address',
+  'unreachable',
+  'upstream_rejected',
+  'timeout',
+  'too_large',
+  'invalid_response'
+])
+export type McpCatalogFailure = z.infer<typeof McpCatalogFailure>
+
+export const RcMcpCatalogOk = z
+  .object({ tools: z.array(McpCatalogTool).max(MCP_TOOL_LIST_MAX).optional(), failure: McpCatalogFailure.optional() })
+  .refine((ok) => (ok.tools === undefined) !== (ok.failure === undefined), {
+    message: 'exactly one of tools or failure'
+  })
+export type RcMcpCatalogOk = z.infer<typeof RcMcpCatalogOk>
 
 // C→R EVT — purpose-separated external-memory proxy binding. It deliberately
 // does not reuse rc/mcp-assign: memory plugin traffic is daemon-private and must
@@ -1578,6 +1668,7 @@ export const RELAY_CP_SCHEMAS = {
   'rc/set-channel-agent': RcSetChannelAgent,
   'rc/bot-channels': RcBotChannels,
   'rc/bot-conversation': RcBotConversation,
+  'rc/bot-sender': RcBotSender,
   'rc/bot-revoked': RcBotRevoked,
   'rc/bot-revoked/ok': RcBotRevokedOk,
   'rc/bot-credential-check': RcBotCredentialCheck,
@@ -1591,6 +1682,8 @@ export const RELAY_CP_SCHEMAS = {
   'rc/collab-routes': RcCollabRoutes,
   'rc/mcp-assign': RcMcpAssign,
   'rc/mcp-unassign': RcMcpUnassign,
+  'rc/mcp-catalog': RcMcpCatalog,
+  'rc/mcp-catalog/ok': RcMcpCatalogOk,
   'rc/memoryconnection-assign': RcMemoryConnectionAssign,
   'rc/memoryconnection-unassign': RcMemoryConnectionUnassign,
   'rc/github-app-assign': RcGithubAppAssign,
@@ -1643,6 +1736,7 @@ export const RelayCpFrame = z.discriminatedUnion('type', [
   frameSchema('rc/set-channel-agent', RELAY_CP_SCHEMAS['rc/set-channel-agent']),
   frameSchema('rc/bot-channels', RELAY_CP_SCHEMAS['rc/bot-channels']),
   frameSchema('rc/bot-conversation', RELAY_CP_SCHEMAS['rc/bot-conversation']),
+  frameSchema('rc/bot-sender', RELAY_CP_SCHEMAS['rc/bot-sender']),
   frameSchema('rc/bot-revoked', RELAY_CP_SCHEMAS['rc/bot-revoked']),
   frameSchema('rc/bot-revoked/ok', RELAY_CP_SCHEMAS['rc/bot-revoked/ok']),
   frameSchema('rc/bot-credential-check', RELAY_CP_SCHEMAS['rc/bot-credential-check']),
@@ -1656,6 +1750,8 @@ export const RelayCpFrame = z.discriminatedUnion('type', [
   frameSchema('rc/collab-routes', RELAY_CP_SCHEMAS['rc/collab-routes']),
   frameSchema('rc/mcp-assign', RELAY_CP_SCHEMAS['rc/mcp-assign']),
   frameSchema('rc/mcp-unassign', RELAY_CP_SCHEMAS['rc/mcp-unassign']),
+  frameSchema('rc/mcp-catalog', RELAY_CP_SCHEMAS['rc/mcp-catalog']),
+  frameSchema('rc/mcp-catalog/ok', RELAY_CP_SCHEMAS['rc/mcp-catalog/ok']),
   frameSchema('rc/memoryconnection-assign', RELAY_CP_SCHEMAS['rc/memoryconnection-assign']),
   frameSchema('rc/memoryconnection-unassign', RELAY_CP_SCHEMAS['rc/memoryconnection-unassign']),
   frameSchema('rc/github-app-assign', RELAY_CP_SCHEMAS['rc/github-app-assign']),

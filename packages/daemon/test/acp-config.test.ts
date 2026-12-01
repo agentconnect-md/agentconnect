@@ -259,24 +259,61 @@ describe('claudeSessionMeta', () => {
   it('carries the repository auto mode rules in the flag settings', () => {
     const autoMode = { allow: ['$defaults', 'Example rollout is pre-authorized.'] }
     const meta = (effort?: string) =>
-      claudeSessionMeta(
-        effort,
-        true,
-        undefined,
-        undefined,
-        undefined,
-        undefined,
-        false,
-        [],
-        [],
-        [],
-        undefined,
+      claudeSessionMeta(effort, true, undefined, undefined, undefined, undefined, false, [], [], [], undefined, {
         autoMode
-      )
+      })
     expect(meta()).toEqual(cc({ thinking: THINKING, settings: { autoMode } }))
     expect(meta('ultracode')).toEqual(
       cc({ thinking: THINKING, settings: { ultracode: true, enableWorkflows: true, autoMode } })
     )
+  })
+
+  it("carries the repository's permission lists, after the denies that protect the runtime's credentials", () => {
+    const permissions = {
+      allow: ['Bash(scripts/example:*)'],
+      ask: ['Bash(scripts/example push:*)'],
+      deny: ['Bash(rm:*)']
+    }
+    const meta = (roots?: string[]) =>
+      claudeSessionMeta(undefined, true, undefined, undefined, roots, undefined, false, [], [], [], undefined, {
+        permissions
+      })
+    expect(meta()).toEqual(cc({ thinking: THINKING, settings: { permissions } }))
+    expect(meta(['/host/auth'])?.claudeCode.options.settings).toEqual({
+      permissions: {
+        ...permissions,
+        deny: ['Read(//host/auth)', 'Read(//host/auth/**)', 'Edit(//host/auth)', 'Edit(//host/auth/**)', 'Bash(rm:*)']
+      },
+      plansDirectory: './.claude/plans'
+    })
+  })
+
+  it("adds a restricted MCP provider's rules beside the repository's (mcp-tool-permissions.md §7.3)", () => {
+    const repository = { permissions: { allow: ['mcp__probe__write_note'], deny: ['Bash(rm:*)'] } }
+    const mcp = { allow: ['mcp__probe__read_note'], ask: ['mcp__probe__write_note'], deny: ['mcp__probe__delete_all'] }
+    const meta = claudeSessionMeta(
+      undefined,
+      true,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      false,
+      [],
+      [],
+      [],
+      undefined,
+      repository,
+      mcp
+    )
+    // Claude weighs ask over allow, so a repository's allow cannot skip the person an approval needs.
+    expect(meta?.claudeCode.options.settings).toEqual({
+      permissions: {
+        allow: ['mcp__probe__write_note', 'mcp__probe__read_note'],
+        ask: ['mcp__probe__write_note'],
+        deny: ['Bash(rm:*)', 'mcp__probe__delete_all']
+      }
+    })
   })
 
   it('enables the native Claude sandbox only behind an outer AgentConnect sandbox', () => {

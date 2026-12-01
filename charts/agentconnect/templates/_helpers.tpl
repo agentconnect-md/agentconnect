@@ -168,6 +168,7 @@ app.kubernetes.io/component: {{ .component }}
   "claude" (dict "provider" "anthropic" "daemon" (dict "base" "ANTHROPIC_MODEL_BASE_URL" "key" "ANTHROPIC_MODEL_TOKEN") "runtime" (dict "base" "AC_CLAUDE_BASE_URL" "key" "AC_CLAUDE_API_KEY"))
   "codex" (dict "provider" "openai" "daemon" (dict "base" "OPENAI_MODEL_BASE_URL" "key" "OPENAI_MODEL_TOKEN") "runtime" (dict "base" "AC_CODEX_BASE_URL" "key" "AC_CODEX_API_KEY"))
   "deepseek" (dict "provider" "deepseek" "daemon" (dict "base" "DEEPSEEK_MODEL_BASE_URL" "key" "DEEPSEEK_MODEL_TOKEN") "runtime" (dict "base" "AC_DEEPSEEK_BASE_URL" "key" "AC_DEEPSEEK_API_KEY"))
+  "google" (dict "provider" "google" "daemon" (dict "base" "GOOGLE_MODEL_BASE_URL" "key" "GOOGLE_MODEL_TOKEN"))
   "typesafe" (dict "provider" "typesafe" "daemon" (dict "base" "TYPESAFE_MODEL_BASE_URL"))
 -}}
 {{- range $client, $cfg := $egress.clients }}
@@ -330,3 +331,36 @@ Viewer media egress ports (computer-use.md §7.2): relay TURN/STUN public and co
 {{- end -}}
 {{- toJson $out -}}
 {{- end }}
+
+{{/*
+Mattermost dial policy for one workload (mattermost-integration.md §3.2). The Control Plane checks a
+server URL and the pool dials it, so both render from the same values and cannot disagree.
+Call with (dict "root" $ "extraEnv" <that workload's extraEnv> "owner" "<values key>").
+*/}}
+{{- define "agentconnect.mattermostEnv" -}}
+{{- range (list "MATTERMOST_ALLOW_PRIVATE_NETWORK" "AGENTCONNECT_INTERNAL_ALLOWED_HOSTS") }}
+{{- if hasKey $.extraEnv . }}
+{{- fail (printf "%s.extraEnv.%s collides with the chart-owned mattermost values: set mattermost.allowPrivateNetwork or mattermost.internalAllowedHosts instead" $.owner .) }}
+{{- end }}
+{{- end }}
+{{- if .root.Values.mattermost.allowPrivateNetwork }}
+- name: MATTERMOST_ALLOW_PRIVATE_NETWORK
+  value: "true"
+{{- end }}
+{{- with .root.Values.mattermost.internalAllowedHosts }}
+- name: AGENTCONNECT_INTERNAL_ALLOWED_HOSTS
+  value: {{ join "," . | quote }}
+{{- end }}
+{{- end }}
+
+{{/*
+The artifact content domain, refused unless it is a bare lower-case DNS name (the CP checks the rest at boot).
+*/}}
+{{- define "agentconnect.artifactsContentDomain" -}}
+{{- $domain := .Values.artifacts.contentDomain -}}
+{{- if not (regexMatch "^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$" $domain) -}}
+{{- fail "artifacts.contentDomain must be a bare lower-case domain such as example-usercontent.net, without `*.`, a scheme or a port" -}}
+{{- end -}}
+{{- $domain -}}
+{{- end -}}
+

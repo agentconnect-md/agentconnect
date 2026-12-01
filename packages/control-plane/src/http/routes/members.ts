@@ -3,6 +3,8 @@
  * console ops, §3.2).
  *
  *   GET    /members      → list the org's members (membership + user)
+ *   GET    /members/service-accounts
+ *                        → the org's service accounts, for Selected audiences
  *   POST   /members      → add a member by email (owner-only; no email sent —
  *                          unknown addresses become invited rows, claimed on
  *                          first SSO sign-in)
@@ -34,6 +36,7 @@ import {
 } from '../dto/index.js'
 import { resolveProfilePictureUrl } from '../../icons/icon-store.js'
 import { announceMemberChatRelease, planMemberChatRelease } from '../member-chat-release.js'
+import { departingMemberIdentities } from '../departing-member-identities.js'
 
 function toDto(m: OrgMemberRecord, currentUserId: string, deps: HttpDeps): MemberDtoT {
   return {
@@ -65,6 +68,32 @@ export function memberRoutes(deps: HttpDeps) {
       async (req) => {
         const rows = await deps.repos.user.listMembers(req.orgCtx!.orgId)
         return rows.map((row) => toDto(row, req.orgCtx!.userId, deps))
+      }
+    )
+
+    r.get(
+      '/members/service-accounts',
+      {
+        schema: {
+          tags: [Tag.Members],
+          summary: 'List service accounts as audience members',
+          description:
+            'The active org’s service accounts in member shape, so any member can name one in a Selected audience. Managing them stays owner-only under `/service-accounts`.',
+          operationId: 'listServiceAccountMembers',
+          response: { 200: MemberListDto }
+        }
+      },
+      async (req) => {
+        const rows = await deps.repos.user.listServiceAccounts(req.orgCtx!.orgId)
+        return rows.map((a) => ({
+          userId: a.userId,
+          email: a.email,
+          name: a.displayName,
+          picture: null,
+          role: a.role,
+          isCurrentUser: a.userId === req.orgCtx!.userId,
+          joinedAt: a.createdAt.toISOString()
+        }))
       }
     )
 
@@ -154,7 +183,7 @@ export function memberRoutes(deps: HttpDeps) {
           tags: [Tag.Members],
           summary: 'Leave or remove a member',
           description:
-            'Any member can remove their own membership to leave the org. Only owners can remove another member. The last owner can’t leave, which would orphan the org. Chat bots bound to the member are deleted, and direct messages a restricted agent opened for their linked chat accounts are turned off.',
+            'Any member can remove their own membership to leave the org. Only owners can remove another member. The last owner can’t leave, which would orphan the org. Chat bots bound to the member are deleted, and direct messages a restricted agent opened for their linked chat accounts are turned off. Artifacts they own lose their owner and pass to organization owners, and coming back does not restore them.',
           operationId: 'removeMember',
           params: IdParam,
           response: { 204: z.null(), 403: ErrorDto, 404: ErrorDto, 409: ErrorDto }
@@ -166,7 +195,8 @@ export function memberRoutes(deps: HttpDeps) {
         const actingUserId = req.orgCtx!.userId
         if (denyMemberRemoval(req, reply, userId)) return
         const plan = await planMemberChatRelease(deps, orgId, userId, req.log)
-        const removed = await deps.repos.user.removeMember(orgId, userId, actingUserId, plan.release)
+        const identities = await departingMemberIdentities(deps, orgId, userId, req.log)
+        const removed = await deps.repos.user.removeMember(orgId, userId, actingUserId, plan.release, identities)
         // The removal revoked their Computers; their live channels close now and the agents that had them get new specs.
         await deps.computers.memberRemoved(orgId, userId, removed.computerAgents)
         // Their bound bots and the DMs opened for them are gone; their daemons drop or re-gate them now.

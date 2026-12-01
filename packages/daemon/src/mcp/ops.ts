@@ -74,6 +74,7 @@ import { COORDINATOR_MESSAGE_TOOLS, withoutBlankCoordinatorFields } from '../aut
 import { sendMessage, validateSendMessageAction } from './ops/send-message-actions.js'
 import { taskReachOf } from './ops/task-reach.js'
 import { getToolGuide, GET_TOOL_GUIDE_ARGS } from './ops/tool-guide.js'
+import { readSkill, READ_SKILL_ARGS } from './ops/skill-guide.js'
 import {
   addReaction,
   ADD_REACTION_ARGS,
@@ -108,6 +109,7 @@ import {
   type PlatformActionDeps
 } from './ops/platform-actions.js'
 import { shareFile, type ShareFileDeps } from './ops/share-file.js'
+import { sharedFileKind } from './ops/share-file-types.js'
 import {
   replyGithubReviewThreads,
   REPLY_GITHUB_REVIEW_THREADS_ARGS,
@@ -186,6 +188,21 @@ import {
   SAVE_SCHEDULE_ARGS,
   type AgentCronToolDeps
 } from './ops/agent-crons.js'
+import {
+  fetchArtifact,
+  FETCH_ARTIFACT_ARGS,
+  listArtifacts,
+  LIST_ARTIFACTS_ARGS,
+  publishArtifact,
+  PUBLISH_ARTIFACT_ARGS,
+  shareArtifact,
+  SHARE_ARTIFACT_ARGS,
+  unshareArtifact,
+  UNSHARE_ARTIFACT_ARGS,
+  deleteArtifact,
+  DELETE_ARTIFACT_ARGS,
+  type ArtifactToolDeps
+} from './ops/artifacts.js'
 
 export type { McpContentResult, MessageGateway, SendIdentity, SessionContext } from './ops/context.js'
 export type { ChannelAgentsRequest } from './ops/directory.js'
@@ -238,12 +255,12 @@ export interface OpsDeps
     AssistantSubsessionDeps,
     TaskReadDeps,
     CapabilityRequestDeps,
-    AgentCronToolDeps {
+    AgentCronToolDeps,
+    ArtifactToolDeps {
   /** Rejected tool arguments are logged here at debug, key names only — the sole trace of them (#1921). */
   log?: Pick<Logger, 'debug'>
-  /** Fail-closed turn gate checked before every daemon bridge tool. Used to make
-   *  pause/cancel/loop interrupts terminal even while the runtime is still unwinding. */
-  canRun?: (ctx: SessionContext) => boolean | Promise<boolean>
+  /** Fail-closed turn gate checked before every daemon bridge tool; `name` is the tool asked for, so a refusal can be recorded. */
+  canRun?: (ctx: SessionContext, name?: string) => boolean | Promise<boolean>
   /** The live connection a platform's OWN session tools (`read-ports.ts` `sessionTools`) act
    *  through — ANY platform's, unlike `gatewayFor`, whose reply-surface registry deliberately
    *  omits a platform with no free-text surface (Linear). Absent ⇒ those tools cannot run. */
@@ -318,6 +335,7 @@ const HANDLERS: Map<string, ToolHandler<OpsDeps>> = new Map<string, ToolHandler<
   ['listOrgSkills', listOrgSkills],
   ['sendMessage', sendMessage],
   ['getToolGuide', getToolGuide],
+  ['readSkill', readSkill],
   ['submitCodeReview', submitCodeReview],
   // A working alias so sessions already warm with the pre-promotion tool set keep resolving.
   ['submitGithubReview', submitCodeReview],
@@ -360,7 +378,13 @@ const HANDLERS: Map<string, ToolHandler<OpsDeps>> = new Map<string, ToolHandler<
   ['withdrawCapabilityRequest', withdrawCapabilityRequest],
   ['listSchedules', listSchedules],
   ['saveSchedule', saveSchedule],
-  ['deleteSchedule', deleteSchedule]
+  ['deleteSchedule', deleteSchedule],
+  ['publishArtifact', publishArtifact],
+  ['fetchArtifact', fetchArtifact],
+  ['listArtifacts', listArtifacts],
+  ['shareArtifact', shareArtifact],
+  ['unshareArtifact', unshareArtifact],
+  ['deleteArtifact', deleteArtifact]
 ])
 
 /**
@@ -423,6 +447,7 @@ export const TOOL_ARG_SCHEMAS: Map<string, ZodType> = new Map<string, ZodType>([
   ['updateCanvas', UPDATE_CANVAS_ARGS],
   ['recall', RECALL_ARGS],
   ['getToolGuide', GET_TOOL_GUIDE_ARGS],
+  ['readSkill', READ_SKILL_ARGS],
   ...ASSISTANT_ITEM_ARG_SCHEMAS,
   ['getToKnow', GETTING_TO_KNOW_ARGS],
   ...ASSISTANT_REMINDER_ARG_SCHEMAS,
@@ -432,6 +457,12 @@ export const TOOL_ARG_SCHEMAS: Map<string, ZodType> = new Map<string, ZodType>([
   ['listSchedules', LIST_SCHEDULES_ARGS],
   ['saveSchedule', SAVE_SCHEDULE_ARGS],
   ['deleteSchedule', DELETE_SCHEDULE_ARGS],
+  ['publishArtifact', PUBLISH_ARTIFACT_ARGS],
+  ['fetchArtifact', FETCH_ARTIFACT_ARGS],
+  ['listArtifacts', LIST_ARTIFACTS_ARGS],
+  ['shareArtifact', SHARE_ARTIFACT_ARGS],
+  ['unshareArtifact', UNSHARE_ARTIFACT_ARGS],
+  ['deleteArtifact', DELETE_ARTIFACT_ARGS],
   // The session's own conversation is read from trusted context alone — no arguments.
   ['getCurrentChannel', z.object({})],
   // One body serves every platform's credentialed attachment read, so one schema does too.
@@ -445,7 +476,7 @@ export async function authorizeSessionPublication(
   target: WriteTarget,
   deps: OpsDeps
 ): Promise<void> {
-  if (deps.canRun && !(await deps.canRun(ctx))) throw new Error('this agent turn has been stopped')
+  if (deps.canRun && !(await deps.canRun(ctx, name))) throw new Error('this agent turn has been stopped')
   if (!deps.shareTarget?.(ctx)?.ok) throw new Error(`${name}: this turn has no visible conversation to publish into`)
   await judgePlaceWrite(ctx, name, target, deps)
 }
@@ -467,7 +498,7 @@ export async function executeTool(
   args: Record<string, unknown>,
   deps: OpsDeps
 ): Promise<unknown> {
-  if (deps.canRun && !(await deps.canRun(ctx))) throw new Error('this agent turn has been stopped')
+  if (deps.canRun && !(await deps.canRun(ctx, name))) throw new Error('this agent turn has been stopped')
   // assistant-mode.md §5.12: a follow-up's check runs only the read tools it was offered, whatever name the runtime sends.
   if (isCheckCoordinate(ctx.thread) && !ctx.tools.some((tool) => tool.name === name))
     throw new Error(`${name} is not available in a follow-up’s read-only check`)
@@ -672,7 +703,15 @@ async function executeRegisteredTool(
         await start(ctx, held.id, seed)
       },
       attribution: async () => await deps.sessionToolAttributionFor?.(ctx),
-      callingSessionUrl: async () => await deps.sessionToolLinkFor?.(ctx)
+      callingSessionUrl: async () => await deps.sessionToolLinkFor?.(ctx),
+      readWorkspaceFile: async (given) => {
+        if (!deps.readWorkspaceFile) return { ok: false, reason: 'unavailable' }
+        const path = (await deps.normalizeSharePath?.(ctx, given).catch(() => given)) ?? given
+        const read = await deps.readWorkspaceFile(ctx, path)
+        if (!read.ok) return read
+        const { name, mimeType } = sharedFileKind(read.name, read.bytes)
+        return { ok: true, bytes: read.bytes, name, mimeType }
+      }
     })
   }
 

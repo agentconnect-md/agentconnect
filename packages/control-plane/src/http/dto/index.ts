@@ -87,10 +87,13 @@ import {
   TransferSha256,
   SessionFileArea,
   HOOK_INSTRUCTIONS_MAX,
-  AgentApiProtocol
+  AgentApiProtocol,
+  McpCatalogTool,
+  ArtifactTitle
 } from '@agentconnect.md/protocol'
 import { HEX_COLOR_RE, AGENT_ICON_GLYPHS } from '../../agents/agent-icon.js'
 import { CP_PLATFORM_IDS } from '../../platforms/ids.js'
+import { ARTIFACT_KINDS } from '../../artifacts/kind.js'
 import { MAX_USAGE_WINDOW_DAYS } from '../../persistence/ports.js'
 
 // ── per-resource visibility / sharing (docs/designs/resource-visibility.md) ──
@@ -305,6 +308,8 @@ export const DaemonViewDto = z.object({
   autoUpgrade: z.boolean(),
   /** The daemon advertises `daemon-auto-upgrade-v1`, so the switch can be turned on. */
   autoUpgradeSupported: z.boolean(),
+  /** Why the daemon cannot upgrade itself (`cli-not-found`, `no-supervisor`, `image-managed`); null when it can or did not say. */
+  autoUpgradeBlocked: z.string().nullable(),
   /** The most recent automatic upgrade that ran, or null when none has. */
   lastAutoUpgrade: DaemonLastAutoUpgradeDto.nullable(),
   /** Live connection status overlaid from the in-memory index (not the stale durable field). */
@@ -1131,6 +1136,8 @@ export const IntegrationChannelDto = z.object({
     .nullable(),
   /** Which session a message here joins: one per thread, the conversation's one session, or the coordinator's pick (auto-session-mode.md). */
   sessionMode: ChannelSessionMode,
+  /** Bot sender ids whose posts activate no agent here; every other bot's reach an Any-message agent. */
+  blockedBotSenders: z.array(z.string()),
   /** Effective per-conversation owner for a shared bot (§10.1); null before convergence
    *  or when ownership does not apply. */
   agentId: z.string().nullable(),
@@ -1263,6 +1270,74 @@ export type McpProviderDtoT = z.infer<typeof McpProviderDto>
  *  returned EXACTLY ONCE (like a personal API key). Never retrievable on later reads. */
 export const McpProviderCreatedDto = McpProviderDto.extend({
   grantKey: z.string()
+})
+
+/** One per-tool decision (mcp-tool-permissions.md §3.2). */
+const McpToolDecisionEnum = z.enum(['allow', 'approval', 'ask', 'block'])
+const McpToolGroupsBody = z.object({
+  readOnly: McpToolDecisionEnum,
+  write: McpToolDecisionEnum,
+  other: McpToolDecisionEnum
+})
+
+/** `PUT /agents/:agentId/mcp-tool-policies/:providerId` — a decision per group plus per-tool overrides; the CP expands the table on save. */
+export const SaveAgentMcpToolPolicyBody = z
+  .object({
+    groups: McpToolGroupsBody,
+    overrides: z
+      .record(z.string().min(1).max(256), McpToolDecisionEnum)
+      .default({})
+      .refine((overrides) => Object.keys(overrides).length <= 1000, { message: 'at most 1000 overrides' })
+  })
+  .strict()
+
+/** One agent's policy for one provider: the saved decisions, the expanded table, and drift against the current catalog. */
+export const AgentMcpToolPolicyDto = z.object({
+  providerId: z.string(),
+  providerName: z.string(),
+  groups: McpToolGroupsBody,
+  overrides: z.record(z.string(), McpToolDecisionEnum),
+  allowTools: z.array(z.string()),
+  approvalTools: z.array(z.string()),
+  askTools: z.array(z.string()),
+  catalogFetchedAt: z.string().nullable(),
+  updatedBy: z.string().nullable(),
+  updatedAt: z.string(),
+  // Null without a catalog snapshot; otherwise what a re-save would change, never applied by itself (§5.3).
+  drift: z
+    .object({ newTools: z.array(z.string()), changedTools: z.array(z.string()), missingTools: z.array(z.string()) })
+    .nullable()
+})
+
+const McpToolGroupEnum = z.enum(['readOnly', 'write', 'other'])
+
+/** A provider's catalog snapshot (§4): each tool with the group a policy sorts it into, per-group counts, and the last failure. */
+export const McpToolCatalogDto = z.object({
+  tools: z.array(McpCatalogTool.extend({ group: McpToolGroupEnum })),
+  // Null until a fetch succeeds; a later failure keeps the previous tools and this time.
+  fetchedAt: z.string().nullable(),
+  // A closed code: the relay's (`unreachable`, `timeout`, …) or the CP's `relay_unavailable` / `relay_timeout`.
+  failure: z.string().nullable(),
+  groups: z.object({
+    readOnly: z.number().int().nonnegative(),
+    write: z.number().int().nonnegative(),
+    other: z.number().int().nonnegative()
+  })
+})
+
+/** Every policy of an agent, plus the peers that cannot enforce one yet (§8). */
+export const AgentMcpToolPoliciesDto = z.object({
+  policies: z.array(AgentMcpToolPolicyDto),
+  compatibility: z.object({
+    // Daemons serving the agent without agent definitions: a restricted provider is not attached there.
+    daemonsWithoutAgentDefinitions: z.array(z.string()),
+    // Connected relays without tool policies: a restricted agent's calls through them are refused.
+    relaysWithoutToolPolicies: z.number().int().nonnegative(),
+    // Daemons serving the agent without approvals: approval-gated tools are refused there.
+    daemonsWithoutApprovals: z.array(z.string()),
+    // Connected relays without approvals: approval-gated calls through them are refused.
+    relaysWithoutApprovals: z.number().int().nonnegative()
+  })
 })
 
 /** `POST /mcp-providers/:id/oauth/start` — begin the authorization funnel. Supplying a
@@ -2092,6 +2167,14 @@ export const SlackAppFinalizeBody = z.object({
   shareable: z.boolean().optional() // http multi-agent opt-in; coerced off for socket
 })
 
+/** A bot seen posting in a conversation: its platform id, and the name and avatar the platform gave. */
+export const ChannelBotSenderDto = z.object({
+  id: z.string(),
+  name: z.string().nullable(),
+  avatarUrl: z.string().nullable()
+})
+export const ChannelBotSenderListDto = z.array(ChannelBotSenderDto)
+
 /** `PATCH /integrations/:id/channels/:channelId` — per-conversation trigger
  *  ('off' disables the conversation, §14) and/or the shared-bot default agent.
  *  At least one field; an active shared channel always has an owner. */
@@ -2102,11 +2185,18 @@ export const UpdateIntegrationChannelBody = z
     decisionBinding: ChannelDecisionGate.safeExtend({ decisionId: z.string().uuid() }).optional(),
     // `auto` is refused (409 SESSION_MODE_UNSUPPORTED) unless every connected daemon serving the conversation advertises it.
     sessionMode: ChannelSessionMode.optional(),
+    // Replaces the conversation's blocked bot senders: platform bot ids whose posts activate no agent here.
+    blockedBotSenders: z.array(z.string().trim().min(1).max(64)).max(50).optional(),
     agentId: z.string().min(1).optional()
   })
-  .refine((b) => b.trigger !== undefined || b.sessionMode !== undefined || b.agentId !== undefined, {
-    message: 'provide trigger, sessionMode and/or agentId'
-  })
+  .refine(
+    (b) =>
+      b.trigger !== undefined ||
+      b.sessionMode !== undefined ||
+      b.blockedBotSenders !== undefined ||
+      b.agentId !== undefined,
+    { message: 'provide trigger, sessionMode, blockedBotSenders and/or agentId' }
+  )
   .refine((b) => (b.trigger === 'decision') === (b.decisionBinding !== undefined), {
     message: "decisionBinding is required with, and only with, trigger 'decision'",
     path: ['decisionBinding']
@@ -3306,7 +3396,8 @@ const RESERVED_SLUGS = new Set([
   'orgs',
   'health',
   'stream',
-  'assets'
+  'assets',
+  'share' // artifact share links (artifacts.md §8.3)
 ])
 
 /** Lowercase letters, digits and hyphens — the org-slug shape shown in URLs. */
@@ -3499,16 +3590,16 @@ export const CronDto = z.object({
   visibility: ResourceVisibilityEnum,
   sharedWith: z.array(z.string()), // explicit app_user.id audience; owners also have access
   canEdit: z.boolean(), // visible + non-viewer; gates non-sharing edits
-  canManageSharing: z.boolean() // visible + non-viewer; gates the sharing control
+  canManageSharing: z.boolean(), // visible + non-viewer; gates the sharing control
+  // Set while the latest closed run failed: the failures since the last success (skipped runs aside), and the latest reason.
+  failing: z.object({ streak: z.number().int(), since: z.string(), reason: z.string().nullable() }).nullable()
 })
 
-// One daemon-reported fire (console run history). `running` = fire report seen,
-// completion not yet — or lost, in which case the CronRunReaper closes it to
-// `failed` (orphaned) once it ages past CRON_RUN_TTL_SEC.
+// One daemon-reported fire (console run history): `running` until its outcome arrives, or until the CronRunReaper fails a lost one; `skipped` = due but deliberately not run.
 export const CronRunDto = z.object({
   id: z.string(),
   startedAt: z.string(),
-  status: z.enum(['running', 'success', 'failed']),
+  status: z.enum(['running', 'success', 'failed', 'skipped']),
   durationMs: z.number().int().nullable(),
   sessionId: z.string().nullable(), // ACP session id (console deep-link)
   reason: z.string().nullable()
@@ -3868,7 +3959,9 @@ export const SessionDto = z.object({
    *  that remains, and the console marks the row instead of offering a replay. */
   contentPurgedAt: z.string().nullable(),
   /** Live wait state from `agent/activity` (slack-approval-dm.md §7); `awaiting_permission` feeds the console bell. */
-  activityState: ActivityStateEnum
+  activityState: ActivityStateEnum,
+  /** A webchat session with activity, its own or a task's it owns, after the caller last had it open; absent means read. */
+  unread: z.boolean().optional()
 })
 export const SessionListDto = z.array(SessionDto)
 export const SessionFacetsDto = z.object({
@@ -4053,6 +4146,9 @@ export const SessionDetailDto = z.object({
   endedAt: z.string().nullable()
 })
 
+/** `PUT /sessions/read-state`: the sessions the caller has open now. */
+export const MarkSessionsReadBody = z.object({ sessionIds: z.array(z.string().min(1)).min(1).max(50) }).strict()
+
 /** `PUT /sessions/:id/visibility` (session-visibility.md §4.3). */
 export const SetSessionVisibilityBody = z.object({ visibility: MutableSessionVisibilityEnum }).strict()
 export type SetSessionVisibilityBodyT = z.infer<typeof SetSessionVisibilityBody>
@@ -4075,7 +4171,8 @@ export const SessionExternalAccessProviderEnum = z.enum([
   'telegram',
   'discord',
   'googlechat',
-  'msteams'
+  'msteams',
+  'mattermost'
 ])
 export const SessionExternalAccessDto = z.object({
   provider: SessionExternalAccessProviderEnum,
@@ -5429,6 +5526,244 @@ export const SessionSharedFileDto = z.object({
   url: z.string(),
   expiresAt: z.string()
 })
+// ── Artifacts (artifacts.md §4, §8.1): metadata, one revision's manifest, and one file's signed GET ──
+export const ArtifactParams = z.object({ artifactId: z.string().uuid() })
+export const ArtifactRevisionParams = ArtifactParams.extend({ revision: z.coerce.number().int().positive() })
+export const ArtifactFileQuery = z.object({ path: z.string().min(1).max(1024) })
+const ArtifactProducerDto = z.object({ agentId: z.string(), name: z.string() })
+export const ArtifactManifestFileDto = z.object({
+  path: z.string(),
+  sha256: z.string(),
+  bytes: z.number().int(),
+  mediaType: z.string()
+})
+export const ArtifactRevisionSummaryDto = z.object({
+  number: z.number().int(),
+  entry: z.string(),
+  entryMediaType: z.string(),
+  fileCount: z.number().int(),
+  totalBytes: z.number().int(),
+  producedBy: ArtifactProducerDto,
+  /** Null for revision 1 of a fork made at the click, which no session published (artifacts.md §11.7). */
+  producedInSessionId: z.string().nullable(),
+  createdAt: z.string()
+})
+/** The Edit with agent button for the caller on the latest revision (artifacts.md §11.7, D29); an older revision is always Fork. */
+export const ArtifactEditDto = z.object({
+  /** `edit` opens the producing agent on the latest revision; `fork` copies the revision shown into an artifact of the caller's; `none` offers neither. */
+  action: z.enum(['edit', 'fork', 'none']),
+  /** Why the latest revision is Fork: the producing agent was deleted, or the caller cannot use it; the fork then needs a picked `agentId`. */
+  reason: z.enum(['agent-deleted', 'agent-unavailable']).nullable(),
+  /** The agent to open a session with, and a fork's producer; null when the caller must pick one, or for `none`. */
+  agentId: z.string().nullable(),
+  /** For `edit`: the caller's own web conversation that published the latest revision, to reopen; null opens a new web session with `agentId`. */
+  session: z.object({ id: z.string(), conversationId: z.string() }).nullable()
+})
+export const ArtifactDto = z.object({
+  id: z.string(),
+  title: z.string(),
+  audience: z.object({
+    visibility: z.enum(['private', 'org', 'external', 'editors']),
+    externalProvider: z.string().nullable(),
+    editorsAgentId: z.string().nullable()
+  }),
+  /** Null for an artifact organization owners manage; `userId` is null for an owner known only by a platform identity. */
+  owner: z
+    .object({
+      userId: z.string().nullable(),
+      displayName: z.string().nullable(),
+      email: z.string().nullable(),
+      platform: z.string().nullable()
+    })
+    .nullable(),
+  viewerIsOwner: z.boolean(),
+  originSessionId: z.string().nullable(),
+  latestRevision: z.number().int(),
+  /** Null unless a fork (artifacts.md §7.4): its source and the revision it was built on; `title` only when the caller can view the source. */
+  forkedFrom: z.object({ artifactId: z.string(), revision: z.number().int(), title: z.string().nullable() }).nullable(),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+  edit: ArtifactEditDto,
+  /** Ready revisions, newest first. */
+  revisions: z.array(ArtifactRevisionSummaryDto)
+})
+export const SessionArtifactParams = z.object({ sessionId: z.string().min(1).max(256) })
+const SESSION_ARTIFACT_PAGE_MAX = 50
+export const SessionArtifactListQuery = z.object({
+  limit: z.coerce.number().int().min(1).max(SESSION_ARTIFACT_PAGE_MAX).default(25),
+  cursor: z.string().min(1).max(200).optional()
+})
+/** `getArtifact`'s fields without the revision list, plus the latest ready revision. */
+export const SessionArtifactDto = ArtifactDto.omit({ revisions: true }).extend({ latest: ArtifactRevisionSummaryDto })
+export const SessionArtifactPageDto = z.object({
+  artifacts: z.array(SessionArtifactDto),
+  /** Pass back as `cursor` for older artifacts; null on the last page. */
+  nextCursor: z.string().nullable()
+})
+// ── The organization's Artifacts page (artifacts.md §6.3, §11.5): list, rename and audience change ──
+const ARTIFACT_PAGE_MAX = 50
+export const ArtifactKindDto = z.enum(ARTIFACT_KINDS)
+export const ArtifactListQuery = z.object({
+  limit: z.coerce.number().int().min(1).max(ARTIFACT_PAGE_MAX).default(25),
+  cursor: z.string().min(1).max(200).optional(),
+  /** `mine` keeps the artifacts the caller owns; `org` (the default) is everything they can view. */
+  scope: z.enum(['mine', 'org']).default('org'),
+  /** Artifacts with a ready revision this agent produced. */
+  agentId: z.string().uuid().optional(),
+  /** The latest revision's entry opens as this kind. */
+  type: ArtifactKindDto.optional(),
+  /** Only artifacts with an active `public` share. */
+  publiclyShared: z.enum(['true']).optional()
+})
+/** A list row: `listSessionArtifacts`'s fields plus what the Artifacts page shows and may offer. */
+export const OrgArtifactDto = SessionArtifactDto.extend({
+  /** How the latest revision's entry opens (artifacts.md §9). */
+  kind: ArtifactKindDto,
+  /** Whether the artifact has any active share, and any active `public` share. */
+  shared: z.object({ any: z.boolean(), public: z.boolean() }),
+  /** Whether `originSessionId` still exists and the caller can view it, for the link back to the session. */
+  originSessionVisible: z.boolean(),
+  /** What the caller may do (artifacts.md §6.3); revoking one's own share is allowed beyond `revokeShares`. */
+  permissions: z.object({
+    rename: z.boolean(),
+    changeAudience: z.boolean(),
+    sharePublic: z.boolean(),
+    revokeShares: z.boolean()
+  })
+})
+export const OrgArtifactPageDto = z.object({
+  artifacts: z.array(OrgArtifactDto),
+  /** Pass back as `cursor` for older artifacts; null on the last page. */
+  nextCursor: z.string().nullable()
+})
+export const UpdateArtifactBody = z
+  .object({ title: ArtifactTitle.optional(), audience: z.enum(['private', 'org']).optional() })
+  .strict()
+  .refine((body) => body.title !== undefined || body.audience !== undefined, 'name a title, an audience or both')
+export const CreateArtifactForkBody = z
+  .object({
+    /** The ready revision to copy: the one the caller is looking at. */
+    revision: z.number().int().positive(),
+    /** Required when the producing agent was deleted or the caller cannot use it; otherwise absent or that agent. */
+    agentId: z.string().uuid().optional(),
+    /** One per confirmation; repeating it returns the same fork. */
+    idempotencyKey: z.string().min(8).max(128)
+  })
+  .strict()
+/** `getArtifact`'s body for the new fork, its console path, and the agent to open a session with. */
+export const ArtifactForkDto = ArtifactDto.extend({ linkPath: z.string(), agentId: z.string() })
+export const ArtifactRevisionDto = ArtifactRevisionSummaryDto.extend({
+  artifactId: z.string(),
+  latestRevision: z.number().int(),
+  manifest: z.object({ entry: z.string(), files: z.array(ArtifactManifestFileDto) })
+})
+export const ArtifactFileUrlDto = ArtifactManifestFileDto.extend({ url: z.string(), expiresAt: z.string() })
+// ── Artifact links (artifacts.md §4, §8.3): the artifact's `latest` link and one link per revision, `public` or `org` ──
+export const ArtifactShareAudienceDto = z.enum(['public', 'org'])
+export const ArtifactShareKindDto = z.enum(['latest', 'revision'])
+export const ArtifactShareParams = ArtifactParams.extend({ shareId: z.string().uuid() })
+export const CreateArtifactShareBody = z
+  .object({
+    /** The revision whose link to return; absent, the artifact's `latest` link. */
+    revision: z.number().int().positive().optional(),
+    /** The audience an off or new link is turned on with; a live link keeps its own. */
+    audience: ArtifactShareAudienceDto
+  })
+  .strict()
+export const UpdateArtifactShareBody = z.object({ audience: ArtifactShareAudienceDto }).strict()
+const ArtifactSharePersonDto = z.object({
+  userId: z.string().nullable(),
+  displayName: z.string().nullable(),
+  email: z.string().nullable(),
+  platform: z.string().nullable()
+})
+/** One link as its managers see it; the address only for a caller who can view the artifact. */
+export const ArtifactShareDto = z.object({
+  id: z.string(),
+  artifactId: z.string(),
+  /** `latest` opens the newest ready revision when it is opened; `revision` stays on `revision`. */
+  kind: ArtifactShareKindDto,
+  /** The link's own revision; null for a `latest` link. */
+  revision: z.number().int().nullable(),
+  audience: ArtifactShareAudienceDto,
+  /** Whether the link opens; an off link answers 410 until it is turned on again. */
+  live: z.boolean(),
+  /** Made before D27: its address was never stored, so it can be turned off but not on, copied or reset. */
+  legacy: z.boolean(),
+  /** The token's last six characters behind an ellipsis, to tell links apart. */
+  displayTail: z.string(),
+  /** Who last turned it on or switched its audience; `userId` is null for one known only by a platform identity. */
+  enabledBy: ArtifactSharePersonDto,
+  /** Who created the row. */
+  createdBy: ArtifactSharePersonDto,
+  createdAt: z.string(),
+  updatedAt: z.string(),
+  /** Null while the link is on. */
+  revokedAt: z.string().nullable(),
+  /** The link token; null for a legacy link, in moderation lists and for a caller who cannot view the artifact. */
+  token: z.string().nullable(),
+  /** The console path that opens the link, `/share/<token>`; null with `token`. */
+  linkPath: z.string().nullable(),
+  /** `linkPath` on the console origin; null with `token` or when the deployment does not know that origin. */
+  link: z.string().nullable()
+})
+export const ArtifactShareListDto = z.object({ shares: z.array(ArtifactShareDto) })
+export const OrgArtifactShareListQuery = z.object({
+  /** Only `public` shares are moderated (artifacts.md §6.3). */
+  audience: z.enum(['public']).default('public'),
+  limit: z.coerce.number().int().min(1).max(ARTIFACT_PAGE_MAX).default(25),
+  cursor: z.string().min(1).max(200).optional()
+})
+/** A moderated link: the link and its artifact's metadata, never its manifest, files or address. */
+export const OrgArtifactShareDto = ArtifactShareDto.extend({
+  artifact: z.object({
+    id: z.string(),
+    title: z.string(),
+    owner: ArtifactDto.shape.owner,
+    /** Whether the caller is in the artifact's audience and may open it. */
+    viewerCanView: z.boolean()
+  })
+})
+export const OrgArtifactSharePageDto = z.object({
+  shares: z.array(OrgArtifactShareDto),
+  /** Pass back as `cursor` for older shares; null on the last page. */
+  nextCursor: z.string().nullable()
+})
+export const CreatedArtifactShareDto = ArtifactShareDto.extend({
+  /** Whether this request turned the link on; false when it was already live and kept its audience. */
+  turnedOn: z.boolean()
+})
+/** The share token travels in the body so it stays out of request URLs, traces and access logs. */
+export const SharedArtifactBody = z.object({ token: z.string().min(1).max(256) }).strict()
+export const SharedArtifactFileBody = z
+  .object({
+    token: z.string().min(1).max(256),
+    path: z.string().min(1).max(1024),
+    /** The revision the page read; a `latest` link that has moved on since answers 409 rather than mix revisions. */
+    revision: z.number().int().positive().optional()
+  })
+  .strict()
+/** What a share link shows (artifacts.md §8.3): the artifact and one revision, no session, owner or conversation. */
+export const SharedArtifactDto = z.object({
+  /** Names the revision's content-domain origin (§5.5); grants nothing by itself. */
+  artifactId: z.string(),
+  title: z.string(),
+  /** `latest`: `revision` is the newest ready revision at this request; `revision`: the link's own. */
+  kind: ArtifactShareKindDto,
+  audience: ArtifactShareAudienceDto,
+  /** The source organization's display name, for the user-generated-content banner. */
+  organization: z.object({ name: z.string() }),
+  sharedAt: z.string(),
+  revision: z.object({
+    number: z.number().int(),
+    entry: z.string(),
+    entryMediaType: z.string(),
+    fileCount: z.number().int(),
+    totalBytes: z.number().int(),
+    createdAt: z.string(),
+    manifest: z.object({ entry: z.string(), files: z.array(ArtifactManifestFileDto) })
+  })
+})
 /** Screenshot storage an organization used (computer-use.md §9): bytes written in the window and held now. */
 export const ComputerScreenshotUsageDto = z.object({
   from: z.string(),
@@ -5437,6 +5772,20 @@ export const ComputerScreenshotUsageDto = z.object({
   written: z.object({ count: z.number().int(), bytes: z.number().int() }),
   /** Screenshots held now, not yet expired. */
   stored: z.object({ count: z.number().int(), bytes: z.number().int() })
+})
+/** Sessions the organization started this UTC month beside its session policy (org-session-policy.md). */
+export const SessionMonthUsageDto = z.object({
+  /** Sessions the Control Plane first recorded since `monthStart`. */
+  used: z.number().int(),
+  /** The policy's monthly session limit; null when there is no limit or no policy. */
+  limit: z.number().int().nullable(),
+  /** The stored policy revision; null when the organization has no policy. */
+  policyRevision: z.number().int().nullable(),
+  /** Whether new sessions past `limit` are refused now; false without an enforced limit or while the install counts only. */
+  enforcing: z.boolean(),
+  monthStart: z.string().datetime(),
+  resetsAt: z.string().datetime(),
+  asOf: z.string().datetime()
 })
 export const ComputerScreenshotUsageQuery = z
   .object({ from: z.string().datetime({ offset: true }), to: z.string().datetime({ offset: true }) })

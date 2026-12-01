@@ -8,6 +8,7 @@
 // itself is never treated as proof of payment.
 
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import Link from 'next/link'
 import { usePathname, useRouter, useSearchParams } from 'next/navigation'
 import { useLocale, useTranslations } from 'next-intl'
 import useSWR, { useSWRConfig } from 'swr'
@@ -15,8 +16,10 @@ import { Bar, BarChart, Cell, ResponsiveContainer, Tooltip, XAxis } from 'rechar
 import {
   BillingError,
   BillingShapeError,
+  FREE_TIER_ID,
   PURCHASE_MAX_MICRO,
   PURCHASE_MIN_MICRO,
+  cancelBillingSubscriptionChange,
   createBillingPurchase,
   fetchBillingAccount,
   fetchBillingPurchase,
@@ -24,10 +27,12 @@ import {
   fetchBillingTransactionsSince,
   fmtDecimalUsd,
   fmtMicroUsd,
+  revokeBillingScheduledChange,
   type BillingAccount,
   type BillingDebit,
   type BillingDebitAgent,
   type BillingDebitModel,
+  type BillingPendingChange,
   type BillingPurchase,
   type BillingTransaction
 } from '@/lib/billing-api'
@@ -48,9 +53,17 @@ import { byAmountDesc, scaleAmount, sumAmounts } from '@/lib/amount'
 import { useOrgs } from '@/lib/org-context'
 import { SEG_FILL, tickInterval } from '@/lib/spend-chart'
 import { consoleKeys } from '@/lib/swr-keys'
+import { billingPathWithReturn, billingReturnTarget } from '@/lib/billing-return'
 import { AgentIconView, LoadingState, MarkSlot, ModelMark, modelProviderSlug } from '@/components/marks'
 import { Button, Icon } from '@/components/ui'
 import { AddCardDialog, CardReturnBanner, PaymentMethodCard } from '@/components/console/billing/CardBinding'
+import { PlanBanners, PlanCard, PlanCreditStrip, RetentionStrip, usePlanReads } from '@/components/console/billing/Plan'
+import {
+  ChangePlanDialog,
+  useIncreaseLimit,
+  usePlanCatalog,
+  type ChangePlanStart
+} from '@/components/console/billing/ChangePlan'
 import { useCardSetupReturn } from '@/lib/use-card-setup-return'
 
 // Fixed tracks keep each `.row` grid aligned with its header; mobile scrolls the card sideways.
@@ -194,7 +207,7 @@ const TX_SIDES = [
 ] as const
 type TxSide = (typeof TX_SIDES)[number]['key']
 
-const KNOWN_KINDS = ['purchase', 'adjustment', 'promo', 'refund', 'subscription'] as const
+const KNOWN_KINDS = ['purchase', 'adjustment', 'promo', 'refund', 'subscription', 'grant_expiry'] as const
 
 // The gateway's own call, as the design's balance-card status pill color. No `state` ⇒ no pill.
 const STATE_COLOR: Record<NonNullable<BillingAccount['state']>, string> = {
@@ -508,21 +521,9 @@ const BALANCE_TONE = {
   blue: { card: 'bg-(--status-info-soft) border-(--status-info)', chip: 'bg-(--status-info)', glyph: '#fff' }
 } as const
 
-function BalanceBannerCard({
-  acct,
-  hasHistory,
-  canPay,
-  onAddCredits
-}: {
-  acct: BillingAccount
-  hasHistory: boolean | null
-  canPay: boolean
-  onAddCredits: () => void
-}) {
+function BalanceBannerCard({ acct, hasHistory }: { acct: BillingAccount; hasHistory: boolean | null }) {
   const rawT = useTranslations('Billing.banners')
-  // `banner.titleKey`/`textKey`/`ctaKey` are plain strings (the point of returning keys
-  // instead of text, per `balanceBanner`'s doc comment) — narrower than the translator's
-  // literal-union key type, so resolve them through an untyped call.
+  // The banner's keys are plain strings, narrower than the translator's literal-union key type, so resolve them untyped.
   const t = rawT as unknown as (key: string, values?: Record<string, unknown>) => string
   const banner = balanceBanner(acct, { hasHistory })
   if (!banner) return null
@@ -539,12 +540,6 @@ function BalanceBannerCard({
         <div className="mt-1 font-sans text-[12.5px] font-normal leading-[1.55] text-(--text-secondary)">
           {t(banner.textKey, banner.textValues)}
         </div>
-        {/* Only owners move money — the service enforces it; this just doesn't offer a refused form. */}
-        {banner.ctaKey && canPay && (
-          <Button size="sm" className="mt-2.5" onClick={onAddCredits}>
-            {t(banner.ctaKey)}
-          </Button>
-        )}
       </div>
     </div>
   )
@@ -709,7 +704,8 @@ function CheckoutBanner({
 
 // ── Add credits (owners only — the service enforces this; the UI just agrees) ─
 
-function AddCreditsCard({ orgId, returnPath }: { orgId: string; returnPath: string }) {
+// The amount picker and the checkout hand-off, shared by the inline card and the plan layout's dialog.
+function AddCreditsForm({ orgId, returnPath }: { orgId: string; returnPath: string }) {
   const t = useTranslations('Billing.addCredits')
   const [preset, setPreset] = useState<number>(50)
   const [custom, setCustom] = useState('')
@@ -742,85 +738,120 @@ function AddCreditsCard({ orgId, returnPath }: { orgId: string; returnPath: stri
   }
 
   return (
+    <>
+      <div className="grid grid-cols-4 gap-2">
+        {PRESETS_USD.map((v) => {
+          const on = custom === '' && preset === v
+          return (
+            <button
+              key={v}
+              type="button"
+              className="mono flex h-[38px] cursor-pointer items-center justify-center rounded-[9px] text-[14px] font-semibold"
+              style={
+                on
+                  ? { border: '1.5px solid var(--brand)', background: 'var(--brand-soft)' }
+                  : { border: '1px solid var(--border-default)', background: 'var(--surface-card)' }
+              }
+              onClick={() => {
+                setPreset(v)
+                setCustom('')
+              }}
+            >
+              ${v}
+            </button>
+          )
+        })}
+        {/* The inner input takes focus, so the wrapper shows the focus look via focus-within; invalid stays red. */}
+        <div
+          className={`flex h-[38px] items-center gap-1.5 rounded-[6px] border px-2.5 ${
+            invalidCustom
+              ? 'border-(--status-error)'
+              : 'border-(--border-default) focus-within:border-(--border-strong) focus-within:shadow-(--focus-shadow)'
+          }`}
+        >
+          <span className="mono text-[12.5px] text-(--text-tertiary)">$</span>
+          <input
+            value={custom}
+            // Digits and one dot only — anything else never enters the state.
+            onChange={(e) => setCustom(e.target.value.replace(/[^0-9.]/g, '').replace(/(\..*)\./g, '$1'))}
+            placeholder={t('otherPlaceholder')}
+            inputMode="decimal"
+            aria-label={t('customAmountAriaLabel')}
+            className="mono w-full min-w-0 border-0 bg-transparent text-[12.5px] outline-none"
+          />
+        </div>
+      </div>
+      <div
+        className="mt-2 font-sans text-[11.5px] font-normal leading-[1.5]"
+        style={{ color: invalidCustom ? 'var(--status-error)' : 'var(--text-tertiary)' }}
+      >
+        {invalidCustom
+          ? t('rangeError', {
+              min: MIN_USD.toFixed(2),
+              max: MAX_USD.toLocaleString('en-US', { minimumFractionDigits: 2 })
+            })
+          : t('rangeHint', {
+              min: MIN_USD.toFixed(2),
+              max: MAX_USD.toLocaleString('en-US', { minimumFractionDigits: 2 })
+            })}
+      </div>
+      {error && (
+        <div className="mt-2 flex items-center gap-2 font-sans text-[12px] text-(--status-error)">
+          <Icon name="triangle-exclamation-point" size={14} />
+          <span className="min-w-0 flex-1">{error}</span>
+        </div>
+      )}
+      <div className="mt-3">
+        <Button size="md" disabled={!valid || submitting} onClick={() => void submit()} className="w-full">
+          <span className="inline-flex items-center gap-2">
+            <Icon name={submitting ? 'loader-circle' : 'plus'} size={15} />
+            {submitting
+              ? t('openingCheckout')
+              : valid
+                ? t('addAmount', { amount: fmtMicroUsd(cents * 10_000) })
+                : t('addCreditsButton')}
+          </span>
+        </Button>
+      </div>
+    </>
+  )
+}
+
+function AddCreditsCard({ orgId, returnPath }: { orgId: string; returnPath: string }) {
+  const t = useTranslations('Billing.addCredits')
+  return (
     <div id="add-credits" className="card flex flex-col">
       <div className="cardhead">
         <span className="cardtitle">{t('title')}</span>
       </div>
       <div className="flex flex-1 flex-col p-4">
-        <div className="grid grid-cols-4 gap-2">
-          {PRESETS_USD.map((v) => {
-            const on = custom === '' && preset === v
-            return (
-              <button
-                key={v}
-                type="button"
-                className="mono flex h-[38px] cursor-pointer items-center justify-center rounded-[9px] text-[14px] font-semibold"
-                style={
-                  on
-                    ? { border: '1.5px solid var(--brand)', background: 'var(--brand-soft)' }
-                    : { border: '1px solid var(--border-default)', background: 'var(--surface-card)' }
-                }
-                onClick={() => {
-                  setPreset(v)
-                  setCustom('')
-                }}
-              >
-                ${v}
-              </button>
-            )
-          })}
-          {/* Focus lands on the inner input, so the wrapper carries the console's
-              input focus look via focus-within; invalid keeps the red border either way. */}
-          <div
-            className={`flex h-[38px] items-center gap-1.5 rounded-[6px] border px-2.5 ${
-              invalidCustom
-                ? 'border-(--status-error)'
-                : 'border-(--border-default) focus-within:border-(--border-strong) focus-within:shadow-(--focus-shadow)'
-            }`}
-          >
-            <span className="mono text-[12.5px] text-(--text-tertiary)">$</span>
-            <input
-              value={custom}
-              // Digits and one dot only — anything else never enters the state.
-              onChange={(e) => setCustom(e.target.value.replace(/[^0-9.]/g, '').replace(/(\..*)\./g, '$1'))}
-              placeholder={t('otherPlaceholder')}
-              inputMode="decimal"
-              aria-label={t('customAmountAriaLabel')}
-              className="mono w-full min-w-0 border-0 bg-transparent text-[12.5px] outline-none"
-            />
-          </div>
+        <AddCreditsForm orgId={orgId} returnPath={returnPath} />
+      </div>
+    </div>
+  )
+}
+
+// The plan layout's purchase dialog: the Balance card's Add credits opens it instead of an inline card.
+function AddCreditsDialog({ orgId, returnPath, onClose }: { orgId: string; returnPath: string; onClose: () => void }) {
+  const t = useTranslations('Billing.addCredits')
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose()
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [onClose])
+  return (
+    <div className="scrim" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+      <div className="modal max-w-[520px]" role="dialog" aria-modal="true" aria-label={t('title')}>
+        <div className="modalhead">
+          <span className="flex-1 font-sans text-[16px] font-semibold leading-normal">{t('title')}</span>
+          <button className="iconbtn" onClick={onClose} aria-label={t('close')}>
+            <Icon name="x" size={16} />
+          </button>
         </div>
-        <div
-          className="mt-2 font-sans text-[11.5px] font-normal leading-[1.5]"
-          style={{ color: invalidCustom ? 'var(--status-error)' : 'var(--text-tertiary)' }}
-        >
-          {invalidCustom
-            ? t('rangeError', {
-                min: MIN_USD.toFixed(2),
-                max: MAX_USD.toLocaleString('en-US', { minimumFractionDigits: 2 })
-              })
-            : t('rangeHint', {
-                min: MIN_USD.toFixed(2),
-                max: MAX_USD.toLocaleString('en-US', { minimumFractionDigits: 2 })
-              })}
-        </div>
-        {error && (
-          <div className="mt-2 flex items-center gap-2 font-sans text-[12px] text-(--status-error)">
-            <Icon name="triangle-exclamation-point" size={14} />
-            <span className="min-w-0 flex-1">{error}</span>
-          </div>
-        )}
-        <div className="mt-3">
-          <Button size="md" disabled={!valid || submitting} onClick={() => void submit()} className="w-full">
-            <span className="inline-flex items-center gap-2">
-              <Icon name={submitting ? 'loader-circle' : 'plus'} size={15} />
-              {submitting
-                ? t('openingCheckout')
-                : valid
-                  ? t('addAmount', { amount: fmtMicroUsd(cents * 10_000) })
-                  : t('addCreditsButton')}
-            </span>
-          </Button>
+        <div className="modalbody">
+          <AddCreditsForm orgId={orgId} returnPath={returnPath} />
         </div>
       </div>
     </div>
@@ -1091,7 +1122,7 @@ function MembersDontPayCard() {
 
 export default function BillingView() {
   const t = useTranslations('Billing')
-  const { activeOrg, myRole, loading: orgLoading } = useOrgs()
+  const { activeOrg, myRole, loading: orgLoading, orgPath } = useOrgs()
   // The viewer's OWN roster, for the name and icon of an agent this row may name. Read on the
   // console data provider's own SWR key so it shares that cache instead of fetching twice.
   //
@@ -1112,12 +1143,42 @@ export default function BillingView() {
   const router = useRouter()
   const pathname = usePathname()
   const searchParams = useSearchParams()
+  // The page that sent the reader here to add credits: every hosted page comes back carrying it, and a landed purchase returns there.
+  const returnTo = billingReturnTarget(searchParams.get('return'), orgPath(''))
+  const returnPath = billingPathWithReturn(pathname, returnTo)
   // Hooks run before any early return, so the flag has to gate the KEYS, not just
   // the render: a null key is what stops SWR from fetching. Checking it only below
   // would let a deep link on a console without billing still call the service —
   // twice — before rendering the notice that says billing is elsewhere.
   const offered = featureFlagEnabled('billing')
   const fetching = offered && orgId !== null
+  // The plan layout reads only behind both flags, so off means no request.
+  const plansOffered = offered && featureFlagEnabled('subscriptions')
+  const plan = usePlanReads(plansOffered ? orgId : null)
+  const [purchaseOpen, setPurchaseOpen] = useState(false)
+  // Plan changes are the owner's: the catalog and the Increase-limit quote are read for owners only.
+  const planOwner = plansOffered && myRole === 'owner' ? orgId : null
+  const catalog = usePlanCatalog(planOwner)
+  const increase = useIncreaseLimit(planOwner, plan.subscription.data, catalog.data)
+  const [planDialog, setPlanDialog] = useState<ChangePlanStart | null>(null)
+  // Cancelling a trial schedules Free, so it needs Free's option from the catalog.
+  const freeOption = catalog.data?.options.find((o) => o.tierId === FREE_TIER_ID)
+  const cancelPending =
+    myRole === 'owner' && orgId
+      ? async (change: BillingPendingChange) => {
+          try {
+            await cancelBillingSubscriptionChange(orgId, change.id)
+          } catch (e) {
+            // Already paid or expired: the reread shows where it landed.
+            if (!(e instanceof BillingError && (e.status === 404 || e.status === 409))) throw e
+          }
+          await Promise.all([plan.subscription.mutate(), catalog.mutate()])
+        }
+      : undefined
+  const openChangePlan = () => {
+    const sub = plan.subscription.data
+    if (sub) setPlanDialog({ target: { tierId: sub.tierId, optionId: sub.optionId } })
+  }
 
   const account = useSWR(fetching ? consoleKeys.billingAccount(orgId) : null, () => fetchBillingAccount(orgId!))
 
@@ -1170,12 +1231,18 @@ export default function BillingView() {
     if (claimed.current || !offered) return
     const result = searchParams.get('checkout')
     const purchaseId = searchParams.get('purchase')
+    // A plan checkout returns with its change id instead; the Change plan dialog confirms it.
+    const changeId = searchParams.get('subscriptionChange')
     if (!result) return
     claimed.current = true
     if (result === 'success' && purchaseId) setCheckout({ phase: 'confirming', purchaseId, attempt: 1 })
+    else if (result === 'success' && changeId && plansOffered) setPlanDialog({ changeId })
     else if (result === 'cancel') setCheckout({ phase: 'canceled' })
-    router.replace(pathname)
-  }, [offered, searchParams, router, pathname])
+    router.replace(returnPath)
+  }, [offered, plansOffered, searchParams, router, returnPath])
+  useEffect(() => {
+    if (checkout?.phase === 'completed' && returnTo) router.push(returnTo)
+  }, [checkout?.phase, returnTo, router])
 
   // Poll until the service reports a terminal status. Each poll also makes the
   // service reconcile against Stripe directly, so a lost webhook delays nothing.
@@ -1331,8 +1398,18 @@ export default function BillingView() {
         ? { label: t(`statePill.${acct.state}`), color: STATE_COLOR[acct.state] }
         : null
 
-  // Leads INTO the inline form (the design's modal equivalent): scroll to it, blink the card, focus the amount.
+  const statePill = pill && (
+    <span className="inline-flex items-center gap-[7px]">
+      <span className="h-[7px] w-[7px] rounded-full" style={{ background: pill.color }} />
+      <span className="font-sans text-[12px] font-medium leading-normal" style={{ color: pill.color }}>
+        {pill.label}
+      </span>
+    </span>
+  )
+
+  // Opens the plan layout's purchase dialog, or leads INTO the inline form: scroll to it, blink the card, focus the amount.
   const focusAddCredits = () => {
+    if (plansOffered) return setPurchaseOpen(true)
     const card = document.getElementById('add-credits')
     if (!card) return
     // A scripted scroll dodges the CSS reduced-motion block; 'instant' never animates, 'auto' would defer to CSS.
@@ -1346,9 +1423,17 @@ export default function BillingView() {
 
   return (
     <div className="wrap">
-      <div className="mb-4 flex min-h-[34px] items-center gap-4">
-        <p className="psub mt-0 flex-1">{t('description')}</p>
-      </div>
+      {returnTo && (
+        <div className="mb-4 flex min-h-[34px] items-center justify-end">
+          <Link
+            className="lnk inline-flex items-center gap-1.5 font-sans text-[13px] font-medium leading-normal"
+            href={returnTo}
+          >
+            <Icon name="arrow-left" size={14} />
+            {t('backToConversation')}
+          </Link>
+        </div>
+      )}
 
       {cardReturn.state && (
         <CardReturnBanner
@@ -1391,56 +1476,143 @@ export default function BillingView() {
           <MonthSettlingNote />
           <BalanceBannerCard
             acct={acct}
-            // The UNFILTERED read, like "last deduction" below: whether this account has ever
-            // moved money is a fact about the account, and reading it off the table's current
-            // side told a suspended org with usage and no top-ups that it had never been
-            // funded the moment someone pressed Top-ups.
+            // The unfiltered ledger read: whether the account ever moved money must not depend on the table's current tab.
             hasHistory={ledgerHistory(ledger.data)}
-            canPay={myRole === 'owner'}
-            onAddCredits={focusAddCredits}
           />
-          <div className="mb-[18px] grid items-stretch gap-[18px] desktop:grid-cols-2">
-            {/* One figure, no in-flight caveat: v1 has no hold layer, so the balance
-                is every reconciliation fact there is. */}
-            <div className="card">
-              <div className="cardhead justify-between">
-                <span className="cardtitle">{t('balance')}</span>
-                {pill && (
-                  <span className="inline-flex items-center gap-[7px]">
-                    <span className="h-[7px] w-[7px] rounded-full" style={{ background: pill.color }} />
-                    <span className="font-sans text-[12px] font-medium leading-normal" style={{ color: pill.color }}>
-                      {pill.label}
+          {plansOffered && (
+            <PlanBanners
+              reads={plan}
+              onCancelPending={cancelPending}
+              limitAction={
+                increase?.bannerLabel
+                  ? { label: increase.bannerLabel, onClick: () => setPlanDialog({ target: increase.open }) }
+                  : undefined
+              }
+            />
+          )}
+          {plansOffered ? (
+            // Design: a shortening history window on top, then Balance and Plan side by side; purchases open a dialog.
+            <div className="mb-[18px]">
+              <RetentionStrip
+                sub={plan.subscription.data}
+                onChangePlan={myRole === 'owner' ? openChangePlan : undefined}
+              />
+              {/* Shared subgrid rows (head, figure, notice, foot) keep both cards' figures and feet level. */}
+              <div className="@container grid items-stretch gap-[18px] desktop:grid-cols-2 desktop:grid-rows-[auto_1fr_auto_auto] desktop:gap-y-0">
+                <div
+                  className="card flex flex-col desktop:row-span-4 desktop:grid desktop:grid-rows-subgrid"
+                  data-balance-card="true"
+                >
+                  <div className="cardhead h-14 justify-between gap-3 border-b-0">
+                    <span className="inline-flex items-center gap-3">
+                      <span className="cardtitle">{t('balance')}</span>
+                      {statePill}
                     </span>
-                  </span>
-                )}
-              </div>
-              <div className="px-[18px] pt-[22px] pb-5">
-                <div className="flex items-end gap-3.5">
-                  <span className="mono text-[44px] leading-none font-semibold tracking-[-0.02em]">
-                    {fmtMicroUsd(acct.balanceMicro)}
-                  </span>
-                  <span className="mono pb-1.5 text-[12px] text-(--text-tertiary)">{t('usd')}</span>
-                </div>
-                <div className="mt-5 flex gap-[26px] border-t border-(--border-subtle) pt-4">
-                  <div>
-                    <div className="eyebrow">{t('lastDeduction')}</div>
-                    <div className="mono mt-[5px] text-[13px]">{lastDebit ? fmtPostedLocal(lastDebit.at) : '—'}</div>
+                    {myRole === 'owner' ? (
+                      <Button size="sm" onClick={() => setPurchaseOpen(true)}>
+                        {t('addCredits.title')}
+                      </Button>
+                    ) : myRole ? (
+                      <span className="font-sans text-[11.5px] font-normal leading-normal text-(--text-tertiary)">
+                        {t('ownersAddCredits')}
+                      </span>
+                    ) : null}
                   </div>
-                  <div>
-                    <div className="eyebrow">{t('alertThreshold')}</div>
-                    <div className="mono mt-[5px] text-[13px]">{threshold}</div>
+                  <div className="flex items-end gap-3 self-start px-[18px] pt-3.5 pb-6">
+                    <span className="mono text-[36px] leading-10 font-semibold tracking-[-0.02em]">
+                      {fmtMicroUsd(acct.balanceMicro)}
+                    </span>
+                    <span className="mono pb-[9px] text-[12px] leading-4 text-(--text-tertiary)">{t('usd')}</span>
                   </div>
+                  {plan.subscription.data && (
+                    <PlanCreditStrip sub={plan.subscription.data} balanceMicro={acct.balanceMicro} />
+                  )}
                 </div>
+                <PlanCard
+                  reads={plan}
+                  role={myRole}
+                  onChangePlan={openChangePlan}
+                  onCancelScheduled={async () => {
+                    await revokeBillingScheduledChange(orgId)
+                    await Promise.all([plan.subscription.mutate(), catalog.mutate()])
+                  }}
+                  onCancelTrial={
+                    freeOption
+                      ? () =>
+                          setPlanDialog({
+                            target: { tierId: FREE_TIER_ID, optionId: freeOption.optionId },
+                            review: true
+                          })
+                      : undefined
+                  }
+                  onCancelPending={cancelPending}
+                  increase={
+                    increase
+                      ? {
+                          title: increase.title,
+                          sub: increase.sub,
+                          onClick: () => setPlanDialog({ target: increase.open })
+                        }
+                      : undefined
+                  }
+                />
               </div>
+              {planDialog && myRole === 'owner' && plan.subscription.data && (
+                <ChangePlanDialog
+                  orgId={orgId}
+                  sub={plan.subscription.data}
+                  catalog={catalog}
+                  start={planDialog}
+                  returnPath={returnPath}
+                  onClose={() => setPlanDialog(null)}
+                  onCancelPending={cancelPending}
+                  onChanged={() => {
+                    void plan.subscription.mutate()
+                    void plan.usage.mutate()
+                    void catalog.mutate()
+                    refreshMoney()
+                  }}
+                />
+              )}
+              {purchaseOpen && myRole === 'owner' && (
+                <AddCreditsDialog orgId={orgId} returnPath={returnPath} onClose={() => setPurchaseOpen(false)} />
+              )}
             </div>
-            {/* Only owners move money — the service enforces it (403); the page
-                just doesn't offer members a form that would be refused. */}
-            {myRole === 'owner' ? (
-              <AddCreditsCard orgId={orgId} returnPath={pathname} />
-            ) : myRole ? (
-              <MembersDontPayCard />
-            ) : null}
-          </div>
+          ) : (
+            <div className="mb-[18px] grid items-stretch gap-[18px] desktop:grid-cols-2">
+              {/* One figure, no in-flight caveat: v1 has no hold layer, so the balance is every reconciliation fact there is. */}
+              <div className="card">
+                <div className="cardhead justify-between">
+                  <span className="cardtitle">{t('balance')}</span>
+                  {statePill}
+                </div>
+                <div className="px-[18px] pt-[22px] pb-5">
+                  <div className="flex items-end gap-3.5">
+                    <span className="mono text-[44px] leading-none font-semibold tracking-[-0.02em]">
+                      {fmtMicroUsd(acct.balanceMicro)}
+                    </span>
+                    <span className="mono pb-1.5 text-[12px] text-(--text-tertiary)">{t('usd')}</span>
+                  </div>
+                  <div className="mt-5 flex gap-[26px] border-t border-(--border-subtle) pt-4">
+                    <div>
+                      <div className="eyebrow">{t('lastDeduction')}</div>
+                      <div className="mono mt-[5px] text-[13px]">{lastDebit ? fmtPostedLocal(lastDebit.at) : '—'}</div>
+                    </div>
+                    <div>
+                      <div className="eyebrow">{t('alertThreshold')}</div>
+                      <div className="mono mt-[5px] text-[13px]">{threshold}</div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+              {/* Only owners move money (the service answers 403); members get no form it would refuse. */}
+              {myRole === 'owner' ? (
+                <AddCreditsCard orgId={orgId} returnPath={returnPath} />
+              ) : myRole ? (
+                <MembersDontPayCard />
+              ) : null}
+            </div>
+          )}
 
           <PaymentMethodCard
             orgId={orgId}
@@ -1453,7 +1625,7 @@ export default function BillingView() {
             <AddCardDialog
               orgId={orgId}
               orgName={activeOrg?.name ?? activeOrg?.slug ?? ''}
-              returnPath={pathname}
+              returnPath={returnPath}
               promoAvailable={acct.cardPromoAvailable === true}
               replacing={acct.card != null}
               onClose={() => setCardDialog(false)}

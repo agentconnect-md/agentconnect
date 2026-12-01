@@ -1,0 +1,168 @@
+// Artifact links (artifacts.md §8.3): mint, seal and hash tokens and keep the rows; the caller decides who may act (§6.3).
+import { createHmac, randomBytes } from 'node:crypto'
+import type { Clock } from '../domain/clock.js'
+import { OrgId } from '../domain/ids.js'
+import { orgScope, type SecretCipher } from '../secrets/cipher.js'
+import type {
+  ArtifactRecord,
+  ArtifactShareAudience,
+  ArtifactSharePageQuery,
+  ArtifactShareRecord,
+  ArtifactShareRepo,
+  ArtifactShareTarget,
+  ArtifactShareToken
+} from '../persistence/ports.js'
+
+const TOKEN_BYTES = 32
+// base64url of 32 bytes, without padding.
+const TOKEN_RE = /^[A-Za-z0-9_-]{43}$/
+const HASH_DOMAIN = 'agentconnect:artifact-share:v1\0'
+// A concurrent creation or turn-off can make one attempt start over; three cover any interleaving of two callers.
+const TURN_ON_ATTEMPTS = 3
+
+/** The console page a share link opens; the web app serves it, and the token is the last segment. */
+export const ARTIFACT_SHARE_PAGE_PREFIX = '/share/'
+
+export function artifactShareLinkPath(token: string): string {
+  return `${ARTIFACT_SHARE_PAGE_PREFIX}${token}`
+}
+
+/** Peppered, domain-separated HMAC so a share token can never be replayed as another kind of token. */
+export class ArtifactShareCodec {
+  constructor(private readonly pepper: string) {}
+
+  mint(): { token: string; hash: string; displayTail: string } {
+    const token = randomBytes(TOKEN_BYTES).toString('base64url')
+    return { token, hash: this.hashUnchecked(token), displayTail: `…${token.slice(-6)}` }
+  }
+
+  /** Null for anything this control plane could not have minted, so a malformed token never reaches the database. */
+  hash(token: string): string | null {
+    return TOKEN_RE.test(token) ? this.hashUnchecked(token) : null
+  }
+
+  private hashUnchecked(token: string): string {
+    return createHmac('sha256', this.pepper).update(HASH_DOMAIN).update(token).digest('hex')
+  }
+}
+
+/** A link's address: the token, the console path and, when the console origin is known, the absolute link. */
+export interface ArtifactLink {
+  token: string
+  linkPath: string
+  link?: string
+}
+
+export type ArtifactTurnOnResult =
+  | { state: 'gone' }
+  | { state: 'forbidden' }
+  | { state: 'live'; share: ArtifactShareRecord; turnedOn: boolean; link: ArtifactLink }
+
+/** What a token names: a link with its artifact, or an address a reset replaced. */
+export type ResolvedArtifactShare =
+  { state: 'found'; share: ArtifactShareRecord; artifact: ArtifactRecord } | { state: 'replaced' }
+
+export interface ArtifactShareServiceDeps {
+  shares: ArtifactShareRepo
+  codec: ArtifactShareCodec
+  /** Seals each token under its organization's scope, so the database alone reveals no link (§8.3). */
+  cipher: SecretCipher
+  clock: Clock
+  webAppUrl?: string
+}
+
+export class ArtifactShareService {
+  constructor(private readonly deps: ArtifactShareServiceDeps) {}
+
+  /** Turn on an off or new link with `audience`, or return a live one with the audience it has (D27, §7.1). */
+  async turnOn(input: {
+    orgId: string
+    artifactId: string
+    target: ArtifactShareTarget
+    audience: ArtifactShareAudience
+    enabledByIdentity: string
+    mayTurnOn: boolean
+  }): Promise<ArtifactTurnOnResult> {
+    for (let attempt = 0; attempt < TURN_ON_ATTEMPTS; attempt += 1) {
+      // Only a link that has no row yet needs a token, and sealing one may call out to the key service.
+      const existing = await this.deps.shares.find(input.orgId, input.artifactId, input.target)
+      const fresh = existing ? undefined : await this.freshToken(input.orgId)
+      const result = await this.deps.shares.turnOn({ ...input, ...(fresh ? { fresh } : {}) })
+      if (result.state === 'needs-token') continue
+      if (result.state !== 'live') return result
+      const link = await this.linkOf(result.share)
+      if (!link) throw new Error('a non-legacy artifact link has no sealed token')
+      return { state: 'live', share: result.share, turnedOn: result.turnedOn, link }
+    }
+    throw new Error('artifact link turn-on did not settle')
+  }
+
+  /** The link's address, for a caller who may copy it (§6.3); null for a legacy link, whose token was never stored. */
+  async linkOf(share: ArtifactShareRecord): Promise<ArtifactLink | null> {
+    if (share.legacy || share.sealedToken === null) return null
+    const token = await this.deps.cipher.open(share.sealedToken, orgScope(OrgId(share.orgId)))
+    const linkPath = artifactShareLinkPath(token)
+    const base = this.deps.webAppUrl?.replace(/\/+$/, '')
+    return { token, linkPath, ...(base ? { link: `${base}${linkPath}` } : {}) }
+  }
+
+  listActive(orgId: string, artifactId: string): Promise<ArtifactShareRecord[]> {
+    return this.deps.shares.listActive(orgId, artifactId)
+  }
+
+  /** Every link a manager may act on: non-legacy ones live or off, and live legacy ones. */
+  listForArtifact(orgId: string, artifactId: string): Promise<ArtifactShareRecord[]> {
+    return this.deps.shares.listForArtifact(orgId, artifactId)
+  }
+
+  get(orgId: string, artifactId: string, shareId: string): Promise<ArtifactShareRecord | null> {
+    return this.deps.shares.get(orgId, artifactId, shareId)
+  }
+
+  /** The audiences of the given artifacts' active shares, one row per artifact and audience. */
+  activeAudiences(orgId: string, artifactIds: readonly string[]) {
+    return this.deps.shares.activeAudiences(orgId, artifactIds)
+  }
+
+  /** Every active share of one audience in the organization with its artifact, for moderation (artifacts.md §6.3). */
+  listActiveInOrg(orgId: string, audience: ArtifactShareAudience, page: ArtifactSharePageQuery) {
+    return this.deps.shares.listActiveInOrg(orgId, audience, page)
+  }
+
+  /** The link stays the same (D16) and the switcher becomes the one who last turned it on; null when it is gone or off. */
+  setAudience(
+    orgId: string,
+    artifactId: string,
+    shareId: string,
+    audience: ArtifactShareAudience,
+    enabledByIdentity: string
+  ): Promise<ArtifactShareRecord | null> {
+    return this.deps.shares.setAudience(orgId, artifactId, shareId, audience, enabledByIdentity)
+  }
+
+  /** Takes effect on the next read of the link; repeating it keeps the first revocation time. */
+  revoke(orgId: string, artifactId: string, shareId: string): Promise<ArtifactShareRecord | null> {
+    return this.deps.shares.revoke(orgId, artifactId, shareId, new Date(this.deps.clock.now()))
+  }
+
+  /** A new address on the same row, live or off as it was; the old one answers 410 (P7). */
+  async reset(orgId: string, artifactId: string, shareId: string): Promise<ArtifactShareRecord | 'legacy' | null> {
+    const fresh = await this.freshToken(orgId)
+    return this.deps.shares.reset(orgId, artifactId, shareId, fresh, new Date(this.deps.clock.now()))
+  }
+
+  /** The link a token names, off or not, with its artifact; `replaced` for an address a reset retired; null for anything else. */
+  async resolve(token: string): Promise<ResolvedArtifactShare | null> {
+    const hash = this.deps.codec.hash(token)
+    if (!hash) return null
+    const found = await this.deps.shares.findByTokenHash(hash)
+    if (found) return { state: 'found', ...found }
+    return (await this.deps.shares.isRetiredToken(hash)) ? { state: 'replaced' } : null
+  }
+
+  private async freshToken(orgId: string): Promise<ArtifactShareToken> {
+    const minted = this.deps.codec.mint()
+    const sealedToken = await this.deps.cipher.seal(minted.token, orgScope(OrgId(orgId)))
+    return { tokenHash: minted.hash, sealedToken, displayTail: minted.displayTail }
+  }
+}

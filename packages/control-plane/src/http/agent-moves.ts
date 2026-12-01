@@ -2,6 +2,8 @@
 import type { FastifyBaseLogger } from 'fastify'
 import { AgentMoveService } from '../orchestrator/agentMove.js'
 import type { HttpDeps } from './deps.js'
+import { makeMcpAgentGrantMinter } from '../orchestrator/mcpAgentGrants.js'
+import { serializeByProvider } from './provider-chain.js'
 
 export function buildAgentMoves(deps: HttpDeps, log: FastifyBaseLogger): AgentMoveService {
   return new AgentMoveService({
@@ -15,7 +17,24 @@ export function buildAgentMoves(deps: HttpDeps, log: FastifyBaseLogger): AgentMo
     specs: deps.agentSpecs,
     chatAuthority: deps.repos.session,
     crons: deps.repos.cron,
-    mcp: { providers: deps.repos.mcpProvider, grants: deps.repos.mcpGrant, relayRoster: deps.relayRoster },
+    mcp: {
+      providers: deps.repos.mcpProvider,
+      grants: deps.repos.mcpGrant,
+      relayRoster: deps.relayRoster,
+      policies: deps.repos.agentMcpToolPolicy,
+      catalogs: deps.repos.mcpToolCatalog,
+      mintAgentGrant: makeMcpAgentGrantMinter({
+        grants: deps.repos.mcpGrant,
+        policies: deps.repos.agentMcpToolPolicy,
+        secrets: deps.repos.mcpProviderSecret,
+        // Read at call time: the token service joins the deps after this service is built.
+        get tokens() {
+          return deps.mcpTokenResolver
+        },
+        relays: deps.relayControl,
+        serialize: serializeByProvider
+      })
+    },
     memory: {
       connections: deps.repos.externalMemoryConnection,
       installations: deps.repos.memoryPluginInstallation,
@@ -33,7 +52,8 @@ export function buildAgentMoves(deps: HttpDeps, log: FastifyBaseLogger): AgentMo
     memberSets: deps.repos.memberSet,
     taskLocks: { sessions: deps.repos.session, stores: deps.repos.memberSet },
     liveness: deps.liveness,
-    ...(deps.recomputeDuties ? { recomputeDuties: deps.recomputeDuties } : {}),
+    // Awaited, never the debounced kick: the target claims the agent's duty right after this returns.
+    ...(deps.recomputeDutiesNow ? { recomputeDuties: deps.recomputeDutiesNow } : {}),
     log
   })
 }

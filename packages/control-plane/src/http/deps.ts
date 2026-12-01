@@ -3,6 +3,8 @@ import type { FileTransferService } from '../file-transfer/service.js'
 import type { CapabilityRequestService } from '../capability/capability-request.service.js'
 import type { SharedImageService } from '../file-transfer/shared-image.js'
 import type { SessionFileService } from '../file-transfer/session-file.js'
+import type { ArtifactService } from '../artifacts/service.js'
+import type { ArtifactShareService } from '../artifacts/shares.js'
 /**
  * `http/deps.ts` — the dependency bundle the C2 BFF routes receive (design §2.1,
  * §2.4). Routes consume repository **ports** and cross-component services, never
@@ -40,6 +42,8 @@ import type {
   DutyGroupRepo,
   McpProviderSecretStore,
   McpGrantRepo,
+  AgentMcpToolPolicyRepo,
+  McpToolCatalogRepo,
   McpProviderRecord,
   McpProviderOauthRepo,
   McpProviderOauthSecretStore,
@@ -140,6 +144,7 @@ import type { PlacementResolver } from '../orchestrator/placementResolver.js'
 import type { SessionVisibilityPushService } from '../orchestrator/visibilityPush.js'
 import type { AgentSpecAssembler } from '../orchestrator/agentSpecAssembler.js'
 import type { RelayControlSender } from '../orchestrator/relayControl.js'
+import type { McpToolCatalogService } from '../orchestrator/mcpToolCatalog.js'
 import type { HttpBotOrchestrator } from '../orchestrator/httpBot.js'
 import type { CollabRoutesService } from '../orchestrator/collabRoutes.service.js'
 import type { AgentMutationGate } from '../orchestrator/agentMutationGate.js'
@@ -225,6 +230,8 @@ export interface HttpDeps {
   extension?: import('../extension.js').ControlPlaneExtension
   /** Capability requests: the request page, its list, and the console's settle, decline, reopen and forward (capability-requests.md §4.5). */
   capabilityRequests?: CapabilityRequestService
+  /** Provider tool catalogs fetched through a relay (mcp-tool-permissions.md §4); absent, refresh answers 503. */
+  mcpToolCatalog?: McpToolCatalogService
   providerCredentialsChanged?: (orgId: OrgId, provider: ProviderKeyProvider) => void
   /** Secret-free startup snapshot served to the prebuilt browser image. */
   runtimeConfig: RuntimeConfigRouteDeps
@@ -247,6 +254,8 @@ export interface HttpDeps {
     /** Relay liveness reads — gates hook creation on "the pool exists" (409). */
     relay: RelayRepo
     session: SessionRepo
+    /** Agent-published artifacts and their revisions (artifacts.md §4). */
+    artifact: import('../persistence/ports.js').ArtifactRepo
     /** Per-session token usage → the `/usage` dashboard aggregates. */
     sessionUsage: SessionUsageRepo
     /** Per-organization session policies a deployment-level service delivers (org-session-policy.md). */
@@ -289,6 +298,10 @@ export interface HttpDeps {
     mcpProviderSecret: McpProviderSecretStore
     /** Plaintext bearer grant keys for MCP providers (store-only, echoed once on create). */
     mcpGrant: McpGrantRepo
+    /** Per-agent MCP tool policies (mcp-tool-permissions.md §5.1). */
+    agentMcpToolPolicy: AgentMcpToolPolicyRepo
+    /** Provider tool catalog snapshots (§4). */
+    mcpToolCatalog: McpToolCatalogRepo
     /** The CP's OAuth grant per `auth: 'oauth2'` provider — non-secret state, the refresh
      *  lease, and every transaction that writes a sealed pair atomically with its version. */
     mcpProviderOauth: McpProviderOauthRepo
@@ -485,6 +498,8 @@ export interface HttpDeps {
    *  cron enablement, bot credentials, placement). Fire-and-forget: the periodic
    *  rotation is the backstop, so this only buys latency. */
   recomputeDuties?: (orgId: string) => void
+  /** Awaited recompute, for a move that must vacate the old holder's lease before its target claims it. */
+  recomputeDutiesNow?: (orgId: string) => Promise<void>
   auth: DaemonAuth
   /** API-key lifecycle (onboarding / rotation / revocation). */
   apiKeys: ApiKeyAdmin
@@ -644,4 +659,8 @@ export interface HttpDeps {
   sharedImages?: SharedImageService
   /** Shared-file snapshots (agent-authored-attachments.md §4.1); absent ⇒ every snapshot read is not found. */
   sessionFiles?: Pick<SessionFileService, 'download'>
+  /** Artifacts (artifacts.md §8.1, §12); absent ⇒ every artifact route answers 409 ARTIFACTS_NOT_ENABLED. */
+  artifacts?: Pick<ArtifactService, 'fileDownload' | 'deleteArtifact' | 'reap' | 'fork'>
+  /** Share links to one artifact revision (artifacts.md §8.3); only used while `artifacts` is present. */
+  artifactShares: ArtifactShareService
 }

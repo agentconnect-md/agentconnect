@@ -149,6 +149,8 @@ model Org {
   computerRegistrations     ComputerRegistration[]
   computerSettings          ComputerOrgSettings?
   sessionPolicy             OrgSessionPolicy?
+  sessionMonths             OrgSessionMonth[]
+  sessionAdmissions         OrgSessionAdmission[]
 
   @@index([createdByUserId])
   @@map("org")
@@ -212,6 +214,7 @@ model User {
   memberships                      Membership[]
   createdOrgs                       Org[]                      @relation("OrgCreatedBy")
   apiKeys                          ApiKey[]
+  sessionReadStates                SessionReadState[]
   createdAgents                    Agent[]                    @relation("AgentCreatedBy")
   modifiedAgents                   Agent[]                    @relation("AgentModifiedBy")
   createdIntegrations              Integration[]
@@ -1154,6 +1157,8 @@ model Agent {
   followUpWatches       FollowUpWatch[]
   capabilityRequests    CapabilityRequest[]
   researchedRecords     OrganizationRecord[] @relation("OrganizationRecordResearch")
+  mcpToolPolicies       AgentMcpToolPolicy[]
+  mcpGrants             McpGrant[]
 
   @@unique([orgId, name]) // slug is unique within an org
   // Referenced by the composite assignment FK: a binding cannot name an agent in
@@ -1614,6 +1619,7 @@ model SessionMeta {
   webchatTargetedBy      WebchatConversation[]      @relation("WebchatTargetSession")
   pullRequest            SessionPullRequest?
   pullRequestCapture     SessionPullRequestCapture?
+  readStates             SessionReadState[]
 
   @@index([agentId, startedAt])
   @@index([lastActivityAt(sort: Desc), startedAt(sort: Desc), id(sort: Desc), agentId], map: "session_meta_activity_page_idx")
@@ -1632,6 +1638,20 @@ model SessionMeta {
   @@index([daemonId])
   @@index([orgId, externalProvider, externalScopeId])
   @@map("session_meta")
+}
+
+// One member's read watermark for a session: activity after `readAt` is unread in the console. Ids and a stamp only.
+model SessionReadState {
+  userId    String
+  sessionId String
+  readAt    DateTime @db.Timestamptz(3)
+
+  user    User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  session SessionMeta @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+
+  @@id([userId, sessionId])
+  @@index([sessionId])
+  @@map("session_read_state")
 }
 
 // Where one agent's session key last ran (session-executors.md §7): the newer of a relayed ready `prepare` and a reported verdict. Ids and a stamp only.
@@ -2288,6 +2308,7 @@ enum CronRunStatus {
   running
   success
   failed
+  skipped
 }
 
 model CronRun {
@@ -2964,6 +2985,7 @@ model Bot {
   decisionRouting BotDecisionRouting?
   // Places its platform found external; they outlive every integration (resource-visibility.md §14.9).
   externalPlaces BotExternalPlace[]
+  channelSenders BotChannelSender[]
 
   // One Bot per external app identity per platform — the relay demux fence, and
   // cross-org global because a workspace binds to exactly one org. A row that
@@ -3066,6 +3088,7 @@ model Integration {
   // Credential generation whose uninstall/token-revocation flipped this row.
   // Null for active rows and user-freed rows (which are deleted, not revoked).
   revokedCredentialRevision Int?
+  mattermostWebsocketRepliesOnly Boolean @default(false)
   feishuRegion              String? // Feishu/Lark open-platform gateway: 'feishu' (open.feishu.cn) | 'lark' (open.larksuite.com). NULL ⇒ 'feishu' (default / non-feishu integrations). Public config, NOT secret.
   createdByUserId           String? // WebUI user who installed it (audit)
   createdAt                 DateTime          @default(now()) @db.Timestamptz(6)
@@ -3161,6 +3184,8 @@ model IntegrationChannel {
   // shared bot's sibling rows like `trigger`, so deleting the canonical owner keeps it.
   // No `chosen` twin: unlike a stored Off, the default is never mistaken for a decision.
   sessionMode   ChannelSessionMode @default(createNew)
+  // Bot sender ids whose posts activate no agent here; every other bot's reach an Any-message agent. Replicated across sibling rows like `trigger`.
+  blockedBotSenders String[]     @default([])
   // True once a HUMAN chose this conversation's trigger (resource-visibility.md §14.8).
   // A stored Off is otherwise indistinguishable from a default nobody has decided yet,
   // and the two need opposite treatment: §14.8's catch-up may open a defaulted row and
@@ -3189,6 +3214,21 @@ model IntegrationChannel {
   @@index([agentId])
   @@index([decisionId])
   @@map("integration_channel")
+}
+
+// A bot that posted in one of this bot's conversations: what the console names a blocked or blockable sender by. Control metadata, never message content.
+model BotChannelSender {
+  botId     String   @db.Uuid
+  channelId String
+  senderId  String
+  name      String?
+  avatarUrl String?
+  updatedAt DateTime @updatedAt @db.Timestamptz(6)
+
+  bot Bot @relation(fields: [botId], references: [id], onDelete: Cascade)
+
+  @@id([botId, channelId, senderId])
+  @@map("bot_channel_sender")
 }
 
 // A place the bot's platform detected external, kept per bot so a later integration of the bot seeds it Off (resource-visibility.md §14.9).
@@ -4153,6 +4193,9 @@ model McpProvider {
   oauth     McpProviderOauth?
   grants    McpGrant[]
 
+  toolPolicies AgentMcpToolPolicy[]
+  toolCatalog  McpToolCatalog?
+
   @@unique([orgId, name])
   @@index([orgId])
   @@map("mcp_provider")
@@ -4172,23 +4215,58 @@ model McpProviderSecret {
   @@map("mcp_provider_secret")
 }
 
-// A proxy grant: the bearer key the daemon injects into the agent and the relay
-// validates. v1 = one active grant per provider (shared identity). The CP re-pushes
-// the plaintext key to daemons on every reconcile, so the persisted value must be
-// recoverable through SecretCipher. `none` stores plaintext; an encrypting provider
-// stores ciphertext. The key remains store-only and never enters a DTO; the relay
-// receives only sha256(key) via rc/mcp-assign.
+// A proxy grant: a SecretCipher-sealed bearer key daemons receive in plaintext and relays only as sha256; never in a DTO.
 model McpGrant {
   id            String   @id @default(cuid())
   mcpProviderId String   @db.Uuid
   key           String   @unique // bearer grant key in stored SecretCipher form; store-only
   status        String   @default("active") // active | revoked
+  // Null is the organization-shared grant; set, the grant of one restricted (agent, provider) pair (mcp-tool-permissions.md §5.1).
+  agentId       String?  @db.Uuid
+  custody       String? // daemon | runtime for an agent grant, never changed; null for the shared grant (§5.6)
   createdAt     DateTime @default(now()) @db.Timestamptz(6)
 
   provider McpProvider @relation(fields: [mcpProviderId], references: [id], onDelete: Cascade)
+  agent    Agent?      @relation(fields: [agentId], references: [id], onDelete: Cascade)
 
   @@index([mcpProviderId])
+  @@index([mcpProviderId, agentId])
+  @@index([agentId])
   @@map("mcp_grant")
+}
+
+// One agent's per-tool decisions for one provider (mcp-tool-permissions.md §5.1); no row means Full access.
+model AgentMcpToolPolicy {
+  agentId          String    @db.Uuid
+  mcpProviderId    String    @db.Uuid
+  groups           Json      @db.JsonB // { readOnly, write, other: 'allow' | 'approval' | 'ask' | 'block' }
+  overrides        Json      @default("{}") @db.JsonB // toolName → decision, ahead of the group
+  // The expanded decision table, computed on save (§5.2); a name in none of the lists is Blocked.
+  allowTools       String[]  @default([])
+  approvalTools    String[]  @default([])
+  askTools         String[]  @default([])
+  catalogFetchedAt DateTime? @db.Timestamptz(6) // the catalog snapshot the expansion used
+  updatedByUserId  String?
+  updatedAt        DateTime  @updatedAt @db.Timestamptz(6)
+
+  agent    Agent       @relation(fields: [agentId], references: [id], onDelete: Cascade)
+  provider McpProvider @relation(fields: [mcpProviderId], references: [id], onDelete: Cascade)
+
+  @@id([agentId, mcpProviderId])
+  @@index([mcpProviderId])
+  @@map("agent_mcp_tool_policy")
+}
+
+// One provider's tool catalog snapshot, fetched through a relay (mcp-tool-permissions.md §4); metadata, not content.
+model McpToolCatalog {
+  mcpProviderId String    @id @db.Uuid
+  tools         Json      @db.JsonB // McpCatalogTool[]
+  fetchedAt     DateTime? @db.Timestamptz(6) // null until a fetch succeeds
+  failure       String? // closed reason code; never a host or a secret
+
+  provider McpProvider @relation(fields: [mcpProviderId], references: [id], onDelete: Cascade)
+
+  @@map("mcp_tool_catalog")
 }
 
 // The CP's OAuth grant for one `auth: oauth2` provider (docs/designs/mcp-provider-oauth.md).
@@ -5226,6 +5304,170 @@ model SessionFileSnapshot {
   @@map("session_file_snapshot")
 }
 
+enum ArtifactStorageMode {
+  signed // read through short-lived per-file signed URLs (artifacts.md §5.2)
+}
+
+enum ArtifactRevisionState {
+  pending // recorded, bytes still uploading; never shown
+  ready // every file uploaded
+  closed // refused at completion because a newer revision got there first; never shown (artifacts.md §5.6)
+}
+
+// An agent-published deliverable (artifacts.md §4): metadata only, the bytes live in the transfer bucket.
+model Artifact {
+  id                   String            @id @db.Uuid
+  // No foreign keys: the rows outlive the organization, session, agent and scope so the reaper still finds the objects.
+  orgId                String
+  title                String            @db.Text
+  // session-visibility.md §2 form; null means organization owners manage it (artifacts.md §6.1).
+  ownerIdentity        String?
+  // Copied from the session at creation and never followed (artifacts.md §6.2); private with no owner is organization owners only.
+  visibility           SessionVisibility
+  // The copied source scope, set exactly when visibility is external (a CHECK in the migration).
+  externalProvider     String?
+  externalScopeId      String?           @db.Uuid
+  // The agent whose editors are the audience, set exactly when visibility is editors (a CHECK in the migration).
+  editorsAgentId       String?           @db.Uuid
+  // The session it was created in; a back link only, which may dangle after a purge.
+  originSessionId      String?
+  // The agent that produced revision 1, the one that may change it (artifacts.md §7.2); kept after that revision is pruned.
+  producedByAgentId    String?           @db.Uuid
+  // The newest ready revision's number; 0 until the first revision is ready.
+  latestRevision       Int               @default(0)
+  // The highest number ever allocated, so a removed unfinished revision's number and prefix are never reused (§5.6).
+  revisionCounter      Int               @default(0)
+  // The artifact this one was forked from and the revision the fork was built on (artifacts.md §7.4); no foreign key, so it may dangle.
+  forkedFromArtifactId String?           @db.Uuid
+  forkedFromRevision   Int?
+  createdAt            DateTime          @default(now()) @db.Timestamptz(3)
+  updatedAt            DateTime          @default(now()) @db.Timestamptz(3)
+
+  revisions ArtifactRevision[]
+  shares    ArtifactShare[]
+
+  @@index([orgId, updatedAt(sort: Desc), id(sort: Desc)])
+  @@index([orgId, externalProvider, externalScopeId])
+  @@index([orgId, editorsAgentId])
+  @@index([orgId, ownerIdentity])
+  @@index([originSessionId])
+  @@index([forkedFromArtifactId])
+  @@map("artifact")
+}
+
+// One immutable publication of an artifact (artifacts.md §4).
+model ArtifactRevision {
+  id                  String                @id @db.Uuid
+  artifactId          String                @db.Uuid
+  number              Int
+  // Entry path and each file's relative path, sha256, bytes and mediaType (ArtifactManifest).
+  manifest            Json
+  storageMode         ArtifactStorageMode
+  storagePrefix       String
+  // No foreign keys, so the revision outlives the agent and the session; the name snapshot keeps the producer readable.
+  producedByAgentId   String                @db.Uuid
+  producedByAgentName String
+  // Null for a fork made at the click, which the CP copies with no publishing session (artifacts.md §11.7).
+  producedInSessionId String?
+  // The identity that started the publishing turn; null for a turn with none.
+  initiatedBy         String?
+  // The daemon that published it; its current `sessions.retention` ages the revision (artifacts.md §10.1, P3).
+  publishedByDaemonId String?               @db.Uuid
+  // That daemon's `sessions.retention` at publish, which ages the revision once the daemon row is gone.
+  publishedRetention  String?
+  totalBytes          Int
+  fileCount           Int
+  state               ArtifactRevisionState @default(pending)
+  // The revision an update was built on; null for revision 1 and a replacement (artifacts.md §5.6).
+  baseRevision        Int?
+  // A retried publish returns the revision recorded under the same key (§5.3); null once closed, which releases it.
+  idempotencyKey      String?
+  createdAt           DateTime              @default(now()) @db.Timestamptz(3)
+  // When PUTs were last signed for it, at begin or a replay; an unfinished revision goes once they expire (artifacts.md §10.1).
+  uploadsSignedAt     DateTime              @default(now()) @db.Timestamptz(3)
+
+  artifact Artifact @relation(fields: [artifactId], references: [id], onDelete: Cascade)
+
+  @@unique([artifactId, number])
+  // Per producing agent, which covers the first publish whose artifact id the daemon does not know yet; a fork made at the click is also unique by key alone (a partial index in the migration).
+  @@unique([producedByAgentId, idempotencyKey])
+  @@index([producedInSessionId])
+  @@index([createdAt])
+  @@index([state, uploadsSignedAt])
+  @@map("artifact_revision")
+}
+
+enum ArtifactShareAudience {
+  public // anyone with the link
+  org // signed-in members of the artifact's organization
+}
+
+enum ArtifactShareKind {
+  latest // follows the newest ready revision
+  revision // stays on one revision
+}
+
+// An artifact's links (artifacts.md §4, §8.3): one per artifact, kind and revision, live or off, under partial unique indexes in the migration (non-legacy rows only).
+model ArtifactShare {
+  id                String                      @id @db.Uuid
+  orgId             String
+  artifactId        String                      @db.Uuid
+  kind              ArtifactShareKind
+  // Set for a `revision` link, null for `latest`; a newer revision never moves it.
+  revisionNumber    Int?
+  // Peppered HMAC of the link token, for lookups.
+  tokenHash         String                      @unique
+  // The token sealed through the secret cipher under the organization's scope, so it can be shown again; null for a legacy link.
+  sealedToken       String?
+  displayTail       String
+  audience          ArtifactShareAudience
+  // Made before D27: its token was never stored, so it can be turned off but never on, copied or reset.
+  legacy            Boolean                     @default(false)
+  // session-visibility.md §2 form of the member who created the row; kept for audit.
+  createdByIdentity String
+  // The member who last turned it on or switched its audience; they may turn it off (§6.3).
+  enabledByIdentity String
+  createdAt         DateTime                    @default(now()) @db.Timestamptz(3)
+  updatedAt         DateTime                    @default(now()) @db.Timestamptz(3)
+  revokedAt         DateTime?                   @db.Timestamptz(3)
+
+  artifact      Artifact                    @relation(fields: [artifactId], references: [id], onDelete: Cascade)
+  retiredTokens ArtifactShareRetiredToken[]
+
+  @@index([artifactId, revisionNumber])
+  @@index([orgId, audience])
+  @@map("artifact_share")
+}
+
+// A token a reset replaced (artifacts.md §8.3, P7), so its old address answers 410 until the link's artifact is deleted.
+model ArtifactShareRetiredToken {
+  tokenHash String   @id
+  shareId   String   @db.Uuid
+  retiredAt DateTime @db.Timestamptz(3)
+
+  share ArtifactShare @relation(fields: [shareId], references: [id], onDelete: Cascade)
+
+  @@index([shareId])
+  @@map("artifact_share_retired_token")
+}
+
+// A deleted artifact's or expired revision's object keys, kept until the bucket no longer holds them (artifacts.md §5.6, §10.1).
+model ArtifactDeletion {
+  // The deleted artifact's or expired revision's id; its rows are already gone, so there is no foreign key.
+  id         String    @id @db.Uuid
+  orgId      String
+  // Each removed revision's manifest paths under its storage prefix, pending ones included.
+  objectKeys String[]
+  deletedAt  DateTime  @db.Timestamptz(3)
+  // Upload URLs signed before the deletion have expired by then; the sweep that starts after it is the last one.
+  purgeAfter DateTime  @db.Timestamptz(3)
+  // The last sweep that deleted every key; null until the first succeeds.
+  sweptAt    DateTime? @db.Timestamptz(3)
+
+  @@index([purgeAfter])
+  @@map("artifact_deletion")
+}
+
 // Screenshot bytes written per organization and UTC day, kept for Cloud metering after the screenshots expire.
 model ComputerScreenshotUsage {
   orgId String
@@ -5293,11 +5535,48 @@ model OrgSessionPolicy {
   monthlySessionLimit  Int?
   // Days hosted session history is kept; null leaves retention unbounded by this policy.
   historyRetentionDays Int?
-  // False counts only and never refuses.
+  // False counts only and never refuses; it governs the session limit only.
   enforce              Boolean  @default(false)
+  // Bytes the org's artifacts may hold across ready and pending revisions; null is no limit (artifacts.md §10.2).
+  artifactBytesLimit   BigInt?
   updatedAt            DateTime @updatedAt @db.Timestamptz(6)
 
   org Org @relation(fields: [orgId], references: [id], onDelete: Cascade)
 
   @@map("org_session_policy")
+}
+
+// Sessions an organization started per UTC month, counted when the CP first records each one (org-session-policy.md).
+model OrgSessionMonth {
+  orgId      String
+  // The first instant of the UTC month, by the database clock.
+  monthStart DateTime @db.Timestamptz(6)
+  used       Int      @default(0)
+
+  org Org @relation(fields: [orgId], references: [id], onDelete: Cascade)
+
+  @@id([orgId, monthStart])
+  @@map("org_session_month")
+}
+
+// One row per session a daemon asked the CP to admit, so a re-sent admit answers the same and never counts twice (org-session-policy.md).
+// A partial index in the migration keeps counting one agent's exempt admissions per UTC day cheap.
+model OrgSessionAdmission {
+  // The session's outward id, the same id `session_meta.id` and `event/session` carry.
+  sessionId   String   @id
+  orgId       String
+  // The agent the session was admitted for; another agent's admit of this id is refused.
+  agentId     String   @db.Uuid
+  // The UTC month it was counted in, or would have been when `counted` is false, by the database clock.
+  monthStart  DateTime @db.Timestamptz(6)
+  // False for a session the CP had already recorded before its first admit, or one exempted as maintenance.
+  counted     Boolean
+  // The maintenance purpose this admission was exempted for; null for every other admission.
+  maintenance String?
+  createdAt   DateTime @default(now()) @db.Timestamptz(6)
+
+  org Org @relation(fields: [orgId], references: [id], onDelete: Cascade)
+
+  @@index([orgId])
+  @@map("org_session_admission")
 }

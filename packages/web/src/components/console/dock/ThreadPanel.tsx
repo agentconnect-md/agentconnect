@@ -28,6 +28,7 @@ import {
   type ThreadRecordRef
 } from '@/components/console/task-thread'
 import { buildTurns, turnTimeMs, type Turn } from '@/components/console/session-turns'
+import { ArtifactArrivals } from '@/components/console/artifact/artifact-auto-open'
 import { turnTimeLabel } from '@/lib/transcript-time'
 import { BotTurnView, UserTurnView } from '@/components/console/TurnViews'
 import type { TaskLink } from '@/components/console/task-link'
@@ -344,6 +345,7 @@ export function ThreadPanel({
           promptMs={exchangePromptMs(list, i)}
           answerElicitation={answerElicitation}
           answerFill={answerFill}
+          appReport={appReport}
           onShare={shareMessage(turn)}
         />
       )}
@@ -440,6 +442,21 @@ export function ThreadPanel({
     ? (turnAgent: string | undefined, requestId: string, answer: FillCardAnswer) =>
         pgAnswerFill(parentSessionId ?? holderId, turnAgent ?? agentId, requestId, answer, taskConversation)
     : undefined
+  // A native dialog's outcome is a line this thread speaks, on the socket and thread its composer writes to.
+  const appReport =
+    ownThread || (canReply && holderId)
+      ? (_turnAgent: string | undefined, text: string): boolean => {
+          if (ownThread) {
+            if (ownThread.continues) markSessionTarget(ownThread.sessionId, ownThread.continues, true)
+            return pgSendThread(ownThread.sessionId, agentId, text, ownThread.rootId, ownThread.conversationId)
+          }
+          if (!holderId) return false
+          markSessionTarget(holderId)
+          return record && inThread
+            ? pgSendThread(holderId, agentId, text, record.rootId)
+            : pgNotice(holderId, agentId, text)
+        }
+      : undefined
   // A turn a person's message follows answered an earlier exchange.
   const lastExchangeAt = turns.reduce((at, turn, i) => (turn.kind === 'user' && !turn.steer ? i : at), -1)
   // Until the agent's reply streams in, which then says it is working in its header, as the session page does.
@@ -452,6 +469,9 @@ export function ThreadPanel({
       {...(record ? { 'data-thread-panel': record.rootId } : {})}
       className="flex min-h-0 flex-1 flex-col"
     >
+      {/* Cards that arrive in this thread after it was first read open the viewer opposite it, in the left pane. */}
+      <ArtifactArrivals turns={turns} ready={page !== undefined} scope={record?.rootId ?? id} />
+      <ArtifactArrivals turns={fromMain} ready scope={record?.rootId ?? id} />
       {shareSessionId ? (
         <SessionShareDialogFor
           key={shareSessionId}

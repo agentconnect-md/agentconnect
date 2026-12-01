@@ -17,7 +17,15 @@ import { SWRConfig } from 'swr'
 import Link from 'next/link'
 import { useParams, usePathname, useRouter, useSearchParams } from 'next/navigation'
 import { ConsoleDataProvider, useConsoleData } from '@/lib/data-context'
-import { OrgProvider, useOrgs, orgColor, subPath } from '@/lib/org-context'
+import {
+  ACCOUNT_PATH,
+  filterOrgs,
+  ORG_SEARCH_THRESHOLD,
+  OrgProvider,
+  useOrgs,
+  orgColor,
+  subPath
+} from '@/lib/org-context'
 import { OrgGate } from './OrgGate'
 import { getMyAccess, type OrgDto } from '@/lib/api'
 import { CONSOLE_SWR_CONFIG } from '@/lib/console-swr'
@@ -58,10 +66,11 @@ import { useSessionAccessNotifier } from '@/lib/session-access-notifier'
 import { useApprovalNotifier } from '@/lib/approval-notifier'
 import { useIntegrationNotifier } from '@/lib/integration-notifier'
 import { useConnectorNotifier } from '@/lib/connector-notifier'
+import { useScheduleNotifier } from '@/lib/schedule-notifier'
 import { EscapeLayer } from './Scrim'
 import { localeList } from '@/i18n/config'
 import { NAV_GROUPS, NAV_LABEL_KEYS, SECTIONS, navVisible } from './nav'
-import { HELP_LINK_DEFAULTS, helpDocsBase } from '@/lib/help-links'
+import { HELP_LINK_DEFAULTS, helpDocsBase, helpSupportUrl } from '@/lib/help-links'
 import { DaemonApprovalCount } from './DaemonApproval'
 
 // A section's own page owns the list app bar (menu button, no back) on mobile; anything
@@ -121,7 +130,7 @@ function resolveHelpLinks(): typeof HELP_LINK_DEFAULTS & { version: string } {
     mcp: src.HELP_MCP_URL || process.env.NEXT_PUBLIC_HELP_MCP_URL || HELP_LINK_DEFAULTS.mcp,
     docs: helpDocsBase(),
     releases,
-    support: src.HELP_SUPPORT_URL || process.env.NEXT_PUBLIC_HELP_SUPPORT_URL || HELP_LINK_DEFAULTS.support,
+    support: helpSupportUrl(),
     version
   }
 }
@@ -189,10 +198,10 @@ export default function ConsoleShell({ children, authConfigured }: { children: R
 }
 
 // The playground resets per org by remounting, so it wraps only page content: keyed above the rail, every org change tore the rail down.
-function PageContent({ children }: { children: ReactNode }) {
+function PageContent({ children, orgless }: { children: ReactNode; orgless?: boolean }) {
   return (
     <PlaygroundProvider>
-      <OrgGate>{children}</OrgGate>
+      <OrgGate orgless={orgless}>{children}</OrgGate>
     </PlaygroundProvider>
   )
 }
@@ -233,13 +242,19 @@ function RailAccount({
 }) {
   const t = useTranslations('Shell')
   const [open, setOpen] = useState(false)
+  const [orgQuery, setOrgQuery] = useState('')
   const orgName = activeOrg ? (activeOrg.name ?? activeOrg.slug) : ''
+  const searchable = orgs.length > ORG_SEARCH_THRESHOLD
+  const shownOrgs = searchable ? filterOrgs(orgs, orgQuery) : orgs
 
   return (
     <div className="relative min-w-0 flex-1">
       <button
         type="button"
-        onClick={() => setOpen((v) => !v)}
+        onClick={() => {
+          setOrgQuery('')
+          setOpen((v) => !v)
+        }}
         className="pfbtn"
         title={collapsed ? display.name : t('actions.account')}
         aria-haspopup="menu"
@@ -277,33 +292,47 @@ function RailAccount({
       {open && (
         <>
           <div className="fixed inset-0 z-45" onClick={() => setOpen(false)} />
+          <EscapeLayer onEscape={() => setOpen(false)} />
           <div className="absolute bottom-[calc(100%_+_8px)] left-0 z-50 w-[238px] rounded-[9px] border border-(--border-default) bg-(--surface-card) p-[5px] shadow-(--shadow-lg)">
             {display.email && (
               <div className="mono truncate px-3 pt-2 pb-[6px] text-[11px] text-(--text-tertiary)">{display.email}</div>
             )}
-            {orgs.map((o) => (
-              <button
-                key={o.id}
-                className="dmi justify-between"
-                onClick={() => {
-                  setActiveOrg(o.id)
-                  setOpen(false)
-                }}
-              >
-                <span className="inline-flex min-w-0 items-center gap-[9px]">
-                  <OrgIconView
-                    icon={o.icon}
-                    iconUrl={o.iconUrl}
-                    label={o.name ?? o.slug}
-                    fallbackColor={orgColor(o.id)}
-                    size={22}
-                    className="rounded-[5px] text-[11px]"
-                  />
-                  <span className="truncate">{o.name ?? o.slug}</span>
-                </span>
-                {o.id === activeOrg?.id && <Icon name="check" size={15} color="var(--brand)" className="flex-none" />}
-              </button>
-            ))}
+            {/* Cap the org list so a long membership scrolls instead of pushing the menu off-screen. */}
+            <div className="max-h-[min(320px,40vh)] overflow-y-auto">
+              {searchable && shownOrgs.length === 0 && (
+                <div className="px-[10px] py-2 text-[12.5px] text-(--text-tertiary)">{t('organization.noMatch')}</div>
+              )}
+              {shownOrgs.map((o) => (
+                <button
+                  key={o.id}
+                  className="dmi justify-between"
+                  onClick={() => {
+                    setActiveOrg(o.id)
+                    setOpen(false)
+                  }}
+                >
+                  <span className="inline-flex min-w-0 items-center gap-[9px]">
+                    <OrgIconView
+                      icon={o.icon}
+                      iconUrl={o.iconUrl}
+                      label={o.name ?? o.slug}
+                      fallbackColor={orgColor(o.id)}
+                      size={22}
+                      className="rounded-[5px] text-[11px]"
+                    />
+                    <span className="truncate">{o.name ?? o.slug}</span>
+                  </span>
+                  {o.id === activeOrg?.id && <Icon name="check" size={15} color="var(--brand)" className="flex-none" />}
+                </button>
+              ))}
+            </div>
+            {searchable && (
+              <OrgSearchField
+                value={orgQuery}
+                onChange={setOrgQuery}
+                className="mx-[3px] mt-1 mb-[2px] rounded-md border border-(--border-default) px-[9px] py-[6px]"
+              />
+            )}
             {canCreateOrg && (
               <button
                 className="dmi"
@@ -347,6 +376,38 @@ function RailAccount({
   )
 }
 
+/** Org switcher filter; Escape clears a query before it reaches the menu's own Escape. */
+function OrgSearchField({
+  value,
+  onChange,
+  className
+}: {
+  value: string
+  onChange: (value: string) => void
+  className: string
+}) {
+  const t = useTranslations('Shell')
+  return (
+    <label className={`flex items-center gap-2 ${className}`}>
+      <Icon name="search" size={14} color="var(--text-tertiary)" className="flex-none" />
+      <input
+        autoFocus
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === 'Escape' && value) {
+            e.preventDefault()
+            onChange('')
+          }
+        }}
+        placeholder={t('organization.search')}
+        aria-label={t('organization.search')}
+        className="min-w-0 flex-1 border-0 bg-transparent font-sans text-[13px] text-(--text-primary) outline-none"
+      />
+    </label>
+  )
+}
+
 function ShellChrome({ children, authConfigured }: { children: ReactNode; authConfigured: boolean }) {
   const { activeOrg } = useOrgs()
   return (
@@ -372,6 +433,7 @@ function ShellChromeInner({ children, authConfigured }: { children: ReactNode; a
     agents,
     agentsLoaded,
     crons,
+    cronsLoaded,
     allSessions,
     memberSets,
     integrations,
@@ -388,6 +450,7 @@ function ShellChromeInner({ children, authConfigured }: { children: ReactNode; a
   useApprovalNotifier({ pendingApprovalSessions, agents, agentsLoaded, orgPath })
   useIntegrationNotifier({ integrations, integrationsLoaded, botsLoaded, agents, agentsLoaded, orgPath })
   useConnectorNotifier(mcpProviders, mcpProvidersLoaded, orgPath)
+  useScheduleNotifier(crons, cronsLoaded, orgPath)
   // Mobile-only chrome state: the drawer (alone, or with one of its sheets over it), and the full-screen search.
   const [mobileSheet, setMobileSheet] = useState<'menu' | 'account' | 'help' | null>(null)
   const [mobileSearch, setMobileSearch] = useState(false)
@@ -402,7 +465,7 @@ function ShellChromeInner({ children, authConfigured }: { children: ReactNode; a
     if (isMobile) setMobileSearch(true)
     else window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', metaKey: true }))
   }, [isMobile])
-  // Filter slot the current view (Sessions) registers so the app bar can trigger it.
+  // Filter slot the current view (Sessions, Artifacts) registers so the app bar can trigger it.
   const [mobileFilter, setMobileFilter] = useState<MobileFilterSlot | null>(null)
   // Push-screen app-bar action the current view registers (the session rail's list).
   const [mobileAction, setMobileAction] = useState<MobileActionSlot | null>(null)
@@ -453,7 +516,7 @@ function ShellChromeInner({ children, authConfigured }: { children: ReactNode; a
         }
         // Signup mints no org, so belonging to none is an ordinary new-account
         // state — org onboarding, not a console with nothing to scope requests to.
-        if (access.orgCount === 0) {
+        if (access.orgCount === 0 && subPath(window.location.pathname, '-') !== ACCOUNT_PATH) {
           router.replace('/welcome')
           return
         }
@@ -568,8 +631,8 @@ function ShellChromeInner({ children, authConfigured }: { children: ReactNode; a
   // so this watches the live list; a failed or in-flight /orgs must not trigger it.
   useEffect(() => {
     if (!isAuthConfigured() || !authReady || orgsLoading || orgsError != null) return
-    if (orgs.length === 0) router.replace('/welcome')
-  }, [authReady, orgs, orgsLoading, orgsError, router])
+    if (orgs.length === 0 && barePath !== ACCOUNT_PATH) router.replace('/welcome')
+  }, [authReady, orgs, orgsLoading, orgsError, router, barePath])
 
   // No-auth mode has no identity and a single implicit org, so Profile / Settings
   // don't exist — bounce any direct navigation to those routes back to the home landing.
@@ -959,12 +1022,13 @@ function ShellChromeInner({ children, authConfigured }: { children: ReactNode; a
                         <Icon name="circle-plus" size={22} />
                       </button>
                     )}
-                    {/* Sessions registers a filter slot; surface it as an app-bar button
-                  with a dot when any filter is active (design's Sessions tab). */}
-                    {barePath === '/sessions' && mobileFilter && (
+                    {/* A list view's filter slot, as an app-bar button dotted while a filter is set. */}
+                    {(barePath === '/sessions' || barePath === '/artifacts') && mobileFilter && (
                       <button
                         className="mappbtn relative"
-                        aria-label={t('actions.filterSessions')}
+                        aria-label={
+                          barePath === '/artifacts' ? t('actions.filterArtifacts') : t('actions.filterSessions')
+                        }
                         onClick={mobileFilter.open}
                       >
                         <Icon name="sliders-horizontal" size={20} />
@@ -1000,7 +1064,7 @@ function ShellChromeInner({ children, authConfigured }: { children: ReactNode; a
 
               <div className="content">
                 <SearchOpenContext.Provider value={openSearch}>
-                  <PageContent>{children}</PageContent>
+                  <PageContent orgless={barePath === ACCOUNT_PATH}>{children}</PageContent>
                 </SearchOpenContext.Provider>
               </div>
             </div>

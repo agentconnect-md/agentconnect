@@ -27,10 +27,12 @@ import { createGoogleChatCpProvider } from './googlechat/provider.js'
 import { createWeChatCpProvider } from './wechat/provider.js'
 import { createMsTeamsCpProvider } from './msteams/provider.js'
 import { createEmailCpProvider } from './email/provider.js'
+import { createMattermostCpProvider } from './mattermost/provider.js'
 
 /** Every supported deployment key. */
 const EXPECTED_KEYS = [
   'ACK_TIMEOUT_MS',
+  'AGENTCONNECT_INTERNAL_ALLOWED_HOSTS',
   'AHP_MODE',
   'AHP_PUBLIC_ACCESS',
   'AHP_TEST_KEY_IDS',
@@ -97,6 +99,9 @@ const EXPECTED_KEYS = [
   'LOGTO_MGMT_APP_SECRET',
   'LOGTO_MGMT_ENDPOINT',
   'LOGTO_MGMT_RESOURCE',
+  'MATTERMOST_ACTION_SECRET',
+  'MATTERMOST_ALLOW_PRIVATE_NETWORK',
+  'MATTERMOST_OAUTH_SERVER_URL',
   'MISSED_BEATS',
   'NODE_ENV',
   'OIDC_AUDIENCE',
@@ -104,6 +109,7 @@ const EXPECTED_KEYS = [
   'OPEN_CONNECTOR_PROVIDER_BLOCKLIST',
   'OPEN_CONNECTOR_PROVIDER_WHITELIST',
   'OPEN_CONNECTOR_URL',
+  'ORG_HISTORY_RECLAIM',
   'PORT',
   'PRESET_AGENTS_ENABLED',
   'PRESET_AGENT_POOL_MODEL',
@@ -128,6 +134,7 @@ const EXPECTED_KEYS = [
   'S3_PUBLIC_BASE_URL',
   'S3_REGION',
   'AC_FILE_TRANSFER',
+  'ARTIFACTS_CONTENT_DOMAIN',
   'AC_COMPUTER_PLAN',
   'AC_COMPUTER_SCREENSHOTS',
   'S3_SECRET_ACCESS_KEY',
@@ -136,6 +143,7 @@ const EXPECTED_KEYS = [
   'SESSION_ACCESS_IDENTITY_TTL_SEC',
   'SESSION_ACCESS_PUBLIC_TTL_SEC',
   'SESSION_ACCESS_RECHECK_SEC',
+  'SESSION_POLICY_ENFORCEMENT',
   'SESSION_POLICY_TOKEN',
   'SESSION_POLICY_WRITER_SERVICE_ACCOUNT',
   'SLACK_INSTALL_REAP_INTERVAL_SEC',
@@ -144,6 +152,7 @@ const EXPECTED_KEYS = [
   'SLACK_PLATFORM_CLIENT_ID',
   'SLACK_PLATFORM_CLIENT_SECRET',
   'SLACK_PLATFORM_SIGNING_SECRET',
+  'TOKEN_SIGNING_SECRET',
   'USAGE_COLLECTOR_SERVICE_ACCOUNT',
   'USAGE_INGEST_TOKEN',
   'VAULT_ADDR',
@@ -195,7 +204,8 @@ describe('composed AppConfigSchema', () => {
         'dingtalk_mcp',
         'microsoft_teams',
         'microsoft_teams_bot',
-        'weixin_bot'
+        'weixin_bot',
+        'mattermost'
       ])
     )
     for (const provider of CODE_HOST_PROVIDERS) expect(blocklist, provider).toContain(provider)
@@ -258,7 +268,8 @@ describe('platform env declarations', () => {
       createGoogleChatCpProvider(),
       createMsTeamsCpProvider(),
       createWeChatCpProvider({}),
-      createEmailCpProvider()
+      createEmailCpProvider(),
+      createMattermostCpProvider()
     ])
     const fromProviders = registry
       .all()

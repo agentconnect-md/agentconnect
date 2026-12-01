@@ -4,11 +4,14 @@ import { useMemo, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import {
   POOL_LABEL,
+  daemonRuntimesBlocked,
   groupFleetStatus,
   isPoolPlacementKind,
   poolLabel,
   poolFleetStatus,
   presentedDaemonStatus,
+  runtimeLabel,
+  runtimeWarning,
   status,
   type DaemonRow,
   type MemberSetRow,
@@ -23,6 +26,7 @@ import { DaemonLifecycleBadge } from '@/components/console/DaemonLifecycleBadge'
 import { DaemonApprovalBadge, DaemonApprovalAction } from '@/components/console/DaemonApproval'
 import { KubernetesMark, LoadingState } from '@/components/marks'
 import { Button, Icon } from '@/components/ui'
+import { autoUpgradeBlockedKey } from '@/lib/daemon-auto-upgrade'
 import { useOrgs } from '@/lib/org-context'
 import { ComputersSection } from '../ComputersSection'
 import { FLEET_GRID, FLEET_ROW } from '../fleet-grid'
@@ -566,7 +570,12 @@ function DaemonCard({ m, hosted }: { m: DaemonRow; hosted: number }) {
   const pending = m.lifecycleOp?.status === 'pending'
   const canRestart = online && !pending && m.canManageLifecycle
   const canUpgrade = canRestart && m.upgradeAvailable
+  // Auto-upgrade is on and a release is out, but this daemon said it cannot install it.
+  const autoBlocked = autoUpgradeBlockedKey(m)
   const hasActions = m.canEdit || canRestart
+  // Online but no runtime can take work: a login is fixable from here, a missing install only on the host.
+  const blocked = daemonRuntimesBlocked(m)
+  const loginRt = blocked ? m.runtimeModels.find((r) => !r.aliasOf && runtimeWarning(r) === 'auth-required') : undefined
   const statusLabel =
     s.label === 'online'
       ? t('status.online')
@@ -672,7 +681,44 @@ function DaemonCard({ m, hosted }: { m: DaemonRow; hosted: number }) {
               latest={m.latestVersion}
               onClick={canUpgrade ? () => openModal('upgradeDaemon', m) : undefined}
             />
+            {!pending && autoBlocked && (
+              <span
+                title={autoBlocked === 'cliNotFound' ? t('detail.autoUpgrade.blockedCliHint') : undefined}
+                className="inline-flex min-w-0 max-w-full items-center gap-1 font-sans text-[10.5px] font-medium leading-normal text-(--amber-500)"
+              >
+                <Icon name="triangle-exclamation-point" size={11} className="flex-none" />
+                <span className="truncate">{t(`detail.autoUpgrade.blocked.${autoBlocked}`)}</span>
+              </span>
+            )}
             {m.lifecycleOp?.phase === 'preparing' && <DaemonLifecycleBadge op={m.lifecycleOp} />}
+            {loginRt ? (
+              <button
+                type="button"
+                title={t('runtimeBlocked.loginHint')}
+                onClick={(e) => {
+                  e.stopPropagation()
+                  openModal('runtimeLogin', {
+                    runtimeId: loginRt.runtime,
+                    runtimeLabel: runtimeLabel(loginRt.runtime),
+                    daemonName: m.name
+                  })
+                }}
+                className="inline-flex min-w-0 max-w-full cursor-pointer items-center gap-1 rounded-full border border-(--amber-500) bg-(--status-paused-soft) py-[1px] pr-[7px] pl-[5px] font-sans text-[10.5px] font-semibold leading-normal text-(--amber-500) transition-opacity hover:opacity-80"
+              >
+                <Icon name="triangle-exclamation-point" size={11} className="flex-none" />
+                <span className="truncate">{t('runtimeBlocked.login')}</span>
+              </button>
+            ) : (
+              blocked && (
+                <span
+                  title={t('runtimeBlocked.missingHint')}
+                  className="inline-flex min-w-0 max-w-full items-center gap-1 rounded-full border border-(--amber-500) bg-(--status-paused-soft) py-[1px] pr-[7px] pl-[5px] font-sans text-[10.5px] font-semibold leading-normal text-(--amber-500)"
+                >
+                  <Icon name="triangle-exclamation-point" size={11} className="flex-none" />
+                  <span className="truncate">{t('runtimeBlocked.missing')}</span>
+                </span>
+              )
+            )}
           </div>
         </div>
         <span

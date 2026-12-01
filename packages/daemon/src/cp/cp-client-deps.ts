@@ -107,15 +107,22 @@ export interface CpClientConnectionHost {
   exitFatal(code: number): void
   setDaemonId(daemonId: string): void
   setWebAppUrl(webAppUrl: string | undefined): void
+  setPublicRelayUrl(publicRelayUrl: string | undefined): void
+  setMattermostActionSecret(secret: string | undefined): void
+  setOrgId?(orgId: string | undefined): void
   setOrgSlug(orgSlug: string | undefined): void
   /** Settles the promise `startCpClient` returns, on the first register/ok. */
   resolveInitialRegistry(): void
+  /** The CP link closed: per-org history retention is unsynced until the next register/ok. */
+  cpLinkLost?(): void
 }
 
 /** What the register frame, the runtime/MCP facts and the heartbeat report about this daemon. */
 export interface CpClientRegistrationHost {
   registrationPlatforms(): string[]
   registrationFeatures(): string[]
+  /** Why `daemon-auto-upgrade-v1` is not among the features (an AUTO_UPGRADE_BLOCKED code); undefined when it is. */
+  autoUpgradeBlocked(): string | undefined
   /** The machine's effective strategy table (session-executors.md §5): each unavailable entry carries its probe's reason. */
   ownStrategies(): ExecutorStrategyTable
   /** The id of the shared PostgreSQL store this daemon writes to; unset on a private local store. */
@@ -296,6 +303,15 @@ export function buildCpClientDeps(host: CpClientDepsHost): CpClientDeps {
       host.setWebAppUrl(webAppUrl)
       if (webAppUrl) host.log().debug(`cp: web app url ${webAppUrl} (session deep links)`)
     },
+    onPublicRelayUrl: (publicRelayUrl) => {
+      host.setPublicRelayUrl(publicRelayUrl)
+    },
+    onMattermostActionSecret: (secret) => {
+      host.setMattermostActionSecret(secret)
+    },
+    onOrgId: (orgId) => {
+      host.setOrgId?.(orgId)
+    },
     onOrgSlug: (slug) => {
       host.setOrgSlug(slug)
       if (slug) host.log().debug(`cp: org slug "${slug}" (session deep links)`)
@@ -303,6 +319,7 @@ export function buildCpClientDeps(host: CpClientDepsHost): CpClientDeps {
     // Only ever called on the identity path (client.ts states why); the diagnosis is logged there.
     // Non-zero: a failure, not a planned lifecycle exit, so no supervisor treats it as a clean stop.
     onAuthFatal: () => host.exitFatal(1),
+    onLinkLost: () => host.cpLinkLost?.(),
     onRegisterRejected: (err) => host.autoUpgrade()?.onRegisterRejected(err),
     ...(host.bootstrapUpgradeCapable()
       ? {
@@ -324,6 +341,7 @@ export function buildCpClientDeps(host: CpClientDepsHost): CpClientDeps {
     capabilities: () => {
       const executor = host.executorFacet()?.facts()
       const contentStore = host.contentStore()
+      const autoUpgradeBlocked = host.autoUpgradeBlocked()
       return {
         platforms: host.registrationPlatforms(),
         // Report the human-facing tool name (e.g. "Claude Agent"), not the
@@ -334,7 +352,8 @@ export function buildCpClientDeps(host: CpClientDepsHost): CpClientDeps {
         features: host.registrationFeatures(),
         ...(executor ? { executor } : {}),
         strategies: host.ownStrategies(),
-        ...(contentStore ? { contentStore } : {})
+        ...(contentStore ? { contentStore } : {}),
+        ...(autoUpgradeBlocked ? { autoUpgradeBlocked } : {})
       }
     },
     // Observed runtime profiles, sent as one `facts/daemon-runtimes` snapshot on

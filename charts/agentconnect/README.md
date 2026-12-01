@@ -51,7 +51,9 @@ release tag; `daemonPool.runtime.image` remains available for an exact image pin
 OpenCode reuses the Anthropic, OpenAI, and DeepSeek pairs from
 `daemonPool.modelCredentials` or `modelEgress.clients`, and Kilo, Qwen Code, GitHub Copilot CLI
 and goose reuse the Anthropic and OpenAI pairs, so existing provider configuration needs no separate
-mapping for them. Qwen Code, Copilot and goose run one model named at launch: name the default
+mapping for them. OpenCode alone also reads a Google pair (`GOOGLE_MODEL_TOKEN` and
+`GOOGLE_MODEL_BASE_URL`, or the `google` client) for Gemini models, whose base URL must serve
+OpenAI Chat Completions. Qwen Code, Copilot and goose run one model named at launch: name the default
 in the runtime's own variable (`OPENAI_MODEL` or `ANTHROPIC_MODEL`, `COPILOT_MODEL`,
 `GOOSE_MODEL`) with `daemonPool.runtimeEnvironment.runtimes`. For other runtimes, other
 providers, or additional settings, map the runtime's environment variables from a Secret
@@ -312,7 +314,8 @@ a web identity, the role must also trust the Control Plane's ServiceAccount. Its
 needs:
 
 - `s3:PutObject`, `s3:PutObjectTagging`, `s3:GetObject` and `s3:DeleteObject` under
-  `<prefix>/src/*/transfer/`;
+  `<prefix>/src/*/transfer/`, and under `<prefix>/src/*/artifact/` for artifacts, whose
+  forks the Control Plane copies inside the bucket;
 - `s3:GetLifecycleConfiguration` on the bucket.
 
 Transfer objects are tagged `ac-cache=pending`, so the 2-day `pending` lifecycle rule
@@ -374,6 +377,39 @@ each member derive that length: the larger of 1 hour and that sum. A
 than an hour, and the role's `MaxSessionDuration` must allow it. Set
 `sourceCache.credentials.serviceAccount.sessionDurationSeconds` to pin the length
 instead.
+
+### Artifacts
+
+Artifacts, the pages and documents agents publish for people to open in the console
+([design](../../docs/designs/artifacts.md)), are stored in the same bucket, read only
+through URLs the Control Plane signs. They also need a **content domain**: a wildcard
+domain on a registrable domain of its own, such as `example-usercontent.net`, where each
+revision renders at its own origin. Without both a transfer bucket and a content domain,
+agents get no artifact tools and the console shows that artifacts are not enabled; what
+was already published is kept and comes back once both are configured.
+
+```yaml
+artifacts:
+  contentDomain: example-usercontent.net
+```
+
+The chart passes it to the Control Plane and the web service as `ARTIFACTS_CONTENT_DOMAIN`
+(web also gets `publicUrl`, the only origin that may frame a revision) and renders a
+separate HTTPRoute, `<release>-artifacts`, for `*.example-usercontent.net` whose only
+backend is the web service. The wildcard is never added to the website route, which also
+carries `/cp`. You provide, at your edge:
+
+- wildcard DNS for `*.<contentDomain>` pointing at the gateway;
+- a wildcard certificate for `*.<contentDomain>`, served on port 443, since revision
+  origins carry no port; most ACME issuers grant a wildcard only through a DNS-01
+  challenge;
+- a Gateway listener that accepts the wildcard host (`route.gateway`).
+
+The Control Plane refuses to start with a content domain that is not a DNS name under a
+public suffix (an IP address, a single-label name or `localhost`), or that is same-site
+with any origin the deployment knows: `publicUrl`, `apiHost`, `mcpHost`, the relay host,
+the identity provider, and the object store's endpoints. A subdomain of the console's own
+domain is therefore refused; use a separate registrable domain.
 
 ### Computer screenshots
 
@@ -558,6 +594,16 @@ them per organization from the console. Metering bills `computerPool.home.size` 
 desktop's kept volume. `computerPlan.egress.orgProxy` lets an organization send its managed
 desktops' browser traffic through its own HTTP(S) proxy, and `computerPlan.egress.description`
 is the line the console shows about the deployment's own egress.
+
+## Sandbox runtime class
+
+Agent sandboxes run under the cluster's default container runtime unless
+`daemonPool.runtime.runtimeClassName` names a RuntimeClass, such as `gvisor` on nodes where
+gVisor's `runsc` is installed and registered with containerd. The class must exist before you
+set the value. New sandboxes and warm spares take it from the template at once; an existing
+sandbox moves onto it the next time it resumes from suspension, keeping its workspace volume.
+Clearing the value moves agents back to the default runtime the same way, so an environment
+can try an isolating runtime and roll back without deleting sandboxes.
 
 ## Node maintenance
 

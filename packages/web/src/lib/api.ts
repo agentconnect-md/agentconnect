@@ -80,6 +80,7 @@ import {
   getToken,
   getIdTokenRaw,
   getUser,
+  isAuthConfigured,
   redirectExpiredSession,
   refreshTokenAfterUnauthorized,
   signOutDeletedAccount
@@ -91,6 +92,19 @@ import { isUpgradeAvailable } from '@/lib/version'
 import { cpBase } from '@/lib/endpoints'
 import type { SocialLoginTarget } from '@/lib/social-login-providers'
 import type { SessionFileArea } from '@/lib/shared-file'
+import type {
+  ArtifactDto,
+  ArtifactFileUrlDto,
+  ArtifactRevisionDto,
+  ArtifactShareAudience,
+  ArtifactShareDto,
+  ArtifactListFilters,
+  CreatedArtifactShareDto,
+  OrgArtifactPageDto,
+  OrgArtifactSharePageDto,
+  SessionArtifactPageDto,
+  SharedArtifactDto
+} from '@/lib/artifact'
 
 /** A non-2xx CP response. `status` lets callers branch without parsing strings;
  *  `code` carries the CP's machine-readable denial reason when the endpoint
@@ -511,6 +525,8 @@ export interface SessionDto {
   visibility?: SessionVisibility | null
   /** Live wait state (slack-approval-dm.md §7); absent on a CP that predates it. */
   activityState?: SessionActivityState | null
+  /** A webchat session with activity after the caller last had it open. */
+  unread?: boolean
   externalProvider?: string | null
   externalResolution?: 'pending' | 'settled' | 'invalid' | null
   triggeredBy: string | null
@@ -871,6 +887,8 @@ export interface CronDto {
   sharedWith: string[]
   canEdit: boolean
   canManageSharing: boolean
+  // The failures since the last success while the latest closed run failed; absent from an older control plane.
+  failing?: { streak: number; since: string; reason: string | null } | null
 }
 
 // PUT /crons/:id body (idempotent upsert keyed on the cron UUID).
@@ -927,6 +945,7 @@ export type CreateIntegrationInput =
     })
   | (CreateIntegrationBase & { platform: 'qq'; qq?: { appId: string; appSecret: string } })
   | (CreateIntegrationBase & { platform: 'wecom'; wecom?: { botId: string; secret: string } })
+  | (CreateIntegrationBase & { platform: 'mattermost'; mattermost?: { serverUrl: string; botToken: string } })
   | (CreateIntegrationBase & {
       platform: 'dingtalk'
       dingtalk?: { clientId: string; clientSecret: string; edition?: 'mainland' | 'international' }
@@ -963,7 +982,11 @@ export type CreateIntegrationInput =
   // WeChat installs only through the CP's QR login, so the console's one create shape is a reuse by bot id.
   | (CreateIntegrationBase & { platform: 'wechat'; botId: string })
   // Email takes only the address name; mail arrives through the relay, so its one transport is http.
-  | (CreateIntegrationBase & { platform: 'email'; transport: 'http'; email?: { name: string } })
+  | (CreateIntegrationBase & {
+      platform: 'email'
+      transport: 'http'
+      email?: { name: string } & Partial<EmailSettingsInput>
+    })
 
 export interface TelegramBotCheckDto {
   status: 'ready' | 'privacy_enabled' | 'invalid' | 'unreachable'
@@ -1092,6 +1115,7 @@ export interface IntegrationChannelDto {
   decisionBinding?: import('@agentconnect.md/protocol').ChannelDecisionBinding | null
   decision?: ChannelDecisionView | null
   sessionMode: ChannelSessionMode
+  blockedBotSenders?: string[] // platform bot ids whose posts activate no agent here
   agentId: string | null // effective shared-conversation owner; null before convergence / when not applicable
 }
 
@@ -1106,9 +1130,17 @@ export interface ChannelDecisionView {
 }
 
 /** One conversation PATCH: a By decision trigger always travels with its complete gate. */
-export type IntegrationChannelPatch =
+export type IntegrationChannelPatch = { blockedBotSenders?: string[] } & (
   | { trigger?: ChannelTrigger; decisionBinding?: never; sessionMode?: ChannelSessionMode; agentId?: string }
   | { trigger: 'decision'; decisionBinding: ChannelDecisionGate; sessionMode?: ChannelSessionMode; agentId?: string }
+)
+
+/** A bot seen posting in a conversation: its platform id, and the name and avatar the platform gave. */
+export interface ChannelBotSenderDto {
+  id: string
+  name: string | null
+  avatarUrl: string | null
+}
 
 // `/integrations` list/create row — control-plane metadata only, NEVER tokens.
 export interface IntegrationDto {
@@ -1396,6 +1428,8 @@ export interface DaemonViewDto {
   autoUpgrade?: boolean
   /** The daemon advertised auto-upgrade support; absent on an older CP ⇒ unsupported. */
   autoUpgradeSupported?: boolean
+  /** Why the daemon cannot upgrade itself; absent on an older CP or daemon ⇒ unknown. */
+  autoUpgradeBlocked?: string | null
   /** The most recent automatic upgrade; absent on an older CP ⇒ none. */
   lastAutoUpgrade?: DaemonAutoUpgradeResultDto | null
 }
@@ -1714,7 +1748,7 @@ async function authenticatedFetch(
   return retried
 }
 
-async function apiGet<T>(path: string, init?: Omit<RequestInit, 'headers'>): Promise<T> {
+export async function apiGet<T>(path: string, init?: Omit<RequestInit, 'headers'>): Promise<T> {
   const res = await authenticatedFetch(path, { cache: 'no-store', ...init })
   // Parse the denial body like the write helpers do: reads carry machine-readable
   // `code`s too (e.g. DAEMON_FEATURE_MISSING on a capability-gated route), and a
@@ -2410,6 +2444,7 @@ export function sessionFromDto(d: SessionDto): Session {
     ...(d.hookKind ? { hookKind: d.hookKind } : {}),
     // Absent on legacy/pre-feature rows — the views treat undefined as 'org'.
     ...(d.visibility != null ? { visibility: d.visibility } : {}),
+    ...(d.unread ? { unread: true as const } : {}),
     duration: PLACEHOLDER,
     tokens: fmtCountCompact(usage?.totalTokens),
     cost: fmtCost(usage?.costAmount, usage?.costCurrency),
@@ -2597,6 +2632,7 @@ export function daemonFromDto(
     sessionEpoch: d.sessionEpoch,
     autoUpgrade: d.autoUpgrade ?? false,
     autoUpgradeSupported: d.autoUpgradeSupported ?? false,
+    autoUpgradeBlocked: d.autoUpgradeBlocked ?? null,
     lastAutoUpgrade: d.lastAutoUpgrade ?? null,
     // Flag an available upgrade only when both versions parse and latest > running.
     upgradeAvailable: isUpgradeAvailable(d.agentVersion, d.latestVersion),
@@ -2630,6 +2666,8 @@ export function daemonFromDto(
     hostedSessions: d.hostedSessions ?? null,
     conns: String(d.maxAgents),
     uptime: fmtSeen(d.lastSeenAt),
+    lastSeenAt: d.lastSeenAt,
+    createdAtIso: d.createdAt,
     createdBy: d.createdBy ?? '', // creator userId; creatorLabel resolves it to a name / "You" at render
     createdAt: fmtDate(d.createdAt),
     lastModifiedBy: d.lastModifiedBy ?? '', // editor userId; creatorLabel resolves it to a name / "You" at render
@@ -2773,7 +2811,9 @@ export async function fetchConversations(
       : {}
     const identity = {
       ...(conversation.key !== null ? { conversationKey: conversation.key } : {}),
-      memberSessionIds
+      memberSessionIds,
+      // A conversation is unread while any member the caller has opened shows newer activity.
+      ...(members.some((member) => member.unread) ? { unread: true as const } : {})
     }
     if (memberSessionIds.length <= 1) return { ...rep, ...identity, ...purge }
     return {
@@ -2875,7 +2915,7 @@ export async function putSessionVisibility(
 }
 
 export type SessionAccessProvider =
-  'slack' | 'github' | 'gitlab' | 'feishu' | 'telegram' | 'discord' | 'googlechat' | 'msteams'
+  'slack' | 'github' | 'gitlab' | 'feishu' | 'telegram' | 'discord' | 'googlechat' | 'msteams' | 'mattermost'
 export type SessionProfileProvider =
   Exclude<SessionAccessProvider, 'googlechat' | 'msteams'> | 'lark' | 'google' | 'azuread'
 
@@ -2903,6 +2943,11 @@ export function putSessionExternalAccess(
   orgId?: string
 ): Promise<SessionExternalAccessDto> {
   return apiPut<SessionExternalAccessDto>(`${orgBase(orgId)}/session-access/${provider}`, { enabled })
+}
+
+/** Tells the CP the caller has these sessions open now; it stores ids and a timestamp, and skips ids it cannot resolve. */
+export function markSessionsRead(sessionIds: string[], orgId?: string): Promise<void> {
+  return apiPut<void>(`${orgBase(orgId)}/sessions/read-state`, { sessionIds: sessionIds.slice(0, 50) })
 }
 
 // One page of a session's transcript, proxied live from the daemon recorded on
@@ -3444,6 +3489,145 @@ export function fetchSessionSharedFile(sessionId: string, sha256: string, name: 
   return apiGet<SessionSharedFileDto>(
     `${orgBase()}/sessions/${encodeURIComponent(sessionId)}/shared-files/${encodeURIComponent(sha256)}?${q.toString()}`
   )
+}
+
+/** An artifact and its ready revisions; 404 when it is gone or the viewer is not in its audience (artifacts.md §6.3). */
+export function getArtifact(artifactId: string): Promise<ArtifactDto> {
+  return apiGet<ArtifactDto>(`${orgBase()}/artifacts/${encodeURIComponent(artifactId)}`)
+}
+
+/** One ready revision with its manifest. */
+export function getArtifactRevision(artifactId: string, revision: number): Promise<ArtifactRevisionDto> {
+  return apiGet<ArtifactRevisionDto>(`${orgBase()}/artifacts/${encodeURIComponent(artifactId)}/revisions/${revision}`)
+}
+
+/** One page of the artifacts a session published or updated; 404 when the session is not visible (artifacts.md §11.2). */
+export function listSessionArtifacts(
+  sessionId: string,
+  opts: { cursor?: string; limit?: number; orgId?: string } = {}
+): Promise<SessionArtifactPageDto> {
+  const q = new URLSearchParams()
+  if (opts.limit !== undefined) q.set('limit', String(opts.limit))
+  if (opts.cursor) q.set('cursor', opts.cursor)
+  const query = q.toString()
+  return apiGet<SessionArtifactPageDto>(
+    `${orgBase(opts.orgId)}/sessions/${encodeURIComponent(sessionId)}/artifacts${query ? `?${query}` : ''}`
+  )
+}
+
+/** One page of the organization's artifacts the caller can view, newest update first (artifacts.md §11.5). */
+export function listArtifacts(
+  filters: ArtifactListFilters,
+  opts: { cursor?: string; limit?: number; orgId?: string } = {}
+): Promise<OrgArtifactPageDto> {
+  const q = new URLSearchParams()
+  if (opts.limit !== undefined) q.set('limit', String(opts.limit))
+  if (opts.cursor) q.set('cursor', opts.cursor)
+  if (filters.scope) q.set('scope', filters.scope)
+  if (filters.agentId) q.set('agentId', filters.agentId)
+  if (filters.type) q.set('type', filters.type)
+  if (filters.publiclyShared) q.set('publiclyShared', 'true')
+  const query = q.toString()
+  return apiGet<OrgArtifactPageDto>(`${orgBase(opts.orgId)}/artifacts${query ? `?${query}` : ''}`)
+}
+
+/** Renames an artifact or moves its audience between `private` and `org`; 409 `ARTIFACT_AUDIENCE_FIXED` for any other audience. */
+export function updateArtifact(
+  artifactId: string,
+  input: { title?: string; audience?: 'private' | 'org' }
+): Promise<ArtifactDto> {
+  return apiPatch<ArtifactDto>(`${orgBase()}/artifacts/${encodeURIComponent(artifactId)}`, input)
+}
+
+/** Deletes an artifact with every revision and share at once; there is no undo. */
+export function deleteArtifact(artifactId: string): Promise<void> {
+  return apiDelete<void>(`${orgBase()}/artifacts/${encodeURIComponent(artifactId)}`)
+}
+
+/** Organization owners only: one page of the organization's active `public` shares, newest first. */
+export function listOrgArtifactShares(
+  opts: { cursor?: string; limit?: number; orgId?: string } = {}
+): Promise<OrgArtifactSharePageDto> {
+  const q = new URLSearchParams({ audience: 'public' })
+  if (opts.limit !== undefined) q.set('limit', String(opts.limit))
+  if (opts.cursor) q.set('cursor', opts.cursor)
+  return apiGet<OrgArtifactSharePageDto>(`${orgBase(opts.orgId)}/artifact-shares?${q.toString()}`)
+}
+
+/** A short-lived signed GET for one manifest file, signed as an `octet-stream` attachment so the console renders the bytes itself. */
+export function getArtifactFileUrl(artifactId: string, revision: number, path: string): Promise<ArtifactFileUrlDto> {
+  const q = new URLSearchParams({ path })
+  return apiGet<ArtifactFileUrlDto>(
+    `${orgBase()}/artifacts/${encodeURIComponent(artifactId)}/revisions/${revision}/file?${q.toString()}`
+  )
+}
+
+/** The artifact's links, live or off, then its live legacy ones (artifacts.md §8.3). */
+export async function listArtifactShares(artifactId: string): Promise<ArtifactShareDto[]> {
+  return (
+    await apiGet<{ shares: ArtifactShareDto[] }>(`${orgBase()}/artifacts/${encodeURIComponent(artifactId)}/shares`)
+  ).shares
+}
+
+/** Turns on or gets the artifact's `latest` link, or with `revision` that revision's link; 403 `ARTIFACT_SHARE_FORBIDDEN` when §6.3 refuses the audience. */
+export function createArtifactShare(
+  artifactId: string,
+  input: { revision?: number; audience: ArtifactShareAudience }
+): Promise<CreatedArtifactShareDto> {
+  return apiPost<CreatedArtifactShareDto>(`${orgBase()}/artifacts/${encodeURIComponent(artifactId)}/shares`, input)
+}
+
+/** Moves a live link between `public` and `org`; its address stays the same. */
+export function updateArtifactShare(
+  artifactId: string,
+  shareId: string,
+  audience: ArtifactShareAudience
+): Promise<ArtifactShareDto> {
+  return apiPatch<ArtifactShareDto>(
+    `${orgBase()}/artifacts/${encodeURIComponent(artifactId)}/shares/${encodeURIComponent(shareId)}`,
+    { audience }
+  )
+}
+
+/** Turns a link off; it answers "revoked" from the next read on, and sharing again brings the same address back. */
+export function revokeArtifactShare(artifactId: string, shareId: string): Promise<void> {
+  return apiDelete<void>(
+    `${orgBase()}/artifacts/${encodeURIComponent(artifactId)}/shares/${encodeURIComponent(shareId)}`
+  )
+}
+
+/** Gives a link a new address; the old one answers "revoked". 409 `ARTIFACT_SHARE_LEGACY` for a link made before D27. */
+export function resetArtifactShare(artifactId: string, shareId: string): Promise<ArtifactShareDto> {
+  return apiPost<ArtifactShareDto>(
+    `${orgBase()}/artifacts/${encodeURIComponent(artifactId)}/shares/${encodeURIComponent(shareId)}/reset`,
+    {}
+  )
+}
+
+// A signed-out visitor sends no bearer: the token helper would send them to sign-in before a `public` link could open.
+async function sharePost<T>(path: string, body: unknown): Promise<T> {
+  const init = { method: 'POST', body: JSON.stringify(body), cache: 'no-store' as const }
+  const headers = { 'content-type': 'application/json' }
+  const signedIn = !isAuthConfigured() || (await getUser()) !== null
+  const res = signedIn
+    ? await authenticatedFetch(path, init, headers)
+    : await fetch(`${cpBase()}${path}`, { ...init, headers })
+  if (!res.ok) throw await apiErrorFromResponse('POST', path, res)
+  return (await res.json()) as T
+}
+
+/** What a share link shows; the token travels in the body so it stays out of request URLs. */
+export function readSharedArtifact(token: string): Promise<SharedArtifactDto> {
+  return sharePost<SharedArtifactDto>('/artifact-shares/read', { token })
+}
+
+/** A signed GET for one file of the revision the page read; 409 `ARTIFACT_SHARE_REVISION_CHANGED` once a `latest` link moved on. */
+export function getSharedArtifactFileUrl(token: string, path: string, revision?: number): Promise<ArtifactFileUrlDto> {
+  return sharePost<ArtifactFileUrlDto>('/artifact-shares/file', {
+    token,
+    path,
+    ...(revision === undefined ? {} : { revision })
+  })
 }
 
 /** Resolve a shared image's cached original for this viewer: its current state and, when ready, a fresh temporary GET. */
@@ -4487,6 +4671,24 @@ export async function fetchUsage(range: UsageRange, orgId?: string, source?: Usa
   const { from, to } = usageWindow(range)
   const query = new URLSearchParams({ from, to, tz: String(tz), ...(source ? { source } : {}) })
   return apiGet<UsageDto>(`${orgBase(orgId)}/usage?${query.toString()}`)
+}
+
+/** Sessions the org started this UTC month, against its session policy's limit. */
+export interface SessionMonthUsageDto {
+  used: number
+  /** Null without a limit or without a policy. */
+  limit: number | null
+  policyRevision: number | null
+  /** Whether a new session past `limit` is refused now; absent from an older Control Plane. */
+  enforcing?: boolean
+  monthStart: string
+  /** The start of the next UTC month. */
+  resetsAt: string
+  asOf: string
+}
+
+export async function fetchSessionMonthUsage(orgId?: string): Promise<SessionMonthUsageDto> {
+  return apiGet<SessionMonthUsageDto>(`${orgBase(orgId)}/usage/sessions`)
 }
 
 // Edit an agent's spec (PATCH /agents/:id). The CP persists it and hot-syncs the
@@ -5721,6 +5923,17 @@ export async function updateIntegrationChannel(
   )
 }
 
+/** The other bots seen posting in a conversation, newest first. */
+export async function listChannelBotSenders(
+  integrationId: string,
+  channelId: string,
+  orgId?: string
+): Promise<ChannelBotSenderDto[]> {
+  return apiGet<ChannelBotSenderDto[]>(
+    `${orgBase(orgId)}/integrations/${encodeURIComponent(integrationId)}/channels/${encodeURIComponent(channelId)}/bot-senders`
+  )
+}
+
 /** Forget a conversation row (DELETE …/channels/:channelId). Cleanup only — the bot
  *  is not touched on the platform, and the row returns on the next authoritative
  *  listing if it is still a member there. */
@@ -5945,6 +6158,11 @@ export function confirmGoogleChatRecovery(orgId: string, ticket: string) {
 // The active org's members for the Settings page (GET /members).
 export async function fetchMembers(orgId?: string): Promise<MemberDto[]> {
   return apiGet<MemberDto[]>(`${orgBase(orgId)}/members`)
+}
+
+// The org's service accounts in member shape, for naming one in a Selected audience.
+export async function fetchServiceAccountMembers(orgId?: string): Promise<MemberDto[]> {
+  return apiGet<MemberDto[]>(`${orgBase(orgId)}/members/service-accounts`)
 }
 
 // Change one member's role (PATCH /members/:id, owner-only). Multiple owners are
@@ -6503,6 +6721,19 @@ export async function deleteOrg(orgId: string): Promise<void> {
   await apiDelete<void>(`/orgs/${encodeURIComponent(orgId)}`)
 }
 
+// The organizations a refused account deletion names: the caller is the only owner of each.
+export const ACCOUNT_OWNS_ORGANIZATIONS = 'ACCOUNT_OWNS_ORGANIZATIONS'
+export interface SoleOwnedOrgDto {
+  id: string
+  slug: string
+  name: string | null
+}
+
+// Delete the caller's account (DELETE /me): leaves every org, then removes the sign-in identity.
+export async function deleteMyAccount(): Promise<void> {
+  await apiDelete<void>('/me')
+}
+
 // ── bots ──────────────────────────────────────────────────────────────────────
 // The durable bot identities (freed + in-use) — the Add-integration picker and
 // the Settings "Bots" card both read this roster.
@@ -6748,6 +6979,91 @@ export async function disconnectMcpProviderOauth(id: string): Promise<void> {
 // from the content PATCH; gated server-side by canManageSharing.
 export async function updateMcpProviderSharing(id: string, body: SharingInput): Promise<McpProviderDto> {
   return apiPut<McpProviderDto>(`${orgBase()}/mcp-providers/${encodeURIComponent(id)}/sharing`, body)
+}
+
+// ── per-agent MCP tool permissions (mcp-tool-permissions.md §3, §10) ─────────
+export type McpToolDecision = 'allow' | 'approval' | 'ask' | 'block'
+export type McpToolGroup = 'readOnly' | 'write' | 'other'
+export type McpToolGroupDecisions = Record<McpToolGroup, McpToolDecision>
+
+/** One agent's saved policy for one provider; no policy means Full access. */
+export interface AgentMcpToolPolicyDto {
+  providerId: string
+  providerName: string
+  groups: McpToolGroupDecisions
+  overrides: Record<string, McpToolDecision>
+  /** The decision table expanded at save time; every other name is blocked. */
+  allowTools: string[]
+  approvalTools: string[]
+  askTools: string[]
+  catalogFetchedAt: string | null
+  updatedBy: string | null
+  updatedAt: string
+  /** What a re-save would change against the current catalog; null without a catalog snapshot. */
+  drift: { newTools: string[]; changedTools: string[]; missingTools: string[] } | null
+}
+
+export interface AgentMcpToolPoliciesDto {
+  policies: AgentMcpToolPolicyDto[]
+  compatibility: {
+    /** Daemon ids serving the agent that cannot attach a restricted provider. */
+    daemonsWithoutAgentDefinitions: string[]
+    /** Connected relays that refuse a restricted agent's calls. */
+    relaysWithoutToolPolicies: number
+    /** Daemon ids serving the agent that refuse approval-gated tools; absent from an older CP. */
+    daemonsWithoutApprovals?: string[]
+    /** Connected relays that refuse approval-gated calls; absent from an older CP. */
+    relaysWithoutApprovals?: number
+  }
+}
+
+export interface McpCatalogToolDto {
+  name: string
+  title?: string
+  description?: string
+  readOnlyHint?: boolean
+  destructiveHint?: boolean
+  idempotentHint?: boolean
+  openWorldHint?: boolean
+  interactive: boolean
+  group: McpToolGroup
+}
+
+export interface McpToolCatalogDto {
+  tools: McpCatalogToolDto[]
+  groups: Record<McpToolGroup, number>
+  /** Null until a fetch succeeds; a later failure keeps the previous tools. */
+  fetchedAt: string | null
+  /** The last fetch's closed failure code, e.g. `unreachable` or `relay_unavailable`. */
+  failure: string | null
+}
+
+const agentToolPolicyPath = (agentId: string) => `${orgBase()}/agents/${encodeURIComponent(agentId)}/mcp-tool-policies`
+
+export async function fetchAgentMcpToolPolicies(agentId: string): Promise<AgentMcpToolPoliciesDto> {
+  return apiGet<AgentMcpToolPoliciesDto>(agentToolPolicyPath(agentId))
+}
+
+export async function saveAgentMcpToolPolicy(
+  agentId: string,
+  providerId: string,
+  body: { groups: McpToolGroupDecisions; overrides: Record<string, McpToolDecision> }
+): Promise<AgentMcpToolPolicyDto> {
+  return apiPut<AgentMcpToolPolicyDto>(`${agentToolPolicyPath(agentId)}/${encodeURIComponent(providerId)}`, body)
+}
+
+// Back to Full access: the agent falls back to the provider's shared definition.
+export async function deleteAgentMcpToolPolicy(agentId: string, providerId: string): Promise<void> {
+  await apiDelete<void>(`${agentToolPolicyPath(agentId)}/${encodeURIComponent(providerId)}`)
+}
+
+export async function fetchMcpToolCatalog(providerId: string): Promise<McpToolCatalogDto> {
+  return apiGet<McpToolCatalogDto>(`${orgBase()}/mcp-providers/${encodeURIComponent(providerId)}/tools`)
+}
+
+// Asks a relay to list the provider's tools now; the CP waits up to 15 s.
+export async function refreshMcpToolCatalog(providerId: string): Promise<McpToolCatalogDto> {
+  return apiPost<McpToolCatalogDto>(`${orgBase()}/mcp-providers/${encodeURIComponent(providerId)}/tools/refresh`, {})
 }
 
 // ── shared-skills sources (docs/designs/shared-skills.md) ────────────────────
@@ -8440,7 +8756,7 @@ export async function deleteCron(id: string): Promise<void> {
 export interface CronRunDto {
   id: string
   startedAt: string // ISO-8601
-  status: 'running' | 'success' | 'failed'
+  status: 'running' | 'success' | 'failed' | 'skipped'
   durationMs: number | null
   sessionId: string | null // ACP session id — deep-links to the session page
   reason: string | null // short failure text
@@ -9028,6 +9344,11 @@ export async function settleCapabilityRequest(
   saved?: { cronId: string }
 ): Promise<CapabilityRequestDto> {
   return apiPost<CapabilityRequestDto>(`${capabilityRequestPath(id, orgId)}/settle`, saved ?? {})
+}
+
+/** Asks the server to look again: an open request whose change is already in place completes, anything else comes back as it is. */
+export async function recheckCapabilityRequest(id: string, orgId?: string): Promise<CapabilityRequestDto> {
+  return apiPost<CapabilityRequestDto>(`${capabilityRequestPath(id, orgId)}/recheck`, {})
 }
 
 export async function declineCapabilityRequest(

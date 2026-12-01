@@ -63,10 +63,13 @@ import {
   type PlacementTarget
 } from '../domain/placement.js'
 import { PLACEMENT_ONLY, type PlacementResolver } from './placementResolver.js'
+import { withRestrictedMcpServers } from '../domain/daemon-features.js'
 import { convergeAgentRouting } from './agentRouting.js'
 import { cronToUpsert, integrationToSpec, httpIntegrationToSpec, type ChatAuthoritySource } from './placement.js'
 import {
+  MCP_DEFS_ANY_PEER,
   mcpDefsForAgents,
+  mcpDefsForPeer,
   memoryDefsForAgents,
   type McpDefinitionDeps,
   type MemoryDefinitionDeps
@@ -185,6 +188,8 @@ interface MoveBundle extends Pick<DutyAgentBundle, 'mcpServers' | 'memoryConnect
   computers: string[]
   /** The agent's own GitHub App bot, pinned so activation ships what a later upsert at this revision would. */
   gitCommitIdentity?: GitCommitIdentity
+  /** The MCP providers the agent is restricted on, pinned so an older target never attaches their shared definition. */
+  mcpRestricted: string[]
 }
 
 interface ActivationSnapshot {
@@ -897,8 +902,8 @@ export class AgentMoveService {
   }
 
   /** The complete installable definition for an agent whose duty/fetch caller has already authorized its holder. */
-  async bundleFor(agent: AgentRecord): Promise<DutyAgentBundle> {
-    const snapshot = await this.snapshot(agent)
+  async bundleFor(agent: AgentRecord, peerFeatures?: readonly string[]): Promise<DutyAgentBundle> {
+    const snapshot = await this.snapshot(agent, peerFeatures)
     return {
       ...this.activationDefinition(agent, snapshot),
       mcpServers: snapshot.mcpServers,
@@ -907,12 +912,14 @@ export class AgentMoveService {
   }
 
   private async registryDefinitions(
-    agent: AgentRecord
+    agent: AgentRecord,
+    peerFeatures: readonly string[] | undefined
   ): Promise<Pick<DutyAgentBundle, 'mcpServers' | 'memoryConnections'>> {
     const log = { warn: (obj: object, msg: string) => this.deps.log?.warn(obj, msg) }
     try {
       const [mcpServers, memoryConnections] = await Promise.all([
-        mcpDefsForAgents([agent], this.deps.mcp, log, { agentId: agent.id }),
+        // Projected for the receiving daemon, whose features pick each agent grant; each send still narrows it.
+        mcpDefsForAgents([agent], this.deps.mcp, peerFeatures, log, { agentId: agent.id }),
         memoryDefsForAgents([agent], this.deps.memory, log, { agentId: agent.id })
       ])
       return { mcpServers, memoryConnections }
@@ -922,8 +929,11 @@ export class AgentMoveService {
     }
   }
 
-  /** Read every placement-dependent wire definition. */
-  private async snapshot(agent: AgentRecord): Promise<MoveBundle> {
+  /** Read every placement-dependent wire definition, projecting MCP grants for `peerFeatures` (any peer when no daemon receives it). */
+  private async snapshot(
+    agent: AgentRecord,
+    peerFeatures: readonly string[] | undefined = MCP_DEFS_ANY_PEER
+  ): Promise<MoveBundle> {
     const [
       integrations,
       cronRows,
@@ -938,6 +948,7 @@ export class AgentMoveService {
       apiGates,
       computers,
       gitCommitIdentity,
+      mcpRestricted,
       registries
     ] = await Promise.all([
       this.deps.integrations.listForAgent(agent.id),
@@ -953,7 +964,8 @@ export class AgentMoveService {
       this.deps.specs.apiGatesOf(agent),
       this.deps.specs.computersOf(agent),
       this.deps.specs.gitCommitIdentityOf(agent),
-      this.registryDefinitions(agent)
+      this.deps.specs.mcpRestrictedOf(agent),
+      this.registryDefinitions(agent, peerFeatures)
     ])
     const specs = await Promise.all(
       integrations.map(async (integration) => {
@@ -1013,6 +1025,7 @@ export class AgentMoveService {
       apiGates,
       computers,
       ...(gitCommitIdentity ? { gitCommitIdentity } : {}),
+      mcpRestricted,
       ...registries
     }
   }
@@ -1023,24 +1036,27 @@ export class AgentMoveService {
       // project() (not assemble()): the snapshot pinned the secrets, skills, and
       // resolved organization environment into the bundle so the activation
       // fingerprint compares stable inputs.
-      spec: {
-        ...this.deps.specs.project(
-          agent,
-          bundle.secrets,
-          bundle.skills,
-          bundle.managedSkills,
-          bundle.organizationEnvironment,
-          bundle.additionalRepos,
-          bundle.gitlabHook,
-          false,
-          bundle.hookRoutings,
-          bundle.additionalInstallations,
-          bundle.apiGates,
-          bundle.computers,
-          bundle.gitCommitIdentity
-        ),
-        liveSecrets: bundle.liveSecrets
-      },
+      spec: withRestrictedMcpServers(
+        {
+          ...this.deps.specs.project(
+            agent,
+            bundle.secrets,
+            bundle.skills,
+            bundle.managedSkills,
+            bundle.organizationEnvironment,
+            bundle.additionalRepos,
+            bundle.gitlabHook,
+            false,
+            bundle.hookRoutings,
+            bundle.additionalInstallations,
+            bundle.apiGates,
+            bundle.computers,
+            bundle.gitCommitIdentity
+          ),
+          liveSecrets: bundle.liveSecrets
+        },
+        bundle.mcpRestricted
+      ),
       integrations: bundle.integrations.map(({ spec }) => spec),
       crons: bundle.crons
     }
@@ -1053,13 +1069,14 @@ export class AgentMoveService {
     if (!agent || !(await (this.deps.placement ?? PLACEMENT_ONLY).mayAct(agent, targetDaemonId))) {
       return this.failClosedOwnership(agentId, targetDaemonId, orgId)
     }
-    const bundle = await this.snapshot(agent)
+    const bundle = await this.snapshot(agent, this.deps.control.daemonFeatures(targetDaemonId))
     requireExternalMemoryDefinition(agent, bundle)
     return {
       agent,
       bundle,
       fingerprint: JSON.stringify({
         ...this.activationDefinition(agent, bundle),
+        mcpRestricted: bundle.mcpRestricted,
         mcpServers: bundle.mcpServers,
         memoryConnections: bundle.memoryConnections
       })
@@ -1198,7 +1215,8 @@ export class AgentMoveService {
       return this.failClosedOwnership(agent.id, daemonId, agent.orgId)
     }
     try {
-      for (const spec of bundle.mcpServers) await this.deps.control.mcpServerUpsert(daemonId, spec)
+      for (const spec of mcpDefsForPeer(bundle.mcpServers, this.deps.control.daemonFeatures(daemonId)))
+        await this.deps.control.mcpServerUpsert(daemonId, spec)
       for (const spec of bundle.memoryConnections) await this.deps.control.memoryConnectionUpsert(daemonId, spec)
     } catch {
       // A failed send may contain the raw secret or grant in its exception; report only the operation.

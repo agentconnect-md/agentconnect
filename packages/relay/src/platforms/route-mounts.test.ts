@@ -24,23 +24,28 @@
  */
 import { describe, it, expect, vi } from 'vitest'
 import Fastify, { type FastifyInstance } from 'fastify'
+import { MATTERMOST_ACTION_PATH } from '@agentconnect.md/protocol'
+import { systemClock } from '@agentconnect.md/connection'
+import { buildRelayServer } from '../server.js'
+import { registerMattermostActionIngress } from './mattermost/action-ingress.js'
 import { relayIngressPlugins } from './registry.js'
 import type { RelayIngressRouteDeps } from './contract.js'
 
 /** TODAY'S TABLE — the routes `index.ts` registered when it named the two
  *  register functions itself. `HEAD` (Fastify's automatic twin of every GET) is
- *  omitted; there are no GETs on this seam. */
+ *  omitted. */
 const EXPECTED_MOUNTS: Record<string, string[]> = {
   slack: ['POST /slack/events', 'POST /slack/interactions'],
   feishu: ['POST /feishu/events'],
   // One static, shared URL — a Linear app configures exactly one webhook endpoint.
   linear: ['POST /linear/events'],
   // The HTTPS endpoint the Setup Server tells the operator to enter in the Chat app configuration.
-  googlechat: ['POST /googlechat/events'],
+  // …and the ticketed attachment download a daemon of the deployment app's row reads from.
+  googlechat: ['POST /googlechat/events', 'GET /googlechat/media/*'],
   // The messaging endpoint the admin enters in the Teams bot registration.
   msteams: ['POST /msteams/messages'],
   // The inbound URL the Setup Server tells the operator to configure the ingress Worker with.
-  email: ['POST /email/inbound']
+  email: ['POST /email/inbound', 'POST /email/send/*']
 }
 
 const routeDeps = (): RelayIngressRouteDeps => ({
@@ -88,6 +93,39 @@ describe('relay platform route mounts', () => {
         await routesOf((app) => plugin.installRoutes(app, routeDeps())),
         `'${plugin.platformId}' registered no routes`
       ).not.toHaveLength(0)
+    }
+  })
+
+  it('mounts POST /mattermost/actions alongside the plugin registry on the Relay server', async () => {
+    const mmDeps = {
+      masterSecret: () => 'test-secret',
+      getDaemon: () => undefined,
+      daemonForAgent: () => undefined,
+      orgForAgent: () => undefined,
+      clock: systemClock,
+      log: { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() }
+    }
+    expect(await routesOf((app) => registerMattermostActionIngress(app, mmDeps))).toEqual([
+      `POST ${MATTERMOST_ACTION_PATH}`
+    ])
+
+    const server = buildRelayServer({ isReady: () => true, relayId: () => 'relay-1' }, { logger: false })
+    const mounted: string[] = []
+    server.addHook('onRoute', (route) => {
+      const methods = Array.isArray(route.method) ? route.method : [route.method]
+      for (const method of methods) if (method !== 'HEAD') mounted.push(`${method} ${route.url}`)
+    })
+    for (const plugin of relayIngressPlugins) plugin.installRoutes(server, routeDeps())
+    registerMattermostActionIngress(server, mmDeps)
+    await server.ready()
+    try {
+      expect(mounted.sort()).toEqual(
+        [...Object.values(EXPECTED_MOUNTS).flat(), `POST ${MATTERMOST_ACTION_PATH}`].sort()
+      )
+      const res = await server.inject({ method: 'POST', url: MATTERMOST_ACTION_PATH, payload: {} })
+      expect(res.statusCode).not.toBe(404)
+    } finally {
+      await server.close()
     }
   })
 })

@@ -21,7 +21,14 @@ import {
   type McpTransportCapabilities
 } from '@agentconnect.md/protocol'
 import type { RuntimeDef } from '../config/config-schema.js'
-import type { ClaudeAutoModeRules } from './claude-auto-mode.js'
+import { antigravityMcpFallback } from '../runtime-defs/antigravity-runtime.js'
+import { AntigravityHistoryError, importAntigravityHistory } from '../runtime-defs/antigravity-history.js'
+import {
+  anchorRepositoryRules,
+  claudeAbsolutePathPattern,
+  type ClaudePermissionRules,
+  type ClaudeRepositoryRules
+} from './claude-auto-mode.js'
 import {
   augmentClaudeEfforts,
   claudeInnerSandboxSettings,
@@ -45,6 +52,7 @@ import {
   type AcpSandboxLaunch,
   type SpawnDriver,
   type CodehostSpawn,
+  type McpGrantSpawn,
   type ProviderSpawn,
   type SpawnFile,
   type SpawnedRuntime
@@ -406,7 +414,8 @@ export { ULTRACODE_EFFORT }
  *    effort "ultracode" additionally carries the session-scoped flags the effort
  *    select can't reach. The adapter's CLAUDE_MODEL_CONFIG fallback is preserved in
  *    the protected settings because supplying `options.settings` replaces it. The
- *    repository's `autoMode` rules ride the same tier, the only one the classifier reads.
+ *    repository's `autoMode` and `permissions` lists ride the same tier: the classifier
+ *    reads no other, and Claude ignores a checkout's own permissions until it is trusted.
  *  - `options.sandbox` (only when the ACP runtime already has an outer
  *    AgentConnect sandbox): enables Claude's native Bash sandbox fail-closed and
  *    denies its sandboxed commands the provider credentials the parent can read.
@@ -450,12 +459,12 @@ export interface AcpToolSandbox {
 interface ClaudeSessionSettings {
   env?: ClaudeProtectedSettings['env']
   plansDirectory?: string
-  permissions?: { deny: string[] }
+  permissions?: ClaudePermissionRules
   modelOverrides?: unknown
   availableModels?: unknown
   ultracode?: true
   enableWorkflows?: true
-  autoMode?: ClaudeAutoModeRules
+  autoMode?: ClaudeRepositoryRules['autoMode']
 }
 
 export function claudeSessionMeta(
@@ -470,7 +479,8 @@ export function claudeSessionMeta(
   sharedWriteRoots: readonly string[] = [],
   readOnlyStateRoots: readonly string[] = [],
   model?: string,
-  autoMode?: ClaudeAutoModeRules
+  repository?: ClaudeRepositoryRules,
+  mcpRules?: ClaudePermissionRules
 ):
   | {
       claudeCode: {
@@ -493,19 +503,30 @@ export function claudeSessionMeta(
   // Claude uses gitignore patterns with // for absolute paths; cover the root and its descendants.
   const rules = (roots: readonly string[] | undefined, tools: readonly string[]): string[] =>
     [...new Set(roots)].flatMap((root) => {
-      const pattern = `/${root.replace(/\/+$/, '').replace(/[\\*?[\] ]/g, (char) => `\\${char}`)}`
+      const pattern = claudeAbsolutePathPattern(root)
       return tools.flatMap((tool) => [`${tool}(${pattern})`, `${tool}(${pattern}/**)`])
     })
   // Credentials are neither read nor changed; the runtime's own state is read back (its saved tool results, its
   // synced skills) but never changed, so the model cannot plant settings or hooks the trusted parent would load.
   const deny = [...rules(protectedCredentialRoots, ['Read', 'Edit']), ...rules(readOnlyStateRoots, ['Edit'])]
+  // Claude ignores a checkout's own permission lists until someone trusts the folder, so the repository's ride here too.
+  const permissions: ClaudePermissionRules = {
+    ...repository?.permissions,
+    ...(deny.length > 0 ? { deny: [...deny, ...(repository?.permissions?.deny ?? [])] } : {})
+  }
+  // Restricted MCP tools' rules join the lists; Claude weighs deny over ask over allow, whichever list a rule came from.
+  for (const list of ['allow', 'ask', 'deny'] as const) {
+    const rules = mcpRules?.[list] ?? []
+    if (rules.length > 0) permissions[list] = [...(permissions[list] ?? []), ...rules]
+  }
   const settings: ClaudeSessionSettings = {
     ...(protectedSettings ?? {}),
+    ...(Object.keys(permissions).length > 0 ? { permissions } : {}),
     // Claude requires custom plans inside the workspace; its default HOME/.claude/plans is protected above.
-    ...(deny.length > 0 ? { permissions: { deny }, plansDirectory: './.claude/plans' } : {}),
+    ...(deny.length > 0 ? { plansDirectory: './.claude/plans' } : {}),
     ...(ultracode ? { ultracode: true, enableWorkflows: true } : {}),
     // The classifier reads its rules from this flag tier and never from the workspace's own settings files.
-    ...(autoMode ? { autoMode } : {})
+    ...(repository?.autoMode ? { autoMode: repository.autoMode } : {})
   }
   return {
     claudeCode: {
@@ -525,7 +546,7 @@ export function claudeSessionMeta(
               )
             }
           : {}),
-        ...(protectedSettings || ultracode || deny.length > 0 || autoMode ? { settings } : {})
+        ...(Object.keys(settings).length > 0 ? { settings } : {})
       },
       emitRawSDKMessages: SDK_LIFECYCLE_FILTERS
     },
@@ -630,6 +651,8 @@ export class AcpHost {
   // mid-session `set_config_option` (e.g. setSessionModel) can plan against the
   // current options without a round-trip. Updated on new/load and each set.
   private sessionConfigs = new Map<string, SessionConfigOption[] | null | undefined>()
+  // A mode the runtime reported changing on its own (`current_mode_update`), newer than the cached options.
+  private reportedModes = new Map<string, string>()
   // ACP protocol version the agent negotiated at initialize (it echoes the version
   // we requested if supported, else downgrades to its own latest). Read via
   // acpProtocolVersion(); undefined until start() completes the handshake.
@@ -638,6 +661,7 @@ export class AcpHost {
   // baseline and always accepted). null until the handshake completes; the
   // unstable `acp` transport flag is deliberately ignored. Read via mcpCapabilities().
   private mcpCaps: McpTransportCapabilities | null = null
+  private importLegacyHistory?: (id: string) => Promise<boolean>
   private agentAuthMethods: AuthMethod[] = []
   private canUseCustomInstructions = false
   private canUseCodexSessionProfiles = false
@@ -711,6 +735,8 @@ export class AcpHost {
       codehost?: CodehostSpawn
       /** The provider-key env a shim driver swaps in once its shim serves `provider`. */
       provider?: ProviderSpawn
+      /** The relay route a shim driver applies once its shim serves `mcp-grant`, and reports. */
+      mcpGrant?: McpGrantSpawn
       /** Disposable compatibility probes suppress raw child stderr so a harness
        * cannot print credential material or host paths outside our sanitizer. */
       suppressChildStderr?: boolean
@@ -729,8 +755,10 @@ export class AcpHost {
       /** Native tool policy applied inside either an SRT wrapper or a VM. */
       toolSandbox?: AcpToolSandbox
       codexSessionPermissionProfiles?: (directories: readonly string[]) => Promise<Record<string, unknown> | undefined>
-      /** The auto mode rules the repository checked out at a session's cwd grants it; Claude runtimes only. */
-      claudeAutoModeRules?: (cwd: string) => Promise<ClaudeAutoModeRules | undefined>
+      /** The rules the repository checked out at a session's cwd grants it; Claude runtimes only. */
+      claudeRepositoryRules?: (cwd: string) => Promise<ClaudeRepositoryRules | undefined>
+      /** The rules restricted MCP tools add for the mode a new session starts in (mcp-tool-permissions.md §7.3); Claude runtimes only. */
+      claudeMcpRules?: (mode: string | undefined) => ClaudePermissionRules | undefined
       /** Called once when the owned adapter process reaches terminal exit. The
        *  delegated host manager uses this to tear down its fenced cell. */
       onTerminal?: () => void
@@ -832,6 +860,7 @@ export class AcpHost {
       ...(this.opts.clearDirs?.length ? { clearDirs: this.opts.clearDirs } : {}),
       ...(this.opts.codehost ? { codehost: this.opts.codehost } : {}),
       ...(this.opts.provider ? { provider: this.opts.provider } : {}),
+      ...(this.opts.mcpGrant ? { mcpGrant: this.opts.mcpGrant } : {}),
       ...(this.opts.suppressChildStderr !== undefined ? { suppressChildStderr: this.opts.suppressChildStderr } : {}),
       ...(this.opts.sandbox ? { sandbox: this.opts.sandbox } : {}),
       ...(this.opts.hostKey ? { hostKey: this.opts.hostKey } : {})
@@ -857,6 +886,7 @@ export class AcpHost {
         // Drop historical conversation/tool chunks replayed by session/load, but
         // keep metadata such as restored titles and usage snapshots.
         if (self.loadingSessions.has(ctx.params.sessionId) && !shouldForwardUpdateDuringLoad(ctx.params.update)) return
+        self.noteModeUpdate(ctx.params.sessionId, ctx.params.update)
         self.opts.onUpdate(ctx.params.sessionId, ctx.params.update)
       })
       .onRequest(methods.client.session.requestPermission, async (ctx) => {
@@ -966,6 +996,24 @@ export class AcpHost {
       }
     })
     this.negotiatedProtocolVersion = init.protocolVersion
+    if (
+      this.opts.runtimeId === 'antigravity-acp' &&
+      init.agentInfo?.name === 'Antigravity ACP Server' &&
+      /(?:^|[\\/])agy(?:\.exe)?$/i.test(this.runtime.command) &&
+      this.runtime.args.length === 1 &&
+      this.runtime.args[0] === 'acp' &&
+      !env.ANTIGRAVITY_GEMINI_DIR &&
+      !env.ANTIGRAVITY_APP_DATA_DIR
+    ) {
+      this.importLegacyHistory = (id) =>
+        importAntigravityHistory(
+          driver,
+          { env: env as Record<string, string>, hostKey: this.opts.hostKey, sandbox: this.opts.sandbox },
+          id
+        )
+    } else {
+      this.importLegacyHistory = undefined
+    }
     this.agentAuthMethods = init.authMethods ?? []
     this.canLoad = init.agentCapabilities?.loadSession ?? false
     this.canUseAdditionalDirectories = init.agentCapabilities?.sessionCapabilities?.additionalDirectories != null
@@ -976,7 +1024,8 @@ export class AcpHost {
     this.canClose = init.agentCapabilities?.sessionCapabilities?.close != null
     this.promptCaps = init.agentCapabilities?.promptCapabilities ?? {}
     this.canSteer = steeringSupported(init._meta)
-    const mcp = init.agentCapabilities?.mcpCapabilities
+    const mcp =
+      init.agentCapabilities?.mcpCapabilities ?? antigravityMcpFallback(this.opts.runtimeId, init.agentInfo?.name)
     this.mcpCaps = {
       http: mcp?.http ?? false,
       sse: mcp?.sse ?? false
@@ -1012,10 +1061,8 @@ export class AcpHost {
     extraDisallowedTools: readonly string[] = [],
     directories: readonly string[] = []
   ) {
-    const autoMode =
-      this.isClaudeRuntime() && directories[0] !== undefined
-        ? await this.opts.claudeAutoModeRules?.(directories[0])
-        : undefined
+    const cwd = this.isClaudeRuntime() ? directories[0] : undefined
+    const rules = cwd === undefined ? undefined : await this.opts.claudeRepositoryRules?.(cwd)
     const claudeMeta = claudeSessionMeta(
       effortOverride ?? this.opts.configPrefs?.reasoningEffort,
       this.isClaudeRuntime(),
@@ -1028,7 +1075,8 @@ export class AcpHost {
       this.opts.toolSandbox?.sharedWriteRoots,
       this.opts.toolSandbox?.readOnlyStateRoots,
       this.opts.configPrefs?.model,
-      autoMode
+      rules && cwd !== undefined ? anchorRepositoryRules(rules, cwd) : undefined,
+      this.isClaudeRuntime() ? this.opts.claudeMcpRules?.(this.opts.configPrefs?.permissionMode) : undefined
     )
     const meta =
       claudeMeta ?? (this.canUseCustomInstructions ? customInstructionsMeta(systemPrompt, systemAppend) : undefined)
@@ -1076,6 +1124,7 @@ export class AcpHost {
       const configOptions = await this.applySessionConfig(res.sessionId, res.configOptions)
       this.refreshOptionCaches(configOptions)
       this.sessionConfigs.set(res.sessionId, configOptions)
+      this.reportedModes.delete(res.sessionId)
     } catch (err) {
       this.discardSession(res.sessionId)
       throw err
@@ -1140,6 +1189,20 @@ export class AcpHost {
     return this.lastEffortOptions
   }
 
+  /** The mode one live session is in now: a change the runtime reported, else the last reconciled selection. */
+  sessionPermissionMode(sessionId: string): string | undefined {
+    return this.reportedModes.get(sessionId) ?? permissionModeOptionsFrom(this.sessionConfigs.get(sessionId))?.current
+  }
+
+  /** Follow a runtime's own mode changes, which the cached options would otherwise miss. */
+  private noteModeUpdate(sessionId: string, update: SessionUpdate): void {
+    if (update.sessionUpdate === 'current_mode_update') this.reportedModes.set(sessionId, update.currentModeId)
+    else if (update.sessionUpdate === 'config_option_update') {
+      this.sessionConfigs.set(sessionId, update.configOptions)
+      this.reportedModes.delete(sessionId)
+    }
+  }
+
   /** The permission/approval mode selector for one live session, or the most recently
    *  reconciled selector when no session is supplied. */
   permissionModeOptions(sessionId?: string): PermissionModeOptions | null {
@@ -1192,6 +1255,7 @@ export class AcpHost {
     const options = await this.selectSessionConfig(sessionId, this.sessionConfigs.get(sessionId), category, value)
     if (!options) return false
     this.sessionConfigs.set(sessionId, options)
+    this.reportedModes.delete(sessionId)
     this.refreshOptionCaches(options)
     return true
   }
@@ -1290,6 +1354,7 @@ export class AcpHost {
     this.live.delete(sessionId)
     this.loadingSessions.delete(sessionId)
     this.sessionConfigs.delete(sessionId)
+    this.reportedModes.delete(sessionId)
     this.toolContexts.delete(sessionId)
   }
 
@@ -1329,12 +1394,18 @@ export class AcpHost {
         [cwd, ...additionalDirectories]
       )
       const activeAdditionalDirectories = this.canUseAdditionalDirectories ? additionalDirectories : []
+      // Native agy accepts an unknown ID at load and only reports the missing history on the next prompt.
+      const hasLegacyHistory = await this.importLegacyHistory?.(sessionId)
       const res = await this.conn!.agent.request(methods.agent.session.load, {
         sessionId,
         cwd,
         ...(activeAdditionalDirectories.length > 0 ? { additionalDirectories: activeAdditionalDirectories } : {}),
         mcpServers: this.clampSessionMcpServers(mcpServers),
         ...(_meta ? { _meta } : {})
+      }).catch((cause: unknown) => {
+        if (hasLegacyHistory)
+          throw new AntigravityHistoryError('The saved Antigravity session could not be resumed.', { cause })
+        throw cause
       })
       this.live.set(sessionId, cwd)
       // Re-apply config prefs: ACP sessions restore their own last model/effort,
@@ -1345,6 +1416,7 @@ export class AcpHost {
       // null if this process never created one). Mirrors newSession().
       this.refreshOptionCaches(configOptions)
       this.sessionConfigs.set(sessionId, configOptions)
+      this.reportedModes.delete(sessionId)
       this.opts.log?.info(`acp: resumed session ${sessionId} via session/load`)
     } catch (err) {
       this.discardSession(sessionId)
@@ -1418,6 +1490,7 @@ export class AcpHost {
   discardSession(sessionId: string): void {
     this.live.delete(sessionId)
     this.sessionConfigs.delete(sessionId)
+    this.reportedModes.delete(sessionId)
     this.toolContexts.delete(sessionId)
   }
 

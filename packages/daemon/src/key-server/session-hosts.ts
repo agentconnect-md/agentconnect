@@ -9,9 +9,9 @@ import type { Logger } from '../log.js'
 import { shareStartup, awaitStartup } from '../session/startup-progress.js'
 import {
   isOpenCodeShaped,
-  modelCredentialRuntime,
   modelProviderTarget,
   requiresSelectedModel,
+  staticModelCredential,
   type ModelCredential,
   type ModelProviderTarget,
   type StaticModelCredentials
@@ -192,10 +192,15 @@ export class ModelSessionHostPool {
     return [...this.entries.keys()]
   }
 
-  staticCredential(target: ModelProviderTarget): ModelCredential | undefined {
-    return (
-      this.staticModelCredentials?.[modelCredentialRuntime(target)] ?? this.staticModelCredentials?.[target.runtime]
+  /** The agent's started hosts, by session key. */
+  startedHostsForAgent(agentId: string): { sessionKey: string; host: AcpHost }[] {
+    return [...this.entries.values()].flatMap((entry) =>
+      entry.agentId === agentId && entry.host ? [{ sessionKey: entry.sessionKey, host: entry.host }] : []
     )
+  }
+
+  staticCredential(target: ModelProviderTarget): ModelCredential | undefined {
+    return staticModelCredential(this.staticModelCredentials, target)
   }
 
   /** Base URLs come only from deployment configuration; key-server grants carry no endpoint. */

@@ -71,6 +71,10 @@ whatever authorized its trigger, and is meant to run in `microsandbox` or a pool
    it does not widen the older chat API credential profile.
 3. **The MCP proxy** (`relay/src/mcp`, `centralized-tool-management.md`): the relay injects upstream
    credentials while proxying; an upstream URL is an SSRF primitive, so egress must be validated.
+   For a restricted agent grant (`mcp-tool-permissions.md`) the relay parses MCP: a blocked `tools/call`
+   must never reach the upstream, `tools/list` must never return a blocked tool unfiltered, and the
+   upstream must receive exactly the message the relay judged. Catalog fetches (`rc/mcp-catalog`) use
+   the same binding and egress guard.
 4. **CP REST/SSE** (`control-plane/src/http/`): browser sessions (OIDC JWT via JWKS), personal API
    keys, OAuth access tokens, and the MCP surface. Pipeline: `humanAuth` -> `org-scope` (path org
    membership, key org binding, OAuth scope confinement) -> `authorization/policy.ts` (`can()`,
@@ -100,6 +104,17 @@ whatever authorized its trigger, and is meant to run in `microsandbox` or a pool
    agent's GET is a short-lived bearer URL that may leave the cluster through the model provider.
 10. **Operator-supplied uploads and config**: agent/org icon uploads (`sharp`, `@resvg/resvg-js`),
     Slack manifests, integration credentials entered in the console or Setup Server.
+11. **Artifact pages** (`artifacts.md` §5.5, `web/src/proxy.ts`, `web/src/lib/artifact-content/`): an
+    HTML artifact is agent-authored and fully untrusted. Its target home is the content domain, a
+    registrable domain of its own and so cross-site from the console, at one origin per revision
+    (`a<artifact id>r<revision>.<content domain>`). Web answers a content host with `/__ac/shim` and
+    `/__ac/sw.js` and nothing else, and the shim's service worker asks the console for every file over
+    a `MessagePort`. The shim, the worker and the page share an origin, so they are one trust domain:
+    the page can run code in the shim's realm, take its revision's port and post as the shim. The
+    console's viewer (`web/src/components/console/artifact/ArtifactSite.tsx`) frames the shim with
+    `allow-scripts allow-same-origin` only, fetches each file through a GET the CP presigns after the
+    audience check, and answers the worker from `port-server.ts`; its end of the port is the boundary.
+    Without a content domain configured, an HTML entry renders as an `allow-scripts` `srcdoc` frame.
 
 ## Invariants worth attacking
 
@@ -208,6 +223,79 @@ whatever authorized its trigger, and is meant to run in `microsandbox` or a pool
   and state. While a platform's session access sync is off, every member sees a Slack conversation's
   sessions, and with them a private channel's observations: an accepted consequence, not a finding.
 
+- **Artifact content domain** (`artifacts.md` §5.2, §5.5, §12): nothing renders on the bucket origin;
+  objects are private and read only through presigned GETs with the `attachment` download signature.
+  A content host answers only `/__ac/shim` and `/__ac/sw.js`, on every path including `_next` and the
+  icon paths, without cookies, and 404 for any other path, method or malformed label
+  (`content-host.ts`); that holds only while the content host's route has web as its only backend
+  (the chart's own HTTPRoute, the Caddy site block in `self-host-caddy-https.md`). The worker never
+  answers a top-level or non-frame navigation, `/__ac/`, another origin or a write, and serves
+  subresources only to nested frames and workers (`worker.ts` `fetchRoute`, `servesClient`). Every
+  navigation it builds carries `frame-ancestors 'self' <console origin>`: with two revisions open in
+  one browser, each worker sits in the console's partition and answers a frame the other revision's
+  page makes, and only that header keeps the page out. The CP refuses a content domain that is an IP
+  address, a single label, `localhost`, a public suffix, or same-site with any origin the deployment
+  knows (`control-plane/src/artifacts/content-domain.ts`, `config/env.ts`). An agent reaches only
+  artifacts the current session's whole audience may see (`authorization/artifact-policy.ts`
+  `agentCanReachArtifact`, applied in `artifacts/service.ts` and `artifact.repo.ts`). The CP
+  authenticates API calls by bearer token; its only cookies are one-shot `SameSite=Lax; HttpOnly` OAuth
+  binding cookies (Slack install, GitLab, MCP provider), which ride only on a top-level navigation the
+  artifact sandbox withholds, so a credentialed request from an artifact carries nothing the CP accepts.
+- **Artifact viewer** (`artifacts.md` §5.5): the console sandboxes the shim frame with
+  `allow-scripts allow-same-origin` only, so without `allow-top-navigation`, `allow-popups` or
+  `allow-forms` (`ArtifactSite.tsx` `ARTIFACT_SITE_SANDBOX`). Each port server is bound to the revision
+  it embedded and answers only that revision's manifest paths, whatever a port asks, with that
+  revision's entry for a navigation outside the manifest, and keeps at most `MAX_OPEN_PORTS` ports open
+  (`lib/artifact-content/port-server.ts`). The viewer takes shim messages only from the frame it
+  embedded at the content origin and coalesces path writes to the console URL (`viewer-path.ts`). Every
+  console response refuses a framer other than its own origin (`frame-ancestors 'self'`,
+  `X-Frame-Options: SAMEORIGIN`, `web/src/proxy.ts`), since the page can frame any site at its real
+  origin.
+- **Artifact links** (`artifacts.md` §6.3, §7.3, §8.3, D27; `artifacts/shares.ts`,
+  `artifact-share.repo.ts`, `http/routes/artifacts.ts`, `http/routes/artifact-shares.ts`): an artifact
+  has one `latest` link, which opens the newest ready revision when it is read, and one link per
+  revision, which stays on it; one row each, live or off, under partial unique indexes, so a share
+  returns the same address every time and never mints a second one. The token is 256 random bits; the
+  row keeps its peppered HMAC for lookups and the token itself sealed through the secret cipher under
+  the organization's scope (`SECRET_CIPHER=none` stores it as plaintext, as every other secret), so
+  the database together with the cipher's key reveals every live link, the cost the design accepts
+  for links that can be copied again. Share ids are not secret and grant nothing. Getting a link's
+  address needs a view of the artifact, so an organization owner moderating without view and the
+  moderation list never receive one; turning a link on as `public` and switching its audience are
+  owner rights (the owner, or an organization owner who can view); a request never changes a live
+  link's audience; turning off and resetting are for the owner and organization owners, including
+  without viewing, and turning off also for the member who last turned the link on. An off link and an
+  address a reset replaced (`artifact_share_retired_token`) answer 410; deleting the artifact removes
+  both, and they answer 404. Turning a revision link on takes the artifact's share lock and refuses a
+  revision retention removed; only a live revision link keeps its revision. Links made before D27
+  (`legacy`) have no stored token: they keep opening their revision, can be turned off, and are never
+  turned on, copied or reset. The read routes sit outside `/orgs/:orgId`, admit a `public` link without
+  credentials and an `org` link only for a signed-in member, return one revision and nothing of the
+  session, and send `X-Robots-Tag: noindex` and `Cache-Control: no-store`; share pages refuse every
+  framer but their own origin, as the console does. An agent turns links on, off or resets them only
+  for artifacts it produced and its session reaches, with the authority of the member who started the
+  turn (`artifacts/service.ts`). Accepted until P8 is settled: once the owner turns on a public
+  `latest` link, any publish the agent may make is public as soon as it is ready; the publish result
+  lists every live link and its audience so the session can see it. Rename, audience change and
+  deletion follow the same §6.3 table (`canActOnArtifact` in `authorization/artifact-policy.ts`):
+  owner rights need a member identity, and organization owners delete without viewing but never widen
+  or publicly share what they cannot view.
+- **Artifact updates and forks** (`artifacts.md` D28, D29, §7.4, §11.7; `artifacts/service.ts`,
+  `artifacts/edit.ts`, `http/routes/artifacts.ts`): an agent's update lands only when the member behind
+  the turn may change the artifact (`canActOnArtifact(Update)`: a member who can view it, or an
+  organization owner, who gains no view by appending); another member's update becomes their own fork,
+  and a non-member's, an unlinked sender's or a trigger whose creator may not change it is refused, so a
+  live `latest` link moves only with work of people who may change the artifact. The console's fork
+  route needs a view, never the change right alone, since the fork is a private copy its maker may
+  share publicly; it answers 404 to anyone else, including an organization owner on a moderation row.
+  The fork's producer is the source's producing agent, or, only when that agent is deleted or not the
+  caller's to use (`resource.view`), an agent the caller can use. Its files are copied inside the
+  bucket by CopyObject, so no byte reaches the CP; the copies are checked against the manifest before
+  revision 1 is ready. Its idempotency key is scoped to the caller, so another member's key never
+  returns their fork. A deletion of the source wins over a fork still copying: completion takes the
+  source's row lock, and a fork that finds it gone is deleted with its copies. Edit reopens only the
+  caller's own top-level web conversation with the producing agent and never posts through a bot.
+
 - **Session files** (`inbound-file-attachments.md` §2.4): a session's `uploads/` and `outputs/` sit
   beside its checkout. `shareFile`, `sendMessage` attachments and the console's `root: 'uploads' |
 'outputs'` scope must reach only those two areas (each its own fence root: a link-free canonical
@@ -304,6 +392,10 @@ whatever authorized its trigger, and is meant to run in `microsandbox` or a pool
   the public-by-design agent icon endpoint, and the two stated fail-open residuals of the tenant fence.
 - Model provider behaviour, the ACP adapters, the runtime images, dependency advisories with no
   reachable path, and the Linux-only nature of the shim and `host` executor.
+- The **accepted risks of an artifact page** (`artifacts.md` §5.5): it may load and send anything (D20),
+  so a page exfiltrating its own data or what the viewer types into it, tracking the viewer, drawing a
+  fake sign-in form inside its frame, or using the viewer's CPU is not a finding; nor is a page taking
+  its own revision's port, posting as its own shim, or asking the console for many ports.
 - `docs/`, `evals/`, `scripts/`, `charts/`, test fixtures and anything under `test/` are not entry points.
 
 ## Severity
@@ -349,6 +441,26 @@ REST on :8080, OpenAPI at `/api/v1/openapi.json`). The relay starts from `packag
 and the daemon from `packages/daemon/dist/index.js`; both expect a CP to dial. Pure ingress logic
 (signature verification, demux, frame scoping, authorization policy) is unit-testable without any of
 them, and that is where most of the boundaries above live.
+
+The artifact content domain has unit tests (`src/proxy.test.ts` and `src/lib/artifact-content/` in
+`pnpm --filter @agentconnect.md/web test`, and the CP's `artifacts/content-domain.test.ts` and
+`authorization/artifact-policy.test.ts` in `test:unit`) and a manual Playwright check outside the
+workspace and CI, `scripts/artifact-content-domain-check/` (it needs Playwright's browsers). Its console
+on `127.0.0.1` embeds revisions at `a…r1.localhost` and `a…r2.localhost`, which every engine treats as
+secure and cross-site; revision 1 carries a hostile site (`site/hostile/`) that tries to navigate the
+console tab, open popups, submit forms, read the console's DOM and storage, send credentialed requests
+to the console and a CP stand-in, reach revision 2's origin, ask the console over a stolen port for
+paths outside its manifest, post spoofed shim messages, install its own service worker and flood path
+reports and port requests. `--web` swaps in web's own shim and worker under `next start`, and the
+harness console runs web's own `port-server.ts` and `viewer-path.ts` (bundled from source by
+`server.mjs`), wired as `ArtifactSite.tsx` wires them, so the port checks (H8, H9, H11) test product
+code; it adds H7, web's console refusing to be framed. Every attempt must fail:
+
+```sh
+cd /src/scripts/artifact-content-domain-check && npm install --no-package-lock && npx playwright install
+node run.mjs chromium      # the prototype shim and worker; checks 0–8, then the hostile site H1–H11
+node run.mjs firefox --web # web's shim, worker and port server; build web first
+```
 
 ## Reports and patches
 

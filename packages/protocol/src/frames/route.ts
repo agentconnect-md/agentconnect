@@ -44,7 +44,8 @@ export const KNOWN_PLATFORMS = [
   'msteams',
   'wechat',
   'wecom',
-  'email'
+  'email',
+  'mattermost'
 ] as const
 export type KnownPlatform = (typeof KNOWN_PLATFORMS)[number]
 export function isKnownPlatform(p: string): p is KnownPlatform {
@@ -77,6 +78,11 @@ export type OriginKind = (typeof ORIGIN_KINDS)[number]
 export function originKindOf(p: string): OriginKind | undefined {
   if (isSessionIdentityPlatform(p)) return p
   return isKnownPlatform(p) ? 'chat' : undefined
+}
+
+/** A channel a daemon mints for a session with no conversation, on any platform: a headless schedule fire's `cron:<cronId>` or a pairwise `a2a:<callerAgentId>`. */
+export function isMintedChannel(channel: string): boolean {
+  return channel.startsWith('cron:') || channel.startsWith('a2a:')
 }
 
 /** The origin kinds a console composer may continue (webchat-cross-integration-continuation.md

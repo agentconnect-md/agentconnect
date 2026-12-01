@@ -51,6 +51,18 @@ apiHost: ''
 # three hosts at once if they are single labels under it. Both are outside this chart.
 mcpHost: ''
 
+# Artifacts (docs/designs/artifacts.md §5.5, §12): agent-published pages render on a wildcard
+# content domain of their own, one origin per revision (`<label>.<contentDomain>`).
+artifacts:
+  # The bare domain, e.g. `example-usercontent.net` (no `*.`, scheme or port). Set ⇒ the CP and web get
+  # ARTIFACTS_CONTENT_DOMAIN and the chart renders an HTTPRoute for `*.<contentDomain>` whose only
+  # backend is the web service. It must be a registrable domain of its own: the CP refuses to
+  # start when it is same-site with publicUrl, apiHost, mcpHost, the relay host, the identity
+  # provider or the object store. Artifacts also need a transfer bucket; without both they are off.
+  # PREREQ: wildcard DNS and a wildcard certificate for `*.<contentDomain>`, served on port 443,
+  # and a Gateway listener that accepts the wildcard host. All are outside this chart.
+  contentDomain: ''
+
 # Verified sender the waitlist copy names — served as WAITLIST_FROM_EMAIL to the CP and the
 # console ("check your inbox for mail from …"). Only NAMED here: what sends an activation mail is
 # whatever you wire to the CP's mint route, outside this chart, so use the address it is
@@ -138,6 +150,8 @@ features:
   # billing API is — kept separate so a missing endpoint is a misconfiguration rather than a
   # silent opt-out.
   billing: false
+  # The plan, session limit and plan credits on the billing page; shown only with billing on too.
+  subscriptions: false
   # Native-git workspaces — the one switch here that couples a server policy. On (default):
   # the console offers the "Git URL" workspace tile, and the pool's clone-origin policy is
   # whatever daemonPool.workspaceGitAllowedOrigins says (the daemon's own default admits any
@@ -152,6 +166,8 @@ features:
   wechat: false
   # The WeCom integration's console install entry points; off hides them (an existing WeCom bot keeps its Bots tab).
   wecom: false
+  # The Mattermost integration's console install entry points; off hides them (an existing Mattermost bot keeps its Bots tab).
+  mattermost: false
   # The Email integration's console install entry points, offered only where Email has a mail domain too; off hides them.
   email: false
   # The built-in agent offers the deployment's Google Chat app first, through its Marketplace listing; turn it on once that listing is live.
@@ -177,6 +193,17 @@ features:
 # cluster-scoped RBAC and the agent-sandbox CRDs must exist (the chart's crds/ directory
 # ships them on first install; `--skip-crds` opts out). Set false for an install that runs
 # no agents here: with `--skip-crds` it then needs and gains no cluster-scoped object.
+# Which Mattermost servers may be dialed (mattermost-integration.md §3.2). The Control Plane checks a
+# bot's server URL and the daemon pool connects to it, so both read these values; stating either
+# variable in controlPlane.extraEnv or daemonPool.extraEnv is refused.
+mattermost:
+  # Let an organization's server URL resolve to a private or loopback address. Off, only the hosts
+  # below may; link-local and metadata addresses stay blocked either way.
+  allowPrivateNetwork: false
+  # Internal hostnames or IP literals that may be dialed with private networks off. Matched against
+  # the URL host exactly, on any port. The Control Plane's MCP OAuth egress honors the same list.
+  internalAllowedHosts: []
+
 daemonPool:
   enabled: true
   image: daemon
@@ -278,7 +305,9 @@ daemonPool:
   # never holds the value. Create the Secret with one entry per variable the daemon reads:
   # `<PREFIX>MODEL_TOKEN` and `<PREFIX>MODEL_BASE_URL`, where PREFIX is `ANTHROPIC_` (claude),
   # `OPENAI_` (codex), `DEEPSEEK_`, or empty for the shared fallback of those recognized runtimes.
-  # OpenCode reuses these three provider pairs; other ACP runtimes need `runtimeEnvironment` below. A token
+  # OpenCode reuses these three provider pairs, and alone reads a `GOOGLE_` pair that the shared
+  # fallback never fills and whose base URL must serve OpenAI Chat Completions. Other ACP runtimes
+  # need `runtimeEnvironment` below. A token
   # with no base URL is a plain provider key on that provider's own endpoint; a base URL with no
   # token aims a runtime at an endpoint that issues its own credential. Every entry is optional,
   # so the Secret names only the providers this install pays for and may land in either order
@@ -424,6 +453,12 @@ daemonPool:
     # without the tool instead. Turn this on only where the key a sandbox gets reaches the
     # real DeepSeek API.
     deepseekWebSearch: false
+    # RuntimeClass every agent sandbox runs under, such as `gvisor` for a gVisor (runsc) node
+    # setup. Empty ⇒ no runtimeClassName, so pods use the cluster's default runtime (runc) and the
+    # rendered template is unchanged. The class must already exist on the cluster. Existing
+    # sandboxes follow this value when they next resume from suspension, in both directions, so
+    # clearing it rolls agents back to the default runtime without deleting their workspaces.
+    runtimeClassName: ''
     # Where agent pods schedule. Empty ⇒ the scheduler's choice, which on a shared
     # cluster means they land next to control-plane workloads. Each environment that runs
     # agents should pin its node group here and tolerate that group's taint.
@@ -1036,6 +1071,10 @@ secrets:
   existingSecret: agentconnect-secrets
   databaseUrlKey: DATABASE_URL
   apiKeyPepperKey: API_KEY_PEPPER
+  # Root of the CP's signing keys. optional:true — absent ⇒ they derive from API_KEY_PEPPER.
+  # Rotating it never affects stored API-key hashes; in-flight signed tokens and states are
+  # rejected once after a change. A ≥32-char value different from the pepper.
+  tokenSigningSecretKey: TOKEN_SIGNING_SECRET
   # Shared relay↔CP credential (see the `relay` block). Referenced by BOTH the CP
   # (to accept the relay) and the relay (to authenticate) when relay.enabled — so both
   # fail to start until it exists. Add it BEFORE enabling the relay.
@@ -1073,16 +1112,23 @@ modelEgress:
   # gives each provider its own listener port lists them all here; a single-port endpoint lists
   # one. A port missing from this list is a model call timing out with no obvious cause.
   ports: [8080]
+  # Labels of the pods that serve the endpoint, for the same sandbox egress rule. Empty ⇒ any pod
+  # in `namespace` listening on `ports` is reachable from sandboxes, which in a namespace shared
+  # with other workloads includes ports they happen to serve, such as a pool member's readiness
+  # port. Set it to the endpoint's pod labels to admit those pods alone.
+  podSelector: {}
   # The one gateway address this install's runtimes talk to. Each client is given
-  # `<gatewayUrl>/<provider dialect>` — `/anthropic`, `/openai`, `/deepseek` — because one
+  # `<gatewayUrl>/<provider dialect>` — `/anthropic`, `/openai`, `/deepseek`, `/google` — because one
   # address is one address, while the runtimes disagree about what they append to it (Claude
   # Code adds `/v1/messages`, Codex `/responses`, the DeepSeek Harness `/chat/completions`).
   # Routing those remainders onto real upstreams is the gateway's job; the chart states only
   # which dialect a client speaks. A client may still set `baseUrl` to override the whole
   # thing, for an endpoint laid out some other way.
   gatewayUrl: ''
-  # Clients: claude, codex, deepseek, typesafe; each accepts an optional baseUrl override.
+  # Clients: claude, codex, deepseek, google, typesafe; each accepts an optional baseUrl override.
   # Runtime clients also accept apiKey and populate sandbox defaults; typesafe supplies only a daemon endpoint.
+  # google is OpenCode's Gemini models over OpenAI Chat Completions: it accepts apiKey, and the daemon pool
+  # alone holds the pair and writes it into OpenCode's configuration at launch.
   # Over an https endpoint the apiKey reaches the daemon pool alone, which gives each sandbox a
   # credential-proxy placeholder in its place; a plain http endpoint keeps it in the sandbox too.
   #

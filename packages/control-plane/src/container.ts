@@ -34,10 +34,11 @@ import {
   FOLLOW_UP_WATCH_FEATURE,
   GITHUB_APP_WEBHOOK_V1_FEATURE,
   COMPUTER_WS_PUBLIC_PATH,
-  WECOM_PLATFORM
+  WECOM_PLATFORM,
+  MATTERMOST_PLATFORM
 } from '@agentconnect.md/protocol'
 
-import { type AppConfig, resolveWebAppUrl } from './config/env.js'
+import { type AppConfig, resolveWebAppUrl, tokenSigningRoot } from './config/env.js'
 import { resolveGithubAppConfig } from './github/config.js'
 import { resolveGitlabAppConfig } from './gitlab/config.js'
 import { GitlabApiClient, gitlabCurrentUser, type FetchLike as GitlabFetchLike } from './gitlab/api.js'
@@ -153,6 +154,8 @@ import {
   PgMcpProviderRepo,
   PgMcpProviderSecretStore,
   PgMcpGrantRepo,
+  PgAgentMcpToolPolicyRepo,
+  PgMcpToolCatalogRepo,
   PgMcpProviderOauthRepo,
   PgMcpProviderOauthSecretStore,
   PgMcpProviderOauthStateStore,
@@ -162,6 +165,8 @@ import {
   PgComputerAuditRepo,
   PgComputerScreenshotRepo,
   PgSessionFileSnapshotRepo,
+  PgArtifactRepo,
+  PgArtifactShareRepo,
   PgComputerUsageRepo,
   PgAgentSkillSourceStatusRepo,
   PgOrganizationKnowledgeRepo,
@@ -316,7 +321,7 @@ import { OrgSsoSessionRule } from './org-sso/session.js'
 import { LogtoOrgSsoIdp } from './org-sso/idp.js'
 import { systemTxtLookup, type TxtLookup } from './org-sso/txt-lookup.js'
 import { WaitlistService } from './registry/waitlistService.js'
-import { AgentId, DaemonId, HookId, OrgId } from './domain/ids.js'
+import { AgentId, BotId, DaemonId, HookId, OrgId } from './domain/ids.js'
 import { HookService } from './hooks/hook.service.js'
 import { RelayAuthService } from './registry/relayAuthService.js'
 import { DaemonRegistryService } from './registry/registryService.js'
@@ -339,10 +344,13 @@ import {
   ComputerScreenshotReaper
 } from './orchestrator/computerScreenshotReaper.js'
 import { SESSION_FILE_REAP_INTERVAL_MS, SessionFileReaper } from './orchestrator/sessionFileReaper.js'
+import { ARTIFACT_DELETION_REAP_INTERVAL_MS, ArtifactDeletionReaper } from './orchestrator/artifactDeletionReaper.js'
 import { createLifecycleGate } from './file-transfer/lifecycle-gate.js'
 import { createFileTransferService } from './file-transfer/service.js'
 import { createSharedImageService } from './file-transfer/shared-image.js'
 import { createSessionFileService } from './file-transfer/session-file.js'
+import { createArtifactService } from './artifacts/service.js'
+import { ArtifactShareCodec, ArtifactShareService } from './artifacts/shares.js'
 import { createFileTransfer, isTransferObjectKey, transferPendingMinimumDays } from './file-transfer/transfer.js'
 import { createGitlabAccountAvatarRenderer } from './http/gitlab-account-avatar.js'
 import type { IconUrlBases } from './agents/agent-icon.js'
@@ -360,7 +368,9 @@ import { RelayControlSender } from './orchestrator/relayControl.js'
 import { replayMcpTo } from './orchestrator/mcpReplay.js'
 import { replaySnapshot } from './orchestrator/relaySnapshot.js'
 import { makeMcpPush } from './http/mcp-push.js'
-import { makeOauthRebind } from './http/provider-chain.js'
+import { makeOauthRebind, serializeByProvider } from './http/provider-chain.js'
+import { makeMcpAgentGrantMinter } from './orchestrator/mcpAgentGrants.js'
+import { McpToolCatalogService } from './orchestrator/mcpToolCatalog.js'
 import { McpProviderOauthService } from './mcp-oauth/service.js'
 import { McpProviderTokenService } from './mcp-oauth/token-service.js'
 import { McpOauthRefresher } from './mcp-oauth/refresher.js'
@@ -424,6 +434,8 @@ import { createMsTeamsCpProvider } from './platforms/msteams/provider.js'
 import { createWeChatCpProvider } from './platforms/wechat/provider.js'
 import { createWeComCpProvider } from './platforms/wecom/provider.js'
 import { weComCredentialRoutes } from './platforms/wecom/routes.js'
+import { createMattermostCpProvider, deriveMattermostActionSecret } from './platforms/mattermost/provider.js'
+import { mattermostCredentialRoutes } from './platforms/mattermost/routes.js'
 import { createEmailCpProvider } from './platforms/email/provider.js'
 import { emailAddressRoutes } from './platforms/email/routes.js'
 import { emailSettingsRoutes } from './platforms/email/settings-routes.js'
@@ -453,6 +465,7 @@ import { createSlackCpProvider, createSlackToolingCredentials } from './platform
 import { createFeishuCpProvider } from './platforms/feishu/provider.js'
 import { createLinearCpProvider } from './platforms/linear/provider.js'
 import { LinearCredentialReconciler } from './platforms/linear/credential-reconciler.js'
+import { SlackSigningSecretReconciler } from './platforms/slack/signing-secret-reconciler.js'
 import { LinearApiClient } from './platforms/linear/api.js'
 import { LinearTokenService } from './platforms/linear/token-service.js'
 import { LinearOrphanTokenSweeper } from './platforms/linear/orphan-token-sweeper.js'
@@ -492,6 +505,10 @@ import { GoogleChatSessionAccessService } from './http/googlechat-session-access
 import { createTelegramSessionAccess } from './platforms/telegram/session-access.js'
 import { createDiscordSessionAccess } from './platforms/discord/session-access.js'
 import { createMsTeamsSessionAccess } from './platforms/msteams/session-access.js'
+import {
+  MattermostSessionAccessService,
+  resolveMattermostOauthRealmKey
+} from './platforms/mattermost/session-access.js'
 import { SessionAccessWarmer } from './http/session-access-warmer.js'
 import {
   TENANTLESS_SENTINEL,
@@ -553,6 +570,8 @@ export interface ContainerOpts {
   slackFetch?: FetchLike
   /** Feishu/Lark Open Platform fetch override for Session membership checks. */
   feishuFetch?: FetchLike
+  /** Mattermost HTTP fetch override for credential checks and Session membership checks. */
+  mattermostFetch?: typeof fetch
   /** npm dist-tags fetch override for the daemon "latest version" resolver — tests
    *  stub it (absent under NODE_ENV=test ⇒ the resolver is inert, no network). */
   daemonReleaseFetch?: FetchLike
@@ -597,6 +616,8 @@ export function buildContainer(
   // (and ping/disconnect) stays on the root client.
   const rootPrisma = prisma
   prisma = withSharedTxRouting(prisma)
+  // The install-level switch every session policy read honors: off counts sessions only, for every organization.
+  const sessionPolicyOptions = { enforcement: config.SESSION_POLICY_ENFORCEMENT === 'on' }
 
   // The single value-reading seam for organization secrets. Named before the repo
   // map because both the registry repo's resolver and the assembler share ONE
@@ -642,12 +663,12 @@ export function buildContainer(
     relay: new PgRelayRepo(prisma),
     agent: new PgAgentRepo(prisma),
     assignment: new PgAssignmentRepo(prisma),
-    session: new PgSessionRepo(prisma),
+    session: new PgSessionRepo(prisma, sessionPolicyOptions),
     sessionPullRequestFeedback: new PgSessionPullRequestFeedbackRepo(prisma),
     followUpWatch: new PgFollowUpWatchRepo(prisma),
     capabilityRequest: new PgCapabilityRequestRepo(prisma),
     sessionUsage: new PgSessionUsageRepo(prisma),
-    orgSessionPolicy: new PgOrgSessionPolicyRepo(prisma),
+    orgSessionPolicy: new PgOrgSessionPolicyRepo(prisma, sessionPolicyOptions),
     agentApiEntry: new PgAgentApiEntryRepo(prisma),
     webchatConversation: new PgWebchatConversationRepo(prisma),
     ahpSessionBinding: new PgAhpSessionBindingRepo(prisma),
@@ -675,6 +696,8 @@ export function buildContainer(
     mcpProvider: new PgMcpProviderRepo(prisma),
     mcpProviderSecret: new PgMcpProviderSecretStore(prisma, secretCipher),
     mcpGrant: new PgMcpGrantRepo(prisma, secretCipher),
+    agentMcpToolPolicy: new PgAgentMcpToolPolicyRepo(prisma),
+    mcpToolCatalog: new PgMcpToolCatalogRepo(prisma),
     mcpProviderOauth: new PgMcpProviderOauthRepo(prisma),
     mcpProviderOauthSecret: new PgMcpProviderOauthSecretStore(prisma, secretCipher),
     mcpProviderOauthState: new PgMcpProviderOauthStateStore(prisma),
@@ -684,6 +707,8 @@ export function buildContainer(
     computerAudit: new PgComputerAuditRepo(prisma),
     computerScreenshot: new PgComputerScreenshotRepo(prisma),
     sessionFileSnapshot: new PgSessionFileSnapshotRepo(prisma),
+    artifact: new PgArtifactRepo(prisma),
+    artifactShare: new PgArtifactShareRepo(prisma),
     computerUsage: new PgComputerUsageRepo(prisma),
     agentSkillSourceStatus: new PgAgentSkillSourceStatusRepo(prisma),
     organizationKnowledge: new PgOrganizationKnowledgeRepo(prisma),
@@ -764,7 +789,11 @@ export function buildContainer(
   const epoch = new EpochService(repos.daemon, clock)
 
   const codec = new ApiKeyCodec({ API_KEY_PEPPER: config.API_KEY_PEPPER })
+  // Keys the CP signs and verifies itself; stored lookup hashes stay on API_KEY_PEPPER.
+  const signingRoot = tokenSigningRoot(config)
   const webAppUrl = resolveWebAppUrl(config)
+  const relayPublicBase = relayHttpBase(config.PUBLIC_RELAY_URL) ?? undefined
+  const mattermostActionSecret = config.MATTERMOST_ACTION_SECRET ?? deriveMattermostActionSecret(signingRoot)
   // In-cluster Kubernetes access: assembled ONLY when the daemon pool is enabled. Hoisted
   // above the auth service because an in-cluster daemon authenticates against this client.
   const clusterAccess = loadClusterAccess(config)
@@ -794,7 +823,9 @@ export function buildContainer(
       // a concrete CORS_ORIGIN (the browser console origin a two-origin deploy already lists),
       // else PUBLIC_CP_URL for single-origin deploys. All unset ⇒ no webAppUrl sent (daemon
       // uses its own config). See resolveWebAppUrl.
-      WEB_APP_URL: webAppUrl
+      WEB_APP_URL: webAppUrl,
+      ...(relayPublicBase ? { PUBLIC_RELAY_URL: relayPublicBase } : {}),
+      MATTERMOST_ACTION_SECRET: mattermostActionSecret
     },
     // Resolves the daemon's org slug for the org-scoped deep link (`…/<orgSlug>/sessions/…`).
     repos.org,
@@ -809,7 +840,7 @@ export function buildContainer(
   const missedBeatsMs = config.HEARTBEAT_SEC * config.MISSED_BEATS * 1000
   // A desktop seen within missedBeatsMs got the newest key with that heartbeat; the margin covers the push itself.
   const computerChannelKeys = new ComputerChannelKeys(
-    config.API_KEY_PEPPER,
+    signingRoot,
     config.COMPUTER_CREDENTIAL_TTL_SEC,
     missedBeatsMs + 5_000
   )
@@ -958,13 +989,15 @@ export function buildContainer(
     // The Computers whose agent access grants each agent (computer-use.md §4.1).
     repos.computer,
     // Each agent's organization GitHub App, whose bot its commits are attributed to.
-    repos.githubApp
+    repos.githubApp,
+    // The MCP providers each agent is restricted on, dropped from the spec an older daemon receives.
+    repos.agentMcpToolPolicy
   )
 
   // Browser webchat token mint/verify (§10, A4): a short-lived HS256 JWT bound to
   // {userId, user, agentId, orgId, conversationId}. The relay delegates verification
   // here via rc/verify(webchat-token); the CP re-resolves the agent's CURRENT placement.
-  const webchatTokens = new WebchatTokenService(config.API_KEY_PEPPER)
+  const webchatTokens = new WebchatTokenService(signingRoot)
 
   const registry = new DaemonRegistryService(repos.daemon, repos.runtimeProfile, repos.daemonLifecycleOp, clock)
   // Resolves the latest daemon version in the deployment's npm channel (the pinned
@@ -1053,6 +1086,15 @@ export function buildContainer(
   // rc/daemon-revoke to connected relays (§9). Roster still comes from the DB.
   const relayReg = new RelayRegistry()
   const relayControl = new RelayControlSender(relayReg)
+  // Lazy agent-grant mint for projections (mcp-tool-permissions.md §5.6); the token service is built later and read at call time.
+  const mintMcpAgentGrant = makeMcpAgentGrantMinter({
+    grants: repos.mcpGrant,
+    policies: repos.agentMcpToolPolicy,
+    secrets: repos.mcpProviderSecret,
+    tokens: { resolve: (orgId, providerId, opts) => mcpTokenService.resolve(orgId, providerId, opts) },
+    relays: relayControl,
+    serialize: serializeByProvider
+  })
 
   // github-app config resolved early: the hook compiler stamps the App broadcast
   // slug beside each agent's targeted slug, the GithubService comes later.
@@ -1167,6 +1209,65 @@ export function buildContainer(
         now: () => clock.now()
       })
     : undefined
+  const artifactShares = new ArtifactShareService({
+    shares: repos.artifactShare,
+    codec: new ArtifactShareCodec(config.API_KEY_PEPPER),
+    cipher: secretCipher,
+    clock,
+    ...(webAppUrl ? { webAppUrl } : {})
+  })
+  // Artifacts (artifacts.md §12): offered only with both a transfer bucket and a content domain.
+  const artifactsContentDomain = config.ARTIFACTS_CONTENT_DOMAIN
+  const artifacts =
+    fileTransferBucket && artifactsContentDomain
+      ? createArtifactService({
+          transfer: fileTransferBucket.transfer,
+          artifacts: repos.artifact,
+          sessions: repos.session,
+          users: repos.user,
+          agents: repos.agent,
+          crons: repos.cron,
+          hooks: repos.hook,
+          orgs: repos.org,
+          // Lazy over `wsDeps` (assigned below), whose resolver tells a linked chat member from an unlinked one.
+          readAccess: (req, expectedOrgId) =>
+            wsDeps.readAccess?.(req, expectedOrgId) ??
+            Promise.resolve({ asker: 'unidentifiable', visibleSessionIds: [] }),
+          shares: artifactShares,
+          // The total a deployment-level service delivers with the org's session policy (org-session-policy.md).
+          orgBytesLimit: (orgId) => repos.orgSessionPolicy.artifactBytesLimit(orgId),
+          // Lazy over `httpDeps` (assigned below): a share uses the member's identities as the console resolves them.
+          memberAccess: async (orgId, principal, artifact) => {
+            const oidcSubject = await repos.user.getOidcSubject(principal.userId)
+            const access = await makeSessionAccessResolver(httpDeps).forPrincipal(
+              {
+                orgId: OrgId(orgId),
+                userId: principal.userId,
+                role: principal.role,
+                log: http.log,
+                ...(oidcSubject ? { oidcSubject } : {})
+              },
+              [
+                {
+                  visibility: artifact.visibility,
+                  externalProvider: artifact.externalProvider,
+                  externalScopeId: artifact.externalScopeId,
+                  ...(artifact.editorsAgentId ? { agentId: artifact.editorsAgentId } : {})
+                }
+              ]
+            )
+            return {
+              identitySet: access.identitySet,
+              externalAccess: access.externalAccess,
+              editableAgentIds: access.editableAgentIds
+            }
+          },
+          ...(webAppUrl ? { webAppUrl } : {}),
+          ...(fileTransferConfig ? { uploadUrlSeconds: fileTransferConfig.limits.putUrlSeconds } : {}),
+          now: () => clock.now(),
+          log: { warn: (obj, msg) => http.log.warn(obj as Record<string, unknown>, msg) }
+        })
+      : undefined
   // Shared-image originals: the console's resolve works with or without a bucket; signing needs one.
   const sharedImages = createSharedImageService({
     ...(fileTransferBucket ? { transfer: fileTransferBucket.transfer } : {}),
@@ -1249,7 +1350,12 @@ export function buildContainer(
     upserted: (agent, acked) =>
       void capabilityRequests
         .agentUpserted(agent, acked)
-        .catch((err) => http.log.warn({ err, agentId: agent.id }, 'capability request: re-evaluation failed'))
+        .catch((err) => http.log.warn({ err, agentId: agent.id }, 'capability request: re-evaluation failed')),
+    // A connected chat integration is no spec change, so its request settles on the integration's own push.
+    integrationUpserted: (agentId, platform) =>
+      void capabilityRequests
+        .integrationUpserted(agentId, platform)
+        .catch((err) => http.log.warn({ err, agentId }, 'capability request: re-evaluation failed'))
   })
 
   // Code-host routing scopes (code-host-decisions.md §3.2): host choice, the scope's rules, and the hosts' specs.
@@ -1372,7 +1478,7 @@ export function buildContainer(
   // External STUN is the operator's explicit choice, as external TURN is; otherwise the relays' own.
   const externalStun = stunUrlsFrom(config)
   // Relays that serve TURN check viewer credentials with this; they receive it on rc/auth/ok (computer-use.md §7.2).
-  const computerRelayTurnSecret = relayTurnSecret(config.API_KEY_PEPPER)
+  const computerRelayTurnSecret = relayTurnSecret(signingRoot)
   const computerChannelGrants = new ComputerChannelGrants(repos.computer, computerChannelKeys, clock, {
     staleAfterMs: missedBeatsMs,
     relays: () => relayRoster.entries(),
@@ -1489,7 +1595,14 @@ export function buildContainer(
     crons: repos.cron,
     // The `duty/fetch` bundle's MCP + external-memory projections (same seams the
     // reconcile roster below is given, same projector).
-    mcp: { providers: repos.mcpProvider, grants: repos.mcpGrant, relayRoster },
+    mcp: {
+      providers: repos.mcpProvider,
+      grants: repos.mcpGrant,
+      relayRoster,
+      policies: repos.agentMcpToolPolicy,
+      catalogs: repos.mcpToolCatalog,
+      mintAgentGrant: mintMcpAgentGrant
+    },
     memory: {
       connections: repos.externalMemoryConnection,
       installations: repos.memoryPluginInstallation,
@@ -1536,7 +1649,14 @@ export function buildContainer(
       },
       // MCP-proxy reconcile bundle (centralized-tool-management.md §7): the org providers
       // a daemon's agents enabled + their grant keys + the relay roster to proxy through.
-      mcp: { providers: repos.mcpProvider, grants: repos.mcpGrant, relayRoster },
+      mcp: {
+        providers: repos.mcpProvider,
+        grants: repos.mcpGrant,
+        relayRoster,
+        policies: repos.agentMcpToolPolicy,
+        catalogs: repos.mcpToolCatalog,
+        mintAgentGrant: mintMcpAgentGrant
+      },
       memory: {
         connections: repos.externalMemoryConnection,
         installations: repos.memoryPluginInstallation,
@@ -1623,7 +1743,7 @@ export function buildContainer(
           await wakeGithubReviewProjections(installationId, orgId)
           await codeHostConnected(orgId, 'github', null)
         },
-        pepper: config.API_KEY_PEPPER,
+        signingSecret: signingRoot,
         log: { warn: (message) => http.log.warn(message) },
         ...(opts.githubFetch ? { fetchImpl: opts.githubFetch } : {})
       })
@@ -1645,7 +1765,7 @@ export function buildContainer(
             hooks: repos.hook
           }),
           covers: (installation, owner, repo) => github.installationCoversRepo(installation, owner, repo),
-          pepper: config.API_KEY_PEPPER,
+          signingSecret: signingRoot,
           clock,
           publicCpUrl: config.PUBLIC_CP_URL,
           ...(webAppUrl ? { webAppUrl } : {}),
@@ -2088,7 +2208,7 @@ export function buildContainer(
     }),
     connect: new AzureDevOpsConnectFlowService({
       api: azureDevOpsApi,
-      keys: azureDevOpsConnectKeys(config.API_KEY_PEPPER),
+      keys: azureDevOpsConnectKeys(signingRoot),
       clock,
       connections: azureDevOpsConnectionService,
       connectionRepo: repos.azureDevOpsConnection,
@@ -2508,6 +2628,10 @@ export function buildContainer(
             : {})
         })
       : undefined
+  const mattermostOauthRealmKey = resolveMattermostOauthRealmKey(
+    config,
+    opts.deploymentConfig ? (opts.deploymentConfig.values.logto?.mattermostConnector?.serverUrl ?? null) : undefined
+  )
   const logtoIdentity: LogtoIdentityService | undefined =
     logtoMgmtCfg && config.OIDC_ISSUER
       ? new LogtoIdentityService(
@@ -2523,7 +2647,8 @@ export function buildContainer(
           {
             identityTtlMs: config.SESSION_ACCESS_IDENTITY_TTL_SEC * 1000,
             ...(githubRepoIdentity ? { githubRepoIdentity } : {}),
-            clearMicrosoftTenantIdentities: (sub) => azureDevOpsUserIdentityStore.clearBySubject(sub)
+            clearMicrosoftTenantIdentities: (sub) => azureDevOpsUserIdentityStore.clearBySubject(sub),
+            ...(mattermostOauthRealmKey ? { mattermostOauthRealmKey } : {})
           }
         )
       : undefined
@@ -2674,6 +2799,39 @@ export function buildContainer(
     msTeamsPlatformApp,
     msTeamsAgentBots
   )
+  const parseHostList = (raw?: string): string[] =>
+    (raw ?? '')
+      .split(',')
+      .map((h) => h.trim().toLowerCase())
+      .filter(Boolean)
+  const internalAllowedHosts = parseHostList(config.AGENTCONNECT_INTERNAL_ALLOWED_HOSTS)
+  const mattermostAllowPrivateNetwork = config.MATTERMOST_ALLOW_PRIVATE_NETWORK
+    ? config.MATTERMOST_ALLOW_PRIVATE_NETWORK === 'true'
+    : config.NODE_ENV !== 'production'
+  const rawMattermostOauthServerUrl = opts.deploymentConfig
+    ? opts.deploymentConfig.values.logto?.mattermostConnector?.serverUrl
+    : config.MATTERMOST_OAUTH_SERVER_URL
+  let mattermostOauthHost: string | undefined
+  if (rawMattermostOauthServerUrl?.trim()) {
+    try {
+      mattermostOauthHost = new URL(rawMattermostOauthServerUrl.trim()).hostname.replace(/^\[|\]$/g, '').toLowerCase()
+    } catch {
+      mattermostOauthHost = undefined
+    }
+  }
+  // A tenant supplies serverUrl, so hosts allowlisted for MCP OAuth (CP_ALLOWED_OUTBOUND_HOSTS) stay out of its reach.
+  const mattermostOutboundAllowlist = new Set([
+    ...internalAllowedHosts,
+    ...(mattermostOauthHost ? [mattermostOauthHost] : [])
+  ])
+  const mattermostSessionAccess = new MattermostSessionAccessService({
+    ...botSessionAccessDeps,
+    users: repos.user,
+    allowPrivateNetwork: mattermostAllowPrivateNetwork,
+    allowlist: mattermostOutboundAllowlist,
+    ...(mattermostOauthRealmKey ? { mattermostOauthRealmKey } : {}),
+    ...(opts.mattermostFetch ? { fetchImpl: opts.mattermostFetch } : {})
+  })
 
   // Built once and shared between the route deps (the live paths) and the
   // platform providers below — one closure per platform, not two.
@@ -2704,8 +2862,16 @@ export function buildContainer(
       api: giteaApi
     }
   })
+  // Catalogs are fetched only through this process's relays: the CP never presents an upstream credential (§4).
+  const mcpToolCatalog = new McpToolCatalogService({
+    relays: relayReg,
+    catalogs: repos.mcpToolCatalog,
+    clock,
+    log: { warn: (o, m) => http.log.warn(o, m) }
+  })
   const httpDeps: HttpDeps = {
     capabilityRequests,
+    mcpToolCatalog,
     providerCredentialsChanged: (orgId, provider) => {
       for (const peer of connReg.reachableDaemons()) {
         if (!peer.capabilities?.features?.includes(PROVIDER_CREDENTIALS_V1_FEATURE)) continue
@@ -2721,6 +2887,7 @@ export function buildContainer(
     runtimeConfig: {
       webchatProtocol: config.WEBCHAT_PROTOCOL,
       ahp: { enabled: config.AHP_MODE === 'on', publicAccess: config.AHP_PUBLIC_ACCESS },
+      ...(artifacts && artifactsContentDomain ? { artifactsContentDomain } : {}),
       ...(opts.deploymentConfig || gitlab
         ? {
             ...(opts.deploymentConfig ? { deploymentRevision: opts.deploymentConfig.revision } : {}),
@@ -2770,6 +2937,7 @@ export function buildContainer(
       hookSecret: repos.hookSecret,
       relay: repos.relay,
       session: repos.session,
+      artifact: repos.artifact,
       sessionUsage: repos.sessionUsage,
       orgSessionPolicy: repos.orgSessionPolicy,
       agentApiEntry: repos.agentApiEntry,
@@ -2792,6 +2960,8 @@ export function buildContainer(
       mcpProvider: repos.mcpProvider,
       mcpProviderSecret: repos.mcpProviderSecret,
       mcpGrant: repos.mcpGrant,
+      agentMcpToolPolicy: repos.agentMcpToolPolicy,
+      mcpToolCatalog: repos.mcpToolCatalog,
       mcpProviderOauth: repos.mcpProviderOauth,
       mcpProviderOauthSecret: repos.mcpProviderOauthSecret,
       mcpProviderOauthState: repos.mcpProviderOauthState,
@@ -2860,6 +3030,7 @@ export function buildContainer(
     hookRouting,
     ...(githubRunReporter ? { kickGithubRunReporter: () => githubRunReporter.kick() } : {}),
     recomputeDuties: (orgId: string) => dutyRecompute.kick(orgId),
+    recomputeDutiesNow: (orgId: string) => dutyRecompute.recomputeOrg(orgId),
     auth,
     apiKeys,
     computers,
@@ -2916,12 +3087,15 @@ export function buildContainer(
       googleChatSessionAccess,
       telegramSessionAccess,
       discordSessionAccess,
-      msTeamsSessionAccess
+      msTeamsSessionAccess,
+      mattermostSessionAccess
     ],
     ...(iconStore ? { iconStore } : {}),
     ...(fileTransfer ? { fileTransfer } : {}),
     sharedImages,
     ...(sessionFiles ? { sessionFiles } : {}),
+    ...(artifacts ? { artifacts } : {}),
+    artifactShares,
     ...(connectors ? { connectors } : {}),
     config: httpServerConfigFrom(config, { DEFAULT_OWNER_ID, relayStaleMs })
   }
@@ -2932,12 +3106,7 @@ export function buildContainer(
   const mcpPush = makeMcpPush(httpDeps)
   // The CP's own outbound allowlist — never the relay's; the two egress permissions are
   // separate by design (see `net/guarded-fetch.ts`).
-  const mcpOutboundAllowlist = new Set(
-    (config.CP_ALLOWED_OUTBOUND_HOSTS ?? '')
-      .split(',')
-      .map((h) => h.trim().toLowerCase())
-      .filter(Boolean)
-  )
+  const mcpOutboundAllowlist = new Set([...parseHostList(config.CP_ALLOWED_OUTBOUND_HOSTS), ...internalAllowedHosts])
   const mcpOauthDial: Dial = (url, init) => guardedRequest(url, { ...init, allowlist: mcpOutboundAllowlist })
   const mcpTokenService = new McpProviderTokenService({
     oauth: repos.mcpProviderOauth,
@@ -2952,6 +3121,7 @@ export function buildContainer(
     const provider = await repos.mcpProvider.get(orgId, providerId)
     if (!provider) return
     await mcpOauthRebind(orgId, providerId, provider.name)
+    mcpToolCatalog.schedule(orgId, providerId)
     // The relay binding is live, so a request waiting for this connection completes now (capability-requests.md §4.6).
     const userId = (await repos.mcpProviderOauth.get(orgId, providerId))?.connectedByUserId ?? null
     const profile = userId ? await repos.user.getProfile(userId).catch(() => null) : null
@@ -3036,6 +3206,11 @@ export function buildContainer(
   // Releases the snapshots of purged or deleted sessions, objects first (agent-authored-attachments.md §4.1).
   const sessionFileReaper = sessionFiles
     ? new SessionFileReaper(sessionFiles, clock, { intervalMs: SESSION_FILE_REAP_INTERVAL_MS }, http.log)
+    : undefined
+
+  // Expires old artifact revisions and finishes deletions: retries failed sweeps, sweeps once more after upload URLs expire (artifacts.md §5.6, §10.1).
+  const artifactDeletionReaper = artifacts
+    ? new ArtifactDeletionReaper(artifacts, clock, { intervalMs: ARTIFACT_DELETION_REAP_INTERVAL_MS }, http.log)
     : undefined
 
   // Deletes expired and abandoned screenshots, objects first (computer-use.md §9).
@@ -3330,6 +3505,17 @@ export function buildContainer(
     intervalMs: 15 * 60 * 1000,
     log: http.log
   })
+  // The relay verifies with the copy each shared-app install stamped, so a rotated signing secret needs the same pass.
+  const slackSigningSecretReconciler = new SlackSigningSecretReconciler({
+    bots: repos.bot,
+    secrets: repos.botSecret,
+    credentials: repos.botCredential,
+    resync: (botId) => httpBot.syncBot(botId),
+    ...(slackPlatformApp ? { app: slackPlatformApp } : {}),
+    clock,
+    intervalMs: 15 * 60 * 1000,
+    log: http.log
+  })
   const linearOrphanTokenSweeper = new LinearOrphanTokenSweeper({
     get app() {
       return linearPlatformApp
@@ -3353,7 +3539,7 @@ export function buildContainer(
               clientSecret: googleClientSecret,
               webAppUrl
             },
-            config.API_KEY_PEPPER,
+            signingRoot,
             clock,
             (input, init) => fetch(input, init)
           )
@@ -3363,8 +3549,6 @@ export function buildContainer(
     fetch: (input, init) => fetch(input, init),
     ...(logtoIdentity ? { identity: logtoIdentity } : {})
   }
-  // The relay pool's public origin: the relays learn it from their snapshot and Google Chat apps are addressed under it (§11).
-  const relayPublicBase = relayHttpBase(config.PUBLIC_RELAY_URL) ?? undefined
   // The relay's anchor points every unclaimed Workspace customer of the deployment app at the console's claim page (§10.4).
   const googleChatAnchor = googleChatClaimAnchor(googleChatPlatformApp, webAppUrl)
   if (googleChatPlatformApp && !googleChatAnchor) {
@@ -3408,18 +3592,14 @@ export function buildContainer(
   const msTeamsSeams: MsTeamsConnectSeams = {
     ...(msTeamsPlatformApp ? { app: msTeamsPlatformApp } : {}),
     ...(msTeamsAgentBots ? { agentBots: msTeamsAgentBots } : {}),
-    keys: msTeamsConnectKeys(config.API_KEY_PEPPER),
+    keys: msTeamsConnectKeys(signingRoot),
     bindingMutations: msTeamsBindingMutations,
     ...(msTeamsAgentBotRequests ? { requests: msTeamsAgentBotRequests } : {}),
     ...(webAppUrl ? { webAppUrl } : {}),
     ...(msTeamsPlatformApp && webAppUrl
       ? {
-          recovery: new MsTeamsRecoveryOAuth(
-            msTeamsPlatformApp,
-            webAppUrl,
-            config.API_KEY_PEPPER,
-            clock,
-            (input, init) => fetch(input, init)
+          recovery: new MsTeamsRecoveryOAuth(msTeamsPlatformApp, webAppUrl, signingRoot, clock, (input, init) =>
+            fetch(input, init)
           )
         }
       : {})
@@ -3497,7 +3677,8 @@ export function buildContainer(
         ttlMs: config.SLACK_INSTALL_TTL_SEC * 1000,
         intervalMs: config.SLACK_INSTALL_REAP_INTERVAL_SEC * 1000
       },
-      identityReconciler: slackBotIdentityReconciler
+      identityReconciler: slackBotIdentityReconciler,
+      signingSecretReconciler: slackSigningSecretReconciler
     }),
     createFeishuCpProvider({
       verifyBot: verifyFeishuBot,
@@ -3583,6 +3764,20 @@ export function buildContainer(
         }),
         emailSettingsRoutes(httpDeps)
       ]
+    }),
+    createMattermostCpProvider({
+      ...(opts.mattermostFetch ? { fetch: opts.mattermostFetch } : {}),
+      allowPrivateNetwork: mattermostAllowPrivateNetwork,
+      allowlist: mattermostOutboundAllowlist,
+      actionSecret: mattermostActionSecret,
+      installRoutes: [
+        mattermostCredentialRoutes(httpDeps, opts.mattermostFetch, {
+          allowPrivateNetwork: mattermostAllowPrivateNetwork,
+          allowlist: mattermostOutboundAllowlist
+        })
+      ],
+      isInstalled: async (externalAppId, botUserId) =>
+        (await repos.bot.getByExternalIdentity(MATTERMOST_PLATFORM, externalAppId, botUserId)) !== null
     })
   ])
 
@@ -3615,7 +3810,7 @@ export function buildContainer(
 
   // ── daemon WS edge (mounted on the live http.Server after listen) ──────────
   const ahpAuthorization = new AhpAuthorization({
-    grants: new AhpGrantService(config.API_KEY_PEPPER, () => clock.now()),
+    grants: new AhpGrantService(signingRoot, () => clock.now()),
     tokens: webchatTokens,
     keys: apiKeys,
     keyRows: repos.apiKey,
@@ -3669,7 +3864,7 @@ export function buildContainer(
     ahpSessions: new AhpSessionService({
       authorization: ahpAuthorization,
       bindings: repos.ahpSessionBinding,
-      cursors: new AhpCatalogCursor(config.API_KEY_PEPPER, () => clock.now())
+      cursors: new AhpCatalogCursor(signingRoot, () => clock.now())
     }),
     log: { error: (o, m) => http.log.error(o, m), warn: (o, m) => http.log.warn(o, m) },
     auth,
@@ -3702,6 +3897,9 @@ export function buildContainer(
     codeHostFeedback,
     events,
     usageWriter,
+    sessionAdmission: repos.orgSessionPolicy,
+    orgHistoryRetention: repos.orgSessionPolicy,
+    orgHistoryReclaim: config.ORG_HISTORY_RECLAIM === 'on',
     integration: repos.integration,
     bot: repos.bot,
     // A daemon socket's lifecycle report takes the same fenced revocation as the relay's, minus a relay release it never had.
@@ -3800,7 +3998,7 @@ export function buildContainer(
     computerChannelGrants,
     ...(computerPool ? { computerPool } : {}),
     memberSets: repos.memberSet,
-    agentBundle: (agent) => stagedAgentMoves.bundleFor(agent),
+    agentBundle: (agent, features) => stagedAgentMoves.bundleFor(agent, features),
     cron: repos.cron,
     hook: repos.hook,
     agent: repos.agent,
@@ -3865,6 +4063,7 @@ export function buildContainer(
     ...(fileTransfer ? { fileTransfer } : {}),
     sharedImages,
     ...(sessionFiles ? { sessionFiles } : {}),
+    ...(artifacts ? { artifacts } : {}),
     ...(githubReviewBroker ? { githubReviewBroker } : {}),
     codeHostReviewBroker,
     ...(githubRunCoordinator ? { githubRunCoordinator } : {}),
@@ -3907,11 +4106,11 @@ export function buildContainer(
     // The relay answers a Teams tenant no organization connected with the deployment app's own card (teams-integration.md §8.4).
     msTeamsConnectAnchor(msTeamsPlatformApp, webAppUrl),
     // The relay sends the app's rows' Bot Connector calls and mints their Graph tokens (§8.5).
-    msTeamsRelayApp(msTeamsPlatformApp, config.API_KEY_PEPPER, msTeamsAgentBots),
+    msTeamsRelayApp(msTeamsPlatformApp, signingRoot, msTeamsAgentBots),
     // The relay sends the app's customer rows' Chat API calls (google-chat-integration.md §10.10).
     googleChatRelayApp(googleChatPlatformApp),
     // The relay receives and sends every address's mail (email-integration.md §7).
-    emailRelayDeployment(emailDeployment, config.API_KEY_PEPPER)
+    emailRelayDeployment(emailDeployment, signingRoot)
   )
   const relayWsDeps: RelayWsServerDeps = {
     log: http.log,
@@ -3921,6 +4120,7 @@ export function buildContainer(
     verifyComputerRelayToken: (credential, computerId) =>
       computerChannelGrants.verifyRelayToken(credential, computerId),
     computerTurnSecret: computerRelayTurnSecret,
+    mattermostActionSecret,
     relays: repos.relay,
     relayReg,
     clock,
@@ -4085,6 +4285,7 @@ export function buildContainer(
               providers: repos.mcpProvider,
               secrets: repos.mcpProviderSecret,
               grants: repos.mcpGrant,
+              policies: repos.agentMcpToolPolicy,
               tokens: mcpTokenService,
               log: http.log
             },
@@ -4309,6 +4510,18 @@ export function buildContainer(
         http.log.error({ err, botId: m.botId }, 'relay: bot-conversation report failed')
       }
     },
+    // A bot seen posting in a shared bot's conversation. Swallow+log: the next post reports again.
+    onBotSender: async (m) => {
+      try {
+        await repos.integrationChannel.recordBotSender(BotId(m.botId), m.channel, {
+          id: m.sender.id,
+          name: m.sender.name ?? null,
+          avatarUrl: m.sender.avatarUrl ?? null
+        })
+      } catch (err) {
+        http.log.error({ err, botId: m.botId }, 'relay: bot-sender report failed')
+      }
+    },
     // Durable thread-affinity REPORT leg — persist + broadcast (rc/assign). Swallow+log:
     // a store error must not close the shared relay link.
     onThreadAssign: async (m) => {
@@ -4396,6 +4609,7 @@ export function buildContainer(
       computerPlan.start()
       computerScreenshotReaper?.start()
       sessionFileReaper?.start()
+      artifactDeletionReaper?.start()
       poolMemberReaper?.start()
       webchatMcpOperationReaper.start()
       agentMemoryStagingSweeper.start()
@@ -4443,6 +4657,7 @@ export function buildContainer(
       computerPlan.stop()
       computerScreenshotReaper?.stop()
       sessionFileReaper?.stop()
+      artifactDeletionReaper?.stop()
       poolMemberReaper?.stop()
       const webchatMcpOperationSettled = webchatMcpOperationReaper.stopAndSettle()
       agentMemoryStagingSweeper.stop()
@@ -4482,6 +4697,7 @@ export function buildContainer(
         ...(sessionPullRequestFeedback ? [sessionPullRequestFeedback.settle()] : []),
         followUpWatch.settle(),
         capabilityRequests.settle(),
+        mcpToolCatalog.settle(),
         ...(installationDoorbell ? [installationDoorbell.settle()] : [])
       ])
       await rootPrisma.$disconnect()

@@ -6,6 +6,7 @@
 > originally proposed by stkevintan and deferred pending protocol stability.
 > **Reviewed:** 2026-10-18, against AHP Spec `1.0.0` and
 > `ahp-acp-gateway` `0.2.2` at `9bcd0d4b684b600bb620844fb4ad82feca50c965`.
+> Version negotiation (§3.4 step 2) re-reviewed 2026-11-29 against AHP Spec `1.1.0`.
 
 ## 1. Decision proposed
 
@@ -141,6 +142,15 @@ credentials may remain administrative workflows outside AHP.
 2. **Negotiate:** use standard `initialize` version/capability negotiation.
    Publish the supported core profile and explicit limitations. Treat unknown
    optional capabilities according to AHP compatibility rules.
+   The host follows the
+   [1.1.0 negotiation rule](https://github.com/microsoft/agent-host-protocol/blob/spec/v1.1.0/docs/specification/versioning.md#negotiation)
+   for its one supported range: it answers the highest `>=1.0.0 <2.0.0` version
+   offered and refuses a client that offers none. It never accepted the `0.9.0`
+   baseline. The relay answers a credential-less `initialize` itself and the
+   daemon adopts that client without renegotiating, so both apply one shared
+   function from `@agentconnect.md/protocol`. A newer answer adds no behavior:
+   anything past the 1.0 baseline stays behind a capability or a client's own
+   request, which is what lets a minor version arrive without a rollout order.
 3. **Discover:** expose authorized AgentConnect agents through the AHP root
    provider catalog, with stable public provider identifiers mapped to agent
    identities. `listSessions` returns only visible sessions in this endpoint's
@@ -376,7 +386,15 @@ continuation rules. Deep links and outward addressing continue to use `sessionId
 | `chat/toolCallConfirmed`                         | Use the existing approval policy and first-valid-answer settlement shared by all surfaces. Subscription alone confers no approval rights.                                                                                                                                                                                                      |
 | `chat/inputRequested`, answer/completion actions | Project supported input requests; validate answers and settle through the existing request owner. Do not advertise unsupported input variants.                                                                                                                                                                                                 |
 | `chat/responsePart`, `chat/delta`, tool actions  | Project already-masked output while retaining message boundaries, tools, and intermediate work.                                                                                                                                                                                                                                                |
+| `chat/reasoning`                                 | Carry reasoning timing from the daemon clock, as the runtime stream reports none: the part's `startedAt` when a contiguous run opens, and its `duration` when the run closes at the next text, tool call, boundary, or turn end.                                                                                                               |
 | Reconnect/subscription                           | Re-authorize access, then return a consistent replay or snapshot of authorized channels.                                                                                                                                                                                                                                                       |
+
+Reasoning timing uses only the optional fields AHP 1.1.0 added to the existing
+reasoning part and `chat/reasoning` action, never a new action type: the action
+journal is broadcast to every connection with no per-connection version filter,
+so a client that negotiated 1.0.0 receives the same actions. Timing survives a
+regenerated answer and a checkpoint. A run cut short by a daemon restart, and
+imported legacy history, carry no `duration`, because one would be invented.
 
 Capabilities must be explicit. Do not claim arbitrary multi-chat creation,
 automation, filesystem, terminal, or MCP forwarding support simply because the

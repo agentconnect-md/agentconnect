@@ -2,6 +2,7 @@ import { z } from 'zod'
 import { COMPUTER_FORM_FIELDS_MAX, ComputerFormValue } from '../computer-form-fill.js'
 import { TaskInitiator } from '../initiator.js'
 import { GOOGLE_CHAT_MARKUP } from '../consts.js'
+import { MATTERMOST_CARD_NOTE_MAX } from '../mattermost-action-token.js'
 import { RdAhpOpen, RdAhpOpened, RdAhpAuthorize, RdAhpAuthorized, RdAhpMessage, RdAhpClose } from '../ahp.js'
 import { CodeHostReplyTarget } from '../code-host.js'
 import { ExternalSessionAudience } from './telemetry.js'
@@ -146,6 +147,9 @@ export const RD_CODEHOST_RELEASE_V1 = 'codehost-release-v1'
 
 /** `platform-request-v1`: this relay answers `rd/platform/request`, a provider call a platform module makes for a daemon with credentials the daemon never holds. */
 export const RD_PLATFORM_REQUEST_V1 = 'platform-request-v1'
+
+/** `email-attachments-v1`: this relay signs `send-ticket` and takes a started mail with `attachments` at `EMAIL_SEND_PATH`; an older one would drop them and send the mail bare. */
+export const RD_EMAIL_ATTACHMENTS_V1 = 'email-attachments-v1'
 
 /** The fixed-text posts a relay can ask for; each is a daemon-authored constant, never wire text. */
 export const RdHookNotice = z.enum(['actor_not_trusted'])
@@ -915,6 +919,9 @@ const GoogleChatSpaceName = googleChatName(`spaces/${GOOGLE_CHAT_SEGMENT}`)
 const GoogleChatMessageName = googleChatName(`spaces/${GOOGLE_CHAT_SEGMENT}/messages/${GOOGLE_CHAT_SEGMENT}`)
 const GoogleChatThreadName = googleChatName(`spaces/${GOOGLE_CHAT_SEGMENT}/threads/${GOOGLE_CHAT_SEGMENT}`)
 const GoogleChatUserName = googleChatName(`users/${GOOGLE_CHAT_SEGMENT}`)
+const GoogleChatAttachmentName = googleChatName(
+  `spaces/${GOOGLE_CHAT_SEGMENT}/messages/${GOOGLE_CHAT_SEGMENT}/attachments/${GOOGLE_CHAT_SEGMENT}`
+)
 const GoogleChatClientId = z.string().regex(/^[A-Za-z0-9._-]{1,128}$/)
 const GoogleChatCards = z.array(z.record(z.string(), z.unknown())).max(100)
 const GoogleChatText = z.string().max(40_000)
@@ -936,6 +943,7 @@ export const WireGoogleChatCall = z.discriminatedUnion('op', [
   z.object({ op: z.literal('patch-cards'), message: GoogleChatMessageName, cardsV2: GoogleChatCards }),
   z.object({ op: z.literal('delete-message'), message: GoogleChatMessageName }),
   z.object({ op: z.literal('get-message'), message: GoogleChatMessageName }),
+  z.object({ op: z.literal('get-attachment'), attachment: GoogleChatAttachmentName }),
   z.object({ op: z.literal('get-space'), space: GoogleChatSpaceName }),
   z.object({ op: z.literal('list-dm-humans'), space: GoogleChatSpaceName }),
   z.object({
@@ -955,6 +963,45 @@ export const WireGoogleChatCallResult = z.object({
   retryAfterMs: z.number().int().nonnegative().optional()
 })
 export type WireGoogleChatCallResult = z.infer<typeof WireGoogleChatCallResult>
+
+/** A Google Chat attachment's resource name, by which a direct download and a relay ticket both name the file. */
+export const WireGoogleChatAttachmentName = GoogleChatAttachmentName
+
+/** The most bytes one attachment download carries, whatever a daemon's own limit. */
+export const GOOGLE_CHAT_MEDIA_MAX_BYTES = 64 * 1024 * 1024
+
+/** A deployment app's row asks the relay for a short-lived ticket to stream one uploaded attachment (§5); the relay fences the attachment's Space first. */
+export const WireGoogleChatMediaTicketCall = z.object({
+  op: z.literal('media-ticket'),
+  attachment: GoogleChatAttachmentName,
+  maxBytes: z.number().int().positive().max(GOOGLE_CHAT_MEDIA_MAX_BYTES)
+})
+export type WireGoogleChatMediaTicketCall = z.infer<typeof WireGoogleChatMediaTicketCall>
+
+/** The relay's answer: the URL to GET the bytes from on success, else Google's own status for the attachment read. */
+export const WireGoogleChatMediaTicketResult = z.object({
+  status: z.number().int().min(100).max(599),
+  url: z.string().url().max(8192).optional(),
+  body: z.record(z.string(), z.unknown()).optional(),
+  retryAfterMs: z.number().int().nonnegative().optional()
+})
+export type WireGoogleChatMediaTicketResult = z.infer<typeof WireGoogleChatMediaTicketResult>
+
+/** An attachment resource's uploaded-content reference; a Drive file has none (§5). */
+export function googleChatUploadedResourceName(attachment: Record<string, unknown> | undefined): string | undefined {
+  if (!attachment || attachment.source === 'DRIVE_FILE') return undefined
+  const ref = attachment.attachmentDataRef
+  const name =
+    ref !== null && typeof ref === 'object' && !Array.isArray(ref)
+      ? (ref as Record<string, unknown>).resourceName
+      : undefined
+  return typeof name === 'string' && /^\S{1,4096}$/.test(name) ? name : undefined
+}
+
+/** The `media.download` request for an uploaded attachment's resource name. */
+export function googleChatMediaRequest(resourceName: string): GoogleChatHttpRequest {
+  return { method: 'GET', path: `media/${encodeGoogleChatName(resourceName)}`, query: { alt: 'media' } }
+}
 
 /** One Chat API request, relative to the API root. */
 export interface GoogleChatHttpRequest {
@@ -1005,6 +1052,8 @@ export function googleChatCallRequest(call: WireGoogleChatCall): GoogleChatHttpR
       return { method: 'DELETE', path: encodeGoogleChatName(call.message) }
     case 'get-message':
       return { method: 'GET', path: encodeGoogleChatName(call.message) }
+    case 'get-attachment':
+      return { method: 'GET', path: encodeGoogleChatName(call.attachment) }
     case 'get-space':
       return { method: 'GET', path: encodeGoogleChatName(call.space) }
     case 'list-dm-humans':
@@ -1050,6 +1099,11 @@ export const EMAIL_ATTACHMENTS_MAX = 50
 /** The most characters of a reply's plain text and of its HTML; the frame limit still bounds the whole request. */
 export const EMAIL_SEND_TEXT_MAX = 40_000
 export const EMAIL_SEND_HTML_MAX = 120_000
+/** The most files one started mail carries (§6.4). */
+export const EMAIL_SEND_ATTACHMENTS_MAX = 10
+/** Their decoded bytes together, so the mail stays under the provider's 5 MiB message limit with its bodies and base64's growth. */
+export const EMAIL_SEND_ATTACHMENT_BYTES_MAX = 3 * 1024 * 1024
+const EMAIL_SEND_ATTACHMENT_BASE64_MAX = Math.ceil(EMAIL_SEND_ATTACHMENT_BYTES_MAX / 3) * 4
 
 /** A canonical address: lower-cased ASCII `local@domain` with no display name and no quoting, so it can key a conversation. */
 export const EMAIL_ADDRESS_PATTERN = /^[a-z0-9!#$%&'*+/=?^_`{|}~.-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)+$/
@@ -1064,6 +1118,18 @@ const emailHeaderText = (max: number) =>
     .string()
     .max(max)
     .regex(/^[^\r\n]*$/)
+
+/** One file of a started mail, its bytes in standard base64; the relay hands it to the provider as an attachment. */
+export const WireEmailAttachment = z.object({
+  name: emailHeaderText(256).min(1),
+  type: emailHeaderText(128).min(1),
+  content: z
+    .string()
+    .min(1)
+    .max(EMAIL_SEND_ATTACHMENT_BASE64_MAX)
+    .regex(/^[A-Za-z0-9+/]+={0,2}$/)
+})
+export type WireEmailAttachment = z.infer<typeof WireEmailAttachment>
 
 /** The relay's ticket for one mail thread (§6.2): `e1.<thread key, base64url>.<issue time, epoch milliseconds>.<MAC, base64url>`; only the relay mints and verifies one. */
 export const WireEmailTicket = z
@@ -1142,10 +1208,32 @@ export const WireEmailCall = z.discriminatedUnion('op', [
     fromName: emailHeaderText(256).optional(),
     subject: emailHeaderText(998).min(1),
     text: z.string().min(1).max(EMAIL_SEND_TEXT_MAX),
-    html: z.string().min(1).max(EMAIL_SEND_HTML_MAX)
+    html: z.string().min(1).max(EMAIL_SEND_HTML_MAX),
+    /** Only in a body posted to `EMAIL_SEND_PATH`, never in a frame. */
+    attachments: z
+      .array(WireEmailAttachment)
+      .min(1)
+      .max(EMAIL_SEND_ATTACHMENTS_MAX)
+      .refine(
+        (files) => files.reduce((sum, file) => sum + file.content.length, 0) <= EMAIL_SEND_ATTACHMENT_BASE64_MAX,
+        'the attachments exceed the size limit'
+      )
+      .optional()
   })
 ])
 export type WireEmailCall = z.infer<typeof WireEmailCall>
+
+/** A daemon's ask for a ticket to post one started mail with attachments over HTTP (§6.4), since its files do not fit a frame. */
+export const WireEmailSendTicketCall = z.object({
+  op: z.literal('send-ticket'),
+  /** The started mail's tag; the ticket admits a post of that mail alone. */
+  tag: WireEmailStartedTag
+})
+export type WireEmailSendTicketCall = z.infer<typeof WireEmailSendTicketCall>
+
+/** The relay's answer to `send-ticket`: the URL to post the `start` call to, which answers with the `rd/platform/reply` a frame would have carried. */
+export const WireEmailSendTicketResult = z.object({ url: z.string().url().max(8192) })
+export type WireEmailSendTicketResult = z.infer<typeof WireEmailSendTicketResult>
 
 /** The longest note a Teams card click's ack may hand the relay to show the clicker. */
 export const MSTEAMS_CARD_NOTE_MAX = 500
@@ -1155,6 +1243,31 @@ export const WireMsTeamsCardActionResponse = z.object({
   note: z.string().min(1).max(MSTEAMS_CARD_NOTE_MAX)
 })
 export type WireMsTeamsCardActionResponse = z.infer<typeof WireMsTeamsCardActionResponse>
+
+/** R→D `platform_action` payload for a clicked Mattermost interactive attachment button. */
+export const WireMattermostCardAction = z.object({
+  postId: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/),
+  channelId: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/),
+  teamId: z
+    .string()
+    .regex(/^[A-Za-z0-9_-]{1,64}$/)
+    .optional(),
+  userId: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/),
+  userName: z.string().max(128).optional(),
+  kind: z.enum(['approval', 'elicit', 'capability', 'draft']),
+  requestId: z.string().min(1).max(128),
+  option: z.number().int().min(0).max(99).optional(),
+  token: z.string().max(128).nullable().optional(),
+  cardId: z.string().uuid().optional(),
+  generation: z.number().int().positive().optional()
+})
+export type WireMattermostCardAction = z.infer<typeof WireMattermostCardAction>
+
+/** The `rd/ack` `response` for a Mattermost button click: ephemeral text shown only to the clicker. */
+export const WireMattermostCardActionResponse = z.object({
+  ephemeralText: z.string().min(1).max(MATTERMOST_CARD_NOTE_MAX).optional()
+})
+export type WireMattermostCardActionResponse = z.infer<typeof WireMattermostCardActionResponse>
 
 /**
  * R→D REQ → rd/ack (§6.6). The ONE platform-interaction envelope replacing the
@@ -1477,45 +1590,7 @@ export const RdAgentMsg = z.object({
 })
 export type RdAgentMsg = z.infer<typeof RdAgentMsg>
 
-/**
- * R→D REQ → `rd/agentmsg/ack`. The relay forwards the validated call to the TARGET's
- * owning daemon, replacing the untrusted `claimedFromAgentId` with a TRUSTED caller
- * claim the relay minted after snapshot validation: `trustedFromAgentId` + the `orgId`
- * the caller's own directory entry places it in (never an org the frame asserted). The
- * target daemon verifies the same-org claim against its LOCAL snapshot, then checks
- * directional policies for wakes or exact session ownership for origin-authorized replies.
- *
- * What `coords` is and is NOT: it is the ASSERTED delivery coordinate, not evidence of a
- * shared channel — A2A authorization is channel-free (postless delivery, #854), so caller and
- * target need share no channel and the target may have no IM integration at all. It is
- * integrity-checked on BOTH sides by one identical rule (`coordsDecision`), which has three
- * outcomes rather than two:
- *   (1) the snapshot holds a non-empty placement at `(orgId, channel)` ⇒ the caller must
- *       resolve in it, else the wake is refused `not_allowed`. A direct conversation counts
- *       wherever its row exists — placements are selected with no `kind` filter, so an
- *       `im`/`mpim` row is an ordinary placement. Admitted, and the woken session keys off
- *       `coords` as sent, which is how a wake deliberately lands in the same thread a human sees;
- *   (2) no such placement and `coords.platform` is a PERSISTED IM platform (slack / telegram /
- *       discord / feishu) ⇒ refused, FAIL CLOSED. An unrecorded IM coordinate is a channel the
- *       caller cannot reach, a departed row, or a guess, and admitting it is what would let a
- *       caller alias an existing platform session (and with `needsReply`, read it back). Note
- *       an `im`/`mpim` row is only WRITTEN for a GATED integration's not-yet-enabled
- *       conversations, so an ordinary integration's DM lands here — deliberate, and the same
- *       answer the channel-membership check this replaced gave;
- *   (3) no such placement and the platform is channel-free (`webchat`, and anything else) ⇒
- *       admitted, but the asserted channel NEVER becomes the session coordinate: the TARGET
- *       daemon keys the woken session off `a2a:<trustedFromAgentId>` instead, which cannot
- *       collide with any real conversation id. The relay forwards `coords` verbatim; only the
- *       daemon that mints the key substitutes, so the two can never disagree about it.
- * The row LOOKUP keys on the CHANNEL ID alone, deliberately NOT on `coords.platform`. That
- * closed a relabelling dodge under the daemon's old `narrowPlatform` fold (session keys were
- * narrowed while snapshot rows are keyed by the integration platform, so a platform-keyed
- * lookup searched a different key space than the key it protects); the fold is deleted
- * (S1a §6.3) and session keys carry the raw platform, but the channel-only match remains
- * the rule on both sides. The platform only picks between (2) and (3), for a coordinate (1)
- * already found nothing for. Read `coords` as "the caller may assert this", never as
- * "verified member of" — and never assume the woken session key echoes it (case 3).
- */
+/** R→D REQ → `rd/agentmsg/ack`: the validated call with the relay-minted caller claim, which the target re-verifies; `coords` is the asserted delivery coordinate, never proof of a shared channel, and both sides check it with one `coordsDecision` (agent-collaboration-implementation.md §2.5). */
 export const RdAgentMsgFwd = z.object({
   trustedFromAgentId: z.string().uuid(), // minted by the relay — the target may trust this
   // Org ids are opaque strings (normally cuid()), not UUIDs.

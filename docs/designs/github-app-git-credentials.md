@@ -204,9 +204,9 @@ stale until a network fetch succeeds.
 
 - **The CP callback endpoint is unauthenticated** because GitHub redirects the
   browser to it. `state` is signed with a **domain-separated subkey derived
-  from `API_KEY_PEPPER`**
-  (`HMAC-SHA256(pepper, 'github-install-state-v1')`, avoiding cross-purpose key
-  reuse with API-key hashing). Its contents are orgId + an expiry measured in
+  from the token signing secret**
+  (`HMAC-SHA256(TOKEN_SIGNING_SECRET or API_KEY_PEPPER, 'github-install-state-v1')`,
+  avoiding cross-purpose key reuse). Its contents are orgId + an expiry measured in
   minutes + nonce. **The nonce is persisted and consumed exactly once**;
   replays are rejected.
 - For `installation_id`, the setup callback **must** use an App JWT to query
@@ -878,6 +878,11 @@ the proxy's CA certificate:
   tunnel's kind of placeholder and CONNECTs only to that tunnel's routes, so a
   code-host placeholder is refused on `provider` and a provider placeholder on
   `codehost`.
+- The `mcp-grant` tunnel of a restricted MCP grant's relay rides the same
+  listener in a pool pod, a VM and an executor's host or VM session, ends at
+  its own agent socket, and is served only by a shim that advertises
+  `mcp-grant-tunnel-v1` ([mcp-tool-permissions.md](mcp-tool-permissions.md) §7.2).
+  Its streams have no idle cut; the proxy caps a session's GET streams at four.
 - An `srt` session placed on an executor reaches the same tunnel through `srt`.
   Its `prepare` names the agent's code-host names, and the executor starts
   the boundary with `mitmProxy` routing them to a Unix socket in the shim's
@@ -1176,7 +1181,7 @@ A self-hosted pool's install-wide keys use it in pool pod sessions: the static
 pairs (`<PREFIX>MODEL_TOKEN` with its base URL, which `modelEgress.clients`
 renders too) and the provider key variables `daemonPool.runtimeEnvironment`
 maps (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `DEEPSEEK_API_KEY`,
-`COPILOT_PROVIDER_API_KEY`). The pool member reads them from its own
+`COPILOT_PROVIDER_API_KEY`, `GOOGLE_GENERATIVE_AI_API_KEY`). The pool member reads them from its own
 environment, so the pod needs none. A pair is a slot `install:model:<provider>`
 and a mapped variable a slot `install:<runtime>:<variable>`, each at the
 endpoint the launch's runtime sends that key to, read from the launch's final
@@ -1217,7 +1222,8 @@ Not covered yet:
   placeholder without `k` is a code host's, so ones sealed before the claim
   existed keep working. The kind is checked first: a code-host placeholder
   presented to a provider origin, or a provider placeholder to a code host, is
-  refused with 403.
+  refused with 403. The proposed [mcp-tool-permissions.md](mcp-tool-permissions.md) §7.2
+  adds a third kind, `mcp-grant`, for a restricted agent's MCP relay grant.
 - **Slots.** An agent's provider keys are slots, each with a stable source
   name (such as `org:anthropic`), its provider, and its upstream origin: host,
   port and an optional path prefix, and whether that origin is the provider's

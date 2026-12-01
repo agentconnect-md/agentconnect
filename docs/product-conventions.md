@@ -111,11 +111,12 @@ before it:
 
 Who counts as "people" depends on whether the product can tell who someone is:
 
-- **A platform whose permissions are synced with the console** (Slack, Feishu/Lark, Telegram, Discord, Google Chat or Microsoft Teams with the
+- **A platform whose permissions are synced with the console** (Slack, Feishu/Lark, Telegram, Discord, Google Chat, Microsoft Teams or Mattermost with the
   organization's session access sync on): only people whose console permissions allow the
   action, that is, the agent's editors, recognized by the account they linked under Sign-in
   methods in their console Profile: their Slack account in the app's workspace, or their
-  Feishu/Lark account in the app's region, or their Telegram, Discord, Google or Microsoft account. Anyone else, a guest or an editor who has not linked
+  Feishu/Lark account in the app's region, or their Telegram, Discord, Google, Microsoft or
+  Mattermost account. Anyone else, a guest or an editor who has not linked
   included, is refused privately, and the card stays as it is. A refused approval says only an
   Agent editor can answer it, and someone linked to no console account is told how to link one;
   it gives no console link, since the console shows that conversation only to the same people. A
@@ -149,7 +150,7 @@ Every level keeps these rules:
   asked, in their own direct message, when they are a full member of the installing workspace;
   otherwise the agent's editors. Where permissions are synced it goes to an Agent editor's
   direct message, the person who asked first when they are one.
-- Slack, Telegram, Discord, Feishu/Lark and Google Chat post the approval card in the
+- Slack, Telegram, Discord, Feishu/Lark, Google Chat and Mattermost post the approval card in the
   conversation the request came from: in its thread, its Telegram topic or reply chain, or at
   its top level when it is one long conversation. The card offers the runtime's own choices,
   "always allow" included where offered; a list longer than any card can show is declined with a
@@ -162,9 +163,14 @@ Every level keeps these rules:
 - A refusal names who can answer instead, or where to go. A refused click or tap is told only to
   the person who made it, and leaves the card as everyone else sees it: on Slack and Discord in a
   message only they see, on Telegram in an alert on the tap, on Feishu/Lark in a toast on the
-  click, and on Google Chat in a private message.
+  click, on Google Chat in a private message, and on Mattermost in an ephemeral message only they see.
 - The setting does not change the agent's permission policy. Which tool calls need approval is
-  set in the console, and an agent that allows every tool call never asks.
+  set by the agent's permission mode in the console and, for a Claude Code agent whose workspace
+  is a Git repository, by that repository's `allow`, `ask` and `deny` rules ("A repository's
+  Claude Code rules"). A call the repository allows is not asked about, though an edit under a
+  folder the runtime protects, such as `.git` or `.claude`, still is. A call it lists under `ask`
+  is asked about in every mode, including one that otherwise never asks, and `ask` wins over
+  `allow`.
 
 Three things are outside this setting:
 
@@ -230,6 +236,27 @@ its original review authority throughout that retry. A second failure, a failure
 work began, or a failure requiring user action is reported without another automatic attempt.
 When a runtime reports an HTTP error without a response body, the failure notice
 retains the status code instead of showing only that the body was empty.
+
+## A turn refused for lack of credit says what to do next
+
+When a Cloud agent's turn is refused because the organization is out of credits
+(`out_of_credits`, or `never_funded` when it never had any; [org-refusal-tag.md](designs/org-refusal-tag.md)), the notice says so
+and offers two ways forward instead of the refuser's sentence: add credits, or run the
+agent on the organization's own machine.
+
+- **Webchat** shows the notice as a card. **Add credits** opens Billing and returns to the
+  conversation once the credits land; someone who cannot buy credits is pointed to an
+  Owner instead. **Move to your own machine** opens the agent's settings on its machine
+  picker. It is shown to anyone who may edit the agent, and the card reads the
+  organization's machines as it renders: the button is enabled only when a self-hosted
+  daemon is connected, and is greyed out with a short reason otherwise, including while
+  the machines cannot be read.
+- **Chat apps** have no buttons, so the notice links one console page that shows the same
+  card for that agent. Which fixes are open is decided there, for whoever opens the link,
+  not by the chat message.
+
+Only a daemon whose model credentials the key server issues reads the reason; elsewhere
+the failure text is shown as written. Other refusal reasons keep the generic failure notice.
 
 ## Moving an agent from an unavailable daemon
 
@@ -625,8 +652,10 @@ ladder as any other message**, with the author removed from the candidate set:
   exception: its one paired internal wake activates the new child exactly once;
 - agent-authored text cannot issue control commands (`!stop`, `!resume`, configuration
   actions);
-- a third-party bot is unchanged: where supported, it may activate an agent only through
-  an explicit mention.
+- another bot's post is an ordinary message, never an agent call: where the platform admits bot
+  senders, its mention activates the agent it names and its unaddressed post reaches a
+  conversation's Any-message agents and a thread's participants, unless the conversation
+  blocks that sender.
 
 **What this means in a shared channel.** A multi-agent conversation now ends because it
 reaches a limit, not because an agent stops addressing anyone. The agent-to-agent hop cap
@@ -796,6 +825,84 @@ download link — and is told not to repeat the file as Markdown. Peers in a mul
 conversation see the caption and card or chip as transcript only; a shared file never
 wakes another agent or feeds its content to another agent's model.
 
+### Artifacts in the console
+
+An agent's artifact publication leaves a card in the session page of webchat and
+chat-platform sessions alike, below the caption the agent wrote. The card is pinned to the
+revision it announced and shows the entry's type icon (page, document, image, PDF, code or
+other file), the title, `r<n>`, the revision's size, **Open** and **Download**. A card whose
+revision is older than the artifact's latest says a newer revision is available; one whose
+revision is no longer kept says so and still opens the artifact. A card for an artifact the
+viewer cannot open, whether it was deleted or they are outside its audience, says only that
+it is unavailable: the console cannot tell those apart and must not imply which it is.
+
+Artifacts are offered only on a deployment with both a transfer bucket and a content domain
+([artifacts.md](designs/artifacts.md) §12). Elsewhere the card for an existing publication,
+and the artifact's own page, say neutrally that artifacts are not enabled on this deployment:
+they read nothing, offer no **Open** or **Download**, and never suggest the artifact was
+deleted or is out of reach. The state lifts by itself once the deployment configures both.
+
+**Open** goes to the artifact's own page, `/<org slug>/artifacts/<id>?revision=<n>`, the same
+link the agent writes. The URL names the revision shown, so a reload or a shared link keeps
+it; without one the latest opens, and a revision that is no longer kept opens the latest
+with a notice. The header holds the title, a revision menu listing every kept revision with
+its time and producing agent (choosing one updates the URL), and **Download**; the info line
+names the producing agent, the audience in the session audience's words, and when the
+revision was published. An older revision notes that a newer one exists and offers to switch.
+
+The console renders a revision from its bytes, fetched through the signed address after the
+access check; nothing renders on the store's origin. An HTML entry, single file or site, runs
+on the revision's own content-domain origin in a frame sandboxed with `allow-scripts
+allow-same-origin` (no forms, popups or top navigation), so its other pages, scripts, styles,
+modules and local `fetch` calls load, and it may make outbound requests. The console answers
+only paths in that revision's manifest; a page navigation outside it gets the entry, so a
+history-routed app works. The page shown is kept in the URL as `?path=`, so reload, back and a
+copied link return to it; switching revisions drops it. A browser that cannot run the content
+domain's service worker gets the entry alone as `srcdoc`, sandboxed with `allow-scripts`, under
+a notice that the rest of the site cannot load there, with **Download** beside it. The console
+and every web page it serves refuse to be framed by another origin. Images show from typed `blob:` URLs, except SVG, which shows from a
+`data:` URL so it stays inert even opened in its own tab. A PDF uses the browser's viewer, with
+a download where the browser embeds none. Markdown renders with the console's Markdown view,
+its local images taken from the revision's own files. Source, text, JSON and CSV are
+highlighted. Anything else shows its name and size with **Download**. **Download** saves a
+single-file revision as itself under its manifest name and zips a multi-file revision in the
+browser, named after the title. On a phone the page is the full-screen viewer.
+
+The **Artifacts** page in the console's navigation, shown only where artifacts are offered,
+lists every artifact the viewer can open, most recently updated first, with its type,
+producing agent, owner, last update, size and whether it has a public or members link. An
+artifact whose owner left the organization names organization owners as its owner. Filters
+for mine or the organization's, agent, type and publicly shared live in the URL. Each row
+opens the artifact, lists its revisions, opens the Share dialog, and links back to its
+session while that session exists and is visible. The owner, or an organization owner who
+can open it, can also rename it and move it between private and the whole organization; an
+audience copied from a channel or editors-only session says it cannot be changed. The owner
+and organization owners can delete it after a confirmation that says every revision and
+every share link go with it at once, for good. Organization owners also get a **Public
+links** tab listing every active public link with its artifact's title and owner, whether it
+is the latest link or a revision's, who last turned it on and when, and can revoke or reset the
+link or delete the artifact without being able to open it; the tab never shows an address. On a
+phone the rows are cards and the actions open in a bottom sheet.
+
+The **Share** dialog gives one link ([artifacts.md](designs/artifacts.md) §8.3): the artifact's
+latest link while the newest revision is shown, with the newest revision's own link offered
+instead for a fixed version, or the shown revision's link when an older one is shown. A live
+link shows its address with **Copy**, who can open it (switched only by the owner, or an
+organization owner who can open it, and otherwise read-only with the reason), **Turn off**
+and **Reset link**, whose confirmation says the old address stops working. An off link offers
+**Share** again and says the same address comes back. Before a link goes public the dialog says
+downloaded copies cannot be recalled and, for the latest link, that everyone holding it sees
+each later revision as soon as it is published. Below it are the artifact's other live links,
+and its older links made before links could be shown again, which can only be turned off.
+The viewer's info line and the conversation card name each live link's kind and audience,
+never its address. A share page names "Latest revision (rN)" or "Revision N", and reloads
+itself when a latest link moves on while it is open.
+
+A fork ([artifacts.md](designs/artifacts.md) §7.4) names its source as "Fork of <title>" on
+the conversation card, in the viewer's info line and on its Artifacts page row. The title links
+to the source on the card and in the viewer, and only for someone who can open the source;
+anyone else reads "Fork of an artifact you can't open".
+
 ### Publishing files to an explicit destination
 
 `sendMessage` with `action: "postMessage"` accepts up to ten `attachments`. Each item
@@ -854,6 +961,96 @@ sends the **file first** — so a failure before anything lands really did land 
 a caption lost after it is reported as a notice on an otherwise successful send rather than
 as a failure. The agent is never told nothing was sent while its words sit in the
 conversation, because it would retry and post them twice.
+
+### Publishing an artifact (agent tools)
+
+Toward a control plane that serves artifacts, which needs a transfer bucket and a content
+domain, every session except a follow-up's check,
+organization research and a getting-to-know task gets three tools beside `shareFile`
+([artifacts.md](designs/artifacts.md) §7). `publishArtifact` turns a file or a directory
+from the workspace or the session files into a versioned deliverable people open in the
+console; `shareFile` still drops a file into the conversation, and an agent may do both for
+the same result. `fetchArtifact` puts a revision back into the session outputs so the agent
+can keep working after its workspace was cleaned up, and `listArtifacts` lists what the
+conversation can reach.
+
+- **Path and fence.** The path takes the same forms and fence as `shareFile`: a session
+  file (`files:outputs/…`) or a checkout-relative path; `.git`, escapes and links out are
+  refused. A directory publishes every regular file in it as one revision, leaves out
+  `.git`, and refuses a link or special file by name rather than skipping it.
+- **Checked before anything uploads.** At most 200 files and 200 MB per revision, paths
+  that collide after case folding or Unicode normalization, and empty files are refused
+  naming the file. A directory of more than one file needs an entry, the file that opens
+  first.
+- **Revisions, not copies.** A new artifact needs a title. Publishing again with its id adds
+  a revision and keeps the title, which only people rename; an agent revises only the
+  artifacts it created. A retried call within the same turn returns the same revision.
+- **Who may update.** An update lands only when the person behind the turn may change the
+  artifact: an organization member who can view it, or an organization owner; a schedule or
+  hook counts as its creator. Another member's update is published as a new artifact of
+  theirs, its revision 1, which records the artifact and revision it came from; the original
+  and its links stay as they were. An update from someone outside the organization, a chat
+  account not linked to a member, a turn that names nobody, or a schedule or hook whose
+  creator may not change the artifact fails, and nothing is published
+  ([artifacts.md](designs/artifacts.md) §7.4). The agent is told which happened so it can tell
+  the person: a fork's result names the original and gives the new artifact's link, and a
+  refusal says why, including that linking a chat account lets an unlinked sender change
+  artifacts.
+- **An update names its base.** Toward a control plane that checks bases, an update carries
+  the revision it was built on, the one the agent fetched or last published, or a replace
+  mark when its files stand in for the latest without building on it, such as a regenerated
+  report; the tool refuses an update with neither before anything uploads. When another
+  conversation of the same agent published first, the update is refused and nothing is
+  published: the refusal names the newer revision, the agent that produced it and when, and
+  the files added, changed and removed since the base, and tells the agent to fetch that
+  revision, reapply its change and publish again on it, or to publish as a replacement if
+  the person wants their version to stand. Nothing is merged automatically
+  ([artifacts.md](designs/artifacts.md) §5.6). Toward an older control plane the tool sends
+  neither, every update replaces as before, and a named base earns a notice that it was not
+  checked. A retry keeps its base: the same call in the same turn returns the same revision.
+- **The link is the agent's to give.** The result carries a console link pinned to the
+  revision and who can open it, in a sentence the agent repeats. Toward a control plane with
+  the latest-link model it also lists every live share link with its kind and audience, and
+  says who now sees the new revision through them: everyone holding a public `latest` link
+  sees it at once, while links fixed to an earlier revision stay there. Publishing posts
+  nothing to a chat platform; the agent puts the link in its reply. Every publication leaves
+  one card row in the session transcript, committed before a console turn shows it.
+- **Each fetched revision has its own directory.** A fetch writes into
+  `files:outputs/<title>-<id>-r<revision>/`, verifying each file's size and checksum, so
+  fetching a newer revision to merge with never touches the files the agent was working on.
+  Each fetched revision is one more entry in the session's outputs. Fetching the same
+  revision again replaces its directory only after every file arrived; a failed fetch
+  changes nothing.
+- **Refusals say what to do.** Artifacts not enabled on the deployment, missing storage, an unknown session, an artifact the
+  conversation cannot reach, one the agent did not create, an oversized file, an
+  incomplete upload and a stale base each get their own sentence.
+- **Sharing acts for a member.** Toward a control plane that also serves share links, the
+  session gets `shareArtifact` and `unshareArtifact`, for artifacts the agent created and the
+  conversation can reach. They act with the authority of the person who started the turn,
+  or of a schedule's or hook's creator, and only when that person is an organization member:
+  a guest, an unlinked chat account or a turn with no member behind it is refused (§7.3).
+  Turning a link on as `public` needs the owner or an organization owner; as `org`, anyone
+  who can view.
+- **One link each, the same every time.** Toward a control plane with the latest-link model
+  (D27), `shareArtifact` without a revision returns the artifact's one `latest` link, which
+  always opens the newest revision, and with a revision returns that revision's one link,
+  which stays on it. Sharing again returns the same link, so the agent can give it out again;
+  the result says which kind it is, whether this call turned it on or it was already live,
+  and who it admits. A live link keeps its audience: when it differs from the one asked for,
+  the result says so plainly and that only the owner can switch it, in the console.
+  `unshareArtifact` turns a link off, and sharing again brings the same address back; with
+  `reset` it gives the link a new address and leaves it on or off, returning the new address
+  only to a member who can view the artifact. The owner, organization owners and whoever last
+  turned the link on may turn it off; only the owner and organization owners may reset it,
+  and a link made before this model can only be turned off. `listArtifacts` shows each live
+  link's kind, audience and the revision it opens now by the link's last characters, never
+  the link. Toward an older control plane each share is a new link to one revision, shown
+  once, and reset is refused before anything is sent.
+- **Deleting is final and acts for a member.** Toward a control plane that also serves
+  deletion, the session gets `deleteArtifact` for artifacts the agent created and the
+  conversation can reach. Its description says the deletion removes every revision, the
+  files and every share link and cannot be undone. It acts with the same member authority as
+  sharing, and only the owner or an organization owner may delete.
 
 ## Self-authored channel roots
 
@@ -2533,6 +2730,13 @@ layer to reconstruct file text; all other characters and line breaks remain unch
 The serialized boundary body, including any truncation notice, must remain within the
 standing index's byte budget and may not split an XML entity or UTF-8 code point.
 
+Each memory layer keeps its own `MEMORY.md`. When a conversation's writes land in a layer
+beside the shared store (a person's own layer, or a conversation's own), each index gets a
+boundary of its own labeled with its `layer`, the conversation's own one rendered even
+while it is still empty, and prompt guidance must name that own file as the one
+`readMemory` and `writeMemory` reach without `layer`. One boundary must never hold two
+files' text, because an `oldString` copied from it would target a file that lacks it.
+
 For targeted `writeMemory` edits, `oldString` must come from the decoded bounded file
 content or verbatim from a current `readMemory` result; an `updateMemoryEntry` exact
 edit likewise sources `oldText` from a complete current `getMemoryEntry` result. The injected index is only a
@@ -3011,7 +3215,7 @@ reports them. Which mode is which follows the description each runtime reports f
 | Devin                      | Smart            |
 | Qoder CLI and Qoder CN CLI | Auto             |
 | Qwen Code                  | Auto             |
-| Google Antigravity         | YOLO             |
+| Google Antigravity         | Auto             |
 | DeepSeek Harness           | Full access      |
 | Copilot                    | Autopilot        |
 
@@ -3029,29 +3233,40 @@ The built-in agent a new organization gets on an install that runs a daemon pool
 Code with its `default` model, in Auto. The console's form likewise picks a runtime's `default`
 model when the runtime offers one, so the agent follows the runtime's own recommendation.
 
-## A repository's auto mode rules
+## A repository's Claude Code rules
 
 In Claude Code's auto mode a classifier decides each action from prose rules: the `environment`,
 `allow`, `soft_deny` and `hard_deny` lists of the `autoMode` block in its settings. It takes them
 from user-level, managed and programmatic settings and not from the settings file in a
-repository, and a session nobody is watching has no person's message to clear a blocked action
-either. A team therefore needs one place to say what its agent may do unattended in a repository,
-without configuring every machine the agent can run on.
+repository. Claude Code also ignores the `permissions.allow` list of a repository's settings file
+until someone has trusted that folder, and each conversation's checkout is a new folder nobody has
+trusted. Its `ask` and `deny` lists still apply, so every command the repository
+allows asks a person instead. A session nobody is watching has no person to answer a request or to
+clear a blocked action. A team therefore needs one place to say what its agent may do unattended
+in a repository, without configuring every machine the agent can run on.
 
 That place is the repository. For an agent whose workspace is a Git repository, the daemon passes
-the `autoMode` lists of `.claude/settings.json` to every Claude Code session as programmatic
-settings, when the session is created and again when it is resumed:
+the `autoMode` lists and the `permissions` `allow`, `ask` and `deny` lists of
+`.claude/settings.json` to every Claude Code session as programmatic settings, when the session is
+created and again when it is resumed:
 
 - **The agent's branch decides, never the working tree.** The file is read as the checkout's
   remote-tracking copy of the agent's configured branch holds it, beside the session's working
   directory. A task branch, an uncommitted edit and a pull request under review grant a session
   nothing; whoever can land a commit on that branch sets the rules, as with the repository's CI
   configuration.
-- **A repository adds to the runtime's rules and cannot drop them.** Each list is passed with
-  `$defaults` in it whether or not the file spells it, so a list in the file never replaces the
-  built-in one. Other keys of the block are not passed.
+- **A repository adds to the runtime's rules and cannot drop them.** Each auto mode list is passed
+  with `$defaults` in it whether or not the file spells it, so a list in the file never replaces the
+  built-in one. Other keys of the block are not passed, nor `permissions` keys other than the
+  three lists (`defaultMode`, `additionalDirectories`).
+- **A path rule keeps its meaning.** Claude Code reads a rule that names a path from the
+  repository's root, such as `Edit(/docs/**)`, against the folder of the file that holds it, and
+  programmatic settings reach it as a temporary file. So the daemon passes such a rule as the
+  absolute path in the session's checkout.
 - **Rules from other places still apply.** The runtime combines these lists with any in the
-  user-level and managed settings of the machine; none replaces another.
+  user-level and managed settings of the machine and with the working tree's own `ask` and `deny`
+  lists; none replaces another. A deny wins over an ask and an ask over an allow, wherever each
+  comes from, so a repository cannot allow what the daemon denies to protect a runtime's credentials.
 - **A file that cannot be used grants nothing.** No file or no such branch is the ordinary case and
   is silent. A file that is not valid, or is larger than 256 KiB, is logged by the daemon. The
   session starts either way.
@@ -3060,8 +3275,7 @@ settings, when the session is created and again when it is resumed:
 
 The remote-tracking ref lives in the checkout, which a session's own tools can write. Reading it
 keeps a branch or a reviewed change from granting itself rules; it is not a defense against a
-runtime that deliberately rewrites its own refs. `permissions.allow` in the same file is
-unaffected: Claude Code loads it from the working tree as before.
+runtime that deliberately rewrites its own refs.
 
 ## Agent model credentials
 
@@ -3181,6 +3395,14 @@ Gemini CLI (`gemini`) is excluded from automatic runtime discovery, including
 cached registry data. Google coding agents use the Google Antigravity
 (`antigravity-acp`) entry. Existing agents configured for Gemini CLI need to
 select Antigravity and complete its authentication before starting new sessions.
+
+Self-hosted daemons need the native Antigravity CLI (`agy`) on their PATH.
+Sign in with the CLI before resuming a session created with the standalone
+adapter. With the default data directories, the daemon imports that session's
+history on its first native resume. The full runtime image includes the CLI.
+For directly configured remote MCP servers, the daemon follows the runtime's
+advertised transports. When native `agy acp` omits that declaration, the daemon
+uses Streamable HTTP and skips legacy SSE endpoints.
 
 On self-hosted daemons, a tab that starts the image initially folds away runtimes
 installed in the image but not on the host. A **Show runtimes not on host** control

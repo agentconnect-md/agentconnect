@@ -52,6 +52,7 @@ import type {
   IntegrationStatus,
   IntegrationChannelRepo,
   IntegrationChannelRecord,
+  ChannelBotSenderRecord,
   IntegrationChannelNameRecord,
   ConversationCoordinate,
   ReportedChannel,
@@ -70,6 +71,7 @@ import type { SecretCipher } from '../../secrets/cipher.js'
 import { orgScope } from '../../secrets/scope.js'
 import { AgentId, BotId, DaemonId, IntegrationId, OrgId } from '../../domain/ids.js'
 import { openConversationSessionMode, openConversationTrigger } from '../../domain/conversation-defaults.js'
+import { BOT_SENDERS_PER_CHANNEL } from '../ports.js'
 
 // The bot row plus its joined creator and current installs (for `agentIds` /
 // `inUseByAgentId`). A shareable bot fans out to many active integrations, so we
@@ -547,6 +549,7 @@ export class PgBotSecretStore implements BotSecretStore {
 
 function toRecord(i: Integration): IntegrationRecord {
   return {
+    ...(i.mattermostWebsocketRepliesOnly ? { mattermostWebsocketRepliesOnly: true } : {}),
     id: IntegrationId(i.id),
     orgId: OrgId(i.orgId),
     agentId: AgentId(i.agentId),
@@ -628,6 +631,14 @@ export class PgIntegrationRepo implements IntegrationRepo {
       await seedExternalPlaces(tx, input.id, input.botId)
       return { outcome: 'added' as const, integration: toRecord(created) }
     })
+  }
+
+  async setMattermostWebsocketRepliesOnly(orgId: OrgId, id: IntegrationId, enabled: boolean): Promise<boolean> {
+    const { count } = await this.db.integration.updateMany({
+      where: { orgId, id, platform: 'mattermost' },
+      data: { mattermostWebsocketRepliesOnly: enabled }
+    })
+    return count === 1
   }
 
   async get(orgId: OrgId, id: IntegrationId): Promise<IntegrationRecord | null> {
@@ -742,7 +753,7 @@ export class PgIntegrationRepo implements IntegrationRepo {
         // `botUserId` is the public member id a `<@…>` resolves to. Whether it is
         // shared is conversation-scoped and is derived from the complete placement set
         // in `buildCollabSnapshot`; the bot's `shareable` capacity flag is not identity.
-        bot: { select: { slackAppId: true, botUserId: true } },
+        bot: { select: { slackAppId: true, externalAppId: true, botUserId: true, platformConfig: true, name: true } },
         agent: {
           select: {
             id: true,
@@ -759,10 +770,20 @@ export class PgIntegrationRepo implements IntegrationRepo {
       },
       orderBy: { createdAt: 'asc' }
     })
+    const stripHandle = (value: unknown): string | null => {
+      if (typeof value !== 'string') return null
+      const clean = value.trim().replace(/^@+/, '').trim()
+      return clean.length > 0 ? clean : null
+    }
     // (platform, channelId, agentId) → the first (earliest) placement seen.
     const seen = new Map<string, ChannelPlacementRecord>()
     for (const i of rows) {
       const platform = i.platform as Platform
+      const botAppId = platform === 'slack' ? i.bot.slackAppId : platform === 'mattermost' ? i.bot.externalAppId : null
+      const botUserId = platform === 'slack' || platform === 'mattermost' ? i.bot.botUserId : null
+      const botConfig = (i.bot.platformConfig as Record<string, unknown> | null) ?? null
+      const botUsername =
+        platform === 'mattermost' ? (stripHandle(botConfig?.botUsername) ?? stripHandle(i.bot.name)) : null
       for (const ch of i.channels) {
         const key = `${platform}\u0000${ch.channelId}\u0000${i.agent.id}`
         if (seen.has(key)) continue
@@ -772,8 +793,9 @@ export class PgIntegrationRepo implements IntegrationRepo {
           agentId: AgentId(i.agent.id),
           daemonId: i.agent.daemonId,
           integrationId: IntegrationId(i.id),
-          ...(platform === 'slack' && i.bot.slackAppId ? { botAppId: i.bot.slackAppId } : {}),
-          ...(platform === 'slack' && i.bot.botUserId ? { botUserId: i.bot.botUserId } : {}),
+          ...(botAppId ? { botAppId } : {}),
+          ...(botUserId ? { botUserId } : {}),
+          ...(botUsername ? { botUsername } : {}),
           callPolicy: i.agent.callPolicy as ChannelPlacementRecord['callPolicy'],
           allowedCallerAgentIds: i.agent.allowedCallerAgentIds,
           outboundPolicy: i.agent.outboundPolicy as ChannelPlacementRecord['outboundPolicy'],
@@ -944,6 +966,7 @@ function toChannelRecord(
     kind: c.kind as ConversationKind,
     trigger: c.trigger as ChannelTrigger,
     sessionMode: c.sessionMode as ChannelSessionMode,
+    blockedBotSenders: c.blockedBotSenders,
     decisionBinding: c.decisionBinding === null ? null : bindingOf(c.decisionBinding),
     decisionNeedsReview: c.decisionNeedsReview,
     decisionDefinition: c.decisionBinding === null ? null : definitionOf(c.decision),
@@ -1188,6 +1211,7 @@ export class PgIntegrationChannelRepo implements IntegrationChannelRepo {
       const settings = {
         trigger: old.trigger,
         sessionMode: old.sessionMode,
+        blockedBotSenders: old.blockedBotSenders,
         triggerChosen: old.triggerChosen,
         decisionBinding: old.decisionBinding === null ? Prisma.DbNull : (old.decisionBinding as Prisma.InputJsonValue),
         decisionId: old.decisionId,
@@ -1372,6 +1396,57 @@ export class PgIntegrationChannelRepo implements IntegrationChannelRepo {
       select: { trigger: true }
     })
     return row !== null && row.trigger !== 'off'
+  }
+
+  async recordBotSender(botId: BotId, channelId: string, sender: ChannelBotSenderRecord): Promise<void> {
+    const data = { name: sender.name, avatarUrl: sender.avatarUrl }
+    await this.db.botChannelSender.upsert({
+      where: { botId_channelId_senderId: { botId, channelId, senderId: sender.id } },
+      create: { botId, channelId, senderId: sender.id, ...data },
+      // An unnamed sighting keeps the name an earlier one gave.
+      update: {
+        ...(sender.name !== null ? { name: sender.name } : {}),
+        ...(sender.avatarUrl !== null ? { avatarUrl: sender.avatarUrl } : {}),
+        updatedAt: new Date()
+      }
+    })
+    const stale = await this.db.botChannelSender.findMany({
+      where: { botId, channelId },
+      orderBy: { updatedAt: 'desc' },
+      skip: BOT_SENDERS_PER_CHANNEL,
+      select: { senderId: true }
+    })
+    if (stale.length > 0) {
+      await this.db.botChannelSender.deleteMany({
+        where: { botId, channelId, senderId: { in: stale.map((row) => row.senderId) } }
+      })
+    }
+  }
+
+  async listBotSenders(botId: BotId, channelId: string): Promise<ChannelBotSenderRecord[]> {
+    const rows = await this.db.botChannelSender.findMany({
+      where: { botId, channelId },
+      orderBy: { updatedAt: 'desc' },
+      take: BOT_SENDERS_PER_CHANNEL
+    })
+    return rows.map((row) => ({ id: row.senderId, name: row.name, avatarUrl: row.avatarUrl }))
+  }
+
+  async setBlockedBotSenders(
+    integrationId: IntegrationId,
+    channelId: string,
+    senders: string[]
+  ): Promise<IntegrationChannelRecord | null> {
+    const res = await this.db.integrationChannel.updateMany({
+      where: { integrationId, channelId },
+      data: { blockedBotSenders: senders }
+    })
+    if (res.count === 0) return null
+    const row = await this.db.integrationChannel.findUnique({
+      where: { integrationId_channelId: { integrationId, channelId } },
+      include: CHANNEL_INCLUDE
+    })
+    return row ? (await channelRecords(this.db, [row]))[0]! : null
   }
 
   async setSessionMode(

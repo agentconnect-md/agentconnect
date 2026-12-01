@@ -5,7 +5,6 @@ import {
   ActionType,
   AhpErrorCodes,
   JsonRpcErrorCodes,
-  negotiateProtocolVersion,
   type ActionEnvelope,
   type ActionOrigin,
   type AgentInfo,
@@ -19,7 +18,14 @@ import {
   type Snapshot,
   type StateAction
 } from '@microsoft/agent-host-protocol'
-import { AhpMessageText, AhpSessionUri, type AhpHandshake, type RdAhpClose } from '@agentconnect.md/protocol'
+import {
+  AHP_BASELINE_VERSIONS,
+  AhpMessageText,
+  AhpSessionUri,
+  negotiateAhpVersion,
+  type AhpHandshake,
+  type RdAhpClose
+} from '@agentconnect.md/protocol'
 import type { AhpActionJournal } from './action-journal.js'
 import { parseFileEditUri, type FileEditRef } from './file-edits.js'
 
@@ -252,10 +258,10 @@ export class AhpHostConnection {
     if (message.method === 'initialize') {
       this.assertFresh()
       const params = parse(initialize, message.params)
-      const version = negotiateProtocolVersion(params.protocolVersions.filter((value) => value === '1.0.0'))
+      const version = negotiateAhpVersion(params.protocolVersions)
       if (!version)
-        throw new AhpProtocolError(AhpErrorCodes.UnsupportedProtocolVersion, 'AHP 1.0.0 is required', {
-          supportedVersions: ['1.0.0']
+        throw new AhpProtocolError(AhpErrorCodes.UnsupportedProtocolVersion, 'AHP 1.x is required', {
+          supportedVersions: AHP_BASELINE_VERSIONS
         })
       const snapshots = await this.prepareSnapshots(params.initialSubscriptions ?? [])
       this.clientId = params.clientId

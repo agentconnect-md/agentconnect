@@ -44,8 +44,10 @@ import type { ReplyAttributionInfo } from '../messages/attribution.js'
 import type { ToolDescriptor } from '../tool-schema/descriptor.js'
 import { DINGTALK_ATTACHMENT_TOOL } from './dingtalk/attachments.js'
 import { EMAIL_AGENT_TOOLS } from './email/agent-tools.js'
+import { GOOGLECHAT_ATTACHMENT_TOOL } from './googlechat/attachments.js'
 import { WECHAT_ATTACHMENT_TOOL } from './wechat/attachments.js'
 import { WECOM_ATTACHMENT_TOOL } from './wecom/attachments.js'
+import { MATTERMOST_ATTACHMENT_TOOL } from './mattermost/attachments.js'
 import { LINEAR_SESSION_TOOLS } from './linear/agent-tools.js'
 import { QQ_ATTACHMENT_TOOL } from './qq/attachments.js'
 import { SLACK_ATTACHMENT_TOOL } from './slack/attachments.js'
@@ -151,7 +153,13 @@ export interface PlatformAgentToolEnv {
   attribution(): Promise<ReplyAttributionInfo | undefined>
   /** The console link of the session the call runs in; undefined when it has none yet. */
   callingSessionUrl(): Promise<string | undefined>
+  /** One of the calling session's workspace or `files:` files, read and named as `shareFile` reads it. */
+  readWorkspaceFile(path: string): Promise<PlatformWorkspaceFile>
 }
+
+/** A workspace file a platform tool read, or why it could not be. */
+export type PlatformWorkspaceFile =
+  { ok: true; bytes: Buffer; name: string; mimeType: string } | { ok: false; reason: string; detail?: string }
 
 /** One platform's read-port declaration — the pre-connection half of the ask. */
 export interface PlatformReadPorts {
@@ -304,12 +312,13 @@ const READ_PORTS = new Map<string, PlatformReadPorts>([
       sessionTools: LINEAR_SESSION_TOOLS
     }
   ],
-  // Declares nothing: no attachment read (unsupported both ways), no history, no reactions (google-chat-integration.md §5).
+  // Uploaded attachments are read through the app's credentials; no history, no reactions (google-chat-integration.md §5).
   [
     'googlechat',
     {
       platform: 'googlechat',
-      label: 'Google Chat'
+      label: 'Google Chat',
+      attachmentReadTool: GOOGLECHAT_ATTACHMENT_TOOL
     }
   ],
   // History is read through Graph under the package's consent; no attachments or reactions (teams-integration.md §1). The audience is judged as Slack's.
@@ -336,6 +345,27 @@ const READ_PORTS = new Map<string, PlatformReadPorts>([
       threadHistory: true,
       authoritativeMembers: true,
       agentTools: EMAIL_AGENT_TOOLS
+    }
+  ],
+  [
+    'mattermost',
+    {
+      platform: 'mattermost',
+      label: 'Mattermost',
+      openDirectMessage: true,
+      channelMentions: 'gateway',
+      channelHistory: true,
+      threadHistory: true,
+      reactions: true,
+      messageDelete: true,
+      publicMessageSearch: true,
+      conversationCreate: true,
+      publicChannelReach: true,
+      authoritativeMembers: true,
+      channelPrivacy: true,
+      workspaceMembers: true,
+      sharedConversations: true,
+      attachmentReadTool: MATTERMOST_ATTACHMENT_TOOL
     }
   ]
 ])

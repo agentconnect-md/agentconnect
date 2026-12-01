@@ -9,6 +9,7 @@ import { z } from 'zod'
 import { SESSION_POLICY_WRITER_SA_NAME, USAGE_COLLECTOR_SA_NAME } from '@agentconnect.md/protocol'
 import { composeCpPlatformEnv } from '../platforms/env.js'
 import { effectiveOrgKeyPrefix, orgKeyPrefixConflict } from '../secrets/scope.js'
+import { contentDomainConflicts, contentDomainProblem, type KnownOrigin } from '../artifacts/content-domain.js'
 
 const HttpOriginSchema = z
   .string()
@@ -90,6 +91,8 @@ const CoreConfigShape = {
   // HMAC pepper for `api_key.hash` (C4). Required, ≥32 chars. Effectively immutable —
   // rotating it invalidates every stored key hash. See daemon-api-key-auth.md.
   API_KEY_PEPPER: z.string().min(32),
+  // Root of the CP's signing/MAC keys, rotatable apart from the pepper; unset or empty ⇒ API_KEY_PEPPER.
+  TOKEN_SIGNING_SECRET: z.preprocess((v) => (v === '' ? undefined : v), z.string().min(32).optional()),
   // ── Relay (shared-bot-relay.md §8) — the unified ingress plane ──
   // Deployment-shared secret for the relay↔CP `rc/auth` token mode. Unset ⇒ token
   // mode is OFF (relays must present a per-relay ApiKey instead). ≥32 chars, and
@@ -178,6 +181,10 @@ const CoreConfigShape = {
   USAGE_INGEST_TOKEN: z.string().min(32).optional(),
   // Secret for the session-policy delivery route (org-session-policy.md); unset with no cluster identity ⇒ the route is not mounted.
   SESSION_POLICY_TOKEN: z.string().min(32).optional(),
+  // `off` makes every organization count sessions only, whatever its policy's `enforce` says (org-session-policy.md, Enforcement).
+  SESSION_POLICY_ENFORCEMENT: z.enum(['on', 'off']).default('on'),
+  // `on` lets daemons delete finished sessions under each organization's history retention (org-session-policy.md, Reclaim).
+  ORG_HISTORY_RECLAIM: z.enum(['on', 'off']).default('off'),
   // Key server asked for an org's standing before Cloud compute starts (key-server.md §2.3); unset ⇒ no standing gate.
   KEY_SERVER_URL: KeyServerUrlSchema.optional(),
   // Bearer file re-read per standing request; unset ⇒ requests carry no Authorization header.
@@ -240,6 +247,8 @@ const CoreConfigShape = {
   // (mcp-provider-oauth.md). Comma-separated. Deliberately NOT the relay's
   // RELAY_MCP_ALLOWED_UPSTREAMS: CP egress and relay egress are separate permissions.
   CP_ALLOWED_OUTBOUND_HOSTS: z.string().optional(),
+  // Unified pure-intranet hostname allowlist merged into CP outbound checks (GitLab CE, Mattermost, etc.).
+  AGENTCONNECT_INTERNAL_ALLOWED_HOSTS: z.string().optional(),
   // ── Preset agents (docs/designs/preset-agents.md §3) — default ON ──
   // Every org is born with the `agentconnect` general preset (org-creation seam)
   // and existing orgs are backfilled once at boot. 'false' turns BOTH off for
@@ -335,6 +344,13 @@ const CoreConfigShape = {
   S3_REGION: z.string().default('auto'),
   // Console file transfer bucket (source-cache-file-transfer.md §7): one JSON document, parsed by file-transfer/config.ts.
   AC_FILE_TRANSFER: z.string().optional(),
+  // Artifact content domain (artifacts.md §5.5, §12): the bare domain whose wildcard serves revisions; artifacts are off without it.
+  ARTIFACTS_CONTENT_DOMAIN: z
+    .string()
+    .trim()
+    .toLowerCase()
+    .optional()
+    .transform((v) => v || undefined),
   // Computer screenshot storage (computer-use.md §9): one JSON document, parsed by computer-screenshots/config.ts.
   AC_COMPUTER_SCREENSHOTS: z.string().optional(),
   // Managed computer quotas, metered volume size and egress choices (computer-use.md §15.4, §15.5): parsed by computer-plan/config.ts.
@@ -352,7 +368,7 @@ const CoreConfigShape = {
   OPEN_CONNECTOR_PROVIDER_BLOCKLIST: z
     .string()
     .default(
-      'github,gitlab,gitea,azure-devops,linear,slack,slackbot,telegram,discord,discordbot,feishu,feishu_app_bot,feishu_custom_bot,googlechat,dingtalk_bot,dingtalk_mcp,microsoft_teams,microsoft_teams_bot,weixin_bot'
+      'github,gitlab,gitea,azure-devops,linear,slack,slackbot,telegram,discord,discordbot,feishu,feishu_app_bot,feishu_custom_bot,googlechat,dingtalk_bot,dingtalk_mcp,microsoft_teams,microsoft_teams_bot,weixin_bot,mattermost'
     ),
   // ── in-cluster Kubernetes access — opt-in by running a daemon pool ──
   // THE switch for the cluster surface, and the only access knob: turning it on asserts this
@@ -453,11 +469,73 @@ function validateSessionAccess(
   }
 }
 
+type ContentDomainEnv = Pick<
+  AppConfig,
+  | 'ARTIFACTS_CONTENT_DOMAIN'
+  | 'PUBLIC_WEB_URL'
+  | 'CORS_ORIGIN'
+  | 'PUBLIC_CP_URL'
+  | 'PUBLIC_RELAY_URL'
+  | 'PUBLIC_MCP_URL'
+  | 'OIDC_ISSUER'
+  | 'LOGTO_MGMT_ENDPOINT'
+  | 'S3_ENDPOINT'
+  | 'S3_PUBLIC_BASE_URL'
+  | 'AC_FILE_TRANSFER'
+>
+
+/** Every origin the deployment knows, for the content domain's same-site check (artifacts.md §5.5). */
+function knownOrigins(config: ContentDomainEnv): KnownOrigin[] {
+  const origins: KnownOrigin[] = []
+  const add = (name: string, url: string | undefined) => void (url && origins.push({ name, url }))
+  add('PUBLIC_WEB_URL', config.PUBLIC_WEB_URL)
+  for (const entry of config.CORS_ORIGIN?.split(',') ?? []) if (entry.trim() !== '*') add('CORS_ORIGIN', entry.trim())
+  add('PUBLIC_CP_URL', config.PUBLIC_CP_URL)
+  add('PUBLIC_RELAY_URL', config.PUBLIC_RELAY_URL)
+  add('PUBLIC_MCP_URL', config.PUBLIC_MCP_URL)
+  add('OIDC_ISSUER', config.OIDC_ISSUER)
+  add('LOGTO_MGMT_ENDPOINT', config.LOGTO_MGMT_ENDPOINT)
+  add('S3_ENDPOINT', config.S3_ENDPOINT)
+  add('S3_PUBLIC_BASE_URL', config.S3_PUBLIC_BASE_URL)
+  // A malformed document fails its own parse at boot; only its endpoints are read here.
+  try {
+    const transfer = JSON.parse(config.AC_FILE_TRANSFER ?? 'null') as Record<string, unknown> | null
+    for (const key of ['endpoint', 'publicEndpoint'] as const) {
+      const value = transfer?.[key]
+      if (typeof value === 'string') add(`AC_FILE_TRANSFER.${key}`, value)
+    }
+  } catch {}
+  return origins
+}
+
+// A content domain the Public Suffix List cannot classify, or one same-site with a known origin, refuses to start.
+function validateContentDomain(config: ContentDomainEnv, ctx: z.RefinementCtx): void {
+  const domain = config.ARTIFACTS_CONTENT_DOMAIN
+  if (!domain) return
+  const issue = (message: string) =>
+    ctx.addIssue({ code: 'custom', path: ['ARTIFACTS_CONTENT_DOMAIN'], message: `ARTIFACTS_CONTENT_DOMAIN ${message}` })
+  const problem = contentDomainProblem(domain)
+  if (problem) return issue(problem)
+  if (!resolveWebAppUrl(config))
+    return issue('requires PUBLIC_WEB_URL, so the console origin it is checked against is known')
+  const conflicts = contentDomainConflicts(domain, knownOrigins(config))
+  if (conflicts.length)
+    issue(`must be a registrable domain of its own, never same-site with the deployment: ${conflicts.join('; ')}`)
+}
+
 /** Cross-field checks the flat schema can't express — fail-fast at boot, before
  *  the first secret write could silently land plaintext next to sealed rows. */
 const AppConfigChecked = AppConfigSchema.superRefine(validateSecretCipher)
   .superRefine(validateSessionAccess)
+  .superRefine(validateContentDomain)
   .superRefine((config, ctx) => {
+    if (config.TOKEN_SIGNING_SECRET === config.API_KEY_PEPPER) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['TOKEN_SIGNING_SECRET'],
+        message: 'TOKEN_SIGNING_SECRET must differ from API_KEY_PEPPER'
+      })
+    }
     if (config.WEBCHAT_PROTOCOL === 'ahp' && config.AHP_MODE !== 'on') {
       ctx.addIssue({ code: 'custom', path: ['WEBCHAT_PROTOCOL'], message: 'AHP Webchat requires AHP_MODE=on' })
     }
@@ -517,6 +595,11 @@ export function corsWebOrigin(cors?: string): string | undefined {
     }
   }
   return undefined
+}
+
+/** The root every CP signing/MAC key derives from; the pepper itself only keys stored lookup hashes. */
+export function tokenSigningRoot(config: Pick<AppConfig, 'TOKEN_SIGNING_SECRET' | 'API_KEY_PEPPER'>): string {
+  return config.TOKEN_SIGNING_SECRET ?? config.API_KEY_PEPPER
 }
 
 /** The Web App console origin sent to daemons for session deep links (`<url>/sessions/<id>`).

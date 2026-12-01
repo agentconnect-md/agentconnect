@@ -95,6 +95,17 @@ export const IntegrationWeComConfig = z.object({
 })
 export type IntegrationWeComConfig = z.infer<typeof IntegrationWeComConfig>
 
+// The Mattermost payload (self-hosted API v4): WebSocket + REST authenticated by a Bot Account token or PAT.
+export const IntegrationMattermostConfig = z.object({
+  websocketRepliesOnly: z.boolean().optional(),
+  serverUrl: z.string().url({ protocol: /^https?$/ }), // normalized base URL without trailing slash (http or https for self-hosted)
+  botToken: z.string().min(1), // Bot Account token or PAT (plaintext — never log)
+  botUserId: z.string().min(1).optional(), // resolved via GET /api/v4/users/me; seeded by CP
+  botUsername: z.string().min(1).optional(), // resolved via GET /api/v4/users/me; seeded by CP for @username mentions
+  actionSecret: z.string().min(32).max(256).optional() // this organization's card-callback HMAC secret (plaintext — never log)
+})
+export type IntegrationMattermostConfig = z.infer<typeof IntegrationMattermostConfig>
+
 /**
  * The Telegram config payload — long-polling + routing (grammY). Telegram has a
  * SINGLE BotFather HTTP token — no app-level token and no signing secret
@@ -241,6 +252,13 @@ export const IntegrationSessionMode = z.object({
 })
 export type IntegrationSessionMode = z.infer<typeof IntegrationSessionMode>
 
+// One conversation's blocked bot senders: a listed bot's posts activate no agent there, and every other bot's reach its Any-message agents.
+export const ChannelBlockedBotSenders = z.object({
+  channel: z.string(),
+  senders: z.array(z.string().min(1)).min(1)
+})
+export type ChannelBlockedBotSenders = z.infer<typeof ChannelBlockedBotSenders>
+
 /** Who is in a place (assistant-mode.md §5.3): only organization members, or possibly anyone else. */
 export const PlaceTrustLevel = z.enum(['internal', 'external'])
 export type PlaceTrustLevel = z.infer<typeof PlaceTrustLevel>
@@ -281,6 +299,8 @@ export const IntegrationCoreEnvelope = z.object({
   mutedChannels: z.array(z.string()).default([]),
   gated: z.boolean().default(false),
   sessionModes: z.array(IntegrationSessionMode).default([]),
+  // Sparse; absent reads as none blocked.
+  blockedBotSenders: z.array(ChannelBlockedBotSenders).optional(),
   // Conversations the platform detected as external (assistant-mode.md §5.3); every other enabled one is internal.
   externalChannels: z.array(z.string()).optional(),
   // Emitted unconditionally and stripped by readers that predate it; an empty bundle clears every binding.
@@ -366,8 +386,8 @@ const CHANNEL_KEY_MAX = 32
 /** Cap on a conversation's own link — a permalink the console opens, never a payload. */
 const CHANNEL_URL_MAX = 512
 
-/** Only an `https` origin is a link here: the console opens it in a new tab. */
-const CHANNEL_URL = /^https:\/\/\S+$/
+/** Only an `http` or `https` origin is a link here: the console opens it in a new tab (allowing self-hosted servers). */
+const CHANNEL_URL = /^https?:\/\/\S+$/
 
 /**
  * A conversation's platform handle and permalink narrowed to what {@link IntegrationChannel}
@@ -464,6 +484,22 @@ export const IntegrationChannels = z.object({
   migrated: z.array(z.object({ from: z.string(), to: z.string() })).optional()
 })
 export type IntegrationChannels = z.infer<typeof IntegrationChannels>
+
+// A bot that posted in a conversation: its platform id with the name and avatar the platform gave. Control metadata, never message content.
+export const ChannelBotSender = z.object({
+  id: z.string().min(1).max(64),
+  name: z.string().min(1).max(120).optional(),
+  avatarUrl: z.string().url().max(2048).optional()
+})
+export type ChannelBotSender = z.infer<typeof ChannelBotSender>
+
+// D→C EVT (fire-and-forget): a direct integration saw another bot post in a conversation. A lost report heals on that bot's next post.
+export const IntegrationBotSender = z.object({
+  integrationId: z.string().uuid(),
+  channel: z.string().min(1),
+  sender: ChannelBotSender
+})
+export type IntegrationBotSender = z.infer<typeof IntegrationBotSender>
 
 /**
  * What a leave targets. Platforms disagree about what a bot can withdraw from, and

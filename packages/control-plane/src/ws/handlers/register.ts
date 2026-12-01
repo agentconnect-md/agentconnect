@@ -23,6 +23,12 @@ import {
   DECISION_CHAIN_V1_FEATURE,
   WEBCHAT_IMAGES_FEATURE,
   SESSION_FILE_SNAPSHOT_FEATURE,
+  ARTIFACTS_FEATURE,
+  ARTIFACT_SHARES_FEATURE,
+  ARTIFACT_DELETE_FEATURE,
+  ARTIFACT_BASE_FEATURE,
+  ARTIFACT_FORK_FEATURE,
+  ARTIFACT_LINKS_FEATURE,
   MEMORY_TRANSACTION_V1_FEATURE,
   PROVIDER_CREDENTIALS_V1_FEATURE,
   REPO_CANDIDATES_V1_FEATURE,
@@ -51,6 +57,7 @@ import {
   CODEHOST_NOTE_PROJECTION_V1_FEATURE,
   CODEHOST_REVIEW_V1_FEATURE,
   CRON_REPORT_ACK_FEATURE,
+  CRON_RUN_SKIPPED_FEATURE,
   ORGANIZATION_KNOWLEDGE_FEATURE,
   KNOWLEDGE_RECORD_FEATURE,
   AGENT_SKILL_STATUS_V1_FEATURE,
@@ -61,10 +68,14 @@ import {
   GITLAB_EFFECT_V1_FEATURE,
   INTEGRATION_REVOKED_FEATURE,
   INTEGRATION_TENANT_FEATURE,
+  BOT_SENDERS_V1_FEATURE,
   ROOM_GRANT_FEATURE,
   SESSION_EXECUTORS_V1_FEATURE,
   SESSION_LIVE_TAIL_FEATURE,
   SESSION_METADATA_ACK_FEATURE,
+  SESSION_ADMIT_FEATURE,
+  HISTORY_RETENTION_CONFIRM_FEATURE,
+  ORG_HISTORY_RECLAIM_FEATURE,
   SESSION_PURGE_FEATURE,
   SESSION_VISIBILITY_FEATURE,
   DAEMON_LIFECYCLE_BEGIN_FEATURE
@@ -73,6 +84,7 @@ import { COMPUTER_BROWSER_FEATURE } from '@agentconnect.md/protocol/computer-bro
 import { AgentId, DaemonId } from '../../domain/ids.js'
 import type { Handler } from './index.js'
 import { clearAwaitingApprovals } from '../approval-waits.js'
+import { orgHistoryRetentionSnapshot, readsOrgHistoryRetention } from '../../registry/orgHistoryRetention.js'
 
 export const handleRegister: Handler = async (frame, conn, deps) => {
   if (!isFrame('register')(frame)) return
@@ -128,6 +140,22 @@ export const handleRegister: Handler = async (frame, conn, deps) => {
   const [relays, gitCommitIdentity] = approved
     ? await Promise.all([deps.relayRoster(), deps.github?.getGitCommitIdentity()])
     : [[], undefined]
+  // org-session-policy.md, History retention: a failed read omits the field, which the daemon reads as not synced.
+  let orgHistoryRetention: Awaited<ReturnType<typeof orgHistoryRetentionSnapshot>> | undefined
+  if (deps.orgHistoryRetention && readsOrgHistoryRetention(req.capabilities.features)) {
+    try {
+      orgHistoryRetention = await orgHistoryRetentionSnapshot(deps.orgHistoryRetention, [
+        ...snap.agents.map((agent) => agent.orgId),
+        conn.orgId
+      ])
+      // The reclaim switch rides only to a daemon that acts on it; an older one keeps its daemon-wide window.
+      if (req.capabilities.features.includes(ORG_HISTORY_RECLAIM_FEATURE)) {
+        orgHistoryRetention.reclaim = deps.orgHistoryReclaim === true
+      }
+    } catch (err) {
+      deps.log.error({ err, daemonId: conn.daemonId }, 'register: org history retention read failed')
+    }
+  }
 
   // register/ok grows with the daemon's agents and the org's conversations, so it is the first frame that may need fragments.
   if (req.capabilities.features.includes(FRAME_FRAGMENTS_FEATURE)) conn.enableFrameFragments()
@@ -139,6 +167,7 @@ export const handleRegister: Handler = async (frame, conn, deps) => {
     // daemon-auto-upgrade.md §4.1: re-announces the release a dropped push may have missed.
     ...(release ? { release } : {}),
     ...(gitCommitIdentity ? { gitCommitIdentity } : {}),
+    ...(orgHistoryRetention ? { orgHistoryRetention } : {}),
     // A shared image picks its original's home at publication, before any signing (webchat-generated-images.md §5).
     ...(deps.fileTransfer ? { fileTransfer: { maxBytes: deps.fileTransfer.maxBytes } } : {}),
     // `agent-directory-org-scope-v1`: this CP accepts a `channel/agents` REQ with NO
@@ -179,14 +208,31 @@ export const handleRegister: Handler = async (frame, conn, deps) => {
       WEBCHAT_IMAGES_FEATURE,
       // agent-authored-attachments.md §4.1: this CP signs `session/file/put` and keeps snapshots for their session.
       ...(deps.sessionFiles ? [SESSION_FILE_SNAPSHOT_FEATURE] : []),
+      // artifacts.md §5.3, §5.6, §7.1, §7.4, §8.3: publish (base check, forks), fetch, list, share and unshare (D27 links, reset), delete.
+      ...(deps.artifacts
+        ? [
+            ARTIFACTS_FEATURE,
+            ARTIFACT_SHARES_FEATURE,
+            ARTIFACT_DELETE_FEATURE,
+            ARTIFACT_BASE_FEATURE,
+            ARTIFACT_LINKS_FEATURE,
+            ARTIFACT_FORK_FEATURE
+          ]
+        : []),
       // webchat-preset-agentconnect-mcp.md §5.3: this CP slides an active remote MCP grant's expiry in place.
       ...(deps.webchatRemoteMcp ? [WEBCHAT_MCP_GRANT_RENEW_FEATURE] : []),
       SESSION_LIVE_TAIL_FEATURE,
       SESSION_METADATA_ACK_FEATURE,
+      // org-session-policy.md, Admission: this CP admits a new session for its org; it counts and refuses none.
+      ...(deps.sessionAdmission ? [SESSION_ADMIT_FEATURE] : []),
+      // org-session-policy.md, Reclaim: this CP re-confirms a sweep's orgs before it deletes under their windows.
+      ...(deps.orgHistoryRetention ? [HISTORY_RETENTION_CONFIRM_FEATURE] : []),
       SESSION_PURGE_FEATURE,
       SESSION_VISIBILITY_FEATURE,
       // high-availability.md: this CP ACKs a terminal cron outcome, so the daemon keeps it until then.
       CRON_REPORT_ACK_FEATURE,
+      // This CP stores a `skipped` run outcome, so a daemon reports a gated fire instead of leaving it to the reaper.
+      CRON_RUN_SKIPPED_FEATURE,
       ORGANIZATION_KNOWLEDGE_FEATURE,
       // assistant-mode.md §5.16: this CP serves `knowledge/record/*` and honours `withOutsiders` on the knowledge reads.
       ...(deps.organizationRecord ? [KNOWLEDGE_RECORD_FEATURE] : []),
@@ -247,6 +293,8 @@ export const handleRegister: Handler = async (frame, conn, deps) => {
       ...(deps.socketBotRevocation ? [INTEGRATION_REVOKED_FEATURE] : []),
       // A daemon socket reports the tenant its traffic named only to a CP that records it.
       ...(deps.socketBotTenant ? [INTEGRATION_TENANT_FEATURE] : []),
+      // This CP records the bot senders a daemon saw in a conversation.
+      BOT_SENDERS_V1_FEATURE,
       // resource-visibility.md §14.10: this CP opens the room a gated agent's own turn makes.
       ROOM_GRANT_FEATURE,
       // daemon-auto-upgrade.md §6: this CP opens the record of a daemon-chosen upgrade on `daemon/lifecycle/begin`.

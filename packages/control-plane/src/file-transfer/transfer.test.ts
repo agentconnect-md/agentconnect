@@ -3,6 +3,8 @@ import { describe, expect, it } from 'vitest'
 import { compositeSha256, type CredentialsProvider, type SourceCacheObjectHead } from '@agentconnect.md/object-store'
 import { FileTransferConfigSchema, type FileTransferConfig } from './config.js'
 import {
+  artifactObjectKey,
+  artifactRevisionPrefix,
   attachmentDisposition,
   createFileTransfer,
   FileTransferError,
@@ -49,6 +51,7 @@ function transfer(
     credentials,
     objects: {
       delete: async () => {},
+      copy: async () => {},
       head: async () => head,
       createMultipartUpload: async (key, tagging) => {
         opts.started?.push(`${key} ${tagging}`)
@@ -83,6 +86,21 @@ describe('transfer keys', () => {
     expect(() => transferUploadKey('../x', AGENT, UPLOAD_ID)).toThrow()
     expect(() => transferUploadKey(ORG, AGENT, '../../etc')).toThrow()
     expect(() => transferUploadKey(ORG, '..', UPLOAD_ID)).toThrow()
+  })
+
+  it('builds artifact keys under src/<org>/artifact/<id>/<revision>/ and refuses a path that could leave them', () => {
+    const prefix = artifactRevisionPrefix(ORG, UPLOAD_ID, 3)
+    expect(prefix).toBe(`src/${ORG}/artifact/${UPLOAD_ID}/3`)
+    const key = artifactObjectKey(prefix, 'assets/app v2.js')
+    expect(key).toBe(`src/${ORG}/artifact/${UPLOAD_ID}/3/assets/app v2.js`)
+    expect(isTransferObjectKey(key)).toBe(true)
+    expect(isTransferObjectKey(prefix)).toBe(false)
+    for (const path of ['../x', 'a/../../b', '.git/config', 'a//b', '/abs', '__ac/shim']) {
+      expect(() => artifactObjectKey(prefix, path)).toThrow()
+    }
+    expect(() => artifactRevisionPrefix('../x', UPLOAD_ID, 1)).toThrow()
+    expect(() => artifactRevisionPrefix(ORG, 'not-a-uuid', 1)).toThrow()
+    expect(() => artifactRevisionPrefix(ORG, UPLOAD_ID, 0)).toThrow()
   })
 
   it('writes an RFC 6266 disposition with an ASCII fallback', () => {
@@ -186,6 +204,7 @@ describe('file transfer signing', () => {
       credentials,
       objects: {
         delete: async () => {},
+        copy: async () => {},
         head: async (key) => {
           heads.push(key)
           return key === transferUploadKey(ORG, AGENT, UPLOAD_ID)
@@ -227,6 +246,28 @@ describe('file transfer signing', () => {
     expect(get.host).toBe('store.example.test')
     expect(get.searchParams.get('response-content-disposition')).toBe(attachmentDisposition('app.bin'))
     expect(get.searchParams.get('response-content-type')).toBe('application/octet-stream')
+  })
+})
+
+describe('artifact signing', () => {
+  const key = artifactObjectKey(artifactRevisionPrefix(ORG, UPLOAD_ID, 1), 'report/index.html')
+
+  it('presigns a retained PUT for the exact length and checksum, and plain or attachment GETs', async () => {
+    const t = transfer({ exists: false })
+    const put = await t.signPut({ key, bytes: 5, sha256: SHA, network: 'cluster', retain: true })
+    expect(new URL(put.url).host).toBe('store.internal.example.test')
+    expect(new URL(put.url).pathname).toBe(`/ac-cache/src/${ORG}/artifact/${UPLOAD_ID}/1/report/index.html`)
+    expect(put.headers).toEqual({
+      'content-length': '5',
+      'x-amz-checksum-sha256': SHA,
+      'x-amz-tagging': 'ac-cache=live'
+    })
+    const get = new URL((await t.signGet({ key, network: 'public' })).url)
+    expect(get.host).toBe('store.example.test')
+    expect(get.searchParams.get('response-content-type')).toBeNull()
+    const download = new URL((await t.signDownload({ key, name: 'index.html' })).url)
+    expect(download.searchParams.get('response-content-disposition')).toBe(attachmentDisposition('index.html'))
+    expect(download.searchParams.get('response-content-type')).toBe('application/octet-stream')
   })
 })
 
@@ -389,11 +430,13 @@ describe('session file snapshots', () => {
     expect(await transfer(held).holds({ key, size: 6, sha256: SHA })).toBe(false)
     expect(await transfer({ exists: false }).holds({ key, size: 5, sha256: SHA })).toBe(false)
     const deleted: string[] = []
+    const copied: string[] = []
     const t = createFileTransfer({
       config: config({ publicEndpoint: 'https://store.example.test' }),
       credentials,
       objects: {
         delete: async (k) => void deleted.push(k),
+        copy: async (from, to, tagging) => void copied.push(`${from} ${to} ${tagging}`),
         head: async () => ({ exists: false }),
         createMultipartUpload: async () => 'mp'
       },
@@ -402,6 +445,12 @@ describe('session file snapshots', () => {
     })
     await t.deleteObject(key)
     expect(deleted).toEqual([key])
+    // A fork made at the click copies a revision's objects inside the bucket under the live tag (artifacts.md §11.7).
+    const from = artifactObjectKey(artifactRevisionPrefix(ORG, AGENT, 1), 'index.html')
+    const to = artifactObjectKey(artifactRevisionPrefix(ORG, UPLOAD_ID, 1), 'index.html')
+    await t.copyObject({ from, to })
+    expect(copied).toEqual([`${from} ${to} ac-cache=live`])
+    await expect(t.copyObject({ from, to: 'src/x/other' as typeof to })).rejects.toThrow(/not a transfer key/)
   })
 })
 

@@ -14,7 +14,7 @@
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { useParams, usePathname, useRouter } from 'next/navigation'
-import useSWR from 'swr'
+import useSWR, { mutate as mutateCache } from 'swr'
 import {
   fetchOrgs,
   setApiOrgId,
@@ -46,6 +46,9 @@ function writeLastSlug(slug: string): void {
     /* cookies unavailable — entries just take the rewrite + client-replace path */
   }
 }
+
+/** The one console page that is about the account, not an org — so it opens for someone who belongs to none. */
+export const ACCOUNT_PATH = '/profile'
 
 /** The console path under the org segment: `/acme/agents` → `/agents`.
  *  During the first-visit rewrite window the address bar may still show a
@@ -107,6 +110,16 @@ export function orgColor(orgId: string): string {
   return ORG_COLORS[h % ORG_COLORS.length]!
 }
 
+/** Org switchers show a search box once membership outgrows their ~8-row scroll cap. */
+export const ORG_SEARCH_THRESHOLD = 8
+
+/** Case-insensitive substring match on the label the switcher shows (name, else slug). */
+export function filterOrgs(orgs: OrgDto[], query: string): OrgDto[] {
+  const q = query.trim().toLowerCase()
+  if (!q) return orgs
+  return orgs.filter((o) => (o.name ?? o.slug).toLowerCase().includes(q))
+}
+
 /** Resolve the organization for the current URL. A real org segment is an
  * explicit choice; a bare entry is a proxy rewrite and must restore the
  * account's server-ordered preference instead of treating the rewritten `-`
@@ -120,6 +133,15 @@ export function resolveOrgTarget(
   if (!hasOrgSegment) return orgs[0]
   if (activeOrg) return activeOrg
   return orgs.find((o) => o.slug === lastSlug) ?? orgs[0]
+}
+
+const ORGS_KEY = 'console:orgs'
+
+/** Adds a just-created org to the cached list, so a stale copy cannot send its first page to another org. */
+export function cacheCreatedOrg(org: OrgDto): Promise<OrgDto[] | undefined> {
+  return mutateCache<OrgDto[]>(ORGS_KEY, (prev = []) => (prev.some((o) => o.id === org.id) ? prev : [...prev, org]), {
+    revalidate: false
+  })
 }
 
 interface OrgContextValue {
@@ -176,7 +198,7 @@ export function OrgProvider({ children }: { children: ReactNode }) {
     error: cause,
     isLoading: loading,
     mutate
-  } = useSWR('console:orgs', fetchOrgs, {
+  } = useSWR(ORGS_KEY, fetchOrgs, {
     onSuccess: (next) => setRememberedOrgId(next[0]?.id ?? null)
   })
   const orgs = data ?? EMPTY_ORGS
@@ -269,16 +291,14 @@ export function OrgProvider({ children }: { children: ReactNode }) {
     async (input: { name?: string; slug: string }) => {
       const org = await apiCreateOrg(input)
       // Append optimistically BEFORE switching so activeOrg never goes null.
-      await mutate((prev = EMPTY_ORGS) => (prev.some((candidate) => candidate.id === org.id) ? prev : [...prev, org]), {
-        revalidate: false
-      })
+      await cacheCreatedOrg(org)
       // A new org has no matching detail IDs, so switchOrgTarget chooses a portable destination.
       writeLastSlug(org.slug)
       router.push(switchOrgTarget(org, undefined, pathname, slug)!)
       await refreshOrgs()
       return org
     },
-    [pathname, slug, refreshOrgs, router, mutate]
+    [pathname, slug, refreshOrgs, router]
   )
 
   const updateOrg = useCallback(

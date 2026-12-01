@@ -6,6 +6,7 @@
 import { isFrame, type DutyAgentBundle } from '@agentconnect.md/protocol'
 import { AgentId, DaemonId } from '../../domain/ids.js'
 import { encodeAgentSpecForPeer } from '../../domain/daemon-features.js'
+import { mcpDefsForPeer } from '../../orchestrator/agentDefinitions.js'
 import { encodeIntegrationSpecForPeer, integrationDeliverableToPeer } from '../../domain/decision-trigger-features.js'
 import type { DaemonWsDeps } from '../deps.js'
 import { frameOrgId } from './frame-org.js'
@@ -36,11 +37,11 @@ export const handleDutyFetch: Handler = async (frame, conn, deps) => {
     conn.replyTo(frame, 'duty/fetch/ok', {})
     return
   }
-  const bundle = await deps.agentBundle(agent)
-  rememberScopes(conn.daemonId, deps, bundle)
-  // Workspace dual-encoded per the asking member's advertised features (§8).
+  // Workspace dual-encoded, and MCP grants picked, per the asking member's advertised features (§8).
   const state = deps.connReg.get(conn.daemonId)
   const features = state?.capabilities?.features
+  const bundle = await deps.agentBundle(agent, features)
+  rememberScopes(conn.daemonId, deps, bundle)
   // An integration the member cannot take is removed rather than sent, so no earlier copy of it survives there.
   for (const i of bundle.integrations)
     if (!integrationDeliverableToPeer(i, features))
@@ -54,6 +55,7 @@ export const handleDutyFetch: Handler = async (frame, conn, deps) => {
     bundle: {
       ...bundle,
       spec: encodeAgentSpecForPeer(bundle.spec, features),
+      mcpServers: mcpDefsForPeer(bundle.mcpServers, features),
       integrations: bundle.integrations
         .filter((i) => integrationDeliverableToPeer(i, features))
         .map((i) => encodeIntegrationSpecForPeer(i, features))

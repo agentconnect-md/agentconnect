@@ -5,6 +5,7 @@ import type { MessageFile, MessageGateway, SendIdentity, SessionContext } from '
 import { resolveGatewayForPlatform, type GatewayDeps } from './gateway.js'
 import type { TaskReachDeps } from './task-reach.js'
 import type { InterceptedPost, PostInterception } from '../../assistant/drafts.js'
+import type { AgentRefResolution } from '../../cp/cp-collab-routes.js'
 import { optionalString, parseArgs, requiredString } from './args.js'
 import { assertChannelReachable } from './channel-reach.js'
 import { JoinRefused } from './join-ask.js'
@@ -368,6 +369,8 @@ export interface MessagingDeps extends GatewayDeps, TaskReachDeps, MessageAttach
   messageAgent: (req: MessageAgentReq) => Promise<MessageAgentResult>
   /** Side-effect-free: the reason {@link MessagingDeps.messageAgent} would refuse this wake locally, else null, so no post precedes it; absent ⇒ not gated. */
   preflightWake?: (req: MessageAgentReq) => string | null
+  /** Resolves a `callAgent` `toAgent` to an agent id from the collaboration directory; absent ⇒ taken as given. */
+  resolveAgentRef?: (callerAgentId: string, ref: string) => AgentRefResolution
   /** Backs `replyToSession`: a reply to one message the caller received, routed by that message's record (send-message-guide.md §9.4). */
   replyToSession: (req: ReplyToSessionReq) => Promise<ReplyToSessionResult>
   /** Backs a coordinator session's `sendMessage` (auto-session-mode.md §5.1); absent ⇒ unavailable. */
@@ -587,14 +590,17 @@ async function postMentioning(
   text: string,
   users: string[],
   identity: SendIdentity,
-  platform: string
+  platform: string,
+  threadTs?: string
 ): Promise<string | undefined> {
   if (!gateway.postMentioning) {
     throw new Error(
       `sendMessage: the selected ${platformLabel(platform)} integration cannot mention people in a channel`
     )
   }
-  return gateway.postMentioning(channel, text, users, identity)
+  return threadTs !== undefined
+    ? gateway.postMentioning(channel, text, users, identity, threadTs)
+    : gateway.postMentioning(channel, text, users, identity)
 }
 
 async function openDirectMessage(gateway: MessageGateway, user: string, platform: string): Promise<string> {
@@ -1011,7 +1017,7 @@ export async function deliverSendMessage(
         notices.push('Files were published, but their message id is unavailable. Do not retry the upload.')
     } else {
       providerPostId = mentionUsers
-        ? await postMentioning(gw, postChannel, body, mentionUsers, identity, wantPlatform)
+        ? await postMentioning(gw, postChannel, body, mentionUsers, identity, wantPlatform, updateThread)
         : await gw.postMessage(postChannel, body, updateThread, identity)
     }
     const ts = providerPostId ?? `local-${deps.now()}`

@@ -27,9 +27,11 @@ function signer(cached?: string, seen: unknown[] = []): FileTransfer {
       throw new Error('unused')
     },
     uploadedFileUrl: async () => undefined,
+    signGet: async () => ({ url: 'https://store.example.test/g', headers: {}, expiresAt: 2 }),
     storedDownload: async () => undefined,
     holds: async () => false,
     deleteObject: async () => {},
+    copyObject: async () => {},
     cachedDownload: async (input) => {
       seen.push({ cachedDownload: input })
       return cached

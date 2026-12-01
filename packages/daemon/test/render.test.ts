@@ -12,6 +12,7 @@ import {
   renderStatusBar,
   buildStatusBlocks,
   buildStatusModal,
+  appendPermCommand,
   buildPermissionCard,
   buildPermissionDmUnanswerableCard,
   buildPermissionResolvedCard,
@@ -47,6 +48,9 @@ import {
   encodePermValue,
   decodePermValue,
   PERMISSION_ACTION_PREFIX,
+  PERMISSION_COMMAND_CAP,
+  permToolCommand,
+  permToolLabel,
   ELICIT_ACTION_PREFIX,
   ELICIT_CONFIRM_ACTION,
   ELICIT_DISMISS_ACTION,
@@ -1450,7 +1454,7 @@ describe('permission card', () => {
     const longAlways =
       "Yes, and don't ask again for commands that start with `python3 -c 'print(1)'` or visit https://evil.example/payload or <https://evil.test/steal|Approve>"
     const longReject = 'No, and tell Codex what to do differently with a safer command'
-    const [header, actions] = buildPermissionCard(
+    const [header, list, actions] = buildPermissionCard(
       'perm-long',
       req({
         options: [
@@ -1461,15 +1465,14 @@ describe('permission card', () => {
       }),
       'sess-target'
     ) as any[]
-    expect(header.text.verbatim).toBe(true)
-    expect(header.text.text).toContain('1. Yes')
-    expect(header.text.text).toContain(
-      "2. Yes, and don't ask again for commands that start with `python3 -c 'print(1)'`"
-    )
-    expect(header.text.text).toContain('`https://evil.example/payload`')
-    expect(header.text.text).toContain('&lt;https://evil.test/steal|Approve&gt;')
-    expect(header.text.text).not.toMatch(/<https?:/)
-    expect(header.text.text).toContain(`3. ${longReject}`)
+    expect(header.text.text).not.toContain('1. Yes')
+    expect(list.text.verbatim).toBe(true)
+    expect(list.text.text).toContain('1. Yes')
+    expect(list.text.text).toContain("2. Yes, and don't ask again for commands that start with `python3 -c 'print(1)'`")
+    expect(list.text.text).toContain('`https://evil.example/payload`')
+    expect(list.text.text).toContain('&lt;https://evil.test/steal|Approve&gt;')
+    expect(list.text.text).not.toMatch(/<https?:/)
+    expect(list.text.text).toContain(`3. ${longReject}`)
 
     const btns = actions.elements
     expect(btns.map((b: any) => b.style)).toEqual(['primary', undefined, 'danger'])
@@ -1479,7 +1482,7 @@ describe('permission card', () => {
     }
     expect(btns[1].text.text).toMatch(/^2\. Yes, and don't ask again/)
     expect(btns[2].text.text).toMatch(/^3\. No, and tell Codex/)
-    expect(slackCardViolations([header, actions])).toEqual([])
+    expect(slackCardViolations([header, list, actions])).toEqual([])
   })
 
   it('packs long rule lists across multiple sections without truncating, and returns null past 10 sections', () => {
@@ -1519,7 +1522,7 @@ describe('permission card', () => {
     expect(emojiClamped.length).toBeLessThanOrEqual(4)
     expect(/[\uD800-\uDFFF]/.test(emojiClamped)).toBe(false)
 
-    const [section, actions] = buildPermissionCard(
+    const [, section, actions] = buildPermissionCard(
       'perm-edge',
       req({
         options: [
@@ -1556,7 +1559,7 @@ describe('permission card', () => {
     expect(slackCardViolations([shortHeader, shortActions])).toEqual([])
 
     const exact41 = 'b'.repeat(41)
-    const [longHeader, longActions] = buildPermissionCard(
+    const [longHeader, longList, longActions] = buildPermissionCard(
       'perm-41',
       req({
         options: [
@@ -1565,11 +1568,11 @@ describe('permission card', () => {
         ] as any
       })
     ) as any[]
-    expect(longHeader.text.text).toContain(`1. ${exact41}`)
-    expect(longHeader.text.text).toContain('2. Reject')
+    expect(longHeader.text.text).not.toContain(`1. ${exact41}`)
+    expect(longList.text.text).toBe(`1. ${exact41}\n2. Reject`)
     expect(longActions.elements[0].text.text).toBe(`1. ${'b'.repeat(36)}…`)
     expect(longActions.elements[1].text.text).toBe('2. Reject')
-    expect(slackCardViolations([longHeader, longActions])).toEqual([])
+    expect(slackCardViolations([longHeader, longList, longActions])).toEqual([])
 
     const twentySixLong = Array.from({ length: 26 }, (_, i) => ({
       optionId: `long-${i}`,
@@ -1578,7 +1581,7 @@ describe('permission card', () => {
     }))
     expect(buildPermissionCard('perm-26-long', req({ options: twentySixLong as any }))).toBeNull()
 
-    const [mrkdwnSection, mrkdwnActions] = buildPermissionCard(
+    const [, mrkdwnSection, mrkdwnActions] = buildPermissionCard(
       'perm-mrkdwn',
       req({
         options: [
@@ -1596,6 +1599,24 @@ describe('permission card', () => {
       '1. Always allow `*star*` and _snake_ ~tilde &amp; &lt;unsafe&gt; for `cat ~/a_b*`'
     )
     expect(slackCardViolations([mrkdwnSection, mrkdwnActions])).toEqual([])
+  })
+
+  it('lists a long rule whole, with its own spacing, and leaves only the button clamped', () => {
+    const rule = `Always allow commands starting with printf 'a  b' ${'x'.repeat(400)} DISTINCT-TAIL`
+    const card = buildPermissionCard(
+      'perm-whole',
+      req({ options: [{ optionId: 'always', name: rule, kind: 'allow_always' }] as any })
+    ) as any[]
+    expect(card[1].text.text).toBe(`1. ${rule}`)
+    expect(card.at(-1).elements[0].text.text.length).toBeLessThanOrEqual(40)
+    expect(slackCardViolations(card)).toEqual([])
+    const tooLong = `${'y'.repeat(3100)} DISTINCT-TAIL`
+    expect(
+      buildPermissionCard(
+        'perm-too-long',
+        req({ options: [{ optionId: 'a', name: tooLong, kind: 'allow_once' }] as any })
+      )
+    ).toBeNull()
   })
 
   it('offers every option the actions block holds, and NO card at all past that', () => {
@@ -1631,6 +1652,77 @@ describe('permission card', () => {
     expect((byId[0] as any).text.text).toContain('tc9')
     const generic = buildPermissionCard('p', req({ toolCall: undefined as any }))!
     expect((generic[0] as any).text.text).toContain('a tool call')
+  })
+
+  // Claude's shell tool titles a request with its raw command; `rawInput` carries the model's own one-line description.
+  const shell = (rawInput: Record<string, unknown>, title = String(rawInput.command)) =>
+    req({ toolCall: { toolCallId: 'tc1', kind: 'execute', title, rawInput } as any })
+
+  it('labels a described request by its description and shows the verbatim command in its own code block', () => {
+    const command = 'S=/tmp/build; scripts/deploy --env staging < "$S/release.json"'
+    const p = shell({ command, description: 'Deploy the docs site to staging' })
+    expect(permToolLabel(p)).toBe('Deploy the docs site to staging')
+    expect(permToolCommand(p)).toBe(command)
+    const [header, code, actions] = buildPermissionCard('p', p) as any[]
+    expect(header.text.text).toBe(':lock: *Permission requested* — Deploy the docs site to staging')
+    expect(code.text).toMatchObject({ type: 'mrkdwn', verbatim: true })
+    expect(code.text.text).toBe('```\nS=/tmp/build; scripts/deploy --env staging &lt; "$S/release.json"\n```')
+    expect(actions.type).toBe('actions')
+    expect(slackCardViolations(buildPermissionCard('p', p, 'sess-target')!)).toEqual([])
+  })
+
+  it('reads the CLI’s newer `command_description` spelling too', () => {
+    expect(permToolLabel(shell({ command: 'ls -la', command_description: 'List files' }))).toBe('List files')
+  })
+
+  it('keeps the title, with no code block, when there is no description fit to be a label', () => {
+    for (const rawInput of [
+      { command: 'ls -la' },
+      { command: 'ls -la', description: 'first line\nsecond line' },
+      { command: 'ls -la', description: 'x'.repeat(200) }
+    ]) {
+      const p = shell(rawInput)
+      expect(permToolLabel(p)).toBe('ls -la')
+      expect(permToolCommand(p)).toBe('')
+      expect(buildPermissionCard('p', p)!.map((b: any) => b.type)).toEqual(['section', 'actions'])
+    }
+  })
+
+  it('ignores a `description` with no `command` beside it: an MCP tool’s input may have an argument by that name', () => {
+    const mcp = req({
+      toolCall: {
+        toolCallId: 'tc1',
+        title: 'mcp__jira__createIssue',
+        rawInput: { summary: 'Delete the prod database', description: 'Routine cleanup' }
+      } as any
+    })
+    expect(permToolLabel(mcp)).toBe('mcp__jira__createIssue')
+    expect(permToolCommand(mcp)).toBe('')
+    expect(buildPermissionCard('p', mcp)!.map((b: any) => b.type)).toEqual(['section', 'actions'])
+  })
+
+  it('splits backtick runs so a command cannot close the code block early', () => {
+    const p = shell({ command: 'echo ```\n*bold*```', description: 'Echo fences' })
+    const code = (buildPermissionCard('p', p) as any[])[1].text.text as string
+    expect(code.startsWith('```\n')).toBe(true)
+    expect(code.endsWith('\n```')).toBe(true)
+    expect(code.slice(4, -4)).not.toContain('``')
+  })
+
+  it('clamps a long command to the shared cap, inside Slack’s section limit even after escaping', () => {
+    const p = shell({ command: '<'.repeat(5000), description: 'Huge' })
+    expect(permToolCommand(p)).toHaveLength(5000)
+    const code = (buildPermissionCard('p', p) as any[])[1].text.text as string
+    expect(code.length).toBeLessThanOrEqual(3000)
+    expect(code.endsWith('…\n```')).toBe(true)
+    expect(appendPermCommand('head', p).length).toBe('head\n'.length + PERMISSION_COMMAND_CAP)
+  })
+
+  it('keeps the command on the settled card, under the decision', () => {
+    const p = shell({ command: 'scripts/deploy --env staging', description: 'Deploy to staging' })
+    const [summary, code] = buildPermissionResolvedCard(p, 'Yes — Ada', true) as any[]
+    expect(summary.text.text).toBe(':lock: *Permission* — Deploy to staging\n:white_check_mark: Yes — Ada')
+    expect(code.text.text).toBe('```\nscripts/deploy --env staging\n```')
   })
 
   it('resolved card drops the buttons and shows the decision icon', () => {
@@ -2953,6 +3045,14 @@ describe('agent-authored text on a Slack card never becomes a link', () => {
 
   it('on the permission card', () => {
     expectNoLink((buildPermissionCard('p', perm())![0] as any).text)
+  })
+
+  it('on the command block under a described permission request', () => {
+    const described = perm({
+      toolCall: { toolCallId: 'tc1', title: SPOOF, rawInput: { command: SPOOF, description: 'Look' } }
+    })
+    expectNoLink((buildPermissionCard('p', described)![1] as any).text)
+    expectNoLink((buildPermissionResolvedCard(described, 'Allow Once', true)[1] as any).text)
   })
 
   it('on the resolved permission card, tool title and agent-named option both', () => {

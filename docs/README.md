@@ -49,6 +49,7 @@ the picture it draws.
 - [feishu-integration.md](designs/feishu-integration.md) — The Lark / Feishu integration, international and CN variants.
 - [qq-integration.md](designs/qq-integration.md) — Official QQ bot integration, attachment support, the shared group-context dependency, and why QQ has no approval card.
 - [dingtalk-integration.md](designs/dingtalk-integration.md) — DingTalk integration: per-organization internal apps over Stream, never-redelivered messages, a thinking reaction with Markdown answers, question cards answered by a tap, and the edition quota.
+- [mattermost-integration.md](designs/mattermost-integration.md) — Self-hosted and cloud Mattermost over WebSocket v4: per-server SSRF policy, full-channel cursor-paged reconnect recovery, org-scoped HMAC card actions with a pure-WebSocket reply fallback, and Logto OAuth 2.0 session access.
 - **(draft)** [wechat-integration.md](designs/wechat-integration.md) — Personal WeChat through Tencent's iLink (ClawBot): a self-service QR binding of one member to one agent, a daemon-owned long poll, private sessions, complete plain-text replies with no edits, no sends after a long silence, and quotes resolved from a local record.
 - **(draft)** [teams-integration.md](designs/teams-integration.md) — Proposed Microsoft Teams integration: relay ingress with Bot Framework token checks, resource-specific consent filtered like Slack, DingTalk's reply chain for group chats, and Adaptive Card approvals.
 - **(draft)** [google-chat-integration.md](designs/google-chat-integration.md) — Proposed native Google Chat integration with HTTPS relay ingress, threaded replies, durable admission, and a Pub/Sub alternative.
@@ -102,6 +103,7 @@ the picture it draws.
 - [turn-final-context-refresh.md](designs/turn-final-context-refresh.md) — Turn-final context refresh and answer regeneration on IM turns.
 - [transcript-full-tool-body.md](designs/transcript-full-tool-body.md) — Complete tool-call bodies in transcripts.
 - [agent-authored-attachments.md](designs/agent-authored-attachments.md) — Outbound agent-authored files across platforms.
+- **(draft)** [artifacts.md](designs/artifacts.md) — Artifacts: versioned deliverables an agent publishes, opened in the console from the object store, owned by people, and shared per revision.
 - **(draft)** [inbound-file-attachments.md](designs/inbound-file-attachments.md) — Inbound user files: the workspace landing zone and the web-console upload.
 - [source-cache-file-transfer.md](designs/source-cache-file-transfer.md) — Console file uploads and large workspace downloads through the Source Cache bucket, signed by the Control Plane for any daemon.
 
@@ -122,6 +124,7 @@ the picture it draws.
 - [per-org-secret-encryption.md](designs/per-org-secret-encryption.md) — Per-org key derivation and crypto-shredding.
 - [organization-secrets-and-variables.md](designs/organization-secrets-and-variables.md) — Organization-level secrets, variables, and environments.
 - [key-server.md](designs/key-server.md) — Dynamic provider-credential issuance for cloud daemons.
+- **(proposal)** [org-refusal-tag.md](designs/org-refusal-tag.md) — Why an organization was refused: an `[ERR:<code>]` tag inside the key server's and the model gateway's refusal messages.
 
 ### Agents and collaboration
 
@@ -145,7 +148,9 @@ the picture it draws.
 - [memory-dreaming.md](designs/memory-dreaming.md) — Offline memory consolidation ("dreaming").
 - [organization-knowledge.md](designs/organization-knowledge.md) — Organization knowledge bundles and dream suggestions.
 - [shared-skills.md](designs/shared-skills.md) — One isolated `skills` CLI for git and local skill sources.
+- **(draft)** [skill-over-mcp.md](designs/skill-over-mcp.md) — Built-in system skills (`agentconnect-images`, `agentconnect-platform`, `agentconnect-create-agent`, `agentconnect-create-team`) served on demand through the daemon's `readSkill` MCP tool instead of workspace files, with capability-scoped exposure and two-phase retirement of the preset `agentconnect` Git skill source.
 - [centralized-tool-management.md](designs/centralized-tool-management.md) — Centralized tool management: the relay-data-plane MCP proxy.
+- [mcp-tool-permissions.md](designs/mcp-tool-permissions.md) — Per-agent MCP tool permissions: agent grants bound to per-tool allow, approval, ask and block decisions; the relay blocks, and the daemon's credential proxy checks runtime approvals.
 - [mcp-provider-oauth.md](designs/mcp-provider-oauth.md) — OAuth-authorized MCP providers: the CP holds the grant, the relay injects the current access token.
 - [mcp-elicitation.md](designs/mcp-elicitation.md) — Elicitation on the MCP wire: which bridge tools could ask, and why we need no MCP client to render a third-party server's ask.
 

@@ -41,7 +41,9 @@ export const RegisterReq = z.object({
     // The machine's own effective strategy table (§5), in the executor report's shape: what its own sessions can run in, and what an agent's `execution` is checked against; each unavailable entry carries its probe's reason.
     strategies: ExecutorStrategyTable.optional(),
     // The shared PostgreSQL store's id (one per database); absent on a private local store. Members of a group that report the same id read each other's sessions.
-    contentStore: z.string().uuid().optional()
+    contentStore: z.string().uuid().optional(),
+    // Why `daemon-auto-upgrade-v1` is absent (an AUTO_UPGRADE_BLOCKED code); unset when the daemon can upgrade itself, and stripped by a CP that predates it.
+    autoUpgradeBlocked: z.string().min(1).max(64).optional()
   }),
   maxAgents: z.number().int(), // concurrency ceiling for placement (C3)
   localState: z.object({
@@ -122,6 +124,23 @@ export const SessionRetentionSetting = z.custom<SessionRetentionSetting>(
   { message: "expected 'never' or '<days>d' (e.g. '7d')" }
 )
 
+/** One organization's history retention from its session policy (org-session-policy.md, History retention); null days is unlimited. */
+export const OrgHistoryRetention = z.object({
+  orgId: z.string().min(1).max(64),
+  revision: z.number().int().min(1),
+  historyRetentionDays: z.number().int().min(1).nullable()
+})
+export type OrgHistoryRetention = z.infer<typeof OrgHistoryRetention>
+
+/** The organizations a `register/ok` speaks for and the policies among them; a listed org without an entry has no policy. */
+export const OrgHistoryRetentionSnapshot = z.object({
+  orgIds: z.array(z.string().min(1).max(64)),
+  entries: z.array(OrgHistoryRetention),
+  // The install's reclaim switch, sent only to a daemon advertising ORG_HISTORY_RECLAIM_FEATURE; absent ⇒ off.
+  reclaim: z.boolean().optional()
+})
+export type OrgHistoryRetentionSnapshot = z.infer<typeof OrgHistoryRetentionSnapshot>
+
 export const RegisterOk = z.object({
   routingEpoch: z.number().int(), // version of the routing table this snapshot reflects
   // CP protocol capabilities. Default keeps a new daemon compatible with an
@@ -135,6 +154,8 @@ export const RegisterOk = z.object({
   sessionRetention: SessionRetentionSetting.optional(),
   // Console-set retention of a finished session's workspace and sandbox, same format; absent ⇒ keep local config.
   workspaceRetention: SessionRetentionSetting.optional(),
+  // History retention of the orgs this daemon serves; sent only to a daemon advertising ORG_HISTORY_RETENTION_FEATURE.
+  orgHistoryRetention: OrgHistoryRetentionSnapshot.optional(),
   // Console-set auto-upgrade switch; absent ⇒ an older CP, and the daemon keeps its persisted value.
   autoUpgrade: z.boolean().optional(),
   // The deployment's announced daemon release (the console's upgrade hint); absent ⇒ not resolved yet.

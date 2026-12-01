@@ -209,6 +209,19 @@ store. Lark / Feishu HTTP bots require `appId`, `appSecret`, Verification Token,
 optional Encrypt Key. Secret reads and writes pass through the configured
 `SecretCipher`; list and metadata APIs do not select secret material.
 
+A bot installed through the deployment Slack app stores a copy of that app's
+signing secret, and the relay verifies with the copy. Rotating the deployment
+signing secret therefore requires rewriting every such row: at startup, and on a
+15-minute interval, the Control Plane compares each live bot of the deployment
+app against the configured secret, rewrites a stale copy, and re-broadcasts the
+assignment. The rewrite touches the signing secret alone and commits only while
+the bot still carries the credential revision the pass read and is not revoked,
+so it cannot overwrite a concurrent reinstall or undo a revocation; a bot that
+moved is picked up by the next pass. Bots of a workspace's own app,
+revoked bots and Socket Mode bots are left alone. Slack invalidates the previous
+signing secret the moment a new one is generated, so deliveries fail between
+that moment and the restart that loads the new value.
+
 `IntegrationChannel.agentId` represents a conversation-scoped default agent. Exactly
 one active integration row carries that owner for each shared conversation, including
 an observed DM or group DM; sibling rows are null because membership is repeated per
@@ -492,8 +505,10 @@ routing the deleted agent's conversations to it.
 Each target contains `agentId`, `daemonId`, and `integrationId`. A verified
 AgentConnect-authored final is admitted through the collaboration policy and
 hop/loop fences, then sent independently to every other participant. Unverified
-managed-bot echoes still fail closed, and third-party bots remain exact-mention
-only.
+managed-bot echoes still fail closed. A third-party bot's mention reaches only the
+agent it names; its unaddressed post reaches the conversation's `auto` routes and joined
+participants. A conversation's `blockedBotSenders` list, carried on `rc/bot-assign` and
+`rc/routes`, resolves a listed sender to no target at all, mention included.
 
 Channel membership changes trigger a coalesced Slack membership refresh. The
 relay reports the complete channel snapshot through `rc/bot-channels`; CP

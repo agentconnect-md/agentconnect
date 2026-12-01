@@ -28,6 +28,7 @@ import type { GoogleChatAction, GoogleChatConverger } from '../platforms/googlec
 import type { MsTeamsAction, MsTeamsConverger } from '../platforms/msteams/turn-output.js'
 import type { WeChatAction, WeChatConverger } from '../platforms/wechat/turn-output.js'
 import type { WeComAction, WeComConverger } from '../platforms/wecom/turn-output.js'
+import type { MattermostAction, MattermostConverger } from '../platforms/mattermost/turn-output.js'
 import type { EmailAction, EmailConverger } from '../platforms/email/turn-output.js'
 import type { PlatformConnection } from '../platforms/connection-reconciler.js'
 import type { TurnAcknowledgement } from '../platforms/turn-output.js'
@@ -338,6 +339,8 @@ export interface QueueEntry {
   /** Best-effort lifecycle notification after ACP session initialization but
    *  before prompting. Used by trigger sources that expose a live deep-link. */
   onSessionReady?: (sessionId: string) => void
+  /** Called once, just before this entry's prompt is sent; a null dispatch after it is a cancelled turn, not a skip. */
+  onTurnStarted?: () => void
   /** True when this entry was buffered via the user `!queue` command (ACK wording only —
    *  it is one and the same admission queue as ordinary inbound, per §6.9 #390). */
   isQueueCmd?: boolean
@@ -518,6 +521,7 @@ export type DaemonRenderAction =
   | MsTeamsAction
   | WeChatAction
   | WeComAction
+  | MattermostAction
   | EmailAction
 export type DaemonConverger =
   | QQConverger
@@ -531,6 +535,7 @@ export type DaemonConverger =
   | MsTeamsConverger
   | WeChatConverger
   | WeComConverger
+  | MattermostConverger
   | EmailConverger
 
 /**

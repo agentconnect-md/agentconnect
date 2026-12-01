@@ -189,15 +189,17 @@ export class ExecutorPlane implements ExecutionPlane {
         return listening?.guestTrust ? listening.proxy : undefined
       },
       // A host session's organization key is switched at spawn, once its slot exists: it is registered as the launch is built.
-      providerFor: (subject) => this.providerListener(subject)
+      providerFor: (subject) => this.proxyListener(subject, 'provider'),
+      // A restricted MCP grant's relay, served by an executor whose shim advertises `mcp-grant`.
+      mcpGrantFor: (subject) => this.proxyListener(subject, 'mcp-grant')
     })
   }
 
-  /** The `provider` listener of the subject's bound shim, asked for again since its slot is registered as the launch is built. */
-  private async providerListener(subject: string) {
+  /** A proxy tunnel's listener on the subject's bound shim, asked for again since a slot or grant is registered as the launch is built. */
+  private async proxyListener(subject: string, tunnel: 'provider' | 'mcp-grant') {
     const session = this.binder.sessionFor(subject)
     if (session) await this.tunnels.ensure(subject, session)
-    return this.tunnels.listeningAt(subject, 'provider')?.proxy
+    return this.tunnels.listeningAt(subject, tunnel)?.proxy
   }
 
   /** Record where a session was born, or where it moved to. */
@@ -609,7 +611,13 @@ export class ExecutorPlane implements ExecutionPlane {
   ): Promise<ShimTransport> {
     const launch = this.registry.currentLaunch(spawnSubject(record))
     if (!launch) throw new Error(`session ${spawnSubject(record)} has no launch to dial`)
-    const socket = await this.endpoints.connect(launch)
+    const socket = await this.endpoints.connect(launch).catch(async (error: unknown) => {
+      // A restarted executor never opens this launch's pipe again, and the dialer would retry it forever: give the launch up so the next turn prepares a new one.
+      if (this.registry.currentLaunch(launch.subject) === launch && !(await this.endpoints.stillHeld(launch))) {
+        this.forgetLaunch(launch.subject, 'its executor no longer holds the environment')
+      }
+      throw error
+    })
     try {
       // The dialer is handed a connected socket instead of opening one, exactly as the local VM starter does.
       return (await ClientTransport.dial(url, {

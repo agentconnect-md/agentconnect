@@ -116,6 +116,7 @@ import {
   IntegrationUpsert,
   IntegrationRemove,
   IntegrationChannels,
+  IntegrationBotSender,
   IntegrationForget,
   IntegrationLeave,
   IntegrationLeaveOk,
@@ -135,6 +136,8 @@ import {
   ProviderCredentialsChanged
 } from './frames/provider-credentials.js'
 import { RepoCandidatesRequest, RepoCandidatesReply } from './frames/repo-candidates.js'
+import { SessionAdmitRequest, SessionAdmitResult } from './frames/session-admit.js'
+import { HistoryRetentionConfirm, HistoryRetentionConfirmResult } from './frames/history-retention-confirm.js'
 import {
   DecisionListRequest,
   DecisionListReply,
@@ -234,6 +237,22 @@ import {
   WorkspaceUploadOk,
   WorkspaceUploadReq
 } from './frames/file-transfer.js'
+import {
+  ArtifactFetchOk,
+  ArtifactFetchReq,
+  ArtifactListOk,
+  ArtifactListReq,
+  ArtifactPublishBeginOk,
+  ArtifactPublishBeginReq,
+  ArtifactPublishCompleteOk,
+  ArtifactPublishCompleteReq,
+  ArtifactShareOk,
+  ArtifactShareReq,
+  ArtifactUnshareOk,
+  ArtifactUnshareReq,
+  ArtifactDeleteOk,
+  ArtifactDeleteReq
+} from './frames/artifact.js'
 import { TaskListReq, TaskList } from './frames/task.js'
 import {
   AssistantActivityReadReq,
@@ -494,6 +513,7 @@ export const FRAME_SCHEMAS = {
   'integration/upsert': IntegrationUpsert,
   'integration/remove': IntegrationRemove,
   'integration/channels': IntegrationChannels,
+  'integration/bot-sender': IntegrationBotSender,
   'integration/forget': IntegrationForget,
   'integration/leave': IntegrationLeave,
   'integration/leave/ok': IntegrationLeaveOk,
@@ -570,6 +590,12 @@ export const FRAME_SCHEMAS = {
   'event/session-activity': SessionActivity,
   // Retention-GC receipt (#485) — D→C REQ, replied with the generic `ack`.
   'event/session-purged': SessionPurged,
+  // Admit a new session for its organization before it starts (org-session-policy.md, Admission) — D→C REQ.
+  'session/admit': SessionAdmitRequest,
+  'session/admit/result': SessionAdmitResult,
+  // Re-confirm the served orgs' history retention before a sweep reclaims under it (org-session-policy.md, Reclaim) — D→C REQ.
+  'history-retention/confirm': HistoryRetentionConfirm,
+  'history-retention/confirm/result': HistoryRetentionConfirmResult,
   'usage/report': UsageReport,
   'facts/runtime-profile': FactsRuntimeProfile,
   'facts/daemon-runtimes': DaemonRuntimes,
@@ -633,6 +659,23 @@ export const FRAME_SCHEMAS = {
   'image/original/resolve/ok': SharedImageResolveOk,
   'session/file/put': SessionFilePutReq,
   'session/file/put/ok': SessionFilePutOk,
+  // ── artifacts (artifacts.md §5.3; D→C REQ → REP behind `artifacts-v1`, a begin's base behind `artifact-base-v1`, presigned URLs only) ──
+  'artifact/publish/begin': ArtifactPublishBeginReq,
+  'artifact/publish/begin/ok': ArtifactPublishBeginOk,
+  'artifact/publish/complete': ArtifactPublishCompleteReq,
+  'artifact/publish/complete/ok': ArtifactPublishCompleteOk,
+  'artifact/fetch': ArtifactFetchReq,
+  'artifact/fetch/ok': ArtifactFetchOk,
+  'artifact/list': ArtifactListReq,
+  'artifact/list/ok': ArtifactListOk,
+  // artifacts.md §7.1, §8.3: behind `artifact-shares-v1` (D27 links and `reset` behind `artifact-links-v2`), with the turn initiator's authority.
+  'artifact/share': ArtifactShareReq,
+  'artifact/share/ok': ArtifactShareOk,
+  'artifact/unshare': ArtifactUnshareReq,
+  'artifact/unshare/ok': ArtifactUnshareOk,
+  // artifacts.md §7.1, D13: behind `artifact-delete-v1`, with the turn initiator's authority.
+  'artifact/delete': ArtifactDeleteReq,
+  'artifact/delete/ok': ArtifactDeleteOk,
   'workspace/gitstatus': WorkspaceGitStatusReq,
   'workspace/gitstatus/result': WorkspaceGitStatus,
   'workspace/gitdiff': WorkspaceGitDiffReq,
@@ -934,6 +977,7 @@ export const AnyFrame = z.discriminatedUnion('type', [
   frame('integration/upsert', FRAME_SCHEMAS['integration/upsert']),
   frame('integration/remove', FRAME_SCHEMAS['integration/remove']),
   frame('integration/channels', FRAME_SCHEMAS['integration/channels']),
+  frame('integration/bot-sender', FRAME_SCHEMAS['integration/bot-sender']),
   frame('integration/forget', FRAME_SCHEMAS['integration/forget']),
   frame('integration/leave', FRAME_SCHEMAS['integration/leave']),
   frame('integration/leave/ok', FRAME_SCHEMAS['integration/leave/ok']),
@@ -988,6 +1032,10 @@ export const AnyFrame = z.discriminatedUnion('type', [
   frame('event/session-sync', FRAME_SCHEMAS['event/session-sync']),
   frame('event/session-activity', FRAME_SCHEMAS['event/session-activity']),
   frame('event/session-purged', FRAME_SCHEMAS['event/session-purged']),
+  frame('session/admit', FRAME_SCHEMAS['session/admit']),
+  frame('session/admit/result', FRAME_SCHEMAS['session/admit/result']),
+  frame('history-retention/confirm', FRAME_SCHEMAS['history-retention/confirm']),
+  frame('history-retention/confirm/result', FRAME_SCHEMAS['history-retention/confirm/result']),
   frame('usage/report', FRAME_SCHEMAS['usage/report']),
   frame('facts/runtime-profile', FRAME_SCHEMAS['facts/runtime-profile']),
   frame('facts/daemon-runtimes', FRAME_SCHEMAS['facts/daemon-runtimes']),
@@ -1039,6 +1087,20 @@ export const AnyFrame = z.discriminatedUnion('type', [
   frame('image/original/resolve/ok', FRAME_SCHEMAS['image/original/resolve/ok']),
   frame('session/file/put', FRAME_SCHEMAS['session/file/put']),
   frame('session/file/put/ok', FRAME_SCHEMAS['session/file/put/ok']),
+  frame('artifact/publish/begin', FRAME_SCHEMAS['artifact/publish/begin']),
+  frame('artifact/publish/begin/ok', FRAME_SCHEMAS['artifact/publish/begin/ok']),
+  frame('artifact/publish/complete', FRAME_SCHEMAS['artifact/publish/complete']),
+  frame('artifact/publish/complete/ok', FRAME_SCHEMAS['artifact/publish/complete/ok']),
+  frame('artifact/fetch', FRAME_SCHEMAS['artifact/fetch']),
+  frame('artifact/fetch/ok', FRAME_SCHEMAS['artifact/fetch/ok']),
+  frame('artifact/list', FRAME_SCHEMAS['artifact/list']),
+  frame('artifact/list/ok', FRAME_SCHEMAS['artifact/list/ok']),
+  frame('artifact/share', FRAME_SCHEMAS['artifact/share']),
+  frame('artifact/share/ok', FRAME_SCHEMAS['artifact/share/ok']),
+  frame('artifact/unshare', FRAME_SCHEMAS['artifact/unshare']),
+  frame('artifact/unshare/ok', FRAME_SCHEMAS['artifact/unshare/ok']),
+  frame('artifact/delete', FRAME_SCHEMAS['artifact/delete']),
+  frame('artifact/delete/ok', FRAME_SCHEMAS['artifact/delete/ok']),
   frame('workspace/gitstatus', FRAME_SCHEMAS['workspace/gitstatus']),
   frame('workspace/gitstatus/result', FRAME_SCHEMAS['workspace/gitstatus/result']),
   frame('workspace/gitdiff', FRAME_SCHEMAS['workspace/gitdiff']),

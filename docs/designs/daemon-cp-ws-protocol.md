@@ -252,6 +252,21 @@ The example shows only the reconciliation fields relevant to this section.
 configuration, integration, MCP, memory, relay, and collaboration snapshots
 defined in `packages/protocol/src/frames/register.ts`.
 
+**Per-organization history retention.** To a daemon advertising `org-history-retention-v1`,
+`register/ok` carries `orgHistoryRetention: { orgIds, entries }`: `orgIds` lists every
+organization the snapshot speaks for (the orgs of its agents and the connection's own org), and
+`entries` holds `{ orgId, revision, historyRetentionDays }` for each of them with a session policy,
+where `historyRetentionDays: null` is unlimited. A listed org without an entry has no policy. When a
+policy's revision is applied, the CP sends `config/push` key `sessions.orgHistoryRetention` with
+that org's entry to the READY daemons on the same replica that serve the org's agents and advertise
+the feature; any other daemon converges at its next `register/ok`. An older daemon gets neither and
+keeps its daemon-wide `sessionRetention`; a daemon reads an absent field (an older CP) as not synced.
+To a daemon that also advertises `org-history-reclaim-v1`, the snapshot carries `reclaim`, the
+install's `ORG_HISTORY_RECLAIM` switch; absent or `false`, the daemon deletes by its daemon-wide
+window alone and only counts with the org windows. With it `true`, the daemon deletes under the org
+windows, re-confirming them first with `history-retention/confirm`; see
+[org-session-policy.md](org-session-policy.md#reclaim).
+
 **Reconcile contract:** `register/ok` is the **source of truth**. On receipt the daemon: (1) starts/keeps every assignment & cron in the snapshot, (2) releases everything in `drop`, (3) adopts `routingEpoch` as its current routing fence. **CP wins all conflicts.** This makes reconnect convergence idempotent — re-issuing the same snapshot is a no-op.
 
 **Multi-org reconnect (install-wide members).** On a frame-mode connection `register/ok` is the **combined multi-org snapshot** (k8s-daemon-pool.md D9): the frame itself is install-wide and carries no envelope `orgId`, while every payload entry — agent spec, cron, integration, MCP and memory definition, collaboration route — names its own organization, and the roster is the union `pinned-to-me ∪ agents in the duties I hold` across every org the member serves, with ownership-aware `drop` sets for what moved or was deleted while it was away. Agent entries carry the current `Agent.configRevision`, so the daemon's `stale|conflict|idempotent|apply` compare converges edits missed offline. Two revision-fenced streams on the same connection finish the job: the register-time visibility replay re-sends the capture-gate set per organization as org-scoped `session/visibility/snapshot` frames, and the first heartbeat's duty exchange re-issues missing or stale-term grants revision-stamped (`frames/duty.ts`; k8s-daemon-pool.md §5), so the member refetches only frozen bundles. There is no `subscribe(org)`, org room, or per-org socket; `packages/control-plane/test/protocol/multi-org-reconnect.test.ts` pins the property end to end.
@@ -448,7 +463,7 @@ On fire — **no CP round-trip**:
 - **With `target`**: the daemon posts a real message in that channel (the anchor) reading `⏰ <name> · <fire time> <zone>` — the cron's `name` (else a generic label) and the fire time on the schedule's clock, **not** the `trigger` prompt — then starts/resumes the agent's session **threaded under the anchor** so the agent's replies land there. The session's prompt is still the `trigger` text, unchanged.
 - **Without `target`**: a headless fire — the agent runs the work in its workspace session with no platform output (transcript still recorded, outcome visible in the console).
 
-The outcome is reported via `event/session` / `usage/report`. Each fire of a CP-owned cron is additionally reported via **`cron/report`** (D→C EVT, fire-and-forget) so the console's `lastRunAt` and run history converge: the FIRE report (`{cronId, agentId, firedAt}`) stamps `lastRunAt` (latest-wins, scoped to the owning agent's daemon) and opens a run row, and the COMPLETION report (same key + `{status, durationMs, sessionId?, reason?}`) closes it when the dispatched turn ends. The CP copy is advisory display history; D11 stays authoritative, and the daemon re-asserts its stored fire stamps on reconnect to cover fires while the CP was unreachable. The COMPLETION report is durable: the daemon keeps it in a local outbox, one row per run, and sends it as **`cron/report-sync`** (D→C REQ → `ack`, same payload) to a CP that advertises `cron-report-ack-v1`, releasing the row only on the ACK. The CP's `(cronId, firedAt)` upsert absorbs a re-send, and it ACKs a report it drops as unknown or foreign so the row is released. An older CP receives the completion once as the EVT. The console's "Run now" sends **`cron/run`** (C→D REQ `{cronId}` → ack): the daemon acks acceptance and fires asynchronously — outcome arrives as normal `cron/report`s. Missed-fire compensation (daemon was down across a scheduled tick) uses D11 last-run: default policy is skip stale, fire next. An agent manages its own crons through **`cron/self`** (D→C REQ `{op: list | save | delete, agentId, …}` → `cron/self/result`) to a CP that advertises `agent-cron-tools-v1`; a COMPLETION report for a one-shot cron (an ISO date-time schedule) deletes it ([capability-requests.md §4.13](capability-requests.md#413-exception-an-agents-own-scheduled-tasks)).
+The outcome is reported via `event/session` / `usage/report`. Each fire of a CP-owned cron is additionally reported via **`cron/report`** (D→C EVT, fire-and-forget) so the console's `lastRunAt` and run history converge: the FIRE report (`{cronId, agentId, firedAt}`) stamps `lastRunAt` (latest-wins, scoped to the owning agent's daemon) and opens a run row, and the COMPLETION report (same key + `{status, durationMs, sessionId?, reason?}`) closes it when the dispatched turn ends. The CP copy is advisory display history; D11 stays authoritative, and the daemon re-asserts its stored fire stamps on reconnect to cover fires while the CP was unreachable. The COMPLETION report is durable: the daemon keeps it in a local outbox, one row per run, and sends it as **`cron/report-sync`** (D→C REQ → `ack`, same payload) to a CP that advertises `cron-report-ack-v1`, releasing the row only on the ACK. The CP's `(cronId, firedAt)` upsert absorbs a re-send, and it ACKs a report it drops as unknown or foreign so the row is released. An older CP receives the completion once as the EVT. A fire that ends before a turn starts closes its run as well. When a gate skips it (the agent is paused, the daemon or the agent is draining, or an interrupted turn is still stopping), the daemon reports `status: "skipped"` with the gate as `reason`, to a CP that advertises `cron-run-skipped-v1`; when the anchor's required thread cannot be created it reports `failed`. A skipped run is not a failure and is never closed by the reaper. An older CP rejects the `skipped` value, so the daemon sends it no outcome and that CP's reaper fails the row as before. The console's "Run now" sends **`cron/run`** (C→D REQ `{cronId}` → ack): the daemon acks acceptance and fires asynchronously — outcome arrives as normal `cron/report`s. Missed-fire compensation (daemon was down across a scheduled tick) uses D11 last-run: default policy is skip stale, fire next. An agent manages its own crons through **`cron/self`** (D→C REQ `{op: list | save | delete, agentId, …}` → `cron/self/result`) to a CP that advertises `agent-cron-tools-v1`; a COMPLETION report for a one-shot cron (an ISO date-time schedule) deletes it, unless the run was skipped ([capability-requests.md §4.13](capability-requests.md#413-exception-an-agents-own-scheduled-tasks)).
 
 ---
 
@@ -778,6 +793,55 @@ filter is passed through to either CP unchanged. See
 [`agent-collaboration-implementation.md`](agent-collaboration-implementation.md)
 §2.2/§2.5 for the predicate and the rest of the rolling-upgrade rules.
 
+### 7.8 `artifact/*` (D→C, REQ → REP) — artifact publish, fetch and list
+
+The daemon side of [artifacts.md](artifacts.md) §5.3 and §7. Every frame is a
+daemon-initiated request, sent only to a CP that lists `artifacts-v1`
+(`ARTIFACTS_FEATURE`) in `register/ok.serverFeatures`; the CP advertises it only when it
+has a transfer bucket. Bytes never ride this socket: the CP signs and records, the daemon
+moves the bytes to and from the bucket. Schemas are in
+`packages/protocol/src/frames/artifact.ts`.
+
+| Request                     | Reply                          | Purpose                                                                           |
+| --------------------------- | ------------------------------ | --------------------------------------------------------------------------------- |
+| `artifact/publish/begin`    | `artifact/publish/begin/ok`    | Record a pending revision (a new artifact without `artifactId`); one PUT per file |
+| `artifact/publish/complete` | `artifact/publish/complete/ok` | HEAD every object for its size and checksum, then mark the revision ready         |
+| `artifact/fetch`            | `artifact/fetch/ok`            | The manifest and one GET per file of a ready revision the session reaches         |
+| `artifact/list`             | `artifact/list/ok`             | A page of 25 artifacts the session reaches, each with its latest revision         |
+
+- **Begin** carries `agentId`, `sessionId`, optional `artifactId`, `title` (required to
+  create; an append keeps the artifact's title), `manifest` (`entry` and up to 200 files of
+  `path`, hex `sha256`, `bytes`, `mediaType`; 50 MB in total), `idempotencyKey`, `network`
+  (`TransferNetwork`) and an optional `initiator` (`console` user, `chat` member on one of
+  the agent's bots, `cron` or `hook`). The reply is either `state: 'pending'` with
+  `uploads` (`path`, `url`, exact signed `headers`) in manifest order, or, for a key that
+  already reached a ready revision, `state: 'ready'` with the complete result. A retried
+  begin under the same key re-signs the same pending revision; the same key with another
+  manifest is refused.
+- **Complete** carries `agentId`, `artifactId` and `revision`, and answers the ready
+  revision: `artifactId`, `revision`, `title`, `linkPath`
+  (`/<org slug>/artifacts/<id>?revision=<n>`), `link` on the console origin when the CP
+  knows it, and `audience` (`visibility`, `externalProvider`, `owned`).
+- **Authorization.** Each frame needs a daemon placed on the agent. Begin, fetch and list
+  also need a session of that agent whose content is not deleted (an unknown session is a
+  retryable refusal). An append also needs the agent to have produced revision 1 and the
+  session to reach the artifact (§7.2). Fetch and list answer only what the session
+  reaches; a private session's reach is resolved for a `user:` owner only.
+- **Storage.** Each PUT signs `content-length`, `x-amz-checksum-sha256` and
+  `x-amz-tagging: ac-cache=live` under
+  `src/<org>/artifact/<artifactId>/<revision>/<path>`.
+- **Paths** are relative POSIX: no absolute path, `.` or `..` segment, `.git` component,
+  backslash or control character, no two paths equal after NFC and case folding, no file
+  inside another file, and the entry is one of the files. Empty files are not carried.
+- **Refusals** are `error` replies whose `details.reason` is an `ArtifactRefusalReason`:
+  `transfer-unavailable`, `session-unknown`, `session-denied`, `not-found` (absent or not
+  reachable), `not-producer`, `too-large`, `idempotency-conflict`, `title-required`, or
+  `incomplete` (with `details.paths`).
+- **Transcript marker.** A publication's transcript row ends in
+  `[artifact: <artifactId> r<revision> "<title>"]`, the title a JSON string;
+  `formatArtifactMarker` and `parseArtifactMarker` in the protocol package build and read
+  it.
+
 ---
 
 ## 8. Capability scoping & fleet control
@@ -1022,7 +1086,27 @@ have dedicated schemas under `packages/protocol/src/frames/`.
 | `session/*`                                               | paired        | correlated paginated reads                            | fetch daemon-local session data                                               |
 | `session/visibility`, `session/visibility/snapshot`       | C→D           | correlated requests (`session/visibility/ok` / `ack`) | push CP-authoritative session privacy gate state (session-visibility.md §5.1) |
 | `channel/agents`                                          | D→C           | correlated reply                                      | resolve collaboration directory metadata                                      |
+| `session/admit`                                           | D→C           | correlated reply (`session/admit/result`)             | admit a new session for its organization, or refuse it at an enforced limit   |
+| `history-retention/confirm`                               | D→C           | correlated reply (`history-retention/confirm/result`) | re-confirm the orgs a retention sweep is about to reclaim for                 |
+| `artifact/*`                                              | D→C           | correlated replies (`…/ok`)                           | publish, fetch and list artifacts over CP-signed URLs (§7.8)                  |
 | `error`, `ack`                                            | either        | correlated replies                                    | provide generic protocol outcomes                                             |
+
+`session/admit/result` is `{ admitted: true, counted, enforcing }`, where an older CP omits
+`enforcing`, or, only to a daemon that lists `session-admit-refusal-v1` in
+`register.capabilities.features`, `{ admitted: false, reason: 'session_limit_reached', limit,
+used, resetsAt, enforcing: true }`. A daemon without that feature gets the refusal as a
+non-retryable `RATE_LIMITED` error. While an organization enforces its limit, the first milestone
+of a session id never admitted admits it; at the limit `event/session-sync` is refused with
+`RATE_LIMITED` and `details` `{ reason: 'session_limit_reached', limit, used, resetsAt }`, and
+`event/session` is dropped ([org-session-policy.md](org-session-policy.md#enforcement)).
+
+`history-retention/confirm` is install-wide, sent only to a CP that advertises
+`history-retention-confirm-v1`: `{ orgIds }` (1 to 500) is answered with `{ entries, noPolicy,
+denied }`, where `entries` holds `{ orgId, revision, historyRetentionDays }` for each asked org
+with a policy, `noPolicy` the asked orgs without one, and `denied` every asked org in which the
+daemon serves no agent (on an org-scoped connection, any org but its own). It is a background read
+on no turn path: one attempt with a 10-second timeout, and no answer means the sweep deletes
+nothing under those orgs' windows ([org-session-policy.md](org-session-policy.md#reclaim)).
 
 ---
 

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { resolveOrgTarget, switchOrgTarget } from './org-context'
+import { mutate } from 'swr'
+import { cacheCreatedOrg, filterOrgs, resolveOrgTarget, switchOrgTarget } from './org-context'
 import type { OrgDto } from './api'
 
 const org = (id: string, slug: string) => ({ id, slug }) as OrgDto
@@ -62,5 +63,37 @@ describe('switchOrgTarget', () => {
 
   it('treats a brand-new org as a switch — nothing is active from its point of view', () => {
     expect(switchOrgTarget(other, undefined, '/acme/sessions/s_123', 'acme')).toBe('/other/home')
+  })
+})
+
+describe('cacheCreatedOrg', () => {
+  it('adds a new org to the cached list once, keeping the ones already there', async () => {
+    const existing = org('existing', 'existing')
+    const created = org('created', 'created')
+    await mutate('console:orgs', [existing], { revalidate: false })
+    expect(await cacheCreatedOrg(created)).toEqual([existing, created])
+    expect(await cacheCreatedOrg(created)).toEqual([existing, created])
+  })
+})
+
+describe('filterOrgs', () => {
+  const orgs = [
+    { id: 'a', slug: 'billing-one', name: 'Billing Test Org 1' },
+    { id: 'b', slug: 'dz-test3', name: null },
+    { id: 'c', slug: 'acme', name: 'Acme Corp' }
+  ] as OrgDto[]
+
+  it('returns every org for a blank query', () => {
+    expect(filterOrgs(orgs, '  ')).toBe(orgs)
+  })
+
+  it('matches the shown label case-insensitively: the name, or the slug when unnamed', () => {
+    expect(filterOrgs(orgs, 'BILLING').map((o) => o.id)).toEqual(['a'])
+    expect(filterOrgs(orgs, 'dz-').map((o) => o.id)).toEqual(['b'])
+    expect(filterOrgs(orgs, 'nothing')).toEqual([])
+  })
+
+  it('ignores the hidden slug of a named org', () => {
+    expect(filterOrgs(orgs, 'billing-one')).toEqual([])
   })
 })

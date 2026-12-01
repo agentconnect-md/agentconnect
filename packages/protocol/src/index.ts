@@ -24,6 +24,8 @@ export {
   CODEHOST_REVIEW_V1_FEATURE,
   EMAIL_AUTHSERV_ID_DEFAULT,
   EMAIL_INBOUND_PATH,
+  EMAIL_SEND_BODY_MAX_BYTES,
+  EMAIL_SEND_PATH,
   EMAIL_INGRESS_BODY_MAX_BYTES,
   EMAIL_INGRESS_DEADLINE_MS,
   EMAIL_INGRESS_HEADERS,
@@ -31,6 +33,7 @@ export {
   EMAIL_INGRESS_WINDOW_MS,
   EMAIL_MEMBERS_V1_FEATURE,
   EMAIL_V1_FEATURE,
+  MATTERMOST_WEBSOCKET_REPLIES_V1_FEATURE,
   GITCRED_GITHUB_V2_FEATURE,
   GITCRED_PROVIDER_V2_FEATURE,
   GITEA_DEFAULT_BASE_URL,
@@ -42,6 +45,7 @@ export {
   GOOGLE_CHAT_ACTION_PARAMETER,
   GOOGLE_CHAT_ELICIT_FUNCTION,
   GOOGLE_CHAT_EVENTS_PATH,
+  GOOGLE_CHAT_MEDIA_PATH,
   GOOGLE_CHAT_MARKUP,
   GOOGLE_CHAT_RELAY_EGRESS_V1_FEATURE,
   googleChatEventsUrl,
@@ -52,6 +56,7 @@ export {
   MSTEAMS_RELAY_EGRESS_V1_FEATURE,
   INTEGRATION_REVOKED_FEATURE,
   INTEGRATION_TENANT_FEATURE,
+  BOT_SENDERS_V1_FEATURE,
   ROOM_GRANT_FEATURE,
   isSelfManagedGitlabHost,
   DAEMON_BOOTSTRAP_PROTOCOL_VERSION,
@@ -80,6 +85,7 @@ export {
   WEBCHAT_CONTINUATION_ATTACHMENTS_FEATURE,
   ORGANIZATION_KNOWLEDGE_FEATURE,
   MEMORY_PERSON_LAYER_FEATURE,
+  MCP_AGENT_DEFS_V1_FEATURE,
   MEMORY_PLACE_CLEAR_FEATURE,
   ORGANIZATION_SUGGESTION_REVIEW_FEATURE,
   RESERVED_RESTART_CODE,
@@ -110,6 +116,12 @@ export {
   SESSION_THREAD_READS_FEATURE,
   SESSION_LIVE_TAIL_FEATURE,
   SESSION_METADATA_ACK_FEATURE,
+  SESSION_ADMIT_FEATURE,
+  SESSION_ADMIT_REFUSAL_FEATURE,
+  ORG_HISTORY_RETENTION_FEATURE,
+  CONFIG_KEY_ORG_HISTORY_RETENTION,
+  ORG_HISTORY_RECLAIM_FEATURE,
+  HISTORY_RETENTION_CONFIRM_FEATURE,
   SESSION_PURGE_FEATURE,
   SESSION_VISIBILITY_FEATURE,
   SESSION_WAKE_FEATURE,
@@ -175,12 +187,15 @@ export * from './frames/gitcred.js'
 export * from './frames/linearcred.js'
 export * from './frames/provider-credentials.js'
 export * from './frames/repo-candidates.js'
+export * from './frames/session-admit.js'
+export * from './frames/history-retention-confirm.js'
 export * from './frames/decision.js'
 export * from './frames/secrets.js'
 export * from './frames/session.js'
 export * from './frames/channel.js'
 export * from './frames/workspace.js'
 export * from './frames/file-transfer.js'
+export * from './frames/artifact.js'
 export * from './frames/task.js'
 export * from './frames/assistant-activity.js'
 export * from './frames/automerge.js'
@@ -201,6 +216,8 @@ export * from './memory-plugin.js'
 
 // ── key-server contract (HTTP client seam for the daemon and the CP's standing check; not a CP wire) ──
 export * from './key-server.js'
+// ── org refusal tag (why an organization was refused, inside any refusal's message) ──
+export * from './org-refusal.js'
 
 // ── the union, the type map, and guards ──
 export { AnyFrame, FRAME_SCHEMAS, FRAME_TYPES, isFrameType } from './frame.js'
@@ -306,6 +323,7 @@ export {
   DINGTALK_PLATFORM,
   EMAIL_PLATFORM,
   GOOGLE_CHAT_PLATFORM,
+  MATTERMOST_PLATFORM,
   MSTEAMS_PLATFORM,
   THREADLESS_GROUP_ROOT,
   WECHAT_PLATFORM,
@@ -313,6 +331,15 @@ export {
   manifestFor
 } from './platform-manifest.js'
 export type { AppendConversationKind, MembershipEnumeration, PlatformManifest } from './platform-manifest.js'
+export {
+  MATTERMOST_ACTION_PATH,
+  MATTERMOST_CARD_NOTE_MAX,
+  MattermostActionClaims,
+  deriveMattermostOrgActionSecret,
+  signMattermostActionToken,
+  verifyMattermostActionToken,
+  verifyMattermostActionTokenWithMaster
+} from './mattermost-action-token.js'
 
 // ── exact money — the decimal amount every reported/stored/served cost uses ──
 export {

@@ -4,6 +4,8 @@ import {
   AhpSessionReserve,
   AhpSessionUri,
   AHP_MAX_MESSAGE_BYTES,
+  AHP_PROTOCOL_VERSIONS,
+  negotiateAhpVersion,
   RdAhpMessage,
   RdAhpOpen,
   RdAhpAuthorize
@@ -114,5 +116,14 @@ describe('AHP registry control metadata', () => {
     if (decoded.ok) expect(decoded.frame.payload).toEqual(payload)
     const contentFrame = { ...frame, payload: { ...payload, prompt: 'must stay on data plane' } }
     expect(decodeEnvelope(JSON.stringify(contentFrame)).ok).toBe(false)
+  })
+
+  it('negotiates the highest 1.x version a client offered, exactly as offered', () => {
+    expect(negotiateAhpVersion(['1.0.0'])).toBe('1.0.0')
+    expect(negotiateAhpVersion(['1.0.0', '1.1.0', '0.9.0'])).toBe('1.1.0')
+    expect(negotiateAhpVersion(['1.2.9', '1.2.10', '2.0.0'])).toBe('1.2.10')
+    expect(negotiateAhpVersion(AHP_PROTOCOL_VERSIONS)).toBe('1.1.0')
+    for (const refused of [[], ['0.9.0'], ['2.0.0'], ['1.1'], ['1.01.0'], ['1.1.0-beta'], ['v1.1.0'], ['1.1.0 ']])
+      expect(negotiateAhpVersion(refused)).toBeUndefined()
   })
 })

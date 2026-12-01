@@ -827,6 +827,33 @@ describe('messageAgent: same-daemon delivery', () => {
     await daemon.stop()
   })
 
+  it('lets a headless scheduled run call a peer on its caller’s pairwise key, and the child posts nothing', async () => {
+    const root = scaffold([{ id: 'bot-a' }, { id: 'bot-b' }])
+    const { daemon, calls, call } = await bootWithDispatchSpy(root)
+    // What `sendMessage({ toAgent })` builds in a headless fire: the fire's own `cron:` key, postless.
+    const fire = { callerChannel: 'cron:sched-1', callerThread: 'cron:sched-1:fire-1', thread: 'cron:sched-1:fire-1' }
+    const req = baseReq({ ...fire, channel: 'cron:sched-1', postless: true })
+    expect((daemon as any).collab.wakeRejectionReason(req)).toBeNull()
+    expect(await call(req)).toMatchObject({
+      delivered: true,
+      targetSession: sessionKey('slack', 'a2a:bot-a', 'cron:sched-1:fire-1', 'bot-b')
+    })
+    expect(calls[0]!.msg).toMatchObject({ channel: 'a2a:bot-a', headless: true, syntheticChannel: true })
+    // The woken peer can call onward from that pairwise key in turn.
+    const onward = baseReq({
+      callerAgentId: 'bot-b',
+      toAgentId: 'bot-a',
+      callerChannel: 'a2a:bot-a',
+      callerThread: 'cron:sched-1:fire-1',
+      channel: 'a2a:bot-a',
+      thread: 'cron:sched-1:fire-1',
+      postless: true
+    })
+    expect(await call(onward)).toMatchObject({ delivered: true })
+    expect(calls[1]!.msg).toMatchObject({ channel: 'a2a:bot-b', headless: true, syntheticChannel: true })
+    await daemon.stop()
+  })
+
   // #753 regression: a fresh `toAgent`+`channel` wake from inside a webchat conversation
   // lands on the synthetic `a2a:<callerId>` session above, not the browser's real
   // conversation — no browser is watching that private pairwise session, so it must NOT
@@ -1158,8 +1185,8 @@ describe('messageAgent: what a woken child inherits on this daemon', () => {
     await daemon.stop()
   })
 
-  // session-visibility.md §4.2: only a self-post channel root binds where it landed; every other child inherits.
-  it('marks only a channel-root self wake’s child platformOrigin', async () => {
+  // session-visibility.md §4.2: a channel root an agent posts binds where it landed, whoever it wakes; a postless child inherits.
+  it('marks a channel-root wake’s child platformOrigin, self or peer, and never a postless one', async () => {
     const root = scaffold([{ id: 'bot-a' }, { id: 'bot-b' }])
     const { daemon, calls, call } = await bootWithDispatchSpy(root)
     await seedCallerSession(daemon)
@@ -1169,7 +1196,7 @@ describe('messageAgent: what a woken child inherits on this daemon', () => {
       baseReq({ toAgentId: 'bot-a', thread: '300.3', transcriptTs: '300.3', agentCallDeliveryId: 'paired-self-1' })
     )
     expect(calls.map((c) => c.agentId)).toEqual(['bot-b', 'bot-b', 'bot-a'])
-    expect(calls.map((c) => c.callMeta.platformOrigin)).toEqual([undefined, undefined, true])
+    expect(calls.map((c) => c.callMeta.platformOrigin)).toEqual([undefined, true, true])
     for (const { callMeta } of calls) {
       expect(callMeta).toMatchObject({
         callFrom: 'bot-a',
@@ -2211,6 +2238,27 @@ describe('handleRelayAgentMsg: cross-daemon target side (P2)', () => {
     await daemon.stop()
   })
 
+  it('admits a headless scheduled run’s minted Slack key, keys the child off the caller, and runs it headless', async () => {
+    const root = scaffold([{ id: 'bot-b' }])
+    const { daemon, calls } = await bootWithDispatchSpy(root)
+    withSnapshot(daemon) // knows only slack C1
+    const ack = await (daemon as any).handleRelayAgentMsg(
+      fwd({ coords: { platform: 'slack', channel: 'cron:sched-1', thread: 'cron:sched-1:fire-1' } })
+    )
+    expect(ack).toMatchObject({
+      delivered: true,
+      childSessionId: sessionKey('slack', 'a2a:bot-a', 'cron:sched-1:fire-1', 'bot-b')
+    })
+    // No Slack conversation is named `a2a:bot-a`, so the child must not try to post its answer to one.
+    expect(calls[0]!.msg).toMatchObject({ channel: 'a2a:bot-a', headless: true, syntheticChannel: true })
+    // A channel-free platform's wake keeps its existing output path.
+    await (daemon as any).handleRelayAgentMsg(
+      fwd({ deliveryId: 'd-2', coords: { platform: 'webchat', channel: 'wc-1' } })
+    )
+    expect(calls[1]!.msg.headless).toBeUndefined()
+    await daemon.stop()
+  })
+
   it('two channel-free wakes from one caller asserting DIFFERENT channels converge on ONE pairwise session', async () => {
     // A2A is postless (#854), so the "conversation" between two agents is the pair, not a
     // channel. Since the substituted channel is derived from the caller alone, a caller that
@@ -2389,6 +2437,23 @@ describe('handleRelayAgentMsg: cross-daemon target side (P2)', () => {
     expect(calls[1]!.callMeta).not.toHaveProperty('parentPrivate')
     expect(calls[1]!.callMeta).not.toHaveProperty('externalOrigin')
     for (const { callMeta } of calls) expect(callMeta).not.toHaveProperty('platformOrigin')
+    await daemon.stop()
+  })
+
+  // session-visibility.md §4.2: a forwarded wake that a visible channel post preceded binds where that post landed.
+  it('marks a forwarded wake platformOrigin only when a visible post preceded it', async () => {
+    const { daemon, calls } = await bootWithDispatchSpy(scaffold([{ id: 'bot-b' }]))
+    withSnapshot(daemon)
+    const d = daemon as any
+    await d.handleRelayAgentMsg(fwd({ deliveryId: 'd-postless' }))
+    await d.handleRelayAgentMsg(
+      fwd({
+        deliveryId: 'd-posted',
+        coords: { platform: 'slack', channel: 'C1', thread: '200.2' },
+        transcriptTs: '200.2'
+      })
+    )
+    expect(calls.map((c) => c.callMeta.platformOrigin)).toEqual([undefined, true])
     await daemon.stop()
   })
 

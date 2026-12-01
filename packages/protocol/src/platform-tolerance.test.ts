@@ -8,7 +8,8 @@ import {
   KNOWN_PLATFORMS,
   isKnownPlatform,
   originKindOf,
-  continuableOrigin
+  continuableOrigin,
+  isMintedChannel
 } from './index.js'
 
 /**
@@ -419,6 +420,14 @@ describe('§6.1 origin-kind classification on the wire', () => {
     expect(originKindOf(UNKNOWN)).toBeUndefined()
   })
 
+  it('isMintedChannel names the channels a daemon mints for a session with no conversation', () => {
+    expect(isMintedChannel('cron:daily')).toBe(true)
+    expect(isMintedChannel('a2a:bot-a')).toBe(true)
+    // Real conversation ids on every platform shape, a Teams personal chat's `a:` among them.
+    for (const real of ['C0123ABC', 'D01ALICE', '-1001234567890', 'oc_execs', '19:abc@thread.tacv2', 'a:1xyz', 'wc-1'])
+      expect(isMintedChannel(real)).toBe(false)
+  })
+
   // The console composer's platform gate (webchat-cross-integration-continuation.md §9).
   it('continuableOrigin admits supported chat mirrors and hook, but keeps QQ read-only', () => {
     for (const chat of ['slack', 'telegram', 'discord', 'feishu']) expect(continuableOrigin(chat)).toBe(true)
@@ -433,7 +442,7 @@ describe('§6.1 origin-kind classification on the wire', () => {
 })
 
 describe('writer-side vocabulary stays closed until the fleet gate (S1b)', () => {
-  it('KNOWN_PLATFORMS includes the QQ, Google Chat, DingTalk, Microsoft Teams, WeChat, WeCom and Email integrations', () => {
+  it('KNOWN_PLATFORMS includes the QQ, Google Chat, DingTalk, Microsoft Teams, WeChat, WeCom, Email and Mattermost integrations', () => {
     expect([...KNOWN_PLATFORMS]).toEqual([
       'slack',
       'telegram',
@@ -448,7 +457,8 @@ describe('writer-side vocabulary stays closed until the fleet gate (S1b)', () =>
       'msteams',
       'wechat',
       'wecom',
-      'email'
+      'email',
+      'mattermost'
     ])
   })
 

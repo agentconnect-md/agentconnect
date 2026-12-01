@@ -31,6 +31,7 @@ import {
   PgRuntimeProfileRepo,
   PgSessionRepo,
   PgSessionUsageRepo,
+  PgOrgSessionPolicyRepo,
   PgLaunchRepo,
   PgMemoryPluginInstallationRepo,
   PgExternalMemoryConnectionRepo,
@@ -41,6 +42,8 @@ import {
   PgExternalMemoryGrantRepo,
   PgMcpProviderRepo,
   PgMcpGrantRepo,
+  PgAgentMcpToolPolicyRepo,
+  PgMcpToolCatalogRepo,
   PgDutyGroupRepo,
   PgHookSecretStore
 } from '../../src/persistence/index.js'
@@ -83,6 +86,7 @@ import { createMsTeamsCpProvider } from '../../src/platforms/msteams/provider.js
 import { createWeChatCpProvider } from '../../src/platforms/wechat/provider.js'
 import { createWeComCpProvider } from '../../src/platforms/wecom/provider.js'
 import { createEmailCpProvider } from '../../src/platforms/email/provider.js'
+import { createMattermostCpProvider } from '../../src/platforms/mattermost/provider.js'
 import { LinearApiClient } from '../../src/platforms/linear/api.js'
 import { LinearTokenService } from '../../src/platforms/linear/token-service.js'
 import { PgLinearTokenStore } from '../../src/persistence/repositories/linear.repo.js'
@@ -146,6 +150,8 @@ export interface HarnessOpts {
   emailMailDomain?: string
   /** The handshake gate every connection shares, as the gateway passes one; absent ⇒ ungated. */
   handshakes?: HandshakeGate
+  /** The install's org history reclaim switch; absent ⇒ off. */
+  orgHistoryReclaim?: boolean
 }
 
 /** One compiled hook rule as the relay would receive it — the routing projection under test. */
@@ -188,7 +194,8 @@ export function buildWsHarness(prisma: PrismaClient, opts: HarnessOpts = {}): Ws
     createMsTeamsCpProvider(opts.msTeamsApp ? { app: opts.msTeamsApp } : {}),
     createWeChatCpProvider({}),
     createWeComCpProvider(),
-    createEmailCpProvider(opts.emailMailDomain ? { mailDomain: opts.emailMailDomain } : {})
+    createEmailCpProvider(opts.emailMailDomain ? { mailDomain: opts.emailMailDomain } : {}),
+    createMattermostCpProvider()
   ])
   const repos = {
     daemonAdmission: new PgDaemonAdmissionRepo(prisma),
@@ -216,7 +223,9 @@ export function buildWsHarness(prisma: PrismaClient, opts: HarnessOpts = {}): Ws
     externalMemoryConnectionSecret: new PgExternalMemoryConnectionSecretStore(prisma, cipher),
     externalMemoryGrant: new PgExternalMemoryGrantRepo(prisma, cipher),
     mcpProvider: new PgMcpProviderRepo(prisma),
-    mcpGrant: new PgMcpGrantRepo(prisma, cipher)
+    mcpGrant: new PgMcpGrantRepo(prisma, cipher),
+    agentMcpToolPolicy: new PgAgentMcpToolPolicyRepo(prisma),
+    mcpToolCatalog: new PgMcpToolCatalogRepo(prisma)
   }
 
   const codec = new ApiKeyCodec({ API_KEY_PEPPER: TEST_API_KEY_PEPPER })
@@ -311,7 +320,13 @@ export function buildWsHarness(prisma: PrismaClient, opts: HarnessOpts = {}): Ws
         REASSIGN_GRACE_SEC: 60,
         ACK_TIMEOUT_MS: opts.ackTimeoutMs ?? 5000
       },
-      mcp: { providers: repos.mcpProvider, grants: repos.mcpGrant, relayRoster: { entries: async () => relays } },
+      mcp: {
+        providers: repos.mcpProvider,
+        grants: repos.mcpGrant,
+        relayRoster: { entries: async () => relays },
+        policies: repos.agentMcpToolPolicy,
+        catalogs: repos.mcpToolCatalog
+      },
       memory: {
         connections: repos.externalMemoryConnection,
         installations: repos.memoryPluginInstallation,
@@ -392,6 +407,9 @@ export function buildWsHarness(prisma: PrismaClient, opts: HarnessOpts = {}): Ws
     session: repos.session,
     events: new InMemorySessionEventSink(),
     usageWriter: new SessionUsageWriter(repos.sessionUsage),
+    sessionAdmission: new PgOrgSessionPolicyRepo(prisma),
+    orgHistoryRetention: new PgOrgSessionPolicyRepo(prisma),
+    ...(opts.orgHistoryReclaim !== undefined ? { orgHistoryReclaim: opts.orgHistoryReclaim } : {}),
     integration: repos.integration,
     integrationChannel: repos.integrationChannel,
     bot: repos.bot,

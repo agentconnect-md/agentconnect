@@ -2,6 +2,7 @@ import type { MemoryWriteSource } from '../../memory/store.js'
 import type { ReplyAttributionInfo } from '../../messages/attribution.js'
 import type { MemoryLayerChoice, MemoryScope } from '../../memory/types.js'
 import type { ToolDescriptor } from '../../tool-schema/descriptor.js'
+import type { BuiltinMcpSkillName } from '../../skills/builtin-skills.js'
 import type { NormalizedMessage } from '../../messages/normalized.js'
 import type {
   PlatformCanvas,
@@ -55,6 +56,7 @@ export interface SendIdentity {
     deliveryState: 'streaming' | 'final'
     hopCount: number
     mentionedAgentIds: string[]
+    addressedAnyone?: boolean
     agentCallDeliveryId?: string
   }
 }
@@ -107,8 +109,14 @@ export interface MessageGateway {
    *  daemon can record it. `identity` carries the agent's stable id and optional
    *  visual identity; other platforms may ignore it. */
   postMessage(channel: string, text: string, threadTs?: string, identity?: SendIdentity): Promise<string | undefined>
-  /** A channel-root post that mentions `users` where a mention is not body text (read port `channelMentions: 'gateway'`). */
-  postMentioning?(channel: string, text: string, users: string[], identity?: SendIdentity): Promise<string | undefined>
+  /** A channel post that mentions `users` where a mention is not body text (read port `channelMentions: 'gateway'`). */
+  postMentioning?(
+    channel: string,
+    text: string,
+    users: string[],
+    identity?: SendIdentity,
+    threadTs?: string
+  ): Promise<string | undefined>
   /** Materialize a provider-native thread from a root message when that platform
    *  requires one before the post can own a follow-up session (Discord). */
   createThread?(channel: string, messageId: string, name: string): Promise<string | undefined>
@@ -242,6 +250,8 @@ export interface SessionContext {
    *  `deliveryThreadNow()` instead; this is the fallback when no turn is live. */
   deliveryThread: string
   tools: ToolDescriptor[]
+  /** Built-in system skills `readSkill` may serve this session (skill-over-mcp.md §4.2), in display order. */
+  builtinSkills?: readonly BuiltinMcpSkillName[]
   /**
    * Binds the shared memory tools to THIS trigger's store (#41). Every path that
    * writes memory — an ordinary turn, per-turn distillation, a dream — uses the same

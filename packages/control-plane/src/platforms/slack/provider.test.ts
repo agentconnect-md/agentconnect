@@ -151,6 +151,7 @@ const channel = (
   trigger,
   dmUserId: null,
   sessionMode: 'createNew',
+  blockedBotSenders: [],
   triggerChosen: false,
   decisionBinding: null,
   decisionNeedsReview: false,
@@ -245,6 +246,22 @@ describe('slack provider identity + declarative facets', () => {
     composed.backgroundLoops![0]!.stop()
     expect(identityReconciler.stop).toHaveBeenCalledTimes(1)
     expect(provider.backgroundLoops).toBeUndefined()
+  })
+
+  it('declares the signing-secret re-stamp beside the identity reconciler, and alone', () => {
+    const identityReconciler = { start: vi.fn(), stop: vi.fn() }
+    const signingSecretReconciler = { start: vi.fn(), stop: vi.fn() }
+    const both = createSlackCpProvider({ identityReconciler, signingSecretReconciler })
+    expect(both.backgroundLoops?.map((loop) => loop.label)).toEqual([
+      'slack-bot-identity',
+      'slack-signing-secret-restamp'
+    ])
+    const alone = createSlackCpProvider({ signingSecretReconciler })
+    expect(alone.backgroundLoops?.map((loop) => loop.label)).toEqual(['slack-signing-secret-restamp'])
+    alone.backgroundLoops![0]!.start()
+    alone.backgroundLoops![0]!.stop()
+    expect(signingSecretReconciler.start).toHaveBeenCalledTimes(1)
+    expect(signingSecretReconciler.stop).toHaveBeenCalledTimes(1)
   })
 
   it('declares no install side effects (Slack renders per-message icon_url instead)', () => {
@@ -543,6 +560,7 @@ describe('slack projection equivalence with the live integrationToSpec path (dir
         mutedChannels: ['C3'],
         gated: false,
         sessionModes: [],
+        blockedBotSenders: [],
         externalChannels: [],
         decisions: { bindings: [], definitions: [] },
         chatAuthority: 'participants'
@@ -627,6 +645,7 @@ describe('slack projection equivalence with the live httpIntegrationToSpec path 
         mutedChannels: ['C2'],
         gated: false,
         sessionModes: [],
+        blockedBotSenders: [],
         externalChannels: [],
         decisions: { bindings: [], definitions: [] },
         chatAuthority: 'participants'
@@ -703,7 +722,11 @@ async function liveAssignFrame(botRow: BotRecord, secret: BotSecretMaterial): Pr
     bots as unknown as BotRepo,
     { get: async () => secret } as unknown as BotSecretStore,
     // Never reached by syncBot; present to satisfy the constructor.
-    { install: async () => 1, revoke: async () => ({ applied: false, integrationIds: [] }) },
+    {
+      install: async () => 1,
+      restampSigningSecret: async () => null,
+      revoke: async () => ({ applied: false, integrationIds: [] })
+    },
     { listForBot: async () => [integration] } as unknown as IntegrationRepo,
     { listForBot: async () => [] } as unknown as IntegrationChannelRepo,
     {

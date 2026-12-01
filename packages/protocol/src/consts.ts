@@ -50,6 +50,9 @@ export const CP_WS_PATH = '/daemon/ws'
 /** The relay route Google Chat posts a Workspace add-on's events to (google-chat-integration.md §2); the Setup Server publishes the same path as the app's HTTP endpoint URL. */
 export const GOOGLE_CHAT_EVENTS_PATH = '/googlechat/events'
 
+/** The relay route a daemon streams a deployment app's attachment from, with a relay-signed ticket as the last path segment (google-chat-integration.md §5). */
+export const GOOGLE_CHAT_MEDIA_PATH = '/googlechat/media'
+
 /** The events URL under a relay's public origin: every request token's audience and every card button's `function` (§11). */
 export function googleChatEventsUrl(publicRelayUrl: string): string {
   return `${publicRelayUrl.replace(/\/+$/, '')}${GOOGLE_CHAT_EVENTS_PATH}`
@@ -71,6 +74,12 @@ export const GOOGLE_CHAT_RELAY_EGRESS_V1_FEATURE = 'googlechat-relay-egress-v1'
 
 /** The relay route the ingress Worker posts each inbound mail to (email-integration.md §7). */
 export const EMAIL_INBOUND_PATH = '/email/inbound'
+
+/** The relay route a daemon posts a started mail with attachments to, with a relay-signed ticket as the last path segment (email-integration.md §6.4). */
+export const EMAIL_SEND_PATH = '/email/send'
+
+/** The largest body that route takes: a started mail's bodies and its base64 attachments. */
+export const EMAIL_SEND_BODY_MAX_BYTES = 6 * 1024 * 1024
 
 /** The inbound route under a relay's public origin, which the operator configures the ingress Worker with (§7). */
 export function emailInboundUrl(publicRelayUrl: string): string {
@@ -115,6 +124,8 @@ export const EMAIL_AUTHSERV_ID_DEFAULT = 'mx.cloudflare.net'
 
 /** The daemon serves an Email integration, with mail forwarded by the relay and replies sent through it (email-integration.md §8); a spec names it in `requires`. */
 export const EMAIL_V1_FEATURE = 'email-v1'
+
+export const MATTERMOST_WEBSOCKET_REPLIES_V1_FEATURE = 'mattermost-websocket-replies-v1'
 
 /** CP answers `agent/email-members`: which addresses are members who may write to an agent (email-integration.md §4). A daemon must not send that REQ before seeing this: a new request type is frame-fatal to an older CP. */
 export const EMAIL_MEMBERS_V1_FEATURE = 'email-members-v1'
@@ -246,11 +257,32 @@ export const SESSION_PURGE_FEATURE = 'session-purge-v1'
  */
 export const SESSION_METADATA_ACK_FEATURE = 'session-metadata-ack-v1'
 
+/** CP answers `session/admit`, admitting a new session for its organization; a daemon must not send it to a CP that does not advertise it, since a new request type is frame-fatal to an older CP. */
+export const SESSION_ADMIT_FEATURE = 'session-admit-v1'
+
+/** Daemon reads the `session/admit/result` refusal variant; a CP answers a daemon without it with a non-retryable `RATE_LIMITED` error instead. */
+export const SESSION_ADMIT_REFUSAL_FEATURE = 'session-admit-refusal-v1'
+
+/** Daemon reads `register/ok.orgHistoryRetention` and the `config/push` key {@link CONFIG_KEY_ORG_HISTORY_RETENTION}; a CP sends neither to a daemon without it. */
+export const ORG_HISTORY_RETENTION_FEATURE = 'org-history-retention-v1'
+
+/** `config/push` key carrying one organization's `OrgHistoryRetention` after its session policy changed. */
+export const CONFIG_KEY_ORG_HISTORY_RETENTION = 'sessions.orgHistoryRetention'
+
+/** Daemon reads the reclaim switch `register/ok.orgHistoryRetention.reclaim`; a CP sends the switch only to a daemon advertising it. */
+export const ORG_HISTORY_RECLAIM_FEATURE = 'org-history-reclaim-v1'
+
+/** CP answers `history-retention/confirm`; a daemon must not send it to a CP that does not advertise it, since a new request type is frame-fatal to an older CP. */
+export const HISTORY_RETENTION_CONFIRM_FEATURE = 'history-retention-confirm-v1'
+
 /** CP accepts `integration/revoked`, a daemon socket's explicit credential-lifecycle report; an older CP rejects the frame, so the daemon keeps its reports instead. */
 export const INTEGRATION_REVOKED_FEATURE = 'integration-revoked-v1'
 
 /** CP answers `integration/room-grant`, opening a room a conversation-gated agent's own turn makes; a daemon asks only a CP advertising this. */
 export const ROOM_GRANT_FEATURE = 'room-grant-v1'
+
+/** CP records the bot senders a daemon or relay saw in a conversation (`integration/bot-sender`, `rc/bot-sender`); each sends only to a CP advertising this. */
+export const BOT_SENDERS_V1_FEATURE = 'bot-senders-v1'
 
 /** CP accepts `integration/tenant`, the tenant a daemon socket's own traffic named; the daemon sends it only to a CP advertising this. */
 export const INTEGRATION_TENANT_FEATURE = 'integration-tenant-v1'
@@ -303,6 +335,9 @@ export const WEBCHAT_CONTINUATION_ATTACHMENTS_FEATURE = 'webchat_continuation_at
 
 /** Daemon reads a console user's own memory layer (`personUserId` on `memory/list` and `memory/read`); the CP sends it to no other daemon. */
 export const MEMORY_PERSON_LAYER_FEATURE = 'memory-person-layer-v1'
+
+/** The daemon layers agent-scoped MCP definitions over its organization's (mcp-tool-permissions.md §7.1). */
+export const MCP_AGENT_DEFS_V1_FEATURE = 'mcp-agent-defs-v1'
 
 /** Daemon deletes one place layer on `memory/channel/clear`; the CP offers clearing a layer only toward a daemon advertising it. */
 export const MEMORY_PLACE_CLEAR_FEATURE = 'memory-place-clear-v1'

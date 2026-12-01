@@ -31,121 +31,115 @@ import {
   type AssistantFollowUpWatchResult,
   DAEMON_LIFECYCLE_BEGIN_FEATURE,
   type DaemonLifecycleBegin,
-  type DaemonLifecycleBeginOk
-} from '@agentconnect.md/protocol'
-/**
- * `CpClient` — the daemon-side CP WebSocket client FSM (protocol §2.1). Dials
- * out, runs the auth → register handshake, then (Tasks 5–7) emits heartbeats,
- * dispatches C→D control frames, and reconnects with backoff. Local-first:
- * `start()` is non-blocking and a CP failure never affects the daemon.
- */
-import type {
-  AnyFrame,
-  RegisterReq,
-  Heartbeat,
-  HeartbeatDuties,
-  DutyClaimOk,
-  DutyFetchOk,
-  FactsRuntimeProfile,
-  FactsMcpServer,
-  UsageReport,
-  EventSession,
-  SessionActivity,
-  AgentActivity,
-  AgentSkillStatus,
-  SessionPurged,
-  IntegrationChannels,
-  IntegrationRevoked,
-  IntegrationTenant,
-  IntegrationRevokedOk,
-  IntegrationRoomGrant,
-  IntegrationRoomGrantOk,
-  CronReport,
-  HookReport,
-  HookPreparing,
-  HookPreparingOk,
-  HookStart,
-  HookStartOk,
-  GithubReviewAuthorize,
-  GithubReviewAuthorized,
-  SharedImageGetOk,
-  SharedImageGetReq,
-  SharedImagePutOk,
-  SharedImagePutReq,
-  TransferGetOk,
-  TransferGetReq,
-  TransferSignOk,
-  TransferSignReq,
-  TransferSettleOk,
-  TransferSettleReq,
-  AgentApprovalRoute,
-  AgentApprovalRouted,
-  AgentEmailMembers,
-  AgentEmailMembersOk,
-  AgentReadAccess,
-  AgentReadAccessOk,
-  GithubReviewResultReport,
-  GithubReviewResultOk,
-  GithubReviewDeclare,
-  GithubReviewDeclareOk,
-  CodeHostNoteResult,
-  CodeHostNoteResultOk,
-  CodeHostReviewAuthorize,
-  CodeHostReviewAuthorized,
-  CodeHostReviewLeaseRenew,
-  CodeHostReviewLeaseRenewed,
-  CodeHostReviewOpAccepted,
-  CodeHostReviewOpRequest,
-  CodeHostReviewResultOk,
-  CodeHostReviewResultReport,
-  GitCredRequest,
-  GitCredGrant,
-  LinearCredRequest,
-  LinearCredGrant,
-  ProviderCredentialsRequest,
-  ProviderCredentialsReply,
-  ChannelAgentsReq,
-  ChannelAgentsOk,
-  ChildSessionStatus,
-  ChildSessionStatusReq,
-  MemoryConnectionFact,
-  WebchatMcpGrantIssue,
-  WebchatMcpGrantIssued,
-  WebchatMcpGrantAccept,
-  WebchatMcpGrantActivate,
-  WebchatMcpGrantRenew,
-  WebchatMcpGrantRenewed,
-  WebchatMcpGrantRevoke,
-  WebchatMcpGrantRevoked,
-  KnowledgeSearchReq,
-  KnowledgeSearchOk,
-  KnowledgeListReq,
-  KnowledgeListOk,
-  KnowledgeRecordConflict,
-  KnowledgeRecordOk,
-  KnowledgeRecordReadReq,
-  KnowledgeRecordWriteReq,
-  MemoryStoreReq,
-  MemoryFsReply,
-  MemoryHistoryAppendReq,
-  MemoryHistoryAppendOk,
-  MemoryHistoryReadReq,
-  MemoryHistoryReadOk,
-  MemoryHomeMigratedReq,
-  MemoryHomeMigratedOk,
-  OrgSkillsReq,
-  OrgSkillsOk,
-  OrganizationSuggestionsSyncReq,
-  OrganizationSuggestionsSyncOk,
-  ManagedSkillReadReq,
-  ManagedSkillChunk,
-  BootstrapLifecycle,
-  DaemonLifecycleProgress,
-  FrameOrgPeer,
-  OrganizationMode,
-  AgentExistsOk
-} from '@agentconnect.md/protocol'
-import {
+  type DaemonLifecycleBeginOk,
+  HISTORY_RETENTION_CONFIRM_FEATURE,
+  HISTORY_RETENTION_CONFIRM_MAX,
+  HistoryRetentionConfirmResult,
+  type AnyFrame,
+  type RegisterReq,
+  type Heartbeat,
+  type HeartbeatDuties,
+  type DutyClaimOk,
+  type DutyFetchOk,
+  type FactsRuntimeProfile,
+  type FactsMcpServer,
+  type UsageReport,
+  type EventSession,
+  type SessionActivity,
+  type AgentActivity,
+  type AgentSkillStatus,
+  type SessionPurged,
+  type IntegrationChannels,
+  type IntegrationRevoked,
+  type IntegrationTenant,
+  type IntegrationBotSender,
+  type IntegrationRevokedOk,
+  type IntegrationRoomGrant,
+  type IntegrationRoomGrantOk,
+  type CronReport,
+  type HookReport,
+  type HookPreparing,
+  type HookPreparingOk,
+  type HookStart,
+  type HookStartOk,
+  type GithubReviewAuthorize,
+  type GithubReviewAuthorized,
+  type SharedImageGetOk,
+  type SharedImageGetReq,
+  type SharedImagePutOk,
+  type SharedImagePutReq,
+  type TransferGetOk,
+  type TransferGetReq,
+  type TransferSignOk,
+  type TransferSignReq,
+  type TransferSettleOk,
+  type TransferSettleReq,
+  type AgentApprovalRoute,
+  type AgentApprovalRouted,
+  type AgentEmailMembers,
+  type AgentEmailMembersOk,
+  type AgentReadAccess,
+  type AgentReadAccessOk,
+  type GithubReviewResultReport,
+  type GithubReviewResultOk,
+  type GithubReviewDeclare,
+  type GithubReviewDeclareOk,
+  type CodeHostNoteResult,
+  type CodeHostNoteResultOk,
+  type CodeHostReviewAuthorize,
+  type CodeHostReviewAuthorized,
+  type CodeHostReviewLeaseRenew,
+  type CodeHostReviewLeaseRenewed,
+  type CodeHostReviewOpAccepted,
+  type CodeHostReviewOpRequest,
+  type CodeHostReviewResultOk,
+  type CodeHostReviewResultReport,
+  type GitCredRequest,
+  type GitCredGrant,
+  type LinearCredRequest,
+  type LinearCredGrant,
+  type ProviderCredentialsRequest,
+  type ProviderCredentialsReply,
+  type ChannelAgentsReq,
+  type ChannelAgentsOk,
+  type ChildSessionStatus,
+  type ChildSessionStatusReq,
+  type MemoryConnectionFact,
+  type WebchatMcpGrantIssue,
+  type WebchatMcpGrantIssued,
+  type WebchatMcpGrantAccept,
+  type WebchatMcpGrantActivate,
+  type WebchatMcpGrantRenew,
+  type WebchatMcpGrantRenewed,
+  type WebchatMcpGrantRevoke,
+  type WebchatMcpGrantRevoked,
+  type KnowledgeSearchReq,
+  type KnowledgeSearchOk,
+  type KnowledgeListReq,
+  type KnowledgeListOk,
+  type KnowledgeRecordConflict,
+  type KnowledgeRecordOk,
+  type KnowledgeRecordReadReq,
+  type KnowledgeRecordWriteReq,
+  type MemoryStoreReq,
+  type MemoryFsReply,
+  type MemoryHistoryAppendReq,
+  type MemoryHistoryAppendOk,
+  type MemoryHistoryReadReq,
+  type MemoryHistoryReadOk,
+  type MemoryHomeMigratedReq,
+  type MemoryHomeMigratedOk,
+  type OrgSkillsReq,
+  type OrgSkillsOk,
+  type OrganizationSuggestionsSyncReq,
+  type OrganizationSuggestionsSyncOk,
+  type ManagedSkillReadReq,
+  type ManagedSkillChunk,
+  type BootstrapLifecycle,
+  type DaemonLifecycleProgress,
+  type FrameOrgPeer,
+  type OrganizationMode,
+  type AgentExistsOk,
   AGENT_EXISTS_FEATURE,
   AGENT_EXISTS_MAX,
   COMPUTER_CHANNEL_FEATURE,
@@ -180,14 +174,39 @@ import {
   AGENT_SKILL_STATUS_V1_FEATURE,
   SESSION_LIVE_TAIL_FEATURE,
   SESSION_METADATA_ACK_FEATURE,
+  SESSION_ADMIT_FEATURE,
+  SESSION_LIMIT_REACHED,
+  type SessionAdmitRequest,
+  type SessionAdmitResult,
   CRON_REPORT_ACK_FEATURE,
   SESSION_PURGE_FEATURE,
   SESSION_FILE_SNAPSHOT_FEATURE,
   type SessionFilePutOk,
   type SessionFilePutReq,
+  ARTIFACTS_FEATURE,
+  ARTIFACT_SHARES_FEATURE,
+  ARTIFACT_DELETE_FEATURE,
+  ARTIFACT_BASE_FEATURE,
+  ARTIFACT_LINKS_FEATURE,
+  ARTIFACT_FORK_FEATURE,
+  type ArtifactDeleteOk,
+  type ArtifactDeleteReq,
+  type ArtifactFetchOk,
+  type ArtifactFetchReq,
+  type ArtifactListOk,
+  type ArtifactListReq,
+  type ArtifactPublishBeginOk,
+  type ArtifactPublishBeginReq,
+  type ArtifactPublishCompleteOk,
+  type ArtifactPublishCompleteReq,
+  type ArtifactShareOk,
+  type ArtifactShareReq,
+  type ArtifactUnshareOk,
+  type ArtifactUnshareReq,
   WEBCHAT_MCP_GRANT_RENEW_FEATURE,
   INTEGRATION_REVOKED_FEATURE,
   INTEGRATION_TENANT_FEATURE,
+  BOT_SENDERS_V1_FEATURE,
   ROOM_GRANT_FEATURE,
   ORGANIZATION_KNOWLEDGE_FEATURE,
   KNOWLEDGE_RECORD_FEATURE,
@@ -199,7 +218,14 @@ import {
   checkReplyFrameOrg,
   isInstallWideFrameType
 } from '@agentconnect.md/protocol'
+/**
+ * `CpClient` — the daemon-side CP WebSocket client FSM (protocol §2.1). Dials
+ * out, runs the auth → register handshake, then (Tasks 5–7) emits heartbeats,
+ * dispatches C→D control frames, and reconnects with backoff. Local-first:
+ * `start()` is non-blocking and a CP failure never affects the daemon.
+ */
 import { ReqRep, WireError, type Clock, type TimerHandle, type Transport } from '@agentconnect.md/connection'
+import type { SessionAdmitOutcome } from '../session-admission.js'
 import type { AgentControlDeps } from './control/agent.js'
 import type { ControlWire } from './control/context.js'
 import type { CodeHostControlDeps } from './control/codehost.js'
@@ -226,10 +252,27 @@ import type { Logger } from '../log.js'
 export { CP_SUBPROTOCOL, CP_WS_PATH } from '@agentconnect.md/protocol'
 
 const ACK_TIMEOUT_MS = 5000
+/** `artifact/publish/complete` HEADs every object of a revision before it answers, so it waits longer per send. */
+const ARTIFACT_COMPLETE_ACK_MS = 30_000
 /** The correlator's default five-try budget: what a wrapped turn-path request had in total before it waited out a handoff. */
 const TURN_PATH_BUDGET_MS = 5 * ACK_TIMEOUT_MS
 /** One deadline for a `memory/store` op, the shim carrier's per-op timeout; a safe re-send fits inside it. */
 const MEMORY_STORE_TIMEOUT_MS = 30_000
+/** One `session/admit` attempt while its organization does not enforce: a new session never waits longer for it. */
+const SESSION_ADMIT_TIMEOUT_MS = 2_000
+/** The whole wait, reconnect included, while its organization enforces (high-availability.md turn-path budget). */
+export const SESSION_ADMIT_BUDGET_MS = 10_000
+/** One `history-retention/confirm` attempt; a background sweep that gets no answer deletes nothing under the org windows. */
+const HISTORY_RETENTION_CONFIRM_TIMEOUT_MS = 10_000
+
+/** A CP that judged this daemon unable to read the refusal variant sends it as a `RATE_LIMITED` error instead. */
+function refusalFromError(err: unknown): Extract<SessionAdmitOutcome, { kind: 'refused' }> | undefined {
+  if (!(err instanceof WireError) || err.code !== 'RATE_LIMITED' || err.details?.reason !== SESSION_LIMIT_REACHED)
+    return undefined
+  const { limit, used, resetsAt } = err.details
+  if (typeof limit !== 'number' || typeof used !== 'number' || typeof resetsAt !== 'string') return undefined
+  return { kind: 'refused', limit, used, resetsAt }
+}
 /** A capability request reads the agent's rows and may join an open one; one attempt, a generous window. */
 const CAPABILITY_CALL_BUDGET_MS = 15_000
 /** The `memory/store` ops that change nothing, so a re-send needs no operation id. */
@@ -363,6 +406,12 @@ export interface CpClientDeps
   /** Called with the Web App console origin from `auth/ok` (the CP's own console URL, or
    *  undefined when it has none). Used as the fallback base for session deep links. */
   onWebAppUrl?: (webAppUrl: string | undefined) => void
+  /** Called with the normalized Relay HTTP(S) base URL from `auth/ok` for direct interactive callbacks. */
+  onPublicRelayUrl?: (publicRelayUrl: string | undefined) => void
+  /** Called with the CP-derived Mattermost interactive button HMAC secret from `auth/ok`. */
+  onMattermostActionSecret?: (secret: string | undefined) => void
+  /** Called with the daemon's orgId from `auth/ok` (present for org-scoped API-key daemons, absent for pool daemons). */
+  onOrgId?: (orgId: string | undefined) => void
   /** Called with the daemon's org slug from `auth/ok` (or undefined when the CP couldn't
    *  resolve it). The console is org-scoped, so this becomes the `<orgSlug>` segment of a
    *  session deep link (`<webAppUrl>/<orgSlug>/sessions/<id>`). */
@@ -377,6 +426,8 @@ export interface CpClientDeps
    *  runtime profiles are emitted. The daemon uses this to kick off background
    *  runtime probing and push the refreshed snapshot via `emitDaemonRuntimes`. */
   onReady?: () => void | Promise<void>
+  /** Called when the current link closes, whether or not it reached READY; what it delivered is no longer current. */
+  onLinkLost?: () => void
   /** The CP authenticated this daemon but refused `register` with a non-retryable error (auto-upgrade trial rollback). */
   onRegisterRejected?: (err: WireError) => void
 }
@@ -667,6 +718,9 @@ export class CpClient {
       heartbeatSec: number
       dutyLeaseMs?: number
       webAppUrl?: string
+      publicRelayUrl?: string
+      mattermostActionSecret?: string
+      orgId?: string
       orgSlug?: string
       organizationMode?: OrganizationMode
       memberSet?: { setId: string; name: string }
@@ -694,6 +748,9 @@ export class CpClient {
     // Adopt the CP's Web App console origin (for session deep links). Local config wins,
     // so the daemon applies this only as a fallback (see sessionLink).
     this.deps.onWebAppUrl?.(ok.webAppUrl)
+    this.deps.onPublicRelayUrl?.(ok.publicRelayUrl)
+    this.deps.onMattermostActionSecret?.(ok.mattermostActionSecret)
+    this.deps.onOrgId?.(ok.organizationMode === 'connection' ? ok.orgId : undefined)
     // Adopt the org slug the daemon belongs to — the `<orgSlug>` path segment of a deep link.
     this.deps.onOrgSlug?.(ok.orgSlug)
     this.state = 'REGISTERING'
@@ -999,6 +1056,55 @@ export class CpClient {
     return 'acknowledged'
   }
 
+  /** Whether this CP admits a new session now ({@link SESSION_ADMIT_FEATURE}, over a live link). */
+  admitsSessions(): boolean {
+    return this.connected() && this.supportsServerFeature(SESSION_ADMIT_FEATURE)
+  }
+
+  /** D→C `session/admit` (org-session-policy.md): one short attempt over a live link, or with `wait` the turn-path budget across a reconnect; never thrown. */
+  async admitSession(
+    agentId: string,
+    sessionId: string,
+    purpose?: SessionAdmitRequest['purpose'],
+    opts: { wait?: boolean } = {}
+  ): Promise<SessionAdmitOutcome> {
+    const payload = { agentId, sessionId, ...(purpose ? { purpose } : {}) }
+    try {
+      let rep: AnyFrame | 'unsupported'
+      if (opts.wait) {
+        // The same id is idempotent at the CP, so it is safely re-sent once over a replaced link.
+        rep = await this.turnPathRequest<AnyFrame | 'unsupported'>(
+          'session/admit',
+          SESSION_ADMIT_BUDGET_MS,
+          true,
+          (budgetMs) =>
+            this.supportsServerFeature(SESSION_ADMIT_FEATURE)
+              ? this.budgetedRequest('session/admit', payload, budgetMs)
+              : Promise.resolve('unsupported' as const)
+        )
+      } else {
+        if (!this.admitsSessions()) return { kind: 'unsupported' }
+        rep = await this.correlator.request(
+          this.scopedFrame('session/admit', payload),
+          (encoded) => this.transport!.send(encoded),
+          { maxTries: 1, ackTimeoutMs: SESSION_ADMIT_TIMEOUT_MS }
+        )
+      }
+      if (rep === 'unsupported') return { kind: 'unsupported' }
+      if (rep.type === 'session/admit/result') {
+        const result = rep.payload as SessionAdmitResult
+        if (result.admitted) return { kind: 'admitted', ...(result.enforcing ? { enforcing: true } : {}) }
+        return { kind: 'refused', limit: result.limit, used: result.used, resetsAt: result.resetsAt }
+      }
+      this.deps.log.debug(`cp: session/admit for ${sessionId} got ${rep.type}`)
+    } catch (err) {
+      const refused = refusalFromError(err)
+      if (refused) return refused
+      this.deps.log.debug(`cp: session/admit for ${sessionId} failed (${(err as Error).message})`)
+    }
+    return { kind: 'failed' }
+  }
+
   /**
    * Report retention-GC deletions (D→C `event/session-purged` REQ → `ack`, #485)
    * so the CP marks the surviving metadata rows content-purged.
@@ -1054,6 +1160,16 @@ export class CpClient {
     this.transport?.send(
       encode(this.scopedFrame('integration/channels', snapshot, this.deps.orgForIntegration?.(snapshot.integrationId)))
     )
+  }
+
+  /** D→C `integration/bot-sender` EVT; false when it was not sent (not ready, or a CP not advertising {@link BOT_SENDERS_V1_FEATURE}). */
+  emitIntegrationBotSender(payload: IntegrationBotSender): boolean {
+    if (this.state !== 'READY' && this.state !== 'DRAINING') return false
+    if (!this.supportsServerFeature(BOT_SENDERS_V1_FEATURE) || !this.transport) return false
+    this.transport.send(
+      encode(this.scopedFrame('integration/bot-sender', payload, this.deps.orgForIntegration?.(payload.integrationId)))
+    )
+    return true
   }
 
   /** D→C `integration/tenant` EVT; false when it was not sent (not ready, or a CP not advertising {@link INTEGRATION_TENANT_FEATURE}). */
@@ -1195,6 +1311,115 @@ export class CpClient {
       throw new WireError('INTERNAL', `expected session/file/put/ok, got ${rep.type}`, false)
     }
     return rep.payload as SessionFilePutOk
+  }
+
+  /** Whether the connected CP answers the `artifact/*` frames (artifacts.md §5.3); the artifact tools are offered only then. */
+  supportsArtifacts(): boolean {
+    return this.connected() && this.supportsServerFeature(ARTIFACTS_FEATURE)
+  }
+
+  /** Whether the connected CP also answers `artifact/share|unshare`; the share tools are offered only then. */
+  supportsArtifactShares(): boolean {
+    return this.supportsArtifacts() && this.supportsServerFeature(ARTIFACT_SHARES_FEATURE)
+  }
+
+  /** Whether the connected CP also answers `artifact/delete`; the delete tool is offered only then. */
+  supportsArtifactDelete(): boolean {
+    return this.supportsArtifacts() && this.supportsServerFeature(ARTIFACT_DELETE_FEATURE)
+  }
+
+  /** Whether the connected CP checks an update's `baseRevision` or `replace`; the publish tool sends them only then. */
+  supportsArtifactBase(): boolean {
+    return this.supportsArtifacts() && this.supportsServerFeature(ARTIFACT_BASE_FEATURE)
+  }
+
+  /** Whether the connected CP also serves D27 links (`kind`, `turnedOn`, unshare's `reset`); the share tools send them only then. */
+  supportsArtifactLinks(): boolean {
+    return this.supportsArtifactShares() && this.supportsServerFeature(ARTIFACT_LINKS_FEATURE)
+  }
+
+  /** Whether the connected CP forks another member's update and refuses others as `cannot-change`; the publish tool words a fork only then. */
+  supportsArtifactFork(): boolean {
+    return this.supportsArtifacts() && this.supportsServerFeature(ARTIFACT_FORK_FEATURE)
+  }
+
+  /** Record a pending revision and presign one PUT per file, or the ready result a replayed key reached. */
+  async beginArtifactPublish(payload: ArtifactPublishBeginReq, orgId?: string): Promise<ArtifactPublishBeginOk> {
+    return (await this.artifactRequest('artifact/publish/begin', payload, orgId)) as ArtifactPublishBeginOk
+  }
+
+  /** Mark a revision ready once every PUT landed; the CP HEADs each object first. */
+  async completeArtifactPublish(
+    payload: ArtifactPublishCompleteReq,
+    orgId?: string
+  ): Promise<ArtifactPublishCompleteOk> {
+    return (await this.artifactRequest('artifact/publish/complete', payload, orgId)) as ArtifactPublishCompleteOk
+  }
+
+  /** Presign GETs for one ready revision the session reaches. */
+  async fetchArtifact(payload: ArtifactFetchReq, orgId?: string): Promise<ArtifactFetchOk> {
+    return (await this.artifactRequest('artifact/fetch', payload, orgId)) as ArtifactFetchOk
+  }
+
+  /** One page of the artifacts the session reaches. */
+  async listArtifacts(payload: ArtifactListReq, orgId?: string): Promise<ArtifactListOk> {
+    return (await this.artifactRequest('artifact/list', payload, orgId)) as ArtifactListOk
+  }
+
+  /** A share link to one ready revision, with the turn initiator's authority. */
+  async shareArtifact(payload: ArtifactShareReq, orgId?: string): Promise<ArtifactShareOk> {
+    return (await this.artifactRequest('artifact/share', payload, orgId)) as ArtifactShareOk
+  }
+
+  /** Revoke one share, with the turn initiator's authority. */
+  async unshareArtifact(payload: ArtifactUnshareReq, orgId?: string): Promise<ArtifactUnshareOk> {
+    return (await this.artifactRequest('artifact/unshare', payload, orgId)) as ArtifactUnshareOk
+  }
+
+  /** Delete an artifact, every revision and share, with the turn initiator's authority. */
+  async deleteArtifact(payload: ArtifactDeleteReq, orgId?: string): Promise<ArtifactDeleteOk> {
+    return (await this.artifactRequest('artifact/delete', payload, orgId)) as ArtifactDeleteOk
+  }
+
+  /** An `artifact/*` request to a CP that advertised its feature; a refusal rejects with its `details.reason`. */
+  private async artifactRequest(
+    type:
+      | 'artifact/publish/begin'
+      | 'artifact/publish/complete'
+      | 'artifact/fetch'
+      | 'artifact/list'
+      | 'artifact/share'
+      | 'artifact/unshare'
+      | 'artifact/delete',
+    payload:
+      | ArtifactPublishBeginReq
+      | ArtifactPublishCompleteReq
+      | ArtifactFetchReq
+      | ArtifactListReq
+      | ArtifactShareReq
+      | ArtifactUnshareReq
+      | ArtifactDeleteReq,
+    orgId?: string
+  ): Promise<unknown> {
+    this.requireReady(type)
+    const feature =
+      type === 'artifact/share' || type === 'artifact/unshare'
+        ? ARTIFACT_SHARES_FEATURE
+        : type === 'artifact/delete'
+          ? ARTIFACT_DELETE_FEATURE
+          : ARTIFACTS_FEATURE
+    if (!this.supportsServerFeature(feature)) {
+      throw new WireError('UNKNOWN_FRAME', `this control plane does not answer ${type}`, false)
+    }
+    const rep =
+      type === 'artifact/publish/complete'
+        ? await this.correlator.request(this.scopedFrame(type, payload, orgId), (e) => this.transport!.send(e), {
+            ackTimeoutMs: ARTIFACT_COMPLETE_ACK_MS,
+            maxTries: 2
+          })
+        : await this.request(type, payload, orgId)
+    if (rep.type !== `${type}/ok`) throw new WireError('INTERNAL', `expected ${type}/ok, got ${rep.type}`, false)
+    return rep.payload
   }
 
   /** Presign a browser GET for a cached shared-image original; `missing` when the bucket no longer holds it. */
@@ -1702,6 +1927,30 @@ export class CpClient {
       for (const id of (rep.payload as AgentExistsOk).existing) existing.add(id)
     }
     return existing
+  }
+
+  /** `history-retention/confirm` (D→C REQ, org-session-policy.md Reclaim): each org's current history retention, sent once per chunk over a live link; throws when it cannot be asked or answered. */
+  async confirmHistoryRetention(orgIds: string[]): Promise<HistoryRetentionConfirmResult> {
+    this.requireReady('history-retention/confirm')
+    if (!this.supportsServerFeature(HISTORY_RETENTION_CONFIRM_FEATURE)) {
+      throw new WireError('UNKNOWN_FRAME', 'this control plane does not answer history-retention/confirm', false)
+    }
+    const merged: HistoryRetentionConfirmResult = { entries: [], noPolicy: [], denied: [] }
+    for (let at = 0; at < orgIds.length; at += HISTORY_RETENTION_CONFIRM_MAX) {
+      const rep = await this.correlator.request(
+        this.scopedFrame('history-retention/confirm', { orgIds: orgIds.slice(at, at + HISTORY_RETENTION_CONFIRM_MAX) }),
+        (encoded) => this.transport!.send(encoded),
+        { maxTries: 1, ackTimeoutMs: HISTORY_RETENTION_CONFIRM_TIMEOUT_MS }
+      )
+      if (rep.type !== 'history-retention/confirm/result') {
+        throw new WireError('INTERNAL', `expected history-retention/confirm/result, got ${rep.type}`, false)
+      }
+      const part = HistoryRetentionConfirmResult.parse(rep.payload)
+      merged.entries.push(...part.entries)
+      merged.noPolicy.push(...part.noPolicy)
+      merged.denied.push(...part.denied)
+    }
+    return merged
   }
 
   /** `computer-channel/grant` (computer-use.md §3.7): a session token for a desktop's `/mcp`; NEVER log the reply, it is a bearer credential. */
@@ -2295,6 +2544,7 @@ export class CpClient {
     this.transport = undefined
     if (this.registerControlBarrier?.transport === source) this.registerControlBarrier = undefined
     this.correlator.rejectAll(new WireError('INTERNAL', 'connection closed', true))
+    this.deps.onLinkLost?.()
     // The fence needs nothing here: it has been running off the last confirmed renewal since that
     // renewal arrived, and a closed socket is simply one more way for the next one not to.
     if (code === 4401) {

@@ -29,6 +29,8 @@ command = [
   # Both pull-secret wires, set to different names so the render proves they stay separate.
   '--set-json', 'imagePullSecrets=[{"name":"example-pull"}]',
   '--set-json', 'daemonPool.runtime.imagePullSecrets=[{"name":"example-sandbox-pull"}]',
+  # An isolating runtime is a per-install switch; the defaults render below proves it is off unless set.
+  '--set', 'daemonPool.runtime.runtimeClassName=gvisor',
   # Off here so the object-count assertions below see only chart-owned objects, not the
   # vendored stack; the defaults render at the end covers the default-on stack.
   '--set', 'installCRD=false'
@@ -116,7 +118,8 @@ abort('daemon pool must serve its readiness endpoint') unless env['AC_READINESS_
 # non-optional entry would wedge every member of an install whose Secret names one provider.
 model_credential_env = container.fetch('env').select { |item| item.fetch('name').end_with?('MODEL_TOKEN', 'MODEL_BASE_URL') }
 %w[MODEL_TOKEN MODEL_BASE_URL ANTHROPIC_MODEL_TOKEN ANTHROPIC_MODEL_BASE_URL
-   OPENAI_MODEL_TOKEN OPENAI_MODEL_BASE_URL DEEPSEEK_MODEL_TOKEN DEEPSEEK_MODEL_BASE_URL].each do |name|
+   OPENAI_MODEL_TOKEN OPENAI_MODEL_BASE_URL DEEPSEEK_MODEL_TOKEN DEEPSEEK_MODEL_BASE_URL
+   GOOGLE_MODEL_TOKEN GOOGLE_MODEL_BASE_URL].each do |name|
   entry = model_credential_env.find { |item| item.fetch('name') == name } ||
           abort("daemon pool must project #{name} from the model-credential Secret")
   abort("#{name} must be a Secret reference, never a value") if entry.key?('value')
@@ -145,18 +148,47 @@ _, refused_proxy, refused_proxy_status = Open3.capture3(*command, '--set', 'daem
 abort('daemonPool.extraEnv.AC_GITHUB_GIT_PROXY must be refused') if refused_proxy_status.success?
 abort("refusal for AC_GITHUB_GIT_PROXY must say why:\n#{refused_proxy}") unless refused_proxy.include?('features.githubGitProxy')
 
-# A console flag is one features knob: email is off by default and its knob alone turns it on.
+# A console flag is one features knob: email and mattermost are off by default and their knobs alone turn them on.
 feature_flags = lambda do |docs|
   web = docs.find { |doc| doc['kind'] == 'Deployment' && doc.dig('metadata', 'name') == 'example-agentconnect-web' } ||
         abort('the web Deployment must render')
   web.dig('spec', 'template', 'spec', 'containers').flat_map { |item| item.fetch('env', []) }
      .find { |item| item['name'] == 'FEATURE_FLAGS' }&.fetch('value', '').to_s.split(',')
 end
-abort('features.email must be off by default') if feature_flags.call(documents).include?('email')
-rendered_email, error_email, status_email = Open3.capture3(*command, '--set', 'features.email=true')
-abort("helm template with features.email=true failed:\n#{error_email}") unless status_email.success?
-abort('features.email=true must put email in FEATURE_FLAGS') unless
-  feature_flags.call(YAML.load_stream(rendered_email).compact).include?('email')
+%w[email mattermost].each do |flag|
+  abort("features.#{flag} must be off by default") if feature_flags.call(documents).include?(flag)
+  rendered_flag, error_flag, status_flag = Open3.capture3(*command, '--set', "features.#{flag}=true")
+  abort("helm template with features.#{flag}=true failed:\n#{error_flag}") unless status_flag.success?
+  abort("features.#{flag}=true must put #{flag} in FEATURE_FLAGS") unless
+    feature_flags.call(YAML.load_stream(rendered_flag).compact).include?(flag)
+end
+
+# Mattermost dial policy is one mattermost block read by both the Control Plane and the pool, so they cannot disagree.
+mattermost_env = lambda do |docs, name|
+  workload = docs.find { |doc| %w[Deployment StatefulSet].include?(doc['kind']) && doc.dig('metadata', 'name') == name } ||
+             abort("#{name} must render")
+  workload.dig('spec', 'template', 'spec', 'containers').flat_map { |item| item.fetch('env', []) }
+          .select { |item| %w[MATTERMOST_ALLOW_PRIVATE_NETWORK AGENTCONNECT_INTERNAL_ALLOWED_HOSTS].include?(item['name']) }
+          .to_h { |item| [item['name'], item['value']] }
+end
+mattermost_workloads = %w[example-agentconnect-control-plane example-agentconnect-daemon-pool]
+mattermost_workloads.each do |name|
+  abort("#{name} must not set Mattermost dial policy by default") unless mattermost_env.call(documents, name).empty?
+end
+rendered_mm, error_mm, status_mm = Open3.capture3(
+  *command, '--set', 'mattermost.allowPrivateNetwork=true',
+  '--set-json', 'mattermost.internalAllowedHosts=["chat.corp.example","10.0.0.7"]'
+)
+abort("helm template with mattermost values failed:\n#{error_mm}") unless status_mm.success?
+mattermost_workloads.each do |name|
+  expected = { 'MATTERMOST_ALLOW_PRIVATE_NETWORK' => 'true', 'AGENTCONNECT_INTERNAL_ALLOWED_HOSTS' => 'chat.corp.example,10.0.0.7' }
+  abort("#{name} must carry the mattermost values") unless mattermost_env.call(YAML.load_stream(rendered_mm).compact, name) == expected
+end
+%w[controlPlane.extraEnv.MATTERMOST_ALLOW_PRIVATE_NETWORK=true daemonPool.extraEnv.AGENTCONNECT_INTERNAL_ALLOWED_HOSTS=chat.corp.example].each do |setting|
+  _, refused_mm, refused_mm_status = Open3.capture3(*command, '--set', setting)
+  abort("#{setting} must be refused") if refused_mm_status.success?
+  abort("refusal for #{setting} must say why:\n#{refused_mm}") unless refused_mm.include?('collides with the chart-owned mattermost values')
+end
 
 # One source per install. An entry the Secret omits is a supported shape, so a second source
 # filling that same variable assembles a pair out of two halves — a provider key aimed at a
@@ -282,6 +314,7 @@ abort('sandboxes must run non-root under the default seccomp profile') unless te
   'runAsNonRoot' => true, 'runAsUser' => 10001, 'runAsGroup' => 10001, 'fsGroup' => 10001,
   'seccompProfile' => { 'type' => 'RuntimeDefault' }
 }
+abort('agent pods must run under the configured runtime class') unless template_pod['runtimeClassName'] == 'gvisor'
 abort('agent pods must be pinned to the configured node group') unless template_pod['nodeSelector'] == { 'example.com/agents' => 'true' }
 abort('agent pods must tolerate the configured node taint') unless template_pod['tolerations'] == [
   { 'key' => 'example.com/agents', 'operator' => 'Equal', 'value' => 'true', 'effect' => 'NoSchedule' }
@@ -312,10 +345,33 @@ egress_rendered, egress_error, egress_status = Open3.capture3(
   '--set', 'modelEgress.clients.claude.baseUrl=https://gateway.example.test/anthropic',
   '--set', 'modelEgress.clients.claude.apiKey=example-https-key',
   '--set', 'modelEgress.clients.codex.baseUrl=http://gateway.example.test:8080/openai',
-  '--set', 'modelEgress.clients.codex.apiKey=example-cleartext-key'
+  '--set', 'modelEgress.clients.codex.apiKey=example-cleartext-key',
+  '--set', 'modelEgress.gatewayUrl=http://gateway.example.test:8080/',
+  '--set', 'modelEgress.clients.google.apiKey=example-google-key',
+  '--set-json', 'modelEgress.podSelector={"app.kubernetes.io/component":"model-gateway"}'
 )
 abort("helm template (model egress) failed:\n#{egress_error}") unless egress_status.success?
 egress_documents = YAML.load_stream(egress_rendered).compact
+# Namespace and pods in ONE peer, so both must match; two peers would admit either.
+egress_rule = egress_documents.find { |doc| doc['kind'] == 'SandboxTemplate' && doc.dig('metadata', 'name') == 'example-agentconnect-runtime' }
+  .dig('spec', 'networkPolicy', 'egress').find { |rule| rule['ports'] == [{ 'protocol' => 'TCP', 'port' => 8080 }] } ||
+  abort('missing the model-egress sandbox rule')
+abort('the model-egress rule must name the endpoint pods within its namespace') unless egress_rule['to'] == [{
+  'namespaceSelector' => { 'matchLabels' => { 'kubernetes.io/metadata.name' => 'agentconnect-example' } },
+  'podSelector' => { 'matchLabels' => { 'app.kubernetes.io/component' => 'model-gateway' } }
+}]
+unselected_rendered, unselected_error, unselected_status = Open3.capture3(
+  *command,
+  '--set', 'daemonPool.modelCredentials.existingSecret=',
+  '--set', 'daemonPool.runtimeEnvironment.existingSecret=example-runtime-environment',
+  '--set', 'modelEgress.enabled=true', '--set-json', 'modelEgress.ports=[8080]'
+)
+abort("helm template (model egress, no pod selector) failed:\n#{unselected_error}") unless unselected_status.success?
+unselected_rule = YAML.load_stream(unselected_rendered).compact
+  .find { |doc| doc['kind'] == 'SandboxTemplate' && doc.dig('metadata', 'name') == 'example-agentconnect-runtime' }
+  .dig('spec', 'networkPolicy', 'egress').find { |rule| rule['ports'] == [{ 'protocol' => 'TCP', 'port' => 8080 }] }
+abort('without a pod selector the model-egress rule must stay namespace-wide') unless unselected_rule['to'] ==
+  [{ 'namespaceSelector' => { 'matchLabels' => { 'kubernetes.io/metadata.name' => 'agentconnect-example' } } }]
 egress_env = lambda do |kind, name, container_name|
   doc = egress_documents.find { |item| item['kind'] == kind && item.dig('metadata', 'name') == name } || abort("missing #{kind}/#{name}")
   pod_spec = kind == 'SandboxTemplate' ? doc.dig('spec', 'podTemplate', 'spec') : doc.dig('spec', 'template', 'spec')
@@ -328,6 +384,10 @@ abort('the member must hold every model-egress key') unless
 abort('an https model-egress key must stay out of the sandbox template') if egress_sandbox.key?('AC_CLAUDE_API_KEY')
 abort('the sandbox template must keep the https base URL') unless egress_sandbox['AC_CLAUDE_BASE_URL'] == 'https://gateway.example.test/anthropic'
 abort('a cleartext model-egress key must stay in the sandbox template') unless egress_sandbox['AC_CODEX_API_KEY'] == 'example-cleartext-key'
+# The google client is the member's alone: the daemon writes it into OpenCode's configuration at launch.
+abort('the member must hold the google pair at the gateway-derived base') unless
+  egress_member['GOOGLE_MODEL_BASE_URL'] == 'http://gateway.example.test:8080/google' && egress_member['GOOGLE_MODEL_TOKEN'] == 'example-google-key'
+abort('the google pair must stay out of the sandbox template') if egress_sandbox.keys.any? { |name| name.include?('GOOGLE') }
 # One value serves all three shim surfaces: the sandbox listener, the member's dialer, and the
 # ingress policy port. Split them and an override leaves the shim on its baked-in default while
 # every daemon-to-sandbox bind times out.
@@ -577,6 +637,8 @@ abort('defaults must hold three warm spares') unless default_warm.dig('spec', 'r
 # hosting it privately sets them — and an empty list must render no key at all, not `null`.
 default_template_pod = defaults_find.call('SandboxTemplate', 'example-agentconnect-runtime').dig('spec', 'podTemplate', 'spec')
 abort('defaults must name no sandbox pull secrets') if default_template_pod.key?('imagePullSecrets')
+# No runtime class unless an install names one, so an existing install renders the template it had.
+abort('defaults must name no sandbox runtime class') if default_template_pod.key?('runtimeClassName')
 # The pool's data-plane Secret is referenced by a default NAME the operator creates, like
 # `secrets.existingSecret` — a required-but-empty value would fail the default render outright.
 default_data_plane = default_pool.dig('spec', 'template', 'spec', 'volumes').find { |v| v['name'] == 'data-plane' }
@@ -644,9 +706,35 @@ relay_route = public_documents.find { |doc| doc['kind'] == 'HTTPRoute' && doc.di
 relay_paths = relay_route.dig('spec', 'rules').flat_map { |rule| rule['matches'].to_a }.map { |match| match.dig('path', 'value') }
 # Every HTTP ingress path the relay registry mounts; a path the route omits falls through to
 # the web catch-all (or the gateway 404) and that platform's ingress silently receives nothing.
-%w[/mcp /memory /webchat /webhooks/in /webhooks/github /webhooks/gitlab /webhooks/gitea /webhooks/azure-devops /slack/events /slack/interactions /feishu/events /linear/events /googlechat/events /msteams/messages /email/inbound /ai-sdk/agents /ag-ui/agents /ahp/agents].each do |path|
+%w[/mcp /memory /webchat /webhooks/in /webhooks/github /webhooks/gitlab /webhooks/gitea /webhooks/azure-devops /slack/events /slack/interactions /feishu/events /linear/events /googlechat/events /googlechat/media /msteams/messages /mattermost/actions /email/inbound /email/send /ai-sdk/agents /ag-ui/agents /ahp/agents].each do |path|
   abort("relay route must forward #{path}") unless relay_paths.include?(path)
 end
+
+# Artifact content domain: off by default; once set, a route of its own for the wildcard host with web as its only backend.
+abort('artifacts must be off by default') if public_cp_env.key?('ARTIFACTS_CONTENT_DOMAIN') ||
+                                             public_documents.any? { |doc| doc.dig('metadata', 'name') == 'example-agentconnect-artifacts' }
+artifacts_rendered, artifacts_error, artifacts_status = Open3.capture3(
+  'helm', 'template', 'example-agentconnect', chart, '--namespace', 'agentconnect-example',
+  '--set', 'publicUrl=https://app.example.test', '--set', 'artifacts.contentDomain=example-usercontent.net'
+)
+abort("helm template (artifacts) failed:\n#{artifacts_error}") unless artifacts_status.success?
+artifacts_documents = YAML.load_stream(artifacts_rendered).compact
+artifacts_cp = artifacts_documents.find { |doc| doc['kind'] == 'Deployment' && doc.dig('metadata', 'name') == 'example-agentconnect-control-plane' }
+artifacts_cp_env = artifacts_cp.dig('spec', 'template', 'spec', 'containers').first.fetch('env').to_h { |item| [item.fetch('name'), item['value']] }
+abort('CP must get the content domain') unless artifacts_cp_env['ARTIFACTS_CONTENT_DOMAIN'] == 'example-usercontent.net'
+artifacts_route = artifacts_documents.find { |doc| doc['kind'] == 'HTTPRoute' && doc.dig('metadata', 'name') == 'example-agentconnect-artifacts' } ||
+                  abort('missing artifacts HTTPRoute')
+abort('artifacts route must carry only the wildcard content host') unless artifacts_route.dig('spec', 'hostnames') == ['*.example-usercontent.net']
+artifacts_backends = artifacts_route.dig('spec', 'rules').flat_map { |rule| rule['backendRefs'] }.map { |ref| ref['name'] }.uniq
+abort("artifacts route must send everything to web alone, got #{artifacts_backends}") unless artifacts_backends == ['example-agentconnect-web']
+artifacts_documents.select { |doc| doc['kind'] == 'HTTPRoute' && doc != artifacts_route }.each do |route|
+  abort("#{route.dig('metadata', 'name')} must never carry the content domain") if route.dig('spec', 'hostnames').to_a.any? { |host| host.include?('example-usercontent.net') }
+end
+_, artifacts_refused, artifacts_refused_status = Open3.capture3(
+  'helm', 'template', 'example-agentconnect', chart, '--namespace', 'agentconnect-example',
+  '--set', 'publicUrl=https://app.example.test', '--set', 'artifacts.contentDomain=*.example-usercontent.net'
+)
+abort('a wildcard or schemed content domain must fail the render') if artifacts_refused_status.success? || !artifacts_refused.include?('artifacts.contentDomain')
 
 # Relay STUN for viewer hole punching: off by default, and once on each pod gets a UDP Service that keeps the client's address.
 abort('relay STUN must be off by default') if public_relay_env.key?('RELAY_STUN_PORT') ||

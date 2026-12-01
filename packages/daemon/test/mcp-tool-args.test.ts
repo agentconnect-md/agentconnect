@@ -12,6 +12,8 @@ import { GETTING_TO_KNOW_TOOL } from '../src/mcp/ops/getting-to-know.js'
 import { CODE_HOST_RESEARCH_TOOLS } from '../src/mcp/ops/code-host-research.js'
 import { CAPABILITY_REQUEST_TOOLS } from '../src/mcp/ops/capability-requests.js'
 import { AGENT_CRON_TOOLS } from '../src/mcp/ops/agent-crons.js'
+import { ARTIFACT_DELETE_TOOLS, ARTIFACT_SHARE_TOOLS, ARTIFACT_TOOLS } from '../src/mcp/ops/artifacts.js'
+import { buildReadSkillTool } from '../src/mcp/ops/skill-guide.js'
 import { allPortPlatforms, readPortsFor, sessionToolsFor } from '../src/platforms/read-ports.js'
 import type { ToolDescriptor } from '../src/tool-schema/descriptor.js'
 import type { Integration } from '../src/agents/agent-schema.js'
@@ -102,6 +104,34 @@ const weComInt: Integration = {
   config: { botId: 'aibot-example', secret: 'secret' }
 }
 
+const googleChatInt: Integration = {
+  id: 'int-7',
+  platform: 'googlechat',
+  core: {
+    mode: 'shared',
+    bindRules: [],
+    mutedChannels: [],
+    gated: false,
+    sessionModes: [],
+    decisions: { bindings: [], definitions: [] }
+  },
+  config: { projectId: 'example-project', projectNumber: '100000000000', serviceAccountKey: '{}' }
+}
+
+const mattermostInt: Integration = {
+  id: 'int-8',
+  platform: 'mattermost',
+  core: {
+    mode: 'direct',
+    bindRules: [],
+    mutedChannels: [],
+    gated: false,
+    sessionModes: [],
+    decisions: { bindings: [], definitions: [] }
+  },
+  config: { serverUrl: 'https://mm.example.test', botToken: 'mm-token' }
+}
+
 const ALL_CAPABILITIES = new Set(['recall', 'create', 'get', 'update', 'delete'] as const)
 
 // Port gates open per SESSION platform, so one platform's tool list is not the whole surface:
@@ -120,6 +150,16 @@ const advertised: ToolDescriptor[] = [
   ...toolsForIntegrations([dingTalkInt], { organizationKnowledge: true, decisions: true, currentPlatform: 'dingtalk' }),
   ...toolsForIntegrations([weChatInt], { organizationKnowledge: true, decisions: true, currentPlatform: 'wechat' }),
   ...toolsForIntegrations([weComInt], { organizationKnowledge: true, decisions: true, currentPlatform: 'wecom' }),
+  ...toolsForIntegrations([googleChatInt], {
+    organizationKnowledge: true,
+    decisions: true,
+    currentPlatform: 'googlechat'
+  }),
+  ...toolsForIntegrations([mattermostInt], {
+    organizationKnowledge: true,
+    decisions: true,
+    currentPlatform: 'mattermost'
+  }),
   ...externalMemoryTools(ALL_CAPABILITIES),
   ...GITHUB_REVIEW_TOOLS,
   ...CODE_HOST_EFFECT_TOOLS.map((t) => t.descriptor),
@@ -136,7 +176,12 @@ const advertised: ToolDescriptor[] = [
   STOP_TASK_TOOL,
   UPDATE_TASK_TOOL,
   ...CAPABILITY_REQUEST_TOOLS,
-  ...AGENT_CRON_TOOLS
+  ...AGENT_CRON_TOOLS,
+  ...ARTIFACT_TOOLS,
+  ...ARTIFACT_SHARE_TOOLS,
+  ...ARTIFACT_DELETE_TOOLS,
+  // Built per session from its system skills; the widest form carries every name.
+  buildReadSkillTool()
 ]
 
 interface ObjectSchemaView {

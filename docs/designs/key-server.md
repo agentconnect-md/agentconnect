@@ -69,11 +69,13 @@ hold to check it are decided together by the key server's own design and the
 deployment that installs both. This document stops at the header.
 
 `provider` names the API dialect the credential must speak (`anthropic` /
-`openai` / `deepseek` / `typesafe`) and selects which key comes back. A dialect
+`openai` / `deepseek` / `google` / `typesafe`) and selects which key comes back. A dialect
 is listed here once an issuer can mint for it. `typesafe` is consumed by the
 daemon Decision evaluator (§2.2); `modelProviderTarget` does not map an ACP runtime
 to that dialect. A `deepseek` key is DeepSeek's, but at a configured base it speaks
-the Messages API, the DeepSeek Harness's dialect (§4). There is
+the Messages API, the DeepSeek Harness's dialect (§4). A `google` key is issued for
+OpenCode's `google/` models alone and, at a configured base, speaks OpenAI Chat
+Completions rather than the Gemini API (§4). There is
 deliberately **no `model` parameter**: per-model usage attribution belongs to
 whatever observes actual requests (a gateway data path, or the runtime's own usage
 reports), and a spawn-time hint would invite implementations to treat it as truth
@@ -151,8 +153,9 @@ An agent on a self-hosted daemon, or on an organization's own member set, is nev
 org-less pool and the Computers it runs are Cloud.
 
 **Answers.** `200 {allowed: true}` lets the start through. `org_suspended` refuses it: the console gets
-HTTP 402 with `code: ORG_SUSPENDED` and the key server's message as written, which names where to add
-credit; a daemon's acquire gets `failed` with code `denied` and the same message. The refusal's HTTP
+HTTP 402 with `code: ORG_SUSPENDED` and the key server's message as written; a daemon's acquire gets
+`failed` with code `denied` and the same message. A message that leads with an org refusal tag names
+why the organization was refused ([org-refusal-tag.md](org-refusal-tag.md)). The refusal's HTTP
 status on this operation is the key server's own choice, as on `IssueKey`; the Control Plane answers
 402 whatever it is. Apart from a missing route (below), every other answer means the key server
 cannot say: `unavailable`, any other error code, a malformed body, a timeout, a network failure or an
@@ -271,6 +274,9 @@ per-runtime pair that replaces it whole: `ANTHROPIC_MODEL_TOKEN`/`ANTHROPIC_MODE
 for Claude, `OPENAI_MODEL_*` for Codex, `DEEPSEEK_MODEL_*` for the DeepSeek Harness.
 OpenCode reuses these provider pairs: `anthropic` uses `ANTHROPIC_MODEL_*`, `openai`
 uses `OPENAI_MODEL_*`, and `deepseek` uses `DEEPSEEK_MODEL_*`, with the same shared fallback.
+OpenCode's `google` provider has its own pair, `GOOGLE_MODEL_*`, which no other runtime
+reads and which has no shared fallback: an install that sets only the shared pair gets no
+`google` provider.
 Kilo reuses the `anthropic` and `openai` pairs the same way.
 Qwen Code, GitHub Copilot CLI and goose reuse the `anthropic` or `openai` pair of the dialect
 their launch speaks (below).
@@ -288,8 +294,13 @@ default). OpenCode therefore reaches a DeepSeek base through its Anthropic SDK
 (`npm: "@ai-sdk/anthropic"`, unless the launch config names its own package), with the
 same `/v1` rule. A DeepSeek key without a base keeps OpenCode's built-in DeepSeek
 provider. OpenAI bases pass through unchanged: OpenAI clients append `/chat/completions` or
-`/responses` to a base that already ends in `/v1`. Each pair is translated at runtime
-launch:
+`/responses` to a base that already ends in `/v1`. A Google base is addressed the same way
+and passes through unchanged: it serves OpenAI Chat Completions, so OpenCode reaches it
+through its OpenAI-compatible SDK (`npm: "@ai-sdk/openai-compatible"`, unless the launch
+config names its own package) under the `google` provider id, which keeps that provider's
+model catalog, with the key in `GOOGLE_GENERATIVE_AI_API_KEY`. A Google key without a base
+keeps OpenCode's built-in Google provider. Kilo takes no Google pair: a `google/` model
+there is still issued an `openai` credential. Each pair is translated at runtime launch:
 
 | Runtime  | Token                                                                                                                              | Base URL                                                                                                                             |
 | -------- | ---------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
@@ -406,10 +417,18 @@ specific request or limit, such as a limit that applies to one session, and says
 organization's other sessions. An issuer that does not track organization standing does not enforce
 it; its `IssueKey` can still fail for other reasons.
 
+**Proposed, not yet in force:** an issuer that knows why it refuses an organization may say so in the
+`org_suspended` message with an org refusal tag, `[ERR:<code>] <sentence>`
+([org-refusal-tag.md](org-refusal-tag.md)), and use the same code wherever else it refuses that
+organization, its model gateway included. It does so only once the readers it serves read the tag
+(org-refusal-tag.md §6): until then, and for any reader that predates the tag, the message is shown as
+written. The tag is optional: a message without one is still a valid `org_suspended` refusal.
+
 Today the daemon acts on either code only for the session whose request was refused, at its start,
 resume or refresh: that session's turn fails, its host stops, and its key is revoked. The turn's
 failure notice carries the issuer's message as written, links included: it is worded for the person
-it refuses, so the daemon does not shorten it or redact its addresses as it does other start failures. An
+it refuses, so the daemon does not shorten it or redact its addresses as it does other start failures.
+A daemon that reads org refusal tags shows a tagged message by its code instead. An
 organization-wide check would act on `org_suspended` alone, stopping every session of the
 organization on the member; a `quota_denied` answer to such a check refuses nothing but the check.
 

@@ -103,6 +103,8 @@ services:
       - OIDC_ISSUER
       - LOGTO_ENDPOINT
       - LOGTO_MGMT_ENDPOINT
+      - AGENTCONNECT_INTERNAL_ALLOWED_HOSTS
+      - NODE_EXTRA_CA_CERTS
     init: true
     ports:
       - 127.0.0.1:8091:8091
@@ -127,6 +129,8 @@ services:
       - HOST=0.0.0.0
       - DATABASE_URL=postgresql://agentconnect:${AGENTCONNECT_POSTGRES_PASSWORD:-agentconnect-local-only}@postgres:5432/agentconnect?schema=public
       - API_KEY_PEPPER=${AGENTCONNECT_API_KEY_PEPPER:-local-only-api-key-pepper-0000000000000000}
+      # Optional root of the signing keys; empty ⇒ they derive from API_KEY_PEPPER.
+      - TOKEN_SIGNING_SECRET=${AGENTCONNECT_TOKEN_SIGNING_SECRET:-}
       - RELAY_TOKEN=${AGENTCONNECT_RELAY_TOKEN:-local-only-relay-token-0000000000000000}
       # Opt-in batch usage ingress. Passed through unset, never defaulted: a stock default would expose an authenticated write endpoint on every stack.
       - USAGE_INGEST_TOKEN
@@ -134,6 +138,8 @@ services:
       - SESSION_POLICY_TOKEN
       # Opt-in console file transfer: a JSON bucket document the Control Plane signs URLs for (docs/designs/source-cache-file-transfer.md §7).
       - AC_FILE_TRANSFER
+      # Opt-in artifacts: the bare content domain whose wildcard serves revisions, with a site block of its own (docs/self-host-caddy-https.md).
+      - ARTIFACTS_CONTENT_DOMAIN
       # Opt-in Computer screenshot storage: a JSON bucket document like AC_FILE_TRANSFER plus retention (docs/designs/computer-use.md §9).
       - AC_COMPUTER_SCREENSHOTS
       # Opt-in TURN for the Computer viewer (docs/designs/computer-use.md §7.2); compose.turn.yaml runs coturn and sets the first two.
@@ -178,6 +184,14 @@ services:
       - LOGTO_MGMT_APP_ID
       - LOGTO_MGMT_APP_SECRET
       - LOGTO_MGMT_RESOURCE
+      # Pure-intranet self-hosted services and custom CA trust; passed through bare so unset stays unset.
+      - CP_ALLOWED_OUTBOUND_HOSTS
+      - AGENTCONNECT_INTERNAL_ALLOWED_HOSTS
+      - MATTERMOST_ALLOW_PRIVATE_NETWORK=${MATTERMOST_ALLOW_PRIVATE_NETWORK:-true}
+      - MATTERMOST_OAUTH_SERVER_URL
+      - GITLAB_BASE_URL
+      - GITEA_BASE_URL
+      - NODE_EXTRA_CA_CERTS
       # Brokers connector browsing and connection provisioning; the origin stays server-side.
       - OPEN_CONNECTOR_URL=http://open-connector:3000
       - OPEN_CONNECTOR_PROVIDER_WHITELIST
@@ -217,6 +231,9 @@ services:
       - DAEMON_DIAL_URL=${AGENTCONNECT_RELAY_DAEMON_URL:-ws://localhost:${AGENTCONNECT_RELAY_PORT:-8090}}
       - RELAY_TOKEN=${AGENTCONNECT_RELAY_TOKEN:-local-only-relay-token-0000000000000000}
       - GITHUB_APP_WEBHOOK_SECRET
+      - RELAY_MCP_ALLOWED_UPSTREAMS
+      - RELAY_MEMORY_ALLOWED_UPSTREAMS
+      - NODE_EXTRA_CA_CERTS
       # Egress for open_connector bindings — the relay calls its runtime action API.
       - OPEN_CONNECTOR_URL=http://open-connector:3000
       # One host variable drives both ends so runtime auth is never half-configured; the
@@ -259,6 +276,8 @@ services:
       - PUBLIC_WEB_URL=${AGENTCONNECT_PUBLIC_WEB_URL:-http://localhost:${AGENTCONNECT_WEB_PORT:-3000}}
       - CP_URL=${AGENTCONNECT_PUBLIC_CP_URL:-http://localhost:${AGENTCONNECT_CP_PORT:-8080}}/api/v1
       - RELAY_URL=${AGENTCONNECT_PUBLIC_RELAY_URL:-http://localhost:${AGENTCONNECT_RELAY_PORT:-8090}}
+      # Artifact content domain: web answers only the shim and its worker there, framed by PUBLIC_WEB_URL.
+      - ARTIFACTS_CONTENT_DOMAIN
       - LOGTO_ENDPOINT
       - LOGTO_APP_ID
       - LOGTO_API_RESOURCE
@@ -271,6 +290,7 @@ services:
       - FEATURE_FLAGS
       # Address of the billing service, when the `billing` feature flag is on.
       - BILLING_URL
+      - NODE_EXTRA_CA_CERTS
     healthcheck:
       test:
         - CMD

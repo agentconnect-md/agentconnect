@@ -932,6 +932,75 @@ describe('stream text delta batching', () => {
     ])
   })
 
+  it('puts an unprocessed message back in the composer when its turn fails before any output', async () => {
+    const runFrame = captureAnimationFrames()
+    const { socket, turnId } = await openStream()
+    act(() => setPgInput('s1', 'a second thought'))
+
+    act(() => {
+      socket.onmessage?.({
+        data: JSON.stringify({
+          type: 'output',
+          output: { turnId, agentId: 'agent-1', index: 0, event: { kind: 'notice', text: 'Allocating a sandbox pod…' } }
+        })
+      })
+      socket.onmessage?.({
+        data: JSON.stringify({
+          type: 'done',
+          done: { turnId, agentId: 'agent-1', lastIndex: 0, error: 'Out of credits — this message was not processed.' }
+        })
+      })
+    })
+    act(runFrame)
+
+    expect(getPgInput('s1')).toBe('hello\n\na second thought')
+  })
+
+  it('leaves the composer alone when a turn fails after the agent answered', async () => {
+    const runFrame = captureAnimationFrames()
+    const { socket, turnId } = await openStream()
+
+    act(() => {
+      socket.onmessage?.({
+        data: JSON.stringify({
+          type: 'output',
+          output: { turnId, agentId: 'agent-1', index: 0, event: { kind: 'message', text: 'half an answer' } }
+        })
+      })
+      socket.onmessage?.({
+        data: JSON.stringify({ type: 'done', done: { turnId, agentId: 'agent-1', lastIndex: 0, error: 'boom' } })
+      })
+    })
+    act(runFrame)
+
+    expect(getPgInput('s1')).toBe('')
+  })
+
+  it('never puts a conversation notice in the composer when its turn fails', async () => {
+    CapturingDeltaSocket.instances = []
+    Reflect.set(globalThis, 'WebSocket', CapturingDeltaSocket)
+    const api = await import('@/lib/api')
+    vi.mocked(api.webchatWsUrl).mockResolvedValue('wss://relay.test/ws')
+    await act(async () => {
+      pgNotice('s1', 'agent-1', 'Approved: run the migration', 'c1')
+    })
+    const socket = CapturingDeltaSocket.instances[0]!
+    await act(async () => {
+      socket.readyState = 1
+      socket.onopen?.()
+      socket.onmessage?.({ data: JSON.stringify({ type: 'ready' }) })
+    })
+    const { turnId } = JSON.parse(String(socket.send.mock.calls.at(-1)?.[0])) as { turnId: string }
+
+    act(() => {
+      socket.onmessage?.({
+        data: JSON.stringify({ type: 'done', done: { turnId, agentId: 'agent-1', lastIndex: 0, error: 'boom' } })
+      })
+    })
+
+    expect(getPgInput('s1')).toBe('')
+  })
+
   it('shows no failure for a turn a person cancelled, whose cancellation the transcript records', async () => {
     const runFrame = captureAnimationFrames()
     const { socket, turnId } = await openStream()
@@ -3090,16 +3159,25 @@ describe('messages in a coordinator conversation’s threads (webchat-threads.md
     expect(getLiveSteps('s1').map((step) => step.postId)).toEqual(['post-2'])
   })
 
-  it('names a sent message by the post the relay’s ack gives, and retires it by that post alone', async () => {
+  it('names a sent message by the post the relay’s ack gives, and retires it by that post, not by another post’s words', async () => {
     const socket = await open(() => pgSend('s1', 'agent-1', 'plan the release', 'c1'))
     const { turnId } = frames(socket).at(-1) as { turnId: string }
     act(() => feed(socket, { type: 'ack', ack: { accepted: true, turnId, agentId: 'agent-1', postId: 'post-sent' } }))
     expect(getLiveSteps('s1')).toMatchObject([{ kind: 'msg', postId: 'post-sent' }])
-    // Another message with the same words is not this one.
+    // Another post with the same words is not this one.
     act(() =>
       reconcileLiveSteps(
         's1',
-        [{ seq: 1, ts: String(Date.now()), sender: 'user', kind: 'text', text: 'plan the release' }],
+        [
+          {
+            seq: 1,
+            ts: String(Date.now()),
+            sender: 'user',
+            kind: 'text',
+            text: 'plan the release',
+            postId: 'post-other'
+          }
+        ],
         'agent-1'
       )
     )

@@ -1,5 +1,5 @@
 import { initiatorName, sessionInitiator } from './codehost/initiator.js'
-import { repositoryAutoModeRules, type ClaudeAutoModeRules } from './acp/claude-auto-mode.js'
+import { repositoryClaudeRules, type ClaudeRepositoryRules } from './acp/claude-auto-mode.js'
 import {
   CODEX_ACP_PERMISSION_PROFILE_CONFIG_ENV,
   codexSessionPermissionProfiles
@@ -105,6 +105,8 @@ import {
   READ_ACCESS_LINKED_V1_FEATURE,
   READ_ACCESS_BATCH_V1_FEATURE,
   DAEMON_BOOTSTRAP_UPGRADE_FEATURE,
+  AUTO_UPGRADE_BLOCKED,
+  type AutoUpgradeBlocked,
   DAEMON_AUTO_UPGRADE_FEATURE,
   GITCRED_GITHUB_V2_FEATURE,
   GITEA_V1_FEATURE,
@@ -115,6 +117,9 @@ import {
   KNOWLEDGE_RECORD_FEATURE,
   type KnowledgeRecordWriterKind,
   MEMORY_PERSON_LAYER_FEATURE,
+  MCP_AGENT_DEFS_V1_FEATURE,
+  MCP_TOOL_APPROVAL_V1_FEATURE,
+  type McpToolDecisions,
   MEMORY_PLACE_CLEAR_FEATURE,
   ORGANIZATION_SUGGESTION_REVIEW_FEATURE,
   SESSION_EXECUTORS_V1_FEATURE,
@@ -159,7 +164,11 @@ import {
   RUNTIME_PROBE_FEATURE,
   COMPUTER_POOL_MEMBER_FEATURE,
   COMPUTER_POOL_FEATURE,
+  CRON_RUN_SKIPPED_FEATURE,
   COMPUTER_POOL_QUOTA_FEATURE,
+  SESSION_ADMIT_REFUSAL_FEATURE,
+  ORG_HISTORY_RETENTION_FEATURE,
+  ORG_HISTORY_RECLAIM_FEATURE,
   type ComputerManagedMode,
   PULL_REQUEST_FEEDBACK_FEATURE,
   CODEHOST_FEEDBACK_FEATURE,
@@ -214,7 +223,55 @@ import {
   parseSessionFileName,
   sessionFileName,
   SessionFileArea,
-  SESSION_FILES_FEATURE
+  ARTIFACT_MAX_BYTES,
+  ArtifactInitiator,
+  SESSION_FILES_FEATURE,
+  parseOrgRefusal,
+  MATTERMOST_PLATFORM,
+  MATTERMOST_ACTION_PATH,
+  type RegisterReq,
+  type RelayRosterEntry,
+  type CronReport,
+  type FactsMcpServer,
+  type IntegrationChannel,
+  type Drain,
+  type DrainProgress,
+  type DrainDone,
+  type SessionKey,
+  type SessionActivity,
+  type Ack,
+  type RdMsg,
+  type RdMsgHook,
+  type RdHookRouting,
+  type RdMsgWebchat,
+  type RdMsgIm,
+  type RdMsgPlatformAction,
+  type RdAck,
+  type RdAgentMsgFwd,
+  type RdAgentMsgAck,
+  type RdChatEvent,
+  type GitCommitIdentity,
+  type MemoryDreamingPolicy,
+  type ChannelAgentsOk,
+  type SessionPullRequestFeedback,
+  type SessionPullRequestFeedbackResult,
+  type SessionCapabilitySettled,
+  type SessionCapabilitySettledResult,
+  type CapabilityAskers,
+  type CapabilityReopened,
+  type CapabilityForward,
+  type CapabilityForwardResult,
+  type AgentMcpRebound,
+  type TaskList,
+  type TaskListReq,
+  type McpAppRpc,
+  type McpAppRpcResult,
+  type CodeHostProvider,
+  type McpAppOutcome,
+  type RuntimeStrategyEntries,
+  type ChannelSessionMode,
+  type WebchatRemoteMcpEntitlement,
+  type SessionAdmitRequest
 } from '@agentconnect.md/protocol'
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, realpathSync } from 'node:fs'
@@ -231,6 +288,7 @@ import { recordedImageModels, type MicrosandboxManager, type MicrosandboxEnviron
 import { probeImageModels } from './microsandbox/model-probe.js'
 import { localShimGitRunner } from './execution/local-git.js'
 import type { GitRunner } from './workspace/git-runner.js'
+import { AgentWorkspaceScheduler } from './workspace/agent-workspace-scheduler.js'
 import { openTaskDiff, TaskDiffIneligible, TaskDiffUnavailable, type TaskDiff } from './workspace/task-diff.js'
 import {
   localMicrosandboxEnvironment,
@@ -268,7 +326,14 @@ import { AutoUpgrader, type AutoUpgradeHost } from './lifecycle/auto-upgrader.js
 import { QuiescenceSignal } from './lifecycle/quiescence.js'
 import { FleetUpgradeCoordinator } from './lifecycle/fleet-upgrade.js'
 import { ReadinessGate, readinessSinksFromEnv, readinessState, type ReadinessState } from './readiness.js'
-import { sessionRetentionMs, workspaceRetentionMs, type Config, type RuntimeDef } from './config/config-schema.js'
+import {
+  sessionRetentionMs,
+  workspaceRetentionMs,
+  type Config,
+  type McpServerDef,
+  type RuntimeDef
+} from './config/config-schema.js'
+import { isCodexRuntimeDef } from './runtime-defs/executable-hints.js'
 import { discoverAgentsTolerant, type LoadedAgent } from './agents/load-agents.js'
 import { agentChildEnv } from './agents/agent-env.js'
 import { cpRuntimeEnv } from './agents/cp-overlay.js'
@@ -402,7 +467,7 @@ import {
   materializeConfigFiles
 } from './shim/config-file-env.js'
 import { DEFAULT_SHIM_RUNTIME_ROOT, shimPaths } from './shim/sandbox-paths.js'
-import type { CodehostSpawn, ProviderSpawn, SpawnFile } from './acp/spawn-driver.js'
+import type { CodehostSpawn, McpGrantSpawn, ProviderSpawn, SpawnFile } from './acp/spawn-driver.js'
 import { writeSecretsShim } from './cp/secrets-shim.js'
 import {
   AgentChannelServer,
@@ -467,7 +532,18 @@ import {
 import { configureWorkspaceGitOrigins, permitsNoHttpsOrigin } from './workspace/git-origin-policy.js'
 import { buildMcpServers, buildSandboxMcpServers, type McpStdioServer } from './mcp/inject.js'
 import { resolveAgentMcpServers, RESERVED_MCP_SERVER_NAME } from './mcp/resolve-servers.js'
-import { toolContextFingerprint } from './session/turn/tool-context.js'
+import { ApprovalRecords } from './mcp/approval-records.js'
+import { claudeMcpRules, McpApprovalGate, type GateRuntime } from './mcp/approval-gate.js'
+import {
+  grantKeyOf,
+  mcpGrantOrigin,
+  mcpGrantRouteRefusal,
+  mcpGrantShimOf,
+  mcpGrantShimRefusal,
+  placeholderHeaders,
+  type McpGrantRoute
+} from './credential-proxy/mcp-grant-route.js'
+import { toolContextFingerprint, type SessionToolContext } from './session/turn/tool-context.js'
 import { DAEMON_VERSION } from './version.js'
 import { McpAppsHost, splitAppToolName } from './mcp/apps/host.js'
 import { namesNativeUi, nativeUiChrome, nativeUiFromToolUpdate } from './mcp/native-ui.js'
@@ -614,7 +690,7 @@ import {
   screensCoordinatorMessage
 } from './auto-session/coordinator-filter.js'
 import { webchatCoordinatorTask } from './auto-session/webchat-task.js'
-import { CLAUDE_HEADLESS_DISALLOWED_TOOLS } from './runtime-defs/claude-runtime.js'
+import { CLAUDE_HEADLESS_DISALLOWED_TOOLS, isClaudeRuntimeDef } from './runtime-defs/claude-runtime.js'
 import { applyOpenCodeReadOnlyMode } from './runtime-defs/opencode-runtime.js'
 import {
   DREAM_MODEL_READABLE_CREDENTIALS_REASON,
@@ -674,6 +750,13 @@ import type { WeComConnection } from './platforms/wecom/connection.js'
 import { weComCommandChrome } from './platforms/wecom/command-chrome.js'
 import { weComPlatformModule } from './platforms/wecom/module.js'
 import { createWeComTurnOutput } from './platforms/wecom/surface.js'
+import type { MattermostConnection, MattermostConnectionDeps } from './platforms/mattermost/connection.js'
+import type { MattermostActionCallbackConfig } from './platforms/mattermost/action-button.js'
+import { mattermostDraftCardPort } from './platforms/mattermost/draft-card.js'
+import { mattermostCommandChrome } from './platforms/mattermost/command-chrome.js'
+import { mattermostPlatformModule } from './platforms/mattermost/module.js'
+import { MattermostResponseRouting } from './platforms/mattermost/response-routing.js'
+import { createMattermostTurnOutput } from './platforms/mattermost/surface.js'
 import type { EmailConnection } from './platforms/email/connection.js'
 import { emailCommandChrome } from './platforms/email/command-chrome.js'
 import { EmailMembers } from './platforms/email/members.js'
@@ -744,6 +827,7 @@ import { telegramCommandChrome } from './platforms/telegram/command-chrome.js'
 import { discordCommandChrome } from './platforms/discord/command-chrome.js'
 import { feishuCommandChrome } from './platforms/feishu/command-chrome.js'
 import {
+  MATTERMOST_RESPONSE_FINAL_EVENT_TAG,
   nativeMessageCoordinates,
   resolveSlackMentionedAgents,
   slackTextAddressesAnyone,
@@ -824,6 +908,7 @@ import {
   GithubReviewOrchestrator,
   HookStartRefused,
   type AnchorTriggerResult,
+  type TriggerNotStarted,
   type GithubReviewHost
 } from './github/review-orchestrator.js'
 import { CodeHostReviewRouter } from './codehost/review-adapter.js'
@@ -856,7 +941,12 @@ import {
   type HookQueueCandidate,
   type RevisionAdmissionPlan
 } from './codehost/hook-admission.js'
-import { resolveRuntimeCatalog, type ResolvedRuntimeCatalog, type RuntimeSource } from './runtimes/registry.js'
+import {
+  resolveRuntimeCatalog,
+  type ResolvedRuntimeCatalog,
+  type ResolvedRuntimeEntry,
+  type RuntimeSource
+} from './runtimes/registry.js'
 import {
   internalPassSlot,
   InternalPassSessions,
@@ -941,6 +1031,7 @@ import { showsMcpImages } from './runtimes/mcp-image-content.js'
 import { planRuntimeInstallRepair, repairRuntimeInstall } from './runtimes/runtime-install-repair.js'
 import { RuntimeStore, parseNpxLaunch, storedRuntimeDef } from './runtimes/runtime-store.js'
 import { ArchiveStore, parseArchiveLaunch, storedArchiveRuntimeDef } from './runtimes/archive-store.js'
+import { sweepRuntimeStaging } from './runtimes/store-install.js'
 import {
   applyCodexSessionFloor,
   applyClaudeModelAliases,
@@ -953,6 +1044,7 @@ import {
   configuredClaudeModelAliases,
   configuredCodexSessionFloor,
   configuredModelCredentials,
+  modelPairsShape,
   modelProviderTarget,
   requiresSelectedModel,
   organizationModelProvider,
@@ -967,6 +1059,15 @@ import {
   type RuntimeEnvironment
 } from './runtimes/runtime-environment.js'
 import { issuerDenialMessage, KeyServerClient, type KeyGrant } from './key-server/client.js'
+import {
+  SESSION_QUOTA_UNAVAILABLE,
+  SessionAdmissionGate,
+  SessionAdmissionRefusedError,
+  sessionAdmissionMessage,
+  type SessionAdmissionRefusal,
+  type SessionAdmissionVerdict
+} from './session-admission.js'
+import { outOfCredits, turnFailureCodeWithRefusal, turnFailureNotice } from './daemon/turn-failure-notice.js'
 import { DecisionEvaluator, type DecisionEvaluationInput } from './decisions/evaluator.js'
 import { DecisionEvaluationReader } from './decisions/evaluations.js'
 import { DecisionModelEvaluationReader } from './decisions/model-evaluations.js'
@@ -1059,7 +1160,7 @@ import { RelayManager } from './cp/relay-manager.js'
 import { PlatformRelayUnsent } from './platforms/platform-relay.js'
 import { CP_IDENTITY_TOKEN_PATH, readClusterIdentityToken } from './cp/cluster-identity.js'
 import { CpCollabRoutes, isSyntheticA2aChannel } from './cp/cp-collab-routes.js'
-import { ClientTransport, systemClock, type Clock, type TimerHandle } from '@agentconnect.md/connection'
+import { Backoff, ClientTransport, systemClock, type Clock, type TimerHandle } from '@agentconnect.md/connection'
 import { z } from 'zod'
 import { OUTSIDE_HUMAN_SCOPE_REMINDER, isNoResponseBody, isNoResponsePrefix } from './session/no-response.js'
 import { promptSuggestionOf } from './session/prompt-suggestion.js'
@@ -1076,10 +1177,15 @@ import {
   WorkspaceViolationError
 } from './workspace/workspace-files.js'
 import { readRegularFile, RegularFileError } from './fs/regular-file.js'
-import { localWorkspaceFs } from './workspace/workspace-fs.js'
+import { localWorkspaceFs, type WorkspaceFs } from './workspace/workspace-fs.js'
 import { attachmentFileName, type SaveAttachmentResult } from './mcp/ops/platform-reads.js'
 import { saveAttachmentTo, type SaveAttachmentTarget } from './mcp/ops/save-attachment.js'
 import type { ShareReadResult, ShareTargetResult } from './mcp/ops/share-file.js'
+import type { ArtifactPort, ArtifactSourceResult, ArtifactTurn } from './mcp/ops/artifacts.js'
+import { artifactToolsFor } from './mcp/ops/artifacts.js'
+import { ArtifactToolError } from './artifacts/manifest.js'
+import { replaceOutputsDir } from './artifacts/outputs-dir.js'
+import { putObjectBytes } from './source-cache/put-object.js'
 import { sharedFileKind } from './mcp/ops/share-file-types.js'
 import { TaskViolationError } from './cp/task-reader.js'
 import {
@@ -1175,7 +1281,7 @@ import {
   type AgentMoveStageMetadata
 } from './agents/write-agent.js'
 import { CpIntegrationRegistry } from './cp/cp-integration-registry.js'
-import { CpMcpDefs } from './mcp/cp-mcp-defs.js'
+import { CpMcpDefs, mcpView, parseMcpView } from './mcp/cp-mcp-defs.js'
 import { CpMemoryConnectionRegistry, type MemoryPluginConnector } from './cp/memory-connection-registry.js'
 import { MemoryCaptureOutbox } from './memory-plugin/outbox.js'
 import { managedDistillCapture, withManagedDistill } from './memory/managed-distill-outbox.js'
@@ -1195,7 +1301,9 @@ import type {
 import { type ConfigApply } from './cp/config-apply.js'
 import { buildConfigApply, type ConfigApplyHost } from './cp/config-apply-handlers.js'
 import { SystemMetrics } from './metrics/system-metrics.js'
-import { estimateOpenAiTurnCost } from './usage/openai-public-pricing.js'
+import { estimateOpenAiTurnCost, type OpenAiTurnUsage, type PublicCostEstimate } from './usage/openai-public-pricing.js'
+import { estimateGeminiTurnCost } from './usage/gemini-public-pricing.js'
+import { isAntigravityRuntimeDef } from './runtime-defs/antigravity-runtime.js'
 import type { McpServer, SessionUpdate } from '@agentclientprotocol/sdk/unstable'
 import type { Agent, CronDef, Integration } from './agents/agent-schema.js'
 import {
@@ -1363,50 +1471,6 @@ import {
   telegramReplyTarget as telegramReplyTargetExternal
 } from './platforms/telegram/threading.js'
 import { TurnOutputRegistry, type TurnAcknowledgement, type TurnAcknowledgementEnd } from './platforms/turn-output.js'
-import type {
-  RegisterReq,
-  RelayRosterEntry,
-  CronReport,
-  FactsMcpServer,
-  IntegrationChannel,
-  Drain,
-  DrainProgress,
-  DrainDone,
-  SessionKey,
-  SessionActivity,
-  Ack,
-  RdMsg,
-  RdMsgHook,
-  RdHookRouting,
-  RdMsgWebchat,
-  RdMsgIm,
-  RdMsgPlatformAction,
-  RdAck,
-  RdAgentMsgFwd,
-  RdAgentMsgAck,
-  RdChatEvent,
-  GitCommitIdentity,
-  MemoryDreamingPolicy,
-  ChannelAgentsOk,
-  SessionPullRequestFeedback,
-  SessionPullRequestFeedbackResult,
-  SessionCapabilitySettled,
-  SessionCapabilitySettledResult,
-  CapabilityAskers,
-  CapabilityReopened,
-  CapabilityForward,
-  CapabilityForwardResult,
-  AgentMcpRebound,
-  TaskList,
-  TaskListReq,
-  McpAppRpc,
-  McpAppRpcResult,
-  CodeHostProvider,
-  McpAppOutcome,
-  RuntimeStrategyEntries,
-  ChannelSessionMode,
-  WebchatRemoteMcpEntitlement
-} from '@agentconnect.md/protocol'
 import { boundedDiagnostic, formatErr, startFailureDetail } from './daemon/text.js'
 import { BackgroundExecs, noteOpenExec } from './daemon/background-execs.js'
 import { HostPasses } from './daemon/host-passes.js'
@@ -1502,6 +1566,7 @@ import {
   webchatRoutingNoteBlocks
 } from './webchat/narrowed-scope.js'
 import {
+  publishWebchatAgentRow,
   publishWebchatSharedFile,
   publishWebchatSharedImage,
   snapshotSharedFile,
@@ -1517,7 +1582,18 @@ import {
   type WebchatShareTurn
 } from './webchat/shared-image.js'
 import { prepareSharedImagePreview } from './images/index.js'
-import { BUILTIN_SKILL_KEY_PREFIX, builtinSkillSources, reserveBuiltinSkills } from './skills/builtin-skills.js'
+import {
+  BUILTIN_SKILL_KEY_PREFIX,
+  isBuiltinMcpSkillName,
+  isMigratedBuiltinGitSkillSource,
+  reserveBuiltinSkills
+} from './skills/builtin-skills.js'
+import {
+  buildReadSkillTool,
+  replaceReadSkillTool,
+  resolveSessionBuiltinSkills,
+  systemSkillsInstructions
+} from './mcp/ops/skill-guide.js'
 import type { LocalSkillSource } from './skills/install-skills.js'
 import {
   activationKey,
@@ -1542,6 +1618,7 @@ import {
   LONG_IDLE_SKIP_REPORT_INTERVAL_MS,
   MAX_BG_TASK_WAKE_REARMS,
   MAX_BG_TASK_WAKES_PER_SESSION,
+  MAX_DRAIN_REFUSED_TOOLS,
   MAX_DRAIN_TEXT_CHARS,
   MAX_QUEUED_PER_SESSION,
   MAX_SESSION_PURGE_BATCH,
@@ -1557,6 +1634,21 @@ import {
   WEBCHAT_MCP_GRANT_RENEW_SWEEP_MS
 } from './daemon/constants.js'
 import { nextRetentionRecheck, retentionRecheckPending, workspaceReclaimed } from './daemon/retention-recheck.js'
+import {
+  OrgHistoryRetentionState,
+  confirmationAnswers,
+  confirms,
+  countDryRun,
+  emptyDryRunSummary,
+  formatDryRunSummary,
+  judgeOrgRetention,
+  reclaimWindowMs,
+  recordDryRunMetrics,
+  sameVerdict,
+  type OrgHistoryRetentionAnswer,
+  type OrgRetentionDryRunSummary,
+  type OrgRetentionVerdict
+} from './daemon/org-history-retention.js'
 import {
   observeStartup,
   withStartupPhase,
@@ -1625,6 +1717,12 @@ function postlessCall(callMeta: CallMeta | undefined): boolean {
   )
 }
 
+/** A root an older daemon installed for a skill readSkill now serves: a `builtin:` source, or a Git source's leaf of a built-in name. */
+function isLegacyBuiltinRoot(root: { path: string; sourceId: string; sourceKind: string }): boolean {
+  if (root.sourceId.startsWith(BUILTIN_SKILL_KEY_PREFIX)) return true
+  return root.sourceKind === 'agent' && isBuiltinMcpSkillName(root.path.slice(root.path.lastIndexOf('/') + 1))
+}
+
 /** The store row a memory dream executes under. */
 function dreamExecutionKey(agentId: string, dreamId: string): string {
   return sessionKey('dream', 'memory', dreamId, agentId)
@@ -1635,6 +1733,15 @@ const SESSION_VM_ID = /^([^/]+)\/session-[a-f0-9]{24}$/
 
 function acpUpdateChainKey(owner: HostKey, sessionId: string): string {
   return `${owner}\u001f${sessionId}`
+}
+
+/** `catalog` with `id` set to `entry`, leaving the original untouched. */
+function withRuntimeEntry(
+  catalog: ResolvedRuntimeCatalog,
+  id: string,
+  entry: ResolvedRuntimeEntry
+): ResolvedRuntimeCatalog {
+  return { entries: { ...catalog.entries, [id]: entry }, runtimes: { ...catalog.runtimes, [id]: entry.runtime } }
 }
 
 // One agent-discovery pass: what this daemon will serve, plus the whole active fleet on disk.
@@ -1653,6 +1760,13 @@ type StrandedBackgroundWork = { rec: SessionRecord; tasks: string[]; thread?: st
 
 /** How often a respawn waiting on background work checks whether it has settled. */
 const BACKGROUND_QUIET_POLL_MS = 1_000
+
+/** A host launch's route to a restricted MCP grant's relay: undefined refusal once routed, and the relay hosts its launch covered. */
+type McpGrantHostRoute = { refusal: string | undefined; relays: readonly string[] }
+
+/** Why a host launched with no route to a restricted grant does not attach it. */
+const MCP_GRANT_NO_ROUTE =
+  'its runtime started without a route to the credential proxy, and attaches it once it restarts'
 
 const SHUTDOWN_NOTICE: TurnCutNotice = {
   replayed: '⚠️ The agent is restarting — this message will be picked up again.',
@@ -1683,6 +1797,10 @@ type HostRetirement = {
 /** The relay retries a delivery every 5 s, five times, then drops it: an ack slower than one
  *  try is logged with the stage it sat in, so a silent stall names its step. */
 const RELAY_ACK_SLOW_MS = 4000
+/** Sessions of one agent with their own isolation that may prepare at once; work on the agent's own roots stays one at a time. */
+const PARALLEL_SESSION_PREPARATIONS = 4
+/** An agent config watcher that stayed armed this long resets its out-of-watch-capacity backoff. */
+const WATCHER_STABLE_MS = 60 * 60_000
 
 /** Hook refusals that admitted nothing and may pass: the relay retries them, so the ack is never replayed from cache. */
 const HOOK_REFUSALS_FOR_NOW = new Set<string>(['draining', RD_ACK_NOT_HOLDER, 'busy', 'queue_full'])
@@ -1691,6 +1809,8 @@ const ROOM_GRANT_WAIT_MS = 5_000
 const ROOM_GRANT_RELAY_WAIT_MS = 1_000
 const ROOM_GRANT_POLL_MS = 50
 const ROOM_GRANT_GRACE_MS = 3_000
+/** One artifact file's PUT or GET, up to the 200 MB revision limit at about 0.4 MB/s. */
+const ARTIFACT_TRANSFER_TIMEOUT_MS = 480_000
 // One pod-local skill ref listing, the same bound the daemon's own ref naming has.
 const POD_SKILL_REF_TIMEOUT_MS = 10_000
 /** How many answered messages the §14.3 notice latch remembers before dropping the oldest. */
@@ -1703,11 +1823,22 @@ const RUNTIME_FAILURE_RETRY_MS = 5_000
 const TASK_HOLD_CLEAR_MS = 2_000
 /** How long a coordinator's turn waits for the history of a thread it meets part-way. */
 const COORDINATOR_THREAD_READ_MS = 5_000
+// A dispatch gate dropped the fire before its prompt was sent; the anchor gate names its own reason.
+const GATE_DROPPED: TriggerNotStarted = { status: 'skipped', reason: 'dropped before its turn started' }
+const THREAD_NOT_CREATED = 'the thread for this run could not be created'
 
 /** The step a relay delivery is in, read by the slow-ack watchdog when it fires. */
 type RelayAckTrace = { stage: string }
 
 /** How a released verdict rides the ordinary tail: a durable receipt, its admission ACK, and last-moment fences. */
+/** One reclaim pass's selection: what it deletes, the org reading each org session is deleted under, and what it kept. */
+interface OrgReclaimSelection {
+  expired: SessionRecord[]
+  basis: Map<string, { orgId: string; verdict: OrgRetentionVerdict }>
+  paused: number
+  unconfirmed: number
+}
+
 interface GateDispatchOptions {
   receiptId: string
   onAdmission: (result: { accepted: boolean; reason?: string; duplicate?: boolean }) => void
@@ -1865,6 +1996,12 @@ export class Daemon {
   private agentChannelServer?: AgentChannelServer
   /** The credential proxy, once it started (github-app-git-credentials.md, Phase 2); without it no session holds a code-host credential. */
   private credentialProxy?: { proxy: CredentialProxy; ca: ProxyCa }
+  /** Approvals of restricted MCP calls the credential proxy checks (mcp-tool-permissions.md §7.4); memory only. */
+  private readonly mcpApprovals = new ApprovalRecords()
+  /** Each host's route to the credential proxy for a restricted grant's placeholder: none refused, or why its launch has none, and the relays it was launched for (mcp-tool-permissions.md §8). */
+  private readonly mcpGrantHostRoutes = new Map<HostKey, McpGrantHostRoute>()
+  /** Hosts launched without a route to a relay the agent's restricted grants now reach: the idle sweep reclaims them at its first tick with nothing in flight. */
+  private readonly unroutedMcpGrantHosts = new WeakSet<AcpHost>()
   /** Each agent's provider key slots the credential proxy serves, by slot id; registered as a host, srt, VM or pool pod session launches. */
   private readonly providerSlots = new Map<string, Map<string, ProviderSlot>>()
   /** How each agent's host and install key slots read their key again on this machine, by slot id. */
@@ -1914,8 +2051,8 @@ export class Daemon {
     string,
     { agentDir: string; childEnv?: Record<string, string | undefined>; materialized: boolean }
   >()
-  // Why a daemon-supplied adapter has no install in the runtime store, so a refusal can name its tree.
-  private runtimeStoreFailures = new Map<string, string>()
+  // Why a daemon-supplied adapter has no store install (a refusal names its tree), and the entry a retry starts from.
+  private runtimeStoreFailures = new Map<string, { detail: string; entry: ResolvedRuntimeEntry }>()
   private runtimeStore?: Pick<RuntimeStore, 'ensure'>
   private archiveStore?: Pick<ArchiveStore, 'ensure'>
   // Terminal ACP start failure per agent, so a later refusal can say the runtime did not start
@@ -1974,6 +2111,8 @@ export class Daemon {
       /** Drain deliveries spent on this session — bounds the model's self-continuation
        *  loop the way {@link MAX_BG_TASK_WAKES_PER_SESSION} bounds wakes (same cap). */
       drainDeliveries: number
+      /** Calls refused inside a runtime-initiated cycle (bridge gate or permission request); the wake stays armed for them (§5.1). */
+      drainRefusedTools?: string[]
     }
   >()
   // Background terminals a cleanly ended turn left running (any runtime), keyed like `sdkLease`; they hold the same idle gates.
@@ -2027,6 +2166,7 @@ export class Daemon {
     registry.register(msTeamsCommandChrome)
     registry.register(weChatCommandChrome)
     registry.register(weComCommandChrome)
+    registry.register(mattermostCommandChrome)
     registry.register(emailCommandChrome)
     return registry
   })()
@@ -2239,6 +2379,24 @@ export class Daemon {
           warn: (message) => this.log.warn(message)
         })
       )
+      registry.register(
+        createMattermostTurnOutput({
+          recordReplySegment: (p, text) => this.recordReplySegment(p, text),
+          appendTranscript: async (row) => await this.store.appendTranscript(row),
+          nowUs: () => this.clock.now() * 1000,
+          warn: (message) => this.log.warn(message),
+          sendIdentity: (p) => this.mattermostResponses.sendIdentity(p, 'streaming'),
+          finalIdentity: (p) =>
+            p.reply.finalRouting?.hasPeers ? this.mattermostResponses.sendIdentity(p, 'final') : undefined,
+          recordPublishedPost: (p, post) => {
+            p.reply.lastResponse = { ts: post.ts, text: post.text }
+            if (p.reply.firstResponse === undefined) p.reply.firstResponse = post.ts
+            if (post.finalStamped) p.reply.finalStamped = post.ts
+          },
+          prepareResponseClosure: (p) => this.mattermostResponses.prepareResponseClosure(p),
+          closeResponse: (p) => this.mattermostResponses.closeResponse(p)
+        })
+      )
       registry.register(createEmailTurnOutput(this.emailTurnHost()))
       return registry
     })()
@@ -2314,7 +2472,7 @@ export class Daemon {
     sessionLink: (sessionId) => this.sessionLink(sessionId),
     reportTaskOwners: async (agentId, keys) => await this.reportTaskOwners(agentId, keys),
     threadLink: (integrationId, at) =>
-      sessionThreadUrlFor(at, integrationId === undefined ? undefined : this.connForIntegration(integrationId)),
+      sessionThreadUrlFor(at, integrationId === undefined ? undefined : this.linkConnForIntegration(integrationId)),
     sendBack: (agentId, taskKey, note) => this.sendTaskBackToWork(agentId, taskKey, note),
     lookBackSettled: async (agentId, taskKey, outcome) => {
       await this.store.assistantSubsessions.noteLookBackOutcome(agentId, taskKey, outcome, this.clock.now())
@@ -2394,6 +2552,8 @@ export class Daemon {
   private weChatConnByIntegration = new Map<string, WeChatConnection>()
   // integrationId -> the WeComConnection that owns it: the smart bot's daemon-held long connection and its sends.
   private weComConnByIntegration = new Map<string, WeComConnection>()
+  // integrationId -> the MattermostConnection that owns it: self-hosted WS v4 + REST v4 bot connection.
+  private mattermostConnByIntegration = new Map<string, MattermostConnection>()
   // integrationId -> the EmailConnection of the agent's address: no socket, reads from the mail index, sends through the relay.
   private emailConnByIntegration = new Map<string, EmailConnection>()
   // One Google Chat write budget per app on this daemon (§10.8), built from the config on first use.
@@ -2415,6 +2575,11 @@ export class Daemon {
   private hostStartAborts = new Map<HostKey, AbortController>()
   private watcher?: FSWatcher
   private debounceTimer?: NodeJS.Timeout
+  // Spaces re-arms of an agent config watcher the OS ran out of watch capacity for.
+  private readonly watcherBackoff = new Backoff({ baseMs: 30_000, capMs: 600_000 })
+  private watcherRetryTimer?: TimerHandle
+  // When the current agent config watcher was armed; one that outlived WATCHER_STABLE_MS starts the backoff over.
+  private watcherArmedAt = 0
   private agentsDir = ''
   private removalObligationsDir = ''
   private cfg!: ReturnType<typeof loadConfig>
@@ -2589,6 +2754,12 @@ export class Daemon {
     log: { info: (message) => this.log.info(message), warn: (message) => this.log.warn(message) }
   })
   private cpClient?: CpClient
+  /** Each organization's last answered session enforcement, which decides whether a new session waits on its admission. */
+  private readonly sessionAdmission = new SessionAdmissionGate({
+    cp: () => this.cpClient,
+    orgFor: (agentId) => this.orgForAgent(agentId),
+    log: { info: (message) => this.log.info(message), warn: (message) => this.log.warn(message) }
+  })
   private remoteWebchatGrants?: RemoteWebchatGrantManager
   private managedSkillCache?: ManagedSkillCache
   /** Extracted Git skill sources per (agent, repository, commit), so a new session reuses what an earlier one fetched. */
@@ -2717,12 +2888,8 @@ export class Daemon {
   private activeDispatchesByAgent = new Map<string, Set<Promise<void>>>()
   private activeDispatchDoneByKey = new Map<string, Promise<void>>()
   private workspaceDispatchFences = new Map<string, Promise<void>>()
-  /** Whole per-agent workspace-mutation tails. Preparation (managed-cache
-   * resolution, clone/pull, immutable snapshots, skill reconciliation) and CP
-   * editor/Dream/Git writes share this lane, so no two authorities mutate the
-   * same root concurrently. Session abort only fences the caller; admitted I/O
-   * remains in this tail until it has actually settled. */
-  private workspacePreparationTails = new Map<string, Promise<void>>()
+  /** Per-agent workspace work: mutations of the agent's roots run alone, isolated sessions prepare side by side, and admitted I/O stays registered until it settles. */
+  private readonly workspacePreparations = new AgentWorkspaceScheduler(PARALLEL_SESSION_PREPARATIONS)
   // Connection-specific half of the same lease. Unlike `pending[].conn`, this is
   // acquired immediately when dispatchOne captures replyConn, before its first
   // await, so ordinary config reconciliation cannot close that pre-pending use.
@@ -2759,6 +2926,8 @@ export class Daemon {
   // Single-flight for the retention pass — a slow git cleanup must not overlap
   // the next sweep's pass (the sweep itself is synchronous, the GC is not).
   private sessionRetentionSweepInFlight = false
+  // Each served org's history retention as the CP delivered it: the dry run reads it, and deletion does once the install switches reclaim on.
+  private readonly orgHistoryRetention = new OrgHistoryRetentionState()
   // Single-flight for the purge-receipt drain (#485): the sweep and a CP reconnect
   // can both trigger it, and each batch awaits a correlated ACK.
   private sessionPurgeDrainInFlight = false
@@ -2808,6 +2977,10 @@ export class Daemon {
       /** Builds the Slack app each connection drives. Injected by tests ONLY — unset, connections
        * build the real client and reach slack.com, which is not something a unit suite should need. */
       slackAppFactory?: SlackAppFactory
+      mattermostTransport?: Partial<
+        Pick<MattermostConnectionDeps, 'createSocket' | 'fetchImpl' | 'timing' | 'sendIntervalMs'>
+      >
+      mattermostActionCallback?: MattermostActionCallbackConfig
       /** Explicit test/evaluation-only Dream bypass. It is honored only with an
        * injected hostFactory, never by the production CLI/config surface. */
       dreamOperationPolicy?: DreamOperationPolicy
@@ -3089,7 +3262,7 @@ export class Daemon {
     this.fleetUpgrade = new FleetUpgradeCoordinator({
       log: () => this.log,
       clock: () => this.clock,
-      shutdownDrainMs: () => this.cfg.limits.shutdownDrainMs,
+      shutdownDrainMs: () => this.cfg?.limits?.shutdownDrainMs ?? 25_000,
       shutdownDrainBudgetMs: () => this.shutdownDrainBudgetMs(),
       raceDeadline: (work, ms) => this.raceDeadline(work, ms),
       supervisor: () => this.opts.supervisor,
@@ -3128,10 +3301,11 @@ export class Daemon {
       root: () => this.root,
       daemonId: () => this.cfg.daemonId,
       version: () => DAEMON_VERSION,
-      eligible: () => this.bootstrapUpgradeCapable(),
+      blocked: () => this.autoUpgradeBlocked(),
+      eligibilityChanged: () => this.cpClient?.updateCapabilities(),
       quiescence: () => this.quiescence,
       runCli: async (args) => {
-        const cliEntry = readCliEntry(this.root)
+        const cliEntry = readCliEntry(this.root, this.log)
         if (!cliEntry) return { ok: false, stderr: 'cannot locate the CLI (cli-entry missing)' }
         return await (this.opts.autoUpgradeCli ?? runCliCommand)(cliEntry, args, this.root)
       },
@@ -3329,9 +3503,9 @@ export class Daemon {
       cpClient: () => this.cpClient,
       // Late-bound: the relays start with the CP's roster, which may come after a connection opens.
       platformRelay: () => ({
-        request: async (req) => {
+        request: async (req, opts) => {
           if (!this.relays) throw new PlatformRelayUnsent('no relay roster yet')
-          return await this.relays.request(req)
+          return await this.relays.request(req, opts)
         }
       }),
       channelSnapshots: () => this.channelSnapshots,
@@ -3348,6 +3522,7 @@ export class Daemon {
         msteams: this.msTeamsConnByIntegration,
         wechat: this.weChatConnByIntegration,
         wecom: this.weComConnByIntegration,
+        mattermost: this.mattermostConnByIntegration,
         email: this.emailConnByIntegration
       }),
       bindSlack: (integrationId, conn, botUserId) => {
@@ -3380,6 +3555,7 @@ export class Daemon {
       bindMsTeams: (id, conn, botUserId) => this.bind(this.msTeamsConnByIntegration, id, conn, botUserId),
       bindWeChat: (id, conn, botId) => this.bind(this.weChatConnByIntegration, id, conn, botId),
       bindWeCom: (id, conn, botId) => this.bind(this.weComConnByIntegration, id, conn, botId),
+      bindMattermost: (id, conn, botUserId) => this.bind(this.mattermostConnByIntegration, id, conn, botUserId),
       bindEmail: (id, conn, address) => this.bind(this.emailConnByIntegration, id, conn, address),
       emailMembers: () => this.emailMembers,
       transportScopeOf: (integrationId) => this.transportScopeForIntegrationIds([integrationId]),
@@ -3408,7 +3584,9 @@ export class Daemon {
       integrationConfigById: (integrationId) => this.integrationConfigById(integrationId),
       integrationIdForTransportScope: (agentId, platform, transportScope) =>
         this.integrationIdForTransportScope(agentId, platform, transportScope),
-      connForIntegration: (integrationId) => this.connForIntegration(integrationId),
+      connForIntegration: (integrationId) => this.anyConnForIntegration(integrationId),
+      mattermostTransport: () => this.opts?.mattermostTransport,
+      mattermostActionCallback: (agentId) => this.mattermostActionCallback(agentId),
       emitSessionMetadataSnapshotsForDisplayName: (id) =>
         this.sessionMetadataOutbox.emitSessionMetadataSnapshotsForDisplayName(id),
       dispatch: (agentId, msg, integrationId, callMeta) =>
@@ -3438,6 +3616,7 @@ export class Daemon {
       handleDiscordSelect: (a) => this.commands.handleDiscordSelect(a),
       openElicitEditor: (a) => this.permissions.openElicitEditor(a.requestId),
       handleElicitCardTap: async (a) => await this.permissions.handleElicitCardTap(a),
+      onCardClick: (click, agentId, integrationId) => this.answerCardClick(click, agentId, integrationId),
       handlePermissionPick: async (a) => await this.permissions.handlePermissionChoice(a),
       declineCapabilityCard: async (a) => await this.declineCapabilityCard(a),
       submitElicitEditor: async (a) => {
@@ -3494,6 +3673,7 @@ export class Daemon {
     this.msTeamsConnByIntegration.delete(integrationId)
     this.weChatConnByIntegration.delete(integrationId)
     this.weComConnByIntegration.delete(integrationId)
+    this.mattermostConnByIntegration.delete(integrationId)
     this.emailConnByIntegration.delete(integrationId)
     delete this.botUserIds[integrationId]
     this.channelSnapshots.delete(integrationId)
@@ -3527,7 +3707,7 @@ export class Daemon {
         error: (message) => this.log.error(message),
         integrationIdForSessionTransport: (id, platform, scope) =>
           this.integrationIdForSessionTransport(id, platform, scope),
-        connForIntegration: (id) => this.connForIntegration(id),
+        connForIntegration: (id) => this.connForIntegration(id) ?? this.mattermostConnByIntegration.get(id),
         botUserIds: () => this.botUserIds,
         resolveCpAgent: (id, platform) => this.resolveCpAgent(id, platform),
         dispatch: (id, message, integrationId, context, options) =>
@@ -3859,7 +4039,8 @@ export class Daemon {
         this.dispatch(agentId, msg, integrationId, webchat, callMeta, opts),
       integrationIdForSessionTransport: (agentId, platform, transportScope) =>
         this.integrationIdForSessionTransport(agentId, platform, transportScope),
-      connForIntegration: (integrationId) => this.connForIntegration(integrationId),
+      connForIntegration: (integrationId) =>
+        this.connForIntegration(integrationId) ?? this.mattermostConnByIntegration.get(integrationId),
       botUserIds: () => this.botUserIds,
       resolveCpAgent: (agentId, platform) => this.resolveCpAgent(agentId, platform),
       sendWebchatPost: (post) => this.relays?.sendWebchatPost(post),
@@ -3868,8 +4049,20 @@ export class Daemon {
         this.webchatCoordinator(agentId, conversationId, authorId),
       keyCoordinatorMessage: async (agentId, msg) => await this.keyCoordinatorMessage(agentId, msg),
       continuationCommand: (agentId, msg, integrationId, reply) =>
-        this.continuationCommand(agentId, msg, integrationId, reply)
+        this.continuationCommand(agentId, msg, integrationId, reply),
+      admitApiSession: async (agentId, msg) => await this.admitApiSession(agentId, msg)
     }
+  }
+
+  /** An API turn's session, admitted under the key `dispatch` gives it, so `openSession`'s later admit replays this answer. */
+  private async admitApiSession(
+    agentId: string,
+    msg: NormalizedMessage
+  ): Promise<{ reason: SessionAdmissionRefusal['reason']; detail: string } | undefined> {
+    const key = sessionKey(msg.platform, sessionChannelOf(msg), sessionThreadOf(msg), agentId, msg.transportScope)
+    if (await this.store.getSession(key)) return undefined
+    const verdict = await this.admitNewSession(agentId, key)
+    return verdict.admitted ? undefined : { reason: verdict.reason, detail: sessionAdmissionMessage(verdict) }
   }
 
   /** A console message into a platform session runs the reply-only commands that conversation's own users can send. */
@@ -4168,7 +4361,11 @@ export class Daemon {
       tunnelSocketPath: (tunnel, agentId) => this.tunnelSocketPath(root, tunnel, agentId),
       tunnelGreeting: (subject, tunnel) => this.agentTunnelGreeting(subject, tunnel),
       // A VM's sessions reach the credential proxy through its shim, which keeps microsandbox's own authority in their bundle at spawn.
-      extraTunnelsFor: (agentId) => [...this.codehostTunnelFor(agentId), ...this.providerTunnelFor(agentId)],
+      extraTunnelsFor: (agentId) => [
+        ...this.codehostTunnelFor(agentId),
+        ...this.providerTunnelFor(agentId),
+        ...this.mcpGrantTunnelFor(agentId)
+      ],
       tunnelListenOptions: (agentId, tunnel) => this.tunnelListenOptions(agentId, tunnel),
       log: this.log,
       clock: this.clock
@@ -4340,11 +4537,12 @@ export class Daemon {
           orgForAgent: (agentId) => this.cpAgents?.orgForAgent(agentId) ?? this.cpCollab.orgForAgent(agentId),
           servesAgent: (agentId) => this.servesAgent(agentId),
           // Which daemon sockets this agent's pod needs (see tunnelsForAgent); an unknown id, the member's own probe, gets none.
-          // Plus `codehost` and `provider` for an agent the credential proxy serves them, which a pod image's shim from before each refuses.
+          // Plus `codehost`, `provider` and `mcp-grant` for an agent the credential proxy serves them, which a pod image's shim from before each refuses.
           tunnelsFor: (agentId) => [
             ...this.tunnelsForAgent(agentId),
             ...this.codehostTunnelFor(agentId),
-            ...this.providerTunnelFor(agentId)
+            ...this.providerTunnelFor(agentId),
+            ...this.mcpGrantTunnelFor(agentId)
           ],
           tunnelSocketPath: (tunnel, agentId) => this.tunnelSocketPath(root, tunnel, agentId),
           tunnelGreeting: (subject, tunnel) => this.agentTunnelGreeting(subject, tunnel),
@@ -4980,7 +5178,11 @@ export class Daemon {
    *  sandbox pod and an injected host factory never spawns a runtime child, so neither gets one. */
   private adapterStore(root: string): Pick<RuntimeStore, 'ensure'> | undefined {
     if (this.k8s || this.opts.hostFactory) return undefined
-    this.runtimeStore ??= this.opts.runtimeStore ?? new RuntimeStore({ root, log: this.log })
+    if (!this.runtimeStore) {
+      // Opened before either store installs anything, so every staging tree left here belongs to a dead process.
+      sweepRuntimeStaging(root, this.log)
+      this.runtimeStore = this.opts.runtimeStore ?? new RuntimeStore({ root, log: this.log, clock: this.clock })
+    }
     return this.runtimeStore
   }
 
@@ -4988,7 +5190,7 @@ export class Daemon {
    *  factory get none for the same reasons {@link adapterStore} does. */
   private vendorArchiveStore(root: string): Pick<ArchiveStore, 'ensure'> | undefined {
     if (this.k8s || this.opts.hostFactory) return undefined
-    this.archiveStore ??= this.opts.archiveStore ?? new ArchiveStore({ root, log: this.log })
+    this.archiveStore ??= this.opts.archiveStore ?? new ArchiveStore({ root, log: this.log, clock: this.clock })
     return this.archiveStore
   }
 
@@ -5027,10 +5229,12 @@ export class Daemon {
         this.log.info(`runtimes: "${id}" launches ${label}`)
       } catch (err) {
         delete entries[id]
-        // This detail reaches a console reader through the refusal, so it is the bounded, path-free
-        // line the convention requires; the full diagnostic stays in the daemon log beside it.
-        this.runtimeStoreFailures.set(id, startFailureDetail(err))
-        this.log.warn(`runtimes: "${id}" has no daemon-owned install — ${formatErr(err)}`)
+        // The refusal shows this bounded, path-free detail to a console reader; the full diagnostic stays in the log.
+        const detail = startFailureDetail(err)
+        const repeated = this.runtimeStoreFailures.get(id)?.detail === detail
+        this.runtimeStoreFailures.set(id, { detail, entry })
+        // The store answers every call inside its retry backoff with the same failure, so log it once.
+        if (!repeated) this.log.warn(`runtimes: "${id}" has no daemon-owned install — ${formatErr(err)}`)
       }
     }
     return {
@@ -5039,13 +5243,18 @@ export class Daemon {
     }
   }
 
-  /** Install the adapter for a runtime the start-time sweep did not cover — an agent the CP assigned
-   *  after boot. The store memoizes, so this resolves once for the runtime and never once per spawn. */
+  /** Install a runtime's adapter before it launches; the store keeps a success and retries a failure later. */
   private async ensureRuntimeInstalled(runtimeId: string, local = false): Promise<void> {
     if (local && this.localRuntimeCatalog) {
-      const installed = await this.installManagedRuntimePackages(this.localRuntimeCatalog, [runtimeId])
-      if (!installed.entries[runtimeId]) throw new Error(this.runtimeUnavailableMessage(runtimeId))
-      this.localRuntimeCatalog = installed
+      // A failed install dropped its entry from the catalog; offer it again so the store decides whether to retry.
+      const failed = this.localRuntimeCatalog.entries[runtimeId] ? undefined : this.runtimeStoreFailures.get(runtimeId)
+      const catalog = failed
+        ? withRuntimeEntry(this.localRuntimeCatalog, runtimeId, failed.entry)
+        : this.localRuntimeCatalog
+      const installed = (await this.installManagedRuntimePackages(catalog, [runtimeId])).entries[runtimeId]
+      if (!installed) throw new Error(this.runtimeUnavailableMessage(runtimeId))
+      // Merged into the current catalog, so an install that finished meanwhile for another runtime is kept.
+      this.localRuntimeCatalog = withRuntimeEntry(this.localRuntimeCatalog, runtimeId, installed)
       return
     }
     const entry = this.runtimeCatalog.entries[runtimeId]
@@ -5058,7 +5267,7 @@ export class Daemon {
   /** Why a runtime cannot launch: a failed daemon-owned install names its tree, else it is simply absent. */
   private runtimeUnavailableMessage(id: string): string {
     const failure = this.runtimeStoreFailures.get(id)
-    if (failure) return `runtime "${id}" has no daemon-owned install: ${failure}`
+    if (failure) return `runtime "${id}" has no daemon-owned install: ${failure.detail}`
     return `runtime "${id}" not available: not installed on this host, or absent from config.runtimes / the ACP registry`
   }
 
@@ -5080,11 +5289,18 @@ export class Daemon {
     this.appsHost = new McpAppsHost({
       // Org-scoped: daemon-local config overlaid with what the CP pushed for that organization,
       // which is the same view `resolveAgentMcpServers` resolves against.
-      defs: (orgId) => this.cpMcpDefs?.effective(orgId) ?? this.mcpServerDefs,
+      defs: (view) => {
+        const { orgId, agentId } = parseMcpView(view)
+        return this.cpMcpDefs?.effective(orgId, agentId) ?? this.mcpServerDefs
+      },
       // A daemon-local server is one server every organization shares; only a CP-pushed one is
       // that organization's alone. Keying them the same way would dial a local server once per
       // org and hide the warmed one from every session that did not warm it.
-      orgScoped: (orgId, name) => this.cpMcpDefs?.isOrgScoped(orgId, name) === true,
+      scopeOf: (view, name) => this.cpMcpDefs?.scopeOf(view, name),
+      toolDecisions: (view, name) => {
+        const { orgId, agentId } = parseMcpView(view)
+        return agentId ? this.cpMcpDefs?.agentDefinitions(orgId, agentId).get(name)?.toolDecisions : undefined
+      },
       log: this.log,
       version: DAEMON_VERSION,
       resolveStdioCommand: (command, entries) =>
@@ -5340,7 +5556,7 @@ export class Daemon {
       socketPath: mcpSocketPath(root),
       log: this.log,
       now: () => Date.now(),
-      canRun: (ctx) => this.toolTurnRunnable(ctx),
+      canRun: (ctx, name) => this.toolCallRunnable(ctx, name),
       gatewayFor: (integrationId) => this.gatewayForIntegration(integrationId),
       // Assistant mode's place rules (assistant-mode.md §5.5), read live so a switch applies to open sessions.
       assistantModeFor: (agentId) => this.agents.get(agentId)?.assistantMode?.enabled === true,
@@ -5378,7 +5594,8 @@ export class Daemon {
         this.QQConnByIntegration.get(integrationId) ??
         this.dingTalkConnByIntegration.get(integrationId) ??
         this.weChatConnByIntegration.get(integrationId) ??
-        this.weComConnByIntegration.get(integrationId),
+        this.weComConnByIntegration.get(integrationId) ??
+        this.mattermostConnByIntegration.get(integrationId),
       // The live turn's own delivery thread, which `activeTurnShare` already records per
       // turn from `plan.thread`. The bridge context froze the opening turn's value at
       // registration, and a session that spans several threads outgrows it immediately.
@@ -5593,6 +5810,7 @@ export class Daemon {
       // reason:'not_local' — cross-daemon relay is P2).
       messageAgent: (req) => this.collab.messageAgent(req),
       preflightWake: (req) => this.collab.wakeRejectionReason(req),
+      resolveAgentRef: (callerAgentId, ref) => this.cpCollab.resolveAgentRef(callerAgentId, ref),
       replyToSession: (req) => this.collab.replyToSession(req),
       continueSubsession: (req) => this.collab.continueSubsession(req),
       taskReach: (ctx) => this.taskReach(ctx),
@@ -5728,7 +5946,7 @@ export class Daemon {
         threadsOf: async (agentId, key) =>
           (await this.store.assistantSubsessions.threadsOf(agentId, key)).map((t) => {
             const integrationId = this.integrationIdForSessionTransport(agentId, t.platform, t.transportScope)
-            const link = sessionThreadUrlFor(t, integrationId ? this.connForIntegration(integrationId) : undefined)
+            const link = sessionThreadUrlFor(t, integrationId ? this.linkConnForIntegration(integrationId) : undefined)
             return { channel: t.channel, thread: t.thread, ...(link ? { link } : {}) }
           }),
         // A new title names the task's session too, so the console shows what listTasks does.
@@ -5924,6 +6142,8 @@ export class Daemon {
       },
       // read*File: a downloaded non-image binary lands in the session files directory's `uploads/` (inbound-file-attachments.md §2.4).
       saveAttachment: (ctx, name, bytes) => this.saveSessionUpload(ctx, name, bytes),
+      // The artifact tools (artifacts.md §7), toward a CP that advertises artifacts-v1 (artifact-shares-v1 to share, artifact-delete-v1 to delete).
+      artifacts: this.artifactPort(),
       chargeShareBudget: (ctx, bytes) => {
         const key = sessionKey(ctx.platform, ctx.channel, ctx.thread, ctx.agentId, ctx.transportScope)
         const perFile = cfg.limits.maxOutboundFileBytes ?? cfg.limits.maxAttachmentBytes
@@ -6122,7 +6342,8 @@ export class Daemon {
         transportScope,
         isDm,
         sessionKey,
-        threadedTask
+        threadedTask,
+        hasAdminMcp
       }) => {
         if (this.runtimes[agent.runtime]?.sessionMcpServers === 'unsupported') {
           const instructions = isResearchCoordinate(thread) ? this.organizationResearchPrompt(agent, []) : undefined
@@ -6148,7 +6369,7 @@ export class Daemon {
         }
         // Read cached Apps descriptors without dialing; their tools use the bridge, never a second runtime connection.
         const enabledApps = agent.mcpServers.filter((name) => name !== ADMIN_MCP_SERVER_NAME)
-        if (!narrowed) tools.push(...this.appsHost.cachedToolsFor(this.orgForAgent(agent.id), enabledApps))
+        if (!narrowed) tools.push(...this.appsHost.cachedToolsFor(this.mcpViewFor(agent.id), enabledApps))
         // Computer use (computer-use.md §5.2): only for an agent that enabled it, on a runtime that shows the model images.
         const computers = !narrowed && !isGettingToKnowCoordinate(thread) && this.offersComputerTools(agent)
         if (computers) tools.push(...COMPUTER_TOOLS)
@@ -6161,13 +6382,24 @@ export class Daemon {
         const fills =
           computers && (platform === 'webchat' || this.turnSurfaces.exact(platform)?.fillCards !== undefined)
         if (fills) tools.push(...COMPUTER_FILL_TOOLS)
+        // skill-over-mcp.md §4.2: create-* need agentconnect-admin, which only an HTTP-MCP runtime can attach.
+        const adminMcpActive = hasAdminMcp === true && this.runtimeFacts.mcpCapabilities(agent.runtime)?.http === true
+        const builtinSkills = resolveSessionBuiltinSkills({
+          tools,
+          hasAdminMcp: adminMcpActive,
+          restricted: narrowed || isGettingToKnowCoordinate(thread)
+        })
+        if (builtinSkills.length > 0) tools.push(buildReadSkillTool(builtinSkills))
         if (!this.mcpToolServerReachable()) tools = []
+        const skillsOffered = tools.length > 0 ? builtinSkills : []
+        let registered: SessionContext | undefined
         const instructions =
           [
             research ? this.organizationResearchPrompt(agent, tools) : undefined,
             coordinator ? this.coordinatorInstructions(agent, { platform, channel, integrationId }) : undefined,
             codeHostEffectGuidance(tools),
             agentToolInstructions(agent.integrations, tools).join('\n') || undefined,
+            systemSkillsInstructions(skillsOffered),
             computers && tools.length > 0
               ? [
                   COMPUTER_USE_GUIDANCE,
@@ -6186,19 +6418,33 @@ export class Daemon {
               enabled: agent.mcpServers,
               defs: this.mcpDefsForAgent(agent.id),
               caps: this.runtimeFacts.mcpCapabilities(agent.runtime),
-              hostsUiServer: (name) => this.appsHost.isUiServer(this.orgForAgent(agent.id), name),
+              hostsUiServer: (name) => this.appsHost.isUiServer(this.mcpViewFor(agent.id), name),
+              grant: (name, def) => this.sessionMcpGrant(agent, sessionKey, name, def),
               session: { channel, thread, key: sessionKey },
               warn: (warning) => warnings.push(warning)
             })
-        return {
+        const restricted = this.restrictedMcpDefs(agent.id)
+        const context: SessionToolContext = {
           fingerprint: toolContextFingerprint(tools, configuredServers, instructions),
           instructions,
           tools,
+          ...(skillsOffered.length > 0 ? { builtinSkills: skillsOffered } : {}),
+          // The runtime refused agentconnect-admin: drop the create-* skills before it lists the bridge's tools.
+          ...(adminMcpActive && skillsOffered.length > 0
+            ? {
+                onAdditionalMcpFallback: () => {
+                  const downgraded = resolveSessionBuiltinSkills({ tools, hasAdminMcp: false, restricted: false })
+                  replaceReadSkillTool(tools, downgraded)
+                  context.builtinSkills = downgraded
+                  if (registered) registered.builtinSkills = downgraded
+                }
+              }
+            : {}),
           mcpServers: () => {
             for (const warning of warnings) this.log.warn(warning)
             const servers: McpServer[] = []
             if (tools.length > 0) {
-              const token = this.mcp.register({
+              const session: SessionContext = {
                 agentId: agent.id,
                 platform,
                 ...(integrationId ? { integrationId } : {}),
@@ -6222,12 +6468,23 @@ export class Daemon {
                         layer: 'shared' as const
                       }
                     }
-                  : {})
-              })
+                  : {}),
+                ...(skillsOffered.length > 0 ? { builtinSkills: skillsOffered } : {})
+              }
+              registered = session
+              const token = this.mcp.register(session)
               servers.push(...this.mcpToolServerSpec(token, agent, sessionKey))
             }
+            // A placeholder works only where the launch of the host serving this session (a model session's own included) routes the relay through the proxy.
+            const route = this.mcpGrantHostRoutes.get(this.sessionOwnerKey(agent.id, sessionKey))
+            const refusal = route ? route.refusal : MCP_GRANT_NO_ROUTE
+            const attached = configuredServers.filter((server) => {
+              if (refusal === undefined || !restricted.has(server.name)) return true
+              this.log.warn(`mcp: server "${server.name}" is not attached to agent "${agent.id}": ${refusal}`)
+              return false
+            })
             servers.push(
-              ...configuredServers.map((server) =>
+              ...attached.map((server) =>
                 this.agentRunsInSandbox(agent) && 'command' in server
                   ? {
                       ...server,
@@ -6242,6 +6499,7 @@ export class Daemon {
             return servers
           }
         }
+        return context
       },
       // Download from the actual ingress integration, including platforms without a legacy reply connection.
       downloadAttachment: (agentId, att, integrationId) =>
@@ -6694,6 +6952,9 @@ export class Daemon {
     void this.connections.reconcileDingTalkConnections().catch(() => this.log.warn('dingtalk: initial connect failed'))
     void this.connections.reconcileWeChatConnections().catch(() => this.log.warn('wechat: initial connect failed'))
     void this.connections.reconcileWeComConnections().catch(() => this.log.warn('wecom: initial connect failed'))
+    void this.connections
+      .reconcileMattermostConnections()
+      .catch(() => this.log.warn('mattermost: initial connect failed'))
     void this.connections.reconcileEmailConnections().catch(() => this.log.warn('email: initial bind failed'))
     // open consolidated Slack connections, resolve bot user ids (merged rules are per-message)
     await this.connections.openInitialSlackConnections(agents)
@@ -6735,25 +6996,50 @@ export class Daemon {
 
   /** Phase 29 — watch the discoverable agent config tree (not runtime homes/workspaces) and debounce it into reconcile. */
   private watchAgentConfigs(): void {
-    // Watch the discoverable agent config tree, not runtime homes/workspaces.
-    this.watcher = chokidarWatch(this.agentsDir, {
+    const watcher = chokidarWatch(this.agentsDir, {
       ignoreInitial: true,
       depth: 4,
       followSymlinks: false,
       ignored: (path, stats) => ignoreAgentWatchPath(this.agentsDir, path, stats)
     })
+    this.watcher = watcher
+    this.watcherArmedAt = this.clock.now()
     const debounced = () => {
       clearTimeout(this.debounceTimer)
       this.debounceTimer = setTimeout(() => {
         void this.reconcile().catch((err) => console.error('agentconnect: reconcile failed:', err))
       }, 300)
     }
-    this.watcher
-      .on('error', (err) => this.log.warn(`agent config watcher: ${formatErr(err)}`))
+    watcher
+      .on('error', (err) => this.onAgentWatcherError(watcher, err))
       .on('add', debounced)
       .on('change', debounced)
       .on('unlink', debounced)
     this.log.info(`watching ${this.agentsDir} for agent changes`)
+  }
+
+  /** Out of watch capacity, per-handle retries only feed the error storm: close, warn once, and re-arm on a backoff. */
+  private onAgentWatcherError(watcher: FSWatcher, err: unknown): void {
+    if (watcher !== this.watcher) return
+    const code = (err as NodeJS.ErrnoException | undefined)?.code
+    if (code !== 'EMFILE' && code !== 'ENFILE' && code !== 'ENOSPC') {
+      this.log.warn(`agent config watcher: ${formatErr(err)}`)
+      return
+    }
+    this.watcher = undefined
+    void watcher.close().catch(() => {})
+    // A watcher that held long enough is a new episode, not the same one escalating toward the cap.
+    if (this.clock.now() - this.watcherArmedAt >= WATCHER_STABLE_MS) this.watcherBackoff.reset()
+    const delayMs = this.watcherBackoff.next()
+    this.log.warn(
+      `agent config watcher: ${code}, out of file-watch capacity; re-arming in ${Math.round(delayMs / 1000)}s`
+    )
+    this.watcherRetryTimer = this.clock.setTimeout(() => {
+      this.watcherRetryTimer = undefined
+      this.watchAgentConfigs()
+      // Nothing observed agent.json while unwatched, so rediscover once.
+      void this.reconcile().catch((e) => console.error('agentconnect: reconcile failed:', e))
+    }, delayMs)
   }
 
   /** Phase 30 — durable inbox replay, the startup retention pass and dream crash recovery. */
@@ -7038,6 +7324,7 @@ export class Daemon {
       this.providerSlots.delete(id)
       this.hostKeyReaders.delete(id)
       this.credentialProxy?.proxy.release(id)
+      this.mcpApprovals.release(id)
       await this.modelSessions.releaseForAgent(id)
       await this.webchatMcpRevocations.revokeRemoteWebchatGrantsForAgent(id, 'agent_detached')
       // Preserve lifecycle/move gates that predated this reconcile. A plain file/CP
@@ -7201,6 +7488,7 @@ export class Daemon {
       await this.connections.reconcileMsTeamsConnections()
       await this.connections.reconcileWeChatConnections()
       await this.connections.reconcileWeComConnections()
+      await this.connections.reconcileMattermostConnections()
       await this.connections.reconcileEmailConnections()
       // Converged for real: the sockets a duty change invalidated are closed. Publishing the
       // CLAIMED value (not the current one) leaves a duty change that landed mid-pass outstanding,
@@ -7319,6 +7607,8 @@ export class Daemon {
         knownAgent: (agentId) => this.agents.has(agentId),
         providerSlotsOf: (agentId) => [...(this.providerSlots.get(agentId)?.values() ?? [])],
         resolveProviderSlot: (agentId, slotId) => this.resolveProviderSlot(agentId, slotId),
+        mcpGrantsOf: (agentId) => this.mcpGrantRoutes(agentId),
+        approvals: this.mcpApprovals,
         log: this.log,
         // A self-managed instance is often behind the operator's own authority, which the system roots alone would refuse.
         upstream: { trustedCa: upstreamAuthorities() }
@@ -7359,6 +7649,98 @@ export class Daemon {
     }
     if (isProxyOnlyProvider(ask.provider)) return await this.proxyOnlyLease(agentId, ask)
     throw new Error(`the credential proxy holds no ${ask.provider} credential`)
+  }
+
+  /** mcp-tool-permissions.md §5.6: a `daemon`-custody grant comes here only while the proxy keeps it from runtimes; a pool's pods reach it through their shims' mcp-grant tunnel. */
+  private mcpApprovalsActive(): boolean {
+    return this.credentialProxy !== undefined
+  }
+
+  /** An agent's own MCP definitions whose grant only this daemon holds, with their decision tables. */
+  private restrictedMcpDefs(agentId: string): Map<string, { def: McpServerDef; toolDecisions: McpToolDecisions }> {
+    if (!this.mcpApprovalsActive()) return new Map()
+    return this.cpMcpDefs?.agentDefinitions(this.orgForAgent(agentId), agentId) ?? new Map()
+  }
+
+  /** The restricted grants the credential proxy exchanges an agent's placeholders for. */
+  private mcpGrantRoutes(agentId: string): McpGrantRoute[] {
+    return [...this.restrictedMcpDefs(agentId)].flatMap(([provider, { def, toolDecisions }]) => {
+      const key = grantKeyOf(def.headers)
+      return key && def.url && def.transport !== 'stdio'
+        ? [{ provider, url: def.url, key, decisions: toolDecisions }]
+        : []
+    })
+  }
+
+  /** The relay hosts an agent's restricted grants reach, as the proxy serves them. */
+  private mcpGrantRelays(agentId: string): string[] {
+    return [...new Set(this.mcpGrantRoutes(agentId).flatMap((route) => mcpGrantOrigin(route.url)?.hostname ?? []))]
+  }
+
+  /** Mark each live host of the agent whose launch had no route to a relay its restricted grants now reach, for the idle sweep to respawn (§7.2, §8). */
+  private markUnroutedMcpGrantHosts(agentId: string): void {
+    const relays = this.mcpGrantRelays(agentId)
+    if (relays.length === 0) return
+    const live = [
+      ...[...this.hosts].filter(([key]) => hostKeyAgentId(key) === agentId),
+      ...this.modelSessions
+        .startedHostsForAgent(agentId)
+        .map(({ sessionKey, host }) => [sessionHostKey(agentId, sessionKey), host] as const)
+    ]
+    for (const [owner, host] of live) {
+      const route = this.mcpGrantHostRoutes.get(owner)
+      if (!route || relays.every((relay) => route.relays.includes(relay)) || this.unroutedMcpGrantHosts.has(host))
+        continue
+      this.unroutedMcpGrantHosts.add(host)
+      this.log.info(`mcp: agent "${agentId}" respawns ${hostKeyLabel(owner)} once idle, to route its restricted grants`)
+    }
+  }
+
+  /** Release each pool session host launched without its restricted grants' route once nothing holds it; its next turn starts one with the route. */
+  private releaseUnroutedModelSessionHosts(): void {
+    for (const agentId of this.agents.keys()) {
+      if (this.drainingAgents.has(agentId)) continue
+      for (const { sessionKey, host } of this.modelSessions.startedHostsForAgent(agentId)) {
+        const owner = sessionHostKey(agentId, sessionKey)
+        if (!this.unroutedMcpGrantHosts.has(host) || this.hostHasLiveSdkWork(owner)) continue
+        const held = this.sessionAdmissionHold(sessionKey, owner)
+        if (held) {
+          this.log.debug(`idle: keeping model session host "${hostKeyLabel(owner)}" for its MCP route — ${held}`)
+          continue
+        }
+        this.log.info(`idle: releasing model session host "${hostKeyLabel(owner)}" (launched without its MCP route)`)
+        void this.modelSessions
+          .release(sessionKey)
+          .catch((err) => this.log.error(`idle: releasing "${hostKeyLabel(owner)}" failed: ${formatErr(err)}`))
+      }
+    }
+  }
+
+  /** How a session carries a restricted grant: the placeholder in its key's place, or why it stays off (§7.2, §8). */
+  private sessionMcpGrant(
+    agent: Agent,
+    sessionKey: string,
+    name: string,
+    def: McpServerDef
+  ): { headers: McpServerDef['headers'] } | { refused: string } | undefined {
+    if (!this.restrictedMcpDefs(agent.id).has(name)) return undefined
+    const placed = this.placedSession(sessionKey)
+    const shim = mcpGrantShimRefusal({
+      strategy: this.sessionStrategy(agent, sessionKey),
+      ...(placed ? { placed } : {})
+    })
+    if (shim) return { refused: shim }
+    const key = grantKeyOf(def.headers)
+    const placeholder = this.credentialProxy?.proxy.mcpGrantPlaceholderFor(agent.id, name, sessionKey)
+    // The key never leaves this daemon: a definition carrying it anywhere but Authorization is not attached.
+    const headers = key && placeholder ? placeholderHeaders(def.headers, key, placeholder) : undefined
+    return headers ? { headers } : { refused: 'its grant cannot be exchanged by the credential proxy' }
+  }
+
+  /** The §7.3 gate a runtime's approvals are read from. */
+  private gateRuntimeOf(runtimeId: string, runtime: RuntimeDef): GateRuntime {
+    if (isClaudeRuntimeDef(runtime)) return 'claude'
+    return runtimeId === 'codex-acp' || isCodexRuntimeDef(runtime) ? 'codex' : 'other'
   }
 
   /** azure-devops-integration.md §6.1, §11.9: the provider and its hooks, advertised together exactly while the credential proxy carries them. */
@@ -8851,11 +9233,7 @@ export class Daemon {
       ...(this.usesMicrosandbox(agent)
         ? { installSkills: (value: Agent, cwd: string) => this.reconcileMicrosandboxSkills(value, cwd) }
         : {}),
-      // The builtin image workflow rides the managed sources; installation without a skillsAgentId simply skips it.
-      managedSkills: async (value: Agent) => [
-        ...((await this.managedSkillCache?.resolve(value)) ?? []),
-        ...(await builtinSkillSources())
-      ],
+      managedSkills: async (value: Agent) => (await this.managedSkillCache?.resolve(value)) ?? [],
       skillsStateDir: join(this.root, 'skill-installs'),
       skillsAgentId: this.runtimeCatalog.entries[agent.runtime]?.skillsAgentId ?? null,
       resolveGitSkillRef: (entry: AgentSkillEntrySchema, value: Agent) => this.trackedGitSkillCommit(entry, value),
@@ -8905,14 +9283,25 @@ export class Daemon {
     return this.credentialProxy !== undefined && (this.providerSlots.get(agentId)?.size ?? 0) > 0
   }
 
-  /** A placed session's tunnels: the pod's two, `codehost` on its executor's host, srt or VM strategy and `provider` on host, for an agent the credential proxy serves them. */
+  /** `mcp-grant` for a known agent with a restricted MCP grant, which its pod's, VM's or executor's sessions reach the relay by (mcp-tool-permissions.md §7.2). */
+  private mcpGrantTunnelFor(agentId: string): TunnelName[] {
+    return this.agents.has(agentId) && this.credentialProxyMcpGrants(agentId) ? ['mcp-grant'] : []
+  }
+
+  /** Whether the proxy serves a restricted MCP grant of this agent. */
+  private credentialProxyMcpGrants(agentId: string): boolean {
+    return (this.credentialProxy?.proxy.mcpGrantTunnelRoutes(agentId).length ?? 0) > 0
+  }
+
+  /** A placed session's tunnels: the pod's two, `codehost` on its executor's host, srt or VM strategy, `provider` on host and `mcp-grant` on host or VM, for an agent the credential proxy serves them. */
   private tunnelsForPlaced(agentId: string, placed: PlacedSession | undefined): TunnelName[] {
     const helpers = this.tunnelsForAgent(agentId)
     if (helpers.length === 0 || !placed || !['host', 'srt', 'microsandbox'].includes(placed.strategy)) return helpers
     return [
       ...helpers,
       ...(this.credentialProxyCodeHosts(agentId) ? (['codehost'] as const) : []),
-      ...(placed.strategy === 'host' ? this.providerTunnelFor(agentId) : [])
+      ...(placed.strategy === 'host' ? this.providerTunnelFor(agentId) : []),
+      ...(placed.strategy === 'srt' ? [] : this.mcpGrantTunnelFor(agentId))
     ]
   }
 
@@ -8935,11 +9324,15 @@ export class Daemon {
       provider: (id) =>
         this.credentialProxy && this.credentialProxyProviders(id)
           ? this.credentialProxy.proxy.providerTunnelSocketFor(id)
+          : undefined,
+      mcpGrant: (id) =>
+        this.credentialProxy && this.credentialProxyMcpGrants(id)
+          ? this.credentialProxy.proxy.mcpGrantTunnelSocketFor(id)
           : undefined
     })
   }
 
-  /** What a `codehost` or `provider` listen carries: the agent's routes for it and the CA certificate alone, which the shim merges with its own machine's roots. */
+  /** What a proxy tunnel's listen carries: the agent's routes for it and the CA certificate alone, which the shim merges with its own machine's roots. */
   private tunnelListenOptions(agentId: string, tunnel: TunnelName): TunnelListenOptions | undefined {
     if (!this.credentialProxy) return undefined
     const proxy = this.credentialProxy.proxy
@@ -8948,7 +9341,9 @@ export class Daemon {
         ? proxy.tunnelRoutes(agentId)
         : tunnel === 'provider'
           ? proxy.providerTunnelRoutes(agentId)
-          : []
+          : tunnel === 'mcp-grant'
+            ? proxy.mcpGrantTunnelRoutes(agentId)
+            : []
     return routes.length > 0 ? { routes, ca: this.credentialProxy.ca.certPem } : undefined
   }
 
@@ -9112,19 +9507,23 @@ export class Daemon {
     const duty = this.duties.dutyForAgent(agent.id) ?? peer.localAuthority
     const daemonId = peer.localAuthority?.daemonId ?? this.cfg.daemonId
     const skillsAgentId = this.runtimeCatalog.entries[agent.runtime]?.skillsAgentId
-    const desiredSources = agent.skills.length + agent.managedSkills.length + dreamed.length
+    // The preset Git source's skills are served by readSkill (skill-over-mcp.md §6.2), so it is never installed.
+    const effectiveGitSkills = agent.skills.filter((entry) => !isMigratedBuiltinGitSkillSource(entry))
+    const desiredSources = effectiveGitSkills.length + agent.managedSkills.length + dreamed.length
     if (!workspaceIncarnation) {
       if (!client && desiredSources === 0) return
       throw new Error('cluster skill preparation authority is unavailable')
     }
     const prior = await this.store.clusterSkillLedger(agent.id, workspaceIncarnation)
     const priorLedger = prior?.ledger ?? peer.initialLedger
+    // Nothing to install and nothing to retire: no shim round trip (skill-over-mcp.md §6.4.2).
+    if (desiredSources === 0 && (priorLedger?.roots.length ?? 0) === 0) return priorLedger
     const supportRequired = clusterSkillSupportRequired({
-      configuredSources: agent.skills.length,
+      configuredSources: effectiveGitSkills.length,
       managedBindings: agent.managedSkills.length,
       acceptedDreamSources: dreamed.length,
-      // A builtin root alone never makes skill support mandatory.
-      priorRoots: priorLedger?.roots.filter((root) => !root.sourceId.startsWith(BUILTIN_SKILL_KEY_PREFIX)).length ?? 0
+      // A legacy builtin root alone never makes skill support mandatory.
+      priorRoots: priorLedger?.roots.filter((root) => !isLegacyBuiltinRoot(root)).length ?? 0
     })
     if (!client) {
       if (supportRequired) throw new Error('cluster runtime lacks skill installation support')
@@ -9144,33 +9543,18 @@ export class Daemon {
         })
       : []
     const acquireOptions = { agentId: agent.id, useGitCredential: this.workspaces.skillGitCredentialEnabled(agent) }
-    // Builtins join after the support gate: an optional helper must never make an otherwise usable runtime refuse to start.
-    const builtins = await builtinSkillSources()
-    const reconcile = (withBuiltins: boolean) => {
-      const sources = reserveBuiltinSkills([...managed, ...dreamed, ...(withBuiltins ? builtins : [])], (msg) =>
-        this.log.warn(msg)
-      )
-      return this.reconcileSandboxSkillSet(agent, peer, client, {
-        managed: sources.filter((source) => source.kind === 'managed'),
-        dreamed: sources.filter((source) => source.kind === 'dream'),
-        acquireOptions,
-        priorLedger,
-        duty,
-        daemonId,
-        workspaceIncarnation,
-        skillsAgentId,
-        shimGeneration
-      })
-    }
-    if (builtins.length === 0) return await reconcile(false)
-    try {
-      return await reconcile(true)
-    } catch (err) {
-      // A user-authored directory already holds the reserved name: keep it, start without the builtin.
-      if (!/ownership conflict/i.test((err as Error).message)) throw err
-      this.log.warn(`skills: builtin skill not installed for ${agent.id} (${(err as Error).message})`)
-      return await reconcile(false)
-    }
+    const sources = reserveBuiltinSkills([...managed, ...dreamed], (msg) => this.log.warn(msg))
+    return await this.reconcileSandboxSkillSet(agent, peer, client, {
+      managed: sources.filter((source) => source.kind === 'managed'),
+      dreamed: sources.filter((source) => source.kind === 'dream'),
+      acquireOptions,
+      priorLedger,
+      duty,
+      daemonId,
+      workspaceIncarnation,
+      skillsAgentId,
+      shimGeneration
+    })
   }
 
   /** One sandbox skill reconcile over a fixed source set. */
@@ -9345,7 +9729,9 @@ export class Daemon {
     agent: Agent,
     operation: () => Promise<T>,
     expectedWarmHost?: AcpHost,
-    allowAgentDrain = false
+    allowAgentDrain = false,
+    /** The isolated session this prepares, beside the agent's other such sessions; unset for work on the agent's own roots. */
+    ownSessionKey?: string
   ): Promise<T> {
     // SessionManager's abort fence intentionally cannot cancel filesystem/network
     // work already admitted here. Register every session preparation and eager
@@ -9354,27 +9740,20 @@ export class Daemon {
     // Rejections release the queue; a hung mutation keeps later generations and
     // destructive authority release fail-closed behind it.
     this.assertCurrentWorkspacePreparation(agent, expectedWarmHost, allowAgentDrain)
-    return this.enqueueAgentWorkspaceMutation(agent.id, () => {
+    const guarded = () => {
       // The host or agent authority may be superseded while this operation waits
       // behind an older preparation or file publication. Re-check at the exact
       // mutation boundary.
       this.assertCurrentWorkspacePreparation(agent, expectedWarmHost, allowAgentDrain)
       return operation()
-    })
+    }
+    return ownSessionKey !== undefined
+      ? this.workspacePreparations.shared(agent.id, ownSessionKey, guarded)
+      : this.workspacePreparations.exclusive(agent.id, guarded)
   }
 
   private enqueueAgentWorkspaceMutation<T>(agentId: string, operation: () => Promise<T>): Promise<T> {
-    const prior = this.workspacePreparationTails.get(agentId) ?? Promise.resolve()
-    const run = prior.then(operation)
-    const tail = run.then(
-      () => undefined,
-      () => undefined
-    )
-    this.workspacePreparationTails.set(agentId, tail)
-    void tail.then(() => {
-      if (this.workspacePreparationTails.get(agentId) === tail) this.workspacePreparationTails.delete(agentId)
-    })
-    return run
+    return this.workspacePreparations.exclusive(agentId, operation)
   }
 
   private prepareAgentWorkspace(
@@ -9388,8 +9767,20 @@ export class Daemon {
         agent,
         () => this.runAgentWorkspacePreparation(agent, request),
         expectedWarmHost,
-        allowAgentDrain
+        allowAgentDrain,
+        request?.isolation === 'session' && !this.clusterConversionDue(agent) ? request.sessionKey : undefined
       )
+    )
+  }
+
+  /** Whether a pool agent's next preparation replaces its checkout and retires its other session pods, which must run alone. */
+  private clusterConversionDue(agent: Agent): boolean {
+    if (!this.k8sPlane) return false
+    const { workspaces } = this
+    return workspaces.clusterConversionDue(
+      agent,
+      workspaces.readMaterialization(agent),
+      workspaces.materializationKey(agent)
     )
   }
 
@@ -9414,17 +9805,14 @@ export class Daemon {
             })
           }),
         undefined,
-        allowAgentDrain
+        allowAgentDrain,
+        sessionKey
       )
     )
   }
 
   private async waitForWorkspacePreparations(agentId: string): Promise<void> {
-    while (true) {
-      const tail = this.workspacePreparationTails.get(agentId)
-      if (!tail) return
-      await tail
-    }
+    await this.workspacePreparations.idle(agentId)
   }
 
   private async waitForWorkspaceDispatchFence(agentId: string): Promise<void> {
@@ -9561,17 +9949,17 @@ export class Daemon {
     return built.host
   }
 
-  // The auto mode rules of the repository checked out at `cwd`; an unreadable or malformed file grants nothing and never fails the session.
-  private async repositoryAutoModeRules(
+  // The Claude rules of the repository checked out at `cwd`; an unreadable or malformed file grants nothing and never fails the session.
+  private async repositoryClaudeRules(
     agent: LoadedAgent,
     hostKey: HostKey,
     cwd: string
-  ): Promise<ClaudeAutoModeRules | undefined> {
+  ): Promise<ClaudeRepositoryRules | undefined> {
     try {
       const git = this.workspaces.consoleWorkspaceGitRunner(agent.id, cwd, undefined, hostKeySessionKey(hostKey))
-      return git ? await repositoryAutoModeRules(git, agent.workspace.gitBranch) : undefined
+      return git ? await repositoryClaudeRules(git, agent.workspace.gitBranch) : undefined
     } catch (err) {
-      this.log.warn(`acp: agent "${agent.id}" got no repository auto mode rules: ${formatErr(err)}`)
+      this.log.warn(`acp: agent "${agent.id}" got no repository Claude rules: ${formatErr(err)}`)
       return undefined
     }
   }
@@ -9751,6 +10139,8 @@ export class Daemon {
       (srtShim !== undefined || !runInSandbox)
     // A host or srt session with a managed code-host credential holds a placeholder the credential proxy exchanges.
     const proxied = managedCredentials && (remoteSession ? remoteCodehost !== undefined : localProxyRoute)
+    // So does one with a restricted MCP grant, the relay reached through the same route (mcp-tool-permissions.md §7.2).
+    const mcpGrantRoute = localProxyRoute && !credentialless && this.mcpGrantRoutes(agent.id).length > 0
     const target = opts.modelCredential?.target ?? modelProviderTarget(agent, runtime)
     // A VM session or an executor's host session reaches it through its shim's provider listener, switched at spawn.
     const shimProviderRoute =
@@ -9783,6 +10173,22 @@ export class Daemon {
         : undefined
     // A VM (here or placed on an executor) or pool pod session gets the placeholder at spawn, only once its own shim reports a codehost listener.
     const hostedVm = remoteSession?.strategy === 'microsandbox'
+    // A pod, VM or executor host session reaches the relay through its shim's mcp-grant listener, switched at spawn once that shim serves one (§7.2, §8).
+    const mcpGrantShim =
+      this.credentialProxy !== undefined &&
+      !credentialless &&
+      !localProxyRoute &&
+      this.mcpGrantRoutes(agent.id).length > 0
+        ? mcpGrantShimOf({
+            strategy: opts.strategy,
+            k8s: this.k8sPlane !== undefined,
+            ...(remoteSession ? { placed: remoteSession } : {})
+          })
+        : undefined
+    const mcpGrantState: McpGrantHostRoute = {
+      refusal: mcpGrantShim && `${mcpGrantShim} has not reported its mcp-grant route`,
+      relays: mcpGrantRoute || mcpGrantShim ? this.mcpGrantRelays(agent.id) : []
+    }
     const guestCodehost =
       (remoteSession ? hostedVm : micro || this.k8sPlane !== undefined) &&
       this.credentialProxy !== undefined &&
@@ -9914,6 +10320,9 @@ export class Daemon {
           runtimeEnv
         )
       )
+    // A host session holding only an MCP grant placeholder reaches the loopback listener too.
+    else if (mcpGrantRoute && srtShim === undefined && this.credentialProxy)
+      Object.assign(env, this.credentialProxyRoute(this.credentialProxy, agent.id, 'host', env, runtimeEnv))
     // Every session in an srt environment the proxy intercepts trusts its CA, a placeholder or not, or its code-host requests would fail verification.
     else if (srtShim && this.credentialProxy && this.credentialProxyIntercepts(agent.id))
       Object.assign(env, this.sessionProxyTrust(this.credentialProxy.ca, env, runtimeEnv))
@@ -9948,6 +10357,7 @@ export class Daemon {
     if (launchFilesRoot !== undefined) configFileState = undefined
     // The variables a shim-routed launch swaps in for its real key once its shim serves a provider listener.
     const providerSpawn: Partial<ProviderSpawn> = {}
+    let mcpGrantSpawn: McpGrantSpawn | undefined
     let launchConfigFiles: { dir: string; files: SpawnFile[] } | undefined
     let cliStateDirs: string[] = []
     let cliStateFiles: SpawnFile[] = []
@@ -10101,6 +10511,16 @@ export class Daemon {
         const noProxy = this.credentialProxy.proxy.sessionNoProxy(agent.id, launch.env.NO_PROXY ?? launch.env.no_proxy)
         Object.assign(codehostSpawn.env, { NO_PROXY: noProxy, no_proxy: noProxy })
       }
+      if (
+        mcpGrantShim &&
+        this.credentialProxy &&
+        !mcpGrantShimRefusal({ strategy: opts.strategy, ...(remoteSession ? { placed: remoteSession } : {}) })
+      )
+        mcpGrantSpawn = {
+          noProxy: this.credentialProxy.proxy.sessionNoProxy(agent.id, launch.env.NO_PROXY ?? launch.env.no_proxy),
+          ...(hostedVm ? { guestTrust: true } : {}),
+          routed: (outcome) => (mcpGrantState.refusal = mcpGrantRouteRefusal(mcpGrantShim, outcome))
+        }
       // The grant is computed once per host and lives only in the child's argv; name it here so a
       // session that later fails a Git write can be matched against what its host was given.
       const reopened = launch.gitMetadataWriteRoots.length > 0 ? launch.gitMetadataWriteRoots.join(', ') : 'none'
@@ -10124,6 +10544,22 @@ export class Daemon {
     // Filled right after construction, so the terminal reap can prove the host that exited is
     // still the memoized one before evicting anything.
     const constructed: { host?: AcpHost } = {}
+    // Every launch with tool credentials is recorded, a routeless one too, so a grant added later finds the hosts to respawn.
+    if (credentialless) this.mcpGrantHostRoutes.delete(opts.hostKey)
+    else if (mcpGrantRoute) this.mcpGrantHostRoutes.set(opts.hostKey, { ...mcpGrantState, refusal: undefined })
+    else if (mcpGrantSpawn) this.mcpGrantHostRoutes.set(opts.hostKey, mcpGrantState)
+    else this.mcpGrantHostRoutes.set(opts.hostKey, { ...mcpGrantState, refusal: MCP_GRANT_NO_ROUTE })
+    // Reads the runtime's approvals of restricted MCP calls off ACP, unmasked, for the proxy to check (§7.3).
+    const gateRuntime = this.gateRuntimeOf(runtimeEntry?.aliasOf ?? agent.runtime, launchRuntime)
+    const approvalGate = new McpApprovalGate({
+      agentId,
+      runtime: gateRuntime,
+      records: this.mcpApprovals,
+      restricted: () =>
+        new Map([...this.restrictedMcpDefs(agentId)].map(([name, entry]) => [name, entry.toolDecisions])),
+      modeOf: (sid) => constructed.host?.sessionPermissionMode(sid),
+      log: this.log
+    })
     const planeLaunch: PlaneLaunch = {
       agent,
       hostKey: opts.hostKey,
@@ -10144,12 +10580,25 @@ export class Daemon {
         : {}),
       // A dream or research host works on content the repository's maintainers never vouched for, so it gets no repository rules.
       ...(agent.workspace.mode === 'git-repo' && !credentialless
-        ? { claudeAutoModeRules: (cwd: string) => this.repositoryAutoModeRules(agent, opts.hostKey, cwd) }
+        ? { claudeRepositoryRules: (cwd: string) => this.repositoryClaudeRules(agent, opts.hostKey, cwd) }
         : {}),
       // A plane runs the runtime in a sandbox pod or a VM; with none AcpHost falls back to its LocalDriver, which is what a self-hosted daemon wants.
       ...this.planeFor(planeLaunch)?.spawnFor(planeLaunch),
-      onUpdate,
-      onPermission: (sid, params) => this.permissions.onAcpPermission(opts.hostKey, sid, params),
+      onUpdate: (sid, update) => {
+        approvalGate.observe(sid, update)
+        onUpdate(sid, update)
+      },
+      onPermission: (sid, params) =>
+        approvalGate.permission(sid, params, (asked) => this.permissions.onAcpPermission(opts.hostKey, sid, asked)),
+      ...(gateRuntime === 'claude'
+        ? {
+            claudeMcpRules: (mode: string | undefined) =>
+              claudeMcpRules(
+                new Map([...this.restrictedMcpDefs(agentId)].map(([name, entry]) => [name, entry.toolDecisions])),
+                mode
+              )
+          }
+        : {}),
       ...(this.evalHooks.enabled
         ? {
             onPermissionEvent: (sid, params, event) =>
@@ -10178,6 +10627,7 @@ export class Daemon {
       clearDirs: [...(launchConfigFiles ? [launchConfigFiles.dir] : []), ...cliStateDirs],
       ...(codehostSpawn ? { codehost: codehostSpawn } : {}),
       ...(providerSpawn.env ? { provider: { env: providerSpawn.env } } : {}),
+      ...(mcpGrantSpawn ? { mcpGrant: mcpGrantSpawn } : {}),
       inheritProcessEnv: launch.inheritProcessEnv,
       runtimeId: runtimeEntry?.aliasOf ?? agent.runtime,
       isolateAccountApps: cfg.security.isolateAccountApps,
@@ -10385,6 +10835,10 @@ export class Daemon {
       KNOWLEDGE_RECORD_FEATURE,
       MEMORY_PERSON_LAYER_FEATURE,
       MEMORY_PLACE_CLEAR_FEATURE,
+      // Layers agent-scoped MCP definitions over its organization's (mcp-tool-permissions.md §7.1).
+      MCP_AGENT_DEFS_V1_FEATURE,
+      // Keeps `daemon`-custody grants from runtimes and checks approvals in the credential proxy (§7.2).
+      ...(this.mcpApprovalsActive() ? [MCP_TOOL_APPROVAL_V1_FEATURE] : []),
       ...(this.dreamOperationsAllowed() ? [ORGANIZATION_SUGGESTION_REVIEW_FEATURE] : []),
       SESSION_VISIBILITY_FEATURE,
       SLACK_SESSION_AUDIENCE_FEATURE,
@@ -10446,20 +10900,27 @@ export class Daemon {
       REPO_SELECTOR_V1_FEATURE,
       // computer-use.md §15.5: this daemon reads the `quota_exceeded` refusal of computer-pool/acquire. Static.
       COMPUTER_POOL_QUOTA_FEATURE,
+      // org-session-policy.md: this daemon reads the `session/admit/result` refusal variant. Static.
+      SESSION_ADMIT_REFUSAL_FEATURE,
+      // org-session-policy.md, History retention: this daemon reads each served org's retention. Static.
+      ORG_HISTORY_RETENTION_FEATURE,
+      // org-session-policy.md, Reclaim: this daemon deletes under the org windows when the install switch is on. Static.
+      ORG_HISTORY_RECLAIM_FEATURE,
       // What each platform module declares for itself (§7.4).
       ...this.platformModules.registrationFeatures()
     ]
   }
 
   private bootstrapUpgradeCapable(): boolean {
-    // A k8s daemon's version is its image, and self-installing would exit the pod for
-    // a version the cluster never asked for. Refuse on the mode, not on the absence of a
-    // supervisor marker or cli-entry pointer: a stale pointer on the root volume, or an
-    // inherited AGENTCONNECT_SUPERVISOR, would otherwise re-enable the whole path.
-    if (this.k8s) return false
-    return (
-      (this.opts.supervisor === 'cli' || this.opts.supervisor === 'service') && readCliEntry(this.root) !== undefined
-    )
+    return this.autoUpgradeBlocked() === undefined
+  }
+
+  /** Why this daemon cannot upgrade itself unattended; undefined when it can. */
+  private autoUpgradeBlocked(): AutoUpgradeBlocked | undefined {
+    // Refused on the mode, not the marker or pointer: an inherited AGENTCONNECT_SUPERVISOR or a stale cli-entry must not re-enable self-install in a pod.
+    if (this.k8s) return AUTO_UPGRADE_BLOCKED.imageManaged
+    if (this.opts.supervisor !== 'cli' && this.opts.supervisor !== 'service') return AUTO_UPGRADE_BLOCKED.noSupervisor
+    return readCliEntry(this.root, this.log) === undefined ? AUTO_UPGRADE_BLOCKED.cliNotFound : undefined
   }
 
   private selectedOrdinaryTurnHost(key: HostKey, host: AcpHost): SelectedTurnHost {
@@ -11457,7 +11918,7 @@ export class Daemon {
       inPlace && draft.cardThread
         ? sessionThreadUrlFor(
             { platform: parent.platform, channel: parent.channel, thread: draft.cardThread },
-            this.connForIntegration(integrationId)
+            this.linkConnForIntegration(integrationId)
           )
         : undefined
     const rootText = (by: { name: string | null }) => `**${sentence}**\n\nApproved by ${by.name ?? 'an approver'}.`
@@ -12055,7 +12516,9 @@ export class Daemon {
 
   private draftCardPort(integrationId: string): DraftCardPort | undefined {
     const conn = this.connByIntegration.get(integrationId)
-    return conn ? slackDraftCardPort(conn, integrationId) : undefined
+    if (conn) return slackDraftCardPort(conn, integrationId)
+    const mmConn = this.mattermostConnByIntegration.get(integrationId)
+    return mmConn ? mattermostDraftCardPort(mmConn, integrationId) : undefined
   }
 
   /** One daemon-authored report of a check or task into its place, through the coordinator's one path for them; true once admitted, at most once per `reportId`. */
@@ -12286,6 +12749,16 @@ export class Daemon {
     ]
     // The agent's own crons, with no approval, toward a CP that serves them; execution re-checks.
     tools = [...tools, ...agentCronToolsFor(this.agentCronsServed(), { thread })]
+    // Artifacts (artifacts.md §7), toward a CP that advertises them; execution re-checks.
+    tools = [
+      ...tools,
+      ...artifactToolsFor(
+        this.cpClient?.supportsArtifacts?.() === true,
+        { thread },
+        this.cpClient?.supportsArtifactShares?.() === true,
+        this.cpClient?.supportsArtifactDelete?.() === true
+      )
+    ]
     // §14.2 brokers: a host's tools ride with any repository the agent holds there, and the clamped lease still authorizes each call.
     for (const provider of this.codeHostBrokers.keys()) {
       if (this.holdsEffectRepository(agent, provider)) tools = [...tools, ...codeHostEffectToolsFor(provider)]
@@ -12729,9 +13202,10 @@ export class Daemon {
       null,
       LOOK_BACK_SCANNED_ROWS
     )
-    // The agent's own words, never a stop's audit row, which it writes under the agent's name too.
+    // The agent's own words: never a delivered input under its name (a report, a look back; they carry a recipient), nor a stop's audit row.
     const reply = page.rows.find(
-      (row) => row.kind === 'text' && row.sender === agentId && row.text.trim() && !row.text.startsWith('🛑')
+      (row) =>
+        row.kind === 'text' && row.sender === agentId && !row.recipient && row.text.trim() && !row.text.startsWith('🛑')
     )
     const person = look?.person && look.personAt !== undefined ? look.person : undefined
     const userId = person?.asker.userId
@@ -13594,6 +14068,8 @@ export class Daemon {
     generation: number
     cardId: string
     actor: { userId: string; name?: string }
+    agentId?: string
+    integrationId?: string
     srcIntegrationIds?: readonly string[]
   }): Promise<void> {
     const row = await this.store.capabilityCards.get(a.cardId).catch(() => undefined)
@@ -13602,6 +14078,8 @@ export class Daemon {
       requestId: row.requestId,
       optionId: capabilityDeclineOption(a.generation, a.cardId),
       actor: { userId: a.actor.userId, ...(a.actor.name ? { name: a.actor.name } : {}) },
+      ...(a.agentId !== undefined ? { agentId: a.agentId } : {}),
+      ...(a.integrationId !== undefined ? { integrationId: a.integrationId } : {}),
       ...(a.srcIntegrationIds ? { srcIntegrationIds: a.srcIntegrationIds } : {})
     })
   }
@@ -13609,7 +14087,7 @@ export class Daemon {
   /** A reply that declines a reply-only capability card (QQ's "1"), claimed before the message is routed (§4.4.2). */
   private async claimCapabilityReply(msg: NormalizedMessage, srcIntegrationIds?: readonly string[]): Promise<boolean> {
     const facet = this.turnSurfaces.exact(msg.platform)?.capabilityCards
-    if (facet?.declineControl !== 'reply' || !facet.claimReply || msg.replyTo === undefined) return false
+    if (!facet?.claimReply || msg.replyTo === undefined) return false
     if (!facet.claimReply(msg.text)) return false
     const row = (await this.store.capabilityCards.atMessage(msg.channel, msg.replyTo).catch(() => [])).find(
       (card) => card.platform === msg.platform && (!srcIntegrationIds || srcIntegrationIds.includes(card.integrationId))
@@ -14613,29 +15091,50 @@ export class Daemon {
     name: string,
     bytes: Buffer
   ): Promise<SaveAttachmentResult> {
+    const at = this.sessionFilesTarget(agentId, key, isolation)
+    if (!at.ok) return at
+    try {
+      return await saveAttachmentTo(at.target, name, bytes)
+    } catch (err) {
+      if (at.offDisk) return { ok: false, reason: 'sandboxed' }
+      return { ok: false, reason: 'write-failed', detail: err instanceof Error ? err.message : String(err) }
+    }
+  }
+
+  /** Where one session's files areas are written: the pod's or executor's channel there, a descriptor descent here. */
+  private sessionFilesTarget(
+    agentId: string,
+    key: string,
+    isolation: SessionRecord['workspaceIsolation']
+  ):
+    | { ok: true; target: SaveAttachmentTarget; offDisk: boolean }
+    | { ok: false; reason: 'no-workspace' | 'sandboxed' | 'write-failed'; detail?: string } {
     const agent = this.agents.get(agentId)
     if (!agent) return { ok: false, reason: 'no-workspace' }
     const location = this.workspaces.sessionFilesLocation(agent, key, isolation)
     const podFs = this.workspaces.offDiskFsFor(agentId, location.scope)
     if (podFs === 'unbound') return { ok: false, reason: 'sandboxed' }
+    if (podFs) {
+      const target = { kind: 'workspace-fs', fs: podFs, root: location.anchor, segments: location.segments } as const
+      return { ok: true, offDisk: true, target }
+    }
+    let root: string
     try {
-      const root = podFs ? location.anchor : realpathSync(location.anchor)
-      const target: SaveAttachmentTarget = podFs
-        ? { kind: 'workspace-fs', fs: podFs, root, segments: location.segments }
-        : process.platform === 'linux'
-          ? { kind: 'pinned', root, segments: location.segments }
-          : {
-              kind: 'workspace-fs',
-              fs: localWorkspaceFs,
-              root,
-              segments: location.segments,
-              canonicalDir: canonicalWorkspacePath
-            }
-      return await saveAttachmentTo(target, name, bytes)
+      root = realpathSync(location.anchor)
     } catch (err) {
-      if (podFs) return { ok: false, reason: 'sandboxed' }
       return { ok: false, reason: 'write-failed', detail: err instanceof Error ? err.message : String(err) }
     }
+    const target: SaveAttachmentTarget =
+      process.platform === 'linux'
+        ? { kind: 'pinned', root, segments: location.segments }
+        : {
+            kind: 'workspace-fs',
+            fs: localWorkspaceFs,
+            root,
+            segments: location.segments,
+            canonicalDir: canonicalWorkspacePath
+          }
+    return { ok: true, offDisk: false, target }
   }
 
   /** Fetch one console upload on the URL the control plane signed for it and save it in the session's uploads; the area for the agent's own download when it cannot. */
@@ -14697,65 +15196,31 @@ export class Daemon {
     return undefined
   }
 
-  /** Single-shot read of one session file under its area's fence: the pod's descent there, a link-free canonical area here. */
-  private async readSessionFile(
-    agentId: string,
-    file: { area: SessionFileArea; path: string; location: SessionFilesLocation },
-    cap: number
-  ): Promise<
-    | { ok: true; bytes: Buffer }
-    | { ok: false; reason: 'sandboxed' | 'not-found' | 'escape' | 'too-large'; detail?: string }
-  > {
-    const podFs = this.workspaces.offDiskFsFor(agentId, file.location.scope)
-    if (podFs === 'unbound') return { ok: false, reason: 'sandboxed' }
-    if (podFs) {
-      let resolved: string
-      try {
-        resolved = containedWorkspacePath(join(file.location.anchor, ...file.location.segments, file.area), file.path)
-      } catch (err) {
-        return { ok: false, reason: err instanceof WorkspaceViolationError ? 'escape' : 'not-found' }
-      }
-      let read: Awaited<ReturnType<typeof podFs.readFileBytes>> | 'channel-lost'
-      try {
-        read = await podFs.readFileBytes(resolved, cap)
-      } catch {
-        read = 'channel-lost'
-      }
-      if (read === 'channel-lost') return { ok: false, reason: 'sandboxed' }
-      if (!read) return { ok: false, reason: 'not-found' }
-      if ('tooLarge' in read)
-        return { ok: false, reason: 'too-large', detail: `${read.tooLarge} bytes > ${cap}-byte cap` }
-      return { ok: true, bytes: read.bytes }
-    }
-    let resolved: string | null
-    try {
-      resolved = await canonicalWorkspacePath(realSessionFilesPath(file.location, file.area), file.path)
-    } catch (err) {
-      return { ok: false, reason: err instanceof WorkspaceViolationError ? 'escape' : 'not-found' }
-    }
-    if (!resolved) return { ok: false, reason: 'not-found' }
-    try {
-      return { ok: true, bytes: await readRegularFile(resolved, cap) }
-    } catch (err) {
-      if (err instanceof RegularFileError && err.reason === 'too-large') {
-        return { ok: false, reason: 'too-large', detail: `${err.size} bytes > ${cap}-byte cap` }
-      }
-      return { ok: false, reason: 'not-found' }
-    }
-  }
-
-  /** Resolve + fence + single-shot read of a workspace-relative file for `shareFile` (agent-authored-attachments.md §4). */
-  private async readShareWorkspaceFile(
+  /** `shareFile`'s resolver and fence (agent-authored-attachments.md §4): a session file in its own area, else the checkout; on a pod the lexical fence plus the pod's descent, here a realpath-verified path. */
+  private async resolveSharePath(
     ctx: SessionContext,
-    rel: string,
-    cap: number
+    rel: string
   ): Promise<
-    | { ok: true; bytes: Buffer }
-    | { ok: false; reason: 'sandboxed' | 'not-found' | 'escape' | 'too-large'; detail?: string }
+    { ok: true; podFs?: WorkspaceFs; path: string } | { ok: false; reason: 'sandboxed' | 'not-found' | 'escape' }
   > {
+    const refusal = (err: unknown) =>
+      ({ ok: false, reason: err instanceof WorkspaceViolationError ? 'escape' : 'not-found' }) as const
     // A session file is read from its own area, the one fence root it may name (inbound-file-attachments.md §2.4).
     const file = await this.sessionFileOf(ctx, rel)
-    if (file) return await this.readSessionFile(ctx.agentId, file, cap)
+    if (file) {
+      const podFs = this.workspaces.offDiskFsFor(ctx.agentId, file.location.scope)
+      if (podFs === 'unbound') return { ok: false, reason: 'sandboxed' }
+      try {
+        if (podFs) {
+          const area = join(file.location.anchor, ...file.location.segments, file.area)
+          return { ok: true, podFs, path: containedWorkspacePath(area, file.path) }
+        }
+        const resolved = await canonicalWorkspacePath(realSessionFilesPath(file.location, file.area), file.path)
+        return resolved ? { ok: true, path: resolved } : { ok: false, reason: 'not-found' }
+      } catch (err) {
+        return refusal(err)
+      }
+    }
     const scope = createWorkspaceScope({
       workspaces: this.workspaces,
       agentOf: (id) => this.agents.get(id),
@@ -14771,21 +15236,34 @@ export class Daemon {
       (await scope.location(ctx.agentId, acpSessionId).catch(() => undefined)) ??
       (await scope.location(ctx.agentId).catch(() => undefined))
     if (!location) return { ok: false, reason: 'not-found' }
-
     // Pod arm (design §6), and an executor's: the daemon adds the lexical fence (with the `.git` rule); the shim's fd-anchored descent is the symlink guarantee.
     const podFs = this.workspaces.offDiskFsFor(ctx.agentId, { sessionKey: key })
-    if (podFs !== undefined) {
-      if (podFs === 'unbound') return { ok: false, reason: 'sandboxed' }
-      let resolved: string
-      try {
-        resolved = containedWorkspacePath(location.root, rel)
-      } catch (err) {
-        return { ok: false, reason: err instanceof WorkspaceViolationError ? 'escape' : 'not-found' }
-      }
+    if (podFs === 'unbound') return { ok: false, reason: 'sandboxed' }
+    try {
+      if (podFs) return { ok: true, podFs, path: containedWorkspacePath(location.root, rel) }
+      const resolved = await canonicalWorkspacePath(location.root, rel)
+      return resolved ? { ok: true, path: resolved } : { ok: false, reason: 'not-found' }
+    } catch (err) {
+      return refusal(err)
+    }
+  }
+
+  /** Resolve + fence + single-shot read of a workspace-relative file for `shareFile` (agent-authored-attachments.md §4). */
+  private async readShareWorkspaceFile(
+    ctx: SessionContext,
+    rel: string,
+    cap: number
+  ): Promise<
+    | { ok: true; bytes: Buffer }
+    | { ok: false; reason: 'sandboxed' | 'not-found' | 'escape' | 'too-large'; detail?: string }
+  > {
+    const at = await this.resolveSharePath(ctx, rel)
+    if (!at.ok) return at
+    if (at.podFs) {
       // Refusals come back undefined, so anything THROWN is the channel: "sandbox unreachable" invites a retry where "missing" would not.
-      let read: Awaited<ReturnType<typeof podFs.readFileBytes>> | 'channel-lost'
+      let read: Awaited<ReturnType<WorkspaceFs['readFileBytes']>> | 'channel-lost'
       try {
-        read = await podFs.readFileBytes(resolved, cap)
+        read = await at.podFs.readFileBytes(at.path, cap)
       } catch {
         read = 'channel-lost'
       }
@@ -14795,23 +15273,172 @@ export class Daemon {
         return { ok: false, reason: 'too-large', detail: `${read.tooLarge} bytes > ${cap}-byte cap` }
       return { ok: true, bytes: read.bytes }
     }
-
-    let resolved: string | null
-    try {
-      resolved = await canonicalWorkspacePath(location.root, rel)
-    } catch (err) {
-      return { ok: false, reason: err instanceof WorkspaceViolationError ? 'escape' : 'not-found' }
-    }
-    if (!resolved) return { ok: false, reason: 'not-found' }
     // Single-shot (§4) from one descriptor: the cwd is runtime-writable, so a FIFO or a swapped-in symlink is refused, not read.
     try {
-      return { ok: true, bytes: await readRegularFile(resolved, cap) }
+      return { ok: true, bytes: await readRegularFile(at.path, cap) }
     } catch (err) {
       if (err instanceof RegularFileError && err.reason === 'too-large') {
         return { ok: false, reason: 'too-large', detail: `${err.size} bytes > ${cap}-byte cap` }
       }
       return { ok: false, reason: 'not-found' }
     }
+  }
+
+  /** The publish tool's view of a share path (artifacts.md §5.3): the same fence, then a walk that never follows a link. */
+  private async artifactSource(ctx: SessionContext, rel: string): Promise<ArtifactSourceResult> {
+    const at = await this.resolveSharePath(ctx, rel)
+    if (!at.ok) return at
+    const below = (sub: string): string => (sub === '' ? at.path : join(at.path, ...sub.split('/')))
+    const { podFs } = at
+    if (podFs) {
+      return {
+        ok: true,
+        tree: {
+          stat: (sub) => podFs.stat(below(sub)),
+          readdir: (sub) => podFs.readdir(below(sub)),
+          read: (sub, max) => podFs.readFileBytes(below(sub), max)
+        }
+      }
+    }
+    return {
+      ok: true,
+      tree: {
+        stat: (sub) => localWorkspaceFs.stat(below(sub)),
+        readdir: (sub) => localWorkspaceFs.readdir(below(sub)),
+        // Each file is re-verified under the resolved root before its descriptor read, so a link swapped in after the walk is refused.
+        read: async (sub, max) => {
+          const resolved = await canonicalWorkspacePath(at.path, sub).catch(() => null)
+          if (!resolved) return undefined
+          try {
+            return { bytes: await readRegularFile(resolved, max) }
+          } catch (err) {
+            return err instanceof RegularFileError && err.reason === 'too-large' ? { tooLarge: err.size! } : undefined
+          }
+        }
+      }
+    }
+  }
+
+  /** The artifact tools' seams (artifacts.md §7): CP signing over this daemon's socket, the share fence, the session files write path. */
+  private artifactPort(): ArtifactPort {
+    const client = (): CpClient => {
+      if (!this.cpClient) throw new Error('the control plane is not connected')
+      return this.cpClient
+    }
+    return {
+      served: () => this.cpClient?.supportsArtifacts?.() === true,
+      sharesServed: () => this.cpClient?.supportsArtifactShares?.() === true,
+      linksServed: () => this.cpClient?.supportsArtifactLinks?.() === true,
+      deleteServed: () => this.cpClient?.supportsArtifactDelete?.() === true,
+      baseServed: () => this.cpClient?.supportsArtifactBase?.() === true,
+      forkServed: () => this.cpClient?.supportsArtifactFork?.() === true,
+      turn: (ctx) => this.artifactTurn(ctx),
+      begin: (req) => client().beginArtifactPublish(req, this.orgForAgent(req.agentId)),
+      complete: (req) => client().completeArtifactPublish(req, this.orgForAgent(req.agentId)),
+      fetch: (req) => client().fetchArtifact(req, this.orgForAgent(req.agentId)),
+      list: (req) => client().listArtifacts(req, this.orgForAgent(req.agentId)),
+      share: (req) => client().shareArtifact(req, this.orgForAgent(req.agentId)),
+      unshare: (req) => client().unshareArtifact(req, this.orgForAgent(req.agentId)),
+      delete: (req) => client().deleteArtifact(req, this.orgForAgent(req.agentId)),
+      network: () => this.transferNetwork(),
+      maxFileBytes: () => Math.min(ARTIFACT_MAX_BYTES, this.fileTransfer?.maxBytes ?? ARTIFACT_MAX_BYTES),
+      normalizePath: async (ctx, path) => {
+        const file = await this.sessionFileOf(ctx, path)
+        return file ? sessionFileName(file.area, file.path) : path
+      },
+      source: (ctx, path) => this.artifactSource(ctx, path),
+      recordCard: (ctx, text) => this.recordArtifactCard(ctx, text),
+      writeOutputs: async (ctx, dirName, fill) => {
+        const key = sessionKey(ctx.platform, ctx.channel, ctx.thread, ctx.agentId, ctx.transportScope)
+        const row = await this.store.getSession(key).catch(() => undefined)
+        const at = this.sessionFilesTarget(ctx.agentId, key, row?.workspaceIsolation)
+        if (!at.ok) return at
+        try {
+          return await replaceOutputsDir(at.target, dirName, fill)
+        } catch (err) {
+          if (err instanceof ArtifactToolError) throw err
+          if (at.offDisk) return { ok: false, reason: 'sandboxed' }
+          return { ok: false, reason: 'write-failed', detail: err instanceof Error ? err.message : String(err) }
+        }
+      },
+      put: (upload, bytes) =>
+        putObjectBytes({
+          bytes,
+          url: new URL(upload.url),
+          headers: upload.headers,
+          timeoutMs: ARTIFACT_TRANSFER_TIMEOUT_MS
+        }),
+      download: async (url, maxBytes) => {
+        const response = await fetch(url, {
+          redirect: 'error',
+          signal: AbortSignal.timeout(ARTIFACT_TRANSFER_TIMEOUT_MS)
+        })
+        if (!response.ok) {
+          await response.body?.cancel()
+          throw new Error(`HTTP ${response.status}`)
+        }
+        return await readBoundedBody(response, maxBytes, 'artifact file')
+      },
+      cards: new Set()
+    }
+  }
+
+  /** The session a tool call publishes from, its live turn's identity, and who started that turn (artifacts.md §6.1). */
+  private async artifactTurn(ctx: SessionContext): Promise<ArtifactTurn | undefined> {
+    const key = sessionKey(ctx.platform, ctx.channel, ctx.thread, ctx.agentId, ctx.transportScope)
+    const live = [...this.pending.values()].find((turn) => turn.plan.sessionKey === key)?.outwardSessionId
+    const sessionId = live ?? (await this.store.getSession(key).catch(() => undefined))?.sessionId ?? undefined
+    if (!sessionId) return undefined
+    const entry = this.activeGateEntries.get(key)
+    const initiator = entry ? await this.artifactInitiator(ctx, entry.msg) : undefined
+    return { sessionId, turn: entry?.msg.msgId ?? 'idle', ...(initiator ? { initiator } : {}) }
+  }
+
+  /** A schedule or hook by its id, else the person the turn reads for; a chat member only on a bot the CP knows. */
+  private async artifactInitiator(ctx: SessionContext, msg: NormalizedMessage): Promise<ArtifactInitiator | undefined> {
+    let candidate: unknown
+    if (msg.source === 'cron') {
+      const cronId = msg.cronRun?.cronId ?? msg.roomOfCron
+      candidate = cronId ? { kind: 'cron', cronId } : undefined
+    } else if (msg.source === 'hook') {
+      const hookId = msg.sessionTriggerId?.startsWith('hook:') ? msg.sessionTriggerId.slice('hook:'.length) : undefined
+      candidate = hookId ? { kind: 'hook', hookId } : undefined
+    } else {
+      const asker = (await this.readAskersFor(ctx).catch(() => NOBODY)).people[0]
+      candidate =
+        asker?.kind === 'console'
+          ? { kind: 'console', userId: asker.userId }
+          : asker
+            ? { kind: 'chat', integrationId: asker.integrationId, memberId: asker.userId }
+            : undefined
+    }
+    const parsed = ArtifactInitiator.safeParse(candidate)
+    return parsed.success ? parsed.data : undefined
+  }
+
+  /** The card's row (artifacts.md §11.1): a console turn commits it before emitting it, any other turn records it in the transcript and posts nothing. */
+  private async recordArtifactCard(ctx: SessionContext, text: string): Promise<{ notice?: string }> {
+    const turn = this.webchatShareTurn(ctx)
+    if (turn) {
+      const { notice } = await publishWebchatAgentRow({ store: this.store, log: this.log }, turn, text, {
+        tool: 'publishArtifact',
+        subject: 'artifact card'
+      })
+      return notice ? { notice } : {}
+    }
+    await this.store.appendTranscript({
+      channel: transcriptChannelKey(ctx.channel, ctx.transportScope),
+      thread: ctx.deliveryThread,
+      admission: {
+        agentId: ctx.agentId,
+        sessionKey: sessionKey(ctx.platform, ctx.channel, ctx.thread, ctx.agentId, ctx.transportScope)
+      },
+      ts: `local-${this.clock.now()}`,
+      sender: ctx.agentId,
+      kind: 'text',
+      text
+    })
+    return {}
   }
 
   /** The trusted coordinates a console-owned turn or a delegated task's page shares into; undefined for an IM
@@ -14939,6 +15566,35 @@ export class Daemon {
     return active !== undefined && !active.cancelledReason
   }
 
+  /** The MCP bridge's gate: {@link toolTurnRunnable}, recording a refused call when no turn is running so the wake can say so. */
+  private async toolCallRunnable(
+    ctx: { agentId: string; platform: string; channel: string; thread: string; transportScope?: string },
+    name?: string
+  ): Promise<boolean> {
+    if (this.toolTurnRunnable(ctx)) return true
+    if (name && !this.paused(ctx.agentId)) await this.noteDrainRefusal(ctx, name)
+    return false
+  }
+
+  /** Resolve a bridge call's session to its ACP session, then {@link recordDrainRefusal}. */
+  private async noteDrainRefusal(
+    ctx: { agentId: string; platform: string; channel: string; thread: string; transportScope?: string },
+    name: string
+  ): Promise<void> {
+    const rec = await this.store.getSession(
+      sessionKey(ctx.platform, ctx.channel, ctx.thread, ctx.agentId, ctx.transportScope)
+    )
+    if (rec?.acpSessionId) this.recordDrainRefusal(this.sessionOwnerKey(rec.agentId, rec.key), rec.acpSessionId, name)
+  }
+
+  /** Record a call refused inside a runtime-initiated cycle (`running` with no Pending), per §5 of background-task-aware-reclaim.md. */
+  private recordDrainRefusal(owner: HostKey, acpSessionId: string, name: string): void {
+    const lease = this.sdkLease.get(sdkLeaseKey(owner, acpSessionId))
+    if (lease?.sdkState !== 'running' || this.pending.has(pendingTurnKey(owner, acpSessionId))) return
+    const refused = (lease.drainRefusedTools ??= [])
+    if (!refused.includes(name) && refused.length < MAX_DRAIN_REFUSED_TOOLS) refused.push(name)
+  }
+
   /** The footer identity for a platform session tool that publishes agent-authored text
    *  (Linear's `createIssueComment`): the same facts the turn's response footer carries, read
    *  from the trusted session context. Undefined when the agent's footer chrome is off. */
@@ -14988,6 +15644,13 @@ export class Daemon {
     if (!this.dreamOperationsAllowed()) throw new DreamStateError(DREAM_MODEL_READABLE_CREDENTIALS_REASON)
     const agent = this.agents.get(agentId)
     if (!agent) throw new Error(`unknown agent ${agentId}`)
+    // Admitted once, under the outward id its execution row and milestones carry, before any credential or host exists.
+    const admission = await this.admitNewSession(agentId, dreamExecutionKey(agentId, context.dreamId), 'memory-dream')
+    if (!admission.admitted) {
+      // Background maintenance loses nothing by waiting for its next run, so a refusal skips this one (memory-dreaming.md).
+      this.log.info(`dream ${context.dreamId} for agent ${agentId} skipped: session admission ${admission.reason}`)
+      throw new SessionAdmissionRefusedError(admission)
+    }
     // Credential isolation (task #36 A2): the dream runs on its OWN dedicated,
     // one-off host — NOT the agent's warm host — sandboxed whenever the agent
     // runs sandboxed so the attacker-controlled transcript is confined from
@@ -15360,8 +16023,9 @@ export class Daemon {
             cachedWriteTokens: result.usage.cachedWriteTokens ?? undefined
           }
           await this.store.setTokenUsage(executionKey, counts)
-          if (this.isCodexRuntime(agentId) && !collector.runtimeCostReported) {
-            const estimate = estimateOpenAiTurnCost(model, counts)
+          const costFallback = this.perPromptCostFallback(agentId)
+          if (costFallback && !collector.runtimeCostReported) {
+            const estimate = costFallback(model, counts)
             if (estimate.ok) await this.store.addCost(executionKey, estimate.amount, estimate.currency)
           }
         }
@@ -15613,6 +16277,20 @@ export class Daemon {
     return this.dreamOperationsAllowed() ? dreamingPolicyOf(agent) : undefined
   }
 
+  /** The public-price estimator for a runtime whose PromptResponse usage is one prompt's delta. */
+  private perPromptCostFallback(
+    agentId: string,
+    sessionKey?: string
+  ): ((model: string | undefined, usage: OpenAiTurnUsage) => PublicCostEstimate) | undefined {
+    if (this.isCodexRuntime(agentId, sessionKey)) return estimateOpenAiTurnCost
+    const agent = this.sessionAgent(agentId, sessionKey)
+    const runtime = agent ? this.runtimes[agent.runtime] : undefined
+    if (agent?.runtime === 'antigravity-acp' || (runtime && isAntigravityRuntimeDef(runtime))) {
+      return (model, usage) => estimateGeminiTurnCost(model, usage)
+    }
+    return undefined
+  }
+
   /** Whether this agent is backed by Codex ACP. Registry ids are canonical, while
    *  command/args matching keeps user-defined runtime aliases working. */
   private isCodexRuntime(agentId: string, sessionKey?: string): boolean {
@@ -15656,7 +16334,40 @@ export class Daemon {
    *  says the SENDING APP belongs to AgentConnect — it does not identify WHICH agent
    *  authored the message, which is why {@link verifyAgentAuthor} needs the metadata
    *  claim as well. */
+  private readonly mattermostResponses = new MattermostResponseRouting({
+    agents: () => this.agents.values(),
+    agent: (agentId) => this.agents.get(agentId),
+    connections: () => this.mattermostConnByIntegration.values(),
+    connFor: (integrationId) => this.mattermostConnByIntegration.get(integrationId),
+    liveBotUserId: (integrationId) => this.botUserIds[integrationId],
+    agentPostIdentity: (agentId) => this.agentPostIdentity(agentId),
+    orgForAgent: (agentId) => this.cpCollab.orgForAgent(agentId),
+    mentionDirectory: (orgId, platform, channel) => this.cpCollab.mentionDirectory(orgId, platform, channel),
+    debug: (message) => this.log.debug(message)
+  })
+
+  /** Platforms that recognize their own bots by bot user rather than by app id, each with how it does so. */
+  private readonly botAuthorship = new Map<
+    string,
+    { authorIsBotUser: boolean; isLocalBot(senderId: string, appId?: string): boolean }
+  >([[MATTERMOST_PLATFORM, this.mattermostResponses]])
+
   private isManagedAgentBotIdentity(platform: string, channel: string, senderId: string, appId?: string): boolean {
+    const ownBots = this.botAuthorship.get(platform)
+    if (ownBots) {
+      if (ownBots.isLocalBot(senderId, appId)) return true
+      const seenOrgs = new Set<string>()
+      for (const agent of this.agents.values()) {
+        const orgId = this.cpCollab.orgForAgent(agent.id)
+        if (!orgId || seenOrgs.has(orgId)) continue
+        seenOrgs.add(orgId)
+        for (const agentId of this.cpCollab.agentsForBotUser(orgId, platform, senderId)) {
+          const placement = this.cpCollab.resolve(orgId, platform, channel, agentId)
+          if (placement && (!appId || !placement.botAppId || placement.botAppId === appId)) return true
+        }
+      }
+      return false
+    }
     const localIdentity = [...this.connByIntegration.values()].some(
       (conn) => (!!conn.botUserId && senderId === conn.botUserId) || (!!conn.botId && senderId === conn.botId)
     )
@@ -15733,6 +16444,9 @@ export class Daemon {
     // could author messages as any of its co-tenants.
     const placement = this.cpCollab.resolve(orgId, msg.platform, msg.channel, claim.authorAgentId)
     if (!placement) return null
+    if (this.botAuthorship.get(msg.platform)?.authorIsBotUser && placement.botUserId !== msg.sender.id) {
+      return null
+    }
     if (msg.sender.appId !== undefined && placement.botAppId !== undefined && placement.botAppId !== msg.sender.appId) {
       return null
     }
@@ -16308,7 +17022,9 @@ export class Daemon {
         continue
       }
       next.admissionWait = undefined
-      if (next.deferObservedInbound) await this.admitInbound(next.msg, next.agentId)
+      // Only the head goes through the session's ingest, so each folded message's row gets its prompt and facts here.
+      if (next.deferObservedInbound || (next.msg.turnBody && originKindOf(next.msg.platform) === 'chat'))
+        await this.admitInbound(next.msg, next.agentId, { withBody: true })
       batch.push(next)
       // Before the model sees it, so every read and write of the turn is judged by every sender.
       this.noteFoldedMessage(key, next)
@@ -16679,7 +17395,7 @@ export class Daemon {
     const owner = await this.store.getSession(row.parentSessionKey)
     const link = sessionThreadUrlFor(
       { platform: msg.platform, channel: msg.channel, thread: msg.channel },
-      integrationId === undefined ? undefined : this.connForIntegration(integrationId)
+      integrationId === undefined ? undefined : this.linkConnForIntegration(integrationId)
     )
     const report = roomRunReport(ended, row.title, output, row.summary, link)
     const room = (await this.store.assistantSubsessions.threadsOf(agentId, key)).find(
@@ -16743,7 +17459,7 @@ export class Daemon {
   /** auto-session-mode.md §4.4: 🤔 on a message while a coordinator turn decides it, taken back after its placement settles. */
   private showTriaging(agentId: string, message: DeliveredMessage): () => void {
     const conn: Partial<ContractConnection> | undefined =
-      message.integrationId === undefined ? undefined : this.replyConnFor(agentId, message.integrationId)
+      message.integrationId === undefined ? undefined : this.anyConnForIntegration(message.integrationId)
     const at = nativeMessageCoordinates(message.msg)
     const react = conn?.react
     if (!conn || !react || !at) return () => {}
@@ -16931,6 +17647,27 @@ export class Daemon {
     )
   }
 
+  // Bot senders already reported, by integration, conversation, sender and name, so a renamed bot reports again.
+  private readonly botSendersReported = new Set<string>()
+
+  /** Tell the CP another bot posted here, once per name, so the console can name a blocked or blockable sender. */
+  private reportBotSender(msg: NormalizedMessage, srcIntegrationIds?: readonly string[]): void {
+    // One connection is one bot, so its first integration speaks for it.
+    const integrationId = srcIntegrationIds?.[0]
+    if (!integrationId || msg.source !== 'user') return
+    const { id, name, avatarUrl } = msg.sender
+    const latch = `${integrationId}:${msg.channel}:${id}:${name ?? ''}`
+    if (this.botSendersReported.has(latch)) return
+    const sent = this.cpClient?.emitIntegrationBotSender({
+      integrationId,
+      channel: msg.channel,
+      sender: { id, ...(name ? { name } : {}), ...(avatarUrl ? { avatarUrl } : {}) }
+    })
+    if (!sent) return
+    if (this.botSendersReported.size >= 5000) this.botSendersReported.clear()
+    this.botSendersReported.add(latch)
+  }
+
   /**
    * The full platform ingress ladder — suppression, per-connection dedup, thread
    * canonicalization, command interception, trigger routing, gating — returning
@@ -16943,6 +17680,7 @@ export class Daemon {
     srcIntegrationIds?: string[]
   ): Promise<{ kind: 'rejected'; reason: DeliveryRejectionReason } | { kind: 'dispatched'; handle: DeliveryHandle }> {
     const agentAuthored = this.isAgentBotMessage(msg)
+    if (msg.sender.isBot && !agentAuthored) this.reportBotSender(msg, srcIntegrationIds)
     await this.observedChannelsSync.clearRetractionOnTraffic(msg, srcIntegrationIds)
     msg.transportScope ??= this.transportScopeForIntegrationIds(srcIntegrationIds)
     const ingressConnection = srcIntegrationIds?.map((id) => this.anyConnForIntegration(id)).find(Boolean)
@@ -17081,9 +17819,12 @@ export class Daemon {
     // owner. In a real multi-agent thread `threadOwner` intentionally returns null; the
     // joined agents (and every newly mentioned or channel-auto agent) still hear the
     // message as separate deliveries with target-specific trigger/mute handling.
-    const peerOutcomes = msg.sender.isBot
-      ? []
-      : await this.fanOutToThreadPeers(msg, routingRules, result?.agentId, undefined, record)
+    // Another bot's unaddressed post reaches a thread's participants and the channel's Any-message agents where the platform admits bot senders; one that mentions anyone reaches the named agent alone.
+    const botFanOut = manifestFor(msg.platform).botSenderRouting && msg.mentionedBots.length === 0
+    const peerOutcomes =
+      msg.sender.isBot && !botFanOut
+        ? []
+        : await this.fanOutToThreadPeers(msg, routingRules, result?.agentId, undefined, record)
     const dispatchedPeer = peerOutcomes.find((outcome) => outcome.kind === 'dispatched')
     if (!result) {
       if (dispatchedPeer) return dispatchedPeer
@@ -18018,6 +18759,7 @@ export class Daemon {
     msTeamsPlatformModule(this.relayIngressHost((integrationId) => this.msTeamsConnByIntegration.get(integrationId))),
     weChatPlatformModule,
     weComPlatformModule,
+    mattermostPlatformModule,
     emailPlatformModule({
       connection: (integrationId) => this.emailConnByIntegration.get(integrationId),
       members: this.emailMembers,
@@ -18303,8 +19045,8 @@ export class Daemon {
 
   /** A relayed click on a platform module's approval or question card: re-check the agent and integration, then core re-derives the answer; a refusal only the clicker hears rides the ack. */
   private async handleRelayCardClick(msg: RdMsgPlatformAction, cards: RelayCardClicks): Promise<RdAck> {
-    const click = cards.decode(msg)
-    if (!click) return { msgId: msg.msgId, accepted: false, reason: 'unsupported_action' }
+    const decoded = cards.decode(msg)
+    if (!decoded) return { msgId: msg.msgId, accepted: false, reason: 'unsupported_action' }
     const agent = this.agents.get(msg.agentId)
     if (!agent) {
       this.log.warn(`relay: ${msg.platformId} card click for unknown agent ${msg.agentId} — dropping`)
@@ -18314,12 +19056,18 @@ export class Daemon {
       this.log.warn(`relay: ${msg.platformId} card click for unknown integration ${msg.integrationId} — dropping`)
       return { msgId: msg.msgId, accepted: false, reason: 'not_found' }
     }
-    const told = await this.answerCardClick(click)
+    let click = decoded
+    if (cards.verifyActor) click = await cards.verifyActor(decoded, msg, this.anyConnForIntegration(msg.integrationId))
+    const told = await this.answerCardClick(click, msg.agentId, msg.integrationId)
     return { msgId: msg.msgId, accepted: true, ...(told ? { response: cards.response(told) } : {}) }
   }
 
   /** Hand one decoded card click to the permission coordinator; what only the clicker is told, when the card's surface cannot tell them itself. */
-  private async answerCardClick(click: ChatCardClick): Promise<string | undefined> {
+  private async answerCardClick(
+    click: ChatCardClick,
+    agentId: string,
+    integrationId: string
+  ): Promise<string | undefined> {
     const { answer } = click
     const actor = click.actor ? { actor: click.actor } : {}
     const ts = click.ts !== undefined ? { ts: click.ts } : {}
@@ -18332,6 +19080,46 @@ export class Daemon {
       })
     if (answer.kind === 'submit')
       return await this.permissions.submitElicitEditor({ requestId: answer.requestId, values: answer.values, ...actor })
+    if (answer.kind === 'draft') {
+      await this.drafts
+        .handleChoice({
+          requestId: answer.draftId,
+          optionId: answer.optionId,
+          agentId,
+          integrationId,
+          ...actor
+        })
+        .catch(() => false)
+      return undefined
+    }
+    if (answer.kind === 'capabilityDecline') {
+      if (!click.actor) return undefined
+      const conn = this.anyConnForIntegration(integrationId)
+      const srcIntegrationIds = conn ? this.srcIntegrationIds(conn) : [integrationId]
+      const run = () =>
+        this.declineCapabilityCard({
+          generation: answer.generation,
+          cardId: answer.cardId,
+          actor: click.actor!,
+          agentId,
+          integrationId,
+          srcIntegrationIds
+        })
+      if (!conn) {
+        await run().catch(() => {})
+        return undefined
+      }
+      const told = await withCapabilityClick(
+        conn,
+        click.actor.userId,
+        {
+          ...(click.actor.name ? { name: click.actor.name } : {}),
+          ...(click.actor.isBot !== undefined ? { isBot: click.actor.isBot } : {})
+        },
+        run
+      ).catch(() => [] as string[])
+      return told.at(-1)
+    }
     return await this.permissions.handleElicitCardTap({
       requestId: answer.requestId,
       token: answer.token,
@@ -18846,6 +19634,9 @@ export class Daemon {
     // RELAY-MINTED trusted caller, so it cannot alias any existing platform session, and every
     // wake from that caller collapses onto the one pairwise session.
     const sessionChannel = coordsVerdict.verdict === 'synthetic' ? coordsVerdict.channel : channel
+    // session-visibility.md §4.2: a wake a visible channel post preceded binds where that post landed, as a local paired wake does.
+    if (msg.transcriptTs !== undefined && !msg.transcriptTs.startsWith('local-') && sessionChannel === channel)
+      callMeta.platformOrigin = true
 
     const resolved = this.resolveCpAgent(msg.toAgentId)
     const integrationId = msg.integrationId ?? resolved?.integrationId
@@ -18904,10 +19695,12 @@ export class Daemon {
       ...this.collab.sessionInput(callMeta, msg.text, { visiblePost: msg.transcriptTs !== undefined }),
       mentionedBots: resolved?.botUserId ? [resolved.botUserId] : [],
       isDm: false,
-      // A `toAgent`+`channel` wake was preceded by a visible post the SOURCE daemon made; carry
-      // its real ts so this turn's transcript row collapses onto the post we fetch from the
-      // shared thread (`conversations.replies`) instead of duplicating at the delivery id.
-      ...(msg.transcriptTs !== undefined ? { transcriptTs: msg.transcriptTs } : {})
+      // A `toAgent`+`channel` wake follows the source daemon's visible post, whose ts this turn's transcript row collapses onto.
+      ...(msg.transcriptTs !== undefined ? { transcriptTs: msg.transcriptTs } : {}),
+      // A minted chat coordinate became the caller's pairwise key, which no platform conversation answers to.
+      ...(coordsVerdict.verdict === 'synthetic' && coordsVerdict.headless
+        ? { headless: true, syntheticChannel: true }
+        : {})
     }
 
     // §9.3: an id already recorded for another session is that message's, so this delivery is refused.
@@ -19791,7 +20584,10 @@ export class Daemon {
         ...(msg.platformTimeMs ? { eventTimeUs: msg.platformTimeMs * 1000 } : {}),
         // The closing edit of a streamed reply shares its post's coordinates, so it refreshes that
         // row to the completed text instead of being ignored as a duplicate.
-        ...(msg.ingressEventTag === SLACK_RESPONSE_FINAL_EVENT_TAG ? { authoritative: true } : {}),
+        ...(msg.ingressEventTag === SLACK_RESPONSE_FINAL_EVENT_TAG ||
+        msg.ingressEventTag === MATTERMOST_RESPONSE_FINAL_EVENT_TAG
+          ? { authoritative: true }
+          : {}),
         kind: 'text',
         text: mention ? `${msg.text}\n${mention}`.trim() : msg.text,
         // Deliberately BODYLESS: the body is first-wins, and the authoritative ingest — which runs
@@ -19874,7 +20670,11 @@ export class Daemon {
 
   /** Step 6 (message-intake.md §5): the step-1 row plus THIS agent's admission at its own session
    *  coordinate — an idempotent upgrade, since the row dedups and the admission is INSERT OR IGNORE. */
-  private async admitInbound(msg: NormalizedMessage, agentId: string): Promise<void> {
+  private async admitInbound(
+    msg: NormalizedMessage,
+    agentId: string,
+    opts: { withBody?: boolean } = {}
+  ): Promise<void> {
     const { thread, ts } = transcriptCoords(msg)
     const mention = attachmentMention(msg.attachments)
     await this.threadContext.observeInbound({
@@ -19892,10 +20692,14 @@ export class Daemon {
       recipient: agentId,
       ...(msg.transcriptPostId ? { postId: msg.transcriptPostId } : {}),
       ...(msg.platformTimeMs ? { eventTimeUs: msg.platformTimeMs * 1000 } : {}),
-      ...(msg.ingressEventTag === SLACK_RESPONSE_FINAL_EVENT_TAG ? { authoritative: true } : {}),
+      ...(msg.ingressEventTag === SLACK_RESPONSE_FINAL_EVENT_TAG ||
+      msg.ingressEventTag === MATTERMOST_RESPONSE_FINAL_EVENT_TAG
+        ? { authoritative: true }
+        : {}),
       kind: 'text',
       text: mention ? `${msg.text}\n${mention}`.trim() : msg.text,
-      // Bodyless for the same reason as step 1: the authoritative ingest persists the prompt.
+      // Bodyless unless asked, as step 1: the authoritative ingest persists the prompt, which a coordinator batch's members never reach.
+      ...(opts.withBody && msg.turnBody ? { body: JSON.stringify(msg.turnBody) } : {}),
       ...(msg.quoted?.text ? { quoted: msg.quoted } : {}),
       ...(this.isTrustedAgentBotPost(msg) ? { trustedAgentBot: true } : {})
     })
@@ -20566,10 +21370,7 @@ export class Daemon {
   }
 
   /** Resolve a CP agentId (== local agent.id) to its integration; null if unservable. */
-  private resolveCpAgent(
-    agentId: string,
-    platform?: string
-  ): { integrationId: string; botUserId: string; platform: string; mutedChannels: string[] } | null {
+  private resolveCpAgent(agentId: string, platform?: string): ReturnType<typeof resolveAgentIntegration> {
     return resolveAgentIntegration(this.agents.get(agentId), this.botUserIds, platform)
   }
 
@@ -20593,6 +21394,7 @@ export class Daemon {
       store: () => this.store,
       agents: () => this.agents,
       pending: () => this.pending,
+      noteRefusedWithoutTurn: (owner, sessionId, tool) => this.recordDrainRefusal(owner, sessionId, tool),
       evalHooks: () => this.evalHooks,
       memoryExtraction: (turnKey) => {
         const collector = this.memoryExtractionCollectors.get(turnKey)
@@ -20994,7 +21796,10 @@ export class Daemon {
   ): Promise<void> {
     // Unwrap ACP error data so quota and authentication failures retain their actionable cause.
     const reason = this.maskAgentSecrets(ctx.agentId, turnFailureReason(err))
-    const notice = `⚠️ Agent failed to respond: ${reason}`
+    // A refused new session or organization is not the agent failing: its notice is the refusal alone.
+    const admissionRefused = err instanceof SessionAdmissionRefusedError
+    const plainNotice =
+      admissionRefused || parseOrgRefusal(reason) ? `⚠️ ${reason}` : `⚠️ Agent failed to respond: ${reason}`
     if (ctx.webchat) {
       ctx.webchat.doneSent = true
       ctx.webchat.sink.done({
@@ -21004,12 +21809,14 @@ export class Daemon {
       })
       // A task with no browser turn needs a durable post; its stream sink has no listener.
       if (ctx.webchat.initiator === 'agent' && !ctx.webchat.continuation)
-        await this.postWebchatAgentMessage(ctx.agentId, ctx.message, notice).catch((postError: unknown) =>
+        // The console reads the tag itself and offers its own next steps, so webchat keeps the plain notice.
+        await this.postWebchatAgentMessage(ctx.agentId, ctx.message, plainNotice).catch((postError: unknown) =>
           this.log.warn(`webchat: failure notice failed: ${formatErr(postError)}`)
         )
       // A continuation turn also surfaces the failure on the origin platform (§5.2).
       if (!ctx.webchat.continuation) return
     }
+    const notice = admissionRefused ? plainNotice : this.turnFailureNotice(ctx.agentId, ctx.agentName, reason)
     // A showing acknowledgement becomes the notice, so it is not posted a second time.
     const replaced = (await ctx.acknowledgement?.replace(notice).catch(() => false)) === true
     if (ctx.replyConn) {
@@ -21026,7 +21833,14 @@ export class Daemon {
     // A platform with no free-text reply transport surfaces the failure through its own sink.
     if (!replaced)
       await this.platformFailureSinks
-        .get(ctx.platform)?.({ reason, integrationId: ctx.integrationId, thread: ctx.thread, channel: ctx.channel })
+        .get(ctx.platform)?.({
+          reason,
+          notice,
+          outOfCredits: outOfCredits(reason, this.modelSessions.enabled),
+          integrationId: ctx.integrationId,
+          thread: ctx.thread,
+          channel: ctx.channel
+        })
         .catch((err2: unknown) => this.log.warn(`${ctx.platform}: failure notice failed: ${formatErr(err2)}`))
     // Direct posts bypass the recorded apply path, so persist the notice for console readers too.
     if (ctx.statusThread) {
@@ -21066,12 +21880,21 @@ export class Daemon {
     ['msteams', (id) => (id ? this.msTeamsConnByIntegration.get(id) : undefined)],
     ['wechat', (id) => (id ? this.weChatConnByIntegration.get(id) : undefined)],
     ['wecom', (id) => (id ? this.weComConnByIntegration.get(id) : undefined)],
+    ['mattermost', (id) => (id ? this.mattermostConnByIntegration.get(id) : undefined)],
     ['email', (id) => (id ? this.emailConnByIntegration.get(id) : undefined)]
   ])
 
   private readonly platformFailureSinks = new Map<
     string,
-    (ctx: { reason: string; integrationId?: string; thread?: string; channel: string }) => Promise<void>
+    (ctx: {
+      reason: string
+      /** The chat notice core built for `reason`; a refusal's carries its next steps. */
+      notice: string
+      outOfCredits: boolean
+      integrationId?: string
+      thread?: string
+      channel: string
+    }) => Promise<void>
   >([
     [
       'linear',
@@ -21083,7 +21906,10 @@ export class Daemon {
         if (!conn || !session) return
         // `error`, not `response`: it is what drives the Linear session to `error` rather than
         // leaving it active, and it is the same row the warm converger would have emitted.
-        await conn.postActivity(session, { type: 'error', body: linearFailureBody(ctx.reason) })
+        await conn.postActivity(session, {
+          type: 'error',
+          body: linearFailureBody(ctx.outOfCredits ? ctx.notice : ctx.reason)
+        })
       }
     ],
     [
@@ -21093,7 +21919,7 @@ export class Daemon {
         if (!conn) return
         // A DM's thread coordinate is the Space itself, and a DM create carries no thread option (§5).
         const thread = ctx.thread && ctx.thread !== ctx.channel ? ctx.thread : undefined
-        await conn.postChrome(ctx.channel, thread, `⚠️ Agent failed to respond: ${ctx.reason}`)
+        await conn.postChrome(ctx.channel, thread, ctx.notice)
       }
     ],
     [
@@ -21101,21 +21927,30 @@ export class Daemon {
       async (ctx) => {
         const conn = ctx.integrationId ? this.msTeamsConnByIntegration.get(ctx.integrationId) : undefined
         const target = conn?.targetFor(ctx.channel, ctx.thread)
-        if (conn && target) await conn.postText(target, `⚠️ Agent failed to respond: ${ctx.reason}`)
+        if (conn && target) await conn.postText(target, ctx.notice)
       }
     ],
     [
       'wechat',
       async (ctx) => {
         const conn = ctx.integrationId ? this.weChatConnByIntegration.get(ctx.integrationId) : undefined
-        if (conn) await conn.sendText(ctx.channel, `⚠️ Agent failed to respond: ${ctx.reason}`)
+        if (conn) await conn.sendText(ctx.channel, ctx.notice)
       }
     ],
     [
       'wecom',
       async (ctx) => {
         const conn = ctx.integrationId ? this.weComConnByIntegration.get(ctx.integrationId) : undefined
-        if (conn) await conn.sendText(ctx.channel, `⚠️ Agent failed to respond: ${ctx.reason}`)
+        if (conn) await conn.sendText(ctx.channel, ctx.notice)
+      }
+    ],
+    [
+      'mattermost',
+      async (ctx) => {
+        const conn = ctx.integrationId ? this.mattermostConnByIntegration.get(ctx.integrationId) : undefined
+        if (!conn) return
+        const rootId = ctx.thread && /^[a-z0-9]{26}$/.test(ctx.thread) ? ctx.thread : undefined
+        await conn.createPost(ctx.channel, ctx.notice, rootId ? { rootId } : undefined)
       }
     ],
     [
@@ -21136,7 +21971,7 @@ export class Daemon {
           this.emailTurnHost() as unknown as EmailTurnHost<{ plan: typeof plan }>,
           { plan },
           { conn, message },
-          `⚠️ Agent failed to respond: ${ctx.reason}`
+          ctx.notice
         )
       }
     ]
@@ -21791,6 +22626,8 @@ export class Daemon {
       /** Best-effort notification once the session exists, before prompt. Carries its OUTWARD
        *  id (session-concept.md §1.1) — every consumer of this reports it onward. */
       onSessionReady?: (sessionId: string) => void
+      /** Called once, just before the prompt is sent. */
+      onTurnStarted?: () => void
     },
     githubReply?: CodeHostReplyTarget,
     hookContext?: HookDispatchContext,
@@ -22015,6 +22852,7 @@ export class Daemon {
           ...(callMeta ? { callMeta } : {}),
           ...(hookContext ? { hookContext } : {}),
           ...(opts?.onSessionReady ? { onSessionReady: opts.onSessionReady } : {}),
+          ...(opts?.onTurnStarted ? { onTurnStarted: opts.onTurnStarted } : {}),
           ...(opts?.admissionWait ? { admissionWait: opts.admissionWait } : {}),
           ...(opts?.deferObservedInbound ? { deferObservedInbound: true } : {}),
           ...(opts?.isQueueCmd ? { isQueueCmd: true } : {}),
@@ -22664,7 +23502,11 @@ export class Daemon {
           if (!this.retainsInboxRow(entry, true)) await this.removeInbox(entry)
           if (isSubsessionCoordinate(sessionThreadOf(entry.msg))) await this.settleSubsessionTurn(entry, key, 'failed')
           else if (this.cfg.features.autoSessionMode) await this.settleThreadedTaskTurn(entry, key, 'failed')
-          await this.settleCoordinatorTurn(entry, key, 'failed', null, { replayed: this.retainsInboxRow(entry, true) })
+          // A refused organization's task would be refused alike, so its undecided messages fall back to none (§4.5).
+          const coordinatorEnded = parseOrgRefusal(turnFailureReason(err)) ? 'stopped' : 'failed'
+          await this.settleCoordinatorTurn(entry, key, coordinatorEnded, null, {
+            replayed: this.retainsInboxRow(entry, true)
+          })
           entry.reject(err)
           // A coordinator's queue holds separate people's messages, never follow-ups of the failed one: they still run (§4.3).
           if (isCoordinatorCoordinate(sessionThreadOf(entry.msg))) {
@@ -22936,6 +23778,7 @@ export class Daemon {
       if (surfaceContext) handled.blocks.push({ type: 'text', text: surfaceContext })
       const prompt = await this.prePromptContextRefresh(p, run, sessionId, handled)
       this.emitTurnStarted(run, host, sessionId, created, prompt.finalCaptureInput, turnModel)
+      entry.onTurnStarted?.()
       const outcome = await this.runPromptLoop(p, run, {
         ...prompt,
         host,
@@ -23106,6 +23949,25 @@ export class Daemon {
     return 'ok'
   }
 
+  /** Admit a new session with the CP under its outward id: refused at an enforced limit, fail-open unless its organization last enforced (org-session-policy.md). */
+  private async admitNewSession(
+    agentId: string,
+    key: string,
+    purpose?: SessionAdmitRequest['purpose']
+  ): Promise<SessionAdmissionVerdict> {
+    if (!this.cpClient) return { admitted: true }
+    let sessionId: string
+    try {
+      sessionId = await this.store.ensureOutwardSessionId(key, agentId, this.clock.now())
+    } catch (err) {
+      this.log.warn(`session admission for ${key} could not name the session: ${formatErr(err)}`)
+      return this.sessionAdmission.enforces(agentId)
+        ? { admitted: false, reason: SESSION_QUOTA_UNAVAILABLE }
+        : { admitted: true }
+    }
+    return await this.sessionAdmission.admit(agentId, sessionId, purpose)
+  }
+
   /** Open (or reuse) this turn's ACP session: install the delivery route, prepare the review
    *  workspace / model host / remote MCP descriptor, then run `sessions.handle()`.
    *
@@ -23155,6 +24017,11 @@ export class Daemon {
     // …and WHERE it runs, which the host key below reads: decided once at birth, recorded, and kept for the session's life (session-executors.md §7).
     let remoteMcpServer: import('@agentclientprotocol/sdk/unstable').McpServer | undefined
     try {
+      // A session with no local record is admitted before anything below prepares or starts its runtime; a refusal fails the turn.
+      if (!persisted) {
+        const verdict = await this.admitNewSession(agentId, key)
+        if (!verdict.admitted) throw new SessionAdmissionRefusedError(verdict)
+      }
       // A recorded strategy is loaded first: model selection judges its targets in that strategy's catalog (session-executors.md §5).
       if (this.executorPlane) await this.loadBirthStrategy(agent, key)
       // One `executor/candidates` per birth: model selection judges its targets by it, and placement reuses it (session-executors.md §5).
@@ -23306,11 +24173,13 @@ export class Daemon {
           // An issuer's denial is written for the person, links included, so it skips the start-failure redaction.
           const denial = issuerDenialMessage(err)
           await this.surfaceTurnFailure(
-            new Error(
-              denial !== undefined
-                ? this.maskAgentSecrets(agentId, denial)
-                : startFailureDetail(this.maskAgentSecrets(agentId, turnFailureReason(err)))
-            ),
+            err instanceof SessionAdmissionRefusedError
+              ? err
+              : new Error(
+                  denial !== undefined
+                    ? this.maskAgentSecrets(agentId, denial)
+                    : startFailureDetail(this.maskAgentSecrets(agentId, turnFailureReason(err)))
+                ),
             {
               agentId,
               message: msg,
@@ -23344,7 +24213,8 @@ export class Daemon {
       }
       evaluation.failEvaluation(err)
       if (hookContext && this.reportsHookOutcome(entry)) {
-        await this.emitHookCompletion(hookContext, 'failed', { reason: 'session_start_failed' }, entry)
+        const reason = err instanceof SessionAdmissionRefusedError ? err.reason : 'session_start_failed'
+        await this.emitHookCompletion(hookContext, 'failed', { reason }, entry)
       }
       throw err
     }
@@ -24734,7 +25604,7 @@ export class Daemon {
     let regenerationStartedAt: number | undefined
     let regenerationApprovalWaitBaseline = 0
     let { promptBlocks, finalCaptureInput, baseRevision, providerCheckpoint, standingDigest, toolDigests } = turn
-    const codexUsageIsPerPrompt = this.isCodexRuntime(entry.agentId, key)
+    const costFallback = this.perPromptCostFallback(entry.agentId, key)
 
     while (true) {
       if (p.plan.stageAnswer) this.discardStagedAttempt(p)
@@ -24782,10 +25652,8 @@ export class Daemon {
           cachedReadTokens: usage.cachedReadTokens ?? undefined,
           cachedWriteTokens: usage.cachedWriteTokens ?? undefined
         }
-        // codex-acp reports one prompt delta, so every discarded generation is
-        // additive. Other established adapters report a session snapshot and keep
-        // their existing latest-wins fold.
-        if (codexUsageIsPerPrompt) {
+        // Codex and Antigravity report one prompt's delta, so every generation adds; other adapters report a latest-wins session snapshot.
+        if (costFallback) {
           await this.store.addTokenUsage(key, counts)
           evaluationUsage = {
             totalTokens: (evaluationUsage?.totalTokens ?? 0) + (usage.totalTokens ?? 0),
@@ -24796,7 +25664,7 @@ export class Daemon {
             cachedWriteTokens: (evaluationUsage?.cachedWriteTokens ?? 0) + (usage.cachedWriteTokens ?? 0)
           }
           if (!p.signals.runtimeCostReported) {
-            const estimate = estimateOpenAiTurnCost(turnModel, counts)
+            const estimate = costFallback(turnModel, counts)
             if (estimate.ok) {
               if (!(await this.store.addCost(key, estimate.amount, estimate.currency))) {
                 this.log.debug(`cost fallback skipped for session ${sessionId}: existing currency differs from USD`)
@@ -25368,35 +26236,27 @@ export class Daemon {
       // as a `post` so it lands after the flushed body and is recorded into the
       // transcript either way.
       const reason = turnFailureReason(err)
+      const refused = outOfCredits(reason, this.modelSessions.enabled)
+      const notice = this.turnFailureNotice(agentId, plan.agentName, reason)
       if (p.conv instanceof FeishuConverger) {
         const attribution = plan.showFooter ? await currentAttributionInfo() : undefined
-        for (const action of p.conv.onFailure(reason, attribution)) this.enqueueApply(p, action)
+        for (const action of p.conv.onFailure(reason, attribution, refused ? notice : undefined))
+          this.enqueueApply(p, action)
       } else if (p.conv instanceof LinearConverger) {
-        // The settling `error` is what moves the Linear session out of `active` (§15-2), so it
-        // cannot fall through to the Slack-shaped `post` notice below — `applyLinearAction`
-        // has no arm for that kind and would silently drop it, leaving the session busy
-        // forever. The converger flushes its own buffer and de-duplicates a runtime that
-        // already narrated the same reason.
-        for (const action of p.conv.onFailure(linearFailureBody(reason))) this.enqueueApply(p, action)
+        // Only the settling `error` moves the Linear session out of `active` (§15-2); a `post` would be dropped.
+        for (const action of p.conv.onFailure(linearFailureBody(refused ? notice : reason)))
+          this.enqueueApply(p, action)
       } else {
         let covered = false
         for (const action of p.conv.flushTerminal()) {
           if (action.kind === 'post') {
-            // A runtime that narrated its terminal error narrated it WRAPPED — Claude Code's "Failed
-            // to authenticate. API Error: 401 …" — while `reason` is the unwrapped sentence. When the
-            // narration is exactly that wrapper, post the sentence instead: it is the same message,
-            // minus the runtime's guess at what it means.
-            if (undecorateRuntimeError(action.text) === reason) action.text = reason
-            covered ||= action.text.includes(reason)
+            // A runtime's wrapped narration of the reason becomes the bare sentence, or for an out-of-credits refusal the notice.
+            if (undecorateRuntimeError(action.text) === reason) action.text = refused ? notice : reason
+            covered ||= action.text.includes(refused ? notice : reason)
           }
           this.enqueueApply(p, action)
         }
-        if (!covered)
-          this.enqueueApply(p, {
-            kind: 'post',
-            text: `⚠️ Agent failed to respond: ${reason}`,
-            attributed: false
-          })
+        if (!covered) this.enqueueApply(p, { kind: 'post', text: notice, attributed: false })
       }
       this.clearTurnActivity(run) // clear "is thinking…"
       try {
@@ -25415,7 +26275,8 @@ export class Daemon {
       }
     }
     if (hookContext && this.reportsHookOutcome(entry)) {
-      await this.emitHookCompletion(hookContext, 'failed', { sessionId, reason: turnFailureCode(err) }, entry)
+      const reason = turnFailureCodeWithRefusal(err, turnFailureReason(err), this.modelSessions.enabled)
+      await this.emitHookCompletion(hookContext, 'failed', { sessionId, reason }, entry)
     }
     return 'failed'
   }
@@ -26583,6 +27444,36 @@ export class Daemon {
    *  when the CP couldn't resolve it; then the segment is dropped. */
   private cpOrgSlug?: string
 
+  private cpOrgId?: string
+  private cpPublicRelayUrl?: string
+  private cpMattermostActionSecret?: string
+
+  private mattermostActionCallback(agentId?: string): MattermostActionCallbackConfig | undefined {
+    if (this.opts?.mattermostActionCallback) return this.opts.mattermostActionCallback
+    if (!this.cpPublicRelayUrl || !this.cfg.daemonId) return undefined
+    const orgId =
+      this.cpOrgId ??
+      (agentId ? (this.cpAgents?.orgForAgent(agentId) ?? this.cpCollab.orgForAgent(agentId)) : undefined)
+    if (!orgId) return undefined
+    // The secret is always one organization's: sent with the integration, or at auth to a daemon that serves a single org.
+    const specSecret = agentId
+      ? this.agents
+          .get(agentId)
+          ?.integrations.map((i) => (i.platform === MATTERMOST_PLATFORM ? integrationConfig(i) : undefined))
+          .map((config) => (config && 'actionSecret' in config ? config.actionSecret : undefined))
+          .find((value): value is string => typeof value === 'string')
+      : undefined
+    const secret = specSecret ?? (this.cpOrgId ? this.cpMattermostActionSecret : undefined)
+    if (!secret) return undefined
+    const base = this.cpPublicRelayUrl.replace(/\/+$/, '')
+    return {
+      url: `${base}${MATTERMOST_ACTION_PATH}`,
+      secret,
+      daemonId: this.cfg.daemonId,
+      orgId
+    }
+  }
+
   /** Presentation-only source hint carried by provider-rendered session links —
    *  the platform's own fact (§7.4 link-source strategy). */
   /**
@@ -26669,7 +27560,7 @@ export class Daemon {
     const orgId = this.orgForAgent(ctx.agentId)
     if (!split) return undefined
     const host = this.appsHost
-    const scope = orgId
+    const scope = this.mcpViewFor(ctx.agentId)
     if (!host?.isUiServer(scope, split.server)) return undefined
     const call = await host.call(scope, split.server, split.tool, args)
     if (!call.card) {
@@ -26854,7 +27745,7 @@ export class Daemon {
       this.appSurface.answer(reply ?? app.stream, appId, callId, outcome)
     try {
       const host = this.appsHost
-      const scope = app.orgId
+      const scope = mcpView(app.orgId, app.agentId)
       // Native forms use Console APIs, never MCP tool or resource RPCs.
       if (app.native && rpc.method !== 'ui/message') {
         answer({ ok: false, error: 'This configuration only accepts completion messages' })
@@ -27115,6 +28006,15 @@ export class Daemon {
     }
   }
 
+  /** The chat notice for a failed turn; a lack-of-credit refusal links the console page that offers its fixes. */
+  private turnFailureNotice(agentId: string, agentName: string, reason: string): string {
+    return turnFailureNotice(reason, {
+      readsOrgRefusals: this.modelSessions.enabled,
+      agentName,
+      fixLink: (code) => `${this.agentLink(agentId)}/out-of-credits?code=${code}`
+    })
+  }
+
   /** The console deep link to an agent: `<base>/<orgSlug>/agents/<agentId>`. Same
    *  org-segment rule as {@link sessionLink}. */
   private agentLink(agentId: string): string {
@@ -27157,7 +28057,7 @@ export class Daemon {
       session.platform,
       session.transportScope
     )
-    return sessionThreadUrlFor(session, integrationId ? this.connForIntegration(integrationId) : undefined)
+    return sessionThreadUrlFor(session, integrationId ? this.linkConnForIntegration(integrationId) : undefined)
   }
 
   /** Assemble a status snapshot from the parts (agent config + host model selector +
@@ -27417,10 +28317,12 @@ export class Daemon {
       return
     }
     // Duck-typed like showActivity, so a connection fake without the optional facet is fine.
-    const react = (replyConn as Partial<SlackConnection> | undefined)?.react
+    const reactTarget = (replyConn ?? (plan.suppressReplyConn ? undefined : run.egressConn)) as
+      Partial<ContractConnection> | undefined
+    const react = reactTarget?.react
     const at = nativeMessageCoordinates(msg)
     if (!react || !at) return
-    const place = () => void react.call(replyConn, at.channel, at.messageId, 'seen').catch(() => {})
+    const place = () => void react.call(reactTarget, at.channel, at.messageId, 'seen').catch(() => {})
     if (plan.platform !== 'slack') {
       place()
       return
@@ -27947,7 +28849,7 @@ export class Daemon {
   /** One ACP session's updates stay in arrival order: the async store would otherwise let
    *  a later update whose handler does less I/O emit ahead of an earlier one. */
   private enqueueAcpUpdate(owner: HostKey, sessionId: string, update: unknown): Promise<void> {
-    this.noteExtractionBridgeCall(owner, sessionId, update)
+    this.noteBuiltinSystemToolCall(owner, sessionId, update)
     const key = acpUpdateChainKey(owner, sessionId)
     const previous = this.acpUpdateChains.get(key) ?? Promise.resolve()
     const done = previous.then(() => this.onAcpUpdate(owner, sessionId, update))
@@ -27958,14 +28860,12 @@ export class Daemon {
     return done
   }
 
-  /** Ahead of the chain, not inside it: the runtime's approval request follows this notification at once, and a chain still writing earlier updates to the transcript would answer it before the call was known (#2091). */
-  private noteExtractionBridgeCall(owner: HostKey, sessionId: string, update: unknown): void {
-    const extraction = this.memoryExtractionCollectors.get(pendingTurnKey(owner, sessionId))
-    if (!extraction) return
+  /** Ahead of the chain, not inside it: the runtime's approval request follows this notification at once, and a chain still writing earlier updates would answer it before the call was known (#2091). */
+  private noteBuiltinSystemToolCall(owner: HostKey, sessionId: string, update: unknown): void {
     const toolCallId = (update as { toolCallId?: unknown } | undefined)?.toolCallId
-    if (typeof toolCallId === 'string' && toolCallId && isBuiltinSystemToolCall(update)) {
-      extraction.builtinSystemToolCallIds.add(toolCallId)
-    }
+    if (typeof toolCallId !== 'string' || !toolCallId || !isBuiltinSystemToolCall(update)) return
+    const key = pendingTurnKey(owner, sessionId)
+    ;(this.memoryExtractionCollectors.get(key) ?? this.pending.get(key))?.builtinSystemToolCallIds.add(toolCallId)
   }
 
   private async onAcpUpdate(owner: HostKey, sessionId: string, update: any): Promise<void> {
@@ -29043,6 +29943,7 @@ export class Daemon {
     for (const [id, c] of this.msTeamsConnByIntegration) if (c === conn) out.push(id)
     for (const [id, c] of this.weChatConnByIntegration) if (c === conn) out.push(id)
     for (const [id, c] of this.weComConnByIntegration) if (c === conn) out.push(id)
+    for (const [id, c] of this.mattermostConnByIntegration) if (c === conn) out.push(id)
     for (const [id, c] of this.emailConnByIntegration) if (c === conn) out.push(id)
     return out
   }
@@ -29807,6 +30708,7 @@ export class Daemon {
     | MsTeamsConnection
     | DingTalkConnection
     | WeComConnection
+    | MattermostConnection
     | EmailConnection
     | undefined {
     return (
@@ -29815,6 +30717,7 @@ export class Daemon {
       this.msTeamsConnByIntegration.get(integrationId) ??
       this.dingTalkConnByIntegration.get(integrationId) ??
       this.weComConnByIntegration.get(integrationId) ??
+      this.mattermostConnByIntegration.get(integrationId) ??
       this.emailConnByIntegration.get(integrationId)
     )
   }
@@ -29853,8 +30756,16 @@ export class Daemon {
       this.msTeamsConnByIntegration.get(integrationId) ??
       this.weChatConnByIntegration.get(integrationId) ??
       this.weComConnByIntegration.get(integrationId) ??
+      this.mattermostConnByIntegration.get(integrationId) ??
       this.emailConnByIntegration.get(integrationId)
     )
+  }
+
+  /** Connection for deriving deep links: prefers primary conn when it exposes `workspaceUrl`, else platform conn. */
+  private linkConnForIntegration(integrationId: string): PlatformConnection | undefined {
+    const primary = this.connForIntegration(integrationId)
+    if (primary && 'workspaceUrl' in primary && primary.workspaceUrl) return primary
+    return this.anyConnForIntegration(integrationId) ?? primary
   }
 
   /** CP-owned cron ids currently held in memory. */
@@ -29965,6 +30876,7 @@ export class Daemon {
     this.hostStartedAt.delete(key)
     const launch = this.hostLaunch.get(key)
     this.hostLaunch.delete(key)
+    this.mcpGrantHostRoutes.delete(key)
     // The shared config files go with the agent's LAST host; another live host still reads them.
     const agentDir = this.agentHasOtherHosts(agentId, key) ? undefined : this.hostConfigFiles.get(agentId)?.agentDir
     if (agentDir) this.hostConfigFiles.delete(agentId)
@@ -30493,33 +31405,7 @@ export class Daemon {
     this.bgWakeTimers.add(handle)
   }
 
-  /**
-   * Hand a completed background task back to the model as a fresh turn.
-   *
-   * The `run_in_background` contract the runtime shows its model ("you will be notified when
-   * it completes") is a HARNESS promise, not an SDK one: interactive Claude Code re-invokes
-   * the model when the task exits. Under ACP the foreground turn has already returned
-   * `end_turn` by then, so without this the completion is stranded — the model reasonably
-   * ends its turn expecting a notification that never arrives, and anything it owed (a
-   * `needsParentReply` report, a deferred answer) is silently dropped.
-   *
-   * The runtime's OWN self-drain cycle is not a substitute and must not be waited out
-   * indefinitely: it carries no `Pending`, so `onAcpUpdate` drops every chunk, tool render,
-   * and transcript row it produces (verified end-to-end — the model answered, the user got
-   * nothing). The wake therefore defers to it only for as long as it runs, then delivers
-   * anyway. Its MCP tool calls DO land (that socket is not Pending-gated), so the wake text
-   * tells the model not to repeat a report it already sent.
-   *
-   * Everything is re-validated here rather than captured at schedule time, so a session that
-   * moved on during the grace window is simply left alone:
-   *  - no lease ⇒ the host was reclaimed (leases are dropped in `stopHost`); the ACP session
-   *    is gone with it and there is nothing to wake.
-   *  - `sdkState === 'running'` ⇒ re-arm and let that cycle finish first (bounded).
-   *  - a live task in the lease ⇒ a later completion will carry the session forward; wake on
-   *    the last one instead of once per task.
-   *  - session missing / not `idle` ⇒ closed, or a real turn is already running (which will
-   *    observe the task itself).
-   */
+  /** Hand a completed background task back to the model as a fresh turn, re-checking every precondition at fire time (background-task-aware-reclaim.md §5.1). */
   private async wakeOnBackgroundTaskDone(
     owner: HostKey,
     acpSessionId: string,
@@ -30569,14 +31455,12 @@ export class Daemon {
       return skip(`runtime cycle still running, re-armed ${attempt + 1}/${MAX_BG_TASK_WAKE_REARMS}`)
     }
     if (lease.tasks.size > 0) return skip('other background tasks still live')
-    // Per-settle precision, read at fire time: a drain narration delivered at-or-after this
-    // settle already carried the completion to the conversation (drains follow settles, so >=
-    // only ties on the same clock ms). Waking anyway would burn a turn asking the model to
-    // confirm what it just said. A drain that narrated nothing stamps nothing and the wake
-    // delivers as before.
+    // A narration delivered at-or-after this settle covered it, unless the drain also had tool calls refused (§5.1).
     const settledRec = lease.settled.find((t) => t.id === taskId)
-    if (settledRec && lease.drainDeliveredAt !== undefined && lease.drainDeliveredAt >= settledRec.endedAt)
-      return skip('drain narration already delivered this completion')
+    const covered =
+      settledRec !== undefined && lease.drainDeliveredAt !== undefined && lease.drainDeliveredAt >= settledRec.endedAt
+    const refused = lease.drainRefusedTools ?? []
+    if (covered && refused.length === 0) return skip('drain narration already delivered this completion')
     if (lease.bgWakes >= MAX_BG_TASK_WAKES_PER_SESSION) {
       release()
       this.log.warn(
@@ -30633,13 +31517,22 @@ export class Daemon {
         `[background task finished] ${what}${status ? ` — ${status}` : ''}\n\n` +
         (summary ? `Task summary: ${summary}\n\n` : '') +
         `This is a daemon notification, not a message from anyone. A background task you started ` +
-        `settled after your turn had already ended, so nothing you said about it reached anyone. Read its ` +
+        `settled after your turn had already ended, so ` +
+        (covered
+          ? 'only what you wrote about it afterwards was posted.'
+          : 'nothing you said about it reached anyone.') +
+        (refused.length
+          ? ` The tool calls you made after it finished (${refused.join(', ')}) were refused because no turn ` +
+            `was running, so they did nothing; make the ones that still matter now.`
+          : '') +
+        ` Read its ` +
         `output now (its task id is \`${taskId}\`) and finish what you were waiting on it for — this turn ` +
         `is the one that is actually delivered. If you owe a report to another session, send it, unless ` +
         `you already sent it after the task finished; do not report the same result twice. If the result ` +
         `needs no action at all, stay silent.`
     })
     lease.bgWakes += 1
+    lease.drainRefusedTools = undefined
     this.log.info(`bg-task wake: "${what}" → agent "${agentId}" session ${acpSessionId} (${rec.key})`)
     // Hand this attempt's fence slot over to `deliveringWakes` before releasing it, so the
     // fence spans async turn initialization: `dispatch()` claims the serial gate synchronously,
@@ -30913,6 +31806,8 @@ export class Daemon {
     if (this.sessionRetentionSweepInFlight) return
     this.sessionRetentionSweepInFlight = true
     try {
+      // First, on the rows the passes below are about to judge: it records and never acts.
+      await this.dryRunOrgHistoryRetention()
       // Orphans too, whatever the window: a VM whose row is gone serves nothing and still pins its image.
       const discarded =
         (await this.sweepExpiredSessions()) +
@@ -30939,6 +31834,49 @@ export class Daemon {
     }
   }
 
+  /** Count what each served org's history window would decide beside today's daemon-wide rule (org-session-policy.md, History retention); never deletes. */
+  private async dryRunOrgHistoryRetention(): Promise<void> {
+    // Only once a Control Plane has answered a register: a daemon without one has no org policy to compare.
+    if (!this.orgHistoryRetention.engaged()) return
+    try {
+      const now = this.clock.now()
+      const currentWindowMs = sessionRetentionMs(this.cfg.sessions.retention)
+      const windows = [...this.orgHistoryRetention.windowsMs(), ...(currentWindowMs === null ? [] : [currentWindowMs])]
+      if (windows.length === 0) return
+      const summary: OrgRetentionDryRunSummary = emptyDryRunSummary()
+      for (const rec of await this.store.listExpiredSessions(now - Math.min(...windows))) {
+        if (this.draining) return
+        // Holder-only on a shared store, exactly as the real pass judges rows.
+        if (!this.judgesStoredSessions(rec.agentId)) continue
+        const orgId = this.orgForAgent(rec.agentId)
+        const verdict = this.orgHistoryRetention.verdict(orgId)
+        const unguarded = judgeOrgRetention(
+          { updatedAt: rec.updatedAt, protected: false, verdict },
+          currentWindowMs,
+          now
+        )
+        // The guards the real pass applies before deleting, asked only when a rule would delete; a dirty workspace is not judged, since that can wake a pod.
+        const guarded =
+          (unguarded.current === 'delete' || unguarded.org === 'delete') &&
+          (retentionRecheckPending(rec, now) ||
+            (await this.keepsAppendSession(rec)) ||
+            (await this.sessionRetentionActive(rec)))
+        const decision = guarded
+          ? judgeOrgRetention({ updatedAt: rec.updatedAt, protected: true, verdict }, currentWindowMs, now)
+          : unguarded
+        countDryRun(summary, verdict, decision)
+        const basis = verdict.kind === 'paused' ? `paused:${verdict.reason}` : verdict.kind
+        this.log.debug(
+          `retention dry run: session ${rec.key} org=${orgId ?? '-'} current=${decision.current} org=${decision.org} basis=${basis}`
+        )
+      }
+      recordDryRunMetrics(summary)
+      this.log.info(formatDryRunSummary(summary))
+    } catch (err) {
+      this.log.warn(`retention dry run: failed (${formatErr(err)})`)
+    }
+  }
+
   /** A conversation's current append session, or its coordinator under `auto`, skips idle retention (channel-session-mode.md §6.3); removing the agent or integration, leaving the mode, or `!new` ends it. */
   private async keepsAppendSession(rec: SessionRecord): Promise<boolean> {
     if (!isAppendCoordinate(rec.thread)) return false
@@ -30958,17 +31896,115 @@ export class Daemon {
     }
   }
 
-  /** Returns how many session VMs a completed pass discarded. */
-  private async sweepExpiredSessions(): Promise<number> {
+  /** The sessions today's daemon-wide window expires: the whole selection while reclaim is off. */
+  private async daemonWindowExpired(now: number): Promise<SessionRecord[]> {
     const windowMs = sessionRetentionMs(this.cfg.sessions.retention)
-    if (windowMs === null) return 0
-    const now = this.clock.now()
+    if (windowMs === null) return []
     // Holder-only on a shared store: the active-turn exclusions are member-local, so only the holder can judge a row.
     const expired: SessionRecord[] = []
     for (const rec of await this.store.listExpiredSessions(now - windowMs)) {
       if (retentionRecheckPending(rec, now)) continue
       if (this.judgesStoredSessions(rec.agentId) && !(await this.keepsAppendSession(rec))) expired.push(rec)
     }
+    return expired
+  }
+
+  /** Whether this daemon is an install-wide pool member, whose org windows replace the daemon-wide one (org-session-policy.md, Reclaim). */
+  private historyRetentionPoolMember(): boolean {
+    return this.cpClient?.organizationScope() === 'frame'
+  }
+
+  /** One `history-retention/confirm` for the orgs a pass is about to reclaim for; undefined when the Control Plane cannot answer, which confirms none of them. */
+  private async confirmOrgHistoryRetention(
+    orgIds: string[]
+  ): Promise<Map<string, OrgHistoryRetentionAnswer> | undefined> {
+    const cp = this.cpClient
+    if (!cp) return undefined
+    try {
+      return confirmationAnswers(await cp.confirmHistoryRetention(orgIds))
+    } catch (err) {
+      this.log.warn(
+        `retention: could not re-confirm ${orgIds.length} org(s); deleting nothing under them (${formatErr(err)})`
+      )
+      return undefined
+    }
+  }
+
+  /** The sessions reclaim deletes this pass: past their org's window, and their org re-confirmed in one request; each org session keeps the reading it is deleted under. */
+  private async reclaimExpired(now: number): Promise<OrgReclaimSelection> {
+    const daemonWindowMs = sessionRetentionMs(this.cfg.sessions.retention)
+    const poolMember = this.historyRetentionPoolMember()
+    const windows = [...this.orgHistoryRetention.windowsMs(), ...(daemonWindowMs === null ? [] : [daemonWindowMs])]
+    const selection: OrgReclaimSelection = { expired: [], basis: new Map(), paused: 0, unconfirmed: 0 }
+    const pending: SessionRecord[] = []
+    // Every served org still stale or unknown (one first served through a duty grant) is asked, whatever its sessions' age, so the next pass can act on it.
+    const learn = new Set<string>()
+    for (const agentId of this.agents.keys()) {
+      const orgId = this.judgesStoredSessions(agentId) ? this.orgForAgent(agentId) : undefined
+      const verdict = orgId === undefined ? undefined : this.orgHistoryRetention.verdict(orgId)
+      if (orgId !== undefined && verdict?.kind === 'paused' && verdict.reason !== 'unsynced') learn.add(orgId)
+    }
+    const listed = windows.length ? await this.store.listExpiredSessions(now - Math.min(...windows)) : []
+    for (const rec of listed) {
+      if (retentionRecheckPending(rec, now)) continue
+      if (!this.judgesStoredSessions(rec.agentId) || (await this.keepsAppendSession(rec))) continue
+      const orgId = this.orgForAgent(rec.agentId)
+      // A session with no org (a local agent) has no policy to wait for: today's rule.
+      const verdict: OrgRetentionVerdict =
+        orgId === undefined ? { kind: 'missing' } : this.orgHistoryRetention.verdict(orgId)
+      const windowMs = reclaimWindowMs(verdict, daemonWindowMs, poolMember)
+      // A paused org deletes nothing, never falling back to the daemon-wide rule.
+      if (windowMs === 'paused') {
+        selection.paused += 1
+        continue
+      }
+      if (windowMs === null || rec.updatedAt >= now - windowMs) continue
+      if (orgId !== undefined) selection.basis.set(rec.key, { orgId, verdict })
+      pending.push(rec)
+    }
+    const orgIds = [...new Set([...[...selection.basis.values()].map((basis) => basis.orgId), ...learn])].sort()
+    const answers = orgIds.length ? await this.confirmOrgHistoryRetention(orgIds) : undefined
+    for (const [orgId, answer] of answers ?? []) this.orgHistoryRetention.applyConfirmation(orgId, answer)
+    for (const rec of pending) {
+      const basis = selection.basis.get(rec.key)
+      // The Control Plane's answer must be exactly what the pass acts on; anything else waits for the next pass.
+      if (basis && !confirms(basis.verdict, answers?.get(basis.orgId))) {
+        selection.unconfirmed += 1
+        continue
+      }
+      selection.expired.push(rec)
+    }
+    return selection
+  }
+
+  /** Whether an org session is still deleted under the reading it was confirmed for: a push, a dropped link or the switch going off stops it. */
+  private reclaimStillConfirmed(rec: SessionRecord, selection: OrgReclaimSelection): boolean {
+    const basis = selection.basis.get(rec.key)
+    if (!basis) return true
+    return (
+      this.orgHistoryRetention.reclaiming() && sameVerdict(basis.verdict, this.orgHistoryRetention.verdict(basis.orgId))
+    )
+  }
+
+  /** The row window the workspace pass leaves to the purge: the reclaim window of the session's org, none while it is paused. */
+  private reclaimRowWindowMs(rec: SessionRecord, daemonWindowMs: number | null, poolMember: boolean): number | null {
+    const orgId = this.orgForAgent(rec.agentId)
+    if (orgId === undefined) return daemonWindowMs
+    const windowMs = reclaimWindowMs(this.orgHistoryRetention.verdict(orgId), daemonWindowMs, poolMember)
+    return windowMs === 'paused' ? null : windowMs
+  }
+
+  /** Returns how many session VMs a completed pass discarded. */
+  private async sweepExpiredSessions(): Promise<number> {
+    const now = this.clock.now()
+    // org-session-policy.md, Reclaim: with the install switch on each org's window decides; off ⇒ exactly the daemon-wide rule.
+    const reclaim = this.orgHistoryRetention.reclaiming() ? await this.reclaimExpired(now) : undefined
+    if (reclaim && (reclaim.paused || reclaim.unconfirmed)) {
+      this.log.info(
+        `retention: org history reclaim kept ${reclaim.paused} session(s) of paused orgs and ${reclaim.unconfirmed} awaiting re-confirmation`
+      )
+    }
+    const expired = reclaim ? reclaim.expired : await this.daemonWindowExpired(now)
     if (!expired.length) return 0
     // ONE stamp for the whole pass, not one per session: it is the sweep that
     // deleted them, and a shared value lets the drain report a pass as a single
@@ -30981,8 +32017,13 @@ export class Daemon {
     let active = 0
     let failed = 0
     let discarded = 0
+    let held = 0
     for (const rec of expired) {
       if (this.draining) return 0
+      if (reclaim && !this.reclaimStillConfirmed(rec, reclaim)) {
+        held += 1
+        continue
+      }
       // A reclaimed workspace has nothing left to judge, and judging it would wake a pod for nothing.
       const res: SessionWorktreeCleanupResult = workspaceReclaimed(rec)
         ? { outcome: 'absent' }
@@ -31011,6 +32052,10 @@ export class Daemon {
         // Recheck inside the admission fence before destroying a VM or deleting its last session record.
         if (await this.sessionRetentionActive(rec)) {
           active += 1
+          return
+        }
+        if (reclaim && !this.reclaimStillConfirmed(rec, reclaim)) {
+          held += 1
           return
         }
         const sessionHost = this.sessionHostFence(rec.agentId, rec.key)
@@ -31061,7 +32106,8 @@ export class Daemon {
       `retention: session GC removed ${removed}/${expired.length} expired session(s)` +
         (retained ? `, ${retained} retained (dirty/unique commits)` : '') +
         (active ? `, ${active} still active` : '') +
-        (failed ? `, ${failed} failed` : '')
+        (failed ? `, ${failed} failed` : '') +
+        (held ? `, ${held} kept as their org's history retention changed` : '')
     )
     if (removed) void this.drainSessionPurges()
     return discarded
@@ -31073,10 +32119,14 @@ export class Daemon {
     if (windowMs === null) return 0
     const now = this.clock.now()
     const rowWindowMs = sessionRetentionMs(this.cfg.sessions.retention)
+    // Under reclaim the purge judges each row by its org's window, so this cross-check reads the same one.
+    const reclaim = this.orgHistoryRetention.reclaiming()
+    const poolMember = reclaim && this.historyRetentionPoolMember()
     const expired: SessionRecord[] = []
     for (const rec of await this.store.listExpiredSessions(now - windowMs)) {
       // A row past its own window is the purge's to judge, which takes the workspace with it.
-      if (rowWindowMs !== null && rec.updatedAt < now - rowWindowMs) continue
+      const ownWindowMs = reclaim ? this.reclaimRowWindowMs(rec, rowWindowMs, poolMember) : rowWindowMs
+      if (ownWindowMs !== null && rec.updatedAt < now - ownWindowMs) continue
       if (workspaceReclaimed(rec) || retentionRecheckPending(rec, now)) continue
       if (this.judgesStoredSessions(rec.agentId) && !(await this.keepsAppendSession(rec))) expired.push(rec)
     }
@@ -31084,12 +32134,22 @@ export class Daemon {
     const reclaimedAt = this.clock.now()
     let reclaimed = 0
     let retained = 0
+    let active = 0
+    let waiting = 0
     let failed = 0
     let discarded = 0
     for (const rec of expired) {
       if (this.draining) return 0
       const res = await this.cleanupSessionWorktree(rec)
-      if (res.outcome === 'active') continue
+      if (res.outcome === 'active') {
+        active += 1
+        continue
+      }
+      // Nothing was judged for an agent not loaded here (a set member detaches every agent it does not hold), and the stamp would hide its worktrees from every later pass.
+      if (res.outcome === 'not_applicable' && !this.agents.has(rec.agentId)) {
+        waiting += 1
+        continue
+      }
       if (res.outcome === 'retained' || res.outcome === 'failed') {
         if (res.outcome === 'retained') retained += 1
         else failed += 1
@@ -31098,7 +32158,10 @@ export class Daemon {
       }
       // Inside the admission fence, which a turn must pass first: the row stays, so a new turn could otherwise start in the sandbox going away.
       await this.withWorkspaceAdmissionFence(rec.agentId, async () => {
-        if (await this.sessionRetentionActive(rec)) return
+        if (await this.sessionRetentionActive(rec)) {
+          active += 1
+          return
+        }
         // A legacy session shares its agent's VM, which only its row's purge may retire.
         const ownSandbox = !this.legacyMicrosandboxSessions.has(sessionHostKey(rec.agentId, rec.key))
         try {
@@ -31124,6 +32187,8 @@ export class Daemon {
     this.log.info(
       `retention: reclaimed the workspaces of ${reclaimed}/${expired.length} idle session(s)` +
         (retained ? `, ${retained} retained (dirty/unique commits)` : '') +
+        (active ? `, ${active} still active` : '') +
+        (waiting ? `, ${waiting} waiting for their agent to load here` : '') +
         (failed ? `, ${failed} failed` : '')
     )
     return discarded
@@ -31789,7 +32854,8 @@ export class Daemon {
           : await this.store.sessionLastActivityTs(sessionKey)
       const last = Math.max(activity ?? 0, this.hostStartedAt.get(key) ?? 0, this.hostPasses.settledAt(key) ?? 0)
       const staleRoots = this.staleRootHosts.has(host)
-      if (now - last <= ttl && !staleRoots) continue
+      const unrouted = this.unroutedMcpGrantHosts.has(host)
+      if (now - last <= ttl && !staleRoots && !unrouted) continue
       // Read admission after the store round trip; only this session's work holds its host.
       if (this.hosts.get(key) !== host) continue
       const held = this.hostStopping.has(key)
@@ -31815,7 +32881,8 @@ export class Daemon {
       // can't pin an idle host forever.
       if (this.hostHasLiveSdkWork(key)) {
         const age = now - (this.hostStartedAt.get(key) ?? now)
-        if (age <= maxLifetime) {
+        // A host reclaimed only for its MCP route never has its background work cut, whatever its age.
+        if (age <= maxLifetime || (unrouted && now - last <= ttl)) {
           this.log.info(`idle: host "${label}" has in-flight background work — deferring reclaim`)
           continue
         }
@@ -31825,12 +32892,13 @@ export class Daemon {
         )
       }
       this.log.info(
-        `idle: reclaiming host "${label}" (${staleRoots ? 'launched before a new always root' : `idle ${Math.round((now - last) / 1000)}s`}) → provisioned`
+        `idle: reclaiming host "${label}" (${staleRoots ? 'launched before a new always root' : unrouted ? 'launched without its MCP route' : `idle ${Math.round((now - last) / 1000)}s`}) → provisioned`
       )
       void this.stopHostByKey(key).catch((err) =>
         this.log.error(`idle: stop host "${label}" failed: ${formatErr(err)}`)
       )
     }
+    this.releaseUnroutedModelSessionHosts()
     await this.sweepIdleSandboxes(now, ttl)
   }
 
@@ -32311,7 +33379,7 @@ export class Daemon {
   /** `agent/stop` (§8.2): drain the agent's in-flight turns, stop its host, and
    *  leave it gated so it stays down until a matching `agent/launch` revives it. */
   private async stopAgent(agentId: string): Promise<void> {
-    const { targets } = await this.drainScope({ kind: 'agent', agentId }, this.cfg.limits.shutdownDrainMs)
+    const { targets } = await this.drainScope({ kind: 'agent', agentId }, this.cfg?.limits?.shutdownDrainMs ?? 25_000)
     // Cold heads are not visible to drainScope until session/new|load returns;
     // the authority fence below aborts and drains those too.
     await this.stopSelectedTurnHosts(targets)
@@ -32634,9 +33702,11 @@ export class Daemon {
    *  daemon keeps the short window its service manager allows; a duty holder's release reserve
    *  extends past that window (turn wait stays the full window) instead of being carved from it. */
   private shutdownDrainBudgetMs(): number {
-    if (this.k8s || this.hasPoolDrainWorkInFlight()) return this.cfg.limits.poolShutdownDrainMs
-    if (this.dutyCoordinator.dutyEnforced()) return this.cfg.limits.shutdownDrainMs + Daemon.DUTY_RELEASE_RESERVE_MS
-    return this.cfg.limits.shutdownDrainMs
+    const shutdownDrainMs = this.cfg?.limits?.shutdownDrainMs ?? 25_000
+    const poolShutdownDrainMs = this.cfg?.limits?.poolShutdownDrainMs ?? 300_000
+    if (this.k8s || this.hasPoolDrainWorkInFlight()) return poolShutdownDrainMs
+    if (this.dutyCoordinator.dutyEnforced()) return shutdownDrainMs + Daemon.DUTY_RELEASE_RESERVE_MS
+    return shutdownDrainMs
   }
 
   /** §2.5 SIGTERM / daemon shutdown: gate new turns, then await in-flight turns up
@@ -32699,8 +33769,9 @@ export class Daemon {
           if (klass(agentId)) void runner.cancelInFlight(agentId).catch(() => {})
         }
       }
+      const shutdownDrainMs = this.cfg?.limits?.shutdownDrainMs ?? 25_000
       const startAt = this.clock.now()
-      const localCutoffAt = startAt + Math.min(this.cfg.limits.shutdownDrainMs, deadlineMs)
+      const localCutoffAt = startAt + Math.min(shutdownDrainMs, deadlineMs)
       const finalCutoffAt = startAt + deadlineMs
       let localCut = false
       while (runner.inFlightAgents().length > 0) {
@@ -32716,11 +33787,12 @@ export class Daemon {
         await this.sleepUntil(Math.min(now + 1_000, localCut ? finalCutoffAt : localCutoffAt))
       }
     }
+    const shutdownDrainMs = this.cfg?.limits?.shutdownDrainMs ?? 25_000
     const dreams = drainDreams()
     // Hosted environments join this drain on the budget this machine's own turns get, then their shims stop (session-executors.md §9).
-    const hosted = Promise.resolve(
-      this.executorFacet?.drain(Math.min(this.cfg.limits.shutdownDrainMs, deadlineMs))
-    ).catch((err) => this.log.warn(`shutdown: draining hosted environments failed: ${formatErr(err)}`))
+    const hosted = Promise.resolve(this.executorFacet?.drain(Math.min(shutdownDrainMs, deadlineMs))).catch((err) =>
+      this.log.warn(`shutdown: draining hosted environments failed: ${formatErr(err)}`)
+    )
     const work = Promise.all([...active, ...coldStops])
     if (active.length > 0 || coldStops.length > 0) {
       this.log.info(
@@ -32736,7 +33808,7 @@ export class Daemon {
       }
       // Two windows: work that cannot move to a successor is cut at the local one; only
       // pool-drain-class turns ride out the rest of the budget (see poolDrainAgent).
-      const localWaitMs = Math.min(this.cfg.limits.shutdownDrainMs, deadlineMs)
+      const localWaitMs = Math.min(shutdownDrainMs, deadlineMs)
       let res = await this.raceDeadline(work, localWaitMs)
       if (res === 'timeout' && localWaitMs < deadlineMs) {
         const cut = await cancelInFlight((id) => !this.poolDrainAgent(id), 'daemon shutdown local drain window')
@@ -33130,7 +34202,8 @@ export class Daemon {
       runDrain: (drain, onProgress) => this.runDrain(drain, onProgress),
       scheduleFleetExit: (kind, targetVersion, operationId) =>
         this.fleetUpgrade.scheduleFleetExit(kind, targetVersion, operationId),
-      autoUpgrade: () => this.autoUpgrader
+      autoUpgrade: () => this.autoUpgrader,
+      orgHistoryRetention: () => this.orgHistoryRetention
     }
   }
 
@@ -33167,7 +34240,17 @@ export class Daemon {
       setOrgSlug: (orgSlug) => {
         this.cpOrgSlug = orgSlug
       },
+      setOrgId: (orgId) => {
+        this.cpOrgId = orgId
+      },
+      setPublicRelayUrl: (url) => {
+        this.cpPublicRelayUrl = url
+      },
+      setMattermostActionSecret: (secret) => {
+        this.cpMattermostActionSecret = secret
+      },
       resolveInitialRegistry,
+      cpLinkLost: () => this.orgHistoryRetention.linkLost(),
       registrationPlatforms: () => this.registrationPlatforms(),
       registrationFeatures: () => this.registrationFeatures(),
       ownStrategies: () => this.strategyTable(),
@@ -33184,6 +34267,7 @@ export class Daemon {
       hostCount: () => new Set([...this.hosts.keys()].map(hostKeyAgentId)).size,
       activeSessions: () => this.pending.size,
       bootstrapUpgradeCapable: () => this.bootstrapUpgradeCapable(),
+      autoUpgradeBlocked: () => this.autoUpgradeBlocked(),
       runBootstrapFleetUpgrade: (targetVersion, operationId) =>
         this.fleetUpgrade.runBootstrapFleetUpgrade(targetVersion, operationId),
       readiness: () => this.readiness,
@@ -33313,14 +34397,18 @@ export class Daemon {
     // Gate BEFORE the anchor side effect. Cron scheduling remains registered while an
     // agent is paused, but a paused/draining/safety-stopping agent must publish nothing
     // and start no turn.
-    if (
-      this.draining ||
-      this.drainingAgents.has(agentId) ||
-      this.paused(agentId) ||
-      (this.safetyDrainBlocks(agentId, key) && !this.safetyDrainAllows(agentId, key, safetyReviewLane))
-    ) {
-      this.log.info(`${label}: skipped for agent "${agentId}" (paused or draining)`)
-      return { message: null, postAttempted: false }
+    const gate = this.paused(agentId)
+      ? 'agent is paused'
+      : this.draining
+        ? 'daemon is draining'
+        : this.drainingAgents.has(agentId)
+          ? 'agent is draining'
+          : this.safetyDrainBlocks(agentId, key) && !this.safetyDrainAllows(agentId, key, safetyReviewLane)
+            ? 'interrupted turns are still stopping'
+            : undefined
+    if (gate) {
+      this.log.info(`${label}: skipped for agent "${agentId}" (${gate})`)
+      return { message: null, postAttempted: false, notStarted: { status: 'skipped', reason: gate } }
     }
     let postAttempted = false
     if (target?.channel) {
@@ -33385,13 +34473,13 @@ export class Daemon {
                 this.log.warn(
                   `${label}: posted trigger to ${target.channel}, but failed to create its required thread (${formatErr(err)}) — session not started`
                 )
-                return { message: null, postAttempted }
+                return { message: null, postAttempted, notStarted: { status: 'failed', reason: THREAD_NOT_CREATED } }
               }
               if (!thread) {
                 this.log.warn(
                   `${label}: posted trigger to ${target.channel}, but its required thread was not created — session not started`
                 )
-                return { message: null, postAttempted }
+                return { message: null, postAttempted, notStarted: { status: 'failed', reason: THREAD_NOT_CREATED } }
               }
             } else {
               thread = threadKeyForPost(
@@ -33452,20 +34540,33 @@ export class Daemon {
     anchorText: string,
     label: string,
     onSessionReady?: (sessionId: string) => void,
-    onAnchored?: (channel: string, thread: string) => void
+    onAnchored?: (channel: string, thread: string) => void,
+    onNotStarted?: (outcome: TriggerNotStarted) => void
   ): Promise<string | null> {
-    const { message: anchored } = await this.anchorTrigger(agentId, msg, target, anchorText, label)
-    if (!anchored) return null
+    const { message: anchored, notStarted } = await this.anchorTrigger(agentId, msg, target, anchorText, label)
+    if (!anchored) {
+      onNotStarted?.(notStarted ?? GATE_DROPPED)
+      return null
+    }
     if (target?.channel && anchored.transcriptTs && anchored.thread) onAnchored?.(target.channel, anchored.thread)
+    let turnStarted = false
     // Same integration for the session's replies as for the anchor.
-    return this.dispatch(
+    const sessionId = await this.dispatch(
       agentId,
       anchored,
       target?.integrationId,
       undefined,
       undefined,
-      onSessionReady ? { onSessionReady } : undefined
+      onSessionReady || onNotStarted
+        ? {
+            ...(onSessionReady ? { onSessionReady } : {}),
+            ...(onNotStarted ? { onTurnStarted: () => void (turnStarted = true) } : {})
+          }
+        : undefined
     )
+    // A null after the prompt was sent is a cancelled turn that may have done work, never a skip.
+    if (sessionId === null && !turnStarted) onNotStarted?.(GATE_DROPPED)
+    return sessionId
   }
 
   /**
@@ -33570,7 +34671,9 @@ export class Daemon {
         (channel, thread) =>
           void this.store.workCanvases
             .noteAnchor(agentId, { cronId: cron.id, channel, thread, firedAt })
-            .catch((err) => this.log.warn(`cron anchor record failed: ${formatErr(err)}`))
+            .catch((err) => this.log.warn(`cron anchor record failed: ${formatErr(err)}`)),
+        // A fire that never starts a turn still closes its run, so the CP's reaper does not label it a daemon outage.
+        (outcome) => report({ ...outcome, durationMs: Math.max(0, this.clock.now() - firedAt) })
       )
       if (sessionId !== null)
         report({
@@ -33595,6 +34698,8 @@ export class Daemon {
     update: Omit<CronReport, 'cronId' | 'agentId' | 'firedAt'> = {}
   ): void {
     if (msg.source !== 'cron' || !msg.cronRun) return
+    // An older CP's decoder rejects `skipped`; it keeps closing such a run through its reaper.
+    if (update.status === 'skipped' && this.cpClient?.supportsServerFeature?.(CRON_RUN_SKIPPED_FEATURE) !== true) return
     const report = { ...msg.cronRun, agentId, ...update }
     // A terminal outcome is held until the CP ACKs it; fire and session progress stay best-effort.
     if (update.status) void this.cronReportOutbox.record(report)
@@ -33945,7 +35050,9 @@ export class Daemon {
       : poolProbeKey(imageRef, {
           ...this.claudeModelAliases,
           AC_CODEX_CONFIG: this.codexSessionFloor,
-          AC_RUNTIME_ENV_BINDINGS: process.env.AC_RUNTIME_ENV_BINDINGS
+          AC_RUNTIME_ENV_BINDINGS: process.env.AC_RUNTIME_ENV_BINDINGS,
+          // A newly configured pair changes the providers OpenCode advertises, so it must not adopt an answer probed without it.
+          AC_MODEL_PAIRS: modelPairsShape(this.modelSessions.staticModelCredentials)
         })
   }
 
@@ -34460,8 +35567,13 @@ export class Daemon {
     return this.cpAgents?.orgForAgent(agentId) ?? this.cpCollab.orgForAgent(agentId)
   }
 
+  /** The view an agent's MCP definitions and Apps host connections resolve in. */
+  private mcpViewFor(agentId: string): string | undefined {
+    return mcpView(this.orgForAgent(agentId), agentId)
+  }
+
   private mcpDefsForAgent(agentId: string): Record<string, import('./config/config-schema.js').McpServerDef> {
-    return this.cpMcpDefs?.effective(this.orgForAgent(agentId)) ?? this.mcpServerDefs
+    return this.cpMcpDefs?.effective(this.orgForAgent(agentId), agentId) ?? this.mcpServerDefs
   }
 
   /**
@@ -34471,10 +35583,11 @@ export class Daemon {
    */
   private onMcpDefsChanged(): void {
     this.runtimeFacts.emitFacts()
+    for (const agentId of this.agents.keys()) this.markUnroutedMcpGrantHosts(agentId)
     // A CP push is the only way a `ui: true` definition reaches this daemon, so it is also the
     // moment its connection can first be opened. Warming per known org keeps the dial off the path
     // of the next session's tool composition, which is synchronous.
-    for (const orgId of this.cpMcpDefs?.orgs() ?? []) this.appsHost.warm(orgId)
+    for (const view of this.cpMcpDefs?.views() ?? []) this.appsHost.warm(view)
   }
 
   private externalMemoryAdmission(agentId: string): { assertReady(connectionId: string): void } {
@@ -34575,7 +35688,14 @@ export class Daemon {
     this.sessionMetadataOutbox.dispose()
     this.cronReportOutbox.dispose()
     this.metrics?.stop()
-    await this.watcher?.close()
+    // Detach first, so a late watcher error cannot schedule a re-arm after shutdown.
+    const watcher = this.watcher
+    this.watcher = undefined
+    if (this.watcherRetryTimer !== undefined) {
+      this.clock.clearTimeout(this.watcherRetryTimer)
+      this.watcherRetryTimer = undefined
+    }
+    await watcher?.close()
     // §2.5: gate new turns and let in-flight ones finish (deadline-bounded) BEFORE
     // tearing the hosts down — a hard kill mid-turn loses the reply + transcript.
     // A duty-holding member releases alongside: each held group goes back to the CP, acknowledged,
@@ -34684,9 +35804,7 @@ export class Daemon {
     // workspace I/O. Keep the trusted ledger/store boundary alive until every
     // registered preparation has quiesced; a hung mutation deliberately prevents
     // shutdown from pretending the workspace is stable.
-    while (this.workspacePreparationTails.size > 0) {
-      await Promise.all([...this.workspacePreparationTails.values()])
-    }
+    await this.workspacePreparations.allIdle()
     // After the hosts (and thus their spawned mcp-bridge subprocesses) are gone,
     // so server.close() isn't left waiting on a live bridge connection.
     await Promise.resolve(this.mcp?.stop()).catch((e) => errors.push(e))

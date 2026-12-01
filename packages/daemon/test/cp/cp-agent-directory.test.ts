@@ -216,6 +216,32 @@ describe('CpCollabRoutes: org-scoped directory', () => {
     expect(r.coordsDecision(ORG, 'webchat', 'C1', 'b')).toEqual({ verdict: 'reject' })
   })
 
+  it('coordsDecision: a channel the daemon minted is channel-free on a chat platform, and its child is headless', () => {
+    const r = new CpCollabRoutes()
+    r.replace({
+      generation: 1,
+      channels: [{ orgId: ORG, platform: 'slack', channelId: 'C1', agents: [agent('a')] }],
+      agents: [agent('a'), agent('b')]
+    } as never)
+    // A headless scheduled run's own `cron:` key, and the `a2a:` key of a peer that run woke.
+    for (const minted of ['cron:sched-1', 'a2a:z']) {
+      expect(r.coordsDecision(ORG, 'slack', minted, 'a')).toEqual({
+        verdict: 'synthetic',
+        channel: 'a2a:a',
+        headless: true
+      })
+      expect(r.coordsDecision(ORG, 'telegram', minted, 'a')).toEqual({
+        verdict: 'synthetic',
+        channel: 'a2a:a',
+        headless: true
+      })
+    }
+    // A channel-free platform's minted key keeps its own output path, so nothing changes there.
+    expect(r.coordsDecision(ORG, 'webchat', 'a2a:z', 'a')).toEqual({ verdict: 'synthetic', channel: 'a2a:a' })
+    // Any other unrecorded chat coordinate still fails closed.
+    expect(r.coordsDecision(ORG, 'slack', 'C_NEVER_SEEN', 'a')).toEqual({ verdict: 'reject' })
+  })
+
   it('coordsDecision ignores the coordinate PLATFORM when LOOKING UP the row', () => {
     // The daemon's since-deleted `narrowPlatform` fold turned `feishu` (and any unrecognised
     // value) into 'slack' when computing the woken session key, while snapshot rows are keyed
@@ -280,6 +306,50 @@ describe('CpCollabRoutes: org-scoped directory', () => {
     r.replace({ generation: 2, channels: [], agents: [agent('a')] } as never)
     expect(r.admits('a', 'b')).toBe(false)
     expect(r.orgForAgent('b')).toBeUndefined()
+  })
+})
+
+describe('CpCollabRoutes.resolveAgentRef: a callAgent target given by name', () => {
+  const directory = () =>
+    routes([
+      agent('caller', { name: 'test-runner' }),
+      agent('fixer', { name: 'release-helper', displayName: 'Release Helper' }),
+      agent('closed', { name: 'closed-door', callPolicy: 'selected', allowedCallerAgentIds: [] }),
+      agent('elsewhere', { name: 'far-away', orgId: OTHER_ORG }),
+      agent('twin-1', { name: 'twin-one', displayName: 'Twin' }),
+      agent('twin-2', { name: 'twin-two', displayName: 'Twin' })
+    ])
+
+  it('passes a known agent id through unchanged', () => {
+    expect(directory().resolveAgentRef('caller', 'fixer')).toEqual({ agentId: 'fixer' })
+    expect(directory().resolveAgentRef('caller', ' fixer ')).toEqual({ agentId: 'fixer' })
+  })
+
+  it('resolves a callable same-org name, its @handle or its display name to the id', () => {
+    const r = directory()
+    for (const ref of ['release-helper', 'Release-Helper', '@release-helper', 'Release Helper'])
+      expect(r.resolveAgentRef('caller', ref), ref).toEqual({ agentId: 'fixer' })
+    expect(r.resolveAgentRef('caller', 'test-runner')).toEqual({ agentId: 'caller' })
+  })
+
+  it('never resolves a name the caller may not call or that belongs to another org', () => {
+    const r = directory()
+    expect(r.resolveAgentRef('caller', 'closed-door')).toEqual({ unknown: true })
+    expect(r.resolveAgentRef('caller', 'far-away')).toEqual({ unknown: true })
+    expect(r.resolveAgentRef('caller', 'no-such-agent')).toEqual({ unknown: true })
+  })
+
+  it('reports a display name two callable agents share instead of picking one', () => {
+    expect(directory().resolveAgentRef('caller', 'twin')).toEqual({
+      ambiguous: [
+        { agentId: 'twin-1', name: 'twin-one' },
+        { agentId: 'twin-2', name: 'twin-two' }
+      ]
+    })
+  })
+
+  it('leaves the target as given when the caller is not in the snapshot', () => {
+    expect(directory().resolveAgentRef('stranger', 'release-helper')).toEqual({ agentId: 'release-helper' })
   })
 })
 

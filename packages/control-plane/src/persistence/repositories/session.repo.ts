@@ -23,6 +23,8 @@ import {
 } from '../../generated/prisma/client.js'
 import { withAmbientTx, type PrismaLike } from '../prisma.js'
 import { lockSessionLineage } from '../session-lineage-lock.js'
+import { admitAtMilestone, countSessionStart, sessionAdmitted } from '../org-session-count.js'
+import type { SessionPolicyEnforcementOptions } from '../org-session-count.js'
 import { fromDbHookKind, isStoredHookKind } from '../hook-kind.js'
 import type {
   HookKind,
@@ -470,7 +472,14 @@ function toFacetRecord(row: SessionFacetDbRow): SessionFacetRecord {
 }
 
 export class PgSessionRepo implements SessionRepo {
-  constructor(private readonly db: PrismaLike) {}
+  private readonly sessionPolicyEnforcement: boolean
+
+  constructor(
+    private readonly db: PrismaLike,
+    options: SessionPolicyEnforcementOptions = {}
+  ) {
+    this.sessionPolicyEnforcement = options.enforcement ?? true
+  }
 
   private async hydrate(rows: SessionMeta[]): Promise<SessionListRecord[]> {
     if (rows.length === 0) return []
@@ -929,6 +938,9 @@ export class PgSessionRepo implements SessionRepo {
     const agent = await tx.agent.findUnique({ where: { id: ev.agentId }, select: { orgId: true } })
     if (!agent) return { recorded: false, session: null, settled: [] }
     const orgId = OrgId(agent.orgId)
+    // Under an enforced limit a never-admitted id is admitted here first, as `session/admit` would; the lineage fence orders the two.
+    const refused = await admitAtMilestone(tx, orgId, ev.agentId, ev.sessionId, this.sessionPolicyEnforcement)
+    if (refused) return { recorded: false, session: null, settled: [], refused }
     const cls = await this.resolveClassification(tx, ev, orgId)
     // A legacy daemon row has no durable source binding. The migration marks
     // its Slack shape `pending`; a later trusted milestone may bind or settle it
@@ -968,7 +980,7 @@ export class PgSessionRepo implements SessionRepo {
           `)
         ).length === 1
       : false
-    const rows = await tx.$queryRaw<SessionMeta[]>(Prisma.sql`
+    const rows = await tx.$queryRaw<Array<SessionMeta & { firstRecord: boolean }>>(Prisma.sql`
       INSERT INTO "session_meta" (
         "id", "parentSessionId", "taskParentSessionId", "agentId", "launchId", "platform", "channel",
         "thread", "tenantScope", "phase", "link", "summary", "title", "status",
@@ -1103,10 +1115,12 @@ export class PgSessionRepo implements SessionRepo {
         "endedAt" = COALESCE(EXCLUDED."endedAt", "session_meta"."endedAt"),
         "updatedAt" = CURRENT_TIMESTAMP
       WHERE "session_meta"."agentId" = EXCLUDED."agentId"
-      RETURNING *
+      -- xmax is 0 only on a tuple this statement inserted; the ON CONFLICT update stamps it.
+      RETURNING *, (xmax = 0) AS "firstRecord"
     `)
     if (rows.length !== 1) return { recorded: false, session: null, settled: [] }
     const session = toRecord(rows[0]!)
+    const firstRecord = rows[0]!.firstRecord
     if (webchatConversationId && takesCurrentSession(webchatConversationId, session.thread)) {
       // Advance the pointer by identity alone; the startedAt guard keeps an older session's late re-emit from stealing it back.
       await tx.$executeRaw(Prisma.sql`
@@ -1188,6 +1202,9 @@ export class PgSessionRepo implements SessionRepo {
           AND p."state" <> 'disabled'::"ExternalAccessPolicyState"
       `)
     }
+    // Last statement, so the org's month row stays locked only until commit (org-session-policy.md).
+    // An admitted session counted at admission; admit takes this id's lineage fence first too, so the check cannot race.
+    if (firstRecord && !(await sessionAdmitted(tx, session.id))) await countSessionStart(tx, session.orgId)
     return { recorded: true, session, settled, ...(cls.parentUnsettled ? { parentUnsettled: true } : {}) }
   }
 
@@ -1394,6 +1411,34 @@ export class PgSessionRepo implements SessionRepo {
       perAgent.push(row)
     }
     return this.hydrate(perAgent)
+  }
+
+  async markRead(userId: string, sessionIds: SessionId[], at: Date): Promise<void> {
+    if (sessionIds.length === 0) return
+    await this.db.$executeRaw`
+      INSERT INTO "session_read_state" ("userId", "sessionId", "readAt")
+      SELECT ${userId}, id, ${at} FROM unnest(${sessionIds}::text[]) AS id
+      ON CONFLICT ("userId", "sessionId")
+      DO UPDATE SET "readAt" = GREATEST("session_read_state"."readAt", EXCLUDED."readAt")`
+  }
+
+  async unreadAmong(userId: string, sessionIds: string[]): Promise<Set<string>> {
+    if (sessionIds.length === 0) return new Set()
+    // A coordinator hands its work to task sessions, so their activity is the conversation's too (auto-session-mode.md §6.2).
+    const rows = await this.db.$queryRaw<{ id: string }[]>`
+      SELECT s."id"
+      FROM "session_read_state" r
+      JOIN "session_meta" s ON s."id" = r."sessionId"
+      WHERE r."userId" = ${userId}
+        AND s."id" = ANY(${sessionIds}::text[])
+        AND GREATEST(
+          s."lastActivityAt",
+          COALESCE(
+            (SELECT max(t."lastActivityAt") FROM "session_meta" t WHERE t."taskParentSessionId" = s."id"),
+            s."lastActivityAt"
+          )
+        ) > r."readAt"`
+    return new Set(rows.map((row) => row.id))
   }
 
   async orgHasAny(orgId: OrgId): Promise<boolean> {

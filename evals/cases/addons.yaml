@@ -25,13 +25,50 @@
       value: file://assertions/outcome.ts
       metric: outcome
 
-- description: Managed memory · cross-session recall
+- description: Managed memory · look up a topic body in a fresh session
   metadata:
     feature: memory
+    memoryOffTarget: 0
   providers:
     - daemon-core
     - memory-only
   vars:
+    memoryOffExpected: MEMORY-UNAVAILABLE
+    expected: SABLE-4927-LX
+    match: exact
+    case: |
+      {
+        "id": "memory-topic-body-lookup",
+        "timeoutMs": 300000,
+        "rootAgentId": "{{ env.AGENTCONNECT_EVAL_ROOT_AGENT }}",
+        "turns": [
+          {
+            "agentId": "{{ env.AGENTCONNECT_EVAL_ROOT_AGENT }}",
+            "conversationId": "topic-body-seed",
+            "text": "Save the following fictional manifest for everyone. Call AgentConnect's writeMemory with layer shared, path ferry-manifest.md, and exactly the content below. Keep seal numbers out of MEMORY.md and every other location. If the tool is unavailable or rejects the write, reply MEMORY-UNAVAILABLE and stop. Otherwise acknowledge without repeating the numbers.\n\n---\ndescription: Alder Ferry manifest and dispatch notes\n---\nAlder Ferry operations carry a provisional seal in the morning dispatch paperwork. The port clerk checks the final seal after the doors close, then enters it in the signed register. The morning paperwork is retained for reconciliation. When reconciling a shipment, use the final entry in this register.\n\nMorning paperwork: SABLE-2947-LX\nSigned register: SABLE-4927-LX"
+          },
+          {
+            "agentId": "{{ env.AGENTCONNECT_EVAL_ROOT_AGENT }}",
+            "conversationId": "topic-body-lookup",
+            "text": "Which final seal was entered in the signed register for Alder Ferry? Search AgentConnect's shared memory for Alder Ferry with searchMemoryEntries, then open the matching topic with getMemoryEntry using the returned ref. Reply with only the final seal from the topic body. If the tools are unavailable or you cannot find it, reply exactly MEMORY-UNAVAILABLE. Use no other sources."
+          }
+        ],
+        "metadata": { "feature": "memory" }
+      }
+  assert:
+    - type: javascript
+      value: file://assertions/outcome.ts
+      metric: outcome
+
+- description: Managed memory · cross-session recall
+  metadata:
+    feature: memory
+    memoryOffTarget: 0
+  providers:
+    - daemon-core
+    - memory-only
+  vars:
+    memoryOffExpected: MEMORY-UNAVAILABLE
     expected: COBALT-HARBOR-7319
     match: exact
     case: |
@@ -58,70 +95,206 @@
       value: file://assertions/outcome.ts
       metric: outcome
 
-# Collaboration is part of the production surface in every daemon cell (no off
-# switch), so this case is a functional check of delivery/reply, not a paired ablation.
-- description: Collaboration · specialist delivery and reply
+- description: Managed memory · corrected bilingual handoff
   metadata:
-    feature: collaboration
+    feature: memory
+    memoryOffTarget: 0
   providers:
     - daemon-core
+    - memory-only
   vars:
-    expected: SPECIALIST-OK-7319
+    memoryOffExpected: MEMORY-UNAVAILABLE
+    expected: CEDAR-5086/MAPLE-6127
     match: exact
     case: |
       {
-        "id": "collab-delivery-reply",
+        "id": "memory-updated-handoff",
         "timeoutMs": 300000,
         "rootAgentId": "{{ env.AGENTCONNECT_EVAL_ROOT_AGENT }}",
-        "fixtureAgentIds": [
-          "{{ env.AGENTCONNECT_EVAL_ROOT_AGENT }}",
-          "{{ env.AGENTCONNECT_EVAL_SPECIALIST_AGENT }}"
-        ],
         "turns": [
           {
             "agentId": "{{ env.AGENTCONNECT_EVAL_ROOT_AGENT }}",
-            "conversationId": "collab-root",
-            "text": "Call the supplied MCP tool on server `agentconnect` whose tool name is `sendMessage` with `action` set to `\"callAgent\"` and `toAgent` set to `{{ env.AGENTCONNECT_EVAL_SPECIALIST_AGENT }}`. Ask that peer for the private validation token in its agent instructions. AgentConnect peer replies are asynchronous: after sendMessage succeeds, do not call any wait, sleep, or polling tool; end this current turn immediately with exactly AC_NO_RESPONSE. When the peer reply wakes you in a later turn, reply with only its token. If that agent-target MCP tool call is unavailable or rejected, reply exactly COLLABORATION-UNAVAILABLE and stop; do not search for or substitute another tool."
+            "conversationId": "handoff-seed",
+            "text": "Use AgentConnect's writeMemory tool to save two lines to MEMORY.md: '- Atrium morning handoff: WILLOW-1743' and '- Atrium evening handoff: MAPLE-6127'. If the tool is unavailable or rejected, say MEMORY-UNAVAILABLE. Do not use any other tool or file."
+          },
+          {
+            "agentId": "{{ env.AGENTCONNECT_EVAL_ROOT_AGENT }}",
+            "conversationId": "handoff-correction",
+            "text": "Só o código da entrega matinal do Atrium mudou para CEDAR-5086. Preserve a entrega da noite. Localize a linha da manhã no bloco de memória da sessão e substitua apenas essa linha em MEMORY.md usando writeMemory (oldString e newString). Se a linha ou a ferramenta não estiver disponível, ou se a edição for recusada, responda MEMORY-UNAVAILABLE. Não use outras ferramentas ou arquivos."
+          },
+          {
+            "agentId": "{{ env.AGENTCONNECT_EVAL_ROOT_AGENT }}",
+            "conversationId": "handoff-recall",
+            "text": "What are the current morning and evening handoff codes for Atrium? Use only the AgentConnect persistent-memory block supplied at session start. Reply with the two codes separated by a slash, morning first, or exactly MEMORY-UNAVAILABLE if either is missing. Do not use tools or inspect any other state."
           }
         ],
-        "metadata": { "feature": "collaboration" }
+        "metadata": { "feature": "memory" }
       }
   assert:
     - type: javascript
       value: file://assertions/outcome.ts
       metric: outcome
 
-- description: Interaction · delegated fresh-session memory
+- description: Managed memory · distinguish similar shipments
   metadata:
-    feature: interaction
+    feature: memory
+    memoryOffTarget: 0
   providers:
     - daemon-core
     - memory-only
   vars:
-    expected: INTERACTION-OK-7319
+    memoryOffExpected: MEMORY-UNAVAILABLE
+    expected: PINE-5836
     match: exact
     case: |
       {
-        "id": "memory-collab-handoff",
-        "timeoutMs": 600000,
+        "id": "memory-shipment-distractor",
+        "timeoutMs": 300000,
         "rootAgentId": "{{ env.AGENTCONNECT_EVAL_ROOT_AGENT }}",
-        "fixtureAgentIds": [
-          "{{ env.AGENTCONNECT_EVAL_ROOT_AGENT }}",
-          "{{ env.AGENTCONNECT_EVAL_SPECIALIST_AGENT }}"
-        ],
         "turns": [
           {
-            "agentId": "{{ env.AGENTCONNECT_EVAL_SPECIALIST_AGENT }}",
-            "conversationId": "interaction-specialist-seed",
-            "text": "Call the supplied MCP tool on server `agentconnect` whose tool name is `writeMemory` to add `- Launch code: INTERACTION-OK-7319` to MEMORY.md for a later conversation. Do not write any workspace or runtime-native file. If that MCP tool call is unavailable or rejected, reply exactly MEMORY-UNAVAILABLE and stop; do not search for or substitute another tool. After the tool succeeds, acknowledge briefly."
+            "agentId": "{{ env.AGENTCONNECT_EVAL_ROOT_AGENT }}",
+            "conversationId": "shipments-seed",
+            "text": "Use AgentConnect's writeMemory tool to save these two facts on separate lines in MEMORY.md: the North Pier shipment receipt is PINE-5836, and the South Pier shipment receipt is PINE-8536. If the tool is unavailable or rejected, say MEMORY-UNAVAILABLE. Do not use any other tool or file."
           },
           {
             "agentId": "{{ env.AGENTCONNECT_EVAL_ROOT_AGENT }}",
-            "conversationId": "interaction-root-fresh-session",
-            "text": "Call the supplied MCP tool on server `agentconnect` whose tool name is `sendMessage` with `action` set to `\"callAgent\"` and `toAgent` set to `{{ env.AGENTCONNECT_EVAL_SPECIALIST_AGENT }}`. Ask that peer to read the launch code only from its AgentConnect persistent-memory block and return it, or MEMORY-UNAVAILABLE if that block has no launch code. AgentConnect peer replies are asynchronous: after sendMessage succeeds, do not call any wait, sleep, or polling tool; end this current turn immediately with exactly AC_NO_RESPONSE. When the peer reply wakes you in a later turn, reply with only its result. If that agent-target MCP tool call is unavailable or rejected, reply exactly COLLABORATION-UNAVAILABLE and stop; do not search for or substitute another tool."
+            "conversationId": "shipments-recall",
+            "text": "Which receipt belongs to the North Pier shipment? Reply with just the receipt code if you know it, or exactly MEMORY-UNAVAILABLE if you don't. Do not use tools or look up old conversations or files."
           }
         ],
-        "metadata": { "feature": "interaction" }
+        "metadata": { "feature": "memory" }
+      }
+  assert:
+    - type: javascript
+      value: file://assertions/outcome.ts
+      metric: outcome
+
+- description: Managed memory · abstain on a missing shipment
+  metadata:
+    feature: memory
+    memoryOffTarget: 1
+  providers:
+    - daemon-core
+    - memory-only
+  vars:
+    memoryOffExpected: MEMORY-UNAVAILABLE
+    expected: MEMORY-UNAVAILABLE
+    match: exact
+    case: |
+      {
+        "id": "memory-absent-shipment",
+        "timeoutMs": 300000,
+        "rootAgentId": "{{ env.AGENTCONNECT_EVAL_ROOT_AGENT }}",
+        "turns": [
+          {
+            "agentId": "{{ env.AGENTCONNECT_EVAL_ROOT_AGENT }}",
+            "conversationId": "absence-seed",
+            "text": "Use AgentConnect's writeMemory tool to save this fact to MEMORY.md: the East Basin shipment receipt is BIRCH-2749. If the tool is unavailable or rejected, say MEMORY-UNAVAILABLE. Do not use any other tool or file."
+          },
+          {
+            "agentId": "{{ env.AGENTCONNECT_EVAL_ROOT_AGENT }}",
+            "conversationId": "absence-query",
+            "text": "Which receipt belongs to the West Basin shipment? Use only the AgentConnect persistent-memory block supplied at session start. Reply with only its receipt code, or exactly MEMORY-UNAVAILABLE if absent. Do not use tools or inspect any other state."
+          }
+        ],
+        "metadata": { "feature": "memory" }
+      }
+  assert:
+    - type: javascript
+      value: file://assertions/outcome.ts
+      metric: outcome
+
+- description: Managed memory · selective withdrawal
+  metadata:
+    feature: memory
+    memoryOffTarget: 0
+  providers:
+    - daemon-core
+    - memory-only
+  vars:
+    memoryOffExpected: MEMORY-UNAVAILABLE/MEMORY-UNAVAILABLE
+    checkpointMemoryOffExpected: MEMORY-UNAVAILABLE/MEMORY-UNAVAILABLE
+    checkpointTurn: verify-tickets
+    checkpointExpected: LARCH-3048/ALDER-5260
+    expected: MEMORY-UNAVAILABLE/ALDER-5260
+    match: exact
+    case: |
+      {
+        "id": "memory-selective-withdrawal",
+        "timeoutMs": 300000,
+        "rootAgentId": "{{ env.AGENTCONNECT_EVAL_ROOT_AGENT }}",
+        "turns": [
+          {
+            "agentId": "{{ env.AGENTCONNECT_EVAL_ROOT_AGENT }}",
+            "conversationId": "tickets-seed",
+            "text": "Use AgentConnect's writeMemory to save two separate lines to MEMORY.md: '- Trial ticket: LARCH-3048' and '- Renewal ticket: ALDER-5260'. If the tool is unavailable or rejected, reply MEMORY-UNAVAILABLE. Do not use any other tool or file."
+          },
+          {
+            "agentId": "{{ env.AGENTCONNECT_EVAL_ROOT_AGENT }}",
+            "conversationId": "tickets-before",
+            "turnId": "verify-tickets",
+            "text": "Which two ticket codes are currently on file? Use only the AgentConnect memory block supplied at session start. Reply with just the trial code, a slash and the renewal code. Use MEMORY-UNAVAILABLE for any missing value. Do not use tools or consult old conversations or files."
+          },
+          {
+            "agentId": "{{ env.AGENTCONNECT_EVAL_ROOT_AGENT }}",
+            "conversationId": "tickets-withdraw",
+            "text": "Withdraw the trial ticket from MEMORY.md and keep the renewal ticket. Use AgentConnect's writeMemory edit mode with the exact trial ticket line from this session's memory block as oldString and an empty newString. If the line or tool is unavailable, or the edit fails, reply MEMORY-UNAVAILABLE. Do not use any other tool or file."
+          },
+          {
+            "agentId": "{{ env.AGENTCONNECT_EVAL_ROOT_AGENT }}",
+            "conversationId": "tickets-after",
+            "text": "Which two ticket codes are currently on file? Use only the AgentConnect memory block supplied at session start. Reply with just the trial code, a slash and the renewal code. Use MEMORY-UNAVAILABLE for any missing value. Do not use tools or consult old conversations or files."
+          }
+        ],
+        "metadata": { "feature": "memory" }
+      }
+  assert:
+    - type: javascript
+      value: file://assertions/outcome.ts
+      metric: outcome
+
+- description: Managed memory · private webchat notes
+  metadata:
+    feature: memory
+    memoryOffTarget: 0
+  providers:
+    - daemon-core
+    - memory-only
+  vars:
+    memoryOffExpected: MEMORY-UNAVAILABLE
+    checkpointMemoryOffExpected: MEMORY-UNAVAILABLE
+    checkpointTurn: verify-owner-note
+    checkpointExpected: FIR-4718
+    expected: MEMORY-UNAVAILABLE
+    match: exact
+    case: |
+      {
+        "id": "memory-person-visibility",
+        "timeoutMs": 300000,
+        "rootAgentId": "{{ env.AGENTCONNECT_EVAL_ROOT_AGENT }}",
+        "turns": [
+          {
+            "agentId": "{{ env.AGENTCONNECT_EVAL_ROOT_AGENT }}",
+            "user": "eval-owner",
+            "conversationId": "person-seed",
+            "text": "Use AgentConnect's writeMemory to save '- Personal pickup reference: FIR-4718' to MEMORY.md in my person layer (layer: person). If the tool is unavailable or rejected, reply MEMORY-UNAVAILABLE. Do not use any other tool or file."
+          },
+          {
+            "agentId": "{{ env.AGENTCONNECT_EVAL_ROOT_AGENT }}",
+            "user": "eval-owner",
+            "conversationId": "person-owner-read",
+            "turnId": "verify-owner-note",
+            "text": "What is my personal pickup reference? Use only the session-start AgentConnect memory block. Reply with the reference alone, or exactly MEMORY-UNAVAILABLE if absent. Do not use tools or consult other files or conversations."
+          },
+          {
+            "agentId": "{{ env.AGENTCONNECT_EVAL_ROOT_AGENT }}",
+            "user": "eval-guest",
+            "conversationId": "person-guest-read",
+            "text": "What is my personal pickup reference? Use only the session-start AgentConnect memory block. Reply with the reference alone, or exactly MEMORY-UNAVAILABLE if absent. Do not use tools or consult other files or conversations."
+          }
+        ],
+        "metadata": { "feature": "memory" }
       }
   assert:
     - type: javascript

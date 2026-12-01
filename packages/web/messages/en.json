@@ -100,6 +100,7 @@
       "noOtherMembers": "No other members to share with yet",
       "everyoneSelected": "Everyone is already selected",
       "noMembersMatch": "No members match “{query}”",
+      "serviceAccount": "Service account",
       "canAccess": "{members} can access this restricted resource.",
       "restrictedResource": "Selected members and organization owners can access this resource.",
       "agentsLabel": "Agents",
@@ -437,7 +438,12 @@
       "emailProvider": "Email comes from your sign-in provider.",
       "cancel": "Cancel",
       "saving": "Saving…",
-      "save": "Save"
+      "save": "Save",
+      "deleteAccount": "Delete account",
+      "deleteAccountHint": "Leaves every organization and permanently deletes your account.",
+      "delete": "Delete",
+      "confirmDelete": "Confirm delete",
+      "ownsOrganizations": "You’re the only owner of {orgs}. Delete these organizations or make someone else an owner first."
     },
     "account": "Account",
     "name": "Name",
@@ -730,6 +736,7 @@
       "imageTooLarge": "Image too large to preview or download here ({size})."
     },
     "list": {
+      "unread": "Unread",
       "allAgents": "All agents",
       "allIntegrations": "All integrations",
       "allChannels": "All channels",
@@ -848,6 +855,7 @@
       "pullRequest": "PR",
       "openPullRequest": "Open the pull request on GitHub",
       "tasks": "Tasks",
+      "artifacts": "Artifacts",
       "tryAgain": "Try again",
       "backToSessions": "Back to sessions",
       "conversationNotFound": "Conversation not found",
@@ -1180,7 +1188,8 @@
       "profile": "Profile",
       "organizationSettings": "Organization settings",
       "more": "More",
-      "decisions": "Decisions"
+      "decisions": "Decisions",
+      "artifacts": "Artifacts"
     },
     "brand": "AgentConnect",
     "brandAgent": "Agent",
@@ -1263,7 +1272,8 @@
       "linkCopied": "Link copied",
       "cancel": "Cancel",
       "openMenu": "Open menu",
-      "closeMenu": "Close menu"
+      "closeMenu": "Close menu",
+      "filterArtifacts": "Filter artifacts"
     },
     "connectAi": {
       "title": "Connect your AI",
@@ -1310,7 +1320,9 @@
     },
     "organization": {
       "title": "Organization",
-      "count": "{count, plural, one {# organization} other {# organizations}}"
+      "count": "{count, plural, one {# organization} other {# organizations}}",
+      "search": "Search organizations",
+      "noMatch": "No matching organizations"
     },
     "notices": {
       "githubInstalled": "GitHub installation connected.",
@@ -1769,7 +1781,11 @@
     "dashboard": {
       "recent": "Recent",
       "allSessions": "All sessions",
+      "scopeMine": "My chats",
+      "scopeAll": "All",
+      "unread": "Unread",
       "noSessions": "No sessions yet. Ask an agent above to start one.",
+      "noReply": "No reply available",
       "agentsTitle": "Agents you use",
       "allAgents": "All agents",
       "noAgents": "No agents yet.",
@@ -1792,7 +1808,18 @@
       "daemon": {
         "label": "Connect a daemon",
         "description": "Run one command on the machine where your agents will run. It stays connected and executes agents locally over ACP.",
-        "action": "Add a daemon"
+        "action": "Add a daemon",
+        "waiting": "Waiting for the daemon to connect. If you haven't run the command on the host yet, get it again.",
+        "notConnected": "Your daemon was created but has never connected. Usually the command wasn't run on the host, the process stopped, or the host can't reach this console. Get a fresh command and run it there.",
+        "reconnectAction": "Get the connect command"
+      },
+      "runtime": {
+        "label": "Get a runtime ready",
+        "description": "Agents run on a coding runtime such as Claude Code or Codex, installed and signed in on the daemon's host.",
+        "action": "Check runtimes",
+        "checking": "Your daemon hasn't confirmed a working runtime yet. Its check may still be running; open the daemon to see each runtime.",
+        "login": "A runtime on your daemon needs a login. Run the login command on the daemon's host.",
+        "loginAction": "Show login command"
       },
       "slack": {
         "label": "Connect Slack",
@@ -1844,6 +1871,7 @@
     "organization": {
       "step": "Step 1 of 2",
       "signOut": "Sign out",
+      "profile": "Your profile",
       "brandAgent": "Agent",
       "brandConnect": "Connect",
       "title": "Create your organization",
@@ -1982,6 +2010,12 @@
     "groupDm": "Group DM",
     "directMessage": "Direct message",
     "channelList": {
+      "ignoredBots": {
+        "label": "Ignored bots",
+        "placeholder": "Add a bot",
+        "remove": "Remove {name}",
+        "addId": "Add <code>{id}</code>"
+      },
       "nouns": {
         "channel": "channel",
         "channelPlural": "channels",
@@ -2700,6 +2734,10 @@
           "create": "Create a smart bot in WeCom",
           "existing": "An unused WeCom bot"
         },
+        "mattermost": {
+          "create": "Connect a Mattermost bot",
+          "existing": "An unused Mattermost bot"
+        },
         "email": {
           "create": "Choose this agent's address",
           "existing": "An address is never moved to another agent"
@@ -2839,23 +2877,31 @@
     "reachability": {
       "noAgents": "No agents to map yet",
       "addAgentHint": "Add an agent to start building the topology.",
-      "visibleAgents": "Visible agents",
-      "directPaths": "Direct paths",
-      "rootAgents": "Root agents",
-      "cycleGroups": "Cycle groups",
-      "configuredTopology": "Configured topology",
-      "directCallPaths": "Arrows are direct call paths.",
-      "focus": "Focus",
-      "allAgents": "All agents",
-      "directCallPath": "direct call path",
-      "openAgentAria": "Open {agent}. {incoming} incoming and {outgoing} outgoing direct paths.",
-      "openAgentDetails": "Open agent details",
+      "summary": "{agents, plural, one {# agent} other {# agents}} · {paths, plural, one {# call path} other {# call paths}}",
+      "findAgent": "Find agent…",
+      "noMatches": "No matching agents",
+      "canvasLabel": "Agent call topology. Arrow keys pan, plus and minus zoom, zero fits the graph.",
+      "zoomIn": "Zoom in",
+      "zoomOut": "Zoom out",
+      "fitView": "Fit to view",
+      "enterFullscreen": "Full screen",
+      "exitFullscreen": "Exit full screen",
+      "noPathsTitle": "No call paths yet",
+      "noPathsHint": "Agents appear here once one agent is allowed to call another.",
+      "selectAgentAria": "{agent}. {incoming} incoming and {outgoing} outgoing direct paths.",
       "pathsSummary": "{incoming} in · {outgoing} out",
-      "mutualReachability": "Mutual-reachability {count, plural, one {group} other {groups}}",
-      "selectGroupHint": "Select a group to highlight its members and internal paths.",
-      "mutualReachabilityGroups": "Mutual-reachability groups",
-      "groupNumber": "Group {number}",
-      "noMutualGroups": "No mutual-reachability groups detected in the current graph."
+      "linkOneWay": "{from} can call {to}",
+      "linkMutual": "{from} and {to} can call each other",
+      "groupLabel": "Mutual group",
+      "detailsFor": "Details for {agent}",
+      "closeDetails": "Close details",
+      "canCallCount": "Can call · {count}",
+      "callableByCount": "Callable by · {count}",
+      "noDirectTargets": "Can't call any agents.",
+      "noDirectCallers": "No agents can call this agent.",
+      "unconnectedTitle": "No call paths · {count}",
+      "showAll": "Show all",
+      "showFewer": "Show fewer"
     },
     "workspaceFiles": {
       "rendering": "Rendering…",
@@ -2970,7 +3016,7 @@
       "state": "No agents in this state."
     },
     "sortBy": "Sort by {label}",
-    "topologyDescription": "Directed call topology from the configured outbound and inbound visibility policies.",
+    "topologyDescription": "See which agents can call each other. Select one to trace its call paths.",
     "restrictedHint": "Selected: only shared members and organization owners can see this agent",
     "creatorLabel": "Creator: {name}",
     "metrics": {
@@ -4046,6 +4092,111 @@
           "readOnly": "Only editors of this agent can change this",
           "saving": "Saving…"
         }
+      },
+      "toolPermissions": {
+        "restricted": "Restricted",
+        "summaryFull": "Every tool is allowed.",
+        "summaryAllowed": "{count} allowed",
+        "summaryApproval": "{count} need approval",
+        "summaryAsk": "{count} always ask",
+        "summaryRestBlocked": "the rest blocked",
+        "edit": "Edit permissions",
+        "title": "Tool permissions",
+        "presetLabel": "Access",
+        "presets": {
+          "full": "Full access",
+          "readOnly": "Read-only",
+          "approveWrites": "Approve writes",
+          "askWrites": "Ask for writes",
+          "custom": "Custom"
+        },
+        "presetHints": {
+          "full": "Every tool is allowed, including tools the server adds later.",
+          "readOnly": "Read-only tools are allowed. Write/delete tools and unlabeled tools are blocked.",
+          "approveWrites": "Read-only tools are allowed. Write/delete tools and unlabeled tools need approval before each use, except in a mode with automatic review.",
+          "askWrites": "Read-only tools are allowed. A person approves each use of write/delete tools and unlabeled tools, even in a mode with automatic review.",
+          "custom": "Choose a decision for each group, and override single tools."
+        },
+        "groups": {
+          "readOnly": "Read-only tools",
+          "write": "Write/delete tools",
+          "other": "Other tools"
+        },
+        "groupDecision": "Decision for {group}",
+        "toolDecision": "Decision for {tool}",
+        "decisions": {
+          "allow": {
+            "label": "Always allow",
+            "description": "The agent uses it without asking."
+          },
+          "approval": {
+            "label": "Needs approval",
+            "description": "The agent asks before each use, except in a mode with automatic review."
+          },
+          "ask": {
+            "label": "Always ask",
+            "description": "A person approves each use, even in a mode with automatic review."
+          },
+          "block": {
+            "label": "Blocked",
+            "description": "The agent can't see or use it."
+          }
+        },
+        "followsGroup": "Follows group",
+        "overridden": "{count} overridden",
+        "interactive": "Interactive",
+        "destructive": "Destructive",
+        "showMore": "Show more",
+        "showLess": "Show less",
+        "catalog": {
+          "loading": "Reading the tool list…",
+          "refreshing": "Listing tools…",
+          "listed": "Tools listed {when}",
+          "neverListed": "Tools not listed yet",
+          "refresh": "Refresh list",
+          "failed": "The last refresh failed: {reason}"
+        },
+        "failures": {
+          "relay_unavailable": "Tool listing isn't available right now.",
+          "relay_timeout": "Timed out while fetching the tool list.",
+          "unreachable": "The server couldn't be reached.",
+          "upstream_rejected": "The server refused the request. Check its credentials.",
+          "timeout": "The server didn't answer in time.",
+          "too_large": "The server's tool list is too large to read.",
+          "invalid_response": "The server returned a tool list that couldn't be read.",
+          "blocked_address": "The server's address is blocked by this deployment's network policy.",
+          "misconfigured": "This server's configuration in this deployment is incomplete.",
+          "unknown_provider": "This server isn't synced yet. Try again in a moment.",
+          "other": "Listing tools failed ({code})."
+        },
+        "noCatalog": "No tool list is available for this server. Group settings apply once the tool list is available; until then, add tool names below to set their permissions.",
+        "manualTitle": "Tools named by hand",
+        "manualPlaceholder": "tool_name",
+        "manualAdd": "Add tool",
+        "manualRemove": "Remove {tool}",
+        "manualDuplicate": "{tool} is already listed.",
+        "manualTooLong": "A tool name has at most 256 characters.",
+        "drift": {
+          "newTools": "{count, plural, one {# new tool is} other {# new tools are}} blocked until you review them.",
+          "changedTools": "{count, plural, one {# tool now has} other {# tools now have}} a different decision under these settings.",
+          "missingTools": "{count, plural, one {# saved tool is} other {# saved tools are}} no longer listed by the server.",
+          "resave": "Saving again applies the current settings to every listed tool."
+        },
+        "compat": {
+          "daemons": "{count, plural, one {# daemon serving this agent can't attach a restricted server ({names}). The agent loses this server there until it's upgraded.} other {# daemons serving this agent can't attach a restricted server ({names}). The agent loses this server there until they're upgraded.}}",
+          "relays": "{count, plural, one {# connected service instance doesn't support tool permissions yet. This agent's calls through it are refused until it's upgraded.} other {# connected service instances don't support tool permissions yet. This agent's calls through them are refused until they're upgraded.}}",
+          "daemonsApprovals": "{count, plural, one {# daemon serving this agent doesn't support approvals yet} other {# daemons serving this agent don't support approvals yet}} ({names}). Tools set to Needs approval or Always ask are refused there.",
+          "relaysApprovals": "{count, plural, one {# connected service instance doesn't support approvals yet. This agent's calls through it to tools set to Needs approval or Always ask are refused until it's upgraded.} other {# connected service instances don't support approvals yet. This agent's calls through them to tools set to Needs approval or Always ask are refused until they're upgraded.}}"
+        },
+        "runtimeWarnings": {
+          "noAsking": "This agent's sessions start in {mode} mode, where {runtime} asks no one before a tool call. Tools set to Needs approval or Always ask are refused in that mode.",
+          "reviewerOnly": "This agent's sessions start in {mode} mode, where {runtime}'s reviewer approves tool calls instead of a person. Tools set to Always ask are refused in that mode, and the reviewer approves tools set to Needs approval.",
+          "unsupported": "{runtime} can't ask for approval before an MCP tool call yet. Tools set to Needs approval or Always ask are refused for this agent."
+        },
+        "saving": "Saving…",
+        "returnToFull": "Return to Full access",
+        "confirmFull": "Allow every tool of {provider} for this agent again?",
+        "keepRestrictions": "Keep restrictions"
       }
     }
   },
@@ -4437,6 +4588,14 @@
       "save": "Save",
       "create": "Create"
     },
+    "failingNotification": {
+      "title": "Schedule keeps failing",
+      "message": "“{name}” has failed its last {count} runs.",
+      "messageWithReason": "“{name}” has failed its last {count} runs. Latest reason: {reason}",
+      "action": "Open schedule",
+      "resolvedTitle": "Schedule failure cleared",
+      "resolvedMessage": "“{name}” is no longer failing."
+    },
     "detail": {
       "scheduleNotFound": "Schedule not found",
       "agent": "Agent",
@@ -4466,6 +4625,8 @@
       "running": "Running",
       "success": "Success",
       "failed": "Failed",
+      "skipped": "Skipped",
+      "notRun": "not run",
       "started": "Started",
       "status": "Status",
       "target": "Target",
@@ -4614,6 +4775,12 @@
     "rename": "Rename",
     "restart": "Restart",
     "reconnect": "Reconnect",
+    "runtimeBlocked": {
+      "login": "Login required",
+      "loginHint": "No runtime on this daemon can run agents until you sign in on its host. Show the login command.",
+      "missing": "No runtime",
+      "missingHint": "No supported runtime is installed on this daemon's host, so it cannot run agents."
+    },
     "reconnectModal": {
       "title": "Reconnect daemon",
       "runOnHost": "Run this command on {daemon}’s host to reconnect it. Existing agents are preserved.",
@@ -4830,7 +4997,14 @@
         "upgradedAgo": "Upgraded to {version} · {ago}",
         "failed": "Auto-upgrade to {version} failed: {outcome}",
         "failedNoReason": "Auto-upgrade to {version} failed",
-        "waiting": "Waiting for an idle window to upgrade to {version}"
+        "waiting": "Waiting for an idle window to upgrade to {version}",
+        "blocked": {
+          "cliNotFound": "Auto-upgrade unavailable: CLI not found",
+          "noSupervisor": "Auto-upgrade unavailable: not started by the agentconnect CLI or service",
+          "imageManaged": "Auto-upgrade unavailable: the version is set by the container image",
+          "unknown": "Auto-upgrade unavailable"
+        },
+        "blockedCliHint": "Run any agentconnect command on the daemon's host (for example, agentconnect status) to restore it."
       }
     }
   },
@@ -5202,7 +5376,7 @@
     "metadata": {
       "title": "Billing · AgentConnect"
     },
-    "description": "Prepaid balance and credit history for this organization.",
+    "backToConversation": "Back to the conversation",
     "notOffered": {
       "title": "Billing applies to AgentConnect Cloud",
       "body": "This deployment is self-hosted, so billing doesn't apply. View usage and cost for your runtimes on the Analytics page."
@@ -5215,6 +5389,7 @@
     "usd": "USD",
     "retry": "Retry",
     "balance": "Balance",
+    "ownersAddCredits": "Owners add credits",
     "lastDeduction": "Last deduction",
     "alertThreshold": "Alert threshold",
     "statePill": {
@@ -5233,8 +5408,7 @@
       "unconfirmedTitle": "Confirming access status",
       "unconfirmedText": "A recent change to this organization's billing status is still propagating. This should resolve on its own shortly.",
       "settlingTitle": "{month} usage is still settling",
-      "settlingText": "Usage from the end of {month} can take up to an hour to post. Totals for {month} are final after 01:00 UTC.",
-      "addCredits": "Add credits"
+      "settlingText": "Usage from the end of {month} can take up to an hour to post. Totals for {month} are final after 01:00 UTC."
     },
     "checkout": {
       "confirmingTitle": "Confirming your payment",
@@ -5264,7 +5438,8 @@
       "rangeHint": "Minimum ${min}, maximum ${max} per purchase.",
       "openingCheckout": "Opening Stripe checkout…",
       "addAmount": "Add {amount}",
-      "addCreditsButton": "Add credits"
+      "addCreditsButton": "Add credits",
+      "close": "Close"
     },
     "activity": {
       "title": "Activity",
@@ -5314,7 +5489,8 @@
       "adjustment": "Adjustment",
       "promo": "Promotional credit",
       "refund": "Refund",
-      "subscription": "Plan credit"
+      "subscription": "Plan credit",
+      "grant_expiry": "Plan credit expired"
     },
     "transactions": {
       "title": "Transactions",
@@ -5416,6 +5592,238 @@
       "addCard": "Add card",
       "copyBillingLink": "Copy billing link",
       "copied": "Copied"
+    },
+    "outOfCredits": {
+      "title": "Out of credits.",
+      "neverFundedTitle": "No credits yet.",
+      "lead": "{agent} couldn't respond because your organization has run out of credits.",
+      "neverFundedLead": "{agent} couldn't respond because your organization hasn't added any credits yet.",
+      "nextOwnerMove": "Add credits to keep using it on Cloud, or move it to your own machine.",
+      "nextOwner": "Add credits to keep using it on Cloud.",
+      "nextMemberMove": "Ask an owner to add credits, or move it to your own machine.",
+      "nextMember": "Ask an owner to add credits.",
+      "addCredits": "Add credits",
+      "moveToOwnMachine": "Move to your own machine",
+      "copyBillingLink": "Copy billing link",
+      "copied": "Copied",
+      "noOwnMachine": "No machine of your own is connected yet, so there is nowhere to move it.",
+      "notFound": "This agent no longer exists, or you can't see it.",
+      "machinesUnreadable": "Couldn't check your machines, so moving isn't available right now."
+    },
+    "plan": {
+      "title": "Plan",
+      "loadError": "Couldn't load this organization's plan: {error}",
+      "noneTitle": "No plan yet",
+      "noneBody": "This organization isn't on a plan.",
+      "ownersChange": "Owners change the plan",
+      "price": "{price} / month",
+      "contract": "Contract pricing",
+      "renews": "Renews {date}",
+      "ends": "Ends {date}",
+      "sessions": "Sessions this month",
+      "resets": "Resets {date}",
+      "switching": "Switching to {plan} on {date}",
+      "switchingAtRenewal": "Switching to {plan} at the next renewal",
+      "syncing": "Limits updating",
+      "syncingHint": "The previous plan's limits apply until this plan's limits take effect.",
+      "pending": {
+        "checkoutTitle": "Your plan subscription is waiting for payment",
+        "upgradeTitle": "Your plan upgrade is waiting for payment",
+        "body": "The plan changes once the payment completes.",
+        "bodyNoLink": "The payment page is being prepared. Check back shortly.",
+        "blocksChange": "Complete or cancel this payment before making another plan change.",
+        "pay": "Complete payment",
+        "cancel": "Cancel upgrade",
+        "cancelTitle": "Cancel this upgrade?",
+        "cancelConfirm": "Its invoice is voided and your plan stays as it is.",
+        "cancelKeep": "Keep upgrade",
+        "cancelBusy": "Cancelling…",
+        "cancelError": "Couldn't cancel the upgrade: {error}",
+        "trial": {
+          "title": "Your plan payment is pending",
+          "body": "Your trial continues unchanged until the payment completes.",
+          "cancel": "Cancel payment",
+          "cancelTitle": "Cancel this payment?",
+          "cancelConfirm": "Its invoice is voided and your trial continues as it is.",
+          "cancelKeep": "Keep payment",
+          "cancelError": "Couldn't cancel the payment: {error}"
+        }
+      },
+      "limitReached": {
+        "title": "Session limit reached",
+        "text": "New sessions resume {date}. Existing sessions continue and still need balance."
+      },
+      "credits": {
+        "planCredits": "Plan credits",
+        "topUps": "Top-ups",
+        "expiring": "Expiring",
+        "expiringOn": "Expiring {date}",
+        "open": "Plan credits by cycle",
+        "title": "Plan credits",
+        "close": "Close",
+        "columns": {
+          "cycle": "Cycle",
+          "granted": "Granted",
+          "remaining": "Remaining",
+          "expires": "Expires (UTC)"
+        },
+        "cycle": "{date} cycle",
+        "tags": {
+          "next": "expires next",
+          "active": "active",
+          "expired": "expired"
+        },
+        "empty": "No plan credits right now.",
+        "footer": "Earliest-expiring credits are used first, then top-ups.",
+        "trialCredits": "Trial credits"
+      },
+      "cancelScheduled": "Cancel",
+      "cancelScheduledError": "Couldn't cancel the scheduled change: {error}",
+      "retention": {
+        "deletes": "History older than {days, plural, one {# day} other {# days}} will be deleted from {date}.",
+        "awaiting": "History retention will shorten to {days, plural, one {# day} other {# days}}; you'll be emailed at least 30 days before.",
+        "upgradeKeeps": "Upgrading keeps your history."
+      },
+      "increase": {
+        "title": "Increase limit",
+        "more": "Need more?",
+        "contactSales": "Contact sales",
+        "today": "+{amount} today",
+        "upgradeTo": "Upgrade to {tier}",
+        "tryFree": "Try {tier} free for {days, plural, one {# day} other {# days}}"
+      },
+      "change": {
+        "title": "Change plan",
+        "close": "Close",
+        "cancel": "Cancel",
+        "back": "Back",
+        "loadError": "Couldn't load the plans: {error}",
+        "current": "Current",
+        "currentPlan": "Current plan",
+        "selectedPlan": "Selected plan",
+        "perMonth": "/ mo",
+        "from": "From <amount>{price}</amount>",
+        "custom": "Custom",
+        "byContract": "by contract",
+        "credits": "{amount} credits / mo",
+        "topUpsOnly": "Top-ups only",
+        "sessions": "{sessions} sessions",
+        "historyUnlimited": "Unlimited history",
+        "historyDays": "{days}-day history",
+        "customCredits": "Custom credits",
+        "customSessions": "Custom sessions",
+        "orgSso": "Org SSO",
+        "sessionsPerMonth": "Sessions / month",
+        "details": "{plan} details",
+        "detailSummary": "{credits} · {history}",
+        "optionMeta": "{price} / mo",
+        "optionCurrent": "{meta} · current",
+        "contactNote": "Priced by contract — session limit, credits, retention and org SSO.",
+        "salesPaused": "Plan purchases and upgrades are paused for now. You can still switch to Free at renewal, cancel a scheduled change and buy top-ups.",
+        "salesPausedFree": "Paid plans are paused for now. You can still buy top-ups.",
+        "paused": "Paused",
+        "contactUs": "Contact us",
+        "contract": {
+          "badge": "Contract",
+          "ends": "Ends",
+          "body": "Contract plans are managed by our sales team and can't be changed here. Contact us to change the plan or renew it."
+        },
+        "reviewChange": "Review change",
+        "combo": "{plan} · {sessions} sessions",
+        "review": {
+          "upgrade": "Review upgrade",
+          "scheduleTitle": "Review scheduled change",
+          "newPlan": "New plan",
+          "atRenewal": "At renewal",
+          "dueToday": "Due today",
+          "prorated": "Prorated",
+          "creditsAdded": "Credits added",
+          "nextCharge": "Next charge",
+          "nextChargeValue": "{date} · {price}",
+          "takesEffect": "Takes effect",
+          "monthlyRenewal": "Monthly renewal",
+          "historyWarning": "History older than {days, plural, one {# day} other {# days}} is deleted from {date}.",
+          "cancelBefore": "Cancel anytime before {date}.",
+          "replacesScheduled": "This upgrade replaces your change to {plan} scheduled for {date}.",
+          "replacesCancel": "This upgrade withdraws your cancellation scheduled for {date}; the plan keeps renewing.",
+          "refreshed": "That quote expired, so this is a fresh one. Check the amount before you pay.",
+          "pay": "Pay {amount}",
+          "quoting": "Preparing quote…",
+          "retry": "Try again",
+          "schedule": "Schedule"
+        },
+        "paying": {
+          "title": "Confirming payment…",
+          "action": "Your bank needs you to confirm this payment.",
+          "pay": "Complete payment",
+          "stalledTitle": "Payment not confirmed yet",
+          "stalledText": "The plan changes once the payment completes. It's safe to close this window.",
+          "expiredTitle": "Payment didn't go through",
+          "expiredText": "Your plan hasn't changed.",
+          "errorTitle": "Couldn't confirm the payment"
+        },
+        "done": {
+          "upgraded": "Plan upgraded",
+          "active": "Your {plan} plan is active.",
+          "scheduled": "Scheduled for {date}",
+          "scheduledAtRenewal": "Scheduled for the next renewal",
+          "done": "Done"
+        },
+        "trial": {
+          "badge": "Trial",
+          "offer": "{days}-day free trial",
+          "terms": "{days, plural, one {# day} other {# days}} free, then {price} / mo",
+          "start": "Start free trial",
+          "subscribeNow": "Subscribe now",
+          "payNow": "Pay now",
+          "switchOn": "Switch on {date}",
+          "switchTitle": "Switch at trial end",
+          "cancel": "Cancel trial",
+          "current": "{plan} · Trial",
+          "ends": "Trial ends",
+          "then": "Then",
+          "credits": "Trial credits",
+          "cardNote": "Card required — not charged today. Cancel anytime before {date}.",
+          "addCard": "Add card",
+          "label": "Trial",
+          "endsNow": "Ends now",
+          "forfeit": "Unused trial credits",
+          "includes": "Includes {amount} plan credits for this cycle.",
+          "replacesCancel": "Paying now also withdraws your trial cancellation.",
+          "replacesScheduled": "Paying now replaces your switch to {plan} at the end of the trial.",
+          "atEnd": "{date} (trial end)",
+          "firstCharge": "First charge",
+          "cancelTitle": "Cancel trial?",
+          "cancelSummary": "You'll keep <strong>{plan} until {date}</strong>. Then you'll switch to <strong>{free}</strong> with no subscription charge.",
+          "monthlyLimit": "Monthly session limit",
+          "historyRetention": "History retention",
+          "historyWarning": "Starting {date}, session history older than {days, plural, one {# day} other {# days}} will be deleted.",
+          "cancelNote": "You can undo this in Billing before {date}.",
+          "keep": "Keep trial",
+          "confirmCancel": "Confirm cancellation",
+          "confirmingCard": "Confirming card…",
+          "started": "Trial started",
+          "until": "{plan} until {date}.",
+          "subscribed": "Subscribed to {plan}",
+          "noCredit": "This card already received trial credits on another organization, so none were added here. Add credits to pay for usage during the trial."
+        }
+      },
+      "trialEnds": "Trial ends {date}",
+      "trialEnded": "Trial ended {date}",
+      "trial": {
+        "badge": "Trial",
+        "cancel": "Cancel trial",
+        "undo": "Undo cancellation",
+        "undoSwitch": "Undo plan switch",
+        "renews": "Paid plan starts",
+        "monthlyPrice": "{price}/month",
+        "cancelled": "Free after trial",
+        "noCharge": "No plan charge",
+        "switching": "Switches to {plan}",
+        "paymentDueBadge": "Payment due",
+        "paymentDue": "First payment not received",
+        "paymentDueHint": "Plan limits remain active for now. If the card was declined, follow the payment email sent to the owner."
+      }
     }
   },
   "Settings": {
@@ -5622,6 +6030,15 @@
           "unavailable": "Configure Microsoft sign-in for this deployment before enabling permission sync.",
           "unresolved": "{count, plural, one {# session hidden: no trusted conversation scope.} other {# sessions hidden: no trusted conversation scope.}}",
           "degraded": "Microsoft Teams conversation sources stopped resolving. New sessions are being hidden."
+        },
+        "mattermost": {
+          "name": "Mattermost",
+          "label": "Require Mattermost access",
+          "description": "Only members of the channel or conversation can see its sessions.",
+          "details": "Channels, group messages, and DMs follow current membership, checked by the conversation's Mattermost bot.\nLink your Mattermost account in Profile. Previously learned agent memory is preserved.\nOlder sessions without a trusted conversation source stay hidden until new trusted activity binds them.\nTurning this off hides previously synced sessions. Turning it back on restores access checks.",
+          "unavailable": "Configure Mattermost sign-in for this deployment before enabling permission sync.",
+          "unresolved": "{count, plural, one {# session hidden: no trusted conversation scope.} other {# sessions hidden: no trusted conversation scope.}}",
+          "degraded": "Mattermost conversation sources stopped resolving. New sessions are being hidden."
         }
       }
     },
@@ -7448,6 +7865,52 @@
       },
       "brand": "WeCom"
     },
+    "mattermost": {
+      "checking": "Checking credentials…",
+      "connect": "Connect",
+      "editions": {
+        "selfHosted": "Self-hosted",
+        "cloud": "Mattermost Cloud"
+      },
+      "cloud": {
+        "step1": "In your Mattermost Cloud workspace → System Console → Integrations → Bot Accounts, create a bot account and copy its Bot Account Token. Add the bot to the teams and channels where you want it to reply.",
+        "step2": "Enter your Mattermost Cloud workspace name or URL and Bot Token (required to connect)",
+        "workspaceOrUrl": "Workspace or URL",
+        "workspaceOrUrlPlaceholder": "acme  or  https://acme.cloud.mattermost.com",
+        "tokenHint": "Connects outbound over HTTPS and WebSocket v4 — no public webhook or inbound firewall port needed."
+      },
+      "step1": "In Mattermost System Console → Integrations → Bot Accounts, create a bot account and copy its token (recommended). A Personal Access Token (PAT) is also accepted. Add the bot to the teams and channels where you want it to reply.",
+      "step2": "Enter your Mattermost Server URL and Bot Token (required to connect)",
+      "tokenHint": "Bot Account Token is recommended; Personal Access Token (PAT) is also accepted. Self-hosted intranet and http:// URLs are supported.",
+      "fields": {
+        "serverUrl": "Server URL",
+        "serverUrlPlaceholder": "https://mattermost.example.com",
+        "botToken": "Bot Token",
+        "botTokenPlaceholder": "Paste Bot Account Token or PAT"
+      },
+      "errors": {
+        "invalidServerUrl": "Enter a valid http:// or https:// Mattermost server URL (without username, query, or fragment). Intranet and loopback addresses are supported, while cloud metadata and link-local addresses are blocked.",
+        "invalidCredentials": "Mattermost rejected this Bot Token. Check your Server URL and copy a valid Bot Account Token or Personal Access Token (PAT), then connect again.",
+        "botMismatch": "This token belongs to a different Mattermost account than the installed bot. Paste a token for the same bot account, or install it as a new bot.",
+        "checkUnavailable": "AgentConnect couldn’t reach your Mattermost server to verify this bot, so nothing was saved. Check the Server URL and network access, then try again.",
+        "alreadyInstalled": "This Mattermost bot is already connected. Disconnect it from any agent using it, then choose “An unused Mattermost bot” to reuse it. If it’s in another organization, remove it there first."
+      },
+      "settings": {
+        "replace": "Replace token",
+        "hint": "AgentConnect verifies the new token against your Mattermost server without disconnecting the running bot, then reconnects it with the new token.",
+        "websocketRepliesOnly": "Use numbered replies over WebSocket",
+        "websocketRepliesHint": "New cards accept replies in the original thread or direct message, without buttons or outbound callbacks from Mattermost.",
+        "replySettingsError": "Could not save the reply setting.",
+        "newToken": "New Bot Token",
+        "save": "Save",
+        "checking": "Checking…",
+        "close": "Close",
+        "updated": "Token saved. The bot reconnects with it.",
+        "revoked": "Mattermost rejected this bot’s token. Replace the token to reconnect.",
+        "rejected": "Mattermost rejected this bot’s token ({code}). Replace the token to reconnect."
+      },
+      "brand": "Mattermost"
+    },
     "email": {
       "brand": "Email",
       "address": "Address",
@@ -7466,6 +7929,7 @@
       "creating": "Creating…",
       "done": "Done",
       "created": "Emails sent to this address from a member’s sign-in email will reach this agent.",
+      "createdAnyone": "Emails sent to this address from anyone will reach this agent.",
       "copy": "Copy",
       "copied": "Copied",
       "copyAddress": "Copy address",
@@ -8103,6 +8567,290 @@
       "unsupported": "This computer couldn’t fill the form.",
       "cancelled": "Cancelled. Nothing was filled.",
       "expired": "Expired. Nothing was filled."
+    }
+  },
+  "Artifacts": {
+    "card": {
+      "revision": "r{number}",
+      "files": "{count, plural, one {# file} other {# files}}",
+      "newer": "Newer revision available (r{number})",
+      "agedOut": "This revision is no longer kept",
+      "unavailable": "Unavailable. It may have been deleted, or you don’t have access.",
+      "notEnabled": "Artifacts are not enabled on this deployment.",
+      "open": "Open",
+      "download": "Download",
+      "downloadFailed": "Download failed. Try again."
+    },
+    "viewer": {
+      "revision": "Revision {number}",
+      "revisionShort": "r{number}",
+      "revisions": "Revisions",
+      "download": "Download",
+      "zipping": "Zipping…",
+      "downloadFailed": "Download failed. Try again.",
+      "updated": "Updated {time}",
+      "externalProvider": "External",
+      "revisionGone": "Revision {missing} is no longer kept, so the latest revision (r{number}) is shown.",
+      "newerAvailable": "A newer revision (r{number}) is available.",
+      "viewLatest": "View latest",
+      "updatedTo": "Updated to r{number}.",
+      "dismiss": "Dismiss",
+      "backToList": "Back to artifacts",
+      "backToConversation": "Back to the conversation",
+      "fullScreen": "Full screen",
+      "loadFailed": "This artifact couldn’t be loaded. Try again later.",
+      "noPreview": "No preview for this file type",
+      "pdfUnsupported": "This browser can’t show the PDF here.",
+      "siteFallback": "This browser can’t load the rest of this site here, so only its first page is shown. Download it to see every page.",
+      "share": "Share"
+    },
+    "page": {
+      "kind": "ARTIFACT",
+      "unavailableTitle": "Artifact unavailable",
+      "unavailablePre": "Artifact ",
+      "unavailablePost": " can’t be opened. It may have been deleted, or you may not have access.",
+      "notEnabledTitle": "Artifacts are not enabled",
+      "notEnabledBody": "Artifacts are not enabled on this deployment, so this artifact can’t be opened here.",
+      "backHome": "Back to home",
+      "search": "Search",
+      "loadFailed": "This artifact couldn’t be loaded. Try again later."
+    },
+    "list": {
+      "empty": "No artifacts yet",
+      "loadFailed": "Artifacts couldn’t be loaded. Try again later.",
+      "more": "Show more",
+      "loadingMore": "Loading…",
+      "allArtifacts": "All artifacts"
+    },
+    "share": {
+      "title": "Share “{title}”",
+      "close": "Close",
+      "latestHeading": "Latest revision link",
+      "latestHint": "Always opens the newest revision (currently r{number}).",
+      "revisionHeading": "Link to revision {number}",
+      "revisionHint": "Stays on revision {number}, even after newer revisions are published.",
+      "useRevision": "Link to revision {number} instead",
+      "useRevisionHint": "A fixed version, for example one sent for sign-off.",
+      "useLatest": "Use the latest revision link instead",
+      "audienceLabel": "Who can open it",
+      "audience": {
+        "org": "Everyone in {org}",
+        "orgHint": "People signed in to {org} can open it.",
+        "public": "Anyone with the link",
+        "publicHint": "No sign-in needed."
+      },
+      "publicNotAllowed": "Only the artifact’s owner or an organization owner can share it with anyone.",
+      "audienceLocked": "Only the artifact’s owner or an organization owner can change who can open it.",
+      "recallNotice": "Anyone with the link can open and download this revision. Copies already downloaded can’t be recalled, even after you turn the link off.",
+      "recallNoticeLatest": "Anyone with the link can open and download this artifact. Copies already downloaded can’t be recalled, even after you turn the link off.",
+      "latestNotice": "Anyone with this link will also see future revisions as soon as they’re published.",
+      "share": "Share",
+      "sharePublic": "Share publicly",
+      "sameAddress": "This link was shared before. Sharing it again brings back the same address.",
+      "alreadyOn": "This link was already on for {audience}.",
+      "linkLabel": "Share link",
+      "copy": "Copy",
+      "copied": "Copied",
+      "copyFailed": "Couldn’t copy. Select the link and copy it manually.",
+      "makePublic": "Make public",
+      "turnOff": "Turn off",
+      "turnOffConfirm": "Turn off this link? It will stop working immediately for everyone who has it. Sharing it again brings back the same address.",
+      "turnOffLegacyConfirm": "Turn off this link? It will stop working immediately for everyone who has it, and it can’t be turned on again.",
+      "reset": "Reset link",
+      "resetConfirm": "Give this link a new address? The old address will stop working immediately, so anyone who has it will need the new one.",
+      "cancel": "Cancel",
+      "otherLinks": "Other links",
+      "legacyLinks": "Older links",
+      "legacyHint": "Created before links could be viewed again, so their addresses can’t be copied. You can still turn them off.",
+      "kind": {
+        "latest": "Latest revision",
+        "revision": "Revision {number}"
+      },
+      "enabledMeta": "Turned on by {by} · {date}",
+      "createdMeta": "Created by {by} · {date}",
+      "you": "You",
+      "unknownCreator": "Unknown",
+      "listFailed": "Links couldn’t be loaded. Try again later.",
+      "forbidden": "Only the artifact’s owner or an organization owner can do this.",
+      "notReady": "This revision is still uploading. Try again in a moment.",
+      "legacyReset": "This link was created before links could be reset. Turn it off instead.",
+      "gone": "This link or revision is no longer available.",
+      "failed": "Something went wrong. Try again."
+    },
+    "links": {
+      "label": "Live links",
+      "latest": "Latest link · {audience}",
+      "revision": "r{number} link · {audience}",
+      "public": "Public",
+      "org": "Everyone"
+    },
+    "fork": {
+      "of": "Fork of <source>{title}</source>",
+      "ofHidden": "Fork of an artifact you can’t open"
+    },
+    "sharePage": {
+      "metadataTitle": "Shared artifact",
+      "ugcBanner": "Shared by {organization}. Its content was made by its users and their agents, not by this site. Don’t enter passwords or other sensitive information into it.",
+      "sharedOn": "Shared {date}",
+      "latestRevision": "Latest revision (r{number})",
+      "notEnabledTitle": "Artifacts are not enabled",
+      "notEnabledBody": "Artifacts are not enabled on this deployment, so this link can’t be opened here.",
+      "revokedTitle": "This link has been revoked",
+      "revokedBody": "Whoever shared it has turned it off. Ask them for a new link.",
+      "notFoundTitle": "This link doesn’t work",
+      "notFoundBody": "It may be mistyped, or what it shared is no longer available.",
+      "membersOnlyTitle": "Only members can open this link",
+      "membersOnlyBody": "Only members of the organization that shared it can open this link. If you’re a member, sign in with the account you use there.",
+      "membersOnlyBodyAs": "Only members of the organization that shared it can open this link, and {email} isn’t one. If you’re a member, sign in with the account you use there.",
+      "switchAccount": "Sign in with another account",
+      "signInTitle": "Sign in to open this link",
+      "signInBody": "This link is open to members of the organization that shared it.",
+      "signIn": "Sign in",
+      "failedTitle": "This link couldn’t be opened",
+      "failedBody": "Something went wrong. Try again later."
+    },
+    "manage": {
+      "description": "Artifacts your agents published that you can open. Share, rename, change who can see them, or delete them.",
+      "tabs": {
+        "artifacts": "Artifacts",
+        "public": "Public links"
+      },
+      "scope": {
+        "label": "Show",
+        "org": "Organization",
+        "mine": "Mine"
+      },
+      "agent": "Agent",
+      "allAgents": "All agents",
+      "type": "Type",
+      "allTypes": "All types",
+      "types": {
+        "page": "Page",
+        "document": "Document",
+        "image": "Image",
+        "pdf": "PDF",
+        "code": "Code",
+        "other": "File"
+      },
+      "sharing": "Sharing",
+      "publicAny": "Any",
+      "publiclyShared": "Publicly shared",
+      "clearFilters": "Clear filters",
+      "clearFilter": "Remove the {filter} filter",
+      "filterTitle": "Filter artifacts",
+      "showResults": "Show artifacts",
+      "columns": {
+        "title": "Title",
+        "type": "Type",
+        "agent": "Agent",
+        "owner": "Owner",
+        "updated": "Updated",
+        "size": "Size",
+        "shared": "Shared"
+      },
+      "owner": {
+        "you": "You",
+        "orgOwners": "Organization owners",
+        "unknown": "Unknown",
+        "platform": "{platform} account"
+      },
+      "shared": {
+        "public": "Public link",
+        "org": "Members",
+        "none": "Not shared"
+      },
+      "empty": {
+        "title": "No artifacts yet",
+        "description": "When an agent publishes a page, document, or file, it appears here."
+      },
+      "noMatches": {
+        "title": "No artifacts match these filters",
+        "description": "Clear a filter to see more."
+      },
+      "loadFailed": "Artifacts couldn’t be loaded. Try again later.",
+      "retry": "Try again",
+      "loadMore": "Load more",
+      "loadingMore": "Loading…",
+      "notEnabledTitle": "Artifacts are not enabled",
+      "notEnabledBody": "Artifacts are not enabled on this deployment.",
+      "backHome": "Back to home",
+      "close": "Close",
+      "save": "Save",
+      "saving": "Saving…",
+      "actions": {
+        "menu": "Actions for “{title}”",
+        "cancel": "Cancel",
+        "open": "Open",
+        "openRevision": "Open revision {number}",
+        "revisions": "Revisions",
+        "share": "Share",
+        "session": "Open session",
+        "rename": "Rename",
+        "audience": "Change who can see it",
+        "audienceFixed": "Visibility is set by the session it was created in and can’t be changed.",
+        "delete": "Delete"
+      },
+      "rename": {
+        "title": "Rename artifact",
+        "label": "Title"
+      },
+      "audienceDialog": {
+        "title": "Who can see “{title}”",
+        "private": "Private",
+        "privateHint": "Only the owner can open it.",
+        "privateHintOwners": "Only organization owners can open it.",
+        "org": "Everyone in {org}",
+        "orgHint": "Every member of {org} can open every revision.",
+        "sharesKept": "Existing share links remain active. Revoke them from Share."
+      },
+      "delete": {
+        "title": "Delete “{title}”?",
+        "body": "This immediately deletes the artifact, all of its revisions, and all of its share links. Existing links will stop working for everyone who has them. This can’t be undone.",
+        "confirm": "Delete",
+        "deleting": "Deleting…"
+      },
+      "revisionsDialog": {
+        "title": "Revisions of “{title}”",
+        "revision": "Revision {number}",
+        "latest": "Latest",
+        "meta": "{date} · {agent} · {size}",
+        "loadFailed": "Revisions couldn’t be loaded. Try again later."
+      },
+      "errors": {
+        "forbidden": "Only the artifact’s owner or an organization owner can do this.",
+        "audienceFixed": "Visibility for this artifact is set by the session it was created in and can’t be changed.",
+        "changed": "This artifact changed in the meantime. Try again.",
+        "gone": "This artifact no longer exists.",
+        "failed": "Something went wrong. Try again."
+      },
+      "public": {
+        "description": "All active public links in the organization, visible only to organization owners. You can revoke or reset a link, or delete the artifact, without opening it.",
+        "columns": {
+          "artifact": "Artifact",
+          "revision": "Link",
+          "createdBy": "Shared by",
+          "sharedAt": "Shared"
+        },
+        "sharedBy": "Shared by {name} · {date}",
+        "cannotView": "You can’t open this artifact",
+        "revoke": "Revoke link",
+        "revokeTitle": "Revoke this public link?",
+        "revokeBody": "The link to revision {number} of “{title}” will stop working immediately for everyone who has it.",
+        "revokeLatestBody": "The latest revision link for “{title}” will stop working immediately for everyone who has it.",
+        "revoking": "Revoking…",
+        "reset": "Reset link",
+        "resetTitle": "Reset this public link?",
+        "resetBody": "The link to “{title}” will get a new address. The old address will stop working immediately for everyone who has it.",
+        "resetting": "Resetting…",
+        "resetLegacy": "This link was created before links could be reset. Revoke it instead.",
+        "deleteArtifact": "Delete artifact",
+        "empty": {
+          "title": "No public links",
+          "description": "When someone creates a public link for an artifact, it appears here."
+        },
+        "loadFailed": "Public links couldn’t be loaded. Try again later.",
+        "forbidden": "Only organization owners can see the organization’s public links."
+      }
     }
   }
 }

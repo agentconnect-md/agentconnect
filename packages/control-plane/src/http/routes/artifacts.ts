@@ -1,0 +1,1023 @@
+// Artifact reads, the Artifacts page, share management, deletion and forks (artifacts.md §6.3, §8.1, §8.3, §11.5, §11.7): an artifact the caller may not act on reads as 404.
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
+import { z } from 'zod'
+import type { ZodTypeProvider } from '../plugins/zod.js'
+import type { HttpDeps } from '../deps.js'
+import { orgOf, ctxOf } from '../rbac.js'
+import {
+  ArtifactAction,
+  canActOnArtifact,
+  canRevokeArtifactShare,
+  canViewArtifact,
+  isArtifactOwner,
+  type ArtifactViewer
+} from '../../authorization/artifact-policy.js'
+import { canView, canViewSession } from '../../authorization/policy.js'
+import { AgentId, SessionId } from '../../domain/ids.js'
+import { artifactEditAction, editReopensSession } from '../../artifacts/edit.js'
+import { artifactKind } from '../../artifacts/kind.js'
+import { ArtifactRefusal } from '../../artifacts/service.js'
+import type { ArtifactLink } from '../../artifacts/shares.js'
+import type {
+  AgentRecord,
+  ArtifactListFilter,
+  ArtifactRecord,
+  ArtifactRevisionRecord,
+  ArtifactShareRecord,
+  ArtifactShareTarget,
+  SessionMetaRecord
+} from '../../persistence/ports.js'
+import { decodeArtifactCursor, encodeArtifactCursor } from '../../persistence/repositories/artifact.repo.js'
+import { makeSessionAccessResolver, type SessionAccessSubject } from '../session-access.js'
+import {
+  ArtifactDto,
+  ArtifactListQuery,
+  OrgArtifactPageDto,
+  OrgArtifactShareListQuery,
+  OrgArtifactSharePageDto,
+  UpdateArtifactBody,
+  ArtifactFileQuery,
+  ArtifactFileUrlDto,
+  ArtifactParams,
+  ArtifactRevisionDto,
+  ArtifactRevisionParams,
+  ArtifactShareDto,
+  ArtifactShareListDto,
+  ArtifactShareParams,
+  ArtifactForkDto,
+  CreateArtifactForkBody,
+  CreateArtifactShareBody,
+  CreatedArtifactShareDto,
+  ErrorDto,
+  UpdateArtifactShareBody,
+  SessionArtifactListQuery,
+  SessionArtifactPageDto,
+  SessionArtifactParams
+} from '../dto/index.js'
+import { Tag } from '../plugins/openapi.js'
+
+const notFound = { error: 'Not Found', statusCode: 404, message: 'artifact not found' }
+const shareNotFound = { error: 'Not Found', statusCode: 404, message: 'share not found' }
+const revisionNotFound = { error: 'Not Found', statusCode: 404, message: 'revision not found' }
+const invalidCursor = { error: 'Bad Request', statusCode: 400, message: 'invalid cursor' }
+// A type filter applies after the audience query, so a filtered list reads rows in batches, at most this many per request.
+const LIST_SCAN_BATCH = 100
+const LIST_SCAN_PAGES = 4
+// Without a bucket and a content domain (artifacts.md §12); deployment-wide, so it reveals nothing about one artifact.
+const notEnabled = {
+  error: 'Conflict',
+  statusCode: 409,
+  code: 'ARTIFACTS_NOT_ENABLED',
+  message: 'artifacts are not enabled on this deployment'
+}
+
+function entryMediaType(revision: ArtifactRevisionRecord): string {
+  const entry = revision.manifest.files.find((f) => f.path === revision.manifest.entry)
+  return entry?.mediaType ?? 'application/octet-stream'
+}
+
+const kindOf = (revision: ArtifactRevisionRecord) => artifactKind(entryMediaType(revision), revision.manifest.entry)
+
+function revisionSummary(revision: ArtifactRevisionRecord) {
+  return {
+    number: revision.number,
+    entry: revision.manifest.entry,
+    entryMediaType: entryMediaType(revision),
+    fileCount: revision.fileCount,
+    totalBytes: revision.totalBytes,
+    producedBy: { agentId: revision.producedByAgentId, name: revision.producedByAgentName },
+    producedInSessionId: revision.producedInSessionId,
+    createdAt: revision.createdAt.toISOString()
+  }
+}
+
+export function artifactRoutes(deps: HttpDeps) {
+  return async function artifactRoutesPlugin(app: FastifyInstance): Promise<void> {
+    const r = app.withTypeProvider<ZodTypeProvider>()
+    const sessionAccess = makeSessionAccessResolver(deps)
+
+    /** The request's member as a viewer of these audiences; the session resolver answers the same external and editors questions for a copied audience. */
+    const viewerFor = async (
+      req: FastifyRequest,
+      subjects: readonly SessionAccessSubject[]
+    ): Promise<ArtifactViewer> => {
+      const access = await sessionAccess.forSessions(req, subjects)
+      return {
+        orgId: orgOf(req),
+        principal: ctxOf(req),
+        identitySet: access.identitySet,
+        externalAccess: access.externalAccess,
+        editableAgentIds: access.editableAgentIds
+      }
+    }
+
+    /** The request's member as a viewer of `artifacts`. */
+    const viewerOf = (req: FastifyRequest, artifacts: readonly ArtifactRecord[]) =>
+      viewerFor(
+        req,
+        artifacts.map((artifact) => ({
+          visibility: artifact.visibility,
+          externalProvider: artifact.externalProvider,
+          externalScopeId: artifact.externalScopeId,
+          ...(artifact.editorsAgentId ? { agentId: artifact.editorsAgentId } : {})
+        }))
+      )
+
+    /** The request's member as a viewer of every audience the organization's artifacts were given, for a list read in SQL. */
+    const orgViewerOf = async (req: FastifyRequest): Promise<ArtifactViewer> => {
+      const keys = await deps.repos.artifact.audienceKeys(orgOf(req))
+      return viewerFor(req, [
+        ...keys.externalScopeIds.map((externalScopeId) => ({
+          visibility: 'external' as const,
+          externalProvider: null,
+          externalScopeId
+        })),
+        ...keys.editorsAgentIds.map((agentId) => ({
+          visibility: 'editors' as const,
+          externalProvider: null,
+          externalScopeId: null,
+          agentId
+        }))
+      ])
+    }
+
+    /** The artifact when it has a ready revision and the request's member is in its audience, with that member as a viewer. */
+    const visible = async (
+      req: FastifyRequest,
+      artifactId: string
+    ): Promise<{ artifact: ArtifactRecord; viewer: ArtifactViewer } | null> => {
+      const artifact = await deps.repos.artifact.get(orgOf(req), artifactId)
+      if (!artifact || artifact.latestRevision === 0) return null
+      const viewer = await viewerOf(req, [artifact])
+      return canViewArtifact(artifact, viewer) ? { artifact, viewer } : null
+    }
+
+    type Members = Map<string, ReturnType<typeof deps.repos.user.activeMember>>
+
+    /** A namespaced identity as a person; `members` memoizes member lookups across one request. */
+    const personOf = async (req: FastifyRequest, identity: string, members: Members) => {
+      if (identity.startsWith('user:')) {
+        const userId = identity.slice('user:'.length)
+        let lookup = members.get(userId)
+        if (!lookup) {
+          lookup = deps.repos.user.activeMember(orgOf(req), userId)
+          members.set(userId, lookup)
+        }
+        const member = await lookup
+        return { userId, displayName: member?.displayName ?? null, email: member?.email ?? null, platform: null }
+      }
+      const platform = identity.slice(0, identity.indexOf(':')) || null
+      return { userId: null, displayName: null, email: null, platform }
+    }
+
+    /** The titles of the fork sources among `artifacts` that the caller can view, by source id (artifacts.md §7.4). */
+    const forkSourceTitles = async (
+      req: FastifyRequest,
+      artifacts: readonly ArtifactRecord[]
+    ): Promise<Map<string, string>> => {
+      const ids = [...new Set(artifacts.flatMap((a) => (a.forkedFromArtifactId ? [a.forkedFromArtifactId] : [])))]
+      const found = await Promise.all(ids.map((id) => deps.repos.artifact.get(orgOf(req), id)))
+      const sources = found.filter((source): source is ArtifactRecord => source !== null && source.latestRevision > 0)
+      if (sources.length === 0) return new Map()
+      const viewer = await viewerOf(req, sources)
+      return new Map(sources.filter((source) => canViewArtifact(source, viewer)).map((s) => [s.id, s.title]))
+    }
+
+    /** `getArtifact`'s fields other than the revision list; `sources` holds the fork source titles the caller may see. */
+    const summaryOf = async (
+      req: FastifyRequest,
+      artifact: ArtifactRecord,
+      viewer: ArtifactViewer,
+      sources: ReadonlyMap<string, string>,
+      members: Members = new Map()
+    ) => {
+      const owner = artifact.ownerIdentity ? await personOf(req, artifact.ownerIdentity, members) : null
+      const { forkedFromArtifactId, forkedFromRevision } = artifact
+      return {
+        id: artifact.id,
+        title: artifact.title,
+        audience: {
+          visibility: artifact.visibility,
+          externalProvider: artifact.externalProvider,
+          editorsAgentId: artifact.editorsAgentId
+        },
+        owner,
+        viewerIsOwner: isArtifactOwner(artifact, viewer.identitySet),
+        originSessionId: artifact.originSessionId,
+        latestRevision: artifact.latestRevision,
+        forkedFrom:
+          forkedFromArtifactId !== null && forkedFromRevision !== null
+            ? {
+                artifactId: forkedFromArtifactId,
+                revision: forkedFromRevision,
+                title: sources.get(forkedFromArtifactId) ?? null
+              }
+            : null,
+        createdAt: artifact.createdAt.toISOString(),
+        updatedAt: artifact.updatedAt.toISOString()
+      }
+    }
+
+    /** Agent and session rows one request reads for the Edit button, memoized across its artifacts. */
+    interface EditLookups {
+      agents: Map<string, Promise<AgentRecord | null>>
+      sessions: Map<string, Promise<SessionMetaRecord | null>>
+    }
+    const newLookups = (): EditLookups => ({ agents: new Map(), sessions: new Map() })
+    const memo = <T>(cache: Map<string, Promise<T>>, key: string, load: () => Promise<T>): Promise<T> => {
+      let found = cache.get(key)
+      if (!found) {
+        found = load()
+        cache.set(key, found)
+      }
+      return found
+    }
+
+    /** The Edit with agent button on the latest revision (§11.7): the CP decides D28 and the agent, the console the revision shown. */
+    const editOf = async (
+      req: FastifyRequest,
+      artifact: ArtifactRecord,
+      viewer: ArtifactViewer,
+      latest: ArtifactRevisionRecord | undefined,
+      lookups: EditLookups
+    ) => {
+      const producerId = artifact.producedByAgentId
+      const agent = producerId
+        ? await memo(lookups.agents, producerId, () => deps.repos.agent.get(orgOf(req), AgentId(producerId)))
+        : null
+      const { action, reason } = artifactEditAction({
+        canView: canViewArtifact(artifact, viewer),
+        mayChange: canActOnArtifact(ArtifactAction.Update, artifact, viewer),
+        agent: !agent ? 'deleted' : canView(agent, ctxOf(req)) ? 'usable' : 'unavailable'
+      })
+      const agentId = action === 'none' || reason !== null ? null : (producerId as string)
+      if (action !== 'edit') return { action, reason, agentId, session: null }
+      const sessionId = latest?.producedInSessionId
+      const session = sessionId
+        ? await memo(lookups.sessions, sessionId, () => deps.repos.session.get(orgOf(req), SessionId(sessionId)))
+        : null
+      const reopens = session !== null && editReopensSession(session, agentId!, viewer.identitySet)
+      return {
+        action,
+        reason,
+        agentId,
+        session: reopens ? { id: session.id as string, conversationId: session.channel! } : null
+      }
+    }
+
+    /** `getArtifact`'s body: the summary, the Edit button and the ready revisions. */
+    const artifactBody = async (req: FastifyRequest, artifact: ArtifactRecord, viewer: ArtifactViewer) => {
+      const [summary, revisions] = await Promise.all([
+        forkSourceTitles(req, [artifact]).then((sources) => summaryOf(req, artifact, viewer, sources)),
+        deps.repos.artifact.listRevisions(orgOf(req), artifact.id)
+      ])
+      const latest = revisions.find((revision) => revision.number === artifact.latestRevision)
+      return {
+        ...summary,
+        edit: await editOf(req, artifact, viewer, latest, newLookups()),
+        revisions: revisions.map(revisionSummary)
+      }
+    }
+
+    /** The session gate the session routes use; an invisible session reads as absent. */
+    const sessionVisible = async (req: FastifyRequest, sessionId: string): Promise<boolean> => {
+      const session = await deps.repos.session.get(orgOf(req), SessionId(sessionId))
+      if (!session) return false
+      const access = await sessionAccess.forSessions(req, [session])
+      return canViewSession(session, ctxOf(req), access.identitySet, access.externalAccess, access.editableAgentIds)
+    }
+
+    /** A ready revision of a visible artifact. */
+    const visibleRevision = async (req: FastifyRequest, artifactId: string, number: number) => {
+      const found = await visible(req, artifactId)
+      if (!found) return null
+      const revision = await deps.repos.artifact.getRevision(orgOf(req), artifactId, number)
+      return revision?.state === 'ready' ? { ...found, revision } : null
+    }
+
+    /** An artifact with a ready revision, whether or not the caller can view it, with the caller as a viewer. */
+    const managed = async (
+      req: FastifyRequest,
+      artifactId: string
+    ): Promise<{ artifact: ArtifactRecord; viewer: ArtifactViewer; canView: boolean } | null> => {
+      const artifact = await deps.repos.artifact.get(orgOf(req), artifactId)
+      if (!artifact || artifact.latestRevision === 0) return null
+      const viewer = await viewerOf(req, [artifact])
+      return { artifact, viewer, canView: canViewArtifact(artifact, viewer) }
+    }
+
+    /** A refused action: 403 to someone who can view the artifact, otherwise it does not exist for them. */
+    const refuse = (reply: FastifyReply, canView: boolean, code = 'ARTIFACT_SHARE_FORBIDDEN') =>
+      canView
+        ? reply.code(403).send({
+            error: 'Forbidden',
+            statusCode: 403,
+            code,
+            message: 'only the artifact’s owner or an organization owner can do this'
+          })
+        : reply.code(404).send(notFound)
+
+    /** Which origin sessions still exist and the caller can view, for the Artifacts page's back link. */
+    const visibleSessions = async (req: FastifyRequest, ids: readonly string[]): Promise<Set<string>> => {
+      const found = await Promise.all([...new Set(ids)].map((id) => deps.repos.session.get(orgOf(req), SessionId(id))))
+      const sessions = found.filter((session) => session !== null)
+      if (sessions.length === 0) return new Set()
+      const access = await sessionAccess.forSessions(req, sessions)
+      return new Set(
+        sessions
+          .filter((session) =>
+            canViewSession(session, ctxOf(req), access.identitySet, access.externalAccess, access.editableAgentIds)
+          )
+          .map((session) => session.id)
+      )
+    }
+
+    /** A link as its managers see it; `link` is the address, given only to a caller who can view the artifact (§6.3). */
+    const shareDto = async (
+      req: FastifyRequest,
+      share: ArtifactShareRecord,
+      members: Members = new Map(),
+      link: ArtifactLink | null = null
+    ) => ({
+      id: share.id,
+      artifactId: share.artifactId,
+      kind: share.kind,
+      revision: share.revisionNumber,
+      audience: share.audience,
+      live: share.revokedAt === null,
+      legacy: share.legacy,
+      displayTail: share.displayTail,
+      enabledBy: await personOf(req, share.enabledByIdentity, members),
+      createdBy: await personOf(req, share.createdByIdentity, members),
+      createdAt: share.createdAt.toISOString(),
+      updatedAt: share.updatedAt.toISOString(),
+      revokedAt: share.revokedAt?.toISOString() ?? null,
+      token: link?.token ?? null,
+      linkPath: link?.linkPath ?? null,
+      link: link?.link ?? null
+    })
+
+    /** `shareDto` with the address when the caller can view the artifact. */
+    const managedShareDto = async (
+      req: FastifyRequest,
+      share: ArtifactShareRecord,
+      canView: boolean,
+      members: Members = new Map()
+    ) => shareDto(req, share, members, canView ? await deps.artifactShares.linkOf(share) : null)
+
+    r.get(
+      '/artifacts',
+      {
+        schema: {
+          tags: [Tag.Artifacts],
+          summary: 'List the organization’s artifacts',
+          description:
+            'Every artifact the caller can view, most recently updated first, each with `listSessionArtifacts`’s fields plus its `kind`, whether it has an active share and an active `public` one, whether its originating session still exists and is visible to the caller, and which of rename, audience change, `public` sharing and revoking the caller may do. Another member’s private artifact is never listed, even to an organization owner. Filters: `scope=mine` keeps what the caller owns; `agentId` keeps artifacts with a ready revision that agent produced; `type` keeps those whose latest entry opens as `page` (HTML), `document` (Markdown), `image`, `pdf`, `code` (any text, JSON, XML or source) or `other`; `publiclyShared=true` keeps those with an active `public` share. A `type` filter reads at most 400 artifacts per request, so its page may be shorter than `limit`, or empty, and still carry a `nextCursor`. Pass a page’s `nextCursor` back as `cursor` for older artifacts.',
+          operationId: 'listArtifacts',
+          querystring: ArtifactListQuery,
+          response: { 200: OrgArtifactPageDto, 400: ErrorDto, 409: ErrorDto }
+        }
+      },
+      async (req, reply) => {
+        if (!deps.artifacts) return reply.code(409).send(notEnabled)
+        const decoded = req.query.cursor ? decodeArtifactCursor(req.query.cursor) : undefined
+        if (decoded === null) return reply.code(400).send(invalidCursor)
+        const { limit, type } = req.query
+        const viewer = await orgViewerOf(req)
+        const filter: ArtifactListFilter = {
+          ...(req.query.scope === 'mine' ? { ownerIdentities: [...viewer.identitySet] } : {}),
+          ...(req.query.agentId ? { producedByAgentId: req.query.agentId } : {}),
+          ...(req.query.publiclyShared ? { publiclyShared: true } : {})
+        }
+        const picked: Array<{ artifact: ArtifactRecord; latest: ArtifactRevisionRecord }> = []
+        let cursor = decoded
+        let nextCursor: string | null = null
+        const size = type ? Math.max(limit, LIST_SCAN_BATCH) : limit
+        for (let scanned = 0; scanned < LIST_SCAN_PAGES; scanned += 1) {
+          const rows = await deps.repos.artifact.listVisible(
+            viewer,
+            { limit: size + 1, ...(cursor ? { cursor } : {}) },
+            filter
+          )
+          const batch = rows.slice(0, size)
+          const latest = new Map(
+            (await deps.repos.artifact.latestRevisions(orgOf(req), batch)).map((rev) => [rev.artifactId, rev])
+          )
+          // The index of the row that fills the page, or -1 when the batch runs out first.
+          const full = batch.findIndex((artifact) => {
+            const rev = latest.get(artifact.id)
+            if (rev?.state === 'ready' && (!type || kindOf(rev) === type)) picked.push({ artifact, latest: rev })
+            return picked.length === limit
+          })
+          const last = full >= 0 ? batch[full] : batch.at(-1)
+          const more = rows.length > size || (full >= 0 && full < batch.length - 1)
+          nextCursor = more && last ? encodeArtifactCursor(last) : null
+          if (full >= 0 || !more || !last) break
+          cursor = { updatedAt: last.updatedAt, id: last.id }
+        }
+        const ids = picked.map(({ artifact }) => artifact.id)
+        const [audiences, sessions, sources] = await Promise.all([
+          deps.artifactShares.activeAudiences(orgOf(req), ids),
+          visibleSessions(
+            req,
+            picked.flatMap(({ artifact }) => (artifact.originSessionId ? [artifact.originSessionId] : []))
+          ),
+          forkSourceTitles(
+            req,
+            picked.map(({ artifact }) => artifact)
+          )
+        ])
+        const members: Members = new Map()
+        const lookups = newLookups()
+        const artifacts = await Promise.all(
+          picked.map(async ({ artifact, latest }) => ({
+            ...(await summaryOf(req, artifact, viewer, sources, members)),
+            edit: await editOf(req, artifact, viewer, latest, lookups),
+            latest: revisionSummary(latest),
+            kind: kindOf(latest),
+            shared: {
+              any: audiences.some((row) => row.artifactId === artifact.id),
+              public: audiences.some((row) => row.artifactId === artifact.id && row.audience === 'public')
+            },
+            originSessionVisible: artifact.originSessionId !== null && sessions.has(artifact.originSessionId),
+            permissions: {
+              rename: canActOnArtifact(ArtifactAction.Rename, artifact, viewer),
+              changeAudience: canActOnArtifact(ArtifactAction.ChangeAudience, artifact, viewer),
+              sharePublic: canActOnArtifact(ArtifactAction.SharePublic, artifact, viewer),
+              revokeShares: canActOnArtifact(ArtifactAction.RevokeShare, artifact, viewer)
+            }
+          }))
+        )
+        return { artifacts, nextCursor }
+      }
+    )
+
+    r.patch(
+      '/artifacts/:artifactId',
+      {
+        schema: {
+          tags: [Tag.Artifacts],
+          summary: 'Rename an artifact or change its audience',
+          description:
+            'Sets the title, moves the audience between `private` and `org`, or both, and answers `getArtifact`’s body. The artifact’s owner may do either, and so may an organization owner on an artifact they can view; existing shares are left as they are. An audience copied from an `external` or `editors` session cannot be changed: 409 `ARTIFACT_AUDIENCE_FIXED`, and nothing is applied. 403 `ARTIFACT_UPDATE_FORBIDDEN` for anyone else who can view the artifact; 404 when the caller cannot view it; 409 `ARTIFACT_CHANGED` when its owner or audience changed while the request was decided, to be retried.',
+          operationId: 'updateArtifact',
+          params: ArtifactParams,
+          body: UpdateArtifactBody,
+          response: { 200: ArtifactDto, 400: ErrorDto, 403: ErrorDto, 404: ErrorDto, 409: ErrorDto }
+        }
+      },
+      async (req, reply) => {
+        if (!deps.artifacts) return reply.code(409).send(notEnabled)
+        const found = await managed(req, req.params.artifactId)
+        if (!found) return reply.code(404).send(notFound)
+        const { artifact, viewer, canView } = found
+        if (!canActOnArtifact(ArtifactAction.Rename, artifact, viewer)) {
+          return refuse(reply, canView, 'ARTIFACT_UPDATE_FORBIDDEN')
+        }
+        const { title, audience } = req.body
+        if (audience !== undefined && !canActOnArtifact(ArtifactAction.ChangeAudience, artifact, viewer)) {
+          return reply.code(409).send({
+            error: 'Conflict',
+            statusCode: 409,
+            code: 'ARTIFACT_AUDIENCE_FIXED',
+            message: 'only a private or organization-wide artifact can change its audience'
+          })
+        }
+        // Applied only while the owner and audience are still the ones just authorized against.
+        const updated = await deps.repos.artifact.update(
+          orgOf(req),
+          artifact.id,
+          { visibility: artifact.visibility, ownerIdentity: artifact.ownerIdentity },
+          { ...(title !== undefined ? { title } : {}), ...(audience !== undefined ? { visibility: audience } : {}) }
+        )
+        if (!updated) {
+          if (!(await deps.repos.artifact.get(orgOf(req), artifact.id))) return reply.code(404).send(notFound)
+          return reply.code(409).send({
+            error: 'Conflict',
+            statusCode: 409,
+            code: 'ARTIFACT_CHANGED',
+            message: 'the artifact’s owner or audience changed meanwhile; try again'
+          })
+        }
+        return await artifactBody(req, updated, viewer)
+      }
+    )
+
+    r.get(
+      '/artifact-shares',
+      {
+        schema: {
+          tags: [Tag.Artifacts],
+          summary: 'List the organization’s public shares',
+          description:
+            'For organization owners, who moderate public links: every live `public` link in the organization, newest first, with its kind (`latest` or `revision`), revision, who last turned it on, creation time and its artifact’s id, title and owner, including artifacts the caller cannot view. It never carries a manifest, a file or an address (`token`, `linkPath` and `link` are null); `artifact.viewerCanView` says whether the caller may open the artifact. Turn one off through `revokeArtifactShare` or give it a new address through `resetArtifactShare`, which an organization owner may do without viewing the artifact. 403 `ARTIFACT_MODERATION_FORBIDDEN` for anyone who is not an organization owner. Pass a page’s `nextCursor` back as `cursor` for older links.',
+          operationId: 'listOrgArtifactShares',
+          querystring: OrgArtifactShareListQuery,
+          response: { 200: OrgArtifactSharePageDto, 400: ErrorDto, 403: ErrorDto, 409: ErrorDto }
+        }
+      },
+      async (req, reply) => {
+        if (!deps.artifacts) return reply.code(409).send(notEnabled)
+        if (ctxOf(req).role !== 'owner') {
+          return reply.code(403).send({
+            error: 'Forbidden',
+            statusCode: 403,
+            code: 'ARTIFACT_MODERATION_FORBIDDEN',
+            message: 'only an organization owner can list the organization’s public shares'
+          })
+        }
+        // Shares page by creation time; the artifact cursor's codec carries that time in its `updatedAt` slot.
+        const decoded = req.query.cursor ? decodeArtifactCursor(req.query.cursor) : undefined
+        if (decoded === null) return reply.code(400).send(invalidCursor)
+        const limit = req.query.limit
+        const rows = await deps.artifactShares.listActiveInOrg(orgOf(req), req.query.audience, {
+          limit: limit + 1,
+          ...(decoded ? { cursor: { createdAt: decoded.updatedAt, id: decoded.id } } : {})
+        })
+        const page = rows.slice(0, limit)
+        const viewer = await viewerOf(
+          req,
+          page.map((row) => row.artifact)
+        )
+        const members: Members = new Map()
+        const shares = await Promise.all(
+          page.map(async ({ share, artifact }) => ({
+            ...(await shareDto(req, share, members)),
+            artifact: {
+              id: artifact.id,
+              title: artifact.title,
+              owner: artifact.ownerIdentity ? await personOf(req, artifact.ownerIdentity, members) : null,
+              viewerCanView: canViewArtifact(artifact, viewer)
+            }
+          }))
+        )
+        const last = page.at(-1)
+        return {
+          shares,
+          nextCursor:
+            rows.length > limit && last
+              ? encodeArtifactCursor({ updatedAt: last.share.createdAt, id: last.share.id })
+              : null
+        }
+      }
+    )
+
+    r.get(
+      '/artifacts/:artifactId',
+      {
+        schema: {
+          tags: [Tag.Artifacts],
+          summary: 'Get an artifact',
+          description:
+            'An artifact’s title, owner, audience and ready revisions, newest first, each with its entry file, size and the agent that produced it. A fork names in `forkedFrom` the artifact it was made from and the revision it was built on, with that artifact’s title only when the caller can view it. The caller must be an organization member in the artifact’s audience; anything else, including an artifact whose first revision is not ready yet, is not found. Every artifact route answers 409 `ARTIFACTS_NOT_ENABLED` on a deployment without a transfer bucket and a content domain.',
+          operationId: 'getArtifact',
+          params: ArtifactParams,
+          response: { 200: ArtifactDto, 404: ErrorDto, 409: ErrorDto }
+        }
+      },
+      async (req, reply) => {
+        if (!deps.artifacts) return reply.code(409).send(notEnabled)
+        const found = await visible(req, req.params.artifactId)
+        if (!found) return reply.code(404).send(notFound)
+        return await artifactBody(req, found.artifact, found.viewer)
+      }
+    )
+
+    r.get(
+      '/sessions/:sessionId/artifacts',
+      {
+        schema: {
+          tags: [Tag.Artifacts],
+          summary: 'List a session’s artifacts',
+          description:
+            'The artifacts with at least one ready revision published in this session, most recently updated first, each with `getArtifact`’s fields and its latest ready revision, which may have been published elsewhere. The caller must be able to view the session, else it is not found, and only artifacts whose audience includes the caller are listed, so a page can hold fewer than `limit`. Pass a page’s `nextCursor` back as `cursor` for older artifacts.',
+          operationId: 'listSessionArtifacts',
+          params: SessionArtifactParams,
+          querystring: SessionArtifactListQuery,
+          response: { 200: SessionArtifactPageDto, 400: ErrorDto, 404: ErrorDto, 409: ErrorDto }
+        }
+      },
+      async (req, reply) => {
+        if (!deps.artifacts) return reply.code(409).send(notEnabled)
+        if (!(await sessionVisible(req, req.params.sessionId))) {
+          return reply.code(404).send({ error: 'Not Found', statusCode: 404, message: 'session not found' })
+        }
+        const cursor = req.query.cursor ? decodeArtifactCursor(req.query.cursor) : undefined
+        if (cursor === null) return reply.code(400).send(invalidCursor)
+        const limit = req.query.limit
+        const rows = await deps.repos.artifact.listProducedInSession(orgOf(req), req.params.sessionId, {
+          limit: limit + 1,
+          ...(cursor ? { cursor } : {})
+        })
+        const page = rows.slice(0, limit)
+        const viewer = await viewerOf(req, page)
+        const shown = page.filter((artifact) => canViewArtifact(artifact, viewer))
+        const sources = await forkSourceTitles(req, shown)
+        const members: Members = new Map()
+        const lookups = newLookups()
+        const listed = await Promise.all(
+          shown.map(async (artifact) => {
+            const [summary, latest] = await Promise.all([
+              summaryOf(req, artifact, viewer, sources, members),
+              deps.repos.artifact.getRevision(orgOf(req), artifact.id, artifact.latestRevision)
+            ])
+            if (latest?.state !== 'ready') return null
+            return {
+              ...summary,
+              edit: await editOf(req, artifact, viewer, latest, lookups),
+              latest: revisionSummary(latest)
+            }
+          })
+        )
+        const last = page.at(-1)
+        return {
+          artifacts: listed.filter((entry) => entry !== null),
+          nextCursor: rows.length > limit && last ? encodeArtifactCursor(last) : null
+        }
+      }
+    )
+
+    r.get(
+      '/artifacts/:artifactId/revisions/:revision',
+      {
+        schema: {
+          tags: [Tag.Artifacts],
+          summary: 'Get an artifact revision',
+          description:
+            'One ready revision’s manifest: its entry path and every file’s relative path, SHA-256, size and media type. The caller must be an organization member in the artifact’s audience. Not found for a revision that is pending, was never published, or has been removed.',
+          operationId: 'getArtifactRevision',
+          params: ArtifactRevisionParams,
+          response: { 200: ArtifactRevisionDto, 404: ErrorDto, 409: ErrorDto }
+        }
+      },
+      async (req, reply) => {
+        if (!deps.artifacts) return reply.code(409).send(notEnabled)
+        const found = await visibleRevision(req, req.params.artifactId, req.params.revision)
+        if (!found) return reply.code(404).send(notFound)
+        const { artifact, revision } = found
+        return {
+          ...revisionSummary(revision),
+          artifactId: artifact.id,
+          latestRevision: artifact.latestRevision,
+          manifest: revision.manifest
+        }
+      }
+    )
+
+    r.get(
+      '/artifacts/:artifactId/revisions/:revision/file',
+      {
+        schema: {
+          tags: [Tag.Artifacts],
+          summary: 'Get a signed download for an artifact file',
+          description:
+            'A short-lived signed URL for one file of a ready revision, named by its manifest path. The object store serves it as an `application/octet-stream` attachment, so nothing renders on the store’s origin; the console fetches the bytes and renders them itself by the manifest’s media type. The caller must be an organization member in the artifact’s audience. Not found when the path is not in the manifest.',
+          operationId: 'getArtifactFileUrl',
+          params: ArtifactRevisionParams,
+          querystring: ArtifactFileQuery,
+          response: { 200: ArtifactFileUrlDto, 404: ErrorDto, 409: ErrorDto }
+        }
+      },
+      async (req, reply) => {
+        const artifacts = deps.artifacts
+        if (!artifacts) return reply.code(409).send(notEnabled)
+        const found = await visibleRevision(req, req.params.artifactId, req.params.revision)
+        const file = found?.revision.manifest.files.find((f) => f.path === req.query.path)
+        if (!found || !file) return reply.code(404).send(notFound)
+        const get = await artifacts.fileDownload(found.revision, file.path)
+        if (!get) return reply.code(404).send(notFound)
+        return { ...file, url: get.url, expiresAt: new Date(get.expiresAt).toISOString() }
+      }
+    )
+
+    r.post(
+      '/artifacts/:artifactId/forks',
+      {
+        schema: {
+          tags: [Tag.Artifacts],
+          summary: 'Fork an artifact revision',
+          description:
+            'Copies one ready revision into a new artifact owned by the caller and visible only to them, whose `forkedFrom` names the source and revision, for the Fork button of the Artifacts page and the standalone page. The files are copied inside the bucket and checked against the manifest before revision 1 is ready, so the answer carries a fork that opens. Anyone who can view the artifact may fork it; anyone else gets 404. The fork’s producer is the source’s producing agent; when that agent was deleted or the caller cannot use it (`edit.reason` on the reads), `agentId` must name an agent the caller can use, and otherwise may only repeat the producer. Repeating `idempotencyKey` returns the same fork with 200, and finishes a copy an earlier request left. Answers `getArtifact`’s body for the fork, its console `linkPath` and the `agentId` to open a session with. 400 `ARTIFACT_FORK_AGENT_FIXED` for another agent than an available producer, `ARTIFACT_FORK_AGENT_INVALID` for an agent that does not exist or the caller cannot use; 404 when the revision is not ready or kept, and `ARTIFACT_FORK_SOURCE_GONE` when the artifact or revision was deleted before the fork was ready (the fork is removed); 409 `ARTIFACT_FORK_AGENT_REQUIRED` with `details.reason` when an agent must be picked, `ARTIFACT_ORG_LIMIT` with the limit and bytes in use, `ARTIFACT_IDEMPOTENCY_CONFLICT` for a key that made another fork; 503 `ARTIFACT_FORK_COPY_FAILED` when the copy failed, to retry with the same key.',
+          operationId: 'createArtifactFork',
+          params: ArtifactParams,
+          body: CreateArtifactForkBody,
+          response: {
+            200: ArtifactForkDto,
+            201: ArtifactForkDto,
+            400: ErrorDto,
+            404: ErrorDto,
+            409: ErrorDto,
+            503: ErrorDto
+          }
+        }
+      },
+      async (req, reply) => {
+        const artifacts = deps.artifacts
+        if (!artifacts) return reply.code(409).send(notEnabled)
+        // A fork is a copy its maker owns, so it needs a view; D28's change right alone grants none (§6.3).
+        const found = await visibleRevision(req, req.params.artifactId, req.body.revision)
+        if (!found) return reply.code(404).send(notFound)
+        const { artifact } = found
+        const ctx = ctxOf(req)
+        const usable = async (id: string) => {
+          const agent = await deps.repos.agent.get(orgOf(req), AgentId(id))
+          return agent && canView(agent, ctx) ? agent : null
+        }
+        const producer = artifact.producedByAgentId ? await usable(artifact.producedByAgentId) : null
+        let agent = producer
+        if (producer) {
+          if (req.body.agentId !== undefined && req.body.agentId !== producer.id) {
+            return reply.code(400).send({
+              error: 'Bad Request',
+              statusCode: 400,
+              code: 'ARTIFACT_FORK_AGENT_FIXED',
+              message: 'a fork’s producer is the artifact’s producing agent while the caller can use it'
+            })
+          }
+        } else {
+          if (req.body.agentId === undefined) {
+            const deleted =
+              !artifact.producedByAgentId ||
+              !(await deps.repos.agent.get(orgOf(req), AgentId(artifact.producedByAgentId)))
+            return reply.code(409).send({
+              error: 'Conflict',
+              statusCode: 409,
+              code: 'ARTIFACT_FORK_AGENT_REQUIRED',
+              message: 'the producing agent is not available to the caller; pick an agent for the fork',
+              details: { reason: deleted ? 'agent-deleted' : 'agent-unavailable' }
+            })
+          }
+          agent = await usable(req.body.agentId)
+          if (!agent) {
+            return reply.code(400).send({
+              error: 'Bad Request',
+              statusCode: 400,
+              code: 'ARTIFACT_FORK_AGENT_INVALID',
+              message: 'the chosen agent does not exist or the caller cannot use it'
+            })
+          }
+        }
+        let forked
+        try {
+          forked = await artifacts.fork({
+            orgId: orgOf(req),
+            source: artifact,
+            revision: found.revision.number,
+            agent: agent!,
+            userId: ctx.userId,
+            idempotencyKey: req.body.idempotencyKey
+          })
+        } catch (err) {
+          if (!(err instanceof ArtifactRefusal)) throw err
+          const refusal = (status: 404 | 409 | 503, code: string | undefined, details?: Record<string, unknown>) =>
+            reply.code(status).send({
+              error: status === 404 ? 'Not Found' : status === 409 ? 'Conflict' : 'Service Unavailable',
+              statusCode: status,
+              ...(code ? { code } : {}),
+              message: err.message,
+              ...(details ? { details } : {})
+            })
+          switch (err.reason) {
+            case 'not-found':
+              return err.details.sourceGone ? refusal(404, 'ARTIFACT_FORK_SOURCE_GONE') : reply.code(404).send(notFound)
+            case 'org-limit':
+              return refusal(409, 'ARTIFACT_ORG_LIMIT', err.details)
+            case 'idempotency-conflict':
+              return refusal(409, 'ARTIFACT_IDEMPOTENCY_CONFLICT')
+            case 'transfer-unavailable':
+            case 'incomplete':
+              return refusal(503, 'ARTIFACT_FORK_COPY_FAILED')
+            default:
+              throw err
+          }
+        }
+        const viewer = await viewerOf(req, [forked.artifact])
+        return reply.code(forked.replayed ? 200 : 201).send({
+          ...(await artifactBody(req, forked.artifact, viewer)),
+          linkPath: forked.linkPath,
+          // A repeated click answers with the agent its first click picked.
+          agentId: forked.artifact.producedByAgentId ?? agent!.id
+        })
+      }
+    )
+
+    r.post(
+      '/artifacts/:artifactId/shares',
+      {
+        schema: {
+          tags: [Tag.Artifacts],
+          summary: 'Turn on or get an artifact link',
+          description:
+            'Returns the artifact’s `latest` link, which opens the newest ready revision whenever it is opened, or with `revision` that revision’s own link, which stays on it. An artifact has one link of each, so this returns the same link every time, address included: 200 when it was already live, with the audience it has, which this never changes (switch it through `updateArtifactShare`); 201 when this request turned it on, a new link or one that was off, with the requested audience and the same address it had before. Anyone who can view the artifact may get a live link and turn one on as `org`; turning one on as `public` is for the artifact’s owner, or an organization owner who can view it. 403 `ARTIFACT_SHARE_FORBIDDEN` when the caller can view the artifact but may not turn the link on with this audience; 404 when they cannot view it, or the revision does not exist or is no longer kept; 409 `ARTIFACT_REVISION_NOT_READY` while the revision is still uploading.',
+          operationId: 'createArtifactShare',
+          params: ArtifactParams,
+          body: CreateArtifactShareBody,
+          response: {
+            200: CreatedArtifactShareDto,
+            201: CreatedArtifactShareDto,
+            403: ErrorDto,
+            404: ErrorDto,
+            409: ErrorDto
+          }
+        }
+      },
+      async (req, reply) => {
+        if (!deps.artifacts) return reply.code(409).send(notEnabled)
+        const found = await managed(req, req.params.artifactId)
+        if (!found) return reply.code(404).send(notFound)
+        const { artifact, viewer, canView } = found
+        // Getting a link copies it, which needs a view of the artifact (§6.3).
+        if (!canView) return reply.code(404).send(notFound)
+        let target: ArtifactShareTarget = { kind: 'latest' }
+        if (req.body.revision !== undefined) {
+          const revision = await deps.repos.artifact.getRevision(orgOf(req), artifact.id, req.body.revision)
+          if (!revision) return reply.code(404).send(revisionNotFound)
+          if (revision.state !== 'ready') {
+            return reply.code(409).send({
+              error: 'Conflict',
+              statusCode: 409,
+              code: 'ARTIFACT_REVISION_NOT_READY',
+              message: 'this revision is still uploading'
+            })
+          }
+          target = { kind: 'revision', revisionNumber: revision.number }
+        }
+        const outcome = await deps.artifactShares.turnOn({
+          orgId: orgOf(req),
+          artifactId: artifact.id,
+          target,
+          audience: req.body.audience,
+          enabledByIdentity: `user:${ctxOf(req).userId}`,
+          mayTurnOn: req.body.audience === 'org' || canActOnArtifact(ArtifactAction.SharePublic, artifact, viewer)
+        })
+        if (outcome.state === 'gone') return reply.code(404).send(revisionNotFound)
+        if (outcome.state === 'forbidden') return refuse(reply, canView)
+        return reply
+          .code(outcome.turnedOn ? 201 : 200)
+          .send({ ...(await shareDto(req, outcome.share, new Map(), outcome.link)), turnedOn: outcome.turnedOn })
+      }
+    )
+
+    r.get(
+      '/artifacts/:artifactId/shares',
+      {
+        schema: {
+          tags: [Tag.Artifacts],
+          summary: 'List an artifact’s links',
+          description:
+            'The artifact’s links: its `latest` link and each revision’s link, live or off, then the live links made before one link per kind (`legacy`), each with its kind, revision, audience, whether it is live, the tail of its token and who last turned it on. A caller who can view the artifact also gets each non-legacy link’s address (`token`, `linkPath`, `link`), which can be copied at any time; a legacy link’s address was never stored. Open to whoever can view the artifact, and to its owner and organization owners, who can turn links off and reset them without viewing the artifact and then get no address. Anyone else gets 404.',
+          operationId: 'listArtifactShares',
+          params: ArtifactParams,
+          response: { 200: ArtifactShareListDto, 404: ErrorDto, 409: ErrorDto }
+        }
+      },
+      async (req, reply) => {
+        if (!deps.artifacts) return reply.code(409).send(notEnabled)
+        const found = await managed(req, req.params.artifactId)
+        if (!found) return reply.code(404).send(notFound)
+        const { artifact, viewer, canView } = found
+        if (!canView && !canActOnArtifact(ArtifactAction.RevokeShare, artifact, viewer)) {
+          return reply.code(404).send(notFound)
+        }
+        const members: Members = new Map()
+        const shares = await deps.artifactShares.listForArtifact(orgOf(req), artifact.id)
+        return { shares: await Promise.all(shares.map((share) => managedShareDto(req, share, canView, members))) }
+      }
+    )
+
+    r.patch(
+      '/artifacts/:artifactId/shares/:shareId',
+      {
+        schema: {
+          tags: [Tag.Artifacts],
+          summary: 'Switch a link’s audience',
+          description:
+            'Moves a live link between `public` and `org`; the address stays the same, and the caller becomes the one who last turned it on. Only the artifact’s owner, or an organization owner who can view it, may do this. 403 `ARTIFACT_SHARE_FORBIDDEN` for anyone else who can view the artifact; 404 when the caller cannot view it, or the link does not exist or is off.',
+          operationId: 'updateArtifactShare',
+          params: ArtifactShareParams,
+          body: UpdateArtifactShareBody,
+          response: { 200: ArtifactShareDto, 403: ErrorDto, 404: ErrorDto, 409: ErrorDto }
+        }
+      },
+      async (req, reply) => {
+        if (!deps.artifacts) return reply.code(409).send(notEnabled)
+        const found = await managed(req, req.params.artifactId)
+        if (!found) return reply.code(404).send(notFound)
+        const { artifact, viewer, canView } = found
+        if (!canActOnArtifact(ArtifactAction.SharePublic, artifact, viewer)) return refuse(reply, canView)
+        const share = await deps.artifactShares.setAudience(
+          orgOf(req),
+          artifact.id,
+          req.params.shareId,
+          req.body.audience,
+          `user:${ctxOf(req).userId}`
+        )
+        if (!share) return reply.code(404).send(shareNotFound)
+        return managedShareDto(req, share, canView)
+      }
+    )
+
+    r.post(
+      '/artifacts/:artifactId/shares/:shareId/reset',
+      {
+        schema: {
+          tags: [Tag.Artifacts],
+          summary: 'Reset a link',
+          description:
+            'Gives a link a new address at once, for one that leaked: the old address answers 410 `ARTIFACT_SHARE_REVOKED` from then on, and the link keeps its kind, revision, audience and whether it is on. The artifact’s owner and organization owners may reset, including an organization owner who cannot view the artifact, who then gets no address back. 403 `ARTIFACT_SHARE_FORBIDDEN` for anyone else who can view the artifact; 404 when the caller cannot view it or the link does not exist; 409 `ARTIFACT_SHARE_LEGACY` for a link made before one link per kind, whose address was never stored: turn it off instead.',
+          operationId: 'resetArtifactShare',
+          params: ArtifactShareParams,
+          response: { 200: ArtifactShareDto, 403: ErrorDto, 404: ErrorDto, 409: ErrorDto }
+        }
+      },
+      async (req, reply) => {
+        if (!deps.artifacts) return reply.code(409).send(notEnabled)
+        const found = await managed(req, req.params.artifactId)
+        if (!found) return reply.code(404).send(notFound)
+        const { artifact, viewer, canView } = found
+        const share = await deps.artifactShares.get(orgOf(req), artifact.id, req.params.shareId)
+        if (!share) {
+          const manages = canView || canActOnArtifact(ArtifactAction.ResetShare, artifact, viewer)
+          return reply.code(404).send(manages ? shareNotFound : notFound)
+        }
+        if (!canActOnArtifact(ArtifactAction.ResetShare, artifact, viewer)) return refuse(reply, canView)
+        const reset = await deps.artifactShares.reset(orgOf(req), artifact.id, share.id)
+        if (reset === null) return reply.code(404).send(shareNotFound)
+        if (reset === 'legacy') {
+          return reply.code(409).send({
+            error: 'Conflict',
+            statusCode: 409,
+            code: 'ARTIFACT_SHARE_LEGACY',
+            message: 'this link was made before links could be shown again; turn it off instead'
+          })
+        }
+        return managedShareDto(req, reset, canView)
+      }
+    )
+
+    r.delete(
+      '/artifacts/:artifactId/shares/:shareId',
+      {
+        schema: {
+          tags: [Tag.Artifacts],
+          summary: 'Turn a link off',
+          description:
+            'Turns a link off; the next read of the link answers 410 `ARTIFACT_SHARE_REVOKED`. Turning it on again through `createArtifactShare` brings back the same address, except for a legacy link, which stays off. The artifact’s owner and organization owners may turn a link off, including an organization owner who cannot view the artifact, and so may the member who last turned it on. Turning off a link that is off succeeds again. 403 `ARTIFACT_SHARE_FORBIDDEN` for anyone else who can view the artifact; 404 when the caller cannot view it or the link does not exist.',
+          operationId: 'revokeArtifactShare',
+          params: ArtifactShareParams,
+          response: { 204: z.null(), 403: ErrorDto, 404: ErrorDto, 409: ErrorDto }
+        }
+      },
+      async (req, reply) => {
+        if (!deps.artifacts) return reply.code(409).send(notEnabled)
+        const found = await managed(req, req.params.artifactId)
+        if (!found) return reply.code(404).send(notFound)
+        const { artifact, viewer, canView } = found
+        const share = await deps.artifactShares.get(orgOf(req), artifact.id, req.params.shareId)
+        // Someone who can neither view nor manage the artifact learns nothing about it, not even that a share is missing.
+        if (!share) {
+          const manages = canView || canActOnArtifact(ArtifactAction.RevokeShare, artifact, viewer)
+          return reply.code(404).send(manages ? shareNotFound : notFound)
+        }
+        if (!canRevokeArtifactShare(artifact, share, viewer)) return refuse(reply, canView)
+        const revoked = await deps.artifactShares.revoke(orgOf(req), artifact.id, share.id)
+        if (!revoked) return reply.code(404).send(shareNotFound)
+        return reply.code(204).send(null)
+      }
+    )
+
+    r.delete(
+      '/artifacts/:artifactId',
+      {
+        schema: {
+          tags: [Tag.Artifacts],
+          summary: 'Delete an artifact',
+          description:
+            'Deletes the artifact, every revision and every share link, at once and for good: it leaves every list, its reads answer 404, and its share links answer 404 `ARTIFACT_SHARE_NOT_FOUND`. A publish still uploading to it is refused when it completes. The stored files are deleted right after, and once more when upload links signed before the deletion have expired. The artifact’s owner and organization owners may delete, including an organization owner who cannot view it. 403 `ARTIFACT_DELETE_FORBIDDEN` for anyone else who can view the artifact; 404 when the caller cannot view it or it does not exist.',
+          operationId: 'deleteArtifact',
+          params: ArtifactParams,
+          response: { 204: z.null(), 403: ErrorDto, 404: ErrorDto, 409: ErrorDto }
+        }
+      },
+      async (req, reply) => {
+        const artifacts = deps.artifacts
+        if (!artifacts) return reply.code(409).send(notEnabled)
+        const found = await managed(req, req.params.artifactId)
+        if (!found) return reply.code(404).send(notFound)
+        const { artifact, viewer, canView } = found
+        if (!canActOnArtifact(ArtifactAction.Delete, artifact, viewer)) {
+          return canView
+            ? reply.code(403).send({
+                error: 'Forbidden',
+                statusCode: 403,
+                code: 'ARTIFACT_DELETE_FORBIDDEN',
+                message: 'only the artifact’s owner or an organization owner can delete it'
+              })
+            : reply.code(404).send(notFound)
+        }
+        if (!(await artifacts.deleteArtifact(orgOf(req), artifact.id))) return reply.code(404).send(notFound)
+        return reply.code(204).send(null)
+      }
+    )
+  }
+}

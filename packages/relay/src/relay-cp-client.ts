@@ -43,6 +43,7 @@ import {
   OWNER_DEFAULT_DECISION_V1_FEATURE,
   PULL_REQUEST_FEEDBACK_FEATURE,
   WEBCHAT_ACCESS_RECHECK_FEATURE,
+  BOT_SENDERS_V1_FEATURE,
   WEBCHAT_SESSION_CONTINUATION_FEATURE,
   RELAY_CP_SCHEMAS,
   type RelayCpFrame,
@@ -71,6 +72,7 @@ import {
   type RcSetChannelAgent,
   type RcBotChannels,
   type RcBotConversation,
+  type RcBotSender,
   type RcBotCredentialCheck,
   type RcBotTenant,
   type RcBotRevoked,
@@ -81,12 +83,16 @@ import {
   type RcCollabRoutes,
   type RcMcpAssign,
   type RcMcpUnassign,
+  type RcMcpCatalog,
+  type RcMcpCatalogOk,
   type RcMemoryConnectionAssign,
   type RcMemoryConnectionUnassign,
   type RcGithubAppAssign,
   type RcGithubAppUnassign,
   GITHUB_APP_WEBHOOK_V1_FEATURE,
   RELAY_PROJECTION_SNAPSHOT_V1_FEATURE,
+  MCP_TOOL_POLICY_V1_FEATURE,
+  MCP_TOOL_APPROVAL_V1_FEATURE,
   type RcSnapshotBegin,
   type RcSnapshotEnd,
   type ErrorCode
@@ -183,6 +189,8 @@ export interface RelayCpClientDeps {
   onMcpAssign?: (a: RcMcpAssign) => void
   /** Called on a CP `rc/mcp-unassign` EVT — drop a whole provider or retire one grant hash. */
   onMcpUnassign?: (a: RcMcpUnassign) => void
+  /** Answers a CP `rc/mcp-catalog` REQ with the provider's tools or a failure code (mcp-tool-permissions.md §4). */
+  onMcpCatalog?: (req: RcMcpCatalog) => Promise<RcMcpCatalogOk>
   /** Purpose-separated daemon-private memory plugin proxy bindings. */
   onMemoryConnectionAssign?: (a: RcMemoryConnectionAssign) => void
   onMemoryConnectionUnassign?: (a: RcMemoryConnectionUnassign) => void
@@ -198,6 +206,8 @@ export interface RelayCpClientDeps {
   onDeploymentConfig?: (config: RcDeploymentConfig) => void
   /** Every connection's deployment snapshot, undefined when the CP sent none, for state that must follow the CP's current configuration. */
   onDeploymentSnapshot?: (config: RcDeploymentConfig | undefined) => void
+  /** Called with the shared Mattermost interactive-button HMAC secret from `rc/auth/ok` (never log). */
+  onMattermostActionSecret?: (secret: string) => void
 }
 
 export class RelayCpClient {
@@ -593,6 +603,13 @@ export class RelayCpClient {
     return true
   }
 
+  /** Emit one seen bot sender; false when the link is down or the CP does not record them. */
+  emitBotSender(m: RcBotSender): boolean {
+    if (this.state !== 'READY' || !this.transport || !this.serverFeatures.has(BOT_SENDERS_V1_FEATURE)) return false
+    this.transport.send(JSON.stringify(buildRelayCpFrame('rc/bot-sender', m)))
+    return true
+  }
+
   /** Emit one incremental direct-conversation report. Best-effort: a drop
    *  self-heals on the counterpart's next DM, so there is no pending-retry queue. */
   emitBotConversation(m: RcBotConversation): boolean {
@@ -771,6 +788,7 @@ export class RelayCpClient {
     this.deps.onDeploymentSnapshot?.(ok.deploymentConfig)
     // A CP that sends no TURN secret cannot mint credentials this relay could check, so its TURN stays unadvertised.
     if (ok.computerTurnSecret) this.deps.turn?.onSecret(ok.computerTurnSecret)
+    if (ok.mattermostActionSecret) this.deps.onMattermostActionSecret?.(ok.mattermostActionSecret)
     const turnUrls = ok.computerTurnSecret ? this.deps.turn?.urls : undefined
 
     // ── register (upsert by name → relayId; re-sent every reconnect) ──
@@ -821,7 +839,11 @@ export class RelayCpClient {
           // Prunes its MCP, hook and memory tables at the end of a replay snapshot instead of keeping stale entries.
           RELAY_PROJECTION_SNAPSHOT_V1_FEATURE,
           // Verifies organization GitHub Apps' webhooks with the secrets the CP sends it.
-          GITHUB_APP_WEBHOOK_V1_FEATURE
+          GITHUB_APP_WEBHOOK_V1_FEATURE,
+          // Judges restricted agent grants against their tool tables and answers rc/mcp-catalog.
+          MCP_TOOL_POLICY_V1_FEATURE,
+          // Accepts approval-gated calls of a `daemon`-custody grant that carry the daemon's approval header.
+          MCP_TOOL_APPROVAL_V1_FEATURE
         ]
       })
     )
@@ -947,6 +969,10 @@ export class RelayCpClient {
         this.deps.onMcpUnassign?.(frame.payload as RcMcpUnassign)
         return
       }
+      case 'rc/mcp-catalog': {
+        void this.answerMcpCatalog(frame.id, frame.payload as RcMcpCatalog)
+        return
+      }
       case 'rc/memoryconnection-assign': {
         this.deps.onMemoryConnectionAssign?.(frame.payload as RcMemoryConnectionAssign)
         return
@@ -976,6 +1002,15 @@ export class RelayCpClient {
         // anything else is an unexpected EVT — ignore rather than close (forward-compat).
         this.deps.log.debug(`relay: ignoring unexpected ${frame.type}`)
     }
+  }
+
+  /** Reply on the connection the request rode; a relay without a handler says so rather than leaving the CP waiting. */
+  private async answerMcpCatalog(corr: string, req: RcMcpCatalog): Promise<void> {
+    const handler = this.deps.onMcpCatalog
+    if (!handler) return this.sendError(corr, 'UNKNOWN_FRAME', 'rc/mcp-catalog not served', false)
+    const transport = this.transport
+    const result = await handler(req).catch((): RcMcpCatalogOk => ({ failure: 'unreachable' }))
+    if (this.transport === transport) this.reply(corr, 'rc/mcp-catalog/ok', result)
   }
 
   private decodeErrorCode(msg: string): ErrorCode {

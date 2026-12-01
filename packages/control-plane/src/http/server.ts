@@ -34,6 +34,8 @@ import { computerRoutes, computerRegisterRoutes } from './routes/computers.js'
 import { computerPlanAdminRoutes, computerPlanRoutes } from './routes/computer-plan.js'
 import { computerScreenshotRoutes } from './routes/computer-screenshots.js'
 import { sessionFileRoutes } from './routes/session-files.js'
+import { artifactRoutes } from './routes/artifacts.js'
+import { artifactShareReadRoutes } from './routes/artifact-shares.js'
 import { agentRoutes } from './routes/agents.js'
 import { agentRepoRoutes } from './routes/agent-repos.js'
 import { webchatTokenRoutes } from './routes/webchat-token.js'
@@ -54,6 +56,8 @@ import { decisionRoutingPreviewRoutes } from './routes/decision-routing-preview.
 import { integrationChannelDecisionRoutes } from './routes/integration-channel-decisions.js'
 import { providerKeyRoutes } from './routes/provider-keys.js'
 import { mcpProviderRoutes } from './routes/mcp-providers.js'
+import { agentMcpToolPolicyRoutes } from './routes/agent-mcp-tool-policies.js'
+import { mcpToolCatalogRoutes } from './routes/mcp-tool-catalog.js'
 import { mcpProviderOauthPublicRoutes, mcpProviderOauthRoutes } from './routes/mcp-provider-oauth.js'
 import { skillSourceRoutes } from './routes/skill-sources.js'
 import { organizationKnowledgeRoutes } from './routes/organization-knowledge.js'
@@ -348,6 +352,8 @@ export function buildHttpServer(deps: HttpDeps, opts: FastifyServerOptions = {})
       // Service-authenticated session-policy delivery — same root and same reason; its own credential (org-session-policy.md).
       await api.register(internalSessionPolicyRoutes(deps))
       await api.register(orgInviteAcceptRoutes(deps))
+      // Artifact share links: a `public` link admits non-members, whom the org subtree answers 404 (artifacts.md §8.3).
+      await api.register(artifactShareReadRoutes(deps))
       // OAuth consent BACKEND (agent-assistant.md §7.3) — version root, guarded
       // inside its plugin by interactive human auth for the console session.
       await api.register(oauthConsentRoutes(deps))
@@ -403,8 +409,10 @@ export function buildHttpServer(deps: HttpDeps, opts: FastifyServerOptions = {})
           await scope.register(computerPlanRoutes(deps))
           await scope.register(computerScreenshotRoutes(deps))
           await scope.register(sessionFileRoutes(deps))
+          await scope.register(artifactRoutes(deps))
           await scope.register(agentRoutes(deps))
           await scope.register(agentRepoRoutes(deps))
+          await scope.register(agentMcpToolPolicyRoutes(deps))
           await scope.register(webchatTokenRoutes(deps))
           await scope.register(agentApiRoutes(deps))
           await scope.register(webchatMcpOperationRoutes(deps))
@@ -425,6 +433,7 @@ export function buildHttpServer(deps: HttpDeps, opts: FastifyServerOptions = {})
           await scope.register(integrationChannelDecisionRoutes(deps))
           await scope.register(providerKeyRoutes(deps))
           await scope.register(mcpProviderRoutes(deps))
+          await scope.register(mcpToolCatalogRoutes(deps))
           await scope.register(mcpProviderOauthRoutes(deps))
           await scope.register(skillSourceRoutes(deps))
           await scope.register(organizationKnowledgeRoutes(deps))

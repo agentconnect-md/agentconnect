@@ -667,11 +667,20 @@ allowlisted nonsensitive keys (`logging.level`, `limits.maxAgents`,
 the live in-memory configuration and applies them immediately, rebuilding the
 logger for level changes. It does not persist or ACK; nonallowlisted keys are ignored and logged. Desired agent and integration
 state is delivered through the dedicated upsert frames and the authoritative
-`register/ok` roster.
+`register/ok` roster. The key `sessions.orgHistoryRetention` is not configuration: it carries one
+organization's history retention into the daemon's in-memory per-org table
+([org-session-policy.md](org-session-policy.md#history-retention)), and leaves
+`sessions.retention` untouched. With the install's reclaim switch on, delivered in
+`register/ok.orgHistoryRetention.reclaim`, the retention purge and the workspace pass's
+cross-check read each session's window from that table instead of `sessions.retention` alone: a
+pool member's org window replaces it, a self-hosted daemon takes the shorter of the two, and a
+paused org deletes nothing. The purge deletes an org's sessions only after
+`history-retention/confirm` returns exactly the revision and window it judged
+([org-session-policy.md](org-session-policy.md#reclaim)).
 
 ### 5.2 Reconciler: Desired State -> Actual State
 
-Changes from **CP**, an **agentconnect agent command**, or **manual file edits** all use one reconciler, driven by `chokidar` on `agents/**` plus explicit triggers:
+Changes from **CP**, an **agentconnect agent command**, or **manual file edits** all use one reconciler, driven by `chokidar` on the tree agent discovery walks (`agents/**` down to each agent root's `agent.json`, never into an agent's checkouts or runtime state) plus explicit triggers:
 
 ```
 desired = merge(local active agent.json files, CP agents/integrations/crons in memory)

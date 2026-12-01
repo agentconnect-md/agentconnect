@@ -4,8 +4,18 @@
  * classification, so `dispatchOne` carries a named handle instead of a pair of
  * closures over mutable locals.
  */
-import { turnFailureCode } from '../acp/acp-host.js'
+import { RequestError } from '@agentclientprotocol/sdk/unstable'
+import { HOOK_REPORT_REASON_PROVIDER_AUTH_REQUIRED } from '@agentconnect.md/protocol'
+import { turnFailureCode, type TurnFailureCode } from '../acp/acp-host.js'
+import { isAuthRequiredError } from '../runtimes/runtime-prober.js'
 import type { EvaluationEventInput } from '../evaluation/events.js'
+
+// ACP reserves -32000 for auth; generic JSON-RPC servers also use it for unrelated failures.
+export function evaluationTurnFailureCode(error: unknown): TurnFailureCode {
+  return error instanceof RequestError && isAuthRequiredError(error)
+    ? HOOK_REPORT_REASON_PROVIDER_AUTH_REQUIRED
+    : turnFailureCode(error)
+}
 
 export type TurnTerminalEvaluationEvent = 'turn.completed' | 'turn.failed' | 'turn.cancelled' | 'turn.timed_out'
 
@@ -48,7 +58,7 @@ export function turnEvaluationReporter(input: TurnEvaluationReporterInput): Turn
   return {
     finishEvaluation,
     failEvaluation: (error: unknown): void => {
-      const code = turnFailureCode(error)
+      const code = evaluationTurnFailureCode(error)
       const timedOut = /tim(?:e|ed)[-_ ]?out/i.test(`${code} ${error instanceof Error ? error.name : ''}`)
       finishEvaluation(timedOut ? 'turn.timed_out' : 'turn.failed', {
         code,

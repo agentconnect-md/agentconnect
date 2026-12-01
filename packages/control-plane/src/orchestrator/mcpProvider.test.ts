@@ -6,9 +6,13 @@ import {
   currentMcpGrant,
   mcpProxyDef,
   mcpRcAssign,
+  mcpRcAssignFor,
+  mcpBinding,
+  mcpAgentDef,
   blockedUpstreamUrl,
   relayHttpOrigin
 } from './mcpProvider.js'
+import { relayToolPolicy } from './mcpToolPolicy.js'
 
 const provider = {
   id: 'a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d',
@@ -154,5 +158,95 @@ describe('mcpRcAssign', () => {
     const blob = JSON.stringify(assign)
     expect(blob).not.toContain('oct_one')
     expect(blob).not.toContain('oct_two')
+  })
+})
+
+describe('mcpRcAssignFor — one binding shaped per relay (mcp-tool-permissions.md §6.1, §8)', () => {
+  const upstream = [{ name: 'Authorization', value: 'Bearer UPSTREAM_SECRET' }]
+  const readOnly = { allow: ['read'], approval: [], ask: [] }
+  const binding = mcpBinding(
+    provider,
+    upstream,
+    ['oct_shared'],
+    [
+      { key: 'oct_agent_a', policy: readOnly },
+      { key: 'oct_agent_b', policy: { allow: ['read'], approval: [], ask: [] } },
+      { key: 'oct_agent_c', policy: { allow: ['read', 'write'], approval: [], ask: [] } }
+    ]
+  )
+
+  it('gives a relay advertising mcp-tool-policy-v1 the restricted grants over deduplicated tables', () => {
+    const assign = mcpRcAssignFor(binding, ['mcp-tool-policy-v1'])
+    expect(() => RcMcpAssign.parse(assign)).not.toThrow()
+    expect(assign.grantKeyHashes).toEqual([grantKeyHash('oct_shared')])
+    expect(assign.toolPolicies).toEqual([readOnly, { allow: ['read', 'write'], approval: [], ask: [] }])
+    expect(assign.restrictedGrants).toEqual([
+      { grantKeyHash: grantKeyHash('oct_agent_a'), policy: 0 },
+      { grantKeyHash: grantKeyHash('oct_agent_b'), policy: 0 },
+      { grantKeyHash: grantKeyHash('oct_agent_c'), policy: 1 }
+    ])
+    expect(JSON.stringify(assign)).not.toContain('oct_agent')
+  })
+
+  it('gives a relay without it no restricted grant at all, so their calls are refused there', () => {
+    for (const features of [undefined, [], ['hook-decision-routing-v1']]) {
+      const assign = mcpRcAssignFor(binding, features)
+      expect(assign).toEqual(mcpRcAssign(provider, upstream, ['oct_shared']))
+      expect(assign).not.toHaveProperty('restrictedGrants')
+    }
+  })
+
+  it('sends a daemon grant’s approval-gated names only to a relay that also handles approvals; a runtime grant never has them', () => {
+    const table = { allowTools: ['read'], approvalTools: ['write'], askTools: ['delete'] }
+    const custody = mcpBinding(
+      provider,
+      upstream,
+      ['oct_shared'],
+      [
+        { key: 'oct_daemon', policy: relayToolPolicy(table, 'daemon') },
+        { key: 'oct_runtime', policy: relayToolPolicy(table, 'runtime') }
+      ]
+    )
+    const blank = { allow: ['read'], approval: [], ask: [] }
+    const capable = mcpRcAssignFor(custody, ['mcp-tool-policy-v1', 'mcp-tool-approval-v1'])
+    expect(capable.toolPolicies).toEqual([{ allow: ['read'], approval: ['write'], ask: ['delete'] }, blank])
+    expect(capable.restrictedGrants).toEqual([
+      { grantKeyHash: grantKeyHash('oct_daemon'), policy: 0 },
+      { grantKeyHash: grantKeyHash('oct_runtime'), policy: 1 }
+    ])
+    const older = mcpRcAssignFor(custody, ['mcp-tool-policy-v1'])
+    expect(older.toolPolicies).toEqual([blank])
+    expect(older.restrictedGrants).toEqual([
+      { grantKeyHash: grantKeyHash('oct_daemon'), policy: 0 },
+      { grantKeyHash: grantKeyHash('oct_runtime'), policy: 0 }
+    ])
+  })
+
+  it('sends the unrestricted frame unchanged when there is no restricted grant', () => {
+    expect(mcpRcAssignFor(mcpBinding(provider, upstream, ['oct_shared']), ['mcp-tool-policy-v1'])).toEqual(
+      mcpRcAssign(provider, upstream, ['oct_shared'])
+    )
+  })
+})
+
+describe('mcpAgentDef', () => {
+  it('layers the agent’s own grant and decision table over the shared definition’s shape', () => {
+    const def = mcpAgentDef(
+      provider,
+      { key: 'oct_agent', createdAt: new Date(5_000), custody: 'runtime' },
+      'https://relay.example.test',
+      'agent-1',
+      { allowTools: ['read'], approvalTools: ['write'], askTools: [] },
+      [{ name: 'read' }, { name: 'write' }]
+    )
+    expect(() => McpServerSpec.parse(def)).not.toThrow()
+    expect(def).toMatchObject({
+      name: 'linear',
+      agentId: 'agent-1',
+      issuedAt: 5_000,
+      url: `https://relay.example.test/mcp/${provider.id}`,
+      headers: [{ name: 'Authorization', value: 'Bearer oct_agent' }],
+      toolDecisions: { allow: ['read'], approval: [], ask: [], block: ['write'] }
+    })
   })
 })

@@ -1,18 +1,20 @@
 import { describe, it, expect, vi } from 'vitest'
 import { execFileSync } from 'node:child_process'
-import { createHash } from 'node:crypto'
-import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { createHash, randomUUID } from 'node:crypto'
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { MAX_TASK_LIST_TASKS, type SessionPurged } from '@agentconnect.md/protocol'
+import { CRON_RUN_SKIPPED_FEATURE, MAX_TASK_LIST_TASKS, type SessionPurged } from '@agentconnect.md/protocol'
 import { agentHostKey, sessionHostKey, sessionKeyDirName } from '../src/acp/host-key.js'
 import { Daemon } from '../src/daemon.js'
 import { LONG_IDLE_SKIP_AFTER_TTLS, LONG_IDLE_SKIP_REPORT_INTERVAL_MS } from '../src/daemon/constants.js'
 import { buildCpClientDeps } from '../src/cp/cp-client-deps.js'
+import { executeTool } from '../src/mcp/ops.js'
 import { ExecutorPlane } from '../src/execution/executor-plane.js'
 import { TaskViolationError } from '../src/cp/task-reader.js'
 import { configFilesDir } from '../src/shim/config-file-env.js'
 import { ClusterSkillCoordinator } from '../src/skills/cluster-skill-coordinator.js'
+import type { ClusterSkillLedger } from '../src/store/cluster-skill-ledger.js'
 import { readSkillLedger, skillLedgerLocation } from '../src/skills/skill-install-ledger.js'
 import { cwdWorkspaceIncarnation, workspaceIncarnationOf } from '../src/skills/workspace-incarnation.js'
 import { sessionKey, transcriptChannelKey } from '../src/store/local-store.js'
@@ -591,6 +593,22 @@ describe('Daemon session lifecycle (#118)', () => {
           reason: 'escape'
         })
 
+        // The publish tool walks the same fenced area on the pod, and a fetch lands in an outputs directory of its own there (artifacts.md §5.3, §7.1).
+        pod.dirs.add(`${outputs}/site`)
+        pod.files.set(`${outputs}/site/index.html`, '<p>hi</p>')
+        pod.files.set(`${outputs}/site/app.js`, 'x')
+        const artifacts = d.mcp.deps.artifacts
+        const source = await artifacts.source(ctx, 'files:outputs/site')
+        expect(await source.tree.stat('')).toBe('dir')
+        expect((await source.tree.readdir('')).sort()).toEqual(['app.js', 'index.html'])
+        const single = await artifacts.source(ctx, 'files:outputs/charts/a.png')
+        expect(await single.tree.read('', 1000)).toEqual({ bytes: png })
+        expect(await artifacts.source(ctx, 'files:outputs/../home/x')).toEqual({ ok: false, reason: 'escape' })
+        expect(
+          await artifacts.writeOutputs(ctx, 'report-0f8fad5b-r1', (put: any) => put('img/a.svg', Buffer.from('<svg/>')))
+        ).toEqual({ ok: true, path: `${outputs}/report-0f8fad5b-r1`, name: 'files:outputs/report-0f8fad5b-r1' })
+        expect(String(pod.files.get(`${outputs}/report-0f8fad5b-r1/img/a.svg`))).toBe('<svg/>')
+
         // No pod of the agent bound: both refuse rather than fall back to this member's own disk.
         bound = false
         expect(await d.mcp.deps.saveAttachment(ctx, 'other.pdf', Buffer.from('%PDF-2'))).toEqual({
@@ -598,6 +616,7 @@ describe('Daemon session lifecycle (#118)', () => {
           reason: 'sandboxed'
         })
         expect(await d.mcp.deps.readWorkspaceFile(ctx, 'out/chart.png')).toEqual({ ok: false, reason: 'sandboxed' })
+        expect(await artifacts.source(ctx, 'out')).toEqual({ ok: false, reason: 'sandboxed' })
       } finally {
         await daemon.stop()
       }
@@ -733,6 +752,43 @@ describe('Daemon session lifecycle (#118)', () => {
     }
   )
 
+  it.skipIf(process.platform === 'win32')(
+    'walks a local directory for publishArtifact under the share fence and refuses a link inside it',
+    async () => {
+      const root = scaffold()
+      const daemon = new Daemon({ root, hostFactory: () => quietHost() as never })
+      try {
+        await daemon.start()
+        const d = daemon as any
+        await vi.waitFor(() => expect(d.sessionRetentionSweepInFlight).toBe(false))
+        const site = join(root, 'agents', 'bot-a', 'workspace', 'site')
+        mkdirSync(join(site, 'css'), { recursive: true })
+        writeFileSync(join(site, 'index.html'), '<p>hi</p>')
+        writeFileSync(join(site, 'css', 'a.css'), 'p{}')
+        const ctx = {
+          agentId: 'bot-a',
+          platform: 'slack',
+          channel: 'C1',
+          thread: 'T1',
+          transportScope: TRANSPORT_SCOPE
+        }
+        const artifacts = d.mcp.deps.artifacts
+        const source = await artifacts.source(ctx, 'site')
+        expect(await source.tree.stat('')).toBe('dir')
+        expect((await source.tree.readdir('')).sort()).toEqual(['css', 'index.html'])
+        expect(await source.tree.read('css/a.css', 100)).toEqual({ bytes: Buffer.from('p{}') })
+        expect(await artifacts.source(ctx, '../outside')).toEqual({ ok: false, reason: 'escape' })
+        expect(await artifacts.source(ctx, '.git')).toEqual({ ok: false, reason: 'escape' })
+        // A link inside the directory is `other` to the walk, and a read through it is refused.
+        symlinkSync('/etc', join(site, 'etc'))
+        expect(await source.tree.stat('etc')).toBe('other')
+        expect(await source.tree.read('etc/hostname', 1000)).toBeUndefined()
+      } finally {
+        await daemon.stop()
+      }
+    }
+  )
+
   it('retries microsandbox skill authority after a transient store failure', async () => {
     const daemon = new Daemon({ root: scaffold(), hostFactory: () => quietHost() as never })
     try {
@@ -840,12 +896,88 @@ describe('Daemon session lifecycle (#118)', () => {
     }
   })
 
+  it('asks a sandbox nothing without skills to install or retire, and retires legacy builtin roots once', async () => {
+    const daemon = new Daemon({ root: scaffold(), hostFactory: () => quietHost() as never })
+    try {
+      await daemon.start()
+      const d = daemon as any
+      d.runtimeCatalog.entries.claude = { ...d.runtimeCatalog.entries.claude, skillsAgentId: 'claude' }
+      const preset = {
+        name: 'agentconnect',
+        source: 'agentconnect-md/agentconnect-skill',
+        githubRepoId: '1322557433',
+        ref: 'main',
+        subDir: 'skills',
+        skills: []
+      }
+      const agent = { ...d.agents.get('bot-a'), skills: [preset], managedSkills: [] }
+      const root = (path: string, sourceId: string, sourceKind: 'agent' | 'managed') => ({
+        path,
+        sourceId,
+        sourceKind,
+        digest: 'a'.repeat(64),
+        files: []
+      })
+      const ledgers = new Map<string, { revision: number; ledger: ClusterSkillLedger }>()
+      vi.spyOn(d.store, 'clusterSkillLedger').mockImplementation((async (_id: string, key: string) =>
+        ledgers.get(key)) as never)
+      const begin = vi.spyOn(d.store, 'beginClusterSkillReconcile')
+      const reconcile = vi.spyOn(ClusterSkillCoordinator.prototype, 'reconcile').mockImplementation(async (input) => {
+        ledgers.set(input.authority.workspaceIncarnation, { revision: 2, ledger: { roots: [] } })
+        return { roots: [] }
+      })
+      const peer = {
+        client: { manifestLimits: { maxFiles: 1, maxTotalBytes: 1 } },
+        workspaceIncarnation: 'workspace:w',
+        shimGeneration: 1,
+        isLaunchCurrent: () => true,
+        localAuthority: { groupId: 'group-a', term: '1', daemonId: 'daemon-a' }
+      }
+
+      // A fresh sandbox whose only source is the preset readSkill now serves.
+      expect(await d.reconcileSandboxSkills(agent, peer)).toBeUndefined()
+      expect(begin).not.toHaveBeenCalled()
+      expect(reconcile).not.toHaveBeenCalled()
+
+      // A volume an older daemon filled: one cleanup reconcile, then nothing.
+      ledgers.set('workspace:w', {
+        revision: 1,
+        ledger: {
+          roots: [
+            root('.claude/skills/agentconnect-images', `builtin:agentconnect-images:${'b'.repeat(64)}`, 'managed'),
+            root('.claude/skills/agentconnect-platform', `agent:0:${'c'.repeat(64)}:${'d'.repeat(40)}`, 'agent')
+          ]
+        }
+      })
+      await d.reconcileSandboxSkills(agent, peer)
+      expect(reconcile).toHaveBeenCalledOnce()
+      expect(reconcile.mock.calls[0]![0].sources).toEqual([])
+      await d.reconcileSandboxSkills(agent, peer)
+      expect(reconcile).toHaveBeenCalledOnce()
+
+      // A runtime without skill support starts over legacy roots rather than refusing.
+      d.runtimeCatalog.entries.claude = { ...d.runtimeCatalog.entries.claude, skillsAgentId: null }
+      ledgers.set('workspace:w', {
+        revision: 3,
+        ledger: { roots: [root('.claude/skills/agentconnect-create-team', `agent:0:${'c'.repeat(64)}:x`, 'agent')] }
+      })
+      await expect(d.reconcileSandboxSkills(agent, peer)).resolves.toBeUndefined()
+      expect(reconcile).toHaveBeenCalledOnce()
+      expect(begin).not.toHaveBeenCalled()
+    } finally {
+      vi.restoreAllMocks()
+      await daemon.stop()
+    }
+  })
+
   it("installs a placed session's skills into its checkout and retires those at its session directory", async () => {
     const daemon = new Daemon({ root: scaffold(), hostFactory: () => quietHost() as never })
     try {
       await daemon.start()
       const d = daemon as any
       const agent = d.agents.get('bot-a')
+      // One managed binding the checkout installs; with nothing desired there, its preparation would ask the shim nothing.
+      agent.managedSkills = [{ id: randomUUID(), name: 'a', revision: 1, digest: `sha256:${'a'.repeat(64)}` }]
       d.runtimeCatalog.entries.claude = { ...d.runtimeCatalog.entries.claude, skillsAgentId: 'claude' }
       const cwd = '/srv/executor/sessions/leaf/workspace'
       const reported = 'workspace:reported'
@@ -1306,7 +1438,7 @@ describe('Daemon session lifecycle (#118)', () => {
     // cold backstop aborts only SessionManager's caller; the helper remains live.
     clock.advance(30_000)
     await expect(warmDispatch).resolves.toBeNull()
-    expect((daemon as any).workspacePreparationTails.has('bot-a')).toBe(true)
+    expect((daemon as any).workspacePreparations.busy('bot-a')).toBe(true)
 
     const replacement = (daemon as any).ensureHostAsync('bot-a') as Promise<unknown>
     await new Promise<void>((resolve) => setImmediate(resolve))
@@ -1376,12 +1508,12 @@ describe('Daemon session lifecycle (#118)', () => {
     await expect(warmTurn).resolves.toBeNull()
     await new Promise<void>((resolve) => setImmediate(resolve))
     expect(stopped).toBe(false)
-    expect((daemon as any).workspacePreparationTails.has('bot-a')).toBe(true)
+    expect((daemon as any).workspacePreparations.busy('bot-a')).toBe(true)
 
     releaseWarm()
     await stop
     expect(stopped).toBe(true)
-    expect((daemon as any).workspacePreparationTails.has('bot-a')).toBe(false)
+    expect((daemon as any).workspacePreparations.busy('bot-a')).toBe(false)
     await daemon.stop()
   })
 
@@ -1536,6 +1668,61 @@ describe('Daemon session lifecycle (#118)', () => {
     await daemon.stop()
   })
 
+  it("prepares an agent's isolated sessions side by side, and a file publication or shared session after them alone", async () => {
+    const daemon = new Daemon({
+      slackAppFactory: fakeSlackAppFactory(),
+      root: scaffold(),
+      hostFactory: () => quietHost() as any
+    })
+    await daemon.start()
+    const agent = (daemon as any).agents.get('bot-a')
+    const settle = () => new Promise<void>((resolve) => setImmediate(resolve))
+    const running = new Set<string>()
+    const releases = new Map<string, () => void>()
+    ;(daemon as any).runAgentWorkspacePreparation = async (_agent: unknown, request?: { sessionKey: string }) => {
+      const key = request?.sessionKey ?? 'agent'
+      running.add(key)
+      await new Promise<void>((resolve) => releases.set(key, resolve))
+      running.delete(key)
+      return '/cwd'
+    }
+    const prepare = (sessionKey: string, isolation: 'session' | 'shared') =>
+      (daemon as any).prepareAgentWorkspace(agent, undefined, { sessionKey, isolation }) as Promise<string>
+
+    const first = prepare('one', 'session')
+    const second = prepare('two', 'session')
+    await settle()
+    expect([...running].sort()).toEqual(['one', 'two'])
+
+    let published = false
+    const publication = (daemon as any).withWorkspaceFileWrite('bot-a', async () => {
+      published = true
+    }) as Promise<void>
+    const shared = prepare('three', 'shared')
+    const third = prepare('four', 'session')
+    await settle()
+    expect(published).toBe(false)
+    expect([...running].sort()).toEqual(['one', 'two'])
+
+    releases.get('one')!()
+    await settle()
+    expect(published).toBe(false)
+    releases.get('two')!()
+    await Promise.all([first, second, publication])
+    expect(published).toBe(true)
+    await settle()
+    expect([...running]).toEqual(['three'])
+    releases.get('three')!()
+    await shared
+    await settle()
+    expect([...running]).toEqual(['four'])
+    releases.get('four')!()
+    await third
+    await (daemon as any).workspacePreparations.idle('bot-a')
+    expect((daemon as any).workspacePreparations.busy('bot-a')).toBe(false)
+    await daemon.stop()
+  })
+
   it('serializes workspace preparation and file publication in both admission orders', async () => {
     const daemon = new Daemon({
       slackAppFactory: fakeSlackAppFactory(),
@@ -1589,7 +1776,7 @@ describe('Daemon session lifecycle (#118)', () => {
     await preparingAfterPublication
     expect(laterPreparationEntered).toBe(true)
     await new Promise<void>((resolve) => setImmediate(resolve))
-    expect((daemon as any).workspacePreparationTails.has('bot-a')).toBe(false)
+    expect((daemon as any).workspacePreparations.busy('bot-a')).toBe(false)
     expect((daemon as any).workspaceDispatchFences.has('bot-a')).toBe(false)
     await daemon.stop()
   })
@@ -1630,6 +1817,112 @@ describe('Daemon session lifecycle (#118)', () => {
     expect(conn.postMessage).not.toHaveBeenCalled()
     expect(host.prompt).not.toHaveBeenCalled()
     await daemon.stop()
+  })
+
+  const skippedFire = async (features: string[]) => {
+    const host = quietHost()
+    const daemon = new Daemon({
+      slackAppFactory: fakeSlackAppFactory(),
+      root: scaffold(),
+      hostFactory: () => host as any
+    })
+    await daemon.start()
+    const conn = makeRoutable(daemon)
+    const emitCronReport = vi.fn()
+    const syncCronReport = vi.fn(async (_report: Record<string, unknown>) => 'acknowledged' as const)
+    ;(daemon as any).cpClient = {
+      state: 'READY',
+      emitCronReport,
+      syncCronReport,
+      supportsServerFeature: (feature: string) => features.includes(feature),
+      emitEventSession: vi.fn(),
+      emitUsageReport: vi.fn(),
+      stop: vi.fn(async () => {})
+    }
+    ;(daemon as any).agents.get('bot-a').pause = true
+    const recorded = vi.spyOn((daemon as any).cronReportOutbox, 'record')
+    await (daemon as any).onCronFire(
+      'bot-a',
+      { ...dm('100', 'scheduled'), source: 'cron' },
+      {
+        id: 'cron-1',
+        schedule: '0 9 * * *',
+        timezone: 'UTC',
+        trigger: 'scheduled',
+        enabled: true,
+        origin: 'cp',
+        target: { platform: 'slack', channel: 'C1', integrationId: 'int-a' }
+      }
+    )
+    return { daemon, conn, host, emitCronReport, syncCronReport, recorded }
+  }
+
+  it('closes a fire a paused agent skipped as skipped, naming why', async () => {
+    const run = await skippedFire([CRON_RUN_SKIPPED_FEATURE])
+    await vi.waitFor(
+      () =>
+        expect(run.syncCronReport).toHaveBeenCalledWith(
+          expect.objectContaining({ cronId: 'cron-1', status: 'skipped', reason: 'agent is paused' })
+        ),
+      WAIT
+    )
+    expect(run.syncCronReport.mock.calls[0]![0]).not.toHaveProperty('sessionId')
+    expect(run.conn.postMessage).not.toHaveBeenCalled()
+    expect(run.host.prompt).not.toHaveBeenCalled()
+    await run.daemon.stop()
+  })
+
+  it('does not call a turn that started and was cancelled a skipped run', async () => {
+    const blocked = blockingHost()
+    const daemon = new Daemon({
+      slackAppFactory: fakeSlackAppFactory(),
+      root: scaffold(),
+      hostFactory: () => blocked.host as any
+    })
+    await daemon.start()
+    makeRoutable(daemon)
+    ;(daemon as any).cpClient = {
+      state: 'READY',
+      emitCronReport: vi.fn(),
+      syncCronReport: vi.fn(async () => 'acknowledged' as const),
+      supportsServerFeature: (feature: string) => feature === CRON_RUN_SKIPPED_FEATURE,
+      emitEventSession: vi.fn(),
+      emitUsageReport: vi.fn(),
+      stop: vi.fn(async () => {})
+    }
+    const recorded = vi.spyOn((daemon as any).cronReportOutbox, 'record')
+    const run = (daemon as any).onCronFire(
+      'bot-a',
+      { ...dm('100', 'scheduled'), source: 'cron' },
+      {
+        id: 'cron-1',
+        schedule: '0 9 * * *',
+        timezone: 'UTC',
+        trigger: 'scheduled',
+        enabled: true,
+        origin: 'cp',
+        target: { platform: 'slack', channel: 'C1', integrationId: 'int-a' }
+      }
+    )
+    await vi.waitFor(() => expect(pendingFor(daemon, 'acp-1')).toBeDefined(), WAIT)
+    // The prompt is running; an interrupt now ends the turn as cancelled and dispatch resolves null.
+    pendingFor(daemon, 'acp-1').outputSuppressed = 'stop'
+    blocked.release()
+    await run
+    await daemon.stop()
+    expect(blocked.host.prompt).toHaveBeenCalled()
+    // Asserted where the outcome is queued: the drain to the control plane is asynchronous and would pass vacuously.
+    expect(recorded).not.toHaveBeenCalledWith(expect.objectContaining({ status: 'skipped' }))
+  })
+
+  it('sends no skipped outcome to a control plane that cannot record one', async () => {
+    const run = await skippedFire([])
+    await run.daemon.stop()
+    expect(run.emitCronReport).toHaveBeenCalledTimes(1)
+    expect(run.emitCronReport.mock.calls[0]![0]).not.toHaveProperty('status')
+    // Asserted where an outcome is queued: the drain to the control plane is asynchronous.
+    expect(run.recorded).not.toHaveBeenCalled()
+    expect(run.syncCronReport).not.toHaveBeenCalled()
   })
 
   it('attributes a cron anchor to its agent and uses its Slack timestamp for follow-ups', async () => {
@@ -3204,6 +3497,43 @@ describe('Daemon idle sweep — background-task lease', () => {
       await daemon.stop()
     })
 
+    // The gate refuses a drain cycle's daemon tools (no turn is running), so a covered settle still wakes to redo them.
+    it('still wakes after a delivered narration when the drain had a daemon tool refused', async () => {
+      const clock = new FakeClock()
+      const { daemon, host, conn } = await bootWithTurn(clock, {
+        agentIdleTimeoutMs: 10_000_000,
+        idleSweepMs: 10_000_000
+      })
+      await (daemon as any).store.setOutputModeOverride(KEY, 'low')
+      const ctx = { agentId: 'bot-a', platform: 'slack', channel: 'C1', thread: 'T1', transportScope: TRANSPORT_SCOPE }
+      const call = () => executeTool(ctx as any, 'sendMessage', {}, (daemon as any).mcp.deps)
+      await (daemon as any).onSdkLifecycle('bot-a', 'acp-1', evt('task_started', { task_id: 't1' }))
+      await expect(call()).rejects.toThrow(/this agent turn has been stopped/)
+      expect((daemon as any).sdkLease.get(LEASE_KEY)?.drainRefusedTools).toBeUndefined() // not a drain cycle yet
+      await (daemon as any).onSdkLifecycle('bot-a', 'acp-1', evt('task_notification', { task_id: 't1' }))
+      await (daemon as any).onSdkLifecycle('bot-a', 'acp-1', evt('session_state_changed', { state: 'running' }))
+      await expect(call()).rejects.toThrow(/this agent turn has been stopped/)
+      await expect(call()).rejects.toThrow(/this agent turn has been stopped/)
+      // A runtime that asks first is cancelled at the permission step instead, which counts the same.
+      const asked = await (daemon as any).permissions.onAcpPermission('bot-a', 'acp-1', {
+        sessionId: 'acp-1',
+        toolCall: { toolCallId: 'tc-bash', title: 'Bash' },
+        options: [{ optionId: 'allow', name: 'Allow', kind: 'allow_once' }]
+      })
+      expect(asked).toEqual({ outcome: { outcome: 'cancelled' } })
+      await (daemon as any).onAcpUpdate('bot-a', 'acp-1', chunk('report; the hand-off failed'))
+      clock.advance(10)
+      await (daemon as any).onSdkLifecycle('bot-a', 'acp-1', evt('session_state_changed', { state: 'idle' }))
+      await vi.waitFor(() => expect(conn.postMessage).toHaveBeenCalledTimes(1), WAIT)
+      clock.advance(4000)
+      await vi.waitFor(() => expect(host.prompt).toHaveBeenCalledTimes(2), WAIT)
+      const woken = JSON.stringify((host.prompt as any).mock.calls[1])
+      expect(woken).toContain('only what you wrote about it afterwards was posted')
+      expect(woken).toContain('(sendMessage, Bash) were refused')
+      expect((daemon as any).sdkLease.get(LEASE_KEY)?.drainRefusedTools).toBeUndefined()
+      await daemon.stop()
+    })
+
     it('drops a straggler chunk that arrives outside a running cycle', async () => {
       const clock = new FakeClock()
       const { daemon, conn } = await bootWithTurn(clock, { agentIdleTimeoutMs: 10_000_000, idleSweepMs: 10_000_000 })
@@ -4513,6 +4843,70 @@ describe('Daemon session retention GC (#485)', () => {
         expect(reclaim).toHaveBeenCalled()
         expect(mark).not.toHaveBeenCalled()
         expect(await (daemon as any).store.getSession('same-window')).toBeUndefined()
+      } finally {
+        await daemon.stop()
+      }
+    })
+
+    it('waits for an agent that is not loaded here instead of recording its worktree reclaimed untouched', async () => {
+      const clock = new FakeClock()
+      const root = scaffold({}, { retention: '90d', workspaceRetention: '7d' })
+      const daemon = new Daemon({
+        slackAppFactory: fakeSlackAppFactory(),
+        root,
+        hostFactory: () => quietHost() as any,
+        clock
+      })
+      const git = (cwd: string, args: string[]) =>
+        execFileSync('git', args, {
+          cwd,
+          encoding: 'utf8',
+          env: { ...process.env, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: join(root, 'empty-gitconfig') }
+        }).trim()
+      await daemon.start()
+      await sweepRetention(daemon)
+      const d = daemon as any
+      try {
+        const agent = d.agents.get('bot-a')
+        Object.assign(agent.workspace, { mode: 'git-repo', isolation: 'session' })
+        // A clean session worktree of the agent's checkout whose every commit is on the remote.
+        const origin = join(root, 'origin.git')
+        git(root, ['init', '-q', '--bare', '--initial-branch=main', origin])
+        mkdirSync(agent.workspace.path, { recursive: true })
+        git(agent.workspace.path, ['init', '-q', '--initial-branch=main'])
+        git(agent.workspace.path, [
+          '-c',
+          'user.name=Example',
+          '-c',
+          'user.email=agent@example.test',
+          'commit',
+          '-qm',
+          'init',
+          '--allow-empty'
+        ])
+        git(agent.workspace.path, ['remote', 'add', 'origin', origin])
+        git(agent.workspace.path, ['push', '-q', 'origin', 'main'])
+        const worktree = join(root, 'agents', 'bot-a', 'worktrees', d.workspaces.sessionWorktreeId('detached-ws'))
+        git(agent.workspace.path, ['worktree', 'add', '-q', '-b', 'session-detached', worktree, 'origin/main'])
+        await seedSession(daemon, 'detached-ws', 'closed', clock.now())
+
+        // What a member set's register leaves of an agent another member holds: detached, not loaded, its directory still here.
+        d.agents.delete('bot-a')
+        d.cpDroppedAgents.add('bot-a')
+        d.drainingAgents.add('bot-a')
+        clock.advance(8 * DAY)
+        await sweepRetention(daemon)
+        expect(existsSync(worktree)).toBe(true)
+        expect((await d.store.getSession('detached-ws')).workspaceReclaimedAt ?? null).toBeNull()
+
+        // A grant brings the agent back, and the next pass judges the worktree it left.
+        d.cpDroppedAgents.delete('bot-a')
+        d.drainingAgents.delete('bot-a')
+        d.agents.set('bot-a', agent)
+        clock.advance(3_600_000)
+        await sweepRetention(daemon)
+        expect(existsSync(worktree)).toBe(false)
+        expect((await d.store.getSession('detached-ws')).workspaceReclaimedAt).toBe(clock.now())
       } finally {
         await daemon.stop()
       }

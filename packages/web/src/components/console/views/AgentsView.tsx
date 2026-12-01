@@ -246,6 +246,11 @@ export default function AgentsView() {
   if (holdForOnboarding) return <LoadingState fill />
 
   if (view === 'topology') {
+    const describeAgent = (agent: Agent) => ({
+      runtime: runtimeLabel(agent.runtime, acpRuntime(acpRegistry, agent.runtime)?.name),
+      model: agentModelDisplay(agentCapabilitySource(agent, daemons, memberSets), agent.runtime, agent.model),
+      daemon: daemonName(agent)
+    })
     if (isMobile) {
       return (
         <div className="pb-24">
@@ -265,7 +270,13 @@ export default function AgentsView() {
               </button>
             ))}
           </div>
-          <AgentReachabilityOverview agents={agents} daemons={daemons} loading={agentsLoading} compact />
+          <AgentReachabilityOverview
+            agents={agents}
+            daemons={daemons}
+            loading={agentsLoading}
+            describeAgent={describeAgent}
+            compact
+          />
         </div>
       )
     }
@@ -293,7 +304,12 @@ export default function AgentsView() {
             {t('addAgent')}
           </Button>
         </div>
-        <AgentReachabilityOverview agents={agents} daemons={daemons} loading={agentsLoading} />
+        <AgentReachabilityOverview
+          agents={agents}
+          daemons={daemons}
+          loading={agentsLoading}
+          describeAgent={describeAgent}
+        />
       </div>
     )
   }
@@ -497,18 +513,6 @@ export default function AgentsView() {
         </div>
         <div className="flex items-center gap-2">
           <div className="pillbar">
-            {views.map((option) => (
-              <button
-                key={option.key}
-                type="button"
-                className={option.key === view ? 'pill on' : 'pill'}
-                onClick={() => setView(option.key)}
-              >
-                {option.label}
-              </button>
-            ))}
-          </div>
-          <div className="pillbar">
             {scopes.map((sg) => (
               <button
                 key={sg.key}
@@ -532,6 +536,19 @@ export default function AgentsView() {
               </button>
             ))}
           </div>
+        </div>
+        {/* The view switch sits next to Add agent in both views, so it stays put when the list's filters come and go. */}
+        <div className="pillbar">
+          {views.map((option) => (
+            <button
+              key={option.key}
+              type="button"
+              className={option.key === view ? 'pill on' : 'pill'}
+              onClick={() => setView(option.key)}
+            >
+              {option.label}
+            </button>
+          ))}
         </div>
         <Button size="sm" onClick={() => openModal('agent')}>
           <Icon name="plus" size={15} />

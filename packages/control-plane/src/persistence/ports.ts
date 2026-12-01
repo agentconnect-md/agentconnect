@@ -11,6 +11,7 @@
  */
 import type { MemoryHomeUpdate } from '../agent-memory/home.js'
 import type {
+  McpCatalogTool,
   SkillSourceFailureCode,
   AgentModelProvider,
   AgentApiGates,
@@ -107,6 +108,8 @@ import type { ControlLease, LeaseComputer, LeaseStep } from '../domain/computerL
 import type { LeaseWaiter } from '../domain/computerLeaseQueue.js'
 import type { ComputerAllocation, ComputerPoolPhase } from '../domain/computerPool.js'
 import type { SessionKey } from '../domain/sessionKey.js'
+import type { ArtifactAudience, ArtifactReachSession, ArtifactViewer } from '../authorization/artifact-policy.js'
+import type { RevisionRetentionFacts, UnfinishedRevisionFacts } from '../artifacts/retention.js'
 import type { ApiKeyPermission } from '../domain/api-key-permission.js'
 import type { DutyMemberKey, DutyReconcilePlan, DutyEdge, AgentSeed } from '../domain/duty.js'
 import type { PlacementKind, PlacementRef, PlacementTarget } from '../domain/placement.js'
@@ -1020,6 +1023,356 @@ export interface SessionFileSnapshotRepo {
   delete(id: string): Promise<void>
 }
 
+/** One file of an artifact revision (artifacts.md §4); `path` is relative POSIX (§5.4). */
+export interface ArtifactManifestFile {
+  path: string
+  /** Lower-case hex SHA-256 of the bytes. */
+  sha256: string
+  bytes: number
+  mediaType: string
+}
+
+/** What one revision holds: its entry path, which is one of `files`. */
+export interface ArtifactManifest {
+  entry: string
+  files: ArtifactManifestFile[]
+}
+
+export type ArtifactStorageMode = 'signed'
+export type ArtifactRevisionState = 'pending' | 'ready' | 'closed'
+
+/** An agent-published deliverable (artifacts.md §4); its audience was copied from the session at creation. */
+export interface ArtifactRecord extends ArtifactAudience {
+  id: string
+  title: string
+  originSessionId: string | null
+  /** The agent that produced revision 1, which alone may change the artifact (§7.2); null only for a row with no revision. */
+  producedByAgentId: string | null
+  /** The newest ready revision's number; 0 until the first one is ready. */
+  latestRevision: number
+  /** The artifact this one was forked from, which may since be gone, and the revision it was built on (§7.4). */
+  forkedFromArtifactId: string | null
+  forkedFromRevision: number | null
+  createdAt: Date
+  updatedAt: Date
+}
+
+/** One immutable publication of an artifact (artifacts.md §4). */
+export interface ArtifactRevisionRecord {
+  id: string
+  artifactId: string
+  number: number
+  manifest: ArtifactManifest
+  storageMode: ArtifactStorageMode
+  storagePrefix: string
+  producedByAgentId: string
+  producedByAgentName: string
+  /** Null for a fork made at the click, which has no publishing session (§11.7). */
+  producedInSessionId: string | null
+  initiatedBy: string | null
+  totalBytes: number
+  fileCount: number
+  state: ArtifactRevisionState
+  /** The revision an update was built on; null for revision 1 and a replacement (§5.6). */
+  baseRevision: number | null
+  /** Null once the revision is closed, which releases the key. */
+  idempotencyKey: string | null
+  createdAt: Date
+}
+
+/** A new artifact; its id is minted by the repository. */
+export interface NewArtifact extends ArtifactAudience {
+  title: string
+  originSessionId: string | null
+  /** Set for a fork: its source and the revision the update was built on (§7.4). */
+  forkedFrom?: { artifactId: string; revision: number }
+}
+
+/** A revision to record as pending; its size and file count come from the manifest. */
+export interface NewArtifactRevision {
+  manifest: ArtifactManifest
+  storageMode: ArtifactStorageMode
+  /** The revision's key prefix, minted once its artifact id and number are known. */
+  storagePrefix: (at: { artifactId: string; number: number }) => string
+  producedByAgentId: string
+  producedByAgentName: string
+  producedInSessionId: string | null
+  initiatedBy: string | null
+  idempotencyKey: string
+  /** The revision an update is built on, compared with `latestRevision` at begin and completion; null for a replacement (§5.6). */
+  baseRevision: number | null
+  /** The daemon publishing it, whose `sessions.retention` the repository snapshots beside it (§10.1). */
+  publishedByDaemonId?: string
+  /** When its PUTs are signed; the reaper removes it once they have expired if it never becomes ready (§10.1). */
+  uploadsSignedAt: Date
+}
+
+/** What completing a revision settled: `ready`, or `closed` because its base is stale or a higher revision is ready. */
+export interface ArtifactCompletion {
+  artifact: ArtifactRecord
+  state: Exclude<ArtifactRevisionState, 'pending'>
+}
+
+export interface ArtifactPublishResult {
+  artifact: ArtifactRecord
+  revision: ArtifactRevisionRecord
+  /** True when the idempotency key had already recorded this revision. */
+  replayed: boolean
+}
+
+/** A deleted artifact's or expired revision's object keys, kept until the bucket no longer holds them (artifacts.md §5.6, §10.1). */
+export interface ArtifactDeletionRecord {
+  id: string
+  orgId: string
+  objectKeys: string[]
+  deletedAt: Date
+  /** When upload URLs signed before the deletion have expired. */
+  purgeAfter: Date
+  sweptAt: Date | null
+}
+
+/** One revision of one artifact, as the retention sweep names it. */
+export interface ArtifactRevisionKey {
+  orgId: string
+  artifactId: string
+  number: number
+}
+
+/** Newest-updated first; the cursor is the last row of the previous page. */
+export interface ArtifactPageQuery {
+  limit: number
+  cursor?: { updatedAt: Date; id: string }
+}
+
+/** Narrows an artifact list on top of the viewer's audience (artifacts.md §11.5). */
+export interface ArtifactListFilter {
+  /** Only artifacts owned by one of these identities; an empty list matches nothing. */
+  ownerIdentities?: readonly string[]
+  /** Only artifacts with a ready revision this agent produced. */
+  producedByAgentId?: string
+  /** Only artifacts with an active `public` share. */
+  publiclyShared?: boolean
+}
+
+/** The copied audiences an organization's artifacts name, so a viewer can be resolved for all of them at once. */
+export interface ArtifactAudienceKeys {
+  externalScopeIds: string[]
+  editorsAgentIds: string[]
+}
+
+/** A change to an artifact's title or `private`/`org` audience (artifacts.md §6.3). */
+export interface ArtifactChange {
+  title?: string
+  visibility?: 'private' | 'org'
+}
+
+/** The organization total a new revision is held to under the org's lock; past it throws `ArtifactOrgLimitError` (§10.2). */
+export interface ArtifactPublishLimits {
+  /** Bytes of all the org's ready and pending revisions, this one included; null is no limit. */
+  orgBytesLimit: number | null
+}
+
+export interface ArtifactRepo {
+  /** Create an artifact with pending revision 1; a replayed key returns what that agent recorded under it. */
+  create(
+    artifact: NewArtifact,
+    revision: NewArtifactRevision,
+    limits?: ArtifactPublishLimits
+  ): Promise<ArtifactPublishResult>
+  /** Append a pending revision; null when gone, a key used elsewhere throws `ArtifactIdempotencyConflictError`, a stale base `ArtifactStaleBaseError`. */
+  appendRevision(
+    orgId: string,
+    artifactId: string,
+    revision: NewArtifactRevision,
+    limits?: ArtifactPublishLimits
+  ): Promise<ArtifactPublishResult | null>
+  /** Create a fork made at the click with pending revision 1, holding `source` under its row lock; null when the source revision is gone (§11.7). Its key is replayed whichever agent produced it. */
+  createFork(
+    source: ArtifactRevisionKey,
+    artifact: NewArtifact & { forkedFrom: { artifactId: string; revision: number } },
+    revision: NewArtifactRevision,
+    limits?: ArtifactPublishLimits
+  ): Promise<ArtifactPublishResult | null>
+  /** `markReady` for a fork made at the click, only while its source revision still exists; `source-gone` otherwise (D13). */
+  markForkReady(
+    orgId: string,
+    artifactId: string,
+    source: ArtifactRevisionKey
+  ): Promise<ArtifactCompletion | 'source-gone' | null>
+  /** What the agent already recorded under an idempotency key, with its artifact; null when nothing is. */
+  recorded(producedByAgentId: string, idempotencyKey: string): Promise<ArtifactPublishResult | null>
+  /** Under the artifact's row lock, mark a pending revision ready or close it when a newer one got there first (§5.6); null when gone. */
+  markReady(orgId: string, artifactId: string, number: number): Promise<ArtifactCompletion | null>
+  get(orgId: string, id: string): Promise<ArtifactRecord | null>
+  getRevision(orgId: string, artifactId: string, number: number): Promise<ArtifactRevisionRecord | null>
+  /** Ready revisions, newest first. */
+  listRevisions(orgId: string, artifactId: string): Promise<ArtifactRevisionRecord[]>
+  rename(orgId: string, id: string, title: string): Promise<ArtifactRecord | null>
+  /** Move between `private` and `org` only (artifacts.md §6.3); null when the artifact is gone or has another audience. */
+  setVisibility(orgId: string, id: string, visibility: 'private' | 'org'): Promise<ArtifactRecord | null>
+  /** Apply `change` only while the audience is still `expected`, which the caller authorized against; null otherwise or when gone. */
+  update(
+    orgId: string,
+    id: string,
+    expected: Pick<ArtifactAudience, 'visibility' | 'ownerIdentity'>,
+    change: ArtifactChange
+  ): Promise<ArtifactRecord | null>
+  /** Record every revision's object keys and delete the rows, revisions and shares, at once; null when the artifact is gone. */
+  deleteRecording(
+    orgId: string,
+    id: string,
+    at: { deletedAt: Date; purgeAfter: Date }
+  ): Promise<ArtifactDeletionRecord | null>
+  /** Ready revisions older than their installation's retention, neither latest nor actively shared, oldest first (§10.1). */
+  expiredRevisions(now: Date, limit: number): Promise<ArtifactRevisionKey[]>
+  /** Re-check `expired` under the artifact's row lock, then record the revision's object keys and delete its row; null when kept or gone. */
+  expireRecording(
+    key: ArtifactRevisionKey,
+    at: { deletedAt: Date; purgeAfter: Date },
+    expired: (facts: RevisionRetentionFacts) => boolean
+  ): Promise<ArtifactDeletionRecord | null>
+  /** Stamp a pending revision's PUTs as signed again at `at` before a replay signs them; false when it is no longer pending. */
+  touchUploads(orgId: string, artifactId: string, number: number, at: Date): Promise<boolean>
+  /** Pending or closed revisions whose PUTs were last signed before `signedBefore`, oldest first (§10.1). */
+  unfinishedRevisions(signedBefore: Date, limit: number): Promise<ArtifactRevisionKey[]>
+  /** Re-check `expired` under the artifact's row lock, then record the keys and delete the row, and a never-ready artifact left empty. */
+  removeUnfinished(
+    key: ArtifactRevisionKey,
+    at: { deletedAt: Date; purgeAfter: Date },
+    expired: (facts: UnfinishedRevisionFacts) => boolean
+  ): Promise<ArtifactDeletionRecord | null>
+  /** Deletions whose first sweep has not succeeded, or whose `purgeAfter` has passed, oldest first. */
+  dueDeletions(now: Date, limit: number): Promise<ArtifactDeletionRecord[]>
+  markDeletionSwept(id: string, at: Date): Promise<void>
+  /** Drop a deletion record once its last sweep succeeded. */
+  dropDeletion(id: string): Promise<void>
+  /** Artifacts with a ready revision that `viewer` can view (`canViewArtifact`), narrowed by `filter`. */
+  listVisible(viewer: ArtifactViewer, page: ArtifactPageQuery, filter?: ArtifactListFilter): Promise<ArtifactRecord[]>
+  /** The distinct external scopes and editors agents the organization's artifacts were given. */
+  audienceKeys(orgId: string): Promise<ArtifactAudienceKeys>
+  /** Each artifact's `latestRevision` row, in no particular order. */
+  latestRevisions(
+    orgId: string,
+    artifacts: ReadonlyArray<Pick<ArtifactRecord, 'id' | 'latestRevision'>>
+  ): Promise<ArtifactRevisionRecord[]>
+  /** Artifacts with a ready revision an agent in `session` can reach (`agentCanReachArtifact`). */
+  listReachable(
+    session: ArtifactReachSession,
+    sessionOwner: ArtifactViewer | undefined,
+    page: ArtifactPageQuery
+  ): Promise<ArtifactRecord[]>
+  /** Artifacts with a ready revision published in `sessionId`, unfiltered by audience; the caller checks each. */
+  listProducedInSession(orgId: string, sessionId: string, page: ArtifactPageQuery): Promise<ArtifactRecord[]>
+}
+
+/** Who a share link admits (artifacts.md §8.3). */
+export type ArtifactShareAudience = 'public' | 'org'
+
+export type ArtifactShareKind = 'latest' | 'revision'
+
+/** One link of an artifact (artifacts.md §4, §8.3). */
+export interface ArtifactShareRecord {
+  id: string
+  orgId: string
+  artifactId: string
+  kind: ArtifactShareKind
+  /** Null for a `latest` link. */
+  revisionNumber: number | null
+  displayTail: string
+  audience: ArtifactShareAudience
+  /** Made before D27; its token was never stored. */
+  legacy: boolean
+  /** The token sealed under the organization's secret scope; null for a legacy link. */
+  sealedToken: string | null
+  createdByIdentity: string
+  enabledByIdentity: string
+  createdAt: Date
+  updatedAt: Date
+  revokedAt: Date | null
+}
+
+/** Which of an artifact's links: its `latest` one, or one revision's. */
+export type ArtifactShareTarget = { kind: 'latest' } | { kind: 'revision'; revisionNumber: number }
+
+/** A token minted for a new row or a reset: its hash, its sealed form and its tail. */
+export interface ArtifactShareToken {
+  tokenHash: string
+  sealedToken: string
+  displayTail: string
+}
+
+export interface ArtifactShareTurnOn {
+  orgId: string
+  artifactId: string
+  target: ArtifactShareTarget
+  audience: ArtifactShareAudience
+  enabledByIdentity: string
+  /** False when the caller may only get a live link, not turn one on with this audience. */
+  mayTurnOn: boolean
+  /** The token a new row gets; absent, a missing row answers `needs-token`. */
+  fresh?: ArtifactShareToken
+}
+
+export type ArtifactShareTurnOnResult =
+  /** The artifact, its ready revision for a `revision` link, or any ready revision, is gone. */
+  | { state: 'gone' }
+  /** The link is off or missing and `mayTurnOn` was false. */
+  | { state: 'forbidden' }
+  /** No row exists and no `fresh` token was given, or a concurrent change means the caller should start over. */
+  | { state: 'needs-token' }
+  | { state: 'live'; share: ArtifactShareRecord; turnedOn: boolean }
+
+export interface ArtifactShareRepo {
+  /** Turn a link on or return it live, under the artifact's share lock so a retention sweep cannot remove its revision meanwhile. */
+  turnOn(input: ArtifactShareTurnOn): Promise<ArtifactShareTurnOnResult>
+  /** The non-legacy row of one link, live or off. */
+  find(orgId: string, artifactId: string, target: ArtifactShareTarget): Promise<ArtifactShareRecord | null>
+  /** Unrevoked links of one artifact, newest first. */
+  listActive(orgId: string, artifactId: string): Promise<ArtifactShareRecord[]>
+  /** Every non-legacy link of one artifact, live or off, and its live legacy links: `latest` first, then by revision, newest first. */
+  listForArtifact(orgId: string, artifactId: string): Promise<ArtifactShareRecord[]>
+  get(orgId: string, artifactId: string, id: string): Promise<ArtifactShareRecord | null>
+  /** Change a live link's audience and record who did; null when it is gone or off. */
+  setAudience(
+    orgId: string,
+    artifactId: string,
+    id: string,
+    audience: ArtifactShareAudience,
+    enabledByIdentity: string
+  ): Promise<ArtifactShareRecord | null>
+  /** Turn off once; an off link keeps its first `revokedAt`, and null means no such link. */
+  revoke(orgId: string, artifactId: string, id: string, at: Date): Promise<ArtifactShareRecord | null>
+  /** Give a non-legacy link a new token, retiring the old one's hash; `legacy` for a legacy link, null when there is none. */
+  reset(
+    orgId: string,
+    artifactId: string,
+    id: string,
+    token: ArtifactShareToken,
+    at: Date
+  ): Promise<ArtifactShareRecord | 'legacy' | null>
+  /** The link holding `tokenHash`, off or not, with its artifact. */
+  findByTokenHash(tokenHash: string): Promise<{ share: ArtifactShareRecord; artifact: ArtifactRecord } | null>
+  /** Whether `tokenHash` is a token a reset replaced. */
+  isRetiredToken(tokenHash: string): Promise<boolean>
+  /** The audiences of the given artifacts' unrevoked links, one row per artifact and audience. */
+  activeAudiences(
+    orgId: string,
+    artifactIds: readonly string[]
+  ): Promise<Array<{ artifactId: string; audience: ArtifactShareAudience }>>
+  /** Every unrevoked link of one audience in the organization, newest first, with its artifact. */
+  listActiveInOrg(
+    orgId: string,
+    audience: ArtifactShareAudience,
+    page: ArtifactSharePageQuery
+  ): Promise<Array<{ share: ArtifactShareRecord; artifact: ArtifactRecord }>>
+}
+
+/** Newest-created first; the cursor is the last row of the previous page. */
+export interface ArtifactSharePageQuery {
+  limit: number
+  cursor?: { createdAt: Date; id: string }
+}
+
 export interface ComputerScreenshotRepo {
   /** Reserve a row for one upload; an existing row for the same Computer, session and hash is returned instead. */
   reserve(row: Omit<ComputerScreenshotRecord, 'storedAt'>): Promise<ComputerScreenshotRecord>
@@ -1831,10 +2184,16 @@ export type SessionClassification =
  *  id is already bound to a different agent (nothing was written). `settled`
  *  carries the A2A children this milestone resolved out of `inherited_pending`
  *  (§4.5) — the CP owes each of them a §5.1 gate push. */
+/** Why a milestone of a never-recorded id may not record it while its org enforces (org-session-policy.md, Enforcement). */
+export type MilestoneAdmissionRefusal =
+  { reason: 'session_limit_reached'; limit: number; used: number; resetsAt: Date } | { reason: 'other_agent' }
+
 export interface SessionMilestoneResult {
   recorded: boolean
   session: SessionMetaRecord | null
   settled: SessionMetaRecord[]
+  /** Nothing was written: the org enforces its limit and a never-admitted id met it, or another agent admitted the id (org-session-policy.md). */
+  refused?: MilestoneAdmissionRefusal
 }
 
 /** Outcome of a §4.3 visibility change: the target row plus every descendant a
@@ -2148,6 +2507,10 @@ export interface SessionRepo {
    *  (no visibility predicate), safe to return to any org member: it reveals nothing
    *  about sessions the caller can't see. Drives the getting-started conversation step. */
   orgHasAny(orgId: OrgId): Promise<boolean>
+  /** Move a member's read watermark on these sessions up to `at`; it never moves back. The caller has already checked the member may view them. */
+  markRead(userId: string, sessionIds: SessionId[], at: Date): Promise<void>
+  /** Which of `sessionIds` show activity after the member's read watermark, counting the tasks each one owns; a session they never opened is not among them. */
+  unreadAmong(userId: string, sessionIds: string[]): Promise<Set<string>>
   /** The most recently active session of one agent, org-fenced. For the shared-checkout PR link: an
    *  agent with one checkout has one branch, so that branch only speaks for the session using it now
    *  (webchat-side-panels.md §12.6). Rides `session_meta_agent_activity_page_idx`. */
@@ -3067,11 +3430,56 @@ export interface OrgSessionPolicyInput {
   monthlySessionLimit: number | null
   historyRetentionDays: number | null
   enforce: boolean
+  /** Bytes the org's artifacts may hold across ready and pending revisions; absent or null is no limit (artifacts.md §10.2). */
+  artifactBytesLimit?: number | null
 }
+
+/** Sessions an org started this UTC month beside its policy, read in one statement at `asOf` (org-session-policy.md). */
+export interface OrgSessionMonthUsage {
+  used: number
+  limit: number | null
+  policyRevision: number | null
+  /** Whether new sessions past `limit` are refused now: the policy enforces a limit and the install does not count only. */
+  enforcing: boolean
+  monthStart: Date
+  resetsAt: Date
+  asOf: Date
+}
+
+/** A session admission's outcome; `enforcing` is the org's enforcement read in the same transaction. */
+export type OrgSessionAdmission =
+  | { admitted: true; counted: boolean; enforcing: boolean }
+  | { admitted: false; conflict: 'other_agent' }
+  | { admitted: false; conflict: 'session_limit_reached'; limit: number; used: number; resetsAt: Date }
+
+/** A maintenance purpose the caller verified against the agent's own configuration, which the admission may exempt from the count. */
+export type OrgSessionMaintenance = 'memory-dream'
 
 export interface OrgSessionPolicyRepo {
   /** Store the policy if its revision is above the stored one; returns the revision now held, or null when the org does not exist. */
   apply(orgId: string, policy: OrgSessionPolicyInput): Promise<number | null>
+  /** This UTC month's session count by the database clock with the policy's limit; null when the org does not exist. */
+  monthUsage(orgId: string): Promise<OrgSessionMonthUsage | null>
+  /** Admit a session id for the agent's org, idempotently, exempting allowed maintenance under its daily cap and refusing past an enforced limit (org-session-policy.md, Admission). */
+  admit(
+    orgId: string,
+    agentId: string,
+    sessionId: string,
+    maintenance?: OrgSessionMaintenance
+  ): Promise<OrgSessionAdmission>
+  /** Whether a session-level grant may name this session: the org does not enforce, or the agent's session is admitted or recorded. */
+  sessionMayAct(orgId: string, agentId: string, sessionId: string): Promise<boolean>
+  /** The stored history retention of each listed org that has a policy; an org without one is absent. */
+  historyRetention(orgIds: readonly string[]): Promise<OrgHistoryRetentionRow[]>
+  /** The org's artifact total in bytes; null without a policy or a limit (artifacts.md §10.2). */
+  artifactBytesLimit(orgId: string): Promise<number | null>
+}
+
+/** One org's stored history retention and the policy revision it came with; null days is unlimited. */
+export interface OrgHistoryRetentionRow {
+  orgId: string
+  revision: number
+  historyRetentionDays: number | null
 }
 
 export interface SessionUsageRepo {
@@ -3241,17 +3649,24 @@ export interface CronRunRecord {
   id: string
   cronId: CronId
   startedAt: Date
-  status: 'running' | 'success' | 'failed'
+  status: 'running' | 'success' | 'failed' | 'skipped'
   durationMs: number | null
   sessionId: string | null // ACP session id (console deep-link)
-  reason: string | null // short failure text
+  reason: string | null // short failure or skip text
+}
+
+/** A schedule's unbroken run of failures since its last success; skipped and still-open runs neither count nor break it. */
+export interface CronFailureStreak {
+  streak: number
+  since: Date // the first failed run of the streak
+  reason: string | null // the latest failure's reason
 }
 
 /** The payload of one `cron/report` EVT (fire/session progress when `status`
  *  is absent, completion when present). */
 export interface CronReportInput {
   firedAt: Date
-  status?: 'success' | 'failed'
+  status?: 'success' | 'failed' | 'skipped'
   durationMs?: number
   sessionId?: string
   reason?: string
@@ -3301,6 +3716,8 @@ export interface CronRepo {
    *  their own `orgId`, so the fence rides this query directly rather than only
    *  through the parent cron (§3.6). */
   listRuns(orgId: OrgId, cronId: CronId, limit?: number): Promise<CronRunRecord[]>
+  /** The schedules of `orgId` whose latest closed run failed, keyed by cron id; `cronIds` narrows the read. */
+  failureStreaks(orgId: OrgId, cronIds?: readonly CronId[]): Promise<Map<string, CronFailureStreak>>
   /** Reconcile orphaned runs: close every row still `running` whose `startedAt`
    *  is before `staleBefore` to `failed` with a marker reason (its completion
    *  report was lost — daemon offline / drained at turn end). Non-destructive: a
@@ -5885,6 +6302,14 @@ export interface BotCredentialWriter {
     at: Date,
     options?: { restoreRevokedMemberships?: boolean }
   ): Promise<number>
+  /** Replace the signing secret alone while the bot still carries `fence.revision` and is not revoked; null ⇒ it moved and nothing was written. */
+  restampSigningSecret(
+    orgId: OrgId,
+    botId: BotId,
+    signingSecret: string,
+    at: Date,
+    fence: { revision: number }
+  ): Promise<number | null>
   /** Apply a definitive revocation behind its generation fence, recording how it was learned and flipping the bot and its active installs together. */
   revoke(
     botId: BotId,
@@ -6659,6 +7084,7 @@ export interface CreateIntegrationInput {
 
 /** Domain view of an `integration` row. NEVER carries token material. */
 export interface IntegrationRecord {
+  mattermostWebsocketRepliesOnly?: boolean
   id: IntegrationId
   orgId: OrgId
   agentId: AgentId
@@ -6675,6 +7101,7 @@ export interface IntegrationRecord {
 }
 
 export interface IntegrationRepo {
+  setMattermostWebsocketRepliesOnly(orgId: OrgId, id: IntegrationId, enabled: boolean): Promise<boolean>
   create(input: CreateIntegrationInput): Promise<IntegrationRecord>
   /**
    * Atomic bot-membership admission — EVERY multi-agent bot admission (the
@@ -6795,6 +7222,8 @@ export interface ChannelPlacementRecord {
    *  complete channel placement set and `name`, this lets the snapshot builder derive
    *  an exact conversation-scoped `@mention` (send-message-routing-rework.md §8.5). */
   botUserId?: string
+  /** Public bot handle without leading `@` (e.g. `acbot` on Mattermost). */
+  botUsername?: string
   callPolicy: AgentCallPolicy
   allowedCallerAgentIds: string[]
   outboundPolicy: AgentCallPolicy
@@ -6842,6 +7271,16 @@ export function isDirectConversationKind(kind: ConversationKind | undefined): bo
 }
 
 /** One conversation the integration's bot participates in, as reported by the daemon. */
+/** How many seen bot senders one conversation keeps. */
+export const BOT_SENDERS_PER_CHANNEL = 50
+
+/** A bot seen posting in a conversation: its platform id with the name and avatar last reported. */
+export interface ChannelBotSenderRecord {
+  id: string
+  name: string | null
+  avatarUrl: string | null
+}
+
 export interface IntegrationChannelRecord {
   integrationId: IntegrationId
   channelId: string
@@ -6866,6 +7305,8 @@ export interface IntegrationChannelRecord {
   trigger: ChannelTrigger
   /** Which session a message here joins. Replicated across sibling rows like `trigger`. */
   sessionMode: ChannelSessionMode
+  /** Bot sender ids whose posts activate no agent here. Replicated across sibling rows like `trigger`. */
+  blockedBotSenders: string[]
   /** The By decision consumer (a gate or the bot's router); non-null exactly when `trigger` is 'decision' (null if unparseable). */
   decisionBinding: import('@agentconnect.md/protocol').ChannelDecisionBinding | null
   /** A Decision edit invalidated this gate; replicated across sibling rows like `trigger`. */
@@ -6984,6 +7425,16 @@ export interface IntegrationChannelRepo {
     integrationId: IntegrationId,
     channelId: string,
     sessionMode: ChannelSessionMode
+  ): Promise<IntegrationChannelRecord | null>
+  /** Remember a bot that posted in one of `botId`'s conversations, refreshing its name and avatar; the newest {@link BOT_SENDERS_PER_CHANNEL} are kept. */
+  recordBotSender(botId: BotId, channelId: string, sender: ChannelBotSenderRecord): Promise<void>
+  /** The bots seen posting in the conversation, newest first. */
+  listBotSenders(botId: BotId, channelId: string): Promise<ChannelBotSenderRecord[]>
+  /** Replace the conversation's blocked bot senders; returns null when the row doesn't exist. */
+  setBlockedBotSenders(
+    integrationId: IntegrationId,
+    channelId: string,
+    senders: string[]
   ): Promise<IntegrationChannelRecord | null>
   /** Set or clear this integration row's owner marker. The orchestrator keeps
    *  exactly one row marked per shared conversation. Returns null when missing. */
@@ -7188,6 +7639,16 @@ export interface OrgMemberRecord {
   role: OrgMemberRole
   /** When this user joined THIS org (`membership.createdAt`). */
   joinedAt: Date
+}
+
+/** One of the caller's own memberships, as account deletion sees it. */
+export interface AccountMembershipRecord {
+  orgId: string
+  slug: string
+  name: string | null
+  role: OrgMemberRole
+  /** No other active owner remains, so leaving would orphan the org. */
+  soleOwner: boolean
 }
 
 /** A member as the organization's directory knows it: by the directory's own id, never by address. */
@@ -7587,13 +8048,20 @@ export interface UserRepo {
    */
   addMemberByEmail(orgId: string, email: string, role: OrgMemberRole, actingUserId?: string): Promise<OrgMemberRecord>
 
-  /** Leave, or remove another member as an owner: prune Selected audiences (repairing any that would empty), revoke their Computers, apply `chat`, then delete the membership; refuses the final owner. */
+  /** Leave, or remove another member as an owner: prune Selected audiences (repairing any that would empty), revoke their Computers, apply `chat`, pass artifacts owned by `user:<id>` or `linkedIdentities` to organization owners, then delete the membership; refuses the final owner. */
   removeMember(
     orgId: string,
     userId: string,
     actingUserId: string,
-    chat?: MemberChatRelease
+    chat?: MemberChatRelease,
+    linkedIdentities?: readonly string[]
   ): Promise<MemberRemovalResult>
+
+  /** Every org the user belongs to, suspended memberships included; `soleOwner` marks one leaving would orphan. */
+  listAccountMemberships(userId: string): Promise<AccountMembershipRecord[]>
+
+  /** Delete the account row and record its sign-in cutoff in one transaction; the caller has already left every org. */
+  deleteAccount(userId: string, cutoffAt: Date, expiresAt: Date): Promise<void>
 
   /** Unlocked dry-run of `removeMember` for the confirmation dialog — advisory display only, never an authorization input. */
   previewMemberRemoval(
@@ -7700,6 +8168,9 @@ export interface OrgRepo {
   /** The org's slug (its URL segment in the console), or null when the org is absent.
    *  Used to build org-scoped session deep links (`<webAppUrl>/<slug>/sessions/<id>`). */
   slugById(orgId: string): Promise<string | null>
+
+  /** The org's display name, its slug when it has none; null when the org is absent. */
+  displayNameById(orgId: string): Promise<string | null>
 
   /** Up to `limit` organization ids, oldest first. */
   listIds(limit: number): Promise<string[]>
@@ -7927,21 +8398,107 @@ export interface McpGrantRecord {
   mcpProviderId: string
   key: string
   status: 'active' | 'revoked'
+  /** Null for the organization-shared grant; the restricted agent's id otherwise (mcp-tool-permissions.md §5.1). */
+  agentId?: string | null
+  /** An agent grant's custody, fixed at mint (§5.6); null for the shared grant. */
+  custody?: McpGrantCustody | null
   createdAt: Date
 }
+
+/** Who may hold an agent grant's key: only the daemon (approvals possible), or the runtime too (§5.6). */
+export type McpGrantCustody = 'daemon' | 'runtime'
+
+/** An active agent grant: its slot is `(provider, agentId, custody)`. */
+export type McpAgentGrantRecord = McpGrantRecord & { agentId: string; custody: McpGrantCustody }
 
 /** Grants hang off one provider and carry no org of their own — they fence
  *  through {@link McpProviderRepo} exactly like {@link McpProviderSecretStore}
  *  (org-scoped-data-layer.md §3.6). */
 export interface McpGrantRepo {
-  /** Mint a fresh active grant (generates a new plaintext key) for a provider.
-   *  v1 keeps exactly one active grant per provider — the caller revokes any prior
-   *  active grant first (shared org identity). Returns the row WITH the plaintext. */
+  /** Mint a fresh active organization-shared grant; the caller revokes the prior one. Returns the plaintext. */
   mintFor(orgId: OrgId, providerId: string): Promise<McpGrantRecord>
-  /** The provider's active grants (v1: 0 or 1). Carries plaintext — internal use only. */
+  /** The provider's active organization-shared grants, oldest first; agent grants are never listed. Carries plaintext. */
   activeForProvider(orgId: OrgId, providerId: string): Promise<McpGrantRecord[]>
+  /** Mint a fresh active grant for one restricted `(agent, provider)` pair. Returns the plaintext. */
+  mintForAgent(
+    orgId: OrgId,
+    providerId: string,
+    agentId: string,
+    custody: McpGrantCustody
+  ): Promise<McpAgentGrantRecord>
+  /** One agent's active grants for a provider, oldest first, every custody. Carries plaintext. */
+  activeForAgent(orgId: OrgId, providerId: string, agentId: string): Promise<McpAgentGrantRecord[]>
+  /** Every active agent grant of a provider, oldest first. Carries plaintext. */
+  activeRestricted(orgId: OrgId, providerId: string): Promise<McpAgentGrantRecord[]>
+  /** Every active grant of one agent across providers, for unassigning their hashes before a cascade. */
+  activeOfAgent(orgId: OrgId, agentId: string): Promise<McpAgentGrantRecord[]>
   /** Mark a grant revoked (idempotent). No value is opened, so no scope needed. */
   revoke(grantId: string): Promise<void>
+}
+
+/** A decision for one tool (mcp-tool-permissions.md §3.2). */
+export type McpToolDecision = 'allow' | 'approval' | 'ask' | 'block'
+
+/** The console's tool groups (§3.1). */
+export type McpToolGroup = 'readOnly' | 'write' | 'other'
+
+/** One agent's per-tool policy for one provider (§3.3, §5.1); no row means Full access. */
+export interface AgentMcpToolPolicyRecord {
+  agentId: string
+  mcpProviderId: string
+  /** The provider's name, which the agent enable-list and the daemon definitions key on. */
+  providerName: string
+  groups: Record<McpToolGroup, McpToolDecision>
+  overrides: Record<string, McpToolDecision>
+  allowTools: string[]
+  approvalTools: string[]
+  askTools: string[]
+  catalogFetchedAt: Date | null
+  updatedByUserId: string | null
+  updatedAt: Date
+}
+
+export interface SaveAgentMcpToolPolicyInput {
+  agentId: string
+  mcpProviderId: string
+  groups: Record<McpToolGroup, McpToolDecision>
+  overrides: Record<string, McpToolDecision>
+  allowTools: string[]
+  approvalTools: string[]
+  askTools: string[]
+  catalogFetchedAt: Date | null
+  updatedByUserId: string | null
+}
+
+/** Policies fence through the agent's organization; creating or deleting one bumps the agent's configRevision, since it changes the spec an older daemon receives. */
+export interface AgentMcpToolPolicyRepo {
+  get(orgId: OrgId, agentId: string, providerId: string): Promise<AgentMcpToolPolicyRecord | null>
+  listForAgent(orgId: OrgId, agentId: string): Promise<AgentMcpToolPolicyRecord[]>
+  listForProvider(orgId: OrgId, providerId: string): Promise<AgentMcpToolPolicyRecord[]>
+  listForOrg(orgId: OrgId): Promise<AgentMcpToolPolicyRecord[]>
+  /** Insert or replace; `created` is true for the pair's first policy. */
+  save(
+    orgId: OrgId,
+    input: SaveAgentMcpToolPolicyInput
+  ): Promise<{ policy: AgentMcpToolPolicyRecord; created: boolean }>
+  /** Remove the pair's policy; false when there was none. */
+  delete(orgId: OrgId, agentId: string, providerId: string): Promise<boolean>
+}
+
+/** One provider's catalog snapshot (§4). `tools` is metadata, never content; `fetchedAt` is null until a fetch succeeds. */
+export interface McpToolCatalogRecord {
+  mcpProviderId: string
+  tools: McpCatalogTool[]
+  fetchedAt: Date | null
+  failure: string | null
+}
+
+/** Catalog snapshots fence through their provider's organization. */
+export interface McpToolCatalogRepo {
+  get(orgId: OrgId, providerId: string): Promise<McpToolCatalogRecord | null>
+  put(orgId: OrgId, providerId: string, snapshot: Omit<McpToolCatalogRecord, 'mcpProviderId'>): Promise<void>
+  /** Record a failed fetch, keeping any previous tools and `fetchedAt`. */
+  recordFailure(orgId: OrgId, providerId: string, failure: string): Promise<void>
 }
 
 // ───────────────────────────────────────────────────────────────────────────

@@ -36,6 +36,7 @@ import { WebchatRouter, bindWebchatPostAuthor, fanImageUpdate, imageUpdateBound 
 import { VERDICT_TTL_MS, WebchatVerdictCache } from './webchat-verdict-cache.js'
 import { registerAgentChatRoutes } from './agent-chat-route.js'
 import { RelayIngressManager } from './relay-ingress-manager.js'
+import { registerMattermostActionIngress } from './platforms/mattermost/action-ingress.js'
 import { relayIngressPlugins } from './platforms/registry.js'
 import { CollaborationRouter } from './collaboration-router.js'
 import { createAgentMsgRouter } from './agent-msg-router.js'
@@ -50,6 +51,7 @@ import { registerGitlabIngress } from './hooks/gitlab-ingress.js'
 import { registerGiteaIngress } from './hooks/gitea/ingress.js'
 import { registerAzureDevOpsIngress } from './hooks/azure-devops/ingress.js'
 import { McpBindingTable } from './mcp/binding-table.js'
+import { fetchMcpCatalog, type CatalogDeps } from './mcp/catalog.js'
 import { registerMcpProxy, registerMemoryPluginProxy } from './mcp/proxy.js'
 import { MemoryConnectionBindingTable } from './memory/binding-table.js'
 import type { Logger } from './log.js'
@@ -75,6 +77,7 @@ async function main(): Promise<void> {
   // Build the server first so the CP client can log through its pino instance. The
   // health probes and the CP-revoke callback read the client / rd server through a
   // holder (both are constructed below, once the logger exists).
+  let mattermostActionSecret: string | undefined
   const held: {
     client?: RelayCpClient
     rdServer?: RelayDaemonServer
@@ -129,6 +132,17 @@ async function main(): Promise<void> {
   // over rc/mcp-assign (whole-pool broadcast); the /mcp/:providerId route resolves + proxies.
   // Upstream headers are the upstream credential — never logged.
   const mcpBindings = new McpBindingTable()
+  const mcpAllowlist = new Set(
+    (config.RELAY_MCP_ALLOWED_UPSTREAMS ?? '')
+      .split(',')
+      .map((h) => h.trim().toLowerCase())
+      .filter(Boolean)
+  )
+  const mcpCatalogDeps: CatalogDeps = {
+    allowlist: mcpAllowlist,
+    ...(config.OPEN_CONNECTOR_URL ? { openConnectorUrl: config.OPEN_CONNECTOR_URL } : {}),
+    ...(config.OPEN_CONNECTOR_RUNTIME_TOKEN ? { openConnectorToken: config.OPEN_CONNECTOR_RUNTIME_TOKEN } : {})
+  }
   const memoryBindings = new MemoryConnectionBindingTable()
   const followUpWatches = new FollowUpWatchTable()
   const githubAppWebhooks = new GithubAppWebhookTable()
@@ -160,6 +174,9 @@ async function main(): Promise<void> {
     onRegistered: (id) => log.info(`relay: registered with CP as ${id}`),
     onDeploymentConfig: (snapshot) => {
       deploymentConfig.githubWebhookSecret = snapshot.githubWebhookSecret
+    },
+    onMattermostActionSecret: (secret) => {
+      mattermostActionSecret = secret
     },
     // Unlike the GitHub secret, applied on every registration: bot assignments are replayed then too, so the anchor follows a restarted CP.
     onDeploymentSnapshot: (snapshot) =>
@@ -223,6 +240,7 @@ async function main(): Promise<void> {
     // MCP proxy bindings (centralized-tool-management.md §5.2) — token-bearing, never logged.
     onMcpAssign: (a) => mcpBindings.assign(a),
     onMcpUnassign: (a) => mcpBindings.unassign(a.providerId, a.grantKeyHash),
+    onMcpCatalog: (req) => fetchMcpCatalog(mcpBindings.upstream(req.providerId), mcpCatalogDeps),
     onMemoryConnectionAssign: (a) => memoryBindings.assign(a),
     onMemoryConnectionUnassign: (a) => memoryBindings.unassign(a.connectionId, a.revision, a.grantKeyHash),
     onGithubAppAssign: (a) => githubAppWebhooks.apply(a),
@@ -241,6 +259,7 @@ async function main(): Promise<void> {
     setChannelAgent: (botId, channelId, agentId) => client.emitSetChannelAgent({ botId, channelId, agentId }),
     reportBotChannels: (m) => client.emitBotChannels(m),
     reportBotConversation: (m) => client.emitBotConversation(m),
+    reportBotSender: (m) => client.emitBotSender(m),
     reportBotRevoked: (m) => client.reportBotRevoked(m),
     reportBotCredentialCheck: (m) => client.reportBotCredentialCheck(m),
     credentialCheckSupported: () => client.advertisedFeature(BOT_CREDENTIAL_CHECK_FEATURE),
@@ -270,11 +289,21 @@ async function main(): Promise<void> {
   for (const plugin of relayIngressPlugins) {
     plugin.installRoutes(server, { manager: () => held.relayIngress, log })
   }
+  const limiter = new HookRateLimiter(systemClock)
+  // Mattermost uses signed card-action callbacks only (no `rc/bot-assign` HTTP bot pool); pinned in `platforms/route-mounts.test.ts`.
+  registerMattermostActionIngress(server, {
+    masterSecret: () => mattermostActionSecret,
+    getDaemon: (daemonId) => held.rdServer?.get(daemonId),
+    daemonForAgent: (agentId) => collab.agent(agentId)?.daemonId,
+    orgForAgent: (agentId) => collab.agent(agentId)?.orgId,
+    limiter: new HookRateLimiter(systemClock),
+    clock: systemClock,
+    log
+  })
 
   // Public webhook ingress (POST /webhooks/in/:token). Routes must register
   // before listen; the rd/* server only exists after it — hence the late bind.
   // One limiter serves both ingresses (keys are hookIds — no collision).
-  const limiter = new HookRateLimiter(systemClock)
   registerHookIngress(server, {
     table: hookTable,
     daemons: () => held.rdServer,
@@ -357,12 +386,7 @@ async function main(): Promise<void> {
   // the exchange through. Routes must register before listen.
   registerMcpProxy(server, {
     bindings: mcpBindings,
-    allowlist: new Set(
-      (config.RELAY_MCP_ALLOWED_UPSTREAMS ?? '')
-        .split(',')
-        .map((h) => h.trim().toLowerCase())
-        .filter(Boolean)
-    ),
+    allowlist: mcpAllowlist,
     log,
     ...(config.OPEN_CONNECTOR_URL ? { openConnectorUrl: config.OPEN_CONNECTOR_URL } : {}),
     ...(config.OPEN_CONNECTOR_RUNTIME_TOKEN ? { openConnectorToken: config.OPEN_CONNECTOR_RUNTIME_TOKEN } : {})

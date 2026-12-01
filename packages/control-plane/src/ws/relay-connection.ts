@@ -31,6 +31,7 @@ import type {
   RcRunReport,
   RcBotChannels,
   RcBotConversation,
+  RcBotSender,
   RcBotRevoked,
   RcBotCredentialCheck,
   RcBotTenant,
@@ -51,6 +52,7 @@ import {
   fragmentFrame,
   BOT_CREDENTIAL_CHECK_FEATURE,
   BOT_TENANT_FEATURE,
+  BOT_SENDERS_V1_FEATURE,
   COMPUTER_MEDIA_USAGE_FEATURE,
   RELAY_PROJECTION_SNAPSHOT_V1_FEATURE,
   WEBCHAT_ACCESS_RECHECK_FEATURE,
@@ -66,7 +68,13 @@ import type { Transport } from './transport.js'
 import type { RelayAuthService } from '../registry/relayAuthService.js'
 import type { RelayRepo } from '../persistence/ports.js'
 import type { Clock } from '../domain/clock.js'
-import type { RelayChannel, RelayRegistry } from './relay-registry.js'
+import type { RelayChannel, RelayRegistry, RelayReplyOf, RelayRequestType } from './relay-registry.js'
+import { ReqRep, type RequestOpts } from './correlator.js'
+import { ConnectionClosed } from './registry.js'
+import { ProtocolError } from '../domain/errors.js'
+
+/** One try, past the relay's own 10-second catalog budget (mcp-tool-permissions.md §4). */
+export const RELAY_REQUEST_TIMEOUT_MS = 15_000
 
 type RelayState = 'AUTHENTICATING' | 'REGISTERING' | 'READY' | 'CLOSED'
 
@@ -79,6 +87,8 @@ export interface RelayConnDeps {
   deploymentConfig?: RcDeploymentConfig
   /** The secret viewer TURN credentials are minted from, so a relay serving TURN can check them (computer-use.md §7.2); never logged. */
   computerTurnSecret?: string
+  /** Shared HMAC secret for verifying Mattermost interactive button callbacks; never logged. */
+  mattermostActionSecret?: string
   /** Fired after a successful register — recompute + fan `relay/roster` to daemons,
    *  and replay the compiled hook rules to THIS relay (its table is a memory copy). */
   onRegistered: (ch: RelayChannel) => void
@@ -94,6 +104,8 @@ export interface RelayConnDeps {
   /** Apply an incremental direct-conversation report (resource-visibility §14.3):
    *  fan a visibility-defaulted row across the bot's installs. Fire-and-forget. */
   onBotConversation: (m: RcBotConversation) => Promise<void>
+  /** Remember a bot seen posting in a shared bot's conversation. Fire-and-forget. */
+  onBotSender?: (m: RcBotSender) => Promise<void>
   /** Record a DELIVERED §14.3 DM gating notice and re-stamp the pool's latch.
    *  Fire-and-forget. */
   /** Apply a workspace uninstall / token revocation (`rc/bot-revoked`): mark the
@@ -166,11 +178,14 @@ export class RelayConnection implements RelayChannel {
   state: RelayState = 'AUTHENTICATING'
   relayId = ''
   features: readonly string[] = []
+  private readonly correlator: ReqRep<RelayCpFrame>
 
   constructor(
     private readonly transport: Transport,
     private readonly deps: RelayConnDeps
-  ) {}
+  ) {
+    this.correlator = new ReqRep<RelayCpFrame>(deps.clock, RELAY_REQUEST_TIMEOUT_MS, 1)
+  }
 
   /** Begin: wire transport callbacks (the gate opens at AUTHENTICATING). */
   start(): void {
@@ -185,10 +200,13 @@ export class RelayConnection implements RelayChannel {
   private async onText(text: string): Promise<void> {
     const decoded = decodeRelayCpFrame(text)
     if (!decoded.ok) {
+      // A malformed answer to a CP request fails that request instead of drawing an error frame.
+      if (decoded.corr && this.correlator.reject(decoded.corr, new ProtocolError('BAD_PAYLOAD', decoded.msg))) return
       this.sendError(decoded.id, this.decodeErrorCode(decoded.msg), decoded.msg)
       return
     }
     const frame = decoded.frame
+    if (this.settleReply(frame)) return
     if (!this.isLegalInState(frame.type)) {
       this.sendError(frame.id, 'PROTOCOL_STATE', `${frame.type} illegal in ${this.state}`)
       return
@@ -229,6 +247,9 @@ export class RelayConnection implements RelayChannel {
           return
         case 'rc/bot-conversation':
           await this.deps.onBotConversation(frame.payload)
+          return
+        case 'rc/bot-sender':
+          await this.deps.onBotSender?.(frame.payload)
           return
         case 'rc/bot-revoked':
           await this.handleBotRevoked(frame, frame.payload)
@@ -271,6 +292,21 @@ export class RelayConnection implements RelayChannel {
     }
   }
 
+  /** Settle a READY relay's `<type>/ok` or `error` answering a pending CP request; an uncorrelated reply falls through to the state gate. */
+  private settleReply(frame: RelayCpFrame): boolean {
+    if (this.state !== 'READY' || !frame.corr) return false
+    const requested = this.correlator.requested(frame.corr)
+    if (!requested) return false
+    if (frame.type !== 'error' && frame.type !== `${requested.type}/ok`) {
+      this.correlator.reject(
+        frame.corr,
+        new ProtocolError('PROTOCOL_STATE', `${frame.type} does not answer ${requested.type}`)
+      )
+      return true
+    }
+    return this.correlator.settle(frame)
+  }
+
   private isLegalInState(type: string): boolean {
     switch (this.state) {
       case 'AUTHENTICATING':
@@ -288,6 +324,7 @@ export class RelayConnection implements RelayChannel {
           type === 'rc/set-channel-agent' ||
           type === 'rc/bot-channels' ||
           type === 'rc/bot-conversation' ||
+          type === 'rc/bot-sender' ||
           type === 'rc/bot-revoked' ||
           type === 'rc/bot-credential-check' ||
           type === 'rc/bot-tenant' ||
@@ -318,7 +355,8 @@ export class RelayConnection implements RelayChannel {
       heartbeatSec: this.deps.auth.heartbeatSec,
       serverTime: new Date(this.deps.clock.now()).toISOString(),
       ...(this.deps.deploymentConfig ? { deploymentConfig: this.deps.deploymentConfig } : {}),
-      ...(this.deps.computerTurnSecret ? { computerTurnSecret: this.deps.computerTurnSecret } : {})
+      ...(this.deps.computerTurnSecret ? { computerTurnSecret: this.deps.computerTurnSecret } : {}),
+      ...(this.deps.mattermostActionSecret ? { mattermostActionSecret: this.deps.mattermostActionSecret } : {})
     })
   }
 
@@ -352,6 +390,7 @@ export class RelayConnection implements RelayChannel {
         FOLLOW_UP_WATCH_FEATURE,
         BOT_CREDENTIAL_CHECK_FEATURE,
         BOT_TENANT_FEATURE,
+        ...(this.deps.onBotSender ? [BOT_SENDERS_V1_FEATURE] : []),
         // Frames its MCP, hook and memory replays as snapshots, so the relay prunes instead of clearing.
         RELAY_PROJECTION_SNAPSHOT_V1_FEATURE,
         ...(this.deps.verifyWebchatAccess ? [WEBCHAT_ACCESS_RECHECK_FEATURE] : []),
@@ -611,6 +650,18 @@ export class RelayConnection implements RelayChannel {
     this.write(JSON.stringify(buildRelayCpFrame(type, payload, { corr: req.id })), type)
   }
 
+  /** {@link RelayChannel} — a correlated C→R request answered by `<type>/ok`; one try unless `opts` says otherwise. */
+  async request<T extends RelayRequestType>(
+    type: T,
+    payload: z.input<(typeof RELAY_CP_SCHEMAS)[T]>,
+    opts: RequestOpts = {}
+  ): Promise<RelayReplyOf<T>> {
+    if (this.state !== 'READY') throw new ProtocolError('PROTOCOL_STATE', `${type} needs a READY relay`)
+    const frame = buildRelayCpFrame(type, payload)
+    const rep = await this.correlator.request(frame, (text) => this.write(text, type), { maxTries: 1, ...opts })
+    return rep.payload as RelayReplyOf<T>
+  }
+
   /** {@link RelayChannel} — fire-and-forget C→R EVT (no corr), e.g. `rc/daemon-revoke`. */
   send<T extends RelayCpFrameType>(type: T, payload: z.input<(typeof RELAY_CP_SCHEMAS)[T]>): void {
     this.write(JSON.stringify(buildRelayCpFrame(type, payload)), type)
@@ -644,14 +695,14 @@ export class RelayConnection implements RelayChannel {
 
   close(code: number, reason: string): void {
     this.state = 'CLOSED'
+    this.correlator.rejectAll(new ConnectionClosed())
     this.transport.close(code, reason)
   }
 
   private onClose(): void {
     this.state = 'CLOSED'
-    // Drop from the registry only if still ours (a late close from a superseded old
-    // socket must not evict the live one). The durable `relay` row ages out of the
-    // roster via the sweeper (bounded failover window, §13).
+    this.correlator.rejectAll(new ConnectionClosed())
+    // Drop from the registry only if still ours; the durable `relay` row ages out via the sweeper (§13).
     if (this.relayId) {
       this.deps.relayReg.remove(this.relayId, this)
       this.deps.onRelayGone?.()
