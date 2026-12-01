@@ -19634,6 +19634,9 @@ export class Daemon {
     // RELAY-MINTED trusted caller, so it cannot alias any existing platform session, and every
     // wake from that caller collapses onto the one pairwise session.
     const sessionChannel = coordsVerdict.verdict === 'synthetic' ? coordsVerdict.channel : channel
+    // session-visibility.md §4.2: a wake a visible channel post preceded binds where that post landed, as a local paired wake does.
+    if (msg.transcriptTs !== undefined && !msg.transcriptTs.startsWith('local-') && sessionChannel === channel)
+      callMeta.platformOrigin = true
 
     const resolved = this.resolveCpAgent(msg.toAgentId)
     const integrationId = msg.integrationId ?? resolved?.integrationId

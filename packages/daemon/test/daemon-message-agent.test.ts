@@ -1185,8 +1185,8 @@ describe('messageAgent: what a woken child inherits on this daemon', () => {
     await daemon.stop()
   })
 
-  // session-visibility.md §4.2: only a self-post channel root binds where it landed; every other child inherits.
-  it('marks only a channel-root self wake’s child platformOrigin', async () => {
+  // session-visibility.md §4.2: a channel root an agent posts binds where it landed, whoever it wakes; a postless child inherits.
+  it('marks a channel-root wake’s child platformOrigin, self or peer, and never a postless one', async () => {
     const root = scaffold([{ id: 'bot-a' }, { id: 'bot-b' }])
     const { daemon, calls, call } = await bootWithDispatchSpy(root)
     await seedCallerSession(daemon)
@@ -1196,7 +1196,7 @@ describe('messageAgent: what a woken child inherits on this daemon', () => {
       baseReq({ toAgentId: 'bot-a', thread: '300.3', transcriptTs: '300.3', agentCallDeliveryId: 'paired-self-1' })
     )
     expect(calls.map((c) => c.agentId)).toEqual(['bot-b', 'bot-b', 'bot-a'])
-    expect(calls.map((c) => c.callMeta.platformOrigin)).toEqual([undefined, undefined, true])
+    expect(calls.map((c) => c.callMeta.platformOrigin)).toEqual([undefined, true, true])
     for (const { callMeta } of calls) {
       expect(callMeta).toMatchObject({
         callFrom: 'bot-a',
@@ -2437,6 +2437,23 @@ describe('handleRelayAgentMsg: cross-daemon target side (P2)', () => {
     expect(calls[1]!.callMeta).not.toHaveProperty('parentPrivate')
     expect(calls[1]!.callMeta).not.toHaveProperty('externalOrigin')
     for (const { callMeta } of calls) expect(callMeta).not.toHaveProperty('platformOrigin')
+    await daemon.stop()
+  })
+
+  // session-visibility.md §4.2: a forwarded wake that a visible channel post preceded binds where that post landed.
+  it('marks a forwarded wake platformOrigin only when a visible post preceded it', async () => {
+    const { daemon, calls } = await bootWithDispatchSpy(scaffold([{ id: 'bot-b' }]))
+    withSnapshot(daemon)
+    const d = daemon as any
+    await d.handleRelayAgentMsg(fwd({ deliveryId: 'd-postless' }))
+    await d.handleRelayAgentMsg(
+      fwd({
+        deliveryId: 'd-posted',
+        coords: { platform: 'slack', channel: 'C1', thread: '200.2' },
+        transcriptTs: '200.2'
+      })
+    )
+    expect(calls.map((c) => c.callMeta.platformOrigin)).toEqual([undefined, true])
     await daemon.stop()
   })
 
