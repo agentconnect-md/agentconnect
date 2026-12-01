@@ -5543,9 +5543,12 @@
       "remove": "Remove",
       "removing": "Removing…",
       "removeError": "Couldn't remove the card. It's still on file. Please try again.",
+      "removeConfirm": "Remove this card? Your plan still runs until it ends, but you'll need to add a card again before you can keep the plan.",
+      "planNote": "Your plan renews on this card. Replace it to use another card, or cancel the plan to remove it.",
       "ownersOnly": "Only owners can change the card.",
       "hostedNote": "Entered on Stripe's page. Card details never touch AgentConnect.",
       "prefillNote": "Filled in for you on Stripe's page when you add credits. Never charged on its own.",
+      "prefillNotePlan": "Your plan is charged to this card. It's also filled in for you on Stripe's page when you add credits.",
       "facts": {
         "creditTitle": "Free credit",
         "creditBody": "Added to {org} once your card is verified.",
@@ -5559,6 +5562,7 @@
         "replaceTitle": "Replace card",
         "body": "We use it to verify your account. You won't be charged.",
         "replaceBody": "The new card takes over once it's verified. You won't be charged.",
+        "replaceBodyPlan": "The new card takes over once it's verified, and your plan renews on it from then on. A renewal that is still unpaid is charged to it right away.",
         "cancel": "Cancel",
         "addCard": "Add card",
         "opening": "Opening Stripe…"
@@ -5679,6 +5683,7 @@
       },
       "cancelScheduled": "Cancel",
       "cancelScheduledError": "Couldn't cancel the scheduled change: {error}",
+      "needsCard": "Add a card under Payment method before you can keep this plan.",
       "retention": {
         "deletes": "History older than {days, plural, one {# day} other {# days}} will be deleted from {date}.",
         "awaiting": "History retention will shorten to {days, plural, one {# day} other {# days}}; you'll be emailed at least 30 days before.",

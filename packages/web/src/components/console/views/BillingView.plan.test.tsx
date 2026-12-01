@@ -58,7 +58,8 @@ const USAGE = {
 const mocks = vi.hoisted(() => ({
   role: 'owner',
   subscription: vi.fn<() => Promise<unknown>>(),
-  sessions: vi.fn<() => Promise<unknown>>()
+  sessions: vi.fn<() => Promise<unknown>>(),
+  account: {} as Record<string, unknown>
 }))
 
 vi.mock('@/lib/org-context', () => ({
@@ -81,7 +82,12 @@ vi.mock('@/lib/api', async () => ({
 }))
 vi.mock('@/lib/billing-api', async () => ({
   ...(await vi.importActual<typeof import('@/lib/billing-api')>('@/lib/billing-api')),
-  fetchBillingAccount: async () => ({ orgId: 'org_example', balanceMicro: 14_000_000, state: 'active' }),
+  fetchBillingAccount: async () => ({
+    orgId: 'org_example',
+    balanceMicro: 14_000_000,
+    state: 'active',
+    ...mocks.account
+  }),
   fetchBillingTransactions: async () => ({ items: [], nextCursor: null }),
   fetchBillingSubscription: mocks.subscription
 }))
@@ -221,6 +227,17 @@ describe('BillingView plan layout', () => {
     expect(q('[data-plan-price]')!.textContent).toBe('$20 / month')
     expect(q('[data-plan-billing-date]')!.textContent).toBe('Ends Dec 4')
     expect(q('[data-plan-scheduled]')!.textContent).toBe('Switching to Free on Dec 4Cancel')
+  })
+
+  it('cannot undo a cancellation once the card was removed, and says a card is needed first', async () => {
+    mocks.account = { card: null, planNeedsCard: true }
+    mocks.subscription.mockResolvedValue({ ...SUB, scheduled: FREE })
+    await render()
+    mocks.account = {}
+    expect((q('[data-plan-scheduled] button') as HTMLButtonElement).disabled).toBe(true)
+    expect(q('[data-plan-needs-card]')!.textContent).toBe(
+      'Add a card under Payment method before you can keep this plan.'
+    )
   })
 
   it('names a scheduled change to another plan inside the Plan card, with no Cancel for a member', async () => {

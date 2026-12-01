@@ -114,6 +114,83 @@ describe('payment method card', () => {
     expect(host.innerHTML).toContain('Visa ending in 4242')
   })
 
+  it('keeps the card of a plan that will renew: Remove is off and says why, Replace stays', async () => {
+    mocks.account = {
+      ...mocks.account,
+      card: CARD,
+      cardPromoAvailable: false,
+      cardUsedByPlan: true,
+      cardRemovable: false
+    }
+    await render()
+    expect(button('Remove')!.disabled).toBe(true)
+    expect(button('Replace')!.disabled).toBe(false)
+    expect(host.querySelector('[data-card-plan-note]')?.textContent).toContain('Your plan renews on this card')
+  })
+
+  it('never promises no charge for a card the plan charges, on the card or in the Replace dialog', async () => {
+    mocks.account = {
+      ...mocks.account,
+      card: CARD,
+      cardPromoAvailable: false,
+      cardUsedByPlan: true,
+      cardRemovable: false
+    }
+    await render()
+    expect(host.innerHTML).toContain('Your plan is charged to this card')
+    expect(host.innerHTML).not.toContain('Never charged on its own')
+    await act(async () => button('Replace')!.click())
+    expect(host.innerHTML).toContain('A renewal that is still unpaid is charged to it right away')
+    expect(host.innerHTML).not.toContain("You won't be charged")
+  })
+
+  it('reads a refused removal as the plan keeping its card, not as a failure to retry', async () => {
+    mocks.account = { ...mocks.account, card: CARD, cardPromoAvailable: false }
+    const { BillingError } = await import('@/lib/billing-api')
+    mocks.removeCard.mockRejectedValue(new BillingError('this card pays for the plan', 409))
+    await render()
+    await act(async () => button('Remove')!.click())
+    expect(host.innerHTML).not.toContain('still on file')
+    expect(host.querySelector('[data-card-plan-note]')?.textContent).toContain('Your plan renews on this card')
+    expect(button('Remove')!.disabled).toBe(true)
+  })
+
+  it('asks before removing the card of a plan set to end, and removes nothing on a no', async () => {
+    mocks.account = {
+      ...mocks.account,
+      card: CARD,
+      cardPromoAvailable: false,
+      cardUsedByPlan: true,
+      cardRemovable: true
+    }
+    mocks.removeCard.mockResolvedValue()
+    const confirm = vi.fn(() => false)
+    window.confirm = confirm
+    await render()
+    expect(host.querySelector('[data-card-plan-note]')).toBeNull()
+    await act(async () => button('Remove')!.click())
+    expect(mocks.removeCard).not.toHaveBeenCalled()
+    confirm.mockReturnValue(true)
+    await act(async () => button('Remove')!.click())
+    expect(mocks.removeCard).toHaveBeenCalledTimes(1)
+    Reflect.deleteProperty(window, 'confirm')
+  })
+
+  it('lets a later account read unlock a card a refusal had locked', async () => {
+    mocks.account = { ...mocks.account, card: CARD, cardPromoAvailable: false }
+    const { BillingError } = await import('@/lib/billing-api')
+    mocks.removeCard.mockRejectedValue(new BillingError('this card pays for the plan', 409))
+    await render()
+    // The owner cancelled the plan meanwhile: the reread after the refusal says the card may go.
+    mocks.account = { ...mocks.account, cardUsedByPlan: true, cardRemovable: true }
+    await act(async () => button('Remove')!.click())
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0)
+    })
+    expect(button('Remove')!.disabled).toBe(false)
+    expect(host.querySelector('[data-card-plan-note]')).toBeNull()
+  })
+
   it('gives a member the card and nothing to press', async () => {
     mocks.role = 'member'
     mocks.account = { ...mocks.account, card: CARD, cardPromoAvailable: false }

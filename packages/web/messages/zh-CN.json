@@ -5543,9 +5543,12 @@
       "remove": "移除",
       "removing": "正在移除…",
       "removeError": "未能移除此卡，该卡仍保留在账户中，请重试。",
+      "removeConfirm": "确定移除这张卡？套餐仍可用到结束日，但之后想保留套餐，需要先重新添加一张卡。",
+      "planNote": "套餐从这张卡续费。要换卡请点「更换」，要移除请先取消套餐。",
       "ownersOnly": "只有所有者可以更改这张卡。",
       "hostedNote": "卡信息在 Stripe 的页面上填写，不会经过 AgentConnect。",
       "prefillNote": "充值时会在 Stripe 的页面上自动填好。不会自动扣费。",
+      "prefillNotePlan": "套餐费用从这张卡扣款。充值时也会在 Stripe 的页面上自动填好。",
       "facts": {
         "creditTitle": "免费额度",
         "creditBody": "卡验证通过后计入 {org}。",
@@ -5559,6 +5562,7 @@
         "replaceTitle": "更换卡",
         "body": "我们用它来验证你的账户，不会扣费。",
         "replaceBody": "新卡验证通过后生效，不会扣费。",
+        "replaceBodyPlan": "新卡验证通过后生效，之后套餐从新卡续费。如果有尚未付清的续费，会立即从新卡扣款。",
         "cancel": "取消",
         "addCard": "添加卡",
         "opening": "正在打开 Stripe…"
@@ -5679,6 +5683,7 @@
       },
       "cancelScheduled": "取消",
       "cancelScheduledError": "无法取消已安排的变更：{error}",
+      "needsCard": "请先在「支付方式」中添加一张卡，才能保留此套餐。",
       "retention": {
         "deletes": "超过 {days, plural, other {# 天}}的历史记录将从 {date} 起删除。",
         "awaiting": "历史记录保留期将缩短为 {days, plural, other {# 天}}；我们会至少提前 30 天发邮件通知你。",

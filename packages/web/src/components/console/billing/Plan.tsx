@@ -206,6 +206,7 @@ export function PlanCard({
   role,
   onChangePlan,
   onCancelScheduled,
+  needsCard,
   onCancelTrial,
   onCancelPending,
   increase
@@ -214,6 +215,8 @@ export function PlanCard({
   role: string | null
   onChangePlan?: () => void
   onCancelScheduled?: () => Promise<void>
+  /** The plan is set to end and has no card: it cannot be kept until one is added. */
+  needsCard?: boolean
   onCancelTrial?: () => void
   onCancelPending?: (change: BillingPendingChange) => Promise<void>
   increase?: IncreaseLink
@@ -356,6 +359,7 @@ export function PlanCard({
               key={sub.scheduled ? JSON.stringify([sub.scheduled.tierId, sub.scheduled.optionId]) : 'trial'}
               sub={sub}
               onCancelScheduled={role === 'owner' ? onCancelScheduled : undefined}
+              needsCard={needsCard}
               onCancelTrial={cancelTrial}
             />
           )}
@@ -375,10 +379,12 @@ export function PlanCard({
 function PlanChangeStatus({
   sub,
   onCancelScheduled,
+  needsCard,
   onCancelTrial
 }: {
   sub: BillingSubscription
   onCancelScheduled?: () => Promise<void>
+  needsCard?: boolean
   onCancelTrial?: () => void
 }) {
   const t = useTranslations('Billing.plan')
@@ -437,6 +443,11 @@ function PlanChangeStatus({
             {t('trial.paymentDueHint')}
           </span>
         )}
+        {needsCard && scheduled && onCancelScheduled && (
+          <span data-plan-needs-card="true" className="mt-0.5 block font-normal text-(--text-secondary)">
+            {t('needsCard')}
+          </span>
+        )}
         {error && (
           <span role="alert" className="mt-1 block font-normal text-(--status-error)">
             {error}
@@ -457,7 +468,7 @@ function PlanChangeStatus({
         <button
           type="button"
           className="lnk max-w-[41%] text-end"
-          disabled={busy}
+          disabled={busy || needsCard}
           onClick={() => void cancelScheduled()}
         >
           {trialCancelled ? t('trial.undo') : trialEndsAt ? t('trial.undoSwitch') : t('cancelScheduled')}

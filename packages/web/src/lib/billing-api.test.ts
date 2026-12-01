@@ -213,6 +213,14 @@ describe('the saved card on an account', () => {
     expect(() => assertAccount({ ...ACCOUNT, card: { brand: 'visa' } })).toThrow(BillingShapeError)
     expect(() => assertAccount({ ...ACCOUNT, cardPromoAvailable: 'yes' })).toThrow(BillingShapeError)
   })
+
+  it('reads what the plan lets the owner do with the card, and refuses anything but a boolean', () => {
+    expect(() =>
+      assertAccount({ ...ACCOUNT, card, cardUsedByPlan: true, cardRemovable: false, planNeedsCard: false })
+    ).not.toThrow()
+    expect(() => assertAccount({ ...ACCOUNT, cardRemovable: 'no' })).toThrow(BillingShapeError)
+    expect(() => assertAccount({ ...ACCOUNT, planNeedsCard: 1 })).toThrow(BillingShapeError)
+  })
 })
 
 describe('assertCardSetup', () => {
