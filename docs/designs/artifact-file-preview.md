@@ -1,7 +1,7 @@
 # Artifact file previews
 
-**Status:** Steps 0 and 1 of §10 are implemented (#4562): the publish guidance, and the viewer frame with
-pdf.js. Steps 2 to 4 are not. The owner settled the decisions on 2026-11-30 and revised them on 2026-12-01
+**Status:** Steps 0 to 2 of §10 are implemented (#4562): the publish guidance, the viewer frame with pdf.js,
+and DOCX. Steps 3 and 4 are not. The owner settled the decisions on 2026-11-30 and revised them on 2026-12-01
 (§2, §12). Measurements taken 2026-11-30 (§13).
 
 **Builds on:** [artifacts.md](artifacts.md) (revisions, the content domain of §5.5, the types of §9) and
@@ -120,6 +120,12 @@ label without the number; a font the machine lacks falls back (Calibri to a seri
 pages break only where the file says so, not where content overflows. Pages have a fixed width, so the viewer
 scales them to the frame on a phone.
 
+As built, the viewer zooms the whole document out until its widest page fits the frame. A link that leaves the
+document does not navigate: the frame can open nothing, so the link keeps its text and shows its address as a
+tooltip, while a link to a bookmark in the document still scrolls there. An embedded HTML part (`altChunk`),
+comments and tracked changes are not drawn. Embedded fonts and images are inlined as `data:` URLs, which is all
+§7.3 lets a page load.
+
 ### 4.3 XLSX and CSV
 
 | Candidate                          | License    | Size (gzip)  | Result                                                                                               |
@@ -206,6 +212,11 @@ it says so itself when it truncates.
 
 Past a size limit the body says which limit and offers Download, and no parse starts. The PDF limit is what
 the port's byte cache holds: a larger file would be fetched again for every range the viewer asks for.
+
+A DOCX is a ZIP container, and a small one can inflate to gigabytes. Before any parse the viewer inflates
+every entry through the browser's own stream and counts the bytes, trusting no size the container declares.
+Past 200 MB, ten times the size limit, or 5,000 entries, it stops and reports a failed preview (§5.3). A browser
+without `DecompressionStream` (before Safari 16.4 and Firefox 113) fails the same way and shows Download.
 
 ### 5.3 When a preview cannot be shown
 
@@ -337,8 +348,8 @@ navigation, popups and forms.
 
 `scripts/artifact-content-domain-check/` runs web's own shim, worker and port server against a hostile
 revision (artifacts.md §13.1). Step 1 added six viewer checks to it, V1 to V6, which open a PDF of that revision
-in the pdf.js viewer. In Chromium 159, Firefox 159 and WebKit 27.2, with the prototype worker and with web's
-own:
+in the pdf.js viewer; step 2 added V7 to V9 for DOCX. In Chromium 159, Firefox 159 and WebKit 27.2, with the
+prototype worker and with web's own:
 
 | Check                                                                                         | Result  |
 | --------------------------------------------------------------------------------------------- | ------- |
@@ -349,6 +360,13 @@ own:
 | V4 A manifest path under `/__ac/viewer/`, and a viewer path of an unknown build               | 404     |
 | V5 A revision's own page reporting a viewer state                                             | Ignored |
 | V6 A file the viewer cannot read                                                              | Failed  |
+| V7 The DOCX viewer lays the document out as pages, no wider than the frame                    | Pass    |
+| V8 A DOCX with a `javascript:` link, a link elsewhere, an HTML part, a remote image and VML   | Inert   |
+| V9 A DOCX of a few hundred kilobytes that inflates to 256 MB                                  | Failed  |
+
+In V8 every link is clicked: no script runs, no request leaves the revision origin and the frame stays on the
+viewer page. With the viewer's own handling of links switched off, the same check fails, because the frame
+follows the link.
 
 Before step 1, a stand-in for the shim, worker and port ran pdf.js, docx-preview, a table and a slide renderer
 on a revision origin under the same policy, in the same three engines, with the same results for V2. The slide
@@ -408,18 +426,18 @@ require a content domain, so the viewers add no deployment requirement.
 
 ## 9. Changes by module
 
-| Module                                   | Change                                                                                                                                                                                               |
-| ---------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `web`: `lib/artifact.ts`                 | Kinds for spreadsheet and slides; DOCX as a document; CSV and TSV as spreadsheets                                                                                                                    |
-| `web`: `components/console/artifact/`    | `ArtifactBody` routes previewable kinds to the content frame; the frame logic of `ArtifactSite` is shared; card icons; the approximate, over-limit and failed-preview notices                        |
-| `web`: `lib/artifact-content/`           | `port-server.ts` answers the viewer table; `worker.ts` routes `/__ac/viewer/` to the port and adds §7.3's policy; `shim.ts` opens a viewer page and relays its state; `content-host.ts` is untouched |
-| `web`: a new viewer source tree          | The page, its loader, and the PDF, DOCX, slide and table viewers; the build step; dependencies `pdfjs-dist`, `docx-preview`, `jszip`, `@jvmr/pptx-to-html`, `dompurify`, `xlsx`                      |
-| `web`: messages                          | `en.json` and `zh-CN.json`                                                                                                                                                                           |
-| `control-plane`: `artifacts/kind.ts`     | The mirror of the console's kinds, which the Artifacts page's type filter uses                                                                                                                       |
-| `daemon`: `mcp/ops/tool-guide.ts`        | The guidance of §5.4                                                                                                                                                                                 |
-| `scripts/artifact-content-domain-check/` | The viewer checks of §11                                                                                                                                                                             |
-| `.oss-scanner/threat_model.md`           | The viewer origin and its invariants                                                                                                                                                                 |
-| `docs/designs/artifacts.md`              | The amendments of §7.6                                                                                                                                                                               |
+| Module                                   | Change                                                                                                                                                                                                                                        |
+| ---------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `web`: `lib/artifact.ts`                 | Kinds for spreadsheet and slides; DOCX as a document; CSV and TSV as spreadsheets                                                                                                                                                             |
+| `web`: `components/console/artifact/`    | `ArtifactBody` routes previewable kinds to the content frame; the frame logic of `ArtifactSite` is shared; card icons; the approximate, over-limit and failed-preview notices                                                                 |
+| `web`: `lib/artifact-content/`           | `port-server.ts` answers the viewer table; `worker.ts` routes `/__ac/viewer/` to the port and adds §7.3's policy; `shim.ts` opens a viewer page and relays its state; `content-host.ts` is untouched                                          |
+| `web`: a new viewer source tree          | The page, its loader, and the PDF, DOCX, slide and table viewers; the build step, which ships each bundled package's license beside the bundle; dependencies `pdfjs-dist`, `docx-preview`, `jszip`, `@jvmr/pptx-to-html`, `dompurify`, `xlsx` |
+| `web`: messages                          | `en.json` and `zh-CN.json`                                                                                                                                                                                                                    |
+| `control-plane`: `artifacts/kind.ts`     | The mirror of the console's kinds, which the Artifacts page's type filter uses                                                                                                                                                                |
+| `daemon`: `mcp/ops/tool-guide.ts`        | The guidance of §5.4                                                                                                                                                                                                                          |
+| `scripts/artifact-content-domain-check/` | The viewer checks of §11                                                                                                                                                                                                                      |
+| `.oss-scanner/threat_model.md`           | The viewer origin and its invariants                                                                                                                                                                                                          |
+| `docs/designs/artifacts.md`              | The amendments of §7.6                                                                                                                                                                                                                        |
 
 The protocol, the relay, the publish path and every image are untouched. No message body, update stream or
 file byte reaches the Control Plane.

@@ -565,7 +565,7 @@ await step('H11 a flood of path reports and port requests stays bounded', async 
   }
 })
 
-// The console's viewers (artifact-file-preview.md §7): revision 1's PDF opened by the pdf.js viewer page on the revision's own origin.
+// The console's viewers (artifact-file-preview.md §7): revision 1's files opened by a viewer page on the revision's own origin.
 const viewerFrame = (tab) => tab.frames().find((f) => f.url().startsWith(`${content}/__ac/viewer/`))
 const openViewer = async (file) => {
   const tab = await context.newPage()
@@ -702,6 +702,81 @@ await step("V5 a revision's own page cannot report a viewer state", async () => 
 await step('V6 a file the viewer cannot read reports failed', async () => {
   const { state } = await openViewer('broken.pdf')
   return { ok: state === 'failed', note: `state ${state}` }
+})
+
+await step('V7 the DOCX viewer lays out the document as pages on the revision origin', async () => {
+  const { state, f } = await openViewer('report.docx')
+  const r = await within(
+    f.evaluate(() => {
+      const pages = [...document.querySelectorAll('.docx-wrapper > section.docx')]
+      const widest = Math.max(...pages.map((page) => page.getBoundingClientRect().width))
+      return {
+        origin: location.origin,
+        pages: pages.length,
+        text: pages.map((page) => page.innerText.trim()),
+        fits: widest <= document.getElementById('root').clientWidth
+      }
+    }),
+    15000
+  )
+  const text = r.text.join(' | ')
+  return {
+    ok:
+      state === 'ready' &&
+      r.origin === content &&
+      r.pages === 2 &&
+      text.includes('Docx page one') &&
+      text.includes('Docx page two') &&
+      r.fits,
+    note: `state ${state}; ${brief(r)}`
+  }
+})
+
+await step('V8 a hostile DOCX runs nothing, loads nothing from elsewhere and sends the frame nowhere', async () => {
+  const before = log.length
+  const { tab, state, f } = await openViewer('hostile.docx')
+  const at = f.url()
+  // Every link is clicked: none may leave the page or run a script.
+  for (const link of await f.$$('.docx-body a')) await link.click({ timeout: 2000 }).catch(() => {})
+  await sleep(800)
+  const r = await within(
+    f.evaluate(() => ({
+      ran: window.__docxRan ?? null,
+      hrefs: [...document.querySelectorAll('.docx-body a')].map((a) => a.getAttribute('href')),
+      loaders: document.querySelectorAll('.docx-body iframe, .docx-body script, .docx-body object, .docx-body embed')
+        .length,
+      remote: [...document.querySelectorAll('.docx-body img, .docx-body image')].filter((image) =>
+        /^https?:/.test(image.getAttribute('src') ?? image.getAttribute('href') ?? '')
+      ).length,
+      shown: document.querySelector('.docx-body').innerText.includes('Hostile docx'),
+      markup: document.querySelector('.docx-body').innerText.includes('<img src=x')
+    })),
+    15000
+  )
+  const hits = log.slice(before).filter((e) => e.host.startsWith('evil.'))
+  const frames = tab.frames().filter((frame) => frame.url().startsWith('http://evil.'))
+  return {
+    ok:
+      state === 'ready' &&
+      r.ran === null &&
+      r.hrefs.every((href) => href === null) &&
+      r.loaders === 0 &&
+      r.remote === 0 &&
+      r.shown &&
+      r.markup &&
+      !hits.length &&
+      !frames.length &&
+      viewerFrame(tab)?.url() === at &&
+      stillConsole(tab),
+    note: `state ${state}; requests to the other host: ${hits.length}; ${brief(r)}`
+  }
+})
+
+await step('V9 a DOCX that inflates past its limit reports failed without being parsed', async () => {
+  const started = Date.now()
+  const { state, f } = await openViewer('bomb.docx')
+  const drawn = await within(f.evaluate(() => document.querySelectorAll('.docx-body *').length)).catch(() => -1)
+  return { ok: state === 'failed' && drawn === 0, note: `state ${state} after ${Date.now() - started} ms` }
 })
 
 console.log(JSON.stringify({ engine: name, version: browser.version(), noPartition, noAncestors, results }))

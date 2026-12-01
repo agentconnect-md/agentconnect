@@ -2,12 +2,11 @@
 import './viewer.css'
 import { entryFile } from './entry-file'
 
-type ViewerKind = 'pdf'
-
 const signal = (state: 'ready' | 'failed'): void => window.parent.postMessage({ t: 'viewer', state }, location.origin)
 
 async function show(root: HTMLElement, kind: string | null, file: string): Promise<void> {
-  if ((kind as ViewerKind) === 'pdf') return (await import('./pdf')).showPdf(root, file)
+  if (kind === 'pdf') return (await import('./pdf')).showPdf(root, file)
+  if (kind === 'docx') return (await import('./docx')).showDocx(root, file)
   throw new Error(`no viewer for ${kind}`)
 }
 

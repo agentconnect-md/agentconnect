@@ -9,10 +9,19 @@ import { Spinner } from '@/components/marks'
 import { formatFileSize } from '@/components/console/FileBrowser'
 import { escapeHtml, highlight, linkifyHtml, loadHljs } from '@/lib/highlight'
 import { fetchArtifactFile, memberFileUrl, type ArtifactFileUrl } from '@/lib/artifact-download'
-import { browserShowsPdf, onPhoneLayout, pdfOpensInBrowserViewer, PREVIEW_MAX_BYTES } from '@/lib/artifact-preview'
+import {
+  browserShowsPdf,
+  onPhoneLayout,
+  pdfOpensInBrowserViewer,
+  PREVIEW_MAX_BYTES,
+  previewIsApproximate,
+  previewKind,
+  type PreviewKind
+} from '@/lib/artifact-preview'
 import { ArtifactPreview } from './ArtifactPreview'
 import { ArtifactSite, SrcdocPage } from './ArtifactSite'
 import {
+  ARTIFACT_KIND_ICON,
   artifactFileName,
   artifactKind,
   markdownImageRefs,
@@ -162,11 +171,15 @@ export function ArtifactBody({
   const site = kind === 'page' && contentDomain !== undefined
   // Read once at mount, so a rotated phone or a resized window never swaps one viewer for the other under the reader.
   const [phone] = useState(() => onPhoneLayout())
+  const preview = entry ? previewKind(entry.mediaType, entry.path) : null
   // PDF keeps the browser's viewer on a desktop that has one and opens in pdf.js everywhere else (artifact-file-preview.md F6).
-  const framedPdf = kind === 'pdf' && contentDomain !== undefined && !pdfOpensInBrowserViewer(phone, browserShowsPdf())
-  const loaded = useEntryBlob(files, kind === 'other' || site || framedPdf ? undefined : entry)
+  const inBrowser = preview === 'pdf' && pdfOpensInBrowserViewer(phone, browserShowsPdf())
+  const framed: PreviewKind | null = contentDomain === undefined || inBrowser ? null : preview
+  // A Word document draws only in its viewer, so without a content domain it is a file to download.
+  const unshown = kind === 'other' || (preview === 'docx' && framed === null)
+  const loaded = useEntryBlob(files, unshown || site || framed ? undefined : entry)
 
-  if (kind === 'other' || !entry)
+  if (unshown || !entry)
     return (
       <ArtifactBodyNotice icon="file" tone="muted">
         <span className="font-medium text-(--text-primary)">{artifactFileName(revision.manifest.entry)}</span>
@@ -190,17 +203,18 @@ export function ArtifactBody({
         fileUrl={files}
       />
     )
-  if (framedPdf) {
-    if (entry.bytes > PREVIEW_MAX_BYTES.pdf)
-      return (
-        <ArtifactBodyNotice icon="book-open" tone="muted">
-          <span className="font-medium text-(--text-primary)">{artifactFileName(entry.path)}</span>
-          <span className="text-(--text-tertiary)">
-            {formatFileSize(entry.bytes)} · {t('previewTooLarge', { limit: formatFileSize(PREVIEW_MAX_BYTES.pdf) })}
-          </span>
-          {download}
-        </ArtifactBodyNotice>
-      )
+  if (framed && contentDomain !== undefined) {
+    const unpreviewed = (reason: string) => (
+      <ArtifactBodyNotice icon={ARTIFACT_KIND_ICON[kind]} tone="muted">
+        <span className="font-medium text-(--text-primary)">{artifactFileName(entry.path)}</span>
+        <span className="text-(--text-tertiary)">
+          {formatFileSize(entry.bytes)} · {reason}
+        </span>
+        {download}
+      </ArtifactBodyNotice>
+    )
+    if (entry.bytes > PREVIEW_MAX_BYTES[framed])
+      return unpreviewed(t('previewTooLarge', { limit: formatFileSize(PREVIEW_MAX_BYTES[framed]) }))
     return (
       <ArtifactPreview
         key={`${artifactId}:${revision.number}`}
@@ -208,19 +222,28 @@ export function ArtifactBody({
         revision={revision}
         title={title}
         domain={contentDomain}
-        kind="pdf"
+        kind={framed}
         fileUrl={files}
-        fallback={
-          browserShowsPdf() ? (
-            <ArtifactPdfFile fileUrl={files} entry={entry} title={title} download={download} />
-          ) : (
-            <ArtifactBodyNotice icon="book-open" tone="muted">
-              <span className="font-medium text-(--text-primary)">{artifactFileName(entry.path)}</span>
-              <span className="text-(--text-tertiary)">
-                {formatFileSize(entry.bytes)} · {t('previewFailed')}
+        notice={
+          previewIsApproximate(framed) ? (
+            <div
+              role="note"
+              data-artifact-approximate=""
+              className="flex flex-none items-center gap-3 border-b border-(--border-subtle) bg-(--surface-sunken) px-3 py-2 font-sans text-[12.5px] font-normal leading-normal text-(--text-secondary)"
+            >
+              <span className="inline-flex min-w-0 flex-1 items-center gap-2">
+                <Icon name="info" size={14} color="var(--text-tertiary)" />
+                {t('approximatePreview')}
               </span>
               {download}
-            </ArtifactBodyNotice>
+            </div>
+          ) : undefined
+        }
+        fallback={
+          framed === 'pdf' && browserShowsPdf() ? (
+            <ArtifactPdfFile fileUrl={files} entry={entry} title={title} download={download} />
+          ) : (
+            unpreviewed(t('previewFailed'))
           )
         }
       />

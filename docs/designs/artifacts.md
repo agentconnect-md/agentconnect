@@ -254,8 +254,9 @@ as `/assets/app.js` resolve inside the revision, and no build setting is require
 Non-HTML entries render in the console from bytes it fetched (§9): images from typed `blob:`
 URLs, PDF likewise where the browser has a PDF viewer of its own, SVG from a `data:` URL,
 Markdown and source as text. An HTML entry, single file or site, runs on the **content
-domain**. So does a PDF on the phone layout or in a browser without a PDF viewer: the console's
-own viewer page draws it there ([artifact-file-preview.md](artifact-file-preview.md) §7).
+domain**. So does a PDF on the phone layout or in a browser without a PDF viewer, and a DOCX
+everywhere: the console's own viewer page draws it there
+([artifact-file-preview.md](artifact-file-preview.md) §7).
 
 **The content domain.** A wildcard domain on a registrable domain of its own, for example
 `*.example-usercontent.net`, never a subdomain of the console's site: a same-site host would
@@ -741,19 +742,21 @@ of scope.
 The entry file's type decides how a revision opens. The first version uses only the
 browser and components the console already has:
 
-| Entry                                      | Opens as                     | With                                                                                       |
-| ------------------------------------------ | ---------------------------- | ------------------------------------------------------------------------------------------ |
-| HTML (single or multi-file)                | A running page               | The content domain (§5.5)                                                                  |
-| Markdown                                   | A rendered document          | The console's existing Markdown component                                                  |
-| Image, SVG                                 | An image                     | `<img>` (SVG loaded as an image runs no script)                                            |
-| PDF                                        | An embedded document         | The browser's PDF viewer on a desktop that has one; pdf.js on the content domain elsewhere |
-| Code, plain text, JSON, CSV                | Highlighted source           | The console's existing highlighter                                                         |
-| Anything else (DOCX, PPTX, XLSX, archives) | Name and size, with download | Nothing                                                                                    |
+| Entry                                | Opens as                     | With                                                                                       |
+| ------------------------------------ | ---------------------------- | ------------------------------------------------------------------------------------------ |
+| HTML (single or multi-file)          | A running page               | The content domain (§5.5)                                                                  |
+| Markdown                             | A rendered document          | The console's existing Markdown component                                                  |
+| Image, SVG                           | An image                     | `<img>` (SVG loaded as an image runs no script)                                            |
+| PDF                                  | An embedded document         | The browser's PDF viewer on a desktop that has one; pdf.js on the content domain elsewhere |
+| DOCX                                 | An approximate document      | docx-preview on the content domain, under a notice that it is approximate                  |
+| Code, plain text, JSON, CSV          | Highlighted source           | The console's existing highlighter                                                         |
+| Anything else (PPTX, XLSX, archives) | Name and size, with download | Nothing                                                                                    |
 
-- **Office documents get no viewer of their own.** A multi-file revision can carry an entry
-  and companion files: the agent sets a PDF as the entry and includes the DOCX original in
-  the same artifact. Opening shows the PDF, downloading includes the original, and the
-  conversion runs in the agent's own environment.
+- **A DOCX opens in a viewer of the console's own**, on the content domain, and counts as a
+  document in the Artifacts page's type filter. Its preview is approximate and says so, with
+  Download beside it ([artifact-file-preview.md](artifact-file-preview.md) §4.2, §5.1). The
+  other Office formats have no viewer yet: an agent publishes the original either way, and no
+  conversion is asked of it.
 - **Local images a Markdown entry references** are loaded from the revision's files and shown
   from `blob:` URLs (`data:` for SVG).
 - **Mobile** is mobile web reading: full-screen view and download. Some mobile browsers do
@@ -896,7 +899,7 @@ keeps its composer:
 | Artifacts tab list      | The right dock                                      | With content; empty; link to the Artifacts page                                                                                                  |
 | Viewer in the dock      | The right dock                                      | Header and info line; revision menu open; More menu; how the actions collapse at the dock's 380px minimum                                        |
 | Viewer in the left pane | The left pane, task thread kept in the dock         | As above, wide                                                                                                                                   |
-| Viewer body             | Both of the above and the standalone page           | Page (sandboxed frame); Markdown; image; PDF; source; download-only file; loading; failed to load                                                |
+| Viewer body             | Both of the above and the standalone page           | Page (sandboxed frame); Markdown; image; PDF; DOCX under its notice; source; download-only file; loading; failed to load                         |
 | Viewer notices          | As above                                            | "Updated to vN"; viewing an older revision with a newer one available; zipping a multi-file download                                             |
 | Standalone page         | An agent's link, Full screen, phone, Artifacts page | Desktop and phone; no access; revision aged out so the latest opened; deleted                                                                    |
 | Share dialog            | The viewer; the Artifacts page                      | Latest or revision link; switching the audience; copying; turning off and on; other and older links; not allowed to go `public`; the notices     |
@@ -1022,10 +1025,12 @@ got the artifact from the console's worker in Chromium and Firefox until the wor
 Both modes end with the hostile-artifact checks H1–H11: revision 1 carries a site that tries every
 escape §5.5 withholds, and each attempt must fail. In `--web` mode the port checks (H8, H9, H11) test
 the viewer's port server, and H7 requires web's console to refuse framing. The viewer checks
-V1–V6 follow: the PDF viewer draws every page on the revision origin, a viewer page and its
+V1–V9 follow: the PDF viewer draws every page on the revision origin, a viewer page and its
 worker script carry the viewer policy and reach no other origin, a viewer address in its own tab
 is a 404, no revision file stands in for a viewer file, a revision's own page cannot report a
-viewer state, and an unreadable file reports failed.
+viewer state, an unreadable file reports failed, the DOCX viewer lays a document out as pages,
+a hostile DOCX runs nothing and reaches nothing, and one that inflates past its limit reports
+failed.
 `.oss-scanner/threat_model.md` lists the checks with the invariants they attack.
 
 These are Playwright 1.65.1's builds. Playwright turns Chromium's storage partitioning off

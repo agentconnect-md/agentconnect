@@ -26,3 +26,18 @@ body {
   width: 100%;
   height: 100%;
 }
+
+/* docx-preview's own sheet frames pages for a desk; these keep its pages and give a phone its width back. */
+.docx-body .docx-wrapper {
+  padding: 8px 8px 0;
+  background: transparent;
+}
+
+.docx-body .docx-wrapper > section.docx {
+  margin-bottom: 8px;
+  box-shadow: 0 0 3px rgb(0 0 0 / 25%);
+}
+
+.docx-body a:not([href]) {
+  cursor: default;
+}

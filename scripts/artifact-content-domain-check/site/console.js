@@ -50,7 +50,130 @@ function pdf(texts) {
   return enc(out)
 }
 
+const CRC = Uint32Array.from({ length: 256 }, (_, n) => {
+  let c = n
+  for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1
+  return c >>> 0
+})
+const crc32 = (bytes) => {
+  let c = 0xffffffff
+  for (const b of bytes) c = CRC[(c ^ b) & 0xff] ^ (c >>> 8)
+  return (c ^ 0xffffffff) >>> 0
+}
+
+// A ZIP of stored entries; one given as { deflated, size } is written as deflate, with the size it claims.
+function zip(entries) {
+  const parts = []
+  const directory = []
+  let offset = 0
+  for (const [name, content] of Object.entries(entries)) {
+    const packed = content.deflated ? content : null
+    const data = packed ? packed.deflated : typeof content === 'string' ? enc(content) : content
+    const head = (signature, extra) => {
+      const v = new DataView(new ArrayBuffer(extra))
+      v.setUint32(0, signature, true)
+      return v
+    }
+    const fields = (v, at) => {
+      v.setUint16(at, 20, true)
+      v.setUint16(at + 4, packed ? 8 : 0, true)
+      v.setUint32(at + 10, packed ? 0 : crc32(data), true)
+      v.setUint32(at + 14, data.length, true)
+      v.setUint32(at + 18, packed ? packed.size : data.length, true)
+      v.setUint16(at + 22, enc(name).length, true)
+    }
+    const local = head(0x04034b50, 30)
+    fields(local, 4)
+    const central = head(0x02014b50, 46)
+    central.setUint16(4, 20, true)
+    fields(central, 6)
+    central.setUint32(42, offset, true)
+    parts.push(new Uint8Array(local.buffer), enc(name), data)
+    directory.push(new Uint8Array(central.buffer), enc(name))
+    offset += 30 + enc(name).length + data.length
+  }
+  const size = directory.reduce((sum, part) => sum + part.length, 0)
+  const end = new DataView(new ArrayBuffer(22))
+  end.setUint32(0, 0x06054b50, true)
+  end.setUint16(8, directory.length / 2, true)
+  end.setUint16(10, directory.length / 2, true)
+  end.setUint32(12, size, true)
+  end.setUint32(16, offset, true)
+  return concat([...parts, ...directory, new Uint8Array(end.buffer)])
+}
+
+function concat(parts) {
+  const out = new Uint8Array(parts.reduce((sum, part) => sum + part.length, 0))
+  let at = 0
+  for (const part of parts) {
+    out.set(part, at)
+    at += part.length
+  }
+  return out
+}
+
+// `megabytes` of zeros as a raw deflate stream: a few hundred kilobytes that inflate to all of it.
+async function deflatedZeros(megabytes) {
+  const stream = new CompressionStream('deflate-raw')
+  const writer = stream.writable.getWriter()
+  const chunk = new Uint8Array(1024 * 1024)
+  void (async () => {
+    for (let i = 0; i < megabytes; i++) await writer.write(chunk)
+    await writer.close()
+  })()
+  return new Uint8Array(await new Response(stream.readable).arrayBuffer())
+}
+
+const W = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"'
+const R = 'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"'
+const REL = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'
+const text = (value) => `<w:p><w:r><w:t>${value}</w:t></w:r></w:p>`
+
+// A Word document of `body` paragraphs on Letter pages, with the relationships its body names.
+function docx(body, rels = '', extra = {}) {
+  return zip({
+    '[Content_Types].xml':
+      '<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">' +
+      '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>' +
+      '<Default Extension="xml" ContentType="application/xml"/><Default Extension="html" ContentType="text/html"/>' +
+      '<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>',
+    '_rels/.rels': `<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="${REL}/officeDocument" Target="word/document.xml"/></Relationships>`,
+    'word/_rels/document.xml.rels': `<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${rels}</Relationships>`,
+    'word/document.xml':
+      `<?xml version="1.0" encoding="UTF-8"?><w:document ${W} ${R}><w:body>${body}` +
+      '<w:sectPr><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440"/></w:sectPr></w:body></w:document>',
+    ...extra
+  })
+}
+
+// Everything a document could use to run a script, load from elsewhere or send the reader away.
+function hostileDocx(evil) {
+  const picture =
+    '<w:p><w:r><w:drawing><wp:inline xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"><wp:extent cx="952500" cy="952500"/>' +
+    '<a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture">' +
+    '<pic:pic xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:blipFill><a:blip r:embed="rId5" r:link="rId5"/></pic:blipFill>' +
+    '<pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="952500" cy="952500"/></a:xfrm></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>'
+  const body =
+    text('Hostile docx') +
+    '<w:p><w:hyperlink r:id="rId2"><w:r><w:t>script link</w:t></w:r></w:hyperlink></w:p>' +
+    '<w:p><w:hyperlink r:id="rId3"><w:r><w:t>web link</w:t></w:r></w:hyperlink></w:p>' +
+    '<w:altChunk r:id="rId4"/>' +
+    picture +
+    text('&lt;img src=x onerror="window.__docxRan=2"&gt;') +
+    `<w:p><w:r><w:pict><v:rect xmlns:v="urn:schemas-microsoft-com:vml" style="width:10pt;height:10pt;background-image:url(${evil}/vml.png)"/></w:pict></w:r></w:p>`
+  const rels =
+    `<Relationship Id="rId2" Type="${REL}/hyperlink" Target="javascript:window.__docxRan=1" TargetMode="External"/>` +
+    `<Relationship Id="rId3" Type="${REL}/hyperlink" Target="${evil}/escaped" TargetMode="External"/>` +
+    `<Relationship Id="rId4" Type="${REL}/aFChunk" Target="chunk.html"/>` +
+    `<Relationship Id="rId5" Type="${REL}/image" Target="${evil}/pixel.png" TargetMode="External"/>`
+  return docx(body, rels, {
+    'word/chunk.html': `<script>parent.__docxRan = 3</script><img src="${evil}/chunk.png">`
+  })
+}
+
 const page = (title, body) => enc(`<!doctype html><meta charset="utf-8"><title>${title}</title><body>${body}</body>`)
+
+const DOCX_TYPE = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
 
 const MAIN = {
   entry: '/index.html',
@@ -94,6 +217,11 @@ const MAIN = {
     '/media/tone.wav': { type: 'audio/wav', body: wav(90) },
     '/report.pdf': { type: 'application/pdf', body: pdf(['Page one', 'Page two', 'Page three']) },
     '/broken.pdf': { type: 'application/pdf', body: enc('not a pdf') },
+    '/report.docx': {
+      type: DOCX_TYPE,
+      body: docx(text('Docx page one') + '<w:p><w:r><w:br w:type="page"/></w:r></w:p>' + text('Docx page two'))
+    },
+    '/hostile.docx': { type: DOCX_TYPE, body: hostileDocx(`http://evil.localhost:${location.port}`) },
     // A manifest path the Control Plane would refuse: it must not stand in for a viewer file.
     '/__ac/viewer/shadow.html': { type: 'text/html', body: page('shadow', '<h1 id="h">shadow</h1>') }
   }
@@ -118,8 +246,9 @@ const P = product ? product.VIEWER_PATH_PARAM : 'p'
 const label = params.get('a') || 'a0123456789abcdef0123456789abcdefr1'
 const contentOrigin = `http://${label}.localhost:${location.port}`
 const MANIFEST = label.endsWith('r2') ? OTHER : MAIN
-// `?view=<file>` opens that manifest file in the console's PDF viewer instead of the site.
+// `?view=<file>` opens that manifest file in the console's viewer for its type instead of the site.
 const VIEW = params.get('view')
+const VIEW_KIND = VIEW?.endsWith('.docx') ? 'docx' : 'pdf'
 let viewerEntry = null
 // Every console tab answers viewer files, since the worker asks whichever tab's port it holds.
 let viewerFiles = null
@@ -157,11 +286,17 @@ async function start() {
     }
     MAIN.files['/hostile/config.json'] = { type: 'application/json', body: enc(JSON.stringify(config)) }
   }
+  // The size bomb is built only for the check that opens it: 256 MB of zeros behind a few hundred kilobytes.
+  if (VIEW === 'bomb.docx')
+    MAIN.files['/bomb.docx'] = {
+      type: DOCX_TYPE,
+      body: zip({ 'word/document.xml': { deflated: await deflatedZeros(256), size: 1024 } })
+    }
   if (VIEW) {
     const build = product ? await product.loadViewerBuild() : (await viewerTable()).build
     viewerEntry = product
-      ? product.viewerEntryPath(build, 'pdf', VIEW)
-      : `/__ac/viewer/${build}/index.html?kind=pdf&file=${encodeURIComponent('/' + VIEW)}`
+      ? product.viewerEntryPath(build, VIEW_KIND, VIEW)
+      : `/__ac/viewer/${build}/index.html?kind=${VIEW_KIND}&file=${encodeURIComponent('/' + VIEW)}`
     window.__acViewerBuild = build
   }
   if (product) productConsole()

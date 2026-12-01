@@ -5,6 +5,7 @@ import {
   artifactMarkerKey,
   artifactPath,
   artifactZipName,
+  isDocx,
   markdownImageRefs,
   parseArtifactMarker,
   resolveArtifactRef
@@ -57,9 +58,20 @@ describe('artifactKind', () => {
     expect(artifactKind('application/json', 'data.json')).toBe('code')
     expect(artifactKind('text/csv; charset=utf-8', 'data.csv')).toBe('code')
     expect(artifactKind('application/vnd.api+json', 'x')).toBe('code')
-    expect(artifactKind('application/vnd.openxmlformats-officedocument.wordprocessingml.document', 'a.docx')).toBe(
-      'other'
-    )
+    expect(artifactKind('application/vnd.ms-powerpoint', 'deck.ppt')).toBe('other')
+  })
+
+  it('opens a Word document as a document, by its media type or its name', () => {
+    const docx = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+    expect(artifactKind(docx, 'report')).toBe('document')
+    expect(artifactKind('application/octet-stream', 'Report.DOCX')).toBe('document')
+    expect(isDocx(`${docx}; charset=binary`, 'report')).toBe(true)
+    expect(isDocx('application/zip', 'report.docx')).toBe(true)
+    expect(isDocx('text/html', 'page.docx')).toBe(false)
+    expect(artifactKind('text/html', 'page.docx')).toBe('page')
+    expect(artifactKind('text/plain', 'notes.docx')).toBe('code')
+    expect(isDocx('application/msword', 'report.doc')).toBe(false)
+    expect(isDocx('text/markdown', 'notes.md')).toBe(false)
   })
 })
 
