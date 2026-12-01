@@ -258,7 +258,11 @@ describe('BillingView plan layout', () => {
     expect(action.textContent).toBe('Add card')
     expect(action.disabled).toBe(false)
     await act(async () => action.click())
-    expect(document.querySelector('[role="dialog"]')?.textContent).toContain('Add a card')
+    const dialog = document.querySelector('[role="dialog"]')!.textContent!
+    expect(dialog).toContain('Add a card')
+    // The card is added so the plan can renew on it: the dialog must not promise it is never charged.
+    expect(dialog).toContain('the plan then renews on this card')
+    expect(dialog).not.toContain("You won't be charged")
   })
 
   it('names a scheduled change to another plan inside the Plan card, with no Cancel for a member', async () => {

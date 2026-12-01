@@ -5562,6 +5562,7 @@
         "title": "Add a card",
         "replaceTitle": "Replace card",
         "body": "We use it to verify your account. You won't be charged.",
+        "bodyPlan": "Your plan is set to end. With a card on file you can keep it, and the plan then renews on this card. Adding the card charges nothing by itself.",
         "replaceBody": "The new card takes over once it's verified. You won't be charged.",
         "replaceBodyPlan": "The new card takes over once it's verified, and your plan renews on it from then on. A renewal that is still unpaid is charged to it right away.",
         "cancel": "Cancel",

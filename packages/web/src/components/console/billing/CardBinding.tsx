@@ -81,6 +81,7 @@ export function AddCardDialog({
   promoAvailable,
   replacing,
   onPlan,
+  planNeedsCard,
   onClose
 }: {
   orgId: string
@@ -91,6 +92,8 @@ export function AddCardDialog({
   replacing: boolean
   /** The plan renews on the card being replaced. */
   onPlan?: boolean
+  /** The plan is set to end and has no card: this one is added so the plan can be kept, and would then renew on it. */
+  planNeedsCard?: boolean
   onClose: () => void
 }) {
   const t = useTranslations('Billing.card.dialog')
@@ -130,9 +133,9 @@ export function AddCardDialog({
         </div>
         <div className="modalbody">
           <p className="m-0 mb-3.5 font-sans text-[13.5px] font-normal leading-[1.6] text-(--text-secondary)">
-            {replacing ? t(onPlan ? 'replaceBodyPlan' : 'replaceBody') : t('body')}
+            {replacing ? t(onPlan ? 'replaceBodyPlan' : 'replaceBody') : t(planNeedsCard ? 'bodyPlan' : 'body')}
           </p>
-          <CardFacts orgName={orgName} promoAvailable={promoAvailable} onPlan={onPlan} />
+          <CardFacts orgName={orgName} promoAvailable={promoAvailable} onPlan={onPlan || planNeedsCard} />
           {error && (
             <div className="mt-2.5 font-sans text-[12px] font-normal leading-[1.5] text-(--status-error)">{error}</div>
           )}

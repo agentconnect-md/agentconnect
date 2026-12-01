@@ -1632,6 +1632,7 @@ export default function BillingView() {
               promoAvailable={acct.cardPromoAvailable === true}
               replacing={acct.card != null}
               onPlan={acct.cardUsedByPlan === true}
+              planNeedsCard={acct.planNeedsCard === true}
               onClose={() => setCardDialog(false)}
             />
           )}
