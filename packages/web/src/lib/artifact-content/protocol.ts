@@ -9,12 +9,24 @@ export function artifactContentOrigin(artifactId: string, revision: number, doma
 export const SHIM_PATH = '/__ac/shim'
 /** The service worker script, registered by the shim with scope `/`. */
 export const WORKER_PATH = '/__ac/sw.js'
+/** The console's own viewer files on a revision origin (artifact-file-preview.md §7.2): reserved like the shim, yet asked of the port. */
+export const VIEWER_PREFIX = '/__ac/viewer/'
+/** What a viewer page and its workers may load: their own origin only (artifact-file-preview.md §7.3). */
+export const VIEWER_POLICY =
+  "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; font-src 'self' data:; connect-src 'self'; worker-src 'self' blob:; base-uri 'none'; form-action 'none'"
 /** Why the shim cannot route the site through its worker; the console falls back to `srcdoc`. */
 export type UnsupportedReason = 'no-service-worker' | 'registration-failed'
 
 /** Shim → console, posted to the console's origin only. */
 export type ShimToConsole =
-  { t: 'ready' } | { t: 'need-port' } | { t: 'path'; path: string } | { t: 'unsupported'; reason: UnsupportedReason }
+  | { t: 'ready' }
+  | { t: 'need-port' }
+  | { t: 'path'; path: string }
+  | { t: 'unsupported'; reason: UnsupportedReason }
+  | { t: 'viewer'; state: ViewerState }
+
+/** What a viewer page tells its shim, which relays it: the entry is drawn, or it could not be. */
+export type ViewerState = 'ready' | 'failed'
 
 /** Console → shim, with a `MessagePort` bound to the revision transferred; `entry` only on the answer to `ready`. */
 export interface ConsoleToShim {

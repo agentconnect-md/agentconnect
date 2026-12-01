@@ -1,11 +1,20 @@
 import { createHash } from 'node:crypto'
 import { runInNewContext } from 'node:vm'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { entryPath, framePath, readConsoleMessage, SHIM_REPORT_MS, shimDocument, shimMain } from './shim'
+import { VIEWER_PREFIX } from './protocol'
+import {
+  entryPath,
+  framePath,
+  readConsoleMessage,
+  readViewerState,
+  SHIM_REPORT_MS,
+  shimDocument,
+  shimMain
+} from './shim'
 
 const ORIGIN = 'https://a0123456789abcdef0123456789abcdefr1.example-usercontent.net'
 const CONSOLE = 'https://console.example.test'
-const LIB = { readConsoleMessage, entryPath, framePath }
+const LIB = { readConsoleMessage, entryPath, framePath, readViewerState }
 const port = {} as MessagePort
 
 describe('shim helpers', () => {
@@ -23,8 +32,19 @@ describe('shim helpers', () => {
     ['//evil.example.test/x', '/'],
     ['https://evil.example.test/', '/'],
     ['/__ac/shim', '/'],
+    ['/__ac/sw.js', '/'],
+    ['/__ac/viewer/abc/index.html?kind=pdf&file=%2Fa.pdf', '/__ac/viewer/abc/index.html?kind=pdf&file=%2Fa.pdf'],
+    ['/__ac/viewer/../shim', '/'],
     ['javascript:alert(1)', '/']
-  ])('opens %j as %j', (entry, path) => expect(entryPath(entry, ORIGIN)).toBe(path))
+  ])('opens %j as %j', (entry, path) => expect(entryPath(entry, ORIGIN, VIEWER_PREFIX)).toBe(path))
+
+  it('reads a viewer state and nothing else', () => {
+    expect(readViewerState({ t: 'viewer', state: 'ready' })).toBe('ready')
+    expect(readViewerState({ t: 'viewer', state: 'failed' })).toBe('failed')
+    expect(readViewerState({ t: 'viewer', state: 'done' })).toBeNull()
+    expect(readViewerState({ t: 'ready' })).toBeNull()
+    expect(readViewerState('viewer')).toBeNull()
+  })
 
   it('reports a page of its own origin only', () => {
     const at = (origin: string, pathname: string) => ({ origin, pathname, search: '?q', hash: '#h' })
@@ -91,7 +111,12 @@ function harness(options: { serviceWorker?: boolean; registerFails?: boolean; fr
     navigate(path)
     frameListeners.load!()
   }
-  const run = () => shimMain(window as unknown as Window, { consoleOrigin: CONSOLE, reportMs: SHIM_REPORT_MS }, LIB)
+  const run = () =>
+    shimMain(
+      window as unknown as Window,
+      { consoleOrigin: CONSOLE, viewerPrefix: VIEWER_PREFIX, reportMs: SHIM_REPORT_MS },
+      LIB
+    )
   return {
     posts,
     parent,
@@ -138,6 +163,39 @@ describe('shimMain', () => {
     await vi.runAllTimersAsync()
     expect(h.register).toHaveBeenCalledWith('/__ac/sw.js', { scope: '/', updateViaCache: 'none' })
     expect(h.posts).toEqual([{ message: { t: 'ready' }, target: CONSOLE }])
+  })
+
+  it('relays a viewer page’s state, and nothing a revision’s own page posts', async () => {
+    const h = harness()
+    h.run()
+    await vi.runAllTimersAsync()
+    h.fromConsole({ t: 'port', entry: '/__ac/viewer/b1/index.html?kind=pdf&file=%2Fa.pdf' })
+    h.fromWorker({ t: 'port-ok' })
+    expect(h.frame.src).toBe('/__ac/viewer/b1/index.html?kind=pdf&file=%2Fa.pdf')
+    const fromFrame = (data: unknown, extra: Partial<{ origin: string; source: unknown }> = {}) =>
+      h.fromConsole(data, { origin: ORIGIN, source: h.nested, ...extra })
+    h.posts.length = 0
+
+    h.load('/__ac/viewer/b1/index.html')
+    fromFrame({ t: 'viewer', state: 'ready' })
+    fromFrame({ t: 'viewer', state: 'failed' })
+    fromFrame({ t: 'viewer', state: 'other' })
+    fromFrame({ t: 'ready' })
+    fromFrame({ t: 'viewer', state: 'ready' }, { origin: 'https://evil.example.test' })
+    fromFrame({ t: 'viewer', state: 'ready' }, { origin: CONSOLE, source: h.parent })
+    expect(sent(h).filter((message) => (message as { t: string }).t === 'viewer')).toEqual([
+      { t: 'viewer', state: 'ready' },
+      { t: 'viewer', state: 'failed' }
+    ])
+    // WebKit names the shim's own window as the source of the nested frame's message, so the source does not decide.
+    h.posts.length = 0
+    fromFrame({ t: 'viewer', state: 'ready' }, { source: {} })
+    expect(sent(h)).toEqual([{ t: 'viewer', state: 'ready' }])
+
+    h.posts.length = 0
+    h.load('/index.html')
+    fromFrame({ t: 'viewer', state: 'ready' })
+    expect(sent(h).filter((message) => (message as { t: string }).t === 'viewer')).toEqual([])
   })
 
   it('accepts the port only from the console and opens the entry once the worker holds it', async () => {

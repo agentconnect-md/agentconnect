@@ -102,7 +102,7 @@ artifacts exist.
 | D12 | Old revisions are kept for the session retention window; the latest revision is always kept, and so is every revision with a live link of its own                                                                                                                                                                                                                                                                                               |
 | D13 | Deletion is immediate and final                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | D14 | The console has a top-level Artifacts page                                                                                                                                                                                                                                                                                                                                                                                                      |
-| D15 | The first version adds no rendering library (§9)                                                                                                                                                                                                                                                                                                                                                                                                |
+| D15 | The first version added no rendering library; previews now use the libraries of [artifact-file-preview.md](artifact-file-preview.md), loaded only inside the content frame (§9)                                                                                                                                                                                                                                                                 |
 | D16 | The share page shows the artifact only; changing a link's audience keeps the link; a revision link stays on its revision                                                                                                                                                                                                                                                                                                                        |
 | D17 | `shareFile` stays as it is                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | D18 | No organization-wide switch for public sharing                                                                                                                                                                                                                                                                                                                                                                                                  |
@@ -113,7 +113,7 @@ artifacts exist.
 | D23 | On desktop, the viewer opens by itself when the agent publishes in the session being watched                                                                                                                                                                                                                                                                                                                                                    |
 | D24 | Rollout in five steps (§14)                                                                                                                                                                                                                                                                                                                                                                                                                     |
 | D25 | An update names the revision it was built on; one built on a superseded revision is refused, and the agent merges and publishes again (§5.6)                                                                                                                                                                                                                                                                                                    |
-| D26 | The content domain is served by the existing web service, which answers only the shim and its service worker on that domain; there is no separate artifact server                                                                                                                                                                                                                                                                               |
+| D26 | The content domain is served by the existing web service, which answers only the shim and its service worker on that domain; there is no separate artifact server. The console's viewer files reach a revision origin over its port, not from the web service                                                                                                                                                                                   |
 | D27 | Sharing gives the artifact's one latest link by default; sharing while viewing an older revision gives that revision's one link. Each link is copied at any time and switched between `org` and `public`; turning a link off and sharing again brings the same link back (2026-11-30, replaces one link per share)                                                                                                                              |
 | D28 | An update lands on the artifact only when the person behind the turn may change it: an organization member who can view it, or an organization owner. Another member's update becomes a fork, an artifact of their own that records its source; a non-member's or an unlinked sender's update fails; a cron or hook run counts as its creator. The original and its links are untouched (§7.4; 2026-11-30)                                      |
 | D29 | The Artifacts page and the standalone page offer "Edit with agent" to someone who can view the artifact: it opens the producing agent on the latest revision, in the last session when the person may continue it, else in a new web session. On an older revision, or when the producing agent is deleted or unavailable to the person, it is Fork: a confirmation, then the fork is made and opened beside a chat session (§11.7; 2026-11-30) |
@@ -244,15 +244,18 @@ components, backslashes, NUL, and two paths that collide after Unicode normaliza
 case folding are refused, as is a file inside another file's path. The entry must be one of the
 paths. Empty files are not carried: a PUT is signed for its checksum and a positive length.
 
-Paths under `__ac/` are reserved for the shim on the content domain (§5.5) and are refused.
+Paths under `__ac/` are reserved for the shim and the console's viewers on the content domain (§5.5) and
+are refused.
 Because each revision renders at the root of its own origin, root-relative references such
 as `/assets/app.js` resolve inside the revision, and no build setting is required.
 
 ### 5.5 Where a page runs: the content domain
 
-Non-HTML entries render in the console from bytes it fetched (§9): images and PDF from typed
-`blob:` URLs, SVG from a `data:` URL, Markdown and source as text. An HTML entry, single file
-or site, runs on the **content domain**.
+Non-HTML entries render in the console from bytes it fetched (§9): images from typed `blob:`
+URLs, PDF likewise where the browser has a PDF viewer of its own, SVG from a `data:` URL,
+Markdown and source as text. An HTML entry, single file or site, runs on the **content
+domain**. So does a PDF on the phone layout or in a browser without a PDF viewer: the console's
+own viewer page draws it there ([artifact-file-preview.md](artifact-file-preview.md) §7).
 
 **The content domain.** A wildcard domain on a registrable domain of its own, for example
 `*.example-usercontent.net`, never a subdomain of the console's site: a same-site host would
@@ -303,12 +306,15 @@ access is decided when the console fetches the bytes, not by the origin.
    shim hands the port to the worker and loads that path in a nested frame of the same origin
    once the worker acknowledges the port, so the first navigation never races it. Every
    request the nested frame makes for that origin, including navigations, goes to the worker,
-   which asks the console for the path over the port. The worker leaves `/__ac/` paths to the
-   network: a reload of the shim is itself in its scope.
+   which asks the console for the path over the port. The worker leaves `/__ac/shim` and
+   `/__ac/sw.js` to the network: a reload of the shim is itself in its scope. It asks the port
+   for paths under `/__ac/viewer/`, the console's viewer files.
 4. The console trusts nothing that arrives on the port: the shim, the worker and the
    artifact share one origin. It binds the port to the revision it embedded and answers only
    paths in that revision's manifest, fetching the bytes through their signed URLs, as for a
-   download; the worker returns them typed by the manifest.
+   download; the worker returns them typed by the manifest. Beside the manifest it answers its
+   own viewer files under `/__ac/viewer/`, read from its own origin; every tab showing the
+   revision answers them, since the worker asks whichever tab's port it holds.
    A navigation to a path that is not in the manifest returns the entry, so a single-page app
    with history routing works; any other missing path is a 404. The worker passes a `Range`
    header through, and the console answers it with a 206, taking the size from the manifest
@@ -346,8 +352,10 @@ browser, and download stays available. The shim tells the console when it has no
 `navigator.serviceWorker` or registration fails, as where a browser or a policy turns service
 workers off.
 
-Pages may make outbound requests (D20); no CSP limits what a page loads, and `frame-ancestors`
-is the only policy the worker adds. With the console and share pages refusing foreign
+Pages may make outbound requests (D20); no CSP limits what a revision's own page loads, and
+`frame-ancestors` is the only policy the worker adds to it. A viewer file is the exception: every
+response under `/__ac/viewer/` carries a policy that admits only its own origin
+([artifact-file-preview.md](artifact-file-preview.md) §7.3). With the console and share pages refusing foreign
 framing, what that leaves open is limited to the artifact and its viewer:
 
 | Risk                 | Description                                                                                                                                                |
@@ -733,14 +741,14 @@ of scope.
 The entry file's type decides how a revision opens. The first version uses only the
 browser and components the console already has:
 
-| Entry                                      | Opens as                     | With                                            |
-| ------------------------------------------ | ---------------------------- | ----------------------------------------------- |
-| HTML (single or multi-file)                | A running page               | The content domain (§5.5)                       |
-| Markdown                                   | A rendered document          | The console's existing Markdown component       |
-| Image, SVG                                 | An image                     | `<img>` (SVG loaded as an image runs no script) |
-| PDF                                        | An embedded document         | The browser's PDF viewer                        |
-| Code, plain text, JSON, CSV                | Highlighted source           | The console's existing highlighter              |
-| Anything else (DOCX, PPTX, XLSX, archives) | Name and size, with download | Nothing                                         |
+| Entry                                      | Opens as                     | With                                                                                       |
+| ------------------------------------------ | ---------------------------- | ------------------------------------------------------------------------------------------ |
+| HTML (single or multi-file)                | A running page               | The content domain (§5.5)                                                                  |
+| Markdown                                   | A rendered document          | The console's existing Markdown component                                                  |
+| Image, SVG                                 | An image                     | `<img>` (SVG loaded as an image runs no script)                                            |
+| PDF                                        | An embedded document         | The browser's PDF viewer on a desktop that has one; pdf.js on the content domain elsewhere |
+| Code, plain text, JSON, CSV                | Highlighted source           | The console's existing highlighter                                                         |
+| Anything else (DOCX, PPTX, XLSX, archives) | Name and size, with download | Nothing                                                                                    |
 
 - **Office documents get no viewer of their own.** A multi-file revision can carry an entry
   and companion files: the agent sets a PDF as the entry and includes the DOCX original in
@@ -749,8 +757,8 @@ browser and components the console already has:
 - **Local images a Markdown entry references** are loaded from the revision's files and shown
   from `blob:` URLs (`data:` for SVG).
 - **Mobile** is mobile web reading: full-screen view and download. Some mobile browsers do
-  not embed PDFs; the first version accepts that, and PDF.js can replace the native viewer
-  later.
+  not embed PDFs, so the phone layout, and any browser without a PDF viewer, opens a PDF with
+  pdf.js ([artifact-file-preview.md](artifact-file-preview.md) §4.1).
 
 ## 10. Retention and limits
 
@@ -1013,7 +1021,11 @@ got the artifact from the console's worker in Chromium and Firefox until the wor
 
 Both modes end with the hostile-artifact checks H1–H11: revision 1 carries a site that tries every
 escape §5.5 withholds, and each attempt must fail. In `--web` mode the port checks (H8, H9, H11) test
-the viewer's port server, and H7 requires web's console to refuse framing.
+the viewer's port server, and H7 requires web's console to refuse framing. The viewer checks
+V1–V6 follow: the PDF viewer draws every page on the revision origin, a viewer page and its
+worker script carry the viewer policy and reach no other origin, a viewer address in its own tab
+is a 404, no revision file stands in for a viewer file, a revision's own page cannot report a
+viewer state, and an unreadable file reports failed.
 `.oss-scanner/threat_model.md` lists the checks with the invariants they attack.
 
 These are Playwright 1.65.1's builds. Playwright turns Chromium's storage partitioning off

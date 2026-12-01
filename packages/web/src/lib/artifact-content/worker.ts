@@ -1,9 +1,13 @@
 // The content-domain service worker (artifacts.md §5.5), keeping no bytes; each function is shipped via `toString()`, so it uses only its parameters and browser globals.
-import type { ContentReply, ContentRequest } from './protocol'
+import { VIEWER_POLICY, VIEWER_PREFIX, type ContentReply, type ContentRequest } from './protocol'
 
 export interface WorkerConfig {
   /** `frame-ancestors 'self' <console origin>`, added to every navigation response the worker builds. */
   ancestors: string
+  /** The path prefix of the console's viewer files: asked of the port, not left to the network. */
+  viewerPrefix: string
+  /** The policy every response under `viewerPrefix` carries, so a viewer page and its workers load only their own origin. */
+  viewerPolicy: string
   /** How long a port has to acknowledge or answer a request before it counts as dead. */
   replyMs: number
   /** How long an acknowledged request may take, since the console may be fetching a whole file. */
@@ -65,13 +69,15 @@ export interface WorkerScope {
 
 export type FetchRoute = 'network' | 'navigate' | 'subresource'
 
-/** Which requests the worker answers: same-origin reads outside `/__ac/`, never a top-level navigation. */
+/** Which requests the worker answers: same-origin reads outside `/__ac/` or under the viewer prefix, never a top-level navigation. */
 export function fetchRoute(
   request: { url: string; method: string; mode: string; destination: string },
-  origin: string
+  origin: string,
+  viewerPrefix: string
 ): FetchRoute {
   const url = new URL(request.url)
-  if (url.origin !== origin || url.pathname.startsWith('/__ac/')) return 'network'
+  if (url.origin !== origin) return 'network'
+  if (url.pathname.startsWith('/__ac/') && !url.pathname.startsWith(viewerPrefix)) return 'network'
   if (request.method !== 'GET' && request.method !== 'HEAD') return 'network'
   if (request.mode !== 'navigate') return 'subresource'
   return request.destination === 'iframe' || request.destination === 'frame' ? 'navigate' : 'network'
@@ -110,18 +116,27 @@ export function readReply(data: unknown): { id: number; ack: true } | ContentRep
   return { id: d.id, status, type, body, start: s, end: e, size: n }
 }
 
+/** The policy a response carries: the viewer's on every viewer file, the frame rule alone on a revision's own navigations. */
+export function responsePolicy(
+  pathname: string,
+  navigate: boolean,
+  config: Pick<WorkerConfig, 'ancestors' | 'viewerPrefix' | 'viewerPolicy'>
+): string | undefined {
+  if (pathname.startsWith(config.viewerPrefix)) return `${config.viewerPolicy}; ${config.ancestors}`
+  return navigate ? config.ancestors : undefined
+}
+
 /** Status, headers and body of the response the worker builds from a reply; null-body statuses drop the body. */
 export function responseParts(
   reply: ContentReply,
-  navigate: boolean,
-  ancestors: string
+  policy: string | undefined
 ): { status: number; headers: Record<string, string>; body: ArrayBuffer | null } {
   const headers: Record<string, string> = {
     'Content-Type': reply.type,
     'Accept-Ranges': 'bytes',
     'X-Content-Type-Options': 'nosniff'
   }
-  if (navigate) headers['Content-Security-Policy'] = ancestors
+  if (policy !== undefined) headers['Content-Security-Policy'] = policy
   if (reply.status === 206 && 'start' in reply)
     headers['Content-Range'] = `bytes ${reply.start}-${reply.end}/${reply.size}`
   const empty = reply.status === 204 || reply.status === 205 || reply.status === 304
@@ -133,6 +148,7 @@ export interface WorkerLib {
   servesClient: typeof servesClient
   isShimClient: typeof isShimClient
   readReply: typeof readReply
+  responsePolicy: typeof responsePolicy
   responseParts: typeof responseParts
 }
 
@@ -221,19 +237,20 @@ export function workerMain(scope: WorkerScope, config: WorkerConfig, lib: Worker
   }
 
   async function answer(event: FetchEventLike, navigate: boolean): Promise<unknown> {
+    const url = new URL(event.request.url)
+    const policy = lib.responsePolicy(url.pathname, navigate, config)
     const plain = (status: number) => {
       const headers: Record<string, string> = { 'Content-Type': 'text/plain; charset=utf-8' }
-      if (navigate) headers['Content-Security-Policy'] = config.ancestors
+      if (policy !== undefined) headers['Content-Security-Policy'] = policy
       return new scope.Response(status === 404 ? 'Not found' : 'The console did not answer', { status, headers })
     }
     if (!navigate) {
       const client = event.clientId ? await scope.clients.get(event.clientId) : undefined
       if (!lib.servesClient(client)) return plain(404)
     }
-    const url = new URL(event.request.url)
     const reply = await request({ path: url.pathname, navigate, range: event.request.headers.get('range') })
     if (!reply) return plain(504)
-    const parts = lib.responseParts(reply, navigate, config.ancestors)
+    const parts = lib.responseParts(reply, policy)
     try {
       return new scope.Response(parts.body, { status: parts.status, headers: parts.headers })
     } catch {
@@ -242,7 +259,7 @@ export function workerMain(scope: WorkerScope, config: WorkerConfig, lib: Worker
   }
 
   scope.addEventListener('fetch', (event) => {
-    const route = lib.fetchRoute(event.request, origin)
+    const route = lib.fetchRoute(event.request, origin, config.viewerPrefix)
     if (route === 'network') return
     event.respondWith(answer(event, route === 'navigate'))
   })
@@ -250,11 +267,16 @@ export function workerMain(scope: WorkerScope, config: WorkerConfig, lib: Worker
   return { ports }
 }
 
-const LIB: WorkerLib = { fetchRoute, servesClient, isShimClient, readReply, responseParts }
+const LIB: WorkerLib = { fetchRoute, servesClient, isShimClient, readReply, responsePolicy, responseParts }
 
 /** The worker script with the console origin embedded. */
 export function workerScript(consoleOrigin: string): string {
-  const config: WorkerConfig = { ancestors: `frame-ancestors 'self' ${consoleOrigin}`, ...WORKER_CONFIG }
+  const config: WorkerConfig = {
+    ancestors: `frame-ancestors 'self' ${consoleOrigin}`,
+    viewerPrefix: VIEWER_PREFIX,
+    viewerPolicy: VIEWER_POLICY,
+    ...WORKER_CONFIG
+  }
   const lib = Object.entries(LIB)
     .map(([name, fn]) => `${JSON.stringify(name)}: ${fn.toString()}`)
     .join(',\n')

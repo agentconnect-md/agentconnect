@@ -9,6 +9,8 @@ import { Spinner } from '@/components/marks'
 import { formatFileSize } from '@/components/console/FileBrowser'
 import { escapeHtml, highlight, linkifyHtml, loadHljs } from '@/lib/highlight'
 import { fetchArtifactFile, memberFileUrl, type ArtifactFileUrl } from '@/lib/artifact-download'
+import { browserShowsPdf, onPhoneLayout, pdfOpensInBrowserViewer, PREVIEW_MAX_BYTES } from '@/lib/artifact-preview'
+import { ArtifactPreview } from './ArtifactPreview'
 import { ArtifactSite, SrcdocPage } from './ArtifactSite'
 import {
   artifactFileName,
@@ -158,7 +160,11 @@ export function ArtifactBody({
   const entry = revision.manifest.files.find((file) => file.path === revision.manifest.entry)
   const kind = entry ? artifactKind(entry.mediaType, entry.path) : 'other'
   const site = kind === 'page' && contentDomain !== undefined
-  const loaded = useEntryBlob(files, kind === 'other' || site ? undefined : entry)
+  // Read once at mount, so a rotated phone or a resized window never swaps one viewer for the other under the reader.
+  const [phone] = useState(() => onPhoneLayout())
+  // PDF keeps the browser's viewer on a desktop that has one and opens in pdf.js everywhere else (artifact-file-preview.md F6).
+  const framedPdf = kind === 'pdf' && contentDomain !== undefined && !pdfOpensInBrowserViewer(phone, browserShowsPdf())
+  const loaded = useEntryBlob(files, kind === 'other' || site || framedPdf ? undefined : entry)
 
   if (kind === 'other' || !entry)
     return (
@@ -184,6 +190,42 @@ export function ArtifactBody({
         fileUrl={files}
       />
     )
+  if (framedPdf) {
+    if (entry.bytes > PREVIEW_MAX_BYTES.pdf)
+      return (
+        <ArtifactBodyNotice icon="book-open" tone="muted">
+          <span className="font-medium text-(--text-primary)">{artifactFileName(entry.path)}</span>
+          <span className="text-(--text-tertiary)">
+            {formatFileSize(entry.bytes)} · {t('previewTooLarge', { limit: formatFileSize(PREVIEW_MAX_BYTES.pdf) })}
+          </span>
+          {download}
+        </ArtifactBodyNotice>
+      )
+    return (
+      <ArtifactPreview
+        key={`${artifactId}:${revision.number}`}
+        artifactId={artifactId}
+        revision={revision}
+        title={title}
+        domain={contentDomain}
+        kind="pdf"
+        fileUrl={files}
+        fallback={
+          browserShowsPdf() ? (
+            <ArtifactPdfFile fileUrl={files} entry={entry} title={title} download={download} />
+          ) : (
+            <ArtifactBodyNotice icon="book-open" tone="muted">
+              <span className="font-medium text-(--text-primary)">{artifactFileName(entry.path)}</span>
+              <span className="text-(--text-tertiary)">
+                {formatFileSize(entry.bytes)} · {t('previewFailed')}
+              </span>
+              {download}
+            </ArtifactBodyNotice>
+          )
+        }
+      />
+    )
+  }
   if (loaded.status === 'loading')
     return (
       <div className="flex flex-1 items-center justify-center py-12" aria-busy="true">
@@ -233,6 +275,35 @@ function ArtifactPdf({ blob, title, download }: { blob: Blob; title: string; dow
       </ArtifactBodyNotice>
     </object>
   )
+}
+
+/** The browser's viewer for an entry whose bytes are not fetched yet: what pdf.js falls back to where the browser has one. */
+function ArtifactPdfFile({
+  fileUrl,
+  entry,
+  title,
+  download
+}: {
+  fileUrl: ArtifactFileUrl
+  entry: ArtifactManifestFile
+  title: string
+  download: ReactNode
+}) {
+  const t = useTranslations('Artifacts.viewer')
+  const loaded = useEntryBlob(fileUrl, entry)
+  if (loaded.status === 'loading')
+    return (
+      <div className="flex flex-1 items-center justify-center py-12" aria-busy="true">
+        <Spinner size={30} />
+      </div>
+    )
+  if (loaded.status === 'failed')
+    return (
+      <ArtifactBodyNotice icon="triangle-exclamation-point" tone="error">
+        {t('loadFailed')}
+      </ArtifactBodyNotice>
+    )
+  return <ArtifactPdf blob={loaded.blob} title={title} download={download} />
 }
 
 function ArtifactSource({ blob, name }: { blob: Blob; name: string }) {

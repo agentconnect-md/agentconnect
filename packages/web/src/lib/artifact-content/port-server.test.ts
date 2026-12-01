@@ -28,7 +28,20 @@ const FILES: PortServerFile[] = Object.entries(SITE).map(([path, [mediaType, bod
   bytes: body.byteLength
 }))
 
-function serve(options: { entry?: string; cacheBytes?: number; fail?: string } = {}) {
+const VIEWER_FILES = new Map([
+  ['b1/index.html', 'text/html'],
+  ['b1/pdfjs/pdf.worker.min.mjs', 'text/javascript'],
+  ['b1/pdfjs/cmaps/H.bcmap', 'application/octet-stream']
+])
+
+function serve(
+  options: { entry?: string; cacheBytes?: number; fail?: string; viewer?: boolean; viewerFails?: boolean } = {}
+) {
+  const readViewer = vi.fn(async (path: string) => {
+    if (options.viewerFails) throw new Error('offline')
+    const mediaType = VIEWER_FILES.get(path)
+    return mediaType === undefined ? null : { mediaType, bytes: enc(`viewer:${path}`) }
+  })
   const load = vi.fn(async (file: PortServerFile) => {
     if (file.path === options.fail) throw new Error('403')
     return SITE[file.path]![1].slice(0)
@@ -37,6 +50,7 @@ function serve(options: { entry?: string; cacheBytes?: number; fail?: string } =
     files: FILES,
     entry: options.entry ?? 'index.html',
     load,
+    ...(options.viewer ? { viewer: { read: readViewer } } : {}),
     ...(options.cacheBytes === undefined ? {} : { cacheBytes: options.cacheBytes })
   })
   const ask = async (path: string, { navigate = false, range = null as string | null } = {}) => {
@@ -45,7 +59,7 @@ function serve(options: { entry?: string; cacheBytes?: number; fail?: string } =
     const reply = posts.find((m): m is ContentReply => !('ack' in m))!
     return { posts, reply, acked: posts.some((m) => 'ack' in m) }
   }
-  return { server, load, ask }
+  return { server, load, readViewer, ask }
 }
 
 describe('readContentRequest', () => {
@@ -137,6 +151,57 @@ describe('createPortServer', () => {
       expect(acked).toBe(false)
     }
     expect(load).not.toHaveBeenCalled()
+  })
+
+  it("answers a viewer file from the console's table, typed by it, never from the manifest", async () => {
+    const { ask, load, readViewer } = serve({ viewer: true })
+    const page = await ask('/__ac/viewer/b1/index.html', { navigate: true })
+    expect(page.reply).toMatchObject({ status: 200, type: 'text/html; charset=utf-8' })
+    expect(dec(page.reply.body)).toBe('viewer:b1/index.html')
+    expect(page.acked).toBe(true)
+    const worker = await ask('/__ac/viewer/b1/pdfjs/pdf.worker.min.mjs')
+    expect(worker.reply.type).toBe('text/javascript; charset=utf-8')
+    expect((await ask('/__ac/viewer/b1/pdfjs/cmaps/H.bcmap')).reply.type).toBe('application/octet-stream')
+    expect(readViewer.mock.calls.map((call) => call[0])).toEqual([
+      'b1/index.html',
+      'b1/pdfjs/pdf.worker.min.mjs',
+      'b1/pdfjs/cmaps/H.bcmap'
+    ])
+    expect(load).not.toHaveBeenCalled()
+  })
+
+  it('answers a viewer path the console does not ship 404, with no fallback to the entry', async () => {
+    const { ask, load, readViewer } = serve({ viewer: true })
+    for (const path of ['/__ac/viewer/b1/missing.js', '/__ac/viewer/b2/index.html'])
+      expect((await ask(path, { navigate: true })).reply.status).toBe(404)
+    expect(readViewer).toHaveBeenCalledTimes(2)
+    expect(load).not.toHaveBeenCalled()
+  })
+
+  it('never asks the console for a viewer path that is not plain segments', async () => {
+    const { ask, load, readViewer } = serve({ viewer: true })
+    for (const path of [
+      '/__ac/viewer/b1/../../index.html',
+      '/__ac/viewer/b1/./index.html',
+      '/__ac/viewer/b1//index.html',
+      '/__ac/viewer/b1/index.html%00',
+      '/__ac/viewer/b1/a%2Fb.js',
+      '/__ac/viewer/'
+    ])
+      expect((await ask(path, { navigate: true })).reply.status).toBe(404)
+    expect(readViewer).not.toHaveBeenCalled()
+    expect(load).not.toHaveBeenCalled()
+  })
+
+  it("answers no viewer path without the console's viewer files", async () => {
+    const { ask, load } = serve()
+    expect((await ask('/__ac/viewer/b1/index.html', { navigate: true })).reply.status).toBe(404)
+    expect(load).not.toHaveBeenCalled()
+  })
+
+  it('answers 502 when a viewer file cannot be read', async () => {
+    const { ask } = serve({ viewer: true, viewerFails: true })
+    expect((await ask('/__ac/viewer/b1/index.html', { navigate: true })).reply.status).toBe(502)
   })
 
   it('acknowledges a request it must fetch, and not one the cache answers', async () => {

@@ -1,11 +1,12 @@
 import { runInNewContext } from 'node:vm'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { ContentRequest } from './protocol'
+import { VIEWER_POLICY, VIEWER_PREFIX, type ContentRequest } from './protocol'
 import {
   fetchRoute,
   isShimClient,
   readReply,
   responseParts,
+  responsePolicy,
   servesClient,
   WORKER_CONFIG,
   workerMain,
@@ -18,7 +19,8 @@ import {
 const ORIGIN = 'https://a0123456789abcdef0123456789abcdefr1.example-usercontent.net'
 const CONSOLE = 'https://console.example.test'
 const ANCESTORS = `frame-ancestors 'self' ${CONSOLE}`
-const LIB = { fetchRoute, servesClient, isShimClient, readReply, responseParts }
+const VIEWER = { ancestors: ANCESTORS, viewerPrefix: VIEWER_PREFIX, viewerPolicy: VIEWER_POLICY }
+const LIB = { fetchRoute, servesClient, isShimClient, readReply, responsePolicy, responseParts }
 
 const client = (id: string, path: string, frameType: string, type = 'window'): ClientLike => ({
   id,
@@ -30,7 +32,11 @@ const client = (id: string, path: string, frameType: string, type = 'window'): C
 
 describe('fetchRoute', () => {
   const route = (path: string, mode = 'no-cors', destination = 'script', method = 'GET') =>
-    fetchRoute({ url: path.startsWith('http') ? path : `${ORIGIN}${path}`, method, mode, destination }, ORIGIN)
+    fetchRoute(
+      { url: path.startsWith('http') ? path : `${ORIGIN}${path}`, method, mode, destination },
+      ORIGIN,
+      VIEWER_PREFIX
+    )
 
   it('answers iframe navigations and same-origin reads', () => {
     expect(route('/about.html', 'navigate', 'iframe')).toBe('navigate')
@@ -47,6 +53,14 @@ describe('fetchRoute', () => {
     expect(route('/__ac/sw.js')).toBe('network')
     expect(route('https://cdn.example.test/lib.js')).toBe('network')
     expect(route('/api', 'cors', '', 'POST')).toBe('network')
+  })
+
+  it("answers the console's viewer files, the one part of /__ac/ it asks the port for", () => {
+    expect(route('/__ac/viewer/b1/index.html', 'navigate', 'iframe')).toBe('navigate')
+    expect(route('/__ac/viewer/b1/main.js', 'cors', 'script')).toBe('subresource')
+    expect(route('/__ac/viewer/b1/pdfjs/pdf.worker.min.mjs', 'same-origin', 'worker')).toBe('subresource')
+    expect(route('/__ac/viewer/b1/index.html', 'navigate', 'document')).toBe('network')
+    expect(route('/__ac/viewerx/index.html', 'navigate', 'iframe')).toBe('network')
   })
 })
 
@@ -106,7 +120,7 @@ describe('responseParts', () => {
   const body = new ArrayBuffer(4)
 
   it('types the response by the reply and frames navigations only under the console', () => {
-    expect(responseParts({ id: 1, status: 200, type: 'text/html', body }, true, ANCESTORS)).toEqual({
+    expect(responseParts({ id: 1, status: 200, type: 'text/html', body }, ANCESTORS)).toEqual({
       status: 200,
       body,
       headers: {
@@ -116,15 +130,27 @@ describe('responseParts', () => {
         'Content-Security-Policy': ANCESTORS
       }
     })
-    expect(responseParts({ id: 1, status: 200, type: 'text/css', body }, false, ANCESTORS).headers).not.toHaveProperty(
+    expect(responseParts({ id: 1, status: 200, type: 'text/css', body }, undefined).headers).not.toHaveProperty(
       'Content-Security-Policy'
     )
   })
 
+  it("gives a revision's navigations the frame rule and every viewer file the viewer policy", () => {
+    expect(responsePolicy('/index.html', true, VIEWER)).toBe(ANCESTORS)
+    expect(responsePolicy('/app.js', false, VIEWER)).toBeUndefined()
+    const viewer = `${VIEWER_POLICY}; ${ANCESTORS}`
+    expect(responsePolicy('/__ac/viewer/b1/index.html', true, VIEWER)).toBe(viewer)
+    // A worker takes its policy from its own script's response, so scripts carry it too.
+    expect(responsePolicy('/__ac/viewer/b1/pdfjs/pdf.worker.min.mjs', false, VIEWER)).toBe(viewer)
+    expect(VIEWER_POLICY).toContain("default-src 'none'")
+    expect(VIEWER_POLICY).toContain("connect-src 'self'")
+    expect(VIEWER_POLICY).not.toMatch(/https?:|\*/)
+  })
+
   it('adds Content-Range to a 206 and drops the body of a null-body status', () => {
-    const part = responseParts({ id: 1, status: 206, type: 'audio/wav', body, start: 4, end: 7, size: 8 }, false, '')
+    const part = responseParts({ id: 1, status: 206, type: 'audio/wav', body, start: 4, end: 7, size: 8 }, undefined)
     expect(part.headers['Content-Range']).toBe('bytes 4-7/8')
-    expect(responseParts({ id: 1, status: 304, type: 'text/html', body }, false, '').body).toBeNull()
+    expect(responseParts({ id: 1, status: 304, type: 'text/html', body }, undefined).body).toBeNull()
   })
 })
 
@@ -203,7 +229,7 @@ function harness() {
     })
     return responded as Promise<Response> | undefined
   }
-  const state = workerMain(scope, { ancestors: ANCESTORS, ...WORKER_CONFIG }, LIB)
+  const state = workerMain(scope, { ...VIEWER, ...WORKER_CONFIG }, LIB)
   return { state, windows, requests, console, addShim, deliver, newPort, fetch, listeners }
 }
 
@@ -238,6 +264,27 @@ describe('workerMain', () => {
     const h = harness()
     expect(h.fetch('/index.html', { mode: 'navigate', destination: 'document' })).toBeUndefined()
     expect(h.fetch('/__ac/shim', { mode: 'navigate', destination: 'iframe' })).toBeUndefined()
+    expect(h.fetch('/__ac/viewer/b1/index.html', { mode: 'navigate', destination: 'document' })).toBeUndefined()
+  })
+
+  it('answers a viewer page and its scripts from the console, each under the viewer policy', async () => {
+    const h = harness()
+    h.windows.set('page', client('page', '/__ac/viewer/b1/index.html', 'nested'))
+    h.deliver(h.addShim('shim'), h.newPort())
+    const page = await h.fetch('/__ac/viewer/b1/index.html', { mode: 'navigate', destination: 'iframe' })!
+    expect(h.requests[0]).toEqual({ id: 1, path: '/__ac/viewer/b1/index.html', navigate: true, range: null })
+    expect(page.headers.get('content-security-policy')).toBe(`${VIEWER_POLICY}; ${ANCESTORS}`)
+    const script = await h.fetch('/__ac/viewer/b1/pdfjs/pdf.worker.min.mjs', {
+      clientId: 'page',
+      destination: 'worker'
+    })!
+    expect(script.headers.get('content-security-policy')).toBe(`${VIEWER_POLICY}; ${ANCESTORS}`)
+    expect(h.requests[1]).toMatchObject({ path: '/__ac/viewer/b1/pdfjs/pdf.worker.min.mjs', navigate: false })
+    // A client the worker does not serve is refused under the same policy, without asking the console.
+    const refused = await h.fetch('/__ac/viewer/b1/main.js')!
+    expect(refused.status).toBe(404)
+    expect(refused.headers.get('content-security-policy')).toBe(`${VIEWER_POLICY}; ${ANCESTORS}`)
+    expect(h.requests).toHaveLength(2)
   })
 
   it('answers subresources for nested clients only, passing Range through', async () => {

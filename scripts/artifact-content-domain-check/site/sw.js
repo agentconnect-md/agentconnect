@@ -1,6 +1,9 @@
 // Answers the nested frame's requests by asking the console over a port; keeps no bytes.
 // Pages render only inside the console's frame, whether or not the browser partitions workers.
 const ANCESTORS = __ANCESTORS__
+// The console's viewer files: the one part of /__ac/ asked of the port, each answered under the viewer policy.
+const VIEWER = '/__ac/viewer/'
+const VIEWER_POLICY = __VIEWER_POLICY__
 const INSTANCE = Math.random().toString(36).slice(2, 10)
 const ports = new Map() // shim client id -> MessagePort
 const replies = new Map() // request id -> resolve
@@ -58,7 +61,8 @@ function ask(port, msg) {
 self.addEventListener('fetch', (e) => {
   const req = e.request
   const url = new URL(req.url)
-  if (url.origin !== location.origin || url.pathname.startsWith('/__ac/')) return
+  if (url.origin !== location.origin) return
+  if (url.pathname.startsWith('/__ac/') && !url.pathname.startsWith(VIEWER)) return
   // Top-level navigations are never answered: an address opened in its own tab gets the server's 404.
   if (req.mode === 'navigate' && req.destination !== 'iframe' && req.destination !== 'frame') return
   if (req.mode === 'navigate')
@@ -90,7 +94,9 @@ async function handle(e, url) {
   }
   if (!res) return fetch(req)
   const headers = { 'Content-Type': res.type, 'X-AC-SW': INSTANCE, 'Accept-Ranges': 'bytes' }
-  if (req.mode === 'navigate' && ANCESTORS) headers['Content-Security-Policy'] = ANCESTORS
+  if (url.pathname.startsWith(VIEWER))
+    headers['Content-Security-Policy'] = ANCESTORS ? `${VIEWER_POLICY}; ${ANCESTORS}` : VIEWER_POLICY
+  else if (req.mode === 'navigate' && ANCESTORS) headers['Content-Security-Policy'] = ANCESTORS
   if (res.status === 206) headers['Content-Range'] = `bytes ${res.start}-${res.end}/${res.size}`
   return new Response(res.body, { status: res.status, headers })
 }

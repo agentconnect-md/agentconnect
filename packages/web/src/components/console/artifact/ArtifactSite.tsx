@@ -9,7 +9,9 @@ import { ARTIFACT_FRAME_SANDBOX } from '@/lib/mcp-app-frame'
 import { fetchArtifactFile, type ArtifactFileUrl } from '@/lib/artifact-download'
 import { artifactContentOrigin, SHIM_PATH } from '@/lib/artifact-content/protocol'
 import { createPortServer, entryPagePath, servedPath } from '@/lib/artifact-content/port-server'
-import { createPathSync, readShimMessage, readViewerPath, SHIM_READY_MS } from '@/lib/artifact-content/viewer-path'
+import { createPathSync, readViewerPath } from '@/lib/artifact-content/viewer-path'
+import { consoleViewer } from '@/lib/artifact-preview'
+import { useShimFrame } from './shim-frame'
 import type { ArtifactRevisionDto } from '@/lib/artifact'
 
 /** The content-domain frame's sandbox: same-origin so the shim can register its worker; no top navigation, popups or forms. */
@@ -56,62 +58,50 @@ export function ArtifactSite({
   const { entry, files } = revision.manifest
   const origin = artifactContentOrigin(artifactId, number, domain)
   const entryPath = entryPagePath(entry)
-  // The entry's own file path names the same page, so either one drops the viewer's path param.
   const entryFile = servedPath(entry)
   const server = useMemo(
     () =>
       createPortServer({
         files,
         entry,
+        // Another tab may show a viewer on this origin, and the worker asks whichever tab's port it holds.
+        viewer: consoleViewer(),
         load: async (file) => (await fetchArtifactFile(fileUrl, file)).arrayBuffer()
       }),
     [fileUrl, entry, files]
   )
   useEffect(() => () => server.close(), [server])
 
-  const frame = useRef<HTMLIFrameElement | null>(null)
-  const [ready, setReady] = useState(false)
   const [fallback, setFallback] = useState(false)
   const [opened] = useState(() => readViewerPath(path) ?? entryPath)
   const onPathRef = useRef(onPath)
   useEffect(() => {
     onPathRef.current = onPath
   })
-
+  // The entry's own file path names the same page, so either one drops the viewer's path param.
+  const pageParam = (page: string) => (page === entryPath || page === entryFile ? null : page)
+  const current = useRef(opened)
+  const [sync] = useState(() => createPathSync((next) => onPathRef.current?.(next), pageParam(opened)))
+  // A site that fell back shows one page as `srcdoc`, so no path is written after that.
   useEffect(() => {
-    if (fallback) return
-    let current = opened
-    const sync = createPathSync(
-      (next) => onPathRef.current?.(next),
-      opened === entryPath || opened === entryFile ? null : opened
-    )
-    const timer = window.setTimeout(() => setFallback(true), SHIM_READY_MS)
-    const send = (message: { t: 'port'; entry?: string }) =>
-      frame.current?.contentWindow?.postMessage(message, origin, [server.port()])
-    const listener = (event: MessageEvent) => {
-      if (!frame.current || event.source !== frame.current.contentWindow || event.origin !== origin) return
-      const message = readShimMessage(event.data)
-      if (!message) return
-      if (message.t === 'ready') {
-        window.clearTimeout(timer)
-        setReady(true)
-        send({ t: 'port', entry: current })
-      } else if (message.t === 'need-port') send({ t: 'port' })
-      else if (message.t === 'unsupported') setFallback(true)
-      else {
-        const next = readViewerPath(message.path)
-        if (next === null) return
-        current = next
-        sync.push(next === entryPath || next === entryFile ? null : next)
-      }
+    if (fallback) sync.cancel()
+    return () => sync.cancel()
+  }, [sync, fallback])
+  const { frame, ready } = useShimFrame({
+    origin,
+    server,
+    disabled: fallback,
+    entry: () => current.current,
+    onTimeout: () => setFallback(true),
+    onMessage: (message) => {
+      if (message.t === 'unsupported') return setFallback(true)
+      if (message.t !== 'path') return
+      const next = readViewerPath(message.path)
+      if (next === null) return
+      current.current = next
+      sync.push(pageParam(next))
     }
-    window.addEventListener('message', listener)
-    return () => {
-      window.removeEventListener('message', listener)
-      window.clearTimeout(timer)
-      sync.cancel()
-    }
-  }, [fallback, origin, server, opened, entryPath, entryFile])
+  })
 
   if (fallback)
     return <SiteFallback server={server} entry={entry} title={title} download={download} notice={t('siteFallback')} />
