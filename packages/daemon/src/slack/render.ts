@@ -186,8 +186,22 @@ const STREAM_PLAN_FAILED = 'Failed'
 const FAILED_PREFIX = '(failed) '
 
 export function clampTo(s: string, max: number): string {
+  if (max <= 0) return ''
   const t = s.trim()
-  return t.length > max ? `${t.slice(0, max - 1)}…` : t
+  if (t.length <= max) return t
+  if (max === 1) return '…'
+  let cut = max - 1
+  if (
+    cut > 0 &&
+    cut < t.length &&
+    t.charCodeAt(cut - 1) >= 0xd800 &&
+    t.charCodeAt(cut - 1) <= 0xdbff &&
+    t.charCodeAt(cut) >= 0xdc00 &&
+    t.charCodeAt(cut) <= 0xdfff
+  ) {
+    cut -= 1
+  }
+  return `${t.slice(0, cut)}…`
 }
 
 /** Drop paired bold markers, keeping every other kind of markdown. Card bodies parse markdown,
@@ -561,20 +575,44 @@ function permCommandBlocks(params: RequestPermissionRequest): unknown[] {
   return [{ type: 'section', text: agentMrkdwn(`\`\`\`\n${body}\n\`\`\``) }]
 }
 
-/** Slack button color for a permission option: green for allow, red for reject, default
- *  (gray) for anything else the runtime might send. */
+/** Option labels longer than this move into numbered body lines above compact numbered buttons. */
+export const SLACK_PERMISSION_BUTTON_LABEL_CAP = 40
+
+/** Button color: green only for a one-time allow, red for reject, gray for always-allow and anything else. */
 function permOptionStyle(kind: string): 'primary' | 'danger' | undefined {
-  if (kind === 'allow_once' || kind === 'allow_always') return 'primary'
+  if (kind === 'allow_once') return 'primary'
   if (kind === 'reject_once' || kind === 'reject_always') return 'danger'
   return undefined
 }
 
-/** How many option buttons one permission card offers. Slack allows 25 elements in one `actions`
- *  block and wraps them across lines, and this card puts nothing else in that block — so the cap
- *  is the block's own, not a row's. The 5 this used to slice to was neither. */
-export const SLACK_PERMISSION_MAX_OPTIONS = 25
+/** Defuse an agent-authored option label for one mrkdwn line, keeping balanced inline code and every space the rule holds. */
+function formatSlackPermOption(raw: string): string {
+  const collapsed = raw.trim().replace(/[\r\n]+/g, ' ')
+  const backticks = (collapsed.match(/`/g) ?? []).length
+  // An unbalanced backtick inside one option would capture subsequent lines/options in Slack mrkdwn.
+  const balanced = backticks % 2 === 1 ? collapsed.replace(/`/g, "'") : collapsed
+  const defuseSegment = (text: string): string =>
+    escapeSlackMrkdwn(text)
+      .replace(/`/g, "'")
+      .replace(/(^|\s)((?:https?:\/\/|www\.)\S+)(?=\s|$)/gi, '$1`$2`')
+  let out = ''
+  let last = 0
+  for (const m of balanced.matchAll(/`([^`\n]+)`/g)) {
+    const idx = m.index ?? 0
+    if (idx > last) out += defuseSegment(balanced.slice(last, idx))
+    out += `\`${escapeSlackMrkdwn(m[1]!)}\``
+    last = idx + m[0].length
+  }
+  if (last < balanced.length) out += defuseSegment(balanced.slice(last))
+  return out
+}
 
-/** The permission card: label, command, one `<requestId>|<optionId>` button per option; null when not every option fits, never a partial menu (#1811). */
+/** Option buttons one card offers: an `actions` block's own 25-element cap, since the card puts nothing else in it. */
+export const SLACK_PERMISSION_MAX_OPTIONS = 25
+/** Sections the full option list may span before the card returns null instead. */
+const SLACK_PERMISSION_MAX_SECTIONS = 10
+
+/** The permission card: label, command, long options listed whole, one `<requestId>|<optionId>` button each; null when not every option fits whole, never a partial menu (#1811). */
 export function buildPermissionCard(
   requestId: string,
   params: RequestPermissionRequest,
@@ -582,12 +620,36 @@ export function buildPermissionCard(
 ): unknown[] | null {
   if (!params.options.length || params.options.length > SLACK_PERMISSION_MAX_OPTIONS) return null
   const header = `:lock: *Permission requested* — ${escapeSlackMrkdwn(permToolLabel(params))}`
+  if (header.length > SLACK_SECTION_TEXT_CAP) return null
+  const collapsed = params.options.map((o, i) => o.name.replace(/\s+/g, ' ').trim() || `Option ${i + 1}`)
+  const hasLongOption = collapsed.some((label) => label.length > SLACK_PERMISSION_BUTTON_LABEL_CAP)
+
+  const sections: string[] = []
+  if (hasLongOption) {
+    let current = ''
+    for (const [i, o] of params.options.entries()) {
+      const line = `${i + 1}. ${formatSlackPermOption(o.name.trim() ? o.name : collapsed[i]!)}`
+      if (line.length > SLACK_SECTION_TEXT_CAP) return null
+      if (current && current.length + 1 + line.length > SLACK_SECTION_TEXT_CAP) {
+        sections.push(current)
+        current = line
+      } else {
+        current = current ? `${current}\n${line}` : line
+      }
+    }
+    sections.push(current)
+    if (sections.length > SLACK_PERMISSION_MAX_SECTIONS) return null
+  }
+
   const buttons = params.options.map((o, i) => {
     const style = permOptionStyle(o.kind)
+    const label = hasLongOption
+      ? clampTo(`${i + 1}. ${collapsed[i]!}`, SLACK_PERMISSION_BUTTON_LABEL_CAP)
+      : clampTo(collapsed[i]!, SLACK_PERMISSION_BUTTON_LABEL_CAP)
     return {
       type: 'button',
       action_id: `${PERMISSION_ACTION_PREFIX}:${i}`,
-      text: { type: 'plain_text', text: clampTo(o.name, 75), emoji: true },
+      text: { type: 'plain_text', text: label, emoji: true },
       value: encodePermValue(requestId, o.optionId),
       ...(style ? { style } : {})
     }
@@ -595,6 +657,7 @@ export function buildPermissionCard(
   return [
     { type: 'section', text: agentMrkdwn(header) },
     ...permCommandBlocks(params),
+    ...sections.map((text) => ({ type: 'section', text: agentMrkdwn(text) })),
     { type: 'actions', ...(sessionTarget ? { block_id: sessionTarget } : {}), elements: buttons }
   ]
 }
