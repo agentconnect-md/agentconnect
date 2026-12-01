@@ -71,6 +71,7 @@ export function AddCardDialog({
   returnPath,
   promoAvailable,
   replacing,
+  onPlan,
   onClose
 }: {
   orgId: string
@@ -79,6 +80,8 @@ export function AddCardDialog({
   promoAvailable: boolean
   /** A card is already on file: the new one takes over once it is confirmed. */
   replacing: boolean
+  /** The plan renews on the card being replaced. */
+  onPlan?: boolean
   onClose: () => void
 }) {
   const t = useTranslations('Billing.card.dialog')
@@ -118,7 +121,7 @@ export function AddCardDialog({
         </div>
         <div className="modalbody">
           <p className="m-0 mb-3.5 font-sans text-[13.5px] font-normal leading-[1.6] text-(--text-secondary)">
-            {replacing ? t('replaceBody') : t('body')}
+            {replacing ? t(onPlan ? 'replaceBodyPlan' : 'replaceBody') : t('body')}
           </p>
           <CardFacts orgName={orgName} promoAvailable={promoAvailable} />
           {error && (
@@ -161,9 +164,14 @@ export function PaymentMethodCard({
   if (acct.card === undefined) return null
   const card = acct.card
   const offer = acct.cardPromoAvailable === true
+  const onPlan = acct.cardUsedByPlan === true
+  // A plan that will renew keeps its card; an older service says nothing and the card is removable.
+  const locked = acct.cardRemovable === false
 
   const remove = async () => {
     if (removing) return
+    // The plan is set to end: it runs on without the card, but cannot be kept afterwards until one is added.
+    if (onPlan && !window.confirm(t('removeConfirm'))) return
     setRemoving(true)
     setRemoveFailed(false)
     try {
@@ -190,12 +198,20 @@ export function PaymentMethodCard({
                   <Button size="sm" variant="secondary" onClick={onAddCard}>
                     {t('replace')}
                   </Button>
-                  <Button size="sm" variant="ghost" disabled={removing} onClick={() => void remove()}>
+                  <Button size="sm" variant="ghost" disabled={removing || locked} onClick={() => void remove()}>
                     {removing ? t('removing') : t('remove')}
                   </Button>
                 </>
               )}
             </CardLine>
+            {canManage && locked && (
+              <div
+                data-card-plan-note="true"
+                className="mt-2 font-sans text-[12.5px] font-normal leading-[1.6] text-(--text-tertiary)"
+              >
+                {t('planNote')}
+              </div>
+            )}
             {removeFailed && (
               <div
                 role="alert"

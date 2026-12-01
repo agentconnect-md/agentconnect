@@ -114,6 +114,41 @@ describe('payment method card', () => {
     expect(host.innerHTML).toContain('Visa ending in 4242')
   })
 
+  it('keeps the card of a plan that will renew: Remove is off and says why, Replace stays', async () => {
+    mocks.account = {
+      ...mocks.account,
+      card: CARD,
+      cardPromoAvailable: false,
+      cardUsedByPlan: true,
+      cardRemovable: false
+    }
+    await render()
+    expect(button('Remove')!.disabled).toBe(true)
+    expect(button('Replace')!.disabled).toBe(false)
+    expect(host.querySelector('[data-card-plan-note]')?.textContent).toContain('Your plan renews on this card')
+  })
+
+  it('asks before removing the card of a plan set to end, and removes nothing on a no', async () => {
+    mocks.account = {
+      ...mocks.account,
+      card: CARD,
+      cardPromoAvailable: false,
+      cardUsedByPlan: true,
+      cardRemovable: true
+    }
+    mocks.removeCard.mockResolvedValue()
+    const confirm = vi.fn(() => false)
+    window.confirm = confirm
+    await render()
+    expect(host.querySelector('[data-card-plan-note]')).toBeNull()
+    await act(async () => button('Remove')!.click())
+    expect(mocks.removeCard).not.toHaveBeenCalled()
+    confirm.mockReturnValue(true)
+    await act(async () => button('Remove')!.click())
+    expect(mocks.removeCard).toHaveBeenCalledTimes(1)
+    Reflect.deleteProperty(window, 'confirm')
+  })
+
   it('gives a member the card and nothing to press', async () => {
     mocks.role = 'member'
     mocks.account = { ...mocks.account, card: CARD, cardPromoAvailable: false }

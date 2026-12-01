@@ -1532,6 +1532,7 @@ export default function BillingView() {
                   reads={plan}
                   role={myRole}
                   onChangePlan={openChangePlan}
+                  needsCard={acct.planNeedsCard === true}
                   onCancelScheduled={async () => {
                     await revokeBillingScheduledChange(orgId)
                     await Promise.all([plan.subscription.mutate(), catalog.mutate()])
@@ -1628,6 +1629,7 @@ export default function BillingView() {
               returnPath={returnPath}
               promoAvailable={acct.cardPromoAvailable === true}
               replacing={acct.card != null}
+              onPlan={acct.cardUsedByPlan === true}
               onClose={() => setCardDialog(false)}
             />
           )}

@@ -46,6 +46,12 @@ export interface BillingAccount {
   card?: BillingCard | null
   /** Saving a card now would earn the one-time free credit. Absent or null ⇒ an older service: offer nothing. */
   cardPromoAvailable?: boolean | null
+  /** The plan renews on this card, so replacing it changes what renewals charge. Absent or null ⇒ an older service. */
+  cardUsedByPlan?: boolean | null
+  /** False ⇒ the plan will renew and keeps its card: replace it, never remove it. Absent or null ⇒ an older service: removable. */
+  cardRemovable?: boolean | null
+  /** The plan is set to end and its card was removed: it cannot be kept until one is added. Absent or null ⇒ an older service. */
+  planNeedsCard?: boolean | null
 }
 
 /** Display facts only — the console never holds a card number, and nothing here can charge one. */
@@ -400,6 +406,9 @@ export function assertAccount(body: unknown): asserts body is BillingAccount {
   // Absent is the older contract; a card this build cannot read must not render as "no card on file".
   if (b.card != null && !isCard(b.card)) throw new BillingShapeError('account')
   if (b.cardPromoAvailable != null && typeof b.cardPromoAvailable !== 'boolean') throw new BillingShapeError('account')
+  for (const flag of [b.cardUsedByPlan, b.cardRemovable, b.planNeedsCard]) {
+    if (flag != null && typeof flag !== 'boolean') throw new BillingShapeError('account')
+  }
 }
 
 function isCard(v: unknown): v is BillingCard {
