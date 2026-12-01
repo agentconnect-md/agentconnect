@@ -8690,7 +8690,7 @@
     },
     "sharePage": {
       "metadataTitle": "Shared artifact",
-      "ugcBanner": "Shared by {organization}. Its content was made by its users and their agents, not by this site. Don’t enter passwords or other sensitive information into it.",
+      "ugcBanner": "Shared by {organization}. This content was created by the organization’s users and agents, not by this site. Don’t enter passwords or other sensitive information.",
       "sharedOn": "Shared {date}",
       "latestRevision": "Latest revision (r{number})",
       "notEnabledTitle": "Artifacts are not enabled",
