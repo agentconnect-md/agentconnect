@@ -1,27 +1,27 @@
 // The console's side of the artifact viewers (artifact-file-preview.md §5, §7.2): which entries preview, their limits, and the viewer files it ships.
 import { VIEWER_PREFIX } from '@/lib/artifact-content/protocol'
 import { servedPath, type PortServerViewer } from '@/lib/artifact-content/port-server'
-import { artifactKind, isDocx } from '@/lib/artifact'
+import { artifactKind, officeFormat } from '@/lib/artifact'
 
 /** The entry types a viewer page draws. */
-export type PreviewKind = 'pdf' | 'docx'
+export type PreviewKind = 'pdf' | 'docx' | 'pptx'
 
 /** Past its limit an entry is not parsed; the body offers Download instead (§5.2). */
 export const PREVIEW_MAX_BYTES: Record<PreviewKind, number> = {
   // What the port's byte cache holds, so the viewer's reads never refetch the file.
   pdf: 50 * 1024 * 1024,
-  docx: 20 * 1024 * 1024
+  docx: 20 * 1024 * 1024,
+  pptx: 30 * 1024 * 1024
 }
 
 /** The viewer an entry opens in, or null for one the console draws itself or cannot draw. */
 export function previewKind(mediaType: string, path: string): PreviewKind | null {
-  if (isDocx(mediaType, path)) return 'docx'
-  return artifactKind(mediaType, path) === 'pdf' ? 'pdf' : null
+  return officeFormat(mediaType, path) ?? (artifactKind(mediaType, path) === 'pdf' ? 'pdf' : null)
 }
 
 /** Whether a viewer's rendering only approximates the file, which the body says above it (§5.1). */
 export function previewIsApproximate(kind: PreviewKind): boolean {
-  return kind === 'docx'
+  return kind !== 'pdf'
 }
 
 /** How long a viewer page has to say it drew the entry before the body falls back (§5.3). */

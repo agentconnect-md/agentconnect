@@ -17,12 +17,22 @@ describe('readZipEntries', () => {
     expect(entries!.every((entry) => entry.method === 8)).toBe(true)
     expect(entries![0]!.offset).toBe(0)
     expect(entries![1]!.offset).toBeGreaterThan(entries![0]!.compressedSize)
+    expect(entries!.map((entry) => entry.name)).toEqual(['a.txt', 'b.txt'])
   })
 
   it('reads a container that ends in a comment', async () => {
     const archive = new JSZip().file('a.txt', 'alpha')
     const bytes = await archive.generateAsync({ type: 'uint8array', comment: 'a trailing comment' })
     expect(readZipEntries(bytes)).toHaveLength(1)
+  })
+
+  it('names an entry as its local header does, which is the name a parser extracts it under', async () => {
+    const bytes = await zip({ 'aaaaaaaaaaaaaaaaaaaaa.txt': 'alpha' }, 'STORE')
+    // The directory's copy of the name is rewritten; the local header keeps the real one.
+    const directory = bytes.lastIndexOf(0x61)
+    bytes[directory] = 0x62
+    expect(readZipEntries(bytes)![0]!.name).toBe('aaaaaaaaaaaaaaaaaaaaa.txt')
+    expect(Object.keys((await JSZip.loadAsync(bytes)).files)).toEqual(['aaaaaaaaaaaaaaaaaaaaa.txt'])
   })
 
   it.each([
@@ -129,12 +139,16 @@ describe('measureZip', () => {
     await expect(measureZip(new TextEncoder().encode('not a zip'), LIMITS)).rejects.toThrow('not a readable ZIP')
   })
 
-  it('rejects an entry whose data lies outside the container', async () => {
+  it('rejects an entry whose header or data lies outside the container', async () => {
     const bytes = await zip({ 'a.txt': 'alpha' })
     const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
     let at = bytes.byteLength - 22
     while (view.getUint32(at, true) !== 0x06054b50) at -= 1
-    view.setUint32(view.getUint32(at + 16, true) + 42, bytes.byteLength, true)
-    await expect(measureZip(bytes, LIMITS)).rejects.toThrow('outside itself')
+    const record = view.getUint32(at + 16, true)
+    const sized = bytes.slice()
+    new DataView(sized.buffer).setUint32(record + 20, bytes.byteLength, true)
+    await expect(measureZip(sized, LIMITS)).rejects.toThrow('outside itself')
+    view.setUint32(record + 42, bytes.byteLength, true)
+    await expect(measureZip(bytes, LIMITS)).rejects.toThrow('not a readable ZIP')
   })
 })

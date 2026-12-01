@@ -1,22 +1,12 @@
 // The DOCX viewer (artifact-file-preview.md §4.2): docx-preview's pages, scaled down to a narrow frame, with nothing in them that leaves the page.
 import { renderAsync } from 'docx-preview'
 import { fitScale } from './fit'
+import { disarm } from './inert'
 import { measureZip, type ZipLimits } from './zip-guard'
 
 /** What a document may inflate to: ten times the size the console previews, in no more parts than a large report has. */
 export const DOCX_ZIP_LIMITS: ZipLimits = { maxEntries: 5000, maxBytes: 200 * 1024 * 1024 }
 const RESIZE_MS = 150
-
-/** Leave links that stay in the document and unlink the rest, whose address moves to the tooltip: the frame opens nothing. */
-export function disarm(body: ParentNode): void {
-  for (const node of body.querySelectorAll('iframe, object, embed, script, link, meta, base, form')) node.remove()
-  for (const link of body.querySelectorAll('a[href]')) {
-    const href = link.getAttribute('href') ?? ''
-    if (href.startsWith('#')) continue
-    link.removeAttribute('href')
-    if (/^(https?|mailto):/i.test(href)) link.setAttribute('title', href)
-  }
-}
 
 /** Draw `file`, a path of this origin, into `root`; resolves once the document is laid out and rejects if it cannot be read. */
 export async function showDocx(root: HTMLElement, file: string): Promise<void> {

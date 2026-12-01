@@ -15,6 +15,7 @@ export class ZipTooLargeError extends Error {
 }
 
 export interface ZipEntry {
+  name: string
   /** 0 is stored, 8 is deflate. */
   method: number
   compressedSize: number
@@ -48,12 +49,16 @@ export function readZipEntries(bytes: Uint8Array): ZipEntry[] | null {
   if (otherDisk || view.getUint16(end + 8, true) !== count || count === 0xffff) return null
   if (start + view.getUint32(end + 12, true) !== end) return null
   const entries: ZipEntry[] = []
+  const names = new TextDecoder()
   let at = start
   while (at + 46 <= end && view.getUint32(at, true) === CENTRAL_ENTRY) {
     const compressedSize = view.getUint32(at + 20, true)
     const offset = view.getUint32(at + 42, true)
     if (compressedSize === 0xffffffff || offset === 0xffffffff) return null
-    entries.push({ method: view.getUint16(at + 10, true), compressedSize, offset })
+    // The name is the local header's, which is the one a parser extracts under.
+    if (offset + 30 > bytes.byteLength || view.getUint32(offset, true) !== LOCAL_ENTRY) return null
+    const name = names.decode(bytes.subarray(offset + 30, offset + 30 + view.getUint16(offset + 26, true)))
+    entries.push({ name, method: view.getUint16(at + 10, true), compressedSize, offset })
     at += 46 + view.getUint16(at + 28, true) + view.getUint16(at + 30, true) + view.getUint16(at + 32, true)
   }
   // The records found by signature must be the ones the end record counts, or a parser would read more than was measured.

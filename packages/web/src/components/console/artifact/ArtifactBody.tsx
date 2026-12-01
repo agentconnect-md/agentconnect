@@ -175,8 +175,8 @@ export function ArtifactBody({
   // PDF keeps the browser's viewer on a desktop that has one and opens in pdf.js everywhere else (artifact-file-preview.md F6).
   const inBrowser = preview === 'pdf' && pdfOpensInBrowserViewer(phone, browserShowsPdf())
   const framed: PreviewKind | null = contentDomain === undefined || inBrowser ? null : preview
-  // A Word document draws only in its viewer, so without a content domain it is a file to download.
-  const unshown = kind === 'other' || (preview === 'docx' && framed === null)
+  // An Office file draws only in its viewer, so without a content domain it is a file to download.
+  const unshown = kind === 'other' || (preview !== null && preview !== 'pdf' && framed === null)
   const loaded = useEntryBlob(files, unshown || site || framed ? undefined : entry)
 
   if (unshown || !entry)

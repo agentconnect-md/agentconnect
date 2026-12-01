@@ -41,3 +41,16 @@ body {
 .docx-body a:not([href]) {
   cursor: default;
 }
+
+.pptx-slide {
+  position: relative;
+  margin: 8px auto;
+  overflow: hidden;
+  background: #fff;
+  box-shadow: 0 0 3px rgb(0 0 0 / 25%);
+}
+
+/* The renderer puts a slide's background at z-index -1, which shows only if the slide stacks on its own. */
+.pptx-slide > .slide {
+  isolation: isolate;
+}

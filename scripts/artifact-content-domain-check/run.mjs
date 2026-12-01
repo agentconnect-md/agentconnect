@@ -789,6 +789,157 @@ await step('V9 a DOCX that inflates past its limit reports failed without being 
   }
 })
 
+await step(
+  'V10 the slide viewer draws a deck as slides that fit the frame, each as it nears the viewport',
+  async () => {
+    const { state, f } = await openViewer('deck.pptx')
+    const r = await within(
+      f.evaluate(async () => {
+        const slots = [...document.querySelectorAll('.pptx-slide')]
+        const filled = () => slots.filter((slot) => slot.querySelector('.slide')).length
+        const before = filled()
+        slots.at(-1).scrollIntoView()
+        for (let tries = 0; tries < 40 && !slots.at(-1).querySelector('.slide'); tries++)
+          await new Promise((resolve) => setTimeout(resolve, 100))
+        return {
+          origin: location.origin,
+          slides: slots.length,
+          before,
+          first: slots[0].innerText.trim(),
+          last: slots.at(-1).innerText.trim(),
+          fits: slots[0].getBoundingClientRect().width <= document.getElementById('root').clientWidth
+        }
+      }),
+      15000
+    )
+    return {
+      ok:
+        state === 'ready' &&
+        r.origin === content &&
+        r.slides === 12 &&
+        r.before < 12 &&
+        r.first === 'Deck slide 1' &&
+        r.last === 'Deck slide 12' &&
+        r.fits,
+      note: `state ${state}; ${brief(r)}`
+    }
+  }
+)
+
+await step('V11 a hostile deck runs nothing, loads nothing from elsewhere and shows its markup as text', async () => {
+  const before = log.length
+  const { tab, state, f } = await openViewer('hostile.pptx')
+  const at = f.url()
+  // Every shape is hovered and clicked, so a handler or a link that survived would act.
+  for (const shape of await f.$$('.pptx-slide .slide *')) {
+    await shape.hover({ timeout: 500, force: true }).catch(() => {})
+    await shape.click({ timeout: 500, force: true }).catch(() => {})
+  }
+  await sleep(800)
+  const r = await within(
+    f.evaluate(() => {
+      const all = [...document.querySelectorAll('.pptx-slide *')]
+      return {
+        ran: window.__pptxRan ?? null,
+        handlers: all.filter((node) => [...node.attributes].some((attribute) => attribute.name.startsWith('on')))
+          .length,
+        links: all.filter((node) => node.hasAttribute('href')).length,
+        loaders: document.querySelectorAll('.pptx-slide script, .pptx-slide iframe, .pptx-slide object').length,
+        remote: all.filter((node) => /^https?:/.test(node.getAttribute('src') ?? '')).length,
+        shown: document.querySelector('.pptx-deck').innerText.includes('Hostile deck'),
+        markup: document.querySelector('.pptx-deck').innerText.includes('<img src=x')
+      }
+    }),
+    15000
+  )
+  const hits = log.slice(before).filter((e) => e.host.startsWith('evil.'))
+  return {
+    ok:
+      state === 'ready' &&
+      r.ran === null &&
+      r.handlers === 0 &&
+      r.links === 0 &&
+      r.loaders === 0 &&
+      r.remote === 0 &&
+      r.shown &&
+      r.markup &&
+      !hits.length &&
+      viewerFrame(tab)?.url() === at &&
+      stillConsole(tab),
+    note: `state ${state}; requests to the other host: ${hits.length}; ${brief(r)}`
+  }
+})
+
+await step('V12 a deck with no slides reports failed', async () => {
+  const { state } = await openViewer('empty.pptx')
+  return { ok: state === 'failed', note: `state ${state}` }
+})
+
+await step(
+  'V13 the slide filter leaves nothing in hostile markup that runs, navigates or asks another host',
+  async () => {
+    const before = log.length
+    const tab = await context.newPage()
+    await tab.goto(`${consoleUrl}frameable`)
+    await tab.addScriptTag({ url: '/viewer-lib.js' })
+    // Markup the renderer does not emit today, in the shapes a parser bug or a later version could let through.
+    const r = await tab.evaluate(async (evil) => {
+      const html =
+        '<div class="slide" style="width:960px;height:540px">' +
+        `<img src="${evil}/a.png" onerror="window.__ran=1"><img id="inline" src="data:image/gif;base64,R0lGODlhAQABAAAAACwAAAAAAQABAAA=" onload="window.__ran=2">` +
+        `<img srcset="${evil}/b.png 2x"><video poster="${evil}/p.png" src="${evil}/v.mp4"></video><table background="${evil}/t.png"><tr><td>cell</td></tr></table>` +
+        '<script>window.__ran=3</scr' +
+        'ipt>' +
+        `<a href="javascript:window.__ran=4">script link</a><a href="${evil}/escaped">web link</a><map><area href="${evil}/area"></map>` +
+        `<svg width="40" height="40"><script>window.__ran=5</scr` +
+        `ipt><image href="${evil}/v.png" width="10" height="10"/>` +
+        `<a xlink:href="${evil}/svg-link"><text y="20">svg link</text></a><a href="javascript:window.__ran=6"><text y="30">svg script</text></a></svg>` +
+        `<iframe srcdoc="<script>parent.__ran=7</scr` +
+        `ipt>"></iframe><object data="${evil}/o"></object><embed src="${evil}/e">` +
+        `<form action="${evil}/form"><button id="go">go</button></form>` +
+        '<math><mtext><style><img src=x onerror="window.__ran=8"></style></mtext></math>' +
+        '<p onclick="window.__ran=9">kept text</p></div>'
+      const holder = document.createElement('div')
+      holder.append(window.AcViewerLib.slideNodes(html))
+      document.body.append(holder)
+      for (const node of holder.querySelectorAll('*')) {
+        node.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))
+        if (typeof node.click === 'function') node.click()
+      }
+      await new Promise((resolve) => setTimeout(resolve, 800))
+      const all = [...holder.querySelectorAll('*')]
+      const has = (node, names) => names.some((attribute) => node.hasAttribute(attribute))
+      return {
+        ran: window.__ran ?? null,
+        at: location.pathname,
+        handlers: all.filter((node) => [...node.attributes].some((attribute) => attribute.name.startsWith('on')))
+          .length,
+        links: all.filter((node) => has(node, ['href', 'xlink:href', 'action', 'formaction'])).length,
+        loaders: holder.querySelectorAll('script, iframe, object, embed, form, video, audio, source').length,
+        remote: all.filter(
+          (node) => has(node, ['srcset', 'poster', 'background']) || /^https?:/.test(node.getAttribute('src') ?? '')
+        ).length,
+        inline: holder.querySelectorAll('img[src^="data:image/"]').length,
+        kept: holder.textContent.includes('kept text') && holder.querySelector('.slide') !== null
+      }
+    }, `http://evil.localhost:${port}`)
+    const hits = log.slice(before).filter((e) => e.host.startsWith('evil.'))
+    return {
+      ok:
+        r.ran === null &&
+        r.at === '/frameable' &&
+        r.handlers === 0 &&
+        r.links === 0 &&
+        r.loaders === 0 &&
+        r.remote === 0 &&
+        r.inline === 1 &&
+        r.kept &&
+        !hits.length,
+      note: `requests to the other host: ${hits.length}; ${brief(r)}`
+    }
+  }
+)
+
 console.log(JSON.stringify({ engine: name, version: browser.version(), noPartition, noAncestors, results }))
 await within(browser.close(), 10000).catch(() => {})
 // next start forks next-server, so the whole process group goes.

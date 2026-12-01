@@ -251,9 +251,11 @@ whatever authorized its trigger, and is meant to run in `microsandbox` or a pool
   plain path segments only, no fallback to the entry, and a manifest path there is already refused. The
   worker gives every response under that prefix, worker scripts included, a policy that admits only the
   revision's own origin (`protocol.ts` `VIEWER_POLICY`, `artifact-file-preview.md` §7.3), so a document
-  parsed by a viewer (pdf.js, docx-preview) cannot load or send anything elsewhere; the DOCX viewer also
-  inflates a container against a byte and entry limit before parsing it, draws no embedded HTML part and
-  leaves no link that navigates (`web/src/artifact-viewer/docx.ts`, `zip-guard.ts`); the shim relays a viewer's
+  parsed by a viewer (pdf.js, docx-preview, `@jvmr/pptx-to-html`) cannot load or send anything elsewhere; the
+  DOCX and PPTX viewers also inflate a container against a byte and entry limit before parsing it, accepting
+  only a directory that reads one way (`web/src/artifact-viewer/zip-guard.ts`), and leave no link that
+  navigates, no embedded HTML part and no element that loads or submits by itself (`inert.ts`); slide markup
+  passes DOMPurify first (`pptx.ts`); the shim relays a viewer's
   `ready` or `failed` only while its nested frame shows a viewer page. The viewer takes shim messages only from the frame it
   embedded at the content origin and coalesces path writes to the console URL (`viewer-path.ts`). Every
   console response refuses a framer other than its own origin (`frame-ancestors 'self'`,
@@ -471,11 +473,14 @@ server's 404; a manifest path under `/__ac/viewer/` and an unknown build answer 
 page cannot report a viewer state; an unreadable file reports `failed`. V7–V9 open DOCX files: one is
 laid out as pages; one with a `javascript:` link, a link to another site, an HTML part, a remote image
 and VML runs nothing, requests nothing elsewhere and keeps the frame on the viewer page after every link
-is clicked; one that inflates to 256 MB reports `failed` unparsed:
+is clicked; one that inflates to 256 MB reports `failed` unparsed. V10–V13 cover PPTX: a deck is drawn
+slide by slide; a deck with markup in its text, shape name and font, a `javascript:` link and a remote
+picture is inert; an empty deck reports `failed`; and the slide filter, bundled from source, leaves nothing
+that runs, navigates or fetches in markup built to get past it:
 
 ```sh
 cd /src/scripts/artifact-content-domain-check && npm install --no-package-lock && npx playwright install
-node run.mjs chromium      # the prototype shim and worker; checks 0–8, the hostile site H1–H11, the viewers V1–V9
+node run.mjs chromium      # the prototype shim and worker; checks 0–8, the hostile site H1–H11, the viewers V1–V13
 node run.mjs firefox --web # web's shim, worker and port server; build web first
 ```
 

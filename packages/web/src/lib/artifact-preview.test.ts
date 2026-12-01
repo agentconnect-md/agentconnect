@@ -50,6 +50,9 @@ describe('previewKind', () => {
     ['application/pdf; qs=1', 'report', 'pdf'],
     [docx, 'report.docx', 'docx'],
     ['application/octet-stream', 'report.docx', 'docx'],
+    ['application/vnd.openxmlformats-officedocument.presentationml.presentation', 'deck.pptx', 'pptx'],
+    ['application/zip', 'deck.pptx', 'pptx'],
+    ['application/vnd.ms-powerpoint', 'deck.ppt', null],
     ['text/html', 'page.docx', null],
     ['application/pdf', 'notes.md', null],
     ['text/markdown', 'notes.md', null],
@@ -59,6 +62,8 @@ describe('previewKind', () => {
 
   it('marks only the Office viewers as approximate, and gives each its limit', () => {
     expect(previewIsApproximate('docx')).toBe(true)
+    expect(previewIsApproximate('pptx')).toBe(true)
+    expect(PREVIEW_MAX_BYTES.pptx).toBe(30 * 1024 * 1024)
     expect(previewIsApproximate('pdf')).toBe(false)
     expect(PREVIEW_MAX_BYTES.docx).toBe(20 * 1024 * 1024)
     expect(PREVIEW_MAX_BYTES.pdf).toBe(50 * 1024 * 1024)

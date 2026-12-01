@@ -1,7 +1,7 @@
 # Artifact file previews
 
-**Status:** Steps 0 to 2 of §10 are implemented (#4562): the publish guidance, the viewer frame with pdf.js,
-and DOCX. Steps 3 and 4 are not. The owner settled the decisions on 2026-11-30 and revised them on 2026-12-01
+**Status:** Steps 0 to 3 of §10 are implemented (#4562): the publish guidance, the viewer frame with pdf.js,
+DOCX, and PPTX. Step 4 is not. The owner settled the decisions on 2026-11-30 and revised them on 2026-12-01
 (§2, §12). Measurements taken 2026-11-30 (§13).
 
 **Builds on:** [artifacts.md](artifacts.md) (revisions, the content domain of §5.5, the types of §9) and
@@ -189,6 +189,13 @@ pinned to an exact version, runs only inside the viewer frame, and sits behind t
 replacing it later touches one file. The HTML it returns is sanitized before it is inserted, and the frame's
 policy would stop a script in it regardless. Slides are inserted as they scroll into view.
 
+As built, the viewer asks the library for no target size, so every slide comes back at the size the deck
+declares, 4:3 decks included, and the page zooms the deck out to the frame. Each slide's HTML goes through DOMPurify and
+then through the viewers' own filter, which unlinks every link (HTML or SVG, by `href` or `xlink:href`), removes
+what loads or submits by itself (frames, objects, forms, image maps, media) and drops every picture address that
+is not an inlined `data:` image. The library escapes the text and names it reads today; the filter is there for
+the day it does not. A deck is counted and measured before it is parsed, as §5.2 says.
+
 ## 5. In the console
 
 ### 5.1 The approximate-preview notice
@@ -217,6 +224,10 @@ A DOCX is a ZIP container, and a small one can inflate to gigabytes. Before any 
 every entry through the browser's own stream and counts the bytes, trusting no size the container declares.
 Past 200 MB, ten times the size limit, or 5,000 entries, it stops and reports a failed preview (§5.3). A browser
 without `DecompressionStream` (before Safari 16.4 and Firefox 113) fails the same way and shows Download.
+
+A PPTX is measured the same way, to 300 MB and 20,000 entries. Its slides are counted from the container's
+directory before any parse, by the names in the local headers, which are the names the parser extracts under;
+past 300 the preview fails. The count is taken again after the parse.
 
 The count holds only if the viewer and the parser read the same entries, and parsers are lenient: JSZip walks
 directory records by their signatures and reads ones that the end record's count leaves out. So the viewer
@@ -354,8 +365,8 @@ navigation, popups and forms.
 
 `scripts/artifact-content-domain-check/` runs web's own shim, worker and port server against a hostile
 revision (artifacts.md §13.1). Step 1 added six viewer checks to it, V1 to V6, which open a PDF of that revision
-in the pdf.js viewer; step 2 added V7 to V9 for DOCX. In Chromium 159, Firefox 159 and WebKit 27.2, with the
-prototype worker and with web's own:
+in the pdf.js viewer; step 2 added V7 to V9 for DOCX and step 3 V10 to V13 for PPTX. In Chromium 159, Firefox 159
+and WebKit 27.2, with the prototype worker and with web's own:
 
 | Check                                                                                         | Result  |
 | --------------------------------------------------------------------------------------------- | ------- |
@@ -369,10 +380,21 @@ prototype worker and with web's own:
 | V7 The DOCX viewer lays the document out as pages, no wider than the frame                    | Pass    |
 | V8 A DOCX with a `javascript:` link, a link elsewhere, an HTML part, a remote image and VML   | Inert   |
 | V9 A DOCX of a few hundred kilobytes that inflates to 256 MB                                  | Failed  |
+| V10 The slide viewer draws a 12-slide deck to the frame's width, later slides as they near    | Pass    |
+| V11 A deck with markup in its text, a shape name and a font, a `javascript:` link, a picture  | Inert   |
+| V12 A deck with no slides                                                                     | Failed  |
+| V13 The slide filter on markup no renderer emits today: scripts, handlers, links, loaders     | Inert   |
 
 In V8 every link is clicked: no script runs, no request leaves the revision origin and the frame stays on the
 viewer page. With the viewer's own handling of links switched off, the same check fails, because the frame
 follows the link.
+
+V11 passes with the sanitizer bypassed too, because the library escapes everything that deck carries. V13 is
+the check that holds the filter to account: it runs the viewer's own filter, bundled from source, on markup the
+library does not emit today (inline handlers, scripts in HTML, SVG and MathML, `javascript:` and SVG `xlink:href`
+links, an image map, a form, a frame, remote pictures by `src`, `srcset`, `poster` and `background`), clicks every
+node that is left, and requires that nothing runs, the page stays where it is and no request reaches the other
+host. Its first run failed on the SVG link and the image map, which the filter now removes.
 
 Before step 1, a stand-in for the shim, worker and port ran pdf.js, docx-preview, a table and a slide renderer
 on a revision origin under the same policy, in the same three engines, with the same results for V2. The slide

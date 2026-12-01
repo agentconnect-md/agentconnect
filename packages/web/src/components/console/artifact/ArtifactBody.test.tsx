@@ -27,6 +27,7 @@ Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
 
 const ID = '0b6d1d55-5f43-4c8e-9a51-2f0a8f5b1c3d'
 const DOCX = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+const PPTX = 'application/vnd.openxmlformats-officedocument.presentationml.presentation'
 
 function revisionOf(entry: string, files: Record<string, [string, string]>): ArtifactRevisionDto {
   const manifest: ArtifactManifestFile[] = Object.entries(files).map(([path, [mediaType, body]]) => ({
@@ -272,9 +273,40 @@ describe('ArtifactBody', () => {
     expect(code.innerHTML).toContain('hljs-')
   })
 
+  it('opens a deck in the viewer frame under the approximate notice', async () => {
+    browser()
+    await renderBody('deck.pptx', { 'deck.pptx': [PPTX, 'PK'] }, 'example-usercontent.net')
+    expect(container.querySelector('iframe')).not.toBeNull()
+    expect(container.querySelector('[data-artifact-approximate]')).not.toBeNull()
+    expect(bytes.fetch).not.toHaveBeenCalled()
+  })
+
+  it('offers a deck as a download where no content domain can draw it, or past its limit', async () => {
+    await renderBody('deck.pptx', { 'deck.pptx': [PPTX, 'PK'] })
+    expect(container.textContent).toContain('No preview')
+    expect(container.querySelector('iframe')).toBeNull()
+    const revision = revisionOf('deck.pptx', { 'deck.pptx': [PPTX, 'PK'] })
+    revision.manifest.files[0]!.bytes = 30 * 1024 * 1024 + 1
+    await act(async () => {
+      root.render(
+        <ArtifactBody
+          artifactId={ID}
+          revision={revision}
+          title="Deck"
+          download={<button type="button">Download</button>}
+          contentDomain="example-usercontent.net"
+        />
+      )
+    })
+    await settle()
+    expect(container.textContent).toContain('Over the 30.0 MB preview limit')
+    expect(container.querySelector('iframe')).toBeNull()
+    expect(bytes.fetch).not.toHaveBeenCalled()
+  })
+
   it('offers only the name, size and download for a type that does not render', async () => {
-    await renderBody('deck.pptx', { 'deck.pptx': ['application/vnd.ms-powerpoint', 'PK'] })
-    expect(container.textContent).toContain('deck.pptx')
+    await renderBody('deck.ppt', { 'deck.ppt': ['application/vnd.ms-powerpoint', 'PK'] })
+    expect(container.textContent).toContain('deck.ppt')
     expect(container.textContent).toContain('No preview')
     expect(container.querySelector('button')!.textContent).toBe('Download')
     expect(bytes.fetch).not.toHaveBeenCalled()

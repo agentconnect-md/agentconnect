@@ -7,6 +7,7 @@ const signal = (state: 'ready' | 'failed'): void => window.parent.postMessage({ 
 async function show(root: HTMLElement, kind: string | null, file: string): Promise<void> {
   if (kind === 'pdf') return (await import('./pdf')).showPdf(root, file)
   if (kind === 'docx') return (await import('./docx')).showDocx(root, file)
+  if (kind === 'pptx') return (await import('./pptx')).showPptx(root, file)
   throw new Error(`no viewer for ${kind}`)
 }
 
