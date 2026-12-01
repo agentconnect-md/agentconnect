@@ -229,15 +229,17 @@ describe('BillingView plan layout', () => {
     expect(q('[data-plan-scheduled]')!.textContent).toBe('Switching to Free on Dec 4Cancel')
   })
 
-  it('cannot undo a cancellation once the card was removed, and says a card is needed first', async () => {
+  it('offers Add card in place of the undo once the card was removed, and opens the card dialog', async () => {
     mocks.account = { card: null, planNeedsCard: true }
     mocks.subscription.mockResolvedValue({ ...SUB, scheduled: FREE })
     await render()
     mocks.account = {}
-    expect((q('[data-plan-scheduled] button') as HTMLButtonElement).disabled).toBe(true)
-    expect(q('[data-plan-needs-card]')!.textContent).toBe(
-      'Add a card under Payment method before you can keep this plan.'
-    )
+    expect(q('[data-plan-needs-card]')!.textContent).toBe('Add a card before you can keep this plan.')
+    const action = q('[data-plan-scheduled] button') as HTMLButtonElement
+    expect(action.textContent).toBe('Add card')
+    expect(action.disabled).toBe(false)
+    await act(async () => action.click())
+    expect(document.querySelector('[role="dialog"]')?.textContent).toContain('Add a card')
   })
 
   it('names a scheduled change to another plan inside the Plan card, with no Cancel for a member', async () => {

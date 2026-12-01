@@ -207,6 +207,7 @@ export function PlanCard({
   onChangePlan,
   onCancelScheduled,
   needsCard,
+  onAddCard,
   onCancelTrial,
   onCancelPending,
   increase
@@ -215,8 +216,9 @@ export function PlanCard({
   role: string | null
   onChangePlan?: () => void
   onCancelScheduled?: () => Promise<void>
-  /** The plan is set to end and has no card: it cannot be kept until one is added. */
+  /** The plan is set to end and has no card: it cannot be kept until one is added, so the undo offers `onAddCard` instead. */
   needsCard?: boolean
+  onAddCard?: () => void
   onCancelTrial?: () => void
   onCancelPending?: (change: BillingPendingChange) => Promise<void>
   increase?: IncreaseLink
@@ -245,7 +247,8 @@ export function PlanCard({
   const keptDays = sub ? (sub.retention ? sub.retention.days : sub.retentionDays) : null
   return (
     <div
-      className="card @container/plan flex flex-col desktop:row-span-4 desktop:grid desktop:grid-rows-subgrid"
+      // Its own rows, not the subgrid: a query container cannot be one, and inert subgrid rows did not grow with a two-line status.
+      className="card @container/plan flex flex-col desktop:row-span-4 desktop:grid desktop:grid-rows-[auto_1fr_auto_auto]"
       data-plan-card="true"
     >
       <div className="cardhead h-14 justify-between gap-2 border-b-0">
@@ -360,6 +363,7 @@ export function PlanCard({
               sub={sub}
               onCancelScheduled={role === 'owner' ? onCancelScheduled : undefined}
               needsCard={needsCard}
+              onAddCard={onAddCard}
               onCancelTrial={cancelTrial}
             />
           )}
@@ -380,11 +384,13 @@ function PlanChangeStatus({
   sub,
   onCancelScheduled,
   needsCard,
+  onAddCard,
   onCancelTrial
 }: {
   sub: BillingSubscription
   onCancelScheduled?: () => Promise<void>
   needsCard?: boolean
+  onAddCard?: () => void
   onCancelTrial?: () => void
 }) {
   const t = useTranslations('Billing.plan')
@@ -464,15 +470,23 @@ function PlanChangeStatus({
           {t('trial.cancel')}
         </button>
       )}
-      {scheduled && onCancelScheduled && (
-        <button
-          type="button"
-          className="lnk max-w-[41%] text-end"
-          disabled={busy || needsCard}
-          onClick={() => void cancelScheduled()}
-        >
-          {trialCancelled ? t('trial.undo') : trialEndsAt ? t('trial.undoSwitch') : t('cancelScheduled')}
+      {scheduled && onCancelScheduled && needsCard && onAddCard ? (
+        // Undoing would be refused without a card, so the one useful action here is adding it.
+        <button type="button" className="lnk max-w-[41%] text-end" data-plan-add-card="true" onClick={onAddCard}>
+          {t('addCard')}
         </button>
+      ) : (
+        scheduled &&
+        onCancelScheduled && (
+          <button
+            type="button"
+            className="lnk max-w-[41%] text-end"
+            disabled={busy || needsCard}
+            onClick={() => void cancelScheduled()}
+          >
+            {trialCancelled ? t('trial.undo') : trialEndsAt ? t('trial.undoSwitch') : t('cancelScheduled')}
+          </button>
+        )
       )}
     </div>
   )

@@ -10,6 +10,7 @@ import { BillingError, removeBillingCard, type BillingAccount, type BillingCard 
 import { cardBrandName, cardExpiry, cardSavedKind, type CardSetupReturn } from '@/lib/card-setup'
 import { openCardSetup } from '@/lib/use-card-setup-return'
 import { Button, Icon } from '@/components/ui'
+import { ConfirmationDialog } from '@/components/console/ConfirmationDialog'
 
 function Fact({ icon, brand, title, body }: { icon: string; brand?: boolean; title: string; body: string }) {
   return (
@@ -168,6 +169,7 @@ export function PaymentMethodCard({
   const t = useTranslations('Billing.card')
   const [removing, setRemoving] = useState(false)
   const [removeFailed, setRemoveFailed] = useState(false)
+  const [confirming, setConfirming] = useState(false)
   // The account read a removal was refused against; a later read is the service's own answer and wins.
   const [refusedFor, setRefusedFor] = useState<BillingAccount | null>(null)
   // Absent ⇒ a service that predates cards: there is nothing true to say about one.
@@ -180,8 +182,6 @@ export function PaymentMethodCard({
 
   const remove = async () => {
     if (removing) return
-    // The plan is set to end: it runs on without the card, but cannot be kept afterwards until one is added.
-    if (onPlan && !window.confirm(t('removeConfirm'))) return
     setRemoving(true)
     setRemoveFailed(false)
     try {
@@ -198,6 +198,7 @@ export function PaymentMethodCard({
       }
     }
     setRemoving(false)
+    setConfirming(false)
   }
 
   return (
@@ -214,7 +215,13 @@ export function PaymentMethodCard({
                   <Button size="sm" variant="secondary" onClick={onAddCard}>
                     {t('replace')}
                   </Button>
-                  <Button size="sm" variant="ghost" disabled={removing || locked} onClick={() => void remove()}>
+                  {/* A plan set to end runs on without its card but cannot be kept afterwards until one is added, so that removal asks first. */}
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    disabled={removing || locked}
+                    onClick={() => (onPlan ? setConfirming(true) : void remove())}
+                  >
                     {removing ? t('removing') : t('remove')}
                   </Button>
                 </>
@@ -227,6 +234,19 @@ export function PaymentMethodCard({
               >
                 {t('planNote')}
               </div>
+            )}
+            {confirming && (
+              <ConfirmationDialog
+                title={t('removeTitle')}
+                confirmLabel={t('remove')}
+                busy={removing}
+                busyLabel={t('removing')}
+                destructive
+                onConfirm={() => void remove()}
+                onClose={() => setConfirming(false)}
+              >
+                {t('removeBody')}
+              </ConfirmationDialog>
             )}
             {removeFailed && (
               <div
