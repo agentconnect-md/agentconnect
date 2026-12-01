@@ -673,6 +673,35 @@ describe('relay rd/agentmsg routing + auth (agent-collaboration P2)', () => {
     expect(forwards).toHaveLength(2)
   })
 
+  it('coords integrity: a channel a daemon minted routes on a chat platform, forwarded verbatim', async () => {
+    const router = new CollaborationRouter()
+    router.replace(snap()) // knows only slack:C1
+    expect(router.coordsDecision(ORG, 'slack', 'cron:sched-1', A)).toEqual({
+      verdict: 'synthetic',
+      channel: `a2a:${A}`,
+      headless: true
+    })
+    const forwards: RdAgentMsgFwd[] = []
+    const route = createAgentMsgRouter({
+      router,
+      daemons: () => fakeDaemons({ deliveryId: 'd-1', delivered: true }, forwards),
+      log: noopLog
+    })
+    // A headless scheduled run's own key, then a peer it woke calling onward from its `a2a:` key.
+    const cron = await route(
+      D1,
+      baseMsg({ coords: { platform: 'slack', channel: 'cron:sched-1', thread: 'cron:sched-1:t' } })
+    )
+    expect(cron.delivered).toBe(true)
+    expect(forwards[0]!.coords).toEqual({ platform: 'slack', channel: 'cron:sched-1', thread: 'cron:sched-1:t' })
+    const chained = await route(
+      D1,
+      baseMsg({ deliveryId: 'd-2', coords: { platform: 'slack', channel: 'a2a:someone' } })
+    )
+    expect(chained.delivered).toBe(true)
+    expect(forwards).toHaveLength(2)
+  })
+
   it('wire-carried platformKinds classify ids this relay build does not know (§6.1)', async () => {
     const s = snap()
     s.platformKinds = [

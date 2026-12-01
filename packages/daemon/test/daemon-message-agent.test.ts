@@ -827,6 +827,33 @@ describe('messageAgent: same-daemon delivery', () => {
     await daemon.stop()
   })
 
+  it('lets a headless scheduled run call a peer on its caller’s pairwise key, and the child posts nothing', async () => {
+    const root = scaffold([{ id: 'bot-a' }, { id: 'bot-b' }])
+    const { daemon, calls, call } = await bootWithDispatchSpy(root)
+    // What `sendMessage({ toAgent })` builds in a headless fire: the fire's own `cron:` key, postless.
+    const fire = { callerChannel: 'cron:sched-1', callerThread: 'cron:sched-1:fire-1', thread: 'cron:sched-1:fire-1' }
+    const req = baseReq({ ...fire, channel: 'cron:sched-1', postless: true })
+    expect((daemon as any).collab.wakeRejectionReason(req)).toBeNull()
+    expect(await call(req)).toMatchObject({
+      delivered: true,
+      targetSession: sessionKey('slack', 'a2a:bot-a', 'cron:sched-1:fire-1', 'bot-b')
+    })
+    expect(calls[0]!.msg).toMatchObject({ channel: 'a2a:bot-a', headless: true, syntheticChannel: true })
+    // The woken peer can call onward from that pairwise key in turn.
+    const onward = baseReq({
+      callerAgentId: 'bot-b',
+      toAgentId: 'bot-a',
+      callerChannel: 'a2a:bot-a',
+      callerThread: 'cron:sched-1:fire-1',
+      channel: 'a2a:bot-a',
+      thread: 'cron:sched-1:fire-1',
+      postless: true
+    })
+    expect(await call(onward)).toMatchObject({ delivered: true })
+    expect(calls[1]!.msg).toMatchObject({ channel: 'a2a:bot-b', headless: true, syntheticChannel: true })
+    await daemon.stop()
+  })
+
   // #753 regression: a fresh `toAgent`+`channel` wake from inside a webchat conversation
   // lands on the synthetic `a2a:<callerId>` session above, not the browser's real
   // conversation — no browser is watching that private pairwise session, so it must NOT
@@ -2208,6 +2235,27 @@ describe('handleRelayAgentMsg: cross-daemon target side (P2)', () => {
     expect(calls[0]!.msg.channel).toBe('a2a:bot-a')
     expect(calls[0]!.msg.thread).toBe('wc-session-1')
     expect(calls[0]!.msg.msgId).toBe('agentcall:a2a:bot-a:d-1')
+    await daemon.stop()
+  })
+
+  it('admits a headless scheduled run’s minted Slack key, keys the child off the caller, and runs it headless', async () => {
+    const root = scaffold([{ id: 'bot-b' }])
+    const { daemon, calls } = await bootWithDispatchSpy(root)
+    withSnapshot(daemon) // knows only slack C1
+    const ack = await (daemon as any).handleRelayAgentMsg(
+      fwd({ coords: { platform: 'slack', channel: 'cron:sched-1', thread: 'cron:sched-1:fire-1' } })
+    )
+    expect(ack).toMatchObject({
+      delivered: true,
+      childSessionId: sessionKey('slack', 'a2a:bot-a', 'cron:sched-1:fire-1', 'bot-b')
+    })
+    // No Slack conversation is named `a2a:bot-a`, so the child must not try to post its answer to one.
+    expect(calls[0]!.msg).toMatchObject({ channel: 'a2a:bot-a', headless: true, syntheticChannel: true })
+    // A channel-free platform's wake keeps its existing output path.
+    await (daemon as any).handleRelayAgentMsg(
+      fwd({ deliveryId: 'd-2', coords: { platform: 'webchat', channel: 'wc-1' } })
+    )
+    expect(calls[1]!.msg.headless).toBeUndefined()
     await daemon.stop()
   })
 
