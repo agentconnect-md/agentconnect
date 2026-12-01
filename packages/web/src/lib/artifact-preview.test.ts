@@ -6,6 +6,7 @@ import {
   onPhoneLayout,
   pdfOpensInBrowserViewer,
   PREVIEW_MAX_BYTES,
+  previewHasSource,
   previewIsApproximate,
   previewKind,
   readViewerManifest,
@@ -53,6 +54,12 @@ describe('previewKind', () => {
     ['application/vnd.openxmlformats-officedocument.presentationml.presentation', 'deck.pptx', 'pptx'],
     ['application/zip', 'deck.pptx', 'pptx'],
     ['application/vnd.ms-powerpoint', 'deck.ppt', null],
+    ['application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'book.xlsx', 'workbook'],
+    ['application/vnd.ms-excel', 'book.xls', 'workbook'],
+    ['application/octet-stream', 'book.ods', 'workbook'],
+    ['text/csv', 'data.csv', 'csv'],
+    ['text/tab-separated-values', 'data.tsv', 'tsv'],
+    ['text/plain', 'data.csv', null],
     ['text/html', 'page.docx', null],
     ['application/pdf', 'notes.md', null],
     ['text/markdown', 'notes.md', null],
@@ -63,6 +70,13 @@ describe('previewKind', () => {
   it('marks only the Office viewers as approximate, and gives each its limit', () => {
     expect(previewIsApproximate('docx')).toBe(true)
     expect(previewIsApproximate('pptx')).toBe(true)
+    expect(previewIsApproximate('workbook')).toBe(false)
+    expect(previewIsApproximate('csv')).toBe(false)
+    expect(previewHasSource('csv')).toBe(true)
+    expect(previewHasSource('tsv')).toBe(true)
+    expect(previewHasSource('workbook')).toBe(false)
+    expect(PREVIEW_MAX_BYTES.workbook).toBe(20 * 1024 * 1024)
+    expect(PREVIEW_MAX_BYTES.csv).toBe(10 * 1024 * 1024)
     expect(PREVIEW_MAX_BYTES.pptx).toBe(30 * 1024 * 1024)
     expect(previewIsApproximate('pdf')).toBe(false)
     expect(PREVIEW_MAX_BYTES.docx).toBe(20 * 1024 * 1024)
@@ -75,6 +89,14 @@ describe('viewerEntryPath', () => {
     expect(viewerEntryPath('0123456789abcdef', 'pdf', 'docs/a b.pdf')).toBe(
       '/__ac/viewer/0123456789abcdef/index.html?kind=pdf&file=%2Fdocs%2Fa%2520b.pdf'
     )
+  })
+
+  it('tells only the table viewer the console’s language, for the line it writes when it truncates', () => {
+    expect(viewerEntryPath('0123456789abcdef', 'csv', 'data.csv', 'zh-CN')).toBe(
+      '/__ac/viewer/0123456789abcdef/index.html?kind=csv&file=%2Fdata.csv&lang=zh-CN'
+    )
+    expect(viewerEntryPath('0123456789abcdef', 'workbook', 'book.xlsx', 'en')).toContain('&lang=en')
+    expect(viewerEntryPath('0123456789abcdef', 'docx', 'a.docx', 'zh-CN')).not.toContain('lang')
   })
 })
 

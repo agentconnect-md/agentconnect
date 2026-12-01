@@ -8608,6 +8608,9 @@
       "noPreview": "此文件类型无法预览",
       "pdfUnsupported": "此浏览器无法在这里显示 PDF。",
       "previewFailed": "无法预览此文件",
+      "viewAs": "查看方式",
+      "viewTable": "表格",
+      "viewSource": "源文本",
       "previewTooLarge": "超过 {limit} 的预览上限",
       "siteFallback": "此浏览器无法在这里加载该网站的其余页面，因此仅显示首页。下载后可查看所有页面。",
       "share": "分享"
@@ -8764,6 +8767,7 @@
         "page": "页面",
         "document": "文档",
         "slides": "幻灯片",
+        "spreadsheet": "表格",
         "image": "图片",
         "pdf": "PDF",
         "code": "代码",

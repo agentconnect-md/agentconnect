@@ -20,7 +20,16 @@ export const ARTIFACT_TITLE_MAX = 200
 /** Rows the page asks for at a time, and how many more each "Load more" draws. */
 export const ARTIFACTS_PAGE_SIZE = 25
 
-export const ARTIFACT_KINDS: readonly ArtifactKind[] = ['page', 'document', 'slides', 'image', 'pdf', 'code', 'other']
+export const ARTIFACT_KINDS: readonly ArtifactKind[] = [
+  'page',
+  'document',
+  'slides',
+  'spreadsheet',
+  'image',
+  'pdf',
+  'code',
+  'other'
+]
 
 export interface ArtifactsPageFilters {
   scope: 'mine' | 'org'

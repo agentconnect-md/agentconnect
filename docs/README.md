@@ -104,7 +104,7 @@ the picture it draws.
 - [transcript-full-tool-body.md](designs/transcript-full-tool-body.md) — Complete tool-call bodies in transcripts.
 - [agent-authored-attachments.md](designs/agent-authored-attachments.md) — Outbound agent-authored files across platforms.
 - **(draft)** [artifacts.md](designs/artifacts.md) — Artifacts: versioned deliverables an agent publishes, opened in the console from the object store, owned by people, and shared per revision.
-- **(draft)** [artifact-file-preview.md](designs/artifact-file-preview.md) — Read-only previews of PDF, DOCX, PPTX, XLSX and CSV artifact entries: the library chosen for each format, approximate previews for Office files, and viewers that run on the revision's content origin.
+- [artifact-file-preview.md](designs/artifact-file-preview.md) — Read-only previews of PDF, DOCX, PPTX, XLSX and CSV artifact entries: the library chosen for each format, approximate previews for Office files, and viewers that run on the revision's content origin.
 - **(draft)** [inbound-file-attachments.md](designs/inbound-file-attachments.md) — Inbound user files: the workspace landing zone and the web-console upload.
 - [source-cache-file-transfer.md](designs/source-cache-file-transfer.md) — Console file uploads and large workspace downloads through the Source Cache bucket, signed by the Control Plane for any daemon.
 

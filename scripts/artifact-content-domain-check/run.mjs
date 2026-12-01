@@ -940,6 +940,155 @@ await step(
   }
 )
 
+await step('V14 the table viewer draws a workbook as sheets of text, and says when a sheet holds more', async () => {
+  const { state, f } = await openViewer('book.xlsx')
+  const r = await within(
+    f.evaluate(async () => {
+      const rowsOf = () => [...document.querySelectorAll('.sheet-table tbody tr')]
+      const first = rowsOf().map((row) => [...row.children].map((cell) => cell.textContent))
+      const span = document.querySelector('.sheet-table td').colSpan
+      const tabs = [...document.querySelectorAll('.sheet-tabs [role="tab"]')]
+      tabs[1].click()
+      const drawn = rowsOf().length
+      // More rows arrive as the last one drawn nears the viewport.
+      document.querySelector('.sheet-scroll').scrollTop = 1e9
+      for (let tries = 0; tries < 40 && rowsOf().length === drawn; tries++)
+        await new Promise((resolve) => setTimeout(resolve, 100))
+      return {
+        origin: location.origin,
+        tabs: tabs.map((tab) => tab.textContent),
+        first,
+        span,
+        drawn,
+        after: rowsOf().length,
+        notice: document.querySelector('.sheet-notice')?.textContent ?? null
+      }
+    }),
+    15000
+  )
+  return {
+    ok:
+      state === 'ready' &&
+      r.origin === content &&
+      r.tabs.join() === 'Summary,Big' &&
+      r.span === 2 &&
+      JSON.stringify(r.first[2]) === JSON.stringify(['3', 'Enterprise', '4200']) &&
+      r.drawn === 100 &&
+      r.after > r.drawn &&
+      /5,000/.test(r.notice ?? '') &&
+      /6,000/.test(r.notice ?? ''),
+    note: `state ${state}; ${brief({ ...r, first: r.first.length })}`
+  }
+})
+
+await step('V15 a hostile workbook and a hostile CSV are drawn as text: nothing runs, nothing is fetched', async () => {
+  const before = log.length
+  const out = {}
+  for (const file of ['hostile.xlsx', 'hostile.csv']) {
+    const { state, f } = await openViewer(file)
+    out[file] = await within(
+      f.evaluate(() => ({
+        // A cell or a tab holds one text node and no element.
+        elements: document.querySelectorAll('.sheet-table td *, .sheet-tabs [role="tab"] *').length,
+        links: document.querySelectorAll('.sheet-view :is(a, [href], img, script, iframe)').length,
+        rows: document.querySelectorAll('.sheet-table tbody tr').length,
+        cols: document.querySelectorAll('.sheet-table thead th').length - 1,
+        text: document.querySelector('.sheet-view').textContent
+      })),
+      15000
+    )
+    // Every cell is clicked, and every tab last, since a tab draws another sheet.
+    for (const cell of await f.$$('.sheet-table td')) await cell.click({ timeout: 500 }).catch(() => {})
+    for (const tab of await f.$$('.sheet-tabs [role="tab"]')) await tab.click({ timeout: 500 }).catch(() => {})
+    await sleep(500)
+    out[file].ran = await within(f.evaluate(() => window.__sheetRan ?? null))
+    out[file].state = state
+  }
+  const hits = log.slice(before).filter((e) => e.host.startsWith('evil.'))
+  const book = out['hostile.xlsx']
+  const csv = out['hostile.csv']
+  const inert = (r) => r.state === 'ready' && r.ran === null && r.elements === 0 && r.links === 0
+  return {
+    ok:
+      inert(book) &&
+      inert(csv) &&
+      book.text.includes('<img src=x onerror') &&
+      book.text.includes('<b onclick=') &&
+      // The declared range covers every cell of a sheet; the table holds the two rows and columns that have data.
+      book.rows === 2 &&
+      book.cols === 2 &&
+      csv.text.includes('=HYPERLINK("http://evil.localhost') &&
+      csv.text.includes('=1+1') &&
+      csv.text.includes('<script>window.__sheetRan=6</script>') &&
+      !hits.length,
+    note: `requests to the other host: ${hits.length}; workbook ${brief({ ...book, text: book.text.length })}; csv ${brief({ ...csv, text: csv.text.length })}`
+  }
+})
+
+await step(
+  'V16 a TSV splits on tabs alone, and a CSV that begins like another format stays the fields it is',
+  async () => {
+    const rowsOf = async (file) => {
+      const { state, f } = await openViewer(file)
+      const rows = await within(
+        f.evaluate(() =>
+          [...document.querySelectorAll('.sheet-table tbody tr')].map((row) =>
+            [...row.querySelectorAll('td')].map((cell) => cell.textContent)
+          )
+        )
+      )
+      return { state, rows: JSON.stringify(rows) }
+    }
+    const tsv = await rowsOf('data.tsv')
+    const csv = await rowsOf('sniff.csv')
+    return {
+      ok:
+        tsv.state === 'ready' &&
+        tsv.rows ===
+          JSON.stringify([
+            ['name', 'note'],
+            ['alpha', 'one, two']
+          ]) &&
+        csv.state === 'ready' &&
+        csv.rows ===
+          JSON.stringify([
+            ['<table><tr><td>hello</td></tr></table>', 'literal'],
+            ['ID', 'second']
+          ]),
+      note: `tsv ${tsv.state} ${tsv.rows}; csv ${csv.state} ${csv.rows}`
+    }
+  }
+)
+
+await step(
+  'V17 a workbook past its limit or at odds with itself fails unparsed, and one with a hidden directory shows only what was measured',
+  async () => {
+    const bomb = await openViewer('bomb.xlsx')
+    const mismatch = await openViewer('mismatch.xlsx')
+    const started = Date.now()
+    const hidden = await openViewer('hidden.xlsx')
+    const took = Date.now() - started
+    const shown = await within(hidden.f.evaluate(() => document.querySelector('.sheet-view')?.textContent ?? '')).catch(
+      () => ''
+    )
+    const why = (said, text) => said.find((line) => line.includes(text)) ?? said.at(-1) ?? 'nothing logged'
+    const limit = why(bomb.said, 'preview limit')
+    const unreadable = why(mismatch.said, 'not a readable ZIP')
+    return {
+      ok:
+        bomb.state === 'failed' &&
+        limit.includes('preview limit') &&
+        mismatch.state === 'failed' &&
+        unreadable.includes('not a readable ZIP') &&
+        // The parser is handed the measured container, so the 256 MB sheet behind the comment is never inflated.
+        hidden.state === 'ready' &&
+        shown.includes('Measured sheet') &&
+        took < 5000,
+      note: `bomb ${bomb.state}: ${limit.slice(0, 60)}; mismatch ${mismatch.state}: ${unreadable.slice(0, 60)}; hidden ${hidden.state} in ${took} ms showing "${shown.slice(0, 40)}"`
+    }
+  }
+)
+
 console.log(JSON.stringify({ engine: name, version: browser.version(), noPartition, noAncestors, results }))
 await within(browser.close(), 10000).catch(() => {})
 // next start forks next-server, so the whole process group goes.

@@ -40,10 +40,11 @@ export async function showPptx(root: HTMLElement, file: string): Promise<void> {
   const buffer = await response.arrayBuffer()
   const bytes = new Uint8Array(buffer)
   if (countSlides(bytes) > MAX_SLIDES) throw new Error(`the deck has more than ${MAX_SLIDES} slides`)
-  await measureZip(bytes, PPTX_ZIP_LIMITS)
+  // The parser is given the container as it was measured, not the file as it came.
+  const { container } = await measureZip(bytes, PPTX_ZIP_LIMITS)
 
   // No target size is given, so each slide comes back at the size the deck declares and the page does the scaling.
-  const slides = await pptxToHtml(buffer)
+  const slides = await pptxToHtml(container.buffer as ArrayBuffer)
   if (slides.length === 0) throw new Error('the deck has no slides')
   if (slides.length > MAX_SLIDES) throw new Error(`the deck has more than ${MAX_SLIDES} slides`)
 
