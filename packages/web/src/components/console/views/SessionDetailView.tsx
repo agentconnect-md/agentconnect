@@ -2375,9 +2375,13 @@ export default function SessionDetailView() {
     }
   }, [visibleTailReady, sessionBusy, refreshTail])
 
+  // Only the detail tells a webchat coordinator's task from its conversation, so a page read from a list row waits for it.
+  const pageKindKnown = detailId === null || currentSessionDetail !== null || sessionDetailError !== undefined
   // Probe for a still-streaming turn on load and on each activity, since a turn started in another tab never reaches this socket.
   useEffect(() => {
     if (!sid || !session || session.platform !== 'webchat' || session.subsession) return
+    // A task's page continues its own session, so it never dials the conversation its coordinator answers on.
+    if (!pageKindKnown || taskOwnPage) return
     if (!session.channelId || !session.agentId) return
     pgAttach(sid, session.agentId, session.channelId)
   }, [
@@ -2386,6 +2390,8 @@ export default function SessionDetailView() {
     session?.subsession,
     session?.channelId,
     session?.agentId,
+    pageKindKnown,
+    taskOwnPage,
     pgAttach,
     sessionActivityVersion,
     sessionStreamGeneration
@@ -2663,9 +2669,8 @@ export default function SessionDetailView() {
   const isPg = session.platform === 'playground'
   // A task (follow-up, approved proposal or delegated task) is never its conversation's own session.
   const taskPage = session.subsession === true
-  // A persisted webchat session is the same surface as the live playground — continue
-  // it in place. `isLive` gates the composer/typing affordance for both.
-  const isWebchat = session.platform === 'webchat' && !taskPage
+  // A persisted webchat session continues in place, as the live playground does; a coordinator's task shares its channel but is continued by its own session (webchat-threads.md §6.3).
+  const isWebchat = session.platform === 'webchat' && !taskOwnPage
   const sessionIntegration = sessionPlatform(session)
   // Header channel chip — resolves a headless `cron:<id>` channel to its schedule.
   const channelDisplay = sessionChannelDisplay(session, (id) => crons.find((c) => c.id === id)?.name, unnamedLabel)
@@ -3010,24 +3015,33 @@ export default function SessionDetailView() {
   // Continuations excluded: their channelId is a platform coordinate, not a
   // webchat conversation id, and a targeted conversation has no remote MCP.
   const webchatConversationId = isPg || isWebchat ? session.channelId : undefined
-  // An in-band elicitation card is answerable only where this reader can reach the session
-  // over the live webchat socket — the same gate the composer rides. Absent otherwise, and
-  // the card renders inert rather than offering buttons that would go nowhere.
-  const answerElicitation =
-    isLive && (isPg || isWebchat)
-      ? (agentId: string | undefined, requestId: string | undefined, value: ElicitAnswerValue): void => {
-          if (!requestId) return
-          pgAnswerElicitation(session.id, agentId ?? session.agentId ?? '', requestId, value, webchatConversationId)
-        }
+  // A webchat coordinator's task asks in its coordinator's conversation, so its owner answers its cards on that conversation's socket, as the thread panel does.
+  const taskConversation =
+    taskOwnPage &&
+    !taskPage &&
+    session.platform === 'webchat' &&
+    session.channelId &&
+    taskOwnerSessionId &&
+    taskOwnerDetail?.platform === 'webchat' &&
+    taskOwnerDetail.ownsConversation === true
+      ? { sessionId: taskOwnerSessionId, conversationId: session.channelId }
       : undefined
-  // An MCP App's bridge is served on the same live socket the composer rides, and for the same
-  // reason it is gated the same way: a frame whose RPCs could not reach the daemon would be a
-  // page whose buttons silently do nothing. Absent ⇒ the card renders as a record, not a frame.
-  const appRpc =
-    isLive && (isPg || isWebchat)
-      ? (agentId: string | undefined, appId: string, rpc: McpAppRpc) =>
-          pgAppRpc(session.id, agentId ?? session.agentId ?? '', appId, rpc, webchatConversationId)
-      : undefined
+  // The socket a card of this page is answered on, and the conversation it waits in.
+  const cardSessionId = taskConversation?.sessionId ?? session.id
+  const cardConversationId = taskConversation?.conversationId ?? webchatConversationId
+  const cardsLive = isLive && (isPg || isWebchat || taskConversation !== undefined)
+  // An elicitation card is answerable only where this reader reaches its conversation over a live webchat socket; otherwise it renders inert.
+  const answerElicitation = cardsLive
+    ? (agentId: string | undefined, requestId: string | undefined, value: ElicitAnswerValue): void => {
+        if (!requestId) return
+        pgAnswerElicitation(cardSessionId, agentId ?? session.agentId ?? '', requestId, value, cardConversationId)
+      }
+    : undefined
+  // An MCP App's bridge is served on that same socket and gated the same way; absent, the card renders as a record, not a frame.
+  const appRpc = cardsLive
+    ? (agentId: string | undefined, appId: string, rpc: McpAppRpc) =>
+        pgAppRpc(cardSessionId, agentId ?? session.agentId ?? '', appId, rpc, cardConversationId)
+    : undefined
   // A native dialog's outcome is a line the CONVERSATION speaks, exactly like an approval decision
   // (`pgNotice` below): it rides the composer's own turn frame, never the card bridge. The bridge
   // authorizes a SANDBOXED frame — agent-authored HTML that may not name its own sender — and its
@@ -3048,17 +3062,17 @@ export default function SessionDetailView() {
           )
         }
       : undefined
-  const closeApp =
-    isLive && (isPg || isWebchat)
-      ? (agentId: string | undefined, appId: string): void =>
-          pgCloseApp(session.id, agentId ?? session.agentId ?? '', appId, webchatConversationId)
-      : undefined
+  const closeApp = cardsLive
+    ? (agentId: string | undefined, appId: string): void =>
+        pgCloseApp(cardSessionId, agentId ?? session.agentId ?? '', appId, cardConversationId)
+    : undefined
   // A Fill card's values ride the same live socket as the composer, a chat session's continuation included.
   const answerFill =
     isLive && (isPg || isWebchat || isContinuable)
       ? (agentId: string | undefined, requestId: string, answer: FillCardAnswer) => {
-          if (isContinuable) markSessionTarget(session.id)
-          return pgAnswerFill(session.id, agentId ?? session.agentId ?? '', requestId, answer, webchatConversationId)
+          // A webchat coordinator's task's card waits in the conversation, not on the continuation socket its composer targets.
+          if (isContinuable && !taskConversation) markSessionTarget(session.id)
+          return pgAnswerFill(cardSessionId, agentId ?? session.agentId ?? '', requestId, answer, cardConversationId)
         }
       : undefined
   // A chat platform's Fill card links here with ?fill=<id>: the daemon hands the card to the person who asked, or refuses.
@@ -3066,8 +3080,8 @@ export default function SessionDetailView() {
   const openFill = () => {
     if (!fillRequest) return
     setFillOpenError(null)
-    if (isContinuable) markSessionTarget(session.id)
-    void pgOpenFill(session.id, session.agentId ?? '', fillRequest, webchatConversationId).then((opened) => {
+    if (isContinuable && !taskConversation) markSessionTarget(session.id)
+    void pgOpenFill(cardSessionId, session.agentId ?? '', fillRequest, cardConversationId).then((opened) => {
       if (!opened.ok) setFillOpenError(opened.reason ?? null)
     })
   }
@@ -4663,17 +4677,16 @@ export default function SessionDetailView() {
                 </button>
               )}
               {approvalCard('mb-2 max-desktop:rounded-lg')}
-              {/* Webchat MCP write approvals ride the same sticky footer as permission
-                  requests: always above the input, never scrolled away. */}
-              {activeOrg && session.agentId && webchatConversationId && (
+              {/* Webchat MCP write approvals ride the same sticky footer as permission requests, always above the input. */}
+              {activeOrg && session.agentId && cardConversationId && (
                 <WebchatMcpApprovalCard
-                  key={webchatConversationId}
+                  key={cardConversationId}
                   orgId={activeOrg.id}
                   agentId={session.agentId}
-                  conversationId={webchatConversationId}
+                  conversationId={cardConversationId}
                   className="mb-2"
-                  // A coordinator's tasks write under its conversation's grant, and each answers its own on its thread.
-                  {...(session.coordinator ? { raisedHere: raisedIn(visibleMsgs) } : {})}
+                  // A coordinator's tasks write under its conversation's grant, and each answers its own on its thread or its page.
+                  {...(session.coordinator || taskConversation ? { raisedHere: raisedIn(visibleMsgs) } : {})}
                   // A delegated write never executes in the agent's own request: it
                   // answered with an operationId and the turn ended, so the decision is
                   // news the conversation has to deliver, or a flow that writes stops

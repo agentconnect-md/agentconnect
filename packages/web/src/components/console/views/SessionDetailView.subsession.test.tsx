@@ -198,6 +198,12 @@ const WEBCHAT_CHECK: Origin = { platform: 'webchat', channel: 'a2a:agent-1', thr
 const SLACK_SUBSESSION: Origin = { platform: 'slack', channel: 'a2a:agent-1', thread: 'subsession:delivery-3' }
 const SLACK_CHECK: Origin = { platform: 'slack', channel: 'a2a:agent-1', thread: 'subsession:check-delivery-4' }
 const WEBCHAT: Origin = { platform: 'webchat', channel: 'conv-1', thread: null }
+// A webchat coordinator's task: keyed on a root post of its coordinator's conversation, whose channel it shares.
+const WEBCHAT_THREAD_TASK: Origin = {
+  platform: 'webchat',
+  channel: 'conv-1',
+  thread: '6f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4b'
+}
 const SLACK: Origin = { platform: 'slack', channel: 'C0123', thread: '1700000000.000100' }
 
 const listRow = (origin: Origin): Session =>
@@ -224,6 +230,7 @@ const listRow = (origin: Origin): Session =>
   } as unknown as SessionDto)
 
 const OWNER = { id: 'owner-1', agentId: 'agent-1', agentName: 'Ops bot', platform: 'slack', title: 'Deploy the thing' }
+const COORDINATOR = { ...OWNER, id: 'coordinator-1', platform: 'webchat', title: 'Ship api 1.5' }
 
 // The Control Plane's own verdict: a task only where its daemon takes page messages, a webchat conversation in place.
 const detailOf = (
@@ -290,16 +297,29 @@ async function open(
     listed = true,
     parent = null,
     taskContinues = false,
-    attachments = null
+    attachments = null,
+    threadedTask = false
   }: {
     listed?: boolean
     parent?: SessionDetailDto['parentSession']
     taskContinues?: boolean
     attachments?: SessionDetailDto['continuationAttachments']
+    /** The Control Plane's mark of a task that runs in a thread of its coordinator, continued where `taskContinues` says. */
+    threadedTask?: boolean
   } = {}
 ) {
   wire.rows = listed ? [listRow(origin)] : []
-  wire.detail = { ...detailOf(origin, parent, taskContinues), continuationAttachments: attachments }
+  wire.detail = {
+    ...detailOf(origin, parent, taskContinues),
+    continuationAttachments: attachments,
+    ...(threadedTask
+      ? {
+          task: true,
+          canContinue: taskContinues,
+          continuationUnavailableReason: taskContinues ? null : 'unauthorized'
+        }
+      : {})
+  }
   await act(async () => {
     root?.render(
       <SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}>
@@ -671,6 +691,63 @@ describe.each([
 
 // auto-session-mode.md §10: a channel coordinator posts no link card, so its task's card stands under the turn that answered the message the task was opened for.
 // A platform whose module declares no thread shape; Slack's footers carry the task instead (webchat-threads.md §7).
+describe.each([
+  ['opened from a loaded list', true],
+  ['opened by a link', false]
+])('a webchat coordinator’s task on its own page, %s', (_how, listed) => {
+  // webchat-threads.md §4, §6.3: a message from a task's page is a reply in the task's thread, admitted into the task's session.
+  it('sends through the session-target route, not as a plain webchat root', async () => {
+    await open(WEBCHAT_THREAD_TASK, { listed, parent: COORDINATOR, threadedTask: true, taskContinues: true })
+
+    expect(composer()).not.toBeNull()
+    // Its channel is its coordinator's conversation, whose socket would admit the message as a new root there.
+    expect(spies.pgAttach).not.toHaveBeenCalled()
+    await act(async () => button('Send message')?.click())
+    expect(spies.markSessionTarget).toHaveBeenCalledWith('session-1', 'session-1')
+    expect(spies.pgSend).toHaveBeenCalledTimes(1)
+    const [sessionId, agentId, , conversationId] = spies.pgSend.mock.calls[0] as unknown[]
+    expect([sessionId, agentId, conversationId]).toEqual(['session-1', 'agent-1', undefined])
+  })
+
+  it('offers no composer and dials nothing where the server does not let this caller continue it', async () => {
+    await open(WEBCHAT_THREAD_TASK, { listed, parent: COORDINATOR, threadedTask: true })
+
+    expect(text()).toContain('TRANSCRIPT MARKER')
+    expect(button('Send message')).toBeNull()
+    expect(spies.pgAttach).not.toHaveBeenCalled()
+    expect(spies.pgSend).not.toHaveBeenCalled()
+  })
+})
+
+describe('a webchat conversation’s own page', () => {
+  it('still sends on its conversation’s socket, with no session target', async () => {
+    await open(WEBCHAT)
+
+    expect(spies.pgAttach).toHaveBeenCalledWith('session-1', 'agent-1', 'conv-1')
+    await act(async () => button('Send message')?.click())
+    expect(spies.markSessionTarget).not.toHaveBeenCalled()
+    expect(spies.pgSend).toHaveBeenCalledTimes(1)
+    const [sessionId, agentId, , conversationId] = spies.pgSend.mock.calls[0] as unknown[]
+    expect([sessionId, agentId, conversationId]).toEqual(['session-1', 'agent-1', 'conv-1'])
+  })
+
+  it('waits for the detail that tells it from a task before dialing its socket', async () => {
+    wire.rows = [listRow(WEBCHAT_THREAD_TASK)]
+    // Unanswered: the list row alone reads as an ordinary webchat session.
+    wire.detail = new Promise(() => {})
+    await act(async () => {
+      root?.render(
+        <SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}>
+          <SessionDetailView />
+        </SWRConfig>
+      )
+    })
+    await settle()
+
+    expect(spies.pgAttach).not.toHaveBeenCalled()
+  })
+})
+
 describe('a channel coordinator’s task cards', () => {
   it('draws a task’s card under the coordinator’s answer to the message it was opened for', async () => {
     daemonFeatures.push('activity-every-agent-v1')
