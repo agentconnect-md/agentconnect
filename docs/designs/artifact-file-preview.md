@@ -598,21 +598,28 @@ optional `preview` argument of the publish tool. §6 keeps what was learned.
   it. Decks written by pptxgenjs, each with a 200 KB picture on the master, in Chromium 159 at a phone's
   viewport on a desktop machine, to the moment the viewer reports ready:
 
-  | Deck                                  | Full speed         | CPU slowed four times |
-  | ------------------------------------- | ------------------ | --------------------- |
-  | 300 slides, 2.1 MB                    | 3.5 s, 190 MB heap | 14.9 s                |
-  | 100 slides, 9.7 MB, one picture each  | 2.3 s, 150 MB heap | 8.6 s                 |
-  | 300 slides, 28.7 MB, one picture each | 5.9 s, 330 MB heap | 21.5 s, 390 MB heap   |
+  | Deck                                  | Full speed   | CPU slowed four times | Heap when ready |
+  | ------------------------------------- | ------------ | --------------------- | --------------- |
+  | 300 slides, 2.1 MB                    | 3.5 s        | 14.5 to 14.9 s        | 90 to 190 MB    |
+  | 100 slides, 9.7 MB, one picture each  | 2.3 s        | 8.3 to 8.6 s          | 55 to 170 MB    |
+  | 300 slides, 28.7 MB, one picture each | 5.6 to 5.9 s | 21.5 to 22.4 s        | 330 to 470 MB   |
+
+  The times repeat between runs; the heap is one reading at the moment the viewer reports ready and moves with
+  garbage collection, so it is given as the range seen over the runs of steps 3 and 4. Since step 4 the guard
+  hands the library a container it rewrote, which is a second copy of the file in memory. A 300-slide, 27 MB
+  deck written by python-pptx, opened on the test environment's share page at a phone's viewport, was ready in
+  6.9 to 7.4 seconds holding 330 to 440 MB, and with the CPU slowed four times fell back to Download at 17
+  seconds.
 
   On a slow phone a deck near the limit therefore passes the 15 second deadline of §5.3 and shows Download,
   which is the intended failure. The heap is the open risk: nothing in the viewer can bound what the library
   holds while it parses, and a phone may close the tab before the deadline. Whether to lower the limits of §5.2
-  (100 slides and 10 MB stays under 9 seconds and 150 MB here) is the owner's call; no real phone was measured.
+  (100 slides and 10 MB stays under 9 seconds and 170 MB here) is the owner's call; no real phone was measured.
 
 - **Tables at the limit, measured in step 4.** In the same setup, a 19.5 MB workbook of 135,000 rows and eight
-  columns is ready in 2.6 seconds, 7.9 with the CPU slowed four times, and holds 78 MB afterwards; a 9.8 MB CSV
-  of 107,000 rows in 0.9 and 2.1 seconds, holding 43 MB. Reading stops one row past the limit, so the cost is
-  inflating the sheet, not building it.
+  columns is ready in 2.5 seconds, 7.9 to 8.2 with the CPU slowed four times, and holds 78 MB afterwards; a
+  9.8 MB CSV of 107,000 rows in 0.9 and 2.1 seconds, holding 43 MB. Reading stops one row past the limit, so
+  the cost is inflating the sheet, not building it.
 
 - **The files agents will really publish.** python-docx, python-pptx and openpyxl output was not in the corpus;
   it joins the fixtures in the step that adds each viewer.
