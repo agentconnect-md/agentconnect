@@ -54,8 +54,14 @@ not by how much code it touches:
 
 When two types fit, use the one that releases less.
 
+Link every issue a PR works on by writing `Fixes #N` in its description, one
+keyword per issue (`Fixes #12, fixes #34`). `Refs #N` only mentions the issue
+and leaves it out of the issue's Development list. This includes a PR that covers
+part of an issue; the description states which part.
+
 Keep fix-related issues open until the fix ships in a stable release. Merging a
-PR or publishing an RC/prerelease does not complete the issue workflow.
+PR or publishing an RC/prerelease does not complete the issue workflow; the
+repository does not close linked issues on merge.
 
 For work split across PRs, each PR states which acceptance items it covers and
 what remains. Keep the issue's acceptance checklist and required PR references
