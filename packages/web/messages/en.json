@@ -5490,7 +5490,7 @@
       "promo": "Promotional credit",
       "refund": "Refund",
       "subscription": "Plan credit",
-      "grant_expiry": "Plan credit expired"
+      "grant_expiry": "Credit expired"
     },
     "transactions": {
       "title": "Transactions",

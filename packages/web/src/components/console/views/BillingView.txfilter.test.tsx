@@ -104,7 +104,7 @@ describe('Transactions — the ledger-side filter', () => {
     expect(mocks.fetchTransactions).toHaveBeenCalledWith('org-1', undefined, { type: 'credit' })
   })
 
-  it('labels an expired plan credit row under Top-ups', async () => {
+  it('labels an expired credit row under Top-ups', async () => {
     const expiry = {
       type: 'credit',
       id: 'grant_expiry:g1',
@@ -115,7 +115,7 @@ describe('Transactions — the ledger-side filter', () => {
     mocks.fetchTransactions.mockResolvedValue({ items: [expiry, DEBIT], nextCursor: null })
     await mount()
     await clickPill('Top-ups')
-    expect(host.innerHTML).toContain('Plan credit expired')
+    expect(host.innerHTML).toContain('Credit expired')
   })
 
   it('cuts a stale service’s rows to the side that was asked for', async () => {
