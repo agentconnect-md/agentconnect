@@ -15,7 +15,7 @@ import {
   sandboxSubjectFor,
   type SandboxSubject
 } from './sandbox-subject.js'
-import { LaunchTimeoutError, type ShimEndpointProvider } from './shim-endpoint.js'
+import { LaunchRetiredError, LaunchTimeoutError, type ShimEndpointProvider } from './shim-endpoint.js'
 
 export interface RemoteShimDriverDeps<L extends Launch = Launch> {
   /** Obtain the subject's launch, creating whatever backs it; idempotent. */
@@ -45,9 +45,18 @@ export class RemoteShimDriver<L extends Launch = Launch> implements SpawnDriver 
     timer?: LaunchTimer,
     grants?: ShimCapability[]
   ): Promise<ShimConnection> {
-    const launch = await this.deps.ensureLaunch(subject, timer)
-    const bind = () => this.deps.binder.bindChannel(subject, launch, timer, grants ?? this.deps.grantsFor(subject))
-    return this.deps.binder.sessionFor(subject)?.isAttached() ? await bind() : await withStartupPhase('sandbox', bind)
+    for (let attempt = 0; ; attempt += 1) {
+      const launch = await this.deps.ensureLaunch(subject, timer)
+      const bind = () => this.deps.binder.bindChannel(subject, launch, timer, grants ?? this.deps.grantsFor(subject))
+      try {
+        return this.deps.binder.sessionFor(subject)?.isAttached()
+          ? await bind()
+          : await withStartupPhase('sandbox', bind)
+      } catch (err) {
+        // Once: a retired launch ran nothing, so this bind prepares the next one instead of failing the turn that asked.
+        if (attempt > 0 || !(err instanceof LaunchRetiredError)) throw err
+      }
+    }
   }
 
   // Start the runtime and hand `AcpHost` a stream pair; command resolution is deliberately NOT done here, the shim resolves it in the filesystem the runtime will read.

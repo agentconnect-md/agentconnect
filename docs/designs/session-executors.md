@@ -1242,7 +1242,10 @@ in scope. The keys die with the process too, and the listener's port with it: a
 holder that lost its pipe re-dials, the connection or the handshake is refused, and
 the holder asks the executor about the launch with the same `prepare`. A
 `launch_retired` answer gives the launch up as lost; an executor or CP that cannot
-answer leaves the dial retrying. The next launch sends a
+answer leaves the dial retrying. A bind that was waiting on that dial does not fail
+for it: nothing ran on the retired launch, so the same bind prepares the next one
+and dials again, once. That is also what a first dial meets when it comes after the
+executor stopped an environment nobody dialed within the linger (§7). The next launch sends a
 `prepare` naming a new launch, which starts the shim again, allocates the next
 generation and returns a fresh key. The generation each environment applied and the
 launch it belonged to are both on disk (§6), so the restart neither loses the fence
