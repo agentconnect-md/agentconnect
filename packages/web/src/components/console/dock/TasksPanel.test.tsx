@@ -668,6 +668,20 @@ describe('TasksPanel groups', () => {
       '[data-task-group="follow-ups"] [data-subsession-row] button[aria-label="End"]'
     )
     expect(ends).toHaveLength(2)
+    // Ending each is worded by what it does: a reminder is cancelled and posts nothing, the other will not come back.
+    const rowOf = (title: string) =>
+      Array.from(container?.querySelectorAll('[data-task-group="follow-ups"] [data-subsession-row]') ?? []).find(
+        (row) => row.textContent?.includes(title)
+      )
+    const pressed = (label: string) =>
+      Array.from(container?.querySelectorAll('button') ?? []).find((b) => b.textContent === label)
+    await click(rowOf('Send the weekly report')?.querySelector('button[aria-label="End"]'))
+    expect(text()).toContain('Cancel this reminder? Nothing will be posted.')
+    expect(pressed('Cancel reminder')).toBeDefined()
+    expect(text()).not.toContain('The agent will stop checking')
+    await click(pressed('Keep'))
+    await click(rowOf('Rerun the backfill')?.querySelector('button[aria-label="End"]'))
+    expect(text()).toContain('End this follow-up? The agent will not come back to it.')
   })
 
   it('keeps the tab for finished delegated tasks alone, leaving out an untracked runtime', async () => {

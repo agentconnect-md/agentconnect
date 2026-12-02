@@ -35,6 +35,11 @@ export function comeBackText(item: ComeBack, now: number): string {
   ].join('\n')
 }
 
+/** The message's plain text, shown where a console does not word the line itself from the title it is given. */
+export function comeBackShownText(item: Pick<ComeBack, 'title'>): string {
+  return `It is time to come back to this: ${item.title}`
+}
+
 /** Said once, with no model turn, when a come-back was too late to carry out. */
 export function comeBackMissedText(item: Pick<ComeBack, 'title' | 'comeBackAt'>, now: number): string {
   const due = item.comeBackAt ?? now

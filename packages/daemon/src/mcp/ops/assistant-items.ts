@@ -283,18 +283,23 @@ const FOLLOW_UP_PROPERTIES: Record<string, JsonValue> = {
   }
 }
 
+const WATCH_HEAD =
+  'Promise the person asking something for later in this conversation. Mode `watch`: at each check a read-only ' +
+  'check runs in the background and reports here only if something changed, so promise a check then, never an ' +
+  'action.'
+
+const WATCH_TAIL =
+  'Call listTasks before restating: when an open follow-up here already covers the request, offer to change that ' +
+  'one (sendMessage action `messageTask` for a watch) instead of taking a second. Taken in a public channel, a ' +
+  'watch’s title is also listed in your other internal conversations, so name it plainly. When you are the one ' +
+  'offering a follow-up nobody asked for and `propose` is offered, propose it instead of asking in prose.'
+
 /** `followUp` for an agent in assistant mode: watch in the background, or come back once. */
 export const FOLLOW_UP_TOOL: ToolDescriptor = {
   name: 'followUp',
   description:
-    'Promise the person asking something for later in this conversation. Mode `watch`: at each check a read-only ' +
-    'check runs in the background and reports here only if something changed, so promise a check then, never an ' +
-    `action. Mode \`do\`: ${DO_TEXT}; use it for anything asked for at a set time, a one-off look included. ` +
-    `${REMIND_TEXT}. ${CONFIRM_TEXT} Call listTasks before restating: when an open follow-up here already covers the request, ` +
-    'offer to change that one (sendMessage action `messageTask` for a watch) instead of taking a second. Taken ' +
-    'in a public channel, a watch’s title is also listed in your other internal conversations, so name it ' +
-    'plainly. When you are the one offering a follow-up nobody asked for and `propose` is offered, propose it ' +
-    'instead of asking in prose.',
+    `${WATCH_HEAD} Mode \`do\`: ${DO_TEXT}; use it for anything asked for at a set time, a one-off look included. ` +
+    `${REMIND_TEXT}. ${CONFIRM_TEXT} ${WATCH_TAIL}`,
   inputSchema: obj(
     {
       mode: { type: 'string', enum: [...FOLLOW_UP_MODES], description: 'What happens at the time.' },
@@ -329,6 +334,54 @@ export const FOLLOW_UP_DO_TOOL: ToolDescriptor = {
       }
     },
     ['mode', 'at']
+  )
+}
+
+// A coordinator comes back to do nothing itself, so its `followUp` names no `do`: that request is a task's (auto-session-mode.md §5.1).
+const TASK_COMES_BACK =
+  'Something to do or look at once at a set time is not taken here: hand that message to a task, which comes back ' +
+  'to do it.'
+
+/** `followUp` for a coordinator of an agent outside assistant mode: a reminder alone. */
+export const FOLLOW_UP_COORDINATOR_REMIND_TOOL: ToolDescriptor = {
+  name: 'followUp',
+  description: `Set a reminder for the person asking, in this conversation. ${REMIND_TEXT}. ${TASK_COMES_BACK}`,
+  inputSchema: obj(
+    {
+      mode: { type: 'string', enum: ['remind'], description: 'What happens at the time.' },
+      text: {
+        type: 'string',
+        minLength: 1,
+        maxLength: ASSISTANT_DRAFT_TEXT_MAX,
+        description: 'The exact text to post, as the people here should read it.'
+      },
+      at: { type: 'string', description: `${AT_INSTANT} When to post, at most 366 days ahead.` }
+    },
+    ['mode', 'at', 'text']
+  )
+}
+
+/** `followUp` for an assistant-mode coordinator: watch in the background, or a reminder. */
+export const FOLLOW_UP_COORDINATOR_TOOL: ToolDescriptor = {
+  name: 'followUp',
+  description: `${WATCH_HEAD} ${REMIND_TEXT}. ${CONFIRM_TEXT} ${WATCH_TAIL} ${TASK_COMES_BACK}`,
+  inputSchema: obj(
+    {
+      mode: { type: 'string', enum: ['watch', 'remind'], description: 'What happens at the time.' },
+      ...FOLLOW_UP_PROPERTIES,
+      summary: {
+        type: 'string',
+        maxLength: ASSISTANT_ITEM_LIMITS.summary,
+        description: 'Optional. Who asked for what and where it stands.'
+      },
+      at: {
+        type: 'string',
+        description:
+          `${AT_INSTANT} With \`remind\`: required, when to post, at most 366 days ahead. With \`watch\`: ` +
+          'optional, when to check first; without it, it waits until messaged.'
+      }
+    },
+    ['mode']
   )
 }
 
@@ -497,6 +550,7 @@ export const PROPOSE_PLACE_TOOL: ToolDescriptor = {
 
 /** The tools with `watch`, offered only toward a Control Plane that takes watches (§5.14). */
 export const FOLLOW_UP_WATCH_TOOL = withWatch(FOLLOW_UP_TOOL, WATCH_PROPERTY)
+export const FOLLOW_UP_COORDINATOR_WATCH_TOOL = withWatch(FOLLOW_UP_COORDINATOR_TOOL, WATCH_PROPERTY)
 export const RECORD_CHECK_WATCH_TOOL = withWatch(RECORD_CHECK_TOOL, RECORD_CHECK_WATCH_PROPERTY)
 /** A `propose` descriptor whose follow-up form also takes `watch`. */
 function proposeWithWatch(tool: ToolDescriptor): ToolDescriptor {
@@ -520,8 +574,13 @@ export const PROPOSE_PLACE_WATCH_TOOL = proposeWithWatch(PROPOSE_PLACE_TOOL)
 /** The `followUp` a conversation is offered: both modes in assistant mode (with `watch` toward a Control Plane that takes it), else `do` alone. */
 export function followUpToolsFor(
   agent: Pick<Agent, 'assistantMode'>,
-  opts: { watch?: boolean } = {}
+  opts: { watch?: boolean; coordinator?: boolean } = {}
 ): ToolDescriptor[] {
+  // A coordinator is offered only the modes it may take: a call it would be refused costs a turn's step.
+  if (opts.coordinator) {
+    if (!assistantModeOn(agent)) return [FOLLOW_UP_COORDINATOR_REMIND_TOOL]
+    return [opts.watch ? FOLLOW_UP_COORDINATOR_WATCH_TOOL : FOLLOW_UP_COORDINATOR_TOOL]
+  }
   if (!assistantModeOn(agent)) return [FOLLOW_UP_DO_TOOL]
   return [opts.watch ? FOLLOW_UP_WATCH_TOOL : FOLLOW_UP_TOOL]
 }

@@ -9,6 +9,9 @@ import { executeTool, type OpsDeps, type SessionContext } from '../src/mcp/ops.j
 import {
   askerIdentity,
   FOLLOW_UP_TOOL,
+  FOLLOW_UP_COORDINATOR_REMIND_TOOL,
+  FOLLOW_UP_COORDINATOR_TOOL,
+  FOLLOW_UP_COORDINATOR_WATCH_TOOL,
   FOLLOW_UP_WATCH_TOOL,
   followUpToolsFor,
   FOLLOW_UP_DO_TOOL,
@@ -24,7 +27,7 @@ import {
   type FollowUpWatchToolPort,
   type WatchOutcomeView
 } from '../src/mcp/ops/assistant-items.js'
-import type { ObjectToolSchema } from '../src/tool-schema/descriptor.js'
+import type { ObjectToolSchema, ToolDescriptor } from '../src/tool-schema/descriptor.js'
 import { CheckedTasks } from '../src/assistant/checked-tasks.js'
 import { watchTarget } from '../src/assistant/follow-up-watches.js'
 import { ALL_TOOL_NAMES } from '../src/mcp/tools.js'
@@ -127,6 +130,35 @@ async function setup(options: { enabled?: boolean; watches?: FollowUpWatchToolPo
 }
 
 describe('followUp is offered to every agent, and watching only in assistant mode', () => {
+  it('offers a coordinator only the modes it may take, and sends what it comes back to do to a task', () => {
+    const modes = (tool: ToolDescriptor) =>
+      ((tool.inputSchema as ObjectToolSchema).properties.mode as { enum: string[] }).enum
+    const [plain] = followUpToolsFor({}, { coordinator: true })
+    const [assistant] = followUpToolsFor({ assistantMode: { enabled: true } }, { coordinator: true })
+    const [watching] = followUpToolsFor({ assistantMode: { enabled: true } }, { coordinator: true, watch: true })
+    expect(plain).toBe(FOLLOW_UP_COORDINATOR_REMIND_TOOL)
+    expect(assistant).toBe(FOLLOW_UP_COORDINATOR_TOOL)
+    expect(watching).toBe(FOLLOW_UP_COORDINATOR_WATCH_TOOL)
+    expect(modes(plain!)).toEqual(['remind'])
+    expect(modes(assistant!)).toEqual(['watch', 'remind'])
+    expect((watching!.inputSchema as ObjectToolSchema).properties).toHaveProperty('watch')
+    for (const tool of [plain!, assistant!, watching!]) {
+      // A refused `do` cost the coordinator a step of every such turn, so the mode is not named to it at all.
+      expect(tool.description).not.toContain('Mode `do`')
+      expect(JSON.stringify(tool.inputSchema)).not.toContain('`do`')
+      expect(tool.description).toContain('hand that message to a task, which comes back to do it')
+      expect(tool.description).toContain('the daemon posts `text` here exactly as written, with no model turn')
+      expect(tool.description.length).toBeLessThanOrEqual(2_048)
+      expect(Buffer.byteLength(JSON.stringify(tool.inputSchema))).toBeLessThanOrEqual(5_000)
+    }
+    // A reminder alone needs its time and its text, and nothing a watched follow-up needs.
+    const schema = plain!.inputSchema as ObjectToolSchema
+    expect(schema.required).toEqual(['mode', 'at', 'text'])
+    expect(Object.keys(schema.properties)).toEqual(['mode', 'text', 'at'])
+    // Every other session keeps `do`.
+    expect(modes(followUpToolsFor({})[0]!)).toEqual(['do', 'remind'])
+  })
+
   it('derives the offered set from the agent’s switch and reserves every name, the item tools gone', () => {
     expect(followUpToolsFor({})).toEqual([FOLLOW_UP_DO_TOOL])
     expect(followUpToolsFor({ assistantMode: { enabled: false } })).toEqual([FOLLOW_UP_DO_TOOL])

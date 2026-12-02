@@ -14,7 +14,7 @@ import {
   renderCoordinatorBatch,
   withoutBlankCoordinatorFields
 } from '../../src/auto-session/coordinator-prompt.js'
-import { FOLLOW_UP_DO_TOOL } from '../../src/mcp/ops/assistant-items.js'
+import { FOLLOW_UP_COORDINATOR_REMIND_TOOL } from '../../src/mcp/ops/assistant-items.js'
 import { BOARD_NOTE } from '../../src/mcp/ops/assistant-subsessions.js'
 import { readOnlyExtractionMode } from '../../src/memory/distill.js'
 import { CLAUDE_HEADLESS_DISALLOWED_TOOLS } from '../../src/runtime-defs/claude-runtime.js'
@@ -313,7 +313,7 @@ export function coordinatorTools(): ToolDescriptor[] {
 
 /** The surface of a coordinator that holds `followUp` too, whose `remind` mode sets a reminder, as the daemon ships it to one. */
 export function coordinatorToolsWithReminders(): ToolDescriptor[] {
-  return shippedCoordinatorSessionTools([FOLLOW_UP_DO_TOOL])
+  return shippedCoordinatorSessionTools([FOLLOW_UP_COORDINATOR_REMIND_TOOL])
 }
 
 /** The coordinator session's standing instructions, as the daemon ships them, for the scenarios' channel or webchat conversation. */

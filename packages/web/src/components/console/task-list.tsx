@@ -11,6 +11,7 @@ import { ConfirmStrip } from '@/components/console/ConfirmStrip'
 import { StateIcon, type StateKind } from '@/components/console/StateIcon'
 import {
   FollowUpChecks,
+  followUpEndKeys,
   followUpKindKey,
   followUpNextKey,
   followUpOf,
@@ -518,8 +519,8 @@ export function BackgroundTaskRow({
           ) : null}
           {confirming && stoppable ? (
             <ConfirmStrip
-              prompt={tf('endConfirm')}
-              confirm={tf('end')}
+              prompt={tf(followUp ? followUpEndKeys(followUp).prompt : 'endConfirm')}
+              confirm={tf(followUp ? followUpEndKeys(followUp).confirm : 'end')}
               keep={tf('keep')}
               busy={stop === 'busy'}
               onConfirm={() => void onStop(row).then(() => setConfirming(false))}
@@ -546,6 +547,7 @@ export function StopNote({
   const t = useTranslations('Common.taskList')
   const tf = useTranslations('Common.followUp')
   if (!stop || stop === 'busy') return null
+  const followUp = followUpOf(row)
   return (
     <div
       role="status"
@@ -554,7 +556,9 @@ export function StopNote({
         stop === 'failed' || stop === 'upgrade' ? 'text-(--status-error)' : 'text-(--text-secondary)'
       } ${className}`}
     >
-      {followUpOf(row) && stop !== 'upgrade' ? tf(END_RESULT[stop]) : t(stopNotice(stop, row.state))}
+      {followUp && stop !== 'upgrade'
+        ? tf(stop === 'stopped' ? followUpEndKeys(followUp).ended : END_RESULT[stop])
+        : t(stopNotice(stop, row.state))}
     </div>
   )
 }

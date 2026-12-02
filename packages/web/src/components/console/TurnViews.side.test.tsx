@@ -64,3 +64,18 @@ it('draws only the reader’s own message on the right, and everyone else’s on
   // Its hover menu faces the timeline, on the right of a message on the left.
   expect(container.querySelector('[role="toolbar"]')?.className).toContain('right-[8px]')
 })
+
+it('words a follow-up coming back from what it names, in place of the daemon\u2019s own sentence', () => {
+  draw(
+    message({
+      sp: speaker('AgentConnect'),
+      text: 'It is time to come back to this: Rerun the backfill',
+      body: { followUpWake: { title: 'Rerun the backfill' } }
+    })
+  )
+  expect(container.textContent).toContain('It is time to come back to this: Rerun the backfill')
+  // The line is the console's, built from the title: a daemon text that differs is not what is drawn.
+  draw(message({ text: 'some older wording', body: { followUpWake: { title: 'Rerun the backfill' } } }))
+  expect(container.textContent).toContain('It is time to come back to this: Rerun the backfill')
+  expect(container.textContent).not.toContain('some older wording')
+})

@@ -645,6 +645,7 @@ import {
   comeBackCutText,
   comeBackGoneText,
   comeBackMissedText,
+  comeBackShownText,
   comeBackText
 } from './assistant/come-back.js'
 import type { WatchTaskOverview } from './store/assistant-watch-tasks.js'
@@ -12927,7 +12928,13 @@ export class Daemon {
     tools = [...tools, ...GITHUB_REVIEW_TOOLS]
     // Every agent's conversations take a follow-up that comes back; outside assistant mode never a hook or background session, which has no person to ask.
     if (assistantModeOn(agent) || (platform !== 'hook' && !isSubsessionCoordinate(thread)))
-      tools = [...tools, ...followUpToolsFor(agent, { watch: this.followUpWatches.offered() })]
+      tools = [
+        ...tools,
+        ...followUpToolsFor(agent, {
+          watch: this.followUpWatches.offered(),
+          coordinator: isCoordinatorCoordinate(thread)
+        })
+      ]
     // A getting-to-know task on request (§5.13), only to a place's long session where one could run, with `propose` for its report round where the place has cards.
     const cards = integrationId !== undefined && this.hasCardSurface(integrationId)
     const watch = this.followUpWatches.offered()
@@ -13669,7 +13676,9 @@ export class Daemon {
       ...sessionWakeFields(rec, { replyChannel: item.origin.channel, replyThread: item.replyThread }),
       ...(rec.transportScope ? { transportScope: rec.transportScope } : {}),
       sender: { id: 'follow-up', name: 'AgentConnect', isBot: true },
-      text: comeBackText(item, now),
+      // The model reads the whole note; a webchat shows one line in its place, worded by the console from the title, with `text` as the fallback.
+      text: comeBackShownText(item),
+      turnBody: { prompt: comeBackText(item, now), followUpWake: { title: item.title } },
       mentionedBots: integrationId && this.botUserIds[integrationId] ? [this.botUserIds[integrationId]!] : [],
       trigger: 'auto',
       followUpWake: { taskKey, askers: { people: [...askers.people], nobody: askers.nobody } }

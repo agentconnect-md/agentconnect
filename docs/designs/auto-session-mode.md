@@ -529,7 +529,8 @@ now and the summary's first sentence states the current status.
     answer, which comes back as a report.
   - The place tools are those its place's long session is offered: `followUp`, `getToKnow`,
     `propose` and `stopTask`. Of `followUp`'s modes it takes `remind` and, in assistant mode,
-    `watch`; `do` belongs to a task. Its `listTasks` names its conversation's follow-ups, a
+    `watch`; `do` belongs to a task, so its `followUp` does not name that mode and says to hand such a
+    message to a task. Its `listTasks` names its conversation's follow-ups, a
     reminder among them, and `stopTask` ends any of them or stops one of its tasks.
   - A batch can hold several people's messages and reports, so `followUp`, `getToKnow` and
     `stopTask`, which act for the person who asked, name that person's message by `messageId`. They act for its

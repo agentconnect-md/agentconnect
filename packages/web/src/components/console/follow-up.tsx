@@ -34,6 +34,17 @@ export function followUpNextKey(followUp: AssistantFollowUpDto): 'nextCheck' | '
   return followUp.once === 'remind' ? 'posts' : followUp.once === 'do' ? 'comesBack' : 'nextCheck'
 }
 
+/** The words that end a follow-up, by what it does: a reminder is cancelled and posts nothing, one that comes back once will not, a watched one stops checking. */
+export function followUpEndKeys(followUp: AssistantFollowUpDto): {
+  prompt: 'endConfirm' | 'endConfirmComesBack' | 'cancelReminderConfirm'
+  confirm: 'end' | 'cancelReminder'
+  ended: 'ended' | 'reminderCancelled'
+} {
+  if (followUp.once === 'remind')
+    return { prompt: 'cancelReminderConfirm', confirm: 'cancelReminder', ended: 'reminderCancelled' }
+  return { prompt: followUp.once === 'do' ? 'endConfirmComesBack' : 'endConfirm', confirm: 'end', ended: 'ended' }
+}
+
 /** A follow-up runs only while it checks; any other task while it is open. */
 export function taskRunning(row: AssistantSubsessionDto): boolean {
   const followUp = followUpOf(row)
