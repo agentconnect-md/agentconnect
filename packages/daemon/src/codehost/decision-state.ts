@@ -81,18 +81,21 @@ function eventOf(msg: CodeHostDecisionSource, c: HookContext | undefined): { nam
 function subjectOf(
   c: HookContext | undefined,
   id: HookDecisionSubject,
-  body: string | undefined
+  body: string | undefined,
+  pull: Pick<PullRequestContext, 'title' | 'authorLogin'> | undefined
 ): Record<string, unknown> {
   const s = c?.subject
+  const login = s?.authorLogin ?? pull?.authorLogin
+  const title = c?.title ?? pull?.title
   const author = {
-    ...(s?.authorLogin ? { login: s.authorLogin } : {}),
+    ...(login ? { login } : {}),
     ...(s?.authorType ? { type: s.authorType } : {}),
     ...(s?.authorAssociation ? { association: s.authorAssociation } : {})
   }
   return {
     ...(id.kind ? { kind: id.kind } : {}),
     ...(id.number !== undefined ? { number: id.number } : {}),
-    ...(c?.title ? { title: c.title } : {}),
+    ...(title ? { title } : {}),
     ...(c?.htmlUrl ? { url: c.htmlUrl } : {}),
     ...(Object.keys(author).length ? { author } : {}),
     labels: [...(c?.labels ?? [])],
@@ -169,7 +172,7 @@ export function buildCodeHostDecisionState(
       ...(input.agent ? { agent: input.agent } : {}),
       event: eventOf(input.msg, c),
       repository: facts.subject.repoPath ? { fullName: facts.subject.repoPath } : {},
-      subject: subjectOf(c, facts.subject, body?.body),
+      subject: subjectOf(c, facts.subject, body?.body, input.pullRequest),
       currentMessage,
       history: input.history.map((row) => decisionEntryOf(row, true)).reverse(),
       ...(isPull
