@@ -12728,12 +12728,12 @@ export class Daemon {
     item: Pick<CheckedTask, 'origin' | 'taker'>
   ): Promise<{ rec: SessionRecord; opening: boolean } | undefined> {
     const taken = item.taker ? await this.store.getSession(item.taker.key) : undefined
-    const taker = taken?.agentId === agentId ? taken : undefined
-    if (taker && !isAppendCoordinate(taker.thread)) return { rec: taker, opening: false }
+    // With its taker gone nothing else holds the promise: no other session of the place is woken in its stead.
+    if (taken?.agentId !== agentId) return undefined
+    if (!isAppendCoordinate(taken.thread)) return { rec: taken, opening: false }
     const long = await this.longSessionInForce(agentId, item.origin)
     // A coordinator does no work itself, so it is never the one woken.
-    if (long && !isCoordinatorCoordinate(long.rec.thread)) return long
-    return taker ? { rec: taker, opening: false } : undefined
+    return long && !isCoordinatorCoordinate(long.rec.thread) ? long : { rec: taken, opening: false }
   }
 
   /** Make a place's watch rows name their owners (§5.12): a watched one its long session in force, else its taker; one that comes back, the session it comes back to. */

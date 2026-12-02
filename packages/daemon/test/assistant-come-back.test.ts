@@ -36,10 +36,13 @@ function scaffold(): string {
         {
           id: 'int-bot-a',
           platform: 'slack',
-          // C1 is Per thread; C2 runs a coordinator.
+          // C1 is Per thread; C2 runs a coordinator; C3 is one session.
           core: {
             bindRules: [{ match: { kind: 'dm' } }, { match: { kind: 'mention' } }],
-            sessionModes: [{ channel: 'C2', mode: 'auto' }]
+            sessionModes: [
+              { channel: 'C2', mode: 'auto' },
+              { channel: 'C3', mode: 'append' }
+            ]
           },
           config: { botToken: 'xoxb', appToken: 'xapp', botUserId: 'U_FAKE_BOT' }
         }
@@ -184,6 +187,31 @@ describe('a follow-up that comes back to its conversation', () => {
     await h.d.sweepComeBacks()
     expect(h.sent).toHaveLength(1)
     expect(h.sent[0]).toMatchObject({ channel: 'C2', thread: '300.1', followUpWake: { taskKey } })
+    await h.daemon.stop()
+  })
+
+  it('follows its place’s append session across a rotation, and wakes no other session when its taker is gone', async () => {
+    const h = await boot()
+    const first: string = await h.d.store.resolveAppendCoordinate('bot-a', 'C3', h.scope, 1)
+    const old = await h.thread(first, 'C3')
+    const taskKey = await h.take(old, Date.now() - 60_000)
+    // A second one, taken by a thread session left over from before the place became one session.
+    const stray = await h.thread('400.1', 'C3')
+    const strayKey = await h.take(stray, Date.now() - 60_000)
+
+    const next: string = await h.d.store.advanceAppendCoordinate('bot-a', 'C3', first, h.scope, 2)
+    await h.thread(next, 'C3')
+    await h.d.store.deleteSession(stray.key)
+
+    await h.d.sweepComeBacks()
+    // The one the append session took comes back to the append session in force now.
+    expect(h.sent).toHaveLength(1)
+    expect(h.sent[0]).toMatchObject({ channel: 'C3', sessionThread: next, followUpWake: { taskKey } })
+    expect(await h.item(taskKey)).toMatchObject({ status: 'done' })
+    // The other is not handed to that session, which never heard the promise: it ends with its reason.
+    const ended = await h.item(strayKey)
+    expect(ended).toMatchObject({ status: 'dropped' })
+    expect(ended.observations.at(-1).text).toBe('Did not come back: the session it was taken in is gone.')
     await h.daemon.stop()
   })
 
