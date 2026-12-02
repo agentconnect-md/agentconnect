@@ -256,13 +256,13 @@ const FOLLOW_UP_PROPERTIES: Record<string, JsonValue> = {
     type: 'string',
     minLength: 1,
     maxLength: ASSISTANT_ITEM_LIMITS.title,
-    description: 'A short name for what is followed up. Not needed with `remind`.'
+    description: 'A short name for what is followed up. Required unless the mode is `remind`.'
   },
   doneWhen: {
     type: 'string',
     minLength: 1,
     maxLength: ASSISTANT_ITEM_LIMITS.doneWhen,
-    description: 'What counts as done, as the person confirmed it. Not needed with `remind`.'
+    description: 'What counts as done, as the person confirmed it. Required unless the mode is `remind`.'
   },
   summary: {
     type: 'string',

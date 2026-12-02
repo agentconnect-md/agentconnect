@@ -5916,6 +5916,8 @@ export class Daemon {
           const msg = ctx.forMessage ?? this.liveTurn(ctx)?.msg
           return msg && msg.source === 'user' && !msg.sender.isBot && msg.sender.id ? msg.sender.id : undefined
         },
+        // The reminder sweep posts through a reply connection, so only a bot with one takes a reminder.
+        posts: (integrationId) => this.connForIntegration(integrationId) !== undefined,
         now: () => this.clock.now()
       },
       // An owning session's list of its tasks and stop of one (send-message-guide.md §8.7), the stop through the console's Stop core.
@@ -13446,7 +13448,7 @@ export class Daemon {
     // Only a conversation the daemon can wake and answer in later takes one: a webchat conversation, or a chat platform with a reply connection.
     if (ctx.platform !== 'webchat' && !(ctx.integrationId && this.connForIntegration(ctx.integrationId)))
       throw new Error(
-        'followUp: coming back at a set time is not available in this kind of conversation yet. Tell the person, and offer mode `remind` for fixed text instead'
+        'followUp: coming back at a set time is not available in this kind of conversation yet. Tell the person'
       )
     const pending = await this.store.assistantWatchTasks.pendingComeBacks(ctx.agentId, key)
     if (pending.taker >= COME_BACK_SESSION_MAX)

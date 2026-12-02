@@ -1090,8 +1090,9 @@ a schedule fires / a watched object's event (§5.14) / a follow-up's nextCheck i
     has no tool of its own.
   - It lands only where the setting session's replies land, that conversation and thread; there is
     no target argument. It is refused in delegated tasks, follow-up checks and approved proposals, and in webchat, which has no
-    daemon-side post path without a turn. An external place sets and receives reminders like any
-    other (#2979, B4).
+    daemon-side post path without a turn. It is refused as well on a platform whose connection the
+    sweep cannot post through, where it would otherwise fail at its time and be dropped unseen. An
+    external place sets and receives reminders like any other (#2979, B4).
   - The duty holder's reminder sweep, once a minute beside the check sweep, claims a due reminder atomically and posts it
     through the executed-draft post path as the agent: no ACP, no turn. A claim cut short by a
     restart or handover fails and is never posted again, so delivery is at most once. A platform
@@ -3923,6 +3924,9 @@ open with or without a next check, done, or stopped.
   `taskId` that `listTasks`, `messageTask`, `stopTask` and the board show, the key its check state and
   check log are kept under, the id a proposal of its check names, and the id the Control Plane
   mirrors what it watches under (§5.14). Nothing keeps a second id for a follow-up.
+- _A reminder's id._ A reminder is no row of the task store: it stays in the reminder ledger (§5.9),
+  and its id is a `taskId` to `listTasks` and `stopTask` alone. `readTask` and `messageTask` do not
+  know it and answer as for any unknown task, and the work board does not show it.
 - _Its sessions._ Its checks run in that one session, retained from check to check (§5.12), which the
   task holds as a work task holds its own session. So the task's own sessions, which `askerMayRead`
   judges for a line elsewhere (②) and `readTask` reads (④), are its check session.

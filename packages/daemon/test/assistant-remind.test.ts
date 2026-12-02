@@ -201,6 +201,19 @@ describe('followUp mode remind', () => {
     await expect(call(GENERAL, 'followUp', args)).rejects.toThrow('this conversation has none')
     for (const ctx of [ALICE_DM, GENERAL]) expect(await s.assistantReminders.listOpen(AGENT, placeOf(ctx))).toEqual([])
   })
+
+  it('is refused where the daemon has no connection to post through, instead of being dropped at its time', async () => {
+    const { call, store: s, deps } = await tools()
+    const port = (deps as unknown as { assistantReminders: { posts?: (integrationId: string) => boolean } })
+      .assistantReminders
+    port.posts = (integrationId) => integrationId !== INT
+    await expect(call(GENERAL, 'followUp', reminder(T0 + HOUR, 'x'))).rejects.toThrow(
+      'a reminder cannot be posted in this kind of conversation yet'
+    )
+    expect(await s.assistantReminders.listOpen(AGENT, placeOf(GENERAL))).toEqual([])
+    port.posts = () => true
+    await expect(call(GENERAL, 'followUp', reminder(T0 + HOUR, 'x'))).resolves.toHaveProperty('taskId')
+  })
 })
 
 /** A ledger row of the agent, due an hour from T0 in Alice's DM unless the test says otherwise. */

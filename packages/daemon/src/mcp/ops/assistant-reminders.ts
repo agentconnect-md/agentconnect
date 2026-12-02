@@ -23,6 +23,8 @@ export interface AssistantReminderDeps extends Pick<ShareFileDeps, 'shareTarget'
     ledger: AssistantReminderLedgerPort
     /** The platform user whose message started the live turn; undefined when no person did. */
     requesterFor(ctx: SessionContext): Promise<string | undefined>
+    /** Whether the daemon can post through this bot with no turn; a port without it posts everywhere. */
+    posts?(integrationId: string): boolean
     now(): number
   }
 }
@@ -77,6 +79,11 @@ export function followUpWithReminders<D>(inner: ToolHandler<D>): ToolHandler<D &
     const port = deps.assistantReminders
     if (!port) throw new Error(`followUp: reminders are not available on this daemon. ${NOT_SET}`)
     const target = conversationOf(ctx, deps)
+    // Refused here, as `do` is, where the sweep's post would only fail and drop it unseen.
+    if (port.posts?.(target.integrationId) === false)
+      throw new Error(
+        `followUp: a reminder cannot be posted in this kind of conversation yet. Tell the person. ${NOT_SET}`
+      )
     const now = port.now()
     if (input.at <= now) throw new Error(`followUp: argument at must be in the future. ${NOT_SET}`)
     if (input.at > now + ASSISTANT_REMINDER_HORIZON_MS)
