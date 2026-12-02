@@ -1303,8 +1303,9 @@ proposals.
   fixed number of checks is §9 Q6.
 - **Owned by its place.** A follow-up belongs to the place it was taken in, not to one session
   row. Its owning session is that place's long session while the place's session mode keeps one in
-  force (an append session, or the coordinator under `auto`): after `!new` or a rollover, the new
-  one. A place whose mode keeps no long session (Per thread, or a DM where each post starts its own
+  force (an append session, or the coordinator under `auto`, a webchat conversation's included):
+  after `!new` or a rollover, the new one, even before its first turn, which a check's report then
+  opens. A place whose mode keeps no long session (Per thread, or a DM where each post starts its own
   session) leaves it with the session that took it, which its row records at take time and no later
   session takes over; a reservation an earlier mode left behind does not count. The owning session
   lists it with `listTasks`, gives it new instructions with `messageTask` and ends it with

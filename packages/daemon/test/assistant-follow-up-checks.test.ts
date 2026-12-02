@@ -42,7 +42,8 @@ const ANSWER_LANGUAGE = 'Speak to the people here in the language they use, even
 
 /** One Slack agent per entry, each appending in `C1`. */
 function scaffold(
-  agents: { id: string; assistantMode?: Record<string, unknown>; permissionMode?: string; mode?: string }[]
+  agents: { id: string; assistantMode?: Record<string, unknown>; permissionMode?: string; mode?: string }[],
+  { autoSessionMode = false }: { autoSessionMode?: boolean } = {}
 ): string {
   const root = mkdtempSync(join(tmpdir(), 'ac-follow-up-'))
   writeFileSync(
@@ -51,7 +52,7 @@ function scaffold(
       version: 1,
       controlPlane: { enabled: false },
       // An ordinary session delegates only with the Auto switch off (auto-session-mode.md §5.1).
-      features: { autoSessionMode: false },
+      features: { autoSessionMode },
       runtimes: { claude: { command: 'node', args: ['unused'] } }
     })
   )
@@ -821,7 +822,7 @@ describe('a follow-up owned by its place', () => {
 
   it('reports at the root under a coordinator, whose latest turn answered some other thread', async () => {
     const { daemon, d, behavior, reports, settled, deps } = await boot(
-      scaffold([{ id: 'bot-a', assistantMode: ON, mode: 'auto' }])
+      scaffold([{ id: 'bot-a', assistantMode: ON, mode: 'auto' }], { autoSessionMode: true })
     )
     const scope = scopeOf(d, 'bot-a')
     const coordinate = await d.store.resolveAppendCoordinate('bot-a', 'C1', scope, 1, 'coordinator')
@@ -1393,19 +1394,101 @@ describe('a check’s report after `!new`', () => {
     await daemon.stop()
   })
 
-  it('falls back to the session it started under while the new one has not begun', async () => {
+  it('opens the new session, never the retired one, while the new one has not begun', async () => {
     const { daemon, d, behavior, reports, settled, deps } = await boot(scaffold([{ id: 'bot-a', assistantMode: ON }]))
     const place = await seedPlace(d)
     await takeFollowUp(d)
+    let next = ''
     behavior.check = reporting(deps, async () => {
-      await rotate(d, place, false)
+      next = await rotate(d, place, false)
     })
 
     await d.followUpChecks.sweep()
     await vi.waitFor(() => expect(reports()).toHaveLength(1), WAIT)
     await settled()
 
-    expect(reports()[0]!.msg).toMatchObject({ channel: 'C1', sessionThread: place.coordinate })
+    expect(next).not.toBe(place.coordinate)
+    expect(reports()[0]!.msg).toMatchObject({ channel: 'C1', sessionThread: next })
+    await daemon.stop()
+  })
+
+  it('checks a due follow-up right after `!new`, before any message, under the new session', async () => {
+    const { daemon, d, behavior, checks, settled, deps } = await boot(scaffold([{ id: 'bot-a', assistantMode: ON }]))
+    const place = await seedPlace(d)
+    const item = await takeFollowUp(d)
+    const next = await rotate(d, place, false)
+    const nextKey = sessionKey('slack', 'C1', next, 'bot-a', place.scope)
+    expect((await d.followUpOwnerOf('bot-a', item))?.rec.key).toBe(nextKey)
+
+    behavior.check = quiet(deps)
+    await d.followUpChecks.sweep()
+    await vi.waitFor(() => expect(checks()).toHaveLength(1), WAIT)
+    await settled()
+
+    expect(await d.store.assistantSubsessions.get('bot-a', item.taskKey)).toMatchObject({ parentSessionKey: nextKey })
+    expect(await d.store.assistantWatchTasks.get('bot-a', item.taskKey)).toMatchObject({ status: 'active' })
+    await daemon.stop()
+  })
+})
+
+describe('a follow-up of a webchat coordinator conversation', () => {
+  const CHAT = '3f1b2c4d-5e6f-4a8b-9c0d-1e2f3a4b5c6d'
+  const place = { platform: 'webchat', channel: CHAT, transportScope: null }
+  const row = (key: string, thread: string, name: string) => ({
+    key,
+    agentId: 'bot-a',
+    platform: 'webchat',
+    channel: CHAT,
+    thread,
+    transportScope: null,
+    acpSessionId: `acp-${name}`,
+    sessionId: `sid-${name}`,
+    state: 'idle',
+    lastDeliveredTs: null,
+    updatedAt: Date.now()
+  })
+
+  it('belongs to its coordinator, also when a task of it took it, and to the new one after a rotation', async () => {
+    const { daemon, d } = await boot(scaffold([{ id: 'bot-a', assistantMode: ON }], { autoSessionMode: true }))
+    const coordinate = await d.store.resolveAppendCoordinate('bot-a', CHAT, null, 1, 'coordinator')
+    const coordinatorKey = sessionKey('webchat', CHAT, coordinate, 'bot-a', null)
+    await d.store.upsertSession(row(coordinatorKey, coordinate, 'coordinator'))
+    const taskKey = sessionKey('webchat', CHAT, 'subsession:task-1', 'bot-a', null)
+    await d.store.upsertSession(row(taskKey, 'subsession:task-1', 'task'))
+    const take = (caller: { sessionId: string; key: string }, title: string): Promise<CheckedTask> =>
+      d.followUpChecks.take({
+        agentId: 'bot-a',
+        origin: place,
+        caller,
+        title,
+        doneWhen: 'The release is published',
+        nextCheck: Date.now() + 60 * MINUTE,
+        asker: 'user:u-alice'
+      })
+    const own = await take({ sessionId: 'sid-coordinator', key: coordinatorKey }, 'Taken by the coordinator')
+    const byTask = await take({ sessionId: 'sid-task', key: taskKey }, 'Taken by a task')
+    for (const item of [own, byTask]) {
+      expect((await d.followUpOwnerOf('bot-a', item))?.rec.key).toBe(coordinatorKey)
+      expect(await d.store.assistantSubsessions.get('bot-a', item.taskKey)).toMatchObject({
+        parentSessionKey: coordinatorKey
+      })
+    }
+
+    const next = await d.store.advanceAppendCoordinate('bot-a', CHAT, coordinate, null)
+    const nextKey = sessionKey('webchat', CHAT, next, 'bot-a', null)
+    // Before its first turn the new coordinator already owns them, and the retired one no longer does.
+    expect((await d.followUpOwnerOf('bot-a', byTask))?.rec.key).toBe(nextKey)
+    await d.store.upsertSession(row(nextKey, next, 'next'))
+    await d.settleFollowUpOwners('bot-a', place)
+    for (const item of [own, byTask]) {
+      expect(await d.ownsFollowUp('bot-a', nextKey, item)).toBe(true)
+      expect(await d.ownsFollowUp('bot-a', coordinatorKey, item)).toBe(false)
+      expect(await d.ownsFollowUp('bot-a', taskKey, item)).toBe(false)
+      expect(await d.store.assistantSubsessions.get('bot-a', item.taskKey)).toMatchObject({
+        parentSessionId: 'sid-next',
+        parentSessionKey: nextKey
+      })
+    }
     await daemon.stop()
   })
 })

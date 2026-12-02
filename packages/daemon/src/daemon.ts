@@ -12549,9 +12549,11 @@ export class Daemon {
       agentId,
       caller,
       parentSessionId: owner
-        ? await this.store.ensureOutwardSessionId(owner.key, agentId, this.clock.now())
+        ? await this.store.ensureOutwardSessionId(owner.rec.key, agentId, this.clock.now())
         : parentSessionId,
       ...(item ? { toOwner: true } : {}),
+      // A long session that has not had its first turn yet is opened by the report, as a first message would.
+      ...(owner?.opening ? { opens: owner.rec.thread } : {}),
       text,
       reportId,
       ...(replyThread !== undefined ? { replyThread } : {}),
@@ -12616,8 +12618,8 @@ export class Daemon {
       subsessions: this.store.assistantSubsessions,
       parentFor: (agentId, place, opts) => this.checkParent(agentId, place, opts),
       followUpOwner: async (agentId, item) => {
-        const rec = await this.followUpOwnerOf(agentId, item)
-        return rec ? await this.checkParentOf(agentId, rec, true) : undefined
+        const owner = await this.followUpOwnerOf(agentId, item)
+        return owner ? await this.checkParentOf(agentId, owner.rec, !owner.opening) : undefined
       },
       settleOwners: (agentId, place) => this.settleFollowUpOwners(agentId, place),
       sharedPlace: async (agentId, place) =>
@@ -12648,43 +12650,69 @@ export class Daemon {
     return this.followUpCheckService
   }
 
-  /** A place's long session in force (§5.12): its append session or `auto` coordinator, only while the place's mode keeps one. */
-  private async longSessionInForce(agentId: string, place: AssistantPlace): Promise<SessionRecord | undefined> {
+  /** A place's long session in force (§5.12): the session at its reservation while its mode keeps one, `opening` until its first turn writes the row. */
+  private async longSessionInForce(
+    agentId: string,
+    place: AssistantPlace
+  ): Promise<{ rec: SessionRecord; opening: boolean } | undefined> {
     const coordinate = await this.store.currentAppendCoordinate(agentId, place.channel, place.transportScope)
     if (coordinate === undefined) return undefined
-    const rec = await this.store.getSession(
-      sessionKey(place.platform, place.channel, coordinate, agentId, place.transportScope)
-    )
-    const integrationId = rec && this.integrationIdForSessionTransport(agentId, rec.platform, rec.transportScope)
+    const key = sessionKey(place.platform, place.channel, coordinate, agentId, place.transportScope)
+    const rec = await this.store.getSession(key)
+    // The same tests coordinator retirement reads, so a reservation another mode left behind is not in force.
+    const kept = isCoordinatorCoordinate(coordinate)
+      ? this.conversationRunsAuto(agentId, place) || this.webchatRunsCoordinator(agentId, place)
+      : this.placeKeepsAppend(agentId, place, rec)
+    if (!kept) return undefined
+    if (rec) return { rec, opening: false }
+    return {
+      rec: {
+        key,
+        agentId,
+        platform: place.platform,
+        channel: place.channel,
+        thread: coordinate,
+        transportScope: place.transportScope ?? null,
+        acpSessionId: null,
+        state: 'idle',
+        lastDeliveredTs: null,
+        updatedAt: this.clock.now()
+      },
+      opening: true
+    }
+  }
+
+  /** Whether a message in this place would key its append session now: its listed mode, else the assistant-mode default for its kind. */
+  private placeKeepsAppend(agentId: string, place: AssistantPlace, rec: SessionRecord | undefined): boolean {
+    const integrationId = this.integrationIdForTransportScope(agentId, place.platform, place.transportScope)
     const int = this.agents.get(agentId)?.integrations.find((candidate) => candidate.id === integrationId)
-    if (!rec || !int) return undefined
-    // The mode a message here would key by now; a reservation another mode left behind is not in force.
-    const kind = rec.conversationKind
+    if (!int) return false
+    const kind = rec?.conversationKind
     const mode = this.sessionModeFor(agentId, int, {
-      channel: rec.channel,
+      channel: place.channel,
       isDm: kind === 'dm',
       isGroupDm: kind === 'group_dm'
     })
-    return mode === (isCoordinatorCoordinate(coordinate) ? 'auto' : 'append') ? rec : undefined
+    return mode === 'append'
   }
 
   /** Who owns a follow-up (§5.12): its place's long session in force, else the session that took it; undefined when neither is there. */
   private async followUpOwnerOf(
     agentId: string,
     item: Pick<CheckedTask, 'origin' | 'taker'>
-  ): Promise<SessionRecord | undefined> {
+  ): Promise<{ rec: SessionRecord; opening: boolean } | undefined> {
     const long = await this.longSessionInForce(agentId, item.origin)
     if (long || !item.taker) return long
     const rec = await this.store.getSession(item.taker.key)
-    return rec?.agentId === agentId ? rec : undefined
+    return rec?.agentId === agentId ? { rec, opening: false } : undefined
   }
 
   /** Make a place's watch rows name their owners (§5.12): every one its long session in force, else each taken one its taker. */
   private async settleFollowUpOwners(agentId: string, place: AssistantPlace): Promise<void> {
     const long = await this.longSessionInForce(agentId, place)
     if (!long) return await this.store.assistantSubsessions.homeTakenWatchTasks(agentId, place)
-    const sessionId = await this.store.ensureOutwardSessionId(long.key, agentId, this.clock.now())
-    await this.store.assistantSubsessions.adoptWatchTasks(agentId, place, { sessionId, key: long.key })
+    const sessionId = await this.store.ensureOutwardSessionId(long.rec.key, agentId, this.clock.now())
+    await this.store.assistantSubsessions.adoptWatchTasks(agentId, place, { sessionId, key: long.rec.key })
   }
 
   /** Whether the calling session owns this follow-up (§5.12), once the place's rows name their owners. */
@@ -12694,7 +12722,7 @@ export class Daemon {
     item: Pick<CheckedTask, 'origin' | 'taker'>
   ): Promise<boolean> {
     await this.settleFollowUpOwners(agentId, item.origin)
-    return (await this.followUpOwnerOf(agentId, item))?.key === callerKey
+    return (await this.followUpOwnerOf(agentId, item))?.rec.key === callerKey
   }
 
   /** `messageTask` to a follow-up (§5.12): only from the session that owns it; any other caller is told it names nothing. */
