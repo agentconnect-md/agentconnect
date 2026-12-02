@@ -449,7 +449,8 @@ describe('RelayBrowserConnection', () => {
         'webchat-threads-v1',
         'webchat-new-session-v1',
         'continuation-threads-v1',
-        'webchat-upload-previews-v1'
+        'webchat-upload-previews-v1',
+        'webchat-thread-scope-v1'
       ],
       participants: [{ agentId: AGENT, primary: true }]
     })

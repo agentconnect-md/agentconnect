@@ -37,6 +37,8 @@ const wire = vi.hoisted(() => ({
   busy: false,
   /** Which sockets are busy, when the test names them; otherwise every one reads `busy`. */
   busyIds: null as string[] | null,
+  /** What the relay's `ready` frame listed for the conversation's socket. */
+  relayFeatures: undefined as string[] | undefined,
   /** Live steps per socket, when the test names them; otherwise a thread lane has none and every other socket `live`. */
   liveBy: {} as Record<string, SessionStep[]>,
   /** The thread the conversation's turn in flight was sent in. */
@@ -127,6 +129,7 @@ vi.mock('@/components/console/PlaygroundProvider', () => {
     getPgInput: (id: string) => wire.drafts[id] ?? '',
     getPgTurnThread: () => wire.turnThread,
     getPgQueue: (id: string) => wire.queue[id] ?? [],
+    getPgRelayFeatures: () => wire.relayFeatures,
     // A thread's lane is `lane:<root>:<id>` here, as the provider names it.
     isPgThreadBusy: (id: string, root: string) =>
       wire.busyIds
@@ -242,6 +245,7 @@ beforeEach(() => {
   wire.operations = []
   wire.busy = false
   wire.busyIds = null
+  wire.relayFeatures = undefined
   wire.liveBy = {}
   wire.turnThread = undefined
   wire.record = null
@@ -1381,6 +1385,7 @@ describe('ThreadPanel for the conversation’s owner (webchat-threads.md §6.3)'
   })
 
   it('asks the thread’s lane for the task’s live turn while it runs, and not otherwise', async () => {
+    wire.relayFeatures = ['webchat-thread-scope-v1']
     wire.record = recordPage({ summary: { ...held(), running: true } })
     withTask = false
     props = { record: ref, writer }
@@ -1390,6 +1395,23 @@ describe('ThreadPanel for the conversation’s owner (webchat-threads.md §6.3)'
     root = createRoot(container)
     wire.calls = []
     wire.record = recordPage({ summary: held() })
+    await render()
+    expect(wire.calls.filter((call) => call.startsWith('attach:'))).toEqual([])
+  })
+
+  it('asks for a running task’s turn whichever socket sent it, as one whose task is done replies on the conversation’s', async () => {
+    wire.relayFeatures = ['webchat-thread-scope-v1']
+    wire.record = recordPage({ summary: { ...held('done'), running: true } })
+    withTask = false
+    props = { record: ref, writer }
+    await render()
+    expect(wire.calls).toContain('attach:ses_coordinator:agent_1:conv-1:post-root')
+  })
+
+  it('asks nothing of a relay that would drop the probe’s thread', async () => {
+    wire.record = recordPage({ summary: { ...held(), running: true } })
+    withTask = false
+    props = { record: ref, writer }
     await render()
     expect(wire.calls.filter((call) => call.startsWith('attach:'))).toEqual([])
   })

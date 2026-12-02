@@ -370,7 +370,9 @@ export class RelayBrowserConnection implements ChatSink {
         WEBCHAT_THREADS_FEATURE,
         WEBCHAT_NEW_SESSION_FEATURE,
         CONTINUATION_THREADS_FEATURE,
-        WEBCHAT_UPLOADS_FEATURE
+        WEBCHAT_UPLOADS_FEATURE,
+        // It forwards `thread` on `attach` and `cancel`, each daemon's own capability deciding the rest.
+        RD_WEBCHAT_THREAD_SCOPE_V1
       ],
       participants: this.deps.participants.map((p) => ({
         agentId: p.agentId,

@@ -1512,6 +1512,24 @@ describe('cold-attach retirement anchor', () => {
     expect(socket.send.mock.calls.map((c) => JSON.parse(String(c[0]))).at(-1)).toEqual({ type: 'cancel', thread: null })
   })
 
+  it('stops the thread’s turn as well when the page sent its turn in a thread, which a task may have taken', async () => {
+    const root = '6f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4b'
+    const socket = await coldAttach(undefined, null)
+    await act(async () => {
+      pgSendThread('s-cold', 'agent-1', 'ship it', root, 'c-cold')
+    })
+    await act(async () => {
+      pgCancel('s-cold', 'agent-1', 'c-cold')
+    })
+    const cancels = socket.send.mock.calls
+      .map((c) => JSON.parse(String(c[0])) as Record<string, unknown>)
+      .filter((frame) => frame.type === 'cancel')
+    expect(cancels).toEqual([
+      { type: 'cancel', thread: null },
+      { type: 'cancel', thread: root }
+    ])
+  })
+
   it('asks a thread’s lane only for a stream answering in that thread', async () => {
     const root = '6f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4b'
     expect(probesOf(await coldAttach(undefined, root))).toEqual([{ type: 'attach', agentId: 'agent-1', thread: root }])

@@ -2863,12 +2863,16 @@ export function PlaygroundProvider({ children }: { children: ReactNode }) {
         setBusy(id, false)
         return
       }
-      // A lane stops its thread's turn, and a page that probes the root stops only the root's.
-      const scope = threadLanes.current.get(id)?.root ?? probeScopes.current.get(id)
+      // A page that probes the root stops the root's turn, and a thread's too when it sent its turn there: a task may have taken it.
+      const root = probeScopes.current.get(id)
+      const sentIn = turnThreads.current.get(`${id}\n${pendingTurnIds.current.get(id) ?? ''}`)
+      const scopes: Array<string | null | undefined> =
+        root === undefined ? [undefined] : sentIn && sentIn !== root ? [root, sentIn] : [root]
       connect(id, agentForId, conversationId)
-        .ready.then((ws) =>
-          ws.send(JSON.stringify({ type: 'cancel', ...(scope !== undefined ? { thread: scope } : {}) }))
-        )
+        .ready.then((ws) => {
+          for (const scope of scopes)
+            ws.send(JSON.stringify({ type: 'cancel', ...(scope !== undefined ? { thread: scope } : {}) }))
+        })
         .catch(() => {})
     },
     [connect, pushStep, setBusy]

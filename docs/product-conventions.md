@@ -525,7 +525,8 @@ shown in that thread's panel, over its composer, where it can still be cancelled
 conversation's composer does not list it. If the page reloads before it goes out, its text comes
 back as that thread's draft. It is never sent without the person sending it again, and a reply that
 already went out is never offered again. Stopping the conversation's reply leaves a task's turn
-alone, unless the agent's daemon is too old to tell them apart. `!cancel` remains the way to
+alone, unless the agent's daemon is too old to tell them apart; a task's turn has its own Stop in
+its thread once the task list shows it running. `!cancel` remains the way to
 abandon the work in progress rather than redirect it.
 
 ## A predicted next prompt is offered, never sent

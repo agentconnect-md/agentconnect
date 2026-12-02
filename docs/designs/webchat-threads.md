@@ -504,13 +504,17 @@ As implemented (PR 11):
     panel is the more cautious of the two.
   - A lane's socket stays open until the page unloads. Closing it would send `close` for the whole
     conversation, which expires the conversation's MCP App cards.
-  - Stop at the conversation's root stops only the root's turn: its `cancel` says `thread: null`. A
-    daemon without `webchat-thread-scope-v1` cancels by conversation and agent, so Stop there also
-    stops a turn on a lane, whose task answers under the coordinator's agent.
+  - Stop at the conversation's root stops only the root's turn: its `cancel` says `thread: null`.
+    When the page sent its turn in a thread, it also cancels that thread, since a task may have taken
+    the message. A daemon without `webchat-thread-scope-v1` cancels by conversation and agent, so
+    Stop there also stops a turn on a lane, whose task answers under the coordinator's agent. A
+    task's turn is stopped from its thread, once the task list shows it running.
 - **Each lane reattaches only its own stream.** The `attach` probe takes an optional `thread`: a
   root asks for a stream answering in that thread, `null` for one at the conversation's root. The
   conversation's page probes with `null`, on load and on each activity signal. A thread's lane
-  probes with its root while the record says the holding task runs. `cancel` takes the same scope.
+  probes with its root while the record says the holding task runs, whichever socket sent the turn,
+  and only when the relay's `ready` lists `webchat-thread-scope-v1`: an older relay would drop the
+  scope, and the lane could adopt the coordinator's turn. `cancel` takes the same scope.
   A daemon advertises `webchat-thread-scope-v1` when it honours it. For an older daemon the relay
   sends a cancel unscoped, since a Stop that stops too much beats one that does nothing. It sends a
   `null` probe unscoped and refuses a thread's (`unsupported`).

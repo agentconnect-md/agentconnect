@@ -54,7 +54,7 @@ import {
   type ElicitAnswerValue,
   type FillCardAnswer
 } from '@/lib/data'
-import { threadShapeOf } from '@/components/console/coordinator-threads'
+import { threadShapeOf, WEBCHAT_THREAD_SCOPE_FEATURE } from '@/components/console/coordinator-threads'
 import { TaskRuntimePicker } from '@/components/console/dock/TaskRuntimePicker'
 import { sessionAttributionAgentAuthors, sessionAttributionAgentId } from '@/lib/session-trigger'
 import type { SenderPeople } from '@/components/console/sender-people'
@@ -168,6 +168,7 @@ export function ThreadPanel({
     isPgThreadBusy,
     getPgThreadSteps,
     getPgThreadQueue,
+    getPgRelayFeatures,
     isPgBusy,
     markSessionTarget,
     pgSend,
@@ -367,8 +368,13 @@ export function ThreadPanel({
     else if (holderId) reconcileLiveSteps(holderId, page.messages, agentId, { readStartedAtMs })
   }, [agentId, holderId, ownRootId, ownSessionId, page, readStartedAtMs, reconcileLiveSteps])
 
-  // A running task's turn in this thread streams to its lane, so a reloaded page asks for it there; the conversation's own probe takes only the root's.
-  const laneConversation = onLane ? ownThread?.conversationId : undefined
+  // A running task's turn in this thread is asked for on its lane, whichever socket sent it; the conversation's own probe takes only the root's.
+  // Only a relay that forwards the probe's `thread` may be asked, or the lane could adopt the coordinator's turn.
+  const scopesProbe = ownSessionId
+    ? getPgRelayFeatures(ownSessionId)?.includes(WEBCHAT_THREAD_SCOPE_FEATURE) === true
+    : false
+  const laneConversation =
+    ownThread && !ownThread.continues && summary?.task && scopesProbe ? ownThread.conversationId : undefined
   const taskRunning = summary?.running === true
   useEffect(() => {
     if (!ownSessionId || !laneConversation || !ownRootId || !taskRunning) return
