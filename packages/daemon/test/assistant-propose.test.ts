@@ -260,6 +260,8 @@ async function openFollowUp(
     nextCheck: number
     origin: { platform: string; channel: string; transportScope: string | null }
     summary: string
+    /** The session that took it, as `followUp` records it. */
+    taker?: { sessionId: string; key: string }
   }
 ) {
   return await d.store.assistantWatchTasks.open({
@@ -271,12 +273,17 @@ async function openFollowUp(
     nextAt: input.nextCheck,
     origin: input.origin,
     owner: { sessionId: '', key: '' },
+    ...(input.taker ? { taker: input.taker } : {}),
     background: input.summary
   })
 }
 
 async function takeItem(d: any, nextCheck = Date.now() - MINUTE, channel = 'C1') {
+  const coordinate = await d.store.currentAppendCoordinate('bot-a', channel, scopeOf(d))
   return await openFollowUp(d, {
+    ...(coordinate !== undefined
+      ? { taker: { sessionId: 'sid-parent-bot-a', key: sessionKey('slack', channel, coordinate, 'bot-a', scopeOf(d)) } }
+      : {}),
     taskKey: sessionKey('slack', channel, checkCoordinate(randomUUID()), 'bot-a', scopeOf(d)),
     asker: 'slack:T0EXAMPLE:U0ALICE',
     nextCheck,
@@ -857,7 +864,8 @@ describe('a proposal in a webchat conversation', () => {
       asker: 'user:usr-alice',
       nextCheck: Date.now() - MINUTE,
       origin: { platform: 'webchat', channel: 'conv-1', transportScope: null },
-      summary: 'Alice asked in webchat to see PR #12 through.'
+      summary: 'Alice asked in webchat to see PR #12 through.',
+      taker: { sessionId: CONVERSATION, key: sessionKey('webchat', 'conv-1', 'webchat:conv-1', 'bot-a') }
     })
     const results: unknown[] = []
     h.behavior.check = proposing(h.deps, results)

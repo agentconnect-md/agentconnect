@@ -1434,7 +1434,7 @@ export const SOURCE_CACHE_SCHEMA = `
       );
 `
 
-export const SCHEMA_VERSION = 85
+export const SCHEMA_VERSION = 86
 
 /**
  * Ordered in-place upgrades for a store created by an EARLIER daemon.
@@ -2240,7 +2240,16 @@ const SCHEMA_MIGRATIONS: ((db: StoreTx, store: { shared: boolean; postgres: bool
   // v84 keeps the mail index: each message an agent's address received or sent, its thread and conversation (email-integration.md §5.6).
   async () => {},
   // v85 keeps the status a task gives with its summary, so looking back skips a task that says it is done (§5.20).
-  async (db, store) => await addColumn(db, store.postgres, 'assistant_subsession', 'taskStatus', 'TEXT')
+  async (db, store) => await addColumn(db, store.postgres, 'assistant_subsession', 'taskStatus', 'TEXT'),
+  // v86 records the session that took a follow-up, which owns it where its place keeps no long session (assistant-mode.md §5.12).
+  async (db, store) => {
+    await addColumn(db, store.postgres, 'assistant_subsession', 'takerSessionKey', 'TEXT')
+    await addColumn(db, store.postgres, 'assistant_subsession', 'takerSessionId', 'TEXT')
+    if (!(await tableExists(db, store.postgres, 'assistant_subsession'))) return
+    // A watch row taken before takers were recorded counts the session it names as its taker.
+    await db.exec(`UPDATE assistant_subsession SET takerSessionKey = parentSessionKey, takerSessionId = parentSessionId
+      WHERE mode = 'watch' AND takerSessionKey IS NULL AND parentSessionKey <> '' AND parentSessionId <> ''`)
+  }
 ]
 
 /** Tasks gain when they closed, the message they were opened for, what they opened and a getting-to-know task's marker; an ended watch task counts as closed when it last changed. */

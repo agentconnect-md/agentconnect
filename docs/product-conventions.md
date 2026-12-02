@@ -1739,10 +1739,12 @@ bound. A change on it then wakes the follow-up early (see
 access. The follow-up is taken whether or not the watch is, and when it cannot be watched the agent
 says why. A follow-up that ends stops watching.
 
-A follow-up belongs to the conversation it was taken in, not to one session: that conversation's
-current long session, after `!new` or a rollover the new one, lists it with `listTasks`, gives it
-new instructions with `messageTask` and ends it with `stopTask`, by its `taskId`. No other
-conversation, and no thread of that conversation outside its long session, can address it.
+A follow-up belongs to the conversation it was taken in, not to one session: while that
+conversation's mode keeps a long session, that session, after `!new` or a rollover the new one,
+lists it with `listTasks`, gives it new instructions with `messageTask` and ends it with `stopTask`,
+by its `taskId`. Where the mode keeps none, as Per thread, the session that took it owns it, and no
+thread started later takes it over. No other conversation, and no other session of that
+conversation, can address it.
 
 Every internal conversation of the agent is reminded of the open follow-ups it may see, with its
 other standing context: its own, each with its `taskId`, and every follow-up taken in a public
@@ -2001,12 +2003,12 @@ and then sets the next check, at least five minutes ahead, ends the follow-up wh
 holds, or leaves it waiting until it is messaged. It has three outcomes. When something should be
 done, it asks for approval to do it (see "Assistant-mode proposals"). Otherwise, only when something
 changed since the latest observation, or a message asked for an answer, does it report, and only
-into the conversation the follow-up belongs to, whose long session then speaks for it. A report
+into the session that owns the follow-up, which then speaks for it, in the thread it was taken in. A report
 never says the follow-up can be closed: when its check ended it, the conversation is told that it
 has ended and nothing is left to close. Otherwise it
 stays silent. The check records what it saw either way, and one that records nothing counts as
-failed. When that conversation has no long session a scheduled check is skipped, and the follow-up
-records why. A follow-up's own next check, its messages and changes on what it watches wake it:
+failed. When neither the conversation's long session nor the session that took the follow-up is
+there to report to, the follow-up ends and records why. A follow-up's own next check, its messages and changes on what it watches wake it:
 there is no cadence. A next check runs once; one missed while the agent was paused is not replayed,
 and an overdue follow-up is checked once.
 
@@ -2289,7 +2291,7 @@ nowhere else; each list shows the most recent entries, up to a limit, and says w
   with its state and start; delegated tasks, follow-ups and approved proposals are listed together. Its title, a
   link to its session and the conversation that started it appear only to someone who may view
   that conversation. A getting-to-know task that runs before its conversation's long session exists names
-  that conversation by its own place, unlinked. A follow-up is listed under its conversation's current long session, with its
+  that conversation by its own place, unlinked. A follow-up is listed under the session that owns it, with its
   status (waiting, checking, paused after five failed checks until it is messaged, done or stopped)
   and next check; what counts as done and its newest checks (when, what it saw, and whether it was
   reported) appear only where its title does. Stopping a follow-up here ends it, before its first

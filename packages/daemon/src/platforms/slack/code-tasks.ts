@@ -1,5 +1,9 @@
 import type { AssistantActivitySubsession, TaskList, TaskListReq } from '@agentconnect.md/protocol'
-import { readTaskSubsessions, type AssistantActivityStore } from '../../cp/assistant-activity.js'
+import {
+  readTaskSubsessions,
+  type AssistantActivityDeps,
+  type AssistantActivityStore
+} from '../../cp/assistant-activity.js'
 import type { AssistantSubsessionIndex } from '../../store/assistant-subsessions.js'
 import type { SessionRecord } from '../../store/local-store.js'
 
@@ -18,6 +22,7 @@ export async function readCodeTasks(
     admitted(): Promise<string[]>
     open(session: SessionRecord): boolean
     assistant(agentId: string): boolean
+    settleFollowUpOwners?: AssistantActivityDeps['settleFollowUpOwners']
     runtime(req: TaskListReq): Promise<TaskList>
     link(sessionId: string): string | undefined
     mask<T>(agentId: string, value: T): T
@@ -45,7 +50,8 @@ export async function readCodeTasks(
         limit: 50,
         parent: { sessionId }
       },
-      deps.assistant(session.agentId)
+      deps.assistant(session.agentId),
+      deps.settleFollowUpOwners ? { settle: deps.settleFollowUpOwners } : {}
     ),
     deps.runtime({ agentId: session.agentId, sessionId })
   ])

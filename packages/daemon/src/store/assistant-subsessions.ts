@@ -69,6 +69,8 @@ export interface AssistantSubsession {
   openedFor?: TaskMessage
   /** The thread a getting-to-know task is shown with, its introduction's (auto-session-mode.md §6.9.2); display only, never an attached thread. */
   shownThread?: string
+  /** The session that took a follow-up, by its key and outward id; never rewritten by adoption (§5.12). */
+  taker?: { sessionId: string; key: string }
   /** What looking back at it keeps (assistant-mode.md §5.20); read back only once something is kept. */
   lookBack?: TaskLookBack
 }
@@ -220,6 +222,8 @@ export const ASSISTANT_SUBSESSION_SCHEMA = `
         openedForMessage TEXT,
         gettingToKnow INTEGER NOT NULL DEFAULT 0,
         shownThread TEXT,
+        takerSessionKey TEXT,
+        takerSessionId TEXT,
         ${WATCH_TASK_COLUMNS}
         ${LOOK_BACK_COLUMNS}
         PRIMARY KEY (agentId, childSessionKey)
@@ -299,6 +303,7 @@ type OpenInput = Omit<
   | 'closedAt'
   | 'gettingToKnow'
   | 'shownThread'
+  | 'taker'
 > & {
   now?: number
 }
@@ -342,6 +347,9 @@ function subsessionOf(row: Row): AssistantSubsession {
       ? { openedFor: { place: String(row.openedForPlace), messageId: String(row.openedForMessage) } }
       : {}),
     ...(row.shownThread != null ? { shownThread: String(row.shownThread) } : {}),
+    ...(row.takerSessionKey != null && row.takerSessionId != null
+      ? { taker: { sessionId: String(row.takerSessionId), key: String(row.takerSessionKey) } }
+      : {}),
     ...lookBackOf(row)
   }
 }
@@ -646,7 +654,7 @@ export class AssistantSubsessionIndex {
     )
   }
 
-  /** A place's watch rows belong to its current long session (assistant-mode.md §5.12): they name it as their owner. */
+  /** A place's watch rows belong to its long session while one is in force (assistant-mode.md §5.12): they name it as their owner. */
   async adoptWatchTasks(
     agentId: string,
     place: { platform: string; channel: string; transportScope?: string | null },
@@ -666,6 +674,20 @@ export class AssistantSubsessionIndex {
         place.channel,
         place.transportScope ?? ''
       ]
+    )
+  }
+
+  /** A place with no long session in force (§5.12): each watch row with a recorded taker names that taker as its owner again. */
+  async homeTakenWatchTasks(
+    agentId: string,
+    place: { platform: string; channel: string; transportScope?: string | null }
+  ): Promise<void> {
+    await this.db.query(
+      `UPDATE assistant_subsession SET parentSessionId = takerSessionId, parentSessionKey = takerSessionKey
+        WHERE agentId = ? AND mode = 'watch' AND takerSessionKey IS NOT NULL AND takerSessionId IS NOT NULL
+          AND (parentSessionId <> takerSessionId OR parentSessionKey <> takerSessionKey)
+          AND originPlatform = ? AND originChannel = ? AND originTransportScope = ?`,
+      [agentId, place.platform, place.channel, place.transportScope ?? '']
     )
   }
 

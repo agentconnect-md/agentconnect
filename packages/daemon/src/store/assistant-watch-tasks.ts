@@ -47,6 +47,8 @@ export interface WatchTask {
   /** The place it belongs to, whose current long session owns it. */
   origin: AssistantPlace
   owner: { sessionId: string; key: string }
+  /** The session that took it, which owns it where its place keeps no long session (§5.12); a row from before it was recorded counts its recorded owner then. */
+  taker?: { sessionId: string; key: string }
   /** Who confirmed it, as `'<platform>:<scope>:<uid>'` or `'user:<id>'`; null when unknown. */
   asker: string | null
   /** Its place is a public channel, so every internal place lists it (§5.12). */
@@ -85,6 +87,8 @@ export interface WatchTaskOpen {
   nextAt?: number
   origin: AssistantPlace
   owner: { sessionId: string; key: string }
+  /** The session that takes it. */
+  taker?: { sessionId: string; key: string }
   asker?: string
   shared?: boolean
   replyThread?: string
@@ -169,6 +173,9 @@ function overviewOf(row: Row): WatchTaskOverview {
     status: isWatchTaskStatus(row.watchStatus) ? row.watchStatus : 'dropped',
     origin: placeOf(row),
     owner: { sessionId: String(row.parentSessionId), key: String(row.parentSessionKey) },
+    ...(row.takerSessionKey != null && row.takerSessionId != null
+      ? { taker: { sessionId: String(row.takerSessionId), key: String(row.takerSessionKey) } }
+      : {}),
     asker: str(row.asker),
     shared: Number(row.shared) === 1,
     replyThread: str(row.replyThread),
@@ -203,8 +210,8 @@ export class AssistantWatchTasks {
       `INSERT INTO assistant_subsession
          (agentId, childSessionKey, parentSessionId, parentSessionKey, state, createdAt, mode, replyThread, title,
           background, changedAt, nextAt, watchStatus, doneWhen, originPlatform, originChannel, originTransportScope,
-          asker, shared, observationVersion, version, updatedAt)
-       VALUES (?, ?, ?, ?, 'done', ?, 'watch', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 1, ?)`,
+          asker, shared, observationVersion, version, updatedAt, takerSessionKey, takerSessionId)
+       VALUES (?, ?, ?, ?, 'done', ?, 'watch', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 1, ?, ?, ?)`,
       [
         input.agentId,
         input.taskKey,
@@ -223,7 +230,9 @@ export class AssistantWatchTasks {
         input.origin.transportScope ?? '',
         input.asker ?? null,
         input.shared === true ? 1 : 0,
-        now
+        now,
+        input.taker?.key ?? null,
+        input.taker?.sessionId ?? null
       ]
     )
     return (await this.get(input.agentId, input.taskKey))!

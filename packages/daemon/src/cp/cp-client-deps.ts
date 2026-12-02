@@ -224,6 +224,8 @@ export interface CpClientSeamHost {
   pendingSubsessionApprovals(agentId: string): AssistantActivityPermission[]
   /** End a follow-up from the console (assistant-mode.md §5.12). */
   stopAssistantFollowUp: NonNullable<AssistantActivityDeps['stopFollowUp']>
+  /** Make a place's follow-up rows name the sessions that own them now (assistant-mode.md §5.12). */
+  settleFollowUpOwners: NonNullable<AssistantActivityDeps['settleFollowUpOwners']>
   /** Record a follow-up's event wake (assistant-mode.md §5.14). */
   assistantFollowUpWake: NonNullable<AssistantControlDeps['followUpWake']>
   /** A settled capability request's wake, a reopen's card rewrite, and a forward (capability-requests.md §4.5, §4.7). */
@@ -504,7 +506,8 @@ export function buildCpClientDeps(host: CpClientDepsHost): CpClientDeps {
       decideDraft: (input) => host.decideAssistantDraft(input),
       stopSession: (key, actor) => host.cancelSessionByKey(key, actor),
       pendingPermissions: (agentId) => host.pendingSubsessionApprovals(agentId),
-      stopFollowUp: (agentId, item, actor) => host.stopAssistantFollowUp(agentId, item, actor)
+      stopFollowUp: (agentId, item, actor) => host.stopAssistantFollowUp(agentId, item, actor),
+      settleFollowUpOwners: (agentId, place) => host.settleFollowUpOwners(agentId, place)
     }),
     followUpWake: (req) => host.assistantFollowUpWake(req),
     capabilitySettled: (req) => host.capabilitySettled(req),

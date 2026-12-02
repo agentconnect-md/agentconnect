@@ -9,7 +9,7 @@ import type { SessionRecord } from '../store/local-store.js'
 /** At most this many follow-ups are listed; the rest are named as "more". */
 export const STANDING_SUMMARY_LIMIT = 30
 
-/** One line per follow-up, a watch task, this place may see; only its own carry the `taskId` its owning session addresses them by. */
+/** One line per follow-up, a watch task, this place may see; only those the reading session owns carry the `taskId` it addresses them by. */
 export function renderStandingSummary(
   items: readonly WatchTaskOverview[],
   more: boolean,
@@ -17,8 +17,9 @@ export function renderStandingSummary(
 ): string | undefined {
   if (items.length === 0) return undefined
   const lines = items.map((item) => {
-    const own = samePlace(item.origin, here)
-    const where = own ? 'this conversation' : `${item.origin.platform}:${item.origin.channel}`
+    const ofHere = samePlace(item.origin, here)
+    const own = ofHere && (here.sessionKey === undefined || item.owner.key === here.sessionKey)
+    const where = ofHere ? 'this conversation' : `${item.origin.platform}:${item.origin.channel}`
     const when =
       item.nextAt === null ? 'waiting, no check scheduled' : `next check ${new Date(item.nextAt).toISOString()}`
     return `- "${oneLine(item.title)}" — ${where} — ${when}${own ? ` — taskId ${item.taskKey}` : ''}`
@@ -46,6 +47,8 @@ export interface SummaryPlace {
   channel: string
   transportScope?: string | null
   integrationId?: string
+  /** The reading session, which is shown the taskId of only the follow-ups whose rows name it as owner. */
+  sessionKey?: string
 }
 
 const samePlace = (origin: WatchTaskOverview['origin'], here: SummaryPlace): boolean =>

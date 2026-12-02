@@ -372,6 +372,9 @@ export const canonicalColumns = [
   'openedBy',
   // the status a task gives with its summary (auto-session-mode.md §6.7)
   'taskStatus',
+  // the session that took a follow-up (assistant-mode.md §5.12)
+  'takerSessionKey',
+  'takerSessionId',
   'watchStatus',
   'ownerPlatform',
   'ownerChannel',
