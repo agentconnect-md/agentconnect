@@ -1399,7 +1399,7 @@ describe('ThreadPanel for the conversation’s owner (webchat-threads.md §6.3)'
     expect(wire.calls.filter((call) => call.startsWith('attach:'))).toEqual([])
   })
 
-  it('asks for a running task’s turn whichever socket sent it, as one whose task is done replies on the conversation’s', async () => {
+  it('asks for a running task’s turn in a thread it holds, done or not', async () => {
     wire.relayFeatures = ['webchat-thread-scope-v1']
     wire.record = recordPage({ summary: { ...held('done'), running: true } })
     withTask = false
@@ -1416,14 +1416,16 @@ describe('ThreadPanel for the conversation’s owner (webchat-threads.md §6.3)'
     expect(wire.calls.filter((call) => call.startsWith('attach:'))).toEqual([])
   })
 
-  it('keeps a thread whose task is done on the conversation’s socket, where routing decides who answers', async () => {
+  it('writes in a thread whose task is done on its lane too, since the task holds the thread until it closes', async () => {
     wire.record = recordPage({ summary: held('done') })
     withTask = false
     props = { record: ref, writer }
     wire.drafts['ses_coordinator#post-root'] = 'ship it'
+    // The coordinator is busy at the root; the idle task's reply does not wait for it.
+    wire.busyIds = ['ses_coordinator']
     await render()
     enter()
-    expect(wire.calls).toEqual(['thread:ses_coordinator:agent_1:ship it:post-root:conv-1'])
+    expect(wire.calls).toEqual([`thread:${lane}:agent_1:ship it:post-root:conv-1`])
   })
 
   it('is not busy for a turn the owner sent in another thread', async () => {
