@@ -101,6 +101,9 @@ export interface GithubTurnHost {
   warn(message: string): void
 }
 
+/** The fixed reply for a turn that ended in an error; the footer's session link carries the details. */
+export const GITHUB_FAILED_TURN_NOTICE = '⚠️ This turn failed. Open the session for details.'
+
 /** Does this ACP update carry the runtime's explicit final answer for a headless
  *  GitHub turn? Such a chunk is withheld from the core converger — nothing may
  *  reach a platform before `publish()` makes the single public POST — so its
@@ -135,7 +138,7 @@ export async function finalizeGithubTurn<TTurn extends GithubTurn>(
   host: GithubTurnHost,
   turn: TTurn,
   state: GithubTurnState,
-  opts: { suppressed: boolean; atEnd: boolean; formalReviewOwnsResponse: boolean }
+  opts: { suppressed: boolean; atEnd: boolean; formalReviewOwnsResponse: boolean; failed?: boolean }
 ): Promise<void> {
   // A headless GitHub hook has no platform-send boundary. Explicit final chunks
   // were withheld from the core converger, so persist the collector's one
@@ -156,13 +159,15 @@ export async function finalizeGithubTurn<TTurn extends GithubTurn>(
     })
   }
   if (opts.suppressed || opts.formalReviewOwnsResponse) return
+  // A failed turn still answers on the thread; the cause may be sensitive, so it stays behind the session link.
+  const body = final?.trim() ? final : opts.failed ? GITHUB_FAILED_TURN_NOTICE : final
   // With no formal effect (or a proved not_submitted effect), the ordinary final
   // remains the fallback. A replay of `in_flight` suppresses another comment; if
   // that write cannot be made durable, fail closed and skip the POST entirely.
-  if (!(await host.beginPublish(!!final?.trim()))) return
+  if (!(await host.beginPublish(!!body?.trim()))) return
   // publish() is time-bounded and degrading — a failure here must not strand the
   // turn, so it is logged and the hook still settles.
-  const publishedComment = await state.poster.publish(final).catch((err) => {
+  const publishedComment = await state.poster.publish(body).catch((err) => {
     host.warn(`github poster: final publish failed (${err instanceof Error ? err.message : String(err)})`)
     return undefined
   })

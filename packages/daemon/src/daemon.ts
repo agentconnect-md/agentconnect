@@ -26784,7 +26784,8 @@ export class Daemon {
         {
           suppressed: !!p.outputSuppressed,
           atEnd: settlement.finalPhase === 'end',
-          formalReviewOwnsResponse
+          formalReviewOwnsResponse,
+          failed: settlement.propagatingTurnError
         }
       )
     }
