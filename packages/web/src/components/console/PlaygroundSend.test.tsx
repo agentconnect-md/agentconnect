@@ -43,7 +43,7 @@ vi.mock('@/lib/api', () => ({
 }))
 
 const { PlaygroundProvider, usePlayground } = await import('./PlaygroundProvider')
-const unsent = await import('@/lib/unsent-thread-replies')
+const unsent = await import('@/lib/unsent-queued-turns')
 
 // The accepted path opens a socket; a stub that never settles keeps the test on
 // the synchronous return value instead of the streaming machinery.
@@ -88,7 +88,9 @@ let isPgTurnUnstreamed: ReturnType<typeof usePlayground>['isPgTurnUnstreamed']
 let pgSendThread: ReturnType<typeof usePlayground>['pgSendThread']
 let getPgTurnThread: ReturnType<typeof usePlayground>['getPgTurnThread']
 let getPgRelayFeatures: ReturnType<typeof usePlayground>['getPgRelayFeatures']
-let pgThreadLane: ReturnType<typeof usePlayground>['pgThreadLane']
+let isPgThreadBusy: ReturnType<typeof usePlayground>['isPgThreadBusy']
+let getPgThreadSteps: ReturnType<typeof usePlayground>['getPgThreadSteps']
+let getPgThreadQueue: ReturnType<typeof usePlayground>['getPgThreadQueue']
 
 function Probe() {
   const pg = usePlayground()
@@ -122,7 +124,9 @@ function Probe() {
   pgSendThread = pg.pgSendThread
   getPgTurnThread = pg.getPgTurnThread
   getPgRelayFeatures = pg.getPgRelayFeatures
-  pgThreadLane = pg.pgThreadLane
+  isPgThreadBusy = pg.isPgThreadBusy
+  getPgThreadSteps = pg.getPgThreadSteps
+  getPgThreadQueue = pg.getPgThreadQueue
   return null
 }
 
@@ -1456,13 +1460,13 @@ describe('cold-attach retirement anchor', () => {
     }
   }
 
-  async function coldAttach(participants = [{ agentId: 'agent-1' }]) {
+  async function coldAttach(participants = [{ agentId: 'agent-1' }], thread?: string | null) {
     AttachSocket.instances = []
     Reflect.set(globalThis, 'WebSocket', AttachSocket)
     const api = await import('@/lib/api')
     vi.mocked(api.webchatWsUrl).mockResolvedValue('wss://relay.test/ws')
     await act(async () => {
-      pgAttach('s-cold', 'agent-1', 'c-cold')
+      pgAttach('s-cold', 'agent-1', 'c-cold', thread)
     })
     const socket = AttachSocket.instances[0]!
     await act(async () => {
@@ -1489,6 +1493,46 @@ describe('cold-attach retirement anchor', () => {
       pgAttach('s-task', 'agent-1', '')
     })
     expect(AttachSocket.instances).toHaveLength(1)
+  })
+
+  const probesOf = (socket: { send: { mock: { calls: unknown[][] } } }) =>
+    socket.send.mock.calls
+      .map((c) => JSON.parse(String(c[0])) as Record<string, unknown>)
+      .filter((frame) => frame.type === 'attach')
+
+  it('asks only for a stream at the conversation’s root when the page scopes its probe so', async () => {
+    expect(probesOf(await coldAttach(undefined, null))).toEqual([{ type: 'attach', agentId: 'agent-1', thread: null }])
+  })
+
+  it('stops only the root’s turn from a page whose probe asks for the root', async () => {
+    const socket = await coldAttach(undefined, null)
+    await act(async () => {
+      pgCancel('s-cold', 'agent-1', 'c-cold')
+    })
+    expect(socket.send.mock.calls.map((c) => JSON.parse(String(c[0]))).at(-1)).toEqual({ type: 'cancel', thread: null })
+  })
+
+  it('stops the thread’s turn as well when the page sent its turn in a thread, which a task may have taken', async () => {
+    const root = '6f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4b'
+    const socket = await coldAttach(undefined, null)
+    await act(async () => {
+      pgSendThread('s-cold', 'agent-1', 'ship it', root, 'c-cold')
+    })
+    await act(async () => {
+      pgCancel('s-cold', 'agent-1', 'c-cold')
+    })
+    const cancels = socket.send.mock.calls
+      .map((c) => JSON.parse(String(c[0])) as Record<string, unknown>)
+      .filter((frame) => frame.type === 'cancel')
+    expect(cancels).toEqual([
+      { type: 'cancel', thread: null },
+      { type: 'cancel', thread: root }
+    ])
+  })
+
+  it('asks a thread’s lane only for a stream answering in that thread', async () => {
+    const root = '6f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4b'
+    expect(probesOf(await coldAttach(undefined, root))).toEqual([{ type: 'attach', agentId: 'agent-1', thread: root }])
   })
 
   it('probes on ready and stamps the reply postId on the replayed steps', async () => {
@@ -2062,6 +2106,23 @@ describe('shared image cards', () => {
       pgSend('s1', 'agent-1', 'something else', 'c1')
     })
     expect(getPgSuggestion('s1')).toBeUndefined()
+  })
+
+  it('keeps a coordinator task’s prediction for its thread, out of the conversation’s composer', async () => {
+    const { socket } = await openStream()
+    const thread = '6f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4b'
+    const suggest = (text: string | null, inThread?: string) =>
+      frame(socket, {
+        type: 'prompt_suggestion',
+        suggestion: { conversationId: POST, agentId: 'agent-1', text, ...(inThread ? { thread: inThread } : {}) }
+      })
+    suggest('Open a task for the docs')
+    suggest('Ship the fix', thread)
+    expect(getPgSuggestion('s1')).toBe('Open a task for the docs')
+    expect(getPgSuggestion('s1', thread)).toBe('Ship the fix')
+    suggest(null, thread)
+    expect(getPgSuggestion('s1', thread)).toBeUndefined()
+    expect(getPgSuggestion('s1')).toBe('Open a task for the docs')
   })
 })
 
@@ -3226,11 +3287,12 @@ describe('messages in a coordinator conversation’s threads (webchat-threads.md
     const { turnId } = frames(socket).at(-1) as { turnId: string }
     act(() => feed(socket, { type: 'ack', ack: { accepted: true, turnId, agentId: 'agent-1' } }))
     expect(isPgBusy('s1')).toBe(true)
-    const lane = pgThreadLane('s1', ROOT)
     await act(async () => {
-      expect(pgSendThread(lane, 'agent-1', 'and the notes?', ROOT, 'c1')).toBe(true)
+      expect(pgSendThread('s1', 'agent-1', 'and the notes?', ROOT, 'c1', undefined, undefined, { lane: true })).toBe(
+        true
+      )
     })
-    expect(getPgQueue(lane)).toEqual([])
+    expect(getPgThreadQueue('s1', ROOT)).toEqual([])
     expect(getPgQueue('s1')).toEqual([])
     const laneSocket = ThreadSocket.instances.at(-1)!
     expect(laneSocket).not.toBe(socket)
@@ -3241,8 +3303,8 @@ describe('messages in a coordinator conversation’s threads (webchat-threads.md
     })
     expect(frames(laneSocket).at(-1)).toMatchObject({ text: 'and the notes?', thread: ROOT })
     expect(frames(socket).filter((frame) => frame.thread === ROOT)).toEqual([])
-    expect(isPgBusy(lane)).toBe(true)
-    expect(getLiveSteps(lane)).toMatchObject([{ kind: 'msg', text: 'and the notes?', thread: ROOT }])
+    expect(isPgThreadBusy('s1', ROOT)).toBe(true)
+    expect(getPgThreadSteps('s1', ROOT)).toMatchObject([{ kind: 'msg', text: 'and the notes?', thread: ROOT }])
     // The conversation's own turn still holds only its socket.
     expect(getLiveSteps('s1').map((step) => step.text)).toEqual(['plan the release'])
   })
@@ -3254,7 +3316,6 @@ describe('messages in a coordinator conversation’s threads (webchat-threads.md
       id = openPlayground(agent)
     })
     expect(id.startsWith('pg_')).toBe(true)
-    const lane = pgThreadLane(id, ROOT)
     ThreadSocket.instances = []
     Reflect.set(globalThis, 'WebSocket', ThreadSocket)
     const api = await import('@/lib/api')
@@ -3268,9 +3329,9 @@ describe('messages in a coordinator conversation’s threads (webchat-threads.md
       preview: { name: 'chart.png', mimeType: 'image/png' as const, data: 'AAAA' }
     }
     await act(async () => {
-      expect(pgSendThread(lane, 'agent-1', 'and the chart?', ROOT, 'c1')).toBe(true)
+      expect(pgSendThread(id, 'agent-1', 'and the chart?', ROOT, 'c1', undefined, undefined, { lane: true })).toBe(true)
     })
-    expect(getLiveSteps(lane)).toMatchObject([{ kind: 'msg', text: 'and the chart?', thread: ROOT }])
+    expect(getPgThreadSteps(id, ROOT)).toMatchObject([{ kind: 'msg', text: 'and the chart?', thread: ROOT }])
     const socket = ThreadSocket.instances.at(-1)!
     await act(async () => {
       socket.readyState = 1
@@ -3295,10 +3356,28 @@ describe('messages in a coordinator conversation’s threads (webchat-threads.md
       feed(socket, { type: 'done', done: { turnId, agentId: 'agent-1', lastIndex: 0, thread: ROOT } })
     })
     await act(async () => {
-      expect(pgSendThread(lane, 'agent-1', 'see this', ROOT, 'c1', undefined, [file])).toBe(true)
+      expect(pgSendThread(id, 'agent-1', 'see this', ROOT, 'c1', undefined, [file], { lane: true })).toBe(true)
     })
     expect(getPgInput(`${id}#${ROOT}`)).toBe('see this')
     expect(getPgFiles(`${id}#${ROOT}`).map((staged) => staged.name)).toEqual(['chart.png'])
+  })
+
+  it('lists a reply queued behind its lane’s turn as the thread’s, and cancels it by the conversation', async () => {
+    ThreadSocket.instances = []
+    Reflect.set(globalThis, 'WebSocket', ThreadSocket)
+    const api = await import('@/lib/api')
+    vi.mocked(api.webchatWsUrl).mockResolvedValue('wss://relay.test/ws')
+    const onLane = { lane: true }
+    await act(async () => {
+      pgSendThread('s1', 'agent-1', 'first', ROOT, 'c1', undefined, undefined, onLane)
+    })
+    act(() => {
+      pgSendThread('s1', 'agent-1', 'second', ROOT, 'c1', undefined, undefined, onLane)
+    })
+    expect(getPgThreadQueue('s1', ROOT).map((queued) => queued.text)).toEqual(['second'])
+    expect(getPgQueue('s1')).toEqual([])
+    act(() => pgCancelQueued('s1', getPgThreadQueue('s1', ROOT)[0]!.queueId))
+    expect(getPgThreadQueue('s1', ROOT)).toEqual([])
   })
 
   describe('a queued thread message across a reload', () => {
@@ -3365,6 +3444,47 @@ describe('messages in a coordinator conversation’s threads (webchat-threads.md
       reload()
       expect(takeUnsentThreadReplies(ROOT)).toEqual([])
       expect(sessionStorage.getItem('ac.unsentThreadReplies')).toBeNull()
+    })
+
+    // The conversation's composer queues behind a coordinator's open turn too; its text comes back the same way.
+    async function queueOnTheComposer() {
+      const socket = await open(() => pgSend('s1', 'agent-1', 'plan the release', 'c1'))
+      const { turnId } = frames(socket).at(-1) as { turnId: string }
+      act(() => feed(socket, { type: 'ack', ack: { accepted: true, turnId, agentId: 'agent-1' } }))
+      act(() => {
+        pgSend('s1', 'agent-1', 'and the changelog?', 'c1')
+      })
+      expect(getPgQueue('s1')).toMatchObject([{ text: 'and the changelog?' }])
+      return { socket, turnId }
+    }
+
+    it('hands a composer’s queued message back to that composer after a reload, once', async () => {
+      const { socket } = await queueOnTheComposer()
+      expect(unsent.takeUnsentComposerTurns('s1')).toEqual([])
+      reload()
+      expect(unsent.takeUnsentComposerTurns('s1')).toEqual(['and the changelog?'])
+      expect(unsent.takeUnsentComposerTurns('s1')).toEqual([])
+      expect(takeUnsentThreadReplies(ROOT)).toEqual([])
+      expect(frames(socket).filter((frame) => frame.text === 'and the changelog?')).toEqual([])
+    })
+
+    it('offers nothing after a reload once the composer’s queued message went out', async () => {
+      const { socket, turnId } = await queueOnTheComposer()
+      await act(async () => {
+        feed(socket, {
+          type: 'output',
+          output: {
+            turnId,
+            agentId: 'agent-1',
+            index: 0,
+            event: { kind: 'tool_call', toolCallId: 'tc-1', title: 'Plan' }
+          }
+        })
+        feed(socket, { type: 'done', done: { turnId, agentId: 'agent-1', lastIndex: 0 } })
+      })
+      expect(frames(socket).filter((frame) => frame.text === 'and the changelog?')).toHaveLength(1)
+      reload()
+      expect(unsent.takeUnsentComposerTurns('s1')).toEqual([])
     })
   })
 

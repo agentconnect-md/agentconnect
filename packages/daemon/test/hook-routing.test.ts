@@ -419,6 +419,34 @@ describe('code-host decision state', () => {
     expect((built.state.subject as { body: string }).body).toMatch(/Created by Example Agent$/)
   })
 
+  it("takes a workflow run's missing title, author and description from the pull request read", () => {
+    const { title: _title, subject: _subject, ...base } = fire().context!
+    const msg = fire({
+      event: 'workflow_run:in_progress',
+      github: { ...fire().github!, subjectKind: 'pull_request', pullNumber: 42 },
+      context: { ...base, event: 'workflow_run', action: 'in_progress' }
+    })
+    const pullRequest = {
+      description: 'Fixes the crash.\n\nCreated by Example Agent',
+      title: 'Fix the crash on start',
+      authorLogin: 'example-author',
+      commitMessages: [],
+      files: [],
+      filesTruncated: false,
+      reasons: []
+    }
+    const built = buildCodeHostDecisionState(
+      { msg, current: row('workflow_run:in_progress on PR #42'), history: [], full: false, pullRequest },
+      { question, model: 'jev-1.13.0' }
+    )
+    if (built.unsupported) throw new Error('unsupported')
+    expect(built.state.subject).toMatchObject({
+      title: 'Fix the crash on start',
+      author: { login: 'example-author' },
+      body: pullRequest.description
+    })
+  })
+
   it('budgets escaped code-host context in priority order without mutating the snapshot', () => {
     const msg = fire({ github: { ...fire().github!, subjectKind: 'pull_request', pullNumber: 42 } })
     const context = {

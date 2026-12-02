@@ -218,7 +218,10 @@ vi.mock('@/components/console/PlaygroundProvider', () => {
     markSessionTarget: () => {},
     pgAttach: () => {},
     getPgQueue: () => [],
-    pgThreadLane: (id: string, root: string) => `lane:${root}:${id}`,
+    isPgThreadBusy: () => false,
+    getPgThreadSteps: (_id: string, root: string) =>
+      (wire.live as Array<{ thread?: string }>).filter((step) => step.thread === root),
+    getPgThreadQueue: () => [],
     pgCancelQueued: () => {},
     pgAddAgent: () => {},
     pgSetModel: () => {},

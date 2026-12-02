@@ -360,6 +360,50 @@ describe('webchat threads a task holds', () => {
   })
 })
 
+// webchat-threads.md §6.3: a thread an open task holds streams on its own lane, so Stop at the root leaves its turn alone.
+describe('a webchat cancel scoped to a thread', () => {
+  const root = '11111111-1111-4111-8111-111111111111'
+  function lanes() {
+    const interruptTurn = vi.fn(async () => {})
+    const turn = (sessionKey: string, thread?: string) => ({
+      plan: { agentId, sessionKey },
+      acpSessionId: `acp-${sessionKey}`,
+      webchat: { conversationId, ...(thread ? { thread } : {}) }
+    })
+    const pending = new Map([
+      ['coordinator', turn('coordinator')],
+      ['task', turn('task', root)]
+    ])
+    const host = {
+      pending: () => pending,
+      activeGateEntries: () => new Map(),
+      serialQueue: () => new Map(),
+      interruptTurn,
+      debug: vi.fn()
+    } as unknown as WebchatHost
+    return { transport: new WebchatTransport(host, {} as ChatSessionApplication), interruptTurn }
+  }
+  const stopped = (interruptTurn: ReturnType<typeof vi.fn>) => interruptTurn.mock.calls.map((call) => call[1])
+
+  it('stops only the root’s turn when scoped to the root', async () => {
+    const { transport, interruptTurn } = lanes()
+    await transport.handleWebchatCancel(conversationId, agentId, null)
+    expect(stopped(interruptTurn)).toEqual(['coordinator'])
+  })
+
+  it('stops only the turn answering in a thread when scoped to it', async () => {
+    const { transport, interruptTurn } = lanes()
+    await transport.handleWebchatCancel(conversationId, agentId, root)
+    expect(stopped(interruptTurn)).toEqual(['task'])
+  })
+
+  it('stops every turn of the conversation when unscoped, as an older relay asks', async () => {
+    const { transport, interruptTurn } = lanes()
+    await transport.handleWebchatCancel(conversationId, agentId)
+    expect(stopped(interruptTurn)).toEqual(['coordinator', 'task'])
+  })
+})
+
 function fixtureSync() {
   const host = { sendWebchatPost: vi.fn(), now: () => 100 } as unknown as WebchatHost
   return { host, transport: new WebchatTransport(host, {} as ChatSessionApplication) }

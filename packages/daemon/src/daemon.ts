@@ -20701,7 +20701,7 @@ export class Daemon {
       case 'attach': {
         // Read-only probe: an accepted verdict names the live stream (turnId +
         // current generation) and the browser follows with an ordinary resume.
-        const probed = this.webchatTransport.probeWebchatStream(msg.agentId, msg.chatId)
+        const probed = this.webchatTransport.probeWebchatStream(msg.agentId, msg.chatId, op.thread)
         return {
           msgId: msg.msgId,
           accepted: probed.accepted,
@@ -20734,7 +20734,7 @@ export class Daemon {
         return { msgId: msg.msgId, accepted: outcome !== 'busy', reason: outcome }
       }
       case 'cancel':
-        await this.webchatTransport.handleWebchatCancel(msg.chatId, op.agentId ?? msg.agentId)
+        await this.webchatTransport.handleWebchatCancel(msg.chatId, op.agentId ?? msg.agentId, op.thread)
         return { msgId: msg.msgId, accepted: true }
       case 'elicitation_choice':
         // The conversation confines the answer to a card this browser was actually shown.
@@ -29125,7 +29125,9 @@ export class Daemon {
     const rec = p ? await this.store.getSession(p.plan.sessionKey) : await this.sessionForAcp(owner, sessionId)
     if (!rec || rec.agentId !== agentId || rec.acpSessionId !== sessionId) return
     if (rec.platform === 'webchat') {
-      const suggestion = WebchatPromptSuggestion.safeParse({ conversationId: rec.channel, agentId, text })
+      // A coordinator's task is keyed on the root of the thread it answers in; any other webchat session names none.
+      const thread = UUID_RE.test(rec.thread) ? { thread: rec.thread } : {}
+      const suggestion = WebchatPromptSuggestion.safeParse({ conversationId: rec.channel, agentId, text, ...thread })
       if (suggestion.success) this.relays?.sendWebchatPromptSuggestion(suggestion.data)
       return
     }

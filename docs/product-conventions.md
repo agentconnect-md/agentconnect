@@ -508,8 +508,9 @@ streams leaves the composer at once and appears in the conversation. Until the r
 confirms it took the message, the reply keeps streaming in the block above it; once the
 message is marked as steered into the running reply, the reply that follows it continues
 in a fresh block below it. Only when the runtime cannot take it does the message wait in
-the composer's queue, where it can still be cancelled. The running turn's own status and
-reactions are unchanged.
+the composer's queue, where it can still be cancelled. If the page reloads before it goes out,
+its text comes back as the composer's draft and nothing is sent on its own. The running turn's own
+status and reactions are unchanged.
 
 Steering is for ordinary human messages on chat platforms and the console. The
 explicit `!queue` command still parks its text until the agent is idle; scheduled
@@ -521,13 +522,14 @@ the turn exactly as before. A console message with uploaded files is never steer
 or folded into the running turn: it waits and runs as its own turn, so the agent
 receives the files and not just their names. A reply written in a console thread is never
 steered either. A reply to a task waits only behind a turn running in that task's thread, not
-behind the coordinator's turn; any other waits behind the conversation's turn. Stopping the
-conversation's reply also stops a task's turn that such a reply started. It waits in that
-thread's panel, over its composer, where it can still be cancelled; the conversation's composer
-does not list it. If the page reloads before it goes out,
-its text comes back as that thread's draft. It is never sent without the person sending it again,
-and a reply that already went out is never offered again. `!cancel` remains the way to abandon the work in
-progress rather than redirect it.
+behind the coordinator's turn; any other waits behind the conversation's turn. A waiting reply is
+shown in that thread's panel, over its composer, where it can still be cancelled; the
+conversation's composer does not list it. If the page reloads before it goes out, its text comes
+back as that thread's draft. It is never sent without the person sending it again, and a reply that
+already went out is never offered again. Stopping the conversation's reply leaves a task's turn
+alone, unless the agent's daemon is too old to tell them apart; a task's turn has its own Stop in
+its thread once the task list shows it running. `!cancel` remains the way to
+abandon the work in progress rather than redirect it.
 
 ## A predicted next prompt is offered, never sent
 

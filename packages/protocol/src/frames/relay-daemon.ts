@@ -25,6 +25,7 @@ import {
   WebchatImageUpdate,
   WEBCHAT_PROMPT_SUGGESTION_FEATURE,
   WebchatPromptSuggestion,
+  WebchatThreadId,
   TurnThreadId
 } from './webchat.js'
 import {
@@ -163,6 +164,9 @@ export type RdHookNotice = z.infer<typeof RdHookNotice>
  * forwarding an op an older daemon cannot parse.
  */
 export const RD_WEBCHAT_ATTACH_V1 = 'webchat-attach-v1'
+
+/** `webchat-thread-scope-v1`: this daemon scopes `attach` and `cancel` by their `thread`, a webchat root or `null` for the root; for a daemon without it the relay sends a cancel unscoped and refuses a thread's probe. */
+export const RD_WEBCHAT_THREAD_SCOPE_V1 = 'webchat-thread-scope-v1'
 
 /** `im-admission-v1`: this daemon fills `routeAdmission`/`recoverable` beside the unchanged `accepted`/`reason` on every `im` ack answered through a platform strategy with an admission member; the shared best-effort path acks on dispatch and carries no verdict, which the relay's strict forward reads as `unsupported`, as it does a daemon without this feature. */
 export const RD_IM_ADMISSION_V1 = 'im-admission-v1'
@@ -310,7 +314,12 @@ export const RelayWebchatOp = z.discriminatedUnion('op', [
   // the LIVE stream for (conversation, agent). Read-only — the accepted ack carries
   // the stream's turnId + current resume generation, and the browser follows with an
   // ordinary `resume` from scratch; nothing rebinds until that resume lands.
-  z.object({ op: z.literal('attach'), agentId: z.string().uuid().optional() }),
+  // `thread` scopes it: a root names a stream answering in that thread, `null` one at the conversation's root.
+  z.object({
+    op: z.literal('attach'),
+    agentId: z.string().uuid().optional(),
+    thread: WebchatThreadId.nullable().optional()
+  }),
   // Each runtime change carries the author's verified role, stamped as a turn's is.
   z.object({ op: z.literal('set_model'), model: z.string(), callerRole: ChatCallerRole.optional() }),
   z.object({ op: z.literal('set_effort'), effort: z.string(), callerRole: ChatCallerRole.optional() }),
@@ -324,7 +333,12 @@ export const RelayWebchatOp = z.discriminatedUnion('op', [
   z.object({ op: z.literal('new_session'), userId: z.string().optional(), callerRole: ChatCallerRole.optional() }),
   // `agentId` cancels one participant's live turn; absent ⇒ every live turn in
   // the conversation (and the sole agent's, in a single-agent conversation).
-  z.object({ op: z.literal('cancel'), agentId: z.string().uuid().optional() }),
+  // `thread` scopes it as it does `attach`: a root cancels the turn answering in that thread, `null` the root's.
+  z.object({
+    op: z.literal('cancel'),
+    agentId: z.string().uuid().optional(),
+    thread: WebchatThreadId.nullable().optional()
+  }),
   // The answer to an in-band elicitation card (the `elicitation` WebchatEvent). `value`
   // is the chosen option's wire value and `null` is Dismiss — the same shape as the Slack
   // `elicitation-choice` action below, so the two wires stay recognizably one design.

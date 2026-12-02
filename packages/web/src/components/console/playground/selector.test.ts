@@ -102,22 +102,6 @@ describe('attachment protocol selector', () => {
     expect(legacy.pgSend).toHaveBeenCalledWith('live', 'a', 'Continue')
     expect(ahp.pgSend).not.toHaveBeenCalled()
   })
-  it('keeps a thread’s lane on the adapter its conversation lives on, whatever its agent prefers', () => {
-    const lanes = { pgThreadLane: vi.fn((id: string, root: string) => `lane:${root}:${id}`), pgAttach: vi.fn() }
-    const legacy = { ...adapter('old'), ...lanes } as unknown as PlaygroundData,
-      ahp = { ...adapter('new'), pgThreadLane: vi.fn(), pgAttach: vi.fn() } as unknown as PlaygroundData,
-      pins = new Map<string, PlaygroundProtocol>([['coordinator', 'legacy']])
-    const ui = selectPlayground(legacy, ahp, pins, (target) =>
-      'sessionId' in target && target.agentId ? 'ahp' : undefined
-    )
-    const lane = ui.pgThreadLane('coordinator', 'root-1')
-    expect(lane).toBe('lane:root-1:coordinator')
-    expect(pins.get(lane)).toBe('legacy')
-    // An attach naming an agent that prefers AHP still reaches the lane's own adapter.
-    ui.pgAttach(lane, 'capable', 'conv')
-    expect(lanes.pgAttach).toHaveBeenCalledWith(lane, 'capable', 'conv')
-    expect(ahp.pgAttach).not.toHaveBeenCalled()
-  })
   it('decides an attach from the agent it names before the session list loads', () => {
     const legacy = { ...adapter('old'), pgAttach: vi.fn() } as unknown as PlaygroundData,
       ahp = { ...adapter('new'), pgAttach: vi.fn() } as unknown as PlaygroundData,

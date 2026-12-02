@@ -11,6 +11,9 @@ export const WEBCHAT_THREADS_FEATURE = 'webchat-threads-v1'
 /** A daemon or relay that carries a continued coordinator's message into one of its platform's threads (protocol `CONTINUATION_THREADS_FEATURE`). */
 export const CONTINUATION_THREADS_FEATURE = 'continuation-threads-v1'
 
+/** A relay that forwards `thread` on `attach` and `cancel`, so a thread's lane may ask for its own stream (protocol `RD_WEBCHAT_THREAD_SCOPE_V1`). */
+export const WEBCHAT_THREAD_SCOPE_FEATURE = 'webchat-thread-scope-v1'
+
 /** The prefix the coordinator names a delivered message by (daemon `coordinatorMessageId`). */
 const COORDINATOR_MESSAGE_ID_PREFIX = 'msg-'
 

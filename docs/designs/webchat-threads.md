@@ -486,12 +486,16 @@ As implemented (PR 11):
   The thread panel lists its own queued messages over its composer, each with Cancel. The tab's
   `sessionStorage` mirrors a queued message's text until it is sent or cancelled. A page that loads
   and still finds it there knows the message never went out. It returns the text to that thread's
-  draft, and nothing is sent automatically.
+  draft, and nothing is sent automatically. A message queued on the conversation's composer, such as
+  one sent while a coordinator's turn is still open, is mirrored the same way and comes back as that
+  composer's draft.
 - **A thread an open task holds has its own lane.** Its owner's replies go out on a socket of their
-  own to the same conversation. The provider issues the lane's id (`pgThreadLane`), which never reads
-  as a playground's `pg_` id. That socket's busy state and queue belong to the thread alone, so a
+  own to the same conversation. The provider owns the lane: `pgSendThread(…, { lane: true })` sends
+  on it, under an id that never reads as a playground's `pg_` id. `isPgThreadBusy`,
+  `getPgThreadSteps` and `getPgThreadQueue` read the thread across both sockets, and a thread's read
+  retires the lane's copies too. The lane's busy state and queue belong to the thread alone, so a
   reply to an idle task goes out while the coordinator's turn runs; the daemon keys it on the task's
-  gate (§4). The panel draws the thread's live steps from both sockets, each once.
+  gate (§4).
   - The lane is chosen from the last record read. A stale choice is safe: the daemon keys the message
     on the thread's current holder, so a reply on a lane whose thread went back to the coordinator
     waits on the coordinator's gate, while the panel shows it as working.
@@ -500,8 +504,24 @@ As implemented (PR 11):
     panel is the more cautious of the two.
   - A lane's socket stays open until the page unloads. Closing it would send `close` for the whole
     conversation, which expires the conversation's MCP App cards.
-  - Stop at the conversation's root also stops a turn running on a lane. The daemon cancels by
-    conversation and agent, and a coordinator's task answers under the coordinator's agent.
+  - Stop at the conversation's root stops only the root's turn: its `cancel` says `thread: null`.
+    When the page sent its turn in a thread, it also cancels that thread, since a task may have taken
+    the message. A daemon without `webchat-thread-scope-v1` cancels by conversation and agent, so
+    Stop there also stops a turn on a lane, whose task answers under the coordinator's agent. A
+    task's turn is stopped from its thread, once the task list shows it running.
+- **Each lane reattaches only its own stream.** The `attach` probe takes an optional `thread`: a
+  root asks for a stream answering in that thread, `null` for one at the conversation's root. The
+  conversation's page probes with `null`, on load and on each activity signal. A thread's lane
+  probes with its root while the record says the holding task runs, whichever socket sent the turn,
+  and only when the relay's `ready` lists `webchat-thread-scope-v1`: an older relay would drop the
+  scope, and the lane could adopt the coordinator's turn. `cancel` takes the same scope.
+  A daemon advertises `webchat-thread-scope-v1` when it honours it. For an older daemon the relay
+  sends a cancel unscoped, since a Stop that stops too much beats one that does nothing. It sends a
+  `null` probe unscoped and refuses a thread's (`unsupported`).
+- **A task's prediction stays in its thread.** A prompt suggestion carries an optional `thread`. The
+  daemon sets it for a coordinator's task, whose session is keyed on the root it answers in. The
+  conversation's composer shows only a suggestion with no thread, and a task's own page only its
+  thread's.
 - **Reconciling** (superseded by [webchat-transcript-refresh.md](webchat-transcript-refresh.md) §3, which retires by post id) was scoped (`liveThreadScope`): a thread's record retired its own turns, and the
   roots view retired the root's turns and a thread message the coordinator answered.
 - **Another member** writes in a held thread through the task's session-targeted continuation, now

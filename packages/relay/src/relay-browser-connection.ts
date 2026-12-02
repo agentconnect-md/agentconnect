@@ -24,6 +24,7 @@ import {
   RelayWebchatOp,
   WEBCHAT_UPLOADS_FEATURE,
   RD_WEBCHAT_ATTACH_V1,
+  RD_WEBCHAT_THREAD_SCOPE_V1,
   type RdChat,
   type RdWebchatPost,
   type RdWebchatImageUpdate,
@@ -104,6 +105,13 @@ function uuidArray(value: unknown, max: number): string[] | undefined {
   return out
 }
 
+/** A probe's or cancel's scope: a webchat root, `null` for the conversation's root, absent for both; null when malformed. */
+function threadScopeOf(thread: unknown): { thread?: string | null } | null {
+  if (thread === undefined) return {}
+  if (thread === null) return { thread: null }
+  return typeof thread === 'string' && UUID_RE.test(thread) ? { thread: thread.toLowerCase() } : null
+}
+
 /** A refused frame's `type` and top-level field names, never their values, for the relay log. */
 function frameShape(frame: unknown): string {
   if (typeof frame !== 'object' || frame === null || Array.isArray(frame)) return 'not an object'
@@ -177,12 +185,19 @@ export function parseBrowserFrame(
             }
           }
         : null
-    case 'attach':
-      // Cold-load probe: name the live stream for (conversation, agent) so a reloaded
-      // browser can resume it. `agentId` defaults to the primary at dispatch.
-      return m.agentId === undefined || (typeof m.agentId === 'string' && UUID_RE.test(m.agentId))
-        ? { op: { op: 'attach', ...(typeof m.agentId === 'string' ? { agentId: m.agentId.toLowerCase() } : {}) } }
+    case 'attach': {
+      // Cold-load probe: name the live stream for (conversation, agent), in one thread or at the root when `thread` says so.
+      const scope = threadScopeOf(m.thread)
+      return (m.agentId === undefined || (typeof m.agentId === 'string' && UUID_RE.test(m.agentId))) && scope
+        ? {
+            op: {
+              op: 'attach',
+              ...(typeof m.agentId === 'string' ? { agentId: m.agentId.toLowerCase() } : {}),
+              ...scope
+            }
+          }
         : null
+    }
     case 'set_model':
       return typeof m.model === 'string' ? { op: { op: 'set_model', model: m.model } } : null
     case 'set_effort':
@@ -195,10 +210,18 @@ export function parseBrowserFrame(
       return typeof m.fastMode === 'boolean' ? { op: { op: 'set_fast', fastMode: m.fastMode } } : null
     case 'new_session':
       return { op: { op: 'new_session', ...(userId ? { userId } : {}) } }
-    case 'cancel':
-      return m.agentId === undefined || (typeof m.agentId === 'string' && UUID_RE.test(m.agentId))
-        ? { op: { op: 'cancel', ...(typeof m.agentId === 'string' ? { agentId: m.agentId.toLowerCase() } : {}) } }
+    case 'cancel': {
+      const scope = threadScopeOf(m.thread)
+      return (m.agentId === undefined || (typeof m.agentId === 'string' && UUID_RE.test(m.agentId))) && scope
+        ? {
+            op: {
+              op: 'cancel',
+              ...(typeof m.agentId === 'string' ? { agentId: m.agentId.toLowerCase() } : {}),
+              ...scope
+            }
+          }
         : null
+    }
     case 'elicitation_choice': {
       // The answer to an in-band elicitation card. `value: null` is Dismiss, an array is a
       // multi-select's chosen list, a number answers a numeric field, and a string is a picked
@@ -347,7 +370,9 @@ export class RelayBrowserConnection implements ChatSink {
         WEBCHAT_THREADS_FEATURE,
         WEBCHAT_NEW_SESSION_FEATURE,
         CONTINUATION_THREADS_FEATURE,
-        WEBCHAT_UPLOADS_FEATURE
+        WEBCHAT_UPLOADS_FEATURE,
+        // It forwards `thread` on `attach` and `cancel`, each daemon's own capability deciding the rest.
+        RD_WEBCHAT_THREAD_SCOPE_V1
       ],
       participants: this.deps.participants.map((p) => ({
         agentId: p.agentId,
@@ -424,7 +449,9 @@ export class RelayBrowserConnection implements ChatSink {
     if (op.op === 'turn') return this.sendTurn(op, parsed.targets)
     if (op.op === 'cancel' && op.agentId === undefined && this.byAgentId.size > 1) {
       // Conversation-wide cancel fans to every participant's daemon.
-      for (const p of this.byAgentId.values()) void this.sendToParticipant(p.agentId, { op: 'cancel' }, 'cancel')
+      const scope = op.thread !== undefined ? { thread: op.thread } : {}
+      for (const p of this.byAgentId.values())
+        void this.sendToParticipant(p.agentId, { op: 'cancel', ...scope }, 'cancel')
       return
     }
     // Single-daemon ops: resume/attach/cancel/elicitation_choice/app_*/fill_submit go to the named
@@ -538,6 +565,19 @@ export class RelayBrowserConnection implements ChatSink {
     if (kind === 'attach' && !target.conn.supports(RD_WEBCHAT_ATTACH_V1)) {
       this.send({ type: 'attached', ack: { accepted: false, agentId, reason: 'unsupported' } })
       return
+    }
+    // A daemon that cannot scope acts on the whole conversation: a thread's probe is refused, any cancel still stops, if too much.
+    if (
+      (op.op === 'attach' || op.op === 'cancel') &&
+      op.thread !== undefined &&
+      !target.conn.supports(RD_WEBCHAT_THREAD_SCOPE_V1)
+    ) {
+      if (op.op === 'attach' && op.thread !== null) {
+        this.send({ type: 'attached', ack: { accepted: false, agentId, reason: 'unsupported' } })
+        return
+      }
+      const { thread: _scope, ...unscoped } = op
+      op = unscoped
     }
     const rdMsg = webchatRdMsg(this.binding, agentId, participant, op)
     try {
