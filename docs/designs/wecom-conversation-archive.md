@@ -44,7 +44,10 @@ message.
 
 ## 3. Enabling
 
-Whoever may edit a WeCom integration enters two things in its settings:
+An organization owner enters two things in a WeCom integration's settings. It
+is an owner's act, like the switch of
+[organization-knowledge.md](organization-knowledge.md) §16, because it is what
+lets owners read every archived conversation (§4).
 
 - **Archive server address.** Administrator-supplied, so it is normalized and
   held to the rules of a self-hosted Mattermost server URL
@@ -54,7 +57,14 @@ Whoever may edit a WeCom integration enters two things in its settings:
 - **Access token.** The one credential the server asks of its callers. It is a
   secret: entered in the console and never through chat, kept in the secret
   store, and delivered to the daemon that serves the integration's agent with
-  the integration's other credentials.
+  the integration's other credentials. It stays in the daemon and never
+  enters a runtime's environment. It is bound to the address it was entered
+  with: saving a different address requires the token again, so a stored
+  token is never sent to a new host.
+
+Telling members and outside contacts that their conversations are archived is
+the organization's obligation under WeCom's own rules. The product adds no
+notice of its own.
 
 Both set is the switch; there is no other setting and nothing to configure on
 the deployment. The daemon asks the server for its status when the fields are
@@ -78,19 +88,54 @@ For an agent whose WeCom integration has both fields set:
   It returns text, and for anything else the message's kind; media is not
   fetched in this version.
 
-The daemon executes both against the server with the access token. A page
-goes to the turn that asked for it and is stored nowhere in AgentConnect; the
+The daemon executes both against the server with the access token; the
 Control Plane sees the server's status only.
+
+History reads stop being a fact of the platform alone. The WeCom entry says a
+connection may offer them, and a connection does only while its integration
+has both fields; core learns that by asking the connection for the read port,
+as it does for every optional port, with no WeCom branch. An archived
+conversation's key is never a send target: a send to one is refused like any
+conversation the bot is not in. A group that is both a place of the bot and
+archived is listed once under each id in this version, since matching the two
+waits on the id mapping below.
 
 **Who may read** follows
 [Reading other conversations](../product-conventions.md#reading-other-conversations),
 with an archived conversation as a private one: its members read it, and so
 does an organization owner, because the archive is the organization's own
 export and its administrators already read all of it in the platform. That is
-the one line this design adds to the convention. Who is asking is unchanged: a
-scheduled run reads as the console user who last edited the schedule, so an
-owner's schedule reads every archived conversation and anyone else's reads
-only what that person may; a run with no person behind it reads none.
+the one line this design adds to the convention, a deliberate exception to
+"Another person's DM never" for archived conversations only; the change that
+builds it amends that sentence. The owner's role is checked when the read
+happens, on the same path that decides who is asking. Who is asking is
+unchanged: a scheduled run reads as the console user who last edited the
+schedule, so an owner's schedule reads every archived conversation and anyone
+else's reads only what that person may; a run with no person behind it reads
+none.
+
+**After the read.** A page is a tool result. It rests in the transcript of
+the session that read it, on the daemon, for as long as that session is kept,
+and nowhere else in AgentConnect. The read rule decides who may have the agent
+read. Who sees the page afterwards is that session's audience, and where
+memory takes it is that session's layer, as for every private conversation an
+agent reads for someone: bringing the content into a conversation is the
+asker's call. For the two readers:
+
+- A member who reads their own archived conversation while talking to the
+  agent keeps it in that conversation's session, with that conversation's
+  audience.
+- An owner's scheduled run is an automation session. It is visible to every
+  member of the organization, and per-turn distillation writes to the layer of
+  the conversation it is anchored to, or to the shared layer when it has none
+  ([Session visibility](../product-conventions.md#session-visibility),
+  [Memory layers](../product-conventions.md#memory-layers)). An owner who
+  schedules a read of the whole archive therefore shows what that run reads to
+  every member who opens its session, and may carry it into shared memory.
+  That is how every schedule that reads a private conversation as its editor
+  behaves today; this design widens what such a run can reach and does not
+  change where it lands. Narrowing it is a session-visibility question for all
+  such schedules and is not settled here (§7).
 
 **The member id mapping.** The archive names a member by their plain WeCom
 account. A bot the organization created itself names the same member by an
@@ -124,6 +169,19 @@ contract. How long the server keeps messages is the server's setting. The
 platform serves an archived message for five days only, so a server that was
 not pulling for longer reports the span as a gap.
 
+This repository ships no server: the table above is the whole interface, and
+whoever operates the archive supplies one. The contract is versioned by its
+path prefix. A field may be added under `/v1`; a change an existing server
+could not answer goes under `/v2`.
+
+Two risks come with it. The daemon makes credentialed requests to an address
+an administrator typed, which is why the address is guarded and the token is
+bound to it and kept in the daemon (§3). And text written by people outside
+the organization reaches a model: it arrives as untrusted data with its
+private-source note, and what the agent may then write is bounded by the
+rules of the turn it runs in, including
+[organization-knowledge.md](organization-knowledge.md) §16.1 for knowledge.
+
 ## 6. Working from a schedule
 
 Archived messages live in the server and reach AgentConnect only when a turn
@@ -149,4 +207,16 @@ any scheduled run may do:
 
 ## 7. Not in this design
 
+- **The audience of a scheduled run that read the archive.** §4 says where
+  such a run's pages land today. Whether a schedule's session should be
+  narrower than the organization when it reads as its editor is for session
+  visibility to decide, for every schedule and not for archives alone.
 - **Media**, and the member id mapping of §4.
+
+## 8. Build order
+
+1. The contract client and the two read ports in the WeCom module, against a
+   fake server in tests; the integration's two fields with their guard and
+   binding, and the status in its health.
+2. The owner read rule and the amended convention sentence (§4).
+3. The console's settings for the two fields and the status.

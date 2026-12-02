@@ -100,8 +100,12 @@ Authorization is intentionally simple:
 1. **Pending bodies stay at their source daemon.** PostgreSQL stores the bounded
    suggestion index and terminal review state, not the unapproved body. If the
    source daemon is offline, metadata remains visible but content and acceptance
-   report a clear unavailable state.
-2. **Approved artifacts are central product content.** Knowledge Markdown and
+   report a clear unavailable state. The Control Plane reads a body to show it
+   to an owner or to accept it; under §16 an acceptance has no person behind
+   it, and reads the body the same way.
+2. **Accepted artifacts are central product content.** An artifact is accepted
+   by an owner or, for one agent's knowledge, under the switch of §16.
+   Knowledge Markdown and
    bounded `.skill` ZIP revisions are stored in PostgreSQL. This is an explicit
    exception to the historical metadata-only rule; message, transcript, and
    agent-memory bodies remain daemon-local.
@@ -763,10 +767,46 @@ lets one agent's suggestions be published without review.
 
 ### 16.1 `suggestKnowledge`
 
-Offered wherever `findKnowledge` is. It takes a title, Markdown content, an
-optional summary and tags and, to revise an entry, the `id` and `revision`
-`findKnowledge` returned for it. It suggests ordinary entries only, never a
-skill and never a record entry (§15.2).
+It takes a title, Markdown content, an optional summary and tags and, to
+revise an entry, the `id` and `revision` `findKnowledge` returned for it. It
+suggests ordinary entries only, never a skill and never a record entry
+(§15.2).
+
+**Which turns may suggest.** A published entry is found by the agent from
+every conversation, so a suggestion is held to the rule for a write to the
+shared memory layer
+([Memory layers](../product-conventions.md#memory-layers)), with one
+difference, the scheduled run. Who started a turn is read as
+[Reading other conversations](../product-conventions.md#reading-other-conversations)
+reads who is asking.
+
+| Turn                                                                                                                       | May suggest                                                                                             |
+| -------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
+| In a public channel confirmed to hold only the organization's members                                                      | Yes                                                                                                     |
+| In a 1:1 DM, a webchat or console conversation, a private channel, a group DM, or a group the platform cannot confirm      | Only on a turn a member started: sharing it is that person's choice, as "remember this for everyone" is |
+| In a conversation with people from outside                                                                                 | Never, whoever started the turn, so that a guest cannot add to what the agent finds everywhere          |
+| A scheduled run that reads as a person                                                                                     | Yes, unless it is anchored to a conversation with people from outside                                   |
+| A run with no person behind it: a schedule that records none, a hook's run, a task's report round, another agent's message | No                                                                                                      |
+| A follow-up's check                                                                                                        | No: a check is offered read tools only                                                                  |
+
+The scheduled run is a deliberate reversal. "Memory layers" refuses a schedule
+a write to the shared layer and has the agent ask the person instead, because
+that write takes effect at once. A suggestion waits for an owner unless an
+owner has switched review off for this agent (§16.2), and an agent keeping
+knowledge current from what it reads on a schedule is what this section is
+for. The run counts as the person who last edited the schedule.
+
+Whether a suggestion is published automatically has no second rule: under the
+switch, every suggestion a turn may make is published. A refused call says
+why, and the agent may keep the note in the conversation's own memory layer.
+
+What is staged is the text of the suggestion, which the turn's person asked to
+share, never the conversation it came from. In a DM that is the one thing an
+owner comes to read of it.
+
+The change that builds this amends the conventions' "no agent publishes one"
+([Organization record](../product-conventions.md#organization-record)): an
+agent suggests, and under §16.2 its suggestions are published.
 
 A call makes a suggestion like a Dream candidate's (§7): the body is staged on
 the daemon, the row is indexed through the same sync with the calling session
@@ -791,6 +831,11 @@ refuse a change from off to on by anyone else with 403, saying an owner must do
 it. The update makes that comparison against the row it writes, so an editor's
 stale save cannot restore a switch an owner has just turned off. An editor may
 save an agent whose switch is already on, and may turn it off.
+
+The switch trusts the agent's editors. While it is on, someone who may edit
+the agent can change its instructions, tools and schedules, and with them what
+it publishes; an edit does not turn the switch off. That is accepted: an owner
+who would not trust the editors with it leaves it off.
 
 Turning it on is the owner accepting, for this agent, what review exists to
 stop: text a model wrote, from whatever the agent read, reaching its later
@@ -817,6 +862,10 @@ and the target fence, and for this path also that the agent's switch is still
 on. A body that cannot be read or does not validate, a snapshot that moved, or
 a switch turned off meanwhile leaves the row pending: the first two for the
 next sync, the last for an owner. Nothing is rejected automatically.
+
+Automatic acceptance takes at most 50 of an agent's suggestions in any 24
+hours. Past that its suggestions stay pending for an owner and count toward
+§16.1's cap, so a looping agent can fill neither the queue nor the Library.
 
 The mark is how an automatic acceptance is told from a reviewed one, on the
 suggestion and, through its source ids, on the revision it produced. A missing
