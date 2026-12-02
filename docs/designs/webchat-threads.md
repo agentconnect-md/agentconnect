@@ -489,7 +489,7 @@ As implemented (PR 11):
   draft, and nothing is sent automatically. A message queued on the conversation's composer, such as
   one sent while a coordinator's turn is still open, is mirrored the same way and comes back as that
   composer's draft.
-- **A thread an open task holds has its own lane.** Its owner's replies go out on a socket of their
+- **A thread a task holds has its own lane.** Its owner's replies go out on a socket of their
   own to the same conversation. The provider owns the lane: `pgSendThread(…, { lane: true })` sends
   on it, under an id that never reads as a playground's `pg_` id. `isPgThreadBusy`,
   `getPgThreadSteps` and `getPgThreadQueue` read the thread across both sockets, and a thread's read
@@ -499,9 +499,9 @@ As implemented (PR 11):
   - The lane is chosen from the last record read. A stale choice is safe: the daemon keys the message
     on the thread's current holder, so a reply on a lane whose thread went back to the coordinator
     waits on the coordinator's gate, while the panel shows it as working.
-  - An unowned thread stays on the conversation's socket, where routing decides who answers. So does
-    one whose task is done. The daemon keeps such a task on its thread until the task closes; the
-    panel is the more cautious of the two.
+  - A task holds its thread until it closes, whether its last turn is done or not, so a reply to an
+    idle task takes the lane too. An unowned thread stays on the conversation's socket, where routing
+    decides who answers.
   - A lane's socket stays open until the page unloads. Closing it would send `close` for the whole
     conversation, which expires the conversation's MCP App cards.
   - Stop at the conversation's root stops only the root's turn: its `cancel` says `thread: null`.

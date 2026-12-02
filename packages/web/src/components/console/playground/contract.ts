@@ -93,7 +93,7 @@ export interface PlaygroundData {
     conversationId?: string,
     image?: SessionImage,
     files?: WebchatFileAttachment[],
-    /** `lane` sends on the thread's own socket to the conversation, which the conversation's turn never gates: for a thread an open task holds. */
+    /** `lane` sends on the thread's own socket to the conversation, which the conversation's turn never gates: for a thread a task holds. */
     opts?: { lane?: boolean }
   ) => boolean
   /** Whether a turn sent in this thread of `id`'s conversation runs, on its lane or the conversation's socket. */

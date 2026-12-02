@@ -205,8 +205,8 @@ export function ThreadPanel({
     writer && record && fromRecord && !unreadable && !thread.missing && !(mirrored && holderId)
       ? { ...writer, rootId: record.rootId }
       : null
-  // A thread an open task holds is answered on the task's own gate, so its replies take a lane of their own and never wait on the coordinator's turn.
-  const onLane = !!ownThread && !ownThread.continues && summary?.task?.state === 'open'
+  // A thread a task holds, done or not until it closes, is answered on the task's own gate, so its replies take a lane of their own and never wait on the coordinator's turn.
+  const onLane = !!ownThread && !ownThread.continues && summary?.task !== undefined
   const row = useTaskRow(agentId, holderId, parentSessionId)
   const { stopOf, stop } = useTaskStops(agentId, parentSessionId ?? id, () => {})
   const stopState = row ? stopOf(row) : undefined
