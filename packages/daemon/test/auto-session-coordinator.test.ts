@@ -252,6 +252,8 @@ describe('the coordinator prompt and batch', () => {
         id === 'msg-1.1' ? { msg: asked } : { error: 'no delivered message has that id' },
       assistantItems: {
         ledgerFor: () => ({}),
+        mayWatch: () => true,
+        now: () => Date.now(),
         askerFor: async () => undefined,
         proposeFromTurn: async (ctx: SessionContext) => {
           seen.push(ctx.forMessage)

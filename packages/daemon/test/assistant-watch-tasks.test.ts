@@ -72,6 +72,7 @@ describe('a follow-up is a watch task of the task store', () => {
       asker: ALICE,
       shared: false,
       replyThread: null,
+      comeBackAt: null,
       watch: null,
       background: 'Alice asked to hear when it ships.',
       summary: '',

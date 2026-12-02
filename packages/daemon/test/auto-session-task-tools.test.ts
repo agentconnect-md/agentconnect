@@ -97,17 +97,21 @@ const actions = (tools: ToolDescriptor[]) =>
 const description = (tools: ToolDescriptor[], name: string) => tools.find((tool) => tool.name === name)?.description
 
 describe('the task tools each session is offered once only the coordinator delegates (§5.1)', () => {
-  it('gives a Per thread session, a Single session and a task no task tool, and a task its summary', async () => {
+  it('gives a Per thread session, a Single session and a task only the two tools its follow-ups need, and a task its summary', async () => {
     const { daemon, offered } = await boot({ assistantMode: false })
     for (const session of [offered('C1', '1.1'), offered('C2', 'append:1')]) {
       expect(actions(session)).toEqual(['callAgent', 'replyToSession', 'postMessage'])
-      expect(names(session).filter((name) => TASK_TOOLS.includes(name))).toEqual([])
+      // No task of its own to delegate, message or read: listTasks and stopTask here are the follow-up wording.
+      expect(names(session).filter((name) => TASK_TOOLS.includes(name))).toEqual(['listTasks', 'stopTask'])
+      expect(description(session, 'listTasks')).toContain('List the follow-ups this conversation owns')
       expect(description(session, 'listAgents')).not.toContain('delegateTask')
     }
-    for (const task of [offered('C1', subsessionCoordinate('1')), offered('C1', '2.1', true)]) {
-      expect(actions(task)).toEqual(['callAgent', 'replyToSession', 'postMessage'])
-      expect(names(task).filter((name) => TASK_TOOLS.includes(name))).toEqual(['updateTask'])
-    }
+    const background = offered('C1', subsessionCoordinate('1'))
+    expect(actions(background)).toEqual(['callAgent', 'replyToSession', 'postMessage'])
+    expect(names(background).filter((name) => TASK_TOOLS.includes(name))).toEqual(['updateTask'])
+    const threaded = offered('C1', '2.1', true)
+    expect(actions(threaded)).toEqual(['callAgent', 'replyToSession', 'postMessage'])
+    expect(names(threaded).filter((name) => TASK_TOOLS.includes(name))).toEqual(['listTasks', 'stopTask', 'updateTask'])
     await daemon.stop()
   })
 

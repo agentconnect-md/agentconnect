@@ -236,6 +236,10 @@ export function stopTaskToolsFor(session: {
   return [
     ...(reach === 'delegate' ? [LIST_TASKS_TOOL, READ_TASK_TOOL, STOP_TASK_TOOL] : []),
     ...(reach === 'assistant' ? [ASSISTANT_LIST_TASKS_TOOL, READ_TASK_TOOL, ASSISTANT_STOP_TASK_TOOL] : []),
+    // A conversation's own session without task tools, a threaded task included, keeps the two its follow-ups need.
+    ...(reach === 'none' && !isSubsessionCoordinate(session.thread)
+      ? [FOLLOW_UP_LIST_TASKS_TOOL, FOLLOW_UP_STOP_TASK_TOOL]
+      : []),
     // A coordinator's task reads its siblings, never lists, messages or stops them (assistant-mode.md §5.18 ⑥).
     ...(reach === 'none' && session.threadedTask === true ? [READ_TASK_TOOL] : []),
     ...(keepsTaskSummaryAt(session.thread) || session.threadedTask === true ? [UPDATE_TASK_TOOL] : [])
@@ -258,6 +262,29 @@ const coordinateOf = subsessionCoordinateOf
 
 /** Whether the child key's coordinate is a task's, never a follow-up's or an approved proposal's. */
 const taskCoordinateOf = (key: string): boolean => isDelegationCoordinate(coordinateOf(key))
+
+// A session with no task tools still lists and ends the follow-ups it owns (auto-session-mode.md §5.1).
+const FOLLOW_UP_LIST_TASKS_TOOL: ToolDescriptor = {
+  name: 'listTasks',
+  description:
+    'List the follow-ups this conversation owns: each has its title, its state, when it comes back or is next ' +
+    'checked, and the `taskId` stopTask takes. Read-only.',
+  inputSchema: obj({})
+}
+
+const FOLLOW_UP_STOP_TASK_TOOL: ToolDescriptor = {
+  name: 'stopTask',
+  description:
+    'End a follow-up of this conversation before its time, when it is no longer wanted. What it already did is ' +
+    'not undone. When it is not clear which one a person means, ask them, naming each by its title and never by ' +
+    'its taskId, before ending one.',
+  inputSchema: obj(
+    {
+      taskId: { type: 'string', minLength: 1, description: 'The `taskId` followUp returned, or one listTasks shows.' }
+    },
+    ['taskId']
+  )
+}
 
 /** Whether a follow-up belongs to the calling session's place. */
 const ofPlace = (item: CheckedTask, ctx: SessionContext): boolean =>
@@ -461,6 +488,8 @@ async function listedTaskOf(
       ...common,
       lastActivity: iso(Math.max(item.updatedAt, session?.updatedAt ?? 0)),
       nextCheck: item.nextAt === null ? null : iso(item.nextAt),
+      // One that comes back once has no checks: it names the time it is back in this conversation.
+      ...(item.comeBackAt !== null ? { comesBack: iso(item.comeBackAt) } : {}),
       ...watchSummaryOf(item),
       handedBackResult: (await port.followUps?.reported(item)) ?? false
     }

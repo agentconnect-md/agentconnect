@@ -224,6 +224,7 @@ export const ASSISTANT_SUBSESSION_SCHEMA = `
         shownThread TEXT,
         takerSessionKey TEXT,
         takerSessionId TEXT,
+        comeBackAt INTEGER,
         ${WATCH_TASK_COLUMNS}
         ${LOOK_BACK_COLUMNS}
         PRIMARY KEY (agentId, childSessionKey)
@@ -262,6 +263,8 @@ type Row = Record<string, unknown>
 
 // A listing's filter that leaves watch tasks out (assistant-mode.md §5.18).
 const DELEGATIONS = " AND mode = 'work'"
+// A getting-to-know task is assistant mode's: a listing for an agent outside it leaves those rows out.
+const NO_GETTING_TO_KNOW = ' AND gettingToKnow = 0'
 
 // A row the live reads see: a closed work task reads as gone, as its deleted row did; a watch row keeps its own status rules.
 const live = (alias?: string): string => {
@@ -877,10 +880,14 @@ export class AssistantSubsessionIndex {
   }
 
   /** The agent's sub-sessions that name a conversation, open ones first, then the newest; `delegationsOnly` leaves follow-ups out. */
-  async list(agentId: string, limit: number, opts: { delegationsOnly?: boolean } = {}): Promise<AssistantSubsession[]> {
+  async list(
+    agentId: string,
+    limit: number,
+    opts: { delegationsOnly?: boolean; withoutGettingToKnow?: boolean } = {}
+  ): Promise<AssistantSubsession[]> {
     const rows = (
       await this.db.query(
-        `SELECT * FROM assistant_subsession WHERE agentId = ? AND parentSessionId <> '' AND ${LIVE}${opts.delegationsOnly ? DELEGATIONS : ''}
+        `SELECT * FROM assistant_subsession WHERE agentId = ? AND parentSessionId <> '' AND ${LIVE}${opts.delegationsOnly ? DELEGATIONS : ''}${opts.withoutGettingToKnow ? NO_GETTING_TO_KNOW : ''}
          ORDER BY CASE WHEN state = 'open' THEN 0 ELSE 1 END, createdAt DESC, childSessionKey LIMIT ?`,
         [agentId, limit]
       )
@@ -892,14 +899,19 @@ export class AssistantSubsessionIndex {
   async listForParent(
     agentId: string,
     parentSessionId: string,
-    page: { limit: number; after?: { createdAt: number; childSessionKey: string }; delegationsOnly?: boolean }
+    page: {
+      limit: number
+      after?: { createdAt: number; childSessionKey: string }
+      delegationsOnly?: boolean
+      withoutGettingToKnow?: boolean
+    }
   ): Promise<AssistantSubsession[]> {
     const after = page.after
     const rows = (
       await this.db.query(
         `SELECT * FROM assistant_subsession WHERE agentId = ? AND parentSessionId = ? AND ${LIVE}${
           page.delegationsOnly ? DELEGATIONS : ''
-        }${after ? ' AND (createdAt < ? OR (createdAt = ? AND childSessionKey > ?))' : ''} ORDER BY createdAt DESC, childSessionKey LIMIT ?`,
+        }${page.withoutGettingToKnow ? NO_GETTING_TO_KNOW : ''}${after ? ' AND (createdAt < ? OR (createdAt = ? AND childSessionKey > ?))' : ''} ORDER BY createdAt DESC, childSessionKey LIMIT ?`,
         [
           agentId,
           parentSessionId,
@@ -1155,6 +1167,10 @@ export class AssistantSubsessionIndex {
         `SELECT a.childSessionKey FROM assistant_subsession a
           WHERE a.agentId = ? AND a.mode = 'work' AND a.state IN ('done', 'failed') AND a.closedAt IS NULL
             AND ${THREADED('a')} AND ${LAST_ACTIVE('a')} < ?
+            AND NOT EXISTS (SELECT 1 FROM assistant_subsession f
+              WHERE f.agentId = a.agentId AND f.mode = 'watch' AND f.watchStatus IN ('active', 'waiting')
+                AND f.comeBackAt IS NOT NULL
+                AND (f.takerSessionKey = a.childSessionKey OR f.parentSessionKey = a.childSessionKey))
           ORDER BY a.createdAt, a.childSessionKey`,
         [agentId, idleBefore]
       )

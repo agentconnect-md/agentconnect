@@ -10,7 +10,7 @@ breakdown: #2810.
 team — it keeps a continuous conversation with you in every place, what it hears in one place it
 knows in the others, it only says what the people present may hear, it follows up on what
 everyone asked of it, checks on progress by itself, speaks up only when there is something to say,
-and asks before it acts.
+and asks before it acts on anything nobody asked it to do.
 
 **Name:** unrelated to [agent-assistant.md](agent-assistant.md), which is the AgentConnect MCP
 tool set for AI tools. That design gives an agent tools to administer the platform; this one
@@ -110,6 +110,9 @@ does not pretend to defend against effects it cannot defend against.
   its own identity and writes nothing through AgentConnect. "Does not touch your workspace" holds
   when the runtime has a read-only mode or runs in a sandbox; without either, the settings page
   shows its checks as _degraded_ (§5.9 says what that means).
+- What a person asked it to do at a set time, and confirmed, it does then: it comes back to that
+  conversation once, with its normal permissions, and nobody is asked again (§5.12). Anything it
+  comes up with by itself is still a card.
 - Three outcomes: something you should know → one message; something it wants to do → a card
   "I want to do X because Y, OK?"; nothing → silence.
 - One message per change; after repeated failures it stops checking that follow-up and tells you
@@ -1077,9 +1080,10 @@ a schedule fires / a watched object's event (§5.14) / a follow-up's nextCheck i
   nothing counts as a failure, under the backoff below.
 - **Wake on time**: a follow-up's `nextCheck` falls due on the duty holder's once-a-minute check
   sweep.
-- **Two tiers of self-scheduling**: `remind` (deliver text at a time, no model turn) and a
-  follow-up's checks. `remind` ships first, to every agent's sessions that have a platform
-  conversation of their own, in assistant mode or not; follow-ups stay assistant mode's:
+- **Three forms of self-scheduling in a conversation**: `remind` (deliver text at a time, no model
+  turn), a follow-up that comes back once (the conversation's own turn, §5.12) and a follow-up's
+  checks. `remind` and the come-back are every agent's, in assistant mode or not; a follow-up that is
+  watched with checks stays assistant mode's:
   - `remind({ at, message })` keeps `message` verbatim for `at`, an ISO-8601 instant with an offset,
     in the future and at most 366 days ahead; the text is non-empty and at most 40,000 characters.
     `listReminders` and `cancelReminder` reach only the current conversation's pending reminders.
@@ -1292,8 +1296,25 @@ folds an item and its patrols into one task.
 approved proposals, so a session's tasks are its delegated tasks, its follow-ups and its approved
 proposals.
 
-- **Read-only.** Every round is a check: the read profile and layers of §5.9, on the agent's own
-  host, marked degraded where §5.9 says so.
+- **Watched, or coming back once.** `followUp` takes a `mode`. `watch` is what the rest of this
+  section describes, and is assistant mode's. `do` is every agent's: the follow-up runs no check; at
+  its time `at`, from 1 minute to 30 days ahead, the daemon delivers its note as one durable
+  daemon-made message into the session that owns it, which does the work in an ordinary turn, with
+  the conversation's history and the agent's normal permissions, and answers in the thread it was
+  taken in.
+  - It is taken only in a turn a person's message started, by a conversation's own session: a
+    coordinator hands the message to a task, which takes it, and a background session has no
+    conversation to come back to. A session holds at most 5 pending and an agent 100.
+  - It runs once and nobody is asked again at its time. The turn it starts was sent by no person, so
+    it cannot take a follow-up of its own; it asks as the person who confirmed it.
+  - More than 24 hours late it is not carried out and its conversation is told once, with no model
+    turn. While the agent is paused or its connection is down it stays due. A restart that cuts it
+    after its session received it ends it: it is never run twice, and the conversation is told it
+    may be partly done.
+  - It is listed with `listTasks` and ended with `stopTask` by the session that owns it, takes no
+    `messageTask`, and keeps that session from being closed or swept as idle until it has come back.
+- **Read-only (a watched one).** Every round is a check: the read profile and layers of §5.9, on
+  the agent's own host, marked degraded where §5.9 says so.
 - **Woken by time.** A round starts when the follow-up's next check falls due. It ends by
   recording what it saw and, unless the follow-up is done, when to look again.
 - **Retained.** Rounds run in the follow-up's own retained context, as a delegated task's rounds
@@ -1351,8 +1372,9 @@ The word "patrol" leaves visible text; a round of a follow-up is a check.
   - when the agent itself offers a follow-up nobody asked for and `propose` is offered, propose it
     instead of asking in prose (§5.10 "Offers from an ordinary turn").
   - It is a tool of its own, not a `delegateTask` option. A follow-up is a commitment to a person,
-    which needs that confirmation, and it is read-only by construction, so nothing changes outside
-    the workspace while nobody is around. `sendMessage` and its guide are unchanged.
+    which needs that confirmation. A watched one is read-only by construction, so nothing changes
+    outside the workspace while nobody is around; one that comes back does only what the person
+    confirmed. Its time argument is `at`. `sendMessage` and its guide are unchanged.
 - **`recordCheck`** replaces the patrol's restricted `updateItem` without the version handshake,
   since only the follow-up itself writes it.
   - `observation` is required; a check that records nothing counts as a failure, as today.

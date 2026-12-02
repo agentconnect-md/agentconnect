@@ -115,13 +115,12 @@ describe('the reminder tools are offered to every agent, in a conversation of th
     }
   })
 
-  it('points only an agent in assistant mode at follow-ups, and otherwise offers the same tools', () => {
-    const items = '; for something to be checked on at a time, take a follow-up with a next check instead'
+  it('points every agent at followUp for coming back at a time, and offers the same tools in or out of assistant mode', () => {
+    const items = '; to come back and do or check something at a time, use followUp with mode `do` instead'
     const remindIn = (set: ToolDescriptor[]): string => set.find((t) => t.name === 'remind')!.description
     const [assistant, plain] = [remindIn(ASSISTANT_REMINDER_TOOLS), remindIn(REMINDER_TOOLS)]
     expect(assistant).toContain(items)
-    expect(plain).not.toContain('follow-up')
-    expect(assistant.replace(items, '')).toBe(plain)
+    expect(plain).toBe(assistant)
     const rest = ({ description: _d, ...tool }: ToolDescriptor) => tool
     expect(REMINDER_TOOLS.map(rest)).toEqual(ASSISTANT_REMINDER_TOOLS.map(rest))
     expect(REMINDER_TOOLS.slice(1)).toEqual(ASSISTANT_REMINDER_TOOLS.slice(1))

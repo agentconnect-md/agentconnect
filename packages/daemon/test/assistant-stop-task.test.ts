@@ -573,7 +573,7 @@ describe('who is offered stopTask', () => {
     }
   })
 
-  it('offers the same tools in or out of assistant mode, but for followUp, an offer’s propose and one sentence of remind', async () => {
+  it('offers the same tools in or out of assistant mode, but for followUp’s modes and an offer’s propose', async () => {
     const h = await boot()
     try {
       const toolsOf = (agent: Record<string, unknown>, thread: string) => {
@@ -601,16 +601,15 @@ describe('who is offered stopTask', () => {
         expect(on.filter((t) => items.has(t.name)).map((t) => t.name)).toEqual(
           thread === 'append:1' ? [FOLLOW_UP_TOOL.name, 'propose'] : [FOLLOW_UP_TOOL.name]
         )
-        expect(off.filter((t) => items.has(t.name))).toEqual([])
+        // Outside assistant mode a conversation’s own session still has followUp, to come back once; a sub-session has none.
+        expect(off.filter((t) => items.has(t.name)).map((t) => t.name)).toEqual(
+          thread === 'append:1' ? [FOLLOW_UP_TOOL.name] : []
+        )
         const shared = on.filter((t) => !items.has(t.name))
-        expect(shared.map((t) => t.name)).toEqual(off.map((t) => t.name))
-        const differing = shared.filter((t, i) => JSON.stringify(t) !== JSON.stringify(off[i]))
-        // A sub-session has no reminders, so nothing but followUp sets it apart.
-        expect(differing.map((t) => t.name)).toEqual(thread === 'append:1' ? ['remind'] : [])
-        for (const remind of differing)
-          expect(
-            remind.description.replace(/; for something to be checked on at a time, take a follow-up[^.]*/, '')
-          ).toBe(off.find((t) => t.name === 'remind')!.description)
+        const plain = off.filter((t) => !items.has(t.name))
+        expect(shared.map((t) => t.name)).toEqual(plain.map((t) => t.name))
+        // Reminders read the same for every agent, so nothing else sets the two apart.
+        expect(shared.filter((t, i) => JSON.stringify(t) !== JSON.stringify(plain[i]))).toEqual([])
       }
       expect(toolsOf({}, 'append:1').map((t) => t.name)).toContain('stopTask')
     } finally {

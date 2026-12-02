@@ -1527,7 +1527,7 @@ describe('follow-up tool text', () => {
 
   it('says a next check runs a read-only check that reports only a change', () => {
     const text = JSON.stringify(FOLLOW_UP_TOOL)
-    expect(text).toContain('at each next check a read-only check runs in the background and reports here only if')
+    expect(text).toContain('at each check a read-only check runs in the background and reports here only if')
     expect(text).not.toContain('nothing wakes you')
   })
 

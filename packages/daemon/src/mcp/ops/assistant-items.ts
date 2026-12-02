@@ -27,6 +27,8 @@ export interface FollowUpInput {
   title: string
   doneWhen: string
   nextCheck?: number
+  /** When it comes back to its conversation once (mode `do`), in place of checks. */
+  comeBackAt?: number
   summary?: string
   asker: string
   /** The URL it watches (assistant-mode.md §5.14). */
@@ -48,8 +50,11 @@ export interface FollowUpWatchToolPort {
 
 export interface AssistantItemDeps {
   assistantItems?: {
-    /** The agent's follow-ups while its assistant mode is on, else undefined: checked per call, so switching it off takes effect at once. */
+    /** The agent's follow-ups; undefined where this daemon keeps none. */
     ledgerFor(agentId: string): AssistantItemLedgerPort | undefined
+    /** Whether the agent may watch in the background (mode `watch`): assistant mode's, checked per call. */
+    mayWatch(agentId: string): boolean
+    now(): number
     /** The person whose message started the session's live turn, as an asker identity; undefined when no person did. */
     askerFor(ctx: SessionContext): Promise<string | undefined>
     /** Take a follow-up of the session's place (assistant-mode.md §5.12): a watch task, by its task key. */
@@ -119,10 +124,25 @@ const nextCheckArg = z
   .nullish()
   .transform((value) => (value == null ? undefined : Date.parse(value)))
 
+/** What a follow-up does at its time: `watch` checks in the background, `do` comes back to the conversation once. */
+export const FOLLOW_UP_MODES = ['watch', 'do'] as const
+export type FollowUpMode = (typeof FOLLOW_UP_MODES)[number]
+
+/** A `do` follow-up comes back no sooner and no later than this. */
+export const COME_BACK_MIN_MS = 60_000
+export const COME_BACK_MAX_MS = 30 * 24 * 60 * 60_000
+
+const AT_MESSAGE = 'argument at must be an ISO-8601 instant with an offset, e.g. 2026-10-09T09:00:00+08:00'
+
 export const FOLLOW_UP_ARGS = z.object({
+  mode: z.enum(FOLLOW_UP_MODES, 'argument mode must be "watch" or "do"'),
   title: boundedString('title', ASSISTANT_ITEM_LIMITS.title),
   doneWhen: boundedString('doneWhen', ASSISTANT_ITEM_LIMITS.doneWhen),
-  nextCheck: nextCheckArg,
+  at: z
+    .string(AT_MESSAGE)
+    .refine((value) => OFFSET_INSTANT.test(value) && !Number.isNaN(Date.parse(value)), AT_MESSAGE)
+    .nullish()
+    .transform((value) => (value == null ? undefined : Date.parse(value))),
   summary: optionalBoundedString('summary', ASSISTANT_ITEM_LIMITS.summary),
   watch: optionalBoundedString('watch', ASSISTANT_ITEM_LIMITS.watchUrl, 1)
 })
@@ -212,45 +232,77 @@ const NEXT_CHECK =
   'an ISO-8601 instant with an offset, e.g. `2026-10-09T09:00:00+08:00`. At that time a read-only check runs on ' +
   'its own and reports in this conversation only if something changed.'
 
+const AT_INSTANT = 'An ISO-8601 instant with an offset, e.g. `2026-10-09T09:00:00+08:00`.'
+
+const DO_TEXT =
+  'you are woken here once at `at`, with this conversation’s history and your normal permissions, to do what they ' +
+  'asked and reply here; nobody is asked again then, and it does not repeat'
+
+const CONFIRM_TEXT =
+  'First restate in your reply what you will do or watch, what counts as done and when, and call this only after ' +
+  'the person confirms. It is listed with listTasks and ended with stopTask, by the `taskId` this returns. That ' +
+  'id is for those calls alone: never show it to people, who know the follow-up by its title.'
+
+const FOLLOW_UP_PROPERTIES: Record<string, JsonValue> = {
+  title: {
+    type: 'string',
+    minLength: 1,
+    maxLength: ASSISTANT_ITEM_LIMITS.title,
+    description: 'A short name for what is followed up.'
+  },
+  doneWhen: {
+    type: 'string',
+    minLength: 1,
+    maxLength: ASSISTANT_ITEM_LIMITS.doneWhen,
+    description: 'What counts as done, as the person confirmed it.'
+  },
+  summary: {
+    type: 'string',
+    maxLength: ASSISTANT_ITEM_LIMITS.summary,
+    description: 'Optional. Who asked for what and where it stands; with `do`, all you need to carry it out.'
+  }
+}
+
+/** `followUp` for an agent in assistant mode: watch in the background, or come back once. */
 export const FOLLOW_UP_TOOL: ToolDescriptor = {
   name: 'followUp',
   description:
-    'Take on following something up for the person asking: a task in watch mode, where at each next check a ' +
-    'read-only check runs in the background and reports here only if something changed. It only looks and records what it saw, so promise a ' +
-    'check then, never an action. First restate in your reply what you will watch, what counts as done and when ' +
-    'to look next, and call this only after the person confirms. Call listTasks before restating: when an open ' +
-    'follow-up of this conversation already covers the request, offer to send the change to it with sendMessage ' +
-    'action `messageTask` instead of taking a second one. The follow-up belongs to this conversation: here it is ' +
-    'listed with listTasks, given new instructions with messageTask and ended with stopTask, by the `taskId` this ' +
-    'returns. That id is for those calls alone: never show it to people, who know the follow-up by its title. ' +
-    'Taken in a public channel, its title is also listed in your other internal conversations, so name it ' +
+    'Promise the person asking something for later in this conversation. Mode `watch`: at each check a read-only ' +
+    'check runs in the background and reports here only if something changed, so promise a check then, never an ' +
+    `action. Mode \`do\`: ${DO_TEXT}; use it for anything asked for at a set time, a one-off look included. ` +
+    `${CONFIRM_TEXT} Call listTasks before restating: when an open follow-up here already covers the request, ` +
+    'offer to change that one (sendMessage action `messageTask` for a watch) instead of taking a second. Taken ' +
+    'in a public channel, a watch’s title is also listed in your other internal conversations, so name it ' +
     'plainly. When you are the one offering a follow-up nobody asked for and `propose` is offered, propose it ' +
     'instead of asking in prose.',
   inputSchema: obj(
     {
-      title: {
+      mode: { type: 'string', enum: [...FOLLOW_UP_MODES], description: 'What happens at the time.' },
+      ...FOLLOW_UP_PROPERTIES,
+      at: {
         type: 'string',
-        minLength: 1,
-        maxLength: ASSISTANT_ITEM_LIMITS.title,
-        description: 'A short name for what is followed up.'
-      },
-      doneWhen: {
-        type: 'string',
-        minLength: 1,
-        maxLength: ASSISTANT_ITEM_LIMITS.doneWhen,
-        description: 'What counts as done, as the person confirmed it.'
-      },
-      nextCheck: {
-        type: 'string',
-        description: `Optional. When to check first: ${NEXT_CHECK} Without it, it waits until messaged.`
-      },
-      summary: {
-        type: 'string',
-        maxLength: ASSISTANT_ITEM_LIMITS.summary,
-        description: 'Optional. Who asked for what and where it stands.'
+        description:
+          `${AT_INSTANT} With \`do\`: required, when to come back, 1 minute to 30 days ahead. With \`watch\`: ` +
+          'optional, when to check first; without it, it waits until messaged.'
       }
     },
-    ['title', 'doneWhen']
+    ['mode', 'title', 'doneWhen']
+  )
+}
+
+/** `followUp` for every other agent: come back once; watching is assistant mode's. */
+export const FOLLOW_UP_DO_TOOL: ToolDescriptor = {
+  name: 'followUp',
+  description:
+    'Promise the person asking to come back to this conversation at a set time and do one thing (a look and a ' +
+    `report count): ${DO_TEXT}. ${CONFIRM_TEXT}`,
+  inputSchema: obj(
+    {
+      mode: { type: 'string', enum: ['do'], description: 'Always `do`: come back here once at `at`.' },
+      ...FOLLOW_UP_PROPERTIES,
+      at: { type: 'string', description: `${AT_INSTANT} When to come back, 1 minute to 30 days ahead.` }
+    },
+    ['mode', 'title', 'doneWhen', 'at']
   )
 }
 
@@ -439,12 +491,13 @@ export const PROPOSE_WATCH_TOOL = proposeWithWatch(PROPOSE_TOOL)
 export const PROPOSE_OFFER_WATCH_TOOL = proposeWithWatch(PROPOSE_OFFER_TOOL)
 export const PROPOSE_PLACE_WATCH_TOOL = proposeWithWatch(PROPOSE_PLACE_TOOL)
 
-/** The follow-up tools a conversation is offered: `followUp` in assistant mode, none otherwise; with `watch` toward a Control Plane that takes it. */
+/** The `followUp` a conversation is offered: both modes in assistant mode (with `watch` toward a Control Plane that takes it), else `do` alone. */
 export function followUpToolsFor(
   agent: Pick<Agent, 'assistantMode'>,
   opts: { watch?: boolean } = {}
 ): ToolDescriptor[] {
-  return assistantModeOn(agent) ? [opts.watch ? FOLLOW_UP_WATCH_TOOL : FOLLOW_UP_TOOL] : []
+  if (!assistantModeOn(agent)) return [FOLLOW_UP_DO_TOOL]
+  return [opts.watch ? FOLLOW_UP_WATCH_TOOL : FOLLOW_UP_TOOL]
 }
 
 /** `propose` for an ordinary turn's offer (§5.10): an assistant-mode conversation with approval cards, never a background session's. */
@@ -477,9 +530,12 @@ function watchNote(outcome: WatchOutcomeView): string | undefined {
   }
 }
 
-function ledgerOf(ctx: SessionContext, deps: AssistantItemDeps): AssistantItemLedgerPort {
+/** The agent's follow-ups; `watching` also needs assistant mode, as a check and a proposal do. */
+function ledgerOf(ctx: SessionContext, deps: AssistantItemDeps, watching = false): AssistantItemLedgerPort {
   const ledger = deps.assistantItems?.ledgerFor(ctx.agentId)
-  if (!ledger) throw new Error('follow-ups are available only to an agent in assistant mode')
+  if (!ledger) throw new Error('follow-ups are not available on this daemon')
+  if (watching && !deps.assistantItems!.mayWatch(ctx.agentId))
+    throw new Error('checks and proposals are available only to an agent in assistant mode')
   return ledger
 }
 
@@ -488,15 +544,29 @@ const iso = (ms: number | null): string | null => (ms === null ? null : new Date
 export const followUp: ToolHandler<AssistantItemDeps> = async (ctx, args, deps) => {
   const input = parseArgs(FOLLOW_UP_ARGS, args)
   ledgerOf(ctx, deps)
+  const port = deps.assistantItems!
+  const comesBack = input.mode === 'do'
+  if (!comesBack && !port.mayWatch(ctx.agentId))
+    throw new Error(
+      'followUp: watching in the background needs assistant mode, which this agent is not in; with mode "do" you ' +
+        'come back here once at a set time instead'
+    )
+  if (comesBack) {
+    if (input.watch !== undefined) throw new Error('followUp: `watch` goes with mode "watch", not with "do"')
+    if (input.at === undefined) throw new Error('followUp: mode "do" needs `at`, the time to come back')
+    const ahead = input.at - port.now()
+    if (ahead < COME_BACK_MIN_MS || ahead > COME_BACK_MAX_MS)
+      throw new Error('followUp: `at` must be from 1 minute to 30 days ahead')
+  }
   if (input.watch !== undefined) watchesOf(deps).check(input.watch)
-  const take = deps.assistantItems?.take
+  const take = port.take
   if (!take) throw new Error('followUp: taking a follow-up is not available on this daemon')
-  const asker = await deps.assistantItems?.askerFor(ctx)
+  const asker = await port.askerFor(ctx)
   if (!asker) throw new Error("followUp needs a person's request: this turn was not started by a person's message")
   const item = await take(ctx, {
     title: input.title,
     doneWhen: input.doneWhen,
-    ...(input.nextCheck !== undefined ? { nextCheck: input.nextCheck } : {}),
+    ...(comesBack ? { comeBackAt: input.at! } : input.at !== undefined ? { nextCheck: input.at } : {}),
     ...(input.summary !== undefined ? { summary: input.summary } : {}),
     asker
   })
@@ -506,16 +576,19 @@ export const followUp: ToolHandler<AssistantItemDeps> = async (ctx, args, deps) 
   return {
     taskId: item.taskKey,
     followUp: {
+      mode: input.mode,
       title: item.title,
       doneWhen: item.doneWhen,
-      nextCheck: iso(item.nextAt),
+      at: iso(comesBack ? item.comeBackAt : item.nextAt),
       summary: item.background
     },
     ...(watch !== undefined ? { watch } : {}),
     note:
-      (item.nextAt === null
-        ? 'Taken. It runs no check until you message it with messageTask and this taskId.'
-        : 'Taken. Its first check runs at nextCheck; listTasks shows it, messageTask changes it, stopTask ends it.') +
+      (comesBack
+        ? 'Taken. You are woken here once at `at` to do it; listTasks shows it and stopTask ends it before then.'
+        : item.nextAt === null
+          ? 'Taken. It runs no check until you message it with messageTask and this taskId.'
+          : 'Taken. Its first check runs at `at`; listTasks shows it, messageTask changes it, stopTask ends it.') +
       ' Never show the taskId to people; name the follow-up by its title.'
   }
 }
@@ -524,7 +597,7 @@ export const followUp: ToolHandler<AssistantItemDeps> = async (ctx, args, deps) 
 export const recordCheck: ToolHandler<AssistantItemDeps> = async (ctx, args, deps) => {
   if (!isCheckCoordinate(ctx.thread)) throw new Error('recordCheck is available only in a follow-up’s check')
   const input = parseArgs(RECORD_CHECK_ARGS, args)
-  const ledger = ledgerOf(ctx, deps)
+  const ledger = ledgerOf(ctx, deps, true)
   const port = deps.assistantItems?.check
   const taskKey = port ? await port.taskFor(ctx) : undefined
   if (!port || taskKey === undefined) throw new Error('this check has ended; nothing was written')
@@ -594,7 +667,7 @@ export const propose: ToolHandler<AssistantItemDeps> = async (ctx, args, deps) =
   if (!check && (!fromTurn || !ctx.tools.some((tool) => tool.name === 'propose')))
     throw new Error('propose is available only in a follow-up’s check')
   const input = parseArgs(PROPOSE_ARGS, args)
-  ledgerOf(ctx, deps)
+  ledgerOf(ctx, deps, true)
   if (input.followUp?.watch !== undefined) watchesOf(deps).check(input.followUp.watch)
   if (!check) return await fromTurn!(ctx, input)
   const port = deps.assistantItems?.check

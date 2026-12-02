@@ -1434,7 +1434,7 @@ export const SOURCE_CACHE_SCHEMA = `
       );
 `
 
-export const SCHEMA_VERSION = 86
+export const SCHEMA_VERSION = 87
 
 /**
  * Ordered in-place upgrades for a store created by an EARLIER daemon.
@@ -2249,7 +2249,9 @@ const SCHEMA_MIGRATIONS: ((db: StoreTx, store: { shared: boolean; postgres: bool
     // A watch row taken before takers were recorded counts the session it names as its taker.
     await db.exec(`UPDATE assistant_subsession SET takerSessionKey = parentSessionKey, takerSessionId = parentSessionId
       WHERE mode = 'watch' AND takerSessionKey IS NULL AND parentSessionKey <> '' AND parentSessionId <> ''`)
-  }
+  },
+  // v87 records when a follow-up comes back to its conversation once (assistant-mode.md §5.12).
+  async (db, store) => await addColumn(db, store.postgres, 'assistant_subsession', 'comeBackAt', 'INTEGER')
 ]
 
 /** Tasks gain when they closed, the message they were opened for, what they opened and a getting-to-know task's marker; an ended watch task counts as closed when it last changed. */

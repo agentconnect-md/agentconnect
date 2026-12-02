@@ -434,6 +434,8 @@ export class FollowUpChecks {
     title: string
     doneWhen: string
     nextCheck?: number
+    /** When it comes back to its conversation once, in place of checks. */
+    comeBackAt?: number
     summary?: string
     asker: string
     /** The platform thread the taking turn replies in. */
@@ -450,6 +452,7 @@ export class FollowUpChecks {
       title: input.title,
       doneWhen: input.doneWhen,
       ...(input.nextCheck !== undefined ? { nextAt: input.nextCheck } : {}),
+      ...(input.comeBackAt !== undefined ? { comeBackAt: input.comeBackAt } : {}),
       origin,
       owner: owner ? { sessionId: owner.sessionId, key: owner.key } : input.caller,
       taker: input.caller,

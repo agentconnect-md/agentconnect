@@ -1,0 +1,243 @@
+// A follow-up that comes back to its conversation once, at a set time, for an agent outside assistant mode (assistant-mode.md §5.12).
+import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { describe, it, expect, vi } from 'vitest'
+import { Daemon } from '../src/daemon.js'
+import { COME_BACK_LATE_MAX_MS, COME_BACK_SESSION_MAX } from '../src/assistant/come-back.js'
+import type { NormalizedMessage } from '../src/messages/normalized.js'
+import { askerIdentity } from '../src/mcp/ops/assistant-items.js'
+import { coordinatorCoordinate } from '../src/session/append-coordinate.js'
+import { subsessionCoordinate } from '../src/session/subsession-coordinate.js'
+import { sessionKey } from '../src/store/local-store.js'
+import { fakeSlackAppFactory } from './fakes/slack-app.js'
+
+function scaffold(): string {
+  const root = mkdtempSync(join(tmpdir(), 'ac-come-back-'))
+  writeFileSync(
+    join(root, 'config.json'),
+    JSON.stringify({
+      version: 1,
+      controlPlane: { enabled: false },
+      runtimes: { claude: { command: 'node', args: ['unused'] } }
+    })
+  )
+  const adir = join(root, 'agents', 'bot-a')
+  mkdirSync(adir, { recursive: true })
+  writeFileSync(
+    join(adir, 'agent.json'),
+    JSON.stringify({
+      id: 'bot-a',
+      name: 'bot-a',
+      status: 'active',
+      runtime: 'claude',
+      workspace: { mode: 'from-scratch', path: join(adir, 'workspace') },
+      integrations: [
+        {
+          id: 'int-bot-a',
+          platform: 'slack',
+          core: { bindRules: [{ match: { kind: 'dm' } }, { match: { kind: 'mention' } }] },
+          config: { botToken: 'xoxb', appToken: 'xapp', botUserId: 'U_FAKE_BOT' }
+        }
+      ],
+      output: { mode: 'low' }
+    })
+  )
+  return root
+}
+
+type Admission = { accepted: boolean; reason?: string }
+
+/** A daemon with one agent outside assistant mode, its dispatch replaced by a recorder that answers each admission as told. */
+async function boot() {
+  const daemon = new Daemon({
+    root: scaffold(),
+    hostFactory: () => ({ __started: true, start: vi.fn(), stop: vi.fn() }) as never,
+    slackAppFactory: fakeSlackAppFactory()
+  })
+  await daemon.start()
+  const d = daemon as any
+  const scope: string = d.transportScopeForIntegrationIds(['int-bot-a'])
+  const sent: NormalizedMessage[] = []
+  let admission: Admission = { accepted: true }
+  d.dispatch = vi.fn(
+    async (_agentId: string, msg: NormalizedMessage, _int: unknown, _webchat: unknown, _meta: unknown, opts: any) => {
+      sent.push(msg)
+      opts?.onAdmission?.(admission)
+      return null
+    }
+  )
+  const told: string[] = []
+  d.tellComeBack = vi.fn(async (_item: unknown, text: string) => void told.push(text))
+  /** A thread session of C1, as a message there under Per thread would start it. */
+  const thread = async (ts: string) => {
+    const key = sessionKey('slack', 'C1', ts, 'bot-a', scope)
+    await d.store.upsertSession({
+      key,
+      agentId: 'bot-a',
+      platform: 'slack',
+      channel: 'C1',
+      thread: ts,
+      transportScope: scope,
+      acpSessionId: `acp-${ts}`,
+      sessionId: `sid-${ts}`,
+      state: 'idle',
+      lastDeliveredTs: null,
+      updatedAt: 1
+    })
+    return { key, sessionId: `sid-${ts}`, ts }
+  }
+  /** A follow-up taken in a thread session to come back at `at`. */
+  const take = async (at: { key: string; sessionId: string; ts: string }, comeBackAt: number) =>
+    (
+      await d.followUpChecks.take({
+        agentId: 'bot-a',
+        origin: { platform: 'slack', channel: 'C1', transportScope: scope },
+        caller: { sessionId: at.sessionId, key: at.key },
+        title: 'Rerun the backfill',
+        doneWhen: 'Rerun once and post the result here',
+        comeBackAt,
+        summary: 'Alice asked; job orders_backfill.',
+        asker: `slack:${scope.split(':').at(-1)}:U1`,
+        replyThread: at.ts
+      })
+    ).taskKey as string
+  const item = async (taskKey: string) => await d.store.assistantWatchTasks.get('bot-a', taskKey)
+  return {
+    daemon,
+    d,
+    scope,
+    sent,
+    told,
+    thread,
+    take,
+    item,
+    answer: (next: Admission) => {
+      admission = next
+    }
+  }
+}
+
+describe('a follow-up that comes back to its conversation', () => {
+  it('is delivered once, as a daemon-made message, into the thread session that took it, and answers in its thread', async () => {
+    const h = await boot()
+    const a = await h.thread('100.1')
+    await h.thread('200.1')
+    const taskKey = await h.take(a, Date.now() - 60_000)
+    expect(await h.item(taskKey)).toMatchObject({ status: 'waiting', nextAt: null, owner: { key: a.key } })
+
+    await h.d.sweepComeBacks()
+    expect(h.sent).toHaveLength(1)
+    expect(h.sent[0]).toMatchObject({
+      source: 'system',
+      platform: 'slack',
+      channel: 'C1',
+      thread: '100.1',
+      followUpWake: { taskKey }
+    })
+    expect(h.sent[0]!.text).toContain('Title: Rerun the backfill')
+    expect(h.sent[0]!.text).toContain('Background: Alice asked; job orders_backfill.')
+    // No person sent it, so the turn it starts cannot take a follow-up of its own: it never re-arms itself.
+    expect(askerIdentity(h.sent[0]!, 'T1')).toBeUndefined()
+    expect(await h.item(taskKey)).toMatchObject({ status: 'done' })
+
+    await h.d.sweepComeBacks()
+    expect(h.sent).toHaveLength(1)
+    await h.daemon.stop()
+  })
+
+  it('stays due while its session cannot take it or the agent is paused, and is delivered late once it can', async () => {
+    const h = await boot()
+    const a = await h.thread('100.1')
+    await h.thread('200.1')
+    const taskKey = await h.take(a, Date.now() - 3 * 3_600_000)
+
+    h.answer({ accepted: false, reason: 'busy' })
+    await h.d.sweepComeBacks()
+    expect(await h.item(taskKey)).toMatchObject({ status: 'waiting' })
+
+    const paused = h.d.paused.bind(h.d)
+    h.d.paused = () => true
+    h.answer({ accepted: true })
+    await h.d.sweepComeBacks()
+    expect(h.sent).toHaveLength(1)
+    expect(await h.item(taskKey)).toMatchObject({ status: 'waiting' })
+
+    h.d.paused = paused
+    await h.d.sweepComeBacks()
+    expect(h.sent).toHaveLength(2)
+    expect(h.sent[1]!.text).toMatch(/minutes ago; say that it is late/)
+    expect(await h.item(taskKey)).toMatchObject({ status: 'done' })
+    await h.daemon.stop()
+  })
+
+  it('is not carried out more than 24 hours late, and its conversation is told once', async () => {
+    const h = await boot()
+    const a = await h.thread('100.1')
+    await h.thread('200.1')
+    const taskKey = await h.take(a, Date.now() - COME_BACK_LATE_MAX_MS - 60_000)
+
+    await h.d.sweepComeBacks()
+    await h.d.sweepComeBacks()
+    expect(h.sent).toEqual([])
+    expect(h.told).toHaveLength(1)
+    expect(h.told[0]).toContain('It was not done')
+    const ended = await h.item(taskKey)
+    expect(ended).toMatchObject({ status: 'dropped' })
+    expect(ended.observations.at(-1).text).toBe('Did not come back: it was more than 24 hours late.')
+    await h.daemon.stop()
+  })
+
+  it('ends with a recorded reason when the session that took it is gone', async () => {
+    const h = await boot()
+    const a = await h.thread('100.1')
+    await h.thread('200.1')
+    const taskKey = await h.take(a, Date.now() - 60_000)
+    await h.d.store.deleteSession(a.key)
+
+    await h.d.sweepComeBacks()
+    expect(h.sent).toEqual([])
+    const ended = await h.item(taskKey)
+    expect(ended).toMatchObject({ status: 'dropped' })
+    expect(ended.observations.at(-1).text).toBe('Did not come back: the session it was taken in is gone.')
+    await h.daemon.stop()
+  })
+
+  it('is never run again once a restart cut it: it ends, and its conversation is told it may be partly done', async () => {
+    const h = await boot()
+    const a = await h.thread('100.1')
+    const taskKey = await h.take(a, Date.now() - 60_000)
+
+    await h.d.cutComeBack('bot-a', taskKey)
+    expect(h.told).toEqual([expect.stringContaining('it is not run again, so it may be partly done')])
+    expect(await h.item(taskKey)).toMatchObject({ status: 'done' })
+    await h.d.sweepComeBacks()
+    expect(h.sent).toEqual([])
+    await h.daemon.stop()
+  })
+
+  it('is taken only by a conversation’s own session, within its limits, and keeps that session from being swept as idle', async () => {
+    const h = await boot()
+    const a = await h.thread('100.1')
+    const ctx = { agentId: 'bot-a', platform: 'slack', channel: 'C1', thread: '100.1', transportScope: h.scope }
+    await expect(h.d.admitComeBack({ ...ctx, thread: coordinatorCoordinate(1) }, 'coordinator-key')).rejects.toThrow(
+      'Hand this message to a task'
+    )
+    await expect(h.d.admitComeBack({ ...ctx, thread: subsessionCoordinate('1') }, 'background-key')).rejects.toThrow(
+      'no conversation of its own to come back to'
+    )
+    await h.d.admitComeBack(ctx, a.key)
+
+    expect(await h.d.store.assistantWatchTasks.holdsComeBack('bot-a', a.key)).toBe(false)
+    const at = Date.now() + 3_600_000
+    for (let n = 0; n < COME_BACK_SESSION_MAX; n += 1) await h.take(a, at + n)
+    expect(await h.d.store.assistantWatchTasks.holdsComeBack('bot-a', a.key)).toBe(true)
+    await expect(h.d.admitComeBack(ctx, a.key)).rejects.toThrow(
+      `already has ${COME_BACK_SESSION_MAX} follow-ups waiting to come back`
+    )
+    // Not due yet, so a sweep leaves them alone.
+    await h.d.sweepComeBacks()
+    expect(h.sent).toEqual([])
+    await h.daemon.stop()
+  })
+})
