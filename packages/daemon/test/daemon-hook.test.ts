@@ -36,6 +36,7 @@ import {
   UNTRUSTED_CONTENT_END
 } from '../src/messages/hook-message.js'
 import { GithubReplyCollector } from '../src/github/poster.js'
+import { CODE_HOST_FAILED_TURN_NOTICE } from '../src/platforms/github/turn-output.js'
 import { GITLAB_HOST_MISMATCH_REASON } from '../src/gitlab/host-fence.js'
 import { NO_ACTIVE_REVIEW_TURN } from '../src/codehost/review-adapter.js'
 import { transcriptCoords } from '../src/session/session-manager.js'
@@ -901,6 +902,79 @@ describe('Daemon rd/msg hook fires', () => {
         sessionId: (await (daemon as any).store.getSessionByAcpId('acp-hook-1'))!.sessionId,
         reason
       })
+      await daemon.stop()
+    },
+    15_000
+  )
+
+  const COMMENT = { event: 'issue_comment:created', issueCommentId: '991', notice: true }
+  const REVISION = { event: 'pull_request:synchronize', issueCommentId: undefined, notice: false }
+  it.each([
+    { name: "a person's comment whose prompt failed", failure: 'prompt', ...COMMENT },
+    { name: "a person's comment whose session failed to start", failure: 'start', ...COMMENT },
+    { name: "a person's comment whose turn stalled", failure: 'stall', ...COMMENT },
+    { name: 'a review generation whose prompt failed', failure: 'prompt', ...REVISION },
+    { name: 'a review generation whose session failed to start', failure: 'start', ...REVISION },
+    { name: 'a review generation whose turn stalled', failure: 'stall', ...REVISION }
+  ])(
+    'answers a failed turn on the thread only for $name',
+    async ({ failure, event, issueCommentId, notice }) => {
+      const { factory, host } = streamingHost()
+      if (failure === 'prompt') host.prompt.mockRejectedValue(new Error('backend unavailable'))
+      if (failure === 'start') host.newSession.mockRejectedValue(new Error('runtime failed to start'))
+      if (failure === 'stall') {
+        let release: (value: { stopReason: string }) => void = () => {}
+        host.prompt.mockImplementation(() => new Promise((resolve) => (release = resolve)))
+        host.cancel.mockImplementation(async () => release({ stopReason: 'cancelled' }))
+      }
+      const daemon = new Daemon({ slackAppFactory: fakeSlackAppFactory(), root: scaffold(), hostFactory: factory })
+      await daemon.start()
+      const cp = fakeCpClient()
+      ;(daemon as never as { cpClient: unknown }).cpClient = cp
+      const publish = vi.fn(async (_body?: string) => undefined)
+      ;(daemon as any).githubReviews.makeCodeHostReply = vi.fn(() => ({
+        poster: { publish },
+        collector: new GithubReplyCollector()
+      }))
+
+      await (daemon as any).handleRelayMsg(
+        fire({
+          sessionKey: 'acme/infra#42',
+          event,
+          configRevision: '1',
+          dispatchRevision: '1',
+          dispatchDaemonId: (daemon as any).cfg.daemonId as string,
+          reviewPolicy: 'full',
+          reportingMode: 'check',
+          gateMode: 'informational',
+          github: {
+            repoId: '123',
+            repoFullName: 'acme/infra',
+            sourceInstallationId: '456',
+            subjectKind: 'pull_request',
+            pullNumber: 42,
+            headSha: 'a'.repeat(40),
+            baseSha: 'b'.repeat(40),
+            reportSha: 'a'.repeat(40),
+            ...(issueCommentId ? { issueCommentId } : {})
+          },
+          context: { source: 'github', repo: 'acme/infra', number: 42, truncated: false }
+        }),
+        () => {}
+      )
+
+      if (failure === 'stall') {
+        await vi.waitFor(() => expect(host.prompt).toHaveBeenCalled(), WAIT)
+        const pending = [...(daemon as any).pending.values()][0]
+        await (daemon as any).tripStalledTurn(pending, 120_000)
+      }
+      await vi.waitFor(() => expect(cp.hookReports).toHaveLength(1), WAIT)
+      expect(cp.hookReports[0]).toMatchObject({ status: 'failed' })
+      expect(host.prompt).toHaveBeenCalledTimes(failure === 'start' ? 0 : 1)
+      const posted = () => publish.mock.calls.map(([body]) => body).filter((body) => body?.trim())
+      if (notice) await vi.waitFor(() => expect(posted()).toEqual([CODE_HOST_FAILED_TURN_NOTICE]), WAIT)
+      await vi.waitFor(() => expect((daemon as any).inflight.size).toBe(0), WAIT)
+      expect(posted()).toEqual(notice ? [CODE_HOST_FAILED_TURN_NOTICE] : [])
       await daemon.stop()
     },
     15_000
