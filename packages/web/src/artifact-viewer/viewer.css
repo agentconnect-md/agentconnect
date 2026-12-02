@@ -140,6 +140,11 @@ body {
   background: #fff;
 }
 
+.sheet-table td.sheet-formula {
+  color: #6b7280;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
 .sheet-table th {
   background: #f3f4f6;
   color: #6b7280;

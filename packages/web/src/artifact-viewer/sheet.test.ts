@@ -1,4 +1,6 @@
 // @vitest-environment happy-dom
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { DecompressionStream as NodeDecompressionStream } from 'node:stream/web'
 import { utils, write } from 'xlsx'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -133,6 +135,27 @@ describe('showSheet', () => {
     expect(page.querySelector('.sheet-table img')).toBeNull()
     expect(page.querySelector('.sheet-tabs')).toBeNull()
     expect(page.querySelector('.sheet-notice')).toBeNull()
+  })
+
+  it('draws a formula saved without its result as its text, set apart from values', async () => {
+    serve(new Uint8Array(readFileSync(join(import.meta.dirname, 'fixtures/openpyxl-formulas.xlsx'))))
+    const page = root()
+    await showSheet(page, '/book.xlsx', 'workbook', 'en')
+    const rows = [...page.querySelectorAll('.sheet-table tbody tr')]
+    expect(rows.map(texts)).toEqual([
+      ['1', 'Item', 'Qty', 'Price', 'Label'],
+      ['2', 'a', '1', '2.5', '=A2&"-x"'],
+      ['3', 'b', '2', '3', '="<b>"&A3&"</b>"'],
+      ['4', 'c', '3', '4', ''],
+      ['5', 'Total', '=SUM(B2:B4)', '=SUMPRODUCT(B2:B4,C2:C4)', '']
+    ])
+    expect([...page.querySelectorAll('.sheet-formula')].map((cell) => cell.textContent)).toEqual([
+      '=A2&"-x"',
+      '="<b>"&A3&"</b>"',
+      '=SUM(B2:B4)',
+      '=SUMPRODUCT(B2:B4,C2:C4)'
+    ])
+    expect(page.querySelector('.sheet-table b')).toBeNull()
   })
 
   it('offers a tab for each sheet and draws the one chosen', async () => {

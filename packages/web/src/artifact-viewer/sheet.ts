@@ -53,7 +53,7 @@ export async function readSheets(bytes: Uint8Array, kind: SheetKind): Promise<Wo
     type: 'array',
     dense: true,
     sheetRows: SHEET_MAX_ROWS + 1,
-    cellFormula: false,
+    cellFormula: true,
     cellHTML: false,
     cellStyles: true,
     bookVBA: false
@@ -131,6 +131,7 @@ function drawSheet(scroller: HTMLElement, model: SheetModel, lang: Lang): void {
         const td = document.createElement('td')
         // Text only, so nothing a cell holds is ever read as markup.
         td.textContent = cell.text
+        if (cell.formula) td.className = 'sheet-formula'
         if (cell.align !== 'left') td.style.textAlign = cell.align
         if (cell.fill) {
           td.style.background = cell.fill.background
