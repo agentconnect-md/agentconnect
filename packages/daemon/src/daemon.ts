@@ -34413,7 +34413,7 @@ export class Daemon {
     }
   }
 
-  /** Why a named thread is not confirmed in `channel` (#3674): absent there, or unreadable now; undefined once the platform shows it. */
+  /** Why a named thread is not confirmed in `channel` (#3674): absent there or a reply's id, or unreadable now; undefined once confirmed. */
   private async targetThreadMissing(
     conn: ContractConnection,
     channel: string,
@@ -34422,7 +34422,9 @@ export class Daemon {
     if (!conn.getThreadReplies) return HOOK_TARGET_THREAD_UNCONFIRMED
     try {
       const replies = await conn.getThreadReplies(channel, thread, 1, { throwOnError: true })
-      return replies.length > 0 ? undefined : HOOK_TARGET_THREAD_NOT_FOUND
+      // A reply's id reads back its parent thread, whose session it would not reach.
+      const first = replies[0]
+      return first && (!conn.threadsNamedByRoot || first.ts === thread) ? undefined : HOOK_TARGET_THREAD_NOT_FOUND
     } catch (err) {
       // shortcut: not-found is matched by text (Slack thread_not_found, HTTP 404); type the read error if a platform differs.
       const code = (err as { data?: { error?: unknown } } | undefined)?.data?.error

@@ -209,7 +209,9 @@ belongs in the same thread.
   no anchor.
   - **The thread is checked first.** Before it keys a session, the daemon reads
     the thread from the platform (`getThreadReplies`, one message). If the
-    platform shows no such thread in the target channel, the run fails
+    platform shows no such thread in the target channel, or the id is a
+    reply's (on a platform that names a thread by its first message, such as
+    Slack, a reply's id reads back its parent thread), the run fails
     `rejected:target_thread_not_found`. If the read fails for another reason,
     or the platform has no thread read, it fails
     `rejected:target_thread_unconfirmed`. No session starts in either case, and

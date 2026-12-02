@@ -21,6 +21,7 @@ const AGENT = 'bot-a'
 const INT = 'int-bot-a'
 const HOOK_ID = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
 const ROOT = '1720000000.000100'
+const REPLY = '1720000000.000150'
 
 type Mode = 'createNew' | 'append' | 'auto'
 
@@ -69,6 +70,14 @@ function slackApp(threads: string[], readError?: Error): SlackAppFactory {
     const app = base(...args) as any
     app.client.conversations.replies = async ({ ts }: { ts: string }) => {
       if (readError) throw readError
+      // As Slack does, a reply's ts reads back its whole thread, the root first.
+      if (ts === REPLY)
+        return {
+          messages: [
+            { ts: ROOT, text: 'root', user: 'U1' },
+            { ts: REPLY, text: 'reply', user: 'U1' }
+          ]
+        }
       return { messages: threads.includes(ts) ? [{ ts, text: 'root', user: 'U1' }] : [] }
     }
     return app
@@ -193,6 +202,16 @@ describe('a hook delivery naming a thread a person already has a session in (#36
       expect(
         await h.d.store.getSession(sessionKey('slack', 'C1', ROOT, AGENT, h.d.transportScopeForIntegrationIds([INT])))
       ).toBeFalsy()
+    } finally {
+      await h.close()
+    }
+  })
+
+  it('is refused when it names a reply, which reads back its parent thread but is no thread itself', async () => {
+    const h = await boot('createNew')
+    try {
+      expect((await h.fire(REPLY)).reason).toBe(HOOK_TARGET_THREAD_NOT_FOUND)
+      expect(h.host.newSession).not.toHaveBeenCalled()
     } finally {
       await h.close()
     }

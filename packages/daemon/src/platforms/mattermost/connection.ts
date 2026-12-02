@@ -316,6 +316,7 @@ function normalizeReactionPostId(raw: string): string {
 }
 
 export class MattermostConnection implements PlatformConnection {
+  readonly threadsNamedByRoot = true
   readonly workspaceUrl: string
   readonly client: MattermostClient
   private readonly sendQueue: MattermostSendQueue

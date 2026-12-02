@@ -301,6 +301,7 @@ function remember<K, V>(map: Map<K, V>, key: K, value: V, max: number): void {
 }
 
 export class MsTeamsConnection implements PlatformConnection, MsTeamsReplyPort, MsTeamsCardPort {
+  readonly threadsNamedByRoot = true
   readonly key: string
   readonly integrationId: string
   readonly agentId: string

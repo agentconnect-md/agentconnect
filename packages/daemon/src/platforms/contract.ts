@@ -394,14 +394,15 @@ export interface PlatformConnection {
   // ── optional facets: what core PROBES for today ──
   /** Fetch one provider-paginated page of channel messages. */
   getChannelHistory?(channel: string, options?: PlatformChannelHistoryOptions): Promise<PlatformChannelHistoryPage>
-  /** Provider thread history — backs mid-thread context recovery. Absent ⇒ the
-   *  daemon degrades to observed-only transcript rows. */
+  /** Provider thread history — backs mid-thread context recovery; absent ⇒ observed-only transcript rows. */
   getThreadReplies?(
     channel: string,
     thread: string,
     maxMessages?: number,
     window?: PlatformThreadWindow
   ): Promise<PlatformThreadMessage[]>
+  /** A thread is named by its first message's id, which `getThreadReplies` returns first as `ts`; a reply's id names no thread. */
+  readonly threadsNamedByRoot?: boolean
   /** Open (or resolve) the 1:1 conversation with `user`; the MCP `toUser` form. */
   openDirectMessage?(user: string): Promise<string>
   /** Every current member, all pages; only this port, not the capped `listMembers`, may back `authoritativeMembers`. */
