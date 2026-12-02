@@ -135,7 +135,7 @@ export const gitlabTurnFinal: CodeHostTurnFinal<'gitlab'> = {
           }
         },
         revision: webhookPullRevision(source),
-        subjectKnown: source.context?.subject?.body !== undefined
+        subjectKnown: source.context?.subject !== undefined
       },
       signal
     )

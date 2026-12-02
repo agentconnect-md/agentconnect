@@ -239,12 +239,13 @@ PR/MR states add `pullRequest: { baseSha?, headSha?, commitMessages, files, file
 ```
 
 The optional API read has one 1.5-second budget including credentials and sends one request at a
-time. A webhook that names the head and carries the subject's description skips the metadata read.
-Otherwise metadata comes first: it supplies the description, title and author login that an event
-without the subject (a workflow run, for instance) lacks, and the revision when the webhook names
-none. A webhook's revision still pins the read, so a failed metadata read then only loses the
-description. GitLab's current MR head must match its generated diff head. Then one page
-of at most 100 changed files, and, in the budget left, one page of at most 10 commits. GitHub's files
+time. Without a revision on the webhook, metadata comes first and supplies it; GitLab's current MR
+head must match its generated diff head. Then one page of at most 100 changed files. An event that
+names the head but carries no subject (a workflow run, for instance) then reads the metadata for
+the description, title and author login, ahead of the commits: for a question about the PR the
+description outranks the commit list. A failed read there records `description_unavailable` and
+keeps the files. An event that carries the subject, even one with no description, skips the
+metadata read. Last, in the budget left, one page of at most 10 commits. GitHub's files
 endpoint and GitLab's diffs endpoint provide per-file patches; Gitea's metadata-only files endpoint
 is followed by one bounded raw diff read, matched by path. File responses and the raw diff are each
 capped at 1 MiB. A read the budget cuts off keeps what arrived: the files without the commits

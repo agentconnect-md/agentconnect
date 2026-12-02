@@ -57,9 +57,9 @@ interface PullContextPaths {
   file(row: Record<string, unknown>): PullRequestFile | undefined
   rawDiff?: string
   authorization?: string
-  /** The webhook's revision; it pins the read, and with `subjectKnown` the metadata read is skipped. */
+  /** The webhook's revision; it pins the read, and the metadata read moves after the files or, with `subjectKnown`, is skipped. */
   revision?: PullRevision
-  /** The delivery already carries the PR's description, so metadata is needed only to verify a revision. */
+  /** The delivery carries the PR's subject (possibly with no description), so metadata is needed only to verify a revision. */
   subjectKnown?: boolean
 }
 
@@ -81,7 +81,7 @@ function field(value: unknown, path: readonly string[]): unknown {
   return value
 }
 
-// One request at a time: metadata unless the delivery carries both revision and subject, then files, then commits; a read cut off by the budget keeps what arrived.
+// One request at a time: metadata first without a webhook revision, then files, the subject an event lacks, then commits; a read cut off by the budget keeps what arrived.
 export async function readPullRequestContext(
   lease: CodeHostEffectLease,
   paths: PullContextPaths,
@@ -156,32 +156,17 @@ export async function readPullRequestContext(
     token = await abortable(lease.token(), extraSignal)
     mark('tokenMs')
     let known = paths.revision
-    let description: string | undefined
-    let title: unknown
-    let authorLogin: unknown
+    let metadata: unknown
     let fileCount: unknown
-    if (!known || !paths.subjectKnown) {
-      // With a webhook revision the read is optional: a failure keeps the files and commits.
-      const metadata = known
-        ? (await json(paths.description, RESPONSE_MAX_BYTES))?.value
-        : await read(paths.description, RESPONSE_MAX_BYTES, extraSignal).then((body) =>
-            body && !body.truncated ? (JSON.parse(body.text) as unknown) : undefined
-          )
+    if (!known) {
+      metadata = await read(paths.description, RESPONSE_MAX_BYTES, extraSignal).then((body) =>
+        body && !body.truncated ? (JSON.parse(body.text) as unknown) : undefined
+      )
       mark('metadataMs')
-      if (!known || metadata !== undefined) {
-        const text = field(metadata, [paths.descriptionField])
-        if (text !== null && typeof text !== 'string') return undefined
-        description = text ?? ''
-      }
-      title = field(metadata, ['title'])
-      authorLogin = field(metadata, paths.authorLoginPath)
       fileCount = field(metadata, paths.fileCountPath)
-      known ??= revision(metadata)
+      known = revision(metadata)
     }
     const context: PullRequestContext = {
-      ...(description !== undefined ? { description } : {}),
-      ...(typeof title === 'string' && title ? { title } : {}),
-      ...(typeof authorLogin === 'string' && authorLogin ? { authorLogin } : {}),
       ...known,
       commitMessages: [],
       files: [],
@@ -189,6 +174,17 @@ export async function readPullRequestContext(
       reasons: [],
       timings
     }
+    const takeSubject = (value: unknown): boolean => {
+      const text = field(value, [paths.descriptionField])
+      if (text !== null && typeof text !== 'string') return false
+      context.description = text ?? ''
+      const title = field(value, ['title'])
+      if (typeof title === 'string' && title) context.title = title
+      const login = field(value, paths.authorLoginPath)
+      if (typeof login === 'string' && login) context.authorLogin = login
+      return true
+    }
+    if (!paths.revision && !takeSubject(metadata)) return undefined
     if (!known) return { ...context, reasons: ['revision_unverified'] }
     const { reasons, commitMessages } = context
     const page = await json(paths.files, RESPONSE_MAX_BYTES)
@@ -222,6 +218,12 @@ export async function readPullRequestContext(
       if (trimmed || rawDiff?.truncated || context.files.some((file) => file.diffTruncated))
         reasons.push('diff_truncated')
       if (context.files.some((file) => file.diffUnavailable)) reasons.push('diff_unavailable')
+    }
+    // A webhook revision already pins the read, so the subject an event lacks is read after the files, before the commits.
+    if (paths.revision && !paths.subjectKnown) {
+      const value = extraSignal.aborted ? undefined : (await json(paths.description, RESPONSE_MAX_BYTES))?.value
+      if (value !== undefined) mark('metadataMs')
+      if (value === undefined || !takeSubject(value)) reasons.push('description_unavailable')
     }
     const commits = extraSignal.aborted ? undefined : await json(paths.commits, 128 * 1024)
     if (commits) mark('commitsMs')

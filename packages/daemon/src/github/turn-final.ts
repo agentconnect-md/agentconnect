@@ -118,7 +118,7 @@ export const githubTurnFinal: CodeHostTurnFinal<'github'> = {
         fileCountPath: ['changed_files'],
         file: restPullRequestFile,
         revision: webhookPullRevision(source),
-        subjectKnown: source.context?.subject?.body !== undefined
+        subjectKnown: source.context?.subject !== undefined
       },
       signal
     )

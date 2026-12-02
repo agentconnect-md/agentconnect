@@ -311,12 +311,16 @@ describe('session model evaluation', () => {
       { description: 'The PR description', title: 'Retry exports', authorLogin: 'example-author', ...pinned }
     )
     expect(fetcher.mock.calls.map(([url]) => String(url))).toEqual([
-      'https://api.github.com/repos/example-org/example-repo/pulls/42',
       'https://api.github.com/repos/example-org/example-repo/pulls/42/files?per_page=100&page=1',
+      'https://api.github.com/repos/example-org/example-repo/pulls/42',
       'https://api.github.com/repos/example-org/example-repo/pulls/42/commits?per_page=10&page=1'
     ])
     fetcher.mockClear()
-    const withSubject = { ...withRevision, context: { ...withRevision.context, subject: { body: 'On the wire' } } }
+    // A PR with no description arrives with a subject but no body, and needs no metadata read.
+    const withSubject = {
+      ...withRevision,
+      context: { ...withRevision.context, subject: { authorLogin: 'example-author' } }
+    }
     expect(await codeHostPullRequestContext(withSubject, 'example-agent', host, new AbortController().signal)).toEqual(
       pinned
     )
@@ -329,7 +333,13 @@ describe('session model evaluation', () => {
       String(url).endsWith('/pulls/42') ? new Response('unavailable', { status: 502 }) : ok(url, init)
     )
     expect(await codeHostPullRequestContext(withRevision, 'example-agent', host, new AbortController().signal)).toEqual(
-      pinned
+      { ...pinned, reasons: ['description_unavailable'] }
+    )
+    fetcher.mockImplementation(async (url, init) =>
+      String(url).endsWith('/pulls/42') ? Response.json({ ...revision, body: 42 }) : ok(url, init)
+    )
+    expect(await codeHostPullRequestContext(withRevision, 'example-agent', host, new AbortController().signal)).toEqual(
+      { ...pinned, reasons: ['description_unavailable'] }
     )
     fetcher.mockImplementation(ok)
     fetcher.mockClear()

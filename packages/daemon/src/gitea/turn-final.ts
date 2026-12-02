@@ -162,7 +162,7 @@ export const giteaTurnFinal: CodeHostTurnFinal<'gitea'> = {
         rawDiff: `${path}.diff`,
         authorization: 'token',
         revision: webhookPullRevision(source),
-        subjectKnown: source.context?.subject?.body !== undefined
+        subjectKnown: source.context?.subject !== undefined
       },
       signal
     )
