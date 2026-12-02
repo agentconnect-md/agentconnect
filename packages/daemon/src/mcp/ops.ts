@@ -167,6 +167,7 @@ import {
   ASSISTANT_REMINDER_HANDLERS,
   type AssistantReminderDeps
 } from './ops/assistant-reminders.js'
+import { followUpWithReminders, listTasksWithReminders, stopTaskWithReminders } from './ops/follow-up-reminders.js'
 import {
   ASSISTANT_SUBSESSION_ARG_SCHEMAS,
   ASSISTANT_SUBSESSION_HANDLERS,
@@ -386,6 +387,11 @@ const HANDLERS: Map<string, ToolHandler<OpsDeps>> = new Map<string, ToolHandler<
   ['unshareArtifact', unshareArtifact],
   ['deleteArtifact', deleteArtifact]
 ])
+
+// A reminder is followUp's `remind` mode, listed and cancelled with the tasks (assistant-mode.md §5.12).
+HANDLERS.set('followUp', followUpWithReminders(HANDLERS.get('followUp')!))
+HANDLERS.set('listTasks', listTasksWithReminders(HANDLERS.get('listTasks')!))
+HANDLERS.set('stopTask', stopTaskWithReminders(HANDLERS.get('stopTask')!))
 
 /**
  * Every dispatchable tool's ARGUMENT schema, by name — the runtime contract each handler

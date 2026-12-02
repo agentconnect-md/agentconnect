@@ -1318,6 +1318,11 @@ proposals.
     may be partly done.
   - It is listed with `listTasks` and ended with `stopTask` by the session that owns it, takes no
     `messageTask`, and keeps that session from being closed or swept as idle until it has come back.
+- **A reminder.** `followUp` mode `remind` sets one: fixed text the daemon posts at `at`, up to 366 days
+  ahead, with no model turn and no confirmation (§5.9). It is the reminder the `remind` tool sets, in
+  the same ledger. `listTasks` lists the conversation's pending reminders after its tasks, and
+  `stopTask` cancels one by its id. The `remind`, `listReminders` and `cancelReminder` tools stay
+  until the mode is shown to be picked as reliably as they are.
 - **Read-only (a watched one).** Every round is a check: the read profile and layers of §5.9, on
   the agent's own host, marked degraded where §5.9 says so.
 - **Woken by time.** A round starts when the follow-up's next check falls due. It ends by

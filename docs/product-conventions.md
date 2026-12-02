@@ -1727,6 +1727,10 @@ agent's normal permissions, and answers where it was asked. It is taken only aft
 restated it and the person confirmed, nobody is asked again at its time, and it does not repeat. It
 is not carried out more than 24 hours late, and the conversation is then told once.
 
+With mode `remind` the same tool sets a reminder: fixed text the daemon posts at a set time, with no
+model turn and no confirmation. `listTasks` shows a conversation's pending reminders and `stopTask`
+cancels one.
+
 An agent in assistant mode also follows things up in the background with mode `watch`. It takes one
 only after restating what it will watch, what counts as done and when it will look next, and the
 person confirming. At that time a check runs (see "Assistant-mode follow-up checks"), so for a

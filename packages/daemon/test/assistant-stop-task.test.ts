@@ -532,7 +532,7 @@ describe('who is offered stopTask', () => {
           'more. Stopping a follow-up ends it: no further checks run. What it already did is not undone, and a process ' +
           'its runtime started in the background (a build, a dev server) may keep running; the result says so. When it ' +
           'is not clear which task a person means, ask them, naming each by its title and never by its taskId, before ' +
-          'stopping one.',
+          'stopping one. It also cancels a reminder set in this conversation, by the taskId listTasks shows.',
         inputSchema: {
           type: 'object',
           properties: {

@@ -94,7 +94,7 @@ export const STOP_TASK_TOOL: ToolDescriptor = {
     'more. Stopping a follow-up ends it: no further checks run. What it already did is not undone, and a process ' +
     'its runtime started in the background (a build, a dev server) may keep running; the result says so. When it ' +
     'is not clear which task a person means, ask them, naming each by its title and never by its taskId, before ' +
-    'stopping one.',
+    'stopping one. It also cancels a reminder set in this conversation, by the taskId listTasks shows.',
   inputSchema: obj(
     {
       taskId: {
@@ -113,7 +113,8 @@ const ASSISTANT_STOP_TASK_TOOL: ToolDescriptor = {
   description:
     'End a follow-up of this conversation, or stop your organization research, when it is no longer needed. Ending ' +
     'a follow-up stops its checks for good. What it already did is not undone. When it is not clear which one a ' +
-    'person means, ask them, naming each by its title and never by its taskId, before stopping one.',
+    'person means, ask them, naming each by its title and never by its taskId, before stopping one. It also ' +
+    'cancels a reminder set in this conversation, by the taskId listTasks shows.',
   inputSchema: obj(
     {
       taskId: { type: 'string', minLength: 1, description: 'The `taskId` followUp returned, or one listTasks shows.' }
@@ -134,7 +135,7 @@ export const LIST_TASKS_TOOL: ToolDescriptor = {
     'status and next step with when it wrote it (until then, the start of the message it was opened with), and ' +
     'whether a thread is attached, with its links, the message it was opened for and the pull requests it opened. ' +
     'A delegated task or a follow-up has the `taskId` messageTask, stopTask and readTask take, and a follow-up its ' +
-    'next check. Read-only.',
+    'next check. Reminders set in this conversation are listed last, each with its time and text. Read-only.',
   inputSchema: obj({})
 }
 
@@ -144,7 +145,8 @@ const ASSISTANT_LIST_TASKS_TOOL: ToolDescriptor = {
     'List the follow-ups of this conversation, your organization research and the approved proposals that report ' +
     'here, running first. Each has its kind, title, state, whether it is running now, when it started and was last ' +
     'active, and whether its latest round handed back a result; a follow-up also has its summary and next check. A ' +
-    'follow-up or research has the `taskId` messageTask, stopTask and readTask take. Read-only.',
+    'follow-up or research has the `taskId` messageTask, stopTask and readTask take. Reminders set in this ' +
+    'conversation are listed last, each with its time and text. Read-only.',
   inputSchema: obj({})
 }
 
@@ -267,15 +269,16 @@ const taskCoordinateOf = (key: string): boolean => isDelegationCoordinate(coordi
 const FOLLOW_UP_LIST_TASKS_TOOL: ToolDescriptor = {
   name: 'listTasks',
   description:
-    'List the follow-ups this conversation owns: each has its title, its state, when it comes back or is next ' +
-    'checked, and the `taskId` stopTask takes. Read-only.',
+    'List the follow-ups this conversation owns and the reminders set in it: each has its title, its state, ' +
+    'when it comes back, is next checked or is posted, and the `taskId` stopTask takes. Read-only.',
   inputSchema: obj({})
 }
 
 const FOLLOW_UP_STOP_TASK_TOOL: ToolDescriptor = {
   name: 'stopTask',
   description:
-    'End a follow-up of this conversation before its time, when it is no longer wanted. What it already did is ' +
+    'End a follow-up of this conversation, or cancel a reminder set in it, before its time, when it is no ' +
+    'longer wanted. What it already did is ' +
     'not undone. When it is not clear which one a person means, ask them, naming each by its title and never by ' +
     'its taskId, before ending one.',
   inputSchema: obj(

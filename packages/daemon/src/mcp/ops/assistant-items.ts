@@ -8,6 +8,7 @@ import {
 import type { Agent } from '../../agents/agent-schema.js'
 import type { NormalizedMessage } from '../../messages/normalized.js'
 import type { CheckedTask, CheckedTasks } from '../../assistant/checked-tasks.js'
+import { ASSISTANT_DRAFT_TEXT_MAX } from '../../store/assistant-drafts.js'
 import { ASSISTANT_ITEM_LIMITS, type AssistantPlace } from '../../store/assistant-items.js'
 import type { WatchTaskStatus } from '../../store/assistant-watch-tasks.js'
 import { obj, type JsonValue, type ObjectToolSchema, type ToolDescriptor } from '../../tool-schema/descriptor.js'
@@ -124,8 +125,8 @@ const nextCheckArg = z
   .nullish()
   .transform((value) => (value == null ? undefined : Date.parse(value)))
 
-/** What a follow-up does at its time: `watch` checks in the background, `do` comes back to the conversation once. */
-export const FOLLOW_UP_MODES = ['watch', 'do'] as const
+/** What a follow-up does at its time: `watch` checks in the background, `do` comes back to the conversation once, `remind` posts fixed text with no turn. */
+export const FOLLOW_UP_MODES = ['watch', 'do', 'remind'] as const
 export type FollowUpMode = (typeof FOLLOW_UP_MODES)[number]
 
 /** A `do` follow-up comes back no sooner and no later than this. */
@@ -135,9 +136,11 @@ export const COME_BACK_MAX_MS = 30 * 24 * 60 * 60_000
 const AT_MESSAGE = 'argument at must be an ISO-8601 instant with an offset, e.g. 2026-10-09T09:00:00+08:00'
 
 export const FOLLOW_UP_ARGS = z.object({
-  mode: z.enum(FOLLOW_UP_MODES, 'argument mode must be "watch" or "do"'),
-  title: boundedString('title', ASSISTANT_ITEM_LIMITS.title),
-  doneWhen: boundedString('doneWhen', ASSISTANT_ITEM_LIMITS.doneWhen),
+  mode: z.enum(FOLLOW_UP_MODES, 'argument mode must be "watch", "do" or "remind"'),
+  // Needed with `watch` and `do`, which the handler checks; a reminder has its text alone.
+  title: optionalBoundedString('title', ASSISTANT_ITEM_LIMITS.title, 1),
+  doneWhen: optionalBoundedString('doneWhen', ASSISTANT_ITEM_LIMITS.doneWhen, 1),
+  text: optionalBoundedString('text', ASSISTANT_DRAFT_TEXT_MAX, 1),
   at: z
     .string(AT_MESSAGE)
     .refine((value) => OFFSET_INSTANT.test(value) && !Number.isNaN(Date.parse(value)), AT_MESSAGE)
@@ -238,28 +241,39 @@ const DO_TEXT =
   'you are woken here once at `at`, with this conversation’s history and your normal permissions, to do what they ' +
   'asked and reply here; nobody is asked again then, and it does not repeat'
 
+const REMIND_TEXT =
+  'Mode `remind`: at `at` the daemon posts `text` here exactly as written, with no model turn: you are not woken ' +
+  'and nothing follows it. It needs no confirmation; say the time and the exact text in your reply'
+
 const CONFIRM_TEXT =
-  'First restate in your reply what you will do or watch, what counts as done and when, and call this only after ' +
-  'the person confirms. It is listed with listTasks and ended with stopTask, by the `taskId` this returns. That ' +
-  'id is for those calls alone: never show it to people, who know the follow-up by its title.'
+  'For any other mode, first restate in your reply what you will do or watch, what counts as done and when, and ' +
+  'call this only after the person confirms. It is listed with listTasks and ended with stopTask, by the ' +
+  '`taskId` this returns. That id is for those calls alone: never show it to people, who know the follow-up by ' +
+  'its title.'
 
 const FOLLOW_UP_PROPERTIES: Record<string, JsonValue> = {
   title: {
     type: 'string',
     minLength: 1,
     maxLength: ASSISTANT_ITEM_LIMITS.title,
-    description: 'A short name for what is followed up.'
+    description: 'A short name for what is followed up. Not needed with `remind`.'
   },
   doneWhen: {
     type: 'string',
     minLength: 1,
     maxLength: ASSISTANT_ITEM_LIMITS.doneWhen,
-    description: 'What counts as done, as the person confirmed it.'
+    description: 'What counts as done, as the person confirmed it. Not needed with `remind`.'
   },
   summary: {
     type: 'string',
     maxLength: ASSISTANT_ITEM_LIMITS.summary,
     description: 'Optional. Who asked for what and where it stands; with `do`, all you need to carry it out.'
+  },
+  text: {
+    type: 'string',
+    minLength: 1,
+    maxLength: ASSISTANT_DRAFT_TEXT_MAX,
+    description: 'With `remind`: the exact text to post, as the people here should read it.'
   }
 }
 
@@ -270,7 +284,7 @@ export const FOLLOW_UP_TOOL: ToolDescriptor = {
     'Promise the person asking something for later in this conversation. Mode `watch`: at each check a read-only ' +
     'check runs in the background and reports here only if something changed, so promise a check then, never an ' +
     `action. Mode \`do\`: ${DO_TEXT}; use it for anything asked for at a set time, a one-off look included. ` +
-    `${CONFIRM_TEXT} Call listTasks before restating: when an open follow-up here already covers the request, ` +
+    `${REMIND_TEXT}. ${CONFIRM_TEXT} Call listTasks before restating: when an open follow-up here already covers the request, ` +
     'offer to change that one (sendMessage action `messageTask` for a watch) instead of taking a second. Taken ' +
     'in a public channel, a watch’s title is also listed in your other internal conversations, so name it ' +
     'plainly. When you are the one offering a follow-up nobody asked for and `propose` is offered, propose it ' +
@@ -282,27 +296,33 @@ export const FOLLOW_UP_TOOL: ToolDescriptor = {
       at: {
         type: 'string',
         description:
-          `${AT_INSTANT} With \`do\`: required, when to come back, 1 minute to 30 days ahead. With \`watch\`: ` +
-          'optional, when to check first; without it, it waits until messaged.'
+          `${AT_INSTANT} With \`do\`: required, when to come back, 1 minute to 30 days ahead. With \`remind\`: ` +
+          'required, when to post, at most 366 days ahead. With `watch`: optional, when to check first; without ' +
+          'it, it waits until messaged.'
       }
     },
-    ['mode', 'title', 'doneWhen']
+    ['mode']
   )
 }
 
-/** `followUp` for every other agent: come back once; watching is assistant mode's. */
+/** `followUp` for every other agent: come back once, or a reminder; watching is assistant mode's. */
 export const FOLLOW_UP_DO_TOOL: ToolDescriptor = {
   name: 'followUp',
   description:
-    'Promise the person asking to come back to this conversation at a set time and do one thing (a look and a ' +
-    `report count): ${DO_TEXT}. ${CONFIRM_TEXT}`,
+    'Promise the person asking something for later in this conversation. Mode `do`, to do one thing at a set ' +
+    `time (a look and a report count): ${DO_TEXT}. ${REMIND_TEXT}. ${CONFIRM_TEXT}`,
   inputSchema: obj(
     {
-      mode: { type: 'string', enum: ['do'], description: 'Always `do`: come back here once at `at`.' },
+      mode: { type: 'string', enum: ['do', 'remind'], description: 'What happens at the time.' },
       ...FOLLOW_UP_PROPERTIES,
-      at: { type: 'string', description: `${AT_INSTANT} When to come back, 1 minute to 30 days ahead.` }
+      at: {
+        type: 'string',
+        description:
+          `${AT_INSTANT} With \`do\`: when to come back, 1 minute to 30 days ahead. With \`remind\`: when to ` +
+          'post, at most 366 days ahead.'
+      }
     },
-    ['mode', 'title', 'doneWhen', 'at']
+    ['mode', 'at']
   )
 }
 
@@ -545,6 +565,11 @@ export const followUp: ToolHandler<AssistantItemDeps> = async (ctx, args, deps) 
   const input = parseArgs(FOLLOW_UP_ARGS, args)
   ledgerOf(ctx, deps)
   const port = deps.assistantItems!
+  // A reminder is set through the reminder ledger before this handler; here it means the daemon keeps none.
+  if (input.mode === 'remind') throw new Error('followUp: reminders are not available on this daemon')
+  if (input.title === undefined) throw new Error('followUp: argument title is required with this mode')
+  if (input.doneWhen === undefined) throw new Error('followUp: argument doneWhen is required with this mode')
+  const { title, doneWhen } = input
   const comesBack = input.mode === 'do'
   if (!comesBack && !port.mayWatch(ctx.agentId))
     throw new Error(
@@ -564,8 +589,8 @@ export const followUp: ToolHandler<AssistantItemDeps> = async (ctx, args, deps) 
   const asker = await port.askerFor(ctx)
   if (!asker) throw new Error("followUp needs a person's request: this turn was not started by a person's message")
   const item = await take(ctx, {
-    title: input.title,
-    doneWhen: input.doneWhen,
+    title,
+    doneWhen,
     ...(comesBack ? { comeBackAt: input.at! } : input.at !== undefined ? { nextCheck: input.at } : {}),
     ...(input.summary !== undefined ? { summary: input.summary } : {}),
     asker
