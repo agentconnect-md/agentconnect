@@ -514,6 +514,7 @@ describe('one probe per sweep', () => {
 // The move from the table that held reminders (store v88): a pending one becomes a follow-up row of the session that set it.
 describe.skipIf(usingPostgresStore())('migration', () => {
   it('moves each pending reminder into the task store and drops the old table', async () => {
+    // Left to the run's temporary directory: the store still holds its file open here, which Windows will not remove.
     const dir = mkdtempSync(join(tmpdir(), 'ac-remind-migrate-'))
     const path = join(dir, 'store.db')
     const fresh = await openTestStore(path)
@@ -555,7 +556,6 @@ describe.skipIf(usingPostgresStore())('migration', () => {
       taker: { sessionId: 'sid-dm', key: taker },
       shared: false
     })
-    rmSync(dir, { recursive: true, force: true })
   })
 })
 
