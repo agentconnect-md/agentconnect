@@ -2295,7 +2295,8 @@ While the agent is paused nothing posts; after it resumes, a reminder less than 
 still posts and an older one is dropped. One that the platform refuses three times is dropped.
 Turning assistant mode on or off changes no reminder: one already set still posts at its time. A
 conversation shared with another organization sets and receives reminders like any other (see
-"Assistant-mode places"). Tasks, follow-up checks included, and webchat cannot set reminders.
+"Assistant-mode places"). A webchat conversation sets and receives them too. Background tasks,
+follow-up checks included, cannot set reminders.
 
 ## Assistant-mode Activity
 

@@ -272,6 +272,8 @@ type Row = Record<string, unknown>
 const DELEGATIONS = " AND mode = 'work'"
 // A getting-to-know task is assistant mode's: a listing for an agent outside it leaves those rows out.
 const NO_GETTING_TO_KNOW = ' AND gettingToKnow = 0'
+// A follow-up still open, of any mode, and never a getting-to-know task: what a session may end.
+const OPEN_FOLLOW_UPS = " AND mode = 'watch' AND watchStatus IN ('active', 'waiting') AND gettingToKnow = 0"
 
 // A row the live reads see: a closed work task reads as gone, as its deleted row did; a watch row keeps its own status rules.
 const live = (alias?: string): string => {
@@ -963,11 +965,12 @@ export class AssistantSubsessionIndex {
     agentId: string,
     parent: { sessionId: string; key: string },
     limit: number,
-    opts: { followUps?: boolean; delegatedTasks?: boolean } = {}
+    opts: { followUps?: boolean; delegatedTasks?: boolean; openFollowUpsOnly?: boolean } = {}
   ): Promise<{ rows: AssistantSubsession[]; total: number }> {
     const where =
       `WHERE agentId = ? AND parentSessionId = ? AND parentSessionKey = ? AND ${LIVE}` +
       (opts.followUps === false ? DELEGATIONS : '') +
+      (opts.openFollowUpsOnly === true ? OPEN_FOLLOW_UPS : '') +
       (opts.delegatedTasks === false ? NOT_DELEGATED_TASKS : '')
     const params = [
       agentId,

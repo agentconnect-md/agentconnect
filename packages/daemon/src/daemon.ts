@@ -582,7 +582,7 @@ import {
   type ProposalPlace
 } from './assistant/drafts.js'
 import { AssistantReminders, REMINDER_PENDING_MAX } from './assistant/reminders.js'
-import { stopTaskToolsFor } from './mcp/ops/assistant-subsessions.js'
+import { LIST_FOLLOW_UPS_LIMIT, stopTaskToolsFor } from './mcp/ops/assistant-subsessions.js'
 import type { AssistantSubsession, OpenedObject, PlacedSubsession } from './store/assistant-subsessions.js'
 import { createdObjectOf, feedbackPullOf } from './codehost/opened-object.js'
 import { shortTaskIds } from './assistant/task-ids.js'
@@ -1369,7 +1369,6 @@ import {
 import {
   isDelegationCoordinate,
   isGettingToKnowCoordinate,
-  isGettingToKnowKey,
   isCheckCoordinate,
   isResearchCoordinate,
   isResearchSessionKey,
@@ -12771,10 +12770,11 @@ export class Daemon {
     const sessionId = await this.store.outwardSessionIdFor(long.rec.key, ctx.agentId)
     if (!sessionId) return []
     const owner = { sessionId, key: long.rec.key }
-    const { rows } = await this.store.assistantSubsessions.listForOwner(ctx.agentId, owner, 20, {
-      delegatedTasks: false
+    // Every open one, filtered before the limit, so none is left where a task cannot find and end it.
+    const { rows } = await this.store.assistantSubsessions.listForOwner(ctx.agentId, owner, LIST_FOLLOW_UPS_LIMIT, {
+      openFollowUpsOnly: true
     })
-    return rows.filter((row) => row.mode === 'watch' && !isGettingToKnowKey(row.childSessionKey))
+    return rows
   }
 
   /** `messageTask` to a follow-up (§5.12): only from the session that owns it; any other caller is told it names nothing. */
@@ -13474,8 +13474,8 @@ export class Daemon {
 
   /** Whether this conversation may take a reminder (§5.9): one the sweep can post into, within the agent's pending limit. */
   private async admitReminder(ctx: SessionContext): Promise<void> {
-    // Refused here, as a come-back is, where the sweep's post would only fail and drop it unseen.
-    if (!ctx.integrationId || !this.connForIntegration(ctx.integrationId))
+    // Refused here, as a come-back is, where the sweep's post would only fail and drop it unseen; a webchat conversation is posted into by the daemon itself.
+    if (ctx.platform !== 'webchat' && !(ctx.integrationId && this.connForIntegration(ctx.integrationId)))
       throw new Error(
         'followUp: a reminder cannot be posted in this kind of conversation yet. Tell the person. No reminder was set.'
       )
@@ -13730,6 +13730,8 @@ export class Daemon {
       reminders: this.store.assistantWatchTasks,
       placeEnabled: (reminder) => {
         const { agentId, origin } = reminder
+        // A webchat conversation has no integration to switch the agent off in.
+        if (origin.platform === 'webchat') return this.agents.has(agentId)
         const integrationId = this.integrationIdForTransportScope(agentId, origin.platform, origin.transportScope)
         const int = this.agents.get(agentId)?.integrations.find((i) => i.id === integrationId)
         return int !== undefined && conversationAdmitted(integrationRouting(int), origin.channel)
@@ -13761,11 +13763,21 @@ export class Daemon {
     const agent = this.agents.get(reminder.agentId)
     if (!agent) throw new Error('the agent is no longer here')
     const place = reminder.origin
+    const text = reminder.remindText ?? ''
+    if (place.platform === 'webchat') {
+      // Recorded in the conversation and shown live, in the thread it was set in; the session that set it names its lineage while it is known.
+      const setter = await this.store.getSession(reminder.taker?.key ?? reminder.owner.key).catch(() => undefined)
+      const at = this.webchatPostAt(
+        place.channel,
+        setter?.thread ?? `webchat:${place.channel}`,
+        reminder.replyThread ?? undefined
+      )
+      return await this.postWebchatAgentMessage(reminder.agentId, at, text)
+    }
     const integrationId = this.integrationIdForTransportScope(reminder.agentId, place.platform, place.transportScope)
     const gw = integrationId ? this.connForIntegration(integrationId) : undefined
     if (!gw || !integrationId) throw new Error('the conversation cannot be reached right now')
     const target = { channel: place.channel, thread: reminder.replyThread }
-    const text = reminder.remindText ?? ''
     const name = agent.displayName?.trim() || agent.name
     const identity = { id: agent.id, name, ...(agent.iconUrl ? { iconUrl: agent.iconUrl } : {}) }
     const messageId = await postAsAgent(gw, identity, target, text)

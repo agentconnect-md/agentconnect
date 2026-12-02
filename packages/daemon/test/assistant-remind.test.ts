@@ -157,6 +157,18 @@ describe('followUp mode remind', () => {
     expect(take.mock.calls[0]![1]).toMatchObject({ title: `${'x'.repeat(79)}…`, remindText: text, replyThread: null })
   })
 
+  it('is taken in a webchat conversation, which the daemon posts into itself', async () => {
+    const { call, take } = tools()
+    const { integrationId: _none, ...webchat } = session({
+      platform: 'webchat',
+      channel: 'w-1',
+      thread: 'webchat:w-1',
+      deliveryThread: undefined
+    })
+    await expect(call(webchat, 'followUp', reminder(T0 + HOUR, 'Stand-up in five.'))).resolves.toHaveProperty('taskId')
+    expect(take.mock.calls[0]![1]).toMatchObject({ remindText: 'Stand-up in five.', replyThread: null })
+  })
+
   it('refuses a missing, past or present time, more than 366 days ahead, an instant without an offset, and missing, empty or overlong text', async () => {
     const { call, take } = tools()
     const set = (args: Record<string, unknown>) => call(ALICE_DM, 'followUp', { mode: 'remind', ...args })
@@ -174,7 +186,7 @@ describe('followUp mode remind', () => {
     await expect(set(reminder(T0 + 366 * DAY, 'x'))).resolves.toHaveProperty('taskId')
   })
 
-  it('is refused in a sub-session, a follow-up’s check, webchat and a turn that posts nothing', async () => {
+  it('is refused in a sub-session, a follow-up’s check, a conversation with no bot of its own and a turn that posts nothing', async () => {
     const { call, share, take } = tools()
     const args = reminder(T0 + HOUR, 'x')
     await expect(call(session({ thread: 'subsession:d-1' }), 'followUp', args)).rejects.toThrow(
@@ -183,15 +195,19 @@ describe('followUp mode remind', () => {
     await expect(
       call(session({ thread: 'subsession:check-d-2', tools: [named('recordCheck')] }), 'followUp', args)
     ).rejects.toThrow('followUp is not available in a follow-up’s read-only check')
-    const { integrationId: _none, ...webchat } = session({ platform: 'webchat', channel: 'w-1', thread: 'webchat:w-1' })
-    await expect(call(webchat, 'followUp', args)).rejects.toThrow('webchat is not supported yet')
+    const { integrationId: _none, ...botless } = session()
+    await expect(call(botless, 'followUp', args)).rejects.toThrow(
+      'no connection the daemon can post a reminder through'
+    )
     share.mockReturnValueOnce({ ok: false, reason: 'headless' })
     await expect(call(GENERAL, 'followUp', args)).rejects.toThrow('posts nothing visible')
     share.mockReturnValueOnce({ ok: false, reason: 'no-conversation' })
     await expect(call(GENERAL, 'followUp', args)).rejects.toThrow('no conversation of its own')
     // A turn that would post into another conversation is never taken for this one.
     share.mockReturnValueOnce({ ok: true, platform: 'slack', integrationId: INT, channel: 'C0OTHER' })
-    await expect(call(GENERAL, 'followUp', args)).rejects.toThrow('this conversation has none')
+    await expect(call(GENERAL, 'followUp', args)).rejects.toThrow(
+      'no connection the daemon can post a reminder through'
+    )
     expect(take).not.toHaveBeenCalled()
   })
 })
@@ -882,7 +898,72 @@ describe('the daemon delivers reminders', () => {
         `already holds ${REMINDER_PENDING_MAX} pending reminders`
       )
       expect(await h.pending()).toBe(REMINDER_PENDING_MAX)
+      // Each of them can still be found and ended: the listing reads every open follow-up past its ordinary limit.
+      const listed = (await executeTool(h.ctx, 'listTasks', {}, h.deps)) as { tasks: unknown[]; more?: number }
+      expect(listed.tasks).toHaveLength(REMINDER_PENDING_MAX)
+      expect(listed.more).toBeUndefined()
+      const open = await h.d.store.assistantSubsessions.listForOwner(BOT, owner, 250, { openFollowUpsOnly: true })
+      expect(open.rows).toHaveLength(REMINDER_PENDING_MAX)
     } finally {
+      await h.close()
+    }
+  })
+
+  it('sets a reminder in a webchat conversation and posts it there with no turn and no platform connection', async () => {
+    const h = await bootDaemon()
+    const relays = h.d.relays
+    try {
+      const conversationId = '00000000-0000-4000-8000-0000000000c1'
+      const thread = `webchat:${conversationId}`
+      const key = sessionKey('webchat', conversationId, thread, BOT)
+      await h.d.store.upsertSession({
+        key,
+        agentId: BOT,
+        platform: 'webchat',
+        channel: conversationId,
+        thread,
+        acpSessionId: 'acp-web',
+        sessionId: 'sid-web',
+        state: 'idle',
+        lastDeliveredTs: null,
+        updatedAt: Date.now()
+      })
+      h.d.activeTurnShare.set(key, { platform: 'webchat', channel: conversationId, headless: false, synthetic: false })
+      const sendWebchatPost = vi.fn()
+      h.d.relays = { sendWebchatPost }
+      const ctx = {
+        agentId: BOT,
+        platform: 'webchat',
+        isDm: false,
+        channel: conversationId,
+        thread,
+        tools: h.ctx.tools
+      }
+      const set = (await executeTool(
+        ctx as SessionContext,
+        'followUp',
+        reminder(Date.now() + MINUTE, 'Stand-up in five.'),
+        h.deps
+      )) as { taskId: string }
+      expect(await h.get(set.taskId)).toMatchObject({
+        status: 'waiting',
+        origin: { platform: 'webchat', channel: conversationId },
+        remindText: 'Stand-up in five.'
+      })
+      h.later(2 * MINUTE)
+      await h.d.reminders.sweep()
+      await h.d.reminders.sweep()
+      expect(sendWebchatPost).toHaveBeenCalledTimes(1)
+      expect(sendWebchatPost.mock.calls[0]![0]).toMatchObject({
+        conversationId,
+        agentId: BOT,
+        post: { conversationId, author: { kind: 'agent', agentId: BOT }, text: 'Stand-up in five.' },
+        initiator: 'agent'
+      })
+      expect(h.conn.postMessage).not.toHaveBeenCalled()
+      expect(await h.get(set.taskId)).toMatchObject({ status: 'done', summary: 'Posted at its time.' })
+    } finally {
+      h.d.relays = relays
       await h.close()
     }
   })

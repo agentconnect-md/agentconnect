@@ -1090,10 +1090,11 @@ a schedule fires / a watched object's event (§5.14) / a follow-up's nextCheck i
     `listTasks`, `stopTask`, the work board and the console list and end it as they do any
     follow-up. It has no tool and no table of its own.
   - It lands only where the setting session's replies land, that conversation and thread; there is
-    no target argument. It is refused in delegated tasks, follow-up checks and approved proposals, and in webchat, which has no
-    daemon-side post path without a turn. It is refused as well on a platform whose connection the
-    sweep cannot post through, where it would otherwise fail at its time and be dropped unseen. An
-    external place sets and receives reminders like any other (#2979, B4).
+    no target argument. It is refused in delegated tasks, follow-up checks and approved proposals. In
+    a webchat conversation the daemon posts it itself, as the agent's own post there: recorded in the
+    conversation and shown live, with no platform connection. It is refused on a platform whose
+    connection the sweep cannot post through, where it would otherwise fail at its time and be
+    dropped unseen. An external place sets and receives reminders like any other (#2979, B4).
   - The duty holder's reminder sweep, once a minute beside the check sweep, claims a due reminder's row atomically and posts it
     through the executed-draft post path as the agent: no ACP, no turn. While a row is claimed a stop
     does not end it. A claim cut short by a restart or handover ends the reminder, which is never
@@ -1332,6 +1333,8 @@ proposals.
   its coordinator ends the follow-ups its tasks took, and a task there lists and ends the ones its
   coordinator holds, so whoever hears "stop that" can do it. A coordinator a root `!new` retired
   ends nothing.
+  `listTasks` names every open follow-up a session may end, past its ordinary limit of 20 rows, so
+  none is left where it cannot be found.
 - **Read-only (a watched one).** Every round is a check: the read profile and layers of §5.9, on
   the agent's own host, marked degraded where §5.9 says so.
 - **Woken by time.** A round starts when the follow-up's next check falls due. It ends by

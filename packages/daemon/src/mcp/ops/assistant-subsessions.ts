@@ -370,6 +370,9 @@ async function stopFollowUp(
 /** At most this many tasks are listed, the most recently active, so a coordinator's threaded tasks too (auto-session-mode.md §5.2); the rest are counted. */
 export const LIST_TASKS_LIMIT = 20
 
+/** Every open follow-up of a session is listed, whatever else it holds, so each can be found and ended: more than an agent's reminders and come-backs together. */
+export const LIST_FOLLOW_UPS_LIMIT = 250
+
 /** One platform thread attached to a task, where people talk to it directly. */
 export interface ListedThread {
   channel: string
@@ -595,9 +598,25 @@ export const listTasks: ToolHandler<AssistantSubsessionDeps> = async (ctx, args,
           followUps: owns,
           ...(delegatedTasks ? {} : { delegatedTasks: false })
         })
+  // Past the listing's limit its open follow-ups are read on their own, so none is left where it cannot be found and ended.
+  const rest =
+    owner !== undefined && owns && own.total > own.rows.length
+      ? (
+          await port.listForOwner(
+            ctx.agentId,
+            { sessionId: owner, key: coordinator?.key ?? here },
+            LIST_FOLLOW_UPS_LIMIT,
+            {
+              openFollowUpsOnly: true
+            }
+          )
+        ).rows
+      : []
   const held = new Set(own.rows.map((row) => row.childSessionKey))
-  const rows = [...own.rows, ...shared.filter((row) => !held.has(row.childSessionKey))]
-  const total = own.total + rows.length - own.rows.length
+  const added = [...rest, ...shared].filter((row) => !held.has(row.childSessionKey) && held.add(row.childSessionKey))
+  const rows = [...own.rows, ...added]
+  // Rows of its own beyond both reads are counted; a coordinator's follow-ups are all listed.
+  const total = own.total + shared.filter((row) => added.includes(row)).length
   if (total === 0) return NO_TASKS
   const shown = (await port.shortIds?.(ctx.agentId)) ?? fullId
   const listed = await Promise.all(rows.map((row) => listedTaskOf(ctx, port, row, now, shown)))

@@ -43,11 +43,11 @@ function conversationOf(ctx: SessionContext, deps: AssistantReminderDeps): { thr
   }
   if (target.surface === 'page') throw new Error(`followUp: ${BACKGROUND}. ${NOT_SET}`)
   const integrationId = target.integrationId ?? ctx.integrationId
-  // Only the session's own conversation, reached through its own bot; webchat has no post path without a turn.
-  if (target.platform !== ctx.platform || target.channel !== ctx.channel || integrationId === undefined) {
+  // Only the session's own conversation: a chat platform's through its own bot, or a webchat conversation.
+  const reached = integrationId !== undefined || ctx.platform === 'webchat'
+  if (target.platform !== ctx.platform || target.channel !== ctx.channel || !reached) {
     throw new Error(
-      'followUp: a reminder posts through a chat platform, and this conversation has none the daemon can post to ' +
-        `on its own (webchat is not supported yet). ${NOT_SET}`
+      `followUp: this conversation has no connection the daemon can post a reminder through on its own. ${NOT_SET}`
     )
   }
   return { thread: target.thread ?? undefined }
