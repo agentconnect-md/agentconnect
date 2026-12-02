@@ -55,8 +55,9 @@ does not pretend to defend against effects it cannot defend against.
 
 ### 1.2 Asking it to do things
 
-- Ask as you would a colleague. It restates its understanding — what to watch, what counts as
-  done, when to check next — and on your confirmation it takes a follow-up of that conversation.
+- Ask as you would a colleague. When you said what to watch, what counts as done and when to
+  check next, it takes a follow-up of that conversation and says those back; when one of them is
+  unclear it asks first.
 - A follow-up belongs to the place it was taken in: only that conversation is told of it, unless
   it is a public channel, whose follow-ups every internal place of the agent is reminded of.
 - **It reports in the place you asked.** Tell it there to change what or when it checks, or to
@@ -516,7 +517,7 @@ summary.
   origin: place, asker, shared, summary, observations: [...], version }
 ```
 
-- `taskKey` is the follow-up's own session key, its `taskId`; `asker` is the person who confirmed
+- `taskKey` is the follow-up's own session key, its `taskId`; `asker` is the person who asked for
   it; `shared` says its place is a public channel, judged when it is taken and at every check.
 - Observations are what checks saw, the latest handed to every check; they are bound by standing
   instructions: no quotes, source content framed as untrusted data.
@@ -742,7 +743,7 @@ member (below).
   into it or batched with it by a coordinator (§5.18 ③), recorded before the runtime sees them;
   the console user in webchat and a console continuation; a delegated task's opener (kept in
   memory, so a restart reads it as no one); a follow-up's check's or an approved proposal's asker
-  (the person who confirmed the follow-up, and for a check a message started also everyone behind
+  (the person who asked for the follow-up, and for a check a message started also everyone behind
   that message); a schedule's last human editor, else its
   creator (`CronUpsert.askerUserId`). Hook runs, report rounds, schedules that record no person and
   agent-to-agent messages are no one: the agent-to-agent frame carries no originating person and was
@@ -1198,7 +1199,7 @@ item, at most once per check; nothing else here changes.
 **The follow-up form** (§5.13): wherever `propose` is offered, it may give `followUp: { title,
 doneWhen, nextCheck? }` in place of `task`. Approving it takes that follow-up of the proposal's
 place, with the approver as its asker; the approver is someone who could ask the agent there, so the
-approval is the confirmation `followUp` requires. It runs no task and counts against no limit. A
+approval stands for that person asking for it. It runs no task and counts against no limit. A
 getting-to-know task's report round also offers `propose`, at most three times, and its proposals point at the
 getting-to-know task, whose having ended refuses none of them.
 
@@ -1206,7 +1207,7 @@ getting-to-know task, whose having ended refuses none of them.
 with "shall I check again at 15:30? Confirm and I will take a follow-up" makes the person type a
 confirmation, and a second model turn then calls `followUp`. On Slack the agent proposes it
 instead, and approving the card takes it, with no model turn. A person who asks for a follow-up
-still gets today's restate-and-confirm flow, and every other platform keeps the question in prose.
+is answered with `followUp` itself, and every other platform keeps the question in prose.
 
 - **Who may offer.** Any conversation turn of an agent in assistant mode: a place's long session,
   a coordinator, or a thread's task session; never a check, a task's background session or a
@@ -1327,7 +1328,7 @@ proposals.
     later, a webchat conversation or a chat platform with a reply connection, and refused elsewhere
     with a sentence the agent passes on. A session holds at most 5 pending and an agent 100.
   - It runs once and nobody is asked again at its time. The turn it starts was sent by no person, so
-    it cannot take a follow-up of its own; it asks as the person who confirmed it.
+    it cannot take a follow-up of its own; it asks as the person who asked for it.
   - More than 24 hours late it is not carried out and its conversation is told once, with no model
     turn. While the agent is paused or its connection is down it stays due; an ending that owes its
     thread a line waits for the connection up to three days past the time, then ends untold. A sweep
@@ -1383,7 +1384,7 @@ proposals.
     tells it never to show the id to people, who know a task by its title or label.
 - **Visible where its place is.** It inherits its conversation's visibility, as every task does.
   The organization-visible ledger goes away.
-- **Its asker.** A check's asker for §5.5 "Reads" is the person who confirmed `followUp` (a
+- **Its asker.** A check's asker for §5.5 "Reads" is the person who asked for the follow-up (a
   migrated item's first follower). A check started by `messageTask` also counts the sender of the
   message that led to it, as every sender counts on a turn.
 
@@ -1401,8 +1402,8 @@ The word "patrol" leaves visible text; a round of a follow-up is a check.
 | `propose`                                            | Unchanged, at most once per check                                                      |
 
 - **`followUp`** keeps `takeItem`'s rules in its own description:
-  - restate what will be watched, what counts as done and when to look next, and call it only after
-    the person confirms;
+  - when the request says what will be watched, what counts as done and when to look next, call it
+    at once and say those back; when one of them is missing or unclear, ask first;
   - check `listTasks` first, and when an open follow-up of this conversation already covers the
     request, offer `messageTask` to it instead of a second one;
   - when the agent itself offers a follow-up nobody asked for and `propose` is offered, propose it
@@ -1769,7 +1770,7 @@ It reuses the read-only check and its layers (§5.9), the one scheduled-check sl
 console's follow-up rows, labelled "Getting to know", in the Tasks tab, Activity and its own page. A new
 task kind would repeat all of that for a run that differs only in what the marker decides:
 
-- **Who takes it.** The daemon, on a join or a request (below). `followUp`'s confirmation protects
+- **Who takes it.** The daemon, on a join or a request (below). `followUp` is taken for a person who asked, which protects
   people from commitments made in their name; a getting-to-know task commits to nothing and posts nothing.
 - **Its asker.** The person who invited the bot where the platform names one, else the person who
   asked for it, else nobody. It reads only its own place, which every turn may read (§5.5), so the
@@ -1855,7 +1856,7 @@ under the introduction works. For a getting-to-know task, `propose` changes in f
    ([auto-session-mode.md](auto-session-mode.md) §6.9.2).
 3. **A follow-up form.** `propose({ sentence, why, followUp: { title, doneWhen, nextCheck? } })`,
    in place of `task`. Approving it takes that follow-up of the place with the approver as its
-   asker, the confirmation `followUp` requires; it runs no task and counts against no limit, and
+   asker, who stands for the person asking; it runs no task and counts against no limit, and
    its card says it was taken. This is how something in flight becomes a follow-up, and how a
    "Recurring" rhythm becomes a timed check of the place: a follow-up whose checks each set the
    next one, not a cron.
@@ -2120,7 +2121,7 @@ merge request or issue the follow-up waits on.
   request (§9 Q17).
 - **`followUp`** subscribes as it takes the follow-up. Its result says what is watched, or why not:
   not readable with the agent's access, no such object, or no events from that host here. The
-  follow-up is taken either way and is then woken by time only, since the person confirmed the
+  follow-up is taken either way and is then woken by time only, since the person asked for the
   follow-up, not the watch; the model passes the reason on.
 - **`propose`'s follow-up form** keeps `watch` on its record and under its hash. The card shows
   "Watches example-org/example-repo#12"; approval subscribes as it takes the follow-up, and a
@@ -4343,7 +4344,7 @@ workspace and cannot look at the world (auto-session-mode.md §5.4), so anything
 is the task's to check.
 
 **A task sent back to work** runs a round that asks as the person the task was opened for, as a
-follow-up's check asks as the person who confirmed it (§5.12): the work is still theirs. It gains
+follow-up's check asks as the person who asked for it (§5.12): the work is still theirs. It gains
 no permission. A step that needs approval asks where the task's requests go (§5.6) and waits, and
 the next look finds a task that waits on a person.
 
@@ -4399,7 +4400,7 @@ ended; who stopped it is written only into the transcript.
 - Going past a step that waits on a person once the wait is long enough.
 - Asking someone other than the person the task waits on, or moving the reminder to a DM.
 - A follow-up the coordinator takes for each task it opens. `followUp` is a commitment to a person
-  who confirmed it, is listed where people see their follow-ups, and spends the agent's daily
+  who asked for it, is listed where people see their follow-ups, and spends the agent's daily
   checks.
 - A setting for the interval or to turn looks off.
 
@@ -5103,9 +5104,9 @@ tasks" and §5.6 "Tasks".
 patrols. A follow-up is a read-only task of the place it was taken in, woken by time, with a
 `taskId` the place's current long session can message and stop, after `!new` or a rollover too:
 a stated departure from delegated tasks, which stay bound to the session row. Its asker is the
-person who confirmed it. `followUp` replaces `takeItem`; `recordCheck` replaces a patrol's
+person who asked for it. `followUp` replaces `takeItem`; `recordCheck` replaces a patrol's
 `updateItem`; `listItems`, the main conversation's `updateItem` and `followItem` go away. It is a
-tool of its own rather than a `delegateTask` option: a follow-up needs the person's confirmation
+tool of its own rather than a `delegateTask` option: a follow-up needs a person asking for it
 and is read-only by construction, and `sendMessage` stays unchanged. The organization-visible
 ledger is dropped: the standing list is keyed by place, stricter than §5.5 for DMs. Wake, limits
 and recovery are the minimal patrol's. §5.4, §5.9–§5.11, §7 and §9 point to §5.12; nothing else

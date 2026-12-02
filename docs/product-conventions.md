@@ -1739,8 +1739,9 @@ assertion, and the original user text is not rewritten.
 
 Every agent can promise to come back to a conversation once, at a set time, with `followUp` in mode
 `do`: at that time the conversation's own session is woken, does what the person asked with the
-agent's normal permissions, and answers where it was asked. It is taken only after the agent
-restated it and the person confirmed, nobody is asked again at its time, and it does not repeat. It
+agent's normal permissions, and answers where it was asked. A request that says what to do and
+when is taken as asked, and the agent asks first when it does not. Nobody is asked again at its time,
+and it does not repeat. It
 is not carried out more than 24 hours late, and the conversation is then told once.
 
 With mode `remind` the same tool sets a reminder: fixed text the daemon posts at a set time, with no
@@ -1752,11 +1753,11 @@ console. In a conversation that runs Auto the coordinator and its tasks each end
 taken there, and the coordinator also stops a task when asked.
 
 An agent in assistant mode also follows things up in the background with mode `watch`. It takes one
-only after restating what it will watch, what counts as done and when it will look next, and the
-person confirming. At that time a check runs (see "Assistant-mode follow-up checks"), so for a
-watched follow-up it promises a check then, never an action. Before restating it lists its conversation's tasks, and when an open
+when the request says what to watch, what counts as done and when to look next, and asks first when
+one of them is unclear. At that time a check runs (see "Assistant-mode follow-up checks"), so for a
+watched follow-up it promises a check then, never an action. Before taking one it lists its conversation's tasks, and when an open
 follow-up there already covers the request it offers to send that one the change instead of taking
-a second. The person who confirmed a follow-up is its asker.
+a second. The person who asked for a follow-up is its asker.
 
 When the agent itself thinks something is worth following up and nobody asked, it does not end its
 reply with a question to confirm. On Slack, in a conversation confirmed internal, it offers the

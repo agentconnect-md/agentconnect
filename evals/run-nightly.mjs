@@ -11,6 +11,7 @@ import {
   needsAttention,
   pairedEffects,
   readAddons,
+  readFollowUpChoice,
   readGames,
   readNightCollection,
   readProbe,
@@ -224,6 +225,14 @@ const SUITE_RUNNERS = {
         'evals/test/thread-chatter-real.test.ts',
         join(artifactsRoot, 'thread-chatter/summary.json'),
         'thread-chatter'
+      )
+    ),
+  'follow-up-choice': () =>
+    readFollowUpChoice(
+      vitest(
+        'evals/test/follow-up-choice-real.test.ts',
+        join(artifactsRoot, 'follow-up-choice/summary.json'),
+        'follow-up-choice'
       )
     ),
   'webchat-addressed': () =>

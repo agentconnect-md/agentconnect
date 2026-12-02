@@ -99,6 +99,7 @@ Each of these replays a bad case that was fixed once, against a real subject. Th
 | -------------------------------------------------- | -------------------------------------------------------------------- | ------------------------------------------------------ |
 | `evals/test/thread-chatter-real.test.ts`           | #4186: answering people's untagged chatter after one tag             | `.artifacts/evaluation/thread-chatter/summary.json`    |
 | `evals/test/webchat-addressed-real.test.ts`        | #2865: a second webchat agent answering a post addressed to another  | `.artifacts/evaluation/webchat-addressed/summary.json` |
+| `evals/test/follow-up-choice-real.test.ts`         | #4577: the wrong kind of follow-up, or one taken or ended unasked    | `.artifacts/evaluation/follow-up-choice/summary.json`  |
 | `evals/test/webchat-night-collection-real.test.ts` | Night reports answered in prose instead of `sendMessage {sessionId}` | `.artifacts/evaluation/night-collection/summary.json`  |
 
 ```bash
@@ -122,6 +123,7 @@ The coordinator and `sendMessage` probes in [`packages/daemon/test/acp-matrix`](
 | `counting`, `relay`                       | the Arena's counting cases and the 20-case relay matrix | completes its game                                |
 | `night-collection`                        | `webchat-night-collection-real.test.ts`                 | loses no child reply                              |
 | `thread-chatter`                          | `thread-chatter-real.test.ts`                           | answers no chatter and misses no addressed line   |
+| `follow-up-choice`                        | `follow-up-choice-real.test.ts`                         | takes and ends what each message asks for         |
 | `webchat-addressed`                       | `webchat-addressed-real.test.ts`                        | is answered by exactly the addressed seats        |
 | `coordinator-probe`, `send-message-probe` | the runtime-matrix probes                               | passes                                            |
 

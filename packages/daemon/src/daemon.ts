@@ -12872,7 +12872,7 @@ export class Daemon {
         message:
           item.remindText !== undefined
             ? 'That reminder posts its text once at its time and takes no messages. To change it, cancel it with stopTask and set a new one.'
-            : 'That follow-up comes back once at its time and takes no messages. To change it, end it with stopTask and take a new one after the person confirms.'
+            : 'That follow-up comes back once at its time and takes no messages. To change it, end it with stopTask and take a new one.'
       }
     // Every sender behind the owning turn counts on the check, as on any turn (§5.5).
     const askers = this.askersOfKey(callerKey, undefined)

@@ -29,7 +29,7 @@ export function comeBackText(item: ComeBack, now: number): string {
     `Due: ${iso(due)}${lateMinutes >= 5 ? ` (${lateMinutes} minutes ago; say that it is late)` : ''}`,
     `Background: ${item.background.trim() === '' ? 'none' : item.background.trim()}`,
     '',
-    'No person sent this message. The person confirmed it when you took the follow-up, so do not ask for a ' +
+    'No person sent this message. The person asked for it when you took the follow-up, so do not ask for a ' +
       'confirmation now. It runs once: when it cannot be finished now, say so here; coming back another time takes ' +
       'a person asking again.'
   ].join('\n')

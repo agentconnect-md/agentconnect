@@ -36,7 +36,7 @@ export interface FollowUpInput {
   remindText?: string
   /** The platform thread it answers in, where the caller knows it; null is the conversation's root. */
   replyThread?: string | null
-  /** Who confirmed it; a reminder may be set with no person behind the turn. */
+  /** Who asked for it; a reminder may be set with no person behind the turn. */
   asker?: string
   /** The URL it watches (assistant-mode.md §5.14). */
   watch?: string
@@ -252,8 +252,9 @@ const REMIND_TEXT =
   'and nothing follows it. It needs no confirmation; say the time and the exact text in your reply'
 
 const CONFIRM_TEXT =
-  'For any other mode, first restate in your reply what you will do or watch, what counts as done and when, and ' +
-  'call this only after the person confirms. It is listed with listTasks and ended with stopTask, by the ' +
+  'For any other mode, when the request already says what to do or watch, what counts as done and when, call ' +
+  'this at once and say those back in your reply. When one of them is missing or unclear, ask first and call ' +
+  'this once the person answers. It is listed with listTasks and ended with stopTask, by the ' +
   '`taskId` this returns. That id is for those calls alone: never show it to people, who know the follow-up by ' +
   'its title.'
 
@@ -268,7 +269,7 @@ const FOLLOW_UP_PROPERTIES: Record<string, JsonValue> = {
     type: 'string',
     minLength: 1,
     maxLength: ASSISTANT_ITEM_LIMITS.doneWhen,
-    description: 'What counts as done, as the person confirmed it. Required unless the mode is `remind`.'
+    description: 'What counts as done, as the person asked for it. Required unless the mode is `remind`.'
   },
   summary: {
     type: 'string',
@@ -289,7 +290,7 @@ const WATCH_HEAD =
   'action.'
 
 const WATCH_TAIL =
-  'Call listTasks before restating: when an open follow-up here already covers the request, offer to change that ' +
+  'Call listTasks first: when an open follow-up here already covers the request, offer to change that ' +
   'one (sendMessage action `messageTask` for a watch) instead of taking a second. Taken in a public channel, a ' +
   'watch’s title is also listed in your other internal conversations, so name it plainly. When you are the one ' +
   'offering a follow-up nobody asked for and `propose` is offered, propose it instead of asking in prose.'
@@ -489,8 +490,7 @@ const OFFER_DESCRIPTION =
   'conversation with the approver as its asker, reporting in that thread as one taken with followUp here would; ' +
   'nothing runs, you get no turn for it, and it expires after 24 hours. `sentence` is the one plain sentence people ' +
   'read first ("I can check the deploy again at 15:30 and tell you here"); `why` is the reason; `followUp` is what ' +
-  'is followed up. At most once per turn. When someone asked you to follow something up, restate it and use ' +
-  'followUp once they confirm instead.'
+  'is followed up. At most once per turn. When someone asked you to follow something up, use followUp instead.'
 
 const checkProposal = PROPOSE_TOOL.inputSchema as ObjectToolSchema
 const checkFollowUpForm = checkProposal.properties.followUp as ObjectToolSchema
