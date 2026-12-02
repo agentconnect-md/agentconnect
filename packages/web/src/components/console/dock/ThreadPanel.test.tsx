@@ -122,10 +122,11 @@ vi.mock(import('@/lib/api'), async (importOriginal) => {
 vi.mock('@/components/console/PlaygroundProvider', () => {
   const listeners = new Set<() => void>()
   const playground = {
-    getLiveSteps: (id: string) => wire.liveBy[id] ?? (id.includes('#lane:') ? [] : wire.live),
+    getLiveSteps: (id: string) => wire.liveBy[id] ?? (id.startsWith('lane:') ? [] : wire.live),
     getPgInput: (id: string) => wire.drafts[id] ?? '',
     getPgTurnThread: () => wire.turnThread,
     getPgQueue: (id: string) => wire.queue[id] ?? [],
+    pgThreadLane: (id: string, root: string) => `lane:${root}:${id}`,
     pgCancelQueued: (id: string, queueId: string) => wire.calls.push(`cancelQueued:${id}:${queueId}`),
     isPgBusy: (id: string) => (wire.busyIds ? wire.busyIds.includes(id) : wire.busy),
     getPgImage: () => undefined,
@@ -1298,7 +1299,7 @@ describe('ThreadPanel for the conversation’s owner (webchat-threads.md §6.3)'
     task: { sessionId: 'ses_task', title: 'Find what blocks api 1.5', state },
     readable: true
   })
-  const lane = 'ses_coordinator#lane:post-root'
+  const lane = 'lane:post-root:ses_coordinator'
   const enter = () =>
     act(() => {
       container

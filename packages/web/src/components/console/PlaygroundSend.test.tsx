@@ -44,7 +44,6 @@ vi.mock('@/lib/api', () => ({
 
 const { PlaygroundProvider, usePlayground } = await import('./PlaygroundProvider')
 const unsent = await import('@/lib/unsent-thread-replies')
-const { threadLaneId } = await import('@/lib/webchat-lanes')
 
 // The accepted path opens a socket; a stub that never settles keeps the test on
 // the synchronous return value instead of the streaming machinery.
@@ -89,6 +88,7 @@ let isPgTurnUnstreamed: ReturnType<typeof usePlayground>['isPgTurnUnstreamed']
 let pgSendThread: ReturnType<typeof usePlayground>['pgSendThread']
 let getPgTurnThread: ReturnType<typeof usePlayground>['getPgTurnThread']
 let getPgRelayFeatures: ReturnType<typeof usePlayground>['getPgRelayFeatures']
+let pgThreadLane: ReturnType<typeof usePlayground>['pgThreadLane']
 
 function Probe() {
   const pg = usePlayground()
@@ -122,6 +122,7 @@ function Probe() {
   pgSendThread = pg.pgSendThread
   getPgTurnThread = pg.getPgTurnThread
   getPgRelayFeatures = pg.getPgRelayFeatures
+  pgThreadLane = pg.pgThreadLane
   return null
 }
 
@@ -3225,7 +3226,7 @@ describe('messages in a coordinator conversation’s threads (webchat-threads.md
     const { turnId } = frames(socket).at(-1) as { turnId: string }
     act(() => feed(socket, { type: 'ack', ack: { accepted: true, turnId, agentId: 'agent-1' } }))
     expect(isPgBusy('s1')).toBe(true)
-    const lane = threadLaneId('s1', ROOT)
+    const lane = pgThreadLane('s1', ROOT)
     await act(async () => {
       expect(pgSendThread(lane, 'agent-1', 'and the notes?', ROOT, 'c1')).toBe(true)
     })
@@ -3244,6 +3245,60 @@ describe('messages in a coordinator conversation’s threads (webchat-threads.md
     expect(getLiveSteps(lane)).toMatchObject([{ kind: 'msg', text: 'and the notes?', thread: ROOT }])
     // The conversation's own turn still holds only its socket.
     expect(getLiveSteps('s1').map((step) => step.text)).toEqual(['plan the release'])
+  })
+
+  it('keeps a lane’s steps on a conversation the playground started, and hands an unsent upload back to the thread’s draft', async () => {
+    const agent = { id: 'agent-1', name: 'Echo', runtime: 'claude', model: 'model-standard' } as unknown as Agent
+    let id = ''
+    act(() => {
+      id = openPlayground(agent)
+    })
+    expect(id.startsWith('pg_')).toBe(true)
+    const lane = pgThreadLane(id, ROOT)
+    ThreadSocket.instances = []
+    Reflect.set(globalThis, 'WebSocket', ThreadSocket)
+    const api = await import('@/lib/api')
+    vi.mocked(api.webchatWsUrl).mockResolvedValue('wss://relay.test/ws')
+    const file = {
+      uploadId: '44444444-4444-4444-8444-444444444444',
+      name: 'chart.png',
+      mimeType: 'image/png',
+      size: 3,
+      sha256: 'A'.repeat(43) + '=',
+      preview: { name: 'chart.png', mimeType: 'image/png' as const, data: 'AAAA' }
+    }
+    await act(async () => {
+      expect(pgSendThread(lane, 'agent-1', 'and the chart?', ROOT, 'c1')).toBe(true)
+    })
+    expect(getLiveSteps(lane)).toMatchObject([{ kind: 'msg', text: 'and the chart?', thread: ROOT }])
+    const socket = ThreadSocket.instances.at(-1)!
+    await act(async () => {
+      socket.readyState = 1
+      socket.onopen?.()
+      // A relay without upload previews takes no file, so the reply is kept rather than sent.
+      socket.onmessage?.({ data: JSON.stringify({ type: 'ready', conversationId: 'c1' }) })
+    })
+    expect(frames(socket).at(-1)).toMatchObject({ text: 'and the chart?', thread: ROOT })
+    const turnId = frames(socket).at(-1)!.turnId as string
+    await act(async () => {
+      feed(socket, { type: 'ack', ack: { accepted: true, turnId, agentId: 'agent-1' } })
+      feed(socket, {
+        type: 'output',
+        output: {
+          turnId,
+          agentId: 'agent-1',
+          index: 0,
+          thread: ROOT,
+          event: { kind: 'tool_call', toolCallId: 't', title: 'Read' }
+        }
+      })
+      feed(socket, { type: 'done', done: { turnId, agentId: 'agent-1', lastIndex: 0, thread: ROOT } })
+    })
+    await act(async () => {
+      expect(pgSendThread(lane, 'agent-1', 'see this', ROOT, 'c1', undefined, [file])).toBe(true)
+    })
+    expect(getPgInput(`${id}#${ROOT}`)).toBe('see this')
+    expect(getPgFiles(`${id}#${ROOT}`).map((staged) => staged.name)).toEqual(['chart.png'])
   })
 
   describe('a queued thread message across a reload', () => {

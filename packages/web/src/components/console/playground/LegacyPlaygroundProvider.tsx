@@ -100,6 +100,8 @@ const NEW_SESSION_TIMEOUT_MS = 15_000
 // Synthetic playground session ids start with `pg_`; real CP session ids do not.
 // The prefix lets the provider tell the two apart without extra bookkeeping.
 const PG_PREFIX = 'pg_'
+// A thread's lane never reads as a playground's `pg_` id, so its steps live with any adopted conversation's.
+const LANE_PREFIX = 'lane:'
 const NO_STEPS: SessionStep[] = []
 const NO_QUEUE: QueuedTurn[] = []
 const NO_FILES: ComposerFile[] = []
@@ -2220,7 +2222,8 @@ export function PlaygroundProvider({ children }: { children: ReactNode }) {
           files?.some((file) => file.preview) &&
           !conns.current.get(id)?.features?.includes(WEBCHAT_UPLOADS_FEATURE)
         ) {
-          const draftId = shownIn ? `${id}#${shownIn}` : id
+          // A lane's reply goes back to its thread's draft, which its conversation's socket names.
+          const draftId = shownIn ? `${threadLanes.current.get(id)?.owner ?? id}#${shownIn}` : id
           setPgInput(draftId, [text, pgDrafts.current[draftId]].filter(Boolean).join('\n\n'))
           if (image) setPgImage(draftId, image)
           setPgFiles(draftId, (staged) => [
@@ -2606,6 +2609,13 @@ export function PlaygroundProvider({ children }: { children: ReactNode }) {
     },
     [submitTurn]
   )
+  // Each lane's conversation socket and thread, so nothing reads them from the lane id's shape.
+  const threadLanes = useRef<Map<string, { owner: string; root: string }>>(new Map())
+  const pgThreadLane = useCallback((id: string, root: string): string => {
+    const lane = `${LANE_PREFIX}${root}:${id}`
+    threadLanes.current.set(lane, { owner: id, root })
+    return lane
+  }, [])
   const getPgTurnThread = useCallback(
     (id: string): string | undefined =>
       pgBusyBy[id] ? turnThreads.current.get(`${id}\n${pendingTurnIds.current.get(id) ?? ''}`) : undefined,
@@ -2968,6 +2978,7 @@ export function PlaygroundProvider({ children }: { children: ReactNode }) {
       pgSend,
       pgNotice,
       pgSendThread,
+      pgThreadLane,
       getPgTurnThread,
       getPgRelayFeatures,
       pgAttach,
@@ -3012,6 +3023,7 @@ export function PlaygroundProvider({ children }: { children: ReactNode }) {
       pgSend,
       pgNotice,
       pgSendThread,
+      pgThreadLane,
       getPgTurnThread,
       getPgRelayFeatures,
       pgAttach,

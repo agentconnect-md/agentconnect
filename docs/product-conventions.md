@@ -519,7 +519,8 @@ the turn exactly as before. A console message with uploaded files is never steer
 or folded into the running turn: it waits and runs as its own turn, so the agent
 receives the files and not just their names. A reply written in a console thread is never
 steered either. A reply to a task waits only behind a turn running in that task's thread, not
-behind the coordinator's turn; any other waits behind the conversation's turn. It waits in that
+behind the coordinator's turn; any other waits behind the conversation's turn. Stopping the
+conversation's reply also stops a task's turn that such a reply started. It waits in that
 thread's panel, over its composer, where it can still be cancelled; the conversation's composer
 does not list it. If the page reloads before it goes out,
 its text comes back as that thread's draft. It is never sent without the person sending it again,

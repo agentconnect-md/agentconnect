@@ -63,11 +63,6 @@ export function admitsLane(
   return !finishedAgentIds?.has(agentId)
 }
 
-/** The client id a reply in a thread an open task holds goes out on: its own socket to the conversation, so the coordinator's turn never gates it (webchat-threads.md §6.3). */
-export function threadLaneId(sessionId: string, rootId: string): string {
-  return `${sessionId}#lane:${rootId}`
-}
-
 type LaneStep = { turnId: string; thread?: string; postId?: string; observedAtMs?: number }
 
 /** A thread's live steps from its lane and its conversation's socket, each once and in the order they were seen; both sockets hear an agent's post. */

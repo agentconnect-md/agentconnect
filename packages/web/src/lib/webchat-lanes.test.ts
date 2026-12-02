@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { admitsLane, cursorKeyFor, laneAgentId, laneKey, lanesOf, threadLaneId, threadLiveSteps } from './webchat-lanes'
+import { admitsLane, cursorKeyFor, laneAgentId, laneKey, lanesOf, threadLiveSteps } from './webchat-lanes'
 
 const ID = 'pg_agent-a_x'
 const A = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
@@ -79,11 +79,6 @@ describe('webchat stream lanes', () => {
 
 describe('a thread’s own lane (webchat-threads.md §6.3)', () => {
   const ROOT = 'post-root'
-  it('names one lane per conversation socket and thread', () => {
-    expect(threadLaneId('ses-1', ROOT)).toBe('ses-1#lane:post-root')
-    expect(threadLaneId('ses-1', 'post-other')).not.toBe(threadLaneId('ses-1', ROOT))
-  })
-
   it('draws a thread’s steps from both sockets once each, in the order they were seen', () => {
     const lane = [
       { turnId: 't2', thread: ROOT, observedAtMs: 20 },

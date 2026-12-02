@@ -67,7 +67,7 @@ import { SessionShareButton, SessionShareDialogFor } from '@/components/console/
 import { messageLink, useLocateMessage } from '@/lib/message-link'
 import { takeUnsentThreadReplies } from '@/lib/unsent-thread-replies'
 import { usePersistedDraft } from '@/lib/use-persisted-draft'
-import { threadLaneId, threadLiveSteps } from '@/lib/webchat-lanes'
+import { threadLiveSteps } from '@/lib/webchat-lanes'
 import { approvalNotice, raisedIn, WebchatMcpApprovalCard } from '@/components/console/WebchatMcpApprovalCard'
 
 const HEADER_BTN =
@@ -167,6 +167,7 @@ export function ThreadPanel({
     getPgTurnThread,
     getPgQueue,
     pgCancelQueued,
+    pgThreadLane,
     isPgBusy,
     markSessionTarget,
     pgSend,
@@ -180,7 +181,7 @@ export function ThreadPanel({
     pgCancel
   } = usePlayground()
   // A turn the reader sent in this thread, on the thread's own lane or their conversation's socket.
-  const lane = writer && record ? threadLaneId(writer.sessionId, record.rootId) : null
+  const lane = writer && record ? pgThreadLane(writer.sessionId, record.rootId) : null
   const writing =
     !!writer &&
     !!record &&

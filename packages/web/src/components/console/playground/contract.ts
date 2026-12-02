@@ -94,6 +94,8 @@ export interface PlaygroundData {
     image?: SessionImage,
     files?: WebchatFileAttachment[]
   ) => boolean
+  /** The id a thread an open task holds sends on: its own socket to `id`'s conversation, so the conversation's turn never gates it (webchat-threads.md §6.3). */
+  pgThreadLane: (id: string, root: string) => string
   /** The thread the turn in flight was sent in, undefined at the root or when idle. */
   getPgTurnThread: (id: string) => string | undefined
   /** What the relay's `ready` frame said it supports; undefined until a socket of this session is verified. */
