@@ -22,6 +22,7 @@ import {
   GiteaHookMetadata,
   GithubHookMetadata,
   GitlabHookMetadata,
+  HookAnchor,
   HookBigIntString,
   HookInstructions,
   OptionalHookConfigSnapshot
@@ -1419,6 +1420,27 @@ export const RcThreadLookup = z.object({
 })
 export type RcThreadLookup = z.infer<typeof RcThreadLookup>
 
+// R→C REQ → ok: `GET /webhooks/in/:token/deliveries/:deliveryKey` (#3674), answered body-free from the (hookId, deliveryKey) run row.
+export const RcHookRunLookup = z.object({
+  hookId: z.string().uuid(),
+  deliveryKey: z.string().min(1).max(200)
+})
+export type RcHookRunLookup = z.infer<typeof RcHookRunLookup>
+
+// C→R REP (corr = rc/hook-run-lookup id). `run: null` ⇒ no run row for this delivery (yet).
+export const RcHookRunLookupOk = z.object({
+  hookId: z.string().uuid(),
+  deliveryKey: z.string().min(1).max(200),
+  run: z
+    .object({
+      status: z.enum(['running', 'success', 'failed']),
+      // Present once the daemon reported where the turn ran: the anchor post's thread or the named one.
+      anchor: HookAnchor.optional()
+    })
+    .nullable()
+})
+export type RcHookRunLookupOk = z.infer<typeof RcHookRunLookupOk>
+
 // C→R REP (corr = rc/thread-lookup id). `target: null` ⇒ the CP holds no binding
 // for this (botId, sessionKey) — the relay falls back to normal arbitration.
 export const RcThreadLookupOk = z.object({
@@ -1679,6 +1701,8 @@ export const RELAY_CP_SCHEMAS = {
   'rc/thread-participant': RcThreadParticipant,
   'rc/thread-lookup': RcThreadLookup,
   'rc/thread-lookup/ok': RcThreadLookupOk,
+  'rc/hook-run-lookup': RcHookRunLookup,
+  'rc/hook-run-lookup/ok': RcHookRunLookupOk,
   'rc/collab-routes': RcCollabRoutes,
   'rc/mcp-assign': RcMcpAssign,
   'rc/mcp-unassign': RcMcpUnassign,
@@ -1747,6 +1771,8 @@ export const RelayCpFrame = z.discriminatedUnion('type', [
   frameSchema('rc/thread-participant', RELAY_CP_SCHEMAS['rc/thread-participant']),
   frameSchema('rc/thread-lookup', RELAY_CP_SCHEMAS['rc/thread-lookup']),
   frameSchema('rc/thread-lookup/ok', RELAY_CP_SCHEMAS['rc/thread-lookup/ok']),
+  frameSchema('rc/hook-run-lookup', RELAY_CP_SCHEMAS['rc/hook-run-lookup']),
+  frameSchema('rc/hook-run-lookup/ok', RELAY_CP_SCHEMAS['rc/hook-run-lookup/ok']),
   frameSchema('rc/collab-routes', RELAY_CP_SCHEMAS['rc/collab-routes']),
   frameSchema('rc/mcp-assign', RELAY_CP_SCHEMAS['rc/mcp-assign']),
   frameSchema('rc/mcp-unassign', RELAY_CP_SCHEMAS['rc/mcp-unassign']),

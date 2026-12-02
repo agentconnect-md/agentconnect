@@ -144,6 +144,45 @@ describe('a trigger fired into an append-mode room', () => {
     }
   })
 
+  it('runs a hook that names a thread in the session a person there already reaches (#3674)', async () => {
+    const h = await boot()
+    try {
+      const human = await h.person('1720000000.000300')
+      // The platform shows the named thread, so the daemon's check confirms it.
+      const conn = (h.inner.gatewayForIntegration as (id: string) => object).call(h.daemon, INT)
+      vi.spyOn(conn as { getThreadReplies: () => Promise<unknown> }, 'getThreadReplies').mockResolvedValue([
+        { ts: '1720000000.000300' }
+      ])
+      const { message: fire, postAttempted } = await (
+        h.inner.anchorTrigger as (
+          a: string,
+          m: NormalizedMessage,
+          t: { channel: string; integrationId: string },
+          text: string,
+          label: string,
+          lane: string | undefined,
+          existingThread: string
+        ) => Promise<{ message: NormalizedMessage | null; postAttempted: boolean }>
+      ).call(
+        h.daemon,
+        AGENT,
+        h.trigger('hook'),
+        { channel: 'C1', integrationId: INT },
+        'A PR opened',
+        'hook "h1"',
+        undefined,
+        '1720000000.000300'
+      )
+      expect(postAttempted).toBe(false)
+      expect(fire!.thread).toBe('1720000000.000300')
+      expect(isAppendCoordinate(fire!.sessionThread)).toBe(true)
+      expect(fire!.sessionThread).toBe(human.sessionThread)
+      expect(fire!.transportScope).toBe(human.transportScope)
+    } finally {
+      await h.close()
+    }
+  })
+
   it('puts a person who posts after a hook fired into the hook’s session', async () => {
     const h = await boot()
     try {

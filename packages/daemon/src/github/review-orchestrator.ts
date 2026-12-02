@@ -14,6 +14,8 @@ import {
   HOOK_REPORT_REASON_HOOK_CHANGED,
   HOOK_REPORT_REASON_NOTICE_ALREADY_POSTED,
   HOOK_REPORT_REASON_NOTICE_POSTED,
+  HOOK_TARGET_THREAD_NOT_FOUND,
+  HOOK_TARGET_THREAD_UNCONFIRMED,
   gitRepoLabel,
   normalizeGitCloneUrl,
   normalizeGithubRepoUrl,
@@ -168,7 +170,9 @@ export interface GithubReviewHost {
     target: { channel?: string; integrationId?: string } | undefined,
     anchorText: string,
     label: string,
-    safetyReviewLane?: string
+    safetyReviewLane?: string,
+    /** A thread inside the target to continue instead of posting a new anchor (#3674). */
+    existingThread?: string
   ): Promise<AnchorTriggerResult>
   dispatch(
     agentId: string,
@@ -375,16 +379,28 @@ export class GithubReviewOrchestrator {
     const githubReply = codeHostReplyTarget(msg)
     if (githubReply) hookContext.githubReply = githubReply
     const reviewLane = reviewSubjectLane(hookContext, hookCoordinates(msg.agentId, nmsg, msg.target?.integrationId))
+    // A thread is honored only inside a target: the relay refuses one without, and a code-host fire never carries one.
+    const existingThread = msg.target?.channel !== undefined ? msg.targetThread : undefined
     const anchor = await this.host.anchorTrigger(
       msg.agentId,
       nmsg,
       msg.target,
       hookAnchorText(msg),
       `hook "${msg.hookId}"`,
-      reviewLane
+      reviewLane,
+      existingThread
     )
     const anchored = anchor.message
-    if (!anchored) return { accepted: false, reason: anchor.postAttempted ? 'anchor_side_effect' : 'dropped' }
+    if (!anchored) {
+      const refused = anchor.notStarted?.reason
+      // A named thread the platform did not confirm fails the run with its own reason (#3674).
+      if (refused === HOOK_TARGET_THREAD_NOT_FOUND || refused === HOOK_TARGET_THREAD_UNCONFIRMED)
+        return { accepted: false, reason: refused }
+      return { accepted: false, reason: anchor.postAttempted ? 'anchor_side_effect' : 'dropped' }
+    }
+    // Where the turn ran, for the caller's later read: the confirmed named thread, or an anchor actually posted.
+    if (msg.target?.channel !== undefined && anchored.thread && (existingThread !== undefined || anchored.transcriptTs))
+      hookContext.anchor = { channel: anchored.channel, thread: anchored.thread }
     // The assembled prompt rides beside the short form: a host whose delivery was supplemented (§8) batches that, not the summary.
     const batch = openReviewBatch(
       hookContext,

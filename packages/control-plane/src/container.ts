@@ -1,3 +1,4 @@
+import { hookRunLookupReply } from './hooks/hook-run-lookup.js'
 import { CodeHostFeedbackService } from './codehost/feedback.service.js'
 import { GitlabFeedbackProvider } from './gitlab/feedback-provider.js'
 import { GiteaFeedbackProvider } from './gitea/feedback-provider.js'
@@ -4541,6 +4542,8 @@ export function buildContainer(
     },
     // Pull-on-miss BACKSTOP leg — may throw → the handler answers a retryable error.
     threadLookup: (m) => httpBot.lookupThread(m),
+    // A webhook caller's read of one delivery (#3674) — may throw → a retryable error REP.
+    hookRunLookup: async (m) => hookRunLookupReply(m, await repos.hook.getRun(HookId(m.hookId), m.deliveryKey)),
     // Installation doorbell poke — fire-and-forget into the throttled re-pull
     // (the doorbell owns single-flight/cooldown and swallows its own errors).
     onGithubInstallation: async (m) => {

@@ -6,6 +6,7 @@ import {
   HOOK_DELIVERY_REASON_DAEMON_OFFLINE,
   type RcHookAssign,
   type RcRunReport,
+  type RcHookRunLookupOk,
   type RdAck,
   type RdMsg,
   type RdMsgHook
@@ -63,6 +64,10 @@ interface Harness {
   throwSync: boolean
   /** Capabilities the fake daemon connection advertises. */
   daemonFeatures: Set<string>
+  /** Run rows the fake CP answers a delivery read with, by delivery key (#3674). */
+  runs: Map<string, NonNullable<RcHookRunLookupOk['run']>>
+  /** Make the fake CP lookup throw. */
+  lookupFails: boolean
 }
 
 function makeHarness(): Harness {
@@ -74,6 +79,7 @@ function makeHarness(): Harness {
     reports: RcRunReport[]
     onlineDaemons: Set<string>
     daemonFeatures: Set<string>
+    runs: Map<string, NonNullable<RcHookRunLookupOk['run']>>
   } = {
     sent: [],
     dispatches: [],
@@ -83,7 +89,9 @@ function makeHarness(): Harness {
     offline: false,
     onlineDaemons: new Set([DAEMON]),
     throwSync: false,
-    daemonFeatures: new Set(['hook-instructions-v1'])
+    daemonFeatures: new Set(['hook-instructions-v1', 'hook-target-thread-v1']),
+    runs: new Map(),
+    lookupFails: false
   }
   const app = Fastify()
   const table = new HookTable()
@@ -107,7 +115,11 @@ function makeHarness(): Harness {
     report: (r) => h.reports.push(r),
     limiter: new HookRateLimiter(clock, { capacity: 3, refillPerSec: 0 }),
     clock,
-    log
+    log,
+    lookupRun: async (m) => {
+      if (h.lookupFails) throw new Error('cp link down')
+      return { ...m, run: h.runs.get(m.deliveryKey) ?? null }
+    }
   })
   h.app = app
   h.table = table
@@ -286,6 +298,102 @@ describe('hook ingress', () => {
     const msg = h.sent[0]!
     if (msg.source !== 'hook') throw new Error('expected hook member')
     expect(msg).not.toHaveProperty('instructions')
+  })
+
+  describe('continuing a thread (#3674)', () => {
+    it('carries a thread inside the target to a daemon that continues it', async () => {
+      h.table.upsert(rule({ target: { platform: 'slack', channel: 'C123' } }))
+      expect((await post('wh_tok1', { headers: { 'x-ac-thread': '1720000000.000100' } })).statusCode).toBe(202)
+      await flush()
+      const msg = h.sent[0]!
+      if (msg.source !== 'hook') throw new Error('expected hook member')
+      expect(msg.target).toEqual({ platform: 'slack', channel: 'C123' })
+      expect(msg.targetThread).toBe('1720000000.000100')
+    })
+
+    it('sends no thread member when the caller names none', async () => {
+      h.table.upsert(rule({ target: { platform: 'slack', channel: 'C123' } }))
+      await post('wh_tok1')
+      await flush()
+      expect(h.sent[0]).not.toHaveProperty('targetThread')
+    })
+
+    it('refuses a thread on a hook with no target: the caller never picks the channel', async () => {
+      h.table.upsert(rule())
+      const res = await post('wh_tok1', { headers: { 'x-ac-thread': '1720000000.000100' } })
+      expect(res.statusCode).toBe(400)
+      await flush()
+      expect(h.sent).toHaveLength(0)
+      expect(h.reports).toHaveLength(0)
+    })
+
+    it('refuses an over-long thread', async () => {
+      h.table.upsert(rule({ target: { platform: 'slack', channel: 'C123' } }))
+      expect((await post('wh_tok1', { headers: { 'x-ac-thread': 'x'.repeat(201) } })).statusCode).toBe(400)
+    })
+
+    it('refuses a threaded delivery to a daemon that would open a new anchor instead', async () => {
+      h.daemonFeatures.delete('hook-target-thread-v1')
+      h.table.upsert(rule({ target: { platform: 'slack', channel: 'C123' } }))
+      expect((await post('wh_tok1', { headers: { 'x-ac-thread': '1720000000.000100' } })).statusCode).toBe(202)
+      await flush()
+      expect(h.sent).toHaveLength(0)
+      expect(h.reports).toEqual([expect.objectContaining({ status: 'failed', reason: 'rejected:unsupported' })])
+    })
+  })
+
+  describe('reading a delivery back (#3674)', () => {
+    const read = (token: string, key: string, headers: Record<string, string> = {}) =>
+      h.app.inject({ method: 'GET', url: `/webhooks/in/${token}/deliveries/${encodeURIComponent(key)}`, headers })
+
+    it("answers the status and the thread the delivery's turn ran in", async () => {
+      h.table.upsert(rule({ target: { platform: 'slack', channel: 'C123' } }))
+      h.runs.set('lead-42', { status: 'success', anchor: { channel: 'C123', thread: '1720000000.000100' } })
+      const res = await read('wh_tok1', 'lead-42')
+      expect(res.statusCode).toBe(200)
+      expect(res.json()).toEqual({
+        deliveryKey: 'lead-42',
+        status: 'success',
+        anchor: { channel: 'C123', thread: '1720000000.000100' }
+      })
+    })
+
+    it('answers a running delivery without an anchor', async () => {
+      h.table.upsert(rule())
+      h.runs.set('d-1', { status: 'running' })
+      expect((await read('wh_tok1', 'd-1')).json()).toEqual({ deliveryKey: 'd-1', status: 'running' })
+    })
+
+    it('reads an unknown token, and a delivery with no run, as 404', async () => {
+      h.table.upsert(rule())
+      expect((await read('wh_nope', 'd-1')).statusCode).toBe(404)
+      expect((await read('wh_tok1', 'd-unknown')).statusCode).toBe(404)
+    })
+
+    it('answers 503 while the CP cannot be asked', async () => {
+      h.table.upsert(rule())
+      h.lookupFails = true
+      expect((await read('wh_tok1', 'd-1')).statusCode).toBe(503)
+    })
+
+    it('rate-limits reads on their own budget, never spending deliveries', async () => {
+      h.table.upsert(rule())
+      h.runs.set('d-1', { status: 'running' })
+      for (let i = 0; i < 3; i++) expect((await read('wh_tok1', 'd-1')).statusCode).toBe(200)
+      expect((await read('wh_tok1', 'd-1')).statusCode).toBe(429)
+      expect((await post('wh_tok1')).statusCode).toBe(202)
+    })
+
+    it('with an HMAC secret, requires a signature over the delivery key (404 otherwise)', async () => {
+      const SECRET = 'whs_sekret'
+      h.table.upsert(rule({ webhook: { urlToken: 'wh_tok1', hmacSecret: SECRET } }))
+      h.runs.set('d-1', { status: 'running' })
+      const sig = (payload: string, secret = SECRET) =>
+        `sha256=${createHmac('sha256', secret).update(payload).digest('hex')}`
+      expect((await read('wh_tok1', 'd-1')).statusCode).toBe(404)
+      expect((await read('wh_tok1', 'd-1', { 'x-ac-signature': sig('d-1', 'whs_other') })).statusCode).toBe(404)
+      expect((await read('wh_tok1', 'd-1', { 'x-ac-signature': sig('d-1') })).statusCode).toBe(200)
+    })
   })
 
   describe('HMAC second layer', () => {

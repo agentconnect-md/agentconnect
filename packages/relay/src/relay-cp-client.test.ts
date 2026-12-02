@@ -1172,6 +1172,23 @@ describe('RelayCpClient lookups across a CP handoff', () => {
   })
 })
 
+describe('RelayCpClient webhook delivery read (#3674)', () => {
+  it('lookupHookRun() asks the CP for one delivery and returns its run', async () => {
+    const { client, transports } = makeReconnectingClient()
+    client.start()
+    await flush()
+    await completeHandshake(transports[0]!)
+    const lookup = { hookId: '33333333-3333-4333-8333-333333333333', deliveryKey: 'lead-42' }
+    const pending = client.lookupHookRun(lookup)
+    await flush()
+    const req = transports[0]!.lastReq('rc/hook-run-lookup')!
+    expect(req.payload).toEqual(lookup)
+    const run = { status: 'success' as const, anchor: { channel: 'C1', thread: '1720000000.000100' } }
+    transports[0]!.inject(buildRelayCpFrame('rc/hook-run-lookup/ok', { ...lookup, run }, { corr: req.id }))
+    await expect(pending).resolves.toEqual({ ...lookup, run })
+  })
+})
+
 describe('RelayCpClient redial after a planned CP restart', () => {
   async function readyClient() {
     const harness = makeReconnectingClient()

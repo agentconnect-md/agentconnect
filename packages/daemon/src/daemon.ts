@@ -90,6 +90,8 @@ import {
   HOOK_REPORT_REASON_AGENT_HANDOVER,
   HOOK_REPORT_REASON_PROVIDER_AUTH_REQUIRED,
   HOOK_REPORT_REASON_SESSION_SOURCE_MISMATCH,
+  HOOK_TARGET_THREAD_NOT_FOUND,
+  HOOK_TARGET_THREAD_UNCONFIRMED,
   HookReport,
   CP_URL_ENV,
   RELAY_DAEMON_SUBPROTOCOL,
@@ -20654,8 +20656,8 @@ export class Daemon {
         (await this.workspaces.sessionAdditionalRoots(agent, request)).length > 0,
       warmHostFor: (agentId) =>
         this.readyHosts.has(agentHostKey(agentId)) ? this.hosts.get(agentHostKey(agentId)) : undefined,
-      anchorTrigger: (agentId, msg, target, anchorText, label, safetyReviewLane) =>
-        this.anchorTrigger(agentId, msg, target, anchorText, label, safetyReviewLane),
+      anchorTrigger: (agentId, msg, target, anchorText, label, safetyReviewLane, existingThread) =>
+        this.anchorTrigger(agentId, msg, target, anchorText, label, safetyReviewLane, existingThread),
       dispatch: (agentId, msg, integrationId, webchat, callMeta, opts, githubReply, hookContext) =>
         this.dispatch(agentId, msg, integrationId, webchat, callMeta, opts, githubReply, hookContext),
       activeGithubTurn: (key) => this.activeGithubTurnMeta.get(key),
@@ -22682,7 +22684,8 @@ export class Daemon {
       ...extra,
       ...(review ? { reviewAttemptId: review.attemptId, reviewResult: review.result } : {}),
       ...(hook.publishedComment ? { publishedComment: hook.publishedComment } : {}),
-      ...(hook.publishedOutput ? { publishedOutput: hook.publishedOutput } : {})
+      ...(hook.publishedOutput ? { publishedOutput: hook.publishedOutput } : {}),
+      ...(hook.anchor ? { anchor: hook.anchor } : {})
     }
   }
 
@@ -34918,6 +34921,27 @@ export class Daemon {
     }
   }
 
+  /** Why a named thread is not confirmed in `channel` (#3674): absent there or a reply's id, or unreadable now; undefined once confirmed. */
+  private async targetThreadMissing(
+    conn: ContractConnection,
+    channel: string,
+    thread: string
+  ): Promise<typeof HOOK_TARGET_THREAD_NOT_FOUND | typeof HOOK_TARGET_THREAD_UNCONFIRMED | undefined> {
+    if (!conn.getThreadReplies) return HOOK_TARGET_THREAD_UNCONFIRMED
+    try {
+      const replies = await conn.getThreadReplies(channel, thread, 1, { throwOnError: true })
+      // A reply's id reads back its parent thread, whose session it would not reach.
+      const first = replies[0]
+      return first && (!conn.threadsNamedByRoot || first.ts === thread) ? undefined : HOOK_TARGET_THREAD_NOT_FOUND
+    } catch (err) {
+      // shortcut: not-found is matched by text (Slack thread_not_found, HTTP 404); type the read error if a platform differs.
+      const code = (err as { data?: { error?: unknown } } | undefined)?.data?.error
+      return /not[_ ]found|\b404\b/i.test(`${String(code ?? '')} ${formatErr(err)}`)
+        ? HOOK_TARGET_THREAD_NOT_FOUND
+        : HOOK_TARGET_THREAD_UNCONFIRMED
+    }
+  }
+
   /**
    * Shared fire path for the non-message trigger sources (cron, hook — both
    * name their agent; no routing). With a target channel, `anchorText` is
@@ -34934,12 +34958,51 @@ export class Daemon {
     target: { channel?: string; integrationId?: string } | undefined,
     anchorText: string,
     label: string,
-    safetyReviewLane?: string
+    safetyReviewLane?: string,
+    existingThread?: string
   ): Promise<AnchorTriggerResult> {
     // A fire joins the session a person's message here would, so it keys under the same scope ingress gives that message.
     if (target?.integrationId !== undefined)
       msg.transportScope ??= this.transportScopeForIntegrationIds([target.integrationId])
-    await this.keySession(agentId, target?.integrationId, msg)
+    // A fire naming a thread in its target continues it with no anchor (#3674), keyed as a person's reply there.
+    const continuing = existingThread !== undefined && target?.channel !== undefined
+    let continuingConn: ContractConnection | undefined
+    if (continuing) {
+      const integrationId = target.integrationId ?? this.agents.get(agentId)?.integrations[0]?.id
+      continuingConn = integrationId === undefined ? undefined : this.gatewayForIntegration(integrationId)
+      if (!continuingConn) {
+        this.log.warn(`${label}: agent "${agentId}" has no live platform connection — cannot continue the named thread`)
+        return { message: null, postAttempted: false, notStarted: { status: 'failed', reason: 'no_connection' } }
+      }
+      // Checked before keying, which would mint a session for whatever id the caller sent.
+      const missing = await this.targetThreadMissing(continuingConn, target.channel!, existingThread)
+      if (missing) {
+        this.log.warn(`${label}: thread ${existingThread} not confirmed in ${target.channel} (${missing})`)
+        return { message: null, postAttempted: false, notStarted: { status: 'failed', reason: missing } }
+      }
+      const isDmTarget =
+        (
+          await (continuingConn as { getChannelInfo?: (ch: string) => Promise<{ isIm?: boolean } | undefined> })
+            .getChannelInfo?.(target.channel!)
+            .catch(() => undefined)
+        )?.isIm ?? msg.isDm
+      const threadUrl = sessionThreadUrlFor(
+        { ...msg, channel: target.channel!, thread: existingThread },
+        continuingConn as { workspaceUrl?: string }
+      )
+      msg = {
+        ...msg,
+        channel: target.channel!,
+        thread: existingThread,
+        ...(isDmTarget ? { isDm: true } : {}),
+        ...(threadUrl ? { threadUrl } : {})
+      }
+      // `auto` routes only a person's message to the thread's task or the coordinator, so key a copy as one (#3674).
+      const asReply: NormalizedMessage = { ...msg, source: 'user' }
+      await this.keySession(agentId, target.integrationId, asReply)
+      if (asReply.sessionChannel !== undefined) msg.sessionChannel = asReply.sessionChannel
+      if (asReply.sessionThread !== undefined) msg.sessionThread = asReply.sessionThread
+    } else await this.keySession(agentId, target?.integrationId, msg)
     const key = sessionKey(msg.platform, sessionChannelOf(msg), sessionThreadOf(msg), agentId, msg.transportScope)
     // Gate BEFORE the anchor side effect. Cron scheduling remains registered while an
     // agent is paused, but a paused/draining/safety-stopping agent must publish nothing
@@ -34958,6 +35021,16 @@ export class Daemon {
       return { message: null, postAttempted: false, notStarted: { status: 'skipped', reason: gate } }
     }
     let postAttempted = false
+    if (continuing) {
+      // The reply is still a post no event in that thread triggered, so the place is confirmed first, as for an anchor.
+      try {
+        await this.placeConfirmedInternal(agentId, target.integrationId, target.channel!, { dm: msg.isDm === true })
+      } catch (err) {
+        this.log.warn(`${label}: could not confirm ${target.channel} (${formatErr(err)}) — session not started`)
+        return { message: null, postAttempted, notStarted: { status: 'failed', reason: 'place_not_confirmed' } }
+      }
+      return { message: msg, postAttempted }
+    }
     if (target?.channel) {
       // The send tool's gateway, so a platform that posts outside a turn but has no reply surface here (Google Chat) is anchored too.
       const anchorIntegrationId = target.integrationId ?? this.agents.get(agentId)?.integrations[0]?.id

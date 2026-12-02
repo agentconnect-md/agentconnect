@@ -468,6 +468,10 @@ export const HOOK_REPORT_REASON_HOOK_CHANGED = 'hook_changed' as const
 export const HOOK_REPORT_REASON_NOTICE_POSTED = 'notice_posted' as const
 /** A `notice` delivery found its thread already carried one — a thread is told once. */
 export const HOOK_REPORT_REASON_NOTICE_ALREADY_POSTED = 'notice_already_posted' as const
+/** A delivery's `targetThread` is not a thread in its target channel, so no session started (`rejected:` on the run). */
+export const HOOK_TARGET_THREAD_NOT_FOUND = 'target_thread_not_found' as const
+/** The platform could not show the named thread now (a failed or missing read), so no session started. */
+export const HOOK_TARGET_THREAD_UNCONFIRMED = 'target_thread_unconfirmed' as const
 
 /**
  * `hook/report` (D→C REQ → generic `ack`) — the dispatched turn ended; closes
@@ -477,6 +481,13 @@ export const HOOK_REPORT_REASON_NOTICE_ALREADY_POSTED = 'notice_already_posted' 
  * still overwrite `orphaned`). The daemon retains a metadata-only outbox entry
  * until ACK. Keyed by `(hookId, deliveryKey)`.
  */
+/** Where a delivery's turn ran in its target: the anchor post's thread, or the thread the delivery named. No body crosses. */
+export const HookAnchor = z.object({
+  channel: z.string().min(1).max(200),
+  thread: z.string().min(1).max(200)
+})
+export type HookAnchor = z.infer<typeof HookAnchor>
+
 export const HookReport = z
   .object({
     hookId: z.string().uuid(),
@@ -502,7 +513,9 @@ export const HookReport = z
     // Exact public fallback location. The comment body remains daemon-owned.
     publishedComment: GithubPublishedComment.optional(),
     // Provider-neutral counterpart (one of the two, never both).
-    publishedOutput: PublishedHookOutput.optional()
+    publishedOutput: PublishedHookOutput.optional(),
+    // The target thread the turn ran in, so a caller can name it on a later delivery (#3674).
+    anchor: HookAnchor.optional()
   })
   .superRefine((report, ctx) => {
     if ((report.reviewAttemptId === undefined) !== (report.reviewResult === undefined)) {

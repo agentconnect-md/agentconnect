@@ -1163,6 +1163,7 @@ function parseStoredInfo(json: string): SlackConversationInfo | undefined {
 }
 
 export class SlackConnection implements PlatformConnection {
+  readonly threadsNamedByRoot = true
   private app: AppLike
   // §9.1: all outbound writes (post/update/setStatus/setTitle) funnel through one queue so
   // streamed edits are FIFO-ordered and rate-limited per Slack app connection.

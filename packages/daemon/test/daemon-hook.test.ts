@@ -3473,6 +3473,79 @@ describe('Daemon rd/msg hook fires', () => {
     await daemon.stop()
   })
 
+  it('reports where an anchored fire ran, so its caller can name that thread later (#3674)', async () => {
+    const { factory } = streamingHost()
+    const daemon = new Daemon({ slackAppFactory: fakeSlackAppFactory(), root: scaffold(), hostFactory: factory })
+    await daemon.start()
+    const cp = fakeCpClient()
+    ;(daemon as never as { cpClient: unknown }).cpClient = cp
+    let n = 0
+    const conn = { postMessage: vi.fn(async () => `ts-${++n}`), postContext: vi.fn(async () => {}) }
+    ;(daemon as any).connByIntegration.set('int-a', conn)
+
+    await (daemon as any).handleRelayMsg(
+      fire({ target: { platform: 'slack', channel: 'C-alerts', integrationId: 'int-a' } }),
+      () => {}
+    )
+    await vi.waitFor(() => expect(cp.hookReports.length).toBe(1), WAIT)
+    expect(cp.hookReports[0]).toMatchObject({ status: 'success', anchor: { channel: 'C-alerts', thread: 'ts-1' } })
+    await daemon.stop()
+  })
+
+  it('a fire naming a thread in its target replies there, posts no anchor and reports that thread (#3674)', async () => {
+    const { factory } = streamingHost()
+    const daemon = new Daemon({ slackAppFactory: fakeSlackAppFactory(), root: scaffold(), hostFactory: factory })
+    await daemon.start()
+    const cp = fakeCpClient()
+    ;(daemon as never as { cpClient: unknown }).cpClient = cp
+    const conn = {
+      postMessage: vi.fn(async () => 'ts-reply'),
+      postContext: vi.fn(async () => {}),
+      // The platform shows the named thread, so the daemon's check confirms it.
+      getThreadReplies: vi.fn(async () => [{ ts: '1720000000.000100' }])
+    }
+    ;(daemon as any).connByIntegration.set('int-a', conn)
+
+    const ack = await (daemon as any).handleRelayMsg(
+      fire({
+        target: { platform: 'slack', channel: 'C-alerts', integrationId: 'int-a' },
+        targetThread: '1720000000.000100'
+      }),
+      () => {}
+    )
+    expect(ack.accepted).toBe(true)
+    await vi.waitFor(() => expect(cp.hookReports.length).toBe(1), WAIT)
+    expect(cp.hookReports[0]).toMatchObject({
+      status: 'success',
+      anchor: { channel: 'C-alerts', thread: '1720000000.000100' }
+    })
+    // No anchor text: every post is the turn's own output, threaded under the named thread.
+    expect(conn.postMessage.mock.calls.some((call: unknown[]) => call[1] === '🪝 Webhook delivery d-1')).toBe(false)
+    expect(conn.postMessage.mock.calls.length).toBeGreaterThan(0)
+    for (const call of conn.postMessage.mock.calls as unknown[][]) {
+      expect(call[0]).toBe('C-alerts')
+      expect(call[2]).toBe('1720000000.000100')
+    }
+    await daemon.stop()
+  })
+
+  it('ignores a named thread on a fire with no target (#3674)', async () => {
+    const { factory } = streamingHost()
+    const daemon = new Daemon({ slackAppFactory: fakeSlackAppFactory(), root: scaffold(), hostFactory: factory })
+    await daemon.start()
+    const cp = fakeCpClient()
+    ;(daemon as never as { cpClient: unknown }).cpClient = cp
+    const conn = { postMessage: vi.fn(async () => 'ts-1'), postContext: vi.fn(async () => {}) }
+    ;(daemon as any).connByIntegration.set('int-a', conn)
+
+    const ack = await (daemon as any).handleRelayMsg(fire({ targetThread: '1720000000.000100' }), () => {})
+    expect(ack.accepted).toBe(true)
+    await vi.waitFor(() => expect(cp.hookReports.length).toBe(1), WAIT)
+    expect(cp.hookReports[0]!.anchor).toBeUndefined()
+    expect(conn.postMessage).not.toHaveBeenCalled()
+    await daemon.stop()
+  })
+
   it('does not classify a post-anchor drain race as safe to redeliver', async () => {
     const { factory, host } = streamingHost()
     const daemon = new Daemon({ slackAppFactory: fakeSlackAppFactory(), root: scaffold(), hostFactory: factory })

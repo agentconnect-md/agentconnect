@@ -282,6 +282,26 @@ describe('HookRun bookkeeping — delivery opens, completion closes', () => {
     }
   )
 
+  it("stores where a delivery's turn ran, for the caller's read (#3674)", async () => {
+    const { agentId, hookId } = await placedHook()
+    await repo().recordDelivery(HookId(hookId), {
+      deliveryKey: 'd-anchor',
+      firedAt: new Date('2026-07-03T09:00:00.000Z'),
+      status: 'accepted'
+    })
+    expect(await repo().getRun(HookId(hookId), 'd-anchor')).toMatchObject({ anchorChannel: null, anchorThread: null })
+
+    await report(DAEMON, hookId, agentId, 'd-anchor', {
+      status: 'success',
+      anchor: { channel: 'C-alerts', thread: '1720000000.000100' }
+    })
+    expect(await repo().getRun(HookId(hookId), 'd-anchor')).toMatchObject({
+      status: 'success',
+      anchorChannel: 'C-alerts',
+      anchorThread: '1720000000.000100'
+    })
+  })
+
   it('a failed delivery records the failure outright (no daemon report needed)', async () => {
     const { hookId } = await placedHook()
     await repo().recordDelivery(HookId(hookId), {

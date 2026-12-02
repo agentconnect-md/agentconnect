@@ -53,6 +53,8 @@ export function githubHookRun(input: HookRunFixtureInput): HookRunRecord {
     durationMs: null,
     sessionId: null,
     reason: null,
+    anchorChannel: null,
+    anchorThread: null,
     redeliveryAttempts: 0,
     redeliveryLastRequestedAt: null,
     redeliveryNextAttemptAt: null,

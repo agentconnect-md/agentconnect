@@ -79,6 +79,8 @@ import {
   type RcThreadAssign,
   type RcThreadParticipant,
   type RcThreadLookup,
+  type RcHookRunLookup,
+  type RcHookRunLookupOk,
   type RcThreadLookupOk,
   type RcCollabRoutes,
   type RcMcpAssign,
@@ -723,6 +725,15 @@ export class RelayCpClient {
     )
     if (rep.type !== 'rc/thread-lookup/ok') {
       throw new WireError('INTERNAL', `expected rc/thread-lookup/ok, got ${rep.type}`, false)
+    }
+    return rep.payload
+  }
+
+  /** `rc/hook-run-lookup`: a webhook caller's read of one delivery (#3674); a link outage surfaces as a retryable error. */
+  async lookupHookRun(m: RcHookRunLookup): Promise<RcHookRunLookupOk> {
+    const rep = await this.authorizationRequest(() => buildRelayCpFrame('rc/hook-run-lookup', m), 'rc/hook-run-lookup')
+    if (rep.type !== 'rc/hook-run-lookup/ok') {
+      throw new WireError('INTERNAL', `expected rc/hook-run-lookup/ok, got ${rep.type}`, false)
     }
     return rep.payload
   }
