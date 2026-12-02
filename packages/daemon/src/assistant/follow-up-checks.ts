@@ -435,33 +435,43 @@ export class FollowUpChecks {
     origin: AssistantPlace
     caller: { sessionId: string; key: string }
     title: string
-    doneWhen: string
+    doneWhen?: string
     nextCheck?: number
     /** When it comes back to its conversation once, in place of checks. */
     comeBackAt?: number
     summary?: string
-    asker: string
+    /** A reminder: the text posted at `comeBackAt`, in place of coming back. */
+    remindText?: string
+    asker?: string
     /** The platform thread the taking turn replies in. */
     replyThread?: string
   }): Promise<CheckedTask> {
     const { agentId, origin } = input
     const now = this.host.now()
     const taskKey = input.taskKey ?? followUpTaskKey(agentId, origin)
-    const shared = (await this.host.sharedPlace?.(agentId, origin).catch(() => false)) ?? false
+    // A reminder is its own conversation's alone: no other place lists it.
+    const shared =
+      input.remindText === undefined && ((await this.host.sharedPlace?.(agentId, origin).catch(() => false)) ?? false)
     const owner = await this.host
-      .followUpOwner(agentId, { origin, taker: input.caller, comeBackAt: input.comeBackAt ?? null })
+      .followUpOwner(agentId, {
+        origin,
+        taker: input.caller,
+        comeBackAt: input.comeBackAt ?? null,
+        ...(input.remindText !== undefined ? { remindText: input.remindText } : {})
+      })
       .catch(() => undefined)
     const task = await this.host.watchTasks.open({
       taskKey,
       agentId,
       title: input.title,
-      doneWhen: input.doneWhen,
+      ...(input.doneWhen !== undefined ? { doneWhen: input.doneWhen } : {}),
       ...(input.nextCheck !== undefined ? { nextAt: input.nextCheck } : {}),
       ...(input.comeBackAt !== undefined ? { comeBackAt: input.comeBackAt } : {}),
+      ...(input.remindText !== undefined ? { remindText: input.remindText } : {}),
       origin,
       owner: owner ? { sessionId: owner.sessionId, key: owner.key } : input.caller,
       taker: input.caller,
-      asker: input.asker,
+      ...(input.asker !== undefined ? { asker: input.asker } : {}),
       shared,
       ...(input.replyThread !== undefined ? { replyThread: input.replyThread } : {}),
       ...(input.summary !== undefined ? { background: input.summary } : {}),

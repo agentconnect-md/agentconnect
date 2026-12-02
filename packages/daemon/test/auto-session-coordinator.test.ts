@@ -221,9 +221,7 @@ describe('the coordinator prompt and batch', () => {
       description: '',
       inputSchema: { type: 'object', properties: {}, required: [], additionalProperties: false }
     })
-    const tools = coordinatorSessionTools(
-      ['getMemoryEntry', 'readThread', 'followUp', 'remind', 'listReminders', 'propose', 'stopTask'].map(tool)
-    )
+    const tools = coordinatorSessionTools(['getMemoryEntry', 'readThread', 'followUp', 'propose', 'stopTask'].map(tool))
     expect(tools.map((one) => one.name)).toEqual([
       'sendMessage',
       'ignoreMessage',
@@ -231,9 +229,9 @@ describe('the coordinator prompt and batch', () => {
       'readTask',
       'getMemoryEntry',
       'followUp',
-      'remind',
-      'listReminders',
-      'propose'
+      'propose',
+      // It stops the tasks and follow-ups of its conversation itself.
+      'stopTask'
     ])
     // send-message-guide.md goal 3: one flat object, no top-level oneOf for runtimes that ignore it.
     expect(tools[0]?.inputSchema).not.toHaveProperty('oneOf')

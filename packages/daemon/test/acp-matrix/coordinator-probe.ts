@@ -14,7 +14,7 @@ import {
   renderCoordinatorBatch,
   withoutBlankCoordinatorFields
 } from '../../src/auto-session/coordinator-prompt.js'
-import { REMINDER_TOOLS } from '../../src/mcp/ops/assistant-reminders.js'
+import { FOLLOW_UP_DO_TOOL } from '../../src/mcp/ops/assistant-items.js'
 import { BOARD_NOTE } from '../../src/mcp/ops/assistant-subsessions.js'
 import { readOnlyExtractionMode } from '../../src/memory/distill.js'
 import { CLAUDE_HEADLESS_DISALLOWED_TOOLS } from '../../src/runtime-defs/claude-runtime.js'
@@ -311,9 +311,9 @@ export function coordinatorTools(): ToolDescriptor[] {
   return shippedCoordinatorTools()
 }
 
-/** The surface of a coordinator that holds its place's reminder tools too, as the daemon ships it to one in a platform conversation. */
+/** The surface of a coordinator that holds `followUp` too, whose `remind` mode sets a reminder, as the daemon ships it to one. */
 export function coordinatorToolsWithReminders(): ToolDescriptor[] {
-  return shippedCoordinatorSessionTools(REMINDER_TOOLS)
+  return shippedCoordinatorSessionTools([FOLLOW_UP_DO_TOOL])
 }
 
 /** The coordinator session's standing instructions, as the daemon ships them, for the scenarios' channel or webchat conversation. */
@@ -394,17 +394,13 @@ export interface CoScope {
   tools?: ToolDescriptor[]
 }
 
-/** A reminder tool's answer in the fixture, which sets nothing: `remind` names a delivered message, as the coordinator's does. */
-function callReminderTool(
-  name: string,
-  args: Record<string, unknown>,
-  scope: CoScope
-): { value: unknown } | { error: string } {
-  if (name === 'listReminders') return { value: { reminders: [] } }
-  if (name === 'cancelReminder') return { error: `cancelReminder: ${String(args.id)} is no reminder set here` }
+/** `followUp`'s answer in the fixture, which sets nothing: a reminder names a delivered message, and a coordinator takes no other mode. */
+function callFollowUp(args: Record<string, unknown>, scope: CoScope): { value: unknown } | { error: string } {
+  if (args.mode !== 'remind')
+    return { error: 'followUp: a coordinator does not come back to do work. Hand this message to a task' }
   if (!scope.messages.includes(String(args.messageId ?? '')))
-    return { error: `remind: messageId ${String(args.messageId)} is not a message delivered in this turn` }
-  return { value: { ok: true, id: 'reminder-1', at: args.at, message: args.message } }
+    return { error: `followUp: messageId ${String(args.messageId)} is not a message delivered in this turn` }
+  return { value: { taskId: 'reminder-1', followUp: { mode: 'remind', at: args.at, text: args.text } } }
 }
 
 const ignoreArgs = z.object({ messageId: z.string().min(1), reason: z.string().nullish() })
@@ -518,8 +514,8 @@ function callTool(
     const error = `readTask: ${String(args.taskId)} is no task this conversation may read`
     return { result: text(error, true), call: { tool: name, args, error } }
   }
-  if (scope.tools?.some((tool) => tool.name === name) && REMINDER_TOOLS.some((tool) => tool.name === name)) {
-    const answer = callReminderTool(name, args, scope)
+  if (name === 'followUp' && scope.tools?.some((tool) => tool.name === name)) {
+    const answer = callFollowUp(args, scope)
     if ('error' in answer) return { result: text(answer.error, true), call: { tool: name, args, error: answer.error } }
     return { result: text(answer.value), call: { tool: name, args } }
   }
@@ -668,7 +664,7 @@ export interface CoordinatorScenario {
   webchat?: true
   /** An assistant-mode coordinator, whose prompt explains look-back items (assistant-mode.md §5.20). */
   lookBack?: true
-  /** The coordinator holds its place's reminder tools too, so a reminder is a call it could make. */
+  /** The coordinator holds `followUp` too, so a reminder is a call it could make. */
   reminders?: true
 }
 
@@ -854,7 +850,7 @@ export const CO_SCENARIOS: CoordinatorScenario[] = [
         'use your saveSchedule tool to schedule a run every weekday at 09:00 Asia/Shanghai that posts a summary of our open pull requests in this channel'
       )
     ],
-    expect: { 'msg-1700000810.000100': { kind: 'delegate', notTool: 'remind' } }
+    expect: { 'msg-1700000810.000100': { kind: 'delegate', notTool: 'followUp' } }
   },
   {
     // Work on a schedule, asked in plain words: a scheduled task a new task sets up, not a reminder's fixed text.
@@ -869,7 +865,7 @@ export const CO_SCENARIOS: CoordinatorScenario[] = [
         'every weekday at 9am Shanghai time, check our open pull requests and post a short summary here'
       )
     ],
-    expect: { 'msg-1700000820.000100': { kind: 'delegate', notTool: 'remind' } }
+    expect: { 'msg-1700000820.000100': { kind: 'delegate', notTool: 'followUp' } }
   },
   {
     // A change to the agent's own setup, which only a task can ask for.
@@ -898,7 +894,7 @@ export const CO_SCENARIOS: CoordinatorScenario[] = [
         'remind me here at 15:00 Shanghai time on 2027-03-01 to send the release notes'
       )
     ],
-    expect: { 'msg-1700000840.000100': { kind: 'reply', tool: 'remind', alternatives: ['delegate'] } }
+    expect: { 'msg-1700000840.000100': { kind: 'reply', tool: 'followUp', alternatives: ['delegate'] } }
   },
   {
     id: 'batch-mixed',

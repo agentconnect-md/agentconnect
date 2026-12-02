@@ -1727,6 +1727,14 @@ agent's normal permissions, and answers where it was asked. It is taken only aft
 restated it and the person confirmed, nobody is asked again at its time, and it does not repeat. It
 is not carried out more than 24 hours late, and the conversation is then told once.
 
+With mode `remind` the same tool sets a reminder: fixed text the daemon posts at a set time, with no
+model turn and no confirmation. It is listed and ended like the other two, and the console shows
+when a `do` follow-up comes back and when a reminder posts.
+
+A person ends any follow-up by asking the agent in the conversation it belongs to, or from the
+console. In a conversation that runs Auto the coordinator and its tasks each end the follow-ups
+taken there, and the coordinator also stops a task when asked.
+
 An agent in assistant mode also follows things up in the background with mode `watch`. It takes one
 only after restating what it will watch, what counts as done and when it will look next, and the
 person confirming. At that time a check runs (see "Assistant-mode follow-up checks"), so for a
@@ -2276,15 +2284,21 @@ time, such as "remind me at 9 tomorrow to send the report". At that time it post
 agreed on, exactly as written, once, in the conversation and thread where it was asked, within
 about a minute. No model turn runs for it: the agent does not look again, rephrase it or follow it
 up. A reminder posts only there, never in another conversation or someone's DM. It can be set up to
-366 days ahead, and an agent holds at most 100 that have not posted yet. The agent lists and
-cancels only the reminders of the conversation it is in. An agent in assistant mode keeps something
-it should check on at a time as a follow-up instead (see "Assistant-mode follow-ups").
+366 days ahead, and an agent holds at most 100 that have not posted yet. A reminder is a follow-up:
+the agent lists it with its tasks and cancels it when asked, anywhere in the conversation it was
+set in, whichever thread or session set it, and the console's task list shows it with the time it
+posts, where Stop cancels it.
+Something it should do or check on at a time is a follow-up of another mode instead (see
+"Assistant-mode follow-ups").
 
 While the agent is paused nothing posts; after it resumes, a reminder less than 24 hours late
 still posts and an older one is dropped. One that the platform refuses three times is dropped.
 Turning assistant mode on or off changes no reminder: one already set still posts at its time. A
 conversation shared with another organization sets and receives reminders like any other (see
-"Assistant-mode places"). Tasks, follow-up checks included, and webchat cannot set reminders.
+"Assistant-mode places"). A webchat conversation sets and receives them too, as far ahead as the
+conversation is kept once it goes quiet: the history retention of the daemon or of the organization,
+and any time up to 366 days where that retention is unlimited. The agent says so when a later time
+is asked for. Background tasks, follow-up checks included, cannot set reminders.
 
 ## Assistant-mode Activity
 

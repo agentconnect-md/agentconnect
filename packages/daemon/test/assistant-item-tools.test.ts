@@ -131,8 +131,12 @@ describe('followUp is offered to every agent, and watching only in assistant mod
     expect(followUpToolsFor({})).toEqual([FOLLOW_UP_DO_TOOL])
     expect(followUpToolsFor({ assistantMode: { enabled: false } })).toEqual([FOLLOW_UP_DO_TOOL])
     expect(followUpToolsFor({ assistantMode: { enabled: true } })).toEqual([FOLLOW_UP_TOOL])
-    expect((FOLLOW_UP_DO_TOOL.inputSchema as ObjectToolSchema).properties.mode).toMatchObject({ enum: ['do'] })
-    expect((FOLLOW_UP_TOOL.inputSchema as ObjectToolSchema).properties.mode).toMatchObject({ enum: ['watch', 'do'] })
+    expect((FOLLOW_UP_DO_TOOL.inputSchema as ObjectToolSchema).properties.mode).toMatchObject({
+      enum: ['do', 'remind']
+    })
+    expect((FOLLOW_UP_TOOL.inputSchema as ObjectToolSchema).properties.mode).toMatchObject({
+      enum: ['watch', 'do', 'remind']
+    })
     expect(ALL_TOOL_NAMES).toEqual(expect.arrayContaining(['followUp', 'recordCheck', 'propose']))
     for (const gone of ['takeItem', 'listItems', 'updateItem', 'followItem']) expect(ALL_TOOL_NAMES).not.toContain(gone)
   })

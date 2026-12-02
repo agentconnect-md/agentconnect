@@ -250,14 +250,14 @@ export function coordinatorTools(): ToolDescriptor[] {
   return [COORDINATOR_SEND_MESSAGE_TOOL, COORDINATOR_IGNORE_MESSAGE_TOOL, COORDINATOR_LIST_TASKS_TOOL, READ_TASK_TOOL]
 }
 
-// What the coordinator keeps for its place as assistant mode's long session: follow-ups, proposals and reminders (§3.4, §5.4).
-const PLACE_TOOLS = new Set(['followUp', 'getToKnow', 'propose', 'remind', 'listReminders', 'cancelReminder'])
+// What the coordinator keeps for its place: follow-ups, a reminder among them, proposals, and the stop of its tasks and follow-ups (§3.4, §5.4).
+const PLACE_TOOLS = new Set(['followUp', 'getToKnow', 'propose', 'stopTask'])
 
 // Every agent's read of another of its conversations, judged by the batch's senders (assistant-mode.md §5.18 ④).
 const READ_TOOLS = new Set(['recall'])
 
 /** The place tools that act for one person's request, so in a batch each call names that person's message by `messageId`. */
-export const COORDINATOR_MESSAGE_TOOLS: ReadonlySet<string> = new Set(['followUp', 'getToKnow', 'remind'])
+export const COORDINATOR_MESSAGE_TOOLS: ReadonlySet<string> = new Set(['followUp', 'getToKnow', 'stopTask'])
 
 /** A place tool as the coordinator is offered it: one acting for a person names their message, and an offer may name the one it answers. */
 function placeTool(tool: ToolDescriptor): ToolDescriptor {
@@ -306,7 +306,7 @@ export function coordinatorPrompt(input: CoordinatorPromptInput): string {
     '# You are the coordinator',
     `${words.intro} You never do the work ` +
       'yourself: you have no workspace, and you must not read files, run commands, search the web, or use any tool other ' +
-      'than sendMessage, ignoreMessage, listTasks, readTask, recall and the memory, follow-up and reminder tools you are given. For ' +
+      'than sendMessage, ignoreMessage, listTasks, readTask, stopTask, recall and the memory and follow-up tools you are given. For ' +
       'every delivered message you choose exactly one outcome:',
     '',
     '1. Hand it to an open task: sendMessage action "messageTask" with taskId and messageId. Use it when the message ' +
@@ -360,6 +360,9 @@ export function coordinatorPrompt(input: CoordinatorPromptInput): string {
       'Read that message as part of its thread: what it asks about is what the thread is about, not your other work.',
     '- When someone asks you to follow up on, propose or remind them of something and you are given the tool for it, ' +
       "call it with their message's id as messageId and reply to their message as well.",
+    '- When someone asks you to stop a task, or to end a follow-up or cancel a reminder of this conversation, call ' +
+      "stopTask with its taskId from listTasks and their message's id as messageId, then reply to their message. When it is not clear which one they mean, " +
+      'ask them, naming each by its title.',
     '- Work this agent must do later or on a schedule (check, summarize, report, run something) is a scheduled ' +
       'task, which a new task sets up. A reminder is not that: it posts fixed words once and does no work.',
     '- Never reply that you lack a tool, or that you cannot do what a task could: open a task for it.',

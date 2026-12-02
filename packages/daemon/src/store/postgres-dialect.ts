@@ -377,6 +377,10 @@ export const canonicalColumns = [
   'takerSessionId',
   // when a follow-up comes back to its conversation once (assistant-mode.md §5.12)
   'comeBackAt',
+  // a reminder's text and its post's claim (assistant-mode.md §5.9)
+  'remindText',
+  'postAttempts',
+  'postClaimedAt',
   'watchStatus',
   'ownerPlatform',
   'ownerChannel',

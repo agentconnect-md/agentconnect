@@ -4806,8 +4806,10 @@ export interface AssistantFollowUpDto {
   /** Its own id where the row is visible, from a daemon that ends a follow-up by it. */
   id?: string
   status: AssistantFollowUpStatus
-  /** When it checks next; null when none is scheduled or it has ended. */
+  /** When it checks next, or when one that happens once does; null when none is scheduled or it has ended. */
   nextCheck: string | null
+  /** It happens once at `nextCheck`: it comes back to its conversation (`do`) or posts its fixed text (`remind`). */
+  once?: 'do' | 'remind'
   /** Null where the row is not visible. */
   doneWhen: string | null
   /** Newest first, at most five; empty where the row is not visible. */

@@ -162,11 +162,7 @@ import { readTask, type TaskReadDeps } from './ops/read-task.js'
 import { askingToJoin, parkingOnJoin, type JoinAskDeps, type JoinParked } from './ops/join-ask.js'
 import { ASSISTANT_ITEM_ARG_SCHEMAS, ASSISTANT_ITEM_HANDLERS, type AssistantItemDeps } from './ops/assistant-items.js'
 import { GETTING_TO_KNOW_ARGS, gettingToKnow } from './ops/getting-to-know.js'
-import {
-  ASSISTANT_REMINDER_ARG_SCHEMAS,
-  ASSISTANT_REMINDER_HANDLERS,
-  type AssistantReminderDeps
-} from './ops/assistant-reminders.js'
+import { followUpWithReminders, type AssistantReminderDeps } from './ops/assistant-reminders.js'
 import {
   ASSISTANT_SUBSESSION_ARG_SCHEMAS,
   ASSISTANT_SUBSESSION_HANDLERS,
@@ -372,7 +368,6 @@ const HANDLERS: Map<string, ToolHandler<OpsDeps>> = new Map<string, ToolHandler<
   ['readTask', readTask],
   ...ASSISTANT_ITEM_HANDLERS,
   ['getToKnow', gettingToKnow],
-  ...ASSISTANT_REMINDER_HANDLERS,
   ...ASSISTANT_SUBSESSION_HANDLERS,
   ['requestCapability', requestCapability],
   ['withdrawCapabilityRequest', withdrawCapabilityRequest],
@@ -386,6 +381,9 @@ const HANDLERS: Map<string, ToolHandler<OpsDeps>> = new Map<string, ToolHandler<
   ['unshareArtifact', unshareArtifact],
   ['deleteArtifact', deleteArtifact]
 ])
+
+// A reminder is followUp's `remind` mode: a follow-up of its own shape, taken where the turn's replies land (assistant-mode.md §5.12).
+HANDLERS.set('followUp', followUpWithReminders(HANDLERS.get('followUp')!))
 
 /**
  * Every dispatchable tool's ARGUMENT schema, by name — the runtime contract each handler
@@ -450,7 +448,6 @@ export const TOOL_ARG_SCHEMAS: Map<string, ZodType> = new Map<string, ZodType>([
   ['readSkill', READ_SKILL_ARGS],
   ...ASSISTANT_ITEM_ARG_SCHEMAS,
   ['getToKnow', GETTING_TO_KNOW_ARGS],
-  ...ASSISTANT_REMINDER_ARG_SCHEMAS,
   ...ASSISTANT_SUBSESSION_ARG_SCHEMAS,
   ['requestCapability', REQUEST_CAPABILITY_ARGS],
   ['withdrawCapabilityRequest', WITHDRAW_CAPABILITY_REQUEST_ARGS],

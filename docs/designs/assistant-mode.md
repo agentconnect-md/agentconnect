@@ -556,7 +556,7 @@ still rides every turn — main conversations, delegated tasks, follow-up checks
 one line in the turn prelude, current at that turn: `Now: 2026-10-12 Mon 04:20 (Asia/Shanghai,
 UTC+08:00).` The runtime host's clock is never presented as the people's time. The line is
 context, not an instruction; no tool's parameters change, and instants the agent writes
-(`nextCheck`, `remind`) still carry their own offset.
+(`nextCheck`, `at`) still carry their own offset.
 
 ### 5.5 Permission rules
 
@@ -1080,32 +1080,47 @@ a schedule fires / a watched object's event (§5.14) / a follow-up's nextCheck i
   nothing counts as a failure, under the backoff below.
 - **Wake on time**: a follow-up's `nextCheck` falls due on the duty holder's once-a-minute check
   sweep.
-- **Three forms of self-scheduling in a conversation**: `remind` (deliver text at a time, no model
+- **Three forms of self-scheduling in a conversation**: a reminder (deliver text at a time, no model
   turn), a follow-up that comes back once (the conversation's own turn, §5.12) and a follow-up's
-  checks. `remind` and the come-back are every agent's, in assistant mode or not; a follow-up that is
-  watched with checks stays assistant mode's:
-  - `remind({ at, message })` keeps `message` verbatim for `at`, an ISO-8601 instant with an offset,
+  checks. All three are modes of `followUp` (§5.12). The reminder and the come-back are every
+  agent's, in assistant mode or not; a follow-up that is watched with checks stays assistant mode's:
+  - `followUp` with mode `remind` keeps `text` verbatim for `at`, an ISO-8601 instant with an offset,
     in the future and at most 366 days ahead; the text is non-empty and at most 40,000 characters.
-    `listReminders` and `cancelReminder` reach only the current conversation's pending reminders.
-    Only an agent in assistant mode is told, in `remind`'s description, to take a follow-up with a
-    next check instead for something to be checked on at a time; the descriptions are otherwise
-    the same.
+    It is kept as a follow-up row of the task store (§5.18 ⑤) that carries its text and its time, so
+    `listTasks`, `stopTask`, the work board and the console list and end it as they do any
+    follow-up. It has no tool and no table of its own.
   - It lands only where the setting session's replies land, that conversation and thread; there is
-    no target argument. It is refused in delegated tasks, follow-up checks and approved proposals, and in webchat, which has no
-    daemon-side post path without a turn. An external place sets and receives reminders like any
-    other (#2979, B4).
-  - The duty holder's reminder sweep, once a minute beside the check sweep, claims a due reminder atomically and posts it
-    through the executed-draft post path as the agent: no ACP, no turn. A claim cut short by a
-    restart or handover fails and is never posted again, so delivery is at most once. A platform
-    error is retried on later sweeps, three attempts in all, then fails with a warning; a send
-    that timed out or came back without a message id may or may not have posted, so it fails at
-    once. Each sweep first asks the store once which of its agents have a reminder due or a claim
+    no target argument. It is refused in delegated tasks, follow-up checks and approved proposals. In
+    a webchat conversation the daemon posts it itself, as the agent's own post there: recorded in the
+    conversation and shown live, with no platform connection. That conversation lives in this store,
+    where retention purges an idle session, so a webchat reminder is taken only as far ahead as the
+    conversation is kept once it goes quiet, less a day: the daemon's `sessions.retention` (90 days by
+    default, unbounded when `never`), or the organization's history window where the install reclaims
+    by organization (unbounded where the organization's is). A later time is refused when it is set.
+    Should the window shrink afterwards and the conversation lose its last session of the agent, the
+    reminder is ended unposted, since its post would be a row nobody can open. It is refused on a platform whose
+    connection the sweep cannot post through, where it would otherwise fail at its time and be
+    dropped unseen. The bot it posts through is resolved from its place, the same way when it is set
+    and when it is posted. An external place sets and receives reminders like any other (#2979, B4).
+  - The duty holder's reminder sweep, once a minute beside the check sweep, claims a due reminder's row atomically and posts it
+    through the executed-draft post path as the agent: no ACP, no turn. While a row is claimed a stop
+    does not end it. A claim cut short by a restart or handover ends the reminder, which is never
+    posted again, so delivery is at most once. A platform error is retried on later sweeps, three
+    attempts in all, then ends it with a warning; a send that timed out or came back without a
+    message id may or may not have posted, so it ends at once. A reminder that was posted ends as
+    done, any other as stopped, with why as its last observation. Each sweep first asks the store once which of its agents have a reminder due or a claim
     cut short, and works only on those, so an agent with nothing due costs no query of its own.
   - While the agent is paused nothing is delivered; afterwards a reminder less than 24 hours late
-    posts late and an older one expires. Switching assistant mode off or on changes nothing: a
-    pending reminder stays and posts at its time. An agent holds at most 100 pending reminders, a
-    fixed limit with no setting. Settled rows stay, like the other assistant tables' settled rows,
-    until the agent is removed.
+    posts late and an older one is ended unposted. Switching assistant mode off or on changes
+    nothing: a pending reminder stays and posts at its time. An agent holds at most 100 pending
+    reminders, a fixed limit with no setting, counted apart from the follow-ups that come back.
+  - It wakes no session, so it holds none open and outlives the session that set it. It is its
+    conversation's: every session of that conversation lists it and may end it, a background
+    session excepted, whichever session its row names as owner (its place's long session in force,
+    else the one that set it), which is what the console lists it under. No other place lists it.
+  - Store version 88 moved the pending reminders of the table that held them before into follow-up
+    rows of the sessions that set them, and dropped that table. A reminder whose setting session
+    was already gone gets an id minted for that session, so no row is left without an owner.
 - **Budget and backoff**: `dailyCheckBudget`; after a failure the next attempt backs off by
   `min(60, 2ⁿ)` minutes, and five consecutive failures stop that follow-up's checks, with one
   report, until it is messaged.
@@ -1318,6 +1333,19 @@ proposals.
     may be partly done.
   - It is listed with `listTasks` and ended with `stopTask` by the session that owns it, takes no
     `messageTask`, and keeps that session from being closed or swept as idle until it has come back.
+- **A reminder.** `followUp` mode `remind` sets one: fixed text the daemon posts at `at`, up to 366 days
+  ahead, with no model turn and no confirmation (§5.9). It is a follow-up like the other two: a row of
+  the task store, listed by `listTasks` as kind `reminder` with its time and text, ended by
+  `stopTask`, shown on the work board and in the console's task list, where Stop ends it. It takes
+  no `messageTask`. A coordinator sets one for the message it names.
+- **Who ends one.** The session that owns a follow-up ends it with `stopTask`, in any of the three
+  modes, and a person ends it from the console. A reminder is its conversation's, so any session
+  there ends it (§5.9). An Auto conversation is one conversation for this:
+  its coordinator ends the follow-ups its tasks took, and a task there lists and ends the ones its
+  coordinator holds, so whoever hears "stop that" can do it. A coordinator a root `!new` retired
+  ends nothing.
+  `listTasks` names every open follow-up a session may end, past its ordinary limit of 20 rows, so
+  none is left where it cannot be found.
 - **Read-only (a watched one).** Every round is a check: the read profile and layers of §5.9, on
   the agent's own host, marked degraded where §5.9 says so.
 - **Woken by time.** A round starts when the follow-up's next check falls due. It ends by
@@ -1448,8 +1476,6 @@ else, and nobody but its own conversation is told of it.
   exception to the session-recreated refusal;
 - §8.7: only approved proposals lack a `taskId`;
 - the `listTasks` kinds: delegated task, follow-up, approved proposal.
-
-`remind`'s pointer for assistant-mode agents says follow-up instead of item.
 
 **As shipped.** Choices the text above leaves open:
 
@@ -3921,6 +3947,9 @@ open with or without a next check, done, or stopped.
   `taskId` that `listTasks`, `messageTask`, `stopTask` and the board show, the key its check state and
   check log are kept under, the id a proposal of its check names, and the id the Control Plane
   mirrors what it watches under (§5.14). Nothing keeps a second id for a follow-up.
+- _A reminder._ A reminder is a watch row too, with its text and the time it is posted in place of a
+  check schedule (§5.9). Its id is its task key like any follow-up's: `listTasks`, `stopTask` and the
+  board show it, and `messageTask` refuses it, since it runs no check to hand a message to.
 - _Its sessions._ Its checks run in that one session, retained from check to check (§5.12), which the
   task holds as a work task holds its own session. So the task's own sessions, which `askerMayRead`
   judges for a line elsewhere (②) and `readTask` reads (④), are its check session.

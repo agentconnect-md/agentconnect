@@ -25,8 +25,13 @@ export function followUpOf(row: AssistantSubsessionDto): AssistantFollowUpDto | 
 }
 
 /** The label a follow-up row wears: a getting-to-know task reads its place once (assistant-mode.md §5.13). */
-export function followUpKindKey(followUp: AssistantFollowUpDto): 'kind' | 'gettingToKnow' {
-  return followUp.gettingToKnow ? 'gettingToKnow' : 'kind'
+export function followUpKindKey(followUp: AssistantFollowUpDto): 'kind' | 'gettingToKnow' | 'reminder' {
+  return followUp.gettingToKnow ? 'gettingToKnow' : followUp.once === 'remind' ? 'reminder' : 'kind'
+}
+
+/** The label of a follow-up's next time: its next check, when it comes back once, or when its reminder is posted. */
+export function followUpNextKey(followUp: AssistantFollowUpDto): 'nextCheck' | 'comesBack' | 'posts' {
+  return followUp.once === 'remind' ? 'posts' : followUp.once === 'do' ? 'comesBack' : 'nextCheck'
 }
 
 /** A follow-up runs only while it checks; any other task while it is open. */
@@ -159,7 +164,14 @@ export function useFollowUpStatusText(): (followUp: AssistantFollowUpDto) => str
   const format = useFormatter()
   return (followUp) =>
     followUp.status === 'waiting' && followUp.nextCheck
-      ? t('status.waitingNext', { time: format.dateTime(new Date(followUp.nextCheck), DATE_TIME) })
+      ? t(
+          followUp.once === 'remind'
+            ? 'status.waitingPosts'
+            : followUp.once === 'do'
+              ? 'status.waitingComesBack'
+              : 'status.waitingNext',
+          { time: format.dateTime(new Date(followUp.nextCheck), DATE_TIME) }
+        )
       : t(`status.${followUp.status}`)
 }
 

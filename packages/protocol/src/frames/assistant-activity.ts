@@ -115,8 +115,10 @@ export const AssistantActivityFollowUp = z.object({
   title: z.string().max(300),
   doneWhen: z.string().max(2_000).nullable(),
   status: AssistantActivityFollowUpStatus,
-  /** The next scheduled check; null when it waits until it is messaged, or has ended. */
+  /** The next scheduled check, or when one that happens once does; null when it waits until it is messaged, or has ended. */
   nextCheck: time.nullable(),
+  /** It happens once at `nextCheck` and runs no check: it comes back to its conversation (`do`) or posts its fixed text (`remind`). */
+  once: z.enum(['do', 'remind']).optional(),
   /** Newest first. */
   recentChecks: z.array(AssistantActivityCheck).max(ASSISTANT_ACTIVITY_CHECKS_MAX),
   /** A getting-to-know task of its place (assistant-mode.md §5.13), which ends after one check. */

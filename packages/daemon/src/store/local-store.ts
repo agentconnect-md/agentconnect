@@ -8,7 +8,6 @@ import { AHP_STATE_SCHEMA, AhpStateStore, type AhpCheckpointWrite } from './ahp-
 import { ASSISTANT_DRAFT_SCHEMA, AssistantDraftLedger } from './assistant-drafts.js'
 import { ASSISTANT_ITEM_SCHEMA, AssistantItemLedger } from './assistant-items.js'
 import { ASSISTANT_CHECK_SCHEMA, AssistantCheckLedger } from './assistant-checks.js'
-import { ASSISTANT_REMINDER_SCHEMA, AssistantReminderLedger } from './assistant-reminders.js'
 import { ASSISTANT_ONBOARDING_SCHEMA, AssistantOnboardingLedger } from './assistant-onboarding.js'
 import {
   ASSISTANT_SUBSESSION_SCHEMA,
@@ -21,7 +20,8 @@ import { CLOSE_TASK } from './closed-tasks.js'
 import {
   ASSISTANT_TASK_OBSERVATION_SCHEMA,
   AssistantWatchTasks,
-  WATCH_TASK_COLUMN_TYPES
+  WATCH_TASK_COLUMN_TYPES,
+  reminderTitle
 } from './assistant-watch-tasks.js'
 import { PLACE_TIME_ZONE_SCHEMA, PlaceTimeZones } from './place-time-zones.js'
 import { SLACK_CHANNEL_INFO_SCHEMA, SlackChannelInfos } from './slack-channel-infos.js'
@@ -1434,7 +1434,7 @@ export const SOURCE_CACHE_SCHEMA = `
       );
 `
 
-export const SCHEMA_VERSION = 87
+export const SCHEMA_VERSION = 88
 
 /**
  * Ordered in-place upgrades for a store created by an EARLIER daemon.
@@ -2251,8 +2251,73 @@ const SCHEMA_MIGRATIONS: ((db: StoreTx, store: { shared: boolean; postgres: bool
       WHERE mode = 'watch' AND takerSessionKey IS NULL AND parentSessionKey <> '' AND parentSessionId <> ''`)
   },
   // v87 records when a follow-up comes back to its conversation once (assistant-mode.md §5.12).
-  async (db, store) => await addColumn(db, store.postgres, 'assistant_subsession', 'comeBackAt', 'INTEGER')
+  async (db, store) => await addColumn(db, store.postgres, 'assistant_subsession', 'comeBackAt', 'INTEGER'),
+  // v88 keeps a reminder as a follow-up row that posts its text at its time (assistant-mode.md §5.9), the pending ones of the old table included.
+  async (db, store) => {
+    await addColumn(db, store.postgres, 'assistant_subsession', 'remindText', 'TEXT')
+    await addColumn(db, store.postgres, 'assistant_subsession', 'postAttempts', 'INTEGER NOT NULL DEFAULT 0')
+    await addColumn(db, store.postgres, 'assistant_subsession', 'postClaimedAt', 'INTEGER')
+    await migrateReminders(db, store.postgres)
+  }
 ]
+
+/** Pending reminders of the table that held them become follow-up rows of the session that set each, and the table goes. */
+async function migrateReminders(db: StoreTx, postgres: boolean): Promise<void> {
+  if (!(await tableExists(db, postgres, 'assistant_reminder'))) return
+  if (await tableExists(db, postgres, 'assistant_subsession')) {
+    const pending = (await db.query("SELECT * FROM assistant_reminder WHERE status = 'pending'", [])).rows as Record<
+      string,
+      unknown
+    >[]
+    for (const row of pending) {
+      const [agentId, platform, channel] = [String(row.agentId), String(row.platform), String(row.channel)]
+      const scope = String(row.transportScope ?? '')
+      const taker = sessionKey(platform, channel, String(row.thread), agentId, scope || null)
+      // The setting session's outward id, on its row or minted before it had one; a session already gone gets one minted, so no reminder is left without an owner to list it under.
+      const named = async (sql: string, params: unknown[]): Promise<string | undefined> =>
+        ((await db.query(sql, params)).rows[0] as { sessionId?: string | null } | undefined)?.sessionId ?? undefined
+      let sessionId =
+        (await named('SELECT sessionId FROM sessions WHERE key = ?', [taker])) ??
+        (await named('SELECT sessionId FROM session_outward_ids WHERE key = ?', [taker]))
+      if (sessionId === undefined) {
+        sessionId = randomUUID()
+        await db.query('INSERT INTO session_outward_ids (key, agentId, sessionId, mintedAt) VALUES (?, ?, ?, ?)', [
+          taker,
+          agentId,
+          sessionId,
+          Number(row.createdAt)
+        ])
+      }
+      const createdAt = Number(row.createdAt)
+      await db.query(
+        `INSERT INTO assistant_subsession
+           (agentId, childSessionKey, parentSessionId, parentSessionKey, state, createdAt, mode, replyThread, title,
+            changedAt, watchStatus, originPlatform, originChannel, originTransportScope, shared, observationVersion,
+            version, updatedAt, takerSessionKey, takerSessionId, comeBackAt, remindText)
+         VALUES (?, ?, ?, ?, 'done', ?, 'watch', ?, ?, ?, 'waiting', ?, ?, ?, 0, 0, 1, ?, ?, ?, ?, ?)`,
+        [
+          agentId,
+          sessionKey(platform, channel, checkCoordinate(String(row.id)), agentId, scope || null),
+          sessionId,
+          taker,
+          createdAt,
+          row.targetThread ?? null,
+          reminderTitle(String(row.message)),
+          createdAt,
+          platform,
+          channel,
+          scope,
+          createdAt,
+          taker,
+          sessionId,
+          Number(row.dueAt),
+          String(row.message)
+        ]
+      )
+    }
+  }
+  await db.exec('DROP TABLE assistant_reminder')
+}
 
 /** Tasks gain when they closed, the message they were opened for, what they opened and a getting-to-know task's marker; an ended watch task counts as closed when it last changed. */
 async function migrateRetainedTasks(db: StoreTx, postgres: boolean): Promise<void> {
@@ -3002,7 +3067,6 @@ export class LocalStore {
   /** Each follow-up's check state and check log (assistant-mode.md §5.12). */
   readonly assistantChecks: AssistantCheckLedger
   /** Reminders the daemon posts at their time with no model turn (assistant-mode.md §5.9). */
-  readonly assistantReminders: AssistantReminderLedger
   /** Each agent's onboarding conversation and organization research (assistant-mode.md §5.15). */
   readonly assistantOnboarding: AssistantOnboardingLedger
   /** The time zone last seen from a person in each place, for every agent (product-conventions.md "Local time"). */
@@ -3057,7 +3121,6 @@ export class LocalStore {
       query: (sql, params) => this.db.query(sql, params),
       transaction: (fn) => this.transaction(fn)
     })
-    this.assistantReminders = new AssistantReminderLedger({ query: (sql, params) => this.db.query(sql, params) })
     this.assistantOnboarding = new AssistantOnboardingLedger({ query: (sql, params) => this.db.query(sql, params) })
     this.placeTimeZones = new PlaceTimeZones({ query: (sql, params) => this.db.query(sql, params) })
     this.slackChannelInfos = new SlackChannelInfos({ query: (sql, params) => this.db.query(sql, params) })
@@ -3155,7 +3218,6 @@ export class LocalStore {
       ${ASSISTANT_DRAFT_SCHEMA}
       ${ASSISTANT_SUBSESSION_SCHEMA}
       ${ASSISTANT_CHECK_SCHEMA}
-      ${ASSISTANT_REMINDER_SCHEMA}
       ${ASSISTANT_ONBOARDING_SCHEMA}
       ${PLACE_TIME_ZONE_SCHEMA}
       ${SLACK_CHANNEL_INFO_SCHEMA}
@@ -3816,6 +3878,16 @@ export class LocalStore {
 
   async getSession(key: string): Promise<SessionRecord | undefined> {
     return (await this.db.prepare('SELECT * FROM sessions WHERE key = ?').get(key)) as SessionRecord | undefined
+  }
+
+  /** Whether the agent still has a session of its own in this conversation, background sessions aside. */
+  async hasConversationSession(agentId: string, platform: string, channel: string): Promise<boolean> {
+    const row = await this.db
+      .prepare(
+        "SELECT 1 AS found FROM sessions WHERE agentId = ? AND platform = ? AND channel = ? AND thread NOT LIKE 'subsession:%' LIMIT 1"
+      )
+      .get(agentId, platform, channel)
+    return row !== undefined
   }
 
   async bindSessionOriginReplyTarget(key: string, originSessionId: string, target: string): Promise<void> {

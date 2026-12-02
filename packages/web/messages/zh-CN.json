@@ -235,15 +235,20 @@
     "followUp": {
       "kind": "跟进",
       "gettingToKnow": "了解频道",
+      "reminder": "提醒",
       "status": {
         "waiting": "等待中",
         "waitingNext": "等待中 · 下次检查 {time}",
+        "waitingComesBack": "等待中 · {time} 回来处理",
+        "waitingPosts": "等待中 · {time} 发送",
         "checking": "检查中",
         "paused": "已暂停",
         "done": "已完成",
         "stopped": "已停止"
       },
       "nextCheck": "下次检查：{time}",
+      "comesBack": "回来处理：{time}",
+      "posts": "发送时间：{time}",
       "showChecks": "显示检查记录",
       "hideChecks": "隐藏检查记录",
       "noChecks": "还没有检查记录。",

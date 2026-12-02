@@ -218,7 +218,7 @@ Approved proposals stay a kind of their own.
 (b) also takes what the coordinator has no tool for. A task holds every tool the agent has, so a
 change to the agent's own setup (a scheduled task, access it lacks) opens a task, and the
 coordinator never answers that it lacks a tool. Work to do on a schedule is such a request even
-where the coordinator holds `remind`, which only posts fixed words once.
+where the coordinator can set a reminder, which only posts fixed words once.
 The reply is the coordinator's response, so on Slack it carries the attribution footer a turn's
 reply does, linking the coordinator's session.
 
@@ -452,8 +452,10 @@ The existing names stay, with `messageId` added (`SEND_MESSAGE_ACTIONS` in
   - `title` is required and shown in the console and in `listTasks`.
 - `messageTask {taskId, message?, messageId?}`: with `messageId`, hands that platform message to the
   task and attaches its thread (§6.4), or moves it into the task's own conversation (§6.8).
-- `stopTask {taskId}`: stops a task's current turn, either kind. The coordinator is not offered it
-  yet; `!stop` in a task's thread stops a threaded task (§8), and the console stops either kind.
+- `stopTask {taskId}`: stops a task's current turn, either kind, or ends a follow-up of the
+  conversation. The coordinator has it for the tasks it owns and the follow-ups of its conversation,
+  those its tasks took included. `!stop` in a task's thread stops a threaded task too (§8), and the
+  console stops either kind.
 - `replyToMessage {messageId, message}`: the coordinator's own reply, in the message's thread. The
   coordinator reads only an attachment's name, so the daemon refuses this for a channel message that
   has one; a task receives the file itself. A report is exempt, since no task can take one.
@@ -465,8 +467,10 @@ Only the coordinator delegates (decided 2026-10-30). No other session is offered
 `messageTask`, and the daemon refuses them there: Per thread, Single session, an ordinary webchat
 session, and a task of either kind. A conversation's own session among these, a threaded task
 included, still has `listTasks` and `stopTask` in their follow-up wording, for the follow-ups it
-owns ([assistant-mode.md](assistant-mode.md) §5.12). A coordinator does not take a follow-up that
-comes back to do work: it hands the message to a task, which takes it in its thread.
+owns ([assistant-mode.md](assistant-mode.md) §5.12). A task of an Auto conversation also lists and
+ends the follow-ups its coordinator holds there, since the conversation is one: whoever hears a
+request to stop one can. A coordinator does not take a follow-up that comes back to do work: it
+hands the message to a task, which takes it in its thread.
 
 - An assistant-mode place's session that is not a coordinator, such as a DM on a platform whose DMs
   never run Auto or a webchat conversation, keeps `messageTask`, `listTasks` and `stopTask` for what
@@ -523,11 +527,14 @@ now and the summary's first sentence states the current status.
     carries its message id and, where the batch may read it, the task the message was handed to.
   - `postMessage` and `callAgent` run as they do in any session. `callAgent` always asks for an
     answer, which comes back as a report.
-  - The place tools are those its place's long session is offered: `followUp`, `getToKnow`, `propose`,
-    `remind`, `listReminders` and `cancelReminder`.
-  - A batch can hold several people's messages and reports, so `followUp`, `getToKnow` and `remind`,
-    which act for the person who asked, name that person's message by `messageId`. They act for its
-    sender and answer in its thread; a report or an unknown id is refused.
+  - The place tools are those its place's long session is offered: `followUp`, `getToKnow`,
+    `propose` and `stopTask`. Of `followUp`'s modes it takes `remind` and, in assistant mode,
+    `watch`; `do` belongs to a task. Its `listTasks` names its conversation's follow-ups, a
+    reminder among them, and `stopTask` ends any of them or stops one of its tasks.
+  - A batch can hold several people's messages and reports, so `followUp`, `getToKnow` and
+    `stopTask`, which act for the person who asked, name that person's message by `messageId`. They act for its
+    sender and answer in its thread; a report or an unknown id is refused. So a turn that holds only
+    reports has no message to name, and the coordinator takes, starts or stops nothing in it.
 - A read-only runtime mode and no workspace (an empty directory). Anything that needs work becomes a
   task.
   - Where that mode is a plan mode, the tools that end a plan wait for an approver nobody is, so the
@@ -1138,7 +1145,7 @@ equals the manifest's: if the two ever differed, every message would sit "in a t
   act on the coordinator, as at a channel's root (§8). Before the conversation has a coordinator they
   find nothing: under `auto` and Single session the root key names no session of its own, so a command
   never reaches the session from before the switch. Their replies send nobody to a thread: `!stop`
-  says a task cannot be stopped from the chat and its console page's Stop can, `!new` says tasks keep
+  says the command does not stop a task, and that the coordinator or its console page's Stop can, `!new` says tasks keep
   working and the room's messages still reach them, and under Per thread the room's one session is
   "this conversation".
 - **Rows from before this.** A daemon could record the room's session as a task holding the root key,
@@ -1156,8 +1163,9 @@ equals the manifest's: if the two ever differed, every message would sit "in a t
   the coordinator's turn and the task's turn it hands the message to must both fit that message's
   passive-reply window and its reply budget (four replies, `QQGroupReplyLimit`). This is unverified
   against a live group.
-- **No stop from the chat.** A task has no thread to type `!stop` in, and `!stop` at the root stops
-  only the coordinator's turn. A task is stopped from its console page.
+- **No stop command for a task.** A task has no thread to type `!stop` in, and `!stop` at the root stops
+  only the coordinator's turn. A task is stopped by asking the coordinator, which has `stopTask`, or
+  from its console page.
 - **QQ's other out-of-turn posts.** Only the coordinator's direct reply to a message has a route on
   QQ (above). Everything else the coordinator or a task posts outside a turn's reply has none,
   including the coordinator's answer to a report, which names no message to reply to; assistant mode

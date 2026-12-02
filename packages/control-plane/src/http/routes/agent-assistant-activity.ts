@@ -106,8 +106,10 @@ const FollowUpDto = z.object({
   id: z.string().optional(),
   /** `paused` stopped after five failed checks in a row, until it is messaged. */
   status: AssistantActivityFollowUpStatus,
-  /** The next scheduled check; null when it waits until it is messaged, or has ended. */
+  /** The next scheduled check, or when one that happens once does; null when it waits until it is messaged, or has ended. */
   nextCheck: z.string().nullable(),
+  /** It happens once at `nextCheck` and runs no check: it comes back to its conversation (`do`) or posts its fixed text (`remind`). */
+  once: z.enum(['do', 'remind']).optional(),
   doneWhen: z.string().nullable(),
   /** Its newest finished checks, newest first: when, what it saw, whether its report reached the conversation, and what started it. */
   recentChecks: z.array(AssistantActivityCheck),
@@ -539,6 +541,7 @@ export function agentAssistantActivityRoutes(deps: HttpDeps) {
                 ...(visible && followUp.id ? { id: followUp.id } : {}),
                 status: followUp.status,
                 nextCheck: followUp.nextCheck,
+                ...(followUp.once ? { once: followUp.once } : {}),
                 doneWhen: visible ? followUp.doneWhen : null,
                 recentChecks: visible ? followUp.recentChecks : [],
                 ...(followUp.gettingToKnow ? { gettingToKnow: true } : {}),
