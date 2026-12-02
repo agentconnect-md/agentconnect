@@ -37,8 +37,8 @@ export interface AssistantRemindersHost {
   mayDeliver(agentId: string): boolean
   draining(): boolean
   reminders: ReminderRows
-  /** The agent is enabled in the reminder's conversation (conversation gating). */
-  placeEnabled(reminder: WatchTaskOverview): boolean
+  /** Why this reminder can no longer be posted where it was set, or undefined while it can: the agent is switched off there, or the conversation is gone. */
+  unpostable(reminder: WatchTaskOverview): Promise<string | undefined>
   /** Post the text as the agent, the way an approved draft posts; the message id, or undefined when none came back. Throws on a platform error. */
   post(reminder: WatchTaskOverview): Promise<string | undefined>
 }
@@ -108,7 +108,8 @@ export class AssistantReminders {
       await this.drop(reminder, failure)
       log.warn(`reminder ${taskKey} of agent ${agentId} failed: ${failure}`)
     }
-    if (!this.host.placeEnabled(reminder)) return await fail('the agent is no longer enabled in that conversation')
+    const gone = await this.host.unpostable(reminder)
+    if (gone !== undefined) return await fail(gone)
     try {
       const messageId = await this.host.post(reminder)
       // Some platforms swallow a failed send and return no id: unconfirmed, so never posted and never retried.

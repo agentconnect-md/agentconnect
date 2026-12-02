@@ -556,7 +556,7 @@ still rides every turn — main conversations, delegated tasks, follow-up checks
 one line in the turn prelude, current at that turn: `Now: 2026-10-12 Mon 04:20 (Asia/Shanghai,
 UTC+08:00).` The runtime host's clock is never presented as the people's time. The line is
 context, not an instruction; no tool's parameters change, and instants the agent writes
-(`nextCheck`, `remind`) still carry their own offset.
+(`nextCheck`, `at`) still carry their own offset.
 
 ### 5.5 Permission rules
 
@@ -1092,9 +1092,11 @@ a schedule fires / a watched object's event (§5.14) / a follow-up's nextCheck i
   - It lands only where the setting session's replies land, that conversation and thread; there is
     no target argument. It is refused in delegated tasks, follow-up checks and approved proposals. In
     a webchat conversation the daemon posts it itself, as the agent's own post there: recorded in the
-    conversation and shown live, with no platform connection. It is refused on a platform whose
+    conversation and shown live, with no platform connection. Once that conversation has no session of
+    the agent left, the reminder is ended unposted, since its post would be a row nobody can open. It is refused on a platform whose
     connection the sweep cannot post through, where it would otherwise fail at its time and be
-    dropped unseen. An external place sets and receives reminders like any other (#2979, B4).
+    dropped unseen. The bot it posts through is resolved from its place, the same way when it is set
+    and when it is posted. An external place sets and receives reminders like any other (#2979, B4).
   - The duty holder's reminder sweep, once a minute beside the check sweep, claims a due reminder's row atomically and posts it
     through the executed-draft post path as the agent: no ACP, no turn. While a row is claimed a stop
     does not end it. A claim cut short by a restart or handover ends the reminder, which is never

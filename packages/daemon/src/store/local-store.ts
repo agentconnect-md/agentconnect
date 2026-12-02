@@ -3880,6 +3880,16 @@ export class LocalStore {
     return (await this.db.prepare('SELECT * FROM sessions WHERE key = ?').get(key)) as SessionRecord | undefined
   }
 
+  /** Whether the agent still has a session of its own in this conversation, background sessions aside. */
+  async hasConversationSession(agentId: string, platform: string, channel: string): Promise<boolean> {
+    const row = await this.db
+      .prepare(
+        "SELECT 1 AS found FROM sessions WHERE agentId = ? AND platform = ? AND channel = ? AND thread NOT LIKE 'subsession:%' LIMIT 1"
+      )
+      .get(agentId, platform, channel)
+    return row !== undefined
+  }
+
   async bindSessionOriginReplyTarget(key: string, originSessionId: string, target: string): Promise<void> {
     await this.db
       .prepare(

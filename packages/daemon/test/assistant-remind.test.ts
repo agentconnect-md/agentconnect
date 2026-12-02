@@ -282,7 +282,9 @@ async function delivery(options: { enabled?: boolean } = {}) {
     mayDeliver: vi.fn((_agentId: string) => true),
     draining: () => false,
     reminders: s.assistantWatchTasks,
-    placeEnabled: vi.fn(() => options.enabled !== false),
+    unpostable: vi.fn(async () =>
+      options.enabled === false ? 'the agent is no longer enabled in that conversation' : undefined
+    ),
     post: vi.fn(async (_reminder: WatchTaskOverview): Promise<string | undefined> => 'ts-posted')
   } satisfies AssistantRemindersHost
   return {
@@ -464,7 +466,7 @@ async function counted(agentIds: string[]) {
     mayDeliver: vi.fn((_agentId: string) => true),
     draining: () => false,
     reminders: rows,
-    placeEnabled: vi.fn(() => true),
+    unpostable: vi.fn(async () => undefined),
     post: vi.fn(async (_reminder: WatchTaskOverview): Promise<string | undefined> => 'ts-posted')
   } satisfies AssistantRemindersHost
   return { rows, statements, host, reminders: new AssistantReminders(host), at: (ms: number) => (now = ms) }
@@ -903,6 +905,46 @@ describe('the daemon delivers reminders', () => {
     }
   })
 
+  it('stays listed and cancellable in its conversation after the session that set it is deleted and made again', async () => {
+    const h = await bootDaemon({ assistantMode: false })
+    try {
+      const key = sessionKey('slack', 'C1', h.ctx.thread, BOT, h.ctx.transportScope)
+      const kept = await h.remind(Date.now() + HOUR)
+      const cancelled = await h.remind(Date.now() + 2 * HOUR)
+      expect(await h.d.store.deleteSession(key)).toBe(true)
+      const ids = async (): Promise<unknown[]> =>
+        ((await executeTool(h.ctx, 'listTasks', {}, h.deps)) as { tasks: { taskId: string }[] }).tasks
+      // With no session at all on its key, and then with a new one under a new id, both are still listed there.
+      expect(await ids()).toHaveLength(2)
+      await h.d.store.upsertSession({
+        key,
+        agentId: BOT,
+        platform: 'slack',
+        channel: 'C1',
+        thread: h.ctx.thread,
+        transportScope: h.ctx.transportScope,
+        acpSessionId: 'acp-again',
+        sessionId: 'sid-again',
+        state: 'idle',
+        lastDeliveredTs: null,
+        updatedAt: Date.now()
+      })
+      expect(await ids()).toHaveLength(2)
+      expect(await executeTool(h.ctx, 'stopTask', { taskId: cancelled.id }, h.deps)).toMatchObject({
+        result: 'stopped'
+      })
+      expect(await ids()).toHaveLength(1)
+      // The one left still posts at its time.
+      h.later(90 * MINUTE)
+      await h.d.reminders.sweep()
+      expect(h.conn.postMessage).toHaveBeenCalledTimes(1)
+      expect((await h.get(kept.id)).status).toBe('done')
+      expect((await h.get(cancelled.id)).status).toBe('dropped')
+    } finally {
+      await h.close()
+    }
+  })
+
   it('refuses beyond the agent’s pending limit, and where the daemon has no connection to post through', async () => {
     const h = await bootDaemon()
     try {
@@ -991,6 +1033,21 @@ describe('the daemon delivers reminders', () => {
       })
       expect(h.conn.postMessage).not.toHaveBeenCalled()
       expect(await h.get(set.taskId)).toMatchObject({ status: 'done', summary: 'Posted at its time.' })
+      // Once the conversation has no session left, a post would be a row nobody can open: it is dropped, not posted.
+      const later = (await executeTool(
+        ctx as SessionContext,
+        'followUp',
+        reminder(Date.now() + 5 * MINUTE, 'Second call.'),
+        h.deps
+      )) as { taskId: string }
+      expect(await h.d.store.deleteSession(key)).toBe(true)
+      h.later(10 * MINUTE)
+      await h.d.reminders.sweep()
+      expect(sendWebchatPost).toHaveBeenCalledTimes(1)
+      expect(await h.get(later.taskId)).toMatchObject({
+        status: 'dropped',
+        summary: expect.stringContaining('no session left to show it in')
+      })
     } finally {
       h.d.relays = relays
       await h.close()

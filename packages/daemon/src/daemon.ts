@@ -13487,7 +13487,7 @@ export class Daemon {
   /** Whether this conversation may take a reminder (§5.9): one the sweep can post into, within the agent's pending limit. */
   private async admitReminder(ctx: SessionContext): Promise<void> {
     // Refused here, as a come-back is, where the sweep's post would only fail and drop it unseen; a webchat conversation is posted into by the daemon itself.
-    if (ctx.platform !== 'webchat' && !(ctx.integrationId && this.connForIntegration(ctx.integrationId)))
+    if (ctx.platform !== 'webchat' && !this.reminderConnection(ctx.agentId, placeOfSession(ctx)))
       throw new Error(
         'followUp: a reminder cannot be posted in this kind of conversation yet. Tell the person. No reminder was set.'
       )
@@ -13740,13 +13740,18 @@ export class Daemon {
       mayDeliver: (agentId) => this.servesAgent(agentId) && !this.paused(agentId) && !this.drainingAgents.has(agentId),
       draining: () => this.draining,
       reminders: this.store.assistantWatchTasks,
-      placeEnabled: (reminder) => {
+      unpostable: async (reminder) => {
         const { agentId, origin } = reminder
-        // A webchat conversation has no integration to switch the agent off in.
-        if (origin.platform === 'webchat') return this.agents.has(agentId)
+        if (origin.platform === 'webchat') {
+          // A webchat conversation lives in this store: once no session of it is left, a post would be a row nobody can open.
+          const open = await this.store.hasConversationSession(agentId, origin.platform, origin.channel)
+          return open ? undefined : 'its webchat conversation has no session left to show it in'
+        }
         const integrationId = this.integrationIdForTransportScope(agentId, origin.platform, origin.transportScope)
         const int = this.agents.get(agentId)?.integrations.find((i) => i.id === integrationId)
         return int !== undefined && conversationAdmitted(integrationRouting(int), origin.channel)
+          ? undefined
+          : 'the agent is no longer enabled in that conversation'
       },
       post: (reminder) => this.postReminder(reminder)
     })
@@ -13770,6 +13775,16 @@ export class Daemon {
     }
   }
 
+  /** The bot and connection a reminder of this place posts through, resolved one way when it is set and when it is posted. */
+  private reminderConnection(
+    agentId: string,
+    place: AssistantPlace
+  ): { gw: ReplyConnection; integrationId: string } | undefined {
+    const integrationId = this.integrationIdForTransportScope(agentId, place.platform, place.transportScope)
+    const gw = integrationId ? this.connForIntegration(integrationId) : undefined
+    return gw && integrationId ? { gw, integrationId } : undefined
+  }
+
   /** A due reminder, posted as the agent the way an approved draft is: no turn, and its bookkeeping never re-posts. */
   private async postReminder(reminder: WatchTaskOverview): Promise<string | undefined> {
     const agent = this.agents.get(reminder.agentId)
@@ -13786,9 +13801,9 @@ export class Daemon {
       )
       return await this.postWebchatAgentMessage(reminder.agentId, at, text)
     }
-    const integrationId = this.integrationIdForTransportScope(reminder.agentId, place.platform, place.transportScope)
-    const gw = integrationId ? this.connForIntegration(integrationId) : undefined
-    if (!gw || !integrationId) throw new Error('the conversation cannot be reached right now')
+    const reached = this.reminderConnection(reminder.agentId, place)
+    if (!reached) throw new Error('the conversation cannot be reached right now')
+    const { gw, integrationId } = reached
     const target = { channel: place.channel, thread: reminder.replyThread }
     const name = agent.displayName?.trim() || agent.name
     const identity = { id: agent.id, name, ...(agent.iconUrl ? { iconUrl: agent.iconUrl } : {}) }
