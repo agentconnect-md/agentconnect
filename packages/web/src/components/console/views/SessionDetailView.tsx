@@ -341,8 +341,12 @@ const TAIL_FALLBACK_MS = 15_000
 // the draft lives outside the playground context (usePgDraft subscription), and
 // SessionDetailView rebuilds the whole transcript on every render — routing
 // keystrokes through it made typing lag on long sessions.
+
+// A webchat thread's root is a post id; a coordinate (`append:…`, `subsession:…`) never is.
+const WEBCHAT_ROOT_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 function ComposerTextarea({
   sessionId,
+  suggestionThread,
   placeholder,
   onSend,
   onAttachFiles,
@@ -358,6 +362,8 @@ function ComposerTextarea({
   loadedRows
 }: {
   sessionId: string
+  /** The thread whose predicted prompt this composer shows: a coordinator's task's on its own page, else none. */
+  suggestionThread?: string
   placeholder: string
   onSend: () => void
   onAttachFiles?: (files: File[]) => void
@@ -388,7 +394,7 @@ function ComposerTextarea({
   // A full-page round trip (a hosted checkout) empties memory, so the draft is restored from this tab's storage once per session.
   usePersistedDraft(sessionId, draft, (text) => setPgInput(sessionId, text))
   // A phone has no Tab to take the runtime's predicted prompt, so it keeps the plain placeholder.
-  const suggestion = useIsMobile() ? undefined : getPgSuggestion(sessionId)
+  const suggestion = useIsMobile() ? undefined : getPgSuggestion(sessionId, suggestionThread)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const recall = useComposerHistory({
     history,
@@ -2371,7 +2377,8 @@ export default function SessionDetailView() {
     // A task's page continues its own session, so it never dials the conversation its coordinator answers on.
     if (!pageKindKnown || taskOwnPage) return
     if (!session.channelId || !session.agentId) return
-    pgAttach(sid, session.agentId, session.channelId)
+    // The page's own stream answers at the root; a task's in a thread streams to that thread's lane.
+    pgAttach(sid, session.agentId, session.channelId, null)
   }, [
     sid,
     session?.platform,
@@ -2821,6 +2828,10 @@ export default function SessionDetailView() {
   const continuationAttachments = composerDetail?.continuationAttachments ?? null
   const attachmentsEnabled = !isContinuable || taskOwnPage || continuationAttachments !== null
   const filesEnabled = !isContinuable || taskOwnPage || continuationAttachments === 'images_and_files'
+  // A coordinator's task predicts in the thread it holds, so its own page shows that thread's prediction.
+  const detailThread = currentSessionDetail?.thread
+  const taskSuggestionThread =
+    taskOwnPage && detailThread && WEBCHAT_ROOT_ID.test(detailThread) ? detailThread : undefined
   // A message waiting to go out in a thread is that thread's, not the composer's.
   const pgQueue = getPgQueue(session.id).filter((queued) => !queued.thread)
   // Keep the historical scope after purge or workspace replacement so an unavailable checkout never falls back to primary.
@@ -4740,6 +4751,7 @@ export default function SessionDetailView() {
                 )}
                 <ComposerTextarea
                   sessionId={session.id}
+                  {...(taskSuggestionThread ? { suggestionThread: taskSuggestionThread } : {})}
                   placeholder={
                     (session.participants?.length ?? 0) > 1 && !pickRecipient
                       ? 'Message everyone…'

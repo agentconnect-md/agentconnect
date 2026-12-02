@@ -152,14 +152,6 @@ export function createPlaygroundSelector(
         if (sent !== false) unsent.delete(id)
         return sent
       }
-    if (property === 'pgThreadLane')
-      return (requested: string, root: string) => {
-        const { adapter, id } = owner(requested, false, false)
-        const lane = adapter.pgThreadLane(id, root)
-        // A lane is its conversation's, so it stays on the adapter that conversation lives on.
-        pins.set(lane, adapter === adapters.ahp ? 'ahp' : 'legacy')
-        return lane
-      }
     if (property === 'subscribePgDraft')
       return (listener: () => void) => {
         const offLegacy = adapters.legacy.subscribePgDraft(listener),

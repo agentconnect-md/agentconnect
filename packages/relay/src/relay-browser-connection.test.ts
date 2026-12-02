@@ -1,5 +1,11 @@
 import { describe, it, expect, vi } from 'vitest'
-import type { RdAck, RdMsgWebchat, WebchatRemoteMcpEntitlement } from '@agentconnect.md/protocol'
+import {
+  RD_WEBCHAT_THREAD_SCOPE_V1,
+  RD_WEBCHAT_ATTACH_V1,
+  type RdAck,
+  type RdMsgWebchat,
+  type WebchatRemoteMcpEntitlement
+} from '@agentconnect.md/protocol'
 import { WireError, type ServerTransport } from '@agentconnect.md/connection'
 import { RelayBrowserConnection, parseBrowserFrame } from './relay-browser-connection.js'
 import type { RelayDaemonConnection } from './relay-daemon-connection.js'
@@ -7,6 +13,7 @@ import type { Logger } from './log.js'
 
 const CHAT = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
 const AGENT = '11111111-1111-4111-8111-111111111111'
+const THREAD = '5d4c3b2a-1f0e-4d9c-8b7a-6f5e4d3c2b1a'
 const DAEMON = '99999999-9999-4999-8999-999999999999'
 const USER = 'ada@example.com'
 const PICTURE = 'https://cdn.example.test/avatars/user-1.png'
@@ -58,7 +65,8 @@ function build(
       callerRole?: 'editor' | 'owner' | 'participant'
     }>
     targetSessionId?: string
-    supports?: boolean
+    /** Every feature, none, or exactly these. */
+    supports?: boolean | readonly string[]
   } = {}
 ) {
   const sent: RdMsgWebchat[] = []
@@ -69,7 +77,11 @@ function build(
   const daemon =
     'daemon' in over
       ? over.daemon
-      : ({ sendMsg, supports: () => over.supports !== false } as unknown as RelayDaemonConnection)
+      : ({
+          sendMsg,
+          supports: (feature: string) =>
+            Array.isArray(over.supports) ? over.supports.includes(feature) : over.supports !== false
+        } as unknown as RelayDaemonConnection)
   const register = vi.fn()
   const unregister = vi.fn()
   const transport = new FakeBrowserTransport()
@@ -240,6 +252,15 @@ describe('parseBrowserFrame', () => {
       op: { op: 'attach', agentId: AGENT }
     })
     expect(parseBrowserFrame({ type: 'attach', agentId: 'not-a-uuid' }, USER)).toBeNull()
+    expect(parseBrowserFrame({ type: 'attach', agentId: AGENT, thread: null }, USER)).toEqual({
+      op: { op: 'attach', agentId: AGENT, thread: null }
+    })
+    expect(parseBrowserFrame({ type: 'attach', thread: THREAD.toUpperCase() }, USER)).toEqual({
+      op: { op: 'attach', thread: THREAD }
+    })
+    expect(parseBrowserFrame({ type: 'attach', thread: 'not-a-root' }, USER)).toBeNull()
+    expect(parseBrowserFrame({ type: 'cancel', thread: null }, USER)).toEqual({ op: { op: 'cancel', thread: null } })
+    expect(parseBrowserFrame({ type: 'cancel', thread: 'not-a-root' }, USER)).toBeNull()
   })
   it('maps the elicitation answer, Dismiss included, and rejects a malformed one', () => {
     expect(parseBrowserFrame({ type: 'elicitation_choice', requestId: 'elicit-1', value: 'yes' }, USER)).toEqual({
@@ -818,6 +839,47 @@ describe('RelayBrowserConnection', () => {
       type: 'attached',
       ack: { accepted: false, agentId: AGENT, reason: 'unsupported' }
     })
+  })
+
+  it('forwards a thread-scoped attach probe to a daemon that scopes it', async () => {
+    const { transport, sent } = build({ supports: [RD_WEBCHAT_ATTACH_V1, RD_WEBCHAT_THREAD_SCOPE_V1] })
+    transport.feed({ type: 'attach', agentId: AGENT, thread: THREAD })
+    transport.feed({ type: 'attach', agentId: AGENT, thread: null })
+    await tick()
+    expect(sent.map((m) => m.payload)).toEqual([
+      { op: 'attach', agentId: AGENT, thread: THREAD },
+      { op: 'attach', agentId: AGENT, thread: null }
+    ])
+  })
+
+  it('asks an older daemon for the root’s stream unscoped, and refuses it a thread’s', async () => {
+    const { transport, sent } = build({ supports: [RD_WEBCHAT_ATTACH_V1] })
+    transport.feed({ type: 'attach', agentId: AGENT, thread: null })
+    await tick()
+    expect(sent.map((m) => m.payload)).toEqual([{ op: 'attach', agentId: AGENT }])
+    transport.feed({ type: 'attach', agentId: AGENT, thread: THREAD })
+    await tick()
+    expect(sent).toHaveLength(1)
+    expect(transport.last('attached')).toEqual({
+      type: 'attached',
+      ack: { accepted: false, agentId: AGENT, reason: 'unsupported' }
+    })
+  })
+
+  it('cancels only the scoped turn on a daemon that scopes it, and the whole conversation’s on an older one', async () => {
+    const scoped = build({ supports: [RD_WEBCHAT_ATTACH_V1, RD_WEBCHAT_THREAD_SCOPE_V1] })
+    scoped.transport.feed({ type: 'cancel', agentId: AGENT, thread: null })
+    await tick()
+    expect(scoped.sent.map((m) => m.payload)).toEqual([{ op: 'cancel', agentId: AGENT, thread: null }])
+    const older = build({ supports: [RD_WEBCHAT_ATTACH_V1] })
+    older.transport.feed({ type: 'cancel', agentId: AGENT, thread: null })
+    // A Stop that stops too much beats one that silently does nothing.
+    older.transport.feed({ type: 'cancel', agentId: AGENT, thread: THREAD })
+    await tick()
+    expect(older.sent.map((m) => m.payload)).toEqual([
+      { op: 'cancel', agentId: AGENT },
+      { op: 'cancel', agentId: AGENT }
+    ])
   })
 
   it('answers the attach probe with a quiet per-agent refusal when the daemon is offline', async () => {

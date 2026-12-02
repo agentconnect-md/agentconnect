@@ -31,6 +31,7 @@ const wire = vi.hoisted(() => ({
 }))
 const spies = vi.hoisted(() => ({
   pgAttach: vi.fn(),
+  getPgSuggestion: vi.fn((..._args: unknown[]): string | undefined => undefined),
   pgCancel: vi.fn(),
   pgSend: vi.fn(() => true),
   markSessionTarget: vi.fn(),
@@ -149,7 +150,7 @@ vi.mock('@/components/console/Shell', () => ({
 // One frozen object: the transcript effect keys on `reconcileLiveSteps` by identity.
 vi.mock('@/components/console/PlaygroundProvider', () => {
   const playground = {
-    getPgSuggestion: () => undefined,
+    getPgSuggestion: spies.getPgSuggestion,
     getPgSession: () => undefined,
     getLiveSteps: () => [],
     getBusyLaneAgentIds: () => [],
@@ -360,6 +361,7 @@ beforeEach(() => {
   wire.activity = {}
   daemonFeatures.length = 0
   spies.pgAttach.mockClear()
+  spies.getPgSuggestion.mockClear()
   spies.pgCancel.mockClear()
   spies.pgSend.mockClear()
   spies.markSessionTarget.mockClear()
@@ -475,7 +477,7 @@ describe.each([
 
     expect(composer()).not.toBeNull()
     expect(button('Stop response')).not.toBeNull()
-    expect(spies.pgAttach).toHaveBeenCalledWith('session-1', 'agent-1', 'conv-1')
+    expect(spies.pgAttach).toHaveBeenCalledWith('session-1', 'agent-1', 'conv-1', null)
   })
 
   it('probes the webchat socket again when the session reports activity', async () => {
@@ -485,7 +487,7 @@ describe.each([
     wire.activity = { 'session-1': 1 }
     await open(WEBCHAT)
 
-    expect(spies.pgAttach).toHaveBeenCalledWith('session-1', 'agent-1', 'conv-1')
+    expect(spies.pgAttach).toHaveBeenCalledWith('session-1', 'agent-1', 'conv-1', null)
   })
 
   it('keeps a channel session’s continuation composer', async () => {
@@ -709,6 +711,11 @@ describe.each([
     expect([sessionId, agentId, conversationId]).toEqual(['session-1', 'agent-1', undefined])
   })
 
+  it('shows the prediction its own turns made in its thread, not its coordinator’s', async () => {
+    await open(WEBCHAT_THREAD_TASK, { listed, parent: COORDINATOR, threadedTask: true, taskContinues: true })
+    expect(spies.getPgSuggestion).toHaveBeenLastCalledWith('session-1', '6f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4b')
+  })
+
   it('offers no composer and dials nothing where the server does not let this caller continue it', async () => {
     await open(WEBCHAT_THREAD_TASK, { listed, parent: COORDINATOR, threadedTask: true })
 
@@ -722,8 +729,10 @@ describe.each([
 describe('a webchat conversation’s own page', () => {
   it('still sends on its conversation’s socket, with no session target', async () => {
     await open(WEBCHAT)
+    // Its composer shows the conversation's own prediction, never a task's.
+    expect(spies.getPgSuggestion).toHaveBeenLastCalledWith('session-1', undefined)
 
-    expect(spies.pgAttach).toHaveBeenCalledWith('session-1', 'agent-1', 'conv-1')
+    expect(spies.pgAttach).toHaveBeenCalledWith('session-1', 'agent-1', 'conv-1', null)
     await act(async () => button('Send message')?.click())
     expect(spies.markSessionTarget).not.toHaveBeenCalled()
     expect(spies.pgSend).toHaveBeenCalledTimes(1)

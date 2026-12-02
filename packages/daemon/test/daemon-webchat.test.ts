@@ -2308,6 +2308,38 @@ describe('Daemon handleRelayMsg (rd/msg op dispatch — the relay data plane)', 
     await daemon.stop()
   })
 
+  it('attach scoped to a thread names only a stream answering there, and scoped to the root only one with no thread', async () => {
+    const { factory } = streamingHost([])
+    const daemon = new Daemon({ root: scaffold(), hostFactory: factory })
+    await daemon.start()
+    const root = '66666666-6666-4666-8666-666666666666'
+    const atRoot = '77777777-7777-4777-8777-777777777777'
+    const inThread = '88888888-8888-4888-8888-888888888888'
+    const open = (turnId: string, thread?: string) => {
+      const stream = (daemon as any).webchatTransport.createWebchatTurnStream(AGENT_ID, CONV, turnId, {
+        output: () => {},
+        done: () => {}
+      })
+      if (thread) stream.thread = thread
+    }
+    open(atRoot)
+    // A task answering in a thread admitted after the coordinator's turn: unscoped, the newest wins.
+    open(inThread, root)
+    const probe = async (op: Record<string, unknown>) =>
+      await (daemon as any).handleRelayMsg(
+        rd({ op: 'attach', ...op }, { msgId: `attach-${String(op.thread)}` }),
+        () => {}
+      )
+    expect(await probe({})).toMatchObject({ accepted: true, turnId: inThread })
+    expect(await probe({ thread: null })).toMatchObject({ accepted: true, turnId: atRoot })
+    expect(await probe({ thread: root })).toMatchObject({ accepted: true, turnId: inThread })
+    expect(await probe({ thread: '99999999-9999-4999-8999-999999999999' })).toMatchObject({
+      accepted: false,
+      reason: 'stream_not_found'
+    })
+    await daemon.stop()
+  })
+
   it('delivers an inline webchat image and retains it for transcript replay', async () => {
     const { factory, host } = streamingHost([text('I can see it')])
     ;(host as any).promptSupports = (kind: string) => kind === 'image'
@@ -2657,10 +2689,12 @@ describe('Daemon handleRelayMsg (rd/msg op dispatch — the relay data plane)', 
       msgId: 'm-close',
       accepted: true
     })
-    // Cancel is agent-scoped now: the relay addresses each participant daemon
-    // with its own agent, so the frame's agentId rides along.
-    expect(cancel).toHaveBeenCalledWith(CONV, AGENT_ID)
+    // The relay addresses each participant daemon with its own agent, so the frame's agentId rides along.
+    expect(cancel).toHaveBeenCalledWith(CONV, AGENT_ID, undefined)
     expect(close).toHaveBeenCalledWith(CONV)
+    // A page that probes the root stops only the root's turn.
+    await (daemon as any).handleRelayMsg(rd({ op: 'cancel', thread: null }, { msgId: 'm-root' }), () => {})
+    expect(cancel).toHaveBeenLastCalledWith(CONV, AGENT_ID, null)
     await daemon.stop()
   })
 

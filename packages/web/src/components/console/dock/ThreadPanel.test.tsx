@@ -10,6 +10,7 @@ import type { SessionMessageDto } from '@/lib/api'
 import type { Agent, SessionStep } from '@/lib/data'
 import type { ComposerFile } from '@/lib/webchat-file'
 import type { PlaygroundData, QueuedTurn } from '@/components/console/playground/contract'
+import { threadLiveSteps } from '@/lib/webchat-lanes'
 
 const taskRow = vi.hoisted(() => ({
   sessionId: 'ses_task',
@@ -126,7 +127,15 @@ vi.mock('@/components/console/PlaygroundProvider', () => {
     getPgInput: (id: string) => wire.drafts[id] ?? '',
     getPgTurnThread: () => wire.turnThread,
     getPgQueue: (id: string) => wire.queue[id] ?? [],
-    pgThreadLane: (id: string, root: string) => `lane:${root}:${id}`,
+    // A thread's lane is `lane:<root>:<id>` here, as the provider names it.
+    isPgThreadBusy: (id: string, root: string) =>
+      wire.busyIds
+        ? wire.busyIds.includes(`lane:${root}:${id}`) || (wire.busyIds.includes(id) && wire.turnThread === root)
+        : wire.busy && wire.turnThread === root,
+    getPgThreadSteps: (id: string, root: string) =>
+      threadLiveSteps(wire.liveBy[`lane:${root}:${id}`] ?? [], wire.liveBy[id] ?? wire.live, root),
+    getPgThreadQueue: (id: string, root: string) =>
+      [...(wire.queue[`lane:${root}:${id}`] ?? []), ...(wire.queue[id] ?? [])].filter((turn) => turn.thread === root),
     pgCancelQueued: (id: string, queueId: string) => wire.calls.push(`cancelQueued:${id}:${queueId}`),
     isPgBusy: (id: string) => (wire.busyIds ? wire.busyIds.includes(id) : wire.busy),
     getPgImage: () => undefined,
@@ -139,8 +148,8 @@ vi.mock('@/components/console/PlaygroundProvider', () => {
     reconcileLiveSteps: () => {},
     markSessionTarget: (id: string, target?: string, threads?: boolean) =>
       wire.calls.push(`target:${id}${target ? `:${target}` : ''}${threads ? ':threads' : ''}`),
-    pgAttach: (id: string, agentId: string, conversationId: string) =>
-      wire.calls.push(`attach:${id}:${agentId}:${conversationId}`),
+    pgAttach: (id: string, agentId: string, conversationId: string, thread?: string | null) =>
+      wire.calls.push(`attach:${id}:${agentId}:${conversationId}${thread !== undefined ? `:${thread}` : ''}`),
     pgAnswerElicitation: (id: string, agentId: string, requestId: string, value: unknown, conversationId?: string) =>
       wire.calls.push(`answer:${id}:${agentId}:${requestId}:${String(value)}:${conversationId}`),
     pgAnswerFill: async (id: string, agentId: string, requestId: string, answer: unknown, conversationId?: string) => {
@@ -156,9 +165,10 @@ vi.mock('@/components/console/PlaygroundProvider', () => {
       return true
     },
     pgSendThread: (
-      ...[id, agentId, text, thread, conversationId, , files]: Parameters<PlaygroundData['pgSendThread']>
+      ...[id, agentId, text, thread, conversationId, , files, opts]: Parameters<PlaygroundData['pgSendThread']>
     ) => {
-      wire.calls.push(`thread:${id}:${agentId}:${text}:${thread}${conversationId ? `:${conversationId}` : ''}`)
+      const on = opts?.lane ? `lane:${thread}:${id}` : id
+      wire.calls.push(`thread:${on}:${agentId}:${text}:${thread}${conversationId ? `:${conversationId}` : ''}`)
       wire.sentFiles.push(files)
       return true
     },
@@ -1367,7 +1377,21 @@ describe('ThreadPanel for the conversation’s owner (webchat-threads.md §6.3)'
     const chip = container.querySelector<HTMLElement>('[data-thread-panel="post-root"] [data-queued-turn]')!
     expect(chip.textContent).toBe('and then?')
     act(() => chip.querySelector<HTMLButtonElement>('button')!.click())
-    expect(wire.calls).toEqual([`cancelQueued:${lane}:q-lane`])
+    expect(wire.calls).toEqual(['cancelQueued:ses_coordinator:q-lane'])
+  })
+
+  it('asks the thread’s lane for the task’s live turn while it runs, and not otherwise', async () => {
+    wire.record = recordPage({ summary: { ...held(), running: true } })
+    withTask = false
+    props = { record: ref, writer }
+    await render()
+    expect(wire.calls).toContain('attach:ses_coordinator:agent_1:conv-1:post-root')
+    act(() => root.unmount())
+    root = createRoot(container)
+    wire.calls = []
+    wire.record = recordPage({ summary: held() })
+    await render()
+    expect(wire.calls.filter((call) => call.startsWith('attach:'))).toEqual([])
   })
 
   it('keeps a thread whose task is done on the conversation’s socket, where routing decides who answers', async () => {

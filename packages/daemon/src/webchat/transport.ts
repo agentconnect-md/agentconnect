@@ -39,7 +39,7 @@ import { LifecycleCleanupBlockedError, type CallMeta, type Pending, type QueueEn
 import { appendWebchatTextRow } from './turn-output.js'
 import { ChatSessionContinuation, type ChatReplyConnection } from '../session/chat-continuation.js'
 import { legacyChatOutput, legacyChatCompletion } from './chat-output.js'
-import type { ChatDispatchOptions } from '../session/chat-turn.js'
+import type { ChatDispatchOptions, ChatTurnContext } from '../session/chat-turn.js'
 import { decodeChatAttachments } from '../session/chat-attachments.js'
 import {
   UUID_RE,
@@ -550,17 +550,18 @@ export class WebchatTransport {
     else sink.done(event.done)
   }
 
-  /** Cold-load discovery (`attach`, webchat-attach-v1): name the live stream for
-   *  (conversation, agent) so a browser that reloaded mid-turn can resume it from
-   *  scratch. Read-only — the follow-up `resume` does the rebind + replay. */
+  /** Cold-load discovery (`attach`): name the live stream for (conversation, agent), in `thread` or at the root (`null`) when scoped; read-only, `resume` rebinds. */
   probeWebchatStream(
     agentId: string,
-    conversationId: string
+    conversationId: string,
+    thread?: string | null
   ): { accepted: boolean; turnId?: string; generation?: number; reason?: string } {
     this.pruneWebchatStreams()
     let match: WebchatTurnStream | undefined
     for (const stream of this.webchatStreams.values()) {
       if (stream.agentId !== agentId || stream.conversationId !== conversationId) continue
+      // A task answering in a thread streams to that thread's lane, never to the conversation's root.
+      if (thread !== undefined && (stream.thread ?? null) !== thread) continue
       // A completed turn is already in the transcript; nothing live to reattach.
       if (stream.completedAt !== undefined || stream.replayDisabled) continue
       match = stream // insertion order: the last match is the newest admitted turn
@@ -635,19 +636,22 @@ export class WebchatTransport {
    *  `agentId` scopes the cancel to one participant's turn (multi-agent conversations —
    *  the relay addresses each participant daemon with its own agent); absent cancels
    *  every matching turn on this daemon. No-op when idle. */
-  async handleWebchatCancel(conversationId: string, agentId?: string): Promise<void> {
-    const matches = (a: string, convId?: string): boolean =>
-      convId === conversationId && (agentId === undefined || a === agentId)
+  async handleWebchatCancel(conversationId: string, agentId?: string, thread?: string | null): Promise<void> {
+    // `thread` scopes it: a root cancels only the turn answering there, `null` only the conversation root's.
+    const matches = (a: string, webchat?: Pick<ChatTurnContext, 'conversationId' | 'thread'>): boolean =>
+      webchat?.conversationId === conversationId &&
+      (agentId === undefined || a === agentId) &&
+      (thread === undefined || (webchat.thread ?? null) === thread)
     const interrupted = new Set<string>()
     for (const p of this.host.pending().values()) {
-      if (matches(p.plan.agentId, p.webchat?.conversationId) && !interrupted.has(p.plan.sessionKey)) {
+      if (matches(p.plan.agentId, p.webchat) && !interrupted.has(p.plan.sessionKey)) {
         interrupted.add(p.plan.sessionKey)
         await this.host.interruptTurn(p.plan.agentId, p.plan.sessionKey, 'cancel', p.acpSessionId)
       }
     }
     // Cold accepted head: it owns the logical gate but has not reached Pending yet.
     for (const [key, entry] of this.host.activeGateEntries()) {
-      if (matches(entry.agentId, entry.webchat?.conversationId) && !interrupted.has(key)) {
+      if (matches(entry.agentId, entry.webchat) && !interrupted.has(key)) {
         interrupted.add(key)
         await this.host.interruptTurn(entry.agentId, key, 'cancel')
       }
@@ -656,7 +660,7 @@ export class WebchatTransport {
     // No live turn — the conversation may still have messages queued behind the gate
     // (§6.9 #390): drain+reject them by their sessionKey so the client's turns settle.
     for (const [key, entries] of this.host.serialQueue()) {
-      const hit = entries.find((e) => matches(e.agentId, e.webchat?.conversationId))
+      const hit = entries.find((e) => matches(e.agentId, e.webchat))
       if (hit) {
         await this.host.interruptTurn(hit.agentId, key, 'cancel')
         return

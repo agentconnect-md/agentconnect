@@ -292,7 +292,9 @@ export class AhpPlaygroundStore {
         this.enqueue(id, agentId, text, conversationId, participants),
       // A coordinator conversation runs on the legacy protocol, so an AHP conversation has no threads.
       pgSendThread: () => false,
-      pgThreadLane: (id) => id,
+      isPgThreadBusy: () => false,
+      getPgThreadSteps: () => NO_STEPS,
+      getPgThreadQueue: () => NO_QUEUE,
       getPgTurnThread: () => undefined,
       getPgRelayFeatures: () => undefined,
       pgAttach: (id, agentId, conversationId) => {

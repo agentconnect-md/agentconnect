@@ -92,16 +92,23 @@ export interface PlaygroundData {
     thread: string,
     conversationId?: string,
     image?: SessionImage,
-    files?: WebchatFileAttachment[]
+    files?: WebchatFileAttachment[],
+    /** `lane` sends on the thread's own socket to the conversation, which the conversation's turn never gates: for a thread an open task holds. */
+    opts?: { lane?: boolean }
   ) => boolean
-  /** The id a thread an open task holds sends on: its own socket to `id`'s conversation, so the conversation's turn never gates it (webchat-threads.md §6.3). */
-  pgThreadLane: (id: string, root: string) => string
+  /** Whether a turn sent in this thread of `id`'s conversation runs, on its lane or the conversation's socket. */
+  isPgThreadBusy: (id: string, root: string) => boolean
+  /** This thread's live steps from its lane and the conversation's socket, each once. */
+  getPgThreadSteps: (id: string, root: string) => SessionStep[]
+  /** This thread's sends waiting behind a turn, on its lane or the conversation's socket. */
+  getPgThreadQueue: (id: string, root: string) => QueuedTurn[]
   /** The thread the turn in flight was sent in, undefined at the root or when idle. */
   getPgTurnThread: (id: string) => string | undefined
   /** What the relay's `ready` frame said it supports; undefined until a socket of this session is verified. */
   getPgRelayFeatures: (id: string) => readonly string[] | undefined
   /** Probe the conversation's daemons for a turn this view is not streaming (after a reload, or one started elsewhere) and reattach on a hit; no-op while busy. */
-  pgAttach: (id: string, agentId: string, conversationId: string) => void
+  /** `thread` scopes the probe: a root asks for a stream answering in that thread, `null` for one at the conversation's root. */
+  pgAttach: (id: string, agentId: string, conversationId: string, thread?: string | null) => void
   /** Make `id`'s socket continue `targetSessionId` (itself by default; webchat-cross-integration-continuation.md §6.5); `threads`: its page draws threads, so a message sent in one is drawn there. */
   markSessionTarget: (id: string, targetSessionId?: string, threads?: boolean) => void
   /** Messages queued while a turn streams, oldest first. */
@@ -160,7 +167,8 @@ export interface PlaygroundData {
   ) => Promise<{ ok: boolean; reason?: string }>
   getPgSession: (id: string) => Session | undefined
   /** The runtime's predicted next prompt for this session's empty composer, if it sent one. */
-  getPgSuggestion: (id: string) => string | undefined
+  /** The predicted prompt for a composer: the conversation's, or a coordinator's task's in its `thread`. */
+  getPgSuggestion: (id: string, thread?: string) => string | undefined
   pgSessionList: Session[]
   /** Live tail (this-visit) steps for an ADOPTED webchat session, keyed by its CP session
    *  id — the turns you send after opening a persisted session from the list, appended
