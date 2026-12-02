@@ -47,7 +47,7 @@ export interface WatchTask {
   /** The place it belongs to, whose current long session owns it. */
   origin: AssistantPlace
   owner: { sessionId: string; key: string }
-  /** The session that took it, which owns it where its place keeps no long session (§5.12); absent on a row taken before it was recorded. */
+  /** The session that took it, which owns it where its place keeps no long session (§5.12); a row from before it was recorded counts its recorded owner then. */
   taker?: { sessionId: string; key: string }
   /** Who confirmed it, as `'<platform>:<scope>:<uid>'` or `'user:<id>'`; null when unknown. */
   asker: string | null

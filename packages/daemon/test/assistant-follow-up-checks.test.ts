@@ -1073,6 +1073,35 @@ describe('a follow-up taken where its place keeps no long session', () => {
     await daemon.stop()
   })
 
+  it('keeps checking a row from before takers were recorded, whose upgrade made its owner its taker', async () => {
+    const { daemon, d, behavior, reports, settled, deps } = await boot(
+      scaffold([{ id: 'bot-a', assistantMode: ON, mode: 'createNew' }])
+    )
+    const a = await seedThread(d, '100.1', 'thread-a')
+    await seedThread(d, '200.1', 'thread-b')
+    const item = await takeIn(d, a)
+    // As the v86 upgrade leaves such a row: its recorded owner is its taker.
+    await d.store.db
+      .prepare(
+        'UPDATE assistant_subsession SET takerSessionKey = NULL, takerSessionId = NULL WHERE childSessionKey = ?'
+      )
+      .run(item.taskKey)
+    await d.store.db
+      .prepare(
+        'UPDATE assistant_subsession SET takerSessionKey = parentSessionKey, takerSessionId = parentSessionId WHERE childSessionKey = ?'
+      )
+      .run(item.taskKey)
+
+    behavior.check = reporting(deps)
+    await d.followUpChecks.sweep()
+    await vi.waitFor(() => expect(reports()).toHaveLength(1), WAIT)
+    await settled()
+
+    expect(reports()[0]!.msg).toMatchObject({ channel: 'C1', thread: '100.1' })
+    expect((await d.store.assistantWatchTasks.get('bot-a', item.taskKey)).status).toBe('done')
+    await daemon.stop()
+  })
+
   it('is not captured by an append reservation left behind in a place switched back to Per thread', async () => {
     const { daemon, d, behavior, reports, settled, deps } = await boot(
       scaffold([{ id: 'bot-a', assistantMode: ON, mode: 'createNew' }])

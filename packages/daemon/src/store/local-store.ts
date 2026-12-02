@@ -2245,6 +2245,10 @@ const SCHEMA_MIGRATIONS: ((db: StoreTx, store: { shared: boolean; postgres: bool
   async (db, store) => {
     await addColumn(db, store.postgres, 'assistant_subsession', 'takerSessionKey', 'TEXT')
     await addColumn(db, store.postgres, 'assistant_subsession', 'takerSessionId', 'TEXT')
+    if (!(await tableExists(db, store.postgres, 'assistant_subsession'))) return
+    // A watch row taken before takers were recorded counts the session it names as its taker.
+    await db.exec(`UPDATE assistant_subsession SET takerSessionKey = parentSessionKey, takerSessionId = parentSessionId
+      WHERE mode = 'watch' AND takerSessionKey IS NULL AND parentSessionKey <> '' AND parentSessionId <> ''`)
   }
 ]
 

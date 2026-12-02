@@ -1780,6 +1780,74 @@ describe.skipIf(!usingPostgresStore())('the v81 → v82 look-back columns on Pos
   })
 })
 
+/** A follow-up a v85 daemon wrote, owned by the session its row names. */
+const V85_WATCH_ROW = (a: string): [string, unknown[]] => [
+  `INSERT INTO assistant_subsession (agentId, childSessionKey, parentSessionId, parentSessionKey, state, createdAt, mode, changedAt, title, watchStatus, originPlatform, originChannel, originTransportScope)
+   VALUES (?, ?, 'sid-thread', ?, 'done', 1000, 'watch', 1000, 'Follow-up', 'waiting', 'slack', 'C1', '')`,
+  [a, childKey(a, 'check-8'), threadKey(a, '600.1')]
+]
+
+describe.skipIf(usingPostgresStore())('the v85 → v86 follow-up takers on SQLite', () => {
+  it('records each existing follow-up’s owner as the session that took it', async () => {
+    const path = tempStorePath('ac-assistant-v85-')
+    await (await LocalStore.open(path)).close()
+    const a = agent()
+    const old = new DatabaseSync(path)
+    old.exec(
+      'ALTER TABLE assistant_subsession DROP COLUMN takerSessionKey; ALTER TABLE assistant_subsession DROP COLUMN takerSessionId; PRAGMA user_version = 85'
+    )
+    const [sql, params] = V85_WATCH_ROW(a)
+    old.prepare(sql).run(...(params as never[]))
+    old.close()
+
+    const upgraded = await LocalStore.open(path)
+    try {
+      expect(await upgraded.assistantWatchTasks.get(a, childKey(a, 'check-8'))).toMatchObject({
+        taker: { sessionId: 'sid-thread', key: threadKey(a, '600.1') }
+      })
+    } finally {
+      await upgraded.close()
+    }
+  })
+})
+
+describe.skipIf(!usingPostgresStore())('the v85 → v86 follow-up takers on PostgreSQL', () => {
+  it('records each existing follow-up’s owner as the session that took it', async () => {
+    const databaseUrl = process.env.DATA_PLANE_TEST_DATABASE_URL!
+    const schema = `mig_${randomUUID().replace(/-/g, '')}`
+    const config = { version: 1 as const, databaseUrl, maxConnections: 2 }
+    const orgForAgent = (): string => 'org-a'
+    const admin = new pg.Client({ connectionString: databaseUrl })
+    await admin.connect()
+    const a = agent()
+    try {
+      const fresh = await PostgresAsyncDatabase.open(config, () => undefined, schema)
+      await fresh.finishSchemaInitialization()
+      await (await LocalStore.open({ database: fresh, shared: true, ownerId: 'm1', orgForAgent })).close()
+
+      await admin.query(`SET search_path TO ${schema}`)
+      await admin.query('ALTER TABLE assistant_subsession DROP COLUMN takersessionkey, DROP COLUMN takersessionid')
+      const [sql, params] = V85_WATCH_ROW(a)
+      await admin.query(numbered(sql), params)
+      await admin.query('UPDATE _local_store_schema_version SET version = 85 WHERE singleton = true')
+
+      const database = await PostgresAsyncDatabase.open(config, () => undefined, schema)
+      await database.finishSchemaInitialization()
+      const upgraded = await LocalStore.open({ database, shared: true, ownerId: 'm2', orgForAgent })
+      try {
+        expect(await upgraded.assistantWatchTasks.get(a, childKey(a, 'check-8'))).toMatchObject({
+          taker: { sessionId: 'sid-thread', key: threadKey(a, '600.1') }
+        })
+      } finally {
+        await upgraded.close()
+      }
+    } finally {
+      await admin.query(`DROP SCHEMA IF EXISTS ${schema} CASCADE`).catch(() => undefined)
+      await admin.end()
+    }
+  })
+})
+
 describe.skipIf(usingPostgresStore())('the v82 → v83 look-back start on SQLite', () => {
   it('starts only the open tasks no look had listed as left six looks in a row', async () => {
     const path = tempStorePath('ac-assistant-v82-')
