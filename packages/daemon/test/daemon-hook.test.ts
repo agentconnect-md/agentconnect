@@ -36,6 +36,7 @@ import {
   UNTRUSTED_CONTENT_END
 } from '../src/messages/hook-message.js'
 import { GithubReplyCollector } from '../src/github/poster.js'
+import { CODE_HOST_FAILED_TURN_NOTICE } from '../src/platforms/github/turn-output.js'
 import { GITLAB_HOST_MISMATCH_REASON } from '../src/gitlab/host-fence.js'
 import { NO_ACTIVE_REVIEW_TURN } from '../src/codehost/review-adapter.js'
 import { transcriptCoords } from '../src/session/session-manager.js'
@@ -901,6 +902,60 @@ describe('Daemon rd/msg hook fires', () => {
         sessionId: (await (daemon as any).store.getSessionByAcpId('acp-hook-1'))!.sessionId,
         reason
       })
+      await daemon.stop()
+    },
+    15_000
+  )
+
+  it.each([
+    { name: "a person's comment", event: 'issue_comment:created', issueCommentId: '991', notice: true },
+    { name: 'a review generation', event: 'pull_request:synchronize', issueCommentId: undefined, notice: false }
+  ])(
+    'answers a failed turn on the thread only for $name',
+    async ({ event, issueCommentId, notice }) => {
+      const { factory, host } = streamingHost()
+      host.prompt.mockRejectedValue(new Error('backend unavailable'))
+      const daemon = new Daemon({ slackAppFactory: fakeSlackAppFactory(), root: scaffold(), hostFactory: factory })
+      await daemon.start()
+      const cp = fakeCpClient()
+      ;(daemon as never as { cpClient: unknown }).cpClient = cp
+      const publish = vi.fn(async (_body?: string) => undefined)
+      ;(daemon as any).githubReviews.makeCodeHostReply = vi.fn(() => ({
+        poster: { publish },
+        collector: new GithubReplyCollector()
+      }))
+
+      await (daemon as any).handleRelayMsg(
+        fire({
+          sessionKey: 'acme/infra#42',
+          event,
+          configRevision: '1',
+          dispatchRevision: '1',
+          dispatchDaemonId: (daemon as any).cfg.daemonId as string,
+          reviewPolicy: 'full',
+          reportingMode: 'check',
+          gateMode: 'informational',
+          github: {
+            repoId: '123',
+            repoFullName: 'acme/infra',
+            sourceInstallationId: '456',
+            subjectKind: 'pull_request',
+            pullNumber: 42,
+            headSha: 'a'.repeat(40),
+            baseSha: 'b'.repeat(40),
+            reportSha: 'a'.repeat(40),
+            ...(issueCommentId ? { issueCommentId } : {})
+          },
+          context: { source: 'github', repo: 'acme/infra', number: 42, truncated: false }
+        }),
+        () => {}
+      )
+
+      await vi.waitFor(() => expect(cp.hookReports).toHaveLength(1), WAIT)
+      expect(cp.hookReports[0]).toMatchObject({ status: 'failed' })
+      expect(host.prompt).toHaveBeenCalled()
+      const posted = publish.mock.calls.map(([body]) => body).filter((body) => body?.trim())
+      expect(posted).toEqual(notice ? [CODE_HOST_FAILED_TURN_NOTICE] : [])
       await daemon.stop()
     },
     15_000

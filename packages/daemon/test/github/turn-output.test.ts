@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   finalizeGithubTurn,
-  GITHUB_FAILED_TURN_NOTICE,
+  CODE_HOST_FAILED_TURN_NOTICE,
   type GithubTurnHost,
   type GithubTurnState
 } from '../../src/platforms/github/turn-output.js'
@@ -45,20 +45,20 @@ function harness(finalText?: string) {
 }
 
 describe('finalizeGithubTurn on a failed turn', () => {
-  it('posts the fixed failure notice, never the cause, when the turn ended in an error', async () => {
+  it('posts the fixed failure notice, never the cause, when core says one is owed', async () => {
     const h = harness('partial answer')
     await finalizeGithubTurn(h.host, turn, h.state, {
       suppressed: false,
       atEnd: false,
       formalReviewOwnsResponse: false,
-      failed: true
+      failureNoticeOwed: true
     })
-    expect(h.published).toEqual([GITHUB_FAILED_TURN_NOTICE])
+    expect(h.published).toEqual([CODE_HOST_FAILED_TURN_NOTICE])
     expect(h.owed).toEqual([true])
     expect(h.transcript).toEqual([])
   })
 
-  it('posts nothing for an interrupted turn that did not fail', async () => {
+  it('posts nothing for an unfinished turn that owes no notice', async () => {
     const h = harness('partial answer')
     await finalizeGithubTurn(h.host, turn, h.state, {
       suppressed: false,
@@ -75,7 +75,7 @@ describe('finalizeGithubTurn on a failed turn', () => {
       { suppressed: false, formalReviewOwnsResponse: true }
     ]) {
       const h = harness()
-      await finalizeGithubTurn(h.host, turn, h.state, { ...opts, atEnd: false, failed: true })
+      await finalizeGithubTurn(h.host, turn, h.state, { ...opts, atEnd: false, failureNoticeOwed: true })
       expect(h.published).toEqual([])
     }
   })

@@ -101,8 +101,8 @@ export interface GithubTurnHost {
   warn(message: string): void
 }
 
-/** The fixed reply for a turn that ended in an error; the footer's session link carries the details. */
-export const GITHUB_FAILED_TURN_NOTICE = '⚠️ This turn failed. Open the session for details.'
+/** Every code host's fixed reply to a comment whose turn failed; the cause stays in the agent's session. */
+export const CODE_HOST_FAILED_TURN_NOTICE = "⚠️ This turn failed. The cause is in the agent's session."
 
 /** Does this ACP update carry the runtime's explicit final answer for a headless
  *  GitHub turn? Such a chunk is withheld from the core converger — nothing may
@@ -138,7 +138,7 @@ export async function finalizeGithubTurn<TTurn extends GithubTurn>(
   host: GithubTurnHost,
   turn: TTurn,
   state: GithubTurnState,
-  opts: { suppressed: boolean; atEnd: boolean; formalReviewOwnsResponse: boolean; failed?: boolean }
+  opts: { suppressed: boolean; atEnd: boolean; formalReviewOwnsResponse: boolean; failureNoticeOwed?: boolean }
 ): Promise<void> {
   // A headless GitHub hook has no platform-send boundary. Explicit final chunks
   // were withheld from the core converger, so persist the collector's one
@@ -159,8 +159,8 @@ export async function finalizeGithubTurn<TTurn extends GithubTurn>(
     })
   }
   if (opts.suppressed || opts.formalReviewOwnsResponse) return
-  // A failed turn still answers on the thread; the cause may be sensitive, so it stays behind the session link.
-  const body = final?.trim() ? final : opts.failed ? GITHUB_FAILED_TURN_NOTICE : final
+  // Core decides whether a failed turn owes its thread an answer; the cause may be sensitive, so it is withheld.
+  const body = final?.trim() ? final : opts.failureNoticeOwed ? CODE_HOST_FAILED_TURN_NOTICE : final
   // With no formal effect (or a proved not_submitted effect), the ordinary final
   // remains the fallback. A replay of `in_flight` suppresses another comment; if
   // that write cannot be made durable, fail closed and skip the POST entirely.

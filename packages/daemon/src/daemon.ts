@@ -26785,7 +26785,8 @@ export class Daemon {
           suppressed: !!p.outputSuppressed,
           atEnd: settlement.finalPhase === 'end',
           formalReviewOwnsResponse,
-          failed: settlement.propagatingTurnError
+          // Only a person's comment is owed a failure reply; a review generation's Check already reports it.
+          failureNoticeOwed: settlement.propagatingTurnError && githubReply?.triggerComment !== undefined
         }
       )
     }
