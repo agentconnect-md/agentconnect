@@ -655,6 +655,8 @@ describe('assistant mode no longer drafts an internal post or bars a 1:1 convers
       ...base,
       assistantItems: {
         ledgerFor: () => ledger,
+        mayWatch: () => true,
+        now: () => Date.now(),
         askerFor: async () => `slack:T1:${P}`,
         take: async (ctx, input) => {
           const taskKey = 'slack:D_P:subsession:check-1:agent'
@@ -688,7 +690,7 @@ describe('assistant mode no longer drafts an internal post or bars a 1:1 convers
     const taken = (await executeTool(
       { ...inDmOfP, tools: [...inDmOfP.tools, FOLLOW_UP_TOOL] },
       'followUp',
-      { title: 'Ship it', doneWhen: 'shipped' },
+      { mode: 'watch', title: 'Ship it', doneWhen: 'shipped' },
       deps
     )) as { taskId: string }
     await executeTool(inDmOfP, 'sendMessage', { action: 'callAgent', toAgent: 'peer-1', message: 'look into it' }, deps)

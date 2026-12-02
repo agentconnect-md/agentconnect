@@ -189,7 +189,10 @@ export interface FollowUpChecksHost {
   /** The place's one long session; with `open`, else the one its first message would key (a getting-to-know task's, §5.13); undefined when it has none. */
   parentFor(agentId: string, place: AssistantPlace, opts?: { open?: boolean }): Promise<CheckParent | undefined>
   /** The session that owns a follow-up (§5.12): its place's long session in force, else the one that took it; undefined when neither is there. */
-  followUpOwner(agentId: string, item: Pick<CheckedTask, 'origin' | 'taker'>): Promise<CheckParent | undefined>
+  followUpOwner(
+    agentId: string,
+    item: Pick<CheckedTask, 'origin' | 'taker'> & { comeBackAt?: number | null }
+  ): Promise<CheckParent | undefined>
   /** Make the place's watch rows name the sessions that own them now. */
   settleOwners(agentId: string, place: AssistantPlace): Promise<void>
   /** What a getting-to-know task of this follow-up names now, or why its place may no longer take one. */
@@ -434,6 +437,8 @@ export class FollowUpChecks {
     title: string
     doneWhen: string
     nextCheck?: number
+    /** When it comes back to its conversation once, in place of checks. */
+    comeBackAt?: number
     summary?: string
     asker: string
     /** The platform thread the taking turn replies in. */
@@ -443,13 +448,16 @@ export class FollowUpChecks {
     const now = this.host.now()
     const taskKey = input.taskKey ?? followUpTaskKey(agentId, origin)
     const shared = (await this.host.sharedPlace?.(agentId, origin).catch(() => false)) ?? false
-    const owner = await this.host.followUpOwner(agentId, { origin, taker: input.caller }).catch(() => undefined)
+    const owner = await this.host
+      .followUpOwner(agentId, { origin, taker: input.caller, comeBackAt: input.comeBackAt ?? null })
+      .catch(() => undefined)
     const task = await this.host.watchTasks.open({
       taskKey,
       agentId,
       title: input.title,
       doneWhen: input.doneWhen,
       ...(input.nextCheck !== undefined ? { nextAt: input.nextCheck } : {}),
+      ...(input.comeBackAt !== undefined ? { comeBackAt: input.comeBackAt } : {}),
       origin,
       owner: owner ? { sessionId: owner.sessionId, key: owner.key } : input.caller,
       taker: input.caller,

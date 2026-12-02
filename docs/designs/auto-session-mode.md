@@ -461,9 +461,12 @@ The existing names stay, with `messageId` added (`SEND_MESSAGE_ACTIONS` in
 `messageId` names a platform message the coordinator received, so calls carrying it, and
 `replyToMessage`, are the coordinator's alone.
 
-Only the coordinator delegates (decided 2026-10-30). No other session is offered `delegateTask`,
-`messageTask`, `listTasks` or `stopTask`, and the daemon refuses them there: Per thread, Single
-session, an ordinary webchat session, and a task of either kind.
+Only the coordinator delegates (decided 2026-10-30). No other session is offered `delegateTask` or
+`messageTask`, and the daemon refuses them there: Per thread, Single session, an ordinary webchat
+session, and a task of either kind. A conversation's own session among these, a threaded task
+included, still has `listTasks` and `stopTask` in their follow-up wording, for the follow-ups it
+owns ([assistant-mode.md](assistant-mode.md) §5.12). A coordinator does not take a follow-up that
+comes back to do work: it hands the message to a task, which takes it in its thread.
 
 - An assistant-mode place's session that is not a coordinator, such as a DM on a platform whose DMs
   never run Auto or a webchat conversation, keeps `messageTask`, `listTasks` and `stopTask` for what

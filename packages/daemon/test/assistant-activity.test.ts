@@ -283,7 +283,7 @@ describe('the Activity view: follow-ups in place of items', () => {
     expect((await status())[0]).toEqual(['follow-up', 'done', 'stopped', null])
   })
 
-  it('lists a place’s follow-ups under its current long session, and none outside assistant mode', async () => {
+  it('lists a place’s follow-ups under its current long session, for an agent outside assistant mode too', async () => {
     const { s, a, off, activity } = await setup()
     const item = await createFollowUp(s, a)
     const coordinate = await s.resolveAppendCoordinate(a, 'C0SUPPORT', 'T0EXAMPLE', 1)
@@ -309,7 +309,9 @@ describe('the Activity view: follow-ups in place of items', () => {
     expect(await under('sid-parent')).toEqual([])
     expect((await s.assistantSubsessions.get(a, item.taskKey))?.parentSessionKey).toBe(place)
     await createFollowUp(s, off)
-    expect((await read(activity, { agentId: off, operation: 'subsessions', limit: 10 })).subsessions).toEqual([])
+    expect((await read(activity, { agentId: off, operation: 'subsessions', limit: 10 })).subsessions).toMatchObject([
+      { kind: 'follow-up' }
+    ])
   })
 
   it('ends a follow-up on the console’s Stop, not only its check', async () => {
@@ -419,10 +421,10 @@ describe('the Activity view: follow-ups in place of items', () => {
     await session(a, sessionKey('slack', 'C0SUPPORT', 'append:1', a, 'T0EXAMPLE'), 'sid-parent', 'append:1')
     expect(await one(a, 'sid-parent')).toBeNull()
     expect(await one(a, 'sid-unknown')).toBeNull()
-    // Outside assistant mode a follow-up is not shown, as the list leaves it out.
+    // Outside assistant mode a follow-up is shown too, as the list carries it.
     const offItem = await createFollowUp(s, off)
     await session(off, offItem.taskKey, 'sid-off')
-    expect(await one(off, 'sid-off')).toBeNull()
+    expect(await one(off, 'sid-off')).toMatchObject({ sessionId: 'sid-off', kind: 'follow-up' })
   })
 
   it('leaves out a migrated follow-up whose place had no session, so the rest of the list still answers', async () => {
@@ -1222,15 +1224,15 @@ describe('the Activity view: who it answers', () => {
     ).toMatchObject({
       sessionId: 'sid-follow-up'
     })
-    // The mode the Control Plane holds decides what shows, and an agent-wide list is never answered.
+    // A follow-up shows whatever mode the Control Plane holds, and an agent-wide list is never answered.
     const off = { heldElsewhere: { assistantMode: false } }
-    expect((await read(activity, { ...listing, ...off })).subsessions).toEqual([])
+    expect((await read(activity, { ...listing, ...off })).subsessions).toMatchObject([{ kind: 'follow-up' }])
     await expect(activity.read({ agentId: a, operation: 'subsessions', limit: 10, ...away })).rejects.toMatchObject({
       reason: 'unknown-agent'
     })
   })
 
-  it('answers an agent outside assistant mode with its permission requests, sub-sessions and drafts, and no items, checks or proposals', async () => {
+  it('answers an agent outside assistant mode with its permission requests, sub-sessions and drafts, its follow-ups, and no items or proposals', async () => {
     const { s, off, activity, stopSession } = await setup()
     // What the agent kept from a time it was in assistant mode stays out of view.
     const item = await createFollowUp(s, off)
@@ -1318,14 +1320,21 @@ describe('the Activity view: who it answers', () => {
           state: 'open',
           createdAt: '1970-01-01T00:00:01.000Z',
           kind: 'delegated'
-        }
+        },
+        // Every agent has follow-ups, so its own is listed; the getting-to-know row, assistant mode’s, is not.
+        expect.objectContaining({ kind: 'follow-up', parentSessionId: 'sid-parent', sessionId: null })
       ],
       truncated: false,
       followUps: true
     })
-    expect(
-      await read(activity, { agentId: off, operation: 'subsessions', limit: 10, parent: { sessionId: 'sid-parent' } })
-    ).toMatchObject({ subsessions: [{ sessionId: 'sid-delegated' }], truncated: false, nextCursor: null })
+    const ofParent = await read(activity, {
+      agentId: off,
+      operation: 'subsessions',
+      limit: 10,
+      parent: { sessionId: 'sid-parent' }
+    })
+    expect(ofParent).toMatchObject({ truncated: false, nextCursor: null })
+    expect(ofParent.subsessions.map((row) => row.kind).sort()).toEqual(['delegated', 'follow-up'])
     const drafts = await read(activity, {
       agentId: off,
       operation: 'drafts',

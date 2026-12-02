@@ -106,9 +106,10 @@ export async function readTaskSubsessions(
   { settle }: { settle?: AssistantActivityDeps['settleFollowUpOwners'] } = {}
 ): Promise<Extract<AssistantActivityReadResult, { operation: 'subsessions' }>> {
   const subsessionOf = (row: AssistantSubsession) => taskOf(store, req.agentId, row)
-  const delegationsOnly = !assistant
+  // Every agent has follow-ups (assistant-mode.md §5.12), so they are listed whatever its mode; a getting-to-know task is assistant mode's.
+  const scope = assistant ? {} : { withoutGettingToKnow: true }
   if (!req.parent) {
-    const rows = await store.assistantSubsessions.list(req.agentId, req.limit + 1, { delegationsOnly })
+    const rows = await store.assistantSubsessions.list(req.agentId, req.limit + 1, scope)
     const { kept, trimmed } = withinBudget(await Promise.all(rows.slice(0, req.limit).map(subsessionOf)))
     return {
       operation: 'subsessions',
@@ -117,7 +118,7 @@ export async function readTaskSubsessions(
       followUps: true
     }
   }
-  if (assistant && settle && req.parent.cursor === undefined) {
+  if (settle && req.parent.cursor === undefined) {
     const rec = await store.getSessionByOutwardId(req.parent.sessionId, req.agentId)
     if (rec?.agentId === req.agentId && !isSubsessionCoordinate(rec.thread))
       await settle(req.agentId, {
@@ -130,7 +131,7 @@ export async function readTaskSubsessions(
   const rows = await store.assistantSubsessions.listForParent(req.agentId, req.parent.sessionId, {
     limit: req.limit + 1,
     ...(after ? { after } : {}),
-    delegationsOnly
+    ...scope
   })
   const page = rows.slice(0, req.limit)
   const { kept, trimmed } = withinBudget(await Promise.all(page.map(subsessionOf)))
@@ -195,8 +196,8 @@ export function createAssistantActivity(deps: AssistantActivityDeps): AssistantA
           const child = await store.getSessionByOutwardId(req.sessionId, req.agentId)
           const row =
             child?.agentId === req.agentId ? await store.assistantSubsessions.get(req.agentId, child.key) : undefined
-          // A follow-up is shown only in assistant mode, and only once it names a conversation, as the list does.
-          if (!row || row.parentSessionId === '' || (row.mode === 'watch' && !assistant))
+          // A task is shown only once it names a conversation, as the list does.
+          if (!row || row.parentSessionId === '' || (row.gettingToKnow === true && !assistant))
             return { operation: 'task', task: null }
           return { operation: 'task', task: await taskOf(store, req.agentId, row) }
         }

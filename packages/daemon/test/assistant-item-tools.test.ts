@@ -11,6 +11,7 @@ import {
   FOLLOW_UP_TOOL,
   FOLLOW_UP_WATCH_TOOL,
   followUpToolsFor,
+  FOLLOW_UP_DO_TOOL,
   PROPOSE_OFFER_TOOL,
   PROPOSE_OFFER_WATCH_TOOL,
   PROPOSE_PLACE_TOOL,
@@ -23,6 +24,7 @@ import {
   type FollowUpWatchToolPort,
   type WatchOutcomeView
 } from '../src/mcp/ops/assistant-items.js'
+import type { ObjectToolSchema } from '../src/tool-schema/descriptor.js'
 import { CheckedTasks } from '../src/assistant/checked-tasks.js'
 import { watchTarget } from '../src/assistant/follow-up-watches.js'
 import { ALL_TOOL_NAMES } from '../src/mcp/tools.js'
@@ -68,18 +70,28 @@ async function setup(options: { enabled?: boolean; watches?: FollowUpWatchToolPo
   const tasks = new CheckedTasks({ watchTasks: s.assistantWatchTasks, items: s.assistantItems })
   const deps = {
     assistantItems: {
-      ledgerFor: () => (options.enabled === false ? undefined : tasks),
+      ledgerFor: () => tasks,
+      mayWatch: () => options.enabled !== false,
+      now: () => NOW,
       watches: () => options.watches,
       askerFor: async () => asker,
       take: async (
         ctx: SessionContext,
-        input: { title: string; doneWhen: string; nextCheck?: number; summary?: string; asker: string }
+        input: {
+          title: string
+          doneWhen: string
+          nextCheck?: number
+          comeBackAt?: number
+          summary?: string
+          asker: string
+        }
       ) => {
         await s.assistantWatchTasks.open({
           agentId: ctx.agentId,
           title: input.title,
           doneWhen: input.doneWhen,
           ...(input.nextCheck !== undefined ? { nextAt: input.nextCheck } : {}),
+          ...(input.comeBackAt !== undefined ? { comeBackAt: input.comeBackAt } : {}),
           ...(input.summary !== undefined ? { background: input.summary } : {}),
           origin: { platform: ctx.platform, channel: ctx.channel, transportScope: ctx.transportScope ?? null },
           owner: { sessionId: 'sid-owner', key: 'slack:D0ALICE:append:1:agent-a:slack:scope-1' },
@@ -114,19 +126,21 @@ async function setup(options: { enabled?: boolean; watches?: FollowUpWatchToolPo
   }
 }
 
-describe('the follow-up tools are offered only to assistant-mode agents', () => {
+describe('followUp is offered to every agent, and watching only in assistant mode', () => {
   it('derives the offered set from the agent’s switch and reserves every name, the item tools gone', () => {
-    expect(followUpToolsFor({})).toEqual([])
-    expect(followUpToolsFor({ assistantMode: { enabled: false } })).toEqual([])
-    expect(followUpToolsFor({ assistantMode: { enabled: true } }).map((t) => t.name)).toEqual(['followUp'])
+    expect(followUpToolsFor({})).toEqual([FOLLOW_UP_DO_TOOL])
+    expect(followUpToolsFor({ assistantMode: { enabled: false } })).toEqual([FOLLOW_UP_DO_TOOL])
+    expect(followUpToolsFor({ assistantMode: { enabled: true } })).toEqual([FOLLOW_UP_TOOL])
+    expect((FOLLOW_UP_DO_TOOL.inputSchema as ObjectToolSchema).properties.mode).toMatchObject({ enum: ['do'] })
+    expect((FOLLOW_UP_TOOL.inputSchema as ObjectToolSchema).properties.mode).toMatchObject({ enum: ['watch', 'do'] })
     expect(ALL_TOOL_NAMES).toEqual(expect.arrayContaining(['followUp', 'recordCheck', 'propose']))
     for (const gone of ['takeItem', 'listItems', 'updateItem', 'followItem']) expect(ALL_TOOL_NAMES).not.toContain(gone)
   })
 
-  it('refuses followUp once the agent is not in assistant mode', async () => {
+  it('refuses mode watch once the agent is not in assistant mode, and points at mode do', async () => {
     const { call } = await setup({ enabled: false })
-    await expect(call(ALICE_DM, 'followUp', { title: 'x', doneWhen: 'y' })).rejects.toThrow(
-      'only to an agent in assistant mode'
+    await expect(call(ALICE_DM, 'followUp', { mode: 'watch', title: 'x', doneWhen: 'y' })).rejects.toThrow(
+      /watching in the background needs assistant mode.*mode "do"/
     )
   })
 
@@ -135,7 +149,7 @@ describe('the follow-up tools are offered only to assistant-mode agents', () => 
     expect(text).toContain('call this only after the person confirms')
     expect(text).toContain('Call listTasks before restating')
     expect(text).toContain(
-      'offer to send the change to it with sendMessage action `messageTask` instead of taking a second one'
+      'offer to change that one (sendMessage action `messageTask` for a watch) instead of taking a second'
     )
     expect(text).toContain('promise a check then, never an action')
     expect(text).toContain('by the `taskId` this returns')
@@ -146,7 +160,7 @@ describe('the follow-up tools are offered only to assistant-mode agents', () => 
       'That id is for those calls alone: never show it to people, who know the follow-up by its title.'
     )
     const { call } = await setup()
-    const taken = await call(ALICE_DM, 'followUp', { title: 'Watch the deploy', doneWhen: 'It is live' })
+    const taken = await call(ALICE_DM, 'followUp', { mode: 'watch', title: 'Watch the deploy', doneWhen: 'It is live' })
     expect(taken.note).toMatch(/ Never show the taskId to people; name the follow-up by its title\.$/)
   })
 })
@@ -155,20 +169,22 @@ describe('followUp', () => {
   it('takes a follow-up of this conversation for the person asking and hands back its taskId', async () => {
     const { call, s } = await setup()
     const taken = await call(ALICE_DM, 'followUp', {
+      mode: 'watch',
       title: 'Ship the release notes',
       doneWhen: 'The notes are posted in the release channel',
-      nextCheck: '2026-10-09T09:00:00+08:00',
+      at: '2026-10-09T09:00:00+08:00',
       summary: 'Alice asked for the release notes.'
     })
     expect(taken).toEqual({
       taskId: TASK_KEY,
       followUp: {
+        mode: 'watch',
         title: 'Ship the release notes',
         doneWhen: 'The notes are posted in the release channel',
-        nextCheck: '2026-10-09T01:00:00.000Z',
+        at: '2026-10-09T01:00:00.000Z',
         summary: 'Alice asked for the release notes.'
       },
-      note: expect.stringMatching(/Its first check runs at nextCheck.* Never show the taskId to people/)
+      note: expect.stringMatching(/Its first check runs at `at`.* Never show the taskId to people/)
     })
     expect(await s.assistantWatchTasks.get(AGENT, TASK_KEY)).toMatchObject({
       status: 'active',
@@ -179,28 +195,74 @@ describe('followUp', () => {
 
   it('needs a person who asked, a done-when and an instant with an offset', async () => {
     const { call, askAs, s } = await setup()
-    await expect(call(ALICE_DM, 'followUp', { title: 'x' })).rejects.toThrow('doneWhen')
+    await expect(call(ALICE_DM, 'followUp', { mode: 'watch', title: 'x' })).rejects.toThrow('doneWhen')
     await expect(
-      call(ALICE_DM, 'followUp', { title: 'x', doneWhen: 'y', nextCheck: '2026-10-09T09:00:00' })
+      call(ALICE_DM, 'followUp', { mode: 'watch', title: 'x', doneWhen: 'y', at: '2026-10-09T09:00:00' })
     ).rejects.toThrow('ISO-8601 instant with an offset')
-    await expect(call(ALICE_DM, 'followUp', { title: 'x'.repeat(301), doneWhen: 'y' })).rejects.toThrow('300')
+    await expect(call(ALICE_DM, 'followUp', { mode: 'watch', title: 'x'.repeat(301), doneWhen: 'y' })).rejects.toThrow(
+      '300'
+    )
     askAs(undefined)
-    await expect(call(ALICE_DM, 'followUp', { title: 'x', doneWhen: 'y' })).rejects.toThrow("needs a person's request")
+    await expect(call(ALICE_DM, 'followUp', { mode: 'watch', title: 'x', doneWhen: 'y' })).rejects.toThrow(
+      "needs a person's request"
+    )
     expect(await s.assistantWatchTasks.list(AGENT)).toEqual([])
   })
 
   it('takes one with no next check as waiting until it is messaged', async () => {
     const { call, s } = await setup()
-    const taken = await call(ALICE_DM, 'followUp', { title: 'Watch the deploy', doneWhen: 'It is live' })
+    const taken = await call(ALICE_DM, 'followUp', { mode: 'watch', title: 'Watch the deploy', doneWhen: 'It is live' })
     expect(taken.note).toContain('until you message it with messageTask')
     expect(await s.assistantWatchTasks.get(AGENT, TASK_KEY)).toMatchObject({ status: 'waiting', nextAt: null })
+  })
+
+  it('takes one that comes back once at a set time, for an agent outside assistant mode too', async () => {
+    const { call, s } = await setup({ enabled: false })
+    const at = new Date(NOW + 3_600_000).toISOString()
+    const taken = await call(ALICE_DM, 'followUp', {
+      mode: 'do',
+      title: 'Rerun the backfill',
+      doneWhen: 'Rerun once and post the result here',
+      at
+    })
+    expect(taken).toMatchObject({
+      taskId: TASK_KEY,
+      followUp: { mode: 'do', title: 'Rerun the backfill', at },
+      note: expect.stringContaining('woken here once')
+    })
+    // It has no check schedule: only its time to come back.
+    expect(await s.assistantWatchTasks.get(AGENT, TASK_KEY)).toMatchObject({
+      status: 'waiting',
+      nextAt: null,
+      comeBackAt: NOW + 3_600_000
+    })
+  })
+
+  it('refuses mode do without a time, outside 1 minute to 30 days, with `watch`, and a call with no mode', async () => {
+    const { call, s } = await setup()
+    const base = { mode: 'do', title: 'x', doneWhen: 'y' }
+    const inAn = (ms: number) => new Date(NOW + ms).toISOString()
+    await expect(call(ALICE_DM, 'followUp', base)).rejects.toThrow('needs `at`')
+    await expect(call(ALICE_DM, 'followUp', { ...base, at: inAn(30_000) })).rejects.toThrow('1 minute to 30 days')
+    await expect(call(ALICE_DM, 'followUp', { ...base, at: inAn(31 * 86_400_000) })).rejects.toThrow(
+      '1 minute to 30 days'
+    )
+    await expect(
+      call(ALICE_DM, 'followUp', { ...base, at: inAn(3_600_000), watch: 'https://example.test/pull/1' })
+    ).rejects.toThrow('goes with mode "watch"')
+    await expect(call(ALICE_DM, 'followUp', { title: 'x', doneWhen: 'y' })).rejects.toThrow('mode')
+    expect(await s.assistantWatchTasks.list(AGENT)).toEqual([])
   })
 })
 
 describe('recordCheck', () => {
   it('records what the check saw, sets the next check or ends the follow-up, and keeps a report', async () => {
     const { call, check, reports, s } = await setup()
-    const { taskId } = await call(ALICE_DM, 'followUp', { title: 'Watch the deploy', doneWhen: 'It is live' })
+    const { taskId } = await call(ALICE_DM, 'followUp', {
+      mode: 'watch',
+      title: 'Watch the deploy',
+      doneWhen: 'It is live'
+    })
     const item = (await s.assistantWatchTasks.get(AGENT, taskId))!
     check(item.taskKey)
 
@@ -237,7 +299,11 @@ describe('recordCheck', () => {
 
   it('refuses outside a check, without an observation, too soon, or both ending and rescheduling', async () => {
     const { call, check, s } = await setup()
-    const { taskId } = await call(ALICE_DM, 'followUp', { title: 'Watch the deploy', doneWhen: 'It is live' })
+    const { taskId } = await call(ALICE_DM, 'followUp', {
+      mode: 'watch',
+      title: 'Watch the deploy',
+      doneWhen: 'It is live'
+    })
     const item = (await s.assistantWatchTasks.get(AGENT, taskId))!
     await expect(
       call({ ...ALICE_DM, tools: [RECORD_CHECK_TOOL] }, 'recordCheck', { observation: 'x' })
@@ -252,7 +318,7 @@ describe('recordCheck', () => {
       call(CHECK, 'recordCheck', { observation: 'x', done: true, nextCheck: new Date(NOW + 3_600_000).toISOString() })
     ).rejects.toThrow('not both')
     // A name a check was not offered is refused, whatever the runtime sends.
-    await expect(call(CHECK, 'followUp', { title: 'x', doneWhen: 'y' })).rejects.toThrow(
+    await expect(call(CHECK, 'followUp', { mode: 'watch', title: 'x', doneWhen: 'y' })).rejects.toThrow(
       'followUp is not available in a follow-up’s read-only check'
     )
     expect((await s.assistantWatchTasks.get(AGENT, item.taskKey))?.observations).toEqual([])
@@ -297,7 +363,12 @@ describe('askerIdentity', () => {
 describe('a Slack post an app made with the person’s own token', () => {
   const post = (over: Record<string, string>) =>
     normalizeSlackMessage({ type: 'message', channel: 'D0ALICE', ts: '1760000000.000100', text: 'remind me', ...over })!
-  const args = { title: 'Ship the release notes', doneWhen: 'The notes are posted', nextCheck: '2026-10-09T09:00:00Z' }
+  const args = {
+    mode: 'watch',
+    title: 'Ship the release notes',
+    doneWhen: 'The notes are posted',
+    at: '2026-10-09T09:00:00Z'
+  }
 
   it('is that person’s turn, so followUp takes it for them', async () => {
     const msg = post({ user: 'U0ALICE', app_id: 'A0EXAMPLE' })
@@ -408,7 +479,7 @@ describe('the daemon offers followUp by the agent’s switch', () => {
       }
       expect(registeredTools({ id: on, assistantMode: { enabled: true } })).toContain('followUp')
       expect(registeredTools({ id: on, assistantMode: { enabled: true } })).not.toContain('recordCheck')
-      expect(registeredTools({ id: off })).not.toContain('followUp')
+      expect(registeredTools({ id: off })).toContain('followUp')
       // A follow-up's check records and proposes, and takes no follow-up of its own.
       const inCheck = registeredTools({ id: on, assistantMode: { enabled: true } }, 'subsession:check-1')
       expect(inCheck).toEqual(expect.arrayContaining(['recordCheck', 'propose']))
@@ -416,7 +487,9 @@ describe('the daemon offers followUp by the agent’s switch', () => {
 
       const items = seam.mcp.deps.assistantItems!
       expect(items.ledgerFor(on)).toBeInstanceOf(CheckedTasks)
-      expect(items.ledgerFor(off)).toBeUndefined()
+      expect(items.ledgerFor(off)).toBeInstanceOf(CheckedTasks)
+      expect(items.mayWatch(on)).toBe(true)
+      expect(items.mayWatch(off)).toBe(false)
       expect(await items.askerFor(session({ agentId: on }))).toBeUndefined()
     } finally {
       await daemon.stop()
@@ -491,14 +564,19 @@ describe('a follow-up’s watch (assistant-mode.md §5.14)', () => {
   it('takes the follow-up, then watches what it names, and says a refused watch back', async () => {
     const watching = port()
     const { call, s } = await setup({ watches: watching.watches })
-    const taken = await call(ALICE_DM, 'followUp', { title: 'PR #12', doneWhen: 'It merged', watch: PR })
+    const taken = await call(ALICE_DM, 'followUp', { mode: 'watch', title: 'PR #12', doneWhen: 'It merged', watch: PR })
     const [item] = await s.assistantWatchTasks.list(AGENT)
     expect(watching.calls).toEqual([`set ${item!.taskKey} ${PR}`])
     expect(taken.watch).toBe('Watching example-org/example-repo#12: its events wake a check early.')
 
     const refusing = port({ kind: 'refused', reason: 'your code-host access does not cover it' })
     const second = await setup({ watches: refusing.watches })
-    const result = await second.call(ALICE_DM, 'followUp', { title: 'PR #13', doneWhen: 'It merged', watch: PR })
+    const result = await second.call(ALICE_DM, 'followUp', {
+      mode: 'watch',
+      title: 'PR #13',
+      doneWhen: 'It merged',
+      watch: PR
+    })
     // The person confirmed the follow-up, not the watch: it is taken either way.
     expect(await second.s.assistantWatchTasks.list(AGENT)).toHaveLength(1)
     expect(result.watch).toBe(
@@ -510,15 +588,16 @@ describe('a follow-up’s watch (assistant-mode.md §5.14)', () => {
     const { call, s } = await setup({ watches: port().watches })
     await expect(
       call(ALICE_DM, 'followUp', {
+        mode: 'watch',
         title: 'Build',
         doneWhen: 'Green',
         watch: 'https://github.com/example-org/example-repo/actions/runs/5'
       })
     ).rejects.toThrow('argument watch must be the URL of one pull request, merge request or issue')
     const none = await setup()
-    await expect(none.call(ALICE_DM, 'followUp', { title: 'PR', doneWhen: 'Merged', watch: PR })).rejects.toThrow(
-      'watching is not available here'
-    )
+    await expect(
+      none.call(ALICE_DM, 'followUp', { mode: 'watch', title: 'PR', doneWhen: 'Merged', watch: PR })
+    ).rejects.toThrow('watching is not available here')
     expect(await s.assistantWatchTasks.list(AGENT)).toEqual([])
     expect(await none.s.assistantWatchTasks.list(AGENT)).toEqual([])
   })
@@ -526,7 +605,7 @@ describe('a follow-up’s watch (assistant-mode.md §5.14)', () => {
   it('moves the watch with a new URL, stops it with an empty one, and ends it with `done`', async () => {
     const watching = port()
     const { call, s, check } = await setup({ watches: watching.watches })
-    await call(ALICE_DM, 'followUp', { title: 'Issue #7', doneWhen: 'Its fix merged' })
+    await call(ALICE_DM, 'followUp', { mode: 'watch', title: 'Issue #7', doneWhen: 'Its fix merged' })
     const [item] = await s.assistantWatchTasks.list(AGENT)
     check(item!.taskKey)
     const moved = await call(CHECK, 'recordCheck', { observation: 'Fixed by #12.', watch: PR })

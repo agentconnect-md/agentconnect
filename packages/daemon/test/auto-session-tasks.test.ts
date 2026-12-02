@@ -187,12 +187,17 @@ describe('a threaded task (auto-session-mode.md §6)', () => {
       'stopTask',
       'updateTask'
     ])
-    // §5.1: once only the coordinator delegates, a task keeps its summary and may read a task, never list, message or stop one.
+    // §5.1: once only the coordinator delegates, a task keeps its summary and may read a task; it lists and ends only the follow-ups it owns.
     expect(stopTaskToolsFor({ ...thread, threadedTask: true, reach: 'none' }).map((tool) => tool.name)).toEqual([
+      'listTasks',
+      'stopTask',
       'readTask',
       'updateTask'
     ])
-    expect(stopTaskToolsFor({ ...thread, reach: 'none' }).map((tool) => tool.name)).toEqual([])
+    expect(stopTaskToolsFor({ ...thread, reach: 'none' }).map((tool) => tool.name)).toEqual(['listTasks', 'stopTask'])
+    expect(stopTaskToolsFor({ thread: 'subsession:d-1', reach: 'none' }).map((tool) => tool.name)).toEqual([
+      'updateTask'
+    ])
     const base = {
       agentName: 'bot-a',
       agentId: 'bot-a',

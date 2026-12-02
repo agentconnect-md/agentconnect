@@ -55,6 +55,7 @@ function fromItem(item: AssistantItem): CheckedTask {
     asker: item.asker,
     shared: item.shared,
     replyThread: item.replyThread,
+    comeBackAt: null,
     watch: null,
     background: item.summary,
     summary: latest?.text ?? '',

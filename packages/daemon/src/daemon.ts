@@ -637,6 +637,19 @@ import {
   type LookBackFacts,
   type LookBackItem
 } from './assistant/look-back.js'
+import {
+  COME_BACK_AGENT_MAX,
+  COME_BACK_GIVE_UP_MS,
+  COME_BACK_LATE_MAX_MS,
+  COME_BACK_SCAN_MAX,
+  COME_BACK_SESSION_MAX,
+  COME_BACK_SWEEP_MAX,
+  comeBackCutText,
+  comeBackGoneText,
+  comeBackMissedText,
+  comeBackText
+} from './assistant/come-back.js'
+import type { WatchTaskOverview } from './store/assistant-watch-tasks.js'
 import { FollowUpWatches, watchTarget } from './assistant/follow-up-watches.js'
 import {
   GETTING_TO_KNOW_MAX_MESSAGES,
@@ -5841,7 +5854,10 @@ export class Daemon {
       memory: this.memory,
       memoryEntryStore: this.store,
       assistantItems: {
-        ledgerFor: (agentId) => (assistantModeOn(this.agents.get(agentId)) ? this.checkedTasks : undefined),
+        // Every agent takes a follow-up that comes back once; only assistant mode watches in the background (§5.12).
+        ledgerFor: () => this.checkedTasks,
+        mayWatch: (agentId) => assistantModeOn(this.agents.get(agentId)),
+        now: () => this.clock.now(),
         askerFor: (ctx) => this.assistantAskerFor(ctx),
         // A getting-to-know task of the session's place, as its long session asked (§5.13).
         gettingToKnow: (ctx) => this.requestGettingToKnow(ctx),
@@ -5860,6 +5876,7 @@ export class Daemon {
         // A follow-up of the session's place, owned by its long session, else by the session taking it (§5.12).
         take: async (ctx, input) => {
           const key = this.sessionKeyOf(ctx)
+          if (input.comeBackAt !== undefined) await this.admitComeBack(ctx, key)
           const sessionId = await this.store.ensureOutwardSessionId(key, ctx.agentId, this.clock.now())
           // The thread the taking turn replies in, where the follow-up's reports reply too.
           const replyThread = this.turnReplyThread(ctx)
@@ -12699,20 +12716,43 @@ export class Daemon {
   /** Who owns a follow-up (§5.12): its place's long session in force, else the session that took it; undefined when neither is there. */
   private async followUpOwnerOf(
     agentId: string,
-    item: Pick<CheckedTask, 'origin' | 'taker'>
+    item: Pick<CheckedTask, 'origin' | 'taker'> & { comeBackAt?: number | null }
   ): Promise<{ rec: SessionRecord; opening: boolean } | undefined> {
+    if (item.comeBackAt != null) return await this.comeBackSessionOf(agentId, item)
     const long = await this.longSessionInForce(agentId, item.origin)
     if (long || !item.taker) return long
     const rec = await this.store.getSession(item.taker.key)
     return rec?.agentId === agentId ? { rec, opening: false } : undefined
   }
 
-  /** Make a place's watch rows name their owners (§5.12): every one its long session in force, else each taken one its taker. */
+  /** The session a follow-up comes back to, which owns it (§5.12): the one that took it, a task under a coordinator included; a taker that was its place's append session is the append session in force now. */
+  private async comeBackSessionOf(
+    agentId: string,
+    item: Pick<CheckedTask, 'origin' | 'taker'>
+  ): Promise<{ rec: SessionRecord; opening: boolean } | undefined> {
+    const taken = item.taker ? await this.store.getSession(item.taker.key) : undefined
+    // With its taker gone nothing else holds the promise: no other session of the place is woken in its stead.
+    if (taken?.agentId !== agentId) return undefined
+    if (!isAppendCoordinate(taken.thread)) return { rec: taken, opening: false }
+    const long = await this.longSessionInForce(agentId, item.origin)
+    // A coordinator does no work itself, so it is never the one woken.
+    return long && !isCoordinatorCoordinate(long.rec.thread) ? long : { rec: taken, opening: false }
+  }
+
+  /** Make a place's watch rows name their owners (§5.12): a watched one its long session in force, else its taker; one that comes back, the session it comes back to. */
   private async settleFollowUpOwners(agentId: string, place: AssistantPlace): Promise<void> {
     const long = await this.longSessionInForce(agentId, place)
-    if (!long) return await this.store.assistantSubsessions.homeTakenWatchTasks(agentId, place)
-    const sessionId = await this.store.ensureOutwardSessionId(long.rec.key, agentId, this.clock.now())
-    await this.store.assistantSubsessions.adoptWatchTasks(agentId, place, { sessionId, key: long.rec.key })
+    if (!long) await this.store.assistantSubsessions.homeTakenWatchTasks(agentId, place)
+    else {
+      const sessionId = await this.store.ensureOutwardSessionId(long.rec.key, agentId, this.clock.now())
+      await this.store.assistantSubsessions.adoptWatchTasks(agentId, place, { sessionId, key: long.rec.key })
+    }
+    for (const item of await this.store.assistantWatchTasks.pendingComeBacksOf(agentId, place)) {
+      const owner = await this.comeBackSessionOf(agentId, item)
+      if (!owner || owner.rec.key === item.owner.key) continue
+      const sessionId = await this.store.ensureOutwardSessionId(owner.rec.key, agentId, this.clock.now())
+      await this.store.assistantWatchTasks.setOwner(agentId, item.taskKey, { sessionId, key: owner.rec.key })
+    }
   }
 
   /** Whether the calling session owns this follow-up (§5.12), once the place's rows name their owners. */
@@ -12750,6 +12790,15 @@ export class Daemon {
       !(await this.ownsFollowUp(agentId, callerKey, item))
     )
       return { delivered: false, targetSession: req.sessionId, reason: TASK_NOT_FOUND, message: TASK_NOT_FOUND_MESSAGE }
+    // One that comes back runs no check to hand a message to: it is ended and taken again, with the person there.
+    if (item.comeBackAt !== null)
+      return {
+        delivered: false,
+        targetSession: taskKey,
+        reason: 'comes_back',
+        message:
+          'That follow-up comes back once at its time and takes no messages. To change it, end it with stopTask and take a new one after the person confirms.'
+      }
     // Every sender behind the owning turn counts on the check, as on any turn (§5.5).
     const askers = this.askersOfKey(callerKey, undefined)
     const result = await this.followUpChecks.message(agentId, item, {
@@ -12810,8 +12859,9 @@ export class Daemon {
     })
     // Static descriptor, dynamic authority: the call resolves the current daemon-private turn and fails closed elsewhere.
     tools = [...tools, ...GITHUB_REVIEW_TOOLS]
-    // Recheck assistant-mode authority at execution as well as at each turn's tool snapshot.
-    tools = [...tools, ...followUpToolsFor(agent, { watch: this.followUpWatches.offered() })]
+    // Every agent's conversations take a follow-up that comes back; outside assistant mode never a hook or background session, which has no person to ask.
+    if (assistantModeOn(agent) || (platform !== 'hook' && !isSubsessionCoordinate(thread)))
+      tools = [...tools, ...followUpToolsFor(agent, { watch: this.followUpWatches.offered() })]
     // A getting-to-know task on request (§5.13), only to a place's long session where one could run, with `propose` for its report round where the place has cards.
     const cards = integrationId !== undefined && this.hasCardSurface(integrationId)
     const watch = this.followUpWatches.offered()
@@ -13225,6 +13275,7 @@ export class Daemon {
       await this.followUpChecks.sweep().catch((err) => this.log.warn(`follow-up check sweep failed: ${formatErr(err)}`))
       await this.lookBack.sweep().catch((err) => this.log.warn(`look-back sweep failed: ${formatErr(err)}`))
       await this.reminders.sweep().catch((err) => this.log.warn(`reminder sweep failed: ${formatErr(err)}`))
+      await this.sweepComeBacks().catch((err) => this.log.warn(`follow-up come-back sweep failed: ${formatErr(err)}`))
       await this.sweepWorkCanvases().catch((err) => this.log.warn(`work canvas sweep failed: ${formatErr(err)}`))
       // A sub-session failure report whose admission was refused is retried here (assistant-mode.md §5.7).
       await this.collab
@@ -13385,6 +13436,188 @@ export class Daemon {
     } finally {
       await this.releaseDispatchClaim(key)
     }
+  }
+
+  /** Whether this session may take a follow-up that comes back (§5.12): a conversation's own session, within the pending limits. */
+  private async admitComeBack(ctx: SessionContext, key: string): Promise<void> {
+    if (ctx.forMessage !== undefined || isCoordinatorCoordinate(ctx.thread))
+      throw new Error(
+        'followUp: a coordinator does not come back to do work. Hand this message to a task; the task takes the follow-up in its thread'
+      )
+    if (isSubsessionCoordinate(ctx.thread))
+      throw new Error('followUp: a background session has no conversation of its own to come back to')
+    // Only a conversation the daemon can wake and answer in later takes one: a webchat conversation, or a chat platform with a reply connection.
+    if (ctx.platform !== 'webchat' && !(ctx.integrationId && this.connForIntegration(ctx.integrationId)))
+      throw new Error(
+        'followUp: coming back at a set time is not available in this kind of conversation yet. Tell the person, and offer a reminder for fixed text instead'
+      )
+    const pending = await this.store.assistantWatchTasks.pendingComeBacks(ctx.agentId, key)
+    if (pending.taker >= COME_BACK_SESSION_MAX)
+      throw new Error(
+        `followUp: this conversation already has ${COME_BACK_SESSION_MAX} follow-ups waiting to come back; end one with stopTask first`
+      )
+    if (pending.agent >= COME_BACK_AGENT_MAX)
+      throw new Error(`followUp: this agent already has ${COME_BACK_AGENT_MAX} follow-ups waiting to come back`)
+  }
+
+  /** Follow-ups whose time to come back has passed (§5.12), each delivered once on its agent's duty holder; a paused or draining agent's stay due. */
+  private async sweepComeBacks(): Promise<void> {
+    if (this.draining) return
+    const agentIds = [...this.agents.keys()].filter(
+      (id) => this.servesAgent(id) && !this.paused(id) && !this.drainingAgents.has(id)
+    )
+    const due = await this.store.assistantWatchTasks.dueComeBacks(agentIds, this.clock.now(), COME_BACK_SCAN_MAX)
+    // One that must wait, for its connection, costs no query and no place in the sweep, so it cannot hold the others back.
+    let handled = 0
+    for (const item of due) {
+      if (this.draining || handled >= COME_BACK_SWEEP_MAX) return
+      const did = await this.comeBack(item).catch((err) => {
+        this.log.warn(`follow-up ${item.taskKey}: coming back failed: ${formatErr(err)}`)
+        return true
+      })
+      if (did) handled += 1
+    }
+  }
+
+  /** End a come-back that is not carried out: recorded on the follow-up, and said once in its thread when there is something to tell. */
+  private async endComeBack(item: WatchTaskOverview, why: string, tell?: string): Promise<boolean> {
+    const reach = tell ? this.comeBackReach(item) : 'silent'
+    const now = this.clock.now()
+    // An ending that owes its thread a line waits for the connection, so the line is not lost, but not forever.
+    if (reach === 'offline' && now - (item.comeBackAt ?? now) <= COME_BACK_GIVE_UP_MS) return false
+    if (
+      !(await this.store.assistantWatchTasks.schedule(
+        item.agentId,
+        item.taskKey,
+        { status: 'dropped', nextAt: null },
+        now
+      ))
+    )
+      return true
+    await this.store.assistantWatchTasks
+      .appendObservation(item.agentId, item.taskKey, { text: `Did not come back: ${why}.`, now })
+      .catch(() => undefined)
+    this.log.info(`follow-up ${item.taskKey}: did not come back (${why})`)
+    if (tell && reach === 'reachable') await this.tellComeBack(item, tell)
+    return true
+  }
+
+  /** Whether a come-back's conversation can take it now: a webchat conversation always, a chat platform's while its reply connection is up. */
+  private comeBackOnline(item: WatchTaskOverview): boolean {
+    if (item.origin.platform === 'webchat') return true
+    const { agentId, origin } = item
+    const integrationId = this.integrationIdForTransportScope(agentId, origin.platform, origin.transportScope)
+    return integrationId !== undefined && this.connForIntegration(integrationId) !== undefined
+  }
+
+  /** Whether a follow-up's conversation can be told a line now: never where the agent is no longer enabled or has no gateway, and not while its connection is down. */
+  private comeBackReach(item: WatchTaskOverview): 'reachable' | 'offline' | 'silent' {
+    const { agentId, origin } = item
+    const integrationId = this.integrationIdForTransportScope(agentId, origin.platform, origin.transportScope)
+    const int = this.agents.get(agentId)?.integrations.find((candidate) => candidate.id === integrationId)
+    if (!integrationId || !int || !conversationAdmitted(integrationRouting(int), origin.channel)) return 'silent'
+    return this.connForIntegration(integrationId) ? 'reachable' : 'offline'
+  }
+
+  /** One fixed line in the thread a follow-up was taken in, posted as the agent with no turn, so nothing acts on it. */
+  private async tellComeBack(item: WatchTaskOverview, text: string): Promise<void> {
+    if (this.comeBackReach(item) !== 'reachable') return
+    const agent = this.agents.get(item.agentId)
+    const integrationId = this.integrationIdForTransportScope(
+      item.agentId,
+      item.origin.platform,
+      item.origin.transportScope
+    )
+    const gw = integrationId ? this.connForIntegration(integrationId) : undefined
+    if (!agent || !gw) return
+    const name = agent.displayName?.trim() || agent.name
+    const identity = { id: agent.id, name, ...(agent.iconUrl ? { iconUrl: agent.iconUrl } : {}) }
+    await postAsAgent(gw, identity, { channel: item.origin.channel, thread: item.replyThread }, text).catch((err) =>
+      this.log.warn(`follow-up ${item.taskKey}: its conversation could not be told: ${formatErr(err)}`)
+    )
+  }
+
+  /** A follow-up comes back (§5.12): one durable daemon-made message into the session that owns it, which does the work in a turn of its own and asks as the person who confirmed it. */
+  private async comeBack(item: WatchTaskOverview): Promise<boolean> {
+    const { agentId, taskKey } = item
+    const now = this.clock.now()
+    if (now - (item.comeBackAt ?? now) > COME_BACK_LATE_MAX_MS)
+      return await this.endComeBack(item, 'it was more than 24 hours late', comeBackMissedText(item, now))
+    // An offline connection keeps it due, read before any query: it comes back, late, once its conversation can be reached.
+    if (!this.comeBackOnline(item)) return false
+    const owner = await this.comeBackSessionOf(agentId, item)
+    if (!owner) return await this.endComeBack(item, 'the session it was taken in is gone', comeBackGoneText(item, now))
+    const rec = owner.rec
+    const integrationId = this.integrationIdForSessionTransport(agentId, rec.platform, rec.transportScope)
+    if (rec.platform !== 'webchat') {
+      const int = this.agents.get(agentId)?.integrations.find((candidate) => candidate.id === integrationId)
+      if (!integrationId || !int || !conversationAdmitted(integrationRouting(int), rec.channel))
+        return await this.endComeBack(item, 'the agent is no longer enabled in its conversation')
+    }
+    // A person's stop in a task's thread holds, as it does for a look back (§5.20).
+    const stopped = (await this.store.assistantSubsessions.get(agentId, rec.key))?.lookBack?.stoppedAt
+    if (stopped !== undefined) return await this.endComeBack(item, 'a person stopped the task it was taken in')
+    const deliveryId = `follow-up:${taskKey}`
+    const askers = await this.itemAskers(agentId, item)
+    const msg: NormalizedMessage = {
+      msgId: deliveryId,
+      traceId: deliveryId,
+      transcriptTs: monotonicTs(),
+      source: 'system',
+      platform: rec.platform,
+      // It answers in the thread it was taken in, whichever thread its session spoke in last.
+      ...sessionWakeFields(rec, { replyChannel: item.origin.channel, replyThread: item.replyThread }),
+      ...(rec.transportScope ? { transportScope: rec.transportScope } : {}),
+      sender: { id: 'follow-up', name: 'AgentConnect', isBot: true },
+      text: comeBackText(item, now),
+      mentionedBots: integrationId && this.botUserIds[integrationId] ? [this.botUserIds[integrationId]!] : [],
+      trigger: 'auto',
+      followUpWake: { taskKey, askers: { people: [...askers.people], nobody: askers.nobody } }
+    }
+    const externalOrigin = this.externalAudienceForSessionRecord(rec)
+    const callMeta: CallMeta = {
+      callFrom: agentId,
+      hopCount: 0,
+      deliveryId,
+      conversationContinuation: true,
+      ...(externalOrigin ? { externalOrigin } : {})
+    }
+    const admitted = await new Promise<{ accepted: boolean; reason?: string }>((resolve) => {
+      void this.dispatch(
+        agentId,
+        msg,
+        integrationId,
+        this.webchatTransport.webchatWakeContext(rec.platform, rec.channel),
+        callMeta,
+        { requireDurable: true, deliveryId, onAdmission: (result) => resolve(result) }
+      ).catch((err) => {
+        this.log.warn(`follow-up ${taskKey}: coming back failed: ${formatErr(err)}`)
+        resolve({ accepted: false, reason: 'error' })
+      })
+    })
+    // A refusal leaves it due for the next sweep; once its session has it, it is over and never sent again.
+    if (!admitted.accepted && admitted.reason !== 'duplicate') {
+      this.log.debug(`follow-up ${taskKey}: its session could not take it now (${admitted.reason ?? 'refused'})`)
+      return true
+    }
+    await this.store.assistantWatchTasks.schedule(agentId, taskKey, { status: 'done', nextAt: null }, now)
+    await this.store.assistantWatchTasks
+      .appendObservation(agentId, taskKey, { text: 'Came back to its conversation at its time.', now })
+      .catch(() => undefined)
+    this.log.info(`follow-up ${taskKey}: came back to ${rec.key}`)
+    return true
+  }
+
+  /** A come-back a restart cut (§5.12): it is over, never run again, and its conversation is told once that it may be partly done. */
+  private async cutComeBack(agentId: string, taskKey: string): Promise<void> {
+    const item = await this.store.assistantWatchTasks.get(agentId, taskKey).catch(() => undefined)
+    if (!item) return
+    const now = this.clock.now()
+    await this.store.assistantWatchTasks.schedule(agentId, taskKey, { status: 'done', nextAt: null }, now)
+    await this.store.assistantWatchTasks
+      .appendObservation(agentId, taskKey, { text: 'A restart cut it at its time; it is not run again.', now })
+      .catch(() => undefined)
+    await this.tellComeBack(item, comeBackCutText(item))
   }
 
   /** A look sends a task back to work: a daemon-framed message in its session that asks as the person it was opened for, else as no one (§5.20). */
@@ -14331,6 +14564,9 @@ export class Daemon {
     // A round a look back sent a task to asks as the person it was opened for, or as no one (assistant-mode.md §5.20).
     const lookBackWake = this.activeGateEntries.get(key)?.msg.lookBackWake?.askers
     if (lookBackWake) return lookBackWake
+    // A follow-up that came back asks as the person who confirmed it (assistant-mode.md §5.12).
+    const followUpWake = this.activeGateEntries.get(key)?.msg.followUpWake?.askers
+    if (followUpWake) return followUpWake
     if (isCheckCoordinate(thread)) {
       const { item, extra } = await this.followUpChecks
         .askersFor(agentId, key)
@@ -14359,7 +14595,10 @@ export class Daemon {
   }
 
   /** The person who confirmed a follow-up, on the bot its place is reached through. */
-  private async itemAskers(agentId: string, item: CheckedTask | undefined): Promise<TurnAskers> {
+  private async itemAskers(
+    agentId: string,
+    item: Pick<CheckedTask, 'asker' | 'origin'> | undefined
+  ): Promise<TurnAskers> {
     if (!item?.asker) return NOBODY
     const bot = this.integrationIdForTransportScope(agentId, item.origin.platform, item.origin.transportScope)
     const asker = askerOfFollower(item.asker, item.origin.platform, bot)
@@ -31792,6 +32031,8 @@ export class Daemon {
       this.drainGuardsSessions(rec.agentId) ||
       this.turnRunsHere(rec.key) ||
       (await this.store.sessionHasPendingInboxRows(rec.key)) ||
+      // A session a follow-up will come back to is kept until it has (assistant-mode.md §5.12).
+      (await this.store.assistantWatchTasks.holdsComeBack(rec.agentId, rec.key)) ||
       !this.sessionSdkQuiescent(this.sessionOwnerKey(rec.agentId, rec.key), rec.acpSessionId)
     )
   }
@@ -34040,6 +34281,12 @@ export class Daemon {
         continue
       }
       // assistant-mode.md §5.7 step 1: an approved task is never re-run; it is reported as uncertain instead. One in a thread it holds is known by its turn's metadata (§6.9.1).
+      // A follow-up's come-back is never run twice (§5.12): one a restart cut ends, and its conversation is told once.
+      if (msg.followUpWake) {
+        await this.store.removeInbox(row.id)
+        await this.cutComeBack(row.agentId, msg.followUpWake.taskKey)
+        continue
+      }
       if (isTaskCoordinate(sessionThreadOf(msg)) || callMeta?.approvedProposal !== undefined) {
         await this.store.removeInbox(row.id)
         const key = sessionKey(

@@ -437,6 +437,7 @@ describe('a follow-up’s check proposes', () => {
     await expect(executeTool({ ...check, agentId: 'bot-b' }, 'propose', args, h.deps)).rejects.toThrow(
       'only to an agent in assistant mode'
     )
+    expect(followUpToolsFor(botB).map((t) => t.name)).toEqual(['followUp'])
     expect(await h.records()).toHaveLength(1)
     await h.daemon.stop()
   })

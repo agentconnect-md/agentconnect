@@ -63,7 +63,8 @@ export const SAVE_SCHEDULE_TOOL: ToolDescriptor = {
     'do the work then. It takes effect at once, with no approval. Give `schedule` for a recurring task or `runAt` ' +
     'for one that runs once and is then deleted. Pass `cronId` (from listSchedules) to change an existing one; this ' +
     'replaces its schedule, timezone, prompt and on/off state. Say in your reply what you scheduled, when, and in ' +
-    'which timezone. For fixed text at a set time with no work, prefer a reminder.',
+    'which timezone. For fixed text at a set time with no work, prefer a reminder; to come back to this conversation once at a set ' +
+    'time, use followUp with mode `do`.',
   inputSchema: obj(
     {
       cronId: { type: 'string', description: 'The task to change, from listSchedules. Omit to create one.' },

@@ -55,6 +55,8 @@ export interface WatchTask {
   shared: boolean
   /** The platform thread it was taken in, where its reports reply; null when taken outside one. */
   replyThread: string | null
+  /** When it comes back to its conversation once (§5.12), in place of checks; null for one that is watched. */
+  comeBackAt: number | null
   /** What it watches for events (§5.14); null when it is woken by time and messages only. */
   watch: WatchedObject | null
   /** What it was taken with: who asked for what and where it stood. */
@@ -92,6 +94,8 @@ export interface WatchTaskOpen {
   asker?: string
   shared?: boolean
   replyThread?: string
+  /** When it comes back to its conversation once; it then has no check schedule. */
+  comeBackAt?: number
   background?: string
   now?: number
 }
@@ -179,6 +183,7 @@ function overviewOf(row: Row): WatchTaskOverview {
     asker: str(row.asker),
     shared: Number(row.shared) === 1,
     replyThread: str(row.replyThread),
+    comeBackAt: num(row.comeBackAt),
     watch: watchOf(row),
     background: String(row.background ?? ''),
     summary: String(row.summary ?? ''),
@@ -205,13 +210,16 @@ export class AssistantWatchTasks {
     checkText('replyThread', input.replyThread, ASSISTANT_ITEM_LIMITS.refId)
     if (input.asker !== undefined) checkAsker(input.asker)
     checkTime(input.nextAt)
+    checkTime(input.comeBackAt)
+    if (input.nextAt !== undefined && input.comeBackAt !== undefined)
+      throw new Error('a watch task either has a check schedule or comes back once')
     if (!input.origin.platform || !input.origin.channel) throw new Error('a watch task needs a platform and a channel')
     await this.db.query(
       `INSERT INTO assistant_subsession
          (agentId, childSessionKey, parentSessionId, parentSessionKey, state, createdAt, mode, replyThread, title,
           background, changedAt, nextAt, watchStatus, doneWhen, originPlatform, originChannel, originTransportScope,
-          asker, shared, observationVersion, version, updatedAt, takerSessionKey, takerSessionId)
-       VALUES (?, ?, ?, ?, 'done', ?, 'watch', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 1, ?, ?, ?)`,
+          asker, shared, observationVersion, version, updatedAt, takerSessionKey, takerSessionId, comeBackAt)
+       VALUES (?, ?, ?, ?, 'done', ?, 'watch', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 1, ?, ?, ?, ?)`,
       [
         input.agentId,
         input.taskKey,
@@ -232,10 +240,69 @@ export class AssistantWatchTasks {
         input.shared === true ? 1 : 0,
         now,
         input.taker?.key ?? null,
-        input.taker?.sessionId ?? null
+        input.taker?.sessionId ?? null,
+        input.comeBackAt ?? null
       ]
     )
     return (await this.get(input.agentId, input.taskKey))!
+  }
+
+  /** Open watch tasks whose come-back time has passed, soonest first, across the agents given. */
+  async dueComeBacks(agentIds: readonly string[], now: number, limit: number): Promise<WatchTaskOverview[]> {
+    if (agentIds.length === 0) return []
+    const rows = (
+      await this.db.query(
+        `SELECT * FROM assistant_subsession WHERE agentId IN (${agentIds.map(() => '?').join(', ')}) AND ${WATCH_TASK}
+           AND ${OPEN} AND comeBackAt IS NOT NULL AND comeBackAt <= ? ORDER BY comeBackAt, childSessionKey LIMIT ?`,
+        [...agentIds, now, limit]
+      )
+    ).rows as Row[]
+    return rows.map(overviewOf)
+  }
+
+  /** How many come-backs an agent has pending, and how many of them one session took. */
+  async pendingComeBacks(agentId: string, takerKey: string): Promise<{ agent: number; taker: number }> {
+    const row = (
+      await this.db.query(
+        `SELECT COUNT(*) AS agent, COALESCE(SUM(CASE WHEN takerSessionKey = ? THEN 1 ELSE 0 END), 0) AS taker
+           FROM assistant_subsession WHERE agentId = ? AND ${WATCH_TASK} AND ${OPEN} AND comeBackAt IS NOT NULL`,
+        [takerKey, agentId]
+      )
+    ).rows[0] as Row | undefined
+    return { agent: Number(row?.agent ?? 0), taker: Number(row?.taker ?? 0) }
+  }
+
+  /** A place's pending come-backs, whose owners are settled one by one: each stays with the session it comes back to. */
+  async pendingComeBacksOf(agentId: string, place: AssistantPlace): Promise<WatchTaskOverview[]> {
+    const rows = (
+      await this.db.query(
+        `SELECT * FROM assistant_subsession WHERE agentId = ? AND ${WATCH_TASK} AND ${OPEN} AND comeBackAt IS NOT NULL
+           AND originPlatform = ? AND originChannel = ? AND originTransportScope = ?`,
+        [agentId, place.platform, place.channel, place.transportScope ?? '']
+      )
+    ).rows as Row[]
+    return rows.map(overviewOf)
+  }
+
+  /** Name the session that owns a watch task now. */
+  async setOwner(agentId: string, taskKey: string, owner: { sessionId: string; key: string }): Promise<void> {
+    await this.db.query(
+      `UPDATE assistant_subsession SET parentSessionId = ?, parentSessionKey = ?
+        WHERE agentId = ? AND childSessionKey = ? AND ${WATCH_TASK}`,
+      [owner.sessionId, owner.key, agentId, taskKey]
+    )
+  }
+
+  /** Whether a session owns or took a pending come-back, which keeps it from being closed or swept as idle. */
+  async holdsComeBack(agentId: string, sessionKey: string): Promise<boolean> {
+    const row = (
+      await this.db.query(
+        `SELECT 1 AS held FROM assistant_subsession WHERE agentId = ? AND ${WATCH_TASK} AND ${OPEN}
+           AND comeBackAt IS NOT NULL AND (takerSessionKey = ? OR parentSessionKey = ?) LIMIT 1`,
+        [agentId, sessionKey, sessionKey]
+      )
+    ).rows[0]
+    return row !== undefined
   }
 
   /** A watch task by its one id, with its observations. */

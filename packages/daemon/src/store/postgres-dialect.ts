@@ -375,6 +375,8 @@ export const canonicalColumns = [
   // the session that took a follow-up (assistant-mode.md §5.12)
   'takerSessionKey',
   'takerSessionId',
+  // when a follow-up comes back to its conversation once (assistant-mode.md §5.12)
+  'comeBackAt',
   'watchStatus',
   'ownerPlatform',
   'ownerChannel',
