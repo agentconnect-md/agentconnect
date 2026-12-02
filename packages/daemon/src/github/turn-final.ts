@@ -109,6 +109,7 @@ export const githubTurnFinal: CodeHostTurnFinal<'github'> = {
       {
         description: path,
         descriptionField: 'body',
+        authorLoginPath: ['user', 'login'],
         baseShaPath: ['base', 'sha'],
         headShaPaths: [['head', 'sha']],
         commits: `${path}/commits?per_page=${PULL_CONTEXT_COMMIT_LIMIT}&page=1`,
@@ -116,7 +117,8 @@ export const githubTurnFinal: CodeHostTurnFinal<'github'> = {
         files: `${path}/files?per_page=${PULL_CONTEXT_FILE_LIMIT}&page=1`,
         fileCountPath: ['changed_files'],
         file: restPullRequestFile,
-        revision: webhookPullRevision(source)
+        revision: webhookPullRevision(source),
+        subjectKnown: source.context?.subject?.body !== undefined
       },
       signal
     )

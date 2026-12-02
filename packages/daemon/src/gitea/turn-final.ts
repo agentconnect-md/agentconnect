@@ -151,6 +151,7 @@ export const giteaTurnFinal: CodeHostTurnFinal<'gitea'> = {
       {
         description: path,
         descriptionField: 'body',
+        authorLoginPath: ['user', 'login'],
         baseShaPath: ['base', 'sha'],
         headShaPaths: [['head', 'sha']],
         commits: `${path}/commits?limit=${PULL_CONTEXT_COMMIT_LIMIT}&page=1&verification=false&files=false`,
@@ -160,7 +161,8 @@ export const giteaTurnFinal: CodeHostTurnFinal<'gitea'> = {
         file: restPullRequestFile,
         rawDiff: `${path}.diff`,
         authorization: 'token',
-        revision: webhookPullRevision(source)
+        revision: webhookPullRevision(source),
+        subjectKnown: source.context?.subject?.body !== undefined
       },
       signal
     )

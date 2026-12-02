@@ -111,6 +111,7 @@ export const gitlabTurnFinal: CodeHostTurnFinal<'gitlab'> = {
       {
         description: path,
         descriptionField: 'description',
+        authorLoginPath: ['author', 'username'],
         baseShaPath: ['diff_refs', 'base_sha'],
         headShaPaths: [['sha'], ['diff_refs', 'head_sha']],
         commits: `${path}/commits?per_page=${PULL_CONTEXT_COMMIT_LIMIT}&page=1`,
@@ -133,7 +134,8 @@ export const gitlabTurnFinal: CodeHostTurnFinal<'gitlab'> = {
             ...(diff === undefined || (truncated && !diff) ? { diffUnavailable: true as const } : {})
           }
         },
-        revision: webhookPullRevision(source)
+        revision: webhookPullRevision(source),
+        subjectKnown: source.context?.subject?.body !== undefined
       },
       signal
     )

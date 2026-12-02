@@ -57,6 +57,7 @@ const lease = {
 const paths = {
   description: '/pulls/42',
   descriptionField: 'body' as const,
+  authorLoginPath: ['user', 'login'],
   baseShaPath: ['base', 'sha'],
   headShaPaths: [['head', 'sha']],
   commits: '/pulls/42/commits',
@@ -247,7 +248,12 @@ describe('session model evaluation', () => {
     const fetcher = vi.fn<typeof fetch>(async (url) => {
       if (String(url).includes('/commits?')) return Response.json([{ commit: { message: 'Fix login' } }])
       if (String(url).includes('/files?')) return Response.json([fileRow])
-      return Response.json({ ...revision, body: 'The PR description', title: 'Not the input' })
+      return Response.json({
+        ...revision,
+        body: 'The PR description',
+        title: 'Retry exports',
+        user: { login: 'example-author' }
+      })
     })
     vi.stubGlobal('fetch', fetcher)
     const getPostToken = vi.fn(async () => ({ token: 'fixture-token' }))
@@ -266,6 +272,8 @@ describe('session model evaluation', () => {
     }
     expect(await codeHostPullRequestContext(source, 'example-agent', host, new AbortController().signal)).toEqual({
       description: 'The PR description',
+      title: 'Retry exports',
+      authorLogin: 'example-author',
       ...revisionState,
       commitMessages: ['Fix login'],
       files: [file],
@@ -288,22 +296,42 @@ describe('session model evaluation', () => {
       })
     )
     fetcher.mockClear()
+    // An event without the PR's subject (a workflow run) still reads its description, pinned to the webhook revision.
     const withRevision = { ...source, github: { ...source.github, headSha: 'webhook-head', baseSha: 'webhook-base' } }
+    const pinned = {
+      baseSha: 'webhook-base',
+      headSha: 'webhook-head',
+      commitMessages: ['Fix login'],
+      files: [file],
+      filesTruncated: false,
+      reasons: [],
+      timings: expect.any(Object)
+    }
     expect(await codeHostPullRequestContext(withRevision, 'example-agent', host, new AbortController().signal)).toEqual(
-      {
-        baseSha: 'webhook-base',
-        headSha: 'webhook-head',
-        commitMessages: ['Fix login'],
-        files: [file],
-        filesTruncated: false,
-        reasons: [],
-        timings: expect.any(Object)
-      }
+      { description: 'The PR description', title: 'Retry exports', authorLogin: 'example-author', ...pinned }
+    )
+    expect(fetcher.mock.calls.map(([url]) => String(url))).toEqual([
+      'https://api.github.com/repos/example-org/example-repo/pulls/42',
+      'https://api.github.com/repos/example-org/example-repo/pulls/42/files?per_page=100&page=1',
+      'https://api.github.com/repos/example-org/example-repo/pulls/42/commits?per_page=10&page=1'
+    ])
+    fetcher.mockClear()
+    const withSubject = { ...withRevision, context: { ...withRevision.context, subject: { body: 'On the wire' } } }
+    expect(await codeHostPullRequestContext(withSubject, 'example-agent', host, new AbortController().signal)).toEqual(
+      pinned
     )
     expect(fetcher.mock.calls.map(([url]) => String(url))).toEqual([
       'https://api.github.com/repos/example-org/example-repo/pulls/42/files?per_page=100&page=1',
       'https://api.github.com/repos/example-org/example-repo/pulls/42/commits?per_page=10&page=1'
     ])
+    const ok = fetcher.getMockImplementation()!
+    fetcher.mockImplementation(async (url, init) =>
+      String(url).endsWith('/pulls/42') ? new Response('unavailable', { status: 502 }) : ok(url, init)
+    )
+    expect(await codeHostPullRequestContext(withRevision, 'example-agent', host, new AbortController().signal)).toEqual(
+      pinned
+    )
+    fetcher.mockImplementation(ok)
     fetcher.mockClear()
     expect(
       await codeHostPullRequestContext({ hookId: 'hook-1' }, 'example-agent', host, new AbortController().signal)

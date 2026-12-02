@@ -14,6 +14,8 @@ const RESPONSE_MAX_BYTES = 1024 * 1024
 
 export interface PullRequestContext {
   description?: string
+  title?: string
+  authorLogin?: string
   baseSha?: string
   headSha?: string
   commitMessages: string[]
@@ -45,6 +47,7 @@ export function webhookPullRevision(source: CodeHostHookMembers): PullRevision |
 interface PullContextPaths {
   description: string
   descriptionField: 'body' | 'description'
+  authorLoginPath: readonly string[]
   baseShaPath: readonly string[]
   headShaPaths: readonly (readonly string[])[]
   commits: string
@@ -54,8 +57,10 @@ interface PullContextPaths {
   file(row: Record<string, unknown>): PullRequestFile | undefined
   rawDiff?: string
   authorization?: string
-  /** The webhook's revision; when present the metadata read is skipped. */
+  /** The webhook's revision; it pins the read, and with `subjectKnown` the metadata read is skipped. */
   revision?: PullRevision
+  /** The delivery already carries the PR's description, so metadata is needed only to verify a revision. */
+  subjectKnown?: boolean
 }
 
 // The lease mint is not abortable, so stop waiting without starting a late provider request.
@@ -76,7 +81,7 @@ function field(value: unknown, path: readonly string[]): unknown {
   return value
 }
 
-// One request at a time: metadata only without a webhook revision, then files, then commits; a read cut off by the budget keeps what arrived.
+// One request at a time: metadata unless the delivery carries both revision and subject, then files, then commits; a read cut off by the budget keeps what arrived.
 export async function readPullRequestContext(
   lease: CodeHostEffectLease,
   paths: PullContextPaths,
@@ -152,19 +157,31 @@ export async function readPullRequestContext(
     mark('tokenMs')
     let known = paths.revision
     let description: string | undefined
+    let title: unknown
+    let authorLogin: unknown
     let fileCount: unknown
-    if (!known) {
-      const body = await read(paths.description, RESPONSE_MAX_BYTES, extraSignal)
-      const metadata = body && !body.truncated ? (JSON.parse(body.text) as unknown) : undefined
+    if (!known || !paths.subjectKnown) {
+      // With a webhook revision the read is optional: a failure keeps the files and commits.
+      const metadata = known
+        ? (await json(paths.description, RESPONSE_MAX_BYTES))?.value
+        : await read(paths.description, RESPONSE_MAX_BYTES, extraSignal).then((body) =>
+            body && !body.truncated ? (JSON.parse(body.text) as unknown) : undefined
+          )
       mark('metadataMs')
-      const text = field(metadata, [paths.descriptionField])
-      if (text !== null && typeof text !== 'string') return undefined
-      description = text ?? ''
+      if (!known || metadata !== undefined) {
+        const text = field(metadata, [paths.descriptionField])
+        if (text !== null && typeof text !== 'string') return undefined
+        description = text ?? ''
+      }
+      title = field(metadata, ['title'])
+      authorLogin = field(metadata, paths.authorLoginPath)
       fileCount = field(metadata, paths.fileCountPath)
-      known = revision(metadata)
+      known ??= revision(metadata)
     }
     const context: PullRequestContext = {
       ...(description !== undefined ? { description } : {}),
+      ...(typeof title === 'string' && title ? { title } : {}),
+      ...(typeof authorLogin === 'string' && authorLogin ? { authorLogin } : {}),
       ...known,
       commitMessages: [],
       files: [],
