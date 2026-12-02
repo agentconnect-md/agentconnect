@@ -9,6 +9,8 @@ const MAX_MERGES = 20_000
 
 export interface SheetCell {
   text: string
+  /** The text is a formula the file saved without its result, written as `=SUM(A1:A3)`. */
+  formula: boolean
   align: 'left' | 'right' | 'center'
   /** A solid fill as `#rrggbb`, with the text color that reads on it. */
   fill?: { background: string; color: string }
@@ -42,6 +44,11 @@ export function readableOn(rgb: string): string {
   const [r, g, b] = [0, 2, 4].map((at) => Number.parseInt(rgb.slice(at, at + 2), 16) / 255)
   const luminance = 0.2126 * r! + 0.7152 * g! + 0.0722 * b!
   return luminance > 0.55 ? '#111827' : '#ffffff'
+}
+
+/** A formula with no cached result, as openpyxl writes one; a cell with a cached result shows that. */
+function uncachedFormula(cell: CellObject | undefined): string | undefined {
+  return cell?.t === 'z' && typeof cell.f === 'string' && cell.f !== '' ? `=${cell.f}` : undefined
 }
 
 function cellText(cell: CellObject | undefined): string {
@@ -109,8 +116,10 @@ export function sheetModel(name: string, sheet: WorkSheet): SheetModel {
       const span = spans.get(key(row, col))
       const align =
         cell?.t === 'n' || cell?.t === 'd' ? 'right' : cell?.t === 'b' || cell?.t === 'e' ? 'center' : 'left'
+      const formula = uncachedFormula(cell)
       return {
-        text: cellText(cell),
+        text: formula ?? cellText(cell),
+        formula: formula !== undefined,
         align,
         fill: cellFill(cell),
         rowSpan: span?.rowSpan ?? 1,

@@ -143,7 +143,9 @@ and five times the bytes, and shows nothing more, because the parse is the same.
 and renders at most 5,000 rows and 200 columns of a sheet, saying so when it truncates.
 
 What the table does not show, by decision: fonts, text colors and borders (the community edition does not read
-them), charts, images and conditional formats. Formulas show their cached result, with no recalculation.
+them), charts, images and conditional formats. Formulas show their cached result, with no recalculation; one
+saved with no result, as openpyxl writes every formula, shows its own text, such as `=SUM(A1:A3)`, in a gray
+monospace face so it does not read as a value.
 Because the text color is unknown, the table picks a readable one against each fill.
 
 XLS and ODS go through the same parse at no extra cost. CSV and TSV do too, share the table, and keep a switch

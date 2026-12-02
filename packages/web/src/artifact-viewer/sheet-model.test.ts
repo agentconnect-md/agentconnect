@@ -1,5 +1,8 @@
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { read, utils, write, type WorkSheet } from 'xlsx'
 import { describe, expect, it } from 'vitest'
+import { readSheets } from './sheet'
 import { columnName, readableOn, SHEET_MAX_COLS, SHEET_MAX_ROWS, sheetModel } from './sheet-model'
 
 /** A sheet as the viewer reads one: written to a workbook and read back with dense rows. */
@@ -42,6 +45,22 @@ describe('sheetModel', () => {
     expect(model.cell(1, 2)).toMatchObject({ text: '31.0%', align: 'right' })
     expect(model.cell(1, 3)).toMatchObject({ text: 'TRUE', align: 'center' })
     expect(model.cell(5, 5)).toMatchObject({ text: '' })
+  })
+
+  it('writes a formula saved without its result as the formula, and one with a result as the result', async () => {
+    const bytes = new Uint8Array(readFileSync(join(import.meta.dirname, 'fixtures/openpyxl-formulas.xlsx')))
+    const model = sheetModel('Totals', (await readSheets(bytes, 'workbook')).Sheets.Totals!)
+    expect(model.cell(4, 1)).toMatchObject({ text: '=SUM(B2:B4)', formula: true, align: 'left' })
+    expect(model.cell(4, 2)).toMatchObject({ text: '=SUMPRODUCT(B2:B4,C2:C4)', formula: true })
+    expect(model.cell(2, 3)).toMatchObject({ text: '="<b>"&A3&"</b>"', formula: true })
+    expect(model.cell(1, 1)).toMatchObject({ text: '1', formula: false })
+    expect(model.cell(3, 3)).toMatchObject({ text: '', formula: false })
+    const cached = utils.aoa_to_sheet([[1, 2, { t: 'n', v: 3, f: 'SUM(A1:B1)' }]])
+    expect(sheetModel('Sheet1', roundTrip(cached)).cell(0, 2)).toMatchObject({
+      text: '3',
+      formula: false,
+      align: 'right'
+    })
   })
 
   it('spans a merged range from its first cell and covers the rest', () => {
