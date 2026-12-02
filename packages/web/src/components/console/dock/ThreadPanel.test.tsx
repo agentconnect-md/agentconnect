@@ -34,6 +34,10 @@ const wire = vi.hoisted(() => ({
   operations: [] as unknown[],
   permissionRequests: [] as unknown[],
   busy: false,
+  /** Which sockets are busy, when the test names them; otherwise every one reads `busy`. */
+  busyIds: null as string[] | null,
+  /** Live steps per socket, when the test names them; otherwise a thread lane has none and every other socket `live`. */
+  liveBy: {} as Record<string, SessionStep[]>,
   /** The thread the conversation's turn in flight was sent in. */
   turnThread: undefined as string | undefined,
   /** What the thread record route answers: a page, or an error status with its code. */
@@ -118,12 +122,12 @@ vi.mock(import('@/lib/api'), async (importOriginal) => {
 vi.mock('@/components/console/PlaygroundProvider', () => {
   const listeners = new Set<() => void>()
   const playground = {
-    getLiveSteps: () => wire.live,
+    getLiveSteps: (id: string) => wire.liveBy[id] ?? (id.includes('#lane:') ? [] : wire.live),
     getPgInput: (id: string) => wire.drafts[id] ?? '',
     getPgTurnThread: () => wire.turnThread,
     getPgQueue: (id: string) => wire.queue[id] ?? [],
     pgCancelQueued: (id: string, queueId: string) => wire.calls.push(`cancelQueued:${id}:${queueId}`),
-    isPgBusy: () => wire.busy,
+    isPgBusy: (id: string) => (wire.busyIds ? wire.busyIds.includes(id) : wire.busy),
     getPgImage: () => undefined,
     setPgImage: () => {},
     getPgFiles: (id: string) => wire.files[id] ?? [],
@@ -226,6 +230,8 @@ beforeEach(() => {
   wire.permissionRequests = []
   wire.operations = []
   wire.busy = false
+  wire.busyIds = null
+  wire.liveBy = {}
   wire.turnThread = undefined
   wire.record = null
   wire.recordReads = []
@@ -1285,36 +1291,91 @@ describe('ThreadPanel for the conversation’s owner (webchat-threads.md §6.3)'
     expect(wire.drafts['ses_coordinator#post-root']).toBe('')
   })
 
-  it('writes in a held thread on the conversation’s socket too, which routing takes to the task', async () => {
-    const summary = {
-      rootId: 'post-root',
-      replies: 2,
-      participants: [],
-      task: { sessionId: 'ses_task', title: 'Find what blocks api 1.5', state: 'open' },
-      readable: true
-    }
+  const held = (state: 'open' | 'done' = 'open') => ({
+    rootId: 'post-root',
+    replies: 2,
+    participants: [],
+    task: { sessionId: 'ses_task', title: 'Find what blocks api 1.5', state },
+    readable: true
+  })
+  const lane = 'ses_coordinator#lane:post-root'
+  const enter = () =>
+    act(() => {
+      container
+        .querySelector<HTMLTextAreaElement>('[data-thread-panel="post-root"] textarea')!
+        .dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+    })
+
+  it('writes in a thread an open task holds on that thread’s own lane, which the coordinator’s turn never holds up', async () => {
+    const summary = held()
     wire.record = recordPage({ summary })
     withTask = false
     const seen: unknown[] = []
     props = { record: ref, writer, onSummary: (read) => seen.push(read) }
     // A message sends only what is drafted when the composer draws.
     wire.drafts['ses_coordinator#post-root'] = 'ship it'
-    wire.busy = true
-    wire.turnThread = 'post-root'
+    // The coordinator is busy at the root; nothing runs in this thread.
+    wire.busyIds = ['ses_coordinator']
     await render()
     const panel = container.querySelector('[data-thread-panel="post-root"]')!
     expect(panel.getAttribute('data-task-thread')).toBe('ses_task')
     expect(panel.querySelector('[data-task-thread-hint]')).toBeNull()
     expect(panel.querySelector('[data-task-thread-attach]')).not.toBeNull()
-    // The turn the owner sent in this thread is running.
-    expect(panel.textContent).toContain('deploy-bot is working…')
+    expect(panel.textContent).not.toContain('is working')
     expect(seen).toEqual([summary])
+    enter()
+    expect(wire.calls).toEqual([`thread:${lane}:agent_1:ship it:post-root:conv-1`])
+  })
 
-    act(() => {
-      panel
-        .querySelector<HTMLTextAreaElement>('textarea')!
-        .dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
-    })
+  it('is busy for a turn running on the thread’s lane', async () => {
+    wire.record = recordPage({ summary: held() })
+    withTask = false
+    props = { record: ref, writer }
+    wire.busyIds = [lane]
+    wire.liveBy[lane] = [step({ kind: 'msg', who: '@you', text: 'ship it', turnId: 't-lane', thread: 'post-root' })]
+    await render()
+    expect(container.querySelector('[data-thread-panel="post-root"]')!.textContent).toContain('deploy-bot is working…')
+  })
+
+  it('draws the thread’s steps from its lane and the conversation’s socket, each once', async () => {
+    wire.record = recordPage({ summary: held() })
+    withTask = false
+    props = { record: ref, writer }
+    wire.liveBy[lane] = [
+      step({ kind: 'msg', who: '@you', text: 'ship it', turnId: 't-lane', thread: 'post-root' }),
+      step({ kind: 'done', text: 'Shipping now.', turnId: 't-lane', thread: 'post-root', postId: 'p-ship' }),
+      step({ kind: 'done', text: 'another thread', turnId: 't-x', thread: 'post-other' })
+    ]
+    wire.liveBy.ses_coordinator = [
+      step({ kind: 'done', text: 'Shipping now.', turnId: 'p-ship', thread: 'post-root', postId: 'p-ship' }),
+      step({ kind: 'done', text: 'At the root', turnId: 't-root' })
+    ]
+    await render()
+    const panel = container.querySelector('[data-thread-panel="post-root"]')!
+    expect(panel.textContent!.split('Shipping now.').length - 1).toBe(1)
+    expect(panel.textContent).not.toContain('another thread')
+    expect(panel.textContent).not.toContain('At the root')
+  })
+
+  it('lists a reply queued on the thread’s lane, and cancels it there', async () => {
+    wire.record = recordPage({ summary: held() })
+    withTask = false
+    props = { record: ref, writer }
+    wire.queue[lane] = [{ queueId: 'q-lane', agentId: 'agent_1', text: 'and then?', thread: 'post-root' }]
+    await render()
+    const chip = container.querySelector<HTMLElement>('[data-thread-panel="post-root"] [data-queued-turn]')!
+    expect(chip.textContent).toBe('and then?')
+    act(() => chip.querySelector<HTMLButtonElement>('button')!.click())
+    expect(wire.calls).toEqual([`cancelQueued:${lane}:q-lane`])
+  })
+
+  it('keeps a thread whose task is done on the conversation’s socket, where routing decides who answers', async () => {
+    wire.record = recordPage({ summary: held('done') })
+    withTask = false
+    props = { record: ref, writer }
+    wire.drafts['ses_coordinator#post-root'] = 'ship it'
+    await render()
+    enter()
     expect(wire.calls).toEqual(['thread:ses_coordinator:agent_1:ship it:post-root:conv-1'])
   })
 
@@ -1322,7 +1383,7 @@ describe('ThreadPanel for the conversation’s owner (webchat-threads.md §6.3)'
     wire.record = recordPage()
     withTask = false
     props = { record: ref, writer }
-    wire.busy = true
+    wire.busyIds = ['ses_coordinator']
     wire.turnThread = 'post-other'
     await render()
     expect(container.textContent).not.toContain('is working')

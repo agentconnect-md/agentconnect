@@ -487,6 +487,12 @@ As implemented (PR 11):
   `sessionStorage` mirrors a queued message's text until it is sent or cancelled. A page that loads
   and still finds it there knows the message never went out. It returns the text to that thread's
   draft, and nothing is sent automatically.
+- **A thread an open task holds has its own lane.** Its owner's replies go out on a socket of their
+  own to the same conversation (`threadLaneId`). That socket's busy state and queue belong to the
+  thread alone, so a reply to an idle task goes out while the coordinator's turn runs; the daemon
+  keys it on the task's gate (§4). The panel draws the thread's live steps from both sockets, each
+  once. An unowned thread, or one whose task is done, stays on the conversation's socket, where
+  routing decides who answers.
 - **Reconciling** (superseded by [webchat-transcript-refresh.md](webchat-transcript-refresh.md) §3, which retires by post id) was scoped (`liveThreadScope`): a thread's record retired its own turns, and the
   roots view retired the root's turns and a thread message the coordinator answered.
 - **Another member** writes in a held thread through the task's session-targeted continuation, now

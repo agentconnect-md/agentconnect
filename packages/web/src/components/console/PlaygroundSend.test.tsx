@@ -44,6 +44,7 @@ vi.mock('@/lib/api', () => ({
 
 const { PlaygroundProvider, usePlayground } = await import('./PlaygroundProvider')
 const unsent = await import('@/lib/unsent-thread-replies')
+const { threadLaneId } = await import('@/lib/webchat-lanes')
 
 // The accepted path opens a socket; a stub that never settles keeps the test on
 // the synchronous return value instead of the streaming machinery.
@@ -3217,6 +3218,32 @@ describe('messages in a coordinator conversation’s threads (webchat-threads.md
     })
     expect(frames(socket).filter((frame) => frame.steer)).toEqual([])
     expect(getPgQueue('s1')).toMatchObject([{ text: 'and the notes?', thread: ROOT }])
+  })
+
+  it('sends a reply on a thread’s own lane at once while the conversation’s turn runs, on a socket of its own', async () => {
+    const socket = await open(() => pgSend('s1', 'agent-1', 'plan the release', 'c1'))
+    const { turnId } = frames(socket).at(-1) as { turnId: string }
+    act(() => feed(socket, { type: 'ack', ack: { accepted: true, turnId, agentId: 'agent-1' } }))
+    expect(isPgBusy('s1')).toBe(true)
+    const lane = threadLaneId('s1', ROOT)
+    await act(async () => {
+      expect(pgSendThread(lane, 'agent-1', 'and the notes?', ROOT, 'c1')).toBe(true)
+    })
+    expect(getPgQueue(lane)).toEqual([])
+    expect(getPgQueue('s1')).toEqual([])
+    const laneSocket = ThreadSocket.instances.at(-1)!
+    expect(laneSocket).not.toBe(socket)
+    await act(async () => {
+      laneSocket.readyState = 1
+      laneSocket.onopen?.()
+      laneSocket.onmessage?.({ data: JSON.stringify({ type: 'ready', conversationId: 'c1' }) })
+    })
+    expect(frames(laneSocket).at(-1)).toMatchObject({ text: 'and the notes?', thread: ROOT })
+    expect(frames(socket).filter((frame) => frame.thread === ROOT)).toEqual([])
+    expect(isPgBusy(lane)).toBe(true)
+    expect(getLiveSteps(lane)).toMatchObject([{ kind: 'msg', text: 'and the notes?', thread: ROOT }])
+    // The conversation's own turn still holds only its socket.
+    expect(getLiveSteps('s1').map((step) => step.text)).toEqual(['plan the release'])
   })
 
   describe('a queued thread message across a reload', () => {
