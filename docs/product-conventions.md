@@ -240,8 +240,9 @@ retains the status code instead of showing only that the body was empty.
 ## A failed turn answers the comment that started it
 
 On a code host (GitHub, GitLab, Gitea, Azure DevOps), a turn started by a person's
-comment — a comment, a mention, or a reply in a review thread — that ends in an error
-replies in that comment's thread with one fixed sentence: "⚠️ This turn failed. The
+comment — a comment, a mention, or a reply in a review thread — that ends in an error,
+fails to start its session or runtime, or is stopped as stalled replies in that
+comment's thread with one fixed sentence: "⚠️ This turn failed. The
 cause is in the agent's session." The usual attribution footer follows it. The cause is
 withheld because a code-host thread can be public; chat platforms, whose audience is the
 conversation, show the cause in their failure notice.
@@ -249,9 +250,8 @@ conversation, show the cause in their failure notice.
 A turn started by anything else (opening or updating a pull request, a label, a state
 change, a check or workflow event) posts nothing when it fails: a review generation's
 Check already reports the failure and offers `Request review`, and a comment per failed
-generation would stay on the thread after a later run succeeds. Cancelled or stopped
-turns post nothing either. Failures before the prompt starts (workspace or runtime start)
-and a turn stopped as stalled are not yet covered.
+generation would stay on the thread after a later run succeeds. A turn cancelled by a
+person posts nothing either.
 
 ## A turn refused for lack of credit says what to do next
 

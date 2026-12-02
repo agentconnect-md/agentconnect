@@ -1225,15 +1225,16 @@ export class GithubReviewOrchestrator {
   makeCodeHostReply(
     agentId: string,
     ref: CodeHostReplyTarget,
-    sessionId: string
+    sessionId: string | undefined
   ): { poster: CodeHostFinalPoster; collector: GithubReplyCollector } {
     const turnFinal = turnFinalFor(ref)
     return {
       collector: new GithubReplyCollector(),
       poster: turnFinal.finalPoster(ref, {
         ...turnFinal.effectLease(agentId, ref, this.turnFinalHost),
+        // A turn that failed before its session existed has no session to credit.
         attribution: () =>
-          this.agents.get(agentId)?.output.showFooter
+          sessionId !== undefined && this.agents.get(agentId)?.output.showFooter
             ? this.githubCommentAttribution(agentId, sessionId, replyTargetProvider(ref))
             : undefined,
         log: { warn: (m: string) => this.log.warn(m) }

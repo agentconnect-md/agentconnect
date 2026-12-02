@@ -158,9 +158,9 @@ export async function finalizeGithubTurn<TTurn extends GithubTurn>(
       text: final
     })
   }
-  if (opts.suppressed || opts.formalReviewOwnsResponse) return
-  // Core decides whether a failed turn owes its thread an answer; the cause may be sensitive, so it is withheld.
-  const body = final?.trim() ? final : opts.failureNoticeOwed ? CODE_HOST_FAILED_TURN_NOTICE : final
+  // Core decides whether a failed turn (a stalled one is suppressed) owes its thread an answer; the cause is withheld.
+  if (opts.formalReviewOwnsResponse || (opts.suppressed && !opts.failureNoticeOwed)) return
+  const body = opts.failureNoticeOwed ? CODE_HOST_FAILED_TURN_NOTICE : final
   // With no formal effect (or a proved not_submitted effect), the ordinary final
   // remains the fallback. A replay of `in_flight` suppresses another comment; if
   // that write cannot be made durable, fail closed and skip the POST entirely.

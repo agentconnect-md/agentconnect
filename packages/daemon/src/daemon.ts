@@ -917,7 +917,12 @@ import {
   type ScheduleDefinition
 } from './scheduler/scheduler.js'
 import { DreamScheduler } from './scheduler/dream-scheduler.js'
-import { finalizeGithubTurn, isGithubFinalChunk, onGithubUpdate } from './platforms/github/turn-output.js'
+import {
+  finalizeGithubTurn,
+  isGithubFinalChunk,
+  onGithubUpdate,
+  type GithubTurnHost
+} from './platforms/github/turn-output.js'
 import {
   GithubReviewOrchestrator,
   HookStartRefused,
@@ -1522,6 +1527,7 @@ import {
   codeHostPullRequestContext,
   codeHostThreadWorktreeCleanup,
   turnFinalFor,
+  type CodeHostFinalPoster,
   type CodeHostTurnFinalHost
 } from './codehost/turn-final.js'
 import {
@@ -24561,6 +24567,7 @@ export class Daemon {
               ...(entry.acknowledgement ? { acknowledgement: entry.acknowledgement.handle } : {})
             }
           )
+          await this.answerFailedCodeHostStart(entry, plan, born?.acpSessionId ?? persistedSessionId ?? undefined)
         }
       } finally {
         releaseReplyConn()
@@ -26745,50 +26752,16 @@ export class Daemon {
     // surface, not a streaming one. Core keeps the hook durability barrier
     // (§12) and hands the surface only the verdicts it must obey.
     if (p.github) {
-      await finalizeGithubTurn(
-        {
-          appendTranscript: async (row) => await this.store.appendTranscript(row),
-          monotonicTs: () => monotonicTs(),
-          beginPublish: async (hasFinal) => {
-            try {
-              // A replay of `in_flight` suppresses another comment. If this write
-              // cannot be made durable, fail closed and do not perform the POST.
-              await this.persistHookState(entry, 'in_flight', true)
-              return true
-            } catch (err) {
-              this.log.warn(`github poster: durability barrier failed; final publish skipped (${formatErr(err)})`)
-              // A body was owed and the poster is never reached — a lost publication, not a silent skip.
-              if (hasFinal && this.markNotePublishFailure(entry, 'publish_barrier_failed')) {
-                // The barrier write just failed, so this one may too; the live completion still reads memory.
-                await this.persistHookState(entry)
-              }
-              return false
-            }
-          },
-          endPublish: async (published) => {
-            if (published && hookContext) {
-              if ('provider' in published) hookContext.publishedOutput = published
-              else hookContext.publishedComment = published
-            }
-            // Stamped BEFORE the settled write so one durable record carries both — a crash
-            // between them cannot replay into a successful report with no note. A barrier refusal
-            // leaves the row retryable, so a note that DID land must erase that marker here.
-            if (published) this.clearNotePublishFailure(entry)
-            else this.markNotePublishFailure(entry, p.github?.poster.failure)
-            await this.persistHookState(entry, 'settled')
-          },
-          warn: (message) => this.log.warn(message)
-        },
-        p,
-        p.github,
-        {
-          suppressed: !!p.outputSuppressed,
-          atEnd: settlement.finalPhase === 'end',
-          formalReviewOwnsResponse,
-          // Only a person's comment is owed a failure reply; a review generation's Check already reports it.
-          failureNoticeOwed: settlement.propagatingTurnError && githubReply?.triggerComment !== undefined
-        }
-      )
+      const github = p.github
+      await finalizeGithubTurn(this.codeHostTurnHost(entry, github.poster), p, github, {
+        suppressed: !!p.outputSuppressed,
+        atEnd: settlement.finalPhase === 'end',
+        formalReviewOwnsResponse,
+        // Only a person's comment is owed a failure reply; a review generation's Check already reports it.
+        failureNoticeOwed:
+          (settlement.propagatingTurnError || p.outputSuppressed === 'stalled') &&
+          githubReply?.triggerComment !== undefined
+      })
     }
     // Pending ownership and the non-idle session state are the final safety
     // fence, so release them only after the exact selected cleanup.
@@ -26828,6 +26801,57 @@ export class Daemon {
       // this finally unchanged and continue propagating from the catch above.
       throw new LifecycleCleanupBlockedError(key, cleanupOutcome.error)
     }
+  }
+
+  /** Core's hook durability barrier around a code-host turn's one public write (§12). */
+  private codeHostTurnHost(entry: QueueEntry, poster: CodeHostFinalPoster): GithubTurnHost {
+    const hookContext = entry.hookContext
+    return {
+      appendTranscript: async (row) => await this.store.appendTranscript(row),
+      monotonicTs: () => monotonicTs(),
+      beginPublish: async (hasFinal) => {
+        try {
+          // A replay of `in_flight` suppresses another comment; a write that cannot be made durable skips the POST.
+          await this.persistHookState(entry, 'in_flight', true)
+          return true
+        } catch (err) {
+          this.log.warn(`github poster: durability barrier failed; final publish skipped (${formatErr(err)})`)
+          // A body was owed and the poster is never reached — a lost publication, not a silent skip.
+          if (hasFinal && this.markNotePublishFailure(entry, 'publish_barrier_failed')) {
+            // The barrier write just failed, so this one may too; the live completion still reads memory.
+            await this.persistHookState(entry)
+          }
+          return false
+        }
+      },
+      endPublish: async (published) => {
+        if (published && hookContext) {
+          if ('provider' in published) hookContext.publishedOutput = published
+          else hookContext.publishedComment = published
+        }
+        // Stamped before the settled write so one durable record carries both; a landed note erases a barrier marker.
+        if (published) this.clearNotePublishFailure(entry)
+        else this.markNotePublishFailure(entry, poster.failure)
+        await this.persistHookState(entry, 'settled')
+      },
+      warn: (message) => this.log.warn(message)
+    }
+  }
+
+  /** A comment-started code-host turn that died before its prompt still answers its thread (product-conventions.md). */
+  private async answerFailedCodeHostStart(entry: QueueEntry, plan: TurnPlan, sessionId: string | undefined) {
+    const reply = entry.githubReply
+    if (!plan.githubTurnEligible || reply?.triggerComment === undefined) return
+    const state = {
+      ...this.githubReviews.makeCodeHostReply(entry.agentId, reply, sessionId),
+      deferredFinalTranscript: false
+    }
+    await finalizeGithubTurn(this.codeHostTurnHost(entry, state.poster), { plan }, state, {
+      suppressed: false,
+      atEnd: false,
+      formalReviewOwnsResponse: false,
+      failureNoticeOwed: true
+    }).catch((err: unknown) => this.log.warn(`code-host failure notice failed: ${formatErr(err)}`))
   }
 
   /** Stamp this turn's normalized note outcome on the durable hook context (14.1) so settlement

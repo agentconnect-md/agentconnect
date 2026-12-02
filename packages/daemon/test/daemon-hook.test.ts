@@ -907,14 +907,26 @@ describe('Daemon rd/msg hook fires', () => {
     15_000
   )
 
+  const COMMENT = { event: 'issue_comment:created', issueCommentId: '991', notice: true }
+  const REVISION = { event: 'pull_request:synchronize', issueCommentId: undefined, notice: false }
   it.each([
-    { name: "a person's comment", event: 'issue_comment:created', issueCommentId: '991', notice: true },
-    { name: 'a review generation', event: 'pull_request:synchronize', issueCommentId: undefined, notice: false }
+    { name: "a person's comment whose prompt failed", failure: 'prompt', ...COMMENT },
+    { name: "a person's comment whose session failed to start", failure: 'start', ...COMMENT },
+    { name: "a person's comment whose turn stalled", failure: 'stall', ...COMMENT },
+    { name: 'a review generation whose prompt failed', failure: 'prompt', ...REVISION },
+    { name: 'a review generation whose session failed to start', failure: 'start', ...REVISION },
+    { name: 'a review generation whose turn stalled', failure: 'stall', ...REVISION }
   ])(
     'answers a failed turn on the thread only for $name',
-    async ({ event, issueCommentId, notice }) => {
+    async ({ failure, event, issueCommentId, notice }) => {
       const { factory, host } = streamingHost()
-      host.prompt.mockRejectedValue(new Error('backend unavailable'))
+      if (failure === 'prompt') host.prompt.mockRejectedValue(new Error('backend unavailable'))
+      if (failure === 'start') host.newSession.mockRejectedValue(new Error('runtime failed to start'))
+      if (failure === 'stall') {
+        let release: (value: { stopReason: string }) => void = () => {}
+        host.prompt.mockImplementation(() => new Promise((resolve) => (release = resolve)))
+        host.cancel.mockImplementation(async () => release({ stopReason: 'cancelled' }))
+      }
       const daemon = new Daemon({ slackAppFactory: fakeSlackAppFactory(), root: scaffold(), hostFactory: factory })
       await daemon.start()
       const cp = fakeCpClient()
@@ -951,11 +963,18 @@ describe('Daemon rd/msg hook fires', () => {
         () => {}
       )
 
+      if (failure === 'stall') {
+        await vi.waitFor(() => expect(host.prompt).toHaveBeenCalled(), WAIT)
+        const pending = [...(daemon as any).pending.values()][0]
+        await (daemon as any).tripStalledTurn(pending, 120_000)
+      }
       await vi.waitFor(() => expect(cp.hookReports).toHaveLength(1), WAIT)
       expect(cp.hookReports[0]).toMatchObject({ status: 'failed' })
-      expect(host.prompt).toHaveBeenCalled()
-      const posted = publish.mock.calls.map(([body]) => body).filter((body) => body?.trim())
-      expect(posted).toEqual(notice ? [CODE_HOST_FAILED_TURN_NOTICE] : [])
+      expect(host.prompt).toHaveBeenCalledTimes(failure === 'start' ? 0 : 1)
+      const posted = () => publish.mock.calls.map(([body]) => body).filter((body) => body?.trim())
+      if (notice) await vi.waitFor(() => expect(posted()).toEqual([CODE_HOST_FAILED_TURN_NOTICE]), WAIT)
+      await vi.waitFor(() => expect((daemon as any).inflight.size).toBe(0), WAIT)
+      expect(posted()).toEqual(notice ? [CODE_HOST_FAILED_TURN_NOTICE] : [])
       await daemon.stop()
     },
     15_000

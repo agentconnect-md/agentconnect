@@ -69,15 +69,27 @@ describe('finalizeGithubTurn on a failed turn', () => {
     expect(h.owed).toEqual([false])
   })
 
-  it('posts nothing when output is suppressed or a formal review owns the response', async () => {
+  it('posts nothing when a formal review owns the response, or output is suppressed with no notice owed', async () => {
     for (const opts of [
-      { suppressed: true, formalReviewOwnsResponse: false },
-      { suppressed: false, formalReviewOwnsResponse: true }
+      { suppressed: false, formalReviewOwnsResponse: true, failureNoticeOwed: true },
+      { suppressed: true, formalReviewOwnsResponse: false, failureNoticeOwed: false }
     ]) {
-      const h = harness()
-      await finalizeGithubTurn(h.host, turn, h.state, { ...opts, atEnd: false, failureNoticeOwed: true })
+      const h = harness('partial answer')
+      await finalizeGithubTurn(h.host, turn, h.state, { ...opts, atEnd: false })
       expect(h.published).toEqual([])
     }
+  })
+
+  it('posts the notice for a suppressed turn that owes one, such as a stalled turn', async () => {
+    const h = harness('partial answer')
+    await finalizeGithubTurn(h.host, turn, h.state, {
+      suppressed: true,
+      atEnd: true,
+      formalReviewOwnsResponse: false,
+      failureNoticeOwed: true
+    })
+    expect(h.published).toEqual([CODE_HOST_FAILED_TURN_NOTICE])
+    expect(h.transcript).toEqual([])
   })
 
   it('keeps the ordinary final for a completed turn', async () => {
