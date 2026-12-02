@@ -2473,6 +2473,37 @@ describe('Daemon predicted next prompt', () => {
     await daemon.stop()
   })
 
+  it('names the thread a coordinator’s task predicts in, and none for its coordinator (webchat-threads.md §6.3)', async () => {
+    const daemon = new Daemon({
+      slackAppFactory: fakeSlackAppFactory(),
+      root: scaffold(),
+      hostFactory: () => quietHost() as any
+    })
+    await daemon.start()
+    const relays = { sendWebchatPromptSuggestion: vi.fn(), stop: vi.fn(async () => {}) }
+    ;(daemon as any).relays = relays
+    const conversationId = '11111111-1111-4111-8111-111111111111'
+    const agentId = '22222222-2222-4222-8222-222222222222'
+    const root = '33333333-3333-4333-8333-333333333333'
+    let thread = root
+    ;(daemon as any).sessionForAcp = async () => ({
+      key: 'k',
+      agentId,
+      acpSessionId: 'acp-9',
+      platform: 'webchat',
+      channel: conversationId,
+      thread
+    })
+    await (daemon as any).publishPromptSuggestion(agentId, 'acp-9', undefined, 'Ship the fix')
+    thread = 'append:coordinator-1700000000000'
+    await (daemon as any).publishPromptSuggestion(agentId, 'acp-9', undefined, 'Open a task')
+    expect(relays.sendWebchatPromptSuggestion.mock.calls).toEqual([
+      [{ conversationId, agentId, text: 'Ship the fix', thread: root }],
+      [{ conversationId, agentId, text: 'Open a task' }]
+    ])
+    await daemon.stop()
+  })
+
   it('leaves a channel conversation alone', async () => {
     const host = quietHost()
     let onUpdate!: (sessionId: string, update: unknown) => Promise<void>

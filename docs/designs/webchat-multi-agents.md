@@ -658,6 +658,10 @@ Two scope rules:
   - new `payload.op: 'context'` carrying a `WebchatPost` (transcript-only, no
     ack beyond transport, deduplicated by `postId`);
   - `resume` and `cancel` carry `agentId` as above;
+  - `attach` and `cancel` take an optional `thread` (daemon capability
+    `webchat-thread-scope-v1`, which the relay also lists in `ready`): a
+    webchat root or `null` for the conversation's root, so a coordinator's
+    lanes reattach and stop only their own turns ([webchat-threads.md](webchat-threads.md) §6.3);
   - new `payload.op: 'attach' { agentId? }` (daemon capability
     `webchat-attach-v1`): cold-load stream discovery for a browser that
     reloaded mid-turn and lost its local turn state. Read-only — the ack names

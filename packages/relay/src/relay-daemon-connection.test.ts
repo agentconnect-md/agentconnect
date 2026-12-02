@@ -207,10 +207,14 @@ describe('RelayDaemonConnection (rd/* accept FSM)', () => {
     const suggestion = { conversationId: RELAY_ID, agentId: OTHER_DAEMON, text: 'Run the tests' }
     transport.feed('rd/webchat-prompt-suggestion', suggestion)
     transport.feed('rd/webchat-prompt-suggestion', { ...suggestion, text: null })
+    // A coordinator's task predicts in its thread, which the console shows only there.
+    const inThread = { ...suggestion, thread: '5d4c3b2a-1f0e-4d9c-8b7a-6f5e4d3c2b1a' }
+    transport.feed('rd/webchat-prompt-suggestion', inThread)
     await Promise.resolve()
     expect(onWebchatPromptSuggestion.mock.calls).toEqual([
       [DAEMON_ID, suggestion],
-      [DAEMON_ID, { ...suggestion, text: null }]
+      [DAEMON_ID, { ...suggestion, text: null }],
+      [DAEMON_ID, inThread]
     ])
   })
 

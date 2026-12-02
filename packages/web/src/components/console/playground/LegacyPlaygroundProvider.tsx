@@ -54,7 +54,7 @@ import {
 } from '@/lib/api'
 import { useOrgs } from '@/lib/org-context'
 import { randomUuid } from '@/lib/random-uuid'
-import { forgetQueuedThreadReply, noteQueuedThreadReply, renewUnsentThreadReplyLife } from '@/lib/unsent-thread-replies'
+import { forgetQueuedTurn, noteQueuedTurn, renewUnsentLife } from '@/lib/unsent-queued-turns'
 import { resolveRoster, typedMentionIds, wireMentions } from '@/lib/conversation-addressing'
 import { leadingCommandToken } from '@/components/console/runtime-command-menu'
 import { sessionAfterModelSelection } from '@/lib/session-runtime-controls'
@@ -76,7 +76,8 @@ import {
   cursorKeyFor as cursorKeyForLanes,
   laneAgentId,
   laneKey,
-  lanesOf as lanesOfLanes
+  lanesOf as lanesOfLanes,
+  threadLiveSteps
 } from '@/lib/webchat-lanes'
 import { createWebchatDeltaBuffer, type WebchatDeltaBuffer } from '@/lib/webchat-delta-buffer'
 import { createWebchatStallWatch, type WebchatStallWatch } from '@/lib/webchat-stall-watch'
@@ -104,6 +105,9 @@ const PG_PREFIX = 'pg_'
 const LANE_PREFIX = 'lane:'
 const NO_STEPS: SessionStep[] = []
 const NO_QUEUE: QueuedTurn[] = []
+const suggestionKey = (id: string, thread?: string): string => `${id}\u0000${thread ?? ''}`
+// A thread's lane: its own socket to the conversation `id` names (webchat-threads.md §6.3).
+const laneId = (id: string, root: string): string => `${LANE_PREFIX}${root}:${id}`
 const NO_FILES: ComposerFile[] = []
 const WEBCHAT_RECONNECT_BASE_MS = 500
 const WEBCHAT_RECONNECT_MAX_MS = 4_000
@@ -345,8 +349,20 @@ export function PlaygroundProvider({ children }: { children: ReactNode }) {
   // ahead of messages already shown as queued. Every pgQueueBy write updates
   // this ref in the same tick.
   const pgQueueRef = useRef<Record<string, QueuedTurn[]>>({})
-  // This provider starts with an empty queue, so any thread reply storage still lists was left unsent; a layout effect, ahead of the panels' own.
-  useLayoutEffect(() => renewUnsentThreadReplyLife(), [])
+  // Each lane's conversation socket and thread, kept from its first use so nothing reads them from the lane id's shape.
+  const threadLanes = useRef<Map<string, { owner: string; root: string }>>(new Map())
+  const laneFor = (id: string, root: string): string => {
+    const lane = laneId(id, root)
+    threadLanes.current.set(lane, { owner: id, root })
+    return lane
+  }
+  // The conversation socket itself and every lane of it.
+  const lanesAndOwner = (id: string): string[] => [
+    id,
+    ...[...threadLanes.current].filter(([, lane]) => lane.owner === id).map(([lane]) => lane)
+  ]
+  // This provider starts with an empty queue, so any send storage still lists was left unsent; a layout effect, ahead of the views' own.
+  useLayoutEffect(() => renewUnsentLife(), [])
   const conns = useRef<Map<string, Conn>>(new Map())
   const conversationIds = useRef<Map<string, string>>(new Map())
   // Continuation lanes → the CP session their sockets mint for through the session-target token route.
@@ -1428,6 +1444,12 @@ export function PlaygroundProvider({ children }: { children: ReactNode }) {
 
   const lastProbeAt = useRef<Map<string, number>>(new Map())
   const probeTimers = useRef<Map<string, number>>(new Map())
+  // What each socket's probe asks for: a thread's stream, the root's (`null`), or, absent, the newest.
+  const probeScopes = useRef<Map<string, string | null>>(new Map())
+  const attachFrame = (id: string, agentId: string): string => {
+    const scope = probeScopes.current.get(id)
+    return JSON.stringify({ type: 'attach', agentId, ...(scope !== undefined ? { thread: scope } : {}) })
+  }
   /** Ask each verified participant's daemon whether a turn this socket has no lane for is streaming; a hit reattaches it. */
   const probeAttach = useCallback((id: string): void => {
     const conn = conns.current.get(id)
@@ -1435,21 +1457,22 @@ export function PlaygroundProvider({ children }: { children: ReactNode }) {
     if (!conn?.probeIds || ws?.readyState !== WebSocket.OPEN) return
     if (busyRef.current[id] || lanesOfLanes(streamCursors.current, id).length > 0) return
     lastProbeAt.current.set(id, Date.now())
-    for (const probeId of conn.probeIds) ws.send(JSON.stringify({ type: 'attach', agentId: probeId }))
+    for (const probeId of conn.probeIds) ws.send(attachFrame(id, probeId))
   }, [])
 
   // Agents whose live turn the daemon can no longer replay from its start (`stream_gap`): no lane, but Stop still applies.
   const unstreamedRef = useRef<Map<string, Set<string>>>(new Map())
   const unstreamedTimers = useRef<Map<string, number>>(new Map())
   const [unstreamedBy, setUnstreamedBy] = useState<Record<string, boolean>>({})
-  // The runtime's predicted next prompt per session; sending anything retires it.
+  // The runtime's predicted next prompt per session and thread (a coordinator's task predicts in its own); sending anything retires it.
   const [suggestionBy, setSuggestionBy] = useState<Record<string, string>>({})
-  const setSuggestion = useCallback((id: string, text?: string): void => {
+  const setSuggestion = useCallback((id: string, text?: string, thread?: string): void => {
+    const key = suggestionKey(id, thread)
     setSuggestionBy((cur) => {
-      if (cur[id] === text) return cur
+      if (cur[key] === text) return cur
       const next = { ...cur }
-      if (text) next[id] = text
-      else delete next[id]
+      if (text) next[key] = text
+      else delete next[key]
       return next
     })
   }, [])
@@ -1477,8 +1500,7 @@ export function PlaygroundProvider({ children }: { children: ReactNode }) {
         // Ask only these agents, even beside another participant's live lane: every verdict re-arms or clears, and a close clears.
         const ws = conns.current.get(id)?.ws
         if (ws?.readyState !== WebSocket.OPEN) return
-        for (const probeId of unstreamedRef.current.get(id) ?? [])
-          ws.send(JSON.stringify({ type: 'attach', agentId: probeId }))
+        for (const probeId of unstreamedRef.current.get(id) ?? []) ws.send(attachFrame(id, probeId))
       }, UNSTREAMED_REPROBE_MS)
     )
   }, [])
@@ -1847,7 +1869,7 @@ export function PlaygroundProvider({ children }: { children: ReactNode }) {
                 })
                 mutateSteps(id, (steps) => applyImageUpdateToSteps(steps, update))
               } else if (m.type === 'prompt_suggestion' && m.suggestion) {
-                setSuggestion(id, m.suggestion.text ?? undefined)
+                setSuggestion(id, m.suggestion.text ?? undefined, m.suggestion.thread)
               } else if (m.type === 'ack' && m.ack?.turnId && steerTurns.current.get(id)?.has(m.ack.turnId)) {
                 settleSteerAck(id, m.ack.turnId, m.ack)
               } else if (m.type === 'ack' && m.ack?.accepted !== false) {
@@ -2526,8 +2548,8 @@ export function PlaygroundProvider({ children }: { children: ReactNode }) {
         }
         pgQueueRef.current[id] = [...(pgQueueRef.current[id] ?? NO_QUEUE), queued]
         setPgQueueBy((cur) => ({ ...cur, [id]: [...(cur[id] ?? NO_QUEUE), queued] }))
-        // A thread's reply is drawn only in its panel, so a reload must be able to hand its text back.
-        noteQueuedThreadReply(queued)
+        // A reload empties this queue, so the text must be able to come back to its reply box or composer.
+        noteQueuedTurn(queued, threadLanes.current.get(id)?.owner ?? id)
         return true
       }
       sendTurn(id, agentForId, text, image, conversationId, knownParticipants, commandPick, files, thread, composer)
@@ -2601,21 +2623,16 @@ export function PlaygroundProvider({ children }: { children: ReactNode }) {
       thread: string,
       conversationId?: string,
       image?: SessionImage,
-      files?: WebchatFileAttachment[]
+      files?: WebchatFileAttachment[],
+      opts?: { lane?: boolean }
     ) => {
       const trimmed = text.trim()
       if ((!trimmed && !image && !files?.length) || !thread) return false
-      return submitTurn(id, agentForId, trimmed, image, conversationId, undefined, undefined, files, thread)
+      const on = opts?.lane ? laneFor(id, thread) : id
+      return submitTurn(on, agentForId, trimmed, image, conversationId, undefined, undefined, files, thread)
     },
     [submitTurn]
   )
-  // Each lane's conversation socket and thread, so nothing reads them from the lane id's shape.
-  const threadLanes = useRef<Map<string, { owner: string; root: string }>>(new Map())
-  const pgThreadLane = useCallback((id: string, root: string): string => {
-    const lane = `${LANE_PREFIX}${root}:${id}`
-    threadLanes.current.set(lane, { owner: id, root })
-    return lane
-  }, [])
   const getPgTurnThread = useCallback(
     (id: string): string | undefined =>
       pgBusyBy[id] ? turnThreads.current.get(`${id}\n${pendingTurnIds.current.get(id) ?? ''}`) : undefined,
@@ -2636,7 +2653,7 @@ export function PlaygroundProvider({ children }: { children: ReactNode }) {
       if (!next || busyRef.current[id] || dispatchedQueueIds.current.has(next.queueId)) continue
       dispatchedQueueIds.current.add(next.queueId)
       // Forgotten before it goes out, so a reload after this point can never offer a sent reply again.
-      forgetQueuedThreadReply(next.queueId)
+      forgetQueuedTurn(next.queueId)
       pgQueueRef.current[id] = (pgQueueRef.current[id] ?? NO_QUEUE).filter((q) => q.queueId !== next.queueId)
       setPgQueueBy((cur) => ({ ...cur, [id]: (cur[id] ?? NO_QUEUE).filter((q) => q.queueId !== next.queueId) }))
       sendTurn(
@@ -2655,8 +2672,18 @@ export function PlaygroundProvider({ children }: { children: ReactNode }) {
   }, [pgQueueBy, pgBusyBy, sendTurn])
 
   const getPgQueue = useCallback((id: string) => pgQueueBy[id] ?? NO_QUEUE, [pgQueueBy])
-  const pgCancelQueued = useCallback((id: string, queueId: string): void => {
-    forgetQueuedThreadReply(queueId)
+  const getPgThreadQueue = useCallback(
+    (id: string, root: string): QueuedTurn[] =>
+      [...(pgQueueBy[laneId(id, root)] ?? NO_QUEUE), ...(pgQueueBy[id] ?? NO_QUEUE)].filter(
+        (queued) => queued.thread === root
+      ),
+    [pgQueueBy]
+  )
+  const pgCancelQueued = useCallback((requested: string, queueId: string): void => {
+    forgetQueuedTurn(queueId)
+    // A thread's reply may wait on a lane of this conversation.
+    const id =
+      lanesAndOwner(requested).find((sid) => pgQueueRef.current[sid]?.some((q) => q.queueId === queueId)) ?? requested
     pgQueueRef.current[id] = (pgQueueRef.current[id] ?? NO_QUEUE).filter((q) => q.queueId !== queueId)
     setPgQueueBy((cur) => {
       const queue = cur[id]
@@ -2836,8 +2863,16 @@ export function PlaygroundProvider({ children }: { children: ReactNode }) {
         setBusy(id, false)
         return
       }
+      // A page that probes the root stops the root's turn, and a thread's too when it sent its turn there: a task may have taken it.
+      const root = probeScopes.current.get(id)
+      const sentIn = turnThreads.current.get(`${id}\n${pendingTurnIds.current.get(id) ?? ''}`)
+      const scopes: Array<string | null | undefined> =
+        root === undefined ? [undefined] : sentIn && sentIn !== root ? [root, sentIn] : [root]
       connect(id, agentForId, conversationId)
-        .ready.then((ws) => ws.send(JSON.stringify({ type: 'cancel' })))
+        .ready.then((ws) => {
+          for (const scope of scopes)
+            ws.send(JSON.stringify({ type: 'cancel', ...(scope !== undefined ? { thread: scope } : {}) }))
+        })
         .catch(() => {})
     },
     [connect, pushStep, setBusy]
@@ -2875,8 +2910,18 @@ export function PlaygroundProvider({ children }: { children: ReactNode }) {
   const getPgInput = useCallback((id: string) => pgDrafts.current[id] ?? '', [])
   const getPgImage = useCallback((id: string) => pgImageBy[id], [pgImageBy])
   const isPgBusy = useCallback((id: string) => !!pgBusyBy[id], [pgBusyBy])
+  // A turn sent in this thread runs, on its lane or on the conversation's socket.
+  const isPgThreadBusy = useCallback(
+    (id: string, root: string) =>
+      !!pgBusyBy[laneId(id, root)] ||
+      (!!pgBusyBy[id] && turnThreads.current.get(`${id}\n${pendingTurnIds.current.get(id) ?? ''}`) === root),
+    [pgBusyBy]
+  )
   const isPgTurnUnstreamed = useCallback((id: string) => !!unstreamedBy[id], [unstreamedBy])
-  const getPgSuggestion = useCallback((id: string) => suggestionBy[id], [suggestionBy])
+  const getPgSuggestion = useCallback(
+    (id: string, thread?: string) => suggestionBy[suggestionKey(id, thread)],
+    [suggestionBy]
+  )
   // A playground conversation's steps live on its session row, found by its own id or the session the daemon made of it.
   const getLiveSteps = useCallback(
     (id: string) =>
@@ -2885,16 +2930,26 @@ export function PlaygroundProvider({ children }: { children: ReactNode }) {
       ),
     [wcSteps, pgSessions]
   )
+  // A thread's live steps from its lane and its conversation's socket, each once: both hear an agent's post.
+  const getPgThreadSteps = useCallback(
+    (id: string, root: string) => threadLiveSteps(getLiveSteps(laneId(id, root)), getLiveSteps(id), root),
+    [getLiveSteps]
+  )
   const reconcileLiveSteps = useCallback(
     (id: string, persisted: SessionMessageDto[], agentId: string, read?: LiveRetireRead): void => {
+      // A thread's read retires its lane's copies too.
+      const ids = read?.thread ? [id, laneId(id, read.thread)] : [id]
       setWcSteps((cur) => {
-        const live = cur[id]
-        if (!live) return cur
-        const reconciled = retireLiveOverlay(live, persisted, agentId, read)
-        if (reconciled === live) return cur
-        const next = { ...cur }
-        if (reconciled.length === 0) delete next[id]
-        else next[id] = reconciled
+        let next = cur
+        for (const sid of ids) {
+          const live = next[sid]
+          if (!live) continue
+          const reconciled = retireLiveOverlay(live, persisted, agentId, read)
+          if (reconciled === live) continue
+          next = { ...next }
+          if (reconciled.length === 0) delete next[sid]
+          else next[sid] = reconciled
+        }
         return next
       })
       // A playground conversation read through its daemon session retires its steps the same way (webchat-transcript-refresh.md §1).
@@ -2927,7 +2982,10 @@ export function PlaygroundProvider({ children }: { children: ReactNode }) {
 
   /** See PlaygroundData.pgAttach. Doubles as socket warming; a live verified socket is re-probed, throttled, since it never hears a turn started elsewhere. */
   const pgAttach = useCallback(
-    (id: string, agentId: string, conversationId: string): void => {
+    (requested: string, agentId: string, conversationId: string, thread?: string | null): void => {
+      // A thread's stream is asked for on that thread's lane; the root's on the conversation's socket.
+      const id = typeof thread === 'string' ? laneFor(requested, thread) : requested
+      if (thread !== undefined) probeScopes.current.set(id, thread)
       if (busyRef.current[id]) return
       if (!conversationId) {
         // A marked continuation target dials its own conversation, so its status (and runtime choices) arrive before any send.
@@ -2978,7 +3036,9 @@ export function PlaygroundProvider({ children }: { children: ReactNode }) {
       pgSend,
       pgNotice,
       pgSendThread,
-      pgThreadLane,
+      isPgThreadBusy,
+      getPgThreadSteps,
+      getPgThreadQueue,
       getPgTurnThread,
       getPgRelayFeatures,
       pgAttach,
@@ -3023,7 +3083,9 @@ export function PlaygroundProvider({ children }: { children: ReactNode }) {
       pgSend,
       pgNotice,
       pgSendThread,
-      pgThreadLane,
+      isPgThreadBusy,
+      getPgThreadSteps,
+      getPgThreadQueue,
       getPgTurnThread,
       getPgRelayFeatures,
       pgAttach,

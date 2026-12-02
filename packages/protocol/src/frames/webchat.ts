@@ -153,7 +153,9 @@ export const WEBCHAT_PROMPT_SUGGESTION_FEATURE = 'webchat-prompt-suggestion-v1'
 export const WebchatPromptSuggestion = z.object({
   conversationId: z.string().uuid(),
   agentId: z.string().uuid(),
-  text: z.string().min(1).max(500).nullable()
+  text: z.string().min(1).max(500).nullable(),
+  // A coordinator's task predicts in its thread, whose composer alone shows it; absent ⇒ the conversation's.
+  thread: WebchatThreadId.optional()
 })
 export type WebchatPromptSuggestion = z.infer<typeof WebchatPromptSuggestion>
 
