@@ -288,13 +288,16 @@ describe('OutputConverger', () => {
     )
   })
 
-  it('low mode: agent_thought_chunk flushes buffered text before the thinking status', () => {
+  it('low mode: a thought update keeps the current reply buffered', () => {
     const c = new OutputConverger('low')
-    c.onUpdate({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'partial' } } as any)
-    const actions = c.onUpdate({ sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: 'hmm' } } as any)
-    expect(actions).toEqual([
-      { kind: 'post', text: 'partial' },
+    c.onUpdate({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'See src/ren' } })
+    expect(c.onUpdate({ sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: 'hmm' } })).toEqual([
       { kind: 'set-status', text: 'is thinking…' }
+    ])
+    c.onUpdate({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'der.ts for details.' } })
+    expect(c.onFinal()).toEqual([
+      { kind: 'post', text: 'See src/render.ts for details.', terminal: true },
+      { kind: 'set-status', text: '' }
     ])
   })
 

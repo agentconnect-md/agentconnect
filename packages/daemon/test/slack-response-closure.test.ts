@@ -10,7 +10,7 @@
  */
 import { describe, expect, it, vi } from 'vitest'
 import type { SlackConnection, SlackPostOptions } from '../src/slack/connection.js'
-import type { SlackAction } from '../src/slack/render.js'
+import { OutputConverger, type SlackAction } from '../src/slack/render.js'
 import {
   applySlackAction,
   finalizeSlackResponse,
@@ -31,6 +31,7 @@ function fixture(reply: SlackTurn['reply'] = { responseId: 'resp-1' }, over: Rec
     }),
     updateMessage: vi.fn(async () => true),
     updateBlocks: vi.fn(async () => true),
+    setStatus: vi.fn(async () => {}),
     ...over
   }
   const turn: SlackTurn = {
@@ -68,6 +69,48 @@ function fixture(reply: SlackTurn['reply'] = { responseId: 'resp-1' }, over: Rec
     apply: (action: SlackAction) => applySlackAction(host, turn as never, state, action)
   }
 }
+
+describe('Slack Low output', () => {
+  it('updates thinking status and posts an interleaved reply once in the original thread', async () => {
+    const { apply, conn } = fixture()
+    const converger = new OutputConverger('low')
+
+    for (const action of converger.onUpdate({
+      sessionUpdate: 'agent_message_chunk',
+      content: { type: 'text', text: 'See src/ren' }
+    })) {
+      await apply(action)
+    }
+    for (const action of converger.onUpdate({
+      sessionUpdate: 'agent_thought_chunk',
+      content: { type: 'text', text: 'Checking' }
+    })) {
+      await apply(action)
+    }
+    for (const action of converger.flushBuffered()) {
+      await apply(action)
+    }
+    expect(conn.setStatus).toHaveBeenCalledWith('C1', 'T1', 'is thinking…', expect.any(Object))
+    expect(conn.postMessage).not.toHaveBeenCalled()
+
+    for (const action of converger.onUpdate({
+      sessionUpdate: 'agent_message_chunk',
+      content: { type: 'text', text: 'der.ts for details.' }
+    })) {
+      await apply(action)
+    }
+    for (const action of converger.onFinal()) {
+      await apply(action)
+    }
+    expect(conn.postMessage).toHaveBeenCalledExactlyOnceWith(
+      'C1',
+      'See src/render.ts for details.',
+      'T1',
+      expect.any(Object)
+    )
+    expect(conn.setStatus).toHaveBeenLastCalledWith('C1', 'T1', '', expect.any(Object))
+  })
+})
 
 describe('born-final terminal posts (§5.5)', () => {
   it('stamps a terminal post `final` with the prepared recipients, and records the ts', async () => {
