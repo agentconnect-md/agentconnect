@@ -354,6 +354,8 @@ code block; text after the last such break stays buffered until more arrives, un
 agent finishes the text block (a new tool call, a plan, a thinking step), or until the turn
 ends. Splits the reader already expects — a completed text block before the agent starts
 working, or a body longer than the platform's per-message limit — are unaffected.
+In Slack Low mode, a thought update refreshes the transient status while the current
+reply stays buffered.
 
 Output and status updates for an already known tool, including background shell output,
 do not finish the current text block or postpone a pending text flush. A tool first seen

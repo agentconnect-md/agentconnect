@@ -3213,9 +3213,9 @@ export class OutputConverger {
           this.noteThinkingTitle(thought)
           if (this.mode === 'high') this.appendThinkingBody(thought)
         }
-        // minimal: keep the streamed reply intact (thinking mid-reply doesn't close a
-        // segment) — only surface the transient status.
-        if (this.mode === 'minimal') return this.pushActivity(THINKING)
+        // Minimal and Low only show a transient status for thoughts, which can arrive
+        // between chunks of the same reply.
+        if (this.mode === 'minimal' || this.mode === 'low') return this.pushActivity(THINKING)
         // Flush any buffered body, then surface the live "is thinking…" status.
         return [...this.flush(), ...this.pushActivity(THINKING)]
       }
