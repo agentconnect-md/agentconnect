@@ -256,8 +256,12 @@
       "notReported": "未汇报",
       "end": "结束跟进",
       "endConfirm": "确定结束此跟进？Agent 将停止检查。",
+      "endConfirmComesBack": "确定结束此跟进？Agent 到时不会再回来处理。",
+      "cancelReminder": "取消提醒",
+      "cancelReminderConfirm": "确定取消此提醒？到时不会发送任何内容。",
       "keep": "保留",
       "ended": "跟进已结束。",
+      "reminderCancelled": "提醒已取消。",
       "alreadyEnded": "此跟进已结束。",
       "endFailed": "结束失败，请重试。",
       "startedBy": {

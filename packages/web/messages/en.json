@@ -256,8 +256,12 @@
       "notReported": "Not reported",
       "end": "End follow-up",
       "endConfirm": "End this follow-up? The agent will stop checking.",
+      "endConfirmComesBack": "End this follow-up? The agent will not come back to it.",
+      "cancelReminder": "Cancel reminder",
+      "cancelReminderConfirm": "Cancel this reminder? Nothing will be posted.",
       "keep": "Keep",
       "ended": "Follow-up ended.",
+      "reminderCancelled": "Reminder cancelled.",
       "alreadyEnded": "This follow-up has already ended.",
       "endFailed": "Couldn’t end this follow-up. Try again.",
       "startedBy": {

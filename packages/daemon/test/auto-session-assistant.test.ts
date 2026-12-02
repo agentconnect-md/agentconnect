@@ -8,7 +8,7 @@ import { coordinatorSessionTools } from '../src/auto-session/coordinator-prompt.
 import type { NormalizedMessage } from '../src/messages/normalized.js'
 import type { SessionContext } from '../src/mcp/ops/context.js'
 import { executeTool } from '../src/mcp/ops.js'
-import { FOLLOW_UP_DO_TOOL } from '../src/mcp/ops/assistant-items.js'
+import { FOLLOW_UP_COORDINATOR_REMIND_TOOL } from '../src/mcp/ops/assistant-items.js'
 import { STOP_TASK_TOOL } from '../src/mcp/ops/assistant-subsessions.js'
 import { isCoordinatorCoordinate } from '../src/session/append-coordinate.js'
 import { checkCoordinate } from '../src/session/subsession-coordinate.js'
@@ -200,7 +200,7 @@ describe('assistant mode under auto (auto-session-mode.md §3.4)', () => {
       transportScope: scope,
       integrationId: 'int-bot-a',
       isDm: false,
-      tools: coordinatorSessionTools([FOLLOW_UP_DO_TOOL, STOP_TASK_TOOL])
+      tools: coordinatorSessionTools([FOLLOW_UP_COORDINATOR_REMIND_TOOL, STOP_TASK_TOOL])
     } as SessionContext
     expect(live.ctx.tools.find((tool) => tool.name === 'followUp')!.inputSchema).toMatchObject({
       required: expect.arrayContaining(['messageId'])

@@ -1315,6 +1315,8 @@ proposals.
   section describes, and is assistant mode's. `do` is every agent's: the follow-up runs no check; at
   its time `at`, from 1 minute to 30 days ahead, the daemon delivers its note as one durable
   daemon-made message into the session that took it, which owns it and does the work in an ordinary
+  turn. The model reads the whole note; the conversation's own record, which a webchat shows, keeps one
+  line that names the follow-up, never the instructions. It works in that ordinary
   turn, with the conversation's history and the agent's normal permissions, and answers in the thread
   it was taken in. Under a coordinator that session is the task that took it, never the coordinator;
   a taker that was its place's append session is the append session in force then.

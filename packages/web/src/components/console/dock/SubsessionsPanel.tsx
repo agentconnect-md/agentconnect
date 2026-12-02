@@ -13,7 +13,7 @@ import {
   type AssistantSubsessionDto,
   type AssistantSubsessionsPageDto
 } from '@/lib/api'
-import { followUpNextKey, followUpOf, taskRunning, taskStopKey } from '@/components/console/follow-up'
+import { followUpEndKeys, followUpNextKey, followUpOf, taskRunning, taskStopKey } from '@/components/console/follow-up'
 import {
   PlaceMark,
   StopNote,
@@ -434,8 +434,8 @@ function SubsessionLine({
       note={
         confirming ? (
           <ConfirmStrip
-            prompt={tf('endConfirm')}
-            confirm={tf('end')}
+            prompt={tf(followUp ? followUpEndKeys(followUp).prompt : 'endConfirm')}
+            confirm={tf(followUp ? followUpEndKeys(followUp).confirm : 'end')}
             keep={tf('keep')}
             busy={stop === 'busy'}
             onConfirm={() => void onStop(row).then(() => setConfirming(false))}

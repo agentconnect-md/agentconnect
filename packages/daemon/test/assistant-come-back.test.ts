@@ -147,8 +147,10 @@ describe('a follow-up that comes back to its conversation', () => {
       thread: '100.1',
       followUpWake: { taskKey }
     })
-    expect(h.sent[0]!.text).toContain('Title: Rerun the backfill')
-    expect(h.sent[0]!.text).toContain('Background: Alice asked; job orders_backfill.')
+    // The model reads the whole note; the conversation's record shows one line of it, never the instructions.
+    expect(h.sent[0]!.turnBody?.prompt).toContain('Title: Rerun the backfill')
+    expect(h.sent[0]!.turnBody?.prompt).toContain('Background: Alice asked; job orders_backfill.')
+    expect(h.sent[0]!.text).toBe('It is time to come back to this: Rerun the backfill')
     // No person sent it, so the turn it starts cannot take a follow-up of its own: it never re-arms itself.
     expect(askerIdentity(h.sent[0]!, 'T1')).toBeUndefined()
     expect(await h.item(taskKey)).toMatchObject({ status: 'done' })
@@ -241,7 +243,7 @@ describe('a follow-up that comes back to its conversation', () => {
     h.d.paused = paused
     await h.d.sweepComeBacks()
     expect(h.sent).toHaveLength(2)
-    expect(h.sent[1]!.text).toMatch(/minutes ago; say that it is late/)
+    expect(h.sent[1]!.turnBody?.prompt).toMatch(/minutes ago; say that it is late/)
     expect(await h.item(taskKey)).toMatchObject({ status: 'done' })
     await h.daemon.stop()
   })
