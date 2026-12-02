@@ -783,7 +783,7 @@ reads who is asking.
 | Turn                                                                                                                       | May suggest                                                                                             |
 | -------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
 | In a public channel confirmed to hold only the organization's members                                                      | Yes                                                                                                     |
-| In a 1:1 DM, a webchat or console conversation, a private channel, a group DM, or a group the platform cannot confirm      | Only on a turn a member started: sharing it is that person's choice, as "remember this for everyone" is |
+| In a 1:1 DM, a webchat or console conversation, a private channel, a group DM, or a group the platform cannot confirm      | Only on a turn a person started: sharing it is that person's choice, as "remember this for everyone" is |
 | In a conversation with people from outside                                                                                 | Never, whoever started the turn, so that a guest cannot add to what the agent finds everywhere          |
 | A scheduled run that reads as a person                                                                                     | Yes, unless it is anchored to a conversation with people from outside                                   |
 | A run with no person behind it: a schedule that records none, a hook's run, a task's report round, another agent's message | No                                                                                                      |
@@ -796,13 +796,23 @@ owner has switched review off for this agent (§16.2), and an agent keeping
 knowledge current from what it reads on a schedule is what this section is
 for. The run counts as the person who last edited the schedule.
 
+The rule is no stricter than the shared layer's about who the person is. In a
+group the platform cannot confirm, a write to the shared layer does not need
+its sender identified as a member, and neither does a suggestion, which
+reaches less than that write: an owner reviews it, or under the switch it is
+found on demand by this agent alone until an owner widens it.
+
 Whether a suggestion is published automatically has no second rule: under the
 switch, every suggestion a turn may make is published. A refused call says
 why, and the agent may keep the note in the conversation's own memory layer.
 
-What is staged is the text of the suggestion, which the turn's person asked to
-share, never the conversation it came from. In a DM that is the one thing an
-owner comes to read of it.
+What is staged is the text of the suggestion, never the conversation it came
+from. The tool's description tells the model to suggest from a private
+conversation only what its person asked to share. The product checks who
+started the turn and not what they asked for, so that is an instruction to
+the model and no guarantee: on a person's own turn in a DM the model can call
+the tool unasked, and its text then reaches an owner in Suggestions, or the
+Library under the switch.
 
 The change that builds this amends the conventions' "no agent publishes one"
 ([Organization record](../product-conventions.md#organization-record)): an
