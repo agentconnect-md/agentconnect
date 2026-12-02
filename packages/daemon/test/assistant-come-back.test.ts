@@ -257,6 +257,33 @@ describe('a follow-up that comes back to its conversation', () => {
     await h.daemon.stop()
   })
 
+  it('waits for the connection before an ending that owes its thread a line, and stays silent where the agent is no longer enabled', async () => {
+    const h = await boot()
+    const a = await h.thread('100.1')
+    await h.thread('200.1')
+    const late = Date.now() - COME_BACK_LATE_MAX_MS - 60_000
+    const first = await h.take(a, late)
+    expect(h.d.comeBackReach(await h.item(first))).toBe('reachable')
+
+    // Offline: the row is not ended, so the line is not lost; back online it ends and says so once.
+    h.d.comeBackReach = () => 'offline'
+    await h.d.sweepComeBacks()
+    expect(await h.item(first)).toMatchObject({ status: 'waiting' })
+    expect(h.told).toEqual([])
+    h.d.comeBackReach = () => 'reachable'
+    await h.d.sweepComeBacks()
+    expect(await h.item(first)).toMatchObject({ status: 'dropped' })
+    expect(h.told).toHaveLength(1)
+
+    // No longer enabled there: it ends, and nothing is posted into that conversation.
+    const second = await h.take(a, late)
+    h.d.comeBackReach = () => 'silent'
+    await h.d.sweepComeBacks()
+    expect(await h.item(second)).toMatchObject({ status: 'dropped' })
+    expect(h.told).toHaveLength(1)
+    await h.daemon.stop()
+  })
+
   it('ends with a recorded reason when the session that took it is gone', async () => {
     const h = await boot()
     const a = await h.thread('100.1')

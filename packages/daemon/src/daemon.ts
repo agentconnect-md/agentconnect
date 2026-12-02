@@ -13470,6 +13470,9 @@ export class Daemon {
 
   /** End a come-back that is not carried out: recorded on the follow-up, and said once in its thread when there is something to tell. */
   private async endComeBack(item: WatchTaskOverview, why: string, tell?: string): Promise<void> {
+    const reach = tell ? this.comeBackReach(item) : 'silent'
+    // An ending that owes its thread a line waits for the connection, so the line is not lost.
+    if (reach === 'offline') return
     const now = this.clock.now()
     if (
       !(await this.store.assistantWatchTasks.schedule(
@@ -13484,11 +13487,21 @@ export class Daemon {
       .appendObservation(item.agentId, item.taskKey, { text: `Did not come back: ${why}.`, now })
       .catch(() => undefined)
     this.log.info(`follow-up ${item.taskKey}: did not come back (${why})`)
-    if (tell) await this.tellComeBack(item, tell)
+    if (tell && reach === 'reachable') await this.tellComeBack(item, tell)
+  }
+
+  /** Whether a follow-up's conversation can be told a line now: never where the agent is no longer enabled or has no gateway, and not while its connection is down. */
+  private comeBackReach(item: WatchTaskOverview): 'reachable' | 'offline' | 'silent' {
+    const { agentId, origin } = item
+    const integrationId = this.integrationIdForTransportScope(agentId, origin.platform, origin.transportScope)
+    const int = this.agents.get(agentId)?.integrations.find((candidate) => candidate.id === integrationId)
+    if (!integrationId || !int || !conversationAdmitted(integrationRouting(int), origin.channel)) return 'silent'
+    return this.connForIntegration(integrationId) ? 'reachable' : 'offline'
   }
 
   /** One fixed line in the thread a follow-up was taken in, posted as the agent with no turn, so nothing acts on it. */
   private async tellComeBack(item: WatchTaskOverview, text: string): Promise<void> {
+    if (this.comeBackReach(item) !== 'reachable') return
     const agent = this.agents.get(item.agentId)
     const integrationId = this.integrationIdForTransportScope(
       item.agentId,
