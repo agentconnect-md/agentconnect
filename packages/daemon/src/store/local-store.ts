@@ -2273,13 +2273,21 @@ async function migrateReminders(db: StoreTx, postgres: boolean): Promise<void> {
       const [agentId, platform, channel] = [String(row.agentId), String(row.platform), String(row.channel)]
       const scope = String(row.transportScope ?? '')
       const taker = sessionKey(platform, channel, String(row.thread), agentId, scope || null)
-      // The setting session's outward id, on its row or minted before it had one; without either the reminder still posts.
+      // The setting session's outward id, on its row or minted before it had one; a session already gone gets one minted, so no reminder is left without an owner to list it under.
       const named = async (sql: string, params: unknown[]): Promise<string | undefined> =>
         ((await db.query(sql, params)).rows[0] as { sessionId?: string | null } | undefined)?.sessionId ?? undefined
-      const sessionId =
+      let sessionId =
         (await named('SELECT sessionId FROM sessions WHERE key = ?', [taker])) ??
-        (await named('SELECT sessionId FROM session_outward_ids WHERE key = ? AND agentId = ?', [taker, agentId])) ??
-        ''
+        (await named('SELECT sessionId FROM session_outward_ids WHERE key = ?', [taker]))
+      if (sessionId === undefined) {
+        sessionId = randomUUID()
+        await db.query('INSERT INTO session_outward_ids (key, agentId, sessionId, mintedAt) VALUES (?, ?, ?, ?)', [
+          taker,
+          agentId,
+          sessionId,
+          Number(row.createdAt)
+        ])
+      }
       const createdAt = Number(row.createdAt)
       await db.query(
         `INSERT INTO assistant_subsession
@@ -2300,8 +2308,8 @@ async function migrateReminders(db: StoreTx, postgres: boolean): Promise<void> {
           channel,
           scope,
           createdAt,
-          sessionId ? taker : null,
-          sessionId || null,
+          taker,
+          sessionId,
           Number(row.dueAt),
           String(row.message)
         ]

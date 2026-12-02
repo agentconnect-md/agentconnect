@@ -2285,9 +2285,9 @@ agreed on, exactly as written, once, in the conversation and thread where it was
 about a minute. No model turn runs for it: the agent does not look again, rephrase it or follow it
 up. A reminder posts only there, never in another conversation or someone's DM. It can be set up to
 366 days ahead, and an agent holds at most 100 that have not posted yet. A reminder is a follow-up:
-the agent lists it with its tasks and cancels it when asked, in the conversation it was set in, and
-the console's task list shows it with the time it posts, where Stop cancels it. In a conversation
-that runs Auto, asking the agent anywhere in it cancels one, at the root or in a task's thread.
+the agent lists it with its tasks and cancels it when asked, anywhere in the conversation it was
+set in, whichever thread or session set it, and the console's task list shows it with the time it
+posts, where Stop cancels it.
 Something it should do or check on at a time is a follow-up of another mode instead (see
 "Assistant-mode follow-ups").
 

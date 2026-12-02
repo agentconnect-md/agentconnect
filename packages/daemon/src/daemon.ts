@@ -5941,7 +5941,7 @@ export class Daemon {
           stop: (ctx, item) => this.followUpChecks.stop(ctx.agentId, item, this.taskStopper(ctx)),
           reported: async (item) =>
             (await this.store.assistantChecks.checks(item.agentId, item.taskKey, 1))[0]?.reported ?? false,
-          ofConversation: (ctx) => this.coordinatorFollowUps(ctx)
+          ofConversation: (ctx) => this.conversationFollowUps(ctx)
         },
         sessionOf: async (key) => {
           const rec = await this.store.getSession(key)
@@ -12752,8 +12752,10 @@ export class Daemon {
   private async ownsFollowUp(
     agentId: string,
     callerKey: string,
-    item: Pick<CheckedTask, 'origin' | 'taker'>
+    item: Pick<CheckedTask, 'origin' | 'taker'> & { remindText?: string }
   ): Promise<boolean> {
+    // A reminder is its conversation's: it wakes no session, so it outlives the one that set it and any session there may end it.
+    if (item.remindText !== undefined) return !isSubsessionKey(callerKey)
     await this.settleFollowUpOwners(agentId, item.origin)
     if ((await this.followUpOwnerOf(agentId, item))?.rec.key === callerKey) return true
     // An Auto conversation is one conversation: its coordinator in force and its tasks each end the follow-ups taken there.
@@ -12763,7 +12765,17 @@ export class Daemon {
     return callerKey === long.rec.key || !isCoordinatorSessionKey(callerKey)
   }
 
-  /** The follow-ups an Auto conversation's coordinator holds (§5.12), for a task there to list; none for the coordinator itself or elsewhere. */
+  /** What a conversation's session lists beyond its own (§5.12): the conversation's open reminders, whoever set them, and in an Auto conversation the follow-ups its coordinator holds. */
+  private async conversationFollowUps(ctx: SessionContext): Promise<AssistantSubsession[]> {
+    if (isSubsessionCoordinate(ctx.thread)) return []
+    const place = placeOfSession(ctx)
+    const reminders = await this.store.assistantSubsessions.openRemindersOf(ctx.agentId, place, LIST_FOLLOW_UPS_LIMIT)
+    const held = await this.coordinatorFollowUps(ctx)
+    const listed = new Set(reminders.map((row) => row.childSessionKey))
+    return [...reminders, ...held.filter((row) => !listed.has(row.childSessionKey))]
+  }
+
+  /** The follow-ups an Auto conversation's coordinator holds, for a task there to list; none for the coordinator itself or elsewhere. */
   private async coordinatorFollowUps(ctx: SessionContext): Promise<AssistantSubsession[]> {
     const long = await this.longSessionInForce(ctx.agentId, placeOfSession(ctx))
     if (!long || !isCoordinatorCoordinate(long.rec.thread) || long.rec.key === this.sessionKeyOf(ctx)) return []
@@ -15001,7 +15013,8 @@ export class Daemon {
 
   /** Who a `stopTask` is logged as: the person whose message started the live turn, else the agent itself (send-message-guide.md §8.7). */
   private taskStopper(ctx: SessionContext): { userId: string; name?: string; isBot?: boolean } {
-    const msg = this.liveTurn(ctx)?.msg
+    // A coordinator's stop acts for the message it names, whoever else is in the batch.
+    const msg = ctx.forMessage ?? this.liveTurn(ctx)?.msg
     if (msg && msg.source === 'user' && !msg.sender.isBot && msg.sender.id)
       return { userId: msg.sender.id, ...(msg.sender.name ? { name: msg.sender.name } : {}) }
     return { userId: ctx.agentId, isBot: true }

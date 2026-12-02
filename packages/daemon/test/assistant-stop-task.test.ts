@@ -741,12 +741,19 @@ describe('the stop note and authority, from the index row alone', () => {
         find: async () => row as never,
         stopSession,
         ...(coordinator ? { coordinatorOf: async () => owner } : {})
-      }
+      },
+      // A coordinator's stop names the message of the person who asked.
+      coordinatorMessage: () => ({ msg: { source: 'user', sender: { id: 'U1', isBot: false } } })
     })
     const here = { ...ctx, isDm: false, channel: 'C0GENERAL' }
     const coordinator = { ...here, thread: `${COORDINATOR_COORDINATE_PREFIX}1`, tools: [{ name: 'stopTask' }] }
     const stop = async (as: unknown, port: unknown) =>
-      (await executeTool(as as SessionContext, 'stopTask', { taskId: taskKey }, port as never)) as any
+      (await executeTool(
+        as as SessionContext,
+        'stopTask',
+        { taskId: taskKey, ...(as === coordinator ? { messageId: 'msg-1' } : {}) },
+        port as never
+      )) as any
     expect(await stop(coordinator, deps(true))).toMatchObject({ result: 'stopped', taskId: taskKey })
     expect(stopSession).toHaveBeenCalledWith(taskKey, { userId: 'u-1' })
     // A session that is not the coordinator is told the id names nothing of its own.

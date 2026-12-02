@@ -1107,10 +1107,13 @@ a schedule fires / a watched object's event (§5.14) / a follow-up's nextCheck i
     posts late and an older one is ended unposted. Switching assistant mode off or on changes
     nothing: a pending reminder stays and posts at its time. An agent holds at most 100 pending
     reminders, a fixed limit with no setting, counted apart from the follow-ups that come back.
-  - It wakes no session, so it holds none open and is owned as a watched follow-up is: by its
-    place's long session in force, else by the session that set it. No other place lists it.
+  - It wakes no session, so it holds none open and outlives the session that set it. It is its
+    conversation's: every session of that conversation lists it and may end it, a background
+    session excepted, whichever session its row names as owner (its place's long session in force,
+    else the one that set it), which is what the console lists it under. No other place lists it.
   - Store version 88 moved the pending reminders of the table that held them before into follow-up
-    rows of the sessions that set them, and dropped that table.
+    rows of the sessions that set them, and dropped that table. A reminder whose setting session
+    was already gone gets an id minted for that session, so no row is left without an owner.
 - **Budget and backoff**: `dailyCheckBudget`; after a failure the next attempt backs off by
   `min(60, 2ⁿ)` minutes, and five consecutive failures stop that follow-up's checks, with one
   report, until it is messaged.
@@ -1329,7 +1332,8 @@ proposals.
   `stopTask`, shown on the work board and in the console's task list, where Stop ends it. It takes
   no `messageTask`. A coordinator sets one for the message it names.
 - **Who ends one.** The session that owns a follow-up ends it with `stopTask`, in any of the three
-  modes, and a person ends it from the console. An Auto conversation is one conversation for this:
+  modes, and a person ends it from the console. A reminder is its conversation's, so any session
+  there ends it (§5.9). An Auto conversation is one conversation for this:
   its coordinator ends the follow-ups its tasks took, and a task there lists and ends the ones its
   coordinator holds, so whoever hears "stop that" can do it. A coordinator a root `!new` retired
   ends nothing.

@@ -694,6 +694,24 @@ export class AssistantSubsessionIndex {
     )
   }
 
+  /** A conversation's open reminders, soonest first, whoever set them: each is its conversation's to list and end (assistant-mode.md §5.9). */
+  async openRemindersOf(
+    agentId: string,
+    place: { platform: string; channel: string; transportScope?: string | null },
+    limit: number
+  ): Promise<AssistantSubsession[]> {
+    const rows = (
+      await this.db.query(
+        `SELECT * FROM assistant_subsession
+          WHERE agentId = ? AND mode = 'watch' AND remindText IS NOT NULL AND watchStatus IN ('active', 'waiting')
+            AND originPlatform = ? AND originChannel = ? AND originTransportScope = ?
+          ORDER BY comeBackAt, childSessionKey LIMIT ?`,
+        [agentId, place.platform, place.channel, place.transportScope ?? '', limit]
+      )
+    ).rows as Row[]
+    return rows.map(subsessionOf)
+  }
+
   /** A place with no long session in force (§5.12): each watch row with a recorded taker names that taker as its owner again. */
   async homeTakenWatchTasks(
     agentId: string,

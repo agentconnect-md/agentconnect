@@ -531,8 +531,8 @@ now and the summary's first sentence states the current status.
     `propose` and `stopTask`. Of `followUp`'s modes it takes `remind` and, in assistant mode,
     `watch`; `do` belongs to a task. Its `listTasks` names its conversation's follow-ups, a
     reminder among them, and `stopTask` ends any of them or stops one of its tasks.
-  - A batch can hold several people's messages and reports, so `followUp` and `getToKnow`,
-    which act for the person who asked, name that person's message by `messageId`. They act for its
+  - A batch can hold several people's messages and reports, so `followUp`, `getToKnow` and
+    `stopTask`, which act for the person who asked, name that person's message by `messageId`. They act for its
     sender and answer in its thread; a report or an unknown id is refused.
 - A read-only runtime mode and no workspace (an empty directory). Anything that needs work becomes a
   task.

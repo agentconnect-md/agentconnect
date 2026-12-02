@@ -532,6 +532,8 @@ describe.skipIf(usingPostgresStore())('migration', () => {
         '1700000000.000100', 1, 'Send the report.' || char(10) || 'With the numbers.', ${T0 + HOUR}, 'pending', ${T0}, ${T0});
       INSERT INTO assistant_reminder VALUES ('r-2', '${AGENT}', 'slack', '${INT}', 'D0ALICE', '${SCOPE}', 'append:1',
         NULL, 1, 'Already posted.', ${T0 - HOUR}, 'delivered', ${T0}, ${T0});
+      INSERT INTO assistant_reminder VALUES ('r-3', '${AGENT}', 'slack', '${INT}', 'C0GENERAL', '${SCOPE}', '1700000000.000300',
+        '1700000000.000300', 0, 'Deploy window opens.', ${T0 + 2 * HOUR}, 'pending', ${T0}, ${T0});
       INSERT INTO session_outward_ids (key, agentId, sessionId, mintedAt) VALUES ('${taker}', '${AGENT}', 'sid-dm', ${T0});
       PRAGMA user_version = 87`)
     old.close()
@@ -544,7 +546,7 @@ describe.skipIf(usingPostgresStore())('migration', () => {
       db.close()
     }
     const taskKey = sessionKey('slack', 'D0ALICE', 'subsession:check-r-1', AGENT, SCOPE)
-    expect(await store.assistantWatchTasks.pendingReminders(AGENT)).toBe(1)
+    expect(await store.assistantWatchTasks.pendingReminders(AGENT)).toBe(2)
     expect(await store.assistantWatchTasks.get(AGENT, taskKey)).toMatchObject({
       title: 'Send the report.',
       remindText: 'Send the report.\nWith the numbers.',
@@ -556,6 +558,21 @@ describe.skipIf(usingPostgresStore())('migration', () => {
       taker: { sessionId: 'sid-dm', key: taker },
       shared: false
     })
+    // One whose setting session is gone is not left ownerless: an id is minted for that session, and its conversation still lists it.
+    const gone = sessionKey('slack', 'C0GENERAL', '1700000000.000300', AGENT, SCOPE)
+    const orphan = await store.assistantWatchTasks.get(
+      AGENT,
+      sessionKey('slack', 'C0GENERAL', 'subsession:check-r-3', AGENT, SCOPE)
+    )
+    expect(orphan).toMatchObject({ remindText: 'Deploy window opens.', status: 'waiting', owner: { key: gone } })
+    expect(orphan!.owner.sessionId).toMatch(/^[0-9a-f-]{36}$/)
+    expect(orphan!.taker).toEqual(orphan!.owner)
+    const listed = await store.assistantSubsessions.openRemindersOf(
+      AGENT,
+      { platform: 'slack', channel: 'C0GENERAL', transportScope: SCOPE },
+      10
+    )
+    expect(listed.map((row) => row.childSessionKey)).toEqual([orphan!.taskKey])
   })
 })
 
@@ -858,6 +875,18 @@ describe('the daemon delivers reminders', () => {
         }
       ])
       const taskId = listed.tasks[0]!.taskId
+      // It is its conversation's: a session on another thread there lists it and may cancel it, a background session neither.
+      const elsewhere = { ...h.ctx, thread: '1700000000.000777' }
+      expect(((await executeTool(elsewhere, 'listTasks', {}, h.deps)) as typeof listed).tasks).toMatchObject([
+        { kind: 'reminder', text: 'Release notes are due.' }
+      ])
+      expect(
+        await executeTool({ ...h.ctx, thread: 'subsession:d-1' }, 'stopTask', { taskId: id }, h.deps)
+      ).toMatchObject({ result: 'refused' })
+      const other = await h.remind(due + HOUR)
+      expect(await executeTool(elsewhere, 'stopTask', { taskId: other.id }, h.deps)).toMatchObject({
+        result: 'stopped'
+      })
       expect(await executeTool(h.ctx, 'stopTask', { taskId }, h.deps)).toEqual({
         result: 'stopped',
         taskId: id,

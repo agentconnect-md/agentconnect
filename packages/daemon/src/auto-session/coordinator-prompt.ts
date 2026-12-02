@@ -257,7 +257,7 @@ const PLACE_TOOLS = new Set(['followUp', 'getToKnow', 'propose', 'stopTask'])
 const READ_TOOLS = new Set(['recall'])
 
 /** The place tools that act for one person's request, so in a batch each call names that person's message by `messageId`. */
-export const COORDINATOR_MESSAGE_TOOLS: ReadonlySet<string> = new Set(['followUp', 'getToKnow'])
+export const COORDINATOR_MESSAGE_TOOLS: ReadonlySet<string> = new Set(['followUp', 'getToKnow', 'stopTask'])
 
 /** A place tool as the coordinator is offered it: one acting for a person names their message, and an offer may name the one it answers. */
 function placeTool(tool: ToolDescriptor): ToolDescriptor {
@@ -361,7 +361,7 @@ export function coordinatorPrompt(input: CoordinatorPromptInput): string {
     '- When someone asks you to follow up on, propose or remind them of something and you are given the tool for it, ' +
       "call it with their message's id as messageId and reply to their message as well.",
     '- When someone asks you to stop a task, or to end a follow-up or cancel a reminder of this conversation, call ' +
-      'stopTask with its taskId from listTasks, then reply to their message. When it is not clear which one they mean, ' +
+      "stopTask with its taskId from listTasks and their message's id as messageId, then reply to their message. When it is not clear which one they mean, " +
       'ask them, naming each by its title.',
     '- Work this agent must do later or on a schedule (check, summarize, report, run something) is a scheduled ' +
       'task, which a new task sets up. A reminder is not that: it posts fixed words once and does no work.',
