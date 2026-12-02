@@ -190,7 +190,9 @@ vi.mock('@/components/console/PlaygroundProvider', () => {
     getPgRelayFeatures: () => undefined,
     markSessionTarget: () => {},
     pgAttach: () => {},
-    getPgQueue: () => wire.queue,
+    // A thread's own lane holds nothing here; the conversation's socket holds `wire.queue`.
+    getPgQueue: (id: string) => (id.startsWith('lane:') ? [] : wire.queue),
+    pgThreadLane: (id: string, root: string) => `lane:${root}:${id}`,
     pgCancelQueued: () => {},
     pgAddAgent: () => {},
     pgSetModel: () => {},

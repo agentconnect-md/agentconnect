@@ -62,3 +62,31 @@ export function admitsLane(
   // the turn's busy state and fencing the participant's next turn.
   return !finishedAgentIds?.has(agentId)
 }
+
+type LaneStep = { turnId: string; thread?: string; postId?: string; observedAtMs?: number }
+
+/** A thread's live steps from its lane and its conversation's socket, each once and in the order they were seen; both sockets hear an agent's post. */
+export function threadLiveSteps<T extends LaneStep>(lane: readonly T[], conversation: readonly T[], root: string): T[] {
+  const own = lane.filter((step) => step.thread === root)
+  const posts = new Set(own.flatMap((step) => (step.postId ? [step.postId] : [])))
+  const turns = new Set(own.map((step) => step.turnId))
+  const rest = conversation.filter(
+    (step) => step.thread === root && !turns.has(step.turnId) && !(step.postId && posts.has(step.postId))
+  )
+  if (!own.length || !rest.length) return own.length ? own : rest
+  // A step with no stamp keeps its place after the one before it.
+  const timed = (steps: T[]): Array<[number, T]> => {
+    let at = 0
+    return steps.map((step) => [(at = step.observedAtMs ?? at), step])
+  }
+  const a = timed(rest)
+  const b = timed(own)
+  const merged: T[] = []
+  let i = 0
+  let j = 0
+  while (i < a.length || j < b.length) {
+    if (j >= b.length || (i < a.length && a[i]![0] <= b[j]![0])) merged.push(a[i++]![1])
+    else merged.push(b[j++]![1])
+  }
+  return merged
+}

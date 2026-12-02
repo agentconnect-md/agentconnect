@@ -67,6 +67,7 @@ import { SessionShareButton, SessionShareDialogFor } from '@/components/console/
 import { messageLink, useLocateMessage } from '@/lib/message-link'
 import { takeUnsentThreadReplies } from '@/lib/unsent-thread-replies'
 import { usePersistedDraft } from '@/lib/use-persisted-draft'
+import { threadLiveSteps } from '@/lib/webchat-lanes'
 import { approvalNotice, raisedIn, WebchatMcpApprovalCard } from '@/components/console/WebchatMcpApprovalCard'
 
 const HEADER_BTN =
@@ -166,6 +167,7 @@ export function ThreadPanel({
     getPgTurnThread,
     getPgQueue,
     pgCancelQueued,
+    pgThreadLane,
     isPgBusy,
     markSessionTarget,
     pgSend,
@@ -178,9 +180,12 @@ export function ThreadPanel({
     pgAttach,
     pgCancel
   } = usePlayground()
-  // A turn the reader sent in this thread on their conversation's socket.
+  // A turn the reader sent in this thread, on the thread's own lane or their conversation's socket.
+  const lane = writer && record ? pgThreadLane(writer.sessionId, record.rootId) : null
   const writing =
-    !!writer && !!record && isPgBusy(writer.sessionId) && getPgTurnThread(writer.sessionId) === record.rootId
+    !!writer &&
+    !!record &&
+    ((!!lane && isPgBusy(lane)) || (isPgBusy(writer.sessionId) && getPgTurnThread(writer.sessionId) === record.rootId))
   // The record is read first, again on each transcript signal of the conversation or the task holding the thread.
   const activity = useConsoleData().sessionActivityVersionById ?? NO_ACTIVITY
   const holderSeen = useRef<string | null>(null)
@@ -203,6 +208,9 @@ export function ThreadPanel({
     writer && record && fromRecord && !unreadable && !thread.missing && !(mirrored && holderId)
       ? { ...writer, rootId: record.rootId }
       : null
+  // A thread an open task holds is answered on the task's own gate, so its replies take a lane of their own and never wait on the coordinator's turn.
+  const writeId =
+    ownThread && lane && !ownThread.continues && summary?.task?.state === 'open' ? lane : ownThread?.sessionId
   const row = useTaskRow(agentId, holderId, parentSessionId)
   const { stopOf, stop } = useTaskStops(agentId, parentSessionId ?? id, () => {})
   const stopState = row ? stopOf(row) : undefined
@@ -228,10 +236,10 @@ export function ThreadPanel({
     () => sessionAttributionAgentAuthors(platform, messages, agents),
     [agents, platform, messages]
   )
-  // The owner's turns in this thread stream on their conversation's socket; another member's on the task's.
+  // The owner's turns in this thread stream on its lane or their conversation's socket; another member's on the task's.
   const live = liveOverlay(
     ownThread
-      ? getLiveSteps(ownThread.sessionId).filter((step) => step.thread === ownThread.rootId)
+      ? threadLiveSteps(lane ? getLiveSteps(lane) : EMPTY, getLiveSteps(ownThread.sessionId), ownThread.rootId)
       : holderId
         ? getLiveSteps(id)
         : EMPTY
@@ -363,10 +371,11 @@ export function ThreadPanel({
   const readStartedAtMs = fromRecord ? thread.readStartedAtMs : undefined
   useEffect(() => {
     if (!page) return
-    if (ownSessionId && ownRootId)
+    if (ownSessionId && ownRootId) {
       reconcileLiveSteps(ownSessionId, page.messages, agentId, { thread: ownRootId, readStartedAtMs })
-    else if (holderId) reconcileLiveSteps(holderId, page.messages, agentId, { readStartedAtMs })
-  }, [agentId, holderId, ownRootId, ownSessionId, page, readStartedAtMs, reconcileLiveSteps])
+      if (lane) reconcileLiveSteps(lane, page.messages, agentId, { thread: ownRootId, readStartedAtMs })
+    } else if (holderId) reconcileLiveSteps(holderId, page.messages, agentId, { readStartedAtMs })
+  }, [agentId, holderId, lane, ownRootId, ownSessionId, page, readStartedAtMs, reconcileLiveSteps])
 
   // The timeline's footer follows what this panel reads.
   const onSummaryRef = useRef(onSummary)
@@ -405,20 +414,10 @@ export function ThreadPanel({
       setPgImage(draftId)
       setPgFiles(draftId, () => [])
     }
-    if (ownThread) {
+    if (ownThread && writeId) {
       // A continued coordinator's socket mints for its session, and its page draws the thread the message goes in.
       if (ownThread.continues) markSessionTarget(ownThread.sessionId, ownThread.continues, true)
-      if (
-        pgSendThread(
-          ownThread.sessionId,
-          agentId,
-          getPgInput(draftId),
-          ownThread.rootId,
-          ownThread.conversationId,
-          image,
-          files
-        )
-      )
+      if (pgSendThread(writeId, agentId, getPgInput(draftId), ownThread.rootId, ownThread.conversationId, image, files))
         clear()
       return
     }
@@ -432,11 +431,20 @@ export function ThreadPanel({
     pgSend(holderId, agentId)
   }
 
-  // What this composer sent that still waits for a turn to end: the conversation's composer lists none of a thread's.
-  const queueSessionId = ownThread ? ownThread.sessionId : id
+  // What this composer sent that still waits for a turn to end, on the thread's lane or its socket: the conversation's composer lists none of a thread's.
+  const queueSessionIds = ownThread ? [...(lane ? [lane] : []), ownThread.sessionId] : [id]
   const queuedThread = ownThread ? ownThread.rootId : record && inThread ? record.rootId : undefined
+  const queuedOn = new Map<string, string>()
   const queued =
-    ownThread || holderId ? getPgQueue(queueSessionId).filter((turn) => turn.thread === queuedThread) : EMPTY
+    ownThread || holderId
+      ? queueSessionIds.flatMap((sid) =>
+          getPgQueue(sid).filter((turn) => {
+            if (turn.thread !== queuedThread) return false
+            queuedOn.set(turn.queueId, sid)
+            return true
+          })
+        )
+      : EMPTY
   // A reply still queued when the page was left comes back to its reply box, never sent on its own.
   const restoreThread = ownThread ? ownThread.rootId : record && inThread && holderId && canReply ? record.rootId : null
   useEffect(() => {
@@ -464,9 +472,9 @@ export function ThreadPanel({
   const appReport =
     ownThread || (canReply && holderId)
       ? (_turnAgent: string | undefined, text: string): boolean => {
-          if (ownThread) {
+          if (ownThread && writeId) {
             if (ownThread.continues) markSessionTarget(ownThread.sessionId, ownThread.continues, true)
-            return pgSendThread(ownThread.sessionId, agentId, text, ownThread.rootId, ownThread.conversationId)
+            return pgSendThread(writeId, agentId, text, ownThread.rootId, ownThread.conversationId)
           }
           if (!holderId) return false
           markSessionTarget(holderId)
@@ -699,7 +707,12 @@ export function ThreadPanel({
           setDraft={(text) => setPgInput(draftId, text)}
           // A thread's own draft is named by its root; a `pg_` session id would otherwise share its conversation's stored draft.
           draftStorageId={ownThread ? `thread:${ownThread.rootId}` : draftId}
-          queue={<QueuedTurns queue={queued} onCancel={(queueId) => pgCancelQueued(queueSessionId, queueId)} />}
+          queue={
+            <QueuedTurns
+              queue={queued}
+              onCancel={(queueId) => pgCancelQueued(queuedOn.get(queueId) ?? queueSessionIds[0]!, queueId)}
+            />
+          }
           // Writing here opens the task's own session, which is what reports the settings its picker offers.
           onFocus={() => {
             if (ownThread || !canReply) return

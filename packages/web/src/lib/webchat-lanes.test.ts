@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { admitsLane, cursorKeyFor, laneAgentId, laneKey, lanesOf } from './webchat-lanes'
+import { admitsLane, cursorKeyFor, laneAgentId, laneKey, lanesOf, threadLiveSteps } from './webchat-lanes'
 
 const ID = 'pg_agent-a_x'
 const A = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
@@ -74,5 +74,37 @@ describe('webchat stream lanes', () => {
     lanes.delete(laneKey(ID, B))
     expect(cursorKeyFor(lanes, ID, A)).toBe(laneKey(ID, A))
     expect(cursorKeyFor(lanes, ID, B)).toBeUndefined()
+  })
+})
+
+describe('a thread’s own lane (webchat-threads.md §6.3)', () => {
+  const ROOT = 'post-root'
+  it('draws a thread’s steps from both sockets once each, in the order they were seen', () => {
+    const lane = [
+      { turnId: 't2', thread: ROOT, observedAtMs: 20 },
+      { turnId: 't2', thread: ROOT, postId: 'p2', observedAtMs: 30 },
+      { turnId: 't9', thread: 'post-other', observedAtMs: 25 }
+    ]
+    const conversation = [
+      { turnId: 't1', thread: ROOT, observedAtMs: 10 },
+      { turnId: 'p2', thread: ROOT, postId: 'p2', observedAtMs: 31 },
+      { turnId: 't3', thread: ROOT, observedAtMs: 40 },
+      { turnId: 't4', observedAtMs: 15 }
+    ]
+    expect(threadLiveSteps(lane, conversation, ROOT).map((step) => step.postId ?? step.turnId)).toEqual([
+      't1',
+      't2',
+      'p2',
+      't3'
+    ])
+  })
+
+  it('keeps a step with no stamp after the one before it', () => {
+    const lane = [
+      { turnId: 'a', thread: ROOT, observedAtMs: 5 },
+      { turnId: 'b', thread: ROOT }
+    ]
+    const conversation = [{ turnId: 'c', thread: ROOT, observedAtMs: 7 }]
+    expect(threadLiveSteps(lane, conversation, ROOT).map((step) => step.turnId)).toEqual(['a', 'b', 'c'])
   })
 })
