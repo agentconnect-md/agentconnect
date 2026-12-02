@@ -38,6 +38,12 @@ export function comeBackMissedText(item: Pick<ComeBack, 'title' | 'comeBackAt'>,
   return `I was due to come back at ${iso(due)} for “${item.title}” and could not: I was unavailable for more than 24 hours. It was not done. Ask again if it is still wanted.`
 }
 
+/** Said once, with no model turn, when the session a come-back was taken in no longer exists. */
+export function comeBackGoneText(item: Pick<ComeBack, 'title' | 'comeBackAt'>, now: number): string {
+  const due = item.comeBackAt ?? now
+  return `I was due to come back at ${iso(due)} for “${item.title}” and could not: the session I promised it in no longer exists. It was not done. Ask again if it is still wanted.`
+}
+
 /** Said once, with no model turn, when a restart cut a come-back that had been handed to its session. */
 export function comeBackCutText(item: Pick<ComeBack, 'title'>): string {
   return `A restart interrupted “${item.title}” at its time, and it is not run again, so it may be partly done. Please check, and ask again if it is still needed.`

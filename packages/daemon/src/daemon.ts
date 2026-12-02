@@ -643,6 +643,7 @@ import {
   COME_BACK_SESSION_MAX,
   COME_BACK_SWEEP_MAX,
   comeBackCutText,
+  comeBackGoneText,
   comeBackMissedText,
   comeBackText
 } from './assistant/come-back.js'
@@ -13510,7 +13511,7 @@ export class Daemon {
     if (now - (item.comeBackAt ?? now) > COME_BACK_LATE_MAX_MS)
       return await this.endComeBack(item, 'it was more than 24 hours late', comeBackMissedText(item, now))
     const owner = await this.comeBackSessionOf(agentId, item)
-    if (!owner) return await this.endComeBack(item, 'the session it was taken in is gone')
+    if (!owner) return await this.endComeBack(item, 'the session it was taken in is gone', comeBackGoneText(item, now))
     const rec = owner.rec
     const integrationId = this.integrationIdForSessionTransport(agentId, rec.platform, rec.transportScope)
     if (rec.platform !== 'webchat') {

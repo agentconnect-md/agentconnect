@@ -269,6 +269,8 @@ describe('a follow-up that comes back to its conversation', () => {
     const ended = await h.item(taskKey)
     expect(ended).toMatchObject({ status: 'dropped' })
     expect(ended.observations.at(-1).text).toBe('Did not come back: the session it was taken in is gone.')
+    // Its row still knows the thread, so the people there are told once.
+    expect(h.told).toEqual([expect.stringContaining('the session I promised it in no longer exists. It was not done')])
     await h.daemon.stop()
   })
 
