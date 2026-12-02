@@ -13,6 +13,8 @@ export const REMINDER_LATE_MAX_MS = 24 * 60 * 60_000
 export const REMINDER_MAX_ATTEMPTS = 3
 /** A claim older than this was cut short by a restart or a handover, so it may have posted and is never posted again. */
 export const REMINDER_CLAIM_STALE_MS = 10 * 60_000
+/** A webchat reminder is due this long before its idle conversation could be purged, so the two sweeps never race. */
+export const REMINDER_RETENTION_MARGIN_MS = 24 * 60 * 60_000
 
 /** Due reminders one sweep posts per agent; the rest wait for the next sweep. */
 const REMINDERS_PER_SWEEP = 20

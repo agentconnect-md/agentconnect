@@ -1053,4 +1053,67 @@ describe('the daemon delivers reminders', () => {
       await h.close()
     }
   })
+
+  it('takes a webchat reminder only as far ahead as its conversation is kept once it goes quiet', async () => {
+    const h = await bootDaemon()
+    try {
+      const conversationId = '00000000-0000-4000-8000-0000000000c3'
+      const thread = `webchat:${conversationId}`
+      const key = sessionKey('webchat', conversationId, thread, BOT)
+      await h.d.store.upsertSession({
+        key,
+        agentId: BOT,
+        platform: 'webchat',
+        channel: conversationId,
+        thread,
+        acpSessionId: 'acp-web',
+        sessionId: 'sid-web',
+        state: 'idle',
+        lastDeliveredTs: null,
+        updatedAt: Date.now()
+      })
+      h.d.activeTurnShare.set(key, { platform: 'webchat', channel: conversationId, headless: false, synthetic: false })
+      const ctx = {
+        agentId: BOT,
+        platform: 'webchat',
+        isDm: false,
+        channel: conversationId,
+        thread,
+        tools: h.ctx.tools
+      }
+      const set = (days: number) =>
+        executeTool(
+          ctx as SessionContext,
+          'followUp',
+          reminder(Date.now() + days * DAY, 'Renew the certificate.'),
+          h.deps
+        )
+      // The daemon's own window, 90 days by default: a day inside it is the furthest a reminder may be.
+      expect(h.d.cfg.sessions.retention).toBe('90d')
+      await expect(set(120)).rejects.toThrow('can be at most 89 days ahead')
+      await expect(set(88)).resolves.toHaveProperty('taskId')
+      // A chat platform's conversation is not kept in this store, so the same time is taken there.
+      await expect(h.remind(Date.now() + 120 * DAY)).resolves.toHaveProperty('id')
+      // A daemon that never purges takes any time up to the reminder's own horizon.
+      h.d.cfg.sessions.retention = 'never'
+      await expect(set(120)).resolves.toHaveProperty('taskId')
+      await expect(set(400)).rejects.toThrow('at most 366 days')
+      // Where the install reclaims by organization, the organization's window decides: 30 days, then unlimited.
+      h.d.cfg.sessions.retention = '90d'
+      h.d.orgForAgent = () => 'org-1'
+      h.d.historyRetentionPoolMember = () => true
+      vi.spyOn(h.d.orgHistoryRetention, 'reclaiming').mockReturnValue(true)
+      const verdict = vi.spyOn(h.d.orgHistoryRetention, 'verdict')
+      verdict.mockReturnValue({ kind: 'policy', windowMs: 30 * DAY, revision: 1 })
+      await expect(set(40)).rejects.toThrow('can be at most 29 days ahead')
+      await expect(set(20)).resolves.toHaveProperty('taskId')
+      verdict.mockReturnValue({ kind: 'policy', windowMs: null, revision: 2 })
+      await expect(set(120)).resolves.toHaveProperty('taskId')
+      // An organization whose window is not known yet is held to the daemon's own.
+      verdict.mockReturnValue({ kind: 'paused', reason: 'unsynced' })
+      await expect(set(120)).rejects.toThrow('can be at most 89 days ahead')
+    } finally {
+      await h.close()
+    }
+  })
 })

@@ -1092,8 +1092,13 @@ a schedule fires / a watched object's event (§5.14) / a follow-up's nextCheck i
   - It lands only where the setting session's replies land, that conversation and thread; there is
     no target argument. It is refused in delegated tasks, follow-up checks and approved proposals. In
     a webchat conversation the daemon posts it itself, as the agent's own post there: recorded in the
-    conversation and shown live, with no platform connection. Once that conversation has no session of
-    the agent left, the reminder is ended unposted, since its post would be a row nobody can open. It is refused on a platform whose
+    conversation and shown live, with no platform connection. That conversation lives in this store,
+    where retention purges an idle session, so a webchat reminder is taken only as far ahead as the
+    conversation is kept once it goes quiet, less a day: the daemon's `sessions.retention` (90 days by
+    default, unbounded when `never`), or the organization's history window where the install reclaims
+    by organization (unbounded where the organization's is). A later time is refused when it is set.
+    Should the window shrink afterwards and the conversation lose its last session of the agent, the
+    reminder is ended unposted, since its post would be a row nobody can open. It is refused on a platform whose
     connection the sweep cannot post through, where it would otherwise fail at its time and be
     dropped unseen. The bot it posts through is resolved from its place, the same way when it is set
     and when it is posted. An external place sets and receives reminders like any other (#2979, B4).

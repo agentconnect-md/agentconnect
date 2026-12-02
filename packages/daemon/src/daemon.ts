@@ -581,7 +581,7 @@ import {
   type PostInterception,
   type ProposalPlace
 } from './assistant/drafts.js'
-import { AssistantReminders, REMINDER_PENDING_MAX } from './assistant/reminders.js'
+import { AssistantReminders, REMINDER_PENDING_MAX, REMINDER_RETENTION_MARGIN_MS } from './assistant/reminders.js'
 import { LIST_FOLLOW_UPS_LIMIT, stopTaskToolsFor } from './mcp/ops/assistant-subsessions.js'
 import type { AssistantSubsession, OpenedObject, PlacedSubsession } from './store/assistant-subsessions.js'
 import { createdObjectOf, feedbackPullOf } from './codehost/opened-object.js'
@@ -5874,7 +5874,7 @@ export class Daemon {
         // A follow-up of the session's place, owned by its long session, else by the session taking it (§5.12).
         take: async (ctx, input) => {
           const key = this.sessionKeyOf(ctx)
-          if (input.remindText !== undefined) await this.admitReminder(ctx)
+          if (input.remindText !== undefined) await this.admitReminder(ctx, input.comeBackAt)
           else if (input.comeBackAt !== undefined) await this.admitComeBack(ctx, key)
           const sessionId = await this.store.ensureOutwardSessionId(key, ctx.agentId, this.clock.now())
           const { replyThread: named, ...taken } = input
@@ -13485,17 +13485,39 @@ export class Daemon {
   }
 
   /** Whether this conversation may take a reminder (§5.9): one the sweep can post into, within the agent's pending limit. */
-  private async admitReminder(ctx: SessionContext): Promise<void> {
+  private async admitReminder(ctx: SessionContext, at?: number): Promise<void> {
     // Refused here, as a come-back is, where the sweep's post would only fail and drop it unseen; a webchat conversation is posted into by the daemon itself.
     if (ctx.platform !== 'webchat' && !this.reminderConnection(ctx.agentId, placeOfSession(ctx)))
       throw new Error(
         'followUp: a reminder cannot be posted in this kind of conversation yet. Tell the person. No reminder was set.'
       )
+    // A webchat conversation lives in this store, so its reminder must post while its session is still kept: a day inside the retention window that purges an idle session.
+    const keptMs = ctx.platform === 'webchat' ? this.sessionKeptMs(ctx.agentId) : null
+    const aheadMs = keptMs === null ? null : Math.max(0, keptMs - REMINDER_RETENTION_MARGIN_MS)
+    if (at !== undefined && aheadMs !== null && at - this.clock.now() > aheadMs) {
+      const days = Math.floor(aheadMs / (24 * 60 * 60_000))
+      throw new Error(
+        `followUp: a reminder in this conversation can be at most ${days} days ahead, because the conversation is kept ` +
+          'only that long once it goes quiet. Tell the person. No reminder was set.'
+      )
+    }
     if ((await this.store.assistantWatchTasks.pendingReminders(ctx.agentId)) >= REMINDER_PENDING_MAX)
       throw new Error(
         `followUp: this agent already holds ${REMINDER_PENDING_MAX} pending reminders, the most it may. No reminder ` +
           'was set. Cancel one with stopTask or wait for one to be posted.'
       )
+  }
+
+  /** How long an idle session of this agent is kept before retention purges it: the daemon's window, or its organization's where the install reclaims by organization; null when nothing purges it. */
+  private sessionKeptMs(agentId: string): number | null {
+    const daemonWindowMs = sessionRetentionMs(this.cfg.sessions.retention)
+    if (!this.orgHistoryRetention.reclaiming()) return daemonWindowMs
+    const orgId = this.orgForAgent(agentId)
+    const verdict: OrgRetentionVerdict =
+      orgId === undefined ? { kind: 'missing' } : this.orgHistoryRetention.verdict(orgId)
+    const windowMs = reclaimWindowMs(verdict, daemonWindowMs, this.historyRetentionPoolMember())
+    // A paused organization purges nothing for now, but its window is not known: the daemon's own stands in.
+    return windowMs === 'paused' ? daemonWindowMs : windowMs
   }
 
   /** Follow-ups whose time to come back has passed (§5.12), each delivered once on its agent's duty holder; a paused or draining agent's stay due. */
