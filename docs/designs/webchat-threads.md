@@ -486,7 +486,9 @@ As implemented (PR 11):
   The thread panel lists its own queued messages over its composer, each with Cancel. The tab's
   `sessionStorage` mirrors a queued message's text until it is sent or cancelled. A page that loads
   and still finds it there knows the message never went out. It returns the text to that thread's
-  draft, and nothing is sent automatically.
+  draft, and nothing is sent automatically. A message queued on the conversation's composer, such as
+  one sent while a coordinator's turn is still open, is mirrored the same way and comes back as that
+  composer's draft.
 - **A thread an open task holds has its own lane.** Its owner's replies go out on a socket of their
   own to the same conversation. The provider owns the lane: `pgSendThread(…, { lane: true })` sends
   on it, under an id that never reads as a playground's `pg_` id. `isPgThreadBusy`,

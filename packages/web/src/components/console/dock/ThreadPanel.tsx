@@ -65,7 +65,7 @@ import type { AgentIcon } from '@/lib/agent-icon'
 import { useOrgs } from '@/lib/org-context'
 import { SessionShareButton, SessionShareDialogFor } from '@/components/console/SessionShare'
 import { messageLink, useLocateMessage } from '@/lib/message-link'
-import { takeUnsentThreadReplies } from '@/lib/unsent-thread-replies'
+import { takeUnsentThreadReplies } from '@/lib/unsent-queued-turns'
 import { usePersistedDraft } from '@/lib/use-persisted-draft'
 import { approvalNotice, raisedIn, WebchatMcpApprovalCard } from '@/components/console/WebchatMcpApprovalCard'
 

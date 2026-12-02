@@ -506,8 +506,9 @@ streams leaves the composer at once and appears in the conversation. Until the r
 confirms it took the message, the reply keeps streaming in the block above it; once the
 message is marked as steered into the running reply, the reply that follows it continues
 in a fresh block below it. Only when the runtime cannot take it does the message wait in
-the composer's queue, where it can still be cancelled. The running turn's own status and
-reactions are unchanged.
+the composer's queue, where it can still be cancelled. If the page reloads before it goes out,
+its text comes back as the composer's draft and nothing is sent on its own. The running turn's own
+status and reactions are unchanged.
 
 Steering is for ordinary human messages on chat platforms and the console. The
 explicit `!queue` command still parks its text until the agent is idle; scheduled

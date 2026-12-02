@@ -54,7 +54,7 @@ import {
 } from '@/lib/api'
 import { useOrgs } from '@/lib/org-context'
 import { randomUuid } from '@/lib/random-uuid'
-import { forgetQueuedThreadReply, noteQueuedThreadReply, renewUnsentThreadReplyLife } from '@/lib/unsent-thread-replies'
+import { forgetQueuedTurn, noteQueuedTurn, renewUnsentLife } from '@/lib/unsent-queued-turns'
 import { resolveRoster, typedMentionIds, wireMentions } from '@/lib/conversation-addressing'
 import { leadingCommandToken } from '@/components/console/runtime-command-menu'
 import { sessionAfterModelSelection } from '@/lib/session-runtime-controls'
@@ -361,8 +361,8 @@ export function PlaygroundProvider({ children }: { children: ReactNode }) {
     id,
     ...[...threadLanes.current].filter(([, lane]) => lane.owner === id).map(([lane]) => lane)
   ]
-  // This provider starts with an empty queue, so any thread reply storage still lists was left unsent; a layout effect, ahead of the panels' own.
-  useLayoutEffect(() => renewUnsentThreadReplyLife(), [])
+  // This provider starts with an empty queue, so any send storage still lists was left unsent; a layout effect, ahead of the views' own.
+  useLayoutEffect(() => renewUnsentLife(), [])
   const conns = useRef<Map<string, Conn>>(new Map())
   const conversationIds = useRef<Map<string, string>>(new Map())
   // Continuation lanes → the CP session their sockets mint for through the session-target token route.
@@ -2548,8 +2548,8 @@ export function PlaygroundProvider({ children }: { children: ReactNode }) {
         }
         pgQueueRef.current[id] = [...(pgQueueRef.current[id] ?? NO_QUEUE), queued]
         setPgQueueBy((cur) => ({ ...cur, [id]: [...(cur[id] ?? NO_QUEUE), queued] }))
-        // A thread's reply is drawn only in its panel, so a reload must be able to hand its text back.
-        noteQueuedThreadReply(queued)
+        // A reload empties this queue, so the text must be able to come back to its reply box or composer.
+        noteQueuedTurn(queued, threadLanes.current.get(id)?.owner ?? id)
         return true
       }
       sendTurn(id, agentForId, text, image, conversationId, knownParticipants, commandPick, files, thread, composer)
@@ -2653,7 +2653,7 @@ export function PlaygroundProvider({ children }: { children: ReactNode }) {
       if (!next || busyRef.current[id] || dispatchedQueueIds.current.has(next.queueId)) continue
       dispatchedQueueIds.current.add(next.queueId)
       // Forgotten before it goes out, so a reload after this point can never offer a sent reply again.
-      forgetQueuedThreadReply(next.queueId)
+      forgetQueuedTurn(next.queueId)
       pgQueueRef.current[id] = (pgQueueRef.current[id] ?? NO_QUEUE).filter((q) => q.queueId !== next.queueId)
       setPgQueueBy((cur) => ({ ...cur, [id]: (cur[id] ?? NO_QUEUE).filter((q) => q.queueId !== next.queueId) }))
       sendTurn(
@@ -2680,7 +2680,7 @@ export function PlaygroundProvider({ children }: { children: ReactNode }) {
     [pgQueueBy]
   )
   const pgCancelQueued = useCallback((requested: string, queueId: string): void => {
-    forgetQueuedThreadReply(queueId)
+    forgetQueuedTurn(queueId)
     // A thread's reply may wait on a lane of this conversation.
     const id =
       lanesAndOwner(requested).find((sid) => pgQueueRef.current[sid]?.some((q) => q.queueId === queueId)) ?? requested

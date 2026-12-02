@@ -32,6 +32,7 @@ const wire = vi.hoisted(() => ({
 const spies = vi.hoisted(() => ({
   pgAttach: vi.fn(),
   getPgSuggestion: vi.fn((..._args: unknown[]): string | undefined => undefined),
+  setPgInput: vi.fn(),
   pgCancel: vi.fn(),
   pgSend: vi.fn(() => true),
   markSessionTarget: vi.fn(),
@@ -176,7 +177,7 @@ vi.mock('@/components/console/PlaygroundProvider', () => {
     pgSetFast: () => {},
     pgSetWorktree: () => {},
     pgCancel: spies.pgCancel,
-    setPgInput: () => {},
+    setPgInput: spies.setPgInput,
     getPgInput: () => 'more please',
     subscribePgDraft: () => () => {}
   }
@@ -362,6 +363,8 @@ beforeEach(() => {
   daemonFeatures.length = 0
   spies.pgAttach.mockClear()
   spies.getPgSuggestion.mockClear()
+  spies.setPgInput.mockClear()
+  sessionStorage.clear()
   spies.pgCancel.mockClear()
   spies.pgSend.mockClear()
   spies.markSessionTarget.mockClear()
@@ -727,6 +730,19 @@ describe.each([
 })
 
 describe('a webchat conversation’s own page', () => {
+  it('hands its composer a message an earlier page left queued behind a turn, and sends nothing', async () => {
+    sessionStorage.setItem(
+      'ac.unsentThreadReplies',
+      JSON.stringify([
+        { queueId: 'q1', composer: 'ac.composerDraft.s:session-1', text: 'and the changelog?', life: 'an earlier page' }
+      ])
+    )
+    await open(WEBCHAT)
+    expect(spies.setPgInput).toHaveBeenCalledWith('session-1', 'and the changelog?\n\nmore please')
+    expect(spies.pgSend).not.toHaveBeenCalled()
+    expect(sessionStorage.getItem('ac.unsentThreadReplies')).toBeNull()
+  })
+
   it('still sends on its conversation’s socket, with no session target', async () => {
     await open(WEBCHAT)
     // Its composer shows the conversation's own prediction, never a task's.

@@ -43,7 +43,7 @@ vi.mock('@/lib/api', () => ({
 }))
 
 const { PlaygroundProvider, usePlayground } = await import('./PlaygroundProvider')
-const unsent = await import('@/lib/unsent-thread-replies')
+const unsent = await import('@/lib/unsent-queued-turns')
 
 // The accepted path opens a socket; a stub that never settles keeps the test on
 // the synchronous return value instead of the streaming machinery.
@@ -3426,6 +3426,47 @@ describe('messages in a coordinator conversation’s threads (webchat-threads.md
       reload()
       expect(takeUnsentThreadReplies(ROOT)).toEqual([])
       expect(sessionStorage.getItem('ac.unsentThreadReplies')).toBeNull()
+    })
+
+    // The conversation's composer queues behind a coordinator's open turn too; its text comes back the same way.
+    async function queueOnTheComposer() {
+      const socket = await open(() => pgSend('s1', 'agent-1', 'plan the release', 'c1'))
+      const { turnId } = frames(socket).at(-1) as { turnId: string }
+      act(() => feed(socket, { type: 'ack', ack: { accepted: true, turnId, agentId: 'agent-1' } }))
+      act(() => {
+        pgSend('s1', 'agent-1', 'and the changelog?', 'c1')
+      })
+      expect(getPgQueue('s1')).toMatchObject([{ text: 'and the changelog?' }])
+      return { socket, turnId }
+    }
+
+    it('hands a composer’s queued message back to that composer after a reload, once', async () => {
+      const { socket } = await queueOnTheComposer()
+      expect(unsent.takeUnsentComposerTurns('s1')).toEqual([])
+      reload()
+      expect(unsent.takeUnsentComposerTurns('s1')).toEqual(['and the changelog?'])
+      expect(unsent.takeUnsentComposerTurns('s1')).toEqual([])
+      expect(takeUnsentThreadReplies(ROOT)).toEqual([])
+      expect(frames(socket).filter((frame) => frame.text === 'and the changelog?')).toEqual([])
+    })
+
+    it('offers nothing after a reload once the composer’s queued message went out', async () => {
+      const { socket, turnId } = await queueOnTheComposer()
+      await act(async () => {
+        feed(socket, {
+          type: 'output',
+          output: {
+            turnId,
+            agentId: 'agent-1',
+            index: 0,
+            event: { kind: 'tool_call', toolCallId: 'tc-1', title: 'Plan' }
+          }
+        })
+        feed(socket, { type: 'done', done: { turnId, agentId: 'agent-1', lastIndex: 0 } })
+      })
+      expect(frames(socket).filter((frame) => frame.text === 'and the changelog?')).toHaveLength(1)
+      reload()
+      expect(unsent.takeUnsentComposerTurns('s1')).toEqual([])
     })
   })
 

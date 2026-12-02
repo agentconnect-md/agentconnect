@@ -198,6 +198,7 @@ import { useIsMobile } from '@/lib/use-is-mobile'
 import { useMarkSessionsRead } from '@/lib/use-mark-sessions-read'
 import { moveComposerDraft } from '@/lib/composer-draft'
 import { usePersistedDraft } from '@/lib/use-persisted-draft'
+import { takeUnsentComposerTurns } from '@/lib/unsent-queued-turns'
 import { RootThreadFooter, TaskThreadFooter } from '@/components/console/ThreadFooter'
 import {
   firstWords,
@@ -390,9 +391,14 @@ function ComposerTextarea({
   controls?: readonly ControlCommand[]
 }) {
   const draft = usePgDraft(sessionId)
-  const { setPgInput, getPgSuggestion } = usePlayground()
+  const { setPgInput, getPgInput, getPgSuggestion } = usePlayground()
   // A full-page round trip (a hosted checkout) empties memory, so the draft is restored from this tab's storage once per session.
   usePersistedDraft(sessionId, draft, (text) => setPgInput(sessionId, text))
+  // A send still queued when the page was left comes back to this composer, never sent on its own.
+  useEffect(() => {
+    const unsent = takeUnsentComposerTurns(sessionId)
+    if (unsent.length) setPgInput(sessionId, [...unsent, getPgInput(sessionId)].filter(Boolean).join('\n\n'))
+  }, [getPgInput, sessionId, setPgInput])
   // A phone has no Tab to take the runtime's predicted prompt, so it keeps the plain placeholder.
   const suggestion = useIsMobile() ? undefined : getPgSuggestion(sessionId, suggestionThread)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
