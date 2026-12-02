@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import type { CodeHostProvider } from '@agentconnect.md/protocol'
 import { GithubReviewOrchestrator } from '../src/github/review-orchestrator.js'
+import { githubAttributionFooter } from '../src/github/poster.js'
 import { sessionLinkSourceFor } from '../src/platforms/link-source.js'
 
 describe('session-link source strategy', () => {
@@ -35,8 +36,8 @@ describe('session-link source strategy', () => {
 // A code-host reply's footer brands by the host that publishes it: all three linked `?source=github`
 // while the hint came from the one platform id every code-host hook turn runs under.
 describe('code-host footer session link', () => {
-  const attributionFor = async (provider: CodeHostProvider): Promise<string> => {
-    const orchestrator = new GithubReviewOrchestrator({
+  const orchestratorFor = () =>
+    new GithubReviewOrchestrator({
       log: () => ({ warn: () => undefined }),
       agents: () => new Map([['bot-review', { id: 'bot-review', name: 'bot-review', runtime: 'claude' }]]),
       agentLink: () => 'https://console.example.test/agents/bot-review',
@@ -46,8 +47,15 @@ describe('code-host footer session link', () => {
       sessionLink: (sessionId: string, source?: string) =>
         `https://console.example.test/sessions/${sessionId}${source ? `?source=${source}` : ''}`
     } as never)
-    return (await orchestrator.githubCommentAttribution('bot-review', 'acp-1', provider)).sessionUrl
-  }
+  const attributionFor = async (provider: CodeHostProvider): Promise<string | undefined> =>
+    (await orchestratorFor().githubCommentAttribution('bot-review', 'acp-1', provider)).sessionUrl
+
+  it('names the agent with no session link for a turn that failed before its session existed', async () => {
+    const attribution = await orchestratorFor().githubCommentAttribution('bot-review', undefined, 'github')
+    expect(attribution).toMatchObject({ agentName: 'bot-review', runtime: 'Claude Code' })
+    expect(attribution.sessionUrl).toBeUndefined()
+    expect(githubAttributionFooter(attribution)).toContain('bot-review')
+  })
 
   it.each(['github', 'gitlab', 'gitea'] as const)('links the session as %s', async (provider) => {
     expect(await attributionFor(provider)).toBe(`https://console.example.test/sessions/out-1?source=${provider}`)

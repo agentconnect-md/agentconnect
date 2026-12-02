@@ -51,7 +51,8 @@ export interface GithubCommentAttribution {
   agentUrl: string
   runtime: string
   model: string
-  sessionUrl: string
+  /** Absent for a turn that failed before its session existed; the footer then names the agent without a link. */
+  sessionUrl?: string
   /** Public agent avatar PNG (the CP's unauthenticated icon endpoint / uploaded-image
    * URL — the same URL Slack uses for icon_url). Absent ⇒ text-only footer. */
   iconUrl?: string
@@ -267,7 +268,7 @@ export function githubAttributionFooter(attribution?: GithubCommentAttribution):
   const runtime = escapeMarkdownText(attribution.runtime)
   const model = escapeMarkdownText(attribution.model)
   const agentUrl = markdownUrl(attribution.agentUrl)
-  const sessionUrl = markdownUrl(attribution.sessionUrl)
+  const sessionUrl = attribution.sessionUrl !== undefined ? markdownUrl(attribution.sessionUrl) : undefined
   const agent = `${attributionIconImage(attribution.iconUrl)}${agentUrl ? `[${name}](${agentUrl})` : name}`
   const message = renderAttributionMessage({
     agent,

@@ -24512,6 +24512,7 @@ export class Daemon {
       // failed agent start / ACP handshake surfaces HERE, before the prompt below.
       const interrupted = await this.classifyColdStartFailure(entry)
       let cleanupOutcome!: TurnLifecycleCleanupOutcome
+      let failedStartSession: { id: string | undefined } | undefined
       try {
         // Keep this cold dispatch owned and non-idle until host cleanup settles.
         cleanupOutcome = await this.waitForTurnLifecycleCleanup(entry, key, entry.selectedHost)
@@ -24567,7 +24568,7 @@ export class Daemon {
               ...(entry.acknowledgement ? { acknowledgement: entry.acknowledgement.handle } : {})
             }
           )
-          await this.answerFailedCodeHostStart(entry, plan, born?.acpSessionId ?? persistedSessionId ?? undefined)
+          failedStartSession = { id: born?.acpSessionId ?? persistedSessionId ?? undefined }
         }
       } finally {
         releaseReplyConn()
@@ -24585,6 +24586,8 @@ export class Daemon {
         const reason = err instanceof SessionAdmissionRefusedError ? err.reason : 'session_start_failed'
         await this.emitHookCompletion(hookContext, 'failed', { reason }, entry)
       }
+      // After the terminal report, as on the prompt-failure path, so no report names the notice as the agent's result.
+      if (failedStartSession) await this.answerFailedCodeHostStart(entry, plan, failedStartSession.id)
       throw err
     }
     return { kind: 'opened', handled, restoreDeliveryBinding }

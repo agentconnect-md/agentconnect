@@ -1232,9 +1232,8 @@ export class GithubReviewOrchestrator {
       collector: new GithubReplyCollector(),
       poster: turnFinal.finalPoster(ref, {
         ...turnFinal.effectLease(agentId, ref, this.turnFinalHost),
-        // A turn that failed before its session existed has no session to credit.
         attribution: () =>
-          sessionId !== undefined && this.agents.get(agentId)?.output.showFooter
+          this.agents.get(agentId)?.output.showFooter
             ? this.githubCommentAttribution(agentId, sessionId, replyTargetProvider(ref))
             : undefined,
         log: { warn: (m: string) => this.log.warn(m) }
@@ -1245,23 +1244,26 @@ export class GithubReviewOrchestrator {
   /** `provider` is the host that will publish this footer — it brands the session link (§7.4). */
   async githubCommentAttribution(
     agentId: string,
-    sessionId: string,
+    sessionId: string | undefined,
     provider: CodeHostProvider
   ): Promise<GithubCommentAttribution> {
     const agent = this.agents.get(agentId)
-    const execution = await this.host.storedSessionExecution(agentId, sessionId)
-    const runtime = execution.observed?.runtime ?? execution.target?.runtime ?? agent?.runtime
+    // A turn that failed before its session existed still names its agent, with no session link.
+    const execution = sessionId !== undefined ? await this.host.storedSessionExecution(agentId, sessionId) : undefined
+    const runtime = execution?.observed?.runtime ?? execution?.target?.runtime ?? agent?.runtime
     // The footer links the console, which knows this session by its outward id (§1.1).
-    const outward = await this.host.outwardSessionId(agentId, sessionId)
+    const outward = sessionId !== undefined ? await this.host.outwardSessionId(agentId, sessionId) : undefined
     return {
       agentName: agent?.displayName?.trim() || agent?.name || agentId,
       agentUrl: this.host.agentLink(agentId),
       runtime: runtime ? (this.host.runtimeNames()[runtime] ?? runtime) : 'unknown',
-      model: execution.observed
+      model: execution?.observed
         ? (execution.observed.model ?? 'default')
-        : (execution.host?.modelOptions?.(sessionId)?.current ??
-          (execution.target ? execution.target.model || 'default' : (agent?.runtimeOverrides?.model ?? 'default'))),
-      sessionUrl: this.host.sessionLink(outward ?? sessionId, codeHostLinkSource(provider)),
+        : ((sessionId !== undefined ? execution?.host?.modelOptions?.(sessionId)?.current : undefined) ??
+          (execution?.target ? execution.target.model || 'default' : (agent?.runtimeOverrides?.model ?? 'default'))),
+      ...(sessionId !== undefined
+        ? { sessionUrl: this.host.sessionLink(outward ?? sessionId, codeHostLinkSource(provider)) }
+        : {}),
       // Same CP-resolved public avatar Slack uses for icon_url; GitHub renders it
       // inline ahead of the footer sentence.
       ...(agent?.iconUrl ? { iconUrl: agent.iconUrl } : {})
