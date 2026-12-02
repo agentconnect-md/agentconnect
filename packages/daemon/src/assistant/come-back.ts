@@ -6,8 +6,11 @@ export const COME_BACK_SESSION_MAX = 5
 export const COME_BACK_AGENT_MAX = 100
 /** A come-back later than this is not carried out. */
 export const COME_BACK_LATE_MAX_MS = 24 * 60 * 60_000
-/** Come-backs one sweep delivers, across the agents this daemon holds. */
+/** Come-backs one sweep handles, and due ones it reads to find them, across the agents this daemon holds. */
 export const COME_BACK_SWEEP_MAX = 20
+export const COME_BACK_SCAN_MAX = 500
+/** An ending that waits for its connection to tell its thread gives up, and ends untold, this long after the time. */
+export const COME_BACK_GIVE_UP_MS = 3 * 24 * 60 * 60_000
 
 type ComeBack = Pick<WatchTaskOverview, 'title' | 'doneWhen' | 'background' | 'comeBackAt'>
 

@@ -639,7 +639,9 @@ import {
 } from './assistant/look-back.js'
 import {
   COME_BACK_AGENT_MAX,
+  COME_BACK_GIVE_UP_MS,
   COME_BACK_LATE_MAX_MS,
+  COME_BACK_SCAN_MAX,
   COME_BACK_SESSION_MAX,
   COME_BACK_SWEEP_MAX,
   comeBackCutText,
@@ -13444,6 +13446,11 @@ export class Daemon {
       )
     if (isSubsessionCoordinate(ctx.thread))
       throw new Error('followUp: a background session has no conversation of its own to come back to')
+    // Only a conversation the daemon can wake and answer in later takes one: a webchat conversation, or a chat platform with a reply connection.
+    if (ctx.platform !== 'webchat' && !(ctx.integrationId && this.connForIntegration(ctx.integrationId)))
+      throw new Error(
+        'followUp: coming back at a set time is not available in this kind of conversation yet. Tell the person, and offer a reminder for fixed text instead'
+      )
     const pending = await this.store.assistantWatchTasks.pendingComeBacks(ctx.agentId, key)
     if (pending.taker >= COME_BACK_SESSION_MAX)
       throw new Error(
@@ -13459,21 +13466,25 @@ export class Daemon {
     const agentIds = [...this.agents.keys()].filter(
       (id) => this.servesAgent(id) && !this.paused(id) && !this.drainingAgents.has(id)
     )
-    const due = await this.store.assistantWatchTasks.dueComeBacks(agentIds, this.clock.now(), COME_BACK_SWEEP_MAX)
+    const due = await this.store.assistantWatchTasks.dueComeBacks(agentIds, this.clock.now(), COME_BACK_SCAN_MAX)
+    // One that must wait, for its connection, costs no query and no place in the sweep, so it cannot hold the others back.
+    let handled = 0
     for (const item of due) {
-      if (this.draining) return
-      await this.comeBack(item).catch((err) =>
+      if (this.draining || handled >= COME_BACK_SWEEP_MAX) return
+      const did = await this.comeBack(item).catch((err) => {
         this.log.warn(`follow-up ${item.taskKey}: coming back failed: ${formatErr(err)}`)
-      )
+        return true
+      })
+      if (did) handled += 1
     }
   }
 
   /** End a come-back that is not carried out: recorded on the follow-up, and said once in its thread when there is something to tell. */
-  private async endComeBack(item: WatchTaskOverview, why: string, tell?: string): Promise<void> {
+  private async endComeBack(item: WatchTaskOverview, why: string, tell?: string): Promise<boolean> {
     const reach = tell ? this.comeBackReach(item) : 'silent'
-    // An ending that owes its thread a line waits for the connection, so the line is not lost.
-    if (reach === 'offline') return
     const now = this.clock.now()
+    // An ending that owes its thread a line waits for the connection, so the line is not lost, but not forever.
+    if (reach === 'offline' && now - (item.comeBackAt ?? now) <= COME_BACK_GIVE_UP_MS) return false
     if (
       !(await this.store.assistantWatchTasks.schedule(
         item.agentId,
@@ -13482,12 +13493,21 @@ export class Daemon {
         now
       ))
     )
-      return
+      return true
     await this.store.assistantWatchTasks
       .appendObservation(item.agentId, item.taskKey, { text: `Did not come back: ${why}.`, now })
       .catch(() => undefined)
     this.log.info(`follow-up ${item.taskKey}: did not come back (${why})`)
     if (tell && reach === 'reachable') await this.tellComeBack(item, tell)
+    return true
+  }
+
+  /** Whether a come-back's conversation can take it now: a webchat conversation always, a chat platform's while its reply connection is up. */
+  private comeBackOnline(item: WatchTaskOverview): boolean {
+    if (item.origin.platform === 'webchat') return true
+    const { agentId, origin } = item
+    const integrationId = this.integrationIdForTransportScope(agentId, origin.platform, origin.transportScope)
+    return integrationId !== undefined && this.connForIntegration(integrationId) !== undefined
   }
 
   /** Whether a follow-up's conversation can be told a line now: never where the agent is no longer enabled or has no gateway, and not while its connection is down. */
@@ -13518,11 +13538,13 @@ export class Daemon {
   }
 
   /** A follow-up comes back (§5.12): one durable daemon-made message into the session that owns it, which does the work in a turn of its own and asks as the person who confirmed it. */
-  private async comeBack(item: WatchTaskOverview): Promise<void> {
+  private async comeBack(item: WatchTaskOverview): Promise<boolean> {
     const { agentId, taskKey } = item
     const now = this.clock.now()
     if (now - (item.comeBackAt ?? now) > COME_BACK_LATE_MAX_MS)
       return await this.endComeBack(item, 'it was more than 24 hours late', comeBackMissedText(item, now))
+    // An offline connection keeps it due, read before any query: it comes back, late, once its conversation can be reached.
+    if (!this.comeBackOnline(item)) return false
     const owner = await this.comeBackSessionOf(agentId, item)
     if (!owner) return await this.endComeBack(item, 'the session it was taken in is gone', comeBackGoneText(item, now))
     const rec = owner.rec
@@ -13531,8 +13553,6 @@ export class Daemon {
       const int = this.agents.get(agentId)?.integrations.find((candidate) => candidate.id === integrationId)
       if (!integrationId || !int || !conversationAdmitted(integrationRouting(int), rec.channel))
         return await this.endComeBack(item, 'the agent is no longer enabled in its conversation')
-      // An offline connection keeps it due: it comes back, late, once the conversation can be reached.
-      if (!this.connForIntegration(integrationId)) return
     }
     // A person's stop in a task's thread holds, as it does for a look back (§5.20).
     const stopped = (await this.store.assistantSubsessions.get(agentId, rec.key))?.lookBack?.stoppedAt
@@ -13578,13 +13598,14 @@ export class Daemon {
     // A refusal leaves it due for the next sweep; once its session has it, it is over and never sent again.
     if (!admitted.accepted && admitted.reason !== 'duplicate') {
       this.log.debug(`follow-up ${taskKey}: its session could not take it now (${admitted.reason ?? 'refused'})`)
-      return
+      return true
     }
     await this.store.assistantWatchTasks.schedule(agentId, taskKey, { status: 'done', nextAt: null }, now)
     await this.store.assistantWatchTasks
       .appendObservation(agentId, taskKey, { text: 'Came back to its conversation at its time.', now })
       .catch(() => undefined)
     this.log.info(`follow-up ${taskKey}: came back to ${rec.key}`)
+    return true
   }
 
   /** A come-back a restart cut (§5.12): it is over, never run again, and its conversation is told once that it may be partly done. */

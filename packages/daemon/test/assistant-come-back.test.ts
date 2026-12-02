@@ -4,7 +4,12 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, it, expect, vi } from 'vitest'
 import { Daemon } from '../src/daemon.js'
-import { COME_BACK_LATE_MAX_MS, COME_BACK_SESSION_MAX } from '../src/assistant/come-back.js'
+import {
+  COME_BACK_GIVE_UP_MS,
+  COME_BACK_LATE_MAX_MS,
+  COME_BACK_SESSION_MAX,
+  COME_BACK_SWEEP_MAX
+} from '../src/assistant/come-back.js'
 import type { NormalizedMessage } from '../src/messages/normalized.js'
 import { askerIdentity } from '../src/mcp/ops/assistant-items.js'
 import { coordinatorCoordinate } from '../src/session/append-coordinate.js'
@@ -281,6 +286,31 @@ describe('a follow-up that comes back to its conversation', () => {
     await h.d.sweepComeBacks()
     expect(await h.item(second)).toMatchObject({ status: 'dropped' })
     expect(h.told).toHaveLength(1)
+
+    // A connection that never returns does not hold it forever: past the give-up time it ends untold.
+    const third = await h.take(a, Date.now() - COME_BACK_GIVE_UP_MS - 60_000)
+    h.d.comeBackReach = () => 'offline'
+    await h.d.sweepComeBacks()
+    expect(await h.item(third)).toMatchObject({ status: 'dropped' })
+    expect(h.told).toHaveLength(1)
+    await h.daemon.stop()
+  })
+
+  it('is not held back by older come-backs whose connection is down: those stay due and cost the sweep no place', async () => {
+    const h = await boot()
+    const stuck = await h.thread('100.1')
+    await h.thread('200.1')
+    const stuckKeys: string[] = []
+    for (let n = 0; n < COME_BACK_SWEEP_MAX + 2; n += 1) stuckKeys.push(await h.take(stuck, Date.now() - 120_000 + n))
+    const first: string = await h.d.store.resolveAppendCoordinate('bot-a', 'C3', h.scope, 1)
+    const live = await h.thread(first, 'C3')
+    const liveKey = await h.take(live, Date.now() - 60_000)
+    // C1's connection is down; C3's is up.
+    h.d.comeBackOnline = (item: { origin: { channel: string } }) => item.origin.channel !== 'C1'
+
+    await h.d.sweepComeBacks()
+    expect(h.sent.map((msg) => msg.followUpWake?.taskKey)).toEqual([liveKey])
+    for (const key of stuckKeys) expect(await h.item(key)).toMatchObject({ status: 'waiting' })
     await h.daemon.stop()
   })
 
@@ -317,7 +347,18 @@ describe('a follow-up that comes back to its conversation', () => {
   it('is taken only by a conversation’s own session, within its limits, and keeps that session from being swept as idle', async () => {
     const h = await boot()
     const a = await h.thread('100.1')
-    const ctx = { agentId: 'bot-a', platform: 'slack', channel: 'C1', thread: '100.1', transportScope: h.scope }
+    const ctx = {
+      agentId: 'bot-a',
+      platform: 'slack',
+      channel: 'C1',
+      thread: '100.1',
+      transportScope: h.scope,
+      integrationId: 'int-bot-a'
+    }
+    // A conversation the daemon has no reply connection for cannot be woken later, so it is refused when taken.
+    await expect(h.d.admitComeBack({ ...ctx, integrationId: 'int-without-reply-connection' }, a.key)).rejects.toThrow(
+      'not available in this kind of conversation yet'
+    )
     await expect(h.d.admitComeBack({ ...ctx, thread: coordinatorCoordinate(1) }, 'coordinator-key')).rejects.toThrow(
       'Hand this message to a task'
     )

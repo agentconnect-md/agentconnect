@@ -1305,11 +1305,15 @@ proposals.
   a taker that was its place's append session is the append session in force then.
   - It is taken only in a turn a person's message started, by a conversation's own session: a
     coordinator hands the message to a task, which takes it, and a background session has no
-    conversation to come back to. A session holds at most 5 pending and an agent 100.
+    conversation to come back to. It is taken only where the daemon can wake the session and answer
+    later, a webchat conversation or a chat platform with a reply connection, and refused elsewhere
+    with a sentence the agent passes on. A session holds at most 5 pending and an agent 100.
   - It runs once and nobody is asked again at its time. The turn it starts was sent by no person, so
     it cannot take a follow-up of its own; it asks as the person who confirmed it.
   - More than 24 hours late it is not carried out and its conversation is told once, with no model
-    turn. While the agent is paused or its connection is down it stays due. A restart that cuts it
+    turn. While the agent is paused or its connection is down it stays due; an ending that owes its
+    thread a line waits for the connection up to three days past the time, then ends untold. A sweep
+    is bounded by the come-backs it handles, so ones that must wait hold no others back. A restart that cuts it
     after its session received it ends it: it is never run twice, and the conversation is told it
     may be partly done.
   - It is listed with `listTasks` and ended with `stopTask` by the session that owns it, takes no
