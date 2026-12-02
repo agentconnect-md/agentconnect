@@ -182,7 +182,7 @@ export const THREADLESS_NEW_TASKS_NOTE =
 
 /** What a coordinator's `!stop` says of its tasks where the room has no threads, which no command here can stop (§6.10). */
 export const THREADLESS_STOP_TASKS_NOTE =
-  'Tasks keep working: this command does not stop a task. Ask me to stop it, or open it in the console and use Stop there.'
+  'Tasks keep working — this command doesn’t stop tasks. Ask me to stop one, or open it in the console and use Stop there.'
 
 /** A coordinator's queue holds other people's messages, not follow-ups of the stopped turn, so they are still decided (auto-session-mode.md §4.3). */
 function keepsCoordinatorQueue(thread: string): { preserveQueued?: true } {

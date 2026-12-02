@@ -86,7 +86,7 @@ export class AssistantReminders {
     const { reminders, log } = this.host
     const now = this.host.now()
     for (const taskKey of await reminders.staleReminderClaims(agentId, now - REMINDER_CLAIM_STALE_MS)) {
-      await this.drop({ agentId, taskKey }, 'a restart cut its post short, and it may have landed')
+      await this.drop({ agentId, taskKey }, 'a restart interrupted posting, so it may still have been sent')
       log.warn(`reminder ${taskKey}: a post was cut short and may have landed; ended, never posted again`)
     }
     for (const reminder of await reminders.dueReminders(agentId, now, REMINDERS_PER_SWEEP)) {
@@ -129,7 +129,7 @@ export class AssistantReminders {
     // Outside the retry: a settle that fails leaves the claim to go stale, never to post twice.
     const now = this.host.now()
     await reminders.settleReminder(agentId, taskKey, 'done', now)
-    await reminders.appendObservation(agentId, taskKey, { text: 'Posted at its time.', now }).catch(() => undefined)
+    await reminders.appendObservation(agentId, taskKey, { text: 'Posted on schedule.', now }).catch(() => undefined)
     log.debug(`reminder ${taskKey} of agent ${agentId} posted`)
   }
 }

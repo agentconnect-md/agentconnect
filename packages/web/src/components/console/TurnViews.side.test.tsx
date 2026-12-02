@@ -69,13 +69,13 @@ it('words a follow-up coming back from what it names, in place of the daemon\u20
   draw(
     message({
       sp: speaker('AgentConnect'),
-      text: 'It is time to come back to this: Rerun the backfill',
+      text: 'It’s time to come back to this: Rerun the backfill',
       body: { followUpWake: { title: 'Rerun the backfill' } }
     })
   )
-  expect(container.textContent).toContain('It is time to come back to this: Rerun the backfill')
+  expect(container.textContent).toContain('It’s time to come back to this: Rerun the backfill')
   // The line is the console's, built from the title: a daemon text that differs is not what is drawn.
   draw(message({ text: 'some older wording', body: { followUpWake: { title: 'Rerun the backfill' } } }))
-  expect(container.textContent).toContain('It is time to come back to this: Rerun the backfill')
+  expect(container.textContent).toContain('It’s time to come back to this: Rerun the backfill')
   expect(container.textContent).not.toContain('some older wording')
 })
