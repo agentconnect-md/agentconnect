@@ -1,29 +1,31 @@
-// Every agent's reminders (assistant-mode.md §5.9): followUp's `remind` mode sets one, listTasks lists it and stopTask cancels it, and the daemon posts its text at its time with no model turn.
-import { randomUUID } from 'node:crypto'
+// Every agent's reminders (assistant-mode.md §5.9): followUp's `remind` mode takes a follow-up row whose text the daemon posts at its time with no model turn; listTasks lists it and stopTask cancels it.
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { AssistantReminders, type AssistantRemindersHost } from '../src/assistant/reminders.js'
+import {
+  AssistantReminders,
+  REMINDER_CLAIM_STALE_MS,
+  REMINDER_PENDING_MAX,
+  type AssistantRemindersHost
+} from '../src/assistant/reminders.js'
 import { Daemon } from '../src/daemon.js'
 import { executeTool, type OpsDeps, type SessionContext } from '../src/mcp/ops.js'
 import { AGENT_CRON_TOOLS } from '../src/mcp/ops/agent-crons.js'
 import { FOLLOW_UP_DO_TOOL, FOLLOW_UP_TOOL, followUpToolsFor } from '../src/mcp/ops/assistant-items.js'
 import type { ShareTargetResult } from '../src/mcp/ops/share-file.js'
 import { ALL_TOOL_NAMES } from '../src/mcp/tools.js'
-import type { AssistantPlace } from '../src/store/assistant-items.js'
 import {
-  ASSISTANT_REMINDER_CLAIM_STALE_MS,
-  ASSISTANT_REMINDER_PENDING_MAX,
-  AssistantReminderLedger,
-  type AssistantReminder,
-  type AssistantReminderCreate,
-  type AssistantReminderDatabase
-} from '../src/store/assistant-reminders.js'
-import { sessionKey, transcriptChannelKey, type LocalStore } from '../src/store/local-store.js'
+  AssistantWatchTasks,
+  type AssistantWatchTaskDatabase,
+  type WatchTaskOpen,
+  type WatchTaskOverview
+} from '../src/store/assistant-watch-tasks.js'
+import { SCHEMA_VERSION, sessionKey, transcriptChannelKey, type LocalStore } from '../src/store/local-store.js'
 import type { ObjectToolSchema, ToolDescriptor } from '../src/tool-schema/descriptor.js'
 import { fakeSlackAppFactory } from './fakes/slack-app.js'
-import { openTestStore } from './store-support.js'
+import { openTestStore, usingPostgresStore } from './store-support.js'
 
 const AGENT = 'agent-a'
 const INT = 'int-1'
@@ -48,48 +50,12 @@ const session = (over: Partial<SessionContext> = {}): SessionContext => ({
 })
 const ALICE_DM = session()
 const GENERAL = session({ channel: 'C0GENERAL', isDm: false, thread: 'append:2', deliveryThread: '1700000000.000200' })
-const placeOf = (ctx: SessionContext): AssistantPlace => ({
-  platform: ctx.platform,
-  channel: ctx.channel,
-  transportScope: ctx.transportScope ?? null
-})
 
 let store: LocalStore | undefined
 afterEach(async () => {
   await store?.close()
   store = undefined
 })
-
-/** The tool deps over a real ledger, with no task of any other kind: the live turn posts where the session's replies land, unless the test says otherwise. */
-async function tools(options: { deps?: Partial<OpsDeps> } = {}) {
-  store = await openTestStore()
-  const s = store
-  let now = T0
-  const share = vi.fn((ctx: SessionContext): ShareTargetResult => ({
-    ok: true,
-    platform: ctx.platform,
-    ...(ctx.integrationId ? { integrationId: ctx.integrationId } : {}),
-    channel: ctx.channel,
-    thread: ctx.deliveryThread
-  }))
-  const deps = {
-    assistantReminders: {
-      ledger: s.assistantReminders,
-      requesterFor: async () => 'U0ALICE',
-      now: () => now
-    },
-    shareTarget: share,
-    assistantSubsessions: {
-      listForOwner: async () => ({ rows: [], total: 0 }),
-      sessionIdOf: async () => 'sid-here',
-      find: async () => undefined
-    },
-    ...options.deps
-  } as unknown as OpsDeps
-  const call = (ctx: SessionContext, name: string, args: Record<string, unknown>) =>
-    executeTool(ctx, name, args, deps) as Promise<any>
-  return { store: s, call, share, deps, advance: (ms: number) => (now += ms) }
-}
 
 const at = (ms: number): string => new Date(ms).toISOString()
 /** `followUp`'s arguments for a reminder. */
@@ -111,10 +77,14 @@ describe('a reminder is a mode of followUp, for every agent', () => {
     for (const tool of [FOLLOW_UP_DO_TOOL, FOLLOW_UP_TOOL]) {
       expect(tool.description).toContain('the daemon posts `text` here exactly as written, with no model turn')
       expect(tool.description).toContain('It needs no confirmation')
-      expect((tool.inputSchema as ObjectToolSchema).properties).toHaveProperty('text')
-      expect((tool.inputSchema as ObjectToolSchema).required).not.toContain('title')
+      const schema = tool.inputSchema as ObjectToolSchema
+      expect(schema.properties).toHaveProperty('text')
+      expect(schema.required).not.toContain('title')
+      expect((schema.properties.title as { description: string }).description).toContain(
+        'Required unless the mode is `remind`'
+      )
       expect(tool.description.length).toBeLessThanOrEqual(2_048)
-      expect(Buffer.byteLength(JSON.stringify(tool.inputSchema))).toBeLessThanOrEqual(5_000)
+      expect(Buffer.byteLength(JSON.stringify(schema))).toBeLessThanOrEqual(5_000)
     }
   })
 
@@ -126,34 +96,69 @@ describe('a reminder is a mode of followUp, for every agent', () => {
   })
 })
 
+/** The tool over a recorded take: what `followUp` asks the daemon to keep, with the turn posting where the session's replies land. */
+function tools() {
+  let now = T0
+  const share = vi.fn((ctx: SessionContext): ShareTargetResult => ({
+    ok: true,
+    platform: ctx.platform,
+    ...(ctx.integrationId ? { integrationId: ctx.integrationId } : {}),
+    channel: ctx.channel,
+    thread: ctx.deliveryThread
+  }))
+  const take = vi.fn(async (_ctx: SessionContext, input: { comeBackAt?: number }) => ({
+    taskKey: 'task-1',
+    comeBackAt: input.comeBackAt ?? null
+  }))
+  const deps = {
+    assistantItems: {
+      ledgerFor: () => undefined,
+      mayWatch: () => true,
+      now: () => now,
+      askerFor: async () => 'slack:T0EXAMPLE:U0ALICE',
+      take
+    },
+    shareTarget: share
+  } as unknown as OpsDeps
+  const call = (ctx: SessionContext, name: string, args: Record<string, unknown>) =>
+    executeTool(ctx, name, args, deps) as Promise<any>
+  return { call, share, take, advance: (ms: number) => (now += ms) }
+}
+
 describe('followUp mode remind', () => {
-  it('records the reminder in this conversation, in the thread its replies land in', async () => {
-    const { call, store: s } = await tools()
+  it('takes a follow-up that carries the text, its time and the thread its replies land in', async () => {
+    const { call, take } = tools()
     const result = await call(ALICE_DM, 'followUp', {
       mode: 'remind',
       at: '2026-10-10T17:30:00+08:00',
-      text: 'Send the report.'
+      text: 'Send the report.\nWith the numbers.',
+      // A title or a done-when given with it is ignored.
+      title: 'Report',
+      doneWhen: 'Sent'
+    })
+    expect(take).toHaveBeenCalledWith(ALICE_DM, {
+      title: 'Send the report.',
+      comeBackAt: T0 + 90 * MINUTE,
+      remindText: 'Send the report.\nWith the numbers.',
+      replyThread: '1700000000.000100',
+      asker: 'slack:T0EXAMPLE:U0ALICE'
     })
     expect(result).toEqual({
-      taskId: expect.any(String),
-      followUp: { mode: 'remind', at: '2026-10-10T09:30:00.000Z', text: 'Send the report.' },
+      taskId: 'task-1',
+      followUp: { mode: 'remind', at: '2026-10-10T09:30:00.000Z', text: 'Send the report.\nWith the numbers.' },
       note: expect.stringContaining('you are not woken for it')
-    })
-    expect(await s.assistantReminders.get(AGENT, result.taskId)).toMatchObject({
-      place: placeOf(ALICE_DM),
-      integrationId: INT,
-      thread: 'append:1',
-      targetThread: '1700000000.000100',
-      targetDm: true,
-      message: 'Send the report.',
-      dueAt: T0 + 90 * MINUTE,
-      status: 'pending',
-      requesterId: 'U0ALICE'
     })
   })
 
+  it('names the conversation’s root where the turn replies outside a thread, and cuts a long first line to a title', async () => {
+    const { call, take } = tools()
+    const text = 'x'.repeat(200)
+    await call(session({ deliveryThread: undefined }), 'followUp', reminder(T0 + HOUR, text))
+    expect(take.mock.calls[0]![1]).toMatchObject({ title: `${'x'.repeat(79)}…`, remindText: text, replyThread: null })
+  })
+
   it('refuses a missing, past or present time, more than 366 days ahead, an instant without an offset, and missing, empty or overlong text', async () => {
-    const { call, store: s } = await tools()
+    const { call, take } = tools()
     const set = (args: Record<string, unknown>) => call(ALICE_DM, 'followUp', { mode: 'remind', ...args })
     await expect(set({ text: 'x' })).rejects.toThrow('argument at must be')
     await expect(set(reminder(T0 - MINUTE, 'x'))).rejects.toThrow('in the future')
@@ -164,25 +169,13 @@ describe('followUp mode remind', () => {
     await expect(set(reminder(T0 + HOUR, ''))).rejects.toThrow('text')
     await expect(set(reminder(T0 + HOUR, '   '))).rejects.toThrow('must not be empty')
     await expect(set(reminder(T0 + HOUR, 'x'.repeat(40_001)))).rejects.toThrow('at most 40000 characters')
-    expect(await s.assistantReminders.listOpen(AGENT, placeOf(ALICE_DM))).toEqual([])
-    // The far edge itself is allowed, and a title or done-when given with it is ignored.
-    await expect(set({ ...reminder(T0 + 366 * DAY, 'x'), title: 'Report', doneWhen: 'Sent' })).resolves.toHaveProperty(
-      'taskId'
-    )
-  })
-
-  it('refuses beyond the agent’s pending cap, counted across its conversations', async () => {
-    const { call, store: s } = await tools()
-    for (let i = 0; i < ASSISTANT_REMINDER_PENDING_MAX; i++)
-      expect(await s.assistantReminders.create(row({ place: placeOf(GENERAL), dueAt: T0 + HOUR + i }))).toBeDefined()
-    await expect(call(ALICE_DM, 'followUp', reminder(T0 + HOUR, 'one more'))).rejects.toThrow(
-      `already holds ${ASSISTANT_REMINDER_PENDING_MAX} pending reminders`
-    )
-    expect(await s.assistantReminders.listOpen(AGENT, placeOf(ALICE_DM))).toEqual([])
+    expect(take).not.toHaveBeenCalled()
+    // The far edge itself is allowed.
+    await expect(set(reminder(T0 + 366 * DAY, 'x'))).resolves.toHaveProperty('taskId')
   })
 
   it('is refused in a sub-session, a follow-up’s check, webchat and a turn that posts nothing', async () => {
-    const { call, store: s, share } = await tools()
+    const { call, share, take } = tools()
     const args = reminder(T0 + HOUR, 'x')
     await expect(call(session({ thread: 'subsession:d-1' }), 'followUp', args)).rejects.toThrow(
       'background session with no conversation of its own'
@@ -199,128 +192,91 @@ describe('followUp mode remind', () => {
     // A turn that would post into another conversation is never taken for this one.
     share.mockReturnValueOnce({ ok: true, platform: 'slack', integrationId: INT, channel: 'C0OTHER' })
     await expect(call(GENERAL, 'followUp', args)).rejects.toThrow('this conversation has none')
-    for (const ctx of [ALICE_DM, GENERAL]) expect(await s.assistantReminders.listOpen(AGENT, placeOf(ctx))).toEqual([])
-  })
-
-  it('is refused where the daemon has no connection to post through, instead of being dropped at its time', async () => {
-    const { call, store: s, deps } = await tools()
-    const port = (deps as unknown as { assistantReminders: { posts?: (integrationId: string) => boolean } })
-      .assistantReminders
-    port.posts = (integrationId) => integrationId !== INT
-    await expect(call(GENERAL, 'followUp', reminder(T0 + HOUR, 'x'))).rejects.toThrow(
-      'a reminder cannot be posted in this kind of conversation yet'
-    )
-    expect(await s.assistantReminders.listOpen(AGENT, placeOf(GENERAL))).toEqual([])
-    port.posts = () => true
-    await expect(call(GENERAL, 'followUp', reminder(T0 + HOUR, 'x'))).resolves.toHaveProperty('taskId')
+    expect(take).not.toHaveBeenCalled()
   })
 })
 
-/** A ledger row of the agent, due an hour from T0 in Alice's DM unless the test says otherwise. */
-const row = (over: Partial<AssistantReminderCreate> = {}): AssistantReminderCreate => ({
-  id: randomUUID(),
-  agentId: AGENT,
-  place: placeOf(ALICE_DM),
-  integrationId: INT,
-  thread: 'append:1',
-  targetThread: '1700000000.000100',
-  targetDm: true,
-  message: 'Send the report.',
-  dueAt: T0 + HOUR,
-  requesterId: 'U0ALICE',
-  now: T0,
-  ...over
-})
+const DM_PLACE = { platform: 'slack', channel: 'D0ALICE', transportScope: SCOPE }
+let minted = 0
+/** A reminder row of the agent, due an hour from T0 in Alice's DM unless the test says otherwise. */
+const row = (over: Partial<WatchTaskOpen> = {}): WatchTaskOpen => {
+  const agentId = over.agentId ?? AGENT
+  const owner = { sessionId: 'sid-dm', key: sessionKey('slack', 'D0ALICE', 'append:1', agentId, SCOPE) }
+  return {
+    taskKey: sessionKey('slack', 'D0ALICE', `subsession:check-r${(minted += 1)}`, agentId, SCOPE),
+    agentId,
+    title: 'Send the report.',
+    origin: DM_PLACE,
+    owner,
+    taker: owner,
+    replyThread: '1700000000.000100',
+    comeBackAt: T0 + HOUR,
+    remindText: 'Send the report.',
+    now: T0,
+    ...over
+  }
+}
 
-describe('listTasks and stopTask keep a reminder in its conversation', () => {
-  it('lists this conversation’s pending reminders only, soonest first, and cancels only those', async () => {
-    const { call, store: s } = await tools()
-    expect(await call(ALICE_DM, 'listTasks', {})).toEqual({ tasks: [], note: 'This session has no tasks.' })
-    const mine = (await call(ALICE_DM, 'followUp', reminder(T0 + 2 * HOUR, 'Stand-up notes.\nBring the numbers.')))
-      .taskId
-    const sooner = (await call(ALICE_DM, 'followUp', reminder(T0 + HOUR, 'Send the report.'))).taskId
-    const theirs = (await call(GENERAL, 'followUp', reminder(T0 + HOUR, 'Deploy window opens.'))).taskId
-    const listed = await call(ALICE_DM, 'listTasks', {})
-    const shown = { kind: 'reminder', state: 'waiting', running: false }
-    expect(listed.tasks).toEqual([
-      { taskId: sooner, ...shown, title: 'Send the report.', at: at(T0 + HOUR), text: 'Send the report.' },
-      {
-        taskId: mine,
-        ...shown,
-        title: 'Stand-up notes.',
-        at: at(T0 + 2 * HOUR),
-        text: 'Stand-up notes.\nBring the numbers.'
-      }
-    ])
-    expect(listed.note).toContain('stopTask cancels it by its taskId')
-    const ids = async (ctx: SessionContext): Promise<string[]> =>
-      (await call(ctx, 'listTasks', {})).tasks.map((task: { taskId: string }) => task.taskId)
-    expect(await ids(GENERAL)).toEqual([theirs])
-    // Another conversation's reminder is an unknown task here and stays pending.
-    expect(await call(ALICE_DM, 'stopTask', { taskId: theirs })).toMatchObject({ result: 'refused' })
-    expect((await s.assistantReminders.get(AGENT, theirs))?.status).toBe('pending')
-    expect(await call(ALICE_DM, 'stopTask', { taskId: mine })).toEqual({
-      result: 'stopped',
-      taskId: mine,
-      note: 'The reminder is cancelled. Nothing will be posted for it.'
-    })
-    expect((await s.assistantReminders.get(AGENT, mine))?.status).toBe('cancelled')
-    expect(await ids(ALICE_DM)).toEqual([sooner])
-    // One being posted is no longer listed and can no longer be cancelled; once posted it is no task here.
-    await s.assistantReminders.claim(AGENT, sooner, T0 + HOUR)
-    expect(await ids(ALICE_DM)).toEqual([])
-    expect(await call(ALICE_DM, 'stopTask', { taskId: sooner })).toEqual({
-      result: 'refused',
-      reason: 'The reminder is being posted right now and can no longer be cancelled. Nothing was stopped.'
-    })
-    await s.assistantReminders.settle(AGENT, sooner, { status: 'delivered', messageId: 'ts-1' }, T0 + HOUR)
-    expect(await call(ALICE_DM, 'stopTask', { taskId: sooner })).toMatchObject({ result: 'refused' })
-    expect(await call(ALICE_DM, 'stopTask', { taskId: 'no-such-task' })).toMatchObject({ result: 'refused' })
+describe('a reminder is a follow-up row that wakes nobody', () => {
+  it('counts toward the agent’s pending reminders and toward no come-back', async () => {
+    store = await openTestStore()
+    const tasks = store.assistantWatchTasks
+    const set = await tasks.open(row())
+    expect(set).toMatchObject({ status: 'waiting', comeBackAt: T0 + HOUR, remindText: 'Send the report.' })
+    expect(await tasks.pendingReminders(AGENT)).toBe(1)
+    // It is not a come-back: it is never delivered into a session, holds none open, and counts toward no come-back limit.
+    expect(await tasks.dueComeBacks([AGENT], T0 + DAY, 10)).toEqual([])
+    expect(await tasks.pendingComeBacks(AGENT, set.owner.key)).toEqual({ agent: 0, taker: 0 })
+    expect(await tasks.pendingComeBacksOf(AGENT, DM_PLACE)).toEqual([])
+    expect(await tasks.holdsComeBack(AGENT, set.owner.key)).toBe(false)
+    // The standing list of follow-ups names none.
+    expect(await tasks.list(AGENT)).toEqual([])
+    expect(await tasks.schedule(AGENT, set.taskKey, { status: 'dropped', nextAt: null }, T0)).toBe(true)
+    expect(await tasks.pendingReminders(AGENT)).toBe(0)
   })
 
-  it('cuts a long first line to a title, and keeps the whole text', async () => {
-    const { call } = await tools()
-    const text = 'x'.repeat(200)
-    await call(ALICE_DM, 'followUp', reminder(T0 + HOUR, text))
-    const [listed] = (await call(ALICE_DM, 'listTasks', {})).tasks
-    expect(listed).toMatchObject({ title: `${'x'.repeat(79)}…`, text })
-  })
-
-  it('leaves a background session no reminder to cancel', async () => {
-    const { call, store: s } = await tools()
-    const id = (await call(GENERAL, 'followUp', reminder(T0 + HOUR, 'Deploy window opens.'))).taskId
-    const background = session({ channel: 'C0GENERAL', isDm: false, thread: 'subsession:d-1' })
-    expect(await call(background, 'stopTask', { taskId: id })).toMatchObject({ result: 'refused' })
-    expect((await s.assistantReminders.get(AGENT, id))?.status).toBe('pending')
+  it('needs its time, and is not ended by a stop while its text is being posted', async () => {
+    store = await openTestStore()
+    const tasks = store.assistantWatchTasks
+    const { comeBackAt: _at, ...untimed } = row()
+    await expect(tasks.open(untimed)).rejects.toThrow('a reminder needs the time it is posted at')
+    const set = await tasks.open(row())
+    expect(await tasks.claimReminder(AGENT, set.taskKey, T0 + HOUR)).toBe(1)
+    // One sweep holds it: a second claim and a stop both find nothing to take.
+    expect(await tasks.claimReminder(AGENT, set.taskKey, T0 + HOUR)).toBeUndefined()
+    expect(await tasks.schedule(AGENT, set.taskKey, { status: 'dropped', nextAt: null }, T0 + HOUR)).toBe(false)
+    await tasks.releaseReminder(AGENT, set.taskKey)
+    expect(await tasks.claimReminder(AGENT, set.taskKey, T0 + HOUR)).toBe(2)
+    expect(await tasks.settleReminder(AGENT, set.taskKey, 'done', T0 + HOUR)).toBe(true)
+    expect(await tasks.settleReminder(AGENT, set.taskKey, 'dropped', T0 + HOUR)).toBe(false)
+    expect((await tasks.get(AGENT, set.taskKey))?.status).toBe('done')
   })
 })
 
-/** The delivery service over a real ledger, with the platform and the place faked. */
+/** The delivery service over real follow-up rows, with the platform and the place faked. */
 async function delivery(options: { enabled?: boolean } = {}) {
   store = await openTestStore()
   const s = store
   let now = T0
   const log = { info: vi.fn(), warn: vi.fn(), debug: vi.fn() }
-  const agentsOn = new Map<string, boolean>([[AGENT, true]])
   const host = {
     now: () => now,
     log,
-    agents: () => [...agentsOn].map(([id, on]) => ({ id, assistantMode: { enabled: on } })),
+    agents: () => [{ id: AGENT }],
     mayDeliver: vi.fn((_agentId: string) => true),
     draining: () => false,
-    reminders: s.assistantReminders,
+    reminders: s.assistantWatchTasks,
     placeEnabled: vi.fn(() => options.enabled !== false),
-    post: vi.fn(async (_reminder: AssistantReminder): Promise<string | undefined> => 'ts-posted')
+    post: vi.fn(async (_reminder: WatchTaskOverview): Promise<string | undefined> => 'ts-posted')
   } satisfies AssistantRemindersHost
   return {
     store: s,
     host,
     log,
-    agentsOn,
     reminders: new AssistantReminders(host),
     another: () => new AssistantReminders(host),
-    set: async (over: Partial<AssistantReminderCreate> = {}) => (await s.assistantReminders.create(row(over)))!,
-    get: async (id: string) => (await s.assistantReminders.get(AGENT, id))!,
+    set: async (over: Partial<WatchTaskOpen> = {}) => await s.assistantWatchTasks.open(row(over)),
+    get: async (taskKey: string) => (await s.assistantWatchTasks.get(AGENT, taskKey))!,
     at: (ms: number) => (now = ms)
   }
 }
@@ -336,8 +292,8 @@ describe('delivery', () => {
     await h.reminders.sweep()
     await h.reminders.sweep()
     expect(h.host.post).toHaveBeenCalledTimes(1)
-    expect(h.host.post.mock.calls[0]![0]).toMatchObject({ id: r.id, message: 'Send the report.' })
-    expect(await h.get(r.id)).toMatchObject({ status: 'delivered', attempts: 1, messageId: 'ts-posted' })
+    expect(h.host.post.mock.calls[0]![0]).toMatchObject({ taskKey: r.taskKey, remindText: 'Send the report.' })
+    expect(await h.get(r.taskKey)).toMatchObject({ status: 'done', summary: 'Posted at its time.' })
   })
 
   it('posts once when two daemons sweep at the same time', async () => {
@@ -356,10 +312,10 @@ describe('delivery', () => {
     release()
     await first
     expect(h.host.post).toHaveBeenCalledTimes(1)
-    expect((await h.get(r.id)).status).toBe('delivered')
+    expect((await h.get(r.taskKey)).status).toBe('done')
   })
 
-  it('is left to the daemon holding the agent’s duty, in assistant mode or not', async () => {
+  it('is left to the daemon holding the agent’s duty', async () => {
     const h = await delivery()
     const r = await h.set()
     h.at(T0 + HOUR)
@@ -367,122 +323,122 @@ describe('delivery', () => {
     await h.reminders.sweep()
     expect(h.host.mayDeliver).toHaveBeenCalledWith(AGENT)
     expect(h.host.post).not.toHaveBeenCalled()
-    expect((await h.get(r.id)).status).toBe('pending')
-    // Switched out of assistant mode, the agent's reminder still posts.
+    expect((await h.get(r.taskKey)).status).toBe('waiting')
     h.host.mayDeliver.mockReturnValue(true)
-    h.agentsOn.set(AGENT, false)
     await h.reminders.sweep()
     expect(h.host.post).toHaveBeenCalledTimes(1)
-    expect((await h.get(r.id)).status).toBe('delivered')
+    expect((await h.get(r.taskKey)).status).toBe('done')
   })
 
-  it('retries a platform error on later sweeps, then fails it after three attempts with a warning', async () => {
+  it('retries a platform error on later sweeps, then drops it after three attempts with a warning', async () => {
     const h = await delivery()
     const r = await h.set()
     h.at(T0 + HOUR)
     h.host.post.mockRejectedValue(new Error('ratelimited'))
     await h.reminders.sweep()
-    expect(await h.get(r.id)).toMatchObject({ status: 'pending', attempts: 1, failure: 'ratelimited' })
     await h.reminders.sweep()
-    expect(await h.get(r.id)).toMatchObject({ status: 'pending', attempts: 2 })
+    expect((await h.get(r.taskKey)).status).toBe('waiting')
     expect(h.log.warn).not.toHaveBeenCalled()
     await h.reminders.sweep()
-    expect(await h.get(r.id)).toMatchObject({
-      status: 'failed',
-      attempts: 3,
-      failure: expect.stringContaining('ratelimited')
+    expect(await h.get(r.taskKey)).toMatchObject({
+      status: 'dropped',
+      summary: expect.stringContaining('3 attempts failed; the last: ratelimited')
     })
-    expect(h.log.warn).toHaveBeenCalledWith(expect.stringContaining(`reminder ${r.id}`))
+    expect(h.log.warn).toHaveBeenCalledWith(expect.stringContaining(`reminder ${r.taskKey}`))
     await h.reminders.sweep()
     expect(h.host.post).toHaveBeenCalledTimes(3)
   })
 
-  it('fails a send-queue timeout without a retry, since the abandoned post may still land', async () => {
+  it('drops a send-queue timeout without a retry, since the abandoned post may still land', async () => {
     const h = await delivery()
     const r = await h.set()
     h.at(T0 + HOUR)
     h.host.post.mockRejectedValue(Object.assign(new Error('send timed out'), { sendQueueTimeout: true }))
     await h.reminders.sweep()
-    expect(await h.get(r.id)).toMatchObject({
-      status: 'failed',
-      attempts: 1,
-      failure: expect.stringContaining('may still have landed')
+    expect(await h.get(r.taskKey)).toMatchObject({
+      status: 'dropped',
+      summary: expect.stringContaining('may still have landed')
     })
-    expect(h.log.warn).toHaveBeenCalledWith(expect.stringContaining(`reminder ${r.id}`))
     await h.reminders.sweep()
     expect(h.host.post).toHaveBeenCalledTimes(1)
   })
 
-  it('fails a post that returns no message id rather than counting it delivered, and does not retry it', async () => {
+  it('drops a post that returns no message id rather than counting it posted, and does not retry it', async () => {
     const h = await delivery()
     const r = await h.set()
     h.at(T0 + HOUR)
     h.host.post.mockResolvedValue(undefined)
     await h.reminders.sweep()
-    expect(await h.get(r.id)).toMatchObject({
-      status: 'failed',
-      messageId: null,
-      failure: expect.stringContaining('no message id')
+    expect(await h.get(r.taskKey)).toMatchObject({
+      status: 'dropped',
+      summary: expect.stringContaining('no message id')
     })
-    expect(h.log.warn).toHaveBeenCalledWith(expect.stringContaining(`reminder ${r.id}`))
+    expect(h.log.warn).toHaveBeenCalledWith(expect.stringContaining(`reminder ${r.taskKey}`))
     await h.reminders.sweep()
     expect(h.host.post).toHaveBeenCalledTimes(1)
   })
 
-  it('delivers nothing while paused; after the pause, a reminder under 24 hours late posts and an older one expires', async () => {
+  it('posts nothing while paused; after the pause, a reminder under 24 hours late posts and an older one is dropped', async () => {
     const h = await delivery()
-    const old = await h.set({ dueAt: T0 + HOUR })
-    const recent = await h.set({ dueAt: T0 + 10 * HOUR })
+    const old = await h.set({ comeBackAt: T0 + HOUR })
+    const recent = await h.set({ comeBackAt: T0 + 10 * HOUR })
     const paused = { on: true }
     h.host.mayDeliver.mockImplementation(() => !paused.on)
     h.at(T0 + 26 * HOUR)
     await h.reminders.sweep()
     expect(h.host.post).not.toHaveBeenCalled()
-    expect((await h.get(old.id)).status).toBe('pending')
+    expect((await h.get(old.taskKey)).status).toBe('waiting')
     paused.on = false
     await h.reminders.sweep()
-    expect((await h.get(old.id)).status).toBe('expired')
-    expect(await h.get(recent.id)).toMatchObject({ status: 'delivered' })
+    expect(await h.get(old.taskKey)).toMatchObject({
+      status: 'dropped',
+      summary: expect.stringContaining('more than 24 hours late')
+    })
+    expect((await h.get(recent.taskKey)).status).toBe('done')
     expect(h.host.post).toHaveBeenCalledTimes(1)
-    expect(h.host.post.mock.calls[0]![0]).toMatchObject({ id: recent.id })
+    expect(h.host.post.mock.calls[0]![0]).toMatchObject({ taskKey: recent.taskKey })
   })
 
-  it('fails without posting where the agent is no longer enabled', async () => {
+  it('drops it without posting where the agent is no longer enabled', async () => {
     const h = await delivery({ enabled: false })
     const r = await h.set()
     h.at(T0 + HOUR)
     await h.reminders.sweep()
     expect(h.host.post).not.toHaveBeenCalled()
-    expect(await h.get(r.id)).toMatchObject({ status: 'failed', failure: expect.stringContaining('no longer enabled') })
+    expect(await h.get(r.taskKey)).toMatchObject({
+      status: 'dropped',
+      summary: expect.stringContaining('no longer enabled')
+    })
     expect(h.log.warn).toHaveBeenCalledTimes(1)
   })
 
-  it('never posts a reminder whose delivery a restart or handover cut short', async () => {
+  it('never posts a reminder whose post a restart or handover cut short', async () => {
     const h = await delivery()
     const r = await h.set()
     // A daemon claimed it and was gone before it settled.
-    expect(await h.store.assistantReminders.claim(AGENT, r.id, T0 + HOUR)).toBe(1)
-    h.at(T0 + HOUR + ASSISTANT_REMINDER_CLAIM_STALE_MS - 1)
+    expect(await h.store.assistantWatchTasks.claimReminder(AGENT, r.taskKey, T0 + HOUR)).toBe(1)
+    h.at(T0 + HOUR + REMINDER_CLAIM_STALE_MS - 1)
     await h.another().sweep()
-    expect((await h.get(r.id)).status).toBe('delivering')
-    h.at(T0 + HOUR + ASSISTANT_REMINDER_CLAIM_STALE_MS + 1)
+    expect((await h.get(r.taskKey)).status).toBe('waiting')
+    h.at(T0 + HOUR + REMINDER_CLAIM_STALE_MS + 1)
     await h.another().sweep()
     expect(h.host.post).not.toHaveBeenCalled()
-    expect((await h.get(r.id)).status).toBe('failed')
-    expect(h.log.warn).toHaveBeenCalledWith(expect.stringContaining(`reminder ${r.id}: a delivery was cut short`))
+    expect((await h.get(r.taskKey)).status).toBe('dropped')
+    expect(h.log.warn).toHaveBeenCalledWith(expect.stringContaining(`reminder ${r.taskKey}: a post was cut short`))
   })
 })
 
-/** The delivery service for these agents over a real ledger whose every statement is counted. */
+/** The delivery service for these agents over real rows whose every statement is counted. */
 async function counted(agentIds: string[]) {
   store = await openTestStore()
-  const db = (store as unknown as { db: AssistantReminderDatabase }).db
+  const db = (store as unknown as { db: AssistantWatchTaskDatabase }).db
   const statements: string[] = []
-  const ledger = new AssistantReminderLedger({
+  const rows = new AssistantWatchTasks({
     query: (sql, params) => {
       statements.push(sql)
       return db.query(sql, params)
-    }
+    },
+    transaction: (fn) => db.transaction(fn)
   })
   let now = T0
   const host = {
@@ -491,18 +447,18 @@ async function counted(agentIds: string[]) {
     agents: () => agentIds.map((id) => ({ id })),
     mayDeliver: vi.fn((_agentId: string) => true),
     draining: () => false,
-    reminders: ledger,
+    reminders: rows,
     placeEnabled: vi.fn(() => true),
-    post: vi.fn(async (_reminder: AssistantReminder): Promise<string | undefined> => 'ts-posted')
+    post: vi.fn(async (_reminder: WatchTaskOverview): Promise<string | undefined> => 'ts-posted')
   } satisfies AssistantRemindersHost
-  return { ledger, statements, host, reminders: new AssistantReminders(host), at: (ms: number) => (now = ms) }
+  return { rows, statements, host, reminders: new AssistantReminders(host), at: (ms: number) => (now = ms) }
 }
 
 describe('one probe per sweep', () => {
   it('asks the store once for many agents with nothing due, and nothing per agent', async () => {
     const ids = Array.from({ length: 50 }, (_, i) => `agent-idle-${i}`)
     const h = await counted(ids)
-    await h.ledger.create(row({ agentId: ids[0]!, dueAt: T0 + DAY }))
+    await h.rows.open(row({ agentId: ids[0]!, comeBackAt: T0 + DAY }))
     h.statements.length = 0
     h.at(T0 + HOUR)
     await h.reminders.sweep()
@@ -524,20 +480,66 @@ describe('one probe per sweep', () => {
   it('sweeps an agent with a due, a long-overdue or a cut-short reminder, and not one with only future ones', async () => {
     const [due, overdue, stale, future] = ['agent-due', 'agent-overdue', 'agent-stale', 'agent-future']
     const h = await counted([due, overdue, stale, future])
-    const at = T0 + 26 * HOUR
-    const posted = (await h.ledger.create(row({ agentId: due, dueAt: at - MINUTE })))!
-    const expired = (await h.ledger.create(row({ agentId: overdue, dueAt: T0 + HOUR })))!
-    const cut = (await h.ledger.create(row({ agentId: stale, dueAt: T0 + HOUR })))!
-    expect(await h.ledger.claim(stale, cut.id, T0 + 2 * HOUR)).toBe(1)
-    await h.ledger.create(row({ agentId: future, dueAt: at + HOUR }))
-    const swept = vi.spyOn(h.ledger, 'expireOverdue')
-    h.at(at)
+    const posted = await h.rows.open(row({ agentId: due, comeBackAt: T0 + HOUR }))
+    const expired = await h.rows.open(row({ agentId: overdue, comeBackAt: T0 - 2 * DAY }))
+    const cut = await h.rows.open(row({ agentId: stale, comeBackAt: T0 + 3 * DAY }))
+    await h.rows.claimReminder(stale, cut.taskKey, T0)
+    await h.rows.open(row({ agentId: future, comeBackAt: T0 + 3 * DAY }))
+    h.at(T0 + HOUR)
     await h.reminders.sweep()
-    expect(swept.mock.calls.map(([agentId]) => agentId).sort()).toEqual([due, overdue, stale].sort())
     expect(h.host.post).toHaveBeenCalledTimes(1)
-    expect(h.host.post.mock.calls[0]![0]).toMatchObject({ id: posted.id })
-    expect((await h.ledger.get(overdue, expired.id))?.status).toBe('expired')
-    expect((await h.ledger.get(stale, cut.id))?.status).toBe('failed')
+    expect(h.host.post.mock.calls[0]![0]).toMatchObject({ taskKey: posted.taskKey })
+    expect((await h.rows.get(overdue, expired.taskKey))?.status).toBe('dropped')
+    expect((await h.rows.get(stale, cut.taskKey))?.status).toBe('dropped')
+    expect(await h.rows.pendingReminders(future)).toBe(1)
+  })
+})
+
+// The move from the table that held reminders (store v88): a pending one becomes a follow-up row of the session that set it.
+describe.skipIf(usingPostgresStore())('migration', () => {
+  it('moves each pending reminder into the task store and drops the old table', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'ac-remind-migrate-'))
+    const path = join(dir, 'store.db')
+    const fresh = await openTestStore(path)
+    await fresh.close()
+    const taker = sessionKey('slack', 'D0ALICE', 'append:1', AGENT, SCOPE)
+    const old = new DatabaseSync(path)
+    old.exec(`
+      ALTER TABLE assistant_subsession DROP COLUMN remindText;
+      ALTER TABLE assistant_subsession DROP COLUMN postAttempts;
+      ALTER TABLE assistant_subsession DROP COLUMN postClaimedAt;
+      CREATE TABLE assistant_reminder (id TEXT PRIMARY KEY, agentId TEXT, platform TEXT, integrationId TEXT, channel TEXT,
+        transportScope TEXT, thread TEXT, targetThread TEXT, targetDm INTEGER, message TEXT, dueAt INTEGER, status TEXT,
+        createdAt INTEGER, updatedAt INTEGER);
+      INSERT INTO assistant_reminder VALUES ('r-1', '${AGENT}', 'slack', '${INT}', 'D0ALICE', '${SCOPE}', 'append:1',
+        '1700000000.000100', 1, 'Send the report.' || char(10) || 'With the numbers.', ${T0 + HOUR}, 'pending', ${T0}, ${T0});
+      INSERT INTO assistant_reminder VALUES ('r-2', '${AGENT}', 'slack', '${INT}', 'D0ALICE', '${SCOPE}', 'append:1',
+        NULL, 1, 'Already posted.', ${T0 - HOUR}, 'delivered', ${T0}, ${T0});
+      INSERT INTO session_outward_ids (key, agentId, sessionId, mintedAt) VALUES ('${taker}', '${AGENT}', 'sid-dm', ${T0});
+      PRAGMA user_version = 87`)
+    old.close()
+    store = await openTestStore(path)
+    const db = new DatabaseSync(path)
+    try {
+      expect((db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version).toBe(SCHEMA_VERSION)
+      expect(db.prepare("SELECT 1 FROM sqlite_master WHERE name = 'assistant_reminder'").get()).toBeUndefined()
+    } finally {
+      db.close()
+    }
+    const taskKey = sessionKey('slack', 'D0ALICE', 'subsession:check-r-1', AGENT, SCOPE)
+    expect(await store.assistantWatchTasks.pendingReminders(AGENT)).toBe(1)
+    expect(await store.assistantWatchTasks.get(AGENT, taskKey)).toMatchObject({
+      title: 'Send the report.',
+      remindText: 'Send the report.\nWith the numbers.',
+      comeBackAt: T0 + HOUR,
+      status: 'waiting',
+      origin: DM_PLACE,
+      replyThread: '1700000000.000100',
+      owner: { sessionId: 'sid-dm', key: taker },
+      taker: { sessionId: 'sid-dm', key: taker },
+      shared: false
+    })
+    rmSync(dir, { recursive: true, force: true })
   })
 })
 
@@ -635,9 +637,23 @@ async function bootDaemon(options: { assistantMode?: boolean } = {}) {
     channel: 'C1',
     thread: coordinate,
     deliveryThread: '1700000000.000100',
-    // The follow-up tool the daemon offers this agent, in assistant mode or not.
-    tools: followUpToolsFor(d.agents.get(BOT))
+    // The follow-up tool the daemon offers this agent, in assistant mode or not, with the two that list and end what it takes.
+    tools: [...followUpToolsFor(d.agents.get(BOT)), named('listTasks'), named('stopTask')]
   }
+  // The conversation's own session, which owns what is taken in it.
+  await d.store.upsertSession({
+    key: sessionKey('slack', 'C1', coordinate, BOT, scope),
+    agentId: BOT,
+    platform: 'slack',
+    channel: 'C1',
+    thread: coordinate,
+    transportScope: scope,
+    acpSessionId: 'acp-here',
+    sessionId: 'sid-here',
+    state: 'idle',
+    lastDeliveredTs: null,
+    updatedAt: Date.now()
+  })
   // The live turn's own post target, as the turn engine records it for shareFile.
   d.activeTurnShare.set(sessionKey('slack', 'C1', coordinate, BOT, scope), {
     platform: 'slack',
@@ -648,8 +664,7 @@ async function bootDaemon(options: { assistantMode?: boolean } = {}) {
     synthetic: false
   })
   const deps = { ...d.mcp.deps, canRun: () => true }
-  const pending = async (): Promise<AssistantReminder[]> =>
-    await d.store.assistantReminders.listOpen(BOT, { platform: 'slack', channel: 'C1', transportScope: scope })
+  const pending = async (): Promise<number> => await d.store.assistantWatchTasks.pendingReminders(BOT)
   return {
     d,
     conn,
@@ -663,7 +678,7 @@ async function bootDaemon(options: { assistantMode?: boolean } = {}) {
       }
       return { id: set.taskId }
     },
-    get: async (id: string): Promise<AssistantReminder> => await d.store.assistantReminders.get(BOT, id),
+    get: async (id: string): Promise<WatchTaskOverview> => await d.store.assistantWatchTasks.get(BOT, id),
     async close() {
       await daemon.stop()
       rmSync(root, { recursive: true, force: true })
@@ -676,7 +691,7 @@ describe('the daemon delivers reminders', () => {
     const h = await bootDaemon()
     try {
       const { id } = await h.remind(Date.now() + MINUTE)
-      expect(await h.pending()).toHaveLength(1)
+      expect(await h.pending()).toBe(1)
       h.later(2 * MINUTE)
       const dispatch = vi.spyOn(h.d, 'dispatch')
       await h.d.reminders.sweep()
@@ -688,7 +703,7 @@ describe('the daemon delivers reminders', () => {
         expect.objectContaining({ username: 'Butler', agentAuthorId: BOT })
       )
       expect(dispatch).not.toHaveBeenCalled()
-      expect(await h.get(id)).toMatchObject({ status: 'delivered', messageId: '1700000000.000900' })
+      expect(await h.get(id)).toMatchObject({ status: 'done', summary: 'Posted at its time.' })
       // Recorded in the thread like any message the agent sends, so a reply to it reaches the conversation.
       const rows = await h.d.store.threadTranscript(
         transcriptChannelKey('C1', h.ctx.transportScope),
@@ -715,7 +730,7 @@ describe('the daemon delivers reminders', () => {
       h.d.agents.get(BOT).pause = true
       await h.d.reminders.sweep()
       expect(h.conn.postMessage).not.toHaveBeenCalled()
-      expect((await h.get(id)).status).toBe('pending')
+      expect((await h.get(id)).status).toBe('waiting')
       h.d.agents.get(BOT).pause = false
       await h.d.reminders.sweep()
       expect(h.conn.postMessage).toHaveBeenCalledTimes(1)
@@ -727,19 +742,19 @@ describe('the daemon delivers reminders', () => {
   it('offers an agent outside assistant mode the mode, and posts its reminder at its time, never while paused', async () => {
     const h = await bootDaemon({ assistantMode: false })
     try {
-      expect(h.ctx.tools).toEqual([FOLLOW_UP_DO_TOOL])
+      expect(h.ctx.tools).toContain(FOLLOW_UP_DO_TOOL)
       await expect(
         executeTool({ ...h.ctx, thread: 'subsession:d-1' }, 'followUp', reminder(Date.now() + MINUTE, 'x'), h.deps)
       ).rejects.toThrow('background session')
       const { id } = await h.remind(Date.now() + 2 * MINUTE)
-      expect(await h.pending()).toMatchObject([{ id }])
+      expect((await h.get(id)).status).toBe('waiting')
       await h.d.reminders.sweep()
       expect(h.conn.postMessage).not.toHaveBeenCalled()
       h.later(3 * MINUTE)
       h.d.agents.get(BOT).pause = true
       await h.d.reminders.sweep()
       expect(h.conn.postMessage).not.toHaveBeenCalled()
-      expect((await h.get(id)).status).toBe('pending')
+      expect((await h.get(id)).status).toBe('waiting')
       h.d.agents.get(BOT).pause = false
       await h.d.reminders.sweep()
       expect(h.conn.postMessage).toHaveBeenCalledTimes(1)
@@ -749,7 +764,7 @@ describe('the daemon delivers reminders', () => {
         '1700000000.000100',
         expect.objectContaining({ agentAuthorId: BOT })
       )
-      expect(await h.get(id)).toMatchObject({ status: 'delivered' })
+      expect(await h.get(id)).toMatchObject({ status: 'done' })
     } finally {
       await h.close()
     }
@@ -760,11 +775,11 @@ describe('the daemon delivers reminders', () => {
     try {
       const { id } = await h.remind(Date.now() + MINUTE)
       h.d.agents.get(BOT).assistantMode = { enabled: false }
-      expect(await h.pending()).toMatchObject([{ id }])
+      expect((await h.get(id)).status).toBe('waiting')
       h.later(2 * MINUTE)
       await h.d.reminders.sweep()
       expect(h.conn.postMessage).toHaveBeenCalledTimes(1)
-      expect(await h.get(id)).toMatchObject({ status: 'delivered' })
+      expect(await h.get(id)).toMatchObject({ status: 'done' })
     } finally {
       await h.close()
     }
@@ -778,7 +793,7 @@ describe('the daemon delivers reminders', () => {
       try {
         h.d.agents.get(BOT).integrations[0].core.externalChannels.push('C1')
         const { id } = await h.remind(Date.now() + MINUTE)
-        expect(await h.pending()).toHaveLength(1)
+        expect(await h.pending()).toBe(1)
         h.later(2 * MINUTE)
         await h.d.reminders.sweep()
         expect(h.conn.postMessage).toHaveBeenCalledWith(
@@ -787,7 +802,7 @@ describe('the daemon delivers reminders', () => {
           '1700000000.000100',
           expect.objectContaining({ agentAuthorId: BOT })
         )
-        expect(await h.get(id)).toMatchObject({ status: 'delivered', draftId: null })
+        expect(await h.get(id)).toMatchObject({ status: 'done' })
         expect(h.conn.postBlocks).not.toHaveBeenCalled()
       } finally {
         await h.close()
@@ -803,8 +818,70 @@ describe('the daemon delivers reminders', () => {
       h.later(2 * MINUTE)
       await h.d.reminders.sweep()
       expect(h.conn.postMessage).toHaveBeenCalledTimes(1)
-      expect(await h.get(id)).toMatchObject({ status: 'delivered', draftId: null })
+      expect(await h.get(id)).toMatchObject({ status: 'done' })
       expect(h.conn.postBlocks).not.toHaveBeenCalled()
+    } finally {
+      await h.close()
+    }
+  })
+
+  it('lists a reminder with its time and text, and cancels it with stopTask, so nothing is posted', async () => {
+    const h = await bootDaemon({ assistantMode: false })
+    try {
+      const due = Date.now() + HOUR
+      const { id } = await h.remind(due)
+      const listed = (await executeTool(h.ctx, 'listTasks', {}, h.deps)) as { tasks: Record<string, unknown>[] }
+      expect(listed.tasks).toMatchObject([
+        {
+          kind: 'reminder',
+          title: 'Release notes are due.',
+          state: 'waiting',
+          running: false,
+          postsAt: at(due),
+          text: 'Release notes are due.'
+        }
+      ])
+      const taskId = listed.tasks[0]!.taskId
+      expect(await executeTool(h.ctx, 'stopTask', { taskId }, h.deps)).toEqual({
+        result: 'stopped',
+        taskId: id,
+        note: 'The reminder is cancelled. Nothing will be posted for it.'
+      })
+      expect(await executeTool(h.ctx, 'stopTask', { taskId }, h.deps)).toMatchObject({ result: 'not_running' })
+      h.later(2 * HOUR)
+      await h.d.reminders.sweep()
+      expect(h.conn.postMessage).not.toHaveBeenCalled()
+      expect((await h.get(id)).status).toBe('dropped')
+      expect(await h.pending()).toBe(0)
+    } finally {
+      await h.close()
+    }
+  })
+
+  it('refuses beyond the agent’s pending limit, and where the daemon has no connection to post through', async () => {
+    const h = await bootDaemon()
+    try {
+      h.d.connByIntegration.delete(BOT_INT)
+      await expect(h.remind(Date.now() + HOUR)).rejects.toThrow(
+        'a reminder cannot be posted in this kind of conversation yet'
+      )
+      h.d.connByIntegration.set(BOT_INT, h.conn)
+      const owner = { sessionId: 'sid-here', key: sessionKey('slack', 'C1', h.ctx.thread, BOT, h.ctx.transportScope) }
+      for (let i = 0; i < REMINDER_PENDING_MAX; i++)
+        await h.d.store.assistantWatchTasks.open({
+          taskKey: sessionKey('slack', 'C1', `subsession:check-cap-${i}`, BOT, h.ctx.transportScope),
+          agentId: BOT,
+          title: 'x',
+          origin: { platform: 'slack', channel: 'C1', transportScope: h.ctx.transportScope ?? null },
+          owner,
+          taker: owner,
+          comeBackAt: Date.now() + DAY,
+          remindText: 'x'
+        })
+      await expect(h.remind(Date.now() + HOUR)).rejects.toThrow(
+        `already holds ${REMINDER_PENDING_MAX} pending reminders`
+      )
+      expect(await h.pending()).toBe(REMINDER_PENDING_MAX)
     } finally {
       await h.close()
     }

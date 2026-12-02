@@ -1483,7 +1483,8 @@ describe('a follow-up of a webchat coordinator conversation', () => {
     for (const item of [own, byTask]) {
       expect(await d.ownsFollowUp('bot-a', nextKey, item)).toBe(true)
       expect(await d.ownsFollowUp('bot-a', coordinatorKey, item)).toBe(false)
-      expect(await d.ownsFollowUp('bot-a', taskKey, item)).toBe(false)
+      // A task of the conversation may end what its coordinator holds, as the coordinator may.
+      expect(await d.ownsFollowUp('bot-a', taskKey, item)).toBe(true)
       expect(await d.store.assistantSubsessions.get('bot-a', item.taskKey)).toMatchObject({
         parentSessionId: 'sid-next',
         parentSessionKey: nextKey

@@ -1192,10 +1192,11 @@ which takes a follow-up of the session's place; each call re-checks the mode, an
 the sender of the message that started the live turn. A follow-up's check is offered only read
 tools, `recordCheck` and `propose` (`checkTools` in `src/assistant/follow-up-checks.ts`), and the
 dispatcher refuses any other tool name inside it. Every other agent's conversation gets `followUp`
-too, without mode `watch`. Its mode `remind` sets a reminder for any agent with a platform
-conversation of its own, which `listTasks` lists and `stopTask` cancels
-(`src/mcp/ops/assistant-reminders.ts`, §5.9): the duty holder's once-a-minute reminder sweep
-posts a due reminder's text into that conversation, with no turn. Every session that can delegate
+too, without mode `watch`. Its mode `remind` takes a reminder for any agent with a platform
+conversation of its own (`src/mcp/ops/assistant-reminders.ts`, §5.9): a follow-up row of the task
+store that carries its text, which `listTasks` lists and `stopTask` ends like any follow-up. The
+duty holder's once-a-minute reminder sweep (`src/assistant/reminders.ts`) posts a due reminder's
+text into that conversation, with no turn. Every session that can delegate
 a task (every one except a task itself, whether a delegated task, a follow-up's check or an
 approved proposal, of every agent, webchat, hook and scheduled runs included) also gets
 `listTasks` and `stopTask {taskId}` (`src/mcp/ops/assistant-subsessions.ts`,

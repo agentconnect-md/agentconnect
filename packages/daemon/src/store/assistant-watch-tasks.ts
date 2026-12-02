@@ -1,4 +1,5 @@
 // Follow-ups as watch tasks (assistant-mode.md §5.18): a task-store row in watch mode, one id, its task key, checked on its schedule, with its observations beside it.
+import { ASSISTANT_DRAFT_TEXT_MAX } from './assistant-drafts.js'
 import { ASSISTANT_ITEM_LIMITS, type AssistantPlace } from './assistant-items.js'
 import { CLOSE_TASK } from './closed-tasks.js'
 import type { StoreQueryResult, StoreTx } from './store-database.js'
@@ -57,6 +58,8 @@ export interface WatchTask {
   replyThread: string | null
   /** When it comes back to its conversation once (§5.12), in place of checks; null for one that is watched. */
   comeBackAt: number | null
+  /** The fixed text a reminder posts at `comeBackAt`, with no turn (§5.9); absent on any other follow-up. */
+  remindText?: string
   /** What it watches for events (§5.14); null when it is woken by time and messages only. */
   watch: WatchedObject | null
   /** What it was taken with: who asked for what and where it stood. */
@@ -96,6 +99,8 @@ export interface WatchTaskOpen {
   replyThread?: string
   /** When it comes back to its conversation once; it then has no check schedule. */
   comeBackAt?: number
+  /** A reminder: the text posted at `comeBackAt`, in place of coming back. */
+  remindText?: string
   background?: string
   now?: number
 }
@@ -105,6 +110,12 @@ export interface WatchTaskFilter {
   /** Watch tasks this place may see listed: its own, and every shared one. */
   visibleFrom?: AssistantPlace
   limit?: number
+}
+
+/** A reminder's title, which lists name it by: its text's first line, cut to 80 characters. */
+export function reminderTitle(text: string): string {
+  const line = text.trim().split('\n')[0]?.trim() ?? ''
+  return line.length > 80 ? `${line.slice(0, 79)}…` : line
 }
 
 /** History kept per watch task: ~7 weeks of daily checks, while a read stays one bounded query (≤ 50 × 2,000 chars). */
@@ -162,9 +173,15 @@ type Row = Record<string, unknown>
 // A watch row that is a follow-up: a getting-to-know task's index row is in watch mode too, without a schedule.
 const WATCH_TASK = "mode = 'watch' AND watchStatus IS NOT NULL"
 const OPEN = "watchStatus IN ('active', 'waiting')"
+// A follow-up that comes back to its session, never a reminder, which posts its text and wakes nobody.
+const COMES_BACK = 'comeBackAt IS NOT NULL AND remindText IS NULL'
+// A reminder not yet posted or ended; a claimed one is being posted now.
+const PENDING_REMINDER = `${OPEN} AND remindText IS NOT NULL`
 
 const num = (value: unknown): number | null => (value === null || value === undefined ? null : Number(value))
 const str = (value: unknown): string | null => (value === null || value === undefined ? null : String(value))
+// Agent ids per sweep probe, which stays under SQLite's oldest 999-parameter limit.
+const AGENT_IDS_PER_STATEMENT = 400
 
 function overviewOf(row: Row): WatchTaskOverview {
   const updatedAt = Number(row.updatedAt ?? row.createdAt)
@@ -184,6 +201,7 @@ function overviewOf(row: Row): WatchTaskOverview {
     shared: Number(row.shared) === 1,
     replyThread: str(row.replyThread),
     comeBackAt: num(row.comeBackAt),
+    ...(row.remindText != null ? { remindText: String(row.remindText) } : {}),
     watch: watchOf(row),
     background: String(row.background ?? ''),
     summary: String(row.summary ?? ''),
@@ -211,6 +229,9 @@ export class AssistantWatchTasks {
     if (input.asker !== undefined) checkAsker(input.asker)
     checkTime(input.nextAt)
     checkTime(input.comeBackAt)
+    checkText('remindText', input.remindText, ASSISTANT_DRAFT_TEXT_MAX)
+    if (input.remindText !== undefined && input.comeBackAt === undefined)
+      throw new Error('a reminder needs the time it is posted at')
     if (input.nextAt !== undefined && input.comeBackAt !== undefined)
       throw new Error('a watch task either has a check schedule or comes back once')
     if (!input.origin.platform || !input.origin.channel) throw new Error('a watch task needs a platform and a channel')
@@ -218,8 +239,9 @@ export class AssistantWatchTasks {
       `INSERT INTO assistant_subsession
          (agentId, childSessionKey, parentSessionId, parentSessionKey, state, createdAt, mode, replyThread, title,
           background, changedAt, nextAt, watchStatus, doneWhen, originPlatform, originChannel, originTransportScope,
-          asker, shared, observationVersion, version, updatedAt, takerSessionKey, takerSessionId, comeBackAt)
-       VALUES (?, ?, ?, ?, 'done', ?, 'watch', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 1, ?, ?, ?, ?)`,
+          asker, shared, observationVersion, version, updatedAt, takerSessionKey, takerSessionId, comeBackAt,
+          remindText)
+       VALUES (?, ?, ?, ?, 'done', ?, 'watch', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 1, ?, ?, ?, ?, ?)`,
       [
         input.agentId,
         input.taskKey,
@@ -241,7 +263,8 @@ export class AssistantWatchTasks {
         now,
         input.taker?.key ?? null,
         input.taker?.sessionId ?? null,
-        input.comeBackAt ?? null
+        input.comeBackAt ?? null,
+        input.remindText ?? null
       ]
     )
     return (await this.get(input.agentId, input.taskKey))!
@@ -253,7 +276,7 @@ export class AssistantWatchTasks {
     const rows = (
       await this.db.query(
         `SELECT * FROM assistant_subsession WHERE agentId IN (${agentIds.map(() => '?').join(', ')}) AND ${WATCH_TASK}
-           AND ${OPEN} AND comeBackAt IS NOT NULL AND comeBackAt <= ? ORDER BY comeBackAt, childSessionKey LIMIT ?`,
+           AND ${OPEN} AND ${COMES_BACK} AND comeBackAt <= ? ORDER BY comeBackAt, childSessionKey LIMIT ?`,
         [...agentIds, now, limit]
       )
     ).rows as Row[]
@@ -265,7 +288,7 @@ export class AssistantWatchTasks {
     const row = (
       await this.db.query(
         `SELECT COUNT(*) AS agent, COALESCE(SUM(CASE WHEN takerSessionKey = ? THEN 1 ELSE 0 END), 0) AS taker
-           FROM assistant_subsession WHERE agentId = ? AND ${WATCH_TASK} AND ${OPEN} AND comeBackAt IS NOT NULL`,
+           FROM assistant_subsession WHERE agentId = ? AND ${WATCH_TASK} AND ${OPEN} AND ${COMES_BACK}`,
         [takerKey, agentId]
       )
     ).rows[0] as Row | undefined
@@ -276,7 +299,7 @@ export class AssistantWatchTasks {
   async pendingComeBacksOf(agentId: string, place: AssistantPlace): Promise<WatchTaskOverview[]> {
     const rows = (
       await this.db.query(
-        `SELECT * FROM assistant_subsession WHERE agentId = ? AND ${WATCH_TASK} AND ${OPEN} AND comeBackAt IS NOT NULL
+        `SELECT * FROM assistant_subsession WHERE agentId = ? AND ${WATCH_TASK} AND ${OPEN} AND ${COMES_BACK}
            AND originPlatform = ? AND originChannel = ? AND originTransportScope = ?`,
         [agentId, place.platform, place.channel, place.transportScope ?? '']
       )
@@ -298,11 +321,97 @@ export class AssistantWatchTasks {
     const row = (
       await this.db.query(
         `SELECT 1 AS held FROM assistant_subsession WHERE agentId = ? AND ${WATCH_TASK} AND ${OPEN}
-           AND comeBackAt IS NOT NULL AND (takerSessionKey = ? OR parentSessionKey = ?) LIMIT 1`,
+           AND ${COMES_BACK} AND (takerSessionKey = ? OR parentSessionKey = ?) LIMIT 1`,
         [agentId, sessionKey, sessionKey]
       )
     ).rows[0]
     return row !== undefined
+  }
+
+  /** How many reminders an agent has that are not posted or ended yet. */
+  async pendingReminders(agentId: string): Promise<number> {
+    const row = (
+      await this.db.query(
+        `SELECT COUNT(*) AS n FROM assistant_subsession WHERE agentId = ? AND ${WATCH_TASK} AND ${PENDING_REMINDER}`,
+        [agentId]
+      )
+    ).rows[0] as Row | undefined
+    return Number(row?.n ?? 0)
+  }
+
+  /** Which of these agents have a reminder due by `now` or a claim older than `staleBefore`, in one probe per batch. */
+  async reminderAgentsWithWork(agentIds: readonly string[], now: number, staleBefore: number): Promise<Set<string>> {
+    const busy = new Set<string>()
+    for (let i = 0; i < agentIds.length; i += AGENT_IDS_PER_STATEMENT) {
+      const batch = agentIds.slice(i, i + AGENT_IDS_PER_STATEMENT)
+      const rows = (
+        await this.db.query(
+          `SELECT DISTINCT agentId FROM assistant_subsession
+            WHERE agentId IN (${batch.map(() => '?').join(', ')}) AND ${WATCH_TASK} AND ${PENDING_REMINDER}
+              AND ((postClaimedAt IS NULL AND comeBackAt <= ?) OR postClaimedAt < ?)`,
+          [...batch, now, staleBefore]
+        )
+      ).rows as Row[]
+      for (const row of rows) busy.add(String(row.agentId))
+    }
+    return busy
+  }
+
+  /** An agent's unclaimed reminders due by `at`, soonest first. */
+  async dueReminders(agentId: string, at: number, limit: number): Promise<WatchTaskOverview[]> {
+    const rows = (
+      await this.db.query(
+        `SELECT * FROM assistant_subsession WHERE agentId = ? AND ${WATCH_TASK} AND ${PENDING_REMINDER}
+           AND postClaimedAt IS NULL AND comeBackAt <= ? ORDER BY comeBackAt, childSessionKey LIMIT ?`,
+        [agentId, at, limit]
+      )
+    ).rows as Row[]
+    return rows.map(overviewOf)
+  }
+
+  /** An agent's reminders whose claim is older than `before`: a post a restart or handover cut, which may have landed. */
+  async staleReminderClaims(agentId: string, before: number): Promise<string[]> {
+    const rows = (
+      await this.db.query(
+        `SELECT childSessionKey FROM assistant_subsession WHERE agentId = ? AND ${WATCH_TASK} AND ${PENDING_REMINDER}
+           AND postClaimedAt < ?`,
+        [agentId, before]
+      )
+    ).rows as Row[]
+    return rows.map((row) => String(row.childSessionKey))
+  }
+
+  /** Claim a pending reminder for one post: its attempt number, or undefined when another sweep holds it or it ended. */
+  async claimReminder(agentId: string, taskKey: string, now: number): Promise<number | undefined> {
+    const row = (
+      await this.db.query(
+        `UPDATE assistant_subsession SET postClaimedAt = ?, postAttempts = postAttempts + 1
+          WHERE agentId = ? AND childSessionKey = ? AND ${WATCH_TASK} AND ${PENDING_REMINDER} AND postClaimedAt IS NULL
+          RETURNING postAttempts`,
+        [now, agentId, taskKey]
+      )
+    ).rows[0] as Row | undefined
+    return row ? Number(row.postAttempts) : undefined
+  }
+
+  /** Give a claim back after a platform error, so a later sweep tries the post again. */
+  async releaseReminder(agentId: string, taskKey: string): Promise<void> {
+    await this.db.query(
+      `UPDATE assistant_subsession SET postClaimedAt = NULL
+        WHERE agentId = ? AND childSessionKey = ? AND ${WATCH_TASK} AND ${PENDING_REMINDER}`,
+      [agentId, taskKey]
+    )
+  }
+
+  /** End a reminder the sweep holds or found overdue: posted (`done`) or never to be posted (`dropped`); false once it ended. */
+  async settleReminder(agentId: string, taskKey: string, status: 'done' | 'dropped', now: number): Promise<boolean> {
+    const { changes } = await this.db.query(
+      `UPDATE assistant_subsession SET watchStatus = ?, postClaimedAt = NULL, version = version + 1, updatedAt = ?,
+         changedAt = ?, ${CLOSE_TASK}
+        WHERE agentId = ? AND childSessionKey = ? AND ${WATCH_TASK} AND ${PENDING_REMINDER}`,
+      [status, now, now, now, agentId, taskKey]
+    )
+    return changes > 0
   }
 
   /** A watch task by its one id, with its observations. */
@@ -332,9 +441,9 @@ export class AssistantWatchTasks {
     }
   }
 
-  /** The agent's watch tasks, most recently updated first. */
+  /** The agent's watch tasks, most recently updated first; never a reminder, which only its own conversation's tools list. */
   async list(agentId: string, filter: WatchTaskFilter = {}): Promise<WatchTaskOverview[]> {
-    const where = ['agentId = ?', WATCH_TASK]
+    const where = ['agentId = ?', WATCH_TASK, 'remindText IS NULL']
     const params: unknown[] = [agentId]
     const statuses = filter.status === undefined ? [] : [filter.status].flat()
     for (const status of statuses) if (!isWatchTaskStatus(status)) throw new Error('watch task status is not supported')
@@ -391,7 +500,7 @@ export class AssistantWatchTasks {
     })
   }
 
-  /** Set an open watch task's schedule or end it, with no version handshake; false once it has ended. */
+  /** Set an open watch task's schedule or end it, with no version handshake; false once it has ended or while a reminder is being posted. */
   async schedule(
     agentId: string,
     taskKey: string,
@@ -407,7 +516,7 @@ export class AssistantWatchTasks {
          changedAt = CASE WHEN watchStatus = ? AND COALESCE(nextAt, -1) = ? THEN changedAt ELSE ? END${
            ended ? `, ${CLOSE_TASK}` : ''
          }
-       WHERE agentId = ? AND childSessionKey = ? AND ${WATCH_TASK} AND ${OPEN}`,
+       WHERE agentId = ? AND childSessionKey = ? AND ${WATCH_TASK} AND ${OPEN} AND postClaimedAt IS NULL`,
       [next.status, next.nextAt, now, next.status, next.nextAt ?? -1, now, ...(ended ? [now] : []), agentId, taskKey]
     )
     return changes > 0

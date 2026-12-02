@@ -26,12 +26,18 @@ export type GettingToKnowRequest =
 /** What `followUp` asks the daemon to take. */
 export interface FollowUpInput {
   title: string
-  doneWhen: string
+  /** What counts as done; a reminder has none. */
+  doneWhen?: string
   nextCheck?: number
   /** When it comes back to its conversation once (mode `do`), in place of checks. */
   comeBackAt?: number
   summary?: string
-  asker: string
+  /** A reminder: the text the daemon posts at `comeBackAt`, in place of coming back. */
+  remindText?: string
+  /** The platform thread it answers in, where the caller knows it; null is the conversation's root. */
+  replyThread?: string | null
+  /** Who confirmed it; a reminder may be set with no person behind the turn. */
+  asker?: string
   /** The URL it watches (assistant-mode.md §5.14). */
   watch?: string
 }

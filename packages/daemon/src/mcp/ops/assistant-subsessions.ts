@@ -77,6 +77,8 @@ export interface AssistantSubsessionDeps extends TaskReachDeps {
       stop(ctx: SessionContext, item: CheckedTask): Promise<'stopped' | 'ended'>
       /** Whether its latest check handed back a report; false before any. */
       reported(item: CheckedTask): Promise<boolean>
+      /** In an Auto conversation, the follow-ups its coordinator holds, which a task there lists and ends too; none elsewhere. */
+      ofConversation?(ctx: SessionContext): Promise<AssistantSubsession[]>
     }
     now?(): number
   }
@@ -135,7 +137,7 @@ export const LIST_TASKS_TOOL: ToolDescriptor = {
     'status and next step with when it wrote it (until then, the start of the message it was opened with), and ' +
     'whether a thread is attached, with its links, the message it was opened for and the pull requests it opened. ' +
     'A delegated task or a follow-up has the `taskId` messageTask, stopTask and readTask take, and a follow-up its ' +
-    'next check. Reminders set in this conversation are listed last, each with its time and text. Read-only.',
+    'next check. A reminder set in this conversation is listed too, with its time and text. Read-only.',
   inputSchema: obj({})
 }
 
@@ -145,8 +147,8 @@ const ASSISTANT_LIST_TASKS_TOOL: ToolDescriptor = {
     'List the follow-ups of this conversation, your organization research and the approved proposals that report ' +
     'here, running first. Each has its kind, title, state, whether it is running now, when it started and was last ' +
     'active, and whether its latest round handed back a result; a follow-up also has its summary and next check. A ' +
-    'follow-up or research has the `taskId` messageTask, stopTask and readTask take. Reminders set in this ' +
-    'conversation are listed last, each with its time and text. Read-only.',
+    'follow-up or research has the `taskId` messageTask, stopTask and readTask take. A reminder set in this ' +
+    'conversation is listed too, with its time and text. Read-only.',
   inputSchema: obj({})
 }
 
@@ -304,11 +306,16 @@ export const stopTask: ToolHandler<AssistantSubsessionDeps> = async (ctx, args, 
   const here = sessionKey(ctx.platform, ctx.channel, ctx.thread, ctx.agentId, ctx.transportScope)
   const row = await port.find(ctx.agentId, taskId)
   if (row?.mode === 'watch') return await stopFollowUp(ctx, row, port)
-  if (!row || !taskCoordinateOf(row.childSessionKey) || row.parentSessionKey !== here) return refused(NOT_OWNED)
+  // A coordinator owns its conversation's tasks under one key, and they run on platform threads, not sub-session coordinates.
+  const coordinator = await port.coordinatorOf?.(ctx)
+  const mine = coordinator
+    ? row !== undefined && kindOf(row) === 'delegated task'
+    : row && taskCoordinateOf(row.childSessionKey)
+  if (!row || !mine || row.parentSessionKey !== (coordinator?.key ?? here)) return refused(NOT_OWNED)
   // The recorded owner by outward id too: a session recreated on the same key did not start it.
-  const owner = await port.sessionIdOf(here)
+  const owner = coordinator ? coordinator.sessionId : await port.sessionIdOf(here)
   if (owner === undefined || row.parentSessionId !== owner) return refused(NOT_OWNED)
-  if (isDelegatedTaskKey(row.childSessionKey) && (await taskReachOf(ctx, deps)) !== 'delegate')
+  if ((coordinator || isDelegatedTaskKey(row.childSessionKey)) && (await taskReachOf(ctx, deps)) !== 'delegate')
     return refused(COORDINATOR_ONLY)
   const id = row.childSessionKey
   if (row.state !== 'open') return { result: 'not_running', taskId: id, note: `It has already ended. ${NOTHING}` }
@@ -341,8 +348,16 @@ async function stopFollowUp(
   const item = followUps ? await followUps.get(ctx.agentId, row.childSessionKey) : undefined
   if (!followUps || !item || !ofPlace(item, ctx) || !(await followUps.own(ctx, item))) return refused(NOT_OWNED)
   const id = item.taskKey
-  if ((await followUps.stop(ctx, item)) === 'ended')
-    return { result: 'not_running', taskId: id, note: `This follow-up has already ended. ${NOTHING}` }
+  const ended = (await followUps.stop(ctx, item)) === 'ended'
+  if (item.remindText !== undefined)
+    return ended
+      ? {
+          result: 'not_running',
+          taskId: id,
+          note: `This reminder is being posted right now, or was already posted or cancelled. ${NOTHING}`
+        }
+      : { result: 'stopped', taskId: id, note: 'The reminder is cancelled. Nothing will be posted for it.' }
+  if (ended) return { result: 'not_running', taskId: id, note: `This follow-up has already ended. ${NOTHING}` }
   return {
     result: 'stopped',
     taskId: id,
@@ -365,7 +380,7 @@ export interface ListedThread {
 /** One listed task as its owning session reads it; an approved proposal carries no handle. */
 export interface ListedTask {
   taskId?: string
-  kind: 'delegated task' | 'follow-up' | 'getting to know' | 'approved proposal'
+  kind: 'delegated task' | 'follow-up' | 'reminder' | 'getting to know' | 'approved proposal'
   title: string | null
   state: 'running' | 'reporting' | 'finished' | 'ended' | 'checking' | 'waiting' | 'done' | 'stopped'
   /** A turn or check of it runs now. */
@@ -379,6 +394,11 @@ export interface ListedTask {
   lastActivity: string
   /** A follow-up's next scheduled check; null while it waits to be messaged. */
   nextCheck?: string | null
+  /** When a follow-up comes back to this conversation once, in place of checks. */
+  comesBack?: string
+  /** A reminder: when the daemon posts it, and the exact text it posts. */
+  postsAt?: string
+  text?: string
   /** On a coordinator's list, its lifetime status as the work board shows it: running, idle, waiting, or next and the time of its next check. */
   status?: string
   /** A delegated task's own account of its scope, status and next step, or a follow-up's last check's result. */
@@ -482,6 +502,19 @@ async function listedTaskOf(
   if (kind === 'follow-up') {
     const item = await port.followUps?.get(ctx.agentId, row.childSessionKey)
     if (!item) return undefined
+    // A reminder runs no check and wakes nobody: it names when its text is posted, and the text.
+    if (item.remindText !== undefined)
+      return {
+        taskId: shown(row.childSessionKey),
+        kind: 'reminder',
+        title: oneLine(item.title),
+        state: followUpState(row, item),
+        ...common,
+        lastActivity: iso(item.updatedAt),
+        ...(item.comeBackAt !== null ? { postsAt: iso(item.comeBackAt) } : {}),
+        text: item.remindText,
+        handedBackResult: false
+      }
     return {
       taskId: shown(row.childSessionKey),
       // A getting-to-know task is a follow-up that reads its place once and takes no messages (assistant-mode.md §5.13).
@@ -550,14 +583,21 @@ export const listTasks: ToolHandler<AssistantSubsessionDeps> = async (ctx, args,
   // A coordinator reads its board, which lists other places' work and its place's follow-ups before it opened a task.
   if (coordinator && port.board) return await boardListing(ctx, port, coordinator, after, now)
   const owner = coordinator ? coordinator.sessionId : await port.sessionIdOf(here)
-  if (owner === undefined) return NO_TASKS
-  const parent = { sessionId: owner, key: coordinator?.key ?? here }
+  // In an Auto conversation the coordinator holds the follow-ups, and a task there lists them beside its own.
+  const shared = owns ? ((await port.followUps?.ofConversation?.(ctx)) ?? []) : []
+  if (owner === undefined && shared.length === 0) return NO_TASKS
   // A session that delegates nothing lists only assistant mode's own tasks; one it delegated before runs to its end (auto-session-mode.md §5.1).
   const delegatedTasks = (await taskReachOf(ctx, deps)) === 'delegate'
-  const { rows, total } = await port.listForOwner(ctx.agentId, parent, LIST_TASKS_LIMIT, {
-    followUps: owns,
-    ...(delegatedTasks ? {} : { delegatedTasks: false })
-  })
+  const own =
+    owner === undefined
+      ? { rows: [], total: 0 }
+      : await port.listForOwner(ctx.agentId, { sessionId: owner, key: coordinator?.key ?? here }, LIST_TASKS_LIMIT, {
+          followUps: owns,
+          ...(delegatedTasks ? {} : { delegatedTasks: false })
+        })
+  const held = new Set(own.rows.map((row) => row.childSessionKey))
+  const rows = [...own.rows, ...shared.filter((row) => !held.has(row.childSessionKey))]
+  const total = own.total + rows.length - own.rows.length
   if (total === 0) return NO_TASKS
   const shown = (await port.shortIds?.(ctx.agentId)) ?? fullId
   const listed = await Promise.all(rows.map((row) => listedTaskOf(ctx, port, row, now, shown)))

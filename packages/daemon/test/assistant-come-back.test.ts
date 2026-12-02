@@ -187,7 +187,8 @@ describe('a follow-up that comes back to its conversation', () => {
     await h.d.settleFollowUpOwners('bot-a', place)
     expect((await h.item(taskKey)).owner.key).toBe(task.key)
     expect(await h.d.ownsFollowUp('bot-a', task.key, taken)).toBe(true)
-    expect(await h.d.ownsFollowUp('bot-a', coordinatorKey, taken)).toBe(false)
+    // The conversation is one: its coordinator may end what a task of it took, though it is never the one woken.
+    expect(await h.d.ownsFollowUp('bot-a', coordinatorKey, taken)).toBe(true)
 
     await h.d.sweepComeBacks()
     expect(h.sent).toHaveLength(1)

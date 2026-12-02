@@ -13,7 +13,7 @@ import {
   type AssistantSubsessionDto,
   type AssistantSubsessionsPageDto
 } from '@/lib/api'
-import { followUpOf, taskRunning, taskStopKey } from '@/components/console/follow-up'
+import { followUpNextKey, followUpOf, taskRunning, taskStopKey } from '@/components/console/follow-up'
 import {
   PlaceMark,
   StopNote,
@@ -354,7 +354,7 @@ function SubsessionLine({
   const name = row.title ?? t('untitled')
   const nextCheck =
     followUp?.status === 'waiting' && followUp.nextCheck
-      ? tf('nextCheck', { time: shortTime(followUp.nextCheck) })
+      ? tf(followUpNextKey(followUp), { time: shortTime(followUp.nextCheck) })
       : null
   // A follow-up's hover is the same wherever the pointer rests on its row: its name, its next check or state, and what counts as done.
   const tip = followUp

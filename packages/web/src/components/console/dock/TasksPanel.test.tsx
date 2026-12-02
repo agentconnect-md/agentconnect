@@ -635,6 +635,41 @@ describe('TasksPanel groups', () => {
     expect(container?.querySelectorAll('[data-task-group="tasks"] [data-subsession-row]')).toHaveLength(2)
   })
 
+  it('names when a once-only follow-up comes back and when a reminder is posted, and lets each be ended', async () => {
+    const once = (kind: 'do' | 'remind', title: string) =>
+      delegatedRow({
+        sessionId: null,
+        title,
+        kind: 'follow-up',
+        parent: { sessionId: 'session-1', title: null, platform: 'slack', channelName: 'release' },
+        followUp: {
+          id: `fu-${kind}`,
+          status: 'waiting',
+          nextCheck: '2026-08-11T15:00:00.000Z',
+          once: kind,
+          doneWhen: null,
+          recentChecks: []
+        }
+      })
+    wire.data = tasks({ tasks: [] })
+    wire.delegated = {
+      subsessions: [once('do', 'Rerun the backfill'), once('remind', 'Send the weekly report')],
+      truncated: false,
+      nextCursor: null
+    }
+    await render({ delegated: true })
+    const tips = Array.from(container?.querySelectorAll('[data-task-group="follow-ups"] span[title]') ?? []).map(
+      (el) => el.getAttribute('title') ?? ''
+    )
+    expect(tips.some((tip) => tip.startsWith('Rerun the backfill\nComes back '))).toBe(true)
+    expect(tips.some((tip) => tip.startsWith('Send the weekly report\nPosts '))).toBe(true)
+    expect(tips.some((tip) => tip.includes('Next check'))).toBe(false)
+    const ends = container?.querySelectorAll(
+      '[data-task-group="follow-ups"] [data-subsession-row] button[aria-label="End"]'
+    )
+    expect(ends).toHaveLength(2)
+  })
+
   it('keeps the tab for finished delegated tasks alone, leaving out an untracked runtime', async () => {
     wire.data = tasks({ tracked: false })
     wire.delegated = {

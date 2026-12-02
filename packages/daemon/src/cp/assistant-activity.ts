@@ -393,7 +393,14 @@ async function followUpOf(
     doneWhen: item.doneWhen,
     status,
     // A getting-to-know task waits for the scheduled-check slot, not a time it set (assistant-mode.md §5.13).
-    nextCheck: open && item.nextAt !== null && !item.gettingToKnow ? iso(item.nextAt) : null,
+    nextCheck:
+      open && !item.gettingToKnow && (item.nextAt ?? item.comeBackAt) !== null
+        ? iso((item.nextAt ?? item.comeBackAt)!)
+        : null,
+    // One that happens once at that time: it comes back to its conversation, or posts its fixed text.
+    ...(item.comeBackAt !== null
+      ? { once: item.remindText !== undefined ? ('remind' as const) : ('do' as const) }
+      : {}),
     ...(item.gettingToKnow ? { gettingToKnow: true } : {}),
     // What it watches and what started each check (assistant-mode.md §5.14).
     ...(item.watch

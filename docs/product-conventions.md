@@ -1728,8 +1728,12 @@ restated it and the person confirmed, nobody is asked again at its time, and it 
 is not carried out more than 24 hours late, and the conversation is then told once.
 
 With mode `remind` the same tool sets a reminder: fixed text the daemon posts at a set time, with no
-model turn and no confirmation. `listTasks` shows a conversation's pending reminders and `stopTask`
-cancels one.
+model turn and no confirmation. It is listed and ended like the other two, and the console shows
+when a `do` follow-up comes back and when a reminder posts.
+
+A person ends any follow-up by asking the agent in the conversation it belongs to, or from the
+console. In a conversation that runs Auto the coordinator and its tasks each end the follow-ups
+taken there, and the coordinator also stops a task when asked.
 
 An agent in assistant mode also follows things up in the background with mode `watch`. It takes one
 only after restating what it will watch, what counts as done and when it will look next, and the
@@ -2280,9 +2284,11 @@ time, such as "remind me at 9 tomorrow to send the report". At that time it post
 agreed on, exactly as written, once, in the conversation and thread where it was asked, within
 about a minute. No model turn runs for it: the agent does not look again, rephrase it or follow it
 up. A reminder posts only there, never in another conversation or someone's DM. It can be set up to
-366 days ahead, and an agent holds at most 100 that have not posted yet. The agent lists and
-cancels only the reminders of the conversation it is in, with the tools that list and stop its
-tasks. Something it should do or check on at a time is a follow-up of another mode instead (see
+366 days ahead, and an agent holds at most 100 that have not posted yet. A reminder is a follow-up:
+the agent lists it with its tasks and cancels it when asked, in the conversation it was set in, and
+the console's task list shows it with the time it posts, where Stop cancels it. In a conversation
+that runs Auto, asking the agent anywhere in it cancels one, at the root or in a task's thread.
+Something it should do or check on at a time is a follow-up of another mode instead (see
 "Assistant-mode follow-ups").
 
 While the agent is paused nothing posts; after it resumes, a reminder less than 24 hours late

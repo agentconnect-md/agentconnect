@@ -581,9 +581,8 @@ import {
   type PostInterception,
   type ProposalPlace
 } from './assistant/drafts.js'
-import { AssistantReminders } from './assistant/reminders.js'
+import { AssistantReminders, REMINDER_PENDING_MAX } from './assistant/reminders.js'
 import { stopTaskToolsFor } from './mcp/ops/assistant-subsessions.js'
-import type { AssistantReminder } from './store/assistant-reminders.js'
 import type { AssistantSubsession, OpenedObject, PlacedSubsession } from './store/assistant-subsessions.js'
 import { createdObjectOf, feedbackPullOf } from './codehost/opened-object.js'
 import { shortTaskIds } from './assistant/task-ids.js'
@@ -1370,6 +1369,7 @@ import {
 import {
   isDelegationCoordinate,
   isGettingToKnowCoordinate,
+  isGettingToKnowKey,
   isCheckCoordinate,
   isResearchCoordinate,
   isResearchSessionKey,
@@ -5875,16 +5875,18 @@ export class Daemon {
         // A follow-up of the session's place, owned by its long session, else by the session taking it (§5.12).
         take: async (ctx, input) => {
           const key = this.sessionKeyOf(ctx)
-          if (input.comeBackAt !== undefined) await this.admitComeBack(ctx, key)
+          if (input.remindText !== undefined) await this.admitReminder(ctx)
+          else if (input.comeBackAt !== undefined) await this.admitComeBack(ctx, key)
           const sessionId = await this.store.ensureOutwardSessionId(key, ctx.agentId, this.clock.now())
-          // The thread the taking turn replies in, where the follow-up's reports reply too.
-          const replyThread = this.turnReplyThread(ctx)
+          const { replyThread: named, ...taken } = input
+          // The thread the taking turn replies in, where the follow-up's reports reply too; a reminder names where its text lands.
+          const replyThread = named !== undefined ? (named ?? undefined) : this.turnReplyThread(ctx)
           return await this.followUpChecks.take({
             agentId: ctx.agentId,
             origin: placeOfSession(ctx),
             caller: { sessionId, key },
             ...(replyThread !== undefined ? { replyThread } : {}),
-            ...input
+            ...taken
           })
         },
         check: {
@@ -5908,17 +5910,6 @@ export class Daemon {
             ),
           now: () => this.clock.now()
         }
-      },
-      // Every agent's reminders (assistant-mode.md §5.9): where they post comes from the live turn's own share target.
-      assistantReminders: {
-        ledger: this.store.assistantReminders,
-        requesterFor: async (ctx) => {
-          const msg = ctx.forMessage ?? this.liveTurn(ctx)?.msg
-          return msg && msg.source === 'user' && !msg.sender.isBot && msg.sender.id ? msg.sender.id : undefined
-        },
-        // The reminder sweep posts through a reply connection, so only a bot with one takes a reminder.
-        posts: (integrationId) => this.connForIntegration(integrationId) !== undefined,
-        now: () => this.clock.now()
       },
       // An owning session's list of its tasks and stop of one (send-message-guide.md §8.7), the stop through the console's Stop core.
       assistantSubsessions: {
@@ -5950,7 +5941,8 @@ export class Daemon {
           get: (agentId, key) => this.checkedTasks.get(agentId, key),
           stop: (ctx, item) => this.followUpChecks.stop(ctx.agentId, item, this.taskStopper(ctx)),
           reported: async (item) =>
-            (await this.store.assistantChecks.checks(item.agentId, item.taskKey, 1))[0]?.reported ?? false
+            (await this.store.assistantChecks.checks(item.agentId, item.taskKey, 1))[0]?.reported ?? false,
+          ofConversation: (ctx) => this.coordinatorFollowUps(ctx)
         },
         sessionOf: async (key) => {
           const rec = await this.store.getSession(key)
@@ -12717,9 +12709,10 @@ export class Daemon {
   /** Who owns a follow-up (§5.12): its place's long session in force, else the session that took it; undefined when neither is there. */
   private async followUpOwnerOf(
     agentId: string,
-    item: Pick<CheckedTask, 'origin' | 'taker'> & { comeBackAt?: number | null }
+    item: Pick<CheckedTask, 'origin' | 'taker'> & { comeBackAt?: number | null; remindText?: string }
   ): Promise<{ rec: SessionRecord; opening: boolean } | undefined> {
-    if (item.comeBackAt != null) return await this.comeBackSessionOf(agentId, item)
+    // A reminder wakes no session, so it is held as a watched follow-up is.
+    if (item.comeBackAt != null && item.remindText === undefined) return await this.comeBackSessionOf(agentId, item)
     const long = await this.longSessionInForce(agentId, item.origin)
     if (long || !item.taker) return long
     const rec = await this.store.getSession(item.taker.key)
@@ -12763,7 +12756,25 @@ export class Daemon {
     item: Pick<CheckedTask, 'origin' | 'taker'>
   ): Promise<boolean> {
     await this.settleFollowUpOwners(agentId, item.origin)
-    return (await this.followUpOwnerOf(agentId, item))?.rec.key === callerKey
+    if ((await this.followUpOwnerOf(agentId, item))?.rec.key === callerKey) return true
+    // An Auto conversation is one conversation: its coordinator in force and its tasks each end the follow-ups taken there.
+    const long = await this.longSessionInForce(agentId, item.origin)
+    if (!long || !isCoordinatorCoordinate(long.rec.thread)) return false
+    // A coordinator a root `!new` retired is no longer of the conversation.
+    return callerKey === long.rec.key || !isCoordinatorSessionKey(callerKey)
+  }
+
+  /** The follow-ups an Auto conversation's coordinator holds (§5.12), for a task there to list; none for the coordinator itself or elsewhere. */
+  private async coordinatorFollowUps(ctx: SessionContext): Promise<AssistantSubsession[]> {
+    const long = await this.longSessionInForce(ctx.agentId, placeOfSession(ctx))
+    if (!long || !isCoordinatorCoordinate(long.rec.thread) || long.rec.key === this.sessionKeyOf(ctx)) return []
+    const sessionId = await this.store.outwardSessionIdFor(long.rec.key, ctx.agentId)
+    if (!sessionId) return []
+    const owner = { sessionId, key: long.rec.key }
+    const { rows } = await this.store.assistantSubsessions.listForOwner(ctx.agentId, owner, 20, {
+      delegatedTasks: false
+    })
+    return rows.filter((row) => row.mode === 'watch' && !isGettingToKnowKey(row.childSessionKey))
   }
 
   /** `messageTask` to a follow-up (§5.12): only from the session that owns it; any other caller is told it names nothing. */
@@ -12798,7 +12809,9 @@ export class Daemon {
         targetSession: taskKey,
         reason: 'comes_back',
         message:
-          'That follow-up comes back once at its time and takes no messages. To change it, end it with stopTask and take a new one after the person confirms.'
+          item.remindText !== undefined
+            ? 'That reminder posts its text once at its time and takes no messages. To change it, cancel it with stopTask and set a new one.'
+            : 'That follow-up comes back once at its time and takes no messages. To change it, end it with stopTask and take a new one after the person confirms.'
       }
     // Every sender behind the owning turn counts on the check, as on any turn (§5.5).
     const askers = this.askersOfKey(callerKey, undefined)
@@ -13459,6 +13472,20 @@ export class Daemon {
       throw new Error(`followUp: this agent already has ${COME_BACK_AGENT_MAX} follow-ups waiting to come back`)
   }
 
+  /** Whether this conversation may take a reminder (§5.9): one the sweep can post into, within the agent's pending limit. */
+  private async admitReminder(ctx: SessionContext): Promise<void> {
+    // Refused here, as a come-back is, where the sweep's post would only fail and drop it unseen.
+    if (!ctx.integrationId || !this.connForIntegration(ctx.integrationId))
+      throw new Error(
+        'followUp: a reminder cannot be posted in this kind of conversation yet. Tell the person. No reminder was set.'
+      )
+    if ((await this.store.assistantWatchTasks.pendingReminders(ctx.agentId)) >= REMINDER_PENDING_MAX)
+      throw new Error(
+        `followUp: this agent already holds ${REMINDER_PENDING_MAX} pending reminders, the most it may. No reminder ` +
+          'was set. Cancel one with stopTask or wait for one to be posted.'
+      )
+  }
+
   /** Follow-ups whose time to come back has passed (§5.12), each delivered once on its agent's duty holder; a paused or draining agent's stay due. */
   private async sweepComeBacks(): Promise<void> {
     if (this.draining) return
@@ -13700,53 +13727,61 @@ export class Daemon {
       // Only the duty holder delivers, never for a paused or draining agent.
       mayDeliver: (agentId) => this.servesAgent(agentId) && !this.paused(agentId) && !this.drainingAgents.has(agentId),
       draining: () => this.draining,
-      reminders: this.store.assistantReminders,
-      placeEnabled: (agentId, integrationId, channel) => {
+      reminders: this.store.assistantWatchTasks,
+      placeEnabled: (reminder) => {
+        const { agentId, origin } = reminder
+        const integrationId = this.integrationIdForTransportScope(agentId, origin.platform, origin.transportScope)
         const int = this.agents.get(agentId)?.integrations.find((i) => i.id === integrationId)
-        return int !== undefined && conversationAdmitted(integrationRouting(int), channel)
+        return int !== undefined && conversationAdmitted(integrationRouting(int), origin.channel)
       },
       post: (reminder) => this.postReminder(reminder)
     })
     return this.assistantReminderService
   }
 
-  /** The session a reminder was set in, as its post's lineage. */
-  private async reminderSource(reminder: AssistantReminder): Promise<AssistantDraftSource> {
-    const { agentId, place } = reminder
-    const key = sessionKey(place.platform, place.channel, reminder.thread, agentId, place.transportScope ?? undefined)
+  /** The session a reminder was set in, as its post's lineage; its own key where that session is no longer known. */
+  private async reminderSource(reminder: WatchTaskOverview, integrationId: string): Promise<AssistantDraftSource> {
+    const place = reminder.origin
+    const key = reminder.taker?.key ?? reminder.owner.key
+    const rec = await this.store.getSession(key).catch(() => undefined)
     return {
       platform: place.platform,
-      integrationId: reminder.integrationId,
+      integrationId,
       channel: place.channel,
-      thread: reminder.thread,
+      thread: rec?.thread ?? reminder.replyThread ?? place.channel,
       transportScope: place.transportScope ?? null,
       sessionKey: key,
-      sessionId: (await this.store.getSession(key).catch(() => undefined))?.sessionId ?? null,
+      sessionId: rec?.sessionId ?? null,
       place: true
     }
   }
 
   /** A due reminder, posted as the agent the way an approved draft is: no turn, and its bookkeeping never re-posts. */
-  private async postReminder(reminder: AssistantReminder): Promise<string | undefined> {
+  private async postReminder(reminder: WatchTaskOverview): Promise<string | undefined> {
     const agent = this.agents.get(reminder.agentId)
     if (!agent) throw new Error('the agent is no longer here')
-    const gw = this.connForIntegration(reminder.integrationId)
-    if (!gw) throw new Error('the conversation cannot be reached right now')
-    const target = { channel: reminder.place.channel, thread: reminder.targetThread }
+    const place = reminder.origin
+    const integrationId = this.integrationIdForTransportScope(reminder.agentId, place.platform, place.transportScope)
+    const gw = integrationId ? this.connForIntegration(integrationId) : undefined
+    if (!gw || !integrationId) throw new Error('the conversation cannot be reached right now')
+    const target = { channel: place.channel, thread: reminder.replyThread }
+    const text = reminder.remindText ?? ''
     const name = agent.displayName?.trim() || agent.name
     const identity = { id: agent.id, name, ...(agent.iconUrl ? { iconUrl: agent.iconUrl } : {}) }
-    const messageId = await postAsAgent(gw, identity, target, reminder.message)
+    const messageId = await postAsAgent(gw, identity, target, text)
     if (messageId) {
+      // Whether it landed in a DM, as its platform says; the row keeps no flag for it.
+      const info = await gw.getChannelInfo(place.channel).catch(() => undefined)
       await this.settleDaemonPost({
         agentId: reminder.agentId,
-        source: await this.reminderSource(reminder),
-        target: { platform: reminder.place.platform, integrationId: reminder.integrationId, ...target },
-        targetDm: reminder.targetDm,
-        text: reminder.message,
+        source: await this.reminderSource(reminder, integrationId),
+        target: { platform: place.platform, integrationId, ...target },
+        targetDm: info?.isIm === true,
+        text,
         messageId,
         seed: false
       }).catch((err: unknown) =>
-        this.log.warn(`reminder ${reminder.id}: bookkeeping after the post failed: ${formatErr(err)}`)
+        this.log.warn(`reminder ${reminder.taskKey}: bookkeeping after the post failed: ${formatErr(err)}`)
       )
     }
     return messageId

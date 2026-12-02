@@ -18,6 +18,7 @@ import {
 } from '../src/mcp/ops/assistant-subsessions.js'
 import type { NormalizedMessage } from '../src/messages/normalized.js'
 import { sessionKey, transcriptChannelKey } from '../src/store/local-store.js'
+import { COORDINATOR_COORDINATE_PREFIX } from '../src/session/append-coordinate.js'
 import type { TaskReach } from '../src/session/subsession-coordinate.js'
 import { fakeSlackAppFactory } from './fakes/slack-app.js'
 import { WAIT } from './wait-support.js'
@@ -719,6 +720,41 @@ describe('the stop note and authority, from the index row alone', () => {
     }
     expect(await resultFor('subsession:research-d-1', undefined, 'assistant')).toMatchObject({ result: 'stopped' })
     expect(await resultFor('subsession:d-1', undefined, 'delegate')).toMatchObject({ result: 'stopped' })
+  })
+
+  it('lets a coordinator stop a task of its conversation, which runs on a platform thread, and no other session', async () => {
+    const taskKey = sessionKey('slack', 'C0GENERAL', '1700000000.000300', AGENT)
+    const owner = { key: 'coordinator-owner-key', sessionId: 'sid-owner' }
+    const row = {
+      agentId: AGENT,
+      childSessionKey: taskKey,
+      mode: 'work',
+      state: 'open',
+      parentSessionKey: owner.key,
+      parentSessionId: owner.sessionId
+    }
+    const stopSession = vi.fn(async () => true)
+    const deps = (coordinator: boolean) => ({
+      assistantSubsessions: {
+        actor: () => ({ userId: 'u-1' }),
+        sessionIdOf: async () => 'sid-owner',
+        find: async () => row as never,
+        stopSession,
+        ...(coordinator ? { coordinatorOf: async () => owner } : {})
+      }
+    })
+    const here = { ...ctx, isDm: false, channel: 'C0GENERAL' }
+    const coordinator = { ...here, thread: `${COORDINATOR_COORDINATE_PREFIX}1`, tools: [{ name: 'stopTask' }] }
+    const stop = async (as: unknown, port: unknown) =>
+      (await executeTool(as as SessionContext, 'stopTask', { taskId: taskKey }, port as never)) as any
+    expect(await stop(coordinator, deps(true))).toMatchObject({ result: 'stopped', taskId: taskKey })
+    expect(stopSession).toHaveBeenCalledWith(taskKey, { userId: 'u-1' })
+    // A session that is not the coordinator is told the id names nothing of its own.
+    expect(await stop(here, deps(false))).toEqual(NOT_OWNED)
+    // A task another conversation's coordinator owns is not this one's to stop.
+    row.parentSessionKey = 'another-owner-key'
+    expect(await stop(coordinator, deps(true))).toEqual(NOT_OWNED)
+    expect(stopSession).toHaveBeenCalledTimes(1)
   })
 })
 

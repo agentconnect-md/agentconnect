@@ -17,7 +17,7 @@ import {
 } from './place-access.js'
 
 /** A task's kind, as `listTasks` names it. */
-export type BoardKind = 'delegated task' | 'follow-up' | 'getting to know' | 'approved proposal'
+export type BoardKind = 'delegated task' | 'follow-up' | 'reminder' | 'getting to know' | 'approved proposal'
 
 /** A task's lifetime status: a round or check runs, it stays indexed with nothing running, or a follow-up waits to be messaged or for its next check. */
 export type BoardStatus = 'running' | 'idle' | 'waiting' | 'next'
@@ -38,7 +38,7 @@ export interface BoardTask {
   kind: BoardKind
   title: string | null
   status: BoardStatus
-  /** A follow-up's next check, while one is scheduled. */
+  /** A follow-up's next check, while one is scheduled, or when one that happens once does. */
   nextCheck?: number
   place: BoardPlace
   /** The conversation kind its owner's session recorded, which helps describe the place. */
@@ -172,13 +172,16 @@ function watchTaskLine(row: PlacedSubsession, place: BoardPlace): BoardTask | un
   const here = samePlace(row.place, place)
   // The same conversation through another bot is not this coordinator's to address, nor another place's.
   if (!here && sameConversation(row.place, place)) return undefined
-  const scheduled = row.watchStatus === 'active' && row.nextAt !== undefined
+  // A reminder is its own conversation's alone, so no other place's board names it.
+  if (row.reminder && !here) return undefined
+  // Its next check, or the one time it comes back or its reminder is posted.
+  const next = row.watchStatus === 'active' ? row.nextAt : row.comeBackAt
   return {
     id: row.childSessionKey,
-    kind: 'follow-up',
+    kind: row.reminder ? 'reminder' : 'follow-up',
     title: row.title ?? null,
-    status: row.state === 'open' ? 'running' : scheduled ? 'next' : 'waiting',
-    ...(scheduled ? { nextCheck: row.nextAt! } : {}),
+    status: row.state === 'open' ? 'running' : next !== undefined ? 'next' : 'waiting',
+    ...(next !== undefined ? { nextCheck: next } : {}),
     place: { ...row.place, transportScope: row.place.transportScope ?? null },
     ...(row.owner?.conversationKind ? { placeKind: row.owner.conversationKind } : {}),
     changedAt: row.changedAt ?? row.createdAt,

@@ -9,6 +9,7 @@ import type { NormalizedMessage } from '../src/messages/normalized.js'
 import type { SessionContext } from '../src/mcp/ops/context.js'
 import { executeTool } from '../src/mcp/ops.js'
 import { FOLLOW_UP_DO_TOOL } from '../src/mcp/ops/assistant-items.js'
+import { STOP_TASK_TOOL } from '../src/mcp/ops/assistant-subsessions.js'
 import { isCoordinatorCoordinate } from '../src/session/append-coordinate.js'
 import { checkCoordinate } from '../src/session/subsession-coordinate.js'
 import { sessionKey, transcriptChannelKey, type TranscriptRow } from '../src/store/local-store.js'
@@ -186,7 +187,7 @@ describe('assistant mode under auto (auto-session-mode.md §3.4)', () => {
       transportScope: scope,
       integrationId: 'int-bot-a',
       isDm: false,
-      tools: coordinatorSessionTools([FOLLOW_UP_DO_TOOL])
+      tools: coordinatorSessionTools([FOLLOW_UP_DO_TOOL, STOP_TASK_TOOL])
     } as SessionContext
     expect(live.ctx.tools.find((tool) => tool.name === 'followUp')!.inputSchema).toMatchObject({
       required: expect.arrayContaining(['messageId'])
@@ -211,17 +212,37 @@ describe('assistant mode under auto (auto-session-mode.md §3.4)', () => {
     expect(results[0]).toMatch(/is a report/)
     expect(results[1]).toMatch(/needs messageId/)
     expect(results[2]).toMatchObject({ note: expect.stringContaining('Set.') })
-    const [reminder] = await d.store.assistantReminders.listOpen('bot-a', {
-      platform: 'slack',
-      channel: 'C1',
-      transportScope: scope
+    const [reminder] = await d.store.assistantWatchTasks.dueReminders('bot-a', Date.now() + 2 * 86_400_000, 10)
+    // Asked by the person whose message it named, posted in that message's thread, and held by the coordinator.
+    expect(reminder).toMatchObject({
+      asker: expect.stringContaining('U3'),
+      replyThread: '3.1',
+      remindText: 'standup',
+      owner: { sessionId: 'sid-coordinator', key: coordinatorKey }
     })
-    // Asked by the person whose message it named, and posted in that message's thread.
-    expect(reminder).toMatchObject({ requesterId: 'U3', targetThread: '3.1' })
-    // Its listTasks names the reminder beside its two lists, and leaves cancelling it to a task.
-    const listed = (await executeTool(live.ctx!, 'listTasks', {}, { ...d.mcp.deps, canRun: () => true })) as any
-    expect(listed.reminders).toMatchObject([{ taskId: reminder!.id, kind: 'reminder', text: 'standup' }])
-    expect(listed.note).toContain('To cancel one, open a task for the request')
+    const deps = { ...d.mcp.deps, canRun: () => true }
+    const shown = { kind: 'reminder', title: 'standup', text: 'standup', state: 'waiting' }
+    // Its listTasks names the reminder among its conversation's own, with the id stopTask takes.
+    const board = (await executeTool(live.ctx!, 'listTasks', {}, deps)) as any
+    expect(board.here).toMatchObject([shown])
+    // A session on a thread of the same Auto conversation lists it too, and may end it.
+    const inThread = {
+      ...live.ctx!,
+      thread: '5.1',
+      tools: live.ctx!.tools.filter((tool) => tool.name !== 'sendMessage')
+    }
+    const listed = (await executeTool(inThread, 'listTasks', {}, deps)) as any
+    expect(listed.tasks).toMatchObject([shown])
+    // The coordinator cancels it itself, with no task opened for that.
+    expect(await executeTool(live.ctx!, 'stopTask', { taskId: board.here[0].taskId }, deps)).toEqual({
+      result: 'stopped',
+      taskId: reminder!.taskKey,
+      note: 'The reminder is cancelled. Nothing will be posted for it.'
+    })
+    expect(await executeTool(inThread, 'stopTask', { taskId: listed.tasks[0].taskId }, deps)).toMatchObject({
+      result: 'not_running'
+    })
+    expect(await d.store.assistantWatchTasks.pendingReminders('bot-a')).toBe(0)
     await daemon.stop()
   })
 

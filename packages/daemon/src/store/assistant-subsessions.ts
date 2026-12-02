@@ -40,6 +40,10 @@ export interface AssistantSubsession {
   /** A getting-to-know task's watch row, whose record the item ledger keeps (assistant-mode.md §5.13, §5.18 ⑤). */
   gettingToKnow?: true
   nextAt?: number
+  /** When a follow-up happens once, in place of checks: it comes back to its conversation, or its reminder is posted. */
+  comeBackAt?: number
+  /** A reminder, which posts its fixed text then and wakes nobody. */
+  reminder?: true
   /** The place a watch row belongs to, whose current long session owns it. */
   place?: { platform: string; channel: string; transportScope?: string }
   /** The failure report the daemon owes the parent (assistant-mode.md §5.7), once it claimed one. */
@@ -225,6 +229,9 @@ export const ASSISTANT_SUBSESSION_SCHEMA = `
         takerSessionKey TEXT,
         takerSessionId TEXT,
         comeBackAt INTEGER,
+        remindText TEXT,
+        postAttempts INTEGER NOT NULL DEFAULT 0,
+        postClaimedAt INTEGER,
         ${WATCH_TASK_COLUMNS}
         ${LOOK_BACK_COLUMNS}
         PRIMARY KEY (agentId, childSessionKey)
@@ -294,6 +301,8 @@ type OpenInput = Omit<
   | 'mode'
   | 'watchStatus'
   | 'nextAt'
+  | 'comeBackAt'
+  | 'reminder'
   | 'place'
   | 'endReport'
   | 'reportAttempts'
@@ -325,6 +334,8 @@ function subsessionOf(row: Row): AssistantSubsession {
     ...(isWatchTaskStatus(row.watchStatus) ? { watchStatus: row.watchStatus } : {}),
     ...(Number(row.gettingToKnow ?? 0) === 1 ? { gettingToKnow: true as const } : {}),
     ...(row.nextAt != null ? { nextAt: Number(row.nextAt) } : {}),
+    ...(row.comeBackAt != null ? { comeBackAt: Number(row.comeBackAt) } : {}),
+    ...(row.remindText != null ? { reminder: true as const } : {}),
     ...(row.mode === 'watch' && row.originPlatform != null && row.originChannel != null
       ? {
           place: {
@@ -665,7 +676,8 @@ export class AssistantSubsessionIndex {
   ): Promise<void> {
     await this.db.query(
       `UPDATE assistant_subsession SET parentSessionId = ?, parentSessionKey = ?
-        WHERE agentId = ? AND mode = 'watch' AND comeBackAt IS NULL AND (parentSessionId <> ? OR parentSessionKey <> ?)
+        WHERE agentId = ? AND mode = 'watch' AND (comeBackAt IS NULL OR remindText IS NOT NULL)
+          AND (parentSessionId <> ? OR parentSessionKey <> ?)
           AND originPlatform = ? AND originChannel = ? AND originTransportScope = ?`,
       [
         owner.sessionId,
@@ -1169,7 +1181,7 @@ export class AssistantSubsessionIndex {
             AND ${THREADED('a')} AND ${LAST_ACTIVE('a')} < ?
             AND NOT EXISTS (SELECT 1 FROM assistant_subsession f
               WHERE f.agentId = a.agentId AND f.mode = 'watch' AND f.watchStatus IN ('active', 'waiting')
-                AND f.comeBackAt IS NOT NULL
+                AND f.comeBackAt IS NOT NULL AND f.remindText IS NULL
                 AND (f.takerSessionKey = a.childSessionKey OR f.parentSessionKey = a.childSessionKey))
           ORDER BY a.createdAt, a.childSessionKey`,
         [agentId, idleBefore]

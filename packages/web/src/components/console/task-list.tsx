@@ -12,6 +12,7 @@ import { StateIcon, type StateKind } from '@/components/console/StateIcon'
 import {
   FollowUpChecks,
   followUpKindKey,
+  followUpNextKey,
   followUpOf,
   FollowUpWatchLine,
   stopTask,
@@ -427,10 +428,10 @@ export function BackgroundTaskRow({
   const parts: ReactNode[] = followUp
     ? [
         place,
-        followUp.gettingToKnow ? tf(followUpKindKey(followUp)) : null,
+        followUp.gettingToKnow || followUp.once === 'remind' ? tf(followUpKindKey(followUp)) : null,
         <span key="state" data-subsession-state="">
           {followUp.status === 'waiting' && followUp.nextCheck
-            ? tf('nextCheck', { time: shortTime(followUp.nextCheck) })
+            ? tf(followUpNextKey(followUp), { time: shortTime(followUp.nextCheck) })
             : tf(`status.${followUp.status}`)}
         </span>,
         lastCheck ? t('lastCheck', { time: shortTime(lastCheck.at) }) : null

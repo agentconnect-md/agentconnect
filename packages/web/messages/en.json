@@ -235,15 +235,20 @@
     "followUp": {
       "kind": "Follow-up",
       "gettingToKnow": "Getting to know",
+      "reminder": "Reminder",
       "status": {
         "waiting": "Waiting",
         "waitingNext": "Waiting · next check {time}",
+        "waitingComesBack": "Waiting · comes back {time}",
+        "waitingPosts": "Waiting · posts {time}",
         "checking": "Checking",
         "paused": "Paused",
         "done": "Done",
         "stopped": "Stopped"
       },
       "nextCheck": "Next check {time}",
+      "comesBack": "Comes back {time}",
+      "posts": "Posts {time}",
       "showChecks": "Show checks",
       "hideChecks": "Hide checks",
       "noChecks": "No checks yet.",

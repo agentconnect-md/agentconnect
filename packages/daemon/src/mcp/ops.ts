@@ -162,12 +162,7 @@ import { readTask, type TaskReadDeps } from './ops/read-task.js'
 import { askingToJoin, parkingOnJoin, type JoinAskDeps, type JoinParked } from './ops/join-ask.js'
 import { ASSISTANT_ITEM_ARG_SCHEMAS, ASSISTANT_ITEM_HANDLERS, type AssistantItemDeps } from './ops/assistant-items.js'
 import { GETTING_TO_KNOW_ARGS, gettingToKnow } from './ops/getting-to-know.js'
-import {
-  followUpWithReminders,
-  listTasksWithReminders,
-  stopTaskWithReminders,
-  type AssistantReminderDeps
-} from './ops/assistant-reminders.js'
+import { followUpWithReminders, type AssistantReminderDeps } from './ops/assistant-reminders.js'
 import {
   ASSISTANT_SUBSESSION_ARG_SCHEMAS,
   ASSISTANT_SUBSESSION_HANDLERS,
@@ -387,10 +382,8 @@ const HANDLERS: Map<string, ToolHandler<OpsDeps>> = new Map<string, ToolHandler<
   ['deleteArtifact', deleteArtifact]
 ])
 
-// A reminder is followUp's `remind` mode, listed and cancelled with the tasks (assistant-mode.md §5.12).
+// A reminder is followUp's `remind` mode: a follow-up of its own shape, taken where the turn's replies land (assistant-mode.md §5.12).
 HANDLERS.set('followUp', followUpWithReminders(HANDLERS.get('followUp')!))
-HANDLERS.set('listTasks', listTasksWithReminders(HANDLERS.get('listTasks')!))
-HANDLERS.set('stopTask', stopTaskWithReminders(HANDLERS.get('stopTask')!))
 
 /**
  * Every dispatchable tool's ARGUMENT schema, by name — the runtime contract each handler
