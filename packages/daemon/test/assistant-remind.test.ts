@@ -1,4 +1,4 @@
-// Every agent's reminders (assistant-mode.md §5.9): text posted into the conversation it was set in, at its time, by the daemon, with no model turn.
+// Every agent's reminders (assistant-mode.md §5.9): followUp's `remind` mode sets one, listTasks lists it and stopTask cancels it, and the daemon posts its text at its time with no model turn.
 import { randomUUID } from 'node:crypto'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -7,12 +7,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { AssistantReminders, type AssistantRemindersHost } from '../src/assistant/reminders.js'
 import { Daemon } from '../src/daemon.js'
 import { executeTool, type OpsDeps, type SessionContext } from '../src/mcp/ops.js'
-import { FOLLOW_UP_TOOL } from '../src/mcp/ops/assistant-items.js'
-import {
-  ASSISTANT_REMINDER_TOOLS,
-  assistantReminderToolsFor,
-  REMINDER_TOOLS
-} from '../src/mcp/ops/assistant-reminders.js'
+import { AGENT_CRON_TOOLS } from '../src/mcp/ops/agent-crons.js'
+import { FOLLOW_UP_DO_TOOL, FOLLOW_UP_TOOL, followUpToolsFor } from '../src/mcp/ops/assistant-items.js'
 import type { ShareTargetResult } from '../src/mcp/ops/share-file.js'
 import { ALL_TOOL_NAMES } from '../src/mcp/tools.js'
 import type { AssistantPlace } from '../src/store/assistant-items.js'
@@ -25,18 +21,18 @@ import {
   type AssistantReminderDatabase
 } from '../src/store/assistant-reminders.js'
 import { sessionKey, transcriptChannelKey, type LocalStore } from '../src/store/local-store.js'
-import type { ToolDescriptor } from '../src/tool-schema/descriptor.js'
+import type { ObjectToolSchema, ToolDescriptor } from '../src/tool-schema/descriptor.js'
 import { fakeSlackAppFactory } from './fakes/slack-app.js'
 import { openTestStore } from './store-support.js'
 
 const AGENT = 'agent-a'
 const INT = 'int-1'
 const SCOPE = 'T0EXAMPLE'
-const NAMES = ['remind', 'listReminders', 'cancelReminder']
 const T0 = Date.parse('2026-10-10T08:00:00Z')
 const MINUTE = 60_000
 const HOUR = 60 * MINUTE
 const DAY = 24 * HOUR
+const named = (name: string) => ({ name }) as ToolDescriptor
 
 const session = (over: Partial<SessionContext> = {}): SessionContext => ({
   agentId: AGENT,
@@ -47,7 +43,7 @@ const session = (over: Partial<SessionContext> = {}): SessionContext => ({
   channel: 'D0ALICE',
   thread: 'append:1',
   deliveryThread: '1700000000.000100',
-  tools: ASSISTANT_REMINDER_TOOLS,
+  tools: [FOLLOW_UP_TOOL, named('listTasks'), named('stopTask')],
   ...over
 })
 const ALICE_DM = session()
@@ -64,7 +60,7 @@ afterEach(async () => {
   store = undefined
 })
 
-/** The tool deps over a real ledger: the live turn posts where the session's replies land, unless the test says otherwise. */
+/** The tool deps over a real ledger, with no task of any other kind: the live turn posts where the session's replies land, unless the test says otherwise. */
 async function tools(options: { deps?: Partial<OpsDeps> } = {}) {
   store = await openTestStore()
   const s = store
@@ -83,6 +79,11 @@ async function tools(options: { deps?: Partial<OpsDeps> } = {}) {
       now: () => now
     },
     shareTarget: share,
+    assistantSubsessions: {
+      listForOwner: async () => ({ rows: [], total: 0 }),
+      sessionIdOf: async () => 'sid-here',
+      find: async () => undefined
+    },
     ...options.deps
   } as unknown as OpsDeps
   const call = (ctx: SessionContext, name: string, args: Record<string, unknown>) =>
@@ -91,48 +92,54 @@ async function tools(options: { deps?: Partial<OpsDeps> } = {}) {
 }
 
 const at = (ms: number): string => new Date(ms).toISOString()
+/** `followUp`'s arguments for a reminder. */
+const reminder = (ms: number, text: string) => ({ mode: 'remind', at: at(ms), text })
 
-describe('the reminder tools are offered to every agent, in a conversation of the session’s own', () => {
-  it('derives the offered set from the session alone, and reserves every name', () => {
-    const own = { thread: 'append:1', integrationId: INT }
-    for (const agent of [{}, { assistantMode: { enabled: false } }, { assistantMode: { enabled: true } }]) {
-      expect(assistantReminderToolsFor(agent, own).map((t) => t.name)).toEqual(NAMES)
-      // A background session and a session with no platform conversation are offered none.
-      expect(assistantReminderToolsFor(agent, { ...own, thread: 'subsession:d-1' })).toEqual([])
-      expect(assistantReminderToolsFor(agent, { thread: 'webchat:w-1' })).toEqual([])
-    }
-    expect(assistantReminderToolsFor({ assistantMode: { enabled: true } }, own)).toBe(ASSISTANT_REMINDER_TOOLS)
-    expect(assistantReminderToolsFor({ assistantMode: { enabled: false } }, own)).toBe(REMINDER_TOOLS)
-    expect(ALL_TOOL_NAMES).toEqual(expect.arrayContaining(NAMES))
+describe('a reminder is a mode of followUp, for every agent', () => {
+  it('offers the mode to every agent, in or out of assistant mode, and keeps no tool of its own', () => {
+    const modes = (tool: ToolDescriptor) =>
+      ((tool.inputSchema as ObjectToolSchema).properties.mode as { enum: string[] }).enum
+    expect(modes(FOLLOW_UP_DO_TOOL)).toEqual(['do', 'remind'])
+    expect(modes(FOLLOW_UP_TOOL)).toEqual(['watch', 'do', 'remind'])
+    for (const agent of [{}, { assistantMode: { enabled: false } }])
+      expect(followUpToolsFor(agent)).toEqual([FOLLOW_UP_DO_TOOL])
+    expect(followUpToolsFor({ assistantMode: { enabled: true } })).toEqual([FOLLOW_UP_TOOL])
+    for (const name of ['remind', 'listReminders', 'cancelReminder']) expect(ALL_TOOL_NAMES).not.toContain(name)
   })
 
-  it('tells the model the text is posted as written, by the daemon, with no turn, here only', () => {
-    for (const set of [ASSISTANT_REMINDER_TOOLS, REMINDER_TOOLS]) {
-      const remind = set.find((t) => t.name === 'remind')!.description
-      expect(remind).toContain('the daemon posts `message` here exactly as written')
-      expect(remind).toContain('with no model turn')
-      expect(remind).toContain('into this conversation only, never anywhere else')
+  it('tells the model the text is posted as written, by the daemon, with no turn, and needs no title or confirmation', () => {
+    for (const tool of [FOLLOW_UP_DO_TOOL, FOLLOW_UP_TOOL]) {
+      expect(tool.description).toContain('the daemon posts `text` here exactly as written, with no model turn')
+      expect(tool.description).toContain('It needs no confirmation')
+      expect((tool.inputSchema as ObjectToolSchema).properties).toHaveProperty('text')
+      expect((tool.inputSchema as ObjectToolSchema).required).not.toContain('title')
+      expect(tool.description.length).toBeLessThanOrEqual(2_048)
+      expect(Buffer.byteLength(JSON.stringify(tool.inputSchema))).toBeLessThanOrEqual(5_000)
     }
   })
 
-  it('points every agent at followUp for coming back at a time, and offers the same tools in or out of assistant mode', () => {
-    const items = '; to come back and do or check something at a time, use followUp with mode `do` instead'
-    const remindIn = (set: ToolDescriptor[]): string => set.find((t) => t.name === 'remind')!.description
-    const [assistant, plain] = [remindIn(ASSISTANT_REMINDER_TOOLS), remindIn(REMINDER_TOOLS)]
-    expect(assistant).toContain(items)
-    expect(plain).toBe(assistant)
-    const rest = ({ description: _d, ...tool }: ToolDescriptor) => tool
-    expect(REMINDER_TOOLS.map(rest)).toEqual(ASSISTANT_REMINDER_TOOLS.map(rest))
-    expect(REMINDER_TOOLS.slice(1)).toEqual(ASSISTANT_REMINDER_TOOLS.slice(1))
+  it('points a scheduled task’s fixed text at the mode', () => {
+    const saveSchedule = AGENT_CRON_TOOLS.find((tool) => tool.name === 'saveSchedule')!
+    expect(saveSchedule.description).toContain(
+      'For fixed text at a set time with no work, use followUp with mode `remind`'
+    )
   })
 })
 
-describe('remind', () => {
+describe('followUp mode remind', () => {
   it('records the reminder in this conversation, in the thread its replies land in', async () => {
     const { call, store: s } = await tools()
-    const result = await call(ALICE_DM, 'remind', { at: '2026-10-10T17:30:00+08:00', message: 'Send the report.' })
-    expect(result).toEqual({ id: expect.any(String), at: '2026-10-10T09:30:00.000Z', note: expect.any(String) })
-    expect(await s.assistantReminders.get(AGENT, result.id)).toMatchObject({
+    const result = await call(ALICE_DM, 'followUp', {
+      mode: 'remind',
+      at: '2026-10-10T17:30:00+08:00',
+      text: 'Send the report.'
+    })
+    expect(result).toEqual({
+      taskId: expect.any(String),
+      followUp: { mode: 'remind', at: '2026-10-10T09:30:00.000Z', text: 'Send the report.' },
+      note: expect.stringContaining('you are not woken for it')
+    })
+    expect(await s.assistantReminders.get(AGENT, result.taskId)).toMatchObject({
       place: placeOf(ALICE_DM),
       integrationId: INT,
       thread: 'append:1',
@@ -145,31 +152,30 @@ describe('remind', () => {
     })
   })
 
-  it('refuses a past or present time, more than 366 days ahead, an instant without an offset, and empty or overlong text', async () => {
+  it('refuses a missing, past or present time, more than 366 days ahead, an instant without an offset, and missing, empty or overlong text', async () => {
     const { call, store: s } = await tools()
-    await expect(call(ALICE_DM, 'remind', { at: at(T0 - MINUTE), message: 'x' })).rejects.toThrow('in the future')
-    await expect(call(ALICE_DM, 'remind', { at: at(T0), message: 'x' })).rejects.toThrow('in the future')
-    await expect(call(ALICE_DM, 'remind', { at: at(T0 + 366 * DAY + 1_000), message: 'x' })).rejects.toThrow(
-      'at most 366 days'
-    )
-    await expect(call(ALICE_DM, 'remind', { at: '2026-10-10T17:30:00', message: 'x' })).rejects.toThrow(
-      'ISO-8601 instant with an offset'
-    )
-    await expect(call(ALICE_DM, 'remind', { at: at(T0 + HOUR), message: '' })).rejects.toThrow('message')
-    await expect(call(ALICE_DM, 'remind', { at: at(T0 + HOUR), message: '   ' })).rejects.toThrow('must not be empty')
-    await expect(call(ALICE_DM, 'remind', { at: at(T0 + HOUR), message: 'x'.repeat(40_001) })).rejects.toThrow(
-      'at most 40000 characters'
-    )
+    const set = (args: Record<string, unknown>) => call(ALICE_DM, 'followUp', { mode: 'remind', ...args })
+    await expect(set({ text: 'x' })).rejects.toThrow('argument at must be')
+    await expect(set(reminder(T0 - MINUTE, 'x'))).rejects.toThrow('in the future')
+    await expect(set(reminder(T0, 'x'))).rejects.toThrow('in the future')
+    await expect(set(reminder(T0 + 366 * DAY + 1_000, 'x'))).rejects.toThrow('at most 366 days')
+    await expect(set({ at: '2026-10-10T17:30:00', text: 'x' })).rejects.toThrow('ISO-8601 instant with an offset')
+    await expect(set({ at: at(T0 + HOUR) })).rejects.toThrow('missing required string argument: text')
+    await expect(set(reminder(T0 + HOUR, ''))).rejects.toThrow('text')
+    await expect(set(reminder(T0 + HOUR, '   '))).rejects.toThrow('must not be empty')
+    await expect(set(reminder(T0 + HOUR, 'x'.repeat(40_001)))).rejects.toThrow('at most 40000 characters')
     expect(await s.assistantReminders.listOpen(AGENT, placeOf(ALICE_DM))).toEqual([])
-    // The far edge itself is allowed.
-    await expect(call(ALICE_DM, 'remind', { at: at(T0 + 366 * DAY), message: 'x' })).resolves.toHaveProperty('id')
+    // The far edge itself is allowed, and a title or done-when given with it is ignored.
+    await expect(set({ ...reminder(T0 + 366 * DAY, 'x'), title: 'Report', doneWhen: 'Sent' })).resolves.toHaveProperty(
+      'taskId'
+    )
   })
 
   it('refuses beyond the agent’s pending cap, counted across its conversations', async () => {
     const { call, store: s } = await tools()
     for (let i = 0; i < ASSISTANT_REMINDER_PENDING_MAX; i++)
       expect(await s.assistantReminders.create(row({ place: placeOf(GENERAL), dueAt: T0 + HOUR + i }))).toBeDefined()
-    await expect(call(ALICE_DM, 'remind', { at: at(T0 + HOUR), message: 'one more' })).rejects.toThrow(
+    await expect(call(ALICE_DM, 'followUp', reminder(T0 + HOUR, 'one more'))).rejects.toThrow(
       `already holds ${ASSISTANT_REMINDER_PENDING_MAX} pending reminders`
     )
     expect(await s.assistantReminders.listOpen(AGENT, placeOf(ALICE_DM))).toEqual([])
@@ -177,22 +183,22 @@ describe('remind', () => {
 
   it('is refused in a sub-session, a follow-up’s check, webchat and a turn that posts nothing', async () => {
     const { call, store: s, share } = await tools()
-    const args = { at: at(T0 + HOUR), message: 'x' }
-    await expect(call(session({ thread: 'subsession:d-1' }), 'remind', args)).rejects.toThrow(
+    const args = reminder(T0 + HOUR, 'x')
+    await expect(call(session({ thread: 'subsession:d-1' }), 'followUp', args)).rejects.toThrow(
       'background session with no conversation of its own'
     )
     await expect(
-      call(session({ thread: 'subsession:check-d-2', tools: [FOLLOW_UP_TOOL] }), 'remind', args)
-    ).rejects.toThrow('remind is not available in a follow-up’s read-only check')
+      call(session({ thread: 'subsession:check-d-2', tools: [named('recordCheck')] }), 'followUp', args)
+    ).rejects.toThrow('followUp is not available in a follow-up’s read-only check')
     const { integrationId: _none, ...webchat } = session({ platform: 'webchat', channel: 'w-1', thread: 'webchat:w-1' })
-    await expect(call(webchat, 'remind', args)).rejects.toThrow('webchat is not supported yet')
+    await expect(call(webchat, 'followUp', args)).rejects.toThrow('webchat is not supported yet')
     share.mockReturnValueOnce({ ok: false, reason: 'headless' })
-    await expect(call(GENERAL, 'remind', args)).rejects.toThrow('posts nothing visible')
+    await expect(call(GENERAL, 'followUp', args)).rejects.toThrow('posts nothing visible')
     share.mockReturnValueOnce({ ok: false, reason: 'no-conversation' })
-    await expect(call(GENERAL, 'remind', args)).rejects.toThrow('no conversation of its own')
+    await expect(call(GENERAL, 'followUp', args)).rejects.toThrow('no conversation of its own')
     // A turn that would post into another conversation is never taken for this one.
     share.mockReturnValueOnce({ ok: true, platform: 'slack', integrationId: INT, channel: 'C0OTHER' })
-    await expect(call(GENERAL, 'remind', args)).rejects.toThrow('this conversation has none')
+    await expect(call(GENERAL, 'followUp', args)).rejects.toThrow('this conversation has none')
     for (const ctx of [ALICE_DM, GENERAL]) expect(await s.assistantReminders.listOpen(AGENT, placeOf(ctx))).toEqual([])
   })
 })
@@ -213,39 +219,66 @@ const row = (over: Partial<AssistantReminderCreate> = {}): AssistantReminderCrea
   ...over
 })
 
-describe('listReminders and cancelReminder stay in their conversation', () => {
-  it('lists this conversation’s pending reminders only, and cancels only those', async () => {
+describe('listTasks and stopTask keep a reminder in its conversation', () => {
+  it('lists this conversation’s pending reminders only, soonest first, and cancels only those', async () => {
     const { call, store: s } = await tools()
-    const mine = (await call(ALICE_DM, 'remind', { at: at(T0 + 2 * HOUR), message: 'Stand-up notes.' })).id
-    const sooner = (await call(ALICE_DM, 'remind', { at: at(T0 + HOUR), message: 'Send the report.' })).id
-    const theirs = (await call(GENERAL, 'remind', { at: at(T0 + HOUR), message: 'Deploy window opens.' })).id
-    expect((await call(ALICE_DM, 'listReminders', {})).reminders).toEqual([
-      { id: sooner, at: at(T0 + HOUR), message: 'Send the report.', status: 'pending' },
-      { id: mine, at: at(T0 + 2 * HOUR), message: 'Stand-up notes.', status: 'pending' }
+    expect(await call(ALICE_DM, 'listTasks', {})).toEqual({ tasks: [], note: 'This session has no tasks.' })
+    const mine = (await call(ALICE_DM, 'followUp', reminder(T0 + 2 * HOUR, 'Stand-up notes.\nBring the numbers.')))
+      .taskId
+    const sooner = (await call(ALICE_DM, 'followUp', reminder(T0 + HOUR, 'Send the report.'))).taskId
+    const theirs = (await call(GENERAL, 'followUp', reminder(T0 + HOUR, 'Deploy window opens.'))).taskId
+    const listed = await call(ALICE_DM, 'listTasks', {})
+    const shown = { kind: 'reminder', state: 'waiting', running: false }
+    expect(listed.tasks).toEqual([
+      { taskId: sooner, ...shown, title: 'Send the report.', at: at(T0 + HOUR), text: 'Send the report.' },
+      {
+        taskId: mine,
+        ...shown,
+        title: 'Stand-up notes.',
+        at: at(T0 + 2 * HOUR),
+        text: 'Stand-up notes.\nBring the numbers.'
+      }
     ])
-    expect((await call(GENERAL, 'listReminders', {})).reminders.map((r: any) => r.id)).toEqual([theirs])
-    // Another conversation's reminder reads as unknown here and stays pending.
-    await expect(call(ALICE_DM, 'cancelReminder', { id: theirs })).rejects.toThrow(
-      `no reminder ${theirs} was set in this conversation`
-    )
+    expect(listed.note).toContain('stopTask cancels it by its taskId')
+    const ids = async (ctx: SessionContext): Promise<string[]> =>
+      (await call(ctx, 'listTasks', {})).tasks.map((task: { taskId: string }) => task.taskId)
+    expect(await ids(GENERAL)).toEqual([theirs])
+    // Another conversation's reminder is an unknown task here and stays pending.
+    expect(await call(ALICE_DM, 'stopTask', { taskId: theirs })).toMatchObject({ result: 'refused' })
     expect((await s.assistantReminders.get(AGENT, theirs))?.status).toBe('pending')
-    expect(await call(ALICE_DM, 'cancelReminder', { id: mine })).toMatchObject({
-      cancelled: true,
-      reminder: { id: mine, status: 'cancelled' }
+    expect(await call(ALICE_DM, 'stopTask', { taskId: mine })).toEqual({
+      result: 'stopped',
+      taskId: mine,
+      note: 'The reminder is cancelled. Nothing will be posted for it.'
     })
-    expect((await call(ALICE_DM, 'listReminders', {})).reminders.map((r: any) => r.id)).toEqual([sooner])
-    // One already posted can no longer be cancelled.
+    expect((await s.assistantReminders.get(AGENT, mine))?.status).toBe('cancelled')
+    expect(await ids(ALICE_DM)).toEqual([sooner])
+    // One being posted is no longer listed and can no longer be cancelled; once posted it is no task here.
     await s.assistantReminders.claim(AGENT, sooner, T0 + HOUR)
-    await expect(call(ALICE_DM, 'cancelReminder', { id: sooner })).rejects.toThrow('being posted right now')
+    expect(await ids(ALICE_DM)).toEqual([])
+    expect(await call(ALICE_DM, 'stopTask', { taskId: sooner })).toEqual({
+      result: 'refused',
+      reason: 'The reminder is being posted right now and can no longer be cancelled. Nothing was stopped.'
+    })
     await s.assistantReminders.settle(AGENT, sooner, { status: 'delivered', messageId: 'ts-1' }, T0 + HOUR)
-    await expect(call(ALICE_DM, 'cancelReminder', { id: sooner })).rejects.toThrow('no longer pending (delivered)')
+    expect(await call(ALICE_DM, 'stopTask', { taskId: sooner })).toMatchObject({ result: 'refused' })
+    expect(await call(ALICE_DM, 'stopTask', { taskId: 'no-such-task' })).toMatchObject({ result: 'refused' })
   })
 
-  it('has no conversation to list or cancel in a background session', async () => {
+  it('cuts a long first line to a title, and keeps the whole text', async () => {
     const { call } = await tools()
-    const background = session({ thread: 'subsession:d-1' })
-    await expect(call(background, 'listReminders', {})).rejects.toThrow('background session')
-    await expect(call(background, 'cancelReminder', { id: 'r-1' })).rejects.toThrow('background session')
+    const text = 'x'.repeat(200)
+    await call(ALICE_DM, 'followUp', reminder(T0 + HOUR, text))
+    const [listed] = (await call(ALICE_DM, 'listTasks', {})).tasks
+    expect(listed).toMatchObject({ title: `${'x'.repeat(79)}…`, text })
+  })
+
+  it('leaves a background session no reminder to cancel', async () => {
+    const { call, store: s } = await tools()
+    const id = (await call(GENERAL, 'followUp', reminder(T0 + HOUR, 'Deploy window opens.'))).taskId
+    const background = session({ channel: 'C0GENERAL', isDm: false, thread: 'subsession:d-1' })
+    expect(await call(background, 'stopTask', { taskId: id })).toMatchObject({ result: 'refused' })
+    expect((await s.assistantReminders.get(AGENT, id))?.status).toBe('pending')
   })
 })
 
@@ -589,8 +622,8 @@ async function bootDaemon(options: { assistantMode?: boolean } = {}) {
     channel: 'C1',
     thread: coordinate,
     deliveryThread: '1700000000.000100',
-    // What the daemon offers this agent in its own conversation, in assistant mode or not.
-    tools: assistantReminderToolsFor(d.agents.get(BOT), { thread: coordinate, integrationId: BOT_INT })
+    // The follow-up tool the daemon offers this agent, in assistant mode or not.
+    tools: followUpToolsFor(d.agents.get(BOT))
   }
   // The live turn's own post target, as the turn engine records it for shareFile.
   d.activeTurnShare.set(sessionKey('slack', 'C1', coordinate, BOT, scope), {
@@ -611,15 +644,12 @@ async function bootDaemon(options: { assistantMode?: boolean } = {}) {
     deps,
     pending,
     later: (ms: number) => (clock.offset += ms),
-    remind: async (dueAt: number) =>
-      (await executeTool(
-        ctx,
-        'remind',
-        { at: new Date(dueAt).toISOString(), message: 'Release notes are due.' },
-        deps
-      )) as {
-        id: string
-      },
+    remind: async (dueAt: number): Promise<{ id: string }> => {
+      const set = (await executeTool(ctx, 'followUp', reminder(dueAt, 'Release notes are due.'), deps)) as {
+        taskId: string
+      }
+      return { id: set.taskId }
+    },
     get: async (id: string): Promise<AssistantReminder> => await d.store.assistantReminders.get(BOT, id),
     async close() {
       await daemon.stop()
@@ -681,23 +711,15 @@ describe('the daemon delivers reminders', () => {
     }
   })
 
-  it('offers an agent outside assistant mode the tools, and posts its reminder at its time, never while paused', async () => {
+  it('offers an agent outside assistant mode the mode, and posts its reminder at its time, never while paused', async () => {
     const h = await bootDaemon({ assistantMode: false })
     try {
-      expect(h.ctx.tools).toBe(REMINDER_TOOLS)
-      expect(
-        assistantReminderToolsFor(h.d.agents.get(BOT), { thread: 'subsession:d-1', integrationId: BOT_INT })
-      ).toEqual([])
+      expect(h.ctx.tools).toEqual([FOLLOW_UP_DO_TOOL])
       await expect(
-        executeTool(
-          { ...h.ctx, thread: 'subsession:d-1' },
-          'remind',
-          { at: at(Date.now() + MINUTE), message: 'x' },
-          h.deps
-        )
+        executeTool({ ...h.ctx, thread: 'subsession:d-1' }, 'followUp', reminder(Date.now() + MINUTE, 'x'), h.deps)
       ).rejects.toThrow('background session')
       const { id } = await h.remind(Date.now() + 2 * MINUTE)
-      expect(await executeTool(h.ctx, 'listReminders', {}, h.deps)).toMatchObject({ reminders: [{ id }] })
+      expect(await h.pending()).toMatchObject([{ id }])
       await h.d.reminders.sweep()
       expect(h.conn.postMessage).not.toHaveBeenCalled()
       h.later(3 * MINUTE)
@@ -725,7 +747,7 @@ describe('the daemon delivers reminders', () => {
     try {
       const { id } = await h.remind(Date.now() + MINUTE)
       h.d.agents.get(BOT).assistantMode = { enabled: false }
-      expect(await executeTool(h.ctx, 'listReminders', {}, h.deps)).toMatchObject({ reminders: [{ id }] })
+      expect(await h.pending()).toMatchObject([{ id }])
       h.later(2 * MINUTE)
       await h.d.reminders.sweep()
       expect(h.conn.postMessage).toHaveBeenCalledTimes(1)

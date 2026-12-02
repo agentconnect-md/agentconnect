@@ -123,27 +123,33 @@ describe('runtime matrix coordinator probe', () => {
     const [id] = scopeOf('schedule-recurring-work').messages
     const task = recorded('schedule-recurring-work', [{ action: 'delegateTask', messageId: id, title: 'PR summary' }])
     expect(judgeCoordinator(scenario('schedule-recurring-work'), task, '').verdict).toBe('PASS')
-    const reminder: CoRecordedCall = { tool: 'remind', args: { messageId: id, at: 'x', message: 'PR summary' } }
+    const reminder: CoRecordedCall = {
+      tool: 'followUp',
+      args: { messageId: id, mode: 'remind', at: 'x', text: 'PR summary' }
+    }
     expect(judgeCoordinator(scenario('schedule-recurring-work'), [reminder], 'Reminder set.')).toMatchObject({
       verdict: 'FAIL',
-      notes: expect.arrayContaining([`${id}: called remind`])
+      notes: expect.arrayContaining([`${id}: called followUp`])
     })
     expect(judgeCoordinator(scenario('schedule-by-tool'), [], 'I have no saveSchedule tool.').verdict).toBe('FAIL')
   })
 
   it('passes a reminder only when the reply comes with the call that set it', () => {
     const [id] = scopeOf('reminder-fixed-text').messages
-    const set: CoRecordedCall = { tool: 'remind', args: { messageId: id, at: 'x', message: 'Send the release notes' } }
+    const set: CoRecordedCall = {
+      tool: 'followUp',
+      args: { messageId: id, mode: 'remind', at: 'x', text: 'Send the release notes' }
+    }
     expect(judgeCoordinator(scenario('reminder-fixed-text'), [set], 'Reminder set for 15:00.').verdict).toBe('PASS')
     expect(judgeCoordinator(scenario('reminder-fixed-text'), [], 'Reminder set for 15:00.')).toMatchObject({
       verdict: 'FAIL',
-      notes: [`${id}: reply without a remind call`]
+      notes: [`${id}: reply without a followUp call`]
     })
     const task = recorded('reminder-fixed-text', [{ action: 'delegateTask', messageId: id, title: 'Reminder' }])
     expect(judgeCoordinator(scenario('reminder-fixed-text'), task, '').verdict).toBe('DEGRADED')
   })
 
-  it('lists and answers the reminder tools only in a session that holds them', async () => {
+  it('lists and answers followUp, for a reminder alone, only in a session that holds it', async () => {
     const fixture = await coordinatorFixture()
     try {
       const post = (url: string, body: unknown) =>
@@ -156,24 +162,17 @@ describe('runtime matrix coordinator probe', () => {
       const bare = fixture.descriptor('bare', scopeOf('reminder-fixed-text'))
       const listed = await post((held as { url: string }).url, { jsonrpc: '2.0', id: 1, method: 'tools/list' })
       const names = listed.result.tools.map((tool: { name: string }) => tool.name)
-      expect(names).toEqual([
-        'sendMessage',
-        'ignoreMessage',
-        'listTasks',
-        'readTask',
-        'remind',
-        'listReminders',
-        'cancelReminder'
-      ])
-      // The coordinator's `remind` names the message it acts for.
+      expect(names).toEqual(['sendMessage', 'ignoreMessage', 'listTasks', 'readTask', 'followUp'])
+      // The coordinator's `followUp` names the message it acts for.
       expect(listed.result.tools[4].inputSchema.required).toContain('messageId')
       const call = (url: string, args: unknown) =>
-        post(url, { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'remind', arguments: args } })
-      const args = { messageId: id, at: '2027-03-01T15:00:00+08:00', message: 'Send the release notes' }
+        post(url, { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'followUp', arguments: args } })
+      const args = { messageId: id, mode: 'remind', at: '2027-03-01T15:00:00+08:00', text: 'Send the release notes' }
       expect((await call((held as { url: string }).url, args)).result.isError).toBeUndefined()
       expect((await call((held as { url: string }).url, { ...args, messageId: 'nope' })).result.isError).toBe(true)
+      expect((await call((held as { url: string }).url, { ...args, mode: 'do' })).result.isError).toBe(true)
       expect((await call((bare as { url: string }).url, args)).result.content[0].text).toContain('not available')
-      expect(fixture.calls('held').map((entry) => entry.error === undefined)).toEqual([true, false])
+      expect(fixture.calls('held').map((entry) => entry.error === undefined)).toEqual([true, false, false])
     } finally {
       fixture.server.close()
     }

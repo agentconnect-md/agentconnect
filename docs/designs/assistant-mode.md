@@ -1080,16 +1080,14 @@ a schedule fires / a watched object's event (§5.14) / a follow-up's nextCheck i
   nothing counts as a failure, under the backoff below.
 - **Wake on time**: a follow-up's `nextCheck` falls due on the duty holder's once-a-minute check
   sweep.
-- **Three forms of self-scheduling in a conversation**: `remind` (deliver text at a time, no model
+- **Three forms of self-scheduling in a conversation**: a reminder (deliver text at a time, no model
   turn), a follow-up that comes back once (the conversation's own turn, §5.12) and a follow-up's
-  checks. `remind` and the come-back are every agent's, in assistant mode or not; a follow-up that is
-  watched with checks stays assistant mode's:
-  - `remind({ at, message })` keeps `message` verbatim for `at`, an ISO-8601 instant with an offset,
+  checks. All three are modes of `followUp` (§5.12). The reminder and the come-back are every
+  agent's, in assistant mode or not; a follow-up that is watched with checks stays assistant mode's:
+  - `followUp` with mode `remind` keeps `text` verbatim for `at`, an ISO-8601 instant with an offset,
     in the future and at most 366 days ahead; the text is non-empty and at most 40,000 characters.
-    `listReminders` and `cancelReminder` reach only the current conversation's pending reminders.
-    Only an agent in assistant mode is told, in `remind`'s description, to take a follow-up with a
-    next check instead for something to be checked on at a time; the descriptions are otherwise
-    the same.
+    `listTasks` and `stopTask` reach only the current conversation's pending reminders. A reminder
+    has no tool of its own.
   - It lands only where the setting session's replies land, that conversation and thread; there is
     no target argument. It is refused in delegated tasks, follow-up checks and approved proposals, and in webchat, which has no
     daemon-side post path without a turn. An external place sets and receives reminders like any
@@ -1319,10 +1317,11 @@ proposals.
   - It is listed with `listTasks` and ended with `stopTask` by the session that owns it, takes no
     `messageTask`, and keeps that session from being closed or swept as idle until it has come back.
 - **A reminder.** `followUp` mode `remind` sets one: fixed text the daemon posts at `at`, up to 366 days
-  ahead, with no model turn and no confirmation (§5.9). It is the reminder the `remind` tool sets, in
-  the same ledger. `listTasks` lists the conversation's pending reminders after its tasks, and
-  `stopTask` cancels one by its id. The `remind`, `listReminders` and `cancelReminder` tools stay
-  until the mode is shown to be picked as reliably as they are.
+  ahead, with no model turn and no confirmation (§5.9). `listTasks` lists the conversation's pending
+  reminders after its tasks, and `stopTask` cancels one by its id; nothing else sets, lists or
+  cancels one. A coordinator sets one for the message it names and sees its conversation's in
+  `listTasks`, beside its two lists; it has no `stopTask`, so a request to cancel one opens a task,
+  which cancels it.
 - **Read-only (a watched one).** Every round is a check: the read profile and layers of §5.9, on
   the agent's own host, marked degraded where §5.9 says so.
 - **Woken by time.** A round starts when the follow-up's next check falls due. It ends by
@@ -1453,8 +1452,6 @@ else, and nobody but its own conversation is told of it.
   exception to the session-recreated refusal;
 - §8.7: only approved proposals lack a `taskId`;
 - the `listTasks` kinds: delegated task, follow-up, approved proposal.
-
-`remind`'s pointer for assistant-mode agents says follow-up instead of item.
 
 **As shipped.** Choices the text above leaves open:
 

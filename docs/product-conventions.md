@@ -2281,8 +2281,9 @@ agreed on, exactly as written, once, in the conversation and thread where it was
 about a minute. No model turn runs for it: the agent does not look again, rephrase it or follow it
 up. A reminder posts only there, never in another conversation or someone's DM. It can be set up to
 366 days ahead, and an agent holds at most 100 that have not posted yet. The agent lists and
-cancels only the reminders of the conversation it is in. An agent in assistant mode keeps something
-it should check on at a time as a follow-up instead (see "Assistant-mode follow-ups").
+cancels only the reminders of the conversation it is in, with the tools that list and stop its
+tasks. Something it should do or check on at a time is a follow-up of another mode instead (see
+"Assistant-mode follow-ups").
 
 While the agent is paused nothing posts; after it resumes, a reminder less than 24 hours late
 still posts and an older one is dropped. One that the platform refuses three times is dropped.

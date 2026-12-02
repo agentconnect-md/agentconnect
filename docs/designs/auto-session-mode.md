@@ -218,7 +218,7 @@ Approved proposals stay a kind of their own.
 (b) also takes what the coordinator has no tool for. A task holds every tool the agent has, so a
 change to the agent's own setup (a scheduled task, access it lacks) opens a task, and the
 coordinator never answers that it lacks a tool. Work to do on a schedule is such a request even
-where the coordinator holds `remind`, which only posts fixed words once.
+where the coordinator can set a reminder, which only posts fixed words once.
 The reply is the coordinator's response, so on Slack it carries the attribution footer a turn's
 reply does, linking the coordinator's session.
 
@@ -523,9 +523,10 @@ now and the summary's first sentence states the current status.
     carries its message id and, where the batch may read it, the task the message was handed to.
   - `postMessage` and `callAgent` run as they do in any session. `callAgent` always asks for an
     answer, which comes back as a report.
-  - The place tools are those its place's long session is offered: `followUp`, `getToKnow`, `propose`,
-    `remind`, `listReminders` and `cancelReminder`.
-  - A batch can hold several people's messages and reports, so `followUp`, `getToKnow` and `remind`,
+  - The place tools are those its place's long session is offered: `followUp`, `getToKnow` and
+    `propose`. Of `followUp`'s modes it takes `remind` and, in assistant mode, `watch`; `do` belongs to a task. Its
+    `listTasks` also names the reminders set in its conversation, and cancelling one goes to a task.
+  - A batch can hold several people's messages and reports, so `followUp` and `getToKnow`,
     which act for the person who asked, name that person's message by `messageId`. They act for its
     sender and answer in its thread; a report or an unknown id is refused.
 - A read-only runtime mode and no workspace (an empty directory). Anything that needs work becomes a

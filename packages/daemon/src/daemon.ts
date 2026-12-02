@@ -582,7 +582,6 @@ import {
   type ProposalPlace
 } from './assistant/drafts.js'
 import { AssistantReminders } from './assistant/reminders.js'
-import { assistantReminderToolsFor } from './mcp/ops/assistant-reminders.js'
 import { stopTaskToolsFor } from './mcp/ops/assistant-subsessions.js'
 import type { AssistantReminder } from './store/assistant-reminders.js'
 import type { AssistantSubsession, OpenedObject, PlacedSubsession } from './store/assistant-subsessions.js'
@@ -12869,8 +12868,6 @@ export class Daemon {
     // An offered follow-up (§5.10), where the conversation has cards; a long session that may get to know its place already has `propose`.
     if (!tools.some((tool) => tool.name === 'propose'))
       tools = [...tools, ...followUpOfferToolsFor(agent, { thread }, { cards, watch })]
-    // Its reminders (§5.9), in a platform conversation of the session's own only.
-    tools = [...tools, ...assistantReminderToolsFor(agent, { thread, integrationId })]
     // Listing and stopping its tasks (send-message-guide.md §8.7), where the session may.
     tools = [...tools, ...stopTaskToolsFor({ thread, reach, ...(at.threadedTask ? { threadedTask: true } : {}) })]
     // Capability requests (capability-requests.md §4.1, §5): any agent toward a CP that serves them; execution re-checks.
@@ -13449,7 +13446,7 @@ export class Daemon {
     // Only a conversation the daemon can wake and answer in later takes one: a webchat conversation, or a chat platform with a reply connection.
     if (ctx.platform !== 'webchat' && !(ctx.integrationId && this.connForIntegration(ctx.integrationId)))
       throw new Error(
-        'followUp: coming back at a set time is not available in this kind of conversation yet. Tell the person, and offer a reminder for fixed text instead'
+        'followUp: coming back at a set time is not available in this kind of conversation yet. Tell the person, and offer mode `remind` for fixed text instead'
       )
     const pending = await this.store.assistantWatchTasks.pendingComeBacks(ctx.agentId, key)
     if (pending.taker >= COME_BACK_SESSION_MAX)

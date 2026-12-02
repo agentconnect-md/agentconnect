@@ -16,7 +16,6 @@ import { EXTERNAL_MEMORY_TOOL_NAMES, MEMORY_TOOLS } from '../memory/tools.js'
 import { CODE_HOST_EFFECT_TOOLS } from '../codehost/effect-tools.js'
 import { RECALL_TOOL } from './recall-tool.js'
 import { FOLLOW_UP_TOOL, PROPOSE_TOOL, RECORD_CHECK_TOOL } from './ops/assistant-items.js'
-import { ASSISTANT_REMINDER_TOOLS } from './ops/assistant-reminders.js'
 import { coordinatorTools } from '../auto-session/coordinator-prompt.js'
 import { LIST_TASKS_TOOL, READ_TASK_TOOL, STOP_TASK_TOOL, UPDATE_TASK_TOOL } from './ops/assistant-subsessions.js'
 import { CAPABILITY_REQUEST_TOOLS } from './ops/capability-requests.js'
@@ -1038,7 +1037,6 @@ export const ALL_TOOL_NAMES = [
       GETTING_TO_KNOW_TOOL,
       RECORD_CHECK_TOOL,
       PROPOSE_TOOL,
-      ...ASSISTANT_REMINDER_TOOLS,
       LIST_TASKS_TOOL,
       READ_TASK_TOOL,
       STOP_TASK_TOOL,

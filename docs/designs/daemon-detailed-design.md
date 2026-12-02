@@ -1191,8 +1191,9 @@ gets `followUp` (`src/mcp/ops/assistant-items.ts`, [assistant-mode.md](assistant
 which takes a follow-up of the session's place; each call re-checks the mode, and the asker is
 the sender of the message that started the live turn. A follow-up's check is offered only read
 tools, `recordCheck` and `propose` (`checkTools` in `src/assistant/follow-up-checks.ts`), and the
-dispatcher refuses any other tool name inside it. A session of any agent with a platform
-conversation of its own also gets `remind`, `listReminders` and `cancelReminder`
+dispatcher refuses any other tool name inside it. Every other agent's conversation gets `followUp`
+too, without mode `watch`. Its mode `remind` sets a reminder for any agent with a platform
+conversation of its own, which `listTasks` lists and `stopTask` cancels
 (`src/mcp/ops/assistant-reminders.ts`, §5.9): the duty holder's once-a-minute reminder sweep
 posts a due reminder's text into that conversation, with no turn. Every session that can delegate
 a task (every one except a task itself, whether a delegated task, a follow-up's check or an

@@ -8,7 +8,7 @@ import { coordinatorSessionTools } from '../src/auto-session/coordinator-prompt.
 import type { NormalizedMessage } from '../src/messages/normalized.js'
 import type { SessionContext } from '../src/mcp/ops/context.js'
 import { executeTool } from '../src/mcp/ops.js'
-import { ASSISTANT_REMINDER_TOOLS } from '../src/mcp/ops/assistant-reminders.js'
+import { FOLLOW_UP_DO_TOOL } from '../src/mcp/ops/assistant-items.js'
 import { isCoordinatorCoordinate } from '../src/session/append-coordinate.js'
 import { checkCoordinate } from '../src/session/subsession-coordinate.js'
 import { sessionKey, transcriptChannelKey, type TranscriptRow } from '../src/store/local-store.js'
@@ -158,9 +158,9 @@ describe('assistant mode under auto (auto-session-mode.md §3.4)', () => {
       const deps = { ...live.d.mcp.deps, canRun: () => true }
       const call = (name: string, args: Record<string, unknown>) =>
         executeTool(live.ctx!, name, args, deps).catch((err: Error) => err.message)
-      results.push(await call('remind', { messageId: report, message: 'standup', at }))
-      results.push(await call('remind', { message: 'standup', at }))
-      results.push(await call('remind', { messageId: 'msg-3.1', message: 'standup', at }))
+      results.push(await call('followUp', { messageId: report, mode: 'remind', text: 'standup', at }))
+      results.push(await call('followUp', { mode: 'remind', text: 'standup', at }))
+      results.push(await call('followUp', { messageId: 'msg-3.1', mode: 'remind', text: 'standup', at }))
     })
     live.d = d
     const coordinator = await d.store.resolveAppendCoordinate('bot-a', 'C1', scope, 1, 'coordinator')
@@ -186,9 +186,9 @@ describe('assistant mode under auto (auto-session-mode.md §3.4)', () => {
       transportScope: scope,
       integrationId: 'int-bot-a',
       isDm: false,
-      tools: coordinatorSessionTools(ASSISTANT_REMINDER_TOOLS)
+      tools: coordinatorSessionTools([FOLLOW_UP_DO_TOOL])
     } as SessionContext
-    expect(live.ctx.tools.find((tool) => tool.name === 'remind')!.inputSchema).toMatchObject({
+    expect(live.ctx.tools.find((tool) => tool.name === 'followUp')!.inputSchema).toMatchObject({
       required: expect.arrayContaining(['messageId'])
     })
     vi.spyOn(d, 'gatewayForIntegration').mockReturnValue({ postMessage: vi.fn(async () => {}) })
@@ -218,6 +218,10 @@ describe('assistant mode under auto (auto-session-mode.md §3.4)', () => {
     })
     // Asked by the person whose message it named, and posted in that message's thread.
     expect(reminder).toMatchObject({ requesterId: 'U3', targetThread: '3.1' })
+    // Its listTasks names the reminder beside its two lists, and leaves cancelling it to a task.
+    const listed = (await executeTool(live.ctx!, 'listTasks', {}, { ...d.mcp.deps, canRun: () => true })) as any
+    expect(listed.reminders).toMatchObject([{ taskId: reminder!.id, kind: 'reminder', text: 'standup' }])
+    expect(listed.note).toContain('To cancel one, open a task for the request')
     await daemon.stop()
   })
 
