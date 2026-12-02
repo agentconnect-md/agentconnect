@@ -90,6 +90,8 @@ import {
   HOOK_REPORT_REASON_AGENT_HANDOVER,
   HOOK_REPORT_REASON_PROVIDER_AUTH_REQUIRED,
   HOOK_REPORT_REASON_SESSION_SOURCE_MISMATCH,
+  HOOK_TARGET_THREAD_NOT_FOUND,
+  HOOK_TARGET_THREAD_UNCONFIRMED,
   HookReport,
   CP_URL_ENV,
   RELAY_DAEMON_SUBPROTOCOL,
@@ -34411,6 +34413,25 @@ export class Daemon {
     }
   }
 
+  /** Why a named thread is not confirmed in `channel` (#3674): absent there, or unreadable now; undefined once the platform shows it. */
+  private async targetThreadMissing(
+    conn: ContractConnection,
+    channel: string,
+    thread: string
+  ): Promise<typeof HOOK_TARGET_THREAD_NOT_FOUND | typeof HOOK_TARGET_THREAD_UNCONFIRMED | undefined> {
+    if (!conn.getThreadReplies) return HOOK_TARGET_THREAD_UNCONFIRMED
+    try {
+      const replies = await conn.getThreadReplies(channel, thread, 1, { throwOnError: true })
+      return replies.length > 0 ? undefined : HOOK_TARGET_THREAD_NOT_FOUND
+    } catch (err) {
+      // shortcut: not-found is matched by text (Slack thread_not_found, HTTP 404); type the read error if a platform differs.
+      const code = (err as { data?: { error?: unknown } } | undefined)?.data?.error
+      return /not[_ ]found|\b404\b/i.test(`${String(code ?? '')} ${formatErr(err)}`)
+        ? HOOK_TARGET_THREAD_NOT_FOUND
+        : HOOK_TARGET_THREAD_UNCONFIRMED
+    }
+  }
+
   /**
    * Shared fire path for the non-message trigger sources (cron, hook — both
    * name their agent; no routing). With a target channel, `anchorText` is
@@ -34433,9 +34454,7 @@ export class Daemon {
     // A fire joins the session a person's message here would, so it keys under the same scope ingress gives that message.
     if (target?.integrationId !== undefined)
       msg.transportScope ??= this.transportScopeForIntegrationIds([target.integrationId])
-    // A fire naming a thread in its target continues that thread (#3674): it takes the thread's own
-    // coordinates BEFORE keySession, so append-mode rooms and task-held threads resolve exactly as a
-    // person's reply there would, and it posts no anchor. The gates below still apply.
+    // A fire naming a thread in its target continues it with no anchor (#3674), keyed as a person's reply there.
     const continuing = existingThread !== undefined && target?.channel !== undefined
     let continuingConn: ContractConnection | undefined
     if (continuing) {
@@ -34444,6 +34463,12 @@ export class Daemon {
       if (!continuingConn) {
         this.log.warn(`${label}: agent "${agentId}" has no live platform connection — cannot continue the named thread`)
         return { message: null, postAttempted: false, notStarted: { status: 'failed', reason: 'no_connection' } }
+      }
+      // Checked before keying, which would mint a session for whatever id the caller sent.
+      const missing = await this.targetThreadMissing(continuingConn, target.channel!, existingThread)
+      if (missing) {
+        this.log.warn(`${label}: thread ${existingThread} not confirmed in ${target.channel} (${missing})`)
+        return { message: null, postAttempted: false, notStarted: { status: 'failed', reason: missing } }
       }
       const isDmTarget =
         (
@@ -34462,8 +34487,12 @@ export class Daemon {
         ...(isDmTarget ? { isDm: true } : {}),
         ...(threadUrl ? { threadUrl } : {})
       }
-    }
-    await this.keySession(agentId, target?.integrationId, msg)
+      // `auto` routes only a person's message to the thread's task or the coordinator, so key a copy as one (#3674).
+      const asReply: NormalizedMessage = { ...msg, source: 'user' }
+      await this.keySession(agentId, target.integrationId, asReply)
+      if (asReply.sessionChannel !== undefined) msg.sessionChannel = asReply.sessionChannel
+      if (asReply.sessionThread !== undefined) msg.sessionThread = asReply.sessionThread
+    } else await this.keySession(agentId, target?.integrationId, msg)
     const key = sessionKey(msg.platform, sessionChannelOf(msg), sessionThreadOf(msg), agentId, msg.transportScope)
     // Gate BEFORE the anchor side effect. Cron scheduling remains registered while an
     // agent is paused, but a paused/draining/safety-stopping agent must publish nothing

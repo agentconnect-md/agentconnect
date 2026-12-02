@@ -1420,10 +1420,7 @@ export const RcThreadLookup = z.object({
 })
 export type RcThreadLookup = z.infer<typeof RcThreadLookup>
 
-// R→C REQ → rc/hook-run-lookup/ok — a webhook caller's read of one delivery
-// (`GET /webhooks/in/:token/deliveries/:deliveryKey`, #3674). The relay has
-// resolved the capability token to `hookId` itself; the CP answers from the
-// (hookId, deliveryKey) run row. Body-free: status and the target thread only.
+// R→C REQ → ok: `GET /webhooks/in/:token/deliveries/:deliveryKey` (#3674), answered body-free from the (hookId, deliveryKey) run row.
 export const RcHookRunLookup = z.object({
   hookId: z.string().uuid(),
   deliveryKey: z.string().min(1).max(200)

@@ -420,8 +420,7 @@ export function registerHookIngress(app: FastifyInstance, deps: HookIngressDeps)
             ? headerSubject
             : undefined
 
-        // #3674: a thread inside the hook's target channel. The caller never picks the channel, so a
-        // hook with no target has no thread to continue and refuses one rather than run it elsewhere.
+        // #3674: a thread in the hook's own target channel; a hook with no target refuses one.
         const headerThread = req.headers['x-ac-thread']
         let targetThread: string | undefined
         if (headerThread !== undefined) {
@@ -464,10 +463,7 @@ export function registerHookIngress(app: FastifyInstance, deps: HookIngressDeps)
       }
     )
 
-    // #3674: the caller's read of one delivery — its status and, once the daemon reported it, the
-    // target thread its turn ran in, so a later delivery can name that thread. Same capability URL,
-    // same uniform 404 for an unknown token, a failed signature (over the delivery key: a GET has no
-    // body) and a delivery the CP has no run for (yet). Its own rate key: polling never spends deliveries.
+    // #3674: read one delivery's status and thread; one 404 for a bad token, signature or unknown run; own rate key.
     scope.get<{ Params: { token: string; deliveryKey: string } }>(
       '/webhooks/in/:token/deliveries/:deliveryKey',
       async (req, reply) => {

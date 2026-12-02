@@ -468,6 +468,10 @@ export const HOOK_REPORT_REASON_HOOK_CHANGED = 'hook_changed' as const
 export const HOOK_REPORT_REASON_NOTICE_POSTED = 'notice_posted' as const
 /** A `notice` delivery found its thread already carried one — a thread is told once. */
 export const HOOK_REPORT_REASON_NOTICE_ALREADY_POSTED = 'notice_already_posted' as const
+/** A delivery's `targetThread` is not a thread in its target channel, so no session started (`rejected:` on the run). */
+export const HOOK_TARGET_THREAD_NOT_FOUND = 'target_thread_not_found' as const
+/** The platform could not show the named thread now (a failed or missing read), so no session started. */
+export const HOOK_TARGET_THREAD_UNCONFIRMED = 'target_thread_unconfirmed' as const
 
 /**
  * `hook/report` (D→C REQ → generic `ack`) — the dispatched turn ended; closes

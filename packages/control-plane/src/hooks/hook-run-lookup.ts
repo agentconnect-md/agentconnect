@@ -1,5 +1,4 @@
-// A webhook caller's read of one delivery (#3674): the run row's status and the target thread
-// its turn ran in, body-free. The relay has already resolved the capability token to the hook.
+// A caller's body-free read of one delivery (#3674): its run status and target thread; the relay already resolved the token.
 import type { RcHookRunLookup, RcHookRunLookupOk } from '@agentconnect.md/protocol'
 import type { HookRunRecord } from '../persistence/ports.js'
 

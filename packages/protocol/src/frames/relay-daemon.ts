@@ -142,7 +142,7 @@ export const RD_HOOK_NOTICE_V1 = 'hook-notice-v1'
 /** `hook-instructions-v1`: this daemon puts `RdMsgHook.instructions` ahead of a fenced payload; an older one would ignore them and run the payload as the instruction. */
 export const RD_HOOK_INSTRUCTIONS_V1 = 'hook-instructions-v1'
 
-/** `hook-target-thread-v1`: this daemon runs a delivery naming `RdMsgHook.targetThread` in that thread's own session without an anchor post; an older one would ignore the field and open a new anchor. */
+/** `hook-target-thread-v1`: this daemon runs `RdMsgHook.targetThread` in that thread's session; an older one would open a new anchor. */
 export const RD_HOOK_TARGET_THREAD_V1 = 'hook-target-thread-v1'
 
 /** `codehost-release-v1`: this daemon decodes a GitLab/Gitea `release` target; an older one rejects the member, so a relay never sends it one. */
@@ -1379,9 +1379,7 @@ export const RdMsgHook = z.object({
   // A generic hook's owner-authored instructions; when present the payload is fenced data. Dispatch is gated on `hook-instructions-v1`.
   instructions: HookInstructions.optional(),
   target: CronTarget.optional(), // output anchoring; absent ⇒ headless
-  // A thread inside `target.channel`, as the daemon keys it (the anchor read's `thread`; Slack: the thread ts).
-  // The turn runs in that thread's session — keyed like a person's message there — and posts no anchor.
-  // Only with a target; dispatch is gated on `hook-target-thread-v1`.
+  // A thread in `target.channel` (Slack: its ts) whose session the turn joins with no anchor; needs a target and `hook-target-thread-v1`.
   targetThread: z.string().min(1).max(200).optional(),
   // The evaluation host's copy of a routed event (code-host-decisions.md §5): recorded, then judged for `candidates`; never run itself.
   routing: RdHookRouting.optional(),

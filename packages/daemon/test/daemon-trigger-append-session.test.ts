@@ -148,6 +148,11 @@ describe('a trigger fired into an append-mode room', () => {
     const h = await boot()
     try {
       const human = await h.person('1720000000.000300')
+      // The platform shows the named thread, so the daemon's check confirms it.
+      const conn = (h.inner.gatewayForIntegration as (id: string) => object).call(h.daemon, INT)
+      vi.spyOn(conn as { getThreadReplies: () => Promise<unknown> }, 'getThreadReplies').mockResolvedValue([
+        { ts: '1720000000.000300' }
+      ])
       const { message: fire, postAttempted } = await (
         h.inner.anchorTrigger as (
           a: string,

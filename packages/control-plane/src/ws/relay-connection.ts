@@ -135,8 +135,7 @@ export interface RelayConnDeps {
    *  binding. May throw on a transient store error → the handler answers a retryable
    *  error REP without closing the shared relay link. */
   threadLookup: (m: RcThreadLookup) => Promise<RcThreadLookupOk>
-  /** Answer a relay `rc/hook-run-lookup`: a webhook caller's read of one delivery (#3674).
-   *  May throw on a transient store error → a retryable error REP. Absent ⇒ the CP does not offer it. */
+  /** Answer `rc/hook-run-lookup` (#3674); a store error throws → retryable error REP; absent ⇒ not offered. */
   hookRunLookup?: (m: RcHookRunLookup) => Promise<RcHookRunLookupOk>
   /** Apply a relay `rc/github-installation` doorbell poke (webhook-triggers
    *  decision 11). Fire-and-forget; store/GitHub errors must not close the link. */

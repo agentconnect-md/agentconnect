@@ -14,6 +14,8 @@ import {
   HOOK_REPORT_REASON_HOOK_CHANGED,
   HOOK_REPORT_REASON_NOTICE_ALREADY_POSTED,
   HOOK_REPORT_REASON_NOTICE_POSTED,
+  HOOK_TARGET_THREAD_NOT_FOUND,
+  HOOK_TARGET_THREAD_UNCONFIRMED,
   gitRepoLabel,
   normalizeGitCloneUrl,
   normalizeGithubRepoUrl,
@@ -389,9 +391,14 @@ export class GithubReviewOrchestrator {
       existingThread
     )
     const anchored = anchor.message
-    if (!anchored) return { accepted: false, reason: anchor.postAttempted ? 'anchor_side_effect' : 'dropped' }
-    // Where the turn runs, for the caller's later read: the named thread, or the anchor actually posted
-    // (a failed anchor post leaves no transcript cursor and reports nothing).
+    if (!anchored) {
+      const refused = anchor.notStarted?.reason
+      // A named thread the platform did not confirm fails the run with its own reason (#3674).
+      if (refused === HOOK_TARGET_THREAD_NOT_FOUND || refused === HOOK_TARGET_THREAD_UNCONFIRMED)
+        return { accepted: false, reason: refused }
+      return { accepted: false, reason: anchor.postAttempted ? 'anchor_side_effect' : 'dropped' }
+    }
+    // Where the turn ran, for the caller's later read: the confirmed named thread, or an anchor actually posted.
     if (msg.target?.channel !== undefined && anchored.thread && (existingThread !== undefined || anchored.transcriptTs))
       hookContext.anchor = { channel: anchored.channel, thread: anchored.thread }
     // The assembled prompt rides beside the short form: a host whose delivery was supplemented (§8) batches that, not the summary.

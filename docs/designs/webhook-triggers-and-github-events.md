@@ -206,13 +206,26 @@ belongs in the same thread.
 - **Naming a thread.** A delivery to a hook with a target may carry
   `X-AC-Thread`: a thread inside the target channel, as the daemon keys it (the
   `thread` the read below returns; on Slack, the thread `ts`). The daemon posts
-  no anchor. It takes the thread's coordinates before `keySession`, so the turn
-  runs in the session a person's message in that thread would reach, append-mode
-  rooms and task-held threads included, and the reply lands in that thread. The
-  pause, drain and safety gates and the place confirmation apply as for an
-  anchor. In every other respect the delivery stays a hook trigger: the same
-  sender, dedup by delivery key, `HookRun` reporting and session
-  classification. Without the header a delivery opens a new anchor, as before.
+  no anchor.
+  - **The thread is checked first.** Before it keys a session, the daemon reads
+    the thread from the platform (`getThreadReplies`, one message). If the
+    platform shows no such thread in the target channel, the run fails
+    `rejected:target_thread_not_found`. If the read fails for another reason,
+    or the platform has no thread read, it fails
+    `rejected:target_thread_unconfirmed`. No session starts in either case, and
+    `anchor` is reported only for a thread the daemon confirmed.
+  - **It keys like a person's reply there.** The daemon takes the thread's
+    coordinates and keys the delivery as a person's message in that thread
+    would be keyed: the thread's own session in Per thread mode, the room's
+    session in append mode, and in `auto` mode the conversation's coordinator,
+    or the task that holds the thread when that task opened elsewhere. The
+    delivery keeps its `hook` source; only the keying reads it as a reply.
+  - The pause, drain and safety gates and the place confirmation apply as for
+    an anchor. In every other respect the delivery stays a hook trigger: the
+    same sender, dedup by delivery key, `HookRun` reporting and session
+    classification. Without the header a delivery opens a new anchor, as before.
+  - A continued delivery posts only the turn's reply: nothing in the thread
+    shows the event that woke the agent.
 - **Reading a delivery back.** `GET /webhooks/in/:token/deliveries/:deliveryKey`
   answers `{ deliveryKey, status, anchor? }`. `anchor` is `{ channel, thread }`:
   the anchor post's thread, or the thread the delivery named. It appears once

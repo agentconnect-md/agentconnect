@@ -3424,7 +3424,12 @@ describe('Daemon rd/msg hook fires', () => {
     await daemon.start()
     const cp = fakeCpClient()
     ;(daemon as never as { cpClient: unknown }).cpClient = cp
-    const conn = { postMessage: vi.fn(async () => 'ts-reply'), postContext: vi.fn(async () => {}) }
+    const conn = {
+      postMessage: vi.fn(async () => 'ts-reply'),
+      postContext: vi.fn(async () => {}),
+      // The platform shows the named thread, so the daemon's check confirms it.
+      getThreadReplies: vi.fn(async () => [{ ts: '1720000000.000100' }])
+    }
     ;(daemon as any).connByIntegration.set('int-a', conn)
 
     const ack = await (daemon as any).handleRelayMsg(
