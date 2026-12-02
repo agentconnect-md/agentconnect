@@ -197,6 +197,10 @@ schedule as manual-only, while absent `autoAdopt` and `mineSkills` normalize to
 the product default (`true`); an explicit `false` is the durable opt-out.
 Auto-adopt is text-only and reversible; mined skills are still proposals that need
 explicit approval before install, so `mineSkills` only surfaces candidates.
+`autoAdopt` covers the agent's own memory store only: a dream's organization
+knowledge candidates wait for an owner's review unless the agent's
+`autoPublishKnowledge` is on
+([organization-knowledge.md](organization-knowledge.md) §16).
 
 `memory-settings.ts` (console) grows a **Background memory** section rendered
 only when the Managed provider is selected, presenting the two mechanisms as
