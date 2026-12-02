@@ -6,6 +6,7 @@
 >
 > **Related:** [integration-plugin-architecture.md](integration-plugin-architecture.md),
 > [organization-knowledge.md](organization-knowledge.md) §16,
+> [session-visibility.md](session-visibility.md) §4.6,
 > [product conventions](../product-conventions.md#reading-other-conversations)
 
 ## 1. Purpose
@@ -62,6 +63,11 @@ lets owners read every archived conversation (§4).
   with: saving a different address requires the token again, so a stored
   token is never sent to a new host. The route that saves the two fields is
   interactive-only, like every route that manages credentials.
+
+The first time the two fields are saved, the console has the owner confirm
+once what that opens (§4): an owner may have the agent read every archived
+conversation, and what a scheduled run read is seen by whoever can see its
+schedule.
 
 Telling members and outside contacts that their conversations are archived is
 the organization's obligation under WeCom's own rules. The product adds no
@@ -126,17 +132,20 @@ asker's call. For the two readers:
 - A member who reads their own archived conversation while talking to the
   agent keeps it in that conversation's session, with that conversation's
   audience.
-- An owner's scheduled run is an automation session. It is visible to every
-  member of the organization, and per-turn distillation writes to the layer of
-  the conversation it is anchored to, or to the shared layer when it has none
-  ([Session visibility](../product-conventions.md#session-visibility),
-  [Memory layers](../product-conventions.md#memory-layers)). An owner who
-  schedules a read of the whole archive therefore shows what that run reads to
-  every member who opens its session, and may carry it into shared memory.
-  That is how every schedule that reads a private conversation as its editor
-  behaves today; this design widens what such a run can reach and does not
-  change where it lands. Narrowing it is a session-visibility question for all
-  such schedules and is not settled here (§7).
+- An owner's scheduled run is an automation session, and its audience is its
+  schedule's ([session-visibility.md](session-visibility.md) §4.6): whoever
+  can see the schedule can open the run and see what it read. While the
+  schedule is set to Everyone that is every member of the organization, and
+  per-turn distillation writes to the layer of the conversation the run is
+  anchored to, or to the shared layer when it has none
+  ([Memory layers](../product-conventions.md#memory-layers)). Set to Selected,
+  the run is seen by the selected members and organization owners only, and
+  stays out of the shared layer. A schedule starts as Everyone, one an agent
+  creates with `upsertCron` included, so an owner who schedules a read of the
+  whole archive chooses on the schedule who sees what it reads. A run
+  delivered into a conversation that a provider audience binds is that
+  conversation's session instead. None of this is a rule of the archive: every
+  schedule that reads a private conversation as its editor lands the same way.
 
 **The member id mapping.** The archive names a member by their plain WeCom
 account. A bot the organization created itself names the same member by an
@@ -208,20 +217,17 @@ any scheduled run may do:
 
 ## 7. Not in this design
 
-- **The audience of a scheduled run that read the archive.** §4 says where
-  such a run's pages land today. Whether a schedule's session should be
-  narrower than the organization when it reads as its editor is for session
-  visibility to decide, for every schedule and not for archives alone.
-  Whichever audience that settles on, the change that settles it has the
-  console ask the owner to confirm it once, when the two fields are saved.
-- **Media**, and the member id mapping of §4.
+Media, and the member id mapping of §4.
 
 ## 8. Build order
 
 1. The contract client and the two read ports in the WeCom module, against a
    fake server in tests; the integration's two fields with their guard and
    binding, and the status in its health.
-2. The owner read rule and the amended convention sentence (§4). It waits on
-   §7's audience question: until that is settled, every read this version
-   allows is an owner's, and a scheduled one is open to every member.
-3. The console's settings for the two fields and the status.
+2. The owner read rule and the amended convention sentence (§4). It ships
+   after the schedule audience of
+   [session-visibility.md](session-visibility.md) §4.6 is built, so that from
+   the first read an owner can keep a scheduled one to a chosen audience.
+   Every read this version allows is an owner's.
+3. The console's settings for the two fields, the owner's one-time
+   confirmation, and the status.
