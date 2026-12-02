@@ -12713,20 +12713,43 @@ export class Daemon {
   /** Who owns a follow-up (§5.12): its place's long session in force, else the session that took it; undefined when neither is there. */
   private async followUpOwnerOf(
     agentId: string,
-    item: Pick<CheckedTask, 'origin' | 'taker'>
+    item: Pick<CheckedTask, 'origin' | 'taker'> & { comeBackAt?: number | null }
   ): Promise<{ rec: SessionRecord; opening: boolean } | undefined> {
+    if (item.comeBackAt != null) return await this.comeBackSessionOf(agentId, item)
     const long = await this.longSessionInForce(agentId, item.origin)
     if (long || !item.taker) return long
     const rec = await this.store.getSession(item.taker.key)
     return rec?.agentId === agentId ? { rec, opening: false } : undefined
   }
 
-  /** Make a place's watch rows name their owners (§5.12): every one its long session in force, else each taken one its taker. */
+  /** The session a follow-up comes back to, which owns it (§5.12): the one that took it, a task under a coordinator included; a taker that was its place's append session is the append session in force now. */
+  private async comeBackSessionOf(
+    agentId: string,
+    item: Pick<CheckedTask, 'origin' | 'taker'>
+  ): Promise<{ rec: SessionRecord; opening: boolean } | undefined> {
+    const taken = item.taker ? await this.store.getSession(item.taker.key) : undefined
+    const taker = taken?.agentId === agentId ? taken : undefined
+    if (taker && !isAppendCoordinate(taker.thread)) return { rec: taker, opening: false }
+    const long = await this.longSessionInForce(agentId, item.origin)
+    // A coordinator does no work itself, so it is never the one woken.
+    if (long && !isCoordinatorCoordinate(long.rec.thread)) return long
+    return taker ? { rec: taker, opening: false } : undefined
+  }
+
+  /** Make a place's watch rows name their owners (§5.12): a watched one its long session in force, else its taker; one that comes back, the session it comes back to. */
   private async settleFollowUpOwners(agentId: string, place: AssistantPlace): Promise<void> {
     const long = await this.longSessionInForce(agentId, place)
-    if (!long) return await this.store.assistantSubsessions.homeTakenWatchTasks(agentId, place)
-    const sessionId = await this.store.ensureOutwardSessionId(long.rec.key, agentId, this.clock.now())
-    await this.store.assistantSubsessions.adoptWatchTasks(agentId, place, { sessionId, key: long.rec.key })
+    if (!long) await this.store.assistantSubsessions.homeTakenWatchTasks(agentId, place)
+    else {
+      const sessionId = await this.store.ensureOutwardSessionId(long.rec.key, agentId, this.clock.now())
+      await this.store.assistantSubsessions.adoptWatchTasks(agentId, place, { sessionId, key: long.rec.key })
+    }
+    for (const item of await this.store.assistantWatchTasks.pendingComeBacksOf(agentId, place)) {
+      const owner = await this.comeBackSessionOf(agentId, item)
+      if (!owner || owner.rec.key === item.owner.key) continue
+      const sessionId = await this.store.ensureOutwardSessionId(owner.rec.key, agentId, this.clock.now())
+      await this.store.assistantWatchTasks.setOwner(agentId, item.taskKey, { sessionId, key: owner.rec.key })
+    }
   }
 
   /** Whether the calling session owns this follow-up (§5.12), once the place's rows name their owners. */
@@ -13486,7 +13509,7 @@ export class Daemon {
     const now = this.clock.now()
     if (now - (item.comeBackAt ?? now) > COME_BACK_LATE_MAX_MS)
       return await this.endComeBack(item, 'it was more than 24 hours late', comeBackMissedText(item, now))
-    const owner = await this.followUpOwnerOf(agentId, item)
+    const owner = await this.comeBackSessionOf(agentId, item)
     if (!owner) return await this.endComeBack(item, 'the session it was taken in is gone')
     const rec = owner.rec
     const integrationId = this.integrationIdForSessionTransport(agentId, rec.platform, rec.transportScope)

@@ -272,6 +272,27 @@ export class AssistantWatchTasks {
     return { agent: Number(row?.agent ?? 0), taker: Number(row?.taker ?? 0) }
   }
 
+  /** A place's pending come-backs, whose owners are settled one by one: each stays with the session it comes back to. */
+  async pendingComeBacksOf(agentId: string, place: AssistantPlace): Promise<WatchTaskOverview[]> {
+    const rows = (
+      await this.db.query(
+        `SELECT * FROM assistant_subsession WHERE agentId = ? AND ${WATCH_TASK} AND ${OPEN} AND comeBackAt IS NOT NULL
+           AND originPlatform = ? AND originChannel = ? AND originTransportScope = ?`,
+        [agentId, place.platform, place.channel, place.transportScope ?? '']
+      )
+    ).rows as Row[]
+    return rows.map(overviewOf)
+  }
+
+  /** Name the session that owns a watch task now. */
+  async setOwner(agentId: string, taskKey: string, owner: { sessionId: string; key: string }): Promise<void> {
+    await this.db.query(
+      `UPDATE assistant_subsession SET parentSessionId = ?, parentSessionKey = ?
+        WHERE agentId = ? AND childSessionKey = ? AND ${WATCH_TASK}`,
+      [owner.sessionId, owner.key, agentId, taskKey]
+    )
+  }
+
   /** Whether a session owns or took a pending come-back, which keeps it from being closed or swept as idle. */
   async holdsComeBack(agentId: string, sessionKey: string): Promise<boolean> {
     const row = (

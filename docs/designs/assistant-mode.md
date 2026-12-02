@@ -1299,9 +1299,10 @@ proposals.
 - **Watched, or coming back once.** `followUp` takes a `mode`. `watch` is what the rest of this
   section describes, and is assistant mode's. `do` is every agent's: the follow-up runs no check; at
   its time `at`, from 1 minute to 30 days ahead, the daemon delivers its note as one durable
-  daemon-made message into the session that owns it, which does the work in an ordinary turn, with
-  the conversation's history and the agent's normal permissions, and answers in the thread it was
-  taken in.
+  daemon-made message into the session that took it, which owns it and does the work in an ordinary
+  turn, with the conversation's history and the agent's normal permissions, and answers in the thread
+  it was taken in. Under a coordinator that session is the task that took it, never the coordinator;
+  a taker that was its place's append session is the append session in force then.
   - It is taken only in a turn a person's message started, by a conversation's own session: a
     coordinator hands the message to a task, which takes it, and a background session has no
     conversation to come back to. A session holds at most 5 pending and an agent 100.

@@ -36,7 +36,11 @@ function scaffold(): string {
         {
           id: 'int-bot-a',
           platform: 'slack',
-          core: { bindRules: [{ match: { kind: 'dm' } }, { match: { kind: 'mention' } }] },
+          // C1 is Per thread; C2 runs a coordinator.
+          core: {
+            bindRules: [{ match: { kind: 'dm' } }, { match: { kind: 'mention' } }],
+            sessionModes: [{ channel: 'C2', mode: 'auto' }]
+          },
           config: { botToken: 'xoxb', appToken: 'xapp', botUserId: 'U_FAKE_BOT' }
         }
       ],
@@ -69,14 +73,14 @@ async function boot() {
   )
   const told: string[] = []
   d.tellComeBack = vi.fn(async (_item: unknown, text: string) => void told.push(text))
-  /** A thread session of C1, as a message there under Per thread would start it. */
-  const thread = async (ts: string) => {
-    const key = sessionKey('slack', 'C1', ts, 'bot-a', scope)
+  /** A thread session, as a message there under Per thread would start it, or as a task holding that thread is. */
+  const thread = async (ts: string, channel = 'C1') => {
+    const key = sessionKey('slack', channel, ts, 'bot-a', scope)
     await d.store.upsertSession({
       key,
       agentId: 'bot-a',
       platform: 'slack',
-      channel: 'C1',
+      channel,
       thread: ts,
       transportScope: scope,
       acpSessionId: `acp-${ts}`,
@@ -85,14 +89,14 @@ async function boot() {
       lastDeliveredTs: null,
       updatedAt: 1
     })
-    return { key, sessionId: `sid-${ts}`, ts }
+    return { key, sessionId: `sid-${ts}`, ts, channel }
   }
   /** A follow-up taken in a thread session to come back at `at`. */
-  const take = async (at: { key: string; sessionId: string; ts: string }, comeBackAt: number) =>
+  const take = async (at: { key: string; sessionId: string; ts: string; channel: string }, comeBackAt: number) =>
     (
       await d.followUpChecks.take({
         agentId: 'bot-a',
-        origin: { platform: 'slack', channel: 'C1', transportScope: scope },
+        origin: { platform: 'slack', channel: at.channel, transportScope: scope },
         caller: { sessionId: at.sessionId, key: at.key },
         title: 'Rerun the backfill',
         doneWhen: 'Rerun once and post the result here',
@@ -143,6 +147,43 @@ describe('a follow-up that comes back to its conversation', () => {
 
     await h.d.sweepComeBacks()
     expect(h.sent).toHaveLength(1)
+    await h.daemon.stop()
+  })
+
+  it('comes back to the task that took it under a coordinator, never to the coordinator, and stays that task’s to list and end', async () => {
+    const h = await boot()
+    const place = { platform: 'slack', channel: 'C2', transportScope: h.scope }
+    const coordinate: string = await h.d.resolveCoordinator('bot-a', place)
+    const coordinatorKey = sessionKey('slack', 'C2', coordinate, 'bot-a', h.scope)
+    await h.d.store.upsertSession({
+      key: coordinatorKey,
+      agentId: 'bot-a',
+      platform: 'slack',
+      channel: 'C2',
+      thread: coordinate,
+      transportScope: h.scope,
+      acpSessionId: 'acp-coordinator',
+      sessionId: 'sid-coordinator',
+      state: 'idle',
+      lastDeliveredTs: null,
+      updatedAt: 1
+    })
+    // The place keeps a long session, its coordinator, which owns a watched follow-up there.
+    expect((await h.d.longSessionInForce('bot-a', place))?.rec.key).toBe(coordinatorKey)
+    const task = await h.thread('300.1', 'C2')
+    const taskKey = await h.take(task, Date.now() - 60_000)
+    const taken = await h.item(taskKey)
+    expect(taken.owner.key).toBe(task.key)
+
+    // Settling the place's owners adopts watched follow-ups only: this one stays with its task.
+    await h.d.settleFollowUpOwners('bot-a', place)
+    expect((await h.item(taskKey)).owner.key).toBe(task.key)
+    expect(await h.d.ownsFollowUp('bot-a', task.key, taken)).toBe(true)
+    expect(await h.d.ownsFollowUp('bot-a', coordinatorKey, taken)).toBe(false)
+
+    await h.d.sweepComeBacks()
+    expect(h.sent).toHaveLength(1)
+    expect(h.sent[0]).toMatchObject({ channel: 'C2', thread: '300.1', followUpWake: { taskKey } })
     await h.daemon.stop()
   })
 

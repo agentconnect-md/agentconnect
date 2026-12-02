@@ -665,7 +665,7 @@ export class AssistantSubsessionIndex {
   ): Promise<void> {
     await this.db.query(
       `UPDATE assistant_subsession SET parentSessionId = ?, parentSessionKey = ?
-        WHERE agentId = ? AND mode = 'watch' AND (parentSessionId <> ? OR parentSessionKey <> ?)
+        WHERE agentId = ? AND mode = 'watch' AND comeBackAt IS NULL AND (parentSessionId <> ? OR parentSessionKey <> ?)
           AND originPlatform = ? AND originChannel = ? AND originTransportScope = ?`,
       [
         owner.sessionId,
