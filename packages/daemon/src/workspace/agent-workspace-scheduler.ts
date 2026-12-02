@@ -1,3 +1,5 @@
+import { AsyncLocalStorage } from 'node:async_hooks'
+
 // Per-agent admission, first come first served: exclusive work runs alone, and up to `sharedLimit` sessions with their own isolation prepare side by side, one preparation per session.
 
 type Kind = 'exclusive' | 'shared'
@@ -62,6 +64,8 @@ export class AgentWorkspaceScheduler {
       this.lanes.set(agentId, lane)
     }
     const admitted = lane
+    // A queued operation starts from the settle of the one before it, so it is run in its submitter's async context instead.
+    const inSubmitterContext = AsyncLocalStorage.snapshot()
     return new Promise<T>((resolve, reject) => {
       admitted.queue.push({
         kind,
@@ -70,7 +74,7 @@ export class AgentWorkspaceScheduler {
           if (sessionKey === undefined) admitted.runningExclusive = true
           else admitted.runningSessions.add(sessionKey)
           // Started on the next microtask, as a chained tail would: callers register what they report before the work begins.
-          const run = Promise.resolve().then(operation)
+          const run = Promise.resolve().then(() => inSubmitterContext(operation))
           run.then(resolve, reject).finally(() => {
             if (sessionKey === undefined) admitted.runningExclusive = false
             else admitted.runningSessions.delete(sessionKey)

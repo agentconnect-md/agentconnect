@@ -5,8 +5,10 @@ import {
   recordStartupStep,
   startupTimingsNow,
   timeStartupStep,
+  type StartupStep,
   type StartupTimings
 } from '../src/session/startup-timings.js'
+import { AgentWorkspaceScheduler } from '../src/workspace/agent-workspace-scheduler.js'
 
 function fakeClock() {
   let at = 0
@@ -64,10 +66,23 @@ describe('startup timings', () => {
     await expect(timeStartupStep('clone', async () => 1)).resolves.toBe(1)
   })
 
+  it('lets a synchronous refusal through without a report', () => {
+    const reports: StartupTimings[] = []
+    expect(() =>
+      collectStartupTimings(
+        (timings) => reports.push(timings),
+        () => {
+          throw new Error('superseded')
+        }
+      )
+    ).toThrow('superseded')
+    expect(reports).toEqual([])
+  })
+
   it('keeps concurrent preparations apart', async () => {
-    const reports: Record<string, StartupTimings> = {}
+    const reports: Partial<Record<StartupStep, StartupTimings>> = {}
     await Promise.all(
-      ['a', 'b'].map((name) =>
+      (['clone', 'checkout'] as const).map((name) =>
         collectStartupTimings(
           (timings) => (reports[name] = timings),
           async () => {
@@ -77,7 +92,44 @@ describe('startup timings', () => {
         )
       )
     )
-    expect([...reports.a!.steps.keys()]).toEqual(['a'])
-    expect([...reports.b!.steps.keys()]).toEqual(['b'])
+    expect([...reports.clone!.steps.keys()]).toEqual(['clone'])
+    expect([...reports.checkout!.steps.keys()]).toEqual(['checkout'])
+  })
+
+  it('follows a preparation through the agent queue it waited in', async () => {
+    const scheduler = new AgentWorkspaceScheduler(4)
+    const clock = fakeClock()
+    const reports: Partial<Record<StartupStep, StartupTimings>> = {}
+    let releaseFirst!: () => void
+    const firstHeld = new Promise<void>((resolve) => (releaseFirst = resolve))
+    const prepare = (step: StartupStep, hold: Promise<void>) =>
+      collectStartupTimings(
+        (timings) => (reports[step] = timings),
+        () => {
+          const queuedAt = startupTimingsNow()!
+          return scheduler.exclusive('agent', async () => {
+            recordStartupStep('queue', startupTimingsNow()! - queuedAt)
+            await timeStartupStep(step, async () => {
+              await hold
+              clock.advance(10)
+            })
+          })
+        },
+        clock.now
+      )
+    const first = prepare('clone', firstHeld)
+    const queued = prepare('checkout', Promise.resolve())
+    await new Promise((resolve) => setImmediate(resolve))
+    clock.advance(300)
+    releaseFirst()
+    await Promise.all([first, queued])
+    expect([...reports.clone!.steps]).toEqual([
+      ['queue', 0],
+      ['clone', 310]
+    ])
+    expect([...reports.checkout!.steps]).toEqual([
+      ['queue', 310],
+      ['checkout', 10]
+    ])
   })
 })

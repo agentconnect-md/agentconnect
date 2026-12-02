@@ -1,41 +1,59 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
 
+/** The closed step vocabulary, so the names stay bounded if they later label a metric. */
+export type StartupStep =
+  | 'queue'
+  | 'channel'
+  | 'credential'
+  | 'cache-plan'
+  | 'clone'
+  | 'git-config'
+  | 'bundle-refs'
+  | 'fsck'
+  | 'submodules'
+  | 'branch'
+  | 'checkout'
+  | 'skills'
+
 export interface StartupTimings {
   totalMs: number
   /** Wall time per step name, summed over repeats and concurrent roots, in first-seen order. */
-  steps: ReadonlyMap<string, number>
+  steps: ReadonlyMap<StartupStep, number>
   ok: boolean
 }
 
 type Now = () => number
-const context = new AsyncLocalStorage<{ steps: Map<string, number>; now: Now }>()
+const context = new AsyncLocalStorage<{ steps: Map<StartupStep, number>; now: Now }>()
 
-// One collector per preparation: steps timed anywhere beneath `work` land in it, and `report` runs on success and failure alike.
-export async function collectStartupTimings<T>(
+// One collector per preparation: steps timed anywhere beneath `work` land in it; a synchronous throw from `work` passes through unreported.
+export function collectStartupTimings<T>(
   report: (timings: StartupTimings) => void,
   work: () => Promise<T>,
   now: Now = () => performance.now()
 ): Promise<T> {
-  const steps = new Map<string, number>()
+  const steps = new Map<StartupStep, number>()
   const started = now()
-  let ok = false
-  try {
-    const result = await context.run({ steps, now }, work)
-    ok = true
-    return result
-  } finally {
-    report({ totalMs: now() - started, steps, ok })
-  }
+  const settle = (ok: boolean) => report({ totalMs: now() - started, steps, ok })
+  return context.run({ steps, now }, work).then(
+    (result) => {
+      settle(true)
+      return result
+    },
+    (err: unknown) => {
+      settle(false)
+      throw err
+    }
+  )
 }
 
 /** Add a measured duration to the enclosing collector; a no-op outside one. */
-export function recordStartupStep(name: string, durationMs: number): void {
+export function recordStartupStep(name: StartupStep, durationMs: number): void {
   const store = context.getStore()
   if (store) store.steps.set(name, (store.steps.get(name) ?? 0) + durationMs)
 }
 
 /** Time one leaf step; steps must not nest, or the summary's remainder goes wrong. */
-export async function timeStartupStep<T>(name: string, work: () => Promise<T>): Promise<T> {
+export async function timeStartupStep<T>(name: StartupStep, work: () => Promise<T>): Promise<T> {
   const store = context.getStore()
   if (!store) return await work()
   const started = store.now()
