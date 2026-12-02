@@ -48,18 +48,9 @@ export interface AssistantActivityStore {
   assistantItems: Pick<AssistantItemLedger, 'byTaskKey'>
   assistantChecks: Pick<AssistantCheckLedger, 'get' | 'checks'>
   assistantDrafts: Pick<AssistantDraftLedger, 'listPending' | 'get'>
-  assistantSubsessions: Pick<
-    AssistantSubsessionIndex,
-    'list' | 'listForParent' | 'get' | 'adoptWatchTasks' | 'threadsOf'
-  >
+  assistantSubsessions: Pick<AssistantSubsessionIndex, 'list' | 'listForParent' | 'get' | 'threadsOf'>
   getSession(key: string): Promise<SessionRecord | undefined>
   getSessionByOutwardId(sessionId: string, agentId?: string): Promise<SessionRecord | undefined>
-  placeSession(
-    agentId: string,
-    platform: string,
-    channel: string,
-    transportScope?: string | null
-  ): Promise<SessionRecord | undefined>
   getDisplayNames(ids: string[]): Promise<Map<string, string>>
   sessionTextStats(scope: TranscriptSessionScope): Promise<{ count: number; lastEventTimeUs: number | null }>
 }
@@ -86,6 +77,15 @@ export interface AssistantActivityDeps {
   ): Promise<'stopped' | 'ended'>
   /** Background sub-sessions' permission requests still waiting on a human (assistant-mode.md §5.6), decided through the approval queue. */
   pendingPermissions?(agentId: string): AssistantActivityPermission[]
+  /** Make a place's follow-up rows name the sessions that own them now (assistant-mode.md §5.12). */
+  settleFollowUpOwners?(agentId: string, place: AssistantPlaceRef): Promise<void>
+}
+
+/** A place as follow-ups name it. */
+export interface AssistantPlaceRef {
+  platform: string
+  channel: string
+  transportScope: string | null
 }
 
 /** The seam the CP client dispatches `assistant/activity/*` to. */
@@ -102,8 +102,8 @@ export async function readTaskSubsessions(
   store: AssistantActivityStore,
   req: Extract<AssistantActivityReadReq, { operation: 'subsessions' }>,
   assistant: boolean,
-  /** Re-home follow-ups to the place's current session; never for an agent this daemon no longer holds. */
-  { adopt = true }: { adopt?: boolean } = {}
+  /** Make the place's follow-up rows name their owners first; never for an agent this daemon no longer holds. */
+  { settle }: { settle?: AssistantActivityDeps['settleFollowUpOwners'] } = {}
 ): Promise<Extract<AssistantActivityReadResult, { operation: 'subsessions' }>> {
   const subsessionOf = (row: AssistantSubsession) => taskOf(store, req.agentId, row)
   const delegationsOnly = !assistant
@@ -117,17 +117,14 @@ export async function readTaskSubsessions(
       followUps: true
     }
   }
-  if (assistant && adopt && req.parent.cursor === undefined) {
+  if (assistant && settle && req.parent.cursor === undefined) {
     const rec = await store.getSessionByOutwardId(req.parent.sessionId, req.agentId)
-    if (rec?.agentId === req.agentId && !isSubsessionCoordinate(rec.thread)) {
-      const place = await store.placeSession(req.agentId, rec.platform, rec.channel, rec.transportScope ?? null)
-      if (place?.key === rec.key)
-        await store.assistantSubsessions.adoptWatchTasks(
-          req.agentId,
-          { platform: rec.platform, channel: rec.channel, transportScope: rec.transportScope ?? null },
-          { sessionId: req.parent.sessionId, key: rec.key }
-        )
-    }
+    if (rec?.agentId === req.agentId && !isSubsessionCoordinate(rec.thread))
+      await settle(req.agentId, {
+        platform: rec.platform,
+        channel: rec.channel,
+        transportScope: rec.transportScope ?? null
+      })
   }
   const after = req.parent.cursor === undefined ? undefined : cursorPosition(req.parent.cursor)
   const rows = await store.assistantSubsessions.listForParent(req.agentId, req.parent.sessionId, {
@@ -193,7 +190,7 @@ export function createAssistantActivity(deps: AssistantActivityDeps): AssistantA
         case 'item':
           return { operation: 'item', item: null }
         case 'subsessions':
-          return readTaskSubsessions(store, req, assistant, { adopt: !away })
+          return readTaskSubsessions(store, req, assistant, away ? {} : { settle: deps.settleFollowUpOwners })
         case 'task': {
           const child = await store.getSessionByOutwardId(req.sessionId, req.agentId)
           const row =

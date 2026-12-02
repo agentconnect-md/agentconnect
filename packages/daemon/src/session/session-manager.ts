@@ -315,6 +315,11 @@ export class SessionManager {
       taskPagesTakeMessages?: () => boolean
       /** Whether only an Auto conversation's coordinator delegates tasks (auto-session-mode.md §5.1). */
       tasksCoordinatorOnly?: () => boolean
+      /** Make a place's follow-up rows name the sessions that own them now (assistant-mode.md §5.12). */
+      settleFollowUpOwners?: (
+        agentId: string,
+        place: { platform: string; channel: string; transportScope: string | null }
+      ) => Promise<void>
       /** A coordinator's work board for this turn, judged by its batch's senders (assistant-mode.md §5.18); rejects when it cannot be read. */
       workBoardFor?: (input: {
         agentId: string
@@ -1212,7 +1217,13 @@ export class SessionManager {
     }
     // The follow-ups this place may see ride the same points: first turn, restart, compaction, every 12th turn (§5.12); a coordinator reads its board instead.
     if ((opening || reminded) && !coordinator) {
-      const summary = await standingSummaryFor(this.deps.store.assistantWatchTasks, agent, place)
+      // Only the follow-ups this session owns show it their taskId, so the place's rows name their owners first.
+      if (agent?.assistantMode?.enabled === true)
+        await this.deps.settleFollowUpOwners?.(agent.id, place).catch(() => undefined)
+      const summary = await standingSummaryFor(this.deps.store.assistantWatchTasks, agent, {
+        ...place,
+        sessionKey: key
+      })
       const none = summary === NO_FOLLOW_UPS
       // An empty list replaces one the context may still hold: never on a fresh context, once until a list is shown again.
       if (summary && !(none && (opening || this.noFollowUpsSaid.has(key))))

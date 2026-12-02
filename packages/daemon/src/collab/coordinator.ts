@@ -161,6 +161,8 @@ export interface DaemonReport {
   place?: { platform: string; channel: string; transportScope?: string | null | undefined }
   /** Only the recorded parent hears it, never the place's current session. */
   toRecordedParent?: boolean | undefined
+  /** A follow-up's report to the owner its daemon resolved as `parentSessionId` (§5.12): only that session hears it, in `replyThread` whatever its kind. */
+  toOwner?: boolean | undefined
   /** The recorded parent, which hears it when the place has no current session. */
   parentSessionId: string
   text: string
@@ -1074,7 +1076,7 @@ export class CollabCoordinator {
     const place = report.place ?? caller
     // The place's current long session speaks (after `!new`, not the retired one), else the recorded parent.
     const existing =
-      (report.toRecordedParent
+      (report.toRecordedParent || report.toOwner
         ? undefined
         : await store.placeSession(agentId, place.platform, place.channel, place.transportScope ?? null)) ??
       (await store.getSessionByOutwardId(report.parentSessionId, agentId))
@@ -1123,7 +1125,7 @@ export class CollabCoordinator {
     // A report with no thread of its own follows a single session's latest turn; a coordinator's turns answer many threads, so there it lands at the root.
     const latestThread = isCoordinatorCoordinate(parent.thread) ? undefined : (parent.replyThread ?? undefined)
     const replyThread =
-      report.replyThread !== undefined && isAppendCoordinate(parent.thread)
+      report.replyThread !== undefined && (isAppendCoordinate(parent.thread) || report.toOwner)
         ? (report.replyThread ?? latestThread)
         : undefined
     // §9.3: a task's report into its owner is a session message; a later session of the place cannot answer the task.

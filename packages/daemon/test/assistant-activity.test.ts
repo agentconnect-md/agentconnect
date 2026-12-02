@@ -69,7 +69,13 @@ async function setup() {
     now: () => NOW,
     decideDraft,
     stopSession,
-    pendingPermissions
+    pendingPermissions,
+    // As the daemon settles them where the place's long session is in force.
+    settleFollowUpOwners: async (agentId, place) => {
+      const rec = await s.placeSession(agentId, place.platform, place.channel, place.transportScope)
+      if (rec?.sessionId)
+        await s.assistantSubsessions.adoptWatchTasks(agentId, place, { sessionId: rec.sessionId, key: rec.key })
+    }
   })
   return { s, a, b, off, agents, activity, decideDraft, stopSession, pendingPermissions }
 }

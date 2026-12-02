@@ -185,9 +185,13 @@ export interface FollowUpChecksHost {
   /** Getting-to-know tasks, which the item ledger keeps (§5.13). */
   items: Pick<AssistantItemLedger, 'create' | 'latestGettingToKnow'>
   checks: AssistantCheckLedger
-  subsessions: Pick<AssistantSubsessionIndex, 'openGettingToKnow' | 'checking' | 'adoptWatchTasks' | 'finish' | 'get'>
+  subsessions: Pick<AssistantSubsessionIndex, 'openGettingToKnow' | 'checking' | 'finish' | 'get'>
   /** The place's one long session; with `open`, else the one its first message would key (a getting-to-know task's, §5.13); undefined when it has none. */
   parentFor(agentId: string, place: AssistantPlace, opts?: { open?: boolean }): Promise<CheckParent | undefined>
+  /** The session that owns a follow-up (§5.12): its place's long session in force, else the one that took it; undefined when neither is there. */
+  followUpOwner(agentId: string, item: Pick<CheckedTask, 'origin' | 'taker'>): Promise<CheckParent | undefined>
+  /** Make the place's watch rows name the sessions that own them now. */
+  settleOwners(agentId: string, place: AssistantPlace): Promise<void>
   /** What a getting-to-know task of this follow-up names now, or why its place may no longer take one. */
   gettingToKnowFacts?(agentId: string, item: CheckedTask): Promise<GettingToKnowFacts>
   /** Whether the place is a public channel, so every internal place lists its follow-ups. */
@@ -420,7 +424,7 @@ export class FollowUpChecks {
     }
   }
 
-  /** A new follow-up of the caller's place, a watch task with its own session key, owned by the place's long session, else the caller. */
+  /** A new follow-up of the caller's place, a watch task with its own session key, owned by the place's long session in force, else the caller, its recorded taker. */
   async take(input: {
     /** Its task key, minted by the caller, as an approved proposal's follow-up form names it before taking it (§5.13). */
     taskKey?: string
@@ -439,7 +443,7 @@ export class FollowUpChecks {
     const now = this.host.now()
     const taskKey = input.taskKey ?? followUpTaskKey(agentId, origin)
     const shared = (await this.host.sharedPlace?.(agentId, origin).catch(() => false)) ?? false
-    const owner = await this.host.parentFor(agentId, origin).catch(() => undefined)
+    const owner = await this.host.followUpOwner(agentId, { origin, taker: input.caller }).catch(() => undefined)
     const task = await this.host.watchTasks.open({
       taskKey,
       agentId,
@@ -448,6 +452,7 @@ export class FollowUpChecks {
       ...(input.nextCheck !== undefined ? { nextAt: input.nextCheck } : {}),
       origin,
       owner: owner ? { sessionId: owner.sessionId, key: owner.key } : input.caller,
+      taker: input.caller,
       asker: input.asker,
       shared,
       ...(input.replyThread !== undefined ? { replyThread: input.replyThread } : {}),
@@ -785,7 +790,9 @@ export class FollowUpChecks {
     const item = await this.host.tasks.get(agentId, taskKey)
     if (!item || !followUpOpen(item) || (due && item.nextAt !== due.nextCheck)) return 'busy'
     const thread = threadOf(item)
-    const parent = await this.host.parentFor(agentId, item.origin, item.gettingToKnow ? { open: true } : undefined)
+    const parent = item.gettingToKnow
+      ? await this.host.parentFor(agentId, item.origin, { open: true })
+      : await this.host.followUpOwner(agentId, item)
     // A getting-to-know task whose place may no longer take one ends without reading (§5.13).
     const facts = item.gettingToKnow ? await this.host.gettingToKnowFacts?.(agentId, item) : undefined
     if (item.gettingToKnow && (!facts || 'refused' in facts || facts.external || !parent || !thread)) {
@@ -801,6 +808,14 @@ export class FollowUpChecks {
       this.host.log.info(`getting-to-know task ${item.taskKey}: ended without reading (${why})`)
       return 'no-place'
     }
+    if (!parent && thread) {
+      // Neither its place's long session nor the session that took it is there to report to, so it ends.
+      const why = 'the conversation it belongs to has no ongoing session, and the session that took it is gone'
+      await this.host.tasks.schedule(agentId, taskKey, { status: 'dropped', nextAt: null }, now)
+      await this.observe(agentId, taskKey, `Ended without checking: ${why}.`)
+      this.host.log.info(`follow-up ${item.taskKey}: ended without an owner`)
+      return 'no-place'
+    }
     if (!parent || !thread) {
       // No conversation to report to: a scheduled check is passed over, once.
       if (due) {
@@ -814,7 +829,7 @@ export class FollowUpChecks {
       return 'no-place'
     }
     const key = item.taskKey
-    // Its row names the place's current long session, which owns it (§5.12); a getting-to-know task's is indexed again if it went.
+    // Its row names the session that owns it (§5.12); a getting-to-know task's is indexed again if it went.
     if (item.gettingToKnow)
       await this.host.subsessions.openGettingToKnow({
         agentId,
@@ -824,7 +839,7 @@ export class FollowUpChecks {
         place: item.origin,
         now
       })
-    await this.host.subsessions.adoptWatchTasks(agentId, item.origin, { sessionId: parent.sessionId, key: parent.key })
+    await this.host.settleOwners(agentId, item.origin)
     const state = await this.host.checks.get(agentId, key)
     const pending = parseMessages(state?.pendingMessages ?? null)
     const input: CheckInput = { messages: pending, askers: mergeAskers(pending.map((m) => m.askers)) }

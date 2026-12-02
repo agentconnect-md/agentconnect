@@ -65,10 +65,12 @@ export interface AssistantSubsessionDeps extends TaskReachDeps {
     shortIds?(agentId: string): Promise<(key: string) => string>
     /** What a task opened, as the daemon saw it opened (§5.18 ④). */
     opened?(agentId: string, key: string): Promise<OpenedObject[]>
-    /** Watch tasks (assistant-mode.md §5.12, §5.18), owned by their place's current long session. */
+    /** Watch tasks (assistant-mode.md §5.12, §5.18), owned by their place's long session in force, else by the session that took them. */
     followUps?: {
-      /** Whether the calling session is its place's current long session, which then owns the place's follow-ups. */
-      own(ctx: SessionContext): Promise<boolean>
+      /** Make the calling place's watch rows name the sessions that own them now. */
+      settle(ctx: SessionContext): Promise<void>
+      /** Whether the calling session owns this follow-up. */
+      own(ctx: SessionContext, item: CheckedTask): Promise<boolean>
       /** A follow-up, or a getting-to-know task, by its `taskId`. */
       get(agentId: string, taskKey: string): Promise<CheckedTask | undefined>
       /** End it; `ended` when it already had. */
@@ -299,7 +301,7 @@ export const stopTask: ToolHandler<AssistantSubsessionDeps> = async (ctx, args, 
   }
 }
 
-/** A follow-up ends at the word of its place's current long session (assistant-mode.md §5.12); any other session is told it is unknown. */
+/** A follow-up ends at the word of the session that owns it (assistant-mode.md §5.12); any other session is told it is unknown. */
 async function stopFollowUp(
   ctx: SessionContext,
   row: AssistantSubsession,
@@ -307,7 +309,7 @@ async function stopFollowUp(
 ) {
   const followUps = port.followUps
   const item = followUps ? await followUps.get(ctx.agentId, row.childSessionKey) : undefined
-  if (!followUps || !item || !ofPlace(item, ctx) || !(await followUps.own(ctx))) return refused(NOT_OWNED)
+  if (!followUps || !item || !ofPlace(item, ctx) || !(await followUps.own(ctx, item))) return refused(NOT_OWNED)
   const id = item.taskKey
   if ((await followUps.stop(ctx, item)) === 'ended')
     return { result: 'not_running', taskId: id, note: `This follow-up has already ended. ${NOTHING}` }
@@ -500,7 +502,7 @@ function watchSummaryOf(
   return item.background.trim() ? { background: cut(item.background, TASK_SUMMARY_MAX_CHARS) } : {}
 }
 
-/** The calling session's tasks, scoped like its running-tasks reminder, and its place's follow-ups while it is the place's long session; a coordinator reads its work board. */
+/** The calling session's tasks, scoped like its running-tasks reminder, and the follow-ups it owns; a coordinator reads its work board. */
 export const listTasks: ToolHandler<AssistantSubsessionDeps> = async (ctx, args, deps) => {
   const { after } = parseArgs(LIST_TASKS_ARGS, args)
   const port = deps.assistantSubsessions
@@ -508,8 +510,9 @@ export const listTasks: ToolHandler<AssistantSubsessionDeps> = async (ctx, args,
   // A follow-up's check and an approved proposal own no task.
   if (!mayOpenTasksAt(ctx.thread)) return NO_TASKS
   const here = sessionKey(ctx.platform, ctx.channel, ctx.thread, ctx.agentId, ctx.transportScope)
-  // The place's current long session takes its follow-ups over first, so they are listed here and nowhere else.
-  const owns = (await port.followUps?.own(ctx)) ?? false
+  // The place's watch rows name their owners first, so each is listed by the session that owns it and nowhere else.
+  await port.followUps?.settle(ctx)
+  const owns = port.followUps !== undefined
   const coordinator = await port.coordinatorOf?.(ctx)
   const now = port.now?.() ?? Date.now()
   // A coordinator reads its board, which lists other places' work and its place's follow-ups before it opened a task.

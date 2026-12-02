@@ -292,6 +292,7 @@ describe('a watch task on the board and in listTasks', () => {
         coordinatorOf: async () => coordinator,
         board: async () => await workBoardView({ stores: s, agentId: AGENT, owner: coordinator, place: HERE }),
         followUps: {
+          settle: async () => {},
           own: async () => true,
           get: (agentId: string, taskKey: string) => tasks.get(agentId, taskKey),
           stop: async () => 'stopped' as const,

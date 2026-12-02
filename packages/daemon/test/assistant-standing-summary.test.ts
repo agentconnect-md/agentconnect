@@ -72,6 +72,7 @@ async function followUp(
     status?: 'waiting' | 'done'
     shared?: boolean
     now?: number
+    ownerKey?: string
   }
 ) {
   const agentId = over.agentId ?? 'bot-a'
@@ -88,7 +89,10 @@ async function followUp(
     taskKey,
     title: over.title,
     origin,
-    owner: { sessionId: 'sid-owner', key: sessionKey(origin.platform, origin.channel, 'append:1', agentId) },
+    owner: {
+      sessionId: 'sid-owner',
+      key: over.ownerKey ?? sessionKey(origin.platform, origin.channel, 'append:1', agentId)
+    },
     ...(over.nextCheck !== undefined ? { nextAt: over.nextCheck } : {}),
     ...(over.shared ? { shared: true } : {}),
     ...(over.now !== undefined ? { now: over.now } : {})
@@ -134,6 +138,11 @@ describe('the standing list of follow-ups', () => {
     // A follow-up of a DM or a private channel stays in it.
     const general = await standingSummaryFor(s.assistantWatchTasks, baseAgent(ON), GENERAL)
     expect(general).toContain(`taskId ${shared.taskKey}`)
+    // A session of the place that does not own it is not given its taskId.
+    const other = { ...GENERAL, sessionKey: sessionKey('slack', 'C0GENERAL', '200.1', 'bot-a') }
+    const notOwner = await standingSummaryFor(s.assistantWatchTasks, baseAgent(ON), other)
+    expect(notOwner).toContain('- "Renew the certificate" — this conversation')
+    expect(notOwner).not.toContain(`taskId ${shared.taskKey}`)
     expect(general).not.toContain('Ship the release notes')
     expect(general).not.toContain('A private channel’s')
     expect(await standingSummaryFor(s.assistantWatchTasks, baseAgent(ON), PRIVATE)).toContain('A private channel’s')
@@ -200,7 +209,8 @@ describe('the standing list on the reminder path', () => {
     const item = await followUp(s, {
       title: 'Ship the release notes',
       origin: { ...GENERAL, transportScope: null },
-      shared: true
+      shared: true,
+      ownerKey: sessionKey('slack', 'C0GENERAL', '100.1', 'bot-a')
     })
     return { s, manager, item, agent }
   }

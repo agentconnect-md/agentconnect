@@ -1302,9 +1302,15 @@ proposals.
   stored last observation is the handover, so recovery needs it too. Whether to reopen after a
   fixed number of checks is §9 Q6.
 - **Owned by its place.** A follow-up belongs to the place it was taken in, not to one session
-  row. Its owning session is that place's current long session: after `!new` or a rollover, the
-  new one. That session lists it with `listTasks`, gives it new instructions with `messageTask`
-  and ends it with `stopTask`. Its reports already go there (§5.7).
+  row. Its owning session is that place's long session while the place's session mode keeps one in
+  force (an append session, or the coordinator under `auto`): after `!new` or a rollover, the new
+  one. A place whose mode keeps no long session (Per thread, or a DM where each post starts its own
+  session) leaves it with the session that took it, which its row records at take time and no later
+  session takes over; a reservation an earlier mode left behind does not count. The owning session
+  lists it with `listTasks`, gives it new instructions with `messageTask` and ends it with
+  `stopTask`. Its reports go there (§5.7), in the thread it was taken in. When neither is there, the
+  long session gone and the taker's session row too, the follow-up ends at its next check and
+  records why, rather than staying open with nobody to report to.
   - This departs from delegated tasks on purpose. A delegated task is bounded by one piece of
     work, so §5.8 refuses the session after `!new`. A follow-up is a commitment that lives for
     weeks, and `!new` is routine, so a session-bound follow-up would soon be unaddressable from

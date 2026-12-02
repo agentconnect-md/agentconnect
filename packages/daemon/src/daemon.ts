@@ -3604,6 +3604,7 @@ export class Daemon {
             admitted: () => this.commands.slackThreadSessions({ channel, thread: channel }, srcIntegrationIds),
             open: (session) => this.sessionChatSurfaceOpen(session),
             assistant: (agentId) => assistantModeOn(this.agents.get(agentId)),
+            settleFollowUpOwners: (agentId, place) => this.settleFollowUpOwners(agentId, place),
             runtime: (req) => this.listBackgroundTasks(req),
             link: (sessionId) => this.sessionLink(sessionId, 'slack'),
             mask: (agentId, value) => this.maskAgentSecrets(agentId, value)
@@ -5924,10 +5925,10 @@ export class Daemon {
           const sessionId = await this.store.outwardSessionIdFor(key, ctx.agentId)
           return { key, ...(sessionId ? { sessionId } : {}) }
         },
-        // A follow-up belongs to its place's current long session (assistant-mode.md §5.12).
+        // A follow-up belongs to its place's long session in force, else to the session that took it (assistant-mode.md §5.12).
         followUps: {
-          own: async (ctx) =>
-            (await this.followUpOwner(ctx.agentId, this.sessionKeyOf(ctx), placeOfSession(ctx))) !== undefined,
+          settle: (ctx) => this.settleFollowUpOwners(ctx.agentId, placeOfSession(ctx)),
+          own: (ctx, item) => this.ownsFollowUp(ctx.agentId, this.sessionKeyOf(ctx), item),
           get: (agentId, key) => this.checkedTasks.get(agentId, key),
           stop: (ctx, item) => this.followUpChecks.stop(ctx.agentId, item, this.taskStopper(ctx)),
           reported: async (item) =>
@@ -6316,6 +6317,7 @@ export class Daemon {
       slackBotUserIdFor: (integrationId) => this.connByIntegration.get(integrationId)?.botUserId || undefined,
       taskPagesTakeMessages: () => this.cfg.features.autoSessionMode,
       tasksCoordinatorOnly: () => this.cfg.features.autoSessionMode,
+      settleFollowUpOwners: (agentId, place) => this.settleFollowUpOwners(agentId, place),
       workBoardFor: (input) =>
         this.renderedWorkBoard(
           input.agentId,
@@ -12537,10 +12539,19 @@ export class Daemon {
     gettingToKnow?: string,
     shown?: ShownInput
   ): Promise<boolean> {
+    // A follow-up's check reports to the session that owns it now (§5.12), else to the one it ran under.
+    const item = await this.store.assistantWatchTasks.get(
+      agentId,
+      sessionKey(caller.platform, caller.channel, caller.thread, agentId, caller.transportScope)
+    )
+    const owner = item ? await this.followUpOwnerOf(agentId, item) : undefined
     const report = {
       agentId,
       caller,
-      parentSessionId,
+      parentSessionId: owner
+        ? await this.store.ensureOutwardSessionId(owner.key, agentId, this.clock.now())
+        : parentSessionId,
+      ...(item ? { toOwner: true } : {}),
       text,
       reportId,
       ...(replyThread !== undefined ? { replyThread } : {}),
@@ -12604,6 +12615,11 @@ export class Daemon {
       checks: this.store.assistantChecks,
       subsessions: this.store.assistantSubsessions,
       parentFor: (agentId, place, opts) => this.checkParent(agentId, place, opts),
+      followUpOwner: async (agentId, item) => {
+        const rec = await this.followUpOwnerOf(agentId, item)
+        return rec ? await this.checkParentOf(agentId, rec, true) : undefined
+      },
+      settleOwners: (agentId, place) => this.settleFollowUpOwners(agentId, place),
       sharedPlace: async (agentId, place) =>
         (await this.memoryLayers.layerOf(this.memoryPlaceOf(agentId, place))) === 'shared',
       dispatch: (agentId, msg, integrationId, callMeta, onAdmission) =>
@@ -12632,21 +12648,56 @@ export class Daemon {
     return this.followUpCheckService
   }
 
-  /** The calling session when it is its place's current long session, which owns the place's follow-ups (§5.12); their rows then name it. */
-  private async followUpOwner(
-    agentId: string,
-    callerKey: string,
-    place: AssistantPlace
-  ): Promise<{ sessionId: string; key: string } | undefined> {
-    const rec = await this.store.placeSession(agentId, place.platform, place.channel, place.transportScope)
-    if (rec?.key !== callerKey) return undefined
-    const sessionId = await this.store.ensureOutwardSessionId(rec.key, agentId, this.clock.now())
-    const owner = { sessionId, key: rec.key }
-    await this.store.assistantSubsessions.adoptWatchTasks(agentId, place, owner)
-    return owner
+  /** A place's long session in force (§5.12): its append session or `auto` coordinator, only while the place's mode keeps one. */
+  private async longSessionInForce(agentId: string, place: AssistantPlace): Promise<SessionRecord | undefined> {
+    const coordinate = await this.store.currentAppendCoordinate(agentId, place.channel, place.transportScope)
+    if (coordinate === undefined) return undefined
+    const rec = await this.store.getSession(
+      sessionKey(place.platform, place.channel, coordinate, agentId, place.transportScope)
+    )
+    const integrationId = rec && this.integrationIdForSessionTransport(agentId, rec.platform, rec.transportScope)
+    const int = this.agents.get(agentId)?.integrations.find((candidate) => candidate.id === integrationId)
+    if (!rec || !int) return undefined
+    // The mode a message here would key by now; a reservation another mode left behind is not in force.
+    const kind = rec.conversationKind
+    const mode = this.sessionModeFor(agentId, int, {
+      channel: rec.channel,
+      isDm: kind === 'dm',
+      isGroupDm: kind === 'group_dm'
+    })
+    return mode === (isCoordinatorCoordinate(coordinate) ? 'auto' : 'append') ? rec : undefined
   }
 
-  /** `messageTask` to a follow-up (§5.12): only from its place's current long session; any other caller is told it names nothing. */
+  /** Who owns a follow-up (§5.12): its place's long session in force, else the session that took it; undefined when neither is there. */
+  private async followUpOwnerOf(
+    agentId: string,
+    item: Pick<CheckedTask, 'origin' | 'taker'>
+  ): Promise<SessionRecord | undefined> {
+    const long = await this.longSessionInForce(agentId, item.origin)
+    if (long || !item.taker) return long
+    const rec = await this.store.getSession(item.taker.key)
+    return rec?.agentId === agentId ? rec : undefined
+  }
+
+  /** Make a place's watch rows name their owners (§5.12): every one its long session in force, else each taken one its taker. */
+  private async settleFollowUpOwners(agentId: string, place: AssistantPlace): Promise<void> {
+    const long = await this.longSessionInForce(agentId, place)
+    if (!long) return await this.store.assistantSubsessions.homeTakenWatchTasks(agentId, place)
+    const sessionId = await this.store.ensureOutwardSessionId(long.key, agentId, this.clock.now())
+    await this.store.assistantSubsessions.adoptWatchTasks(agentId, place, { sessionId, key: long.key })
+  }
+
+  /** Whether the calling session owns this follow-up (§5.12), once the place's rows name their owners. */
+  private async ownsFollowUp(
+    agentId: string,
+    callerKey: string,
+    item: Pick<CheckedTask, 'origin' | 'taker'>
+  ): Promise<boolean> {
+    await this.settleFollowUpOwners(agentId, item.origin)
+    return (await this.followUpOwnerOf(agentId, item))?.key === callerKey
+  }
+
+  /** `messageTask` to a follow-up (§5.12): only from the session that owns it; any other caller is told it names nothing. */
   private async messageFollowUp(
     req: ContinueSubsessionReq,
     taskKey: string,
@@ -12668,7 +12719,7 @@ export class Daemon {
       !item ||
       !ofPlace ||
       !assistantModeOn(this.agents.get(agentId)) ||
-      !(await this.followUpOwner(agentId, callerKey, place))
+      !(await this.ownsFollowUp(agentId, callerKey, item))
     )
       return { delivered: false, targetSession: req.sessionId, reason: TASK_NOT_FOUND, message: TASK_NOT_FOUND_MESSAGE }
     // Every sender behind the owning turn counts on the check, as on any turn (§5.5).
@@ -12783,7 +12834,12 @@ export class Daemon {
   ): Promise<CheckParent | undefined> {
     const placed = await this.store.placeSession(agentId, place.platform, place.channel, place.transportScope)
     const rec = placed ?? (opts.open ? await this.openingPlaceSession(agentId, place, opts.isDm) : undefined)
-    if (!rec?.thread) return undefined
+    return rec ? await this.checkParentOf(agentId, rec, placed !== undefined) : undefined
+  }
+
+  /** A session as a check's parent: where its reports go and what they inherit; `placed` once its row exists. */
+  private async checkParentOf(agentId: string, rec: SessionRecord, placed: boolean): Promise<CheckParent | undefined> {
+    if (!rec.thread) return undefined
     const sessionId = await this.store.ensureOutwardSessionId(rec.key, agentId, this.clock.now())
     const integrationId = this.integrationIdForSessionTransport(agentId, rec.platform, rec.transportScope)
     const externalOrigin = await this.externalOriginForSession(agentId, rec.key)
@@ -34370,6 +34426,7 @@ export class Daemon {
       decideAssistantDraft: (input) => this.drafts.decideFromConsole(input),
       pendingSubsessionApprovals: (agentId) => this.permissions.pendingSubsessionApprovals(agentId),
       stopAssistantFollowUp: (agentId, item, actor) => this.followUpChecks.stop(agentId, item, actor),
+      settleFollowUpOwners: (agentId, place) => this.settleFollowUpOwners(agentId, place),
       assistantFollowUpWake: (req) => this.followUpChecks.wake(req.agentId, req),
       capabilitySettled: (req: SessionCapabilitySettled) => this.capabilities.settled(req),
       capabilityReopened: (req: CapabilityReopened) => this.capabilities.reopened(req),
