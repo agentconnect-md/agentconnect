@@ -533,7 +533,8 @@ now and the summary's first sentence states the current status.
     reminder among them, and `stopTask` ends any of them or stops one of its tasks.
   - A batch can hold several people's messages and reports, so `followUp`, `getToKnow` and
     `stopTask`, which act for the person who asked, name that person's message by `messageId`. They act for its
-    sender and answer in its thread; a report or an unknown id is refused.
+    sender and answer in its thread; a report or an unknown id is refused. So a turn that holds only
+    reports has no message to name, and the coordinator takes, starts or stops nothing in it.
 - A read-only runtime mode and no workspace (an empty directory). Anything that needs work becomes a
   task.
   - Where that mode is a plan mode, the tools that end a plan wait for an approver nobody is, so the
