@@ -10,6 +10,7 @@ import {
   scrubBundleDetail,
   type BundleFallbackReason
 } from '../source-cache/bundle-retry.js'
+import { timeStartupStep } from '../session/startup-timings.js'
 import type { SourceCacheShape } from '../source-cache/keys.js'
 import { GitExecError } from './command-git-runner.js'
 import { GitTransportError, type GitCloneOutput, type GitRunner } from './git-runner.js'
@@ -97,14 +98,14 @@ export async function cloneFromBundle(input: BundledCloneInput): Promise<Bundled
     const warning = bundleDownloadWarningOf(output.stderr)
     if (warning !== undefined) throw new BundleFallback('download-warning', warning)
     const git = input.checkout()
-    const entries = await step('inspect-failed', () => listBundleRefEntries(git))
+    const entries = await step('inspect-failed', () => timeStartupStep('bundle-refs', () => listBundleRefEntries(git)))
     const refs = entries.map((entry) => entry.ref)
     if (refs.length === 0) throw new BundleFallback('no-bundle-refs', 'no ref under refs/bundles/ after the clone')
     // The bundle's tip, captured before its refs go, is what a write-back measures the origin delta from.
     const tips = new Set(entries.map((entry) => entry.oid))
     // Both shapes: an incomplete bundle can leave a full clone exit 0 with broken history; dangling objects are not a failure.
-    await step('connectivity', () => git.raw([...CONNECTIVITY_CHECK_ARGS]))
-    await step('cleanup-failed', () => removeBundleRefs(git, refs))
+    await step('connectivity', () => timeStartupStep('fsck', () => git.raw([...CONNECTIVITY_CHECK_ARGS])))
+    await step('cleanup-failed', () => timeStartupStep('bundle-refs', () => removeBundleRefs(git, refs)))
     return tips
   })
   if (attempt.kind === 'hit') {

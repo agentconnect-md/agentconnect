@@ -39,6 +39,7 @@ import { sameSelection, type SelectedRepository } from '../decisions/repo-select
 import type { ExecutionPlane, PlaneResolver, PlaneScope } from '../execution/plane.js'
 import { makeLogger } from '../log.js'
 import { withStartupPhase } from '../session/startup-progress.js'
+import { timeStartupStep } from '../session/startup-timings.js'
 import { installSkills, type LocalSkillSource } from '../skills/install-skills.js'
 import { isCredentialedSkillSource } from '../skills/skill-ref-resolution.js'
 import type { SkillSourceFailureEntry } from '../skills/skill-source-failure.js'
@@ -2975,9 +2976,11 @@ export class WorkspaceManager {
       : undefined
     const target = review?.checkout ?? `refs/remotes/origin/${root.branch}`
     await discover?.(() =>
-      attached && !review
-        ? this.submoduleReposOf(agentId, cwd)
-        : this.submoduleReposAtRevision(agentId, root, cwd, target)
+      timeStartupStep('submodules', () =>
+        attached && !review
+          ? this.submoduleReposOf(agentId, cwd)
+          : this.submoduleReposAtRevision(agentId, root, cwd, target)
+      )
     )
     if (!attached) {
       await this.checkoutSessionBranch(agentId, root, cwd, target, request.initiatedBy)
@@ -3026,24 +3029,31 @@ export class WorkspaceManager {
     cwd: string
   ): Promise<(checkout: string) => void> {
     const agentId = agent.id
-    if (root.githubApp) await preWarmGitCred(agentId, 'clone', additionalRepositoryOf(root))
+    if (root.githubApp) {
+      await timeStartupStep('credential', () => preWarmGitCred(agentId, 'clone', additionalRepositoryOf(root)))
+    }
     // Run in the target's parent, which names the pod that owns it: a runner with no cwd is the agent pod's.
     const git = this.runnerFor(agentId, dirname(cwd)).withEnv(this.sessionCloneGitEnv(agentId, root, cwd))
     let plan: WorkspaceCachePlan = {}
     // Planning runs inside the clone phase: a credentialed plan's resolveRef round trip is part of the clone's wait.
-    const read = await withStartupPhase('clone', async () =>
-      this.cloneWithCache(agentId, (plan = await this.planBundle(agent, root, 'blobless', cwd)), cwd, (extra) =>
-        git.clone(root.cloneUrl, cwd, [
-          ...extra,
-          `--filter=${SESSION_CLONE_FILTER}`,
-          '--no-checkout',
-          '--branch',
-          root.branch,
-          '--single-branch'
-        ])
+    const read = await withStartupPhase('clone', async () => {
+      plan = await timeStartupStep('cache-plan', () => this.planBundle(agent, root, 'blobless', cwd))
+      return this.cloneWithCache(agentId, plan, cwd, (extra) =>
+        timeStartupStep('clone', () =>
+          git.clone(root.cloneUrl, cwd, [
+            ...extra,
+            `--filter=${SESSION_CLONE_FILTER}`,
+            '--no-checkout',
+            '--branch',
+            root.branch,
+            '--single-branch'
+          ])
+        )
       )
-    )
-    if (root.githubApp) await writeRepoHelperConfig(this.runnerFor(agentId, cwd), root.managed)
+    })
+    if (root.githubApp) {
+      await timeStartupStep('git-config', () => writeRepoHelperConfig(this.runnerFor(agentId, cwd), root.managed))
+    }
     return (checkout) => this.scheduleWriteBack(agentId, checkout, plan, read, root.githubApp)
   }
 
@@ -3064,16 +3074,18 @@ export class WorkspaceManager {
     target: string,
     initiatedBy?: string
   ): Promise<void> {
-    const branch = await this.drawSessionBranch(
-      this.runnerFor(agentId, cwd).withEnv(workspaceGitLocalEnv()),
-      initiatedBy
-    )
     // Three admitted subcommands rather than `checkout -b`, which the sandbox refuses by design: create the branch, point HEAD at it, then materialize the tree HEAD now names.
     const git = this.runnerFor(agentId, cwd).withEnv(this.sessionCloneGitEnv(agentId, root, cwd))
-    await git.raw(['branch', '--no-track', branch, target])
-    await git.raw(['symbolic-ref', 'HEAD', `refs/heads/${branch}`])
+    await timeStartupStep('branch', async () => {
+      const branch = await this.drawSessionBranch(
+        this.runnerFor(agentId, cwd).withEnv(workspaceGitLocalEnv()),
+        initiatedBy
+      )
+      await git.raw(['branch', '--no-track', branch, target])
+      await git.raw(['symbolic-ref', 'HEAD', `refs/heads/${branch}`])
+    })
     // The materialization is what may lazily fetch, so it runs under the clone env like the review reset below.
-    await git.raw(['reset', '--hard'])
+    await timeStartupStep('checkout', () => git.raw(['reset', '--hard']))
   }
 
   clusterWorkspaceCwd(agent: Agent, runtimeRoot: string | undefined, request?: ClusterSessionScope): string {

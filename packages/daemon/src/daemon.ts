@@ -1671,6 +1671,13 @@ import {
   awaitStartup,
   type StartupPhase
 } from './session/startup-progress.js'
+import {
+  collectStartupTimings,
+  formatStartupTimings,
+  recordStartupStep,
+  startupTimingsNow,
+  timeStartupStep
+} from './session/startup-timings.js'
 import type {
   DaemonEvaluationOptions,
   DaemonEvaluationTurnInput,
@@ -1828,6 +1835,8 @@ const ROOM_GRANT_GRACE_MS = 3_000
 const ARTIFACT_TRANSFER_TIMEOUT_MS = 480_000
 // One pod-local skill ref listing, the same bound the daemon's own ref naming has.
 const POD_SKILL_REF_TIMEOUT_MS = 10_000
+// A preparation faster than this is a warm no-op, and logging each one would bury the slow starts the line exists for.
+const WORKSPACE_TIMINGS_LOG_FLOOR_MS = 500
 /** How many answered messages the §14.3 notice latch remembers before dropping the oldest. */
 const GATED_NOTICE_LATCH_LIMIT = 10_000
 
@@ -9219,7 +9228,7 @@ export class Daemon {
       if (!request || !this.confinedSession(agent, request.sessionKey)) {
         return await this.withSandboxVolume(agentPod, async () => {
           const cwd = await this.workspaces.prepareClusterWorkspace(agent, plane.workspaceRootFor(agentPod), request)
-          await this.reconcileClusterSkills(agent, agentPod)
+          await timeStartupStep('skills', () => this.reconcileClusterSkills(agent, agentPod))
           return cwd
         })
       }
@@ -9232,7 +9241,7 @@ export class Daemon {
           { ...request, confined: true },
           (work) => this.withSandboxVolume(agentPod, work)
         )
-        await this.reconcileClusterSkills(agent, pod)
+        await timeStartupStep('skills', () => this.reconcileClusterSkills(agent, pod))
         return cwd
       })
     }
@@ -9695,7 +9704,7 @@ export class Daemon {
     const plane = this.k8sPlane
     if (!plane) return await work()
     return await plane.withSandbox(subject, async () => {
-      await plane.ensureChannel(subject)
+      await timeStartupStep('channel', () => plane.ensureChannel(subject))
       return await work()
     })
   }
@@ -9778,13 +9787,40 @@ export class Daemon {
     allowAgentDrain = false
   ): Promise<string> {
     return withStartupPhase('workspace', () =>
-      this.enqueueAgentWorkspacePreparation(
-        agent,
-        () => this.runAgentWorkspacePreparation(agent, request),
-        expectedWarmHost,
-        allowAgentDrain,
-        request?.isolation === 'session' && !this.clusterConversionDue(agent) ? request.sessionKey : undefined
+      this.withWorkspaceTimings(agent.id, request?.sessionKey, (admitted) =>
+        this.enqueueAgentWorkspacePreparation(
+          agent,
+          () => (admitted(), this.runAgentWorkspacePreparation(agent, request)),
+          expectedWarmHost,
+          allowAgentDrain,
+          request?.isolation === 'session' && !this.clusterConversionDue(agent) ? request.sessionKey : undefined
+        )
       )
+    )
+  }
+
+  // One line per preparation that took real time, naming where it went; `admitted` closes the wait behind the agent's other preparations.
+  private withWorkspaceTimings<T>(
+    agentId: string,
+    sessionKey: string | undefined,
+    work: (admitted: () => void) => Promise<T>
+  ): Promise<T> {
+    return collectStartupTimings(
+      (timings) => {
+        if (timings.totalMs < WORKSPACE_TIMINGS_LOG_FLOOR_MS) return
+        const scope = sessionKey === undefined ? '' : ` session ${sessionKey}`
+        const outcome = timings.ok ? 'prepared in' : 'preparation failed after'
+        this.log.info(
+          `workspace: agent "${agentId}"${scope} ${outcome} ${Math.round(timings.totalMs)}ms — ${formatStartupTimings(timings)}`
+        )
+      },
+      () => {
+        const queuedAt = startupTimingsNow()
+        return work(() => {
+          const now = startupTimingsNow()
+          if (queuedAt !== undefined && now !== undefined) recordStartupStep('queue', now - queuedAt)
+        })
+      }
     )
   }
 
@@ -9809,19 +9845,23 @@ export class Daemon {
     const plane = this.k8sPlane!
     const pod = sandboxSubjectFor(sessionHostKey(agent.id, sessionKey))
     return withStartupPhase('workspace', () =>
-      this.enqueueAgentWorkspacePreparation(
-        agent,
-        () =>
-          this.withSandboxVolume(pod, async () => {
-            await this.reconcileClusterSkills(agent, pod)
-            return this.workspaces.clusterWorkspaceCwd(agent, plane.workspaceRootFor(pod), {
-              sessionKey,
-              isolation: 'session'
+      this.withWorkspaceTimings(agent.id, sessionKey, (admitted) =>
+        this.enqueueAgentWorkspacePreparation(
+          agent,
+          () => (
+            admitted(),
+            this.withSandboxVolume(pod, async () => {
+              await timeStartupStep('skills', () => this.reconcileClusterSkills(agent, pod))
+              return this.workspaces.clusterWorkspaceCwd(agent, plane.workspaceRootFor(pod), {
+                sessionKey,
+                isolation: 'session'
+              })
             })
-          }),
-        undefined,
-        allowAgentDrain,
-        sessionKey
+          ),
+          undefined,
+          allowAgentDrain,
+          sessionKey
+        )
       )
     )
   }
