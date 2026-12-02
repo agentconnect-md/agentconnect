@@ -250,7 +250,14 @@ The Decision tools write a Decision's executable half only — its audience is
 access control and stays in the console — and `updateAgent` carries `decisionIds`,
 `modelSelection` and `repositorySelector`. `updateAgent` also patches the agent's plain
 environment variables key by key, merging over the live set because the REST body
-replaces `env` wholesale. No tool takes a secret value: a delegated approval would store
+replaces `env` wholesale. It carries `autoPublishKnowledge` too (proposed
+2026-12-02, [organization-knowledge.md](organization-knowledge.md) §16): the model
+turns it on only when the person asks for the agent's knowledge to be published
+without review, says in its reply that this skips the owner's review, and relays
+the route's refusal when the person is not an owner. Asked to have an agent keep
+knowledge current from something it reads, the model gives it a schedule with
+`upsertCron` whose prompt says what to read and what to keep; without the switch
+that agent's suggestions wait in Suggestions. No tool takes a secret value: a delegated approval would store
 it in the operation row, and the product never asks for one in chat, so the model opens
 `configureAgent` on its secrets section and the user types it there. The three previews store nothing, but
 each is a billed evaluator call on the organization's provider credentials, so

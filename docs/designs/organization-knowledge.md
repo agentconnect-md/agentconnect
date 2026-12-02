@@ -31,7 +31,9 @@ This design adds two centrally approved artifact kinds:
   agents.
 
 Dream remains a proposal engine. It may stage candidates but can never publish
-organization content or enable a skill.
+organization content or enable a skill itself. An agent may also suggest
+knowledge in a turn, and an owner may let one agent's knowledge suggestions be
+accepted without review (§16); skills are always reviewed.
 
 ## 2. Product contract
 
@@ -83,19 +85,27 @@ Authorization is intentionally simple:
   metadata;
 - owners alone may create, edit, accept, reject, archive, or restore an
   organization artifact, and alone set which agents read an entry (§15.1);
+  the one acceptance with no owner at the moment is a knowledge suggestion of
+  an agent an owner switched to automatic publication (§16);
 - agents have a read-only knowledge discovery tool, which returns only the
-  entries the calling agent may read; there is no agent publish tool. The one
-  exception is the organization record (§15.2): its three entries are written
-  directly by the organization's assistant-mode agents through their memory
-  tools, under rules the daemon enforces, and by nothing else.
+  entries the calling agent may read, and a tool that suggests an entry or a
+  new revision of one (§16). A suggestion is published only by an owner's
+  acceptance or under §16's switch. The organization record (§15.2) stays
+  apart: its three entries are written directly by the organization's
+  assistant-mode agents through their memory tools, under rules the daemon
+  enforces, and by nothing else.
 
 ## 3. Core invariants
 
 1. **Pending bodies stay at their source daemon.** PostgreSQL stores the bounded
    suggestion index and terminal review state, not the unapproved body. If the
    source daemon is offline, metadata remains visible but content and acceptance
-   report a clear unavailable state.
-2. **Approved artifacts are central product content.** Knowledge Markdown and
+   report a clear unavailable state. The Control Plane reads a body to show it
+   to an owner or to accept it; under §16 an acceptance has no person behind
+   it, and reads the body the same way.
+2. **Accepted artifacts are central product content.** An artifact is accepted
+   by an owner or, for one agent's knowledge, under the switch of §16.
+   Knowledge Markdown and
    bounded `.skill` ZIP revisions are stored in PostgreSQL. This is an explicit
    exception to the historical metadata-only rule; message, transcript, and
    agent-memory bodies remain daemon-local.
@@ -742,3 +752,158 @@ body limit.
 Existing entries default to `all`. Copies of the three files in assistant-mode
 agents' memory are not moved into the record: nothing of the record was
 released.
+
+## 16. Knowledge an agent writes, and automatic publication
+
+> **Status:** Proposed (2026-12-02).
+
+An agent that learns something worth sharing has nowhere to put it. Memory is
+its own, and knowledge enters only through an owner or a Dream candidate, which
+rests on the agent's own sessions. An agent that reads a channel, a code host
+or any other source on a schedule and should keep the organization's knowledge
+current from it cannot. This section adds the two missing pieces: a tool by
+which an agent suggests knowledge in a turn, and a switch by which an owner
+lets one agent's suggestions be published without review.
+
+### 16.1 `suggestKnowledge`
+
+It takes a title, Markdown content, an optional summary and tags and, to
+revise an entry, the `id` and `revision` `findKnowledge` returned for it. It
+suggests ordinary entries only, never a skill and never a record entry
+(§15.2).
+
+**Which turns may suggest.** A published entry is found by the agent from
+every conversation, so a suggestion is held to the rule for a write to the
+shared memory layer
+([Memory layers](../product-conventions.md#memory-layers)), with one
+difference, the scheduled run. Who started a turn is read as
+[Reading other conversations](../product-conventions.md#reading-other-conversations)
+reads who is asking.
+
+| Turn                                                                                                                       | May suggest                                                                                             |
+| -------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
+| In a public channel confirmed to hold only the organization's members                                                      | Yes                                                                                                     |
+| In a 1:1 DM, a webchat or console conversation, a private channel, a group DM, or a group the platform cannot confirm      | Only on a turn a person started: sharing it is that person's choice, as "remember this for everyone" is |
+| In a conversation with people from outside                                                                                 | Never, whoever started the turn, so that a guest cannot add to what the agent finds everywhere          |
+| A scheduled run that reads as a person                                                                                     | Yes, unless it is anchored to a conversation with people from outside                                   |
+| A run with no person behind it: a schedule that records none, a hook's run, a task's report round, another agent's message | No                                                                                                      |
+| A follow-up's check                                                                                                        | No: a check is offered read tools only                                                                  |
+
+The scheduled run is a deliberate reversal. "Memory layers" refuses a schedule
+a write to the shared layer and has the agent ask the person instead, because
+that write takes effect at once. A suggestion waits for an owner unless an
+owner has switched review off for this agent (§16.2), and an agent keeping
+knowledge current from what it reads on a schedule is what this section is
+for. The run counts as the person who last edited the schedule.
+
+The rule is no stricter than the shared layer's about who the person is. In a
+group the platform cannot confirm, a write to the shared layer does not need
+its sender identified as a member, and neither does a suggestion, which
+reaches fewer conversations than that write: an owner reviews it, or under the
+switch it is found on demand, among agents by this one alone until an owner
+widens it. Members read a published entry in the Library either way (§16.2).
+
+Whether a suggestion is published automatically has no second rule: under the
+switch, every suggestion a turn may make is published. A refused call says
+why, and the agent may keep the note in the conversation's own memory layer.
+
+What is staged is the text of the suggestion, never the conversation it came
+from. The tool's description tells the model to suggest from a private
+conversation only what its person asked to share. The product checks who
+started the turn and not what they asked for, so that is an instruction to
+the model and no guarantee: on a person's own turn in a DM the model can call
+the tool unasked, and its text then reaches an owner in Suggestions, or the
+Library under the switch.
+
+The change that builds this amends the conventions' "no agent publishes one"
+([Organization record](../product-conventions.md#organization-record)): an
+agent suggests, and under §16.2 its suggestions are published.
+
+A call makes a suggestion like a Dream candidate's (§7): the body is staged on
+the daemon, the row is indexed through the same sync with the calling session
+as its source session, and it appears in Suggestions for an owner to accept or
+reject. Its identity is `(sourceAgentId, sessionId, candidateId)`, the session
+standing where a Dream candidate has its dream. The tool answers at once,
+saying whether the suggestion waits for an owner's review or will be published
+without one (§16.2); it does not wait for either.
+
+An agent holds at most 50 pending suggestions of its own writing. Past that the
+tool is refused and says so, so a looping agent cannot bury the queue.
+
+### 16.2 The switch
+
+`autoPublishKnowledge` on the agent, off by default. It covers every knowledge
+suggestion of that agent, written in a turn or proposed by its Dream, and never
+a skill.
+
+Only an owner may turn it on. Both agent routes, create and update, compare
+the value the save would leave with the stored one (off for a new agent), and
+refuse a change from off to on by anyone else with 403, saying an owner must do
+it. The update makes that comparison against the row it writes, so an editor's
+stale save cannot restore a switch an owner has just turned off. An editor may
+save an agent whose switch is already on, and may turn it off.
+
+The switch trusts the agent's editors. While it is on, someone who may edit
+the agent can change its instructions, tools and schedules, and with them what
+it publishes; an edit does not turn the switch off. That is accepted: an owner
+who would not trust the editors with it leaves it off.
+
+Turning it on is the owner accepting, for this agent, what review exists to
+stop: text a model wrote, from whatever the agent read, reaching its later
+sessions as knowledge with nobody having read it. Turning it on asks the owner
+to confirm once, and the confirmation says so and says who reads the result:
+this agent alone through its knowledge tool, and every member of the
+organization in the Library, at once.
+
+### 16.3 Acceptance without a reviewer
+
+A §7.2 sync replays the daemon's whole inventory, so "new in this sync" cannot
+decide what is published. The decision is made once, when a suggestion's row
+is first inserted: if its source agent's switch is on at that moment, the row
+is marked for automatic publication. A row inserted while the switch was off is
+never marked, so turning the switch on does not publish the backlog an owner
+was reviewing.
+
+After answering a sync, the Control Plane takes each pending marked row of that
+inventory — a retry of one it could not finish earlier included — and accepts
+it through §7.3 steps 3–5 without the owner's HTTP read. It computes the row's
+snapshot itself (the token is a digest of the indexed fields), reads the body
+from the source daemon, validates identity, digest, limits and metadata, and
+commits in the existing transaction, which rechecks `pending`, the snapshot
+and the target fence, and for this path also that the agent's switch is still
+on. A body that cannot be read or does not validate, a snapshot that moved, or
+a switch turned off meanwhile leaves the row pending: the first two for the
+next sync, the last for an owner. Nothing is rejected automatically.
+
+Automatic acceptance takes at most 50 of an agent's suggestions in any 24
+hours. Past that its suggestions stay pending for an owner and count toward
+§16.1's cap, so a looping agent can fill neither the queue nor the Library.
+
+The mark is how an automatic acceptance is told from a reviewed one, on the
+suggestion and, through its source ids, on the revision it produced. A missing
+reviewer is not: a reviewed acceptance can lack one too.
+
+- A **create** becomes an entry with `visibility: selected` and
+  `readers: [agent]` (§15.1), set in the insert itself since the column
+  defaults to `all`. That limits which agents retrieve it; every member of the
+  organization reads its content and revisions in the Library (§2). An owner
+  widens it if other agents should have it.
+- An **update** is accepted only when, in the committing transaction, its
+  target is an ordinary entry that this agent published automatically and that
+  no person has revised since (every revision of it carries this agent's
+  mark). Automatic publication therefore never overwrites text a person wrote
+  or approved, and never touches another agent's entry or one hidden from this
+  agent. The entry keeps its visibility: an owner who widens an automatically
+  published entry has let it be maintained automatically for every agent it
+  now reaches, and the visibility control says so. An update that names any
+  other target stays pending for an owner.
+- A **stale update** (the target moved, §7.3) stays pending for an owner.
+
+### 16.4 What the owner sees
+
+Suggestions lists an agent-written suggestion like a Dream candidate, with the
+session it came from. Library and the entry page show an automatically
+published revision as such, with its agent, and the revision list keeps every
+one. Undoing one is the existing editing path: an owner publishes the earlier
+text as a new revision, which also returns the entry's later updates to
+review, or archives the entry.

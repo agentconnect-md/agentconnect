@@ -4,7 +4,7 @@
 > `editors` audience, Slack and
 > Feishu/Lark conversation audiences, GitHub repository audiences, and their Console
 > settings/profile-linking surfaces. Share-by-link and additional providers remain
-> future work.
+> future work. The schedule audience of §4.6 is designed and not yet built.
 >
 > **Scope:** protocol + control-plane + daemon + web. Console authorization is
 > enforced on CP/BFF read paths. The daemon reports immutable source metadata,
@@ -57,6 +57,8 @@ This design gives every session its own visibility:
   a session a person outside the organization opens by mail
   ([email-integration.md §5.3](email-integration.md#53-visibility)); no one
   sets or clears it through §4.3.
+- **A schedule's audience** — designed in §4.6 and not yet built: the session of
+  a schedule's run is seen by whoever can see that schedule, in place of `org`.
 - **Share-by-link ("public")** — future work; a session with an active share
   link is readable by anyone holding the link. Deliberately **not** a member of
   the visibility enum; see §8.
@@ -403,6 +405,8 @@ Notes:
 - A cron or daemon-owned continuation delivered into an attributable Slack
   conversation is provider-bound at creation just like a human-started thread.
   Automation without a trusted external destination remains `org` with no owner.
+  §4.6 gives a schedule's run its schedule's audience there instead; it is
+  designed and not yet built.
 - **Agent-to-agent children inherit.** A delegation from a private DM or
   Playground session copies the delegated prompt into the child transcript;
   classifying children `org` would expose that to every viewer of the target
@@ -559,6 +563,119 @@ first — D's `FOR SHARE` waits and D then reads P as `private` — or D's
 insert commits first, and the cascade's post-lock re-scan of P's children
 sees D and updates it. The integration test plan (§9) exercises both commit
 orders, including the depth-2 grandchild interleaving.
+
+### 4.6 A schedule's run takes the schedule's audience
+
+> **Status:** designed (2026-12-02), not built.
+
+A schedule carries Team visibility of its own, set by whoever creates or edits
+it ([resource-visibility.md §2](resource-visibility.md)), and its run history
+follows that setting. The session a run opens does not: §4.2 makes it `org`
+with no owner. A schedule set to Selected is therefore hidden, with its run
+history, from everyone but its selected members and organization owners, while
+its prompt and everything a run read and did stay open to every member in the
+run's session. And because the session records no owner, no one can narrow it
+(§4.3).
+
+**Rule.** Where §4.2 classifies a schedule's run as automation without a
+trusted external destination (a headless run, or one anchored to a
+conversation no provider audience binds), the session takes the audience of
+its schedule: whoever can see the schedule can see the session. That is
+`canView` on the schedule, the decision its own page and its run history use
+([resource-visibility.md](resource-visibility.md), "Authoritative
+predicates"): every member while the schedule is set to Everyone, and its
+selected members and organization owners while it is set to Selected. One
+setting then covers a schedule, its run history and its runs.
+
+Three things stay as they are. A run delivered into a provider-bound
+conversation is that conversation's session and keeps that conversation's
+audience (§4.2), whatever its schedule's setting. A hook and a dream carry no
+audience of their own, so their sessions stay `org`. And a run still reads as
+the console user who last edited its schedule
+([product conventions](../product-conventions.md#reading-other-conversations)):
+this rule decides who sees a run, not what the run may read.
+
+**Stored.** `SessionVisibility` gains `schedule`, and `SessionMeta` gains a
+nullable `cronId` that names the schedule of a `schedule` row. Ingest reads the
+id from the run's `cron:<id>` trigger, which the daemon already reports, so
+the protocol does not change, and records it only when it names a schedule of
+the reporting agent in the same organization. `ownerIdentity` stays `null`.
+The audience is never copied onto the row: it is read from the schedule when
+someone reads the session, as an `editors` session reads its Agent's grants.
+Selecting or removing a member, or switching the schedule between Everyone and
+Selected, therefore applies to the runs that already happened as well as to
+the next one. Widening a schedule opens its earlier runs too, which is the
+decision of someone who could already read them.
+
+**When the schedule goes.** A live audience cannot outlast its schedule, so
+deleting one settles its sessions in the same transaction. Those of a schedule
+set to Everyone become `org`, which is what they were before this rule. Those
+of a schedule set to Selected keep the tier with no schedule left to read, and
+are seen by organization owners only: a session has no member list of its own
+to keep the selection in (§3). A one-time schedule is removed after its run,
+and its session settles the same way then. Ingest fails closed in the same
+manner: a run whose trigger names no schedule of the reporting agent is
+classified `schedule` with no `cronId`, for organization owners only and never
+`org`.
+
+**Predicate.** `canViewSession` (§5) gains one arm for a direct session: a
+`schedule` row passes for an organization owner, and for anyone else when
+`viewableCronIds` holds its `cronId`. `viewableCronIds` holds the schedules
+the caller passes `canView` on, resolved as `editableAgentIds` is: by the BFF
+access resolver on every call, outside its provider snapshot cache, from the
+schedules of the `schedule` rows being judged, and per event on the SSE path.
+The list SQL adds one arm with one `EXISTS` on the row's schedule
+(`visibility = 'org' OR :userId = ANY(sharedWith)`), and none for an owner.
+The viewer role passes as any other member does, as it passes `canView`.
+
+**No re-classification, and children.** The §4.3 endpoint refuses a `schedule`
+session and never sets the tier: its audience changes on the schedule, by
+whoever may edit the schedule. A delegation child of a `schedule` session
+inherits the tier and the `cronId` (§4.5), so it follows the same schedule and
+a later change there reaches it with no cascade.
+
+**Shared memory.** A `schedule` session is kept out of the shared layer while
+its schedule is set to Selected, and once it has none: its audience is then
+narrower than the Agent's viewers, who all read that layer (§5.1). The CP
+sends that state on the existing `session/visibility` frame, as `private` with
+`sharedMemoryExcluded` then and as `org` otherwise, so a daemon needs no new
+vocabulary, and a run whose layer would be the shared one writes nothing while
+excluded. A daemon cannot tell a schedule's setting itself, so a schedule's run
+starts excluded there and capture opens only once the CP confirms `org`, as
+for an A2A child. Switching a schedule between Everyone and Selected is a
+visibility change of its sessions for this gate: the same transaction bumps
+`visibilityRev` on every row that names it, and the new state is pushed as
+§5.1 describes. The read gates apply at commit and capture stops at daemon
+acknowledgement; what earlier runs already distilled into the shared layer is
+not scrubbed. Deleting a schedule changes no gate: its sessions keep the state
+they had.
+
+**Artifacts.** [artifacts.md §6.1](artifacts.md#61-at-creation) copies an
+audience at creation, and a live one cannot be copied. An artifact published
+from a `schedule` session keeps §6.1's rows while its schedule is set to
+Everyone, and is seen by its owner only, as a headless trigger's is, while it
+is set to Selected.
+
+**Console.** A `schedule` session shows a lock in the list, the header and the
+share dialog, and offers no change: labelled "People who can see this
+schedule" while its schedule is set to Selected, and "Organization owners"
+once it has none. While its schedule is set to Everyone it shows what an `org`
+session shows.
+
+**Earlier rows.** The rule applies to sessions classified from then on. A run
+classified before it keeps `org`; nothing is backfilled.
+
+**Conventions and tests.** The change that builds this amends
+[Session visibility](../product-conventions.md#session-visibility): a
+schedule's run leaves the automation sessions that default to `org`, and this
+audience is named beside "people who can edit this agent". It adds to §9 the
+`canViewSession` truth table against `canView` on the schedule for every role;
+the list SQL arm agreeing with the single read; a member selected and removed
+and a schedule switched each way, reaching earlier runs and their children; a
+schedule deleted while set each way, a one-time schedule's run included, and a
+trigger that names no schedule; the memory gate from a run's first turn and
+across those switches; refusal of §4.3 changes; and a provider-bound run, a
+hook's session and a dream's left as they are.
 
 ## 5. Enforcement points (control-plane)
 
