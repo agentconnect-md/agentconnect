@@ -849,9 +849,10 @@ who would not trust the editors with it leaves it off.
 
 Turning it on is the owner accepting, for this agent, what review exists to
 stop: text a model wrote, from whatever the agent read, reaching its later
-sessions as knowledge with nobody having read it. The console says so beside
-the switch, and says who reads the result: this agent alone through its
-knowledge tool, and every member of the organization in the Library, at once.
+sessions as knowledge with nobody having read it. Turning it on asks the owner
+to confirm once, and the confirmation says so and says who reads the result:
+this agent alone through its knowledge tool, and every member of the
+organization in the Library, at once.
 
 ### 16.3 Acceptance without a reviewer
 

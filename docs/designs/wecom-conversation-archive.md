@@ -218,5 +218,7 @@ any scheduled run may do:
 1. The contract client and the two read ports in the WeCom module, against a
    fake server in tests; the integration's two fields with their guard and
    binding, and the status in its health.
-2. The owner read rule and the amended convention sentence (§4).
+2. The owner read rule and the amended convention sentence (§4). It waits on
+   §7's audience question: until that is settled, every read this version
+   allows is an owner's, and a scheduled one is open to every member.
 3. The console's settings for the two fields and the status.
