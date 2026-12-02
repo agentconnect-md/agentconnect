@@ -35,7 +35,7 @@ export function comeBackText(item: ComeBack, now: number): string {
   ].join('\n')
 }
 
-/** What the conversation's own record shows for that message, in place of the instructions the model reads. */
+/** The message's plain text, shown where a console does not word the line itself from the title it is given. */
 export function comeBackShownText(item: Pick<ComeBack, 'title'>): string {
   return `It is time to come back to this: ${item.title}`
 }

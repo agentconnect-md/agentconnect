@@ -248,6 +248,7 @@
       },
       "nextCheck": "下次检查：{time}",
       "comesBack": "回来处理：{time}",
+      "cameBack": "到时间了，回来处理：{title}",
       "posts": "发送时间：{time}",
       "showChecks": "显示检查记录",
       "hideChecks": "隐藏检查记录",

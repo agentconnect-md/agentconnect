@@ -123,6 +123,12 @@ export const TaskLinkFacts = z.object({
 })
 export type TaskLinkFacts = z.infer<typeof TaskLinkFacts>
 
+/** On the daemon's note that a follow-up comes back (assistant-mode.md §5.12): what it names, so the console words that line itself. */
+export const FollowUpWakeFacts = z.object({
+  title: z.string().max(300)
+})
+export type FollowUpWakeFacts = z.infer<typeof FollowUpWakeFacts>
+
 // JSON in SessionMessage.body: the model's prompt when it differs from text, plus facts the console renders.
 export const UserTurnBody = z.object({
   prompt: z.string().optional(),
@@ -134,6 +140,8 @@ export const UserTurnBody = z.object({
   /** On a coordinator's own post: the task it links to. */
   taskLink: TaskLinkFacts.optional(),
   /** On a coordinator's own post in a thread: a message of that thread, not output of the turn that posted it (webchat-threads.md §6). */
-  threadPost: z.literal(true).optional()
+  threadPost: z.literal(true).optional(),
+  /** On the note that wakes a session for a follow-up that comes back: the follow-up it names. */
+  followUpWake: FollowUpWakeFacts.optional()
 })
 export type UserTurnBody = z.infer<typeof UserTurnBody>

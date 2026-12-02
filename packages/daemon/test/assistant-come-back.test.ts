@@ -147,7 +147,8 @@ describe('a follow-up that comes back to its conversation', () => {
       thread: '100.1',
       followUpWake: { taskKey }
     })
-    // The model reads the whole note; the conversation's record shows one line of it, never the instructions.
+    // The model reads the whole note; a webchat shows one line in its place, which the console words from the title it is given.
+    expect(h.sent[0]!.turnBody?.followUpWake).toEqual({ title: 'Rerun the backfill' })
     expect(h.sent[0]!.turnBody?.prompt).toContain('Title: Rerun the backfill')
     expect(h.sent[0]!.turnBody?.prompt).toContain('Background: Alice asked; job orders_backfill.')
     expect(h.sent[0]!.text).toBe('It is time to come back to this: Rerun the backfill')

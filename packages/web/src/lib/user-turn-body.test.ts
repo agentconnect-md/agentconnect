@@ -29,6 +29,14 @@ describe('parseUserTurnBody', () => {
     expect(parseUserTurnBody(JSON.stringify({ sessionMessage: { ...sessionMessage, kind: 'gossip' } }))).toBeUndefined()
   })
 
+  it('keeps what a come-back note names, and never its prompt', () => {
+    const followUpWake = { title: 'Rerun the backfill' }
+    expect(parseUserTurnBody(JSON.stringify({ prompt: '[follow-up] You promised…', followUpWake }))).toEqual({
+      followUpWake
+    })
+    expect(parseUserTurnBody(JSON.stringify({ followUpWake: { title: 7 } }))).toBeUndefined()
+  })
+
   it('fails closed on anything that is not a turn body', () => {
     expect(parseUserTurnBody(undefined)).toBeUndefined()
     expect(parseUserTurnBody('')).toBeUndefined()

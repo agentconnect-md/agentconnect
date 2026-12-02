@@ -2,6 +2,7 @@
 
 import { Fragment, type CSSProperties, type ReactNode } from 'react'
 import Link from 'next/link'
+import { useTranslations } from 'next-intl'
 import { speaker, type Agent, type ElicitAnswerValue, type FillCardAnswer } from '@/lib/data'
 import { agentToneColor } from '@/lib/agent-tone'
 import { AGENT_BUBBLE, AGENT_PROSE, DELIVERED_BUBBLE, SELF_BUBBLE } from '@/components/console/transcript-bubbles'
@@ -125,6 +126,7 @@ export function UserTurnView({
   onShare?: (() => void) | undefined
 }) {
   const { orgPath } = useOrgs()
+  const tf = useTranslations('Common.followUp')
   // Only a message known to be the reader's own sits on the right, as a chat app draws it; everyone else's is on the left.
   const mine = turn.self === true
   const avatar = (
@@ -179,7 +181,15 @@ export function UserTurnView({
               {turn.body?.sessionMessage && <SessionMessageCaption facts={turn.body.sessionMessage} />}
               {turn.body ? (
                 <UserTurnDetails body={turn.body} platform={turn.platform}>
-                  {turn.text ? <MessageText text={turn.text} platform={turn.platform} /> : null}
+                  {turn.body.followUpWake ? (
+                    // The daemon's note that a follow-up comes back: worded here, in the reader's language, from what it names.
+                    <MessageText
+                      text={tf('cameBack', { title: turn.body.followUpWake.title })}
+                      platform={turn.platform}
+                    />
+                  ) : turn.text ? (
+                    <MessageText text={turn.text} platform={turn.platform} />
+                  ) : null}
                 </UserTurnDetails>
               ) : (
                 turn.text && <MessageText text={turn.text} platform={turn.platform} />

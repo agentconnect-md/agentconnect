@@ -13636,9 +13636,9 @@ export class Daemon {
       ...sessionWakeFields(rec, { replyChannel: item.origin.channel, replyThread: item.replyThread }),
       ...(rec.transportScope ? { transportScope: rec.transportScope } : {}),
       sender: { id: 'follow-up', name: 'AgentConnect', isBot: true },
-      // The model reads the whole note; the conversation's record, which a webchat shows, keeps one line of it.
+      // The model reads the whole note; a webchat shows one line in its place, worded by the console from the title, with `text` as the fallback.
       text: comeBackShownText(item),
-      turnBody: { prompt: comeBackText(item, now) },
+      turnBody: { prompt: comeBackText(item, now), followUpWake: { title: item.title } },
       mentionedBots: integrationId && this.botUserIds[integrationId] ? [this.botUserIds[integrationId]!] : [],
       trigger: 'auto',
       followUpWake: { taskKey, askers: { people: [...askers.people], nobody: askers.nobody } }
