@@ -60,7 +60,8 @@ lets owners read every archived conversation (§4).
   the integration's other credentials. It stays in the daemon and never
   enters a runtime's environment. It is bound to the address it was entered
   with: saving a different address requires the token again, so a stored
-  token is never sent to a new host.
+  token is never sent to a new host. The route that saves the two fields is
+  interactive-only, like every route that manages credentials.
 
 Telling members and outside contacts that their conversations are archived is
 the organization's obligation under WeCom's own rules. The product adds no
@@ -211,6 +212,8 @@ any scheduled run may do:
   such a run's pages land today. Whether a schedule's session should be
   narrower than the organization when it reads as its editor is for session
   visibility to decide, for every schedule and not for archives alone.
+  Whichever audience that settles on, the change that settles it has the
+  console ask the owner to confirm it once, when the two fields are saved.
 - **Media**, and the member id mapping of §4.
 
 ## 8. Build order

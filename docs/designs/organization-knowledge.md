@@ -799,8 +799,9 @@ for. The run counts as the person who last edited the schedule.
 The rule is no stricter than the shared layer's about who the person is. In a
 group the platform cannot confirm, a write to the shared layer does not need
 its sender identified as a member, and neither does a suggestion, which
-reaches less than that write: an owner reviews it, or under the switch it is
-found on demand by this agent alone until an owner widens it.
+reaches fewer conversations than that write: an owner reviews it, or under the
+switch it is found on demand, among agents by this one alone until an owner
+widens it. Members read a published entry in the Library either way (§16.2).
 
 Whether a suggestion is published automatically has no second rule: under the
 switch, every suggestion a turn may make is published. A refused call says
