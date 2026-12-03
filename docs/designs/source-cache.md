@@ -670,17 +670,36 @@ the prior receipts, with no clone, GET, CLI cell or write-back candidate, only
 when all of these hold and the publication is not a replay:
 
 - the plan fingerprint and the uploaded manifest equal those of the last run
-  this shim process published in full (no skip, budget drop or conflict). The
-  fingerprint is the one publication records: it omits GET URLs and write-back
-  requests and includes each planned commit. The record is held in shim memory,
-  because the state directory is agent-writable;
+  this shim process settled: one with no budget drop and no conflict, whose
+  only skips, if any, were final (below). The fingerprint is the one a full
+  publication records: it omits GET URLs and write-back requests and includes
+  each planned commit. The record is held in shim memory, because the state
+  directory is agent-writable;
 - the daemon's prior receipts equal that run's roots;
-- the workspace ledger is ready under the same fingerprint, runtime and CLI
-  version, and owns exactly those roots;
+- the workspace ledger is ready under that run's ledger fingerprint, runtime
+  and CLI version, and owns exactly those roots;
 - every root verifies byte-for-byte and by identity on disk.
 
-The reply is the prior roots with no conflicts, plus each plan's `gitSources`
-at its planned commit with the leaves of its prior roots. It goes through the
+A **final skip** is a Source the pod refused for the content of its planned
+commit: the snapshot inspection of the checked-out tree found it over the
+limits or holding a link or special file. The tree is fixed by the commit and
+the inspection reads nothing from the network, so the same plan can only
+repeat the refusal. The acquisition marks that outcome itself; the skip code
+does not identify it, because a budget drop carries the same
+`limits_exceeded`. The limits are shim constants, not part of the plan
+fingerprint: a new image may judge the Source differently, and it does,
+because the record dies with the shim process.
+
+A run with no skip records the plan fingerprint in the ledger. A run whose
+skips were all final records a fingerprint derived from the plan fingerprint
+and the skipped Source ids, and keeps those skips in the record. A run with
+any other skip (a failed fetch, refused access, an unavailable commit, a
+failed CLI stage) records a random fingerprint and leaves no record, so the
+next reconcile retries it.
+
+The reply is the prior roots with no conflicts, the settled run's final skips
+again, and the `gitSources` of every other plan at its planned commit with the
+leaves of its prior roots. It goes through the
 same receipt paging, so the coordinator commits the same ledger content. Any
 mismatch takes the full path. A restarted shim starts with no record, so the
 launch gate's re-verify still re-installs after a pod restart. The daemon still

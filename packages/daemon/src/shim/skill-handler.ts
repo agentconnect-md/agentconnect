@@ -354,6 +354,8 @@ export class ClusterSkillHandler {
     const skipped: ClusterSkillSkippedSource[] = []
     // Sources the manifest budget dropped: reported, but pruned like the daemon path prunes them.
     const budgetDropped: ClusterSkillSkippedSource[] = []
+    // Skips the acquisition called final; the code alone cannot say so, since a budget drop carries the same one.
+    const finalSkips = new Set<string>()
     const gitSources: GitSkillSourceResult[] = []
     const gitStaging = (sourceId: string): string =>
       join(this.deps.stagingRoot, input.handle, sourceDirectory(sourceId))
@@ -423,6 +425,7 @@ export class ClusterSkillHandler {
           staging.push({ source, snapshot: gitStaging(source.sourceId), selections: source.selections })
         } else if (outcome.kind === 'skipped') {
           skipped.push({ sourceId: source.sourceId, reason: outcome.reason, code: outcome.code })
+          if (outcome.final) finalSkips.add(source.sourceId)
         } else if (outcome.kind === 'keep') {
           // Resolution failed on an installed Source: its roots stay exactly as the prior receipt has them.
           const roots = input.priorRoots.filter((root) => root.sourceId === source.sourceId)
@@ -499,9 +502,9 @@ export class ClusterSkillHandler {
         }
         candidates.push(...outcome.staged)
       }
-      // A content-limit skip is a verdict on the planned commit itself: the same plan could only repeat it, so it may settle.
+      // A final skip is a verdict on the planned commit itself: the same plan could only repeat it, so it may settle.
       const settledSkips =
-        skipped.length > 0 && budgetDropped.length === 0 && skipped.every((entry) => entry.code === 'limits_exceeded')
+        skipped.length > 0 && budgetDropped.length === 0 && skipped.every((entry) => finalSkips.has(entry.sourceId))
       // Any other skip has not met its plan, so its fingerprint never short-circuits the retry.
       const ledgerFingerprint =
         skipped.length === 0

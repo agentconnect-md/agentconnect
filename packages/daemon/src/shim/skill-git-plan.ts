@@ -69,7 +69,7 @@ export type GitPlanOutcome =
       writeBackRef?: string
     }
   | { kind: 'keep'; plan: GitSkillPlan }
-  | { kind: 'skipped'; plan: GitSkillPlan; code: SkillSkipCode; reason: string }
+  | { kind: 'skipped'; plan: GitSkillPlan; code: SkillSkipCode; reason: string; final?: true }
 
 export interface AcquireGitPlanInput {
   plans: GitSkillPlan[]
@@ -155,7 +155,10 @@ async function acquireOne(input: AcquireGitPlanInput, plan: GitSkillPlan, phase:
       ...(deps.allowFileProtocol ? { allowFileProtocol: true } : {}),
       ...(deps.log ? { log: deps.log } : {})
     })
-    if (acquired.kind === 'skipped') return { kind: 'skipped', plan, code: acquired.code, reason: acquired.reason }
+    if (acquired.kind === 'skipped') {
+      const { code, reason } = acquired
+      return { kind: 'skipped', plan, code, reason, ...(acquired.final ? { final: true as const } : {}) }
+    }
     // Defense in depth (S4 already installs only plannedCommit): a pod-local commit is never trusted beyond the plan.
     if (acquired.commit !== plan.plannedCommit) {
       return { kind: 'skipped', plan, code: 'commit_unavailable', reason: 'the acquired commit is not the planned one' }
