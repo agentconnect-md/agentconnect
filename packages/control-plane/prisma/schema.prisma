@@ -4529,6 +4529,12 @@ enum OrganizationSuggestionState {
   rejected
 }
 
+// Who wrote a suggestion: a Dream, or an agent in a turn, whose session stands in `dreamId` (organization-knowledge.md §16.1).
+enum OrganizationSuggestionSource {
+  dream
+  agent
+}
+
 // One record entry per non-`entry` kind per organization: the partial unique index `organization_knowledge_record_kind_key` (migration-only; Prisma cannot express it).
 model OrganizationKnowledge {
   id                         String                          @id @default(uuid()) @db.Uuid
@@ -4651,6 +4657,7 @@ model OrganizationSuggestion {
   sourceDaemonId           String?                         @db.Uuid
   dreamId                  String
   candidateId              String                          @db.Uuid
+  source                   OrganizationSuggestionSource    @default(dream)
   kind                     OrganizationSuggestionKind
   operation                OrganizationSuggestionOperation
   targetArtifactId         String?                         @db.Uuid

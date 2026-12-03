@@ -16,6 +16,7 @@ import type {
   OrganizationKnowledgeRepo,
   OrganizationKnowledgeRevisionRecord,
   OrganizationSuggestionRecord,
+  OrganizationSuggestionSource,
   OrganizationSuggestionState,
   KnowledgeReader,
   KnowledgeVisibilityInput
@@ -155,6 +156,7 @@ function toSuggestion(row: OrganizationSuggestion): OrganizationSuggestionRecord
     sourceDaemonId: row.sourceDaemonId,
     dreamId: row.dreamId,
     candidateId: row.candidateId,
+    source: row.source,
     kind: row.kind,
     operation: row.operation,
     targetArtifactId: row.targetArtifactId,
@@ -478,7 +480,11 @@ export class PgOrganizationKnowledgeRepo implements OrganizationKnowledgeRepo {
   async syncSuggestions(
     orgId: OrgId,
     sourceDaemonId: string,
-    suggestions: (OrganizationSuggestionInfo & { sourceAgentId: string; dreamId: string })[]
+    suggestions: (OrganizationSuggestionInfo & {
+      sourceAgentId: string
+      dreamId: string
+      source?: OrganizationSuggestionSource
+    })[]
   ): Promise<OrganizationSuggestionRecord[]> {
     return withAmbientTx(this.db, async (tx) => {
       const records: OrganizationSuggestionRecord[] = []
@@ -536,9 +542,10 @@ export class PgOrganizationKnowledgeRepo implements OrganizationKnowledgeRepo {
           sessionIds: suggestion.sessionIds,
           createdAt: new Date(suggestion.createdAt)
         }
+        // Who wrote it is part of its identity, set once.
         const row = existing
           ? await tx.organizationSuggestion.update({ where: { id: existing.id }, data })
-          : await tx.organizationSuggestion.create({ data })
+          : await tx.organizationSuggestion.create({ data: { ...data, source: suggestion.source ?? 'dream' } })
         records.push(toSuggestion(row))
       }
       return records
@@ -628,6 +635,8 @@ export class PgOrganizationKnowledgeRepo implements OrganizationKnowledgeRepo {
         return { outcome: 'metadata_changed', suggestion: toSuggestion(suggestion) }
       }
 
+      // A suggestion an agent wrote keeps that on the revision it becomes; a Dream's stays `dream`.
+      const source = suggestion.source === 'agent' ? ('agent' as const) : ('dream' as const)
       let artifactId: string
       let revision: number
       if (suggestion.operation === 'create') {
@@ -642,7 +651,7 @@ export class PgOrganizationKnowledgeRepo implements OrganizationKnowledgeRepo {
                 summary: body.summary,
                 tags: body.tags,
                 digest: suggestion.digest,
-                source: 'dream',
+                source,
                 sourceAgentId: suggestion.sourceAgentId,
                 sourceDreamId: suggestion.dreamId,
                 sourceCandidateId: suggestion.candidateId,
@@ -678,7 +687,7 @@ export class PgOrganizationKnowledgeRepo implements OrganizationKnowledgeRepo {
             summary: body.summary,
             tags: body.tags,
             digest: suggestion.digest,
-            source: 'dream',
+            source,
             sourceAgentId: suggestion.sourceAgentId,
             sourceDreamId: suggestion.dreamId,
             sourceCandidateId: suggestion.candidateId,

@@ -1772,6 +1772,8 @@ export const OrganizationSuggestionDto = z.object({
   sourceDaemonId: z.string().nullable(),
   dreamId: z.string(),
   candidateId: z.string().uuid(),
+  // `agent`: written by the agent in a turn, `dreamId` and `sessionIds` naming that session (organization-knowledge.md §16.1).
+  source: z.enum(['dream', 'agent']),
   kind: z.enum(['knowledge', 'skill']),
   operation: z.enum(['create', 'update']),
   targetArtifactId: z.string().nullable(),

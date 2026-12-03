@@ -44,6 +44,7 @@ const BASE: OrganizationSuggestionDto = {
   sourceDaemonId: '33333333-3333-4333-8333-333333333333',
   dreamId: 'dream-1',
   candidateId: '44444444-4444-4444-8444-444444444444',
+  source: 'dream',
   kind: 'knowledge',
   operation: 'create',
   targetArtifactId: null,
@@ -204,6 +205,25 @@ describe('organization suggestion review row', () => {
     expect(hasButton('Reject')).toBe(false)
     expect(host.querySelector('button[aria-expanded="false"]')).not.toBeNull()
     expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('lists an agent-written suggestion with the session it came from (organization-knowledge.md §16.4)', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => json(KNOWLEDGE_BODY))
+    )
+    await renderRow({
+      ...BASE,
+      source: 'agent',
+      sourceAgentName: 'Atlas',
+      dreamId: 'session-9',
+      sessionIds: ['session-9']
+    })
+
+    expect(host.textContent).toContain('Suggested by Atlas in a session')
+    expect(host.textContent).not.toContain('1 session')
+    const link = [...host.querySelectorAll('a')].find((a) => a.textContent === 'Open session')
+    expect(link?.getAttribute('href')).toBe('/sessions/session-9')
   })
 
   it('keeps both decisions disabled while the source review surface is unavailable', async () => {

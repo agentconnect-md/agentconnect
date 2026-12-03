@@ -852,6 +852,32 @@ export const KNOWLEDGE_TOOLS: ToolDescriptor[] = [
   }
 ]
 
+// A turn's knowledge suggestion (organization-knowledge.md §16.1); apart from KNOWLEDGE_TOOLS, which a Dream and a check also read with.
+export const SUGGEST_KNOWLEDGE_TOOL: ToolDescriptor = {
+  name: 'suggestKnowledge',
+  description:
+    'Suggest an organization knowledge entry, or a new revision of one, for an owner to review; nothing is published until accepted. ' +
+    'Suggest durable knowledge worth sharing, never credentials or one person’s private matters. ' +
+    'From a private conversation (a DM, webchat, a private channel or group DM), suggest only what its person asked to share. ' +
+    'To revise an entry, pass the id and revision findKnowledge returned.',
+  inputSchema: obj(
+    {
+      title: { type: 'string', minLength: 1, maxLength: 128, description: 'Entry title.' },
+      content: { type: 'string', minLength: 1, description: 'The entry as Markdown, at most 256 KiB.' },
+      summary: { type: 'string', maxLength: 1024, description: 'Optional one-line summary.' },
+      tags: {
+        type: 'array',
+        maxItems: 16,
+        items: { type: 'string', minLength: 1, maxLength: 64 },
+        description: 'Optional tags.'
+      },
+      id: { type: 'string', format: 'uuid', description: 'To revise: the entry id findKnowledge returned.' },
+      revision: { type: 'integer', minimum: 1, description: 'To revise: that entry’s revision.' }
+    },
+    ['title', 'content']
+  )
+}
+
 // Collaboration tools for every agent: `listAgents` finds org peers; calling one, or fanning out to N, is `sendMessage` `callAgent`.
 const LIST_AGENTS_INPUT_SCHEMA = () =>
   obj({
@@ -1027,6 +1053,7 @@ export const ALL_TOOL_NAMES = [
       ...allAgentToolDescriptors(),
       ...MEMORY_TOOLS,
       ...KNOWLEDGE_TOOLS,
+      SUGGEST_KNOWLEDGE_TOOL,
       ...DECISION_TOOLS,
       ...COLLABORATION_TOOLS,
       ...GITHUB_REVIEW_TOOLS,
@@ -1068,6 +1095,8 @@ export function toolsForIntegrations(
   integrations: Integration[],
   options: {
     organizationKnowledge?: boolean
+    /** Toward a Control Plane that indexes a turn's knowledge suggestion (organization-knowledge.md §16.1). */
+    suggestKnowledge?: boolean
     decisions?: boolean
     currentPlatform?: string
     /** The console can show shared images, so a session with no IM integration still gets `shareFile`. */
@@ -1088,6 +1117,7 @@ export function toolsForIntegrations(
   }
   add(MEMORY_TOOLS)
   if (options.organizationKnowledge) add(KNOWLEDGE_TOOLS)
+  if (options.organizationKnowledge && options.suggestKnowledge) add([SUGGEST_KNOWLEDGE_TOOL])
   if (options.decisions) add(DECISION_TOOLS)
   add(reach === 'delegate' ? COLLABORATION_TOOLS : collaborationTools(false))
   // Every agent's cross-place recall, under the read rule (assistant-mode.md §5.4 ③, §5.5).

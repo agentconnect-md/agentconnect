@@ -5068,9 +5068,11 @@
       "rejected": "Rejected"
     },
     "emptySuggestions": "{state, select, pending {No pending suggestions} accepted {No accepted suggestions} other {No rejected suggestions}}",
-    "emptySuggestionsHint": "Dreams propose knowledge and skills here for review.",
+    "emptySuggestionsHint": "Agents and their Dreams suggest knowledge and skills here for review.",
     "suggestionCount": "{count, plural, one {# suggestion} other {# suggestions}}",
     "proposedBy": "Proposed by {name}",
+    "suggestedBy": "Suggested by {name} in a session",
+    "openSession": "Open session",
     "publishedBy": "Published by {name}",
     "reviewedBy": "reviewed by {name}",
     "removedAgent": "a removed agent",

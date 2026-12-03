@@ -7,6 +7,7 @@ import type {
   OrganizationSuggestionReviewReq
 } from '@agentconnect.md/protocol'
 import {
+  KNOWLEDGE_SUGGEST_FEATURE,
   ORGANIZATION_KNOWLEDGE_FEATURE,
   ORGANIZATION_SUGGESTION_REVIEW_FEATURE,
   organizationSuggestionCanonical
@@ -15,6 +16,7 @@ import { prisma } from '../setup.db.js'
 import { DEF_ORG, seedAgent, seedDaemon, seedDutyGroup } from '../fixtures/seed.js'
 import { buildHttpApp, type HttpApp } from '../fakes/build-http.js'
 import { PgUserRepo } from '../../src/persistence/repositories/user.repo.js'
+import { PgOrganizationKnowledgeRepo } from '../../src/persistence/repositories/organization-knowledge.repo.js'
 import { NoConnection, type ControlSender } from '../../src/orchestrator/outbound.js'
 import { AgentId } from '../../src/domain/ids.js'
 import { DEFAULT_ORG_ID } from '../../prisma/seed.js'
@@ -752,6 +754,121 @@ describe('Dream organization suggestion review', () => {
     expect(readCalls).toBe(0)
     expect(await owner.deps.repos.organizationKnowledge!.listKnowledge(DEF_ORG)).toEqual([])
     expect(control.reviews).toEqual([])
+  })
+})
+
+describe('an agent-written knowledge suggestion (organization-knowledge.md §16.1)', () => {
+  async function agentSuggestion(operation: 'create' | 'update', target?: { id: string; revision: number }) {
+    const sourceAgentId = randomUUID()
+    await seedDaemon(prisma, DAEMON, {
+      capabilities: {
+        platforms: [],
+        runtimes: ['claude'],
+        acp: true,
+        features: [ORGANIZATION_KNOWLEDGE_FEATURE, ORGANIZATION_SUGGESTION_REVIEW_FEATURE, KNOWLEDGE_SUGGEST_FEATURE]
+      }
+    })
+    await seedAgent(prisma, sourceAgentId, { name: 'writer', daemonId: DAEMON })
+    const candidateId = randomUUID()
+    const content = '# On-call\nPage the secondary after 15 minutes.'
+    const control = new KnowledgeControl()
+    const reads: OrganizationSuggestionReadReq[] = []
+    control.onRead = async (request) => void reads.push(request)
+    control.contents.set(candidateId, {
+      sourceAgentId,
+      dreamId: 'session-outward-1',
+      candidateId,
+      digest: digest(content),
+      exists: true,
+      body: { kind: 'knowledge', content }
+    })
+    const owner = app({ control, connected: true })
+    const repo = owner.deps.repos.organizationKnowledge!
+    const [pending] = await repo.syncSuggestions(DEF_ORG, DAEMON, [
+      {
+        sourceAgentId,
+        dreamId: 'session-outward-1',
+        candidateId,
+        source: 'agent',
+        kind: 'knowledge',
+        operation,
+        ...(target ? { targetId: target.id, targetRevision: target.revision } : {}),
+        title: 'On-call',
+        digest: digest(content),
+        contentBytes: Buffer.byteLength(content),
+        state: 'proposed',
+        sessionIds: ['session-outward-1'],
+        createdAt: '2026-12-02T10:00:00.000Z'
+      }
+    ])
+    return { sourceAgentId, candidateId, content, control, reads, owner, repo, pending: pending! }
+  }
+
+  it('lists it with its session, reads its body from the daemon by its source, and an owner accepts it', async () => {
+    const { sourceAgentId, candidateId, content, control, reads, owner, repo, pending } =
+      await agentSuggestion('create')
+    expect(pending).toMatchObject({ source: 'agent', dreamId: 'session-outward-1', state: 'pending' })
+
+    const listed = await owner.app.inject({ method: 'GET', url: `${ORG}/knowledge-suggestions?state=pending` })
+    expect(listed.json()).toMatchObject([
+      { id: pending.id, source: 'agent', sourceAgentName: 'writer', sessionIds: ['session-outward-1'] }
+    ])
+
+    const inspected = await owner.app.inject({
+      method: 'GET',
+      url: `${ORG}/knowledge-suggestions/${pending.id}/content`
+    })
+    expect(inspected.statusCode).toBe(200)
+    const accepted = await owner.app.inject({
+      method: 'POST',
+      url: `${ORG}/knowledge-suggestions/${pending.id}/review`,
+      payload: { decision: 'accept', snapshotToken: (inspected.json() as { snapshotToken: string }).snapshotToken }
+    })
+    expect(accepted.statusCode).toBe(200)
+    const dto = accepted.json() as { state: string; source: string; acceptedArtifactId: string }
+    expect(dto).toMatchObject({ state: 'accepted', source: 'agent' })
+    // Every read and the decision name the agent's source, so the daemon looks in its own staging.
+    expect(reads.map((read) => read.source)).toEqual(['agent', 'agent'])
+    expect(control.reviews).toEqual([
+      {
+        daemonId: DAEMON,
+        request: { sourceAgentId, dreamId: 'session-outward-1', candidateId, source: 'agent', state: 'accepted' }
+      }
+    ])
+    expect(await repo.getKnowledge(DEF_ORG, dto.acceptedArtifactId)).toMatchObject({
+      content,
+      currentRevision: 1,
+      source: 'agent',
+      sourceAgentId,
+      sourceDreamId: 'session-outward-1',
+      sourceSessionIds: ['session-outward-1'],
+      reviewedByUserId: expect.any(String)
+    })
+  })
+
+  it('accepts a revision of an existing entry as its next revision', async () => {
+    const target = await new PgOrganizationKnowledgeRepo(prisma).createKnowledge(
+      DEF_ORG,
+      { title: 'On-call', content: 'revision one' },
+      { source: 'manual' }
+    )
+    const { owner, repo, pending } = await agentSuggestion('update', { id: target.id, revision: 1 })
+    const inspected = await owner.app.inject({
+      method: 'GET',
+      url: `${ORG}/knowledge-suggestions/${pending.id}/content`
+    })
+    const accepted = await owner.app.inject({
+      method: 'POST',
+      url: `${ORG}/knowledge-suggestions/${pending.id}/review`,
+      payload: { decision: 'accept', snapshotToken: (inspected.json() as { snapshotToken: string }).snapshotToken }
+    })
+    expect(accepted.json()).toMatchObject({
+      state: 'accepted',
+      acceptedArtifactId: target.id,
+      acceptedArtifactRevision: 2
+    })
+    expect(await repo.getKnowledge(DEF_ORG, target.id)).toMatchObject({ currentRevision: 2, source: 'agent' })
+    expect(await repo.listKnowledgeRevisions(target.id)).toHaveLength(2)
   })
 })
 

@@ -105,6 +105,7 @@ function suggestionDto(row: OrganizationSuggestionRecord, sourceAgentName: strin
     sourceDaemonId: row.sourceDaemonId,
     dreamId: row.dreamId,
     candidateId: row.candidateId,
+    source: row.source,
     kind: row.kind,
     operation: row.operation,
     targetArtifactId: row.targetArtifactId,
@@ -557,7 +558,7 @@ export function organizationKnowledgeRoutes(deps: HttpDeps) {
         schema: {
           tags: [Tag.Knowledge],
           summary: 'List retained Dream suggestions',
-          description: 'Lists owner-reviewable Dream suggestion metadata retained by the control plane.',
+          description: 'Lists owner-reviewable suggestion metadata, from a Dream or written by an agent in a turn.',
           operationId: 'listOrganizationKnowledgeSuggestions',
           querystring: OrganizationSuggestionListQuery,
           response: { 200: OrganizationSuggestionListDto, 403: ErrorDto, 503: ErrorDto }
@@ -639,6 +640,7 @@ export function organizationKnowledgeRoutes(deps: HttpDeps) {
               sourceAgentId: suggestion.sourceAgentId,
               dreamId: suggestion.dreamId,
               candidateId: suggestion.candidateId,
+              ...(suggestion.source === 'agent' ? { source: 'agent' as const } : {}),
               kind: suggestion.kind
             },
             orgOf(req)
@@ -680,7 +682,7 @@ export function organizationKnowledgeRoutes(deps: HttpDeps) {
       {
         schema: {
           tags: [Tag.Knowledge],
-          summary: 'Accept or reject one Dream suggestion',
+          summary: 'Accept or reject one suggestion',
           description: 'Records an owner decision; acceptance requires the exact token returned during inspection.',
           operationId: 'reviewOrganizationKnowledgeSuggestion',
           params: IdParam,
@@ -726,6 +728,7 @@ export function organizationKnowledgeRoutes(deps: HttpDeps) {
                 sourceAgentId: suggestion.sourceAgentId,
                 dreamId: suggestion.dreamId,
                 candidateId: suggestion.candidateId,
+                ...(suggestion.source === 'agent' ? { source: 'agent' as const } : {}),
                 state: 'rejected'
               },
               orgOf(req)
@@ -760,6 +763,7 @@ export function organizationKnowledgeRoutes(deps: HttpDeps) {
               sourceAgentId: suggestion.sourceAgentId,
               dreamId: suggestion.dreamId,
               candidateId: suggestion.candidateId,
+              ...(suggestion.source === 'agent' ? { source: 'agent' as const } : {}),
               kind: suggestion.kind
             },
             orgOf(req)
@@ -838,6 +842,7 @@ export function organizationKnowledgeRoutes(deps: HttpDeps) {
               sourceAgentId: suggestion.sourceAgentId,
               dreamId: suggestion.dreamId,
               candidateId: suggestion.candidateId,
+              ...(suggestion.source === 'agent' ? { source: 'agent' as const } : {}),
               state: 'accepted'
             },
             orgOf(req)

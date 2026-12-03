@@ -1,6 +1,7 @@
 import {
   isFrame,
   KNOWLEDGE_RECORD_FEATURE,
+  KNOWLEDGE_SUGGEST_FEATURE,
   ORGANIZATION_KNOWLEDGE_FEATURE,
   ORGANIZATION_SUGGESTION_REVIEW_FEATURE,
   parseOrganizationFile
@@ -320,8 +321,13 @@ export const handleOrganizationSuggestionsSync: Handler = async (frame, conn, de
     if (!claimed.has(String(agent.id))) continue
     if (await resolver.mayAct(agent, conn.daemonId)) allowed.add(String(agent.id))
   }
+  // An agent-written suggestion is indexed only from a daemon that takes its decisions back (§16.1).
+  const agentWritten = daemon.capabilities.features.includes(KNOWLEDGE_SUGGEST_FEATURE)
   const proposed = frame.payload.suggestions.filter(
-    (suggestion) => suggestion.state === 'proposed' && allowed.has(suggestion.sourceAgentId)
+    (suggestion) =>
+      suggestion.state === 'proposed' &&
+      allowed.has(suggestion.sourceAgentId) &&
+      (suggestion.source !== 'agent' || (agentWritten && suggestion.kind === 'knowledge'))
   )
   const records = await repo.syncSuggestions(orgId, conn.daemonId, proposed)
   conn.replyTo(frame, 'knowledge/suggestions/sync/ok', {
@@ -332,6 +338,7 @@ export const handleOrganizationSuggestionsSync: Handler = async (frame, conn, de
             sourceAgentId: row.sourceAgentId,
             dreamId: row.dreamId,
             candidateId: row.candidateId,
+            ...(row.source === 'agent' ? { source: 'agent' as const } : {}),
             state: row.state as 'accepted' | 'rejected'
           }))
       : []

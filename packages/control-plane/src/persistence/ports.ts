@@ -8806,6 +8806,8 @@ export interface KnowledgeVisibilityInput {
 export type OrganizationSuggestionKind = 'knowledge' | 'skill'
 export type OrganizationSuggestionOperation = 'create' | 'update'
 export type OrganizationSuggestionState = 'pending' | 'accepted' | 'rejected'
+/** A Dream's candidate, or one an agent wrote in a turn, whose session stands in `dreamId` (organization-knowledge.md §16.1). */
+export type OrganizationSuggestionSource = 'dream' | 'agent'
 
 export interface OrganizationKnowledgeRecord {
   id: string
@@ -8896,6 +8898,7 @@ export interface OrganizationSuggestionRecord {
   sourceDaemonId: string | null
   dreamId: string
   candidateId: string
+  source: OrganizationSuggestionSource
   kind: OrganizationSuggestionKind
   operation: OrganizationSuggestionOperation
   targetArtifactId: string | null
@@ -9043,7 +9046,11 @@ export interface OrganizationKnowledgeRepo {
   syncSuggestions(
     orgId: OrgId,
     sourceDaemonId: string,
-    suggestions: (OrganizationSuggestionInfo & { sourceAgentId: string; dreamId: string })[]
+    suggestions: (OrganizationSuggestionInfo & {
+      sourceAgentId: string
+      dreamId: string
+      source?: OrganizationSuggestionSource
+    })[]
   ): Promise<OrganizationSuggestionRecord[]>
   listSuggestions(
     orgId: OrgId,
