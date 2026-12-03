@@ -5,7 +5,8 @@
 A webchat agent can show a small native card (a status summary, a comparison table, a
 set of choices) by calling one daemon-local tool, `showCard`, with a declarative spec. The
 spec names only components from a fixed catalog that the protocol defines in zod. The
-catalog matches the standard chat-card components of `@json-render/chat`, so the same spec also renders on Slack, Microsoft Teams, Google Chat, Discord and Telegram in this first phase (§10). The Console renders it with
+catalog matches the standard chat-card components of `@json-render/chat`, so the same
+spec can render on chat platforms in later phases (§10). The Console renders it with
 [json-render](https://github.com/vercel-labs/json-render) mapped onto its own components.
 The model never supplies HTML, script, or styles, and a spec that fails validation is
 refused before anything is shown.
@@ -19,17 +20,22 @@ app slots.
 
 ## 1. Decision and user experience
 
-- **Where.** The Console's webchat, and sessions on Slack, Microsoft Teams, Google Chat,
-  Discord and Telegram (§10). In webchat a card is shown only for a reader whose Console
-  declared, on the turn it sent, that it renders UI spec cards (§4). Three kinds of webchat
-  turn are excluded:
-  - A console continuation of a Slack, Telegram, Discord or Lark session, because the card would have to be delivered to two surfaces and settled on both.
+- **Where.** The work has three phases (§10). Phase 1, which this document specifies, is
+  the Console's webchat. Slack and Telegram follow in phase 2, and the other platforms in
+  phase 3. In webchat a card is shown only for a reader whose Console declared, on the turn
+  it sent, that it renders UI spec cards (§4). Four kinds of webchat turn are excluded:
+  - A console continuation of a Slack, Telegram, Discord or Lark session, because its
+    reply is also delivered to a platform that cannot show the card until its phase.
   - A Console conversation attached over AHP (`WEBCHAT_PROTOCOL=ahp` with agents that
     serve it). Its cards and presses would travel the AHP apps projection, which v1 does
     not extend (§10).
   - A webchat turn whose client is not the Console: the agent chat API (`/ai-sdk`,
     `/ag-ui`) and AHP clients such as the VS Code extension share the webchat turn context
     and relay bridge but have no renderer.
+  - A webchat turn that no composer message started, such as a scheduled run, a hook or an
+    agent's wake. It carries no declaration, because no tab vouches for the client that
+    will read it. This is intended in phase 1, although a status summary suits those turns
+    (§12).
 
   Rendering is a property of the reading client, not of the conversation, and a client
   that declares nothing is treated as unable to render.
@@ -76,7 +82,7 @@ direct card opening, the press record, and the web renderer.
 
 A new protocol module, `protocol/src/ui-spec.ts`, is exported as
 `@agentconnect.md/protocol/ui-spec`. It defines the catalog in plain zod and does not
-depend on json-render, so the wire package takes no new dependency. The daemon's converter dependencies are in §10. The
+depend on json-render, so the wire package and the daemon take no new dependency. The
 web console builds its json-render catalog from these schemas (§5), so the daemon
 validates and the Console renders against one definition.
 
@@ -160,7 +166,8 @@ which becomes the tool's input documentation (§4).
   and the daemon takes the text from the `label` in its stored spec instead of trusting
   the client (§6). The reader therefore always sees what a press will send.
   `@json-render/chat`'s separate `value` is not in v1: a hidden `value` would let an agent
-  send words the reader never saw under the reader's name. Platform clicks use the same shape (§10).
+  send words the reader never saw under the reader's name. Platform clicks will use the
+  same shape (§10).
 - **LinkButton** and Markdown links accept only `https:`, `http:` and `mailto:`, and they
   open in a new, opener-isolated tab.
 - **Not in v1:** `Image` and `Chart`. An `Image` would make the reader's browser fetch an
@@ -179,12 +186,17 @@ which becomes the tool's input documentation (§4).
 - Each element's children obey the "Children" column above.
 - Element ids and button `id`s match `^[A-Za-z][A-Za-z0-9-]{0,63}$`, and the map is read by
   its own keys only.
+- A `title`, `subtitle`, `label`, `caption`, `Field` value, `Table` header and `Table`
+  cell is one line: it holds no line break and no control character. This keeps the marked
+  press line in §6 from being split or forged, and keeps a platform renderer from
+  receiving a multi-line button.
 - At most 200 elements. A depth limit is not needed, because the children rules allow at
   most four levels (`Card`, `Section`, `Fields`, `Field`).
 - A `Card`, `Section`, `Fields` and `Actions` each have at least one child, and a `Table`
   has at least one column.
 - Each string prop is at most 2,000 characters. A `Button` or `LinkButton` label is at most
-  75 characters, the shortest button text among the first-phase platforms. A `Table` has at most 12 columns and
+  75 characters, the shortest button text among the planned platforms, so a spec written
+  now fits them. A `Table` has at most 12 columns and
   50 rows, a `Fields` has at most 20 fields, and an `Actions` has at most 5 buttons, which is
   the smallest row any supported platform allows.
 - The intent, serialized as JSON, is at most 32 KiB of UTF-8, well under
@@ -217,12 +229,15 @@ The description tells the agent to read that entry first, as `sendMessage` does.
 
 ### Offer gate
 
-The descriptor is static per session, following the `consoleImages` pattern. A console
-turn may reach a session that was not born in webchat, so the session's own platform
-cannot decide this. The daemon lists `showCard` when the relay connection advertises
-`webchat-ui-spec-v1` (§9). It also lists the tool for a session whose own platform surface has the `uiCards` facet
-(§10). Otherwise the tool does not exist for the agent. The relay feature only says a relay carries the card and the press event, so the execution checks below
-still decide whether this turn's reader can render it.
+The descriptor is static per session, following the `consoleImages` pattern. The daemon
+lists `showCard` for a session born in webchat while the relay connection advertises
+`webchat-ui-spec-v1` (§9). Otherwise the tool does not exist for the agent.
+
+A session born on a chat platform is not offered the tool in phase 1. A console turn can
+continue such a session, but that turn is excluded (§1), so the tool could only refuse
+there, at the cost of a descriptor and a wasted call. The relay feature only says a relay
+carries the card and the press event, so the execution checks below still decide whether
+this turn's reader can render it.
 
 ### Client declaration
 
@@ -241,9 +256,7 @@ aggregated over every relay the daemon is connected to.
 ### Execution
 
 The daemon runs the tool itself, so it opens the card directly instead of waiting to
-observe the tool result in the ACP stream. A turn on a chat platform whose surface has
-`uiCards` validates the spec as in step 2 and then follows §10. Every other turn takes the
-Console path:
+observe the tool result in the ACP stream:
 
 1. Resolve the current turn for the calling session (`appTurnFor` / the pending turn by
    session key). Refuse with the reason "This conversation cannot show cards; answer in
@@ -259,7 +272,8 @@ Console path:
    error with their paths, so the agent can repair the spec in its next call.
 3. Record the card, then publish it. One helper, extracted from the code path
    `projectNativeIntegration` uses today, allocates the `appId` and builds the row with
-   `server: ''`, the intent, and the chrome from `nativeUiChrome` (`toolFor` gains
+   `server: ''`, the intent, the publishing surface (`webchat` in phase 1), and the chrome
+   from `nativeUiChrome` (`toolFor` gains
    `UI_SPEC_URI → 'showCard'`).
    - Today's `writeAppRow` writes in the background and only logs a failure. For this card
      the helper awaits the write, because a press depends on the row (§6) and a card that
@@ -332,60 +346,103 @@ reader typed. A press therefore carries provenance, not text:
    through a card bridge, and the browser does not send the button's text.
 2. The daemon loads that agent's stored row for the card in that conversation, checks that
    the button exists, and takes the text from the button's `label`. It refuses, and sends
-   nothing, for an unknown card or button, and for a card whose session is no longer the
-   conversation's current one, for example after `/new`. The agent that would receive that
-   press no longer has the card in its context.
-3. The daemon starts the reader's turn and records the press provenance on the user turn.
-   The transcript renders it as a press, for example "Pressed _Promote staging to
-   production_". The agent's input is one marked line that also names the card, because
-   the `showCard` receipt kept no spec in context and the card may be many turns old:
+   nothing, for:
+   - an unknown card or button;
+   - a press that does not arrive on the surface recorded on the row;
+   - a card whose session is no longer the conversation's current one, for example after
+     `/new` or session expiry. The agent that would receive that press no longer has the
+     card in its context.
+3. The daemon starts the reader's turn and records the press provenance on the user turn,
+   as structured fields of the transcript row. The transcript renders it as a press, for
+   example "Pressed _Promote staging to production_". The agent's input is one marked line
+   that also names the card, because the spec, which was the tool call's input, may have
+   left the agent's context by compaction, and the card may be many turns old:
 
    ```text
    [Pressed "Promote staging to production" on the card "Deploy status"]
    ```
 
-   Neither the reader nor the agent can mistake a press for typed words.
+The reader cannot mistake a press for typed words, because the transcript renders it from
+the provenance fields. The agent receives text only, and a reader could type the same
+line, so for the agent the mark is a convention and not proof. That is acceptable: a press
+carries no authority beyond the reader's own message (§7). One-line labels and titles (§3)
+keep the mark from being split.
 
-A platform click carries a token that names the card and button (§10) and joins this path
-at step 2, so the Console and chat platforms share one press path.
+A platform click will carry the same card and button and join this path at step 2 (§10).
 
 ### Admission
 
 The press event is part of `webchat-ui-spec-v1`, so a relay or daemon without the feature
-never carries it. The derived turn passes the same admission as a composer message: it
-carries the relay-stamped author and queues behind a running turn. Two things differ from
-a composer message. A press never steers a running turn. Its thread is the stored row's
-thread, not one the client names.
+never carries it. The derived turn passes the same admission as a composer message and
+carries the relay-stamped author. Three things differ from a composer message:
+
+- A press never steers a running turn.
+- Its thread is the stored row's thread, not one the client names.
+- It is a start-only delivery, which the dispatcher already supports: when the session's
+  gate is occupied, the daemon refuses it as `busy` before anything durable exists, and
+  never parks it. The Console holds a refused press in the browser's own queue, where its
+  queued composer messages already wait, and sends it again when the turn ends. The reader
+  cancels it there. This matters because a card usually appears while its own turn is still
+  running.
+
+The daemon therefore never holds a queued press, so no press can be lost from a queue that
+fills, is interrupted, or disappears in a restart. A browser-started webchat turn is not
+replayable from the daemon's inbox, which keeps only a receipt for it.
 
 ### One press per card
 
 The card's row is the only record of a press, which is why §4 awaits the row before it
-publishes the card.
+publishes the card. The claim comes first, and the turn starts only for the press that
+wins it:
 
-- **Accepting.** When the derived turn is admitted, including into the queue behind a
-  running turn, the daemon writes `press: { pressId, buttonId, author, turnId }` on the row
-  before it acknowledges. `author` is the relay-stamped reader.
-- **Repeats.** A press with the recorded `pressId` from the same author is answered with
-  the original acceptance and `turnId`, and starts nothing. This holds after a reconnect
-  and after a daemon restart, because the record is on the row. The in-memory stream table
-  that deduplicates composer sends by `turnId` gives neither guarantee, and it answers a
-  repeat with `busy`, which a retried press must not receive. Any other press on a card
-  that has a record is refused as already answered, naming the pressed button.
-- **Settling.** When the derived turn starts, the daemon rewrites the row with the
-  `completed` outcome and sends `app_resolved` on the press turn's own stream through
-  `appSurface.settle`, which needs a stream and not a `LiveAppRegistry` entry. The Console
-  applies `app_resolved` by `appId` across the whole transcript, and also when the stream
-  that carried the card has ended, so every open tab disables the card's buttons. The
-  event carries no button, so a tab marks the pressed one from the press provenance on the
-  user turn, which every tab receives, or from the row's `press` record after a reload. If
-  the reader cancels the turn while it is still queued, the daemon clears the record and
-  the card is pressable again. Accepting a turn is not delivering it, the same distinction
-  `NativeIntegrationAppCard` draws.
-- **In the browser.** While a press awaits its acknowledgement, the card holds all its
-  buttons pending, so one card never has two presses in flight. A refusal enables them
-  again and shows why. A lost acknowledgement is retried with the same `pressId`. The
-  answered state comes from the row, so the card stores nothing in `localStorage` and looks
-  the same in every browser.
+1. **Check.** The daemon runs the checks in step 2 above and the turn's admission checks.
+   None of them writes anything.
+2. **Claim.** One conditional write sets `press: { pressId, buttonId, author, turnId, run }`
+   on the row, only if the row has no live claim. `author` is the relay-stamped reader,
+   `turnId` is allocated by the daemon before the write, and `run` identifies this daemon
+   process. The store applies the write under the lock that serializes transcript writes,
+   so two simultaneous presses cannot both win.
+3. **Start.** The winner's turn is dispatched as a start-only delivery. If it is refused,
+   as `busy` or for any other reason, the daemon clears the claim and refuses the press
+   with that reason.
+4. **Settle.** When the turn starts, the daemon rewrites the row with the `completed`
+   outcome and sends `app_resolved` on the press turn's own stream through
+   `appSurface.settle`, which needs a stream and not a `LiveAppRegistry` entry. The Console
+   applies `app_resolved` by `appId` across the whole transcript, and also when the stream
+   that carried the card has ended, so every open tab disables the card's buttons. The
+   event carries no button, so a tab marks the pressed one from the press provenance on the
+   user turn, which every tab receives, or from the row's `press` record after a reload.
+
+What a later press receives:
+
+- **The same press again.** A press with the recorded `pressId` from the same author is
+  answered with the original acceptance and `turnId`, and starts nothing. This holds after
+  a reconnect.
+- **Another press.** Any other press on a row with a live claim or the `completed` outcome
+  is refused as already answered, naming the pressed button.
+- **After a crash.** A claim is live only while its `run` is the current daemon process.
+  If the daemon stopped between the claim and the settlement, the row holds a claim from
+  an earlier run and no outcome. That claim is void: the turn it names never started and
+  cannot be replayed. The next press, including a retry of the same `pressId`, claims the
+  card afresh. The daemon settles the row before it hands the turn to the agent, so a
+  crash can lose a press but cannot run one twice.
+
+The durable inbox receipt that fences a re-sent composer turn does not cover this. It is
+keyed by the client's turn id, so it stops one message from being admitted twice. A card
+needs one press among presses that are different messages from different tabs or members,
+which only a record on the card can decide.
+
+In the browser:
+
+- While a press awaits its acknowledgement, the card holds all its buttons pending, so one
+  card never has two presses in flight. A refusal enables them again and shows why. A lost
+  acknowledgement is retried with the same `pressId`.
+- The answered state comes from the row, so the card stores nothing in `localStorage` and
+  looks the same in every browser.
+- A card from a session the conversation has left keeps its buttons until one is pressed,
+  because the daemon does not scan for such cards on `/new`. The refusal of that press
+  rewrites the row with the `expired` outcome, and the pressing tab disables the card.
+  Other tabs show it disabled after a reload.
 - Where the view has no live socket (history views, non-live sessions, shared read-only
   views), buttons render disabled. Link buttons stay usable.
 
@@ -410,17 +467,13 @@ publishes the card.
   input. A button cannot
   call a tool, read a resource, or act with any authority the reader's own message would
   not have.
-- **Chat platforms.** Card text is agent-authored, so each platform defuses it the way its
-  existing cards do: mentions and broadcast tokens such as Slack's `<!channel>` or
-  Discord's `@everyone` never notify anyone from a card (§10).
 - **Size.** The structural limits in §3 bound both rendering cost and row size.
 
 ## 8. Data plane and persistence
 
 The spec travels the same way a native form's intent does: from the daemon, on the
 webchat stream through the relay, to the browser, and into the daemon's transcript store
-as an app row. The press record (§6) is part of that row. On a chat platform the daemon sends the
-rendered card through that platform's API, as it sends any reply. The Control Plane neither
+as an app row. The press record (§6) is part of that row. The Control Plane neither
 receives nor stores it. Authorized transcript
 reads proxy it like any other row. This keeps the invariant that agent output stays on
 the data plane.
@@ -441,9 +494,6 @@ relay feature and a per-turn client declaration:
 - The Console declares `uiSpec` on each turn it starts, and the daemon publishes a card
   only on a declared turn (§4).
 
-Chat platforms use neither the relay feature nor the declaration. The `uiCards` facet in
-the daemon is their gate (§10).
-
 What the declaration closes, and what remains:
 
 - **A Console tab loaded before an upgrade** sends no declaration, so its turns get
@@ -461,9 +511,9 @@ What the declaration closes, and what remains:
 
 ## 10. Chat platforms
 
-The first phase also renders the card on Slack, Microsoft Teams, Google Chat, Discord and
-Telegram. This section records why the existing system cards do not move to json-render,
-and then how the UI spec card reaches those five platforms.
+Phase 1 renders only in the Console. This section records why the existing system cards do
+not move to json-render, the phases that bring the UI spec card to chat platforms, and what
+each platform phase must settle before it is built.
 
 ### The existing card architecture
 
@@ -500,121 +550,81 @@ forms also need inputs, and `@json-render/chat` cards have none. The rewrite wou
 the permission-approval path, which is security-sensitive, in exchange for format
 uniformity only. System cards therefore keep their semantic models and facets.
 
-### First-phase platforms
+### Phases
 
 Agent-authored cards are new, are display-first, and have one action, so they can share
-one spec across platforms. The five platforms are the ones AgentConnect supports for which
-the Chat SDK has a card adapter:
+one spec across platforms:
 
-| Platform        | Rendering                                             | `Table`           |
-| --------------- | ----------------------------------------------------- | ----------------- |
-| Slack           | `cardToBlockKit` from `@chat-adapter/slack/blocks`    | a table block     |
-| Microsoft Teams | `cardToAdaptiveCard` from `@chat-adapter/teams/cards` | an Adaptive table |
-| Google Chat     | `cardToGoogleCard` from `@chat-adapter/gchat`         | monospace text    |
-| Discord         | `cardToDiscordPayload` from `@chat-adapter/discord`   | monospace text    |
-| Telegram        | written here: message text plus an inline keyboard    | monospace text    |
+| Phase | Surfaces                                          | Status                         |
+| ----- | ------------------------------------------------- | ------------------------------ |
+| 1     | The Console's webchat                             | Specified by this document     |
+| 2     | Slack and Telegram                                | Outlined here; its own design  |
+| 3     | Microsoft Teams, Google Chat, Discord, and others | Outlined here; its own designs |
 
-Lark, DingTalk, WeCom, WeChat, QQ and Mattermost have no Chat SDK adapter and are not in
-this phase (§12).
+Phase 2 takes one relay-ingress platform and one daemon-owned connection, so it meets both
+kinds of click routing, and it gives the facet below two implementers. Each platform ships
+in its own change, after a card has been posted, pressed and rewritten on that platform for
+real.
 
-### Converters only, not the Chat SDK runtime
+The planned seam is one optional member on `TurnOutputSurface`, beside `approvalCards`,
+`elicitCards`, `capabilityCards` and `fillCards`: `uiCards`, which renders a validated
+`UiSpec` into the platform's card format, posts it, and rewrites it after a press.
+`ChatCardAnswer` gains a `reply` member that names the card and button. The member is
+extracted in phase 2, with its two implementers, and no core `switch` learns a platform
+name. Its exact shape belongs to the phase 2 design.
 
-The daemon converts a validated spec with `toCard` from `@json-render/chat` and then with
-the platform's converter. Both are pure functions. Sending, connections, webhooks and
-click routing stay in the existing platform modules, and nothing of the Chat SDK runtime
-is started (§11).
+Renderers are written in the platform modules, like every other card facet. The Chat SDK's
+card converters were spiked and are not adopted (§11).
 
-- The daemon adds `@json-render/chat`, `chat`, and the four adapter packages, each pinned
-  to an exact version.
-- The Slack and Teams converters live in subpaths that import nothing else. The Google
-  Chat and Discord converters are exported only from their package root, which also loads
-  that platform's SDK, so the daemon imports them lazily on the first card. Google Chat adds
-  `@googleapis/chat` as a new transitive dependency. `discord.js` is already one.
-- Telegram's adapter does not export its converter, so its module renders the card itself.
-  Telegram has no card format, so the result is formatted text followed by an inline
-  keyboard.
+### What a platform phase must settle
 
-### The `uiCards` facet
+Review of an earlier revision, which put five platforms in the first phase, found the
+following gaps. Each platform's design answers them before its build starts.
 
-`TurnOutputSurface` gains one optional member beside `approvalCards`, `elicitCards`,
-`capabilityCards` and `fillCards`, shaped like `CapabilityCardFacet`:
+1. **The click must reach the daemon.** On a relay-ingress platform the relay forwards
+   only the clicks it recognizes: for Slack a known `action_id` prefix with the routing
+   target in `block_id`, for Teams an `Action.Execute` with a `verb`, and for Google Chat
+   the elicitation function. The design names the callback payload, the relay parser and
+   forwarder change, and a gate that requires support from the relay serving that turn, as
+   the `uiSpec` declaration does for webchat. A daemon paired with an older relay must not
+   publish a card whose buttons are dead. Daemon-owned connections such as Telegram and
+   Discord need no relay change.
+2. **Every string is defused, not only `Text`.** No mention or broadcast token, such as
+   Slack's `<!channel>` or Discord's `@everyone`, may notify anyone from a card. That
+   covers the card title and subtitle, `Field` labels and values, `Table` headers, cells
+   and caption, button labels, the notification fallback text, and the line a settled card
+   shows with the member's name and the label. A Slack section field is mrkdwn, so a
+   `Field` value is the case to test.
+3. **A press is bound to its surface.** A card posted on a platform is also a transcript
+   row the Console shows. The row records the publishing surface (§4), a press is accepted
+   only from that surface (§6), and the card's reply buttons render disabled everywhere
+   else. A platform click also needs a verified actor and passes the same admission as a
+   message from that member in that conversation.
+4. **The posted message can always be settled.** A click can arrive before the post's
+   handle is saved. Existing card clicks carry their message id and the daemon adopts it,
+   and a `reply` click does the same. The open case is a post that times out after the
+   platform accepted it: the design says what a click on that card does and how the card
+   is settled.
+5. **Limits are refusals.** A card a platform cannot show in full is refused, never
+   truncated, and the refusal names every exceeded limit at once. A `Table` on a platform
+   with no table element becomes aligned monospace text within tight bounds, or is
+   refused.
+6. **`Text` uses the platform's own Markdown converter**, the one its replies already
+   use.
+7. **Button identity.** A button is identified to the platform by the `appId` and an
+   ordinal when that fits the platform's limit, such as Telegram's 64-byte
+   `callback_data`. A token table is added only where it does not fit, with its storage,
+   lookup and removal specified.
+8. **Placement.** The design says where the card lands relative to a reply message that is
+   still being streamed or edited.
+9. **Stale cards.** After `/new` or session expiry, the design either rewrites the posted
+   card or accepts that its buttons are refused, and says which.
 
-```ts
-interface UiCardFacet {
-  readonly limits: UiCardLimits
-  // The card in the platform's own wire shape, opaque to core.
-  render(card: UiCardModel): UiCardDraft
-  post(place: UiCardPlace, draft: UiCardDraft): Promise<UiCardHandle>
-  // Rewrites the posted card once a press is delivered.
-  settle(handle: UiCardHandle, card: UiCardModel, pressed: { label: string; by: string }): Promise<void>
-}
-```
+### What stays excluded in every phase
 
-A missing facet means the session is never offered `showCard`. Five surfaces implement the
-member in the change that adds it, so it is not extracted from a single implementer, and
-no core `switch` learns a platform name.
-
-Core does the same work for every platform:
-
-1. Validate the spec with `UiSpecIntent` (§4, step 2).
-2. Check the surface's `limits`, described below.
-3. Replace each button `id` with a press token, and convert the spec with `toCard`.
-4. Record the card row and await it, as on the Console path (§4, step 3).
-5. Call `render` and `post`, and add the returned handle to the row. If the post fails,
-   rewrite the row with the `closed` outcome and refuse.
-6. Return the same `{ published: true, appId }` receipt.
-
-The checks from §4 that are not about the Console still apply: output is not suppressed,
-and a turn publishes at most four cards.
-
-### Limits and refusals
-
-A card that a platform cannot show in full is refused, never truncated. The refusal names
-the limit, so the agent can shorten the card or answer in Markdown. `toCard` enforces the
-counts it knows (`tables`, `fields`, `tableRows`, `tableColumns`) from the facet's
-`limits`, and core checks the rest.
-
-- **Message limits** come from each platform: for example Slack's 50 blocks, Discord's
-  five buttons in a row and 4,096 characters in an embed description, and Telegram's 4,096
-  characters in a message.
-- **Tables as text.** Google Chat, Discord and Telegram have no table element in the
-  format the card uses, so a `Table` becomes aligned monospace text. That text breaks on a
-  narrow screen and with wide characters, so these three platforms refuse a table with more
-  than 4 columns, more than 20 rows, or a rendered line longer than 48 characters. The
-  refusal tells the agent to use a list. These numbers are starting values to adjust after
-  the cards are seen on real clients.
-
-### Text
-
-`Text` content is Markdown. Each platform converts it with the converter its replies
-already use, such as `markdownToTelegramHtml`, and not with the adapter's own, which left
-a Markdown link unconverted in the spike (§12). That converter also applies the platform's
-mention defusing (§7).
-
-### Press tokens and clicks
-
-- **Token.** A button's `id` in the posted card is a random token of at most 32 bytes,
-  which fits Telegram's 64-byte `callback_data`, Discord's 100-character `custom_id` and
-  the other platforms' limits. The daemon keeps the token's card and button beside the card
-  row, and the platform never sees the `appId`.
-- **Decoding.** `ChatCardAnswer` gains `{ kind: 'reply'; token: string }`. A click reaches
-  the daemon the way that platform's existing card clicks do, through the relay's
-  `platform_action` or the daemon's own connection, and the platform module decodes it.
-- **Deriving the turn.** From the token the daemon follows §6 from step 2: it loads the
-  stored row, takes the button's label, and starts a turn marked as a press. The author is
-  the member who clicked, and the turn is admitted as a message from that member in that
-  conversation would be. A click on the agent's own card counts as addressed to the agent.
-- **One press.** The record on the row works as in §6. The platform's interaction id is the
-  `pressId`, so a redelivered click starts nothing.
-- **Settling.** When the derived turn starts, the daemon calls `settle`, which rewrites the
-  posted card without its buttons and with a line naming the member and the label. A refused
-  press is answered to the clicker alone where the platform allows it, as existing cards do.
-
-### What stays excluded
-
-A console continuation of a platform session shows no card on either surface (§1). A
-platform session continued in the Console is the same case. Elicitation remains the way to
-ask a question on every platform (§1).
+A console continuation of a platform session shows a card on neither surface until a
+design covers delivery to two surfaces. Elicitation remains the way to ask a question on
+every platform (§1).
 
 ### API and AHP clients
 
@@ -640,10 +650,25 @@ UI spec cards are agent-authored and display-first, and a press is only a turn, 
   those duties between the relay, which verifies and forwards callbacks without persisting
   content, and the daemon, which owns connections, rendering, and click decoding. Running
   it would add a second platform layer beside the platform modules and bypass the click
-  re-derivation in §10. Only its card converters are used (§10).
-- **Hand-written renderers for all five platforms.** This avoids the new dependencies, at
-  the cost of maintaining four card formats that the adapters already produce. It remains
-  the fallback for a platform whose converter stops fitting, as it already is for Telegram.
+  re-derivation in §10. Only the catalog is adopted (§3).
+- **The Chat SDK's card converters alone.** A spike showed that the Slack, Teams, Google
+  Chat and Discord converters are pure functions that can be called without the runtime
+  (§12). They are not adopted, for two reasons.
+  - What they contribute is small. Their Markdown conversion left links unconverted, their
+    button ids need rewriting, core still checks the limits, they defuse no mentions,
+    Telegram exports no converter, and the Google Chat and Discord tables are monospace
+    text.
+  - What they cost is large. At 4.45.0, `chat` depends on the unified and remark stack and
+    on `@workflow/serde` at a beta version, with peer dependencies on `ai` and on a beta of
+    `workflow`. `@chat-adapter/slack` brings `@slack/web-api` 7 beside the daemon's 8, and
+    `@slack/socket-mode`. `@chat-adapter/teams` brings five `@microsoft/teams.*` packages.
+    `@chat-adapter/gchat` brings `@googleapis/chat` and `@googleapis/workspaceevents`.
+    `@chat-adapter/discord` brings `discord-interactions`. All of it would install into the
+    daemon and the CLI, including on the Windows job whose cost is file creation.
+
+  For a static catalog of ten components, hand-written renderers in the platform modules
+  are the default (§10).
+
 - **Migrating system cards to json-render.** Rejected in §10.
 - **A fenced `json-render` block inside Markdown.** This requires web changes only. However,
   the block would be delivered verbatim to any platform that receives the same reply, it can
@@ -671,17 +696,16 @@ UI spec cards are agent-authored and display-first, and a press is only a turn, 
   the feature constant.
 - Relay: the feature advertisement, the declaration copied onto the forwarded turn, and
   the roster check on a press.
-- Daemon: the tool and its gates, the awaited card row, the press derivation and record,
-  and the readers excluded in §4.
-- Daemon platforms: the `uiCards` facet and its five implementations, the press token, the
-  `reply` card answer, and the converter dependencies (§10).
+- Daemon: the tool and its gates, the awaited card row with its publishing surface, the
+  store's conditional claim write, the press derivation as a start-only delivery, and the
+  readers excluded in §4.
 - Web: the renderer, with a lint rule (`no-restricted-imports`) so that nothing outside
   `components/console/ui-spec/` imports `@json-render/*`.
 - Text: the `getToolGuide` entry, and a [product conventions](../product-conventions.md)
-  entry stating where cards appear, that a card too large for a platform is refused and not
-  truncated, and that a press is recorded as a press, not as typed words.
+  entry stating that cards appear only for Console readers in phase 1 and that a press is
+  recorded as a press, not as typed words.
 - Threat model: an entry in `.oss-scanner/threat_model.md` for agent-authored native
-  content and the reader-attributed press.
+  content and the reader-attributed press. Each platform phase extends it.
 
 ### Validation
 
@@ -692,10 +716,11 @@ UI spec cards are agent-authored and display-first, and a press is only a turn, 
   length differs from `headers`, a `value` on a `Button`, a `javascript:` URL, and each
   size limit.
 - Daemon unit tests cover:
-  - the tool absent without the relay feature;
+  - the tool absent without the relay feature, and absent for a session born on a chat
+    platform;
   - refusal outside a webchat turn, in a console continuation, on a turn with any
-    `apiProtocol`, on a turn without a `uiSpec` declaration, and for a fifth card in one
-    turn;
+    `apiProtocol`, on a turn without a `uiSpec` declaration, including a scheduled turn,
+    and for a fifth card in one turn;
   - zod issues returned as a tool error;
   - a valid call recording one app row and then opening exactly one card, with `orgId`
     taken from the agent's organization;
@@ -704,26 +729,19 @@ UI spec cards are agent-authored and display-first, and a press is only a turn, 
   - the receipt not parsing as an intent;
   - a press taking the `label` from the stored row, recording provenance on the user turn,
     and refusing an unknown card, an unknown button, a card from another conversation, a
-    card of another agent, or a card from a session the conversation has left;
-  - a press admitted like a composer message: the relay-stamped author, queued behind a
-    running turn and acknowledged as accepted, never steering, and in the stored row's
-    thread;
-  - a repeated `pressId` returning the original acceptance and starting no second turn,
-    including after a restart;
-  - a different press on a card with a record being refused, and a cancelled queued press
-    making the card pressable again.
-- Platform tests cover, for each of the five platforms:
-  - the example spec rendering to the expected payload, with tokens in place of button
-    ids;
-  - a card over each limit being refused with the limit named, and a wide table being
-    refused on the three monospace platforms;
-  - `Text` Markdown going through the platform's own converter, and a broadcast mention
-    being defused;
-  - a click decoding to the `reply` answer, deriving the label from the stored row, and
-    starting a turn authored by the member who clicked;
-  - a redelivered interaction starting no second turn, and a second press being refused;
-  - `settle` rewriting the card without buttons;
-  - a failed post leaving a `closed` row and a refusal.
+    card of another agent, a press from a surface other than the recorded one, or a card
+    from a session the conversation has left, which also leaves the row `expired`;
+  - a press admitted like a composer message with the relay-stamped author, never
+    steering, and in the stored row's thread;
+  - a press while a turn is running being refused as `busy`, with no claim left on the
+    row and nothing queued in the daemon;
+  - two simultaneous presses on one card starting exactly one turn, with the other
+    refused as already answered;
+  - a refused start clearing the claim;
+  - a repeated `pressId` returning the original acceptance and starting no second turn;
+  - a claim left by an earlier daemon run, with no outcome, being void, so the next press
+    wins the card;
+  - the row settled as `completed` before the turn reaches the agent.
 - Relay unit tests cover a press whose `agentId` is not on the conversation's roster being
   refused before it is forwarded, and the `uiSpec` declaration reaching the forwarded turn.
 - Web tests cover:
@@ -735,20 +753,25 @@ UI spec cards are agent-authored and display-first, and a press is only a turn, 
   - a press sends only `{ agentId, appId, buttonId, pressId }`, holds every button pending
     until it is acknowledged, and enables them again with the reason after a refusal;
   - a retry of the same press reuses its `pressId`;
+  - a press refused as `busy` waits in the browser's queue, is sent again when the turn
+    ends, and can be cancelled there;
   - a settled card shows the pressed button from the row, with nothing in `localStorage`;
+  - a card refused as `expired` renders disabled;
   - buttons are disabled without a live socket;
   - a press renders in the transcript as a press.
 - Acceptance: a local webchat conversation in which Claude and Codex each show a card,
   repair a deliberately invalid spec after the refusal, and continue after a button press.
-  Check the result on mobile and in dark mode. On each of the five platforms, post the
-  example card from a test workspace, press a button, and confirm the rewritten card.
+  Check the result on mobile and in dark mode.
 
 ### Later candidates
 
 These are not designed here. Each needs its own review.
 
-- `uiCards` for Lark, DingTalk, WeCom, WeChat, QQ and Mattermost, each hand-written.
-- A real table on Google Chat built from its grid widgets instead of monospace text.
+- Phase 2: `uiCards` on Slack and Telegram (§10).
+- Phase 3: `uiCards` on Microsoft Teams, Google Chat, Discord, and then Lark, DingTalk,
+  WeCom, WeChat, QQ and Mattermost (§10).
+- Cards on a webchat turn that no composer message started, once a client can declare
+  rendering when it attaches instead of on a message (§1).
 - Cards for a Console attached over AHP, and for other declaring clients (§10).
 - `Button.value`, with the full text shown to the reader before the press.
 - `Image`, after a decision on fetching agent-chosen hosts, and `Chart`.
@@ -797,7 +820,8 @@ Two mechanisms this design reuses were also checked against the code:
   after the lane has ended. The press turn belongs to the card's agent, so its stream is
   on the same lane.
 
-A second spike, against Chat SDK 4.45.0 and its Slack, Teams, Google Chat, Discord and
+A second spike informs the platform phases and the alternative rejected in §11. Against
+Chat SDK 4.45.0 and its Slack, Teams, Google Chat, Discord and
 Telegram adapters, converted one spec with a title, Markdown text, fields, a table, a
 divider, two buttons and a link button:
 
@@ -808,14 +832,14 @@ divider, two buttons and a link button:
 - **Import cost.** The Slack and Teams subpaths import no other package. The Google Chat
   and Discord package roots load their SDKs and took 125 ms and 250 ms to import.
 - **Buttons.** The button `id` becomes Slack's `action_id`, Teams' `data.actionId`, Google
-  Chat's action function and Discord's `custom_id`, unchanged and without a card id, which
-  is why §10 replaces it with a token first.
+  Chat's action function and Discord's `custom_id`, unchanged and without a card id, so
+  a renderer has to supply its own routing fields.
 - **Tables.** Teams received a native table and Slack a `data_table` block. Google Chat
   and Discord received aligned text.
 - **Markdown links.** The Slack and Google Chat output kept `[text](url)` as written, which
-  those platforms do not render as a link, so §10 uses each platform's own converter.
+  those platforms do not render as a link, so a platform phase uses the platform's own
+  converter (§10).
 
-Not covered by the spikes: posting a converted card to a real platform, including whether
-Slack accepts the `data_table` block, and each platform's exact limits, which the build
-PR takes from the platform's documentation. Also not covered: the Console components themselves, the Next.js lazy loading, and
-the bundle size json-render adds to a page that shows a card.
+Not covered by the spikes: posting a card to a real platform, which each platform phase
+does before its build (§10). Also not covered: the Console components themselves, the
+Next.js lazy loading, and the bundle size json-render adds to a page that shows a card.
