@@ -3060,7 +3060,12 @@ describe('SessionManager — collaboration preamble', () => {
   it.each([
     ['a headless direct call', { headless: true }, true],
     ['an ordinary direct call', {}, false],
-    ['a task, whose round is reported for it', { headless: true, sessionThread: subsessionCoordinate('d-1') }, false]
+    ['a task, whose round is reported for it', { headless: true, sessionThread: subsessionCoordinate('d-1') }, false],
+    [
+      "an agent's own join introduction, which has no caller",
+      { headless: true, source: 'cron' as const, sender: { id: 'intro:bot-a', isBot: false } },
+      false
+    ]
   ])('says whether people can read the turn: %s', async (_label, over, hidden) => {
     const store = await newStore()
     const host = { newSession: vi.fn(async () => 'acp-1'), usesMetaSystemPrompt: () => true } as any

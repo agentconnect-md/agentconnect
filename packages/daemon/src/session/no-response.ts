@@ -79,7 +79,7 @@ export const DIRECT_AGENT_CALL_REMINDER =
 export const HEADLESS_AGENT_CALL_REMINDER =
   `<system-reminder>\n` +
   `Routing fact: Nothing you write in this turn is posted to a conversation, so people will not see it. ` +
-  `To answer the caller, or have it pass something on, use \`sendMessage\` action \`replyToSession\`.\n` +
+  `If the caller asked for an answer, send it with \`sendMessage\` action \`replyToSession\`.\n` +
   `</system-reminder>`
 
 /** Routing context for a webchat continuation the human's @mention left out (webchat-multi-agents.md §5.2a). */

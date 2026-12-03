@@ -1290,8 +1290,8 @@ export class SessionManager {
     // A trusted direct agent call is addressed to this agent whatever its body names, so the no-response rule cannot misread it.
     if (options.directAgentCall === true && !coordinator) {
       promptPrelude.push({ type: 'text', text: DIRECT_AGENT_CALL_REMINDER })
-      // A task's round is reported for it, so only a call outside one is told that nobody reads its answer.
-      if (msg.headless === true && !isSubsessionCoordinate(thread))
+      // Only another agent's call outside a task, whose round is reported for it, is told that nobody reads its answer.
+      if (msg.headless === true && msg.source === 'agent' && !isSubsessionCoordinate(thread))
         promptPrelude.push({ type: 'text', text: HEADLESS_AGENT_CALL_REMINDER })
     }
     if (options.outsideHumanScope === true && !coordinator) {

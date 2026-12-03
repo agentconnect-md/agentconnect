@@ -536,7 +536,10 @@ turn was ending as the message arrived, the per-turn steering budget is spent, o
 the operator turned the `sessionSteering` feature off — the message waits behind
 the turn exactly as before. A console message with uploaded files is never steered
 or folded into the running turn: it waits and runs as its own turn, so the agent
-receives the files and not just their names. A reply written in a console thread is never
+receives the files and not just their names. The same holds for a message whose answer belongs
+in a chat conversation when the running turn posts nothing, such as one answering another
+agent's call that named no channel: it waits and runs as its own turn so its answer is posted,
+even if the silent turn had already read it. A reply written in a console thread is never
 steered either. A reply to a task waits only behind a turn running in that task's thread, not
 behind the coordinator's turn; any other waits behind the conversation's turn. A waiting reply is
 shown in that thread's panel, over its composer, where it can still be cancelled; the
