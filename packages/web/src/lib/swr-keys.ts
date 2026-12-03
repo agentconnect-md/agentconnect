@@ -230,5 +230,7 @@ export const consoleKeys = {
 }
 
 export const profileKeys = {
-  apiKeys: ['profile', 'api-keys'] as const
+  apiKeys: ['profile', 'api-keys'] as const,
+  devices: ['profile', 'devices'] as const,
+  oauthGrants: ['profile', 'oauth-grants'] as const
 }

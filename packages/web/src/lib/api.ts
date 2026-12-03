@@ -2057,15 +2057,23 @@ export interface OAuthConsentContext {
   clientName: string | null
   scopes: string[]
   organizations: { id: string; slug: string; name: string | null; role: string }[]
+  /** The app asked for a device sign-in; the page says it may switch organizations (mobile-devices-qr-login.md §5.3). */
+  device?: boolean
 }
 
 /** Approval-screen data for a pending /authorize request: who's asking, for what scopes, and which orgs can take the grant; the CP refuses an unregistered `redirectUri`. */
 export function getOAuthConsentContext(
   clientId: string,
   redirectUri: string,
-  scope?: string
+  scope?: string,
+  device?: boolean
 ): Promise<OAuthConsentContext> {
-  const qs = new URLSearchParams({ client_id: clientId, redirect_uri: redirectUri, ...(scope ? { scope } : {}) })
+  const qs = new URLSearchParams({
+    client_id: clientId,
+    redirect_uri: redirectUri,
+    ...(scope ? { scope } : {}),
+    ...(device ? { agentconnect_device: '1' } : {})
+  })
   return apiGet<OAuthConsentContext>(`/oauth/consent/context?${qs.toString()}`)
 }
 
@@ -2080,6 +2088,8 @@ export interface OAuthConsentInput {
   orgId: string
   decision: 'allow' | 'deny'
   grantedScopes?: string[]
+  /** The page showed the device notice, so approving makes a device grant. */
+  device?: boolean
 }
 
 /** Submit the user's decision; returns the URL to bounce the browser back to the
@@ -6646,6 +6656,73 @@ export async function regenerateMyApiKey(id: string): Promise<MintedUserKeyDto> 
 // Revoke one of the caller's own keys (kill switch).
 export async function revokeMyApiKey(id: string): Promise<UserApiKeyDto> {
   return apiDelete<UserApiKeyDto>(`/me/keys/${encodeURIComponent(id)}`)
+}
+
+// ── devices and connected apps (mobile-devices-qr-login.md §5.4, §5.5) ──────
+export type DevicePlatform = 'ios' | 'android' | 'macos'
+
+/** One organization a device is signed in to. */
+export interface DeviceOrgDto {
+  orgId: string
+  orgName: string | null
+  scopes: string[]
+  method: 'qr' | 'browser' | 'switch'
+  signedInAt: string
+  lastUsedAt: string | null
+  push: 'on' | 'off'
+}
+
+/** One install of the AgentConnect app signed in to this server. */
+export interface DeviceDto {
+  id: string
+  name: string
+  platform: DevicePlatform
+  model: string | null
+  osVersion: string | null
+  appVersion: string | null
+  signInMethod: 'qr' | 'browser'
+  createdAt: string
+  lastUsedAt: string | null
+  orgs: DeviceOrgDto[]
+}
+
+export async function fetchMyDevices(): Promise<DeviceDto[]> {
+  return (await apiGet<{ devices: DeviceDto[] }>('/me/devices')).devices
+}
+
+export function renameMyDevice(id: string, name: string): Promise<DeviceDto> {
+  return apiPatch<DeviceDto>(`/me/devices/${encodeURIComponent(id)}`, { name })
+}
+
+// Revokes every sign-in of the device; it leaves the list.
+export async function signOutMyDevice(id: string): Promise<void> {
+  await apiDelete<void>(`/me/devices/${encodeURIComponent(id)}`)
+}
+
+export async function signOutMyDeviceFromOrg(id: string, orgId: string): Promise<void> {
+  await apiDelete<void>(`/me/devices/${encodeURIComponent(id)}/orgs/${encodeURIComponent(orgId)}`)
+}
+
+/** One live OAuth grant of the caller's; `deviceId` set means it is listed under Devices instead. */
+export interface OAuthGrantDto {
+  id: string
+  clientId: string
+  clientName: string | null
+  orgId: string
+  orgName: string | null
+  deviceId: string | null
+  scopes: string[]
+  createdAt: string
+  lastUsedAt: string | null
+}
+
+export async function fetchMyOAuthGrants(): Promise<OAuthGrantDto[]> {
+  return (await apiGet<{ grants: OAuthGrantDto[] }>('/oauth/grants')).grants
+}
+
+// Disconnect: revokes the grant with its access tokens.
+export async function disconnectOAuthGrant(id: string): Promise<void> {
+  await apiDelete<void>(`/oauth/grants/${encodeURIComponent(id)}`)
 }
 
 // ── service accounts ─────────────────────────────────────────────────────────
