@@ -5,8 +5,7 @@
 A webchat agent can show a small native card (a status summary, a comparison table, a
 set of choices) by calling one daemon-local tool, `showUi`, with a declarative spec. The
 spec names only components from a fixed catalog that the protocol defines in zod. The
-catalog matches the standard chat-card components of `@json-render/chat`, so the same
-spec can later render on other chat platforms (§10). The Console renders it with
+catalog matches the standard chat-card components of `@json-render/chat`, so the same spec also renders on Slack, Microsoft Teams, Google Chat, Discord and Telegram in this first phase (§10). The Console renders it with
 [json-render](https://github.com/vercel-labs/json-render) mapped onto its own components.
 The model never supplies HTML, script, or styles, and a spec that fails validation is
 refused before anything is shown.
@@ -20,10 +19,11 @@ app slots.
 
 ## 1. Decision and user experience
 
-- **Where.** Webchat only in v1, and only for a reader whose Console declared, on the turn
-  it sent, that it renders UI spec cards (§4). Three kinds of turn are excluded:
-  - A console continuation of a Slack, Telegram, Discord or Lark session, because its
-    reply is also delivered to a platform that cannot show the card yet.
+- **Where.** The Console's webchat, and sessions on Slack, Microsoft Teams, Google Chat,
+  Discord and Telegram (§10). In webchat a card is shown only for a reader whose Console
+  declared, on the turn it sent, that it renders UI spec cards (§4). Three kinds of webchat
+  turn are excluded:
+  - A console continuation of a Slack, Telegram, Discord or Lark session, because the card would have to be delivered to two surfaces and settled on both.
   - A Console conversation attached over AHP (`WEBCHAT_PROTOCOL=ahp` with agents that
     serve it). Its cards and presses would travel the AHP apps projection, which v1 does
     not extend (§10).
@@ -76,7 +76,7 @@ direct card opening, the press record, and the web renderer.
 
 A new protocol module, `protocol/src/ui-spec.ts`, is exported as
 `@agentconnect.md/protocol/ui-spec`. It defines the catalog in plain zod and does not
-depend on json-render, so the wire package and the daemon take no new dependency. The
+depend on json-render, so the wire package takes no new dependency. The daemon's converter dependencies are in §10. The
 web console builds its json-render catalog from these schemas (§5), so the daemon
 validates and the Console renders against one definition.
 
@@ -128,8 +128,8 @@ returns the intent's `title`, then the root `Card`'s `title`, then `Card`.
 The catalog uses the component names and props of `@json-render/chat`'s
 `standardComponentDefinitions`. That set was chosen because every common chat-card format
 can express it: Block Kit, Adaptive Cards, Discord components, Google Chat cards, and
-Lark cards. Aligning now means a spec the agent learns to write in webchat is the
-spec a platform renderer receives later (§10). The protocol redefines these schemas in
+Lark cards. Aligning means the spec an agent writes in webchat is the
+spec a platform renderer receives (§10). The protocol redefines these schemas in
 zod and does not import the package. Its catalog is a strict subset of the package's, so
 every valid spec is also a valid `@json-render/chat` spec (§12).
 
@@ -160,8 +160,7 @@ which becomes the tool's input documentation (§4).
   and the daemon takes the text from the `label` in its stored spec instead of trusting
   the client (§6). The reader therefore always sees what a press will send.
   `@json-render/chat`'s separate `value` is not in v1: a hidden `value` would let an agent
-  send words the reader never saw under the reader's name. Platform clicks later use the
-  same shape (§10).
+  send words the reader never saw under the reader's name. Platform clicks use the same shape (§10).
 - **LinkButton** and Markdown links accept only `https:`, `http:` and `mailto:`, and they
   open in a new, opener-isolated tab.
 - **Not in v1:** `Image` and `Chart`. An `Image` would make the reader's browser fetch an
@@ -184,7 +183,8 @@ which becomes the tool's input documentation (§4).
   most four levels (`Card`, `Section`, `Fields`, `Field`).
 - A `Card`, `Section`, `Fields` and `Actions` each have at least one child, and a `Table`
   has at least one column.
-- Each string prop is at most 2,000 characters. A `Table` has at most 12 columns and
+- Each string prop is at most 2,000 characters. A `Button` or `LinkButton` label is at most
+  75 characters, the shortest button text among the first-phase platforms. A `Table` has at most 12 columns and
   50 rows, a `Fields` has at most 20 fields, and an `Actions` has at most 5 buttons, which is
   the smallest row any supported platform allows.
 - The intent, serialized as JSON, is at most 32 KiB of UTF-8, well under
@@ -213,17 +213,15 @@ The descriptor stays small: a one-paragraph description and an input schema that
 requires `spec` to be an object with `root` and `elements`. The catalog, generated with
 `z.toJSONSchema` as the daemon already does for `MessageAttachment`, the example above,
 and the "when not to use it" and "not a question" rules live in a `getToolGuide` entry.
-The description tells the agent to read that entry first, as `sendMessage` does. This
-keeps the catalog out of every session's tool list, including the Slack or Telegram
-sessions that are offered the tool only because a console turn might reach them.
+The description tells the agent to read that entry first, as `sendMessage` does. This keeps the catalog out of every session's tool list.
 
 ### Offer gate
 
 The descriptor is static per session, following the `consoleImages` pattern. A console
 turn may reach a session that was not born in webchat, so the session's own platform
 cannot decide this. The daemon lists `showUi` when the relay connection advertises
-`webchat-ui-spec-v1` (§9). Otherwise the tool does not exist for the agent. The feature
-only says a relay carries the card and the press event, so the execution checks below
+`webchat-ui-spec-v1` (§9). It also lists the tool for a session whose own platform surface has the `uiCards` facet
+(§10). Otherwise the tool does not exist for the agent. The relay feature only says a relay carries the card and the press event, so the execution checks below
 still decide whether this turn's reader can render it.
 
 ### Client declaration
@@ -243,7 +241,9 @@ aggregated over every relay the daemon is connected to.
 ### Execution
 
 The daemon runs the tool itself, so it opens the card directly instead of waiting to
-observe the tool result in the ACP stream:
+observe the tool result in the ACP stream. A turn on a chat platform whose surface has
+`uiCards` validates the spec as in step 2 and then follows §10. Every other turn takes the
+Console path:
 
 1. Resolve the current turn for the calling session (`appTurnFor` / the pending turn by
    session key). Refuse with the reason "This conversation cannot show cards; answer in
@@ -346,9 +346,8 @@ reader typed. A press therefore carries provenance, not text:
 
    Neither the reader nor the agent can mistake a press for typed words.
 
-A platform click later carries the same provenance, card and button, with the agent
-implied by the integration it arrives through (§10), so the Console and chat platforms
-share one press path.
+A platform click carries a token that names the card and button (§10) and joins this path
+at step 2, so the Console and chat platforms share one press path.
 
 ### Admission
 
@@ -411,13 +410,17 @@ publishes the card.
   input. A button cannot
   call a tool, read a resource, or act with any authority the reader's own message would
   not have.
+- **Chat platforms.** Card text is agent-authored, so each platform defuses it the way its
+  existing cards do: mentions and broadcast tokens such as Slack's `<!channel>` or
+  Discord's `@everyone` never notify anyone from a card (§10).
 - **Size.** The structural limits in §3 bound both rendering cost and row size.
 
 ## 8. Data plane and persistence
 
 The spec travels the same way a native form's intent does: from the daemon, on the
 webchat stream through the relay, to the browser, and into the daemon's transcript store
-as an app row. The press record (§6) is part of that row. The Control Plane neither
+as an app row. The press record (§6) is part of that row. On a chat platform the daemon sends the
+rendered card through that platform's API, as it sends any reply. The Control Plane neither
 receives nor stores it. Authorized transcript
 reads proxy it like any other row. This keeps the invariant that agent output stays on
 the data plane.
@@ -438,6 +441,9 @@ relay feature and a per-turn client declaration:
 - The Console declares `uiSpec` on each turn it starts, and the daemon publishes a card
   only on a declared turn (§4).
 
+Chat platforms use neither the relay feature nor the declaration. The `uiCards` facet in
+the daemon is their gate (§10).
+
 What the declaration closes, and what remains:
 
 - **A Console tab loaded before an upgrade** sends no declaration, so its turns get
@@ -453,10 +459,11 @@ What the declaration closes, and what remains:
   `WEBCHAT_PROTOCOL=ahp` gets Markdown in those conversations until the AHP path in §10
   exists.
 
-## 10. Other chat platforms
+## 10. Chat platforms
 
-v1 renders only in the Console. This section records how the same spec reaches other
-chat platforms later, and why the existing system cards do not move to json-render.
+The first phase also renders the card on Slack, Microsoft Teams, Google Chat, Discord and
+Telegram. This section records why the existing system cards do not move to json-render,
+and then how the UI spec card reaches those five platforms.
 
 ### The existing card architecture
 
@@ -493,39 +500,129 @@ forms also need inputs, and `@json-render/chat` cards have none. The rewrite wou
 the permission-approval path, which is security-sensitive, in exchange for format
 uniformity only. System cards therefore keep their semantic models and facets.
 
-### The incremental route for UI spec cards
+### First-phase platforms
 
-Agent-authored cards are new, are display-first, and have one action, so they are the
-part that can share one format across platforms:
+Agent-authored cards are new, are display-first, and have one action, so they can share
+one spec across platforms. The five platforms are the ones AgentConnect supports for which
+the Chat SDK has a card adapter:
 
-1. **v1 (this document).** Webchat only, with the catalog aligned to
-   `@json-render/chat` (§3).
-2. **Later.** The daemon platform contract gains one optional member,
-   `uiCards?: UiCardFacet`, which renders a `UiSpec` into the platform's card format and
-   rewrites it after a press. `ChatCardAnswer` gains `{ kind: 'reply'; appId; buttonId }`.
-   The click names the button, and the daemon recovers the text from its stored spec. That
-   fits a 64-byte `callback_data` and keeps answers derived from the card, not from the
-   click.
-3. **Per platform.** Each platform adds its facet and its registry line, for example
-   Slack and Lark first. The offer gate becomes "the current surface has `uiCards`".
-   Platforms without the facet are never offered `showUi`, and the agent answers in
-   Markdown there.
+| Platform        | Rendering                                             | `Table`           |
+| --------------- | ----------------------------------------------------- | ----------------- |
+| Slack           | `cardToBlockKit` from `@chat-adapter/slack/blocks`    | a table block     |
+| Microsoft Teams | `cardToAdaptiveCard` from `@chat-adapter/teams/cards` | an Adaptive table |
+| Google Chat     | `cardToGoogleCard` from `@chat-adapter/gchat`         | monospace text    |
+| Discord         | `cardToDiscordPayload` from `@chat-adapter/discord`   | monospace text    |
+| Telegram        | written here: message text plus an inline keyboard    | monospace text    |
 
-Each renderer is expected to be comparable to an existing capability card, about 100 to
-200 lines, because the catalog is display components plus one button action. No core
-`switch` learns a platform name.
+Lark, DingTalk, WeCom, WeChat, QQ and Mattermost have no Chat SDK adapter and are not in
+this phase (§12).
 
-The facet is added only when a second surface implements it, following the rule that a
-seam member is extracted with its second implementer.
+### Converters only, not the Chat SDK runtime
+
+The daemon converts a validated spec with `toCard` from `@json-render/chat` and then with
+the platform's converter. Both are pure functions. Sending, connections, webhooks and
+click routing stay in the existing platform modules, and nothing of the Chat SDK runtime
+is started (§11).
+
+- The daemon adds `@json-render/chat`, `chat`, and the four adapter packages, each pinned
+  to an exact version.
+- The Slack and Teams converters live in subpaths that import nothing else. The Google
+  Chat and Discord converters are exported only from their package root, which also loads
+  that platform's SDK, so the daemon imports them lazily on the first card. Google Chat adds
+  `@googleapis/chat` as a new transitive dependency. `discord.js` is already one.
+- Telegram's adapter does not export its converter, so its module renders the card itself.
+  Telegram has no card format, so the result is formatted text followed by an inline
+  keyboard.
+
+### The `uiCards` facet
+
+`TurnOutputSurface` gains one optional member beside `approvalCards`, `elicitCards`,
+`capabilityCards` and `fillCards`, shaped like `CapabilityCardFacet`:
+
+```ts
+interface UiCardFacet {
+  readonly limits: UiCardLimits
+  // The card in the platform's own wire shape, opaque to core.
+  render(card: UiCardModel): UiCardDraft
+  post(place: UiCardPlace, draft: UiCardDraft): Promise<UiCardHandle>
+  // Rewrites the posted card once a press is delivered.
+  settle(handle: UiCardHandle, card: UiCardModel, pressed: { label: string; by: string }): Promise<void>
+}
+```
+
+A missing facet means the session is never offered `showUi`. Five surfaces implement the
+member in the change that adds it, so it is not extracted from a single implementer, and
+no core `switch` learns a platform name.
+
+Core does the same work for every platform:
+
+1. Validate the spec with `UiSpecIntent` (§4, step 2).
+2. Check the surface's `limits`, described below.
+3. Replace each button `id` with a press token, and convert the spec with `toCard`.
+4. Record the card row and await it, as on the Console path (§4, step 3).
+5. Call `render` and `post`, and add the returned handle to the row. If the post fails,
+   rewrite the row with the `closed` outcome and refuse.
+6. Return the same `{ published: true, appId }` receipt.
+
+The checks from §4 that are not about the Console still apply: output is not suppressed,
+and a turn publishes at most four cards.
+
+### Limits and refusals
+
+A card that a platform cannot show in full is refused, never truncated. The refusal names
+the limit, so the agent can shorten the card or answer in Markdown. `toCard` enforces the
+counts it knows (`tables`, `fields`, `tableRows`, `tableColumns`) from the facet's
+`limits`, and core checks the rest.
+
+- **Message limits** come from each platform: for example Slack's 50 blocks, Discord's
+  five buttons in a row and 4,096 characters in an embed description, and Telegram's 4,096
+  characters in a message.
+- **Tables as text.** Google Chat, Discord and Telegram have no table element in the
+  format the card uses, so a `Table` becomes aligned monospace text. That text breaks on a
+  narrow screen and with wide characters, so these three platforms refuse a table with more
+  than 4 columns, more than 20 rows, or a rendered line longer than 48 characters. The
+  refusal tells the agent to use a list. These numbers are starting values to adjust after
+  the cards are seen on real clients.
+
+### Text
+
+`Text` content is Markdown. Each platform converts it with the converter its replies
+already use, such as `markdownToTelegramHtml`, and not with the adapter's own, which left
+a Markdown link unconverted in the spike (§12). That converter also applies the platform's
+mention defusing (§7).
+
+### Press tokens and clicks
+
+- **Token.** A button's `id` in the posted card is a random token of at most 32 bytes,
+  which fits Telegram's 64-byte `callback_data`, Discord's 100-character `custom_id` and
+  the other platforms' limits. The daemon keeps the token's card and button beside the card
+  row, and the platform never sees the `appId`.
+- **Decoding.** `ChatCardAnswer` gains `{ kind: 'reply'; token: string }`. A click reaches
+  the daemon the way that platform's existing card clicks do, through the relay's
+  `platform_action` or the daemon's own connection, and the platform module decodes it.
+- **Deriving the turn.** From the token the daemon follows §6 from step 2: it loads the
+  stored row, takes the button's label, and starts a turn marked as a press. The author is
+  the member who clicked, and the turn is admitted as a message from that member in that
+  conversation would be. A click on the agent's own card counts as addressed to the agent.
+- **One press.** The record on the row works as in §6. The platform's interaction id is the
+  `pressId`, so a redelivered click starts nothing.
+- **Settling.** When the derived turn starts, the daemon calls `settle`, which rewrites the
+  posted card without its buttons and with a line naming the member and the label. A refused
+  press is answered to the clicker alone where the platform allows it, as existing cards do.
+
+### What stays excluded
+
+A console continuation of a platform session shows no card on either surface (§1). A
+platform session continued in the Console is the same case. Elicitation remains the way to
+ask a question on every platform (§1).
 
 ### API and AHP clients
 
 The agent chat API and AHP clients are refused in v1 (§4). A client joins the way the
 legacy Console does: it declares that it renders UI spec cards, for example as a capability
 in its protocol handshake, and that declaration lifts the `apiProtocol` refusal for it. For
-the AI SDK protocol, a natural carrier is a data part holding the intent. For AHP, it is
-the existing apps projection plus an action for the press, and a Console attached over AHP
-is the first candidate. Each of these is decided in its client's own design.
+the AI SDK protocol, a natural carrier is a data part holding the intent. For AHP, it is the existing apps projection plus an action for the press, and a Console attached over
+AHP is the first candidate. Each of these is decided in its client's own design.
 
 ### Relation to sticky choice cards
 
@@ -536,15 +633,17 @@ UI spec cards are agent-authored and display-first, and a press is only a turn, 
 
 ## 11. Alternatives considered
 
-- **`@json-render/chat` with the Chat SDK.** `@json-render/chat` converts a spec into the
+- **The Chat SDK as the platform runtime.** `@json-render/chat` converts a spec into the
   Chat SDK's `CardElement`, and the Chat SDK's adapters convert that into each platform's
   format and route clicks to `onAction` handlers. The Chat SDK is a complete bot runtime that
   owns webhooks, connections, state, and event routing in one process. AgentConnect splits
-  those duties between the relay, which verifies and forwards callbacks without
-  persisting content, and the daemon, which owns connections, rendering, and click
-  decoding. Adopting it would add a second platform layer beside the platform modules,
-  bypass the click re-derivation in §10, and still leave Lark, DingTalk, WeCom, WeChat and QQ
-  without adapters. Only the catalog is adopted (§3).
+  those duties between the relay, which verifies and forwards callbacks without persisting
+  content, and the daemon, which owns connections, rendering, and click decoding. Running
+  it would add a second platform layer beside the platform modules and bypass the click
+  re-derivation in §10. Only its card converters are used (§10).
+- **Hand-written renderers for all five platforms.** This avoids the new dependencies, at
+  the cost of maintaining four card formats that the adapters already produce. It remains
+  the fallback for a platform whose converter stops fitting, as it already is for Telegram.
 - **Migrating system cards to json-render.** Rejected in §10.
 - **A fenced `json-render` block inside Markdown.** This requires web changes only. However,
   the block would be delivered verbatim to any platform that receives the same reply, it can
@@ -574,11 +673,13 @@ UI spec cards are agent-authored and display-first, and a press is only a turn, 
   the roster check on a press.
 - Daemon: the tool and its gates, the awaited card row, the press derivation and record,
   and the readers excluded in §4.
+- Daemon platforms: the `uiCards` facet and its five implementations, the press token, the
+  `reply` card answer, and the converter dependencies (§10).
 - Web: the renderer, with a lint rule (`no-restricted-imports`) so that nothing outside
   `components/console/ui-spec/` imports `@json-render/*`.
 - Text: the `getToolGuide` entry, and a [product conventions](../product-conventions.md)
-  entry stating that cards appear only for Console readers and that a press is recorded as
-  a press, not as typed words.
+  entry stating where cards appear, that a card too large for a platform is refused and not
+  truncated, and that a press is recorded as a press, not as typed words.
 - Threat model: an entry in `.oss-scanner/threat_model.md` for agent-authored native
   content and the reader-attributed press.
 
@@ -611,6 +712,18 @@ UI spec cards are agent-authored and display-first, and a press is only a turn, 
     including after a restart;
   - a different press on a card with a record being refused, and a cancelled queued press
     making the card pressable again.
+- Platform tests cover, for each of the five platforms:
+  - the example spec rendering to the expected payload, with tokens in place of button
+    ids;
+  - a card over each limit being refused with the limit named, and a wide table being
+    refused on the three monospace platforms;
+  - `Text` Markdown going through the platform's own converter, and a broadcast mention
+    being defused;
+  - a click decoding to the `reply` answer, deriving the label from the stored row, and
+    starting a turn authored by the member who clicked;
+  - a redelivered interaction starting no second turn, and a second press being refused;
+  - `settle` rewriting the card without buttons;
+  - a failed post leaving a `closed` row and a refusal.
 - Relay unit tests cover a press whose `agentId` is not on the conversation's roster being
   refused before it is forwarded, and the `uiSpec` declaration reaching the forwarded turn.
 - Web tests cover:
@@ -627,13 +740,15 @@ UI spec cards are agent-authored and display-first, and a press is only a turn, 
   - a press renders in the transcript as a press.
 - Acceptance: a local webchat conversation in which Claude and Codex each show a card,
   repair a deliberately invalid spec after the refusal, and continue after a button press.
-  Check the result on mobile and in dark mode.
+  Check the result on mobile and in dark mode. On each of the five platforms, post the
+  example card from a test workspace, press a button, and confirm the rewritten card.
 
 ### Later candidates
 
 These are not designed here. Each needs its own review.
 
-- Platform renderers through `uiCards` (§10).
+- `uiCards` for Lark, DingTalk, WeCom, WeChat, QQ and Mattermost, each hand-written.
+- A real table on Google Chat built from its grid widgets instead of monospace text.
 - Cards for a Console attached over AHP, and for other declaring clients (§10).
 - `Button.value`, with the full text shown to the reader before the press.
 - `Image`, after a decision on fetching agent-chosen hosts, and `Chart`.
@@ -682,5 +797,25 @@ Two mechanisms this design reuses were also checked against the code:
   after the lane has ended. The press turn belongs to the card's agent, so its stream is
   on the same lane.
 
-Not covered by the spike: the Console components themselves, the Next.js lazy loading, and
+A second spike, against Chat SDK 4.45.0 and its Slack, Teams, Google Chat, Discord and
+Telegram adapters, converted one spec with a title, Markdown text, fields, a table, a
+divider, two buttons and a link button:
+
+- **Converters are callable on their own.** `cardToBlockKit`, `cardToAdaptiveCard`,
+  `cardToGoogleCard` and `cardToDiscordPayload` each returned a payload without the
+  adapter being constructed. Each adapter also exports a fallback-text function. The
+  Telegram adapter exports no converter.
+- **Import cost.** The Slack and Teams subpaths import no other package. The Google Chat
+  and Discord package roots load their SDKs and took 125 ms and 250 ms to import.
+- **Buttons.** The button `id` becomes Slack's `action_id`, Teams' `data.actionId`, Google
+  Chat's action function and Discord's `custom_id`, unchanged and without a card id, which
+  is why §10 replaces it with a token first.
+- **Tables.** Teams received a native table and Slack a `data_table` block. Google Chat
+  and Discord received aligned text.
+- **Markdown links.** The Slack and Google Chat output kept `[text](url)` as written, which
+  those platforms do not render as a link, so §10 uses each platform's own converter.
+
+Not covered by the spikes: posting a converted card to a real platform, including whether
+Slack accepts the `data_table` block, and each platform's exact limits, which the build
+PR takes from the platform's documentation. Also not covered: the Console components themselves, the Next.js lazy loading, and
 the bundle size json-render adds to a page that shows a card.
