@@ -89,7 +89,9 @@ export function makeOrgScope(orgs: OrgRepo, orgSso?: OrgSsoSessionRule) {
     // refused without `mcp:write`, `http/mcp/routes.ts`), and the injected REST
     // request a write tool issues lands right back on this guard — the backstop.
     const scopes = req.apiKeyScopes
-    if (scopes && scopes.length > 0 && !isReadMethod(req.method) && !scopes.includes('mcp:write')) {
+    // A route marked `ownStateWrite` changes only the caller's own state (a device registration, mobile-push.md §4.1).
+    const ownStateWrite = req.routeOptions.config.ownStateWrite === true
+    if (scopes && scopes.length > 0 && !isReadMethod(req.method) && !ownStateWrite && !scopes.includes('mcp:write')) {
       return reply
         .code(403)
         .send({ error: 'Forbidden', statusCode: 403, message: 'this token is limited to read-only access' })

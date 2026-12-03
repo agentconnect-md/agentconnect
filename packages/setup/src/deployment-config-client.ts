@@ -427,6 +427,31 @@ export function googleChatDeploymentPut(
   })
 }
 
+export interface PushDeploymentInput {
+  projectId: string
+  appIds: string[]
+  /** Validated service-account JSON; omitted keeps the sealed key, which only the same project may reuse. */
+  serviceAccount?: string
+}
+
+/** Null turns push off and drops its key (mobile-push.md §7.1); a Firebase project turns on `direct`. */
+export function pushDeploymentPut(
+  current: CurrentDeploymentConfig,
+  push: PushDeploymentInput | null
+): DeploymentConfigPut {
+  if (push && !push.serviceAccount && current.values.push?.fcm?.projectId !== push.projectId) {
+    throw new Error('a new Firebase project requires its service-account key')
+  }
+  const secret = push ? push.serviceAccount : null
+  return DeploymentConfigPutSchema.parse({
+    values: {
+      ...current.values,
+      push: push ? { mode: 'direct', fcm: { projectId: push.projectId, appIds: push.appIds } } : null
+    },
+    ...(secret === undefined ? {} : { secrets: { 'push.fcm.serviceAccount': secret } })
+  })
+}
+
 export interface EmailDeploymentInput {
   mailDomain: string
   accountId: string

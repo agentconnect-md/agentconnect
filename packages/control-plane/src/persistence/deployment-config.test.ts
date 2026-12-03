@@ -89,6 +89,19 @@ describe('DeploymentConfigValuesV1Schema', () => {
     ).toBe(false)
   })
 
+  it('accepts direct push with a Firebase project and refuses direct push without one', () => {
+    const push = { mode: 'direct' as const, fcm: { projectId: 'example-push-project', appIds: ['com.example.app'] } }
+    expect(DeploymentConfigValuesV1Schema.parse({ ...base, push }).push).toEqual(push)
+    expect(DeploymentConfigValuesV1Schema.parse({ ...base, push: { mode: 'off' } }).push).toEqual({ mode: 'off' })
+    expect(DeploymentConfigValuesV1Schema.safeParse({ ...base, push: { mode: 'direct' } }).success).toBe(false)
+    expect(
+      DeploymentConfigValuesV1Schema.safeParse({
+        ...base,
+        push: { ...push, fcm: { ...push.fcm, appIds: ['not a package'] } }
+      }).success
+    ).toBe(false)
+  })
+
   it('accepts a mail domain with its account, lower-cased, and refuses what is neither', () => {
     const email = { mailDomain: 'mail.example.test', accountId: '0123456789abcdef0123456789abcdef' }
     expect(
@@ -385,5 +398,23 @@ describe('deploymentSecretsRequiringRefresh', () => {
         googleChat: { projectId: 'other-example-project', projectNumber: '123456789012' }
       })
     ).toEqual(['googleChat.serviceAccountKey'])
+  })
+
+  it('asks for a new Firebase key only when the project changes', () => {
+    const push = { mode: 'direct' as const, fcm: { projectId: 'example-push-project', appIds: ['com.example.app'] } }
+    const withPush = { ...base, push }
+    expect(deploymentSecretsRequiringRefresh(base, withPush)).toEqual(['push.fcm.serviceAccount'])
+    expect(
+      deploymentSecretsRequiringRefresh(withPush, {
+        ...withPush,
+        push: { ...push, fcm: { ...push.fcm, appIds: ['com.example.beta'] } }
+      })
+    ).toEqual([])
+    expect(
+      deploymentSecretsRequiringRefresh(withPush, {
+        ...withPush,
+        push: { ...push, fcm: { ...push.fcm, projectId: 'other-push-project' } }
+      })
+    ).toEqual(['push.fcm.serviceAccount'])
   })
 })

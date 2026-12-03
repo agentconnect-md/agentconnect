@@ -217,6 +217,8 @@ declare module 'fastify' {
     permission?: RoutePermission
     /** Only an interactive sign-in may call this route: API keys, OAuth tokens and delegated invocations get 403, and the route is left out of the OpenAPI document. */
     interactiveOnly?: boolean
+    /** The route changes only the caller's own state (a push device, mobile-push.md §4.1), so a read-only OAuth scope may call it. */
+    ownStateWrite?: boolean
   }
 }
 

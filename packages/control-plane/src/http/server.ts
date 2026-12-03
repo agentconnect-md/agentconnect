@@ -83,6 +83,7 @@ import { meRoutes } from './routes/me.js'
 import { meSocialIdentityRoutes } from './routes/me-social-identities.js'
 import { waitlistRoutes } from './routes/waitlist.js'
 import { meKeyRoutes } from './routes/me-keys.js'
+import { pushDeviceRoutes } from './routes/push-devices.js'
 import { orgRoutes, orgScopedRoutes } from './routes/orgs.js'
 import { makeOrgScope } from './org-scope.js'
 import { capabilityRoutes } from './routes/capabilities.js'
@@ -449,6 +450,7 @@ export function buildHttpServer(deps: HttpDeps, opts: FastifyServerOptions = {})
           await scope.register(hookRoutes(deps))
           await scope.register(trustedActorRoutes(deps))
           await scope.register(sessionRoutes(deps))
+          await scope.register(pushDeviceRoutes(deps))
           await scope.register(sessionPermissionRequestRoutes(deps))
           await scope.register(capabilityRequestRoutes(deps))
           await scope.register(streamRoutes(deps))

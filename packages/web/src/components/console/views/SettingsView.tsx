@@ -515,6 +515,69 @@ function DaemonAutoUpgradeDefaultCard({
   )
 }
 
+/** Organization switch: leave conversation titles out of mobile push notifications (mobile-push.md §5.3). */
+function PushTitlesCard({
+  orgId,
+  hidden,
+  isOwner,
+  onChange
+}: {
+  orgId?: string
+  hidden: boolean
+  isOwner: boolean
+  onChange: (hidden: boolean) => Promise<void>
+}) {
+  const t = useTranslations('Settings.pushTitles')
+  const [optimistic, setOptimistic] = useState<boolean | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const busy = optimistic !== null
+
+  const change = async (next: boolean) => {
+    if (!orgId || !isOwner || busy) return
+    setOptimistic(next)
+    setError(null)
+    try {
+      await onChange(next)
+    } catch (nextError) {
+      setError(nextError instanceof Error ? nextError.message : String(nextError))
+    } finally {
+      setOptimistic(null)
+    }
+  }
+
+  return (
+    <div className="card mt-[18px]" id="push-titles">
+      <div className="cardhead">
+        <span className="cardtitle">{t('title')}</span>
+      </div>
+      <div className="flex items-center gap-4 px-4 py-[15px]">
+        <div className="min-w-0 flex-1">
+          <div className="font-sans text-[13px] font-medium leading-normal">{t('label')}</div>
+          <div className="mt-[2px] font-sans text-[12px] font-normal leading-[1.5] text-(--text-tertiary)">
+            {t('help')}
+          </div>
+        </div>
+        <span className="flex-none" title={isOwner ? undefined : t('ownerOnly')}>
+          <Toggle
+            checked={optimistic ?? hidden}
+            disabled={!orgId || !isOwner || busy}
+            ariaLabel={t('label')}
+            onChange={(next) => void change(next)}
+          />
+        </span>
+      </div>
+      {error && (
+        <div
+          role="alert"
+          className="border-t border-(--border-subtle) px-4 py-3 font-sans text-[12px] font-normal leading-normal text-(--status-error)"
+        >
+          {error}
+        </div>
+      )}
+    </div>
+  )
+}
+
 // One rendered member row, precomputed from the wire DTO.
 interface MemberRowView {
   userId: string
@@ -885,6 +948,16 @@ export default function SettingsView() {
             onChange={async (enabled) => {
               if (!activeOrg) return
               await updateOrgSettings(activeOrg.id, { defaultDaemonAutoUpgrade: enabled })
+            }}
+          />
+
+          <PushTitlesCard
+            orgId={activeOrg?.id}
+            hidden={activeOrg?.pushHideTitles ?? false}
+            isOwner={isOwner}
+            onChange={async (hidden) => {
+              if (!activeOrg) return
+              await updateOrgSettings(activeOrg.id, { pushHideTitles: hidden })
             }}
           />
 

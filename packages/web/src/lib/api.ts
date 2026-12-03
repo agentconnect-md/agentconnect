@@ -1610,6 +1610,8 @@ export interface OrgDto {
   defaultAgentVisibility?: AgentCallPolicy
   /** Auto-upgrade switch that daemons created in this org from now on start with. */
   defaultDaemonAutoUpgrade?: boolean
+  /** Mobile push notifications leave the conversation title out; undefined on older CPs. */
+  pushHideTitles?: boolean
   /** Whether the object store is configured — the console shows Upload only when true. */
   iconUploadEnabled: boolean
   /** The signed-in user's role in this org. */
@@ -6738,6 +6740,7 @@ export async function updateOrg(
     icon?: AgentIcon | null
     defaultAgentVisibility?: AgentCallPolicy
     defaultDaemonAutoUpgrade?: boolean
+    pushHideTitles?: boolean
     /** One-way — the onboarding wizard sets it on finish or skip. */
     onboardingCompleted?: true
     /** Getting-started tutorial position — advanced by the console drawer. */

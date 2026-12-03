@@ -171,6 +171,7 @@ interface OrgContextValue {
       slug?: string
       defaultAgentVisibility?: AgentCallPolicy
       defaultDaemonAutoUpgrade?: boolean
+      pushHideTitles?: boolean
       onboardingCompleted?: true
       gettingStartedStep?: number
     }
@@ -309,6 +310,7 @@ export function OrgProvider({ children }: { children: ReactNode }) {
         slug?: string
         defaultAgentVisibility?: AgentCallPolicy
         defaultDaemonAutoUpgrade?: boolean
+        pushHideTitles?: boolean
         onboardingCompleted?: true
         gettingStartedStep?: number
       }

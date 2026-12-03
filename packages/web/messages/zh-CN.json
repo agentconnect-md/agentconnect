@@ -6101,6 +6101,12 @@
       "help": "自动安装新版本，并且仅在 Daemon 空闲时重启。",
       "ownerOnly": "只有组织所有者可以更改此设置"
     },
+    "pushTitles": {
+      "title": "移动端通知",
+      "label": "在通知中隐藏会话标题",
+      "help": "开启后，手机通知只显示“‹agent› 已回复”或“‹agent› 需要你的批准”。否则智能体名称和会话标题会经由 Apple 和 Google 传递，与 Slack 通知相同。",
+      "ownerOnly": "只有组织所有者可以更改此设置"
+    },
     "inviteLinks": {
       "title": "邀请链接",
       "generating": "正在生成…",

@@ -16,6 +16,13 @@ import { randomBytes, createHash } from 'node:crypto'
 import { prisma } from '../setup.db.js'
 import { buildHttpApp, type HttpApp } from '../fakes/build-http.js'
 import { PgUserRepo } from '../../src/persistence/repositories/user.repo.js'
+import { PgOAuthRepo } from '../../src/persistence/repositories/oauth.repo.js'
+import { PgPushRepo } from '../../src/persistence/repositories/push.repo.js'
+import { PgAgentRepo } from '../../src/persistence/index.js'
+import { PlaintextSecretCipher } from '../../src/secrets/cipher.js'
+import { systemClock } from '../../src/domain/clock.js'
+import { PushService } from '../../src/push/service.js'
+import type { PushTransport } from '../../src/push/transport.js'
 import { DEFAULT_ORG_ID, DEFAULT_OWNER_ID } from '../../prisma/seed.js'
 
 const REDIRECT = 'https://claude.ai/api/mcp/auth_callback'
@@ -31,8 +38,11 @@ afterEach(async () => {
 })
 
 /** Build + listen on an ephemeral port for real-socket end-to-end coverage. */
-async function start(configOverrides?: Parameters<typeof buildHttpApp>[1]): Promise<Live> {
-  const app = buildHttpApp(prisma, configOverrides)
+async function start(
+  configOverrides?: Parameters<typeof buildHttpApp>[1],
+  depsOverrides?: Parameters<typeof buildHttpApp>[4]
+): Promise<Live> {
+  const app = buildHttpApp(prisma, configOverrides, undefined, undefined, depsOverrides)
   const addr = await app.app.listen({ port: 0, host: '127.0.0.1' })
   const base = addr.replace('http://0.0.0.0', 'http://127.0.0.1').replace('[::1]', '127.0.0.1')
   const live: Live = { base, app, close: () => app.close() }
@@ -561,6 +571,44 @@ describe('OAuth scope confinement (a mcp:read token cannot write via direct REST
       { bearer: rw.access_token }
     )
     expect(del2.status).not.toBe(403)
+  })
+})
+
+describe('a read-only sign-in registers its own push device (mobile-push.md §4.1)', () => {
+  it('may PUT and DELETE its device but still not write organization resources; revoking the grant removes it', async () => {
+    const transport: PushTransport = { provider: 'fcm', accepts: () => true, send: async () => ({ status: 'sent' }) }
+    const push = new PushService({
+      mode: 'direct',
+      transports: new Map([['fcm', transport]]),
+      repo: new PgPushRepo(prisma),
+      cipher: new PlaintextSecretCipher(),
+      clock: systemClock,
+      agents: new PgAgentRepo(prisma)
+    })
+    const { base } = await start(undefined, { push })
+    const readOnly = (await fullFlow(base, { scope: 'mcp:read' })).tok.json() as Tokens
+    const device = '6f1c2a5e-3b7d-4c1e-9a2b-1d3e5f7a9c0b'
+    const put = await req(base, 'PUT', `/api/v1/orgs/${DEFAULT_ORG_ID}/me/push-devices/${device}`, {
+      bearer: readOnly.access_token,
+      json: { provider: 'fcm', platform: 'android', appId: 'com.example.app', token: 'registration-token' }
+    })
+    expect(put.status).toBe(200)
+    expect(put.json()).toMatchObject({ delivery: 'on' })
+    const grant = await prisma.oAuthGrant.findFirstOrThrow({ where: { userId: DEFAULT_OWNER_ID } })
+    expect((await prisma.pushDevice.findFirstOrThrow()).oauthGrantId).toBe(grant.id)
+    // The exemption is the device route's alone.
+    const write = await req(
+      base,
+      'DELETE',
+      `/api/v1/orgs/${DEFAULT_ORG_ID}/agents/00000000-0000-0000-0000-0000000000aa`,
+      {
+        bearer: readOnly.access_token
+      }
+    )
+    expect(write.status).toBe(403)
+
+    await new PgOAuthRepo(prisma).revokeGrant(grant.id, new Date())
+    expect(await prisma.pushDevice.count()).toBe(0)
   })
 })
 

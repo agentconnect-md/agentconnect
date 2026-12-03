@@ -167,6 +167,31 @@ describe('applyDeploymentEnvironment', () => {
     expect(cleared.GOOGLE_CHAT_PLATFORM_SERVICE_ACCOUNT_KEY).toBeUndefined()
   })
 
+  it('projects mobile push with its Firebase key, and leaves push off without a section', () => {
+    const base = runtime()
+    const key = '{"type":"service_account","project_id":"example-push-project"}'
+    const values = {
+      ...base.values,
+      push: {
+        mode: 'direct' as const,
+        fcm: { projectId: 'example-push-project', appIds: ['com.example.app', 'com.example.beta'] }
+      }
+    }
+    const managed = applyDeploymentEnvironment(
+      { ...bootstrap, PUSH_MODE: 'direct' },
+      runtime({ values, secrets: { 'push.fcm.serviceAccount': key } })
+    )
+    expect(managed.PUSH_MODE).toBe('direct')
+    expect(managed.PUSH_FCM_PROJECT_ID).toBe('example-push-project')
+    expect(managed.PUSH_FCM_APP_IDS).toBe('com.example.app,com.example.beta')
+    expect(managed.PUSH_FCM_SERVICE_ACCOUNT).toBe(key)
+    expect(loadConfig(managed).PUSH_MODE).toBe('direct')
+
+    const cleared = applyDeploymentEnvironment({ ...bootstrap, PUSH_MODE: 'direct' }, runtime())
+    expect(cleared.PUSH_MODE).toBeUndefined()
+    expect(loadConfig(cleared).PUSH_MODE).toBe('off')
+  })
+
   it('projects the mail domain with its token and ingress secret, and clears stale startup values', () => {
     const base = runtime()
     const email = { mailDomain: 'mail.example.test', accountId: '0123456789abcdef0123456789abcdef' }

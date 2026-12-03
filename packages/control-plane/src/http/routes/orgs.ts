@@ -45,6 +45,7 @@ function toDto(o: OrgRecord, deps: HttpDeps): OrgDtoT {
     icon: o.icon,
     defaultAgentVisibility: o.defaultAgentVisibility,
     defaultDaemonAutoUpgrade: o.defaultDaemonAutoUpgrade,
+    pushHideTitles: o.pushHideTitles,
     onboardingCompleted: o.onboardingCompleted,
     gettingStartedStep: o.gettingStartedStep,
     // Only `image` org icons resolve to a URL (object-store public URL); glyph/default
@@ -218,7 +219,7 @@ export function orgScopedRoutes(deps: HttpDeps) {
           tags: [Tag.Organizations],
           summary: 'Update the organization',
           description:
-            'Update organization identity or the default visibility policy for newly created agents (owner only). A slug collision returns 409.',
+            'Update organization identity, the default visibility policy for newly created agents, or whether mobile push notifications show conversation titles (owner only). A slug collision returns 409.',
           operationId: 'updateOrganization',
           body: UpdateOrgBody,
           response: { 200: OrgDto, 403: ErrorDto, 404: ErrorDto, 409: ErrorDto }

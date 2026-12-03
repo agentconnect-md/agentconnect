@@ -230,6 +230,8 @@ export interface HttpDeps {
   extension?: import('../extension.js').ControlPlaneExtension
   /** Capability requests: the request page, its list, and the console's settle, decline, reopen and forward (capability-requests.md §4.5). */
   capabilityRequests?: CapabilityRequestService
+  /** Mobile push registrations and the badge (mobile-push.md §4); absent, every registration answers `delivery: off`. */
+  push?: import('../push/service.js').PushService
   /** Provider tool catalogs fetched through a relay (mcp-tool-permissions.md §4); absent, refresh answers 503. */
   mcpToolCatalog?: McpToolCatalogService
   providerCredentialsChanged?: (orgId: OrgId, provider: ProviderKeyProvider) => void

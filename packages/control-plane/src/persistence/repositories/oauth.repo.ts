@@ -174,6 +174,15 @@ export class PgOAuthRepo implements OAuthRepo {
   async revokeGrant(id: string, at: Date): Promise<OAuthGrantRecord | null> {
     const res = await this.db.oAuthGrant.updateMany({ where: { id }, data: { revokedAt: at } })
     if (res.count !== 1) return null
+    // Devices that registered through this grant go with it (mobile-push.md §4.3); a member left with none keeps no notices.
+    await this.db.$executeRaw`
+      WITH gone AS (DELETE FROM "push_device" WHERE "oauthGrantId" = ${id} RETURNING "orgId", "userId")
+      DELETE FROM "push_notice" n USING (SELECT DISTINCT "orgId", "userId" FROM gone) g
+      WHERE n."orgId" = g."orgId" AND n."userId" = g."userId"
+        AND NOT EXISTS (
+          SELECT 1 FROM "push_device" d
+          WHERE d."orgId" = g."orgId" AND d."userId" = g."userId" AND d."oauthGrantId" IS DISTINCT FROM ${id}
+        )`
     const row = await this.db.oAuthGrant.findUnique({ where: { id } })
     return row ? toGrant(row) : null
   }

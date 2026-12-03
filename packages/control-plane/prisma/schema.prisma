@@ -87,6 +87,8 @@ model Org {
   // Getting-started tutorial position: how many checklist steps this org has passed
   // (completed or skipped via Next). Monotonic, advanced by the console drawer.
   gettingStartedStep     Int             @default(0)
+  // Leave conversation titles out of mobile push notifications (mobile-push.md §5.3).
+  pushHideTitles         Boolean         @default(false)
   createdAt              DateTime        @default(now()) @db.Timestamptz(6)
   updatedAt              DateTime        @updatedAt @db.Timestamptz(6)
 
@@ -151,6 +153,8 @@ model Org {
   sessionPolicy             OrgSessionPolicy?
   sessionMonths             OrgSessionMonth[]
   sessionAdmissions         OrgSessionAdmission[]
+  pushDevices               PushDevice[]
+  pushNotices               PushNotice[]
 
   @@index([createdByUserId])
   @@map("org")
@@ -215,6 +219,8 @@ model User {
   createdOrgs                       Org[]                      @relation("OrgCreatedBy")
   apiKeys                          ApiKey[]
   sessionReadStates                SessionReadState[]
+  pushDevices                      PushDevice[]
+  pushNotices                      PushNotice[]
   createdAgents                    Agent[]                    @relation("AgentCreatedBy")
   modifiedAgents                   Agent[]                    @relation("AgentModifiedBy")
   createdIntegrations              Integration[]
@@ -1657,6 +1663,92 @@ model SessionReadState {
   @@id([userId, sessionId])
   @@index([sessionId])
   @@map("session_read_state")
+}
+
+// One app installation signed in to one account (user + org) on this server (mobile-push.md §3.1). The token is sealed.
+model PushDevice {
+  id               String    @id @default(uuid()) @db.Uuid
+  orgId            String
+  userId           String
+  // The app's per-account id for this install; a token rotation updates the row instead of adding one.
+  installationId   String    @db.Uuid
+  // The OAuth grant whose token registered it; revoking the grant removes the row.
+  oauthGrantId     String?
+  provider         String // apns | fcm
+  platform         String // ios | android | macos
+  appId            String // bundle id / package name
+  apnsEnvironment  String? // sandbox | production (APNs only)
+  token            String // sealed with SecretCipher under the org scope; never logged
+  events           Json      @db.JsonB // PushEvents (§6)
+  appVersion       String?
+  // Per-device alert cap (§3.4): alerts sent in the window that started at alertWindowAt.
+  alertWindowAt    DateTime? @db.Timestamptz(6)
+  alertWindowCount Int       @default(0)
+  lastSeenAt       DateTime  @db.Timestamptz(6)
+  createdAt        DateTime  @default(now()) @db.Timestamptz(6)
+
+  org        Org            @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  user       User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  deliveries PushDelivery[]
+
+  @@unique([orgId, userId, installationId])
+  @@index([oauthGrantId])
+  @@index([lastSeenAt])
+  @@map("push_device")
+}
+
+// A session whose notification state may have changed; one row coalesces a burst (§3.2).
+model PushTrigger {
+  subject    String // `session:<id>`
+  dueAt      DateTime  @db.Timestamptz(6) // now + grace on insert; a repeat never postpones it
+  claimOwner String?   @db.Uuid
+  claimUntil DateTime? @db.Timestamptz(6)
+  attempts   Int       @default(0)
+  // Bumped by every repeat, so a worker that claimed an older revision re-runs instead of deleting it.
+  rev        Int       @default(0)
+
+  @@id([subject])
+  @@index([dueAt])
+  @@map("push_trigger")
+}
+
+// What each member is shown now, per conversation: the delivered side of the reconcile (§3.3).
+model PushNotice {
+  orgId      String
+  userId     String
+  key        String // `conv:<sessionId>` (§5.2)
+  kind       String // reply | approval
+  sessionId  String // the conversation's root session
+  notifiedAt DateTime @db.Timestamptz(6)
+
+  org  Org  @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([userId, orgId, key])
+  @@index([sessionId])
+  @@index([orgId])
+  @@map("push_notice")
+}
+
+// One provider message to one device: the outbox (§3.3). Holds an agent name and a title at most, never content.
+model PushDelivery {
+  id            String    @id @default(uuid()) @db.Uuid
+  deviceId      String    @db.Uuid
+  pushType      String // alert | background
+  collapseId    String
+  payload       Json      @db.JsonB // provider-neutral PushMessage (§5.1)
+  expiresAt     DateTime  @db.Timestamptz(6)
+  attempts      Int       @default(0)
+  nextAttemptAt DateTime  @db.Timestamptz(6)
+  claimOwner    String?   @db.Uuid
+  claimUntil    DateTime? @db.Timestamptz(6)
+  createdAt     DateTime  @default(now()) @db.Timestamptz(6)
+
+  device PushDevice @relation(fields: [deviceId], references: [id], onDelete: Cascade)
+
+  @@index([nextAttemptAt])
+  @@index([deviceId, collapseId])
+  @@map("push_delivery")
 }
 
 // Where one agent's session key last ran (session-executors.md §7): the newer of a relayed ready `prepare` and a reported verdict. Ids and a stamp only.

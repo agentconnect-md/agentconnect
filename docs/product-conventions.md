@@ -94,6 +94,17 @@ authorizations and withdraws managed access within its authority lifetimes; it
 cannot recall data or credentials already received by the machine. Verified
 managed pool identities do not require an Owner to approve each replacement Pod.
 
+## Phone notifications
+
+A phone signed in to an account hears only about that member's own web chats turning unread
+("‹agent› replied") and approvals routed to them ("‹agent› needs your approval"), and only for a
+session the member may open: a private chat's approval reaches its owner or nobody, never an Owner by
+override. Each conversation shows at most one notification, which goes away when the member reads or
+answers it anywhere. A push names the agent and, unless the organization hides titles, the
+conversation title; never a message, tool call or what an approval asks. Notifications work only
+while the deployment has push configured; otherwise the app keeps its own local notices.
+([mobile-push.md](designs/mobile-push.md))
+
 ## What people can do in chat
 
 People choose how they use the product, and no choice may make it harder to use than it

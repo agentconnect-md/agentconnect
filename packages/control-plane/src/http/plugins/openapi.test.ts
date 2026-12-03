@@ -338,6 +338,25 @@ describe('openapi plane', () => {
     }
   })
 
+  it('lifts the read-only OAuth scope only on the routes pinned here', async () => {
+    const app = buildHttpServer(stubDeps())
+    const marked: string[] = []
+    app.addHook('onRoute', (route) => {
+      if (route.config?.ownStateWrite && route.method !== 'HEAD') marked.push(`${String(route.method)} ${route.url}`)
+    })
+    await app.ready()
+    try {
+      expect(marked.sort()).toEqual(
+        [
+          'DELETE /api/v1/orgs/:orgId/me/push-devices/:installationId',
+          'PUT /api/v1/orgs/:orgId/me/push-devices/:installationId'
+        ].sort()
+      )
+    } finally {
+      await app.close()
+    }
+  })
+
   it('leaves every interactiveOnly route out of the spec', async () => {
     const app = buildHttpServer(stubDeps())
     const marked: string[] = []

@@ -306,6 +306,35 @@ const EmailSchema = z.strictObject({
   dailySendLimit: z.number().int().positive().max(10_000_000).nullable().optional()
 })
 
+// An Android package name or iOS bundle id: dot-separated segments of letters, digits, underscores and hyphens.
+const MobileAppIdSchema = z
+  .string()
+  .trim()
+  .regex(/^[A-Za-z][A-Za-z0-9_-]*(?:\.[A-Za-z0-9_-]+)+$/, 'must be an app package name or bundle id')
+  .max(255)
+
+// Mobile push (mobile-push.md §7.1): off, or sent with the deployment's own credentials; the FCM key is the write-only 'push.fcm.serviceAccount'.
+const PushSchema = z
+  .strictObject({
+    mode: z.enum(['off', 'direct']),
+    // The Firebase project that sends to `appIds`; one project per deployment.
+    fcm: z
+      .strictObject({
+        projectId: z
+          .string()
+          .trim()
+          .regex(/^[a-z][a-z0-9-]{4,28}[a-z0-9]$/, 'must be a Firebase project ID'),
+        appIds: z.array(MobileAppIdSchema).min(1).max(20)
+      })
+      .nullable()
+      .optional()
+  })
+  .superRefine((push, ctx) => {
+    if (push.mode === 'direct' && !push.fcm) {
+      ctx.addIssue({ code: 'custom', path: ['fcm'], message: 'direct push needs a Firebase project' })
+    }
+  })
+
 /** Version 1 of the JSONB document persisted in `deployment_config.values`. */
 export const DeploymentConfigValuesV1Schema = z
   .strictObject({
@@ -321,6 +350,8 @@ export const DeploymentConfigValuesV1Schema = z
     msTeams: MsTeamsAppSchema.nullable().optional(),
     /** The mail domain agents get addresses on, with its 'email.apiToken' and 'email.ingressSecret' secrets. */
     email: EmailSchema.nullable().optional(),
+    /** Mobile push delivery; absent or null means off. */
+    push: PushSchema.nullable().optional(),
     /** Regional Login Apps used as the tenant anchor for Bot App admission. */
     feishu: RegionalLoginAppSchema.nullable().optional(),
     lark: RegionalLoginAppSchema.nullable().optional(),
@@ -477,7 +508,8 @@ export const DEPLOYMENT_SECRET_KEYS = [
   'logto.azureadConnectorClientSecret',
   'logto.mattermostConnectorClientSecret',
   'logto.ssoConnectorClientSecret',
-  'msTeams.blueprintClientSecret'
+  'msTeams.blueprintClientSecret',
+  'push.fcm.serviceAccount'
 ] as const
 
 export const DeploymentSecretKeySchema = z.enum(DEPLOYMENT_SECRET_KEYS)
@@ -718,6 +750,8 @@ export function deploymentSecretsRequiringRefresh(
   // A token belongs to one account, so another account needs its own; the ingress secret is the deployment's and stays.
   const emailAccountChanged = next.email && previous?.email?.accountId !== next.email.accountId
   // A secret belongs to one blueprint, so another blueprint needs its own.
+  // A service-account key belongs to one Firebase project.
+  const pushFcmProjectChanged = next.push?.fcm && previous?.push?.fcm?.projectId !== next.push.fcm.projectId
   const msTeamsBlueprintChanged =
     next.msTeams?.agentBots && previous?.msTeams?.agentBots?.blueprintId !== next.msTeams.agentBots.blueprintId
   return [
@@ -730,6 +764,7 @@ export function deploymentSecretsRequiringRefresh(
     ...(googleChatProjectChanged ? (['googleChat.serviceAccountKey'] as const) : []),
     ...(emailAccountChanged ? (['email.apiToken'] as const) : []),
     ...(msTeamsBlueprintChanged ? (['msTeams.blueprintClientSecret'] as const) : []),
+    ...(pushFcmProjectChanged ? (['push.fcm.serviceAccount'] as const) : []),
     ...(feishuIdentityChanged ? (['feishu.loginAppSecret'] as const) : []),
     ...(larkIdentityChanged ? (['lark.loginAppSecret'] as const) : []),
     ...(logtoIdentityChanged ? (['logto.managementAppSecret'] as const) : []),
@@ -757,6 +792,7 @@ function requiredSecrets(values: DeploymentConfigValuesV1): DeploymentSecretKey[
     ...(values.email ? (['email.apiToken', 'email.ingressSecret'] as const) : []),
     ...(values.msTeams ? (['logto.azureadConnectorClientSecret'] as const) : []),
     ...(values.msTeams?.agentBots ? (['msTeams.blueprintClientSecret'] as const) : []),
+    ...(values.push?.fcm ? (['push.fcm.serviceAccount'] as const) : []),
     ...(values.feishu ? (['feishu.loginAppSecret'] as const) : []),
     ...(values.lark ? (['lark.loginAppSecret'] as const) : []),
     ...(values.logto ? (['logto.managementAppSecret'] as const) : []),

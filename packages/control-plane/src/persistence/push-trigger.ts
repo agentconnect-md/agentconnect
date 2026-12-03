@@ -1,0 +1,57 @@
+// Push triggers written on the hot path, inside the caller's transaction (mobile-push.md §3.2).
+import { Prisma } from '../generated/prisma/client.js'
+import type { PrismaLike } from './prisma.js'
+
+/** Whether triggers are written, and when they fall due; off writes nothing. */
+export interface PushTriggerPolicy {
+  readonly enabled: boolean
+  readonly graceMs: number
+  now(): number
+}
+
+export const PUSH_TRIGGERS_OFF: PushTriggerPolicy = { enabled: false, graceMs: 0, now: () => Date.now() }
+
+export const pushSubject = (rootSessionId: string): string => `session:${rootSessionId}`
+
+/** A repeat never postpones a waiting trigger; one already claimed is re-armed with the newer due time and a new revision. */
+const UPSERT_TAIL = Prisma.sql`
+  ON CONFLICT ("subject") DO UPDATE SET
+    "dueAt" = CASE
+      WHEN "push_trigger"."claimOwner" IS NOT NULL THEN EXCLUDED."dueAt"
+      ELSE LEAST("push_trigger"."dueAt", EXCLUDED."dueAt")
+    END,
+    "rev" = "push_trigger"."rev" + 1`
+
+/** Conversations of an organization whose state moved; nothing is written while the organization has no device. */
+export async function enqueueOrgPushTriggers(
+  tx: PrismaLike,
+  policy: PushTriggerPolicy,
+  orgId: string,
+  rootSessionIds: readonly string[],
+  delayMs: number = policy.graceMs
+): Promise<void> {
+  if (!policy.enabled || rootSessionIds.length === 0) return
+  const due = new Date(policy.now() + delayMs)
+  await tx.$executeRaw(Prisma.sql`
+    INSERT INTO "push_trigger" ("subject", "dueAt")
+    SELECT 'session:' || id, ${due} FROM unnest(${[...new Set(rootSessionIds)]}::text[]) AS id
+    WHERE EXISTS (SELECT 1 FROM "push_device" d WHERE d."orgId" = ${orgId})
+    ${UPSERT_TAIL}`)
+}
+
+/** Conversations a member read: only those with a notice for them, evaluated at once (§3.2). */
+export async function enqueueReadPushTriggers(
+  tx: PrismaLike,
+  policy: PushTriggerPolicy,
+  userId: string,
+  sessionIds: readonly string[]
+): Promise<void> {
+  if (!policy.enabled || sessionIds.length === 0) return
+  const due = new Date(policy.now())
+  await tx.$executeRaw(Prisma.sql`
+    INSERT INTO "push_trigger" ("subject", "dueAt")
+    SELECT DISTINCT 'session:' || n."sessionId", ${due}::timestamptz
+    FROM "push_notice" n
+    WHERE n."userId" = ${userId} AND n."sessionId" = ANY(${[...new Set(sessionIds)]}::text[])
+    ${UPSERT_TAIL}`)
+}

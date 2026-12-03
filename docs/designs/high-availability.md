@@ -176,6 +176,10 @@ PostgreSQL is the only shared coordination layer in this design, including its
 durable metadata delivery log. Do not add a second broker. Each CP needs a
 dedicated direct or session-pooled connection for `LISTEN`; transaction pooling
 does not preserve the listener ([pooling compatibility](https://www.pgbouncer.org/features.html)).
+The mobile push worker ([mobile-push.md](mobile-push.md) §3) runs on every replica on these terms:
+its triggers and outbox are PostgreSQL rows claimed with `FOR UPDATE SKIP LOCKED` and an expiring
+claim, and its only replica-local state is a five-minute pause after a provider refuses its
+credentials.
 
 The current Helm deployment already has surge-first rolling updates, readiness,
 `preStop`, `1012` control-socket closure, reconnect snapshots, and an acknowledged
