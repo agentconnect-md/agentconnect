@@ -372,11 +372,12 @@ export type SkillGitAcquireResult =
       /** Remove the staging directory; the caller does this once it is done with `root` and `gitDir`. */
       release(): Promise<void>
     }
-  | { kind: 'skipped'; sourceId: string; code: SkillSkipCode; reason: string }
+  /** `final`: a verdict on the planned commit's own content, which the same plan can only repeat. */
+  | { kind: 'skipped'; sourceId: string; code: SkillSkipCode; reason: string; final?: true }
 
 type Outcome =
   | { kind: 'ok'; root: string; gitDir: string; snapshot: SkillSourceSnapshot; writeBackRef?: string }
-  | { kind: 'skip'; code: SkillSkipCode; reason: string }
+  | { kind: 'skip'; code: SkillSkipCode; reason: string; final?: true }
 
 interface Attempt {
   plan: GitSkillPlan
@@ -500,7 +501,9 @@ async function acquireOnce(
   try {
     snapshot = await inspectLocalSkillSource(attempt.tree, { limits })
   } catch (err) {
-    if (err instanceof SkillSourceSnapshotError) return skip('limits_exceeded')
+    // The one final skip: the tree is fixed by the planned commit and nothing here depends on the network.
+    if (err instanceof SkillSourceSnapshotError)
+      return { kind: 'skip', code: 'limits_exceeded', reason: SKIP_REASONS.limits_exceeded, final: true }
     throw err
   }
   const writeBackRef = plan.writeBack ? await writeBackRefOf(attempt) : undefined
@@ -589,7 +592,13 @@ export async function acquireSkillGitSource(input: SkillGitAcquireInput): Promis
   ): Promise<SkillGitAcquireResult> => {
     if (outcome.kind === 'skip') {
       await discard(attempt.dir)
-      return { kind: 'skipped', sourceId, code: outcome.code, reason: outcome.reason }
+      return {
+        kind: 'skipped',
+        sourceId,
+        code: outcome.code,
+        reason: outcome.reason,
+        ...(outcome.final ? { final: true as const } : {})
+      }
     }
     return {
       kind: 'installed',

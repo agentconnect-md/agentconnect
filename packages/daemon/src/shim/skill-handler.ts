@@ -89,8 +89,12 @@ interface PublishedPlan {
   agentId: string
   skillsAgentId: string
   fingerprint: string
+  /** What the ledger recorded for this publication; differs from `fingerprint` when Sources were skipped for their content. */
+  ledgerFingerprint: string
   uploads: string
   roots: ClusterSkillReconcile['priorRoots']
+  /** Sources this plan can never install as planned; an unchanged plan reports them again without re-cloning them. */
+  skipped: ClusterSkillSkippedSource[]
 }
 
 const sourceDirectory = (sourceId: string): string => createHash('sha256').update(sourceId).digest('hex')
@@ -350,6 +354,8 @@ export class ClusterSkillHandler {
     const skipped: ClusterSkillSkippedSource[] = []
     // Sources the manifest budget dropped: reported, but pruned like the daemon path prunes them.
     const budgetDropped: ClusterSkillSkippedSource[] = []
+    // Skips the acquisition called final; the code alone cannot say so, since a budget drop carries the same one.
+    const finalSkips = new Set<string>()
     const gitSources: GitSkillSourceResult[] = []
     const gitStaging = (sourceId: string): string =>
       join(this.deps.stagingRoot, input.handle, sourceDirectory(sourceId))
@@ -369,10 +375,14 @@ export class ClusterSkillHandler {
       )
       // An unchanged plan over an intact published set answers from its receipts: no clone, no CLI, no write-back.
       // The ledger keeps naming the last full publication on purpose: a lost reply retried here short-circuits again.
-      if (gitPlan && !replayingPublication && (await this.unchanged(input, operation, fingerprint, uploads))) {
+      const settled =
+        gitPlan && !replayingPublication ? await this.unchanged(input, operation, fingerprint, uploads) : undefined
+      if (settled) {
         assertMutationAuthority()
+        const settledSkips = new Set(settled.skipped.map((entry) => entry.sourceId))
         const gitSources = input.sources
           .filter((source): source is GitSkillPlan => source.sourceKind === 'git')
+          .filter((plan) => !settledSkips.has(plan.sourceId))
           .map((plan) =>
             gitResult(
               plan,
@@ -382,7 +392,12 @@ export class ClusterSkillHandler {
             )
           )
         const reply = ClusterSkillReconcileResultSchema.parse(
-          skillReplyFor(input, { roots: input.priorRoots, conflicts: [], gitSources })
+          skillReplyFor(input, {
+            roots: input.priorRoots,
+            conflicts: [],
+            ...(settled.skipped.length > 0 ? { skipped: settled.skipped } : {}),
+            gitSources
+          })
         )
         return await this.answer(input, operation, reply, context)
       }
@@ -410,6 +425,7 @@ export class ClusterSkillHandler {
           staging.push({ source, snapshot: gitStaging(source.sourceId), selections: source.selections })
         } else if (outcome.kind === 'skipped') {
           skipped.push({ sourceId: source.sourceId, reason: outcome.reason, code: outcome.code })
+          if (outcome.final) finalSkips.add(source.sourceId)
         } else if (outcome.kind === 'keep') {
           // Resolution failed on an installed Source: its roots stay exactly as the prior receipt has them.
           const roots = input.priorRoots.filter((root) => root.sourceId === source.sourceId)
@@ -486,6 +502,18 @@ export class ClusterSkillHandler {
         }
         candidates.push(...outcome.staged)
       }
+      // A final skip is a verdict on the planned commit itself: the same plan could only repeat it, so it may settle.
+      const settledSkips =
+        skipped.length > 0 && budgetDropped.length === 0 && skipped.every((entry) => finalSkips.has(entry.sourceId))
+      // Any other skip has not met its plan, so its fingerprint never short-circuits the retry.
+      const ledgerFingerprint =
+        skipped.length === 0
+          ? fingerprint
+          : settledSkips
+            ? createHash('sha256')
+                .update(JSON.stringify(['settled-skips', fingerprint, skipped.map((entry) => entry.sourceId).sort()]))
+                .digest('hex')
+            : `failed:${randomBytes(16).toString('hex')}`
       // A run that skipped anything says nothing about intent, so every prior root not rebuilt stays (shared-skills.md §6.3).
       const preserveOwned = skipped.length > 0 ? input.priorRoots.map((root) => root.path) : kept
       // Validate the largest possible result before publication; conflicts and installed roots are subsets of this set.
@@ -511,8 +539,7 @@ export class ClusterSkillHandler {
         agentId: 'cluster-shim',
         runtime: operation.skillsAgentId,
         cliVersion: PINNED_SKILLS_CLI_VERSION,
-        // A run that skipped a source has not met its plan, so its fingerprint never short-circuits the retry.
-        fingerprint: skipped.length > 0 ? `failed:${randomBytes(16).toString('hex')}` : fingerprint,
+        fingerprint: ledgerFingerprint,
         ...(preserveOwned.length > 0 ? { preserveOwned } : {}),
         ...(replayingPublication
           ? {}
@@ -555,13 +582,15 @@ export class ClusterSkillHandler {
           ...(writeBackCandidates.length > 0 ? { writeBackCandidates: inSourceOrder(input, writeBackCandidates) } : {})
         })
       )
-      if (skipped.length + budgetDropped.length + result.conflicts.length === 0) {
+      if (budgetDropped.length + result.conflicts.length === 0 && (skipped.length === 0 || settledSkips)) {
         this.published = {
           agentId: operation.authority.agentId,
           skillsAgentId: operation.skillsAgentId,
           fingerprint,
+          ledgerFingerprint,
           uploads,
-          roots: reply.roots
+          roots: reply.roots,
+          skipped
         }
       }
       // The receipt path holds the reply, candidates included, until its last page is read.
@@ -604,7 +633,7 @@ export class ClusterSkillHandler {
     operation: Operation,
     fingerprint: string,
     uploads: string
-  ): Promise<boolean> {
+  ): Promise<PublishedPlan | undefined> {
     const published = this.published
     if (
       !published ||
@@ -614,14 +643,14 @@ export class ClusterSkillHandler {
       published.uploads !== uploads ||
       canonicalRoots(published.roots) !== canonicalRoots(input.priorRoots)
     )
-      return false
-    return await publishedSkillSetUnchanged({
+      return undefined
+    const intact = await publishedSkillSetUnchanged({
       cwd: this.deps.workspaceRoot!,
       stateDir: this.deps.stateRoot!,
       agentId: 'cluster-shim',
       runtime: operation.skillsAgentId,
       cliVersion: PINNED_SKILLS_CLI_VERSION,
-      fingerprint,
+      fingerprint: published.ledgerFingerprint,
       roots: input.priorRoots.map((root) => ({
         relativeRoot: root.path,
         sourceKey: root.sourceId,
@@ -629,6 +658,7 @@ export class ClusterSkillHandler {
         files: root.files
       }))
     })
+    return intact ? published : undefined
   }
 
   // The window capability and the skill placeholder live only in this call's arguments and the Git child's env.
