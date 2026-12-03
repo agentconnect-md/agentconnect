@@ -121,6 +121,7 @@ import {
   organizationSuggestionCanonical,
   type OrganizationSuggestionInfo,
   type OrganizationSuggestionsSyncReq,
+  type OrganizationSuggestionsSyncOk,
   type KnowledgeRecordWriterKind,
   MEMORY_PERSON_LAYER_FEATURE,
   MCP_AGENT_DEFS_V1_FEATURE,
@@ -16825,20 +16826,20 @@ export class Daemon {
         suggestions: suggestions.slice(i * SUGGESTIONS_PER_SYNC_FRAME, (i + 1) * SUGGESTIONS_PER_SYNC_FRAME)
       }))
     )
-    // One org's refusal must not cost the others their decisions: the replay is per-org, not per-connection.
-    const replies = await Promise.allSettled(
-      frames.map(({ orgId, suggestions }) =>
-        orgId
-          ? client.syncOrganizationSuggestions({ suggestions }, orgId)
-          : client.syncOrganizationSuggestions({ suggestions })
-      )
-    )
-    for (const reply of replies)
-      if (reply.status === 'rejected')
+    // One frame at a time, so a member serving many agents does not flood its control socket; one org's refusal costs the others nothing.
+    const decisions: OrganizationSuggestionsSyncOk['decisions'] = []
+    for (const { orgId, suggestions } of frames) {
+      try {
+        const reply = orgId
+          ? await client.syncOrganizationSuggestions({ suggestions }, orgId)
+          : await client.syncOrganizationSuggestions({ suggestions })
+        decisions.push(...reply.decisions)
+      } catch (err) {
         this.log.warn(
-          `cp: organization suggestion sync refused for one organization (${reply.reason instanceof Error ? reply.reason.name : 'unknown'})`
+          `cp: organization suggestion sync refused for one organization (${err instanceof Error ? err.name : 'unknown'})`
         )
-    const decisions = replies.flatMap((reply) => (reply.status === 'fulfilled' ? reply.value.decisions : []))
+      }
+    }
     for (const decision of decisions) {
       // A turn's suggestion is decided centrally, so nothing of it is kept here.
       if (decision.source === 'agent')
