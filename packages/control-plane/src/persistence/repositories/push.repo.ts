@@ -62,6 +62,7 @@ export interface PushSessionRow {
   activityState: string
   title: string | null
   visibility: string
+  externalProvider: string | null
 }
 
 export interface PushNoticeRow {
@@ -280,7 +281,7 @@ export class PgPushRepo {
   async conversation(rootId: string): Promise<PushSessionRow[]> {
     return this.db.$queryRaw<PushSessionRow[]>(Prisma.sql`
       SELECT "id", "orgId", "agentId"::text AS "agentId", "platform", "ownerIdentity", "taskParentSessionId",
-             "activityState"::text AS "activityState", "title", "visibility"::text AS "visibility"
+             "activityState"::text AS "activityState", "title", "visibility"::text AS "visibility", "externalProvider"
       FROM "session_meta"
       WHERE "id" = ${rootId} OR "taskParentSessionId" = ${rootId}`)
   }
@@ -359,7 +360,7 @@ export class PgPushRepo {
   async awaitingSessions(orgId: string): Promise<PushSessionRow[]> {
     return this.db.$queryRaw<PushSessionRow[]>(Prisma.sql`
       SELECT "id", "orgId", "agentId"::text AS "agentId", "platform", "ownerIdentity", "taskParentSessionId",
-             "activityState"::text AS "activityState", "title", "visibility"::text AS "visibility"
+             "activityState"::text AS "activityState", "title", "visibility"::text AS "visibility", "externalProvider"
       FROM "session_meta"
       WHERE "orgId" = ${orgId} AND "activityState" = 'awaiting_permission'::"ActivityState"
       LIMIT 1000`)

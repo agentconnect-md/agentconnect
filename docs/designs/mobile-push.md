@@ -109,7 +109,7 @@ A member who wants every approval for agents they edit opts in (`events.allAppro
 badge (§2.4) still counts every awaiting session the member may answer, like the bell.
 
 As built (`push/recipients.ts`), **a push goes only to a member who may open the session**, as the
-bell's feed (the session list) does: `org` sessions to anyone, `private` ones to their owner alone (no
+bell's feed (the session list) does: `org` sessions not bound to an external provider to anyone, `private` ones to their owner alone (no
 Owner override, [session-visibility.md](session-visibility.md) §1, §5), `editors` ones to editors, and
 anything the worker cannot decide (`external`, `schedule`) to nobody. "May answer" is that plus
 `canEdit(agent, member)`, or being the webchat owner where `chatApprovalsAllowed(agent)`. Each rung of

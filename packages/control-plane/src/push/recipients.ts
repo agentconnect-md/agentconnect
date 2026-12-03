@@ -17,7 +17,8 @@ export function ownerUserId(ownerIdentity: string | null): string | null {
 export function mayView(session: PushSessionRow, agent: PushAgent, member: PushMemberRow): boolean {
   switch (session.visibility) {
     case 'org':
-      return true
+      // A row bound to an external provider is read through that provider's fence, which this cannot check.
+      return session.externalProvider === null
     case 'private':
       return ownerUserId(session.ownerIdentity) === member.userId
     case 'editors':
