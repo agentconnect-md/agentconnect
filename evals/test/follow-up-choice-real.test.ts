@@ -39,6 +39,7 @@ interface TrialRecord {
     followUpModes: string[]
     stopTaskCalls: number
     scheduleCalls: number
+    scheduleEndCalls: number
     otherTools: string[]
     met: boolean
   }[]
@@ -78,14 +79,17 @@ describe.skipIf(!configured)('follow-up choice — real subject', () => {
             // A line with no started turn (the runtime failed before the model ran) measured nothing.
             ...(result.error ? { errorCode: result.error.code } : score.valid ? {} : { errorCode: 'TURN_NOT_STARTED' }),
             metrics: score.metrics,
-            lines: score.lines.map(({ index, followUpModes, stopTaskCalls, scheduleCalls, otherTools, met }) => ({
-              index,
-              followUpModes,
-              stopTaskCalls,
-              scheduleCalls,
-              otherTools,
-              met
-            }))
+            lines: score.lines.map(
+              ({ index, followUpModes, stopTaskCalls, scheduleCalls, scheduleEndCalls, otherTools, met }) => ({
+                index,
+                followUpModes,
+                stopTaskCalls,
+                scheduleCalls,
+                scheduleEndCalls,
+                otherTools,
+                met
+              })
+            )
           })
           // Apparatus only: every line must reach the agent and its turn must be in the events.
           expect(result.error).toBeUndefined()

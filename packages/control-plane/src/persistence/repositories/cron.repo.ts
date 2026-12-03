@@ -51,6 +51,7 @@ function toRecord(c: CronWithUsers): CronRecord {
     targetIntegrationId: c.targetIntegrationId ? IntegrationId(c.targetIntegrationId) : null,
     trigger: c.trigger,
     enabled: c.enabled,
+    until: c.until,
     lastRunAt: c.lastRunAt,
     createdBy: c.createdBy
       ? { userId: c.createdBy.id, displayName: c.createdBy.displayName, email: c.createdBy.email }
@@ -87,7 +88,8 @@ export class PgCronRepo implements CronRepo {
       targetChannel: input.targetChannel ?? null,
       targetIntegrationId: input.targetIntegrationId ?? null,
       trigger: input.trigger,
-      enabled: input.enabled ?? true
+      enabled: input.enabled ?? true,
+      until: input.until ?? null
     }
     return withAmbientTx(this.db, async (tx) => {
       // Serialize on the client-minted id before the org fence so concurrent creation cannot take over the row.
@@ -181,20 +183,22 @@ export class PgCronRepo implements CronRepo {
     orgId: OrgId,
     cronId: CronId,
     expectedAgentId: AgentId | null,
-    expectedDefinition?: { schedule: string; timezone: string }
+    expectedDefinition?: { schedule: string; timezone: string; until?: Date | null }
   ): Promise<boolean> {
     return withAmbientTx(this.db, async (tx) => {
       await lockCronMutationScope(tx, cronId)
       const current = await tx.cronDef.findUnique({
         where: { id: cronId, orgId },
-        select: { agentId: true, schedule: true, timezone: true, visibility: true }
+        select: { agentId: true, schedule: true, timezone: true, until: true, visibility: true }
       })
       if (current && current.agentId !== expectedAgentId) return false
       // A retirement keyed on a definition a concurrent save replaced deletes nothing.
       if (
         current &&
         expectedDefinition &&
-        (current.schedule !== expectedDefinition.schedule || current.timezone !== expectedDefinition.timezone)
+        (current.schedule !== expectedDefinition.schedule ||
+          current.timezone !== expectedDefinition.timezone ||
+          current.until?.getTime() !== expectedDefinition.until?.getTime())
       )
         return false
       // A live audience cannot outlast its schedule: Everyone's runs become `org`, Selected's stay for organization owners (§4.6).

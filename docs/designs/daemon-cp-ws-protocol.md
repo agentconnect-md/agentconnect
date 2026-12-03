@@ -448,7 +448,8 @@ const CronUpsert = z.object({
     .optional(),
   trigger: z.string(), // synthetic prompt text injected on fire
   name: z.string().min(1).max(120).optional(), // console display name; labels the channel anchor
-  enabled: z.boolean().default(true)
+  enabled: z.boolean().default(true),
+  until: z.string().datetime().optional() // the last run is the last one at or before this instant; absent ⇒ no end
 })
 const CronRemove = z.object({ cronId: z.string().uuid() })
 ```

@@ -180,7 +180,7 @@ export default function ScheduleDetailView() {
 
   if (isMobile) {
     // The Shell push bar owns the back arrow + name/agent title + ⋯ — render the body only.
-    const next = c.enabled ? fmtNextRun(cronNext(c.schedule, c.timezone), zone) : '—'
+    const next = c.enabled ? fmtNextRun(cronNext(c.schedule, c.timezone, c.until), zone) : '—'
     const cardStyle =
       'overflow-hidden rounded-lg border border-(--border-subtle) bg-(--surface-card) shadow-(--shadow-xs)'
     return (
@@ -199,6 +199,11 @@ export default function ScheduleDetailView() {
             <div className="mt-[2px] font-mono text-[12px] font-normal leading-normal text-(--text-tertiary)">
               {t('nextRun')} <span className="text-(--text-primary)">{next}</span>
             </div>
+            {c.until && (
+              <div className="mt-[2px] font-mono text-[12px] font-normal leading-normal text-(--text-tertiary)">
+                {t('ends')} <span className="text-(--text-primary)">{fmtStarted(c.until, zone)}</span>
+              </div>
+            )}
             <div className="mt-[2px]">
               <ZoneSwitch clock={clock} scheduleZone={c.timezone} />
             </div>
@@ -516,9 +521,16 @@ export default function ScheduleDetailView() {
             {t('nextRun')}
           </span>
           <span className="mono text-[12px] text-(--text-secondary)">
-            {c.enabled ? fmtNextRun(cronNext(c.schedule, c.timezone), zone) : '—'}
+            {c.enabled ? fmtNextRun(cronNext(c.schedule, c.timezone, c.until), zone) : '—'}
           </span>
         </span>
+        {c.until && (
+          <span className="inline-flex items-center gap-[6px]">
+            <Icon name="calendar-x" size={13} color="var(--text-tertiary)" />
+            <span className="font-sans text-[12px] font-normal leading-normal text-(--text-tertiary)">{t('ends')}</span>
+            <span className="mono text-[12px] text-(--text-secondary)">{fmtStarted(c.until, zone)}</span>
+          </span>
+        )}
         <ZoneSwitch clock={clock} scheduleZone={c.timezone} />
         {channelName &&
           (channelUrl ? (

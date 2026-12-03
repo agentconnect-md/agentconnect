@@ -749,6 +749,19 @@ to anyone, so the daemon offers it none of the three. They ride one D→C reques
   the conversation that asked, with what was said there, and is listed and ended with that conversation's
   tasks. Offering a second tool for the same request sent it to a fresh turn outside the conversation, listed
   only with the agent's schedules.
+- **A schedule that ends.** `saveSchedule` takes an optional `until`, an ISO-8601 instant with an offset, for
+  work that repeats only for a while ("every 10 minutes for the next hour", "daily until Friday"). The
+  schedule's last run is the last one at or before `until`; a save with no fire between now and `until` is
+  refused. It has to be part of the definition: a schedule's own run changes no schedule (above), so a prompt
+  that tells a run to delete its task leaves the task running until a person deletes it. The end is stored on
+  the cron (`cron_def.until`) and rides `cron/upsert`, so the daemon stops firing at it with the Control Plane
+  down, and the console shows it and no next run past it. When the completion report of a run arrives and the
+  stored definition has no fire left at or before its end, the CP deletes the cron with its run history, under
+  the same two fences as a one-shot below; a run that was skipped retires nothing, so the cron stays to be run
+  by hand. A save replaces the end with the rest of the definition: one that names no `until` has no end, so
+  an edit passes the current one to keep it. The console's schedule form sets, moves or clears the end on the
+  schedule's own clock; `PUT /crons/:id` keeps the end of a cron when the body names none, clears it on
+  `null`, and refuses one it sets or moves to a time no fire comes at or before.
 - **One-shot crons.** `cron/self` still takes `runAt` (an ISO-8601 instant with an offset, at least a minute
   ahead) from a daemon that predates the rule above, and one-shot crons saved earlier still fire. It is stored
   as the wall-clock time in the cron's timezone (`2026-11-12T09:00:00`), which croner fires once. The CP

@@ -21,6 +21,7 @@ export interface AgentCronToolDeps {
 
 // A schedule here repeats; a date-time, which fires once, is `followUp`'s.
 const DATE_TIME = /^\d{4}-\d{2}-\d{2}T/
+const OFFSET_INSTANT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:?\d{2})$/i
 const CRON_ID = z
   .string('argument cronId must be a string')
   .uuid('argument cronId must be an id listSchedules returned')
@@ -37,6 +38,13 @@ export const SAVE_SCHEDULE_ARGS = z.object({
       message: 'argument schedule must be a cron expression that repeats, e.g. 0 9 * * MON-FRI, not a date-time'
     }),
   timezone: requiredString('timezone').max(100),
+  until: z
+    .string('argument until must be a string')
+    .trim()
+    .refine((until) => OFFSET_INSTANT.test(until) && !Number.isNaN(Date.parse(until)), {
+      message: 'argument until must be an ISO-8601 instant with an offset, e.g. 2026-10-09T18:00:00+08:00'
+    })
+    .optional(),
   prompt: requiredString('prompt').max(20_000, 'argument prompt must be at most 20000 characters'),
   enabled: z.boolean('argument enabled must be a boolean').optional(),
   postHere: z.boolean('argument postHere must be a boolean').optional()
@@ -48,8 +56,8 @@ export const LIST_SCHEDULES_TOOL: ToolDescriptor = {
   name: 'listSchedules',
   description:
     'List your scheduled tasks that the person you act for may see in the console, whoever created them, each with ' +
-    'its id, schedule, timezone, prompt, where its runs post, whether it is on, and whether it runs once. Without ' +
-    'saveSchedule, tell people they change them in the console under Schedules.',
+    'its id, schedule, timezone, prompt, where its runs post, whether it is on, when it ends, and whether it runs ' +
+    'once. Without saveSchedule, tell people they change them in the console under Schedules.',
   inputSchema: obj({})
 }
 
@@ -59,7 +67,7 @@ export const SAVE_SCHEDULE_TOOL: ToolDescriptor = {
     'Create or change a scheduled task that runs you on a repeating schedule: at each fire you get a new turn with ' +
     '`prompt` and can do the work then. Only for a person who may change your settings from chat, never in a turn ' +
     'no person sent; it takes effect at once, with no approval. Pass `cronId` (from listSchedules) to change an ' +
-    'existing one; this replaces its schedule, timezone, prompt and on/off state. Say in your reply what you ' +
+    'existing one; this replaces its schedule, timezone, end, prompt and on/off state. Say in your reply what you ' +
     'scheduled, when, and in which timezone. It never runs just once: for one thing at a set time use followUp when ' +
     'you have it, mode `do` to come back and do it, mode `remind` for fixed text.',
   inputSchema: obj(
@@ -75,6 +83,14 @@ export const SAVE_SCHEDULE_TOOL: ToolDescriptor = {
         description:
           'IANA timezone of the person asking, e.g. `Asia/Shanghai`; ask if you do not know it. On an edit, pass the ' +
           'current one unless they are changing it.'
+      },
+      until: {
+        type: 'string',
+        description:
+          'When it ends, as an ISO-8601 instant with an offset, e.g. `2026-10-09T18:00:00+08:00`: its last run is ' +
+          'the last one at or before then, and the task is deleted after that run. Set it whenever they asked for ' +
+          'an end ("every 10 minutes for the next hour", "daily until Friday"); a run cannot delete its own task. ' +
+          'Omit for no end; on an edit, pass the current one to keep it.'
       },
       prompt: {
         type: 'string',
@@ -150,6 +166,7 @@ export const saveSchedule: ToolHandler<AgentCronToolDeps> = async (ctx, args, de
       ...(a.name ? { name: a.name } : {}),
       schedule: a.schedule,
       timezone: a.timezone,
+      ...(a.until ? { until: new Date(a.until).toISOString() } : {}),
       trigger: a.prompt,
       ...(a.enabled !== undefined ? { enabled: a.enabled } : {}),
       ...(target !== undefined ? { target } : {})

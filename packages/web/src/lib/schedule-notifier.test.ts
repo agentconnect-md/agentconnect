@@ -19,6 +19,7 @@ function cron(over: Partial<CronDto> = {}): CronDto {
     targetIntegrationId: null,
     trigger: 'check the dependency updates',
     enabled: true,
+    until: null,
     lastRunAt: null,
     createdBy: null,
     createdAt: '2026-07-01T00:00:00.000Z',

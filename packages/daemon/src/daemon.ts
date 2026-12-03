@@ -22411,7 +22411,12 @@ export class Daemon {
 
   /** The definition a cron entry fires under — an entry with no explicit `enabled` is enabled. */
   private cronDefinition(cron: CronDef): ScheduleDefinition {
-    return { schedule: cron.schedule, timezone: cron.timezone, enabled: cron.enabled !== false }
+    return {
+      schedule: cron.schedule,
+      timezone: cron.timezone,
+      enabled: cron.enabled !== false,
+      ...(cron.until ? { until: cron.until } : {})
+    }
   }
 
   /** The definition an agent's dream schedule fires under; an absent or scheduleless policy is

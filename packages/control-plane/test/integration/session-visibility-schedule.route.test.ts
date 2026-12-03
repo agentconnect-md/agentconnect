@@ -219,7 +219,7 @@ describe('a schedule session', () => {
     const agentId = await seedAgent(prisma, randomUUID(), { daemonId })
     const cronId = await seedSchedule(agentId, { visibility: 'restricted', sharedWith: [selected] })
     const { runId } = await seedRun(agentId, cronId)
-    // Retirement deletes keyed on the definition that fired, as `retireOneShot` does.
+    // Retirement deletes keyed on the definition that fired, as `retireFinished` does.
     expect(
       await crons().remove(OrgId(DEFAULT_ORG_ID), CronId(cronId), AgentId(agentId), {
         schedule: '0 9 * * *',

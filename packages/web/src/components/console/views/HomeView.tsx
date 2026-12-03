@@ -1039,7 +1039,7 @@ export default function HomeView() {
                 const owner = c.agentId ? getAgent(c.agentId) : undefined
                 const nextRun =
                   c.enabled && clock.ready
-                    ? fmtNextRun(cronNext(c.schedule, c.timezone), clock.zoneFor(c.timezone))
+                    ? fmtNextRun(cronNext(c.schedule, c.timezone, c.until), clock.zoneFor(c.timezone))
                     : '—'
                 return (
                   <Link

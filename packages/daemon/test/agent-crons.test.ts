@@ -83,6 +83,20 @@ describe('the agent cron tools', () => {
     ])
   })
 
+  it('sends a schedule’s end as an instant, and refuses one with no offset before the CP is asked', async () => {
+    const { sent, deps } = harness()
+    const base = { schedule: '*/10 * * * *', timezone: 'Asia/Shanghai', prompt: 'check the deploy' }
+    await executeTool(slack, 'saveSchedule', { ...base, until: '2026-11-12T18:00+08:00' }, deps)
+    expect(sent[0]).toMatchObject({ op: 'save', cron: { until: '2026-11-12T10:00:00.000Z' } })
+    await executeTool(slack, 'saveSchedule', base, deps)
+    expect('until' in (sent[1] as { cron: object }).cron).toBe(false)
+    for (const until of ['2026-11-12T18:00:00', 'in an hour', '2026-13-40T18:00:00Z'])
+      await expect(executeTool(slack, 'saveSchedule', { ...base, until }, deps)).rejects.toThrow(
+        /argument until must be an ISO-8601 instant with an offset/
+      )
+    expect(sent).toHaveLength(2)
+  })
+
   it('creates a task headless where there is no chat integration', async () => {
     const { sent, deps } = harness()
     await executeTool(

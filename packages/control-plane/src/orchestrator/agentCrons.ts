@@ -1,8 +1,9 @@
-// An agent's own crons (`cron/self`, agent-cron-tools-v1): list, save and delete the crons bound to it, and retire a one-shot after its run.
+// An agent's own crons (`cron/self`, agent-cron-tools-v1): list, save and delete the crons bound to it, and retire one after its last run.
 import { randomUUID } from 'node:crypto'
 import { Cron } from 'croner'
 import {
   isOneShotSchedule,
+  scheduleStopAt,
   type AgentCronResult,
   type AgentCronSave,
   type AgentCronView,
@@ -99,13 +100,24 @@ function firedThisOneShot(schedule: string, timezone: string, firedAt: Date): bo
   }
 }
 
-/** The schedule's next fire after `now`, or a reason it has none. */
-function nextFire(schedule: string, timezone: string, now: Date): Date | string {
+/** Whether the run that fired at `firedAt` was the last of a schedule with an end; never for one whose expression does not parse. */
+function firedLastBeforeEnd(schedule: string, timezone: string, until: Date | null, firedAt: Date): boolean {
+  if (!until || isOneShotSchedule(schedule)) return false
   try {
-    const cron = new Cron(schedule, { timezone, paused: true })
+    const cron = new Cron(schedule, { timezone, paused: true, stopAt: scheduleStopAt(until) })
+    return !cron.nextRun(new Date(firedAt.getTime() + 1000))
+  } catch {
+    return false
+  }
+}
+
+/** The schedule's next fire after `now` and no later than `until`, or a reason it has none. */
+export function nextFire(schedule: string, timezone: string, now: Date, until?: Date): Date | string {
+  try {
+    const cron = new Cron(schedule, { timezone, paused: true, ...(until ? { stopAt: scheduleStopAt(until) } : {}) })
     const next = cron.nextRun(now)
     cron.stop()
-    return next ?? 'the schedule never fires after now'
+    return next ?? (until ? 'the schedule never fires between now and until' : 'the schedule never fires after now')
   } catch (err) {
     return `not a valid croner schedule: ${(err as Error).message}`
   }
@@ -118,6 +130,7 @@ export function agentCronView(cron: CronRecord): AgentCronView {
     schedule: cron.schedule,
     timezone: cron.timezone,
     once: isOneShotSchedule(cron.schedule),
+    until: cron.until ? cron.until.toISOString() : null,
     trigger: cron.trigger,
     enabled: cron.enabled,
     target: cron.targetChannel
@@ -169,7 +182,9 @@ export class AgentCronService {
     if (!validTimezone(input.timezone)) return refused(`not a valid IANA timezone: ${input.timezone}`)
     const now = this.deps.now?.() ?? new Date()
     let schedule: string
+    const until = input.until === undefined ? undefined : new Date(input.until)
     if (input.runAt !== undefined) {
+      if (until) return refused('until ends a recurring schedule; a one-shot has none')
       const at = new Date(input.runAt)
       if (at.getTime() <= now.getTime() + 60_000) return refused('runAt must be at least a minute in the future')
       schedule = wallClockIn(at, input.timezone)
@@ -178,7 +193,7 @@ export class AgentCronService {
       if (isOneShotSchedule(schedule))
         return refused('a date-time schedule fires once: pass it as runAt with an offset')
     }
-    const next = nextFire(schedule, input.timezone, now)
+    const next = nextFire(schedule, input.timezone, now, until)
     if (typeof next === 'string') return refused(next)
 
     // The person the turn reads as decides what it sees, and the save is their edit (§4.13).
@@ -225,6 +240,7 @@ export class AgentCronService {
             : {}),
         trigger: input.trigger,
         enabled: input.enabled ?? existing?.enabled ?? true,
+        ...(until ? { until } : {}),
         ...(editor ? { lastModifiedByUserId: editor } : { readsAsNoPerson: true })
       })
       const cron = await upserted.catch((err: unknown) => {
@@ -240,6 +256,7 @@ export class AgentCronService {
         timezone: cron.timezone,
         targetChannel: cron.targetChannel,
         enabled: cron.enabled,
+        until: cron.until?.toISOString() ?? null,
         readsAs: editor
       })
       const wire = cronToUpsert(cron)
@@ -289,18 +306,22 @@ export class AgentCronService {
     return undefined
   }
 
-  /** A one-shot cron's run completed: it has nothing left to fire, so it goes — but only if the
-   *  run reported is a fire of the definition stored now, never one of a schedule since replaced. */
-  async retireOneShot(cron: CronRecord, firedAt: Date): Promise<void> {
+  /** A run completed that was the last its cron has, a one-shot's one moment or the last before a schedule's end: the cron goes, unless the definition stored now has a fire left. */
+  async retireFinished(cron: CronRecord, firedAt: Date): Promise<void> {
     if (!cron.agentId) return
     const current = await this.deps.crons.get(cron.orgId, cron.id)
-    if (!current?.agentId || !firedThisOneShot(current.schedule, current.timezone, firedAt)) return
+    if (!current?.agentId) return
+    const last =
+      firedThisOneShot(current.schedule, current.timezone, firedAt) ||
+      firedLastBeforeEnd(current.schedule, current.timezone, current.until, firedAt)
+    if (!last) return
     const agent = await this.deps.agents.get(cron.orgId, current.agentId)
     if (!agent) return
     // The definition is re-checked inside the delete, so a save that lands in between wins.
-    await this.removeBound(agent, current, 'after its one run', {
+    await this.removeBound(agent, current, 'after its last run', {
       schedule: current.schedule,
-      timezone: current.timezone
+      timezone: current.timezone,
+      until: current.until
     })
   }
 
@@ -308,7 +329,7 @@ export class AgentCronService {
     agent: AgentRecord,
     cron: CronRecord,
     why: string,
-    definition?: { schedule: string; timezone: string }
+    definition?: { schedule: string; timezone: string; until: Date | null }
   ): Promise<boolean> {
     const release = this.deps.mutations.tryBeginMutation(agent.id)
     if (!release) return false

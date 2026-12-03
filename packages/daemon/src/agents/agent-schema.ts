@@ -136,6 +136,8 @@ export const CronDefSchema = z.object({
   // Display name shown on the channel anchor in place of the prompt; absent ⇒ the id (hand-authored) or a generic label.
   name: z.string().min(1).optional(),
   enabled: z.boolean().default(true),
+  // The schedule's end: its last run is the last one at or before this instant; absent ⇒ it has no end.
+  until: z.string().datetime().optional(),
   origin: z.literal('cp').optional()
 })
 export type CronDef = z.infer<typeof CronDefSchema>

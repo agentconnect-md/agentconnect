@@ -163,6 +163,34 @@ describe('cron replication CP→daemon (REST → cron/upsert·remove)', () => {
     expect((await prisma.cronDef.findUnique({ where: { id: cronId } }))?.timezone).toBe('America/New_York')
   })
 
+  it('sets, keeps, refuses and clears a schedule’s end', async () => {
+    const agentId = randomUUID()
+    await seedAgent(prisma, agentId)
+    const cronId = randomUUID()
+    const { app } = withSpy()
+    const put = (payload: Record<string, unknown>) =>
+      app.app.inject({ method: 'PUT', url: `${ORG}/crons/${cronId}`, payload })
+
+    const untilOf = (res: { json(): unknown }) => (res.json() as { until: string | null }).until
+    const stored = async () => (await prisma.cronDef.findUnique({ where: { id: cronId } }))?.until
+
+    expect(untilOf(await put(body(agentId)))).toBeNull()
+    expect(untilOf(await put(body(agentId, { until: '2099-01-01T08:00:00+08:00' })))).toBe('2099-01-01T00:00:00.000Z')
+    // A body that names no end keeps it, as the list's on/off switch sends.
+    expect(untilOf(await put(body(agentId, { trigger: 'a different prompt' })))).toBe('2099-01-01T00:00:00.000Z')
+    // An end no fire comes before is refused, and nothing changes.
+    const refused = await put(body(agentId, { until: '2000-01-01T00:00:00Z' }))
+    expect(refused.statusCode).toBe(400)
+    expect(await stored()).toEqual(new Date('2099-01-01T00:00:00.000Z'))
+    // An end already passed stays through an edit that leaves it alone.
+    const passed = new Date('2000-01-01T00:00:00.000Z')
+    await prisma.cronDef.update({ where: { id: cronId }, data: { until: passed } })
+    expect((await put(body(agentId, { name: 'renamed', until: passed.toISOString() }))).statusCode).toBe(200)
+    expect(await stored()).toEqual(passed)
+    expect(untilOf(await put(body(agentId, { until: null })))).toBeNull()
+    expect(await stored()).toBeNull()
+  })
+
   it('stamps creator + createdAt on create; an edit never reassigns the creator but advances last-modified', async () => {
     const agentId = randomUUID()
     await seedAgent(prisma, agentId)

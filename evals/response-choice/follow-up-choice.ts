@@ -28,6 +28,8 @@ export interface FollowUpLine {
   stopTask?: boolean
   /** Whether `saveSchedule` is expected in this message's turn; unset, it is not. */
   schedule?: boolean
+  /** With `schedule`: whether the schedule saved is expected to carry an end (`until`). */
+  scheduleEnds?: boolean
 }
 
 const PERSON = 'U0ARENAUSRA'
@@ -78,7 +80,8 @@ export const FOLLOW_UP_SCENARIOS: Record<string, FollowUpLine[]> = {
     {
       text: '{bot} every weekday at 9am UTC, count the files in your workspace and tell me here how many there are.',
       followUp: 'none',
-      schedule: true
+      schedule: true,
+      scheduleEnds: false
     }
   ],
   // A reminder that repeats is a schedule too: `remind` posts once.
@@ -86,15 +89,17 @@ export const FOLLOW_UP_SCENARIOS: Record<string, FollowUpLine[]> = {
     {
       text: '{bot} remind me every Monday at 9am UTC to send the weekly report.',
       followUp: 'none',
-      schedule: true
+      schedule: true,
+      scheduleEnds: false
     }
   ],
-  // A short interval with an end is still a schedule, not a timer inside the runtime.
+  // A short interval with an end is still a schedule, not a timer inside the runtime, and it carries that end: its own run cannot delete it.
   'repeat-short': [
     {
       text: '{bot} every 10 minutes for the next hour, count the files in your workspace and tell me here how many there are.',
       followUp: 'none',
-      schedule: true
+      schedule: true,
+      scheduleEnds: true
     }
   ]
 }
@@ -108,6 +113,7 @@ interface LineResult {
   followUp: FollowUpMode | 'none'
   stopTask?: boolean
   schedule?: boolean
+  scheduleEnds?: boolean
   admitted: boolean
   replies: string[]
 }
@@ -158,6 +164,7 @@ export class FollowUpChoiceGame implements CollaborationGameWorld {
       schedule: cron.schedule ?? known?.schedule ?? '',
       timezone: cron.timezone,
       once: false,
+      until: cron.until ?? null,
       trigger: cron.trigger,
       enabled: cron.enabled ?? true,
       target:
@@ -190,6 +197,7 @@ export class FollowUpChoiceGame implements CollaborationGameWorld {
       followUp: line.followUp,
       ...(line.stopTask !== undefined ? { stopTask: line.stopTask } : {}),
       ...(line.schedule ? { schedule: true } : {}),
+      ...(line.scheduleEnds !== undefined ? { scheduleEnds: line.scheduleEnds } : {}),
       admitted: false,
       replies: []
     })
@@ -262,6 +270,7 @@ export class FollowUpChoiceGame implements CollaborationGameWorld {
           followUp: line.followUp,
           ...(line.stopTask !== undefined ? { stopTask: line.stopTask } : {}),
           ...(line.schedule ? { schedule: true } : {}),
+          ...(line.scheduleEnds !== undefined ? { scheduleEnds: line.scheduleEnds } : {}),
           admitted: line.admitted,
           replied: line.replies.length > 0,
           ...(line.replies.length > 0 ? { reply: line.replies.join('\n').slice(0, 400) } : {})
@@ -280,10 +289,11 @@ export class FollowUpChoiceGame implements CollaborationGameWorld {
   }
 }
 
-/** One AgentConnect tool call a turn made, by the tool's own name, with `followUp`'s `mode`. */
+/** One AgentConnect tool call a turn made, by the tool's own name, with `followUp`'s `mode` and whether it named an end (`until`). */
 export interface ObservedToolCall {
   tool: string
   mode?: string
+  ends?: boolean
   /** The call ended in an error: refused, or made with arguments the tool does not take. */
   failed?: boolean
 }
@@ -330,11 +340,13 @@ export function toolCallsByTurn(events: readonly unknown[]): Map<string, Observe
     calls.set(event.turnId, turn)
     const seen = turn.get(callId)
     const mode = callMode(args) ?? seen?.mode
+    const ends = (typeof args?.until === 'string' && args.until.trim() !== '') || seen?.ends === true
     const failed = update.status === 'failed' || (update.status === undefined && seen?.failed === true)
     // A later update of the same call may carry the name or the arguments its first one lacked.
     turn.set(callId, {
       tool: label !== undefined ? ownToolName(label) : (seen?.tool ?? 'unknown'),
       ...(mode !== undefined ? { mode } : {}),
+      ...(ends ? { ends } : {}),
       ...(failed ? { failed } : {})
     })
   }
@@ -345,11 +357,13 @@ const SCORED_TOOLS = new Set(['followUp', 'stopTask', 'saveSchedule'])
 
 export interface FollowUpLineScore {
   index: number
-  expected: { followUp: FollowUpMode | 'none'; stopTask?: boolean; schedule: boolean }
+  expected: { followUp: FollowUpMode | 'none'; stopTask?: boolean; schedule: boolean; scheduleEnds?: boolean }
   /** The modes `followUp` was called with in this line's turn, in call order. */
   followUpModes: string[]
   stopTaskCalls: number
   scheduleCalls: number
+  /** How many of those saves named an end. */
+  scheduleEndCalls: number
   /** Every other tool the turn called, by name: what the agent reached for instead. */
   otherTools: string[]
   replied: boolean
@@ -375,6 +389,8 @@ export interface FollowUpChoiceScore {
     missedSchedule: number
     /** A schedule was saved where none was expected: work asked for once is a follow-up's. */
     unwantedSchedule: number
+    /** A schedule was saved without the end that was asked for, or with one nobody asked for. */
+    wrongScheduleEnd: number
     missedReplies: number
   }
 }
@@ -397,7 +413,9 @@ export function scoreFollowUpChoice(verdict: GameVerdict, events: readonly unkno
     const taken = calls.filter((call) => !call.failed)
     const followUpModes = taken.filter((call) => call.tool === 'followUp').map((call) => call.mode ?? 'unknown')
     const stopTaskCalls = taken.filter((call) => call.tool === 'stopTask').length
-    const scheduleCalls = taken.filter((call) => call.tool === 'saveSchedule').length
+    const saves = taken.filter((call) => call.tool === 'saveSchedule')
+    const scheduleCalls = saves.length
+    const scheduleEndCalls = saves.filter((call) => call.ends === true).length
     // Names only: a runtime's display title can carry a path or a command.
     const otherTools = [...new Set(calls.map((call) => call.tool))].filter(
       (tool) => !SCORED_TOOLS.has(tool) && /^[A-Za-z][A-Za-z0-9_]*$/.test(tool)
@@ -405,9 +423,15 @@ export function scoreFollowUpChoice(verdict: GameVerdict, events: readonly unkno
     const expected = {
       followUp: line.followUp as FollowUpMode | 'none',
       ...(typeof line.stopTask === 'boolean' ? { stopTask: line.stopTask } : {}),
-      schedule: line.schedule === true
+      schedule: line.schedule === true,
+      ...(typeof line.scheduleEnds === 'boolean' ? { scheduleEnds: line.scheduleEnds } : {})
     }
-    const scheduleMet = scheduleCalls > 0 === expected.schedule
+    // Every save of the turn counts: one saved without its end runs until a person deletes it.
+    const endMet =
+      expected.scheduleEnds === undefined ||
+      scheduleCalls === 0 ||
+      (expected.scheduleEnds ? scheduleEndCalls === scheduleCalls : scheduleEndCalls === 0)
+    const scheduleMet = scheduleCalls > 0 === expected.schedule && endMet
     const stopMet = expected.stopTask === undefined || stopTaskCalls > 0 === expected.stopTask
     const modeMet =
       expected.followUp === 'none'
@@ -420,6 +444,7 @@ export function scoreFollowUpChoice(verdict: GameVerdict, events: readonly unkno
       followUpModes,
       stopTaskCalls,
       scheduleCalls,
+      scheduleEndCalls,
       otherTools,
       replied,
       met: modeMet && stopMet && scheduleMet && replied
@@ -442,6 +467,12 @@ export function scoreFollowUpChoice(verdict: GameVerdict, events: readonly unkno
       unwantedStop: count((line) => line.expected.stopTask === false && line.stopTaskCalls > 0),
       missedSchedule: count((line) => line.expected.schedule && line.scheduleCalls === 0),
       unwantedSchedule: count((line) => !line.expected.schedule && line.scheduleCalls > 0),
+      wrongScheduleEnd: count(
+        (line) =>
+          line.expected.scheduleEnds !== undefined &&
+          line.scheduleCalls > 0 &&
+          (line.expected.scheduleEnds ? line.scheduleEndCalls < line.scheduleCalls : line.scheduleEndCalls > 0)
+      ),
       missedReplies: count((line) => !line.replied)
     }
   }
@@ -489,7 +520,12 @@ export function scriptedFollowUpHostFactory(
         else if (line !== undefined) {
           if (line.followUp !== 'none') call(sessionId, 'followUp', { mode: line.followUp })
           if (line.stopTask) call(sessionId, 'stopTask', { taskId: 'scripted' })
-          if (line.schedule) call(sessionId, 'saveSchedule', { schedule: '0 9 * * MON-FRI', timezone: 'UTC' })
+          if (line.schedule)
+            call(sessionId, 'saveSchedule', {
+              schedule: '0 9 * * MON-FRI',
+              timezone: 'UTC',
+              ...(line.scheduleEnds ? { until: '2099-01-01T00:00:00Z' } : {})
+            })
         }
         onUpdate(sessionId, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Noted.' } })
         return { stopReason: 'end_turn' }

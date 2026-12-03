@@ -41,6 +41,8 @@ export const CronUpsert = z.object({
   // Console display name; a targeted fire's channel anchor shows it (with the fire time) instead of `trigger`.
   name: z.string().min(1).max(120).optional(),
   enabled: z.boolean().default(true),
+  // The schedule's end: its last run is the last one at or before this instant; absent ⇒ it has no end.
+  until: z.string().datetime().optional(),
   // The console user its runs read as (assistant-mode.md §5.5): its last human editor, else its creator; absent ⇒ no person.
   askerUserId: z.string().min(1).max(256).optional()
 })
@@ -118,6 +120,11 @@ export function isOneShotSchedule(schedule: string): boolean {
   return ONE_SHOT_SCHEDULE.test(schedule)
 }
 
+/** Where croner stops a schedule that ends at `until`: its `stopAt` is exclusive, so a fire exactly at `until` still runs. */
+export function scheduleStopAt(until: string | Date): Date {
+  return new Date(new Date(until).getTime() + 1000)
+}
+
 /** One cron bound to the asking agent, as its tools show it. */
 export const AgentCronView = z.object({
   cronId: z.string().uuid(),
@@ -125,6 +132,8 @@ export const AgentCronView = z.object({
   schedule: z.string(),
   timezone: z.string(),
   once: z.boolean(),
+  // The instant after which it no longer runs; null ⇒ it has no end.
+  until: z.string().datetime().nullish(),
   trigger: z.string(),
   enabled: z.boolean(),
   target: z.object({ platform: z.string(), channel: z.string(), integrationId: z.string().nullable() }).nullable(),
@@ -140,6 +149,8 @@ export const AgentCronSave = z.object({
   // An ISO-8601 instant with an offset; the CP stores it as the wall-clock time in `timezone`.
   runAt: z.string().datetime({ offset: true }).optional(),
   timezone: z.string().min(1).max(100),
+  // An ISO-8601 instant with an offset after which a recurring schedule no longer runs; absent ⇒ no end, on an edit too.
+  until: z.string().datetime({ offset: true }).optional(),
   trigger: z.string().min(1).max(20_000),
   enabled: z.boolean().optional(),
   // A channel of one of the agent's integrations to post each run into; null makes it headless, absent keeps an edited cron's.
