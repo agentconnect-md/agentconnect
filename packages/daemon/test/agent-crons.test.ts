@@ -26,8 +26,7 @@ function harness(result: AgentCronResult = { status: 'ok' }) {
   const deps = {
     gatewayFor: () => undefined,
     agentCrons: {
-      offered: (ctx: SessionContext, change: boolean) =>
-        ctx.thread !== 'off' && !(change && ctx.thread === 'list-only'),
+      offered: (ctx: SessionContext) => ctx.thread !== 'off',
       call: async (_ctx: SessionContext, req: AgentCronReq) => {
         sent.push(req)
         return result
@@ -146,8 +145,6 @@ describe('the agent cron tools', () => {
     await expect(executeTool({ ...slack, thread: 'off' } as SessionContext, 'listSchedules', {}, deps)).rejects.toThrow(
       /not available/
     )
-    const listOnly = { ...slack, thread: 'list-only' } as SessionContext
-    await expect(executeTool(listOnly, 'deleteSchedule', { cronId: CRON }, deps)).rejects.toThrow(/not available/)
   })
 
   it('lists and deletes by the agent of the session', async () => {

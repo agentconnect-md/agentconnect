@@ -1,4 +1,4 @@
-// `listSchedules`, `saveSchedule`, `deleteSchedule` (agent-cron-tools-v1/v2): the agent manages the crons bound to it, a change only for a person who may change its settings from chat.
+// `listSchedules`, `saveSchedule`, `deleteSchedule` (agent-cron-tools-v2): the agent manages the crons bound to it that its turn's person may see, a change only for a person who may change its settings from chat.
 import type { AgentCronReq, AgentCronResult } from '@agentconnect.md/protocol'
 import { z } from 'zod'
 import { obj, type ToolDescriptor } from '../../tool-schema/descriptor.js'
@@ -12,8 +12,8 @@ import type { SessionContext, ToolHandler } from './context.js'
 
 export interface AgentCronToolDeps {
   agentCrons?: {
-    /** Whether this session may list, or with `change` save and delete, its agent's crons: the CP serves it and the session is not a check, research or getting-to-know task. */
-    offered(ctx: SessionContext, change: boolean): boolean
+    /** Whether this session may manage its agent's crons: the CP serves them and the session is not a check, research or getting-to-know task. */
+    offered(ctx: SessionContext): boolean
     /** Runs the request; a save or delete is first judged as a settings change from chat. */
     call(ctx: SessionContext, req: AgentCronReq): Promise<AgentCronResult>
   }
@@ -52,9 +52,9 @@ export const DELETE_SCHEDULE_ARGS = z.object({ cronId: CRON_ID })
 export const LIST_SCHEDULES_TOOL: ToolDescriptor = {
   name: 'listSchedules',
   description:
-    'List your scheduled tasks: every AgentConnect cron that runs you, whoever created it, with its id, schedule, ' +
-    'timezone, prompt, where its runs post, whether it is on, and whether it runs once. Without saveSchedule, tell ' +
-    'people they change them in the console under Schedules.',
+    'List your scheduled tasks that the person you act for may see in the console, whoever created them, each with ' +
+    'its id, schedule, timezone, prompt, where its runs post, whether it is on, and whether it runs once. Without ' +
+    'saveSchedule, tell people they change them in the console under Schedules.',
   inputSchema: obj({})
 }
 
@@ -130,7 +130,7 @@ export function agentCronToolsFor(reach: AgentCronReach, at: { thread: string })
 
 async function run(ctx: SessionContext, deps: AgentCronToolDeps, name: string, req: AgentCronReq) {
   const port = deps.agentCrons
-  if (!port?.offered(ctx, req.op !== 'list')) throw new Error(`${name} is not available in this session`)
+  if (!port?.offered(ctx)) throw new Error(`${name} is not available in this session`)
   const result = await port.call(ctx, req)
   if (result.status === 'refused') throw new Error(result.message ?? `${name} was refused`)
   return result

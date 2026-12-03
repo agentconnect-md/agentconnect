@@ -704,17 +704,28 @@ sends one only to such a CP; a CP refuses one from a daemon that did not adverti
 ### 4.13 Exception: an agent's own scheduled tasks
 
 Scheduled tasks are the one change an agent makes itself, with no request and no editor's approval: changing
-them from chat is a settings change under "What people can do in chat" (product-conventions.md). The daemon
-offers `listSchedules` to every session (except a follow-up's check, research and a getting-to-know task)
-toward a CP that advertises `agent-cron-tools-v1`, and `saveSchedule` and `deleteSchedule` beside it only
-where the agent's level is "Talk, approve and change settings", toward a CP that also advertises
-`agent-cron-tools-v2`; below that level the agent tells people to change them in the console's Schedules.
-They ride one D→C request, `cron/self` (`op: list | save | delete`), which the CP takes only from a daemon
-that serves the named agent (`orchestrator/agentCrons.ts`).
+them from chat is a settings change under "What people can do in chat" (product-conventions.md). Toward a CP
+that advertises `agent-cron-tools-v2`, the daemon offers `listSchedules` to every session (except a
+follow-up's check, research and a getting-to-know task), and `saveSchedule` and `deleteSchedule` beside it
+only where the agent's level is "Talk, approve and change settings"; below that level the agent tells people
+to change them in the console's Schedules. A CP that advertises only `agent-cron-tools-v1` lists every cron
+to anyone, so the daemon offers it none of the three. They ride one D→C request, `cron/self`
+(`op: list | save | delete`), which the CP takes only from a daemon that serves the named agent
+(`orchestrator/agentCrons.ts`).
 
-- **Scope.** The agent sees, changes and deletes every cron bound to it, including ones a person created in
-  the console. It cannot touch another agent's cron or bind one to another agent, and a target must be a
+- **Scope.** The agent works only on crons bound to it, whoever created them, including ones a person created
+  in the console. It cannot touch another agent's cron or bind one to another agent, and a target must be a
   channel of one of its own integrations. There is no cap and no minimum interval beyond what a console cron has.
+- **Who sees them.** Every `cron/self` names, as `asker`, the one person the calling turn reads as
+  (assistant-mode.md §5.5; a schedule's own run reads as its last editor), and the CP resolves them to a
+  console user as `agent/read-access` does. That person sees the crons `canView` shows them in the console:
+  those set to Everyone, those set to Selected that name them, and every one for an organization owner. A
+  turn that resolves to no console user (an unlinked sender, an outsider, several people or none) sees only
+  the crons set to Everyone. In a conversation shared with another organization, as a capability request's
+  origin reads it, the daemon sends `external` and the CP lists none. A save or delete naming a cron the
+  person may not see is refused exactly as one naming no cron of the agent's, so its existence is not
+  revealed; so where anyone may change schedules and the person cannot be identified, only crons set to
+  Everyone change. A CP that cannot resolve the `asker` for a moment refuses the call.
 - **Who may change them.** Each save or delete is judged by every person whose own message the calling turn
   answers, the way a model, effort, permission-mode or fast-mode change from chat is (`settingsChangeVerdict`,
   `agents/schedule-changes.ts`): in a conversation open to settings changes, on a platform whose permissions
@@ -725,10 +736,10 @@ that serves the named agent (`orchestrator/agentCrons.ts`).
   is a change in behaviour: before, any session could save or delete. A refusal says who may change
   scheduled tasks, that the console's Schedules can, and how someone linked to no console account links one.
   The people the CP can identify (a linked member on a synced platform, a console user in webchat) ride the
-  request as `editedBy`, and the CP changes or deletes an existing cron only if each of them may edit it in
-  the console (`canEdit`), so a Selected schedule changes only for the people it is shared with and the
-  organization's owners, never for a viewer; a new cron needs only the level. The CP refuses any save or
-  delete below that level itself, whichever daemon sends it.
+  request as `editedBy`, and the CP changes or deletes an existing cron only if each of them may see it, else
+  it reads as absent, and may edit it in the console (`canEdit`), so a Selected schedule changes only for the
+  people it is shared with and the organization's owners, never for a viewer; a new cron needs only the
+  level. The CP refuses any save or delete below that level itself, whichever daemon sends it.
 - **Where it posts.** A new task in a chat conversation posts each run into that conversation unless the agent
   says `postHere: false`; elsewhere it is headless. An edit keeps the cron's target unless told otherwise.
 - **One-shot tasks.** `runAt` (an ISO-8601 instant with an offset, at least a minute ahead) is stored as the
@@ -739,7 +750,7 @@ that serves the named agent (`orchestrator/agentCrons.ts`).
   later fire. A one-shot whose time passed while no daemon served it (beyond the scheduler's catch-up grace)
   stays inert until someone deletes it.
 - **Whose edit it is.** A save is an edit by the one person the calling turn reads as (assistant-mode.md
-  §5.5): the daemon names that person on a `cron/self` save as `asker`, and the CP resolves them to a
+  §5.5), the `asker` the save names, and the CP resolves them to a
   console user of the agent's organization the way `agent/read-access` does and stamps them as the cron's
   last editor, so its runs read as them, whoever set the cron before. A turn with several people behind it,
   or a person the CP resolves to no console user (an unlinked or outside sender), names no one:

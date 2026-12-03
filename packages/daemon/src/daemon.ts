@@ -181,8 +181,7 @@ import {
   PULL_REQUEST_FEEDBACK_FEATURE,
   CODEHOST_FEEDBACK_FEATURE,
   FOLLOW_UP_WAKE_FEATURE,
-  AGENT_CRON_TOOLS_FEATURE,
-  AGENT_CRON_CHANGES_V2_FEATURE,
+  AGENT_CRON_TOOLS_V2_FEATURE,
   type AgentCronReq,
   type AgentCronResult,
   CAPABILITY_REQUESTS_FEATURE,
@@ -5626,10 +5625,9 @@ export class Daemon {
       draftPost: (ctx, post) => this.draftPost(ctx, post),
       agentCrons: {
         // The level is judged at the call, so a session offered the tools before it dropped is told who may.
-        offered: (ctx, change) =>
+        offered: (ctx) =>
           this.agents.has(ctx.agentId) &&
-          agentCronToolsFor({ list: this.agentCronsServed(), change }, ctx).length > 0 &&
-          (!change || this.agentCronChangesServed()),
+          agentCronToolsFor({ list: this.agentCronsServed(), change: true }, ctx).length > 0,
         call: async (ctx, req) => await this.agentCronCall(ctx, req)
       },
       capabilityRequests: {
@@ -13061,7 +13059,7 @@ export class Daemon {
     tools = [
       ...tools,
       ...agentCronToolsFor(
-        { list: this.agentCronsServed(), change: this.agentCronChangesServed() && chatSettingsAllowed(agent) },
+        { list: this.agentCronsServed(), change: this.agentCronsServed() && chatSettingsAllowed(agent) },
         { thread }
       )
     ]
@@ -14133,6 +14131,12 @@ export class Daemon {
     return opts.dm === true || (await this.placeTrust.confirm(integrationId, channel)) === 'internal'
   }
 
+  /** Whether a tool call's conversation is shared with another organization; one that cannot be confirmed internal counts as shared. */
+  private async placeExternalFor(ctx: SessionContext): Promise<boolean> {
+    const internal = this.placeConfirmedInternal(ctx.agentId, ctx.integrationId, ctx.channel, { dm: ctx.isDm })
+    return !(await internal.catch(() => false))
+  }
+
   /** Before a turn no event from its place started, for every agent: a share found since reads external for its memory and approvals (§5.3). */
   private async confirmPlaceBeforeTurn(
     agentId: string,
@@ -14215,33 +14219,33 @@ export class Daemon {
     return this.capabilityRequestService
   }
 
-  /** A save names the one person the turn reads as, whose edit it is; a turn with none or several saves it as no one's (capability-requests.md §4.13). */
-  private async withCronEditor(ctx: SessionContext, req: AgentCronReq): Promise<AgentCronReq> {
-    if (req.op !== 'save') return req
+  /** Every op names the one person the turn reads as, who decides what it sees and whose edit a save is; a turn with none or several names no one (capability-requests.md §4.13). */
+  private async withCronAsker(ctx: SessionContext, req: AgentCronReq): Promise<AgentCronReq> {
     const askers = await this.readAskersFor(ctx).catch(() => NOBODY)
     const [only] = askers.people
     return !askers.nobody && askers.people.length === 1 && only ? { ...req, asker: readAccessAsker(only) } : req
   }
 
-  /** Whether the CP takes `cron/self`, an agent's own cron operations. */
+  /** Whether the CP takes `cron/self` and shows each turn only the crons its person may see (§4.13). */
   private agentCronsServed(): boolean {
-    return this.cpClient?.supportsServerFeature?.(AGENT_CRON_TOOLS_FEATURE) === true
-  }
-
-  /** Whether the CP takes a save or delete only at the settings level and checks an existing cron's console edit right (§4.13). */
-  private agentCronChangesServed(): boolean {
-    return this.cpClient?.supportsServerFeature?.(AGENT_CRON_CHANGES_V2_FEATURE) === true
+    return this.cpClient?.supportsServerFeature?.(AGENT_CRON_TOOLS_V2_FEATURE) === true
   }
 
   /** One `cron/self` operation; a save or delete is a settings change from chat, judged before the CP sees it (capability-requests.md §4.13). */
   private async agentCronCall(ctx: SessionContext, req: AgentCronReq): Promise<AgentCronResult> {
     const org = this.orgForAgent(ctx.agentId)
-    if (req.op === 'list') return await this.cpClient!.agentCron(req, org)
+    if (req.op === 'list') {
+      const external = await this.placeExternalFor(ctx)
+      return await this.cpClient!.agentCron(
+        await this.withCronAsker(ctx, { ...req, ...(external ? { external } : {}) }),
+        org
+      )
+    }
     const judged = await this.scheduleChangeVerdict(ctx)
     if ('refused' in judged)
       return { status: 'refused', message: scheduleRefusalText(judged.refused, this.schedulesLink()) }
     const judgedReq = judged.editedBy.length ? { ...req, editedBy: judged.editedBy } : req
-    return await this.cpClient!.agentCron(await this.withCronEditor(ctx, judgedReq), org)
+    return await this.cpClient!.agentCron(await this.withCronAsker(ctx, judgedReq), org)
   }
 
   /** Every person whose own message the calling turn answers, judged as a runtime settings change from chat judges them. */
@@ -14306,9 +14310,7 @@ export class Daemon {
       })
     )
     const names = people.flatMap((p) => (p.name ? [p.name] : []))
-    const external = !(await this.placeConfirmedInternal(ctx.agentId, ctx.integrationId, ctx.channel, {
-      dm: ctx.isDm
-    }).catch(() => false))
+    const external = await this.placeExternalFor(ctx)
     return {
       agentId: ctx.agentId,
       sessionKey: key,

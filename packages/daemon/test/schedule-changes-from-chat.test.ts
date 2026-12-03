@@ -2,7 +2,7 @@
 import { DatabaseSync } from 'node:sqlite'
 import { describe, expect, it, vi } from 'vitest'
 import {
-  AGENT_CRON_CHANGES_V2_FEATURE,
+  AGENT_CRON_TOOLS_V2_FEATURE,
   AGENT_CRON_TOOLS_FEATURE,
   CHAT_ACTOR_V1_FEATURE,
   type AgentCronReq,
@@ -56,10 +56,15 @@ function integration(id: string, platform: string, chatAuthority: 'editors' | 'p
   }
 }
 
-type Sent = { source?: string; sender: string; isBot?: boolean; integrationId?: string }
+type Sent = { source?: string; sender: string; isBot?: boolean; integrationId?: string; cronId?: string }
+
+/** The console user who last edited the schedule CRON, whom its runs read as. */
+const CRON_EDITOR = 'user-cron-editor'
 
 /** A daemon serving one agent at `level`, with a Control Plane that knows who edits it and takes `cron/self`. */
-function world(opts: { level?: ChatActions; cpDown?: boolean; features?: string[]; syncedCore?: object } = {}) {
+function world(
+  opts: { level?: ChatActions; cpDown?: boolean; features?: string[]; syncedCore?: object; openCore?: object } = {}
+) {
   const daemon: any = new Daemon({ sandboxMechanism: null })
   daemon.cfg = { ...ConfigSchema.parse({ version: 1 }), webAppUrl: 'https://console.example.test' }
   daemon.agents.set(AGENT, {
@@ -68,9 +73,12 @@ function world(opts: { level?: ChatActions; cpDown?: boolean; features?: string[
     chatActions: opts.level ?? 'settings',
     integrations: [
       integration(SYNCED, 'slack', 'editors', opts.syncedCore),
-      integration(OPEN, 'telegram', 'participants')
+      integration(OPEN, 'telegram', 'participants', opts.openCore)
     ]
   })
+  // Slack says C1 holds only the organization's own members.
+  daemon.connByIntegration.set(SYNCED, { getChannelInfo: async () => ({ isIm: false }) })
+  daemon.cpCrons = { askerOf: (cronId: string) => (cronId === CRON ? CRON_EDITOR : undefined) }
   const approvalRoute = vi.fn(async (payload: { requestId: string; verify?: { userId: string } }) => {
     if (opts.cpDown) throw new Error('control plane unreachable')
     const userId = payload.verify?.userId ?? ''
@@ -80,7 +88,7 @@ function world(opts: { level?: ChatActions; cpDown?: boolean; features?: string[
   })
   const agentCron = vi.fn(async (_req: AgentCronReq) => ({ status: 'ok' as const }))
   const features = new Set(
-    opts.features ?? [AGENT_CRON_TOOLS_FEATURE, AGENT_CRON_CHANGES_V2_FEATURE, CHAT_ACTOR_V1_FEATURE]
+    opts.features ?? [AGENT_CRON_TOOLS_FEATURE, AGENT_CRON_TOOLS_V2_FEATURE, CHAT_ACTOR_V1_FEATURE]
   )
   daemon.cpClient = { supportsServerFeature: (f: string) => features.has(f), approvalRoute, agentCron }
 
@@ -106,6 +114,7 @@ function world(opts: { level?: ChatActions; cpDown?: boolean; features?: string[
         text: 'change the weekly digest',
         mentionedBots: [],
         isDm: false,
+        ...(m.cronId ? { cronRun: { cronId: m.cronId, firedAt: '2026-12-02T09:00:00.000Z' } } : {}),
         ...extra
       },
       integrationId: m.integrationId ?? integrationId
@@ -145,8 +154,40 @@ function world(opts: { level?: ChatActions; cpDown?: boolean; features?: string[
 
   const call = async (ctx: SessionContext, req: AgentCronReq) => await daemon.agentCronCall(ctx, req)
   const sentEditedBy = () => (agentCron.mock.calls.at(-1)?.[0] as { editedBy?: unknown } | undefined)?.editedBy
-  return { daemon, agentCron, chat, webchat, call, sentEditedBy }
+  const lastSent = () => agentCron.mock.calls.at(-1)?.[0]
+  return { daemon, agentCron, chat, webchat, call, sentEditedBy, lastSent }
 }
+
+const list: AgentCronReq = { op: 'list', agentId: AGENT }
+
+describe('listing schedules', () => {
+  it('names the one person the turn reads as, whom the Control Plane shows what the console would', async () => {
+    const w = world({ level: 'approve' })
+    await w.call(w.chat(SYNCED, [{ sender: MEMBER }]), list)
+    expect(w.lastSent()).toEqual({ ...list, asker: { integrationId: SYNCED, memberId: MEMBER } })
+    // An unlinked sender is named too; the Control Plane finds no console user and shows only Everyone's.
+    await w.call(w.chat(OPEN, [{ sender: STRANGER }]), list)
+    expect(w.lastSent()).toEqual({ ...list, asker: { integrationId: OPEN, memberId: STRANGER } })
+    await w.call(w.webchat('user-guest', 'participant'), list)
+    expect(w.lastSent()).toEqual({ ...list, asker: { consoleUserId: 'user-guest' } })
+  })
+
+  it('names a schedule’s own run as its last editor, and no one for a turn with none or several people behind it', async () => {
+    const w = world()
+    await w.call(w.chat(OPEN, [{ source: 'cron', sender: AGENT, isBot: true, cronId: CRON }]), list)
+    expect(w.lastSent()).toEqual({ ...list, asker: { consoleUserId: CRON_EDITOR } })
+    for (const turn of [[{ source: 'hook', sender: 'github' }], [{ sender: MEMBER }, { sender: 'U-EDITOR' }]]) {
+      await w.call(w.chat(OPEN, turn), list)
+      expect(w.lastSent()).toEqual(list)
+    }
+  })
+
+  it('asks for none in a conversation shared with another organization', async () => {
+    const w = world({ openCore: { externalChannels: ['C1'] } })
+    await w.call(w.chat(OPEN, [{ sender: STRANGER }]), list)
+    expect(w.lastSent()).toMatchObject({ ...list, external: true })
+  })
+})
 
 const refused = (text: string) => ({ status: 'refused', message: text })
 const NOT_EDITOR = `Only an Agent editor can change scheduled tasks from chat. They can change them in the console under Schedules: ${SCHEDULES}`
@@ -263,7 +304,8 @@ describe('below the "Talk, approve and change settings" level', () => {
     expect(offered('approve')).toEqual(['listSchedules'])
     expect(offered('talk')).toEqual(['listSchedules'])
     expect(offered('settings')).toEqual(['listSchedules', 'saveSchedule', 'deleteSchedule'])
-    expect(offered('settings', [AGENT_CRON_TOOLS_FEATURE])).toEqual(['listSchedules'])
+    // A Control Plane that would list every schedule to anyone is offered none of them.
+    expect(offered('settings', [AGENT_CRON_TOOLS_FEATURE])).toEqual([])
   })
 })
 

@@ -2,7 +2,7 @@
 import { randomUUID } from 'node:crypto'
 import { describe, expect, it } from 'vitest'
 import {
-  AGENT_CRON_CHANGES_V2_FEATURE,
+  AGENT_CRON_TOOLS_V2_FEATURE,
   AGENT_CRON_TOOLS_FEATURE,
   type CronUpsert,
   type ReadAccessAsker
@@ -92,7 +92,7 @@ describe('cron/self over the daemon WS edge', () => {
     await seedAgent(prisma, AGENT, { daemonId: DAEMON, ...SETTINGS })
     const { features } = await ready(DAEMON)
     expect(features).toContain(AGENT_CRON_TOOLS_FEATURE)
-    expect(features).toContain(AGENT_CRON_CHANGES_V2_FEATURE)
+    expect(features).toContain(AGENT_CRON_TOOLS_V2_FEATURE)
   })
 
   it('takes no change below the settings level, and changes a Selected schedule only for people who may edit it', async () => {
@@ -116,20 +116,50 @@ describe('cron/self over the daemon WS edge', () => {
     })
     const { stub } = await ready(DAEMON)
     const cron = { cronId, schedule: '0 10 * * *', timezone: 'UTC', trigger: 'rewritten' }
+    // The one person behind each call is both whom the turn reads as and whose edit right is checked.
     const save = async (editedBy: ReadAccessAsker[], body: object = cron) =>
       (
         await answer(
           stub,
-          stub.inject('cron/self', { orgId: DEFAULT_ORG_ID, op: 'save', agentId: AGENT, cron: body, editedBy })
+          stub.inject('cron/self', {
+            orgId: DEFAULT_ORG_ID,
+            op: 'save',
+            agentId: AGENT,
+            cron: body,
+            asker: editedBy[0],
+            editedBy
+          })
         )
       ).reply
     const remove = async (editedBy: ReadAccessAsker[]) =>
       (
         await answer(
           stub,
-          stub.inject('cron/self', { orgId: DEFAULT_ORG_ID, op: 'delete', agentId: AGENT, cronId, editedBy })
+          stub.inject('cron/self', {
+            orgId: DEFAULT_ORG_ID,
+            op: 'delete',
+            agentId: AGENT,
+            cronId,
+            asker: editedBy[0],
+            editedBy
+          })
         )
       ).reply
+    const listed = async (asker?: ReadAccessAsker, external?: boolean) =>
+      (
+        (
+          await answer(
+            stub,
+            stub.inject('cron/self', {
+              orgId: DEFAULT_ORG_ID,
+              op: 'list',
+              agentId: AGENT,
+              ...(asker ? { asker } : {}),
+              ...(external ? { external } : {})
+            })
+          )
+        ).reply?.crons as { trigger: string }[]
+      ).map((c) => c.trigger)
 
     // The agent's default level lets nobody change a schedule from chat, an owner included.
     expect(await save([{ consoleUserId: DEFAULT_OWNER_ID }])).toMatchObject({
@@ -139,22 +169,26 @@ describe('cron/self over the daemon WS edge', () => {
     expect(await remove([{ consoleUserId: DEFAULT_OWNER_ID }])).toMatchObject({ status: 'refused' })
 
     await prisma.agent.update({ where: { id: AGENT }, data: { runtimeOverrides: SETTINGS.runtimeOverrides } })
-    // A member the schedule is not shared with may neither change nor delete it; someone linked to no console account neither.
+    // A member the schedule is not shared with, or someone linked to no console account, is told it does not exist.
     for (const editedBy of [
       [{ consoleUserId: member.id }],
       [{ integrationId: randomUUID(), memberId: 'U0UNLINKED' }]
     ]) {
-      expect(await save(editedBy)).toMatchObject({
-        status: 'refused',
-        message: expect.stringContaining('can edit this scheduled task in the console')
-      })
-      expect(await remove(editedBy)).toMatchObject({ status: 'refused' })
+      const hidden = { status: 'refused', message: 'no cron with that id is bound to you' }
+      expect(await save(editedBy)).toEqual(hidden)
+      expect(await remove(editedBy)).toEqual(hidden)
     }
     expect((await repo.get(OrgId(DEFAULT_ORG_ID), cronId))?.trigger).toBe('the owner’s weekly report')
-    // A new schedule needs only the level.
+    // A new schedule needs only the level; set from chat, it is seen by everyone.
     expect(
       await save([{ consoleUserId: member.id }], { schedule: '0 8 * * *', timezone: 'UTC', trigger: 'mine' })
     ).toMatchObject({ status: 'ok' })
+    // A listing shows what the console shows that person; no one, Everyone's alone; another organization, none.
+    expect((await listed({ consoleUserId: DEFAULT_OWNER_ID })).sort()).toEqual(['mine', 'the owner’s weekly report'])
+    expect(await listed({ consoleUserId: member.id })).toEqual(['mine'])
+    expect(await listed({ integrationId: randomUUID(), memberId: 'U0UNLINKED' })).toEqual(['mine'])
+    expect(await listed()).toEqual(['mine'])
+    expect(await listed({ consoleUserId: DEFAULT_OWNER_ID }, true)).toEqual([])
     // Someone it is shared with changes and deletes it.
     expect(await save([{ consoleUserId: DEFAULT_OWNER_ID }])).toMatchObject({
       status: 'ok',
