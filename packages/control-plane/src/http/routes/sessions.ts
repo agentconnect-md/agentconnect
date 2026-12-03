@@ -519,6 +519,7 @@ async function scheduleSettingsOf(
   orgId: OrgId
 ): Promise<Map<string, CronRecord['visibility']>> {
   const ids = [...new Set(rows.flatMap((row) => (row.visibility === 'schedule' && row.cronId ? [row.cronId] : [])))]
+  if (ids.length === 0) return new Map()
   return new Map((await deps.repos.cron.getMany(orgId, ids)).map((cron) => [cron.id as string, cron.visibility]))
 }
 

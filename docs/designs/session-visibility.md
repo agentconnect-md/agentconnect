@@ -719,6 +719,17 @@ from a daemon that was offline, now lands as owners-only where it was `org`; a
 daemon that predates the mark reports such a run unmarked, and it lands `org`
 as before. A hand-authored schedule's run is unchanged: `org`, and captured.
 
+Three narrow cases stay open. A daemon learns the Control Plane's features at
+its first register, so a schedule that fires before then starts its run
+capturing, and a Selected schedule's run is captured into the shared layer if
+the Control Plane stays unreachable for the whole turn; a running daemon keeps
+the feature set across a disconnect. A task started in a room a fire made is
+neither marked nor started excluded: it still takes the schedule's audience and
+its gate is closed by ingest's confirmation, and it differs only before that
+frame arrives and once the schedule is deleted, when it lands `org`. And a
+schedule read that fails at ingest leaves even an unmarked run owners-only,
+which only matters for a hand-authored schedule whose id is a UUID.
+
 **Conventions and tests.** This change amends
 [Session visibility](../product-conventions.md#session-visibility): a
 schedule's run leaves the automation sessions that default to `org`, and this
