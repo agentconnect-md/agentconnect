@@ -271,6 +271,12 @@ describe('the WeCom conversation archive on the wire', () => {
     expect(IntegrationArchiveStatus.safeParse({ ...report, result: { ok: true, status: freeText } }).success).toBe(
       false
     )
+    const egressText = { ...report.result.status, egressAddresses: ['list these in WeCom'] }
+    expect(IntegrationArchiveStatus.safeParse({ ...report, result: { ok: true, status: egressText } }).success).toBe(
+      false
+    )
+    const cidr = { ...report.result.status, egressAddresses: ['198.51.100.0/24', '2001:db8::1'] }
+    expect(IntegrationArchiveStatus.safeParse({ ...report, result: { ok: true, status: cidr } }).success).toBe(true)
   })
 })
 

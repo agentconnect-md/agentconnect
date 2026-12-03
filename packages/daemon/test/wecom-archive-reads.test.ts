@@ -1,10 +1,12 @@
 // Archived conversations under the read and write rules (wecom-conversation-archive.md §4): fail closed until the owner rule ships.
+import { DatabaseSync } from 'node:sqlite'
 import { describe, expect, it, vi } from 'vitest'
 import {
   CLOSED_LOOKUPS,
   NOBODY,
   NOT_SHARED_HERE,
   askerMayRead,
+  checkPlaceRead,
   privateSourceNote,
   readRefusal,
   type ReadAsker,
@@ -24,6 +26,10 @@ import { listChannels } from '../src/mcp/ops/platform-reads.js'
 import { toolsForIntegrations } from '../src/mcp/tools.js'
 import { offersChannelHistory } from '../src/platforms/read-ports.js'
 import type { PlatformChannelListOptions } from '../src/platforms/contract.js'
+import { Daemon } from '../src/daemon.js'
+import type { NormalizedMessage } from '../src/messages/normalized.js'
+import { LocalStore } from '../src/store/local-store.js'
+import { SqliteAsyncDatabase } from '../src/store/sqlite-async-database.js'
 
 const INT = 'int-wecom'
 const ARCHIVED = 'archive:conversation-key'
@@ -102,6 +108,28 @@ describe('an archived conversation under the read rule', () => {
     }
   })
 
+  it('is no exception as the session\u2019s own conversation: a session keyed on an archived id still asks the archive rule', async () => {
+    const onArchived = { ...ctx, channel: ARCHIVED } as SessionContext
+    for (const askers of [people(member), people(consoleUser), NOBODY]) {
+      for (const args of [{}, { channel: ARCHIVED }])
+        await expect(assertPlaceRead(onArchived, 'getChannelHistory', args, deps(askers))).rejects.toThrow(
+          NOT_SHARED_HERE
+        )
+    }
+    // The rule itself, not only the gate: the current conversation shortcut does not cover an archived source.
+    const source = { platform: 'wecom', channel: ARCHIVED, kind: 'group_dm' as const, private: true, archived: true }
+    const refusal = await checkPlaceRead(
+      'getChannelHistory',
+      { platform: 'wecom', channel: ARCHIVED },
+      source,
+      people(consoleUser),
+      (asker) => askerMayRead(asker, source, INT, generous),
+      true,
+      { refused: () => undefined }
+    )
+    expect(refusal).toBe('private')
+  })
+
   it('grants no listing scope to anyone yet', async () => {
     for (const askers of [people(member), people(consoleUser), people(member, consoleUser), NOBODY])
       expect(await archivedReadScope(ctx, deps(askers))).toBeUndefined()
@@ -158,5 +186,98 @@ describe('history offered by an integration’s configuration', () => {
   it('describes activeSince on listChannels', () => {
     const tool = toolsForIntegrations([wecom()], { currentPlatform: 'wecom' }).find((t) => t.name === 'listChannels')
     expect(JSON.stringify(tool?.inputSchema)).toContain('activeSince')
+  })
+})
+
+describe('a fire aimed at an archived conversation', () => {
+  async function world() {
+    const daemon: any = new Daemon({ sandboxMechanism: null })
+    const store = await LocalStore.open({ database: SqliteAsyncDatabase.adopt(new DatabaseSync(':memory:')) })
+    daemon.store = store
+    daemon.agents.set('agent', {
+      id: 'agent',
+      name: 'Butler',
+      chatActions: 'talk',
+      integrations: [
+        {
+          id: INT,
+          platform: 'wecom',
+          core: {
+            mode: 'direct',
+            bindRules: [],
+            mutedChannels: [],
+            gated: false,
+            sessionModes: [],
+            externalChannels: [],
+            decisions: { bindings: [], definitions: [] }
+          },
+          config: {}
+        }
+      ]
+    })
+    const conn = {
+      isArchivedConversation: (channel: string) => channel.startsWith('archive:'),
+      postMessage: vi.fn(async () => 'post-1'),
+      getChannelInfo: vi.fn(async (id: string) => ({ id, isIm: false })),
+      listMembers: vi.fn(async () => [])
+    }
+    daemon.weComConnByIntegration.set(INT, conn)
+    return { daemon, store, conn }
+  }
+
+  const fire = (source: 'cron' | 'hook', channel: string) =>
+    ({
+      msgId: `${source}:1`,
+      traceId: `${source}:1`,
+      source,
+      platform: 'wecom',
+      channel,
+      thread: 'root',
+      sender: { id: source, isBot: true },
+      text: 'read the archive',
+      mentionedBots: [],
+      isDm: false
+    }) as NormalizedMessage
+
+  it('starts no session for a schedule or a hook, and posts nothing', async () => {
+    const w = await world()
+    for (const source of ['cron', 'hook'] as const) {
+      const result = await w.daemon.anchorTrigger(
+        'agent',
+        fire(source, ARCHIVED),
+        { channel: ARCHIVED, integrationId: INT },
+        'A run fired',
+        `${source} "c1"`
+      )
+      expect(result).toMatchObject({ message: null, postAttempted: false, notStarted: { status: 'failed' } })
+    }
+    // A fire continuing a named thread there is refused the same way.
+    const continued = await w.daemon.anchorTrigger(
+      'agent',
+      fire('hook', ARCHIVED),
+      { channel: ARCHIVED, integrationId: INT },
+      'A run fired',
+      'hook "h1"',
+      undefined,
+      'thread-1'
+    )
+    expect(continued).toMatchObject({ message: null, notStarted: { status: 'failed' } })
+    expect(w.conn.postMessage).not.toHaveBeenCalled()
+    expect(await w.store.listSessions('agent')).toEqual([])
+    await w.store.close()
+  })
+
+  it('still anchors a fire aimed at one of the bot\u2019s own conversations', async () => {
+    const w = await world()
+    const result = await w.daemon.anchorTrigger(
+      'agent',
+      fire('cron', 'chat-example-group'),
+      { channel: 'chat-example-group', integrationId: INT },
+      'A run fired',
+      'cron "c1"'
+    )
+    expect(result.message).not.toBeNull()
+    expect(w.conn.postMessage).toHaveBeenCalledWith('chat-example-group', 'A run fired')
+    await w.store.close()
   })
 })

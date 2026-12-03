@@ -205,7 +205,7 @@ export async function judgePlaceRead(
   recorder: PlaceReadMetrics = placeReadMetrics
 ): Promise<ReadVerdict> {
   const current: PlaceRef = { platform: ctx.platform, channel: ctx.channel }
-  if (samePlace(current, source)) return {}
+  if (samePlace(current, source) && source.archived !== true) return {}
   const askers = deps.readAskers ? await deps.readAskers(ctx).catch(() => NOBODY) : NOBODY
   const lookups = deps.readLookups?.(ctx.agentId) ?? CLOSED_LOOKUPS
   const ownBot = source.platform === ctx.platform && bot !== undefined && bot === ctx.integrationId
@@ -240,8 +240,13 @@ export async function assertPlaceRead(
   const named = typeof args.integrationId === 'string' ? args.integrationId : ctx.integrationId
   const bot = ownBot(ctx, ctx.platform, named)
   const here = samePlace({ platform: ctx.platform, channel: ctx.channel }, source)
+  // The session's own conversation is read freely, unless its id names an archived conversation on any of the agent's bots.
+  const archived = archivedOnPlatform(ctx, ctx.platform, source.channel, deps)
   // A read off the asker's own bot is judged by the console's view of the agent's newest session there.
-  const described = here ? source : await describeConversation(ctx, source, bot, deps)
+  const described =
+    here && !archived
+      ? source
+      : { ...(await describeConversation(ctx, source, bot, deps)), ...(archived ? { archived: true } : {}) }
   const verdict = await judgePlaceRead(ctx, tool, described, bot, deps)
   if (verdict.refused) throw new Error(`${tool}: ${verdict.unlinked ? NOT_SHARED_UNLINKED : NOT_SHARED_HERE}`)
   return verdict.privateSource

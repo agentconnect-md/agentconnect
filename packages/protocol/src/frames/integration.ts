@@ -609,7 +609,15 @@ export const ArchiveServerStatus = z.object({
     .regex(/^[a-z0-9_]{1,64}$/)
     .optional(),
   gap: z.object({ from: z.string().datetime(), to: z.string().datetime() }).optional(),
-  egressAddresses: z.array(z.string().min(1).max(64)).max(16)
+  // An IP address or CIDR range each, never free text.
+  egressAddresses: z
+    .array(
+      z
+        .string()
+        .max(64)
+        .regex(/^[0-9A-Fa-f:.]{2,45}(\/\d{1,3})?$/)
+    )
+    .max(16)
 })
 export type ArchiveServerStatus = z.infer<typeof ArchiveServerStatus>
 

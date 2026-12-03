@@ -127,7 +127,8 @@ whatever authorized its trigger, and is meant to run in `microsandbox` or a pool
     returns it. Second, text written by people outside the organization reaches a model: it arrives
     as untrusted tool output with the private-source note, the read rule decides who may have the
     agent read it (today no one, until the owner rule ships), and an archived conversation's key is
-    never a send target. The server's own error text never reaches the agent or a log: failures are
+    never a send target. No session is keyed on one: a schedule or hook aimed at an archived id starts
+    no session, and the read rule's "own conversation" shortcut does not cover an archived id. The server's own error text never reaches the agent or a log: failures are
     a closed set of codes.
 
 ## Invariants worth attacking

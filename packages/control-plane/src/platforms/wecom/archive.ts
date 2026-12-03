@@ -2,10 +2,8 @@
 import { isIP } from 'node:net'
 import type { ArchiveCheckFailure, ArchiveServerStatus, IntegrationArchiveStatus } from '@agentconnect.md/protocol'
 import { isLinkLocalOrUnspecifiedAddress } from '../../net/guarded-fetch.js'
+import { ARCHIVE_STATUS_KEY } from '../../orchestrator/archiveStatus.js'
 import type { BotRecord } from '../../persistence/ports.js'
-
-/** The `platformConfig` entry the last status report lands in; an object, so it never reads as public metadata. */
-export const ARCHIVE_STATUS_KEY = 'archiveStatus'
 
 const INVALID = 'Enter a valid archive server address (for example, https://archive.example.test).'
 
