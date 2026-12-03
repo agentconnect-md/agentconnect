@@ -7883,6 +7883,48 @@
         "close": "Close",
         "updated": "Secret saved. The bot reconnects with it."
       },
+      "archive": {
+        "title": "Conversation archive",
+        "address": "Archive server address",
+        "token": "Access token",
+        "tokenStored": "Saved · enter a new one to replace it",
+        "tokenAgain": "Required again for a new address",
+        "tokenRequired": "Enter the access token again for this address.",
+        "saved": "Archive server saved.",
+        "remove": "Remove",
+        "removePrompt": "Remove the archive server and its access token?",
+        "keep": "Keep",
+        "removed": "Archive server removed.",
+        "confirm": {
+          "title": "Connect the conversation archive?",
+          "action": "Connect",
+          "body": "Organization owners can then have the agent read every archived conversation. What a scheduled run reads is visible to whoever can see the schedule, or, for a run delivered into a chat, to that chat’s members."
+        },
+        "status": {
+          "label": "Status",
+          "pending": "Not checked yet",
+          "pulling": "Pulling",
+          "failing": "Failing",
+          "checkedAt": "Checked {when}",
+          "lastPulled": "Last successful pull",
+          "never": "None yet",
+          "gap": "Possible gap",
+          "egress": "Trusted IPs to list in WeCom",
+          "check": {
+            "unreachable": "Archive server unreachable",
+            "unauthorized": "Access token rejected",
+            "address_refused": "Address not allowed",
+            "invalid_response": "Unexpected response from the archive server"
+          },
+          "server": {
+            "secret_rejected": "WeCom rejected the archive Secret",
+            "ip_not_allowed": "Egress IP not trusted in WeCom",
+            "key_version_missing": "Private key missing for a key version",
+            "sdk_unavailable": "WeCom archive SDK unavailable",
+            "pull_failed": "Pull from WeCom failed"
+          }
+        }
+      },
       "brand": "WeCom"
     },
     "mattermost": {

@@ -7883,6 +7883,48 @@
         "close": "关闭",
         "updated": "Secret 已保存，机器人会使用它重新连接。"
       },
+      "archive": {
+        "title": "会话内容存档",
+        "address": "存档服务地址",
+        "token": "访问令牌",
+        "tokenStored": "已保存 · 输入新令牌即可替换",
+        "tokenAgain": "更换地址需重新输入",
+        "tokenRequired": "请为此地址重新输入访问令牌。",
+        "saved": "存档服务已保存。",
+        "remove": "移除",
+        "removePrompt": "移除存档服务及其访问令牌？",
+        "keep": "保留",
+        "removed": "存档服务已移除。",
+        "confirm": {
+          "title": "连接会话内容存档？",
+          "action": "连接",
+          "body": "此后组织所有者可以让 Agent 读取全部存档会话。定时任务读到的内容对能看到该定时任务的人可见；结果发到某个会话的，则对该会话的成员可见。"
+        },
+        "status": {
+          "label": "状态",
+          "pending": "尚未检查",
+          "pulling": "正在拉取",
+          "failing": "拉取失败",
+          "checkedAt": "检查于 {when}",
+          "lastPulled": "上次成功拉取",
+          "never": "暂无",
+          "gap": "可能缺失",
+          "egress": "需在企业微信设为可信 IP",
+          "check": {
+            "unreachable": "无法连接存档服务",
+            "unauthorized": "访问令牌被拒绝",
+            "address_refused": "该地址不被允许",
+            "invalid_response": "存档服务返回了无法识别的响应"
+          },
+          "server": {
+            "secret_rejected": "企业微信拒绝了存档 Secret",
+            "ip_not_allowed": "出口 IP 未设为企业微信可信 IP",
+            "key_version_missing": "缺少某个密钥版本的私钥",
+            "sdk_unavailable": "企业微信存档 SDK 不可用",
+            "pull_failed": "从企业微信拉取失败"
+          }
+        }
+      },
       "brand": "企业微信"
     },
     "mattermost": {

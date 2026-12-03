@@ -1,6 +1,6 @@
 # WeCom conversation archive
 
-> **Status:** In progress; step 1 of §8 is built (2026-12-02)
+> **Status:** In progress; steps 1 and 3 of §8 are built (2026-12-02)
 >
 > **Scope:** daemon (WeCom module), control plane, web console
 >
@@ -67,7 +67,8 @@ lets owners read every archived conversation (§4).
 The first time the two fields are saved, the console has the owner confirm
 once what that opens (§4): an owner may have the agent read every archived
 conversation, and what a scheduled run read is seen by whoever can see its
-schedule.
+schedule, except a run delivered into a conversation that a provider audience
+binds, which keeps that conversation's audience.
 
 Telling members and outside contacts that their conversations are archived is
 the organization's obligation under WeCom's own rules. The product adds no
@@ -172,12 +173,15 @@ configured address with the access token as a bearer:
 | `GET /v1/conversations?activeSince=&participant=&cursor=`             | Conversations, latest activity first: key, direct or group, participants and their kind, last activity.          |
 | `GET /v1/conversations/{key}/messages?oldest=&latest=&cursor=&limit=` | Messages, newest first, at most 200: id, time, sender and their kind (member, outside contact, bot), kind, text. |
 
-The server applies no access rule beyond the token: the daemon decides who may
-read (§4) and asks with `participant` when the person is not an owner. The
-WeCom credentials are configured on the server itself and are no part of the
-contract. How long the server keeps messages is the server's setting. The
-platform serves an archived message for five days only, so a server that was
-not pulling for longer reports the span as a gap.
+The status's error code is bounded; the console names `secret_rejected`,
+`ip_not_allowed`, `key_version_missing`, `sdk_unavailable` and `pull_failed`,
+and shows any other code as it is. The server applies no access rule beyond
+the token: the daemon decides who may read (§4) and asks with `participant`
+when the person is not an owner. The WeCom credentials are configured on the
+server itself and are no part of the contract. How long the server keeps
+messages is the server's setting. The platform serves an archived message for
+five days only, so a server that was not pulling for longer reports the span
+as a gap.
 
 This repository ships no server: the table above is the whole interface, and
 whoever operates the archive supplies one. The contract is versioned by its
@@ -236,5 +240,8 @@ Media, and the member id mapping of §4.
    [session-visibility.md](session-visibility.md) §4.6 is built, so that from
    the first read an owner can keep a scheduled one to a chosen audience.
    Every read this version allows is an owner's.
-3. The console's settings for the two fields, the owner's one-time
-   confirmation, and the status.
+3. **Built.** The console's settings for the two fields, in the WeCom bot's
+   row: an owner saves, changes or removes them, confirms once when both are
+   first set, and enters the token again for a new address; anyone else sees
+   the address and the status once they are set. The status is the last
+   successful pull or the error, any gap, and the egress addresses to list.

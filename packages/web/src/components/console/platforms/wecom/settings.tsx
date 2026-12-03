@@ -1,9 +1,22 @@
 // No 'use client' here: rendered only inside the Settings view's client tree.
 
 import { createContext, useContext, useRef, useState, type ReactNode } from 'react'
-import { useTranslations } from 'next-intl'
-import type { BotDto } from '@/lib/api'
-import { replaceWeComBotSecret } from './api'
+import { useFormatter, useTranslations } from 'next-intl'
+import useSWR, { type KeyedMutator } from 'swr'
+import { ApiError, type BotDto } from '@/lib/api'
+import { MOCK_MODE } from '@/lib/data'
+import { useOrgs } from '@/lib/org-context'
+import { ConfirmationDialog } from '@/components/console/ConfirmationDialog'
+import { ConfirmStrip } from '@/components/console/ConfirmStrip'
+import {
+  clearWeComArchive,
+  fetchWeComArchive,
+  replaceWeComBotSecret,
+  saveWeComArchive,
+  weComArchivePath,
+  type WeComArchive,
+  type WeComArchiveStatus
+} from './api'
 import type { WebBotSettingsFragments } from '../contract'
 
 // Which bot row has its secret form open; one per card.
@@ -92,7 +105,297 @@ function CardNotice({ bot }: { bot: BotDto }) {
   return selected === bot.id ? <SecretForm key={bot.id} bot={bot} /> : null
 }
 
-/** Settings → Bots for WeCom: replace a smart bot's Secret; the BotID is the bot's identity and stays. */
+// The archive server's codes the console names (wecom-conversation-archive.md §5); any other shows as is.
+const SERVER_ERRORS = [
+  'secret_rejected',
+  'ip_not_allowed',
+  'key_version_missing',
+  'sdk_unavailable',
+  'pull_failed'
+] as const
+const CHECK_FAILURES = ['unreachable', 'unauthorized', 'address_refused', 'invalid_response'] as const
+const isServerError = (code: string): code is (typeof SERVER_ERRORS)[number] =>
+  (SERVER_ERRORS as readonly string[]).includes(code)
+const isCheckFailure = (code: string): code is (typeof CHECK_FAILURES)[number] =>
+  (CHECK_FAILURES as readonly string[]).includes(code)
+// A save clears the status until the daemon asks the server, which takes seconds.
+const PENDING_REFRESH_MS = 5000
+
+/** A WeCom bot's conversation archive (wecom-conversation-archive.md §3): an owner sets it; anyone else sees it once set. */
+function ArchiveSettings({ bot }: { bot: BotDto; canWrite: boolean }) {
+  const t = useTranslations('Platforms.wecom.archive')
+  const { activeOrg, myRole } = useOrgs()
+  const path = !MOCK_MODE && activeOrg ? weComArchivePath(bot.id, activeOrg.id) : null
+  const { data, mutate } = useSWR(path, fetchWeComArchive, {
+    refreshInterval: (latest) => (latest?.tokenSet && !latest.status ? PENDING_REFRESH_MS : 0)
+  })
+  const isOwner = myRole === 'owner'
+  if (!data || (!isOwner && !data.serverUrl)) return null
+  return (
+    <div className="mb-3 flex flex-col gap-3 rounded-lg border border-(--border-subtle) bg-(--surface-card) px-3 py-3">
+      <span className="font-sans text-[12.5px] font-semibold leading-normal text-(--text-primary)">{t('title')}</span>
+      {isOwner ? (
+        <ArchiveForm bot={bot} saved={data} mutate={mutate} />
+      ) : (
+        <Value label={t('address')} mono>
+          {data.serverUrl}
+        </Value>
+      )}
+      {data.serverUrl && <ArchiveStatusView status={data.status} />}
+    </div>
+  )
+}
+
+type FieldError = { field: 'address' | 'token'; text: string }
+
+function ArchiveForm({ bot, saved, mutate }: { bot: BotDto; saved: WeComArchive; mutate: KeyedMutator<WeComArchive> }) {
+  const t = useTranslations('Platforms.wecom.archive')
+  const common = useTranslations('Platforms.wecom.settings')
+  const [address, setAddress] = useState(saved.serverUrl ?? '')
+  const [token, setToken] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [fieldError, setFieldError] = useState<FieldError | null>(null)
+  const [result, setResult] = useState<{ ok: boolean; text: string } | null>(null)
+  const [confirming, setConfirming] = useState(false)
+  const [removing, setRemoving] = useState(false)
+  const lock = useRef(false)
+  // Confirmed once per enabling: a retry after a refused save does not ask again.
+  const confirmed = useRef(false)
+
+  const addressTrim = address.trim()
+  const tokenTrim = token.trim()
+  // A stored token goes only to the address it was entered with, so any other address needs it again.
+  const tokenStored = saved.tokenSet && addressTrim === saved.serverUrl
+  // A save always carries a token: with the stored address there is nothing else to change.
+  const canSave = !!addressTrim && !!tokenTrim && !busy
+
+  async function run(action: () => Promise<WeComArchive>, done: string) {
+    if (lock.current) return
+    lock.current = true
+    setBusy(true)
+    setFieldError(null)
+    setResult(null)
+    try {
+      const next = await action()
+      await mutate(next, { revalidate: false })
+      setAddress(next.serverUrl ?? '')
+      setResult({ ok: true, text: done })
+    } catch (error) {
+      const code = error instanceof ApiError ? error.code : undefined
+      const text = error instanceof Error ? error.message : String(error)
+      if (code === 'WECOM_ARCHIVE_SERVER_URL_INVALID') setFieldError({ field: 'address', text })
+      else if (code === 'WECOM_ARCHIVE_TOKEN_REQUIRED') setFieldError({ field: 'token', text: t('tokenRequired') })
+      else setResult({ ok: false, text })
+    } finally {
+      // Write-only: the typed token never outlives its request.
+      setToken('')
+      setBusy(false)
+      lock.current = false
+    }
+  }
+
+  const save = () => run(() => saveWeComArchive(bot.id, { serverUrl: addressTrim, token: tokenTrim }), t('saved'))
+
+  const submit = () => {
+    if (!canSave) return
+    // Setting both fields is what lets owners read every archived conversation, so the first save is confirmed.
+    if (!saved.tokenSet && !confirmed.current) setConfirming(true)
+    else void save()
+  }
+
+  return (
+    <>
+      <form
+        className="flex flex-col gap-3"
+        onSubmit={(event) => {
+          event.preventDefault()
+          submit()
+        }}
+      >
+        <div className="grid grid-cols-1 gap-[10px] desktop:grid-cols-2">
+          <Field label={t('address')} error={fieldError?.field === 'address' ? fieldError.text : null}>
+            <input
+              className={`inp mn ${fieldError?.field === 'address' ? 'border-(--status-error)' : ''}`}
+              type="text"
+              inputMode="url"
+              autoComplete="off"
+              autoCapitalize="none"
+              spellCheck={false}
+              maxLength={1024}
+              placeholder="https://archive.example.test"
+              value={address}
+              aria-invalid={fieldError?.field === 'address' || undefined}
+              onChange={(event) => setAddress(event.target.value)}
+              disabled={busy}
+            />
+          </Field>
+          <Field label={t('token')} error={fieldError?.field === 'token' ? fieldError.text : null}>
+            <input
+              className={`inp mn ${fieldError?.field === 'token' ? 'border-(--status-error)' : ''}`}
+              type="password"
+              autoComplete="new-password"
+              maxLength={1024}
+              placeholder={tokenStored ? t('tokenStored') : saved.tokenSet ? t('tokenAgain') : undefined}
+              value={token}
+              aria-invalid={fieldError?.field === 'token' || undefined}
+              onChange={(event) => setToken(event.target.value)}
+              disabled={busy}
+            />
+          </Field>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <button className="dsbtn sm dsbtn-primary" disabled={!canSave} type="submit">
+            {busy ? common('saving') : common('save')}
+          </button>
+          {saved.tokenSet && (
+            <button
+              className="dsbtn sm dsbtn-secondary"
+              type="button"
+              disabled={busy}
+              onClick={() => setRemoving(true)}
+            >
+              {t('remove')}
+            </button>
+          )}
+        </div>
+      </form>
+      {removing && (
+        <ConfirmStrip
+          prompt={t('removePrompt')}
+          confirm={t('remove')}
+          keep={t('keep')}
+          busy={busy}
+          onConfirm={() => {
+            setRemoving(false)
+            confirmed.current = false
+            void run(() => clearWeComArchive(bot.id), t('removed'))
+          }}
+          onKeep={() => setRemoving(false)}
+        />
+      )}
+      {result && (
+        <p
+          role="status"
+          className={`m-0 font-sans text-[12px] font-normal leading-[1.5] ${result.ok ? 'text-(--text-secondary)' : 'text-(--status-error)'}`}
+        >
+          {result.text}
+        </p>
+      )}
+      {confirming && (
+        <ConfirmationDialog
+          title={t('confirm.title')}
+          confirmLabel={t('confirm.action')}
+          onClose={() => setConfirming(false)}
+          onConfirm={() => {
+            confirmed.current = true
+            setConfirming(false)
+            void save()
+          }}
+        >
+          <p className="m-0">{t('confirm.body')}</p>
+        </ConfirmationDialog>
+      )}
+    </>
+  )
+}
+
+/** The last status the serving daemon reported for the stored address. */
+function ArchiveStatusView({ status }: { status: WeComArchiveStatus | null }) {
+  const t = useTranslations('Platforms.wecom.archive.status')
+  const format = useFormatter()
+  const when = (iso: string) => format.dateTime(new Date(iso), { dateStyle: 'medium', timeStyle: 'short' })
+  const failure = status?.failure ?? null
+  const failing = status?.state === 'failing'
+  const summary = !status
+    ? { tone: 'pending', text: t('pending') }
+    : failure
+      ? { tone: 'error', text: isCheckFailure(failure) ? t(`check.${failure}`) : failure }
+      : failing
+        ? {
+            tone: 'error',
+            text:
+              status.errorCode && isServerError(status.errorCode)
+                ? t(`server.${status.errorCode}`)
+                : (status.errorCode ?? t('failing'))
+          }
+        : { tone: 'ok', text: t('pulling') }
+  return (
+    <div className="grid grid-cols-1 gap-[10px] desktop:grid-cols-2">
+      <Value label={t('label')} title={status ? t('checkedAt', { when: when(status.checkedAt) }) : undefined}>
+        <span
+          className={
+            summary.tone === 'error'
+              ? 'text-(--status-error)'
+              : summary.tone === 'ok'
+                ? 'text-(--status-online)'
+                : 'text-(--text-tertiary)'
+          }
+        >
+          {summary.text}
+        </span>
+      </Value>
+      {status && !failure && (
+        <Value label={t('lastPulled')}>{status.lastPulledAt ? when(status.lastPulledAt) : t('never')}</Value>
+      )}
+      {status?.gap && (
+        <Value label={t('gap')}>
+          <span className="text-(--status-paused)">
+            {when(status.gap.from)} – {when(status.gap.to)}
+          </span>
+        </Value>
+      )}
+      {status && status.egressAddresses.length > 0 && (
+        <Value label={t('egress')} mono>
+          {status.egressAddresses.join(', ')}
+        </Value>
+      )}
+    </div>
+  )
+}
+
+function Field({ label, error, children }: { label: string; error: string | null; children: ReactNode }) {
+  return (
+    <label className="fld min-w-0">
+      <span className="fldlbl">{label}</span>
+      {children}
+      {error && (
+        <span role="alert" className="font-sans text-[11.5px] font-normal leading-[1.5] text-(--status-error)">
+          {error}
+        </span>
+      )}
+    </label>
+  )
+}
+
+function Value({
+  label,
+  mono,
+  title,
+  children
+}: {
+  label: string
+  mono?: boolean
+  title?: string
+  children: ReactNode
+}) {
+  return (
+    <div className="fld min-w-0" title={title}>
+      <span className="fldlbl">{label}</span>
+      <span
+        className={
+          mono
+            ? 'mono break-all text-[12.5px] text-(--text-primary)'
+            : 'font-sans text-[12.5px] font-normal leading-[1.5] text-(--text-primary)'
+        }
+      >
+        {children}
+      </span>
+    </div>
+  )
+}
+
+/** Settings → Bots for WeCom: replace a smart bot's Secret, and its conversation archive in the expanded row. */
 export const weComSettingsFragments: WebBotSettingsFragments = {
+  botCard: { RowSettings: ArchiveSettings },
   lifecycleActions: { CardProvider, RowActions, CardNotice }
 }

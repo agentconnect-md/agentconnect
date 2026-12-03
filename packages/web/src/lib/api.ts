@@ -2011,7 +2011,7 @@ export async function apiPut<T>(path: string, body?: unknown): Promise<T> {
   return (await res.json()) as T
 }
 
-async function apiDelete<T>(path: string, body?: unknown): Promise<T> {
+export async function apiDelete<T>(path: string, body?: unknown): Promise<T> {
   const res = await authenticatedFetch(
     path,
     {
