@@ -78,3 +78,17 @@ describe('share-link tokens', () => {
     expect(before_send(null)).toBeNull()
   })
 })
+
+describe('QR sign-in fallback', () => {
+  it('never loads the SDK on a /mobile page, whose fragment carries a sign-in code', async () => {
+    window.history.replaceState(null, '', '/mobile/link#v=1&c=secret')
+    try {
+      const a = await import('./analytics')
+      await a.initAnalytics()
+      expect(sdk.init).not.toHaveBeenCalled()
+      expect(a.isUntrackedPage('/mobilefoo')).toBe(false)
+    } finally {
+      window.history.replaceState(null, '', '/')
+    }
+  })
+})

@@ -10,10 +10,12 @@ const mocks = vi.hoisted(() => ({
   fetchMyDevices: vi.fn(async () => mocks.devices),
   renameMyDevice: vi.fn(async () => ({})),
   signOutMyDevice: vi.fn(async () => undefined),
-  signOutMyDeviceFromOrg: vi.fn(async () => undefined)
+  signOutMyDeviceFromOrg: vi.fn(async () => undefined),
+  openModal: vi.fn()
 }))
 
 vi.mock('@/lib/data', () => ({ MOCK_MODE: false }))
+vi.mock('@/components/console/ModalProvider', () => ({ useModal: () => ({ openModal: mocks.openModal }) }))
 vi.mock('@/lib/api', () => ({
   fetchMyDevices: mocks.fetchMyDevices,
   renameMyDevice: mocks.renameMyDevice,
@@ -120,6 +122,26 @@ describe('DevicesCard', () => {
   it('shows the empty state without devices', async () => {
     await render()
     expect(host!.textContent).toContain('No phones yet. Install the AgentConnect app, then add it here.')
+  })
+
+  it('offers Add device in the header and in the empty state', async () => {
+    await render()
+    const adds = [...host!.querySelectorAll('button')].filter((b) => b.textContent?.trim() === 'Add device')
+    expect(adds).toHaveLength(2)
+    await act(async () => adds[0]!.click())
+    expect(mocks.openModal).toHaveBeenCalledWith('addDevice', undefined, { onDeviceAdded: expect.any(Function) })
+  })
+
+  it('highlights the row a QR sign-in just added', async () => {
+    mocks.devices = [device(), device({ id: 'd2', name: 'Work iPhone', platform: 'ios' })]
+    await render(true)
+    expect([...host!.querySelectorAll('button')].filter((b) => b.textContent?.trim() === 'Add device')).toHaveLength(1)
+    await click('Add device')
+    const { onDeviceAdded } = mocks.openModal.mock.calls[0]![2] as { onDeviceAdded: (id: string) => void }
+    await act(async () => onDeviceAdded('d2'))
+    const highlighted = host!.querySelectorAll('[data-highlighted]')
+    expect(highlighted).toHaveLength(1)
+    expect(highlighted[0]!.textContent).toContain('Work iPhone')
   })
 
   it('lists a device with its platform line, organizations, scope and push', async () => {

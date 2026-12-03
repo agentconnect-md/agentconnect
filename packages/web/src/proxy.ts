@@ -55,6 +55,12 @@ export function proxy(req: NextRequest) {
       response.headers.set('Referrer-Policy', 'no-referrer')
       response.headers.set('X-Robots-Tag', 'noindex')
     }
+    // A QR sign-in fallback page: its code stays in the fragment, and nothing caches or indexes the page (mobile-devices-qr-login.md §3.2).
+    if (first === 'mobile') {
+      response.headers.set('Referrer-Policy', 'no-referrer')
+      response.headers.set('X-Robots-Tag', 'noindex')
+      response.headers.set('Cache-Control', 'no-store')
+    }
     return response
   }
 

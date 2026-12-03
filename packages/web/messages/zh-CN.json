@@ -486,7 +486,44 @@
       "signOutOrgBody": "{name} 将退出 {org}。之后可以重新登录。",
       "signOutEverywhereBody": "{name} 将退出所有组织，并从此列表中移除。之后可以重新登录。",
       "signOut": "退出登录",
-      "signingOut": "正在退出…"
+      "signingOut": "正在退出…",
+      "addDevice": "添加设备",
+      "add": {
+        "organization": "组织",
+        "allowChanges": "允许修改",
+        "qrAlt": "AgentConnect 应用登录二维码",
+        "expiresIn": "{time} 后过期",
+        "expired": "此二维码已过期。",
+        "showNewCode": "显示新二维码",
+        "stepOpen": "在手机上打开 AgentConnect 应用。",
+        "stepTap": "点按<b>扫码登录</b>。",
+        "stepPoint": "用手机扫描此二维码。",
+        "noShare": "请勿分享此二维码或其截图。",
+        "openInApp": "在 AgentConnect 应用中打开",
+        "openInAppHint": "应用会在这部手机上打开。之后回到此页面批准登录。",
+        "approveTitle": "允许 {name}（{details}）登录？",
+        "approveOrg": "它将登录 {org}，并可以在其中进行修改。",
+        "approveOrgViewOnly": "它将以仅查看权限登录 {org}。",
+        "approveWarning": "仅当这部手机此刻就在你手中时才批准。",
+        "signIn": "登录",
+        "approving": "正在批准…",
+        "signingIn": "正在登录…",
+        "signedIn": "{name} 已登录 {org}。",
+        "thePhone": "手机",
+        "done": "完成",
+        "revoke": "撤销",
+        "revoking": "正在撤销…",
+        "close": "关闭",
+        "ssoSignIn": "使用 SSO 登录",
+        "errors": {
+          "cancelled": "此二维码已在其他窗口中关闭。显示新二维码以重试。",
+          "denied": "登录已在其他窗口中被拒绝。",
+          "expired": "登录耗时过长，已停止。显示新二维码以重试。",
+          "rateLimited": "打开的登录二维码过多。请关闭其他“添加设备”窗口，稍后再试。",
+          "sso": "{org} 要求单点登录。请先使用 SSO 登录，再添加设备。",
+          "notWaiting": "这部手机已不在等待批准。"
+        }
+      }
     },
     "connectedApps": {
       "title": "已连接的应用",
@@ -9012,5 +9049,11 @@
         "forbidden": "只有组织所有者可以查看组织的公开链接。"
       }
     }
+  },
+  "MobileLink": {
+    "title": "登录 AgentConnect 应用",
+    "body": "打开 AgentConnect 应用并选择<b>扫码登录</b>。",
+    "open": "打开应用",
+    "incomplete": "此登录链接不完整。请在电脑上显示新二维码后重新扫描。"
   }
 }

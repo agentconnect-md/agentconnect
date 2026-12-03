@@ -105,6 +105,14 @@ describe('proxy on the console', () => {
     expect(agents.headers.get('referrer-policy')).toBeNull()
     expect(agents.headers.get('x-robots-tag')).toBeNull()
   })
+
+  it('serves the QR sign-in fallback as is, uncached and without a referrer', () => {
+    const link = proxy(request('console.example.test', '/mobile/link'))
+    expect(link.headers.get('x-middleware-rewrite')).toBeNull()
+    expect(link.headers.get('referrer-policy')).toBe('no-referrer')
+    expect(link.headers.get('x-robots-tag')).toBe('noindex')
+    expect(link.headers.get('cache-control')).toBe('no-store')
+  })
 })
 
 describe('proxy without a content domain', () => {

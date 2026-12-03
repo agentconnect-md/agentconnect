@@ -6703,6 +6703,53 @@ export async function signOutMyDeviceFromOrg(id: string, orgId: string): Promise
   await apiDelete<void>(`/me/devices/${encodeURIComponent(id)}/orgs/${encodeURIComponent(orgId)}`)
 }
 
+// ── QR sign-in links (mobile-devices-qr-login.md §3.3, §3.4) ────────────────
+export type DeviceLinkStatus = 'waiting' | 'claimed' | 'approved' | 'redeemed' | 'denied' | 'cancelled' | 'expired'
+
+/** A fresh sign-in code; `url` carries the secret in its fragment and is only ever shown as a QR code or app link. */
+export interface DeviceLinkDto {
+  id: string
+  url: string
+  expiresAt: string
+}
+
+/** One poll of a link, which is also its heartbeat: a link not polled for ten seconds dies. */
+export interface DeviceLinkViewDto {
+  status: DeviceLinkStatus
+  expiresAt: string
+  device?: {
+    name: string
+    platform: DevicePlatform
+    model: string | null
+    osVersion: string | null
+    appVersion: string | null
+  }
+  deviceId?: string
+  orgId: string
+  orgName: string | null
+}
+
+export function createDeviceLink(orgId: string, scopes: ('mcp:read' | 'mcp:write')[]): Promise<DeviceLinkDto> {
+  return apiPost<DeviceLinkDto>('/me/device-links', { orgId, scopes })
+}
+
+export function fetchDeviceLink(id: string): Promise<DeviceLinkViewDto> {
+  return apiGet<DeviceLinkViewDto>(`/me/device-links/${encodeURIComponent(id)}`)
+}
+
+export async function approveDeviceLink(id: string): Promise<void> {
+  await apiPost<void>(`/me/device-links/${encodeURIComponent(id)}/approve`, {})
+}
+
+export async function denyDeviceLink(id: string): Promise<void> {
+  await apiPost<void>(`/me/device-links/${encodeURIComponent(id)}/deny`, {})
+}
+
+// Idempotent: the dialog sends it whenever it drops a code.
+export async function cancelDeviceLink(id: string): Promise<void> {
+  await apiDelete<void>(`/me/device-links/${encodeURIComponent(id)}`)
+}
+
 /** One live OAuth grant of the caller's; `deviceId` set means it is listed under Devices instead. */
 export interface OAuthGrantDto {
   id: string
