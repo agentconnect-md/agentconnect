@@ -13,7 +13,13 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify'
 import type { HttpDeps } from '../deps.js'
 import { publicBaseUrl } from './base.js'
-import { AHP_SCOPE, ahpResourceAgent, normalizeScopes, redirectUriMatches } from '../../registry/oauthService.js'
+import {
+  AHP_SCOPE,
+  ahpResourceAgent,
+  normalizeScopes,
+  parseDeviceInfo,
+  redirectUriMatches
+} from '../../registry/oauthService.js'
 
 const str = (v: unknown): string | undefined => (typeof v === 'string' && v.length > 0 ? v : undefined)
 
@@ -126,6 +132,9 @@ export function oauthRoutes(deps: HttpDeps) {
       if (str(q.scope)) consent.searchParams.set('scope', str(q.scope)!)
       if (state) consent.searchParams.set('state', state)
       if (str(q.resource)) consent.searchParams.set('resource', str(q.resource)!)
+      // The app asks for a device sign-in; the consent page then shows the switching notice (mobile-devices-qr-login.md §5.3).
+      if (str(q.agentconnect_device) === '1' && !scopes.includes(AHP_SCOPE))
+        consent.searchParams.set('agentconnect_device', '1')
       return reply.redirect(consent.toString())
     })
 
@@ -149,7 +158,14 @@ export function oauthRoutes(deps: HttpDeps) {
             .code(400)
             .send({ error: 'invalid_request', error_description: 'missing code exchange parameter' })
         }
-        const result = await deps.oauth.exchangeCode({ code, clientId, redirectUri, codeVerifier })
+        const device = parseDeviceInfo(b)
+        const result = await deps.oauth.exchangeCode({
+          code,
+          clientId,
+          redirectUri,
+          codeVerifier,
+          ...(device ? { device } : {})
+        })
         if (!result.ok) {
           req.log.warn({ clientId, redirectUri, failure: result.failure }, 'oauth: code exchange rejected')
           return reply.code(400).send(result.failure)
@@ -173,6 +189,20 @@ export function oauthRoutes(deps: HttpDeps) {
 
       req.log.warn({ grantType }, 'oauth: token rejected — unsupported grant_type')
       return reply.code(400).send({ error: 'unsupported_grant_type' })
+    })
+
+    // ── RFC 7009 revocation (mobile-devices-qr-login.md §7.1): always 200, whatever matched ──
+    app.post('/oauth/revoke', { schema: { hide: true } }, async (req, reply) => {
+      const b = (req.body ?? {}) as Record<string, unknown>
+      void reply.header('cache-control', 'no-store')
+      const token = str(b.token)
+      if (!token) return reply.code(400).send({ error: 'invalid_request', error_description: 'token required' })
+      await deps.oauth.revokeToken({
+        token,
+        clientId: str(b.client_id),
+        ...(str(b.token_type_hint) ? { tokenTypeHint: str(b.token_type_hint)! } : {})
+      })
+      return reply.code(200).send({})
     })
   }
 }

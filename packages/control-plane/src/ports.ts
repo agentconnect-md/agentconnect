@@ -214,6 +214,8 @@ export interface ApiKeyAdmin {
   /** Revoke every live access token minted under an OAuth grant — the "disconnect"
    *  cascade so revoking a grant kills its outstanding tokens now. Returns the count. */
   revokeOauthGrantTokens(oauthGrantId: string): Promise<number>
+  /** Has this key been revoked (or deleted)? Expiry is not revocation. A long-lived stream re-reads it (mobile-devices-qr-login.md §7.2). */
+  isRevoked(apiKeyId: string): Promise<boolean>
   /** Verify an opaque `Authorization: Bearer <key>` presented to the REST plane:
    *  resolves a live `principalType='user'` key to its identity + bound org, or
    *  `null` when malformed / unknown / revoked / expired / not a user key. Throws

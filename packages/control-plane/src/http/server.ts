@@ -80,6 +80,7 @@ import { serviceAccountRoutes } from './routes/service-accounts.js'
 import { orgInviteAcceptRoutes, orgInviteLinkRoutes } from './routes/org-invite-links.js'
 import { orgSsoRootRoutes, orgSsoRoutes } from './routes/org-sso.js'
 import { meRoutes } from './routes/me.js'
+import { meDeviceRoutes } from './routes/me-devices.js'
 import { meSocialIdentityRoutes } from './routes/me-social-identities.js'
 import { waitlistRoutes } from './routes/waitlist.js'
 import { meKeyRoutes } from './routes/me-keys.js'
@@ -345,6 +346,7 @@ export function buildHttpServer(deps: HttpDeps, opts: FastifyServerOptions = {})
       await api.register(meRoutes(deps))
       await api.register(meSocialIdentityRoutes(deps))
       await api.register(meKeyRoutes(deps))
+      await api.register(meDeviceRoutes(deps))
       await api.register(waitlistRoutes(deps))
       // Service-authenticated usage ingress — version root, OUTSIDE the org subtree
       // and outside `humanAuth`: it carries its own deployment secret and its org

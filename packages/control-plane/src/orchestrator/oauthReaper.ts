@@ -48,11 +48,11 @@ export class OAuthReaper {
     this.timer = undefined
     try {
       const before = new Date(this.clock.now() - this.cfg.graceMs)
-      const { codes, clients } = await this.oauth.reapExpired(before)
+      const { codes, clients, devices } = await this.oauth.reapExpired(before)
       const accessTokens = await this.apiKeys.reapOAuthAccessTokens(before)
-      if (codes + clients + accessTokens > 0)
+      if (codes + clients + devices + accessTokens > 0)
         this.log?.info(
-          { codes, clients, accessTokens, before: before.toISOString() },
+          { codes, clients, devices, accessTokens, before: before.toISOString() },
           'oauth-reaper: deleted dead OAuth rows'
         )
     } catch (err) {

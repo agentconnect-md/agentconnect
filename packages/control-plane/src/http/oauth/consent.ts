@@ -55,6 +55,8 @@ export function oauthConsentRoutes(deps: HttpDeps) {
       return {
         clientId: client.clientId,
         clientName: client.clientName,
+        // A device sign-in can later switch organizations without asking, so the page says so (mobile-devices-qr-login.md §5.3).
+        device: str(q.agentconnect_device) === '1' && !scopes.includes(AHP_SCOPE),
         scopes,
         organizations: orgs.map((o) => ({ id: o.id, slug: o.slug, name: o.name, role: o.role }))
       }
@@ -124,7 +126,16 @@ export function oauthConsentRoutes(deps: HttpDeps) {
         scopes,
         codeChallenge,
         codeChallengeMethod,
-        ...(str(b.resource) ? { resource: str(b.resource)! } : {})
+        ...(str(b.resource) ? { resource: str(b.resource)! } : {}),
+        // Only a page that showed the device notice makes a device grant; its session's sign-in bounds later switching.
+        ...(b.device === true && !ahp
+          ? {
+              device: {
+                signInSubject: req.oidcSubject ?? null,
+                signInSsoConnector: req.signInSsoConnectorId ?? null
+              }
+            }
+          : {})
       })
       return { redirectUrl: buildRedirect(redirectUri, { code, state }) }
     })
@@ -140,6 +151,9 @@ export function oauthConsentRoutes(deps: HttpDeps) {
             clientId: g.clientId,
             clientName: client?.clientName ?? null,
             orgId: g.orgId,
+            orgName: await deps.repos.org.displayNameById(g.orgId),
+            // Device grants are listed under Devices; the rest are connected apps (mobile-devices-qr-login.md §5.5).
+            deviceId: g.deviceId,
             scopes: g.scopes,
             createdAt: g.createdAt.toISOString(),
             lastUsedAt: g.lastUsedAt ? g.lastUsedAt.toISOString() : null
