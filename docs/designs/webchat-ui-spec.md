@@ -325,12 +325,12 @@ segment, as `closeChatSegmentForImage` does, so text after the card is a new seg
 
 1. **Open.** The daemon allocates the card's `appId`.
 2. **Each line.** The daemon parses the line, checks that it is one of the two forms in
-   §3, and validates the element against its component's strict schema, the id pattern,
-   and the running element and byte counts. A line that passes is sent as
-   `ui_spec_draft { appId, seq, patch }`. The Console applies it and draws what is
-   reachable from the root, with buttons disabled (§5).
-3. **Close.** The daemon validates the assembled spec with `UiSpec`, which adds the
-   structural rules that need the whole tree.
+   §3, and adds it to the draft, which refuses a line that breaks a draft rule below. A
+   line that passes is sent as `ui_spec_draft { appId, seq, patch }`. The Console adds it
+   to its own draft and draws what is reachable from the root, with buttons disabled (§5).
+3. **Close.** The daemon validates the assembled spec with `UiSpec`, which adds the rules
+   that need the whole tree: every child resolves, every element is reachable, and no
+   container is empty.
 4. **Record, then publish.** One helper, extracted from the code path
    `projectNativeIntegration` uses today, builds the row with `server: ''`, the intent, the
    publishing surface (`webchat` in phase 1), and the chrome from `nativeUiChrome`.
@@ -346,6 +346,31 @@ segment, as `closeChatSegmentForImage` does, so text after the card is a new seg
 
 A draft is not persisted. A tab that loads while a card is being written shows nothing for
 it until the row exists.
+
+### Draft rules
+
+A draft must be safe to render after every line, not only at the closing line.
+json-render's renderer follows child references recursively, so an element that lists
+itself as a child expands until the process runs out of memory (§12), and an error
+boundary does not stop that. The protocol module therefore exports one draft accumulator,
+`createUiSpecDraft`, which the daemon and the Console both use. Its `add` accepts a line
+only when the draft, with that line, still satisfies all of these:
+
+- the element passes its component's strict schema and the id pattern, and the element
+  and byte counts are within their limits;
+- the element's `children` hold no duplicate and do not name the element itself;
+- no element has two parents: a child named here is not already the child of another
+  element;
+- for every parent and child that are both present, the child's type is one the parent
+  allows (§3). This is checked from both ends, when a parent arrives after its child and
+  when a child arrives after its parent;
+- there is no cycle: no child named here is the element's ancestor;
+- `/root`, once the element it names is present, names a `Card`, and a `Card` is never a
+  child.
+
+A child that has not arrived yet is allowed, and it is checked when it arrives. With these
+rules a draft is always a forest of at most four levels, so rendering it terminates and
+its size is bounded by the element limit.
 
 ### A refused card
 
@@ -426,9 +451,10 @@ Console has its own component set and styling rules (`packages/web/STYLE.md`).
   loaded with `next/dynamic`, so json-render is fetched only when a card is on the page.
 - A draft renders through the same component. The Console starts from
   `{ root: '', elements: {} }`, because the renderer throws on a spec with no `elements`
-  (§12), and applies each `ui_spec_draft` line with `applySpecPatch` after checking it
-  against the same line form and element schema the daemon used. A child that has not
-  arrived yet is skipped by the renderer. Draft buttons are disabled, and the draft sits in
+  (§12), and adds each `ui_spec_draft` line through its own `createUiSpecDraft` (§4). It
+  renders only the accumulator's spec, never a line the accumulator refused, so a draft
+  that a faulty or older daemon sent cannot make the renderer recurse. A refused line
+  removes the draft. A child that has not arrived yet is skipped by the renderer. Draft buttons are disabled, and the draft sits in
   an error boundary that shows nothing on failure. The `app` frame with the same `appId`
   replaces the draft, and `ui_spec_discarded`, or the end of the stream without either,
   removes it.
@@ -561,9 +587,13 @@ In the browser:
   through the registry, and `Text` goes through the same Markdown pipeline as agent
   replies, which skips raw HTML.
 - **Validation on both sides.** The daemon checks each line before it sends it, so a draft
-  holds only elements that passed their schema, and it validates the whole spec before the
-  card can be pressed. The Console validates again because the transcript row is persisted
-  data, and it checks draft lines itself.
+  holds only elements that passed their schema and form a tree (§4), and it validates the
+  whole spec before the card can be pressed. The Console validates again because the
+  transcript row is persisted data, and it runs the same draft rules on every line before
+  it renders.
+- **Rendering terminates.** The renderer recurses through child references with no guard
+  of its own. The draft rules and `UiSpec` both reject a self-reference, a cycle and a
+  shared child, so the Console never hands the renderer a graph that is not a tree.
 - **The fence is read from one place.** Only the agent's own message text is split, and
   only in a session that was told about cards. Text the agent quotes from a tool, a file or
   a user is still the agent's text, so a prompt-injected agent can author a card, as it
@@ -859,6 +889,11 @@ UI spec cards are agent-authored and display-first, and a press is only a turn, 
   duplicate button `id`, a malformed element id, an empty container, a `Table` row whose
   length differs from `headers`, a `value` on a `Button`, a `javascript:` URL, and each
   size limit.
+- Protocol unit tests cover the draft accumulator before any closing line: it refuses an
+  element that names itself as a child, a cycle completed by a later line, a child with two
+  parents, a duplicate child, a child type its parent does not allow in either arrival
+  order, a `Card` as a child, and a `/root` that names a non-`Card`, and it accepts a child
+  that has not arrived.
 - Protocol unit tests also cover the line form (each refused `op` and path, a repeated
   id, a second `/root`) and the Markdown rendering of every component, including a label
   and a cell that hold Markdown syntax.
@@ -872,6 +907,8 @@ UI spec cards are agent-authored and display-first, and a press is only a turn, 
   - a declared turn sending one draft event per accepted line, then recording one app row
     and opening exactly one card with the draft's `appId`, with `orgId` taken from the
     agent's organization;
+  - a self-referencing element and a cycle completed by a later line each refusing the
+    card at that line, with the line never sent;
   - a refusal for a line of another form, an element that fails its schema, a spec that
     fails a structural rule, an unclosed fence at a tool call and at cancellation, a fence
     over the byte limit, a failed row write, and a throwing sink, each sending
@@ -907,7 +944,8 @@ UI spec cards are agent-authored and display-first, and a press is only a turn, 
   - an invalid persisted spec degrades to the notice;
   - a draft drawing each element as its line arrives, with a missing child skipped and
     every button disabled;
-  - a draft line of another form or with an invalid element being ignored;
+  - a draft line of another form, with an invalid element, or refused by a draft rule
+    removing the draft, with the renderer never called on it;
   - the `app` frame replacing its draft, and `ui_spec_discarded` or the end of the stream
     removing it;
   - a UI spec card registers no pending action and shows no Waiting or Done state;
@@ -1002,6 +1040,9 @@ A second spike, against the same version, covered the stream:
   drew what existed and logged a warning for each missing child. It drew nothing for an
   empty `elements` map, and threw for a spec with no `elements` key, which is why the
   Console seeds one (§5).
+- **A cycle does not render.** A `Card` whose `children` named the `Card` itself made the
+  renderer expand until Node ran out of memory at 4 GB, within about twelve seconds. The
+  renderer has no cycle guard, which is why the draft rules in §4 run before every render.
 - **`catalog.prompt`** in inline mode was 16,000 characters for a three-component catalog,
   so the instruction is written by hand (§4).
 
