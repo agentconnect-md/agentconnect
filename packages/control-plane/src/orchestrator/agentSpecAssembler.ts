@@ -623,6 +623,8 @@ export function agentRecordToSpec(
     // #536: self-introduce-on-join. A definite column value, always shipped so a
     // toggle replicates to the owning daemon (which applies it to agent.json).
     introduceOnJoin: a.introduceOnJoin,
+    // The suggestKnowledge tool says whether a suggestion is published without review (organization-knowledge.md §16.2).
+    autoPublishKnowledge: a.autoPublishKnowledge,
     // Derived (computer-use.md §4.1): the granting Computers and the managed mode, or null so losing the last one replicates.
     computerUse: agentComputerUseOf(a.computerUse, computers),
     // The strategy sessions run in (session-executors.md §5), always shipped.

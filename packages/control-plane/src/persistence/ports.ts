@@ -1661,6 +1661,7 @@ export interface CreateAgentInput {
   chatActions?: ChatActions // what people can do in chat; absent ⇒ 'approve'
   pause?: boolean // operational message-processing toggle (#288); true ⇒ daemon skips all turns
   introduceOnJoin?: boolean // #536: self-introduce to peers on a genuine channel join (absent ⇒ DB default false)
+  autoPublishKnowledge?: boolean // its knowledge suggestions are published without review (organization-knowledge.md §16.2); absent ⇒ off
   newConversationMode?: NewConversationMode // what its new rooms and group DMs start at; absent ⇒ the platform default
   computerUse?: AgentComputerSetting // the managed computer mode (computer-use.md §4.1); absent ⇒ none
   execution?: string // the strategy slug sessions run in (session-executors.md §5); absent ⇒ DB default host
@@ -1720,6 +1721,7 @@ export interface UpdateAgentInput {
   chatActions?: ChatActions
   pause?: boolean | null // operational message-processing toggle (#288); null clears
   introduceOnJoin?: boolean // #536: self-introduce to peers on a genuine channel join
+  autoPublishKnowledge?: boolean // turning it on takes `opts.mayTurnOnAutoPublishKnowledge` (§16.2)
   newConversationMode?: NewConversationMode | null // what its new rooms and group DMs start at; null restores the platform default
   computerUse?: AgentComputerSetting | null // the managed computer mode (computer-use.md §4.1); replaced wholesale, null clears
   execution?: string // the strategy slug, resolved by the route against the placement's table
@@ -1825,6 +1827,7 @@ export interface AgentRecord {
   outboundPolicy: AgentCallPolicy
   allowedTargetAgentIds: string[] // agent.id set; meaningful only when outboundPolicy='selected'
   introduceOnJoin: boolean // #536: self-introduce to peers on a genuine channel join (default false)
+  autoPublishKnowledge: boolean // its knowledge suggestions are published without review (organization-knowledge.md §16.2)
   newConversationMode: NewConversationMode | null // what its new rooms and group DMs start at; null ⇒ the platform default (Auto where the daemon reads it, else Mention)
   computerUse?: AgentComputerSetting // from runtimeOverrides.computerUse: the managed mode only, access lives on each Computer
   execution: string // the strategy slug sessions run in (session-executors.md §5)
@@ -1872,6 +1875,8 @@ export interface AgentUpdateOpts {
   memoryHome?: MemoryHomeUpdate
   /** Research hints recorded if this edit is the agent's first switch-on of assistant mode (assistant-mode.md §5.15). */
   assistantOnboardingHints?: AssistantOnboardingHints
+  /** An owner's edit: off→on of `autoPublishKnowledge`, judged against the locked row, throws `AutoPublishKnowledgeOwnerOnly` without it (§16.2). */
+  mayTurnOnAutoPublishKnowledge?: boolean
 }
 
 export interface AgentMoveOpts {
@@ -8866,6 +8871,8 @@ export interface OrganizationKnowledgeRecord {
   reviewedByUserId: string | null
   writerKind: OrganizationKnowledgeWriterKind | null
   revisionCreatedAt: Date
+  /** The current revision was published without review (organization-knowledge.md §16.3); set by the reads that show it. */
+  autoPublished?: boolean
 }
 
 export interface OrganizationKnowledgeRevisionRecord {
@@ -8884,6 +8891,8 @@ export interface OrganizationKnowledgeRevisionRecord {
   reviewedByUserId: string | null
   writerKind: OrganizationKnowledgeWriterKind | null
   createdAt: Date
+  /** Published without review (organization-knowledge.md §16.3). */
+  autoPublished?: boolean
 }
 
 export interface ManagedSkillRecord {
@@ -8930,6 +8939,8 @@ export interface OrganizationSuggestionRecord {
   dreamId: string
   candidateId: string
   source: OrganizationSuggestionSource
+  /** Marked at first insert for publication without review; an owner's own acceptance clears it (§16.3). */
+  autoPublish: boolean
   kind: OrganizationSuggestionKind
   operation: OrganizationSuggestionOperation
   targetArtifactId: string | null
@@ -9010,6 +9021,16 @@ export type AcceptOrganizationSuggestionResult =
   | { outcome: 'stale_target'; suggestion: OrganizationSuggestionRecord }
   | { outcome: 'target_missing'; suggestion: OrganizationSuggestionRecord }
   | { outcome: 'name_conflict'; suggestion: OrganizationSuggestionRecord }
+
+/** Acceptance without a reviewer (organization-knowledge.md §16.3): every outcome but `accepted` leaves the row pending, and an owner's outcome clears its mark. */
+export type AutoPublishSuggestionResult =
+  | Exclude<AcceptOrganizationSuggestionResult, { outcome: 'name_conflict' }>
+  /** Unmarked, or its agent's switch is off now. */
+  | { outcome: 'switch_off'; suggestion: OrganizationSuggestionRecord }
+  /** The agent's automatic acceptances in the last 24 hours reached the limit. */
+  | { outcome: 'daily_limit'; suggestion: OrganizationSuggestionRecord }
+  /** An update whose target is not this agent's automatically published entry, visible to it. */
+  | { outcome: 'not_automatic_target'; suggestion: OrganizationSuggestionRecord }
 
 /**
  * Knowledge entries, managed skills and dream suggestions are all org-owned rows
@@ -9107,6 +9128,18 @@ export interface OrganizationKnowledgeRepo {
     expectedSnapshotToken: string,
     reviewedByUserId?: string
   ): Promise<AcceptOrganizationSuggestionResult>
+  /** §16.3's acceptance of a marked knowledge suggestion with no reviewer, in the same transaction plus the switch, the daily limit and the update target rules. */
+  publishKnowledgeSuggestion(
+    orgId: OrgId,
+    id: string,
+    body: { title: string; content: string; summary: string | null; tags: string[] },
+    expectedSnapshotToken: string,
+    limit: { now: Date; since: Date; max: number }
+  ): Promise<AutoPublishSuggestionResult>
+  /** How many of an agent's suggestions were published without review since `since`. */
+  countAutoPublished(orgId: OrgId, sourceAgentId: string, since: Date): Promise<number>
+  /** Take a pending row out of the automatic path for good: from now on it waits for an owner (§16.3). */
+  holdForOwner(orgId: OrgId, id: string): Promise<void>
   /** Org-fenced like {@link OrganizationKnowledgeRepo.acceptKnowledgeSuggestion}. */
   acceptSkillSuggestion(
     orgId: OrgId,

@@ -84,11 +84,21 @@ export const SUGGEST_KNOWLEDGE_REFUSALS = {
   cap: `Not suggested: you already have ${MAX_PENDING_KNOWLEDGE_SUGGESTIONS} suggestions waiting for an owner's review. Suggest more once an owner has reviewed them.`
 } as const
 
-/** What the agent is told at once: the suggestion waits for an owner's review. */
+/** What the agent is told at once: whether the suggestion waits for an owner's review or is published without one (§16.2). */
 export interface KnowledgeSuggestionAnswer {
-  status: 'pending_review'
+  status: 'pending_review' | 'publishing_without_review'
   message: string
 }
+
+/** The answer for each, by the agent's switch. */
+export const SUGGEST_KNOWLEDGE_ANSWERS = {
+  review: { status: 'pending_review', message: 'Suggested. It is published once an owner accepts it.' },
+  automatic: {
+    status: 'publishing_without_review',
+    message:
+      'Suggested. An owner lets you publish without review, so it is published shortly and every member can read it in the Library. A revision of an entry someone else wrote still waits for an owner.'
+  }
+} as const satisfies Record<string, KnowledgeSuggestionAnswer>
 
 /** The organization-knowledge deps. All optional: a daemon whose CP does not advertise the
  *  feature carries no seam, and each tool then fails closed with its own message. */

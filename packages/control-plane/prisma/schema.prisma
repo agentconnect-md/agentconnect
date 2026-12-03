@@ -1102,6 +1102,7 @@ model Agent {
   outboundPolicy        AgentCallPolicy    @default(all) // 'all' = this agent may discover/call any otherwise-callable org peer
   allowedTargetAgentIds String[]           @default([]) // agent.id set used when outboundPolicy='selected'
   introduceOnJoin       Boolean            @default(false) // #536: self-introduce to peers on a genuine channel join
+  autoPublishKnowledge  Boolean            @default(false) // its knowledge suggestions are published without review; only an owner turns it on (organization-knowledge.md §16.2)
   // What a new room or group DM of its installs starts at; null ⇒ the platform default (Auto where the daemon reads it, else Mention).
   newConversationMode   NewConversationMode?
   // The strategy slug sessions run in (session-executors.md §5).
@@ -4665,6 +4666,8 @@ model OrganizationSuggestion {
   dreamId                  String
   candidateId              String                          @db.Uuid
   source                   OrganizationSuggestionSource    @default(dream)
+  // Marked at first insert from the agent's switch; an owner's own acceptance clears it, so an accepted marked row was published automatically (§16.3).
+  autoPublish              Boolean                         @default(false)
   kind                     OrganizationSuggestionKind
   operation                OrganizationSuggestionOperation
   targetArtifactId         String?                         @db.Uuid

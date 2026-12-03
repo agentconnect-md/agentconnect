@@ -164,6 +164,15 @@ whatever authorized its trigger, and is meant to run in `microsandbox` or a pool
   thread's current members, and a non-member under Members is admitted only as a recipient of that
   mail. The started thread's owner is fixed at the send and named to the Control Plane, which
   accepts a named console user only while they are an active member of the bot's organization.
+- **Knowledge published without review** (`organization-knowledge.md` §16): under an agent's
+  `autoPublishKnowledge`, text a model wrote from whatever the agent read reaches its later sessions
+  as knowledge, and every member in the Library, with no person reading it first. Only an owner turns
+  the switch on (both agent routes compare against the stored value in the writing transaction).
+  §16.1's turn rules are enforced by the daemon, so under the switch the daemon's operator is trusted
+  with publication as the agent's editors are. The controls are the mark decided once at a row's
+  first insert, the 50-per-24-hours limit, the off switch, and the rule that a row held for an owner
+  never re-enters the automatic path. A new entry is read by that agent alone until an owner widens
+  it, and an update lands only on an entry whose every revision this agent published without review.
 - **Credentials never enter logs, telemetry, span names, error responses or transcripts**
   (`high-availability.md`, `observability` package). Plaintext keys are shown exactly once when minted.
 - **Credential confinement**: the Slack signing secret never reaches a daemon; the Feishu app secret

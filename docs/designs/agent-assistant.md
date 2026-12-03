@@ -250,8 +250,8 @@ The Decision tools write a Decision's executable half only — its audience is
 access control and stays in the console — and `updateAgent` carries `decisionIds`,
 `modelSelection` and `repositorySelector`. `updateAgent` also patches the agent's plain
 environment variables key by key, merging over the live set because the REST body
-replaces `env` wholesale. It carries `autoPublishKnowledge` too (proposed
-2026-12-02, [organization-knowledge.md](organization-knowledge.md) §16): the model
+replaces `env` wholesale. It carries `autoPublishKnowledge` too (built
+2026-12-02, [organization-knowledge.md](organization-knowledge.md) §16.2): the model
 turns it on only when the person asks for the agent's knowledge to be published
 without review, says in its reply that this skips the owner's review, and relays
 the route's refusal when the person is not an owner. Asked to have an agent keep

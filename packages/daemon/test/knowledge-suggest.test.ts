@@ -12,6 +12,7 @@ import { Daemon } from '../src/daemon.js'
 import { executeTool, type OpsDeps, type SessionContext } from '../src/mcp/ops.js'
 import {
   MAX_PENDING_KNOWLEDGE_SUGGESTIONS,
+  SUGGEST_KNOWLEDGE_ANSWERS,
   SUGGEST_KNOWLEDGE_REFUSALS,
   type KnowledgeSuggestionInput
 } from '../src/mcp/ops/knowledge.js'
@@ -319,6 +320,19 @@ describe('staging and sync (§16.1, §7.2)', () => {
     })
     expect(runner.organizationSuggestionReview).not.toHaveBeenCalled()
     expect(await w.store.knowledgeSuggestions.inventory([AGENT])).toEqual([])
+  })
+
+  it("says whether the suggestion waits for review or is published without one, by the agent's switch (§16.2)", async () => {
+    const w = await world({ snapshot: PUBLIC })
+    w.turn(TYPED)
+    await expect(w.suggest({ title: 'Reviewed' })).resolves.toEqual(SUGGEST_KNOWLEDGE_ANSWERS.review)
+    w.daemon.agents.set(AGENT, { ...w.daemon.agents.get(AGENT), autoPublishKnowledge: true })
+    await expect(w.suggest({ title: 'Published' })).resolves.toEqual({
+      status: 'publishing_without_review',
+      message: expect.stringContaining('without review')
+    })
+    // Either way it is staged and indexed the same: the Control Plane decides what is published.
+    expect(await w.store.knowledgeSuggestions.inventory([AGENT])).toHaveLength(2)
   })
 
   it('suggests a revision of an existing entry against the id and revision it names', async () => {

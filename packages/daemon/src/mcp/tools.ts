@@ -876,7 +876,7 @@ export const KNOWLEDGE_TOOLS: ToolDescriptor[] = [
 export const SUGGEST_KNOWLEDGE_TOOL: ToolDescriptor = {
   name: 'suggestKnowledge',
   description:
-    'Suggest an organization knowledge entry, or a new revision of one, for an owner to review; nothing is published until accepted. ' +
+    'Suggest an organization knowledge entry, or a new revision of one. It waits for an owner’s review unless an owner lets you publish without one; the answer says which. ' +
     'Suggest durable knowledge worth sharing, never credentials or one person’s private matters. ' +
     'From a private conversation (a DM, webchat, a private channel or group DM), suggest only what its person asked to share. ' +
     'To revise an entry, pass the id and revision findKnowledge returned.',

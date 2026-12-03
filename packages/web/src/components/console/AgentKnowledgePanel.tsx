@@ -3,6 +3,7 @@
 // An agent's Knowledge tab (assistant-mode.md §5.16): the Handbook entries and the Library entries this agent reads, and nothing it does not.
 
 import Link from 'next/link'
+import type { ReactNode } from 'react'
 import useSWR from 'swr'
 import { useTranslations } from 'next-intl'
 import { getOrganizationRecord, listOrganizationKnowledge, type OrganizationKnowledgeDto } from '@/lib/api'
@@ -17,7 +18,7 @@ export function agentReads(entry: Pick<OrganizationKnowledgeDto, 'visibility' | 
   return entry.visibility === 'all' || entry.readers.includes(agentId)
 }
 
-export function AgentKnowledgePanel({ agentId }: { agentId: string }) {
+export function AgentKnowledgePanel({ agentId, lead }: { agentId: string; lead?: ReactNode }) {
   const t = useTranslations('Agents.detail.knowledge')
   const { activeOrg, orgPath } = useOrgs()
   const name = useRecordName()
@@ -34,6 +35,7 @@ export function AgentKnowledgePanel({ agentId }: { agentId: string }) {
 
   return (
     <div className="flex flex-col gap-4 p-4 desktop:max-w-[760px] desktop:gap-[18px] desktop:p-0">
+      {lead}
       <div className="card overflow-hidden max-desktop:rounded-lg">
         <div className="cardhead justify-between">
           <span className="cardtitle">{t('handbook')}</span>

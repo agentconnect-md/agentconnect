@@ -1068,6 +1068,26 @@ describe('POST /api/v1/mcp — write tools (P1, §6.2 ✎)', () => {
     expect(out.isError).toBe(true)
     expect(toolText(out)).toContain('403')
   })
+
+  it('carries autoPublishKnowledge under the route rule: an owner turns it on, an editor only off (organization-knowledge.md §16.2)', async () => {
+    const app = build()
+    const agentId = randomUUID()
+    await seedAgent(prisma, agentId)
+    const editor = await makeUserWithKey('collaborator')
+    const owner = await makeUserWithKey('owner')
+
+    const refused = await callTool(app, editor.key, 'updateAgent', { agentId, autoPublishKnowledge: true })
+    expect(refused.isError).toBe(true)
+    expect(toolText(refused)).toContain('403')
+    expect((await prisma.agent.findUniqueOrThrow({ where: { id: agentId } })).autoPublishKnowledge).toBe(false)
+
+    const on = await callTool(app, owner.key, 'updateAgent', { agentId, autoPublishKnowledge: true })
+    expect(on.isError).toBeUndefined()
+    expect((JSON.parse(toolText(on)) as { autoPublishKnowledge: boolean }).autoPublishKnowledge).toBe(true)
+    const off = await callTool(app, editor.key, 'updateAgent', { agentId, autoPublishKnowledge: false })
+    expect(off.isError).toBeUndefined()
+    expect((await prisma.agent.findUniqueOrThrow({ where: { id: agentId } })).autoPublishKnowledge).toBe(false)
+  })
 })
 
 describe('POST /api/v1/mcp — scope confinement (§6.3)', () => {

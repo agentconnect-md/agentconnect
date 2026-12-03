@@ -9,6 +9,7 @@ import type {
 import { Prisma } from '../../generated/prisma/client.js'
 import type {
   AcceptOrganizationSuggestionResult,
+  AutoPublishSuggestionResult,
   ManagedSkillRecord,
   ManagedSkillRevisionRecord,
   OrganizationArtifactProvenance,
@@ -157,6 +158,7 @@ function toSuggestion(row: OrganizationSuggestion): OrganizationSuggestionRecord
     dreamId: row.dreamId,
     candidateId: row.candidateId,
     source: row.source,
+    autoPublish: row.autoPublish,
     kind: row.kind,
     operation: row.operation,
     targetArtifactId: row.targetArtifactId,
@@ -198,6 +200,84 @@ const currentSkillInclude = {
   revisions: { orderBy: { revision: 'desc' as const }, take: 1 }
 }
 
+type RevisionSource = Pick<OrganizationKnowledgeRevisionRecord, 'sourceAgentId' | 'sourceDreamId' | 'sourceCandidateId'>
+const revisionSourceKey = (agentId: string, dreamId: string, candidateId: string) =>
+  `${agentId}:${dreamId}:${candidateId}`
+
+/** Which of these revisions an accepted marked suggestion produced, found through their source ids (§16.3). */
+async function autoPublishedKeys(db: PrismaLike, orgId: string, rows: RevisionSource[]): Promise<Set<string>> {
+  const refs = rows.flatMap((row) =>
+    row.sourceAgentId && row.sourceDreamId && row.sourceCandidateId
+      ? [{ sourceAgentId: row.sourceAgentId, dreamId: row.sourceDreamId, candidateId: row.sourceCandidateId }]
+      : []
+  )
+  if (refs.length === 0) return new Set()
+  const marked = await db.organizationSuggestion.findMany({
+    where: { orgId, kind: 'knowledge', state: 'accepted', autoPublish: true, OR: refs },
+    select: { sourceAgentId: true, dreamId: true, candidateId: true }
+  })
+  return new Set(marked.map((row) => revisionSourceKey(row.sourceAgentId, row.dreamId, row.candidateId)))
+}
+
+function isAutoPublished(keys: Set<string>, row: RevisionSource): boolean {
+  return (
+    row.sourceAgentId !== null &&
+    row.sourceDreamId !== null &&
+    row.sourceCandidateId !== null &&
+    keys.has(revisionSourceKey(row.sourceAgentId, row.sourceDreamId, row.sourceCandidateId))
+  )
+}
+
+async function withAutoPublished<T extends RevisionSource>(
+  db: PrismaLike,
+  orgId: string,
+  rows: T[]
+): Promise<(T & { autoPublished: boolean })[]> {
+  const keys = await autoPublishedKeys(db, orgId, rows)
+  return rows.map((row) => ({ ...row, autoPublished: isAutoPublished(keys, row) }))
+}
+
+/** How a knowledge acceptance is decided: an owner's review, or §16.3's with no reviewer. */
+type KnowledgeAcceptMode =
+  { kind: 'review'; reviewedByUserId?: string } | { kind: 'automatic'; now: Date; since: Date; max: number }
+
+/** An update target §16.3 may publish to: an entry this agent reads, whose every revision this agent published automatically. */
+async function isOwnAutoPublishedEntry(
+  tx: Prisma.TransactionClient,
+  target: Pick<OrganizationKnowledge, 'id' | 'orgId' | 'visibility' | 'readers'>,
+  agentId: string
+): Promise<boolean> {
+  if (target.visibility !== 'all' && !target.readers.includes(agentId)) return false
+  const [row] = await tx.$queryRaw<Array<{ others: number }>>(Prisma.sql`
+    SELECT count(*)::int AS "others"
+    FROM "organization_knowledge_revision" r
+    WHERE r."knowledgeId" = ${target.id}::uuid
+      AND NOT EXISTS (
+        SELECT 1 FROM "organization_suggestion" s
+        WHERE s."orgId" = ${target.orgId}
+          AND s."sourceAgentId" = ${agentId}::uuid
+          AND s."sourceAgentId" = r."sourceAgentId"
+          AND s."dreamId" = r."sourceDreamId"
+          AND s."candidateId" = r."sourceCandidateId"
+          AND s."kind" = 'knowledge'
+          AND s."state" = 'accepted'
+          AND s."autoPublish"
+      )`)
+  return row?.others === 0
+}
+
+/** The agent's automatic acceptances since `since`: marked rows an owner did not accept themselves. */
+function autoPublishedSinceWhere(orgId: string, sourceAgentId: string, since: Date) {
+  return {
+    orgId,
+    sourceAgentId,
+    kind: 'knowledge' as const,
+    state: 'accepted' as const,
+    autoPublish: true,
+    reviewedAt: { gte: since }
+  }
+}
+
 export class PgOrganizationKnowledgeRepo implements OrganizationKnowledgeRepo {
   constructor(private readonly db: PrismaLike) {}
 
@@ -211,7 +291,7 @@ export class PgOrganizationKnowledgeRepo implements OrganizationKnowledgeRepo {
       include: currentKnowledgeInclude,
       orderBy: { updatedAt: 'desc' }
     })
-    return rows.map(toKnowledge)
+    return withAutoPublished(this.db, orgId, rows.map(toKnowledge))
   }
 
   async getKnowledge(orgId: OrgId, id: string): Promise<OrganizationKnowledgeRecord | null> {
@@ -221,16 +301,21 @@ export class PgOrganizationKnowledgeRepo implements OrganizationKnowledgeRepo {
       where: { id, orgId },
       include: currentKnowledgeInclude
     })
-    return row ? toKnowledge(row) : null
+    if (!row) return null
+    const [record] = await withAutoPublished(this.db, orgId, [toKnowledge(row)])
+    return record ?? null
   }
 
   async listKnowledgeRevisions(id: string): Promise<OrganizationKnowledgeRevisionRecord[]> {
-    return (
+    const parent = await this.db.organizationKnowledge.findUnique({ where: { id }, select: { orgId: true } })
+    if (!parent) return []
+    const rows = (
       await this.db.organizationKnowledgeRevision.findMany({
         where: { knowledgeId: id },
         orderBy: { revision: 'desc' }
       })
     ).map(toKnowledgeRevision)
+    return withAutoPublished(this.db, parent.orgId, rows)
   }
 
   async searchKnowledge(
@@ -399,7 +484,8 @@ export class PgOrganizationKnowledgeRepo implements OrganizationKnowledgeRepo {
         : { archivedAt: null, archivedByUserId: null },
       include: currentKnowledgeInclude
     })
-    return toKnowledge(row)
+    const [record] = await withAutoPublished(this.db, orgId, [toKnowledge(row)])
+    return record!
   }
 
   async setKnowledgeVisibility(
@@ -488,6 +574,17 @@ export class PgOrganizationKnowledgeRepo implements OrganizationKnowledgeRepo {
   ): Promise<OrganizationSuggestionRecord[]> {
     return withAmbientTx(this.db, async (tx) => {
       const records: OrganizationSuggestionRecord[] = []
+      // The switch as it stands at a row's first insert decides its mark, once (§16.3); its row is held before any suggestion's, as an edit turning it off takes them.
+      const agentIds = [...new Set(suggestions.map((s) => s.sourceAgentId))].sort()
+      const switches =
+        agentIds.length === 0
+          ? []
+          : await tx.$queryRaw<Array<{ id: string; autoPublishKnowledge: boolean }>>(
+              Prisma.sql`SELECT "id", "autoPublishKnowledge" FROM "agent"
+                         WHERE "id" = ANY(${agentIds}::uuid[]) AND "orgId" = ${orgId}
+                         ORDER BY "id" FOR SHARE`
+            )
+      const switchedOn = new Set(switches.filter((row) => row.autoPublishKnowledge).map((row) => row.id))
       const ordered = [...suggestions].sort((left, right) => {
         const a = `${left.sourceAgentId}:${left.dreamId}:${left.candidateId}`
         const b = `${right.sourceAgentId}:${right.dreamId}:${right.candidateId}`
@@ -542,10 +639,16 @@ export class PgOrganizationKnowledgeRepo implements OrganizationKnowledgeRepo {
           sessionIds: suggestion.sessionIds,
           createdAt: new Date(suggestion.createdAt)
         }
-        // Who wrote it is part of its identity, set once.
+        // Who wrote it and whether it is published without review are set once; a skill never is.
         const row = existing
           ? await tx.organizationSuggestion.update({ where: { id: existing.id }, data })
-          : await tx.organizationSuggestion.create({ data: { ...data, source: suggestion.source ?? 'dream' } })
+          : await tx.organizationSuggestion.create({
+              data: {
+                ...data,
+                source: suggestion.source ?? 'dream',
+                autoPublish: suggestion.kind === 'knowledge' && switchedOn.has(suggestion.sourceAgentId)
+              }
+            })
         records.push(toSuggestion(row))
       }
       return records
@@ -611,7 +714,56 @@ export class PgOrganizationKnowledgeRepo implements OrganizationKnowledgeRepo {
     expectedSnapshotToken: string,
     reviewedByUserId?: string
   ): Promise<AcceptOrganizationSuggestionResult> {
+    return (await this.acceptKnowledge(orgId, id, body, expectedSnapshotToken, {
+      kind: 'review',
+      ...(reviewedByUserId ? { reviewedByUserId } : {})
+    })) as AcceptOrganizationSuggestionResult
+  }
+
+  async publishKnowledgeSuggestion(
+    orgId: OrgId,
+    id: string,
+    body: { title: string; content: string; summary: string | null; tags: string[] },
+    expectedSnapshotToken: string,
+    limit: { now: Date; since: Date; max: number }
+  ): Promise<AutoPublishSuggestionResult> {
+    return this.acceptKnowledge(orgId, id, body, expectedSnapshotToken, { kind: 'automatic', ...limit })
+  }
+
+  async countAutoPublished(orgId: OrgId, sourceAgentId: string, since: Date): Promise<number> {
+    return this.db.organizationSuggestion.count({ where: autoPublishedSinceWhere(orgId, sourceAgentId, since) })
+  }
+
+  async holdForOwner(orgId: OrgId, id: string): Promise<void> {
+    await this.db.organizationSuggestion.updateMany({
+      where: { id, orgId, state: 'pending', autoPublish: true },
+      data: { autoPublish: false }
+    })
+  }
+
+  private async acceptKnowledge(
+    orgId: OrgId,
+    id: string,
+    body: { title: string; content: string; summary: string | null; tags: string[] },
+    expectedSnapshotToken: string,
+    mode: KnowledgeAcceptMode
+  ): Promise<AutoPublishSuggestionResult> {
     return withAmbientTx(this.db, async (tx) => {
+      const automatic = mode.kind === 'automatic'
+      // §16.3 holds the agent row before the suggestion's, the order an edit turning the switch off takes them in.
+      let switchOn = false
+      if (automatic) {
+        const owner = await tx.organizationSuggestion.findUnique({
+          where: { id, orgId },
+          select: { sourceAgentId: true }
+        })
+        if (owner) {
+          const [agent] = await tx.$queryRaw<Array<{ autoPublishKnowledge: boolean }>>(
+            Prisma.sql`SELECT "autoPublishKnowledge" FROM "agent" WHERE "id" = ${owner.sourceAgentId}::uuid AND "orgId" = ${orgId} FOR SHARE`
+          )
+          switchOn = agent?.autoPublishKnowledge === true
+        }
+      }
       // The lock and the fenced read below select the SAME row set: a
       // cross-org id locks nothing rather than parking on another org's row.
       await tx.$queryRaw(
@@ -623,6 +775,18 @@ export class PgOrganizationKnowledgeRepo implements OrganizationKnowledgeRepo {
       const suggestion = await tx.organizationSuggestion.findUniqueOrThrow({ where: { id, orgId } })
       if (suggestion.state !== 'pending') return { outcome: 'not_pending', suggestion: toSuggestion(suggestion) }
       if (suggestion.kind !== 'knowledge') throw new Error('suggestion kind mismatch')
+      if (automatic && !suggestion.autoPublish) return { outcome: 'switch_off', suggestion: toSuggestion(suggestion) }
+      // An outcome §16.3 gives to an owner takes the row out of the automatic path for good; a review returns it as is.
+      const held = async <
+        O extends 'switch_off' | 'daily_limit' | 'stale_target' | 'target_missing' | 'not_automatic_target'
+      >(
+        outcome: O
+      ) => {
+        const row = automatic
+          ? await tx.organizationSuggestion.update({ where: { id }, data: { autoPublish: false } })
+          : suggestion
+        return { outcome, suggestion: toSuggestion(row) }
+      }
       if (organizationSuggestionSnapshotToken(toSuggestion(suggestion)) !== expectedSnapshotToken) {
         return { outcome: 'metadata_changed', suggestion: toSuggestion(suggestion) }
       }
@@ -634,9 +798,22 @@ export class PgOrganizationKnowledgeRepo implements OrganizationKnowledgeRepo {
       ) {
         return { outcome: 'metadata_changed', suggestion: toSuggestion(suggestion) }
       }
+      if (mode.kind === 'automatic') {
+        if (!switchOn) return held('switch_off')
+        // One agent's automatic acceptances count one at a time, so the limit holds under concurrent syncs.
+        const lockKey = `organization-suggestion-auto-publish:${suggestion.sourceAgentId}`
+        await tx.$queryRaw(
+          Prisma.sql`SELECT pg_advisory_xact_lock(hashtextextended(${lockKey}, 0)) IS NULL AS "locked"`
+        )
+        const published = await tx.organizationSuggestion.count({
+          where: autoPublishedSinceWhere(orgId, suggestion.sourceAgentId, mode.since)
+        })
+        if (published >= mode.max) return held('daily_limit')
+      }
 
       // A suggestion an agent wrote keeps that on the revision it becomes; a Dream's stays `dream`.
       const source = suggestion.source === 'agent' ? ('agent' as const) : ('dream' as const)
+      const reviewedByUserId = mode.kind === 'review' ? (mode.reviewedByUserId ?? null) : null
       let artifactId: string
       let revision: number
       if (suggestion.operation === 'create') {
@@ -644,6 +821,8 @@ export class PgOrganizationKnowledgeRepo implements OrganizationKnowledgeRepo {
           data: {
             orgId: suggestion.orgId,
             title: body.title,
+            // Published without review, it reaches this agent alone until an owner widens it (§16.3).
+            ...(automatic ? { visibility: 'selected' as const, readers: [suggestion.sourceAgentId] } : {}),
             revisions: {
               create: {
                 revision: 1,
@@ -656,7 +835,7 @@ export class PgOrganizationKnowledgeRepo implements OrganizationKnowledgeRepo {
                 sourceDreamId: suggestion.dreamId,
                 sourceCandidateId: suggestion.candidateId,
                 sourceSessionIds: suggestion.sessionIds,
-                reviewedByUserId: reviewedByUserId ?? null
+                reviewedByUserId
               }
             }
           }
@@ -664,21 +843,22 @@ export class PgOrganizationKnowledgeRepo implements OrganizationKnowledgeRepo {
         artifactId = created.id
         revision = 1
       } else {
-        if (!suggestion.targetArtifactId || !suggestion.targetRevision)
-          return { outcome: 'target_missing', suggestion: toSuggestion(suggestion) }
+        if (!suggestion.targetArtifactId || !suggestion.targetRevision) return held('target_missing')
         // A record entry is written directly, never by a dream (§15.2): its id reads as no target.
         const target = await tx.organizationKnowledge.findFirst({
           where: { id: suggestion.targetArtifactId, orgId: suggestion.orgId, archivedAt: null, kind: 'entry' }
         })
-        if (!target) return { outcome: 'target_missing', suggestion: toSuggestion(suggestion) }
-        if (target.currentRevision !== suggestion.targetRevision)
-          return { outcome: 'stale_target', suggestion: toSuggestion(suggestion) }
+        if (!target) return held('target_missing')
+        if (target.currentRevision !== suggestion.targetRevision) return held('stale_target')
+        if (automatic && !(await isOwnAutoPublishedEntry(tx, target, suggestion.sourceAgentId))) {
+          return held('not_automatic_target')
+        }
         revision = target.currentRevision + 1
         const advanced = await tx.organizationKnowledge.updateMany({
           where: { id: target.id, currentRevision: target.currentRevision, archivedAt: null, kind: 'entry' },
           data: { title: body.title, currentRevision: revision }
         })
-        if (advanced.count === 0) return { outcome: 'stale_target', suggestion: toSuggestion(suggestion) }
+        if (advanced.count === 0) return held('stale_target')
         await tx.organizationKnowledgeRevision.create({
           data: {
             knowledgeId: target.id,
@@ -692,7 +872,7 @@ export class PgOrganizationKnowledgeRepo implements OrganizationKnowledgeRepo {
             sourceDreamId: suggestion.dreamId,
             sourceCandidateId: suggestion.candidateId,
             sourceSessionIds: suggestion.sessionIds,
-            reviewedByUserId: reviewedByUserId ?? null
+            reviewedByUserId
           }
         })
         artifactId = target.id
@@ -702,8 +882,10 @@ export class PgOrganizationKnowledgeRepo implements OrganizationKnowledgeRepo {
         where: { id },
         data: {
           state: 'accepted',
-          reviewedByUserId: reviewedByUserId ?? null,
-          reviewedAt: new Date(),
+          reviewedByUserId,
+          reviewedAt: mode.kind === 'automatic' ? mode.now : new Date(),
+          // An owner's own acceptance is a review, so the row no longer reads as published automatically.
+          ...(automatic ? {} : { autoPublish: false }),
           acceptedArtifactId: artifactId,
           acceptedArtifactRevision: revision
         }

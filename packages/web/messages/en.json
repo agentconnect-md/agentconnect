@@ -4078,7 +4078,14 @@
       "knowledge": {
         "handbook": "Handbook",
         "library": "Library",
-        "openKnowledge": "Open Knowledge"
+        "openKnowledge": "Open Knowledge",
+        "autoPublish": "Publish suggestions without review",
+        "on": "On",
+        "off": "Off",
+        "autoPublishConfirmTitle": "Publish {name}'s suggestions without review?",
+        "autoPublishConfirmBody": "Review keeps text a model wrote, from whatever {name} read, from reaching its later sessions as knowledge before anyone has read it. Without it, each suggestion is published at once: {name} alone finds a new entry through its knowledge tool, and every member of the organization can read it in the Library.",
+        "autoPublishConfirm": "Publish without review",
+        "saving": "Saving…"
       },
       "computers": {
         "title": "Computers",
@@ -5242,7 +5249,8 @@
       "close": "Close",
       "cancel": "Cancel",
       "save": "Save",
-      "saving": "Saving…"
+      "saving": "Saving…",
+      "titleAutoPublished": "Which agents read it — {name} keeps it up to date without review for each"
     },
     "handbook": {
       "title": "Handbook",
@@ -5314,7 +5322,9 @@
       "gettingToKnow": "getting to know",
       "conversation": "conversation",
       "person": "own entry"
-    }
+    },
+    "publishedWithoutReview": "Published by {name} without review",
+    "publishedAs": "Published without review as rev {revision}"
   },
   "Usage": {
     "metadata": {

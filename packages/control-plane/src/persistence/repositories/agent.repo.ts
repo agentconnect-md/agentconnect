@@ -57,6 +57,7 @@ import {
   lockHookReviewOrgProducerScope
 } from '../review-projection-lock.js'
 import { lockResourceWriteMemberships } from '../resource-membership-lock.js'
+import { AutoPublishKnowledgeOwnerOnly } from '../../organization-knowledge/auto-publish-switch.js'
 import { enterDecisionBindingFence, validateModelSelection } from '../decision-binding-fence.js'
 import { lockSkillSourceNameScopes } from '../skill-source-lock.js'
 import { tryLockMemoryConnectionScopes } from '../memory-connection-lock.js'
@@ -456,6 +457,7 @@ function toRecord(a: AgentWithUsers): AgentRecord {
     outboundPolicy: a.outboundPolicy as AgentCallPolicy,
     allowedTargetAgentIds: a.allowedTargetAgentIds,
     introduceOnJoin: a.introduceOnJoin,
+    autoPublishKnowledge: a.autoPublishKnowledge,
     newConversationMode: a.newConversationMode ?? null,
     execution: a.execution,
     lastModifiedAt: a.lastModifiedAt,
@@ -579,6 +581,7 @@ export class PgAgentRepo implements AgentRepo {
           capabilities: input.capabilities ?? [],
           // #536 self-introduce-on-join (dedicated column; absent ⇒ DB default false).
           ...(input.introduceOnJoin !== undefined ? { introduceOnJoin: input.introduceOnJoin } : {}),
+          ...(input.autoPublishKnowledge !== undefined ? { autoPublishKnowledge: input.autoPublishKnowledge } : {}),
           ...(input.newConversationMode !== undefined ? { newConversationMode: input.newConversationMode } : {}),
           // The strategy sessions run in (session-executors.md §5); absent ⇒ DB default `host`.
           ...(input.execution !== undefined ? { execution: input.execution } : {}),
@@ -928,6 +931,13 @@ export class PgAgentRepo implements AgentRepo {
         if (permissionMode) overrides = { ...base, permissionMode }
       }
     }
+    // Off→on is an owner's, judged against the row this write replaces so a stale save cannot restore it (§16.2).
+    if (patch.autoPublishKnowledge === true && opts?.mayTurnOnAutoPublishKnowledge !== true) {
+      const [locked] = await tx.$queryRaw<Array<{ autoPublishKnowledge: boolean }>>(
+        Prisma.sql`SELECT "autoPublishKnowledge" FROM "agent" WHERE "id" = ${agentId} FOR UPDATE`
+      )
+      if (locked && !locked.autoPublishKnowledge) throw new AutoPublishKnowledgeOwnerOnly()
+    }
     const a = await tx.agent.update({
       where: { id: agentId },
       data: {
@@ -940,6 +950,7 @@ export class PgAgentRepo implements AgentRepo {
         ...(patch.runtime !== undefined ? { runtime: patch.runtime } : {}),
         ...(patch.capabilities !== undefined ? { capabilities: patch.capabilities } : {}),
         ...(patch.introduceOnJoin !== undefined ? { introduceOnJoin: patch.introduceOnJoin } : {}),
+        ...(patch.autoPublishKnowledge !== undefined ? { autoPublishKnowledge: patch.autoPublishKnowledge } : {}),
         ...(patch.newConversationMode !== undefined ? { newConversationMode: patch.newConversationMode } : {}),
         ...(patch.execution !== undefined ? { execution: patch.execution } : {}),
         ...(patch.gitAccess !== undefined ? { gitAccess: patch.gitAccess } : {}),
@@ -965,6 +976,13 @@ export class PgAgentRepo implements AgentRepo {
       },
       include: withUsers
     })
+    // Turning the switch off gives every suggestion still waiting to be published to an owner, for good (§16.3).
+    if (patch.autoPublishKnowledge === false) {
+      await tx.organizationSuggestion.updateMany({
+        where: { orgId, sourceAgentId: agentId, state: 'pending', autoPublish: true },
+        data: { autoPublish: false }
+      })
+    }
     // Enroll into any `all`-audience entry added since this agent last changed,
     // then validate the COMPLETE resolved configuration under the locks held
     // above. This is also where an agent-local secret that would sit beneath an

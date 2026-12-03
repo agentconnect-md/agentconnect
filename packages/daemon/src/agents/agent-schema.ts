@@ -238,6 +238,8 @@ export const AgentSchema = z.object({
   // off — the daemon seeds each integration's channel baseline silently, so only
   // channels joined AFTER the baseline (never a restart/re-list) trigger an intro.
   introduceOnJoin: z.boolean().default(false),
+  // An owner lets its knowledge suggestions be published without review (organization-knowledge.md §16.2); read only to tell the agent so.
+  autoPublishKnowledge: z.boolean().default(false),
   // The strategy this agent's sessions run in (session-executors.md §5); absent ⇒ `host`, the direct child.
   execution: z
     .string()

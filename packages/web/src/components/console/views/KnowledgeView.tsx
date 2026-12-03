@@ -16,7 +16,7 @@ import {
 } from '@/lib/api'
 import { consoleKeys } from '@/lib/swr-keys'
 import { useOrgs } from '@/lib/org-context'
-import { KnowledgeEditor, TagChips } from '@/components/console/knowledge'
+import { KnowledgeEditor, TagChips, useProvenanceLabel } from '@/components/console/knowledge'
 import {
   HANDBOOK_ICONS,
   RECORD_KINDS,
@@ -83,6 +83,7 @@ function ErrorNote({ message, card = false }: { message: string; card?: boolean 
 function KnowledgeRow({ record }: { record: OrganizationKnowledgeDto }) {
   const t = useTranslations('Knowledge')
   const { orgPath } = useOrgs()
+  const provenance = useProvenanceLabel()
   const revision = t('revision', { value: record.currentRevision })
   return (
     <Link
@@ -103,6 +104,12 @@ function KnowledgeRow({ record }: { record: OrganizationKnowledgeDto }) {
         {record.summary && (
           <div className="mt-[2px] truncate font-sans text-[11.5px] font-normal leading-normal text-(--text-tertiary)">
             {record.summary}
+          </div>
+        )}
+        {record.autoPublished && (
+          <div className="mt-[2px] flex min-w-0 items-center gap-[5px] font-sans text-[11.5px] font-normal leading-normal text-(--text-secondary)">
+            <Icon name="bot" size={12} color="var(--text-tertiary)" className="flex-none" />
+            <span className="truncate">{provenance(record)}</span>
           </div>
         )}
         <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 desktop:hidden">

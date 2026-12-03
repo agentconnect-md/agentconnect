@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto'
+import { organizationSuggestionCanonical, type OrganizationSuggestionContentBody } from '@agentconnect.md/protocol'
 import type { OrganizationSuggestionRecord } from '../persistence/ports.js'
 
 /** Stable token for every review-relevant field in an inspected suggestion.
@@ -42,4 +43,22 @@ export function organizationSuggestionSnapshotToken(
     sessionIds: suggestion.sessionIds
   })
   return `sha256:${createHash('sha256').update(canonical).digest('hex')}`
+}
+
+/** Whether a body read from the source daemon is the one the row indexed: identity, digest, size and display metadata (§7.3 step 3). */
+export function suggestionContentMatches(
+  suggestion: OrganizationSuggestionRecord,
+  digest: string,
+  body: OrganizationSuggestionContentBody
+): boolean {
+  if (digest !== suggestion.digest || body.kind !== suggestion.kind) return false
+  const canonical = organizationSuggestionCanonical(body)
+  if (Buffer.byteLength(canonical) !== suggestion.contentBytes) return false
+  if (body.kind === 'knowledge') {
+    return (
+      (body.summary ?? null) === suggestion.summary &&
+      JSON.stringify(body.tags ?? []) === JSON.stringify(suggestion.tags)
+    )
+  }
+  return true
 }

@@ -54,6 +54,7 @@ import { EpochService } from '../../src/orchestrator/epoch.js'
 import { Placement } from '../../src/orchestrator/placement.js'
 import { PlacementResolver } from '../../src/orchestrator/placementResolver.js'
 import { ControlSender } from '../../src/orchestrator/outbound.js'
+import { KnowledgeAutoPublisher } from '../../src/organization-knowledge/auto-publish.js'
 import { AgentSpecAssembler } from '../../src/orchestrator/agentSpecAssembler.js'
 import { ApiKeyCodec } from '../../src/registry/apiKey.js'
 import { DaemonAuthService } from '../../src/registry/authService.js'
@@ -439,6 +440,12 @@ export function buildWsHarness(prisma: PrismaClient, opts: HarnessOpts = {}): Ws
     hook: repos.hook,
     externalMemoryConnection: repos.externalMemoryConnection,
     organizationKnowledge: repos.organizationKnowledge,
+    knowledgeAutoPublish: new KnowledgeAutoPublisher({
+      repo: repos.organizationKnowledge,
+      control: sender,
+      clock,
+      log: { warn: () => undefined }
+    }),
     organizationRecord: repos.organizationRecord,
     agentSkillSourceStatus: new PgAgentSkillSourceStatusRepo(prisma),
     relayRoster: async () => relays,

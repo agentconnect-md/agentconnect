@@ -3,9 +3,7 @@ import { z } from 'zod'
 import {
   ORGANIZATION_KNOWLEDGE_FEATURE,
   ORGANIZATION_SUGGESTION_REVIEW_FEATURE,
-  KNOWLEDGE_SUGGEST_FEATURE,
-  organizationSuggestionCanonical,
-  type OrganizationSuggestionContentBody
+  KNOWLEDGE_SUGGEST_FEATURE
 } from '@agentconnect.md/protocol'
 import type { ZodTypeProvider } from '../plugins/zod.js'
 import { Tag } from '../plugins/openapi.js'
@@ -16,7 +14,10 @@ import { NoConnection } from '../../orchestrator/outbound.js'
 import { ProtocolError } from '../../domain/errors.js'
 import { ConnectionClosed } from '../../ws/registry.js'
 import { packageSkillBundle, SkillBundleValidationError } from '../../organization-knowledge/skill-bundle.js'
-import { organizationSuggestionSnapshotToken } from '../../organization-knowledge/suggestion-snapshot.js'
+import {
+  organizationSuggestionSnapshotToken,
+  suggestionContentMatches
+} from '../../organization-knowledge/suggestion-snapshot.js'
 import { OptedOutError } from '../../persistence/repositories/organization-record.repo.js'
 import {
   changedPeopleKeys,
@@ -69,6 +70,7 @@ export function knowledgeDto(row: OrganizationKnowledgeRecord, canManage: boolea
     sourceSessionIds: row.sourceSessionIds,
     createdByUserId: row.createdByUserId,
     reviewedByUserId: row.reviewedByUserId,
+    autoPublished: row.autoPublished === true,
     kind: row.kind,
     visibility: row.visibility,
     readers: row.readers,
@@ -107,6 +109,7 @@ function suggestionDto(row: OrganizationSuggestionRecord, sourceAgentName: strin
     dreamId: row.dreamId,
     candidateId: row.candidateId,
     source: row.source,
+    autoPublish: row.autoPublish,
     kind: row.kind,
     operation: row.operation,
     targetArtifactId: row.targetArtifactId,
@@ -143,6 +146,7 @@ function knowledgeRevisionDto(row: OrganizationKnowledgeRevisionRecord) {
     sourceSessionIds: row.sourceSessionIds,
     createdByUserId: row.createdByUserId,
     reviewedByUserId: row.reviewedByUserId,
+    autoPublished: row.autoPublished === true,
     createdAt: row.createdAt.toISOString()
   }
 }
@@ -207,23 +211,6 @@ async function suggestionReviewAvailable(
 
 function suggestionReadUnavailable(err: unknown): boolean {
   return err instanceof NoConnection || err instanceof ConnectionClosed || err instanceof ProtocolError
-}
-
-function suggestionContentMatches(
-  suggestion: OrganizationSuggestionRecord,
-  digest: string,
-  body: OrganizationSuggestionContentBody
-): boolean {
-  if (digest !== suggestion.digest || body.kind !== suggestion.kind) return false
-  const canonical = organizationSuggestionCanonical(body)
-  if (Buffer.byteLength(canonical) !== suggestion.contentBytes) return false
-  if (body.kind === 'knowledge') {
-    return (
-      (body.summary ?? null) === suggestion.summary &&
-      JSON.stringify(body.tags ?? []) === JSON.stringify(suggestion.tags)
-    )
-  }
-  return true
 }
 
 export function organizationKnowledgeRoutes(deps: HttpDeps) {

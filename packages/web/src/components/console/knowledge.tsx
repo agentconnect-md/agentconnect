@@ -51,15 +51,20 @@ export interface KnowledgeProvenance {
   sourceAgentId: string | null
   createdByUserId: string | null
   reviewedByUserId: string | null
+  autoPublished?: boolean
 }
 
-/** "Published by Ada" for a manual revision, "Proposed by dreamer · reviewed by Ada" for a Dream one, "Written by Atlas" for the record. */
+/** "Published by Ada" for a manual revision, "Proposed by dreamer · reviewed by Ada" for a Dream one, "Written by Atlas" for the record, "Published by Atlas without review" for §16.3's. */
 export function useProvenanceLabel(): (value: KnowledgeProvenance) => string {
   const t = useTranslations('Knowledge')
   const { agents } = useConsoleData()
   const { me } = useProfile()
   return (value) => {
     if (value.source === 'migration') return t('movedFromMemory')
+    if (value.autoPublished) {
+      const writer = agents.find((candidate) => candidate.id === value.sourceAgentId)
+      return t('publishedWithoutReview', { name: writer ? agentLabel(writer) : t('removedAgent') })
+    }
     if (value.source === 'agent') {
       const writer = agents.find((candidate) => candidate.id === value.sourceAgentId)
       const name = writer ? agentLabel(writer) : t('removedAgent')

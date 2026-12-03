@@ -248,6 +248,36 @@ describe('knowledge entry page', () => {
     expect(bodies).toEqual([{ archived: true }, { archived: false }])
   })
 
+  it('shows a revision published without review with its agent, and says so where an owner widens the entry (§16.4)', async () => {
+    const automatic = {
+      ...ENTRY,
+      currentRevision: 1,
+      source: 'agent' as const,
+      sourceAgentId: 'agent-1',
+      sourceDreamId: 'session-1',
+      createdByUserId: null,
+      autoPublished: true,
+      visibility: 'selected' as const,
+      readers: ['agent-1']
+    }
+    const [, first] = revisionRows(2)
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) =>
+        String(input).endsWith('/revisions')
+          ? json([{ ...first!, source: 'agent', reviewedByUserId: null, autoPublished: true }])
+          : json(automatic)
+      )
+    )
+    await render()
+    await settleUntil(() => host.textContent?.includes('Published by dreamer without review') === true)
+    expect(host.textContent).not.toContain('reviewed by')
+
+    await act(async () => button('Change').click())
+    const dialog = host.querySelector('[role="dialog"]')
+    expect(dialog?.textContent).toContain('dreamer keeps it up to date without review for each')
+  })
+
   it('offers no management actions to a member who cannot manage knowledge', async () => {
     mocks.role = 'collaborator'
     vi.stubGlobal(

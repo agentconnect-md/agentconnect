@@ -116,6 +116,7 @@ import { GithubRepoIdentityService } from './github/repo-identity.js'
 import { GithubUserAuthzService } from './github/user-authz.js'
 import { RepositoryGrantReattestor, strictRepoAccessLookups } from './github/repository-grant-reattestor.js'
 import { type Clock, systemClock } from './domain/clock.js'
+import { KnowledgeAutoPublisher } from './organization-knowledge/auto-publish.js'
 import { K8sHttp } from '@agentconnect.md/k8s-client'
 import { PgDaemonAdmissionRepo } from './persistence/repositories/daemon-admission.repo.js'
 import { ClusterDaemonIdentityService, ClusterWorkloadIdentityService, loadClusterAccess } from './cluster/index.js'
@@ -4007,6 +4008,12 @@ export function buildContainer(
     hook: repos.hook,
     agent: repos.agent,
     organizationKnowledge: repos.organizationKnowledge,
+    knowledgeAutoPublish: new KnowledgeAutoPublisher({
+      repo: repos.organizationKnowledge,
+      control: sender,
+      clock,
+      log: { warn: (obj, message) => http.log.warn(obj, message) }
+    }),
     organizationRecord: repos.organizationRecord,
     externalMemoryConnection: repos.externalMemoryConnection,
     agentMemoryStore,

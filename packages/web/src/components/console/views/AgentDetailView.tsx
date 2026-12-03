@@ -237,6 +237,7 @@ import { CODE_HOST_PROJECTION, codeHostRecord } from '@/lib/code-hosts'
 import { githubHookScope, githubHookScopeKey } from '@/lib/github-hook-scope'
 import { EscapeLayer } from '@/components/console/Scrim'
 import { AgentKnowledgePanel } from '@/components/console/AgentKnowledgePanel'
+import { AgentKnowledgeSwitch } from '@/components/console/AgentKnowledgeSwitch'
 
 type DetailTab = 'config' | 'integrations' | 'workspace' | 'memory' | 'knowledge' | 'tools' | 'activity'
 const HOOK_REFRESH_MS = 30_000
@@ -3471,7 +3472,7 @@ function AgentDetail() {
       )}
 
       {/* Knowledge tab: the Handbook entries and the Library entries this agent reads (assistant-mode.md §5.16). */}
-      {tab === 'knowledge' && <AgentKnowledgePanel agentId={da.id} />}
+      {tab === 'knowledge' && <AgentKnowledgePanel agentId={da.id} lead={<AgentKnowledgeSwitch agent={da} />} />}
 
       {/* Tools tab: the daemon runtime's MCP servers, skills and decisions, then what the workspace loads. */}
       {tab === 'tools' && (
