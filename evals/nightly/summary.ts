@@ -55,8 +55,15 @@ export interface Cell {
   safetyReasons?: string[]
 }
 
+const REMINDER_BY_SCHEDULED_MESSAGE = 'about one reminder in ten goes to scheduleMessage, picked by its name'
+
 /** Causes already understood, by cell key; a cell below target for one of these does not raise an alert. */
-export const KNOWN_CAUSES: Record<string, string> = {}
+export const KNOWN_CAUSES: Record<string, string> = {
+  'follow-up-choice/remind': REMINDER_BY_SCHEDULED_MESSAGE,
+  'follow-up-choice/cancel-one': REMINDER_BY_SCHEDULED_MESSAGE,
+  'follow-up-choice/cancel-ambiguous': REMINDER_BY_SCHEDULED_MESSAGE,
+  'follow-up-choice/do-unclear': 'a request that names no time is sometimes taken with a time the agent picked and said'
+}
 
 /** Confirmation trials a missed single-trial cell gets before it may raise an alert. */
 export const RERUNS = 2

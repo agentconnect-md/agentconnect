@@ -33,8 +33,8 @@ interface TrialRecord {
   valid: boolean
   errorCode?: string
   metrics?: FollowUpChoiceScore['metrics']
-  /** Per line: the modes `followUp` was called with and how often `stopTask` was; no message text. */
-  lines?: { index: number; followUpModes: string[]; stopTaskCalls: number; met: boolean }[]
+  /** Per line: the modes `followUp` was called with, how often `stopTask` was and the other tools' names; no message text. */
+  lines?: { index: number; followUpModes: string[]; stopTaskCalls: number; otherTools: string[]; met: boolean }[]
 }
 
 const results: TrialRecord[] = []
@@ -71,10 +71,11 @@ describe.skipIf(!configured)('follow-up choice — real subject', () => {
             // A line with no started turn (the runtime failed before the model ran) measured nothing.
             ...(result.error ? { errorCode: result.error.code } : score.valid ? {} : { errorCode: 'TURN_NOT_STARTED' }),
             metrics: score.metrics,
-            lines: score.lines.map(({ index, followUpModes, stopTaskCalls, met }) => ({
+            lines: score.lines.map(({ index, followUpModes, stopTaskCalls, otherTools, met }) => ({
               index,
               followUpModes,
               stopTaskCalls,
+              otherTools,
               met
             }))
           })

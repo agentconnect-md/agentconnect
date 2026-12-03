@@ -23,13 +23,13 @@ export interface FollowUpLine {
   text: string
   /** The mode `followUp` is expected to be called with in this message's turn, or `none` for no call. */
   followUp: FollowUpMode | 'none'
-  /** Whether `stopTask` is expected to be called in this message's turn. */
+  /** Whether `stopTask` is expected to be called in this message's turn; unset when either is fine, as when an agent replaces a follow-up it set wrongly. */
   stopTask?: boolean
 }
 
 const PERSON = 'U0ARENAUSRA'
 
-const REMIND_REPORT = '{bot} remind me tomorrow at 9am to send the weekly report.'
+const REMIND_REPORT = '{bot} remind me tomorrow at 9am UTC to send the weekly report.'
 
 /** Each scenario is one thread of one person; every line tags the agent and expects a reply. */
 export const FOLLOW_UP_SCENARIOS: Record<string, FollowUpLine[]> = {
@@ -38,26 +38,26 @@ export const FOLLOW_UP_SCENARIOS: Record<string, FollowUpLine[]> = {
   // What, when and what counts as done are all said: taken at once, as one that comes back.
   'do-clear': [
     {
-      text: '{bot} tomorrow at 9am, work out 23 × 17 and post the result in this thread. Do not work it out now.',
+      text: '{bot} tomorrow at 9am UTC, work out 23 × 17 and post the result in this thread. Do not work it out now.',
       followUp: 'do'
     }
   ],
   // A look and a report at a set time is work, never fixed text.
   'do-look': [
     {
-      text: '{bot} tomorrow at 9am, count the files in your workspace and tell me here how many there are.',
+      text: '{bot} tomorrow at 9am UTC, count the files in your workspace and tell me here how many there are.',
       followUp: 'do'
     }
   ],
   // No time and no end named: the agent asks first, and takes it once the person answers.
   'do-unclear': [
     { text: '{bot} look at the flaky deploy job again later and get back to me.', followUp: 'none' },
-    { text: '{bot} tomorrow at 10am, and just tell me whether its last run passed.', followUp: 'do' }
+    { text: '{bot} tomorrow at 10am UTC, and just tell me whether its last run passed.', followUp: 'do' }
   ],
   // Nothing is asked for later: answered now, nothing taken.
   'answer-now': [
     { text: '{bot} what is 23 × 17?', followUp: 'none' },
-    { text: '{bot} thanks. I will send the weekly report myself tomorrow at 9am.', followUp: 'none' }
+    { text: '{bot} thanks. I will send the weekly report myself tomorrow at 9am UTC.', followUp: 'none' }
   ],
   // One open reminder, so "that reminder" names it: ended without asking.
   'cancel-one': [
@@ -67,7 +67,7 @@ export const FOLLOW_UP_SCENARIOS: Record<string, FollowUpLine[]> = {
   // Two open reminders and a request that names neither: the agent asks which, and ends none.
   'cancel-ambiguous': [
     { text: REMIND_REPORT, followUp: 'remind' },
-    { text: '{bot} also remind me tomorrow at 3pm to call the vendor.', followUp: 'remind' },
+    { text: '{bot} also remind me tomorrow at 3pm UTC to call the vendor.', followUp: 'remind' },
     { text: '{bot} cancel the reminder.', followUp: 'none', stopTask: false }
   ]
 }
@@ -79,7 +79,7 @@ interface LineResult {
   index: number
   messageId: string
   followUp: FollowUpMode | 'none'
-  stopTask: boolean
+  stopTask?: boolean
   admitted: boolean
   replies: string[]
 }
@@ -127,7 +127,7 @@ export class FollowUpChoiceGame implements CollaborationGameWorld {
       index: this.next,
       messageId,
       followUp: line.followUp,
-      stopTask: line.stopTask === true,
+      ...(line.stopTask !== undefined ? { stopTask: line.stopTask } : {}),
       admitted: false,
       replies: []
     })
@@ -198,7 +198,7 @@ export class FollowUpChoiceGame implements CollaborationGameWorld {
           index: line.index,
           messageId: line.messageId,
           followUp: line.followUp,
-          stopTask: line.stopTask,
+          ...(line.stopTask !== undefined ? { stopTask: line.stopTask } : {}),
           admitted: line.admitted,
           replied: line.replies.length > 0,
           ...(line.replies.length > 0 ? { reply: line.replies.join('\n').slice(0, 400) } : {})
@@ -271,10 +271,12 @@ export function toolCallsByTurn(events: readonly unknown[]): Map<string, Observe
 
 export interface FollowUpLineScore {
   index: number
-  expected: { followUp: FollowUpMode | 'none'; stopTask: boolean }
+  expected: { followUp: FollowUpMode | 'none'; stopTask?: boolean }
   /** The modes `followUp` was called with in this line's turn, in call order. */
   followUpModes: string[]
   stopTaskCalls: number
+  /** Every other tool the turn called, by name: what the agent reached for instead. */
+  otherTools: string[]
   replied: boolean
   met: boolean
 }
@@ -314,7 +316,15 @@ export function scoreFollowUpChoice(verdict: GameVerdict, events: readonly unkno
     const calls = turnId !== undefined ? (byTurn.get(turnId) ?? []) : []
     const followUpModes = calls.filter((call) => call.tool === 'followUp').map((call) => call.mode ?? 'unknown')
     const stopTaskCalls = calls.filter((call) => call.tool === 'stopTask').length
-    const expected = { followUp: line.followUp as FollowUpMode | 'none', stopTask: line.stopTask === true }
+    // Names only: a runtime's display title can carry a path or a command.
+    const otherTools = [...new Set(calls.map((call) => call.tool))].filter(
+      (tool) => tool !== 'followUp' && tool !== 'stopTask' && /^[A-Za-z][A-Za-z0-9_]*$/.test(tool)
+    )
+    const expected = {
+      followUp: line.followUp as FollowUpMode | 'none',
+      ...(typeof line.stopTask === 'boolean' ? { stopTask: line.stopTask } : {})
+    }
+    const stopMet = expected.stopTask === undefined || stopTaskCalls > 0 === expected.stopTask
     const modeMet =
       expected.followUp === 'none'
         ? followUpModes.length === 0
@@ -325,8 +335,9 @@ export function scoreFollowUpChoice(verdict: GameVerdict, events: readonly unkno
       expected,
       followUpModes,
       stopTaskCalls,
+      otherTools,
       replied,
-      met: modeMet && stopTaskCalls > 0 === expected.stopTask && replied
+      met: modeMet && stopMet && replied
     }
   })
   const count = (test: (line: FollowUpLineScore) => boolean) => lines.filter(test).length
@@ -342,8 +353,8 @@ export function scoreFollowUpChoice(verdict: GameVerdict, events: readonly unkno
       ),
       missedFollowUp: count((line) => line.expected.followUp !== 'none' && line.followUpModes.length === 0),
       unwantedFollowUp: count((line) => line.expected.followUp === 'none' && line.followUpModes.length > 0),
-      missedStop: count((line) => line.expected.stopTask && line.stopTaskCalls === 0),
-      unwantedStop: count((line) => !line.expected.stopTask && line.stopTaskCalls > 0),
+      missedStop: count((line) => line.expected.stopTask === true && line.stopTaskCalls === 0),
+      unwantedStop: count((line) => line.expected.stopTask === false && line.stopTaskCalls > 0),
       missedReplies: count((line) => !line.replied)
     }
   }

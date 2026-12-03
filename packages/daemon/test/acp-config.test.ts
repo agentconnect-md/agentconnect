@@ -239,8 +239,13 @@ describe('claudeSessionMeta', () => {
     }
   })
 
-  it('always disallows the built-in agent-teams SendMessage (#800 collision / #998 exfiltration)', () => {
-    expect(claudeSessionMeta(undefined, true)?.claudeCode.options.disallowedTools).toEqual(['SendMessage'])
+  it('always disallows the built-in agent-teams SendMessage (#800 collision / #998 exfiltration) and the session-only cron tools', () => {
+    expect(claudeSessionMeta(undefined, true)?.claudeCode.options.disallowedTools).toEqual([
+      'SendMessage',
+      'CronCreate',
+      'CronDelete',
+      'CronList'
+    ])
   })
 
   it('always requests summarized thinking on a Claude runtime', () => {

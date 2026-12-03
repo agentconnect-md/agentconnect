@@ -508,8 +508,13 @@ describe('AcpHost.usesMetaSystemPrompt (system-prompt routing per runtime)', () 
 })
 
 describe('claudeSessionMeta (system prompt + memory index over _meta)', () => {
-  it('suppresses only the built-in SendMessage on an ordinary session', () => {
-    expect(claudeSessionMeta(undefined, true)?.claudeCode.options.disallowedTools).toEqual(['SendMessage'])
+  it('suppresses the built-in SendMessage and cron tools on an ordinary session', () => {
+    expect(claudeSessionMeta(undefined, true)?.claudeCode.options.disallowedTools).toEqual([
+      'SendMessage',
+      'CronCreate',
+      'CronDelete',
+      'CronList'
+    ])
   })
 
   it('also suppresses the approval-gated plan exits on a headless pass', () => {
@@ -520,7 +525,14 @@ describe('claudeSessionMeta (system prompt + memory index over _meta)', () => {
       'ExitPlanMode',
       'AskUserQuestion'
     ])
-    expect(meta?.claudeCode.options.disallowedTools).toEqual(['SendMessage', 'ExitPlanMode', 'AskUserQuestion'])
+    expect(meta?.claudeCode.options.disallowedTools).toEqual([
+      'SendMessage',
+      'CronCreate',
+      'CronDelete',
+      'CronList',
+      'ExitPlanMode',
+      'AskUserQuestion'
+    ])
   })
 
   it('returns undefined for a non-Claude runtime', () => {
