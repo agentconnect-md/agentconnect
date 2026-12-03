@@ -238,6 +238,7 @@ export class AhpApplication {
     authorize(hooks)
     if (!steering && !hooks.canStart(action.turnId)) refuse('The session already has an active turn')
     const turnContext = hooks.context(action.turnId)
+    turnContext.callerRole = scope.callerRole
     if (context.runtimeConfig) turnContext.runtime = context.runtimeConfig
     if (context.worktree !== undefined) turnContext.worktree = context.worktree
     let resolve!: () => void, reject!: (error: unknown) => void

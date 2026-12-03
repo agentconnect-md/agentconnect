@@ -703,15 +703,32 @@ sends one only to such a CP; a CP refuses one from a daemon that did not adverti
 
 ### 4.13 Exception: an agent's own scheduled tasks
 
-Scheduled tasks are the one change an agent makes itself, with no request and no person's approval. The
-daemon offers every session (except a follow-up's check, research and a getting-to-know task) three tools
-toward a CP that advertises `agent-cron-tools-v1`: `listSchedules`, `saveSchedule` and `deleteSchedule`.
+Scheduled tasks are the one change an agent makes itself, with no request and no editor's approval: changing
+them from chat is a settings change under "What people can do in chat" (product-conventions.md). The daemon
+offers `listSchedules` to every session (except a follow-up's check, research and a getting-to-know task)
+toward a CP that advertises `agent-cron-tools-v1`, and `saveSchedule` and `deleteSchedule` beside it only
+where the agent's level is "Talk, approve and change settings", toward a CP that also advertises
+`agent-cron-tools-v2`; below that level the agent tells people to change them in the console's Schedules.
 They ride one D→C request, `cron/self` (`op: list | save | delete`), which the CP takes only from a daemon
 that serves the named agent (`orchestrator/agentCrons.ts`).
 
 - **Scope.** The agent sees, changes and deletes every cron bound to it, including ones a person created in
   the console. It cannot touch another agent's cron or bind one to another agent, and a target must be a
   channel of one of its own integrations. There is no cap and no minimum interval beyond what a console cron has.
+- **Who may change them.** Each save or delete is judged by every person whose own message the calling turn
+  answers, the way a model, effort, permission-mode or fast-mode change from chat is (`settingsChangeVerdict`,
+  `agents/schedule-changes.ts`): in a conversation open to settings changes, on a platform whose permissions
+  are synced only a linked Agent editor, on one without that sync anyone who can talk to the agent there, and
+  in webchat the agent's editors and the conversation's owner, a console message with no verified role
+  counting as a participant's. A turn no person is behind changes no schedule: a schedule's own run, a hook,
+  another agent's message, a task's report round, an approved proposal's run or a follow-up's return. This
+  is a change in behaviour: before, any session could save or delete. A refusal says who may change
+  scheduled tasks, that the console's Schedules can, and how someone linked to no console account links one.
+  The people the CP can identify (a linked member on a synced platform, a console user in webchat) ride the
+  request as `editedBy`, and the CP changes or deletes an existing cron only if each of them may edit it in
+  the console (`canEdit`), so a Selected schedule changes only for the people it is shared with and the
+  organization's owners, never for a viewer; a new cron needs only the level. The CP refuses any save or
+  delete below that level itself, whichever daemon sends it.
 - **Where it posts.** A new task in a chat conversation posts each run into that conversation unless the agent
   says `postHere: false`; elsewhere it is headless. An edit keeps the cron's target unless told otherwise.
 - **One-shot tasks.** `runAt` (an ISO-8601 instant with an offset, at least a minute ahead) is stored as the
@@ -724,8 +741,8 @@ that serves the named agent (`orchestrator/agentCrons.ts`).
 - **Whose edit it is.** A save is an edit by the one person the calling turn reads as (assistant-mode.md
   §5.5): the daemon names that person on a `cron/self` save as `asker`, and the CP resolves them to a
   console user of the agent's organization the way `agent/read-access` does and stamps them as the cron's
-  last editor, so its runs read as them, whoever set the cron before. A turn with several people or none
-  behind it, or a person the CP resolves to no console user (an unlinked or outside sender), names no one:
+  last editor, so its runs read as them, whoever set the cron before. A turn with several people behind it,
+  or a person the CP resolves to no console user (an unlinked or outside sender), names no one:
   the cron records that it reads as no person (`readsAsNoPerson`) and its runs read as no one, never falling
   back to its creator, until a person saves it or changes its sharing in the console. A save is refused
   when the CP cannot resolve the `asker` for a moment, or resolves a suspended member. A Control Plane that

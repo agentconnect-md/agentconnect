@@ -7,6 +7,7 @@
  */
 import { randomUUID } from 'node:crypto'
 import type {
+  ChatCallerRole,
   RdChatEvent,
   RdWebchatPost,
   WebchatAck,
@@ -68,6 +69,7 @@ export function webchatAuthorOf(op: {
   userPicture?: string
   userIdentities?: string[]
   timeZone?: string
+  callerRole?: ChatCallerRole
 }): WebchatAuthor {
   const name = op.user ?? 'webchat'
   const timeZone = knownTimeZone(op.timeZone)
@@ -76,7 +78,8 @@ export function webchatAuthorOf(op: {
     name,
     ...(op.userPicture ? { pictureUrl: op.userPicture } : {}),
     ...(op.userIdentities?.length ? { identities: op.userIdentities } : {}),
-    ...(timeZone ? { timeZone } : {})
+    ...(timeZone ? { timeZone } : {}),
+    ...(op.callerRole ? { callerRole: op.callerRole } : {})
   }
 }
 
@@ -260,6 +263,7 @@ export class WebchatTransport {
     stream.postSink = (p) => this.host.sendWebchatPost(p)
     if (result.turn.answersIn !== undefined) stream.thread = result.turn.answersIn
     if (apiProtocol !== undefined) stream.apiProtocol = apiProtocol
+    if (author.callerRole) stream.callerRole = author.callerRole
     const recorded = this.application.recordAdmission(result.turn, request)
     if (recorded) await recorded
     if (steer) {
@@ -369,6 +373,7 @@ export class WebchatTransport {
     if (this.webchatStreams.has(this.webchatStreamKey(turnId, agentId)))
       return { accepted: false, turnId, reason: 'busy' }
     const stream = this.createWebchatTurnStream(agentId, chatId, turnId, sink)
+    if (author.callerRole) stream.callerRole = author.callerRole
     const verdict = await this.continuation.dispatch(prepared.turn, stream, () =>
       this.removeWebchatStream(this.webchatStreamKey(turnId, agentId), stream)
     )

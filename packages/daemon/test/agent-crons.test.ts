@@ -26,7 +26,8 @@ function harness(result: AgentCronResult = { status: 'ok' }) {
   const deps = {
     gatewayFor: () => undefined,
     agentCrons: {
-      offered: (ctx: SessionContext) => ctx.thread !== 'off',
+      offered: (ctx: SessionContext, change: boolean) =>
+        ctx.thread !== 'off' && !(change && ctx.thread === 'list-only'),
       call: async (_ctx: SessionContext, req: AgentCronReq) => {
         sent.push(req)
         return result
@@ -38,14 +39,26 @@ function harness(result: AgentCronResult = { status: 'ok' }) {
 
 describe('the agent cron tools', () => {
   it('are offered toward a CP that serves them, never in a check or a getting-to-know task', () => {
-    expect(agentCronToolsFor(true, { thread: '1.1' }).map((t) => t.name)).toEqual([
+    const all = { list: true, change: true }
+    expect(agentCronToolsFor(all, { thread: '1.1' }).map((t) => t.name)).toEqual([
       'listSchedules',
       'saveSchedule',
       'deleteSchedule'
     ])
-    expect(agentCronToolsFor(false, { thread: '1.1' })).toEqual([])
-    expect(agentCronToolsFor(true, { thread: checkCoordinate('d-1') })).toEqual([])
-    expect(agentCronToolsFor(true, { thread: gettingToKnowCoordinate('d-2') })).toEqual([])
+    expect(agentCronToolsFor({ list: false, change: true }, { thread: '1.1' })).toEqual([])
+    expect(agentCronToolsFor(all, { thread: checkCoordinate('d-1') })).toEqual([])
+    expect(agentCronToolsFor(all, { thread: gettingToKnowCoordinate('d-2') })).toEqual([])
+  })
+
+  it('offers only listSchedules where people may not change settings from chat, and says where they change them', () => {
+    const tools = agentCronToolsFor({ list: true, change: false }, { thread: '1.1' })
+    expect(tools.map((t) => t.name)).toEqual(['listSchedules'])
+    expect(tools[0]!.description).toContain('change them in the console under Schedules')
+  })
+
+  it('keeps each description compact', () => {
+    for (const tool of agentCronToolsFor({ list: true, change: true }, { thread: '1.1' }))
+      expect(tool.description.length).toBeLessThanOrEqual(900)
   })
 
   it('creates a recurring task that posts into this conversation by default', async () => {
@@ -133,6 +146,8 @@ describe('the agent cron tools', () => {
     await expect(executeTool({ ...slack, thread: 'off' } as SessionContext, 'listSchedules', {}, deps)).rejects.toThrow(
       /not available/
     )
+    const listOnly = { ...slack, thread: 'list-only' } as SessionContext
+    await expect(executeTool(listOnly, 'deleteSchedule', { cronId: CRON }, deps)).rejects.toThrow(/not available/)
   })
 
   it('lists and deletes by the agent of the session', async () => {

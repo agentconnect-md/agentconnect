@@ -52,6 +52,7 @@ import { MAX_QUEUED_PER_SESSION } from '../daemon/constants.js'
 import {
   CHAT_LINK_HINT,
   chatSettingsAllowed,
+  settingsChangeVerdict,
   settingsRefusalText,
   type ChatActorVerdict,
   type ChatSurface
@@ -190,7 +191,7 @@ function keepsCoordinatorQueue(thread: string): { preserveQueued?: true } {
 }
 
 /** The human behind a chat command, in the shape a click reports: with the cross-app id a synced platform matches by. */
-export function senderActor(msg: NormalizedMessage): InteractionActor {
+export function senderActor(msg: Pick<NormalizedMessage, 'sender'>): InteractionActor {
   const name = msg.sender.name?.trim()
   const memberId = msg.sender.memberId
   return {
@@ -734,12 +735,11 @@ export class CommandHandlers {
     const entry = this.registry[command.kind]
     // The Agent-level chat-changes guard, applied for every runtime-setting command before its handler runs; a closed conversation takes none.
     if (entry.runtimeChange) {
-      const verdict =
-        chatSettingsAllowed(this.host.agents().get(target.agentId)) &&
-        this.host.chatSurface(target.agentId, target.integrationId, msg.channel, msg.externallyShared === true) ===
-          'open'
-          ? await this.host.chatActor(target.agentId, target.integrationId, senderActor(msg))
-          : undefined
+      const verdict = await settingsChangeVerdict(
+        this.host.agents().get(target.agentId),
+        this.host.chatSurface(target.agentId, target.integrationId, msg.channel, msg.externallyShared === true),
+        async () => await this.host.chatActor(target.agentId, target.integrationId, senderActor(msg))
+      )
       if (verdict !== 'allowed') {
         const refused = 'Runtime settings can only be changed by an Agent editor from the Agent page.'
         reply(verdict === 'unlinked' ? `${refused}\n${CHAT_LINK_HINT}` : refused)

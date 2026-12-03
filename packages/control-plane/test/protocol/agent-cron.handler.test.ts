@@ -1,7 +1,12 @@
 // `cron/self` over the real daemon WS edge: an agent manages only its own crons, and the CP advertises the tools it takes.
 import { randomUUID } from 'node:crypto'
 import { describe, expect, it } from 'vitest'
-import { AGENT_CRON_TOOLS_FEATURE, type CronUpsert, type ReadAccessAsker } from '@agentconnect.md/protocol'
+import {
+  AGENT_CRON_CHANGES_V2_FEATURE,
+  AGENT_CRON_TOOLS_FEATURE,
+  type CronUpsert,
+  type ReadAccessAsker
+} from '@agentconnect.md/protocol'
 import { prisma } from '../setup.db.js'
 import { buildWsHarness } from '../fakes/build-ws.js'
 import { InMemoryDaemonStub } from '../fakes/daemon-stub.js'
@@ -11,12 +16,15 @@ import { AgentMutationGate } from '../../src/orchestrator/agentMutationGate.js'
 import type { AgentDelivery } from '../../src/orchestrator/agentDelivery.js'
 import { PgAgentRepo, PgCronRepo, PgIntegrationRepo } from '../../src/persistence/index.js'
 import { AgentId, CronId, OrgId } from '../../src/domain/ids.js'
+import type { OrgMemberRole } from '../../src/persistence/ports.js'
 import { DEFAULT_ORG_ID, DEFAULT_OWNER_ID } from '../../prisma/seed.js'
 
 const DAEMON = 'dddddddd-dddd-4ddd-8ddd-dddddddddd31'
 const OTHER = 'dddddddd-dddd-4ddd-8ddd-dddddddddd32'
 const AGENT = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaa31'
 const FOREIGN = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaa32'
+/** People in a conversation may change the agent's settings, its schedules included. */
+const SETTINGS = { runtimeOverrides: { chatActions: 'settings' } }
 
 function harness() {
   const h = buildWsHarness(prisma)
@@ -45,7 +53,7 @@ function harness() {
       const member = await prisma.membership.findFirst({
         where: { orgId: DEFAULT_ORG_ID, userId: asker.consoleUserId }
       })
-      return member ? asker.consoleUserId : null
+      return member ? { userId: asker.consoleUserId, role: member.role as OrgMemberRole } : null
     },
     log: { warn: () => {} }
   })
@@ -81,15 +89,85 @@ async function answer(stub: InMemoryDaemonStub, id: string) {
 describe('cron/self over the daemon WS edge', () => {
   it('advertises the tools the connection may use', async () => {
     await seedDaemon(prisma, DAEMON)
-    await seedAgent(prisma, AGENT, { daemonId: DAEMON })
+    await seedAgent(prisma, AGENT, { daemonId: DAEMON, ...SETTINGS })
     const { features } = await ready(DAEMON)
     expect(features).toContain(AGENT_CRON_TOOLS_FEATURE)
+    expect(features).toContain(AGENT_CRON_CHANGES_V2_FEATURE)
+  })
+
+  it('takes no change below the settings level, and changes a Selected schedule only for people who may edit it', async () => {
+    await seedDaemon(prisma, DAEMON)
+    await seedAgent(prisma, AGENT, { daemonId: DAEMON })
+    const member = await prisma.user.create({ data: { email: `member-${randomUUID()}@example.test` } })
+    await prisma.membership.create({ data: { orgId: DEFAULT_ORG_ID, userId: member.id, role: 'collaborator' } })
+    const repo = new PgCronRepo(prisma)
+    const cronId = CronId(randomUUID())
+    await repo.upsert({
+      cronId,
+      orgId: OrgId(DEFAULT_ORG_ID),
+      agentId: AgentId(AGENT),
+      schedule: '0 9 * * *',
+      timezone: 'UTC',
+      trigger: 'the owner’s weekly report',
+      createdByUserId: DEFAULT_OWNER_ID,
+      lastModifiedByUserId: DEFAULT_OWNER_ID,
+      visibility: 'restricted',
+      sharedWith: [DEFAULT_OWNER_ID]
+    })
+    const { stub } = await ready(DAEMON)
+    const cron = { cronId, schedule: '0 10 * * *', timezone: 'UTC', trigger: 'rewritten' }
+    const save = async (editedBy: ReadAccessAsker[], body: object = cron) =>
+      (
+        await answer(
+          stub,
+          stub.inject('cron/self', { orgId: DEFAULT_ORG_ID, op: 'save', agentId: AGENT, cron: body, editedBy })
+        )
+      ).reply
+    const remove = async (editedBy: ReadAccessAsker[]) =>
+      (
+        await answer(
+          stub,
+          stub.inject('cron/self', { orgId: DEFAULT_ORG_ID, op: 'delete', agentId: AGENT, cronId, editedBy })
+        )
+      ).reply
+
+    // The agent's default level lets nobody change a schedule from chat, an owner included.
+    expect(await save([{ consoleUserId: DEFAULT_OWNER_ID }])).toMatchObject({
+      status: 'refused',
+      message: expect.stringContaining('not changed from chat')
+    })
+    expect(await remove([{ consoleUserId: DEFAULT_OWNER_ID }])).toMatchObject({ status: 'refused' })
+
+    await prisma.agent.update({ where: { id: AGENT }, data: { runtimeOverrides: SETTINGS.runtimeOverrides } })
+    // A member the schedule is not shared with may neither change nor delete it; someone linked to no console account neither.
+    for (const editedBy of [
+      [{ consoleUserId: member.id }],
+      [{ integrationId: randomUUID(), memberId: 'U0UNLINKED' }]
+    ]) {
+      expect(await save(editedBy)).toMatchObject({
+        status: 'refused',
+        message: expect.stringContaining('can edit this scheduled task in the console')
+      })
+      expect(await remove(editedBy)).toMatchObject({ status: 'refused' })
+    }
+    expect((await repo.get(OrgId(DEFAULT_ORG_ID), cronId))?.trigger).toBe('the owner’s weekly report')
+    // A new schedule needs only the level.
+    expect(
+      await save([{ consoleUserId: member.id }], { schedule: '0 8 * * *', timezone: 'UTC', trigger: 'mine' })
+    ).toMatchObject({ status: 'ok' })
+    // Someone it is shared with changes and deletes it.
+    expect(await save([{ consoleUserId: DEFAULT_OWNER_ID }])).toMatchObject({
+      status: 'ok',
+      cron: { trigger: 'rewritten' }
+    })
+    expect(await remove([{ consoleUserId: DEFAULT_OWNER_ID }])).toMatchObject({ status: 'ok' })
+    expect(await repo.get(OrgId(DEFAULT_ORG_ID), cronId)).toBeNull()
   })
 
   it('refuses a daemon that does not serve the agent', async () => {
     await seedDaemon(prisma, DAEMON)
     await seedDaemon(prisma, OTHER)
-    await seedAgent(prisma, AGENT, { daemonId: DAEMON })
+    await seedAgent(prisma, AGENT, { daemonId: DAEMON, ...SETTINGS })
     const { stub } = await ready(OTHER)
     const { error } = await answer(stub, stub.inject('cron/self', { op: 'list', agentId: AGENT }))
     expect(error).toMatchObject({ code: 'SCOPE_DENIED' })
@@ -98,7 +176,7 @@ describe('cron/self over the daemon WS edge', () => {
   it('creates, lists and deletes its own cron against real Postgres', async () => {
     await seedDaemon(prisma, DAEMON)
     await seedDaemon(prisma, OTHER)
-    await seedAgent(prisma, AGENT, { daemonId: DAEMON })
+    await seedAgent(prisma, AGENT, { daemonId: DAEMON, ...SETTINGS })
     await seedAgent(prisma, FOREIGN, { daemonId: OTHER })
     const { stub, audited } = await ready(DAEMON)
     // A one-off run is refused once its time has passed, so the time is taken from the clock, not written here.
@@ -142,7 +220,7 @@ describe('cron/self over the daemon WS edge', () => {
 
   it('refuses a save whose target is not one of the agent’s integrations', async () => {
     await seedDaemon(prisma, DAEMON)
-    await seedAgent(prisma, AGENT, { daemonId: DAEMON })
+    await seedAgent(prisma, AGENT, { daemonId: DAEMON, ...SETTINGS })
     const { stub } = await ready(DAEMON)
     const result = await answer(
       stub,
@@ -164,7 +242,7 @@ describe('cron/self over the daemon WS edge', () => {
 
   it('makes an agent’s save an edit by the one person its turn reads as, and by no one without one', async () => {
     await seedDaemon(prisma, DAEMON)
-    await seedAgent(prisma, AGENT, { daemonId: DAEMON })
+    await seedAgent(prisma, AGENT, { daemonId: DAEMON, ...SETTINGS })
     const member = await prisma.user.create({ data: { email: `member-${randomUUID()}@example.test` } })
     await prisma.membership.create({ data: { orgId: DEFAULT_ORG_ID, userId: member.id, role: 'collaborator' } })
     const repo = new PgCronRepo(prisma)

@@ -24,8 +24,8 @@ export const handleAgentCron: Handler = async (frame, conn, deps) => {
       p.op === 'list'
         ? await deps.agentCrons.list(agent)
         : p.op === 'save'
-          ? await deps.agentCrons.save(agent, p.cron, p.asker)
-          : await deps.agentCrons.remove(agent, p.cronId)
+          ? await deps.agentCrons.save(agent, p.cron, p.asker, p.editedBy)
+          : await deps.agentCrons.remove(agent, p.cronId, p.editedBy)
     conn.replyTo(frame, 'cron/self/result', result)
   } catch (error) {
     deps.log.error({ error, agentId: agent.id, op: frame.payload.op }, 'agent cron operation failed')

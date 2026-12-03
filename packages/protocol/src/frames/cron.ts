@@ -101,6 +101,12 @@ export type CronRunNow = z.infer<typeof CronRunNow>
 /** CP serves `cron/self`: an agent lists, saves and deletes the crons bound to it, with no person's approval. */
 export const AGENT_CRON_TOOLS_FEATURE = 'agent-cron-tools-v1'
 
+/** CP takes a `cron/self` save or delete only at the "Talk, approve and change settings" level, and only an existing cron each `editedBy` person may edit in the console. */
+export const AGENT_CRON_CHANGES_V2_FEATURE = 'agent-cron-tools-v2'
+
+/** The people behind a change from chat whom the CP can identify; each must be able to edit an existing cron in the console. */
+const EditedBy = z.array(ReadAccessAsker).max(50).optional()
+
 /** A one-shot schedule is a croner ISO wall-clock datetime in the cron's timezone; it fires once and the CP deletes it after its run. */
 export const ONE_SHOT_SCHEDULE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2})?$/
 
@@ -149,9 +155,10 @@ export const AgentCronReq = z.discriminatedUnion('op', [
     agentId: z.string().uuid(),
     cron: AgentCronSave,
     // The one person the calling turn reads as, whose edit this is; absent ⇒ no person, and the cron's runs then read as no one.
-    asker: ReadAccessAsker.optional()
+    asker: ReadAccessAsker.optional(),
+    editedBy: EditedBy
   }),
-  z.object({ op: z.literal('delete'), agentId: z.string().uuid(), cronId: z.string().uuid() })
+  z.object({ op: z.literal('delete'), agentId: z.string().uuid(), cronId: z.string().uuid(), editedBy: EditedBy })
 ])
 export type AgentCronReq = z.infer<typeof AgentCronReq>
 

@@ -1,4 +1,4 @@
-// `listSchedules`, `saveSchedule`, `deleteSchedule` (agent-cron-tools-v1): the agent manages the crons bound to it, with no person's approval.
+// `listSchedules`, `saveSchedule`, `deleteSchedule` (agent-cron-tools-v1/v2): the agent manages the crons bound to it, a change only for a person who may change its settings from chat.
 import type { AgentCronReq, AgentCronResult } from '@agentconnect.md/protocol'
 import { z } from 'zod'
 import { obj, type ToolDescriptor } from '../../tool-schema/descriptor.js'
@@ -12,8 +12,9 @@ import type { SessionContext, ToolHandler } from './context.js'
 
 export interface AgentCronToolDeps {
   agentCrons?: {
-    /** Whether this session may manage its agent's crons: the CP serves them and the session is not a check, research or getting-to-know task. */
-    offered(ctx: SessionContext): boolean
+    /** Whether this session may list, or with `change` save and delete, its agent's crons: the CP serves it and the session is not a check, research or getting-to-know task. */
+    offered(ctx: SessionContext, change: boolean): boolean
+    /** Runs the request; a save or delete is first judged as a settings change from chat. */
     call(ctx: SessionContext, req: AgentCronReq): Promise<AgentCronResult>
   }
 }
@@ -52,7 +53,8 @@ export const LIST_SCHEDULES_TOOL: ToolDescriptor = {
   name: 'listSchedules',
   description:
     'List your scheduled tasks: every AgentConnect cron that runs you, whoever created it, with its id, schedule, ' +
-    'timezone, prompt, where its runs post, whether it is on, and whether it runs once.',
+    'timezone, prompt, where its runs post, whether it is on, and whether it runs once. Without saveSchedule, tell ' +
+    'people they change them in the console under Schedules.',
   inputSchema: obj({})
 }
 
@@ -60,7 +62,8 @@ export const SAVE_SCHEDULE_TOOL: ToolDescriptor = {
   name: 'saveSchedule',
   description:
     'Create or change a scheduled task that runs you later: at each fire you get a new turn with `prompt` and can ' +
-    'do the work then. It takes effect at once, with no approval. Give `schedule` for a recurring task or `runAt` ' +
+    'do the work then. Only for a person who may change your settings from chat, never in a turn no person sent; ' +
+    'it takes effect at once, with no approval. Give `schedule` for a recurring task or `runAt` ' +
     'for one that runs once and is then deleted. Pass `cronId` (from listSchedules) to change an existing one; this ' +
     'replaces its schedule, timezone, prompt and on/off state. Say in your reply what you scheduled, when, and in ' +
     'which timezone. For fixed text at a set time with no work, use followUp with mode `remind`; to come back to this ' +
@@ -104,23 +107,30 @@ export const SAVE_SCHEDULE_TOOL: ToolDescriptor = {
 export const DELETE_SCHEDULE_TOOL: ToolDescriptor = {
   name: 'deleteSchedule',
   description:
-    'Delete one of your scheduled tasks for good, with its run history. Confirm with the person first when someone ' +
-    'else set it up.',
+    'Delete one of your scheduled tasks for good, with its run history, for a person who may change your settings ' +
+    'from chat. Confirm with them first when someone else set it up.',
   inputSchema: obj({ cronId: { type: 'string', description: 'The task to delete, from listSchedules.' } }, ['cronId'])
 }
 
 export const AGENT_CRON_TOOLS: ToolDescriptor[] = [LIST_SCHEDULES_TOOL, SAVE_SCHEDULE_TOOL, DELETE_SCHEDULE_TOOL]
 
-/** The tools a session is offered: toward a CP that serves them, never in a check, research or getting-to-know task. */
-export function agentCronToolsFor(served: boolean, at: { thread: string }): ToolDescriptor[] {
+/** Which cron operations a session may reach: `list` toward a CP that serves them, `change` also at the level that lets people change settings from chat. */
+export interface AgentCronReach {
+  list: boolean
+  change: boolean
+}
+
+/** The tools a session is offered, never in a check, research or getting-to-know task; saving and deleting only where `change` allows. */
+export function agentCronToolsFor(reach: AgentCronReach, at: { thread: string }): ToolDescriptor[] {
   const narrowed =
     isCheckCoordinate(at.thread) || isResearchCoordinate(at.thread) || isGettingToKnowCoordinate(at.thread)
-  return served && !narrowed ? AGENT_CRON_TOOLS : []
+  if (!reach.list || narrowed) return []
+  return reach.change ? AGENT_CRON_TOOLS : [LIST_SCHEDULES_TOOL]
 }
 
 async function run(ctx: SessionContext, deps: AgentCronToolDeps, name: string, req: AgentCronReq) {
   const port = deps.agentCrons
-  if (!port?.offered(ctx)) throw new Error(`${name} is not available in this session`)
+  if (!port?.offered(ctx, req.op !== 'list')) throw new Error(`${name} is not available in this session`)
   const result = await port.call(ctx, req)
   if (result.status === 'refused') throw new Error(result.message ?? `${name} was refused`)
   return result

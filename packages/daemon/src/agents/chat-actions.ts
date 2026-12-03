@@ -76,6 +76,16 @@ function fitRefusal(
 /** Whether a conversation takes chat-side answers and setting changes: `closed` keeps everyone out, `external` sends approvals to an internal member. */
 export type ChatSurface = 'open' | 'closed' | 'external'
 
+/** Whether this person may change the agent's settings from this conversation: `closed` below the level or where the conversation takes none, else who they are. */
+export async function settingsChangeVerdict(
+  agent: ChatActionsHolder,
+  surface: ChatSurface,
+  actor: () => Promise<ChatActorVerdict>
+): Promise<ChatActorVerdict | 'closed'> {
+  if (!chatSettingsAllowed(agent) || surface !== 'open') return 'closed'
+  return await actor()
+}
+
 /** Closed when switched off, admitted per message by a Decision, routed, or unknown; external when shared with another organization. */
 export function chatSurfaceOf(int: Integration | undefined, channel: string, externallyShared = false): ChatSurface {
   if (!int) return 'closed'

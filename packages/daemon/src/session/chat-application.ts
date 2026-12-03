@@ -1,3 +1,4 @@
+import type { ChatCallerRole } from '@agentconnect.md/protocol'
 import type { LoadedAgent } from '../agents/load-agents.js'
 import { chatSettingsAllowed } from '../agents/chat-actions.js'
 import { sessionChannelOf, sessionThreadOf, type Attachment, type NormalizedMessage } from '../messages/normalized.js'
@@ -17,6 +18,8 @@ export interface ChatAuthor {
   timeZone?: string
   /** The author's linked chat identities as `<platform>:<tenant>:<memberId>`, verified by the CP. */
   identities?: string[]
+  /** The author's role in the conversation, stamped by the relay from the verified verdict. */
+  callerRole?: ChatCallerRole
 }
 
 // Protocol adapters decode attachments before entering the shared application boundary.

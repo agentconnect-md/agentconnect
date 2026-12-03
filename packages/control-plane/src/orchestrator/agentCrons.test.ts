@@ -1,16 +1,18 @@
 // An agent's own crons: only those bound to it, a one-shot stored as wall-clock time and retired after its run.
 import { describe, expect, it, vi } from 'vitest'
 import { AgentId, CronId, IntegrationId, OrgId } from '../domain/ids.js'
-import type { AgentRecord, CronRecord, IntegrationRecord, UpsertCronInput } from '../persistence/ports.js'
-import { AgentCronService, wallClockIn } from './agentCrons.js'
+import type { ReadAccessAsker } from '@agentconnect.md/protocol'
+import type { AgentRecord, CronRecord, IntegrationRecord, UpsertCronInput, ViewCtx } from '../persistence/ports.js'
+import { AgentCronService, wallClockIn, type AgentCronDeps } from './agentCrons.js'
 
 const ORG = OrgId('org-1')
 const AGENT = AgentId('3c4d5e6f-7081-4293-a4b5-c6d7e8f90a1b')
 const OTHER = AgentId('4d5e6f70-8192-4a3b-b5c6-d7e8f90a1b2c')
 const INTEGRATION = IntegrationId('0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d')
 const NOW = new Date('2026-11-11T00:00:00Z')
+const CRON_A = '7f3a1c56-8a2b-4c3d-9e4f-0a1b2c3d4e5f'
 
-const agent = { id: AGENT, orgId: ORG, lastModifiedAt: NOW } as unknown as AgentRecord
+const agent = { id: AGENT, orgId: ORG, lastModifiedAt: NOW, chatActions: 'settings' } as unknown as AgentRecord
 
 function row(input: UpsertCronInput): CronRecord {
   return {
@@ -36,10 +38,11 @@ function row(input: UpsertCronInput): CronRecord {
   } as CronRecord
 }
 
-function harness(existing: CronRecord[] = []) {
+function harness(existing: CronRecord[] = [], consoleUserOf?: AgentCronDeps['consoleUserOf']) {
   const crons = new Map(existing.map((c) => [c.id as string, c]))
   const delivery = { cronUpsert: vi.fn(async () => {}), cronRemove: vi.fn(async () => {}) }
   const service = new AgentCronService({
+    ...(consoleUserOf ? { consoleUserOf } : {}),
     crons: {
       get: async (_org, id) => crons.get(id) ?? null,
       upsert: async (input) => {
@@ -144,6 +147,86 @@ describe('an agent’s own crons', () => {
     expect((await service.list(agent)).crons?.map((c) => c.cronId)).toEqual([mine.id])
     expect((await service.remove(agent, mine.id)).status).toBe('ok')
     expect([...crons.keys()]).toEqual([theirs.id])
+  })
+
+  it('takes no save or delete below the settings level', async () => {
+    const mine = row({
+      cronId: CronId(CRON_A),
+      orgId: ORG,
+      agentId: AGENT,
+      schedule: '0 9 * * *',
+      timezone: 'UTC',
+      trigger: 'a'
+    })
+    for (const level of ['talk', 'approve'] as const) {
+      const { service, crons } = harness([mine])
+      const below = { ...agent, chatActions: level } as AgentRecord
+      expect(await service.save(below, { schedule: '0 9 * * *', timezone: 'UTC', trigger: 'p' })).toMatchObject({
+        status: 'refused',
+        message: expect.stringContaining('not changed from chat')
+      })
+      expect((await service.remove(below, mine.id)).status).toBe('refused')
+      expect([...crons.keys()]).toEqual([mine.id])
+      expect((await service.list(below)).status).toBe('ok')
+    }
+  })
+
+  it('changes an existing cron only for people the console lets edit it, and creates one for anyone at the level', async () => {
+    const selected = {
+      ...row({
+        cronId: CronId(CRON_A),
+        orgId: ORG,
+        agentId: AGENT,
+        schedule: '0 9 * * *',
+        timezone: 'UTC',
+        trigger: 'a'
+      }),
+      visibility: 'restricted',
+      sharedWith: ['u-shared']
+    } as CronRecord
+    const people: Record<string, ViewCtx | null> = {
+      'u-shared': { userId: 'u-shared', role: 'collaborator' },
+      'u-other': { userId: 'u-other', role: 'collaborator' },
+      'u-owner': { userId: 'u-owner', role: 'owner' },
+      'u-viewer': { userId: 'u-viewer', role: 'viewer' },
+      'u-gone': null
+    }
+    const resolve = async (_agent: AgentRecord, asker: ReadAccessAsker) => {
+      if (!('consoleUserId' in asker)) throw new Error('control plane cannot say')
+      return people[asker.consoleUserId] ?? null
+    }
+    const edit = { cronId: selected.id, schedule: '0 10 * * *', timezone: 'UTC', trigger: 'b' }
+    const as = (...ids: string[]) => ids.map((consoleUserId) => ({ consoleUserId }))
+    for (const ids of [['u-other'], ['u-viewer'], ['u-gone'], ['u-shared', 'u-other']]) {
+      const { service } = harness([selected], resolve)
+      expect(await service.save(agent, edit, undefined, as(...ids))).toMatchObject({
+        status: 'refused',
+        message: expect.stringContaining('can edit this scheduled task in the console')
+      })
+      expect((await service.remove(agent, selected.id, as(...ids))).status).toBe('refused')
+    }
+    const unreachable = harness([selected], resolve)
+    expect(
+      await unreachable.service.save(agent, edit, undefined, [{ integrationId: INTEGRATION, memberId: 'U1' }])
+    ).toMatchObject({ status: 'refused', message: expect.stringContaining('could not be confirmed') })
+    // A new cron needs only the level, whoever asks.
+    const fresh = harness([selected], resolve)
+    expect(
+      (
+        await fresh.service.save(
+          agent,
+          { schedule: '0 8 * * *', timezone: 'UTC', trigger: 'c' },
+          undefined,
+          as('u-other')
+        )
+      ).status
+    ).toBe('ok')
+    for (const ids of [['u-shared'], ['u-owner']]) {
+      const { service, crons } = harness([selected], resolve)
+      expect((await service.save(agent, edit, undefined, as(...ids))).status).toBe('ok')
+      expect((await service.remove(agent, selected.id, as(...ids))).status).toBe('ok')
+      expect(crons.size).toBe(0)
+    }
   })
 
   it('retires a one-shot after its run, and leaves a recurring cron alone', async () => {
