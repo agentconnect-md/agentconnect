@@ -48,6 +48,8 @@ export default function OAuthConsentPage() {
       ...(q.get('state') ? { state: q.get('state')! } : {}),
       ...(q.get('resource') ? { resource: q.get('resource')! } : {})
     }
+    // The app asked for a device sign-in (mobile-devices-qr-login.md §5.3); the CP decides whether the notice applies.
+    const device = q.get('agentconnect_device') === '1'
     setParams(p)
     void (async () => {
       // Sign in first and come back here; an expired session returns here too (auth.ts). No-auth installs skip this.
@@ -57,7 +59,7 @@ export default function OAuthConsentPage() {
         return
       }
       try {
-        const c = await getOAuthConsentContext(clientId, redirectUri, p.scope)
+        const c = await getOAuthConsentContext(clientId, redirectUri, p.scope, device)
         setCtx(c)
         setOrgId(c.organizations[0]?.id ?? '')
       } catch (e) {
@@ -75,7 +77,13 @@ export default function OAuthConsentPage() {
     setSubmitting(decision)
     setError(null)
     try {
-      const { redirectUrl } = await postOAuthConsent({ ...params, orgId, decision })
+      // Only a page that showed the device notice asks for a device grant.
+      const { redirectUrl } = await postOAuthConsent({
+        ...params,
+        orgId,
+        decision,
+        ...(ctx?.device ? { device: true } : {})
+      })
       window.location.href = redirectUrl
     } catch (e) {
       setError(e instanceof Error ? e.message : t('genericError'))
@@ -138,6 +146,11 @@ export default function OAuthConsentPage() {
                   </li>
                 ))}
               </ul>
+              {ctx.device && (
+                <p className="text-[13px] leading-normal text-(--text-primary)" data-device-notice="">
+                  {t('deviceNotice')}
+                </p>
+              )}
             </div>
 
             <label className="flex flex-col gap-[6px]">

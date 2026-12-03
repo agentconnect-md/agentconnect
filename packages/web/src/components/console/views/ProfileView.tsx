@@ -14,6 +14,8 @@ import { useRouter, useSearchParams } from 'next/navigation'
 import { Avatar, Button, Icon } from '@/components/ui'
 import { useModal } from '@/components/console/ModalProvider'
 import ApiKeysCard from '@/components/console/ApiKeysCard'
+import DevicesCard from '@/components/console/DevicesCard'
+import ConnectedAppsCard from '@/components/console/ConnectedAppsCard'
 import SocialSignInCard from '@/components/console/SocialSignInCard'
 import { PlatformCredentialCards } from '@/components/console/platforms/profile'
 import { isAuthConfigured, logout } from '@/lib/auth'
@@ -162,6 +164,9 @@ export default function ProfileView() {
             />
           ) : null}
 
+          <DevicesCard orgs={orgs} mobile />
+          <ConnectedAppsCard orgs={orgs} mobile />
+
           {/* Personal API keys — the caller's own REST credentials */}
           <ApiKeysCard orgs={orgs} defaultOrgId={activeOrg?.id} mobile />
 
@@ -230,6 +235,9 @@ export default function ProfileView() {
           onAutoAuthorizeHandled={() => setAutoAuthorize(undefined)}
         />
       ) : null}
+
+      <DevicesCard orgs={orgs} />
+      <ConnectedAppsCard orgs={orgs} />
 
       <ApiKeysCard orgs={orgs} defaultOrgId={activeOrg?.id} />
 
