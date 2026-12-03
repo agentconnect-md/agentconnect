@@ -94,6 +94,34 @@ describe('SessionVisibilityControl — tighten confirmation', () => {
     expect(container.querySelector('button')).toBeNull()
   })
 
+  it('shows a schedule’s audience as fixed, and organization owners once it has no schedule', async () => {
+    container = document.createElement('div')
+    document.body.append(container)
+    root = createRoot(container)
+    await act(async () => {
+      root?.render(
+        <SessionVisibilityControl
+          sessionId="run-1"
+          visibility="schedule"
+          scheduleAudience="selected"
+          canChange
+          onChanged={() => {}}
+        />
+      )
+    })
+    expect(container.textContent).toContain('People who can see this schedule')
+    expect(container.querySelector('button')).toBeNull()
+    await act(async () => {
+      root?.render(
+        <SessionVisibilityControl sessionId="run-1" visibility="schedule" canChange={false} onChanged={() => {}} />
+      )
+    })
+    expect(container.textContent).toContain('Organization owners')
+    expect(container.querySelector<HTMLElement>('[title]')?.title).toBe(
+      'Only organization owners can see this session.'
+    )
+  })
+
   it('promises the memory boundary on an ordinary (gated) agent', async () => {
     const text = await openTightenDialog(false)
     expect(text).toContain('stops it from updating shared agent memory')

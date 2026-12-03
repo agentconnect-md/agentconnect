@@ -525,7 +525,8 @@ export function cronRoutes(deps: HttpDeps) {
             .send({ error: 'Conflict', statusCode: 409, message: 'agent move is in progress; retry the cron change' })
         }
         try {
-          if (!(await refreshMutationAgent(observedAgent))) {
+          const agent = await refreshMutationAgent(observedAgent)
+          if (!agent) {
             return reply.code(409).send({
               error: 'Conflict',
               statusCode: 409,
@@ -539,6 +540,13 @@ export function cronRoutes(deps: HttpDeps) {
             { visibility: req.body.visibility, sharedWith },
             req.principal?.userId
           )
+          // A switch between Everyone and Selected bumped its runs' gates; push what is outstanding (session-visibility.md §4.6).
+          void deps.visibilityPush
+            ?.notifySchedule(cron.orgId, cron.id)
+            .catch((err: unknown) => app.log.warn({ err, cronId: cron.id }, 'schedule visibility push failed'))
+          // Changing who sees it is an edit, so its later runs read as whoever made it (assistant-mode.md §5.5).
+          const wire = cronToUpsert(cron)
+          if (wire) await deps.agentDelivery.cronUpsert(agent, wire, cronPushFailed('cron/upsert'))
           return toDto(cron, ctxOf(req), await failingOf(cron))
         } finally {
           release()

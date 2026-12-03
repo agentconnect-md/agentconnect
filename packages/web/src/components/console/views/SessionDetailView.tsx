@@ -66,6 +66,7 @@ import {
   mergeSessionDetailUsage,
   sessionFromDto,
   sessionFromDetailDto,
+  shownSessionVisibility,
   wakeAgent,
   type SessionProfileProvider,
   type SessionDetailDto,
@@ -2646,9 +2647,10 @@ export default function SessionDetailView() {
       ? {
           sessionId: headerFocusSessionId,
           visibility:
-            focusedSessionDetail?.visibility ??
+            shownSessionVisibility(focusedSessionDetail?.visibility, focusedSessionDetail?.scheduleAudience) ??
             focusedSession?.visibility ??
             (visibilityLoading ? 'private' : undefined),
+          scheduleAudience: focusedSessionDetail?.scheduleAudience ?? focusedSession?.scheduleAudience ?? null,
           state: focusedSessionDetail?.visibilityState ?? null,
           canChange: focusedSessionDetail?.canChangeVisibility === true,
           loading: visibilityLoading,

@@ -72,7 +72,7 @@ export function sessionPermissionRequestRoutes(deps: HttpDeps) {
       const audience = await access.forSessions(req, [row])
       const agent = await deps.repos.agent.get(orgOf(req), row.agentId)
       if (
-        !canViewSession(row, ctx, audience.identitySet, audience.externalAccess, audience.editableAgentIds) ||
+        !canViewSession(row, ctx, audience.identitySet, audience.externalAccess, audience) ||
         !agent ||
         !canView(agent, ctx)
       ) {

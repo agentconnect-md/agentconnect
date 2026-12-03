@@ -130,6 +130,9 @@ export const MATTERMOST_WEBSOCKET_REPLIES_V1_FEATURE = 'mattermost-websocket-rep
 /** CP answers `agent/email-members`: which addresses are members who may write to an agent (email-integration.md §4). A daemon must not send that REQ before seeing this: a new request type is frame-fatal to an older CP. */
 export const EMAIL_MEMBERS_V1_FEATURE = 'email-members-v1'
 
+/** CP gives a run of a schedule it owns that schedule's audience and confirms its memory gate (session-visibility.md §4.6); a daemon starts such a run excluded only after seeing this. */
+export const SCHEDULE_AUDIENCE_V1_FEATURE = 'schedule-audience-v1'
+
 /** The Markdown mode every create and patch names; a patch without it reverts to Chat syntax (google-chat-integration.md §5). */
 export const GOOGLE_CHAT_MARKUP = 'MARKUP_SYNTAX_MARKDOWN'
 

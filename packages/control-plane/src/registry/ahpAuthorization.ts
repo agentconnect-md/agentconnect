@@ -56,6 +56,7 @@ export interface AhpAuthorizationDeps extends AgentChatKeyVerificationDeps {
     identitySet: ReadonlySet<string>
     externalAccess?: SessionExternalAccessSnapshot
     editableAgentIds?: ReadonlySet<string>
+    viewableCronIds?: ReadonlySet<string>
   }>
 }
 
@@ -230,15 +231,7 @@ export class AhpAuthorization {
     if (!subject) return false
     const audience = await this.deps.sessionAccess(claims, subject as SessionViewable)
     const allowed = ownConversation ? canViewSession : canContinueSession
-    if (
-      !allowed(
-        subject as SessionViewable,
-        access.viewer,
-        audience.identitySet,
-        audience.externalAccess,
-        audience.editableAgentIds
-      )
-    )
+    if (!allowed(subject as SessionViewable, access.viewer, audience.identitySet, audience.externalAccess, audience))
       return false
     if (!(await this.deps.reachesContent(OrgId(claims.orgId), [SessionId(sessionId)]))) return false
     if (continued) {

@@ -1281,7 +1281,7 @@ export function buildContainer(
   // Per-session memory-capture gate convergence (session-visibility.md §5.1):
   // the CP is the authority on effective visibility; daemons only enforce it.
   const visibilityPush = new SessionVisibilityPushService({
-    repos: { session: repos.session, agent: repos.agent },
+    repos: { session: repos.session, agent: repos.agent, cron: repos.cron },
     control: sender,
     connReg,
     placement: placementResolver,
@@ -3850,7 +3850,8 @@ export function buildContainer(
             visibility: session.visibility,
             externalProvider: session.externalProvider ?? null,
             externalScopeId: session.externalScopeId ?? null,
-            ...(session.agentId ? { agentId: session.agentId } : {})
+            ...(session.agentId ? { agentId: session.agentId } : {}),
+            ...(session.cronId ? { cronId: session.cronId } : {})
           }
         ]
       )

@@ -15,6 +15,7 @@ const wire = vi.hoisted(() => ({
 
 vi.mock('@/lib/api', () => ({
   ApiError: class ApiError extends Error {},
+  shownSessionVisibility: (visibility?: string | null) => visibility ?? undefined,
   fetchAssistantSubsessions: vi.fn((agentId: string, opts: { parentSessionId?: string }) => {
     wire.listReads.push(`${agentId}/${opts.parentSessionId}`)
     return Promise.resolve({ subsessions: wire.rows, truncated: false, nextCursor: null })

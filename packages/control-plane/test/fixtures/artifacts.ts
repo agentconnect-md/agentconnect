@@ -91,7 +91,10 @@ export function harness(
     sessions: new PgSessionRepo(prisma),
     users: new PgUserRepo(prisma),
     agents: new PgAgentRepo(prisma),
-    crons: { listForAgent: async () => crons },
+    crons: {
+      listForAgent: async () => crons,
+      get: async (orgId, cronId) => crons.find((c) => c.id === cronId && c.orgId === orgId) ?? null
+    },
     hooks: { get: async () => null },
     orgs: new PgOrgRepo(prisma),
     // The same pepper as `buildHttpApp`, so a link the agent creates opens through the share read routes.

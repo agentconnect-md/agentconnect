@@ -87,6 +87,9 @@ export class PgCronRepo implements CronRepo {
       await lockCronMutationScope(tx, input.cronId)
       const owner = await tx.cronDef.findUnique({ where: { id: input.cronId }, select: { orgId: true } })
       if (owner && owner.orgId !== input.orgId) throw new CronMissing(input.cronId)
+      // A run that raced its schedule's delete still names the old id; a new schedule under it would take those runs' audience (§4.6).
+      if (!owner && (await tx.sessionMeta.findFirst({ where: { cronId: input.cronId }, select: { id: true } })))
+        throw new CronMissing(input.cronId)
       const memberships = await lockResourceWriteMemberships(tx, {
         orgId: input.orgId,
         visibility: input.visibility ?? 'org',
@@ -133,6 +136,10 @@ export class PgCronRepo implements CronRepo {
         where: { id: cronId, orgId },
         select: { orgId: true }
       })
+      // The row lock orders two switches, so each compares against the setting the other left.
+      const [locked] = await tx.$queryRaw<Array<{ visibility: CronRecord['visibility'] }>>(Prisma.sql`
+        SELECT "visibility" FROM "cron_def" WHERE "id" = ${cronId}::uuid AND "orgId" = ${orgId} FOR UPDATE
+      `)
       const memberships = await lockResourceWriteMemberships(tx, {
         orgId: existing.orgId,
         visibility: sharing.visibility,
@@ -151,6 +158,14 @@ export class PgCronRepo implements CronRepo {
         },
         include: withUsers
       })
+      // Everyone↔Selected changes its runs' memory gate: one set-based bump of every row naming it, pushed after commit (§4.6).
+      if (locked && locked.visibility !== sharing.visibility) {
+        await tx.$executeRaw(Prisma.sql`
+          UPDATE "session_meta"
+          SET "visibilityRev" = "visibilityRev" + 1, "updatedAt" = CURRENT_TIMESTAMP
+          WHERE "cronId" = ${cronId}::uuid AND "orgId" = ${orgId} AND "visibility" = 'schedule'::"SessionVisibility"
+        `)
+      }
       return toRecord(c)
     })
   }
@@ -165,7 +180,7 @@ export class PgCronRepo implements CronRepo {
       await lockCronMutationScope(tx, cronId)
       const current = await tx.cronDef.findUnique({
         where: { id: cronId, orgId },
-        select: { agentId: true, schedule: true, timezone: true }
+        select: { agentId: true, schedule: true, timezone: true, visibility: true }
       })
       if (current && current.agentId !== expectedAgentId) return false
       // A retirement keyed on a definition a concurrent save replaced deletes nothing.
@@ -175,6 +190,20 @@ export class PgCronRepo implements CronRepo {
         (current.schedule !== expectedDefinition.schedule || current.timezone !== expectedDefinition.timezone)
       )
         return false
+      // A live audience cannot outlast its schedule: Everyone's runs become `org`, Selected's stay for organization owners (§4.6).
+      if (current) {
+        await tx.$executeRaw(Prisma.sql`
+          UPDATE "session_meta"
+          SET "visibility" = CASE
+                WHEN "visibility" = 'schedule'::"SessionVisibility" AND ${current.visibility === 'org'}
+                  THEN 'org'::"SessionVisibility"
+                ELSE "visibility"
+              END,
+              "cronId" = NULL,
+              "updatedAt" = CURRENT_TIMESTAMP
+          WHERE "cronId" = ${cronId}::uuid AND "orgId" = ${orgId}
+        `)
+      }
       await tx.cronDef.delete({ where: { id: cronId, orgId } })
       return true
     })
@@ -224,6 +253,12 @@ export class PgCronRepo implements CronRepo {
     // is indistinguishable from a missing row (org-scoped-data-layer.md §3).
     const c = await this.db.cronDef.findUnique({ where: { id: cronId, orgId }, include: withUsers })
     return c ? toRecord(c) : null
+  }
+
+  async getMany(orgId: OrgId, cronIds: readonly string[]): Promise<CronRecord[]> {
+    if (cronIds.length === 0) return []
+    const rows = await this.db.cronDef.findMany({ where: { id: { in: [...cronIds] }, orgId }, include: withUsers })
+    return rows.map(toRecord)
   }
 
   async recordReport(cronId: CronId, r: CronReportInput): Promise<boolean> {

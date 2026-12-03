@@ -52,7 +52,7 @@ async function world() {
   const channel = await row('C1', 'T2')
   const classify = async () => {
     await store.setSessionClassification(dm.key, { conversationKind: 'dm', directDestination: true })
-    await store.setSessionClassification(channel.key, { conversationKind: 'channel' })
+    await store.setSessionClassification(channel.key, { conversationKind: 'channel', controlPlaneSchedule: true })
   }
   const start = async () => {
     for (const s of [dm, channel]) {
@@ -117,6 +117,9 @@ describe('session metadata names its classification by the logical session', () 
     expect(seen.get(w.dm.outward)).toMatchObject({ conversationKind: 'dm', directDestination: true })
     expect(seen.get(w.channel.outward)?.conversationKind).toBe('channel')
     expect(seen.get(w.channel.outward)?.directDestination).toBeUndefined()
+    // A run of a schedule the Control Plane owns says so on every re-emit (session-visibility.md §4.6).
+    expect(seen.get(w.channel.outward)?.controlPlaneSchedule).toBe(true)
+    expect(seen.get(w.dm.outward)?.controlPlaneSchedule).toBeUndefined()
     w.outbox.dispose()
     await w.store.close()
   })

@@ -13,7 +13,12 @@ import type { HttpDeps } from '../deps.js'
 import type { SessionEventEnvelope } from '../../events/sink.js'
 import { Tag } from '../plugins/openapi.js'
 import { ctxOf } from '../rbac.js'
-import { canViewSession, type SessionViewable, type ViewCtx } from '../../authorization/policy.js'
+import {
+  canViewSession,
+  type SessionAudienceGrants,
+  type SessionViewable,
+  type ViewCtx
+} from '../../authorization/policy.js'
 import type { SessionExternalAccessSnapshot } from '../../persistence/ports.js'
 import { makeSessionAccessResolver } from '../session-access.js'
 import { DaemonId, SessionId, type OrgId } from '../../domain/ids.js'
@@ -35,11 +40,9 @@ export function canStreamSession(
   ctx: ViewCtx,
   identitySet: ReadonlySet<string>,
   externalAccess?: SessionExternalAccessSnapshot,
-  editableAgentIds?: ReadonlySet<string>
+  grants?: SessionAudienceGrants
 ): boolean {
-  return (
-    !!session && session.orgId === orgId && canViewSession(session, ctx, identitySet, externalAccess, editableAgentIds)
-  )
+  return !!session && session.orgId === orgId && canViewSession(session, ctx, identitySet, externalAccess, grants)
 }
 
 function writeEvent(reply: FastifyReply, envelope: SessionEventEnvelope): void {
@@ -118,10 +121,7 @@ export function streamRoutes(deps: HttpDeps) {
           const session = await deps.repos.session.get(orgId, SessionId(sessionId)).catch(() => null)
           if (!session || session.agentId !== agentId) return false
           const access = await sessionAccess.forSessions(req, [session], ctx).catch(() => null)
-          return (
-            !!access &&
-            canStreamSession(session, orgId, ctx, access.identitySet, access.externalAccess, access.editableAgentIds)
-          )
+          return !!access && canStreamSession(session, orgId, ctx, access.identitySet, access.externalAccess, access)
         }
 
         const unsubscribe = deps.events.subscribe((envelope) => {

@@ -131,6 +131,8 @@ export const EventSession = z.object({
   // lives in instead of inheriting one it was never posted to (§4.2). Absent keeps
   // the ordinary child-inheritance path.
   directDestination: z.literal(true).optional(),
+  // A run of a schedule the Control Plane owns, so a trigger naming no schedule there fails closed; absent for a hand-authored one (session-visibility.md §4.6).
+  controlPlaneSchedule: z.literal(true).optional(),
   // Immutable audience candidate for a supported shared input. This is
   // metadata-only: the CP validates the integration before binding a scope and
   // resolves current provider membership only on authorized read paths.

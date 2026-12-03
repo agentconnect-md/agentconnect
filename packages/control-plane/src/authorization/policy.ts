@@ -26,6 +26,8 @@ export interface SessionViewable {
   ownerIdentity: string | null
   /** The owning agent; an `editors` session is visible to whoever can edit it now, and unread denies. */
   agentId?: string
+  /** The schedule a `schedule` session is seen through; unread or null leaves it to organization owners (§4.6). */
+  cronId?: string | null
   externalProvider?: string | null
   externalScopeId?: string | null
   externalResolution?: 'pending' | 'settled' | 'invalid' | null
@@ -41,6 +43,14 @@ export interface SessionViewable {
   taskParentSessionId?: string | null
   /** The webchat coordinator read as this task's owning session; its tasks are their owner's to change (auto-session-mode.md §10). */
   webchatCoordinatorTaskOf?: string | null
+}
+
+/** The live audiences a session read needs, resolved for this decision and never cached. */
+export interface SessionAudienceGrants {
+  /** The agents the principal can edit now; absent denies every `editors` session. */
+  editableAgentIds?: ReadonlySet<string>
+  /** The schedules the principal can see now; absent leaves every `schedule` session to organization owners. */
+  viewableCronIds?: ReadonlySet<string>
 }
 
 /** The lineage of a session on a `subsession:` coordinate (assistant-mode.md §5.6). */
@@ -81,8 +91,8 @@ export type AuthorizationRequest =
       resource: SessionViewable
       identitySet: ReadonlySet<string>
       externalAccess?: SessionExternalAccessSnapshot
-      /** The agents the principal can edit now, read for this decision; absent denies every `editors` session. */
-      editableAgentIds?: ReadonlySet<string>
+      /** The `editors` and `schedule` audiences, read for this decision. */
+      grants?: SessionAudienceGrants
     }
 
 function resourceIsVisible(resource: Shareable, principal: ViewCtx): boolean {
@@ -120,6 +130,33 @@ function editorsSessionIsVisible(
   editableAgentIds: ReadonlySet<string> | undefined
 ): boolean {
   return resource.agentId !== undefined && editableAgentIds !== undefined && editableAgentIds.has(resource.agentId)
+}
+
+/** `canView` on the session's schedule, as resolved for this read; an organization owner sees one with no schedule left too. */
+function scheduleSessionIsVisible(
+  resource: SessionViewable,
+  principal: ViewCtx,
+  viewableCronIds: ReadonlySet<string> | undefined
+): boolean {
+  if (principal.role === 'owner') return true
+  return resource.cronId != null && viewableCronIds !== undefined && viewableCronIds.has(resource.cronId)
+}
+
+/** A direct session's tier, decided by its audience. */
+function directSessionIsVisible(
+  resource: SessionViewable,
+  principal: ViewCtx,
+  identitySet: ReadonlySet<string>,
+  grants: SessionAudienceGrants | undefined
+): boolean {
+  switch (resource.visibility) {
+    case 'editors':
+      return editorsSessionIsVisible(resource, grants?.editableAgentIds)
+    case 'schedule':
+      return scheduleSessionIsVisible(resource, principal, grants?.viewableCronIds)
+    default:
+      return resource.visibility === 'org' || identityOwnsSession(resource, identitySet)
+  }
 }
 
 function externalSessionIsVisible(
@@ -182,9 +219,7 @@ export function can(principal: ViewCtx, request: AuthorizationRequest): boolean 
         ? request.resource.visibility === 'private'
           ? identityOwnsSession(request.resource, request.identitySet)
           : externalSessionIsVisible(request.resource, request.externalAccess)
-        : request.resource.visibility === 'editors'
-          ? editorsSessionIsVisible(request.resource, request.editableAgentIds)
-          : request.resource.visibility === 'org' || identityOwnsSession(request.resource, request.identitySet)
+        : directSessionIsVisible(request.resource, principal, request.identitySet, request.grants)
     // Re-classification (§4.3) is owner-only: identity match with the recorded
     // owner, roles grant nothing in either direction — an org owner pulling
     // someone's published session back to private is as much an intrusion on
@@ -197,11 +232,12 @@ export function can(principal: ViewCtx, request: AuthorizationRequest): boolean 
     // change (channel-session-mode.md §9). An unread coordinate counts as one.
     // A webchat coordinator is one member's conversation, so it and each of its tasks stay its owner's (auto-session-mode.md §10).
     // The same holds for an agent's own background work (assistant-mode.md §5.6) and for a task while a session owns it (auto-session-mode.md §6.2).
-    // An `editors` session's audience is its agent's editors, set by the platform, so no one reclassifies it.
+    // An `editors` session's audience is its agent's editors, set by the platform, and a `schedule` one's changes on its schedule, so no one reclassifies either.
     case AuthorizationAction.SessionChangeVisibility:
       return (
         !request.resource.externalProvider &&
         request.resource.visibility !== 'editors' &&
+        request.resource.visibility !== 'schedule' &&
         request.resource.thread !== undefined &&
         (!isAppendCoordinate(request.resource.thread) || isOwnersOnlyAppend(request.resource)) &&
         (isWebchatCoordinatorTask(request.resource) ||
@@ -224,7 +260,7 @@ export function can(principal: ViewCtx, request: AuthorizationRequest): boolean 
         resource: request.resource,
         identitySet: request.identitySet,
         ...(request.externalAccess ? { externalAccess: request.externalAccess } : {}),
-        ...(request.editableAgentIds ? { editableAgentIds: request.editableAgentIds } : {})
+        ...(request.grants ? { grants: request.grants } : {})
       })
   }
 }
@@ -235,6 +271,11 @@ export function editableAgentIdsOf(
   principal: ViewCtx
 ): Set<string> {
   return new Set(agents.flatMap((agent) => (agent && canEdit(agent, principal) ? [agent.id] : [])))
+}
+
+/** The schedules among `crons` that `principal` can see now: the `resource.view` predicate, which a `schedule` session's audience follows. */
+export function viewableCronIdsOf(crons: readonly (Shareable & { id: string })[], principal: ViewCtx): Set<string> {
+  return new Set(crons.flatMap((cron) => (canView(cron, principal) ? [cron.id] : [])))
 }
 
 /** Readability adapters used by resource-oriented routes. */
@@ -270,14 +311,14 @@ export function canViewSession(
   principal: ViewCtx,
   identitySet: ReadonlySet<string>,
   externalAccess?: SessionExternalAccessSnapshot,
-  editableAgentIds?: ReadonlySet<string>
+  grants?: SessionAudienceGrants
 ): boolean {
   return can(principal, {
     action: AuthorizationAction.SessionView,
     resource,
     identitySet,
     ...(externalAccess ? { externalAccess } : {}),
-    ...(editableAgentIds ? { editableAgentIds } : {})
+    ...(grants ? { grants } : {})
   })
 }
 
@@ -298,14 +339,14 @@ export function canContinueSession(
   principal: ViewCtx,
   identitySet: ReadonlySet<string>,
   externalAccess?: SessionExternalAccessSnapshot,
-  editableAgentIds?: ReadonlySet<string>
+  grants?: SessionAudienceGrants
 ): boolean {
   return can(principal, {
     action: AuthorizationAction.SessionContinue,
     resource,
     identitySet,
     ...(externalAccess ? { externalAccess } : {}),
-    ...(editableAgentIds ? { editableAgentIds } : {})
+    ...(grants ? { grants } : {})
   })
 }
 

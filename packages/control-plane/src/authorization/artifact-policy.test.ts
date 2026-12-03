@@ -242,6 +242,12 @@ describe('agentCanReachArtifact (artifacts.md §7.2)', () => {
     ],
     ['an org session reaches org artifacts', session({}), undefined, ['orgAlice', 'orgVera', 'orgOwnerless']],
     [
+      'a schedule session reaches org artifacts only, whatever its schedule’s setting',
+      session({ visibility: 'schedule' }),
+      undefined,
+      ['orgAlice', 'orgVera', 'orgOwnerless']
+    ],
+    [
       'an editors session reaches org artifacts and its own agent’s editors artifacts',
       session({ visibility: 'editors' }),
       undefined,
@@ -375,6 +381,30 @@ describe('artifactAudienceFromSession (artifacts.md §6.1)', () => {
       'a headless trigger whose creator is gone leaves organization owners',
       origin({}),
       headless(null),
+      { visibility: 'private' }
+    ],
+    [
+      'a schedule session set to Everyone publishes as an org session does',
+      origin({ visibility: 'schedule', scheduleEveryone: true }),
+      targeted('u1'),
+      { visibility: 'org', ownerIdentity: 'user:u1' }
+    ],
+    [
+      'a schedule session set to Selected publishes to its owner only, as a headless trigger does',
+      origin({ visibility: 'schedule', scheduleEveryone: false }),
+      targeted('u1'),
+      { visibility: 'private', ownerIdentity: 'user:u1' }
+    ],
+    [
+      'a schedule session whose setting is unread publishes as Selected',
+      origin({ visibility: 'schedule' }),
+      member,
+      { visibility: 'private', ownerIdentity: 'user:alice' }
+    ],
+    [
+      'a schedule session with no owner to name leaves organization owners',
+      origin({ visibility: 'schedule' }),
+      targeted(null),
       { visibility: 'private' }
     ]
   ]

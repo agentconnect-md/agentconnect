@@ -1519,7 +1519,9 @@ export interface Session {
   /** Stable source kind for a `hook:<id>` trigger, enriched by the Control Plane. */
   hookKind?: HookKind
   /** Session-level visibility (lock badge / detail toggle); absent on mock and pre-feature rows, read as 'org'. */
-  visibility?: 'private' | 'org' | 'external' | 'editors'
+  visibility?: 'private' | 'org' | 'external' | 'editors' | 'schedule'
+  /** Who a `schedule` session's schedule shows it to; a schedule set to Everyone already reads as 'org' above. */
+  scheduleAudience?: 'everyone' | 'selected' | 'owners'
   /** A webchat session with activity after the signed-in member last had it open. */
   unread?: boolean
   duration: string

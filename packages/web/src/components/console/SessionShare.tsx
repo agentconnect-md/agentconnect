@@ -8,7 +8,7 @@ import { useTranslations } from 'next-intl'
 import { Icon } from '@/components/ui'
 import { SessionShareDialog, type ShareVisibility } from '@/components/console/SessionShareDialog'
 import { useConsoleData } from '@/lib/data-context'
-import { fetchSessionDetail } from '@/lib/api'
+import { fetchSessionDetail, shownSessionVisibility } from '@/lib/api'
 import { CONSOLE_SWR_CONFIG, readOnceRegistered } from '@/lib/console-swr'
 import { useOrgs } from '@/lib/org-context'
 
@@ -41,7 +41,8 @@ export function SessionShareDialogFor({
   const visibility: ShareVisibility | null = detail
     ? {
         sessionId,
-        visibility: detail.visibility ?? undefined,
+        visibility: shownSessionVisibility(detail.visibility, detail.scheduleAudience),
+        scheduleAudience: detail.scheduleAudience ?? null,
         state: detail.visibilityState ?? null,
         canChange: detail.canChangeVisibility === true,
         externalProvider: detail.externalProvider ?? null,

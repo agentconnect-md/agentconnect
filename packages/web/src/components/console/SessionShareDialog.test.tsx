@@ -75,6 +75,15 @@ it('names the agent’s editors as the one audience, with no choice even for a s
   expect(copy()).toBeDefined()
 })
 
+it('names a schedule’s audience as the one audience, and organization owners once it has no schedule', () => {
+  draw({ ...base, canChange: true, visibility: 'schedule', scheduleAudience: 'selected' })
+  expect(dialog().textContent).toContain('People who can see this schedule')
+  expect(dialog().querySelector('[role="radio"]')).toBeNull()
+  draw({ ...base, visibility: 'schedule', scheduleAudience: 'owners' })
+  expect(dialog().textContent).toContain('Organization owners')
+  expect(dialog().textContent).toContain('Only organization owners can see this session.')
+})
+
 it('closes only after copying succeeds, then shows a transient confirmation outside the dialog', async () => {
   vi.useFakeTimers()
   let complete!: () => void

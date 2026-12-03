@@ -141,6 +141,12 @@ describe('EventSession visibility-classification fields (session-visibility.md ย
     expect(EventSession.safeParse({ ...legacyMilestone, directDestination: false }).success).toBe(false)
   })
 
+  it('marks a run of a schedule the Control Plane owns, true-only (ยง4.6)', () => {
+    expect(EventSession.parse({ ...legacyMilestone, controlPlaneSchedule: true }).controlPlaneSchedule).toBe(true)
+    expect(EventSession.parse(legacyMilestone).controlPlaneSchedule).toBeUndefined()
+    expect(EventSession.safeParse({ ...legacyMilestone, controlPlaneSchedule: false }).success).toBe(false)
+  })
+
   it('carries the exact accepted GitHub delivery as repository-scope proof', () => {
     const externalOrigin = {
       provider: 'github' as const,

@@ -10,6 +10,7 @@ import {
   canViewSession,
   editableAgentIdsOf,
   identitySetOf,
+  viewableCronIdsOf,
   visibilityWhere,
   type SessionViewable,
   type Shareable,
@@ -543,8 +544,10 @@ describe('an editors session (session-visibility.md §1)', () => {
     ]
     for (const [agent, principal, expected] of cases) {
       expect(canEdit(agent, principal)).toBe(expected)
-      const ids = editable(agent, principal)
-      expect(canViewSession(onAgent, principal, identitySetOf(principal), undefined, ids)).toBe(expected)
+      const editableAgentIds = editable(agent, principal)
+      expect(canViewSession(onAgent, principal, identitySetOf(principal), undefined, { editableAgentIds })).toBe(
+        expected
+      )
     }
   })
 
@@ -552,17 +555,70 @@ describe('an editors session (session-visibility.md §1)', () => {
     const principal = ctx(OTHER, 'owner')
     const owner = new Set([s.ownerIdentity!])
     expect(canViewSession(onAgent, principal, owner)).toBe(false)
-    expect(canViewSession(s, principal, owner, undefined, new Set([AGENT]))).toBe(false)
-    expect(canViewSession(onAgent, principal, owner, undefined, new Set(['agent-2']))).toBe(false)
+    expect(canViewSession(s, principal, owner, undefined, { editableAgentIds: new Set([AGENT]) })).toBe(false)
+    expect(canViewSession(onAgent, principal, owner, undefined, { editableAgentIds: new Set(['agent-2']) })).toBe(false)
   })
 
   it('is continued by an editor with a writing role, and reclassified by no one', () => {
     const editor = ctx(GRANTEE, 'collaborator')
-    const ids = editable(restricted, editor)
-    expect(canContinueSession(onAgent, editor, identitySetOf(editor), undefined, ids)).toBe(true)
+    const editableAgentIds = editable(restricted, editor)
+    expect(canContinueSession(onAgent, editor, identitySetOf(editor), undefined, { editableAgentIds })).toBe(true)
     const other = ctx(OTHER, 'collaborator')
-    expect(canContinueSession(onAgent, other, identitySetOf(other), undefined, new Set())).toBe(false)
+    expect(canContinueSession(onAgent, other, identitySetOf(other), undefined, { editableAgentIds: new Set() })).toBe(
+      false
+    )
     const owner = new Set([s.ownerIdentity!])
     expect(canChangeSessionVisibility({ ...onAgent, thread: null }, editor, owner)).toBe(false)
+  })
+})
+
+describe('a schedule session (session-visibility.md §4.6)', () => {
+  const CRON = 'cron-1'
+  const run: SessionViewable = { visibility: 'schedule', ownerIdentity: null, cronId: CRON }
+  const gone: SessionViewable = { ...run, cronId: null }
+  const viewable = (cron: Shareable, c: ViewCtx) => viewableCronIdsOf([{ ...cron, id: CRON }], c)
+
+  it('is seen by whoever can see its schedule, every role included, and by no one else', () => {
+    const cases: Array<[Shareable, ViewCtx]> = [
+      [orgVisible, ctx(OTHER, 'collaborator')],
+      [orgVisible, ctx(OTHER, 'viewer')],
+      [orgVisible, ctx(OTHER, 'owner')],
+      [restricted, ctx(GRANTEE, 'collaborator')],
+      [restricted, ctx(GRANTEE, 'viewer')],
+      [restricted, ctx(OTHER, 'collaborator')],
+      [restricted, ctx(OTHER, 'viewer')],
+      [restricted, ctx(OTHER, 'owner')]
+    ]
+    for (const [cron, principal] of cases) {
+      const grants = { viewableCronIds: viewable(cron, principal) }
+      expect(canViewSession(run, principal, identitySetOf(principal), undefined, grants)).toBe(canView(cron, principal))
+    }
+  })
+
+  it('is organization owners’ alone once it has no schedule, and fails closed without the resolved set', () => {
+    for (const role of ['collaborator', 'viewer'] as const) {
+      const member = ctx(OTHER, role)
+      expect(canViewSession(gone, member, identitySetOf(member), undefined, { viewableCronIds: new Set([CRON]) })).toBe(
+        false
+      )
+      expect(canViewSession(run, member, identitySetOf(member))).toBe(false)
+      expect(
+        canViewSession(run, member, identitySetOf(member), undefined, { viewableCronIds: new Set(['cron-2']) })
+      ).toBe(false)
+    }
+    const owner = ctx(OTHER, 'owner')
+    expect(canViewSession(gone, owner, identitySetOf(owner))).toBe(true)
+  })
+
+  it('is continued by those who see it with a writing role, and reclassified by no one', () => {
+    const grantee = ctx(GRANTEE, 'collaborator')
+    const grants = { viewableCronIds: viewable(restricted, grantee) }
+    expect(canContinueSession(run, grantee, identitySetOf(grantee), undefined, grants)).toBe(true)
+    const viewer = ctx(GRANTEE, 'viewer')
+    expect(canContinueSession(run, viewer, identitySetOf(viewer), undefined, grants)).toBe(false)
+    const owner = ctx(OTHER, 'owner')
+    expect(
+      canChangeSessionVisibility({ ...run, ownerIdentity: 'user:x', thread: null }, owner, new Set(['user:x']))
+    ).toBe(false)
   })
 })

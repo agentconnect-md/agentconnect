@@ -284,7 +284,7 @@ export function artifactRoutes(deps: HttpDeps) {
       const session = await deps.repos.session.get(orgOf(req), SessionId(sessionId))
       if (!session) return false
       const access = await sessionAccess.forSessions(req, [session])
-      return canViewSession(session, ctxOf(req), access.identitySet, access.externalAccess, access.editableAgentIds)
+      return canViewSession(session, ctxOf(req), access.identitySet, access.externalAccess, access)
     }
 
     /** A ready revision of a visible artifact. */
@@ -325,9 +325,7 @@ export function artifactRoutes(deps: HttpDeps) {
       const access = await sessionAccess.forSessions(req, sessions)
       return new Set(
         sessions
-          .filter((session) =>
-            canViewSession(session, ctxOf(req), access.identitySet, access.externalAccess, access.editableAgentIds)
-          )
+          .filter((session) => canViewSession(session, ctxOf(req), access.identitySet, access.externalAccess, access))
           .map((session) => session.id)
       )
     }

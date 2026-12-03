@@ -87,13 +87,7 @@ export function agentModelEvaluationRoutes(deps: HttpDeps) {
       return new Map<string, string | null>(
         sessions
           .filter((session) =>
-            canViewSession(
-              session,
-              ctxOf(req),
-              audience.identitySet,
-              audience.externalAccess,
-              audience.editableAgentIds
-            )
+            canViewSession(session, ctxOf(req), audience.identitySet, audience.externalAccess, audience)
           )
           .map((session) => [session.id, session.title ? [...session.title].slice(0, 256).join('') : null])
       )

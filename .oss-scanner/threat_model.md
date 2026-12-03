@@ -142,6 +142,11 @@ whatever authorized its trigger, and is meant to run in `microsandbox` or a pool
 - **Resource visibility** (`resource-visibility.md`, `session-visibility.md`): `org` vs `restricted`
   audiences on agents, daemons, crons, MCP providers, skill sources and decisions; an independent
   audience boundary on sessions and transcripts; owners see everything in their org; viewers never write.
+- **Schedule audience** (`session-visibility.md` §4.6): a run of a Control Plane schedule outside a
+  provider-bound conversation is seen only by whoever passes `canView` on that schedule, read live by
+  the list SQL and every single read. A run of ours whose schedule is gone or another agent's is
+  organization owners' alone, never `org`; a new schedule never takes an id sessions still name; and the
+  run stays out of the shared memory layer while its schedule is Selected.
 - **Mail admission** (`email-integration.md` §4, §4.1, §5.3): a sender is matched to a member only by an
   address a linked sign-in method verified, and only after the receiving provider's
   `Authentication-Results` passed. An address set to take mail from anyone admits a sender no member

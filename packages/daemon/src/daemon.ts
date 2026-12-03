@@ -102,6 +102,7 @@ import {
   ASSISTANT_RESPONSIBLE_ROUTE_V1_FEATURE,
   CHAT_ACTOR_V1_FEATURE,
   EMAIL_MEMBERS_V1_FEATURE,
+  SCHEDULE_AUDIENCE_V1_FEATURE,
   COMPUTER_APPROVERS_V1_FEATURE,
   READ_ACCESS_V1_FEATURE,
   READ_ACCESS_LINKED_V1_FEATURE,
@@ -30390,14 +30391,17 @@ export class Daemon {
       sourceBindingKind: externalSource ? 'external' : 'local',
       // A child living in a conversation of its own, or one with no parent session yet to inherit from, is classified by the CP from its own place.
       ...(callMeta?.platformOrigin === true || callMeta?.placeAudience === true ? { directDestination: true } : {}),
+      // Only a schedule the CP owns carries `cronRun`; a hand-authored one has no audience there (session-visibility.md §4.6).
+      ...(msg.cronRun ? { controlPlaneSchedule: true } : {}),
       ...(externalSource ?? {})
     })
-    // An external-source binding (Slack/Feishu channel) no longer marks the
-    // session private for memory — such channels behave like any other channel
-    // (session-visibility.md §5.1). DM / webchat / A2A / launch-correlated turns
-    // stay private.
+    // A run of the CP's schedule waits for the CP to confirm its schedule's setting, but only a CP that will confirm it.
+    const scheduleGated =
+      msg.cronRun !== undefined && this.cpClient?.supportsServerFeature?.(SCHEDULE_AUDIENCE_V1_FEATURE) === true
+    // DM, webchat, A2A, launch-correlated and such schedule turns start excluded until the CP confirms otherwise (session-visibility.md §5.1).
     const locallyPrivate =
-      !isEvaluation && (isA2aChild || msg.isDm || msg.platform === 'webchat' || launchCorrelationId !== undefined)
+      !isEvaluation &&
+      (isA2aChild || msg.isDm || msg.platform === 'webchat' || launchCorrelationId !== undefined || scheduleGated)
     await this.store.setLocalCaptureGate(agentId, key, locallyPrivate)
   }
 
