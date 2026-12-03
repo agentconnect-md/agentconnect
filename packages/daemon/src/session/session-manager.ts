@@ -49,6 +49,7 @@ import { messageOrderingFor } from '../platforms/message-ordering.js'
 import { attachmentMention, buildAttachmentBlocks, type TransferSave } from './attachment-block.js'
 import {
   DIRECT_AGENT_CALL_REMINDER,
+  HEADLESS_AGENT_CALL_REMINDER,
   EXPLICIT_MENTION_REMINDER,
   NO_RESPONSE_REMINDER,
   OUTSIDE_HUMAN_SCOPE_REMINDER,
@@ -1289,6 +1290,9 @@ export class SessionManager {
     // A trusted direct agent call is addressed to this agent whatever its body names, so the no-response rule cannot misread it.
     if (options.directAgentCall === true && !coordinator) {
       promptPrelude.push({ type: 'text', text: DIRECT_AGENT_CALL_REMINDER })
+      // A task's round is reported for it, so only a call outside one is told that nobody reads its answer.
+      if (msg.headless === true && !isSubsessionCoordinate(thread))
+        promptPrelude.push({ type: 'text', text: HEADLESS_AGENT_CALL_REMINDER })
     }
     if (options.outsideHumanScope === true && !coordinator) {
       promptPrelude.push({ type: 'text', text: OUTSIDE_HUMAN_SCOPE_REMINDER })

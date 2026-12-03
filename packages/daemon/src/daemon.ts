@@ -421,6 +421,7 @@ import {
 } from './session/thread-context.js'
 import { defaultTurnOutputMetrics } from './session/turn-output-metrics.js'
 import {
+  answerWouldBeHidden,
   selectSteerTarget,
   steerEligibleEntry,
   steerPromptBlocks,
@@ -1791,6 +1792,9 @@ function withRuntimeEntry(
 
 // One agent-discovery pass: what this daemon will serve, plus the whole active fleet on disk.
 type AgentListSnapshot = { agents: LoadedAgent[]; activeFleet: LoadedAgent[] }
+
+/** One transcript row a prompt carried; `headlessOnly` while no turn that posts its answer has carried it. */
+type AbsorbedContextRow = { text?: string; settled: boolean; headlessOnly: boolean }
 
 /** A cut turn's notice: `replayed` when its durable row survives, `lost` when nothing runs it again. */
 type TurnCutNotice = { replayed: string; lost: string }
@@ -21537,6 +21541,7 @@ export class Daemon {
   /** An activation whose row a fence already folded into a prompt for this session: settle it
    *  as coalesced instead of queueing it. Returns false when nothing absorbed this message. */
   private async coalesceLateAdmission(key: string, entry: QueueEntry): Promise<boolean> {
+    if (this.readOnlyWhileHeadless(key, entry.msg)) return false
     if (!this.claimAbsorbedContext(key, transcriptCoords(entry.msg).ts)) return false
     this.noteFoldedMessage(key, entry)
     const sessionId = [...this.pending.values()].find((p) => p.plan.sessionKey === key)?.acpSessionId
@@ -21615,6 +21620,7 @@ export class Daemon {
     if (!target) return false
     // An approved run does the work its hash binds, so nobody's message joins it (auto-session-mode.md §6.9.1).
     if (target.entry.callMeta?.approvedProposal !== undefined) return false
+    if (answerWouldBeHidden(target.entry.msg, entry.msg)) return false
     const host = target.selectedHost?.host ?? this.hostForOwner(target.hostKey)
     if (!host?.steeringSupported?.()) return false
     // Attempts, not successes: a runtime that keeps declining is not asked without bound.
@@ -21663,13 +21669,14 @@ export class Daemon {
   ): Promise<number> {
     // Recorded before the early return: an activation that has not reached the queue yet must
     // still find its row accounted for when it gets there.
-    this.noteAbsorbedContext(key, eventTs)
+    const live = this.activeGateEntries.get(key)?.msg
+    this.noteAbsorbedContext(key, eventTs, live?.headless === true)
     const queue = this.serialQueue.get(key)
     if (!queue?.length || eventTs.size === 0) return 0
     const kept: QueueEntry[] = []
     let count = 0
     for (const entry of queue) {
-      if (!eventTs.has(transcriptCoords(entry.msg).ts)) {
+      if (!eventTs.has(transcriptCoords(entry.msg).ts) || answerWouldBeHidden(live, entry.msg)) {
         kept.push(entry)
         continue
       }
@@ -21954,11 +21961,11 @@ export class Daemon {
    *  give for free rest on it — an inbound whose activation had not reached the gate when a
    *  fence absorbed it is coalesced rather than prompted twice, and a row whose revision a
    *  later write bumps is not re-read as new context. FIFO-capped per key. */
-  private absorbedContextTs = new Map<string, Map<string, { text?: string; settled: boolean }>>()
-  /** Rows whose message must run as its own turn — it carries uploads a folded prompt would drop — by session key. */
+  private absorbedContextTs = new Map<string, Map<string, AbsorbedContextRow>>()
+  /** Rows whose message must run as its own turn — folding it would drop its uploads or hide its answer — by session key. */
   private ownTurnContextTs = new Map<string, Set<string>>()
 
-  /** Keep this row out of every fence for the key, so its queued activation runs with its download links. */
+  /** Keep this row out of every fence for the key, so its queued activation runs as its own turn. */
   private holdContextForOwnTurn(key: string, ts: string): void {
     const held = this.ownTurnContextTs.get(key) ?? new Set<string>()
     held.add(ts)
@@ -21972,13 +21979,17 @@ export class Daemon {
 
   /** Record the rows one prompt represents. FIFO-capped: an observation whose activation
    *  never arrives is evicted rather than remembered forever. */
-  private noteAbsorbedContext(key: string, events: ReadonlyMap<string, string | undefined>): void {
+  private noteAbsorbedContext(key: string, events: ReadonlyMap<string, string | undefined>, headless = false): void {
     if (events.size === 0) return
-    const absorbed = this.absorbedContextTs.get(key) ?? new Map<string, { text?: string; settled: boolean }>()
+    const absorbed = this.absorbedContextTs.get(key) ?? new Map<string, AbsorbedContextRow>()
     for (const [ts, text] of events) {
       // Re-noting the same row must not un-settle it; only changed text opens a fresh claim.
-      const settled = absorbed.get(ts)?.text === text && absorbed.get(ts)?.settled === true
-      absorbed.set(ts, { ...(text !== undefined ? { text } : {}), settled })
+      const unchanged = absorbed.get(ts)?.text === text ? absorbed.get(ts) : undefined
+      absorbed.set(ts, {
+        ...(text !== undefined ? { text } : {}),
+        settled: unchanged?.settled === true,
+        headlessOnly: headless && unchanged?.headlessOnly !== false
+      })
     }
     while (absorbed.size > ABSORBED_CONTEXT_TS_MEMORY) absorbed.delete(absorbed.keys().next().value!)
     this.absorbedContextTs.set(key, absorbed)
@@ -21989,6 +22000,14 @@ export class Daemon {
   private absorbedContext(key: string, event: Pick<TranscriptEntry, 'ts' | 'text'>): boolean {
     const absorbed = this.absorbedContextTs.get(key)?.get(event.ts)
     return absorbed !== undefined && (absorbed.text === undefined || absorbed.text === event.text)
+  }
+
+  /** Only headless prompts carried this message, so nobody has seen it answered and its own turn must still run. */
+  private readOnlyWhileHeadless(key: string, msg: NormalizedMessage): boolean {
+    return (
+      this.absorbedContextTs.get(key)?.get(transcriptCoords(msg).ts)?.headlessOnly === true &&
+      answerWouldBeHidden({ headless: true }, msg)
+    )
   }
 
   /** Claim one recorded row for the activation that carries it — true only for the first
@@ -23301,6 +23320,10 @@ export class Daemon {
     // §5.2 background is chosen once, before this row's own admission, and rides the persisted msg.
     if (msg.channelIntake && msg.channelIntake.backgroundSeqs === undefined && originKindOf(msg.platform) === 'chat')
       await this.assignBackground(agentId, msg)
+    // Held before the row is written, so a live headless turn's fences leave this message to its own turn.
+    const liveKey = sessionKey(msg.platform, sessionChannelOf(msg), sessionThreadOf(msg), agentId, msg.transportScope)
+    if (answerWouldBeHidden(this.activeGateEntries.get(liveKey)?.msg, msg))
+      this.holdContextForOwnTurn(liveKey, transcriptCoords(msg).ts)
     if (!opts?.deferObservedInbound && originKindOf(msg.platform) === 'chat') await this.admitInbound(msg, agentId)
     // Not an async executor: a rejection from any awaited admission/store step must settle
     // THIS promise, not vanish as an unhandled rejection while the caller waits forever.
@@ -24749,7 +24772,7 @@ export class Daemon {
         {
           ...(callMeta?.messageId !== undefined ? { messageId: callMeta.messageId } : {}),
           initializeOnly: plan.initializeOnly,
-          retryAdmittedTurn: entry.fromInboxReplay,
+          retryAdmittedTurn: entry.fromInboxReplay || this.readOnlyWhileHeadless(key, msg),
           runtimeTarget: this.sessionRuntimes.get(key),
           // CallMeta marks a real A2A delivery, not a synthetic `source: agent` wake; a webchat roster continuation carries it but is no address (webchat-multi-agents.md §5.2a).
           directAgentCall: plan.directAgentCall,
