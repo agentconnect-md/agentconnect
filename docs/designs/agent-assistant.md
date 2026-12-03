@@ -376,8 +376,8 @@ POST /oauth/token(code + code_verifier [+ client_id])
   → validate PKCE/redirect_uri/resource → mint oauth ApiKey (1h) + refresh token → return
 ```
 
-- **Organization selection happens on the consent page** because keys bind to one organization. This matches Atlassian per-site authorization and Sentry path-constrained sessions. Switching organizations means reauthorizing; a client may add a second connector.
-- Consent context, approval, and grant list/revocation require the interactive console identity. Existing personal keys and OAuth access tokens cannot mint or manage further credentials.
+- **Organization selection happens on the consent page** because keys bind to one organization. This matches Atlassian per-site authorization and Sentry path-constrained sessions. Switching organizations means reauthorizing; a client may add a second connector. Device grants of the AgentConnect app are the exception: the member's console approval of the device covers later switches ([mobile-devices-qr-login.md](mobile-devices-qr-login.md) §6.2).
+- Consent context, approval, and grant list/revocation require the interactive console identity. Existing personal keys and OAuth access tokens cannot mint or manage further credentials, except that a device grant's access token may sign its own device out (`DELETE /me/devices/current`, [mobile-devices-qr-login.md](mobile-devices-qr-login.md) §5.4).
 - In local devAuth, consent passes through as DEFAULT_OWNER, allowing end-to-end testing.
 
 ### 7.4 Token Model (Two New Tables + ApiKey Reuse)

@@ -352,7 +352,31 @@ async function removeMembershipTx(
     where: { orgId, userId, principalType: { in: ['user', 'oauth'] }, revokedAt: null },
     data: { revokedAt: endedAt, revokedReason: 'member removed' }
   })
+  const deviceGrants = await tx.oAuthGrant.findMany({
+    where: { orgId, userId, revokedAt: null, deviceId: { not: null } },
+    select: { deviceId: true }
+  })
   await tx.oAuthGrant.updateMany({ where: { orgId, userId, revokedAt: null }, data: { revokedAt: endedAt } })
+  // A device signed in nowhere else goes with them (mobile-devices-qr-login.md §7.1); its push rows cascade.
+  const deviceIds = [...new Set(deviceGrants.map((g) => g.deviceId!))]
+  if (deviceIds.length > 0) {
+    await tx.auditEvent.createMany({
+      data: deviceIds.map((deviceId) => ({
+        kind: 'device_sign_out' as const,
+        orgId,
+        actorUserId: userId,
+        details: { deviceId, by: 'membership' }
+      }))
+    })
+    await tx.appDevice.deleteMany({
+      where: {
+        id: { in: deviceIds },
+        grants: {
+          none: { revokedAt: null, OR: [{ rtExpiresAt: null }, { rtExpiresAt: { gt: endedAt } }] }
+        }
+      }
+    })
+  }
   // Their phones stop hearing about this organization (mobile-push.md §4.3); pending deliveries cascade.
   await tx.pushDevice.deleteMany({ where: { orgId, userId } })
   await tx.pushNotice.deleteMany({ where: { orgId, userId } })

@@ -98,10 +98,16 @@ export function streamRoutes(deps: HttpDeps) {
           daemonOrg.set(daemonId, ok)
           return ok
         }
-        // Membership is read live, never pinned at open: null means it ended, undefined means the read failed.
-        const currentRole = (): Promise<ViewCtx['role'] | null | undefined> =>
-          deps.repos.org.roleOf(orgId, connectedCtx.userId).catch(() => undefined)
-        // The feed ends with the membership; the browser's redial is then refused at the organization guard.
+        // A stream opened with a key ends once that key is revoked, read live so it holds across replicas (mobile-devices-qr-login.md §7.2).
+        const apiKeyId = req.apiKeyId
+        const keyRevoked = async (): Promise<boolean> =>
+          apiKeyId !== undefined && (await deps.apiKeys.isRevoked(apiKeyId).catch(() => false))
+        // Membership is read live too, never pinned at open: null means it ended, undefined means the read failed.
+        const currentRole = async (): Promise<ViewCtx['role'] | null | undefined> => {
+          if (await keyRevoked()) return null
+          return deps.repos.org.roleOf(orgId, connectedCtx.userId).catch(() => undefined)
+        }
+        // The feed ends with the membership or the key; the redial is then refused at the auth or organization guard.
         const endIfNotMember = (role: ViewCtx['role'] | null | undefined): boolean => {
           if (role === null) reply.raw.end()
           return role === null

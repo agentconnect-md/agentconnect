@@ -156,6 +156,11 @@ export class PgPushRepo {
       const grant = input.apiKeyId
         ? await tx.apiKey.findUnique({ where: { id: input.apiKeyId }, select: { oauthGrantId: true } })
         : null
+      // The registering grant's device owns the row, so signing the device out removes it (mobile-devices-qr-login.md §5.3).
+      const appDeviceId = grant?.oauthGrantId
+        ? ((await tx.oAuthGrant.findUnique({ where: { id: grant.oauthGrantId }, select: { deviceId: true } }))
+            ?.deviceId ?? null)
+        : null
       // A personal key's revocation would not reach the row, so only a grant (revoked with it) or a console session registers (§4.3).
       if (input.apiKeyId && !grant?.oauthGrantId) throw new PushRegistrationRefused()
       const key = { orgId: input.orgId, userId: input.userId, installationId: input.installationId }
@@ -166,6 +171,7 @@ export class PgPushRepo {
       const events = pushEvents(input.events ?? {}, existing ? pushEvents(existing.events) : undefined)
       const fields = {
         oauthGrantId: grant?.oauthGrantId ?? null,
+        appDeviceId,
         provider: input.provider,
         platform: input.platform,
         appId: input.appId,

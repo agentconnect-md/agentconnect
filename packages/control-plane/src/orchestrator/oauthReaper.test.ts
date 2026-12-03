@@ -9,10 +9,10 @@ const INTERVAL_MS = 10 * 60_000
 class FakeOAuthRepo {
   calls: Date[] = []
   fail = false
-  async reapExpired(before: Date): Promise<{ codes: number; clients: number }> {
+  async reapExpired(before: Date): Promise<{ codes: number; clients: number; devices: number }> {
     this.calls.push(before)
     if (this.fail) throw new Error('db down')
-    return { codes: 2, clients: 1 }
+    return { codes: 2, clients: 1, devices: 0 }
   }
 }
 

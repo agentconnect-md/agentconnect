@@ -295,4 +295,6 @@ A route that manages credentials (API, daemon or OAuth keys and grants) or an
 organization's lifecycle sets `config: { interactiveOnly: true }`: API keys,
 OAuth tokens and agents' delegated calls get 403, and the route leaves the
 OpenAPI doc. `openapi.test.ts` pins the list of marked routes — update it with
-the flag.
+the flag. The one exception is `DELETE /me/devices/current`: the app's own
+device sign-in may revoke its own device, which only reduces access
+([mobile-devices-qr-login.md](docs/designs/mobile-devices-qr-login.md) §5.4).

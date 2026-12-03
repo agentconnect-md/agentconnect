@@ -80,6 +80,11 @@ whatever authorized its trigger, and is meant to run in `microsandbox` or a pool
    membership, key org binding, OAuth scope confinement) -> `authorization/policy.ts` (`can()`,
    `visibilityWhere`) -> handler. Routes marked `interactiveOnly` (key minting/revocation, org
    lifecycle, daemon provisioning, OAuth consent) refuse every non-interactive principal with 403.
+   One deliberate exception: `DELETE /api/v1/me/devices/current` lets the app's own device-grant
+   access token revoke every grant of that device (`mobile-devices-qr-login.md` §5.4); it only ever
+   reduces access, and no other credential (personal key, service account, delegated call, another
+   client's token) reaches it. `POST /oauth/revoke` (RFC 7009) revokes a grant only for its own
+   `client_id` and answers 200 whatever matched.
    Existing-daemon key issuance additionally requires an organization owner or the recorded creator with current edit permission.
 5. **Daemon and relay WebSockets to the CP** (`control-plane/src/ws/`, `daemon-api-key-auth.md`,
    `daemon-cp-ws-protocol.md`): opaque bearer keys stored as `HMAC-SHA256(secret, API_KEY_PEPPER)`,

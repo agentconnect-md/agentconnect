@@ -307,6 +307,11 @@ export class ApiKeyService implements ApiKeyAdmin {
     return this.apiKeys.revokeByOAuthGrant(oauthGrantId, 'oauth grant revoked', new Date(this.clock.now()))
   }
 
+  async isRevoked(apiKeyId: string): Promise<boolean> {
+    const row = await this.apiKeys.findById(apiKeyId)
+    return !row || row.revokedAt !== null
+  }
+
   async authenticateUser(token: string): Promise<UserKeyPrincipal | null> {
     // 1. Parse offline — malformed/bad-CRC → not a key we issued.
     const parsed = this.codec.parse(token)

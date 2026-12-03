@@ -253,6 +253,8 @@ export type AuditKind =
   | 'agent_api_change'
   | 'memory_change'
   | 'computer_change'
+  | 'device_sign_in'
+  | 'device_sign_out'
 
 // ───────────────────────────────────────────────────────────────────────────
 // DaemonRepo (C4) — fleet registry & fencing root (§3.3)
@@ -1468,6 +1470,10 @@ export interface CreateOAuthCodeInput {
   codeChallengeMethod: string
   resource?: string | null
   expiresAt: Date
+  /** The consent page showed the device notice (mobile-devices-qr-login.md §5.3). */
+  device?: boolean
+  signInSubject?: string | null
+  signInSsoConnector?: string | null
 }
 
 export interface OAuthCodeRecord {
@@ -1482,6 +1488,9 @@ export interface OAuthCodeRecord {
   resource: string | null
   expiresAt: Date
   consumedAt: Date | null
+  device: boolean
+  signInSubject: string | null
+  signInSsoConnector: string | null
 }
 
 export interface CreateOAuthGrantInput {
@@ -1507,6 +1516,68 @@ export interface OAuthGrantRecord {
   createdAt: Date
   lastUsedAt: Date | null
   revokedAt: Date | null
+  /** Set only on a console-approved device sign-in (mobile-devices-qr-login.md §5.3). */
+  deviceId: string | null
+  method: DeviceGrantMethod | null
+  canSwitch: boolean
+  signInSubject: string | null
+  signInSsoConnector: string | null
+}
+
+export type DevicePlatform = 'ios' | 'android' | 'macos'
+export type DeviceGrantMethod = 'qr' | 'browser' | 'switch'
+/** Who ended a device's sign-in (§4.4). */
+export type DeviceSignOutBy = 'console' | 'app' | 'membership' | 'expired'
+
+/** What the app reports about itself; only ever shown as plain text (mobile-devices-qr-login.md §3.4). */
+export interface DeviceInfoInput {
+  installationId: string
+  name: string
+  platform: DevicePlatform
+  model?: string | null
+  osVersion?: string | null
+  appId?: string | null
+  appVersion?: string | null
+}
+
+/** One `app_device` row (§5.2). Holds no secrets. */
+export interface AppDeviceRecord {
+  id: string
+  userId: string
+  installationId: string
+  name: string
+  platform: DevicePlatform
+  model: string | null
+  osVersion: string | null
+  appId: string | null
+  appVersion: string | null
+  clientId: string
+  signInMethod: 'qr' | 'browser'
+  createdAt: Date
+  lastSeenAt: Date
+}
+
+/** A device with its live grants in organizations the member still belongs to (§5.4). */
+export interface AppDeviceListing extends AppDeviceRecord {
+  grants: Array<{
+    grantId: string
+    orgId: string
+    orgName: string | null
+    scopes: string[]
+    method: DeviceGrantMethod
+    signedInAt: Date
+    lastUsedAt: Date | null
+    push: boolean
+  }>
+}
+
+export interface CreateDeviceGrantInput extends CreateOAuthGrantInput {
+  device: DeviceInfoInput
+  method: DeviceGrantMethod
+  canSwitch: boolean
+  signInSubject: string | null
+  signInSsoConnector: string | null
+  now: Date
 }
 
 export interface OAuthRepo {
@@ -1532,10 +1603,28 @@ export interface OAuthRepo {
   getGrant(id: string): Promise<OAuthGrantRecord | null>
   /** A user's active (non-revoked) grants — the Profile "Connected AI tools" list. */
   listGrantsForUser(userId: string): Promise<OAuthGrantRecord[]>
-  /** Revoke a grant (idempotent) — returns the row, or null if it isn't the user's / doesn't exist. */
+  /** Revoke a grant (idempotent); a device left with no live grant goes in the same transaction (mobile-devices-qr-login.md §5.4). */
   revokeGrant(id: string, at: Date): Promise<OAuthGrantRecord | null>
-  /** Delete codes consumed or expired, and clients expired, before `before`; grants are never touched. */
-  reapExpired(before: Date): Promise<{ codes: number; clients: number }>
+  /** Upsert the device, replace its live grant in the organization (tokens and push rows too) and create the new grant, in one transaction (§5.3). */
+  createDeviceGrant(
+    input: CreateDeviceGrantInput
+  ): Promise<{ grant: OAuthGrantRecord; device: AppDeviceRecord; replacedGrantIds: string[] }>
+  /** The grant an access token (by its peppered hash) was minted under, if it is an OAuth token. */
+  grantIdForAccessHash(hash: string): Promise<string | null>
+  /** The grant an `api_key` row was minted under, if it is an OAuth token. */
+  grantIdForApiKey(apiKeyId: string): Promise<string | null>
+  getDevice(id: string): Promise<AppDeviceRecord | null>
+  /** The member's devices with at least one live grant in an organization they still belong to (§5.4). */
+  listDevicesForUser(userId: string, now: Date): Promise<AppDeviceListing[]>
+  /** A device's live grants (not revoked, refresh not expired). */
+  liveDeviceGrants(deviceId: string, now: Date): Promise<OAuthGrantRecord[]>
+  /** Rename and/or refresh what the app reports; bumps `lastSeenAt` when `seenAt` is given. */
+  updateDevice(
+    id: string,
+    patch: { name?: string; appVersion?: string | null; osVersion?: string | null; seenAt?: Date }
+  ): Promise<AppDeviceRecord | null>
+  /** Delete codes and clients dead before `before`, and devices whose grants all expired unused (audited); grants are never touched. */
+  reapExpired(before: Date): Promise<{ codes: number; clients: number; devices: number }>
 }
 
 // ───────────────────────────────────────────────────────────────────────────

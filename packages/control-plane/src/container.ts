@@ -920,7 +920,7 @@ export function buildContainer(
       log: { debug: (o, m) => http.log.debug(o, m), warn: (o, m) => http.log.warn(o, m) }
     })
   })
-  const oauth = new OAuthService(repos.oauth, apiKeys, codec, clock, repos.org)
+  const oauth = new OAuthService(repos.oauth, apiKeys, codec, clock, repos.org, repos.audit)
   const inviteLinks = new OrgInviteLinkService(
     new OrgInviteLinkCodec(config.API_KEY_PEPPER),
     repos.orgInviteLink,

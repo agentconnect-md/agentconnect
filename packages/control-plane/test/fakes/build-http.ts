@@ -795,7 +795,7 @@ export function buildHttpApp(
       staleAfterMs: 45_000,
       relays: async () => []
     }),
-    oauth: new OAuthService(oauthRepo, apiKeyService, codec, clock, new PgOrgRepo(prisma)),
+    oauth: new OAuthService(oauthRepo, apiKeyService, codec, clock, new PgOrgRepo(prisma), auditRepo),
     webchatTokens: new WebchatTokenService(TEST_API_KEY_PEPPER),
     inviteLinks,
     artifactShares: new ArtifactShareService({
