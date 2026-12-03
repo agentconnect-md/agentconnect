@@ -151,9 +151,9 @@ Staging is healthy.
 {"op":"add","path":"/root","value":"card"}
 {"op":"add","path":"/elements/card","value":{"type":"Card","props":{"title":"staging"},"children":["fields","actions"]}}
 {"op":"add","path":"/elements/fields","value":{"type":"Fields","props":{},"children":["pods"]}}
-{"op":"add","path":"/elements/pods","value":{"type":"Field","props":{"label":"Healthy pods","value":"12 / 12"},"children":[]}}
+{"op":"add","path":"/elements/pods","value":{"type":"Field","props":{"label":"Healthy pods","value":"12 / 12"}}}
 {"op":"add","path":"/elements/actions","value":{"type":"Actions","props":{},"children":["promote"]}}
-{"op":"add","path":"/elements/promote","value":{"type":"Button","props":{"id":"promote","label":"Promote staging to production"},"children":[]}}
+{"op":"add","path":"/elements/promote","value":{"type":"Button","props":{"id":"promote","label":"Promote staging to production"}}}
 ```
 
 Promote it when you are ready.
@@ -164,6 +164,13 @@ One fence is one card. v1 accepts two kinds of line and refuses the card on any 
 - `{"op":"add","path":"/root","value":"<element id>"}`, once;
 - `{"op":"add","path":"/elements/<element id>","value":<element>}`, once per id, with the
   whole element as the value.
+
+An element is `{ type, props, children? }`. `children` is optional and defaults to an
+empty list, and the instructions tell the agent to write it only on `Card`, `Section`,
+`Fields` and `Actions`. The first measurement in §12 showed why: most refused cards came
+from a leaf element, usually a `Table`, whose line lacked its trailing `"children":[]`. The
+draft accumulator fills in the empty list, so the stored spec and the renderer always see
+an array.
 
 Every other `op`, every other path, a blank line, and a line that is not JSON refuse the
 card. Whole-element lines let the daemon check each line in full when it arrives, so
@@ -275,12 +282,15 @@ connection advertises `webchat-ui-spec-v1` (§9), and records that on the sessio
 a session has its reply text split. For every other session an `agentconnect-card` fence is
 ordinary text.
 
-The instruction is a short paragraph in the session's standing context: the fence, the two
-line forms, "not for prose" and "not a question". The catalog, generated with
-`z.toJSONSchema` as the daemon already does for `MessageAttachment`, and the example in §3
-live in a `getToolGuide` entry that the paragraph points to. json-render's own
-`catalog.prompt` is not used: for a three-component catalog it produced 16,000 characters
-(§12).
+The instruction is the text in the appendix, about 5 KB, placed whole in the session's
+standing context. It holds the fence, the two line forms, the catalog with its limits, one
+example, "not for prose" and "not a question". This is the text the measurement in §12
+passed with, and it was in the agent's context on every run. A shorter paragraph that
+points to a `getToolGuide` entry would cost less context, but it was not measured, so it is
+a later candidate that needs its own measurement. json-render's own `catalog.prompt` is not
+used: for a three-component catalog it produced 16,000 characters (§12).
+
+Any change to the instruction text or to the line form repeats the measurement.
 
 A session born on a chat platform is not told about cards in phase 1. The relay feature
 only says a relay carries the card and the press event, so the client declaration below
@@ -403,7 +413,8 @@ In the last two rows the card is refused:
 - At the closing line, or where the message ends, the daemon writes into the reply text:
   the Markdown rendering of the accepted elements, in tree order from the root and then in
   arrival order for elements that no accepted parent names; then the lines set aside,
-  verbatim, in an ordinary code block; then the notice "This card could not be shown as a
+  verbatim, in an ordinary code block whose fence is longer than any run of backticks in
+  them; then the notice "This card could not be shown as a
   card." All of it is recorded like any reply text, so every client and the history show
   it.
 - The daemon remembers the first reason on the session. The agent's next prompt in that
@@ -921,7 +932,7 @@ UI spec cards are agent-authored and display-first, and a press is only a turn, 
   §4.
 - Web: the renderer and its draft mode, with a lint rule (`no-restricted-imports`) so that
   nothing outside `components/console/ui-spec/` imports `@json-render/*`.
-- Text: the `getToolGuide` entry, and a [product conventions](../product-conventions.md)
+- Text: the instruction text in the appendix, and a [product conventions](../product-conventions.md)
   entry stating that cards appear only for Console readers in phase 1, that other readers
   get the same content as Markdown, and that a press is recorded as a press, not as typed
   words.
@@ -1023,21 +1034,90 @@ UI spec cards are agent-authored and display-first, and a press is only a turn, 
 
 ### Measurement before the build
 
-The fence rests on instructions and not on a tool schema, and no spike has measured how
-reliably an agent writes it. That number decides between this design and the tool (§11),
-so it is measured before the build PR opens, and the result is added to this section.
+The fence rests on instructions and not on a tool schema. How reliably an agent writes it
+decides between this design and the tool (§11), so it was measured before the build.
 
-- **Setup.** The standing-context paragraph and the `getToolGuide` entry as they would
-  ship, the protocol module's schemas and draft accumulator, and a script that feeds each
-  reply through the splitter. No daemon, relay or Console change is needed.
-- **Runs.** Claude and Codex, each over the same 30 prompts that call for a card (status
-  summaries, comparisons, choices, and tables near the size limits) and 10 that should
-  get no card, five times each.
-- **Threshold.** For each agent, at most 2% of the fences it writes are refused, and no
-  prose-only prompt gets a fence in more than 1 run in 10.
+- **Setup.** The instruction text, an implementation of the catalog schemas, the draft
+  accumulator and the splitter as specified here, and a script that feeds each reply
+  through them. No daemon, relay or Console was involved. The harness was a throwaway
+  outside the repository, so the build PR's tests cover the same schemas, accumulator and
+  splitter again.
+- **Agents.** Claude through Claude Code 2.1.165 (`claude-opus-4-8`), with the instruction
+  text appended to the system prompt and tools off. Codex through codex-cli 0.165.0
+  (`gpt-6.1-terra`, reasoning effort none, the CLI defaults), with the instruction text as
+  the first block of the prompt. Both ran in an empty directory with no user or project
+  instructions.
+- **Prompts.** 30 that call for a card: ten status summaries, five comparisons, five sets
+  of choices, five explicit requests for a card, and five tables near the size limits (40
+  and 50 rows, 12 columns, 60 rows, which is over the limit, and 18 rows). 10 that should
+  get prose, one of which asks for an RPM `spec` code block. Each prompt ran five times,
+  so 200 replies per agent and round. All data in the prompts was synthetic.
+- **Threshold.** For each agent, at most 2% of the fences it writes are refused, and at
+  most 2% of the replies to prose prompts hold a fence. The second part was first written
+  as "no prose prompt gets a fence in more than 1 run in 10", which five runs per prompt
+  cannot measure, so it is counted over all prose replies.
 - **Otherwise.** One round of instruction changes, then a second measurement. If that
   misses too, phase 1 is built with the `showCard` tool as specified at commit `ad931608`
-  of this document, and the Markdown rendering is kept for its other uses.
+  of this document, and sections 3 to 5 are rewritten to that design before the build PR
+  opens.
+
+The first round used the earlier line form, in which every element carried `children`:
+
+| Round 1 | Fences | Drawn | Refused, Markdown kept | Refused, code block only | Refused | Prose replies with a fence |
+| ------- | ------ | ----- | ---------------------- | ------------------------ | ------- | -------------------------- |
+| Claude  | 153    | 132   | 21                     | 0                        | 13.7%   | 3 of 50                    |
+| Codex   | 149    | 148   | 1                      | 0                        | 0.7%    | 2 of 50                    |
+
+Claude missed the threshold. Its 21 refused fences, by the first refused line:
+
+| Count | Refused line                                                                                  | Prompts                                 |
+| ----- | --------------------------------------------------------------------------------------------- | --------------------------------------- |
+| 11    | A `Table` whose line ended after its props: `,"children":[]` and a closing brace were missing | Status, comparison and choice prompts   |
+| 4     | A `Table` or `Field` with valid JSON and no `children` key                                    | Comparison, choice and one table prompt |
+| 2     | A `Table` with one closing brace too many before `children`                                   | A status and a table prompt             |
+| 2     | A `Table` with another bracket error, one of them a `rows` array closed one `]` short         | A status and a comparison prompt        |
+| 2     | A `Button` whose `label` was over 75 characters                                               | The merge-conflict choice prompt        |
+
+Fifteen of the 21 were a leaf element that lacked its `children`, and two more miscounted
+the braces just before it. The large tables were not the problem: all fences for the
+40-row, 50-row and 12-column prompts were drawn. Codex's one refused fence put `children`
+beside `value` instead of inside it.
+
+The change after round 1:
+
+- `children` became optional, written only on the four container components (§3);
+- the instruction text gained three sentences: how a line's brackets close, that a label
+  is counted before it is written, and that a request to explain or advise gets prose
+  only.
+
+| Round 2 | Fences | Drawn | Refused, Markdown kept | Refused, code block only | Refused | Prose replies with a fence |
+| ------- | ------ | ----- | ---------------------- | ------------------------ | ------- | -------------------------- |
+| Claude  | 147    | 147   | 0                      | 0                        | 0%      | 0 of 50                    |
+| Codex   | 147    | 145   | 2                      | 0                        | 1.4%    | 0 of 50                    |
+
+Both agents pass, so phase 1 is built with the fence. Codex's two refused fences each had
+one line with unbalanced braces, a `Card` and a `Button`, with no shared cause.
+
+What these numbers do and do not show:
+
+- **Every refused fence kept readable content.** In both rounds each refused fence had
+  accepted elements, so the reader would have got Markdown and a notice, never only a code
+  block.
+- **No ordinary code block was taken for a card.** All ten replies to the RPM prompt wrote
+  a `spec` block in each round, and none was split.
+- **No reply held more than four cards.**
+- **The sample is small.** With 147 fences, an observed 0% is consistent with a true rate
+  up to about 2.5%, and 1.4% with one up to about 4.8%, at 95% confidence. The threshold
+  was met on the observed rate.
+- **One model and one setting per agent.** Other models, and Codex at a higher reasoning
+  effort, were not measured.
+- **The instructions were always in context**, which is why §4 places them there.
+- **Single-turn prompts with the data in the prompt.** A card written late in a long
+  session, or after tool calls, was not measured.
+- **Four of the 800 runs failed** on a dropped connection or a timeout and were run again.
+
+The build's acceptance run counts refused fences in real sessions, as two outcomes, and
+keeps the refused fences themselves.
 
 ### Later candidates
 
@@ -1049,6 +1129,8 @@ These are not designed here. Each needs its own review.
 - Drawn cards, in place of the Markdown rendering, on a webchat turn that no composer
   message started, once a client can declare rendering when it attaches instead of on a
   message (§1).
+- A shorter standing-context paragraph with the catalog in a `getToolGuide` entry, after
+  a measurement of its own (§4).
 - Patches that change an element after it was sent, if drawing a long `Table` row by row
   proves worth it.
 - Cards for a Console attached over AHP, and for other declaring clients (§10).
@@ -1143,5 +1225,88 @@ divider, two buttons and a link button:
 Not covered by the spikes: posting a card to a real platform, which each platform phase
 does before its build (§10). Also not covered: the Console components themselves, the
 Next.js lazy loading, and the bundle size json-render adds to a page that shows a card.
-No spike measured how reliably Claude or Codex writes the fence from instructions alone.
-The measurement above does, before the build.
+How reliably Claude and Codex write the fence from instructions alone is covered by the
+measurement above, not by a spike.
+
+## Appendix: the instruction text
+
+This is the text the second round of the measurement in §12 passed with, as the
+repository's formatter lays it out.
+
+`````markdown
+# Cards
+
+You can show the reader a small card inside your reply: a status summary, a comparison
+table, or a short set of suggested follow-ups. Write a fenced block whose info string is
+`agentconnect-card`, with one JSON line per element. Everything outside the block stays
+ordinary Markdown.
+
+- A card is for structured results the reader scans. It is not for prose: ordinary answers
+  and explanations stay Markdown, with no card. When the reader asks you to explain, advise
+  or talk something through, write prose only.
+- A card is not a question. Its buttons may be pressed much later or never. When you need
+  an answer before you can continue, ask in text.
+- At most four cards in one reply.
+
+## Format
+
+````markdown
+```agentconnect-card
+{"op":"add","path":"/root","value":"card"}
+{"op":"add","path":"/elements/card","value":{"type":"Card","props":{"title":"staging","subtitle":"Build 4821, deployed 2 minutes ago"},"children":["fields","actions"]}}
+{"op":"add","path":"/elements/fields","value":{"type":"Fields","props":{},"children":["pods","latency"]}}
+{"op":"add","path":"/elements/pods","value":{"type":"Field","props":{"label":"Healthy pods","value":"12 / 12"}}}
+{"op":"add","path":"/elements/latency","value":{"type":"Field","props":{"label":"p95 latency","value":"184 ms"}}}
+{"op":"add","path":"/elements/actions","value":{"type":"Actions","props":{},"children":["promote","logs"]}}
+{"op":"add","path":"/elements/promote","value":{"type":"Button","props":{"id":"promote","label":"Promote staging to production","style":"primary"}}}
+{"op":"add","path":"/elements/logs","value":{"type":"LinkButton","props":{"label":"Open logs","url":"https://console.example.test/logs"}}}
+```
+````
+
+Rules for the block:
+
+- The opening line is exactly ` ```agentconnect-card ` and the closing line is exactly
+  ` ``` `, each alone on its line and not indented.
+- Every line between them is one complete JSON object on a single line. No blank lines, no
+  comments, no pretty-printing.
+- Only two kinds of line exist:
+  - `{"op":"add","path":"/root","value":"<element id>"}`, exactly once, first;
+  - `{"op":"add","path":"/elements/<element id>","value":{"type":…,"props":{…},"children":[…]}}`,
+    exactly once per element, each parent before its children.
+- Every element has `type` and `props`, even when `props` is `{}`. Only `Card`, `Section`,
+  `Fields` and `Actions` have `children`; every other element leaves `children` out, so
+  its line ends right after its props: `…"props":{…}}}`. No other keys.
+- Before you end a line, check that its brackets close. A `Table` line ends `]]}}}` when
+  `rows` is its last prop, and `]}}}` when `align` is.
+- Element ids start with a letter and use only letters, digits and `-`.
+- Every id listed in a `children` array must have its own element line, every element must
+  be reachable from the root, and no element has two parents.
+
+## Components
+
+| Component    | Props                                                                 | Children                                  |
+| ------------ | --------------------------------------------------------------------- | ----------------------------------------- |
+| `Card`       | `title?`, `subtitle?`                                                 | anything except `Card`; the root only     |
+| `Section`    | none                                                                  | anything except `Card` and `Section`      |
+| `Text`       | `content` (Markdown), `style?`: `"plain"`, `"bold"` or `"muted"`      | none                                      |
+| `Fields`     | none                                                                  | `Field` only, at most 20                  |
+| `Field`      | `label`, `value` (string or number)                                   | none                                      |
+| `Table`      | `headers` (strings), `rows` (arrays of strings), `align?`, `caption?` | none                                      |
+| `Divider`    | none                                                                  | none                                      |
+| `Actions`    | none                                                                  | `Button` and `LinkButton` only, at most 5 |
+| `Button`     | `id`, `label`, `style?`: `"primary"`, `"danger"` or `"default"`       | none                                      |
+| `LinkButton` | `label`, `url` (`https:`, `http:` or `mailto:`)                       | none                                      |
+
+- The root is a `Card`, and a `Card` appears nowhere else.
+- `Card`, `Section`, `Fields` and `Actions` each need at least one child.
+- Props not listed above are refused.
+- Titles, subtitles, labels, captions, `Field` values, `Table` headers and `Table` cells are
+  one line each. Only `Text` content may span lines.
+- `Table`: every cell is a string, every row has exactly as many cells as `headers`, at most
+  12 columns and 50 rows. `align`, when present, is one of `"left"`, `"center"`, `"right"`
+  per column.
+- `Button`: `id` is unique in the card. Pressing it sends the `label` as the reader's next
+  message, so write the label as the words the reader would say. A label is short: at most
+  75 characters, counted before you write it.
+- Any string is at most 2,000 characters, and a card has at most 200 elements.
+`````
