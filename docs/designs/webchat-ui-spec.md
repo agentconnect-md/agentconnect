@@ -130,7 +130,8 @@ The catalog uses the component names and props of `@json-render/chat`'s
 can express it: Block Kit, Adaptive Cards, Discord components, Google Chat cards, and
 Lark cards. Aligning now means a spec the agent learns to write in webchat is the
 spec a platform renderer receives later (§10). The protocol redefines these schemas in
-zod and does not import the package (§12).
+zod and does not import the package. Its catalog is a strict subset of the package's, so
+every valid spec is also a valid `@json-render/chat` spec (§12).
 
 Each component's props schema is `.strict()`. Each schema carries a `.describe()` text,
 which becomes the tool's input documentation (§4).
@@ -152,7 +153,8 @@ which becomes the tool's input documentation (§4).
   some Markdown dialect. The Console renders it with `MarkdownText`, which skips raw HTML,
   applies the agent-Markdown link policy, and shows a Markdown image as a link to its URL
   instead of loading it (§7).
-- **Table** headers and cells are plain text. Every row has exactly as many cells as
+- **Table** headers and cells are plain text. `align` is an array of `left`, `center` or
+  `right`. Every row has exactly as many cells as
   `headers`, and `align`, when present, has one entry per column.
 - **Button.** `id` is unique within the spec. A press names the card and the button `id`,
   and the daemon takes the text from the `label` in its stored spec instead of trusting
@@ -191,9 +193,16 @@ which becomes the tool's input documentation (§4).
 
 ### What v1 excludes
 
-json-render's dynamic features are rejected by the strict schemas, not just ignored:
-`repeat`, `$state`, `$bindState`, `$cond`, `$template`, `$computed`, `visible`, and
-`watch`. A spec using them fails validation, and the agent is told which path failed.
+json-render's dynamic features are rejected by the strict schemas, not just ignored. The
+spec object, each element and each props object are strict, so these all fail validation,
+and the agent is told which path failed:
+
+- on an element: `on`, `visible`, `repeat`, `watch`, and `slots`;
+- in a prop value: `$state`, `$bindState`, `$cond`, `$template`, and `$computed`;
+- on the spec: `state`.
+
+This validation is the only gate. json-render's own `catalog.validate` accepts every item
+in this list, and its renderer acts on them (§12).
 
 ## 4. The `showUi` tool
 
@@ -286,11 +295,14 @@ The web package pins `@json-render/core` and `@json-render/react` to an exact ve
 Console has its own component set and styling rules (`packages/web/STYLE.md`).
 
 - `components/console/ui-spec/catalog.ts` wraps the protocol schemas with json-render's
-  `defineCatalog`.
+  `defineCatalog`. The catalog only types the registry. It is never used to validate a
+  spec, because `catalog.validate` does not enforce the strict schemas (§12).
 - `components/console/ui-spec/registry.tsx` calls `defineRegistry` and maps each
   component to Console primitives, styled with Tailwind utilities over the design tokens.
 - `components/console/ui-spec/UiSpecCard.tsx` re-validates the intent with `UiSpecIntent`
-  before rendering. A spec that fails, for example a row written by a newer daemon, renders
+  before rendering, and mounts json-render's `JSONUIProvider`, which the renderer requires,
+  with no action handlers and no state. The re-validation is required, not defensive: the
+  renderer would honor an `on` binding or a `$state` expression in a persisted row. A spec that fails, for example a row written by a newer daemon, renders
   a short "This card cannot be displayed" notice instead of a partial tree.
 - `McpAppCard` dispatches on `resourceUri === UI_SPEC_URI` to `UiSpecCard`. That module is
   loaded with `next/dynamic`, so json-render is fetched only when a card is on the page.
@@ -301,8 +313,10 @@ inside the card instead of widening the page.
 
 ## 6. The reply action
 
-`UiSpecCard` mounts json-render's `ActionProvider` with exactly one handler, `reply`.
-The button text is agent-authored, so a press must not reach the transcript as words the
+json-render binds an event through an element's `on` field, which v1 rejects (§3), so a
+press does not go through json-render's actions. The registry's `Button` reads a Console
+React context that `UiSpecCard` provides and calls it with its own `id`. The button text
+is agent-authored, so a press must not reach the transcript as words the
 reader typed. A press therefore carries provenance, not text:
 
 1. The Console sends `{ agentId, appId, buttonId, pressId }` as a structured event on the
@@ -617,17 +631,36 @@ These are not designed here. Each needs its own review.
 - Local state and form inputs (`$state`, `$bindState`, text and select inputs) with a
   `submit` action, in the Console only, since chat cards have no inputs.
 
-### Before the build PR
+### Spike results
 
-A spike against the pinned json-render version settles these questions. Its results are
-recorded here before implementation starts. If the library does not fit, v1 falls back to
-the hand-written renderer from §11, and the spec format does not change.
+A spike against `@json-render/core`, `@json-render/react` and `@json-render/chat` 0.23.2
+settled the questions this proposal had left open. json-render fits, so the hand-written
+renderer from §11 is not needed.
 
-- json-render's exact element-level event binding (`on.press` or button props).
-- Whether `defineCatalog` accepts the protocol package's zod schemas. Both sides use zod 4,
-  and the workspace should resolve one instance.
-- The `Table` `align` shape, and any other prop where the protocol schemas differ from
-  `standardComponentDefinitions` in the pinned `@json-render/chat` version, so the
-  alignment claimed in §3 holds. `Button` without `value` is one known difference.
-- Whether the legacy webchat send frame tolerates the new `uiSpec` field on a relay one
-  version older, so a newer tab never breaks sending during a relay rollback.
+- **Event binding.** Events bind per element: `on: { press: { action, params } }`, and a
+  component fires one with `emit('press')`. Without an `on` field, `emit` does nothing and
+  `on('press').bound` is false. v1 rejects `on`, so the `Button` calls a Console context
+  instead (§6). Injecting an `on` binding in the browser also works, but it would add the
+  action layer for no gain.
+- **Providers.** `Renderer` throws without its providers. `JSONUIProvider` supplies them.
+- **`defineCatalog` and zod.** It accepts plain zod schemas, including schemas created by a
+  different zod 4 instance (4.3.6 against 4.6.7), so the workspace does not need to
+  resolve one instance.
+- **`catalog.validate` is not a gate.** With strict props schemas it still accepted an
+  extra prop, an element's `on`, `visible` and `repeat`, a `$state` prop value, a spec
+  `state`, and a dangling child. It rejected only an unknown component type. The renderer
+  skips an unknown type and logs a warning.
+- **Catalog alignment.** `Table.align` is an array of `left`, `center` or `right`.
+  `@json-render/chat` differs from the protocol catalog in these ways, all of them looser:
+  optional props also accept `null`, `Field.value` and `Table` cells accept a number and
+  convert it to a string, `Card` has `imageUrl`, `Button` has an optional `value`, a
+  `Table` row may differ in length from `headers`, unknown props are stripped, and `Image`
+  and `Chart` exist. The example spec in §3 converts with `toCard` unchanged.
+- **The `uiSpec` field and an older relay.** The relay reads a browser message field by
+  field (`parseBrowserFrame`), so an older relay ignores `uiSpec` and still accepts the
+  message. The relay-to-daemon `turn` frame is not strict either, so an older daemon
+  ignores the field, as it does `timeZone`. An older relay answers a press event with its
+  ordinary "unrecognized frame" error, which the card shows as a refusal.
+
+Not covered by the spike: the Console components themselves, the Next.js lazy loading, and
+the bundle size json-render adds to a page that shows a card.
