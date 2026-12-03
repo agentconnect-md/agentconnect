@@ -103,11 +103,11 @@ it can tell who someone is.
 Each agent has one setting, **What people can do in chat**. Each level includes the one
 before it:
 
-| Level                                                   | People in a conversation may                                                                                                                                     |
-| ------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Talk to the agent**                                   | Talk to the agent. A tool call that needs approval goes to the agent's editors, in the console or, where the platform supports it, in their own direct messages. |
-| **Talk and approve tool calls** (a new agent's default) | Also answer a tool call that the agent's permission policy asks about: allow it once, always allow that tool, or deny it.                                        |
-| **Talk, approve and change settings**                   | Also change the agent's runtime settings from chat: model, effort, permission mode and fast mode.                                                                |
+| Level                                                   | People in a conversation may                                                                                                                                       |
+| ------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **Talk to the agent**                                   | Talk to the agent. A tool call that needs approval goes to the agent's editors, in the console or, where the platform supports it, in their own direct messages.   |
+| **Talk and approve tool calls** (a new agent's default) | Also answer a tool call that the agent's permission policy asks about: allow it once, always allow that tool, or deny it.                                          |
+| **Talk, approve and change settings**                   | Also change the agent's runtime settings from chat: model, effort, permission mode and fast mode, and have the agent create, change or delete its scheduled tasks. |
 
 Who counts as "people" depends on whether the product can tell who someone is:
 
@@ -138,6 +138,26 @@ Who counts as "people" depends on whether the product can tell who someone is:
   while its thread is not open. Anyone else who tries to change a setting there is told, on
   their own screen only, who may. A conversation started through the agent's chat API belongs
   to the API key's owner.
+
+The agent's scheduled tasks, the console's Schedules, are settings in this sense, with more rules.
+Only a person's own message can have the agent change one, so a turn no person is behind,
+such as a schedule's run, a hook, another agent's message or a task's report, changes none, and
+every person whose message the turn answers must be allowed. Where the product can tell who someone
+is, on a synced platform and in webchat, changing or deleting an existing scheduled task also needs
+the console's own permission to edit it, so one shared with Selected people changes only for them;
+creating one needs only the level. A refused change says who may change scheduled tasks and that
+they can in the console's Schedules, and tells someone linked to no console account how to link one.
+Below the third level the agent only lists its scheduled tasks, and tells people to change them in
+the console.
+
+At every level the agent lists, changes and deletes only the scheduled tasks the person it acts for
+may see in the console: those set to Everyone, those set to Selected that name them, and all of them
+for an organization owner. That person is the one the turn reads as, as "Reading other
+conversations" names them, so a schedule's own run acts for whoever last edited it. A turn that
+reads as no console user, such as one from someone who linked no console account, an outsider, or a
+turn no person is behind, sees only those set to Everyone, and so changes only those. A conversation
+shared with another organization is shown none. Naming one the person may not see is answered as if
+the agent had no such task, so its existence is not revealed.
 
 Every level keeps these rules:
 

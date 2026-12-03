@@ -1,5 +1,6 @@
 import {
   isAppendCoordinate,
+  type ChatCallerRole,
   type NormalizedPlatformMessage,
   type PlatformAttachment,
   type SessionImageAttachment,
@@ -127,6 +128,8 @@ export interface NormalizedMessage extends Omit<
   lookBackWake?: { askers: { people: ReadAsker[]; nobody: boolean } }
   /** A follow-up coming back to its conversation (assistant-mode.md §5.12): which one, and the person who asked for it, whom its turn asks as, persisted with the message. Set only by the daemon. */
   followUpWake?: { taskKey: string; askers: { people: ReadAsker[]; nobody: boolean } }
+  /** A console author's role in the conversation, as the relay verified it for their message; kept when a coordinator hands the message to a task. Set only by the daemon. */
+  callerRole?: ChatCallerRole
   /**
    * This delivery CONTINUES a session the control plane authorized, synthesized on that
    * session's own stored coordinates (webchat-cross-integration-continuation.md §9). Set only

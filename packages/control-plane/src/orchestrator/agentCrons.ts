@@ -8,10 +8,19 @@ import {
   type AgentCronView,
   type ReadAccessAsker
 } from '@agentconnect.md/protocol'
+import { canEdit, canView } from '../authorization/policy.js'
 import { CronId, IntegrationId } from '../domain/ids.js'
 import { OrgMembershipMissing } from '../persistence/errors.js'
 import { refreshMutationAgent } from '../http/mutation-agent.js'
-import type { AgentRecord, AgentRepo, AuditRepo, CronRecord, CronRepo, IntegrationRepo } from '../persistence/ports.js'
+import type {
+  AgentRecord,
+  AgentRepo,
+  AuditRepo,
+  CronRecord,
+  CronRepo,
+  IntegrationRepo,
+  ViewCtx
+} from '../persistence/ports.js'
 import { toDbPlatform } from '../persistence/platform.js'
 import type { AgentDelivery, DeliveryErrorHandler } from './agentDelivery.js'
 import type { AgentMutationGate } from './agentMutationGate.js'
@@ -27,13 +36,32 @@ export interface AgentCronDeps {
   recomputeDuties?: (orgId: string) => void
   /** Re-judges the agent's open `cron` capability requests against its crons. */
   cronsChanged?: (agent: AgentRecord) => Promise<void>
-  /** The console user of the agent's organization the asker resolves to, as read-access resolves them; null for none, rejects when it cannot say. */
-  consoleUserOf?: (agent: AgentRecord, asker: ReadAccessAsker) => Promise<string | null>
+  /** The console user of the agent's organization the asker resolves to, with their role, as read-access resolves them; null for none, rejects when it cannot say. */
+  consoleUserOf?: (agent: AgentRecord, asker: ReadAccessAsker) => Promise<ViewCtx | null>
   now?: () => Date
   log: { warn(obj: object, msg: string): void }
 }
 
 const refused = (message: string): AgentCronResult => ({ status: 'refused', message })
+
+/** Below "Talk, approve and change settings" nobody changes the agent's crons from chat (capability-requests.md §4.13). */
+const NOT_FROM_CHAT =
+  "this agent's scheduled tasks are not changed from chat; someone who can edit them changes them in the console under Schedules"
+
+/** A person behind the change who may not edit this cron in the console, or who is no console user at all. */
+const NOT_EDITABLE =
+  'only someone who can edit this scheduled task in the console can change or delete it; they can do it there under Schedules'
+
+/** A cron that is not the agent's, or that the people behind the turn may not see: its existence is not revealed. */
+const NO_SUCH_CRON = 'no cron with that id is bound to you'
+
+/** Who could not be confirmed for a moment. */
+const UNCONFIRMED = 'who is asking could not be confirmed; try again'
+
+/** Whether a cron shows to whoever the turn reads as: what the console shows a console user, else only one set to Everyone. */
+function visibleTo(cron: CronRecord, reader: ViewCtx | null): boolean {
+  return reader ? canView(cron, reader) : cron.visibility === 'org'
+}
 
 /** `runAt`'s instant as the wall-clock time croner reads in `timezone`, e.g. `2026-11-12T09:00:00`. */
 export function wallClockIn(instant: Date, timezone: string): string {
@@ -111,12 +139,31 @@ export class AgentCronService {
       this.deps.log.warn({ err, daemonId }, `${what} push failed — daemon converges on next register`)
   }
 
-  async list(agent: AgentRecord): Promise<AgentCronResult> {
+  /** The crons bound to the agent that whoever its turn reads as may see; a conversation shared with another organization sees none (§4.13). */
+  async list(agent: AgentRecord, asker?: ReadAccessAsker, external?: boolean): Promise<AgentCronResult> {
+    if (external) return { status: 'ok', crons: [] }
+    const reader = await this.readerOf(agent, asker)
+    if (reader === undefined) return refused(UNCONFIRMED)
     const crons = await this.deps.crons.listForAgent(agent.id)
-    return { status: 'ok', crons: crons.filter((c) => c.orgId === agent.orgId).map(agentCronView) }
+    return {
+      status: 'ok',
+      crons: crons.filter((c) => c.orgId === agent.orgId && visibleTo(c, reader)).map(agentCronView)
+    }
   }
 
-  async save(agent: AgentRecord, input: AgentCronSave, asker?: ReadAccessAsker): Promise<AgentCronResult> {
+  /** The console user the turn reads as, null for none, undefined when that cannot be said for a moment. */
+  private async readerOf(agent: AgentRecord, asker?: ReadAccessAsker): Promise<ViewCtx | null | undefined> {
+    if (!asker || !this.deps.consoleUserOf) return null
+    return await this.deps.consoleUserOf(agent, asker).catch(() => undefined)
+  }
+
+  async save(
+    agent: AgentRecord,
+    input: AgentCronSave,
+    asker?: ReadAccessAsker,
+    editedBy?: readonly ReadAccessAsker[]
+  ): Promise<AgentCronResult> {
+    if (agent.chatActions !== 'settings') return refused(NOT_FROM_CHAT)
     if ((input.schedule === undefined) === (input.runAt === undefined))
       return refused('give exactly one of schedule (recurring) or runAt (once)')
     if (!validTimezone(input.timezone)) return refused(`not a valid IANA timezone: ${input.timezone}`)
@@ -134,8 +181,13 @@ export class AgentCronService {
     const next = nextFire(schedule, input.timezone, now)
     if (typeof next === 'string') return refused(next)
 
+    // The person the turn reads as decides what it sees, and the save is their edit (§4.13).
+    const reader = await this.readerOf(agent, asker)
+    if (reader === undefined) return refused(UNCONFIRMED)
     const existing = input.cronId ? await this.deps.crons.get(agent.orgId, CronId(input.cronId)) : null
-    if (input.cronId && existing?.agentId !== agent.id) return refused('no cron with that id is bound to you')
+    if (input.cronId && (existing?.agentId !== agent.id || !visibleTo(existing, reader))) return refused(NO_SUCH_CRON)
+    const notEditable = existing ? await this.notEditableBy(agent, existing, editedBy) : undefined
+    if (notEditable) return notEditable
 
     let targetIntegrationId: IntegrationId | undefined
     let targetPlatform = existing?.targetPlatform
@@ -146,13 +198,8 @@ export class AgentCronService {
       targetPlatform = toDbPlatform(integration.platform)
     }
 
-    // The agent's edit is an edit by the one person its turn reads as; with none, its runs read as no one (§4.13).
-    let editor: string | null = null
-    if (asker && this.deps.consoleUserOf) {
-      const resolved = await this.deps.consoleUserOf(agent, asker).catch(() => undefined)
-      if (resolved === undefined) return refused('who is asking could not be confirmed; try again')
-      editor = resolved
-    }
+    // With no one person behind it, its runs read as no one.
+    const editor = reader?.userId ?? null
 
     const release = this.deps.mutations.tryBeginMutation(agent.id)
     if (!release) return refused('your agent is being moved; try again in a moment')
@@ -208,12 +255,38 @@ export class AgentCronService {
     }
   }
 
-  async remove(agent: AgentRecord, cronId: string): Promise<AgentCronResult> {
+  async remove(
+    agent: AgentRecord,
+    cronId: string,
+    asker?: ReadAccessAsker,
+    editedBy?: readonly ReadAccessAsker[]
+  ): Promise<AgentCronResult> {
+    if (agent.chatActions !== 'settings') return refused(NOT_FROM_CHAT)
+    const reader = await this.readerOf(agent, asker)
+    if (reader === undefined) return refused(UNCONFIRMED)
     const existing = await this.deps.crons.get(agent.orgId, CronId(cronId))
-    if (existing?.agentId !== agent.id) return refused('no cron with that id is bound to you')
+    if (existing?.agentId !== agent.id || !visibleTo(existing, reader)) return refused(NO_SUCH_CRON)
+    const notEditable = await this.notEditableBy(agent, existing, editedBy)
+    if (notEditable) return notEditable
     return (await this.removeBound(agent, existing, 'by its agent'))
       ? { status: 'ok' }
       : refused('the cron changed meanwhile; try again')
+  }
+
+  /** A refusal unless every person named may edit this cron in the console; one they may not see reads as absent. */
+  private async notEditableBy(
+    agent: AgentRecord,
+    cron: CronRecord,
+    editedBy: readonly ReadAccessAsker[] = []
+  ): Promise<AgentCronResult | undefined> {
+    for (const person of editedBy) {
+      const resolve = this.deps.consoleUserOf
+      const viewer = resolve ? await resolve(agent, person).catch(() => undefined) : undefined
+      if (viewer === undefined) return refused(UNCONFIRMED)
+      if (!visibleTo(cron, viewer)) return refused(NO_SUCH_CRON)
+      if (!viewer || !canEdit(cron, viewer)) return refused(NOT_EDITABLE)
+    }
+    return undefined
   }
 
   /** A one-shot cron's run completed: it has nothing left to fire, so it goes — but only if the

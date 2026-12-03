@@ -222,7 +222,11 @@ export class AhpApplication {
       conversationId: scope.conversationId,
       turnId: action.turnId,
       text: action.message.text,
-      author: { ...scope.author, ...(context.timeZone ? { timeZone: context.timeZone } : {}) },
+      author: {
+        ...scope.author,
+        callerRole: scope.callerRole,
+        ...(context.timeZone ? { timeZone: context.timeZone } : {})
+      },
       ...(context.mentions ? { mentions: context.mentions } : {}),
       ...(attachments.length ? { attachments } : {}),
       post: { postId: canonicalPostId(action.turnId), at: this.host.now() },

@@ -7,6 +7,7 @@
  */
 import { randomUUID } from 'node:crypto'
 import type {
+  ChatCallerRole,
   RdChatEvent,
   RdWebchatPost,
   WebchatAck,
@@ -68,6 +69,7 @@ export function webchatAuthorOf(op: {
   userPicture?: string
   userIdentities?: string[]
   timeZone?: string
+  callerRole?: ChatCallerRole
 }): WebchatAuthor {
   const name = op.user ?? 'webchat'
   const timeZone = knownTimeZone(op.timeZone)
@@ -76,7 +78,8 @@ export function webchatAuthorOf(op: {
     name,
     ...(op.userPicture ? { pictureUrl: op.userPicture } : {}),
     ...(op.userIdentities?.length ? { identities: op.userIdentities } : {}),
-    ...(timeZone ? { timeZone } : {})
+    ...(timeZone ? { timeZone } : {}),
+    ...(op.callerRole ? { callerRole: op.callerRole } : {})
   }
 }
 

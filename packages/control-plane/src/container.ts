@@ -1455,7 +1455,9 @@ export function buildContainer(
     // Lazy over `wsDeps` (assigned below): the person a turn reads as, resolved as the read rule resolves them.
     consoleUserOf: async (agent, asker) => {
       const answer = await wsDeps.readAccess?.({ agentId: agent.id, asker, sessionIds: [] }, agent.orgId)
-      return answer?.asker === 'linked' ? (answer.consoleUserId ?? null) : null
+      const userId = answer?.asker === 'linked' ? answer.consoleUserId : undefined
+      const role = userId ? await repos.org.roleOf(agent.orgId, userId) : null
+      return userId && role ? { userId, role } : null
     },
     log: { warn: (o, m) => http.log.warn(o, m) }
   })

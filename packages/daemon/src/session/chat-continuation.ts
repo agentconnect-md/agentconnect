@@ -197,6 +197,7 @@ export class ChatSessionContinuation {
       ...(shared ? { transcriptPostId: shared.postId } : {}),
       sender: { id: author.id, isBot: false, name: author.name },
       ...(author.timeZone ? { senderTimeZone: author.timeZone } : {}),
+      ...(author.callerRole ? { callerRole: author.callerRole } : {}),
       text,
       ...(attachments?.length ? { attachments } : {}),
       mentionedBots: integration?.botUserId ? [integration.botUserId] : [],

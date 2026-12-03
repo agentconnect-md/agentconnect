@@ -101,6 +101,15 @@ export type CronRunNow = z.infer<typeof CronRunNow>
 /** CP serves `cron/self`: an agent lists, saves and deletes the crons bound to it, with no person's approval. */
 export const AGENT_CRON_TOOLS_FEATURE = 'agent-cron-tools-v1'
 
+/** CP shows `cron/self` only the crons its `asker` may see in the console, and takes a save or delete only at the settings level from people who may edit the cron. */
+export const AGENT_CRON_TOOLS_V2_FEATURE = 'agent-cron-tools-v2'
+
+/** The one person the calling turn reads as, which decides the crons it sees; absent ⇒ no person, who sees only crons set to Everyone. */
+const Asker = ReadAccessAsker.optional()
+
+/** The people behind a change from chat whom the CP can identify; each must be able to edit an existing cron in the console. */
+const EditedBy = z.array(ReadAccessAsker).max(50).optional()
+
 /** A one-shot schedule is a croner ISO wall-clock datetime in the cron's timezone; it fires once and the CP deletes it after its run. */
 export const ONE_SHOT_SCHEDULE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2})?$/
 
@@ -143,15 +152,23 @@ export type AgentCronSave = z.infer<typeof AgentCronSave>
 
 /** D→C REQ, `cron/self`: the agent's own cron operation, sent by the daemon that serves it. */
 export const AgentCronReq = z.discriminatedUnion('op', [
-  z.object({ op: z.literal('list'), agentId: z.string().uuid() }),
+  // `external`: the calling turn's conversation is shared with another organization, which is shown no cron.
+  z.object({ op: z.literal('list'), agentId: z.string().uuid(), asker: Asker, external: z.boolean().optional() }),
   z.object({
     op: z.literal('save'),
     agentId: z.string().uuid(),
     cron: AgentCronSave,
-    // The one person the calling turn reads as, whose edit this is; absent ⇒ no person, and the cron's runs then read as no one.
-    asker: ReadAccessAsker.optional()
+    // The save is also this person's edit; absent ⇒ the cron's runs then read as no one.
+    asker: Asker,
+    editedBy: EditedBy
   }),
-  z.object({ op: z.literal('delete'), agentId: z.string().uuid(), cronId: z.string().uuid() })
+  z.object({
+    op: z.literal('delete'),
+    agentId: z.string().uuid(),
+    cronId: z.string().uuid(),
+    asker: Asker,
+    editedBy: EditedBy
+  })
 ])
 export type AgentCronReq = z.infer<typeof AgentCronReq>
 

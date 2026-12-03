@@ -181,8 +181,9 @@ import {
   PULL_REQUEST_FEEDBACK_FEATURE,
   CODEHOST_FEEDBACK_FEATURE,
   FOLLOW_UP_WAKE_FEATURE,
-  AGENT_CRON_TOOLS_FEATURE,
+  AGENT_CRON_TOOLS_V2_FEATURE,
   type AgentCronReq,
+  type AgentCronResult,
   CAPABILITY_REQUESTS_FEATURE,
   CAPABILITY_REQUESTS_V2_FEATURE,
   CAPABILITY_REQUESTS_V3_FEATURE,
@@ -354,6 +355,7 @@ import {
   type ChatSurface
 } from './agents/chat-actions.js'
 import { ChatActors, type ChatActorAnswer } from './agents/chat-actor.js'
+import { judgeScheduleChange, scheduleRefusalText, type SchedulePerson } from './agents/schedule-changes.js'
 import { diffAgents } from './reconciler/reconciler.js'
 import {
   resolveRoot,
@@ -746,7 +748,7 @@ import {
   requiresTrustedActor,
   type AgentCommand
 } from './commands/commands.js'
-import { CommandHandlers, type CommandHost } from './commands/handlers.js'
+import { CommandHandlers, senderActor, type CommandHost } from './commands/handlers.js'
 import {
   rulesFromAgent,
   resolveCpRule,
@@ -5622,9 +5624,11 @@ export class Daemon {
         !(await this.placeConfirmedInternal(agentId, integrationId, channel, { dm })),
       draftPost: (ctx, post) => this.draftPost(ctx, post),
       agentCrons: {
-        offered: (ctx) => agentCronToolsFor(this.agentCronsServed(), ctx).length > 0 && this.agents.has(ctx.agentId),
-        call: async (ctx, req) =>
-          await this.cpClient!.agentCron(await this.withCronEditor(ctx, req), this.orgForAgent(ctx.agentId))
+        // The level is judged at the call, so a session offered the tools before it dropped is told who may.
+        offered: (ctx) =>
+          this.agents.has(ctx.agentId) &&
+          agentCronToolsFor({ list: this.agentCronsServed(), change: true }, ctx).length > 0,
+        call: async (ctx, req) => await this.agentCronCall(ctx, req)
       },
       capabilityRequests: {
         offered: (ctx) => this.capabilityOffered(ctx),
@@ -11903,11 +11907,16 @@ export class Daemon {
     if (!integrationId || !this.chatEditorsOnly(agentId, integrationId)) return 'allowed'
     if (!actor || actor.isBot) return 'unavailable'
     // A platform that matches people by a cross-app id refuses an action that carries none.
-    const platform = this.agents.get(agentId)?.integrations.find((i) => i.id === integrationId)?.platform
-    const memberKey = platform ? this.platformModules.get(platform)?.chatMemberKey : undefined
-    const key = !platform ? undefined : memberKey ? memberKey(actor) : actor.userId
+    const key = this.chatMemberKeyOf(agentId, integrationId, actor)
     if (!key) return 'unavailable'
     return await this.chatActors.judge(agentId, integrationId, key)
+  }
+
+  /** The id a synced platform matches this person to a console account by: its cross-app id where it has one, else the chat user id. */
+  private chatMemberKeyOf(agentId: string, integrationId: string, actor: InteractionActor): string | undefined {
+    const platform = this.agents.get(agentId)?.integrations.find((i) => i.id === integrationId)?.platform
+    const memberKey = platform ? this.platformModules.get(platform)?.chatMemberKey : undefined
+    return !platform ? undefined : memberKey ? memberKey(actor) : actor.userId
   }
 
   /** Whether a chat member is one of a Computer's allowed members, by their linked identity (computer-use.md §4.2); fails closed. */
@@ -11920,9 +11929,7 @@ export class Daemon {
     const cp = this.cpClient
     if (!integrationId || !actor || actor.isBot || cp?.supportsServerFeature?.(COMPUTER_APPROVERS_V1_FEATURE) !== true)
       return 'unavailable'
-    const platform = this.agents.get(agentId)?.integrations.find((i) => i.id === integrationId)?.platform
-    const memberKey = platform ? this.platformModules.get(platform)?.chatMemberKey : undefined
-    const userId = !platform ? undefined : memberKey ? memberKey(actor) : actor.userId
+    const userId = this.chatMemberKeyOf(agentId, integrationId, actor)
     if (!userId) return 'unavailable'
     try {
       const res = await cp.approvalRoute(
@@ -13048,8 +13055,14 @@ export class Daemon {
         thread
       })
     ]
-    // The agent's own crons, with no approval, toward a CP that serves them; execution re-checks.
-    tools = [...tools, ...agentCronToolsFor(this.agentCronsServed(), { thread })]
+    // The agent's own crons toward a CP that serves them, changed only at the settings level (§4.13); execution re-checks.
+    tools = [
+      ...tools,
+      ...agentCronToolsFor(
+        { list: this.agentCronsServed(), change: this.agentCronsServed() && chatSettingsAllowed(agent) },
+        { thread }
+      )
+    ]
     // Artifacts (artifacts.md §7), toward a CP that advertises them; execution re-checks.
     tools = [
       ...tools,
@@ -14118,6 +14131,12 @@ export class Daemon {
     return opts.dm === true || (await this.placeTrust.confirm(integrationId, channel)) === 'internal'
   }
 
+  /** Whether a tool call's conversation is shared with another organization; one that cannot be confirmed internal counts as shared. */
+  private async placeExternalFor(ctx: SessionContext): Promise<boolean> {
+    const internal = this.placeConfirmedInternal(ctx.agentId, ctx.integrationId, ctx.channel, { dm: ctx.isDm })
+    return !(await internal.catch(() => false))
+  }
+
   /** Before a turn no event from its place started, for every agent: a share found since reads external for its memory and approvals (§5.3). */
   private async confirmPlaceBeforeTurn(
     agentId: string,
@@ -14200,17 +14219,66 @@ export class Daemon {
     return this.capabilityRequestService
   }
 
-  /** A save names the one person the turn reads as, whose edit it is; a turn with none or several saves it as no one's (capability-requests.md §4.13). */
-  private async withCronEditor(ctx: SessionContext, req: AgentCronReq): Promise<AgentCronReq> {
-    if (req.op !== 'save') return req
+  /** Every op names the one person the turn reads as, who decides what it sees and whose edit a save is; a turn with none or several names no one (capability-requests.md §4.13). */
+  private async withCronAsker(ctx: SessionContext, req: AgentCronReq): Promise<AgentCronReq> {
     const askers = await this.readAskersFor(ctx).catch(() => NOBODY)
     const [only] = askers.people
     return !askers.nobody && askers.people.length === 1 && only ? { ...req, asker: readAccessAsker(only) } : req
   }
 
-  /** Whether the CP takes `cron/self`, an agent's own cron operations. */
+  /** Whether the CP takes `cron/self` and shows each turn only the crons its person may see (§4.13). */
   private agentCronsServed(): boolean {
-    return this.cpClient?.supportsServerFeature?.(AGENT_CRON_TOOLS_FEATURE) === true
+    return this.cpClient?.supportsServerFeature?.(AGENT_CRON_TOOLS_V2_FEATURE) === true
+  }
+
+  /** One `cron/self` operation; a save or delete is a settings change from chat, judged before the CP sees it (capability-requests.md §4.13). */
+  private async agentCronCall(ctx: SessionContext, req: AgentCronReq): Promise<AgentCronResult> {
+    const org = this.orgForAgent(ctx.agentId)
+    if (req.op === 'list') {
+      const external = await this.placeExternalFor(ctx)
+      return await this.cpClient!.agentCron(
+        await this.withCronAsker(ctx, { ...req, ...(external ? { external } : {}) }),
+        org
+      )
+    }
+    const judged = await this.scheduleChangeVerdict(ctx)
+    if ('refused' in judged)
+      return { status: 'refused', message: scheduleRefusalText(judged.refused, this.schedulesLink()) }
+    const judgedReq = judged.editedBy.length ? { ...req, editedBy: judged.editedBy } : req
+    return await this.cpClient!.agentCron(await this.withCronAsker(ctx, judgedReq), org)
+  }
+
+  /** Every person whose own message the calling turn answers, judged as a runtime settings change from chat judges them. */
+  private async scheduleChangeVerdict(ctx: SessionContext): ReturnType<typeof judgeScheduleChange> {
+    const { agentId } = ctx
+    const live = this.activeGateEntries.get(this.sessionKeyOf(ctx))
+    const channel = live?.msg.channel ?? ctx.channel
+    const shared = live?.msg.externallyShared === true
+    return await judgeScheduleChange(live ? this.schedulePeople(live) : [], {
+      agent: this.agents.get(agentId),
+      surface: (integrationId) => this.chatSurface(agentId, integrationId, channel, shared),
+      actor: async (integrationId, actor) => await this.chatActor(agentId, integrationId, actor),
+      editorsOnly: (integrationId) => this.chatEditorsOnly(agentId, integrationId),
+      memberKey: (integrationId, actor) => this.chatMemberKeyOf(agentId, integrationId, actor)
+    })
+  }
+
+  /** The people whose own messages a live turn answers; a schedule's run, a hook, an agent's or a task's message brings none. */
+  private schedulePeople(live: QueueEntry): SchedulePerson[] {
+    return [this.turnMessageOf(live), ...(live.foldedMessages ?? [])].flatMap((m): SchedulePerson[] => {
+      const { msg } = m
+      if (msg.source !== 'user' || msg.sender.isBot || !msg.sender.id) return []
+      if (m.console)
+        return [{ kind: 'console', userId: msg.sender.id, ...(m.callerRole ? { callerRole: m.callerRole } : {}) }]
+      const integrationId = m.integrationId ?? live.integrationId
+      return integrationId ? [{ kind: 'member', integrationId, actor: senderActor(msg) }] : []
+    })
+  }
+
+  /** The console's Schedules page: `<base>/<orgSlug>/crons`, by the same org-segment rule as {@link agentLink}. */
+  private schedulesLink(): string {
+    const orgSeg = this.cpOrgSlug ? `/${encodeURIComponent(this.cpOrgSlug)}` : ''
+    return `${this.webAppBase()}${orgSeg}/crons`
   }
 
   /** Whether a session may ask (§4.1, §5): any agent toward a CP that serves it, never a follow-up's check, research or a getting-to-know task. */
@@ -14242,9 +14310,7 @@ export class Daemon {
       })
     )
     const names = people.flatMap((p) => (p.name ? [p.name] : []))
-    const external = !(await this.placeConfirmedInternal(ctx.agentId, ctx.integrationId, ctx.channel, {
-      dm: ctx.isDm
-    }).catch(() => false))
+    const external = await this.placeExternalFor(ctx)
     return {
       agentId: ctx.agentId,
       sessionKey: key,
@@ -14875,6 +14941,7 @@ export class Daemon {
       ...((entry.webchat && entry.webchat.initiator !== 'agent') || entry.msg.platform === 'webchat'
         ? { console: true }
         : {}),
+      ...(entry.msg.callerRole ? { callerRole: entry.msg.callerRole } : {}),
       ...(userId ? { person: { kind: 'console' as const, userId } } : {})
     }
   }

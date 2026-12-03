@@ -1,5 +1,5 @@
 // Who is asking on a turn, and the live lookups behind the read rule (assistant-mode.md §5.5): a short cache over the platform and the Control Plane.
-import type { ReadAccessAsker } from '@agentconnect.md/protocol'
+import type { ChatCallerRole, ReadAccessAsker } from '@agentconnect.md/protocol'
 import type { MessageGateway } from '../mcp/ops/context.js'
 import type { NormalizedMessage } from '../messages/normalized.js'
 import { tellsWorkspaceMembers } from '../platforms/read-ports.js'
@@ -135,6 +135,8 @@ export interface TurnMessage {
   integrationId?: string
   /** It came from the console: webchat, or a console continuation of a chat session. */
   console?: boolean
+  /** Its console author's verified role in the conversation, which a settings change from chat is judged by. */
+  callerRole?: ChatCallerRole
   /** The person a message no one typed runs for: a schedule's recorded console user. */
   person?: ReadAsker
 }

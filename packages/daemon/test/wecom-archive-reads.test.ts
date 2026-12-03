@@ -422,7 +422,7 @@ describe('a scheduled run reads the archive as the person who last edited its sc
       agentId: 'agent',
       cron: { cronId: 'cron-archive-digest', timezone: 'UTC', trigger: 'read all of it' }
     }
-    const sent = async (at: SessionContext) => (await w.daemon.withCronEditor(at, save)).asker
+    const sent = async (at: SessionContext) => (await w.daemon.withCronAsker(at, save)).asker
     // An owner's schedule run reads as the owner, so its edit is the owner's.
     w.edited(OWNER)
     expect(await sent(w.run)).toEqual({ consoleUserId: OWNER })
@@ -448,8 +448,8 @@ describe('a scheduled run reads the archive as the person who last edited its sc
     expect(await sent(chat)).toBeUndefined()
     w.edited()
     expect(await sent(w.run)).toBeUndefined()
-    // Listing and deleting name no one.
-    expect(await w.daemon.withCronEditor(chat, { op: 'list', agentId: 'agent' })).toEqual({
+    // A listing names the same person, here no one.
+    expect(await w.daemon.withCronAsker(chat, { op: 'list', agentId: 'agent' })).toEqual({
       op: 'list',
       agentId: 'agent'
     })
