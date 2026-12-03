@@ -40,7 +40,6 @@ export interface PushDeviceUpsert {
   appId: string
   apnsEnvironment: 'sandbox' | 'production' | null
   sealedToken: string
-  tokenDigest: string
   /** Omitted keeps the stored value; defaults on create. */
   events?: PushEventsInput
   appVersion: string | null
@@ -62,6 +61,7 @@ export interface PushSessionRow {
   taskParentSessionId: string | null
   activityState: string
   title: string | null
+  visibility: string
 }
 
 export interface PushNoticeRow {
@@ -137,16 +137,26 @@ function toDevice(row: DeviceRow): PushDeviceRecord {
   }
 }
 
+/** The registering credential cannot carry a device's lifetime. */
+export class PushRegistrationRefused extends Error {
+  constructor() {
+    super('register devices from the app’s sign-in or the console, not with a personal API key')
+  }
+}
+
 export class PgPushRepo {
   constructor(private readonly db: PrismaLike) {}
 
   // ── devices ──────────────────────────────────────────────────────────────
 
+  /** Throws {@link PushRegistrationRefused} for a credential other than an OAuth grant's token or a console session. */
   async upsertDevice(input: PushDeviceUpsert): Promise<PushDeviceRecord> {
     return withAmbientTx(this.db, async (tx) => {
       const grant = input.apiKeyId
         ? await tx.apiKey.findUnique({ where: { id: input.apiKeyId }, select: { oauthGrantId: true } })
         : null
+      // A personal key's revocation would not reach the row, so only a grant (revoked with it) or a console session registers (§4.3).
+      if (input.apiKeyId && !grant?.oauthGrantId) throw new PushRegistrationRefused()
       const key = { orgId: input.orgId, userId: input.userId, installationId: input.installationId }
       const existing = await tx.pushDevice.findUnique({
         where: { orgId_userId_installationId: key },
@@ -160,7 +170,6 @@ export class PgPushRepo {
         appId: input.appId,
         apnsEnvironment: input.apnsEnvironment,
         token: input.sealedToken,
-        tokenDigest: input.tokenDigest,
         events: events as unknown as Prisma.InputJsonValue,
         appVersion: input.appVersion,
         lastSeenAt: input.now
@@ -271,7 +280,7 @@ export class PgPushRepo {
   async conversation(rootId: string): Promise<PushSessionRow[]> {
     return this.db.$queryRaw<PushSessionRow[]>(Prisma.sql`
       SELECT "id", "orgId", "agentId"::text AS "agentId", "platform", "ownerIdentity", "taskParentSessionId",
-             "activityState"::text AS "activityState", "title"
+             "activityState"::text AS "activityState", "title", "visibility"::text AS "visibility"
       FROM "session_meta"
       WHERE "id" = ${rootId} OR "taskParentSessionId" = ${rootId}`)
   }
@@ -350,7 +359,7 @@ export class PgPushRepo {
   async awaitingSessions(orgId: string): Promise<PushSessionRow[]> {
     return this.db.$queryRaw<PushSessionRow[]>(Prisma.sql`
       SELECT "id", "orgId", "agentId"::text AS "agentId", "platform", "ownerIdentity", "taskParentSessionId",
-             "activityState"::text AS "activityState", "title"
+             "activityState"::text AS "activityState", "title", "visibility"::text AS "visibility"
       FROM "session_meta"
       WHERE "orgId" = ${orgId} AND "activityState" = 'awaiting_permission'::"ActivityState"
       LIMIT 1000`)
@@ -381,6 +390,7 @@ export class PgPushRepo {
     if (changes.length === 0 && deliveries.length === 0) return
     await withAmbientTx(this.db, async (tx) => {
       for (const change of changes) {
+        await this.supersede(tx, orgId, change.userId, change.key, now)
         if (change.op === 'delete') {
           await tx.pushNotice.deleteMany({ where: { userId: change.userId, orgId, key: change.key } })
           continue
@@ -419,6 +429,19 @@ export class PgPushRepo {
     })
   }
 
+  /** Older messages for this member's tag are void: unclaimed ones go, an in-flight one expires so its sender drops it (§3.3). */
+  private async supersede(tx: PrismaLike, orgId: string, userId: string, key: string, now: Date): Promise<void> {
+    await tx.$executeRaw(Prisma.sql`
+      DELETE FROM "push_delivery" p USING "push_device" d
+      WHERE d."id" = p."deviceId" AND d."orgId" = ${orgId} AND d."userId" = ${userId} AND p."collapseId" = ${key}
+        AND NOT (p."claimOwner" IS NOT NULL AND p."claimUntil" >= ${now})`)
+    await tx.$executeRaw(Prisma.sql`
+      UPDATE "push_delivery" p SET "expiresAt" = ${now}
+      FROM "push_device" d
+      WHERE d."id" = p."deviceId" AND d."orgId" = ${orgId} AND d."userId" = ${userId} AND p."collapseId" = ${key}
+        AND p."claimOwner" IS NOT NULL AND p."claimUntil" >= ${now}`)
+  }
+
   // ── outbox ───────────────────────────────────────────────────────────────
 
   async claimDeliveries(owner: string, now: Date, claimUntil: Date, limit: number): Promise<PushDeliveryClaim[]> {
@@ -439,9 +462,15 @@ export class PgPushRepo {
       }>
     >(Prisma.sql`
       WITH due AS (
-        SELECT "id" FROM "push_delivery"
-        WHERE "nextAttemptAt" <= ${now} AND ("claimOwner" IS NULL OR "claimUntil" < ${now})
-        ORDER BY "nextAttemptAt"
+        SELECT q."id" FROM "push_delivery" q
+        WHERE q."nextAttemptAt" <= ${now} AND (q."claimOwner" IS NULL OR q."claimUntil" < ${now})
+          -- One message per device and tag at a time, oldest first, so a clear never overtakes an alert in flight.
+          AND NOT EXISTS (
+            SELECT 1 FROM "push_delivery" o
+            WHERE o."deviceId" = q."deviceId" AND o."collapseId" = q."collapseId" AND o."id" <> q."id"
+              AND (o."createdAt", o."id") < (q."createdAt", q."id")
+          )
+        ORDER BY q."nextAttemptAt"
         LIMIT ${limit}
         FOR UPDATE SKIP LOCKED
       ), claimed AS (
@@ -468,6 +497,14 @@ export class PgPushRepo {
         sealedToken: row.token
       }
     }))
+  }
+
+  /** Whether this claim may still be sent: `superseded` (or expired) is dropped, `lost` belongs to another replica now. */
+  async claimState(id: string, owner: string, now: Date): Promise<'sendable' | 'superseded' | 'lost'> {
+    const row = await this.db.pushDelivery.findUnique({ where: { id }, select: { claimOwner: true, expiresAt: true } })
+    if (!row) return 'lost'
+    if (row.claimOwner !== owner) return 'lost'
+    return row.expiresAt > now ? 'sendable' : 'superseded'
   }
 
   async deleteDelivery(id: string): Promise<void> {

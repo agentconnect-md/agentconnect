@@ -356,6 +356,17 @@ whatever authorized its trigger, and is meant to run in `microsandbox` or a pool
   console upload only from the URL the Control Plane signed for it in `transfer/get`, capped at
   `limits.maxAttachmentBytes`.
 
+- **Mobile push** (`mobile-push.md`): the Control Plane calls Google's fixed token and FCM hosts with
+  the deployment's Firebase service-account key, a write-only deployment secret; it never follows the
+  key's own `token_uri`. Device tokens are sealed under the org scope and never returned or logged.
+  A push carries an agent name and, unless the organization hides titles, a conversation title in
+  plaintext through Google; it must reach only a member the session predicate admits (a private
+  chat's owner, an `org` session's members, an `editors` session's editors), and never message
+  bodies, summaries, tool arguments or approval content. Only an OAuth grant's token or a console
+  session may register a device, so revoking the grant or removing the member removes it; a personal
+  API key or an agent's delegated call is refused. The `ownStateWrite` route flag lifts the read-only
+  OAuth scope on the pinned device routes alone.
+
 ## AHP boundaries to audit before public rollout
 
 - **Independent admission gates:** CP and relay `AHP_MODE` must be `on`, the

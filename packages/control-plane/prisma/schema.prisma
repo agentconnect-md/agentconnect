@@ -1679,7 +1679,6 @@ model PushDevice {
   appId            String // bundle id / package name
   apnsEnvironment  String? // sandbox | production (APNs only)
   token            String // sealed with SecretCipher under the org scope; never logged
-  tokenDigest      String // HMAC of the token, for provider "unregistered" answers
   events           Json      @db.JsonB // PushEvents (§6)
   appVersion       String?
   // Per-device alert cap (§3.4): alerts sent in the window that started at alertWindowAt.
@@ -1693,7 +1692,6 @@ model PushDevice {
   deliveries PushDelivery[]
 
   @@unique([orgId, userId, installationId])
-  @@index([tokenDigest])
   @@index([oauthGrantId])
   @@index([lastSeenAt])
   @@map("push_device")
@@ -1749,7 +1747,7 @@ model PushDelivery {
   device PushDevice @relation(fields: [deviceId], references: [id], onDelete: Cascade)
 
   @@index([nextAttemptAt])
-  @@index([deviceId])
+  @@index([deviceId, collapseId])
   @@map("push_delivery")
 }
 

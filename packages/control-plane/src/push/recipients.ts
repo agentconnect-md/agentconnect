@@ -13,8 +13,23 @@ export function ownerUserId(ownerIdentity: string | null): string | null {
   return id.length > 0 && !id.includes(':') ? id : null
 }
 
-/** An editor of the agent, or the webchat owner where people in chat may approve (§2.2). */
+/** Whether a member may open the session, conservatively: anything this cannot decide (external, schedule) is no (§2.2). */
+export function mayView(session: PushSessionRow, agent: PushAgent, member: PushMemberRow): boolean {
+  switch (session.visibility) {
+    case 'org':
+      return true
+    case 'private':
+      return ownerUserId(session.ownerIdentity) === member.userId
+    case 'editors':
+      return canEdit(agent, { userId: member.userId, role: member.role })
+    default:
+      return false
+  }
+}
+
+/** A member who can open the session and is an editor of the agent, or its webchat owner where people in chat may approve (§2.2). */
 export function mayAnswer(session: PushSessionRow, agent: PushAgent, member: PushMemberRow): boolean {
+  if (!mayView(session, agent, member)) return false
   if (canEdit(agent, { userId: member.userId, role: member.role })) return true
   return (
     session.platform === 'webchat' &&
@@ -23,7 +38,7 @@ export function mayAnswer(session: PushSessionRow, agent: PushAgent, member: Pus
   )
 }
 
-/** The one member an approval is pushed to: the owner who may answer, else the console rungs of approvalRoute.ts. */
+/** The one member an approval is pushed to: the owner, a shared-with editor, the creator, then the first Owner, whoever first may answer. */
 export async function routedApprovalRecipient(
   session: PushSessionRow,
   agent: PushAgent,
@@ -31,17 +46,14 @@ export async function routedApprovalRecipient(
 ): Promise<string | null> {
   const owner = ownerUserId(session.ownerIdentity)
   const restricted = agent.visibility === 'restricted' ? agent.sharedWith : []
-  const candidates = [...new Set([owner, ...restricted, agent.createdByUserId].filter((id): id is string => !!id))]
-  const members = new Map((await repo.members(session.orgId, candidates)).map((m) => [m.userId, m]))
-  const ownerMember = owner ? members.get(owner) : undefined
-  if (ownerMember && mayAnswer(session, agent, ownerMember)) return ownerMember.userId
-  const editor = (userId: string | null): boolean => {
-    const member = userId ? members.get(userId) : undefined
-    return member !== undefined && canEdit(agent, { userId: member.userId, role: member.role })
+  const chain = [...new Set([owner, ...restricted, agent.createdByUserId].filter((id): id is string => !!id))]
+  const members = new Map((await repo.members(session.orgId, chain)).map((m) => [m.userId, m]))
+  for (const userId of chain) {
+    const member = members.get(userId)
+    if (member && mayAnswer(session, agent, member)) return userId
   }
-  for (const userId of restricted) if (editor(userId)) return userId
-  if (editor(agent.createdByUserId)) return agent.createdByUserId
-  return (await repo.firstOwner(session.orgId))?.userId ?? null
+  const first = await repo.firstOwner(session.orgId)
+  return first && mayAnswer(session, agent, first) ? first.userId : null
 }
 
 export interface Attention {

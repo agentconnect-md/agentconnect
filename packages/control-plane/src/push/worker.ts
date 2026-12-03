@@ -22,7 +22,7 @@ import {
   type PushMessage,
   type PushProvider
 } from './model.js'
-import { attentionFor, mayAnswer, ownerUserId, routedApprovalRecipient, type PushAgent } from './recipients.js'
+import { attentionFor, mayAnswer, mayView, ownerUserId, routedApprovalRecipient, type PushAgent } from './recipients.js'
 import type { PushTransport } from './transport.js'
 
 export const PUSH_TICK_MS = 1_000
@@ -170,8 +170,8 @@ export class PushWorker {
     const options = new Map<string, Desired[]>()
     const offer = (userId: string, option: Desired) => options.set(userId, [...(options.get(userId) ?? []), option])
     const withDevices = root ? await repo.membersWithDevices(orgId) : []
+    const candidates = new Map(withDevices.map((m) => [m.userId, m]))
     if (root && withDevices.length > 0) {
-      const candidates = new Map(withDevices.map((m) => [m.userId, m]))
       for (const session of sessions.filter((s) => s.activityState === 'awaiting_permission')) {
         const agent = await agentOf(session.agentId)
         if (!agent) continue
@@ -210,7 +210,13 @@ export class PushWorker {
     if (changed.length === 0) return
 
     const hideTitles = await repo.hideTitles(orgId)
-    const title = !hideTitles && root?.title ? cut(root.title, MAX_TITLE) : undefined
+    const rootAgent = root ? await agentOf(root.agentId) : null
+    // The title goes only to a member who may open the conversation; anyone else gets the title-less form (§5.3).
+    const titleFor = (userId: string): string | undefined => {
+      const member = candidates.get(userId)
+      if (hideTitles || !root?.title || !rootAgent || !member || !mayView(root, rootAgent, member)) return undefined
+      return cut(root.title, MAX_TITLE)
+    }
     const badges = await attentionFor({ repo, agent: (id) => agentOf(id) }, orgId, changed, now)
     const changes: PushNoticeChange[] = []
     const deliveries: PushDeliveryInsert[] = []
@@ -247,7 +253,7 @@ export class PushWorker {
           key,
           target: { kind: 'conversation', id: rootId },
           agent: want.agent,
-          ...(title !== undefined ? { title } : {}),
+          ...(titleFor(userId) !== undefined ? { title: titleFor(userId)! } : {}),
           badge
         }
         deliveries.push(this.delivery(device, 'alert', key, alert, now, ALERT_TTL_MS))
@@ -300,6 +306,10 @@ export class PushWorker {
       if (pausedUntil !== undefined && pausedUntil > now) {
         return await repo.rescheduleDelivery(claim.id, new Date(pausedUntil), false)
       }
+      // A newer evaluation may have superseded this message since it was claimed (§3.3).
+      const state = await repo.claimState(claim.id, this.owner, new Date(now))
+      if (state === 'lost') return
+      if (state === 'superseded') return await repo.deleteDelivery(claim.id)
       const token = await this.deps.cipher.open(claim.device.sealedToken, orgScope(OrgId(claim.device.orgId)))
       const result = await transport.send(
         {

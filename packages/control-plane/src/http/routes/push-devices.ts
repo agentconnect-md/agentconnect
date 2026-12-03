@@ -1,5 +1,5 @@
 // The caller's own mobile push registrations in one organization, and the badge (mobile-push.md §4.1, §2.4).
-import type { FastifyInstance, FastifyRequest } from 'fastify'
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import { z } from 'zod'
 import type { ZodTypeProvider } from '../plugins/zod.js'
 import type { HttpDeps } from '../deps.js'
@@ -7,6 +7,7 @@ import { Tag } from '../plugins/openapi.js'
 import { ErrorDto } from '../dto/index.js'
 import { PUSH_PLATFORMS, PUSH_PROVIDERS, PushEventsSchema, pushEvents } from '../../push/model.js'
 import type { PushCaller } from '../../push/service.js'
+import { PushRegistrationRefused } from '../../persistence/repositories/push.repo.js'
 
 const PushEventsDto = z.object({
   replies: z.boolean(),
@@ -63,6 +64,13 @@ const AttentionDto = z.object({
 
 const notConfigured = { delivery: 'off' as const, reason: 'not_configured' as const }
 
+const refused = (reply: FastifyReply) =>
+  reply.code(403).send({
+    error: 'Forbidden',
+    statusCode: 403,
+    message: 'register devices from the app’s sign-in or the console, not with a personal API key'
+  })
+
 export function pushDeviceRoutes(deps: HttpDeps) {
   return async function pushDeviceRoutesPlugin(app: FastifyInstance): Promise<void> {
     const r = app.withTypeProvider<ZodTypeProvider>()
@@ -76,29 +84,36 @@ export function pushDeviceRoutes(deps: HttpDeps) {
       '/me/push-devices/:installationId',
       {
         // A member's own registration changes no organization resource, so a read-only sign-in may make it (§4.1).
-        config: { permission: 'read' },
+        config: { ownStateWrite: true },
         schema: {
           tags: [Tag.Notifications],
           summary: 'Register this device for push notifications',
           description:
-            "Registers or refreshes one app installation's push token for the caller in this organization. `installationId` is a UUID the app keeps per account on this install, so a token rotation updates the row. Answers `delivery: off` (not an error) when the deployment cannot push to this app, and then keeps nothing; the app keeps its own local notifications. The token is stored sealed and never returned.",
+            "Registers or refreshes one app installation's push token for the caller in this organization, from an OAuth sign-in (read-only is enough) or the console; a personal API key or an agent's delegated call gets 403. `installationId` is a UUID the app keeps per account on this install, so a token rotation updates the row. Answers `delivery: off` (not an error) when the deployment cannot push to this app, and then keeps nothing; the app keeps its own local notifications. The token is stored sealed and never returned.",
           operationId: 'registerPushDevice',
           params: InstallationParams,
           body: PushDeviceBody,
-          response: { 200: PushRegistrationDto, 400: ErrorDto }
+          response: { 200: PushRegistrationDto, 400: ErrorDto, 403: ErrorDto }
         }
       },
-      async (req) => {
+      async (req, reply) => {
         const { installationId } = req.params
+        // An agent's delegated call acts for the member but must not subscribe a phone on their behalf.
+        if (req.delegatedInvocation) return refused(reply)
         if (!deps.push) return { installationId, ...notConfigured, events: pushEvents(req.body.events ?? {}) }
-        return deps.push.register(caller(req), installationId, req.body)
+        try {
+          return await deps.push.register(caller(req), installationId, req.body)
+        } catch (err) {
+          if (err instanceof PushRegistrationRefused) return refused(reply)
+          throw err
+        }
       }
     )
 
     r.delete(
       '/me/push-devices/:installationId',
       {
-        config: { permission: 'read' },
+        config: { ownStateWrite: true },
         schema: {
           tags: [Tag.Notifications],
           summary: 'Remove a device from push notifications',

@@ -1,5 +1,4 @@
 // Device registration and the badge for the routes (mobile-push.md §4), and the deployment's push configuration (§7.1).
-import { createHmac } from 'node:crypto'
 import type { Clock } from '../domain/clock.js'
 import { OrgId } from '../domain/ids.js'
 import type { SecretCipher } from '../secrets/cipher.js'
@@ -113,8 +112,6 @@ export class PushService {
       transports: ReadonlyMap<PushProvider, PushTransport>
       repo: PgPushRepo
       cipher: SecretCipher
-      /** Keys the token digest; the deployment's API key pepper. */
-      digestKey: string
       clock: Clock
       agents: { getUnscoped(id: never): Promise<PushAgent | null> }
     }
@@ -139,7 +136,6 @@ export class PushService {
       appId: body.appId,
       apnsEnvironment: body.provider === 'apns' ? (body.apnsEnvironment ?? null) : null,
       sealedToken: await this.deps.cipher.seal(body.token, orgScope(OrgId(caller.orgId))),
-      tokenDigest: createHmac('sha256', this.deps.digestKey).update(body.token, 'utf8').digest('hex'),
       ...(body.events ? { events: body.events } : {}),
       appVersion: body.appVersion ?? null,
       now: new Date(this.deps.clock.now())

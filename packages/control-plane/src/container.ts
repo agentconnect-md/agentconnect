@@ -2905,7 +2905,6 @@ export function buildContainer(
     transports: pushTransports,
     repo: pushRepo,
     cipher: secretCipher,
-    digestKey: config.API_KEY_PEPPER,
     clock,
     agents: repos.agent
   })

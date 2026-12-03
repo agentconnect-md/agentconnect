@@ -582,7 +582,6 @@ describe('a read-only sign-in registers its own push device (mobile-push.md §4.
       transports: new Map([['fcm', transport]]),
       repo: new PgPushRepo(prisma),
       cipher: new PlaintextSecretCipher(),
-      digestKey: 'test-digest-key',
       clock: systemClock,
       agents: new PgAgentRepo(prisma)
     })

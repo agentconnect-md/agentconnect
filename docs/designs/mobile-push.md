@@ -41,9 +41,12 @@ The Mac app keeps running from the menu bar, so it is mostly covered already.
    that an approval, MCP write confirmation or capability request waits on them.
 2. The phone and the console agree: a conversation read on any device stops notifying, and its
    delivered notification and the badge follow within seconds where the OS allows.
-3. No message text, tool arguments or approval content leaves the Control Plane in a push. The
+3. No message body, tool arguments or approval content leaves the Control Plane in a push. The
    agent's name and the conversation's title do, in plaintext through Apple and Google, the same
-   exposure a Slack notification has; an organization can turn titles off (§5.3).
+   exposure a Slack notification has; an organization can turn titles off (§5.3). A title can itself
+   come from a message: without a runtime title the daemon uses the first line of the first message
+   (`daemon/src/session/derive-title.ts`), so "titles shown" is the setting to confirm with that in
+   mind.
 4. Any deployment can enable push with its own APNs/FCM credentials, or leave it off.
 
 **Non-goals**
@@ -105,10 +108,16 @@ supplies the audience for approval notification routing).
 A member who wants every approval for agents they edit opts in (`events.allApprovals`, §6). The
 badge (§2.4) still counts every awaiting session the member may answer, like the bell.
 
-As built (`push/recipients.ts`): "may answer" is `canEdit(agent, member)`, or being the webchat owner
-of the session where `chatApprovalsAllowed(agent)`. A member with no device drops out after routing:
-nobody else gets the routed push in their place. A coordinator task's approval is shown on its parent
-conversation, under the parent's key.
+As built (`push/recipients.ts`), **a push goes only to a member who may open the session**, as the
+bell's feed (the session list) does: `org` sessions to anyone, `private` ones to their owner alone (no
+Owner override, [session-visibility.md](session-visibility.md) §1, §5), `editors` ones to editors, and
+anything the worker cannot decide (`external`, `schedule`) to nobody. "May answer" is that plus
+`canEdit(agent, member)`, or being the webchat owner where `chatApprovalsAllowed(agent)`. Each rung of
+the chain, the first Owner included, must pass it, so a private webchat's approval reaches its owner
+or nobody. The badge's `pendingApprovals` counts with the same rule. A conversation's title goes only
+to a recipient who may open the conversation's root; anyone else gets the title-less form. A member
+with no device drops out after routing: nobody else gets the routed push in their place. A
+coordinator task's approval is shown on its parent conversation, under the parent's key.
 
 The CP never learns what a request asks (the record lives in the daemon's `permission_requests`), so
 the notification says only "‹agent› needs your approval" with the conversation title.
@@ -165,7 +174,6 @@ model PushDevice {
   appId            String                            // bundle id / package name
   apnsEnvironment  String?                           // sandbox | production (APNs only)
   token            String                            // sealed with SecretCipher, org scope; never logged
-  tokenDigest      String                            // HMAC (API_KEY_PEPPER) for lookups
   events           Json      @db.JsonB               // §6 preferences
   appVersion       String?
   alertWindowAt    DateTime? @db.Timestamptz(6)      // §3.4 per-device cap: the window's start
@@ -174,7 +182,6 @@ model PushDevice {
   createdAt        DateTime  @default(now()) @db.Timestamptz(6)
 
   @@unique([orgId, userId, installationId])
-  @@index([tokenDigest])
   @@index([oauthGrantId])
   @@index([lastSeenAt])
   @@map("push_device")
@@ -269,7 +276,7 @@ absorbs that: the trigger is evaluated once, after both, and finds the session s
 
 ### 3.3 The worker
 
-`orchestrator/pushWorker.ts`, built in `container.ts` and started like the existing reapers
+`push/worker.ts`, built in `container.ts` and started like the existing reapers
 (`CronRunReaper`, `WebchatMcpOperationReaper`), with `stopAndSettle()` on shutdown. One tick:
 
 1. Claim up to 100 due triggers (`dueAt <= now`, unclaimed or claim expired), set
@@ -286,8 +293,14 @@ absorbs that: the trigger is evaluated once, after both, and finds the session s
    after 10).
 
 A delivery loop on the same worker claims due `push_delivery` rows and sends them through a
-`PushTransport` port, implemented by `DirectPushTransport` (APNs HTTP/2 + FCM HTTP v1). The port
-keeps a later transport (§11) a drop-in. Results:
+`PushTransport` port (`push/transport.ts`), implemented by `FcmTransport` (FCM HTTP v1) and later an
+APNs HTTP/2 transport. The port keeps a later transport (§11) a drop-in.
+
+Ordering: when a member's notice for a conversation changes, older outbox rows for that member's tag
+are void. Unclaimed ones are deleted; one another replica is sending right now has its `expiresAt`
+set to now, and its sender re-reads its claim just before sending and drops it. A newer row for the
+same device and tag is not claimed while an older one still exists, so a clear never overtakes an
+alert in flight. Results:
 
 | Provider answer                                                                                                                                               | Action                                                                                                                           |
 | ------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
@@ -310,9 +323,12 @@ than deleting every device.
   60 s; above that the worker sends the badge-only background form instead. Background pushes on iOS
   are budgeted by the OS anyway; they are sent only when a `push_notice` row is removed, never per
   read.
-- **Scale.** Work is proportional to webchat session activity and approvals, not to the number of
-  members or devices in an org: one evaluation per active session per grace window, touching its
-  owner and at most one approval recipient (plus opt-ins). The badge is two indexed counts per
+- **Scale.** Work is proportional to webchat session activity and approvals: one evaluation per
+  active session per grace window, touching its owner and at most one approval recipient (plus
+  opt-ins). As built, an evaluation also reads the organization's members that have a device and
+  tests each against the awaiting sessions of that one conversation, so it grows with the number of
+  push-enabled members; a large organization would narrow that read to the routed member and the
+  opt-ins. The badge is two indexed counts per
   recipient (`session_read_state` by user joined to `session_meta`; awaiting sessions of the org).
   APNs uses one multiplexed HTTP/2 connection per replica per credential; FCM caches its OAuth access
   token for its hour. A large org with 10k members and 1k active chats is on the order of a few
@@ -364,8 +380,11 @@ that account (§8).
   (`http/org-scope.ts`) **(read)**. A member's own device registration changes no organization
   resource, so `PUT` and `DELETE` on `me/push-devices` are exempted there: a read-only (`mcp:read`)
   sign-in may register and remove its own devices. As built, the routes declare
-  `config: { permission: 'read' }`, the existing marker for a non-read route that changes only the
-  caller's own state, which the org-scope guard now honours as `humanAuth` already did.
+  `config: { ownStateWrite: true }`, a marker only the org-scope guard reads; a test pins the routes
+  that carry it.
+- **Who may register.** An OAuth grant's token (its revocation removes the device, §4.3) or a console
+  session. A personal API key gets 403, because nothing would remove the device when the key is revoked
+  or expires; so does an agent's delegated call.
 - **`off` keeps nothing.** When the answer is `off` (push off, APNs not built yet, or an `appId` the
   deployment does not list), any stored row for that installation is deleted, so a device is stored
   only while this server can reach it.
@@ -656,11 +675,11 @@ is in front (Android).
 
 ## 9. Rollout
 
-| Phase | Server (agentconnect)                                                                                                                                                                                                                                                                                                     | Mobile app                                                                                                                                                                                                                                                                                                                                                                                                                                                           | Size (rough)                   |
-| ----- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------ |
-| 1     | Tables + migration; `push-devices` routes (scope exemption) and `/me/attention`; deployment `push` section and Setup Server fields; triggers for milestones, wait state and read state; worker + `DirectPushTransport` (APNs + FCM); `reply` and `approval`; lifecycle hooks; `Org.pushHideTitles` and its console toggle | Separate Test / Production bundle ids and Firebase projects; push and Time Sensitive capabilities, `aps-environment`; Firebase on Android; per-account `installationId`; register/unregister on the master switch, launch and sign-out; localization keys (§5.1); background clear handler (iOS) and `FirebaseMessagingService` (Android); tap-to-open from `ac.target`; stop local `reply`/`approval` notices for push-enabled accounts; badge from `/me/attention` | Server ~1.5 weeks; app ~1 week |
-| 2     | `confirm` (MCP write confirmations); per-kind preferences; `allApprovals`; metrics and Setup status for credential failures                                                                                                                                                                                               | Per-kind toggles in Settings > Notifications; "Your devices" list (optional)                                                                                                                                                                                                                                                                                                                                                                                         | Server ~4 days; app ~2 days    |
-| 3     | `request` (capability requests)                                                                                                                                                                                                                                                                                           | Open the capability request page from `request` pushes                                                                                                                                                                                                                                                                                                                                                                                                               | Server ~2 days; app ~1 day     |
+| Phase | Server (agentconnect)                                                                                                                                                                                                                                                                                                                                     | Mobile app                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    | Size (rough)                   |
+| ----- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------ |
+| 1     | Tables + migration; `push-devices` routes (scope exemption) and `/me/attention`; deployment `push` section and Setup Server fields; triggers for milestones, wait state and read state; worker + `FcmTransport` (built), APNs transport (to do); `reply` and `approval` with `allApprovals`; lifecycle hooks; `Org.pushHideTitles` and its console toggle | One package `md.agentconnect.app` in the Firebase project `agentconnect-prod` (§7.2); push and Time Sensitive capabilities, `aps-environment`; Firebase on Android; per-account `installationId`; register/unregister on the master switch, launch and sign-out; localization keys (§5.1); background clear handler (iOS) and `FirebaseMessagingService` (Android); tap-to-open from `ac.target`; stop local `reply`/`approval` notices for push-enabled accounts; badge from `/me/attention` | Server ~1.5 weeks; app ~1 week |
+| 2     | `confirm` (MCP write confirmations); per-kind preferences (the server already stores them); metrics and Setup status for credential failures                                                                                                                                                                                                              | Per-kind toggles in Settings > Notifications; "Your devices" list (optional)                                                                                                                                                                                                                                                                                                                                                                                                                  | Server ~4 days; app ~2 days    |
+| 3     | `request` (capability requests)                                                                                                                                                                                                                                                                                                                           | Open the capability request page from `request` pushes                                                                                                                                                                                                                                                                                                                                                                                                                                        | Server ~2 days; app ~1 day     |
 
 Each phase ships behind `push.mode`, so a deployment that leaves it `off` sees no change.
 Verification: an integration test per trigger hook with a fake `PushTransport` (Testcontainers
@@ -712,7 +731,13 @@ from a TestFlight / internal-track build on the test environment.
 - **FCM error mapping** (§3.3): `SENDER_ID_MISMATCH` removes the device; a plain 404 pauses.
 - **Deployment section** (§7.1): `fcm` is one project with the secret `push.fcm.serviceAccount`; a bad
   key at boot leaves push off rather than failing the boot.
-- **`off` keeps nothing**, and the scope exemption is `config: { permission: 'read' }` (§4.1).
+- **`off` keeps nothing**, the scope exemption is `config: { ownStateWrite: true }`, and only an OAuth
+  grant or a console session may register (§4.1).
+- **Visibility** (§2.2): a push, its title and the badge's approval count go only to members who may
+  open the session; a private chat's approval reaches its owner or nobody.
+- **Outbox ordering** (§3.3): a newer message for a member's tag voids older ones, including one in
+  flight on another replica.
+- **No token digest**: nothing looked tokens up, so the column was dropped.
 - **One app and one Firebase project** for test and production (§7.2, decision 8).
 - **The badge** already counts pending MCP write confirmations (§2.4), though `confirm` pushes are
   Phase 2.

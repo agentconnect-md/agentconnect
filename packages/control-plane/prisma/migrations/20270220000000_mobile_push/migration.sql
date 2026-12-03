@@ -14,7 +14,6 @@ CREATE TABLE "push_device" (
     "appId" TEXT NOT NULL,
     "apnsEnvironment" TEXT,
     "token" TEXT NOT NULL,
-    "tokenDigest" TEXT NOT NULL,
     "events" JSONB NOT NULL,
     "appVersion" TEXT,
     "alertWindowAt" TIMESTAMPTZ(6),
@@ -67,9 +66,6 @@ CREATE TABLE "push_delivery" (
 );
 
 -- CreateIndex
-CREATE INDEX "push_device_tokenDigest_idx" ON "push_device"("tokenDigest");
-
--- CreateIndex
 CREATE INDEX "push_device_oauthGrantId_idx" ON "push_device"("oauthGrantId");
 
 -- CreateIndex
@@ -91,7 +87,7 @@ CREATE INDEX "push_notice_orgId_idx" ON "push_notice"("orgId");
 CREATE INDEX "push_delivery_nextAttemptAt_idx" ON "push_delivery"("nextAttemptAt");
 
 -- CreateIndex
-CREATE INDEX "push_delivery_deviceId_idx" ON "push_delivery"("deviceId");
+CREATE INDEX "push_delivery_deviceId_collapseId_idx" ON "push_delivery"("deviceId", "collapseId");
 
 -- AddForeignKey
 ALTER TABLE "push_device" ADD CONSTRAINT "push_device_orgId_fkey" FOREIGN KEY ("orgId") REFERENCES "org"("id") ON DELETE CASCADE ON UPDATE CASCADE;

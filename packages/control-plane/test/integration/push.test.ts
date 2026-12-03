@@ -9,7 +9,7 @@ import { DEFAULT_ORG_ID, DEFAULT_OWNER_ID } from '../../prisma/seed.js'
 import { PgAgentRepo, PgSessionRepo } from '../../src/persistence/index.js'
 import { PgOAuthRepo } from '../../src/persistence/repositories/oauth.repo.js'
 import { PgUserRepo } from '../../src/persistence/repositories/user.repo.js'
-import { PgPushRepo } from '../../src/persistence/repositories/push.repo.js'
+import { PgPushRepo, PushRegistrationRefused } from '../../src/persistence/repositories/push.repo.js'
 import type { PushTriggerPolicy } from '../../src/persistence/push-trigger.js'
 import { PlaintextSecretCipher } from '../../src/secrets/cipher.js'
 import { PushService } from '../../src/push/service.js'
@@ -51,7 +51,6 @@ function harness() {
     transports,
     repo,
     cipher,
-    digestKey: 'test-digest-key',
     clock,
     agents
   })
@@ -81,7 +80,12 @@ async function member(role: 'owner' | 'collaborator' | 'viewer' = 'collaborator'
 async function webchatSession(
   agentId: string,
   ownerId: string,
-  opts: { title?: string; lastActivityAt?: Date; taskParentSessionId?: string } = {}
+  opts: {
+    title?: string
+    lastActivityAt?: Date
+    taskParentSessionId?: string
+    visibility?: 'private' | 'org' | 'editors'
+  } = {}
 ): Promise<string> {
   const id = randomUUID()
   await prisma.sessionMeta.create({
@@ -92,7 +96,7 @@ async function webchatSession(
       platform: 'webchat',
       channel: randomUUID(),
       phase: 'start',
-      visibility: 'private',
+      visibility: opts.visibility ?? 'private',
       ownerIdentity: `user:${ownerId}`,
       title: opts.title ?? 'Ship the 1.4 notes',
       lastActivityAt: opts.lastActivityAt ?? new Date(T0 - 60_000),
@@ -166,7 +170,6 @@ describe('push device routes', () => {
     const rows = await prisma.pushDevice.findMany()
     expect(rows).toHaveLength(1)
     expect(rows[0]!.token).toBe('secret-token-3')
-    expect(rows[0]!.tokenDigest).not.toContain('secret-token')
 
     const list = await running.app.inject({ method: 'GET', url: `${ORG}/me/push-devices` })
     expect(list.statusCode).toBe(200)
@@ -223,8 +226,12 @@ describe('push device routes', () => {
     })
     const read = await webchatSession(agentId, DEFAULT_OWNER_ID, { lastActivityAt: new Date(T0 - 5_000) })
     await prisma.sessionReadState.create({ data: { userId: DEFAULT_OWNER_ID, sessionId: read, readAt: new Date(T0) } })
-    const awaiting = await webchatSession(agentId, await member())
+    const other = await member()
+    const awaiting = await webchatSession(agentId, other, { visibility: 'org' })
     await prisma.sessionMeta.update({ where: { id: awaiting }, data: { activityState: 'awaiting_permission' } })
+    // Another member's private chat is not the caller's to open, so its approval is not counted, as in the bell.
+    const hidden = await webchatSession(agentId, other)
+    await prisma.sessionMeta.update({ where: { id: hidden }, data: { activityState: 'awaiting_permission' } })
     const res = await running.app.inject({ method: 'GET', url: `${ORG}/me/attention` })
     expect(res.json()).toEqual({ unreadMyChats: 1, pendingApprovals: 1, pendingConfirmations: 0, badge: 2 })
   })
@@ -361,7 +368,7 @@ describe('push triggers and worker', () => {
     await h.register(editor)
     await h.register(optIn, randomUUID(), { allApprovals: true })
     const agentId = await seedPushAgent({ visibility: 'restricted', sharedWith: [editor, optIn] })
-    const sessionId = await webchatSession(agentId, owner)
+    const sessionId = await webchatSession(agentId, owner, { visibility: 'org' })
 
     // The owner is neither an editor nor allowed to approve in chat, so the route falls to the first editor shared with.
     expect(await h.session.setActivityState(SessionId(sessionId), AgentId(agentId), 'awaiting_permission')).toBe(true)
@@ -395,6 +402,20 @@ describe('push triggers and worker', () => {
     expect(await prisma.pushNotice.findMany({ select: { userId: true } })).toEqual([{ userId: owner }])
   })
 
+  it('keeps a private chat’s approval to members who may open it: nobody else, an Owner included', async () => {
+    const h = harness()
+    // A viewer may not answer, and nobody else may open the chat.
+    const owner = await member('viewer')
+    await h.register(owner)
+    await h.register(DEFAULT_OWNER_ID, randomUUID(), { allApprovals: true })
+    const agentId = await seedPushAgent()
+    const sessionId = await webchatSession(agentId, owner)
+    await h.session.setActivityState(SessionId(sessionId), AgentId(agentId), 'awaiting_permission')
+    await h.after(GRACE)
+    expect(h.transport.sent).toHaveLength(0)
+    expect(await prisma.pushNotice.count()).toBe(0)
+  })
+
   it('falls back to the first organization owner', async () => {
     const h = harness()
     const owner = await member('viewer')
@@ -402,7 +423,7 @@ describe('push triggers and worker', () => {
     await h.register(DEFAULT_OWNER_ID)
     // A viewer the agent is shared with cannot edit it, and nobody created it in the console.
     const agentId = await seedPushAgent({ visibility: 'restricted', sharedWith: [owner] })
-    const sessionId = await webchatSession(agentId, owner)
+    const sessionId = await webchatSession(agentId, owner, { visibility: 'org' })
     await h.session.setActivityState(SessionId(sessionId), AgentId(agentId), 'awaiting_permission')
     await h.after(GRACE)
     expect(await prisma.pushNotice.findMany({ select: { userId: true } })).toEqual([{ userId: DEFAULT_OWNER_ID }])
@@ -479,6 +500,45 @@ describe('push triggers and worker', () => {
 })
 
 describe('push outbox', () => {
+  it('drops an alert waiting to be retried once the approval is answered, and sends only the clear', async () => {
+    const h = harness()
+    h.transport.answers = [{ status: 'retry', retryAfterMs: 60_000 }]
+    await h.register(DEFAULT_OWNER_ID)
+    const agentId = await seedPushAgent()
+    const sessionId = await webchatSession(agentId, DEFAULT_OWNER_ID)
+    await h.session.setActivityState(SessionId(sessionId), AgentId(agentId), 'awaiting_permission')
+    await h.after(GRACE)
+    await h.session.setActivityState(SessionId(sessionId), AgentId(agentId), 'thinking')
+    await h.after(GRACE)
+    await h.after(60_000)
+    expect(h.transport.sent.map((s) => s.message.type)).toEqual(['background'])
+    expect(await prisma.pushDelivery.count()).toBe(0)
+  })
+
+  it('holds a clear behind an alert in flight on another replica, which then drops the superseded alert', async () => {
+    const h = harness()
+    h.transport.answers = [{ status: 'retry', retryAfterMs: 1_000 }]
+    await h.register(DEFAULT_OWNER_ID)
+    const agentId = await seedPushAgent()
+    const sessionId = await webchatSession(agentId, DEFAULT_OWNER_ID)
+    await h.session.setActivityState(SessionId(sessionId), AgentId(agentId), 'awaiting_permission')
+    await h.after(GRACE)
+    // Another replica claims the retried alert and is about to send it.
+    h.clock.advance(1_000)
+    const other = randomUUID()
+    const now = new Date(h.clock.now())
+    const [inFlight] = await h.repo.claimDeliveries(other, now, new Date(now.getTime() + 30_000), 10)
+    expect(inFlight?.payload.type).toBe('alert')
+
+    await h.session.setActivityState(SessionId(sessionId), AgentId(agentId), 'thinking')
+    await h.after(GRACE)
+    expect(h.transport.sent).toHaveLength(0)
+    expect(await h.repo.claimState(inFlight!.id, other, new Date(h.clock.now()))).toBe('superseded')
+    await h.repo.deleteDelivery(inFlight!.id)
+    await h.after(0)
+    expect(h.transport.sent.map((s) => s.message.type)).toEqual(['background'])
+  })
+
   async function oneApproval(h: ReturnType<typeof harness>) {
     await h.register(DEFAULT_OWNER_ID)
     const agentId = await seedPushAgent()
@@ -554,6 +614,28 @@ describe('push lifecycle', () => {
     await new PgUserRepo(prisma).removeMember(DEFAULT_ORG_ID, leaving, DEFAULT_OWNER_ID)
     expect(await prisma.pushDevice.count()).toBe(0)
     expect(await prisma.pushNotice.count()).toBe(0)
+  })
+
+  it('refuses a registration made with a personal API key, whose revocation would not reach the device', async () => {
+    const h = harness()
+    const key = await prisma.apiKey.create({
+      data: {
+        principalType: 'user',
+        orgId: DEFAULT_ORG_ID,
+        userId: DEFAULT_OWNER_ID,
+        hash: randomUUID(),
+        displayTail: '…test'
+      }
+    })
+    await expect(
+      h.service.register({ orgId: DEFAULT_ORG_ID, userId: DEFAULT_OWNER_ID, apiKeyId: key.id }, randomUUID(), {
+        provider: 'fcm',
+        platform: 'android',
+        appId: APP_ID,
+        token: 't1'
+      })
+    ).rejects.toBeInstanceOf(PushRegistrationRefused)
+    expect(await prisma.pushDevice.count()).toBe(0)
   })
 
   it('removes the devices a revoked OAuth grant registered', async () => {
