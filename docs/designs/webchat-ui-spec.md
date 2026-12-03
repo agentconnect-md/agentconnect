@@ -3,14 +3,15 @@
 **Status:** Proposal.
 
 A webchat agent can show a small native card (a status summary, a comparison table, a
-set of choices) by writing a fenced `spec` block in its reply. The block holds
+set of choices) by writing a fenced `agentconnect-card` block in its reply. The block holds
 [json-render](https://github.com/vercel-labs/json-render)'s patch stream, one JSON line per
 element, and the rest of the reply stays Markdown. The daemon takes the block out of the
 reply text, checks every line against a fixed catalog that the protocol defines in zod, and
 the Console draws the card while the agent is still writing it. The catalog matches the
 standard chat-card components of `@json-render/chat`, so the same spec can render on chat
 platforms in later phases (§10). The model never supplies HTML, script, or styles. A line
-that fails validation ends the card, and nothing invalid is shown.
+that fails validation ends the card, nothing invalid is drawn, and the card's content
+stays in the reply as Markdown.
 
 The finished card reuses the native-card path built for
 [native integration configuration](webchat-native-integration-ui.md): the same
@@ -48,8 +49,9 @@ app slots.
   the Console's typography, colors, dark mode and mobile layout because every component is
   a Console component.
 - **What the agent learns.** Nothing during the turn: a reply is one-way. When a card is
-  refused, the reader sees a short notice in its place, and the agent's next prompt in that
-  session starts with one marked line that gives the reason, so it can correct the spec.
+  refused, the reader still gets its content, as Markdown and a short notice (§4), and the
+  agent's next prompt in that session starts with one marked line that gives the reason,
+  so it can correct the spec.
   The agent is not told which turns draw the card and which get Markdown, because the
   reader gets the content either way.
 - **Interaction.** v1 has one action. Pressing a button starts the agent's next turn with
@@ -137,12 +139,15 @@ has no title.
 ### How the agent writes it
 
 The agent does not write the object above. It writes json-render's SpecStream form, one
-RFC 6902 patch per line, inside a fenced block whose info string is `spec`:
+RFC 6902 patch per line, inside a fenced block whose info string is `agentconnect-card`.
+json-render's own examples use `spec`, which is also an existing code-block label (RPM
+spec files), so an ordinary code block could be taken for a card. No highlighter or tool
+uses `agentconnect-card`.
 
 ````markdown
 Staging is healthy.
 
-```spec
+```agentconnect-card
 {"op":"add","path":"/root","value":"card"}
 {"op":"add","path":"/elements/card","value":{"type":"Card","props":{"title":"staging"},"children":["fields","actions"]}}
 {"op":"add","path":"/elements/fields","value":{"type":"Fields","props":{},"children":["pods"]}}
@@ -257,16 +262,18 @@ in this list, and its renderer acts on them (§12).
 
 ## 4. From the reply to a card
 
-A card has no tool. The daemon reads it out of the agent's reply text in
-`emitChatUpdate`, before the text is chunked, linked or recorded, so no later stage sees
-the fence.
+A card has no tool. The daemon reads it out of the agent's reply text before anything
+else uses that text. Today `onAcpUpdate` adds each raw chunk to the turn's reply text
+(`p.reply.text`) and to the drain text before it calls `emitChatUpdate`. The splitter runs
+ahead of all three, so the canonical reply, the drain text, the chunker and the transcript
+all receive the text with the fence already replaced.
 
 ### Offer gate
 
 The daemon tells a session about cards when the session is born in webchat while the relay
 connection advertises `webchat-ui-spec-v1` (§9), and records that on the session. Only such
-a session has its reply text split. For every other session a `spec` fence is ordinary
-text, as it is today.
+a session has its reply text split. For every other session an `agentconnect-card` fence is
+ordinary text.
 
 The instruction is a short paragraph in the session's standing context: the fence, the two
 line forms, "not for prose" and "not a question". The catalog, generated with
@@ -307,7 +314,7 @@ The splitter is the daemon's own. json-render's stream parsers are not used, bec
 also treat a patch-shaped line outside a fence as part of the card, including one inside
 an ordinary code block (§12).
 
-- **Opening.** A line that is exactly ` ```spec `, at the start of a line of an agent
+- **Opening.** A line that is exactly ` ```agentconnect-card `, at the start of a line of an agent
   message, outside any other code fence. The splitter tracks ordinary code fences so that
   an agent explaining the format inside a longer fence shows it as text.
 - **Closing.** The next line that is exactly ` ``` `.
@@ -336,10 +343,11 @@ segment, as `closeChatSegmentForImage` does, so text after the card is a new seg
    publishing surface (`webchat` in phase 1), and the chrome from `nativeUiChrome`.
    - Today's `writeAppRow` writes in the background and only logs a failure. For this card
      the helper awaits the write, because a press depends on the row (§6) and a card that
-     disappears on reload is worse than no card.
+     disappears on reload is worse than no card. If the write fails, the daemon discards
+     the draft and the reader gets the Markdown rendering instead.
    - Then it calls `appSurface.open` with the same `appId`. The `app` frame replaces the
      draft in the Console and enables the buttons. If the sink throws, the daemon rewrites
-     the row with the `closed` outcome. The store keys an app row by its channel, thread,
+     the row with the `closed` outcome and puts the Markdown rendering in the reply. The store keys an app row by its channel, thread,
      sender and `appId`, so the second write replaces the first. `UiSpecCard` renders
      nothing for a `closed` row. A reader that does not know the member, such as the
      session work summary, counts it as a closed card.
@@ -372,27 +380,45 @@ A child that has not arrived yet is allowed, and it is checked when it arrives. 
 rules a draft is always a forest of at most four levels, so rendering it terminates and
 its size is bounded by the element limit.
 
-### A refused card
+### A card that is not drawn
 
-A card is refused when a line fails in step 2, the spec fails in step 3, the fence is
-unclosed or too large, the row cannot be written, or the sink throws. The daemon then:
+A fence always leaves its content in the reply. What the reader gets depends on how far
+the card came:
 
-- sends `ui_spec_discarded { appId }`, and the Console removes the draft;
-- puts a one-line notice in the reply text at that place, "A card in this reply could not
-  be shown.", which is recorded like any reply text, so every client and the history show
-  it;
-- skips the rest of the fence without sending it;
-- remembers the reason on the session. The agent's next prompt in that session starts with
-  one marked line, for example
+| What happened                                                                               | What replaces the fence in the reply text                                        |
+| ------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------- |
+| The spec is valid, but the turn draws no cards, or it is the fifth card                     | The Markdown rendering of the spec                                               |
+| The spec is valid, but the row cannot be written or the sink throws                         | The Markdown rendering of the spec                                               |
+| A line was refused, the spec failed at the closing line, or the fence was unclosed or large | The Markdown rendering of the accepted elements, then the refused lines verbatim |
+| No line was accepted                                                                        | The fence body verbatim, as an ordinary code block                               |
+
+In the first two rows nothing is wrong with what the agent wrote, so the reader sees no
+notice and the agent is told nothing.
+
+In the last two rows the card is refused:
+
+- The daemon sends `ui_spec_discarded { appId }`, and the Console removes the draft.
+- The daemon keeps reading to the closing line. Each later line is offered to the draft
+  accumulator, and it is kept when accepted and set aside when not.
+- At the closing line, or where the message ends, the daemon writes into the reply text:
+  the Markdown rendering of the accepted elements, in tree order from the root and then in
+  arrival order for elements that no accepted parent names; then the lines set aside,
+  verbatim, in an ordinary code block; then the notice "This card could not be shown as a
+  card." All of it is recorded like any reply text, so every client and the history show
+  it.
+- The daemon remembers the first reason on the session. The agent's next prompt in that
+  session starts with one marked line, for example
   `[The card in your last reply was not shown: elements/pods/props: unrecognized key "color"]`,
-  and the reason is then cleared. Only the first refusal of a turn is reported.
+  and the reason is then cleared.
 
-### On every other turn
+A fence over the byte limit stops being parsed at the limit. What follows, up to the
+closing line, joins the lines set aside.
 
-The agent writes the same fence, because its instructions are per session and it is not
-told what the reader's client can do. The daemon splits and validates it in the same way,
-sends no draft, and at the closing line puts a Markdown rendering of the spec into the
-reply text where the fence was:
+### The Markdown rendering
+
+A turn that draws no cards gets the same fence from the agent, because its instructions
+are per session and it is not told what the reader's client can do. The daemon splits and
+validates it in the same way and sends no draft. The rendering is:
 
 | Component          | Markdown                                                |
 | ------------------ | ------------------------------------------------------- |
@@ -405,13 +431,19 @@ reply text where the fence was:
 | `LinkButton`       | A link                                                  |
 
 One-line props (§3) are escaped so that a label or cell cannot add Markdown structure. The
-rendering is a pure function in `protocol/src/ui-spec.ts`, and it is also the text a
-platform phase uses for a notification preview (§10). No card row is written, so nothing
-can be pressed. A refused card gets the notice and the next-prompt line, as above. A
-fifth card on a turn that draws cards is rendered this way too.
+rendering is a pure function in `protocol/src/ui-spec.ts` that accepts a partial spec. It
+has three more uses:
+
+- It is the plain-text form of a drawn card's transcript row, so memory capture, another
+  agent's thread context and the session summary read the card's content and not only its
+  title.
+- It is the text a platform phase uses for a notification preview (§10).
+- It is the fallback above.
+
+When no card row is written, nothing can be pressed.
 
 The fence itself never reaches a reader on any turn of a session that was told about
-cards.
+cards, with one exception during an upgrade (§9).
 
 ### Not a dialog invitation
 
@@ -560,6 +592,12 @@ What a later press receives:
   cannot be replayed. The next press, including a retry of the same `pressId`, claims the
   card afresh. The daemon settles the row before it hands the turn to the agent, so a
   crash can lose a press but cannot run one twice.
+  - `run` is the id of the daemon process instance, new on every start. In the managed
+    pool it is the member's process, so a claim written by a member that has since
+    stopped, or by another member before the session moved, is void in the same way.
+  - The reader of a lost press sees the card still enabled after the daemon returns,
+    because the row has no outcome, and no press in the transcript. The pressing tab's
+    unacknowledged press is retried with its `pressId` and claims the card afresh.
 
 The durable inbox receipt that fences a re-sent composer turn does not cover this. It is
 keyed by the client's turn id, so it stops one message from being admitted twice. A card
@@ -644,6 +682,10 @@ relay feature and a per-turn client declaration:
   on a declared turn (§4). Every other turn gets the Markdown rendering.
 - A session that was told about cards keeps having its replies split after the relay
   stops advertising the feature. Its turns then carry no declaration and get Markdown.
+- A session that was told about cards and is then served by a daemon that predates this
+  design, as can happen during a rolling upgrade of the managed pool, has its fence
+  delivered as a code block of patch lines. The content is readable and nothing is lost.
+  The window ends with the upgrade, and a downgrade has the same effect.
 
 What the declaration closes, and what remains:
 
@@ -834,8 +876,13 @@ UI spec cards are agent-authored and display-first, and a press is only a turn, 
     It could only refuse on a turn whose reader has no renderer, which left scheduled
     turns, API clients and older tabs with the agent's own improvised Markdown.
 
-  The fence gives up the in-turn answer. The Markdown rendering and the next-prompt line
-  (§4) replace the two things that answer was for.
+  The fence gives up the in-turn answer. That answer did two things: it let the agent
+  put the content in Markdown when a card was refused, and it let the agent correct the
+  spec. The daemon now does the first itself, on the same turn (§4), and the next-prompt
+  line does the second one turn late.
+
+  The tool remains the fallback design. It replaces the fence if the measurement in §12
+  misses its threshold.
 
 - **json-render's own stream parsers** (`createMixedStreamParser`,
   `createJsonRenderTransform`). They do find a `spec` fence, but they also take any
@@ -899,7 +946,8 @@ UI spec cards are agent-authored and display-first, and a press is only a turn, 
   and a cell that hold Markdown syntax.
 - Daemon unit tests cover:
   - a session born on a chat platform, or born without the relay feature, having no
-    paragraph in its standing context and a `spec` fence left in its reply as text;
+    paragraph in its standing context and an `agentconnect-card` fence left in its reply
+    as text;
   - the splitter: a fence split across chunks at every byte, a fence inside a longer code
     fence left as text, a patch-shaped line outside a fence left as text, two fences making
     two cards, and text before and after a card landing in separate segments;
@@ -909,10 +957,17 @@ UI spec cards are agent-authored and display-first, and a press is only a turn, 
     agent's organization;
   - a self-referencing element and a cycle completed by a later line each refusing the
     card at that line, with the line never sent;
+  - a valid card whose row write fails, and one whose sink throws, each leaving the
+    Markdown rendering of the whole spec in the reply, with no notice and no next-prompt
+    line;
+  - a refused card leaving the Markdown rendering of its accepted elements, its refused
+    lines verbatim and the notice in the reply, and a fence with no accepted line leaving
+    its body as a code block;
+  - the turn's canonical reply text and drain text holding the replacement and no fence;
+  - a drawn card's row carrying the Markdown rendering as its plain text;
   - a refusal for a line of another form, an element that fails its schema, a spec that
     fails a structural rule, an unclosed fence at a tool call and at cancellation, a fence
-    over the byte limit, a failed row write, and a throwing sink, each sending
-    `ui_spec_discarded`, leaving the notice in the reply text, and sending no later line;
+    over the byte limit, each sending `ui_spec_discarded` and no later draft line;
   - the refusal reason starting the agent's next prompt once and not again;
   - a turn with any `apiProtocol`, a turn without a `uiSpec` declaration, including a
     scheduled turn, and a fifth card each getting the Markdown rendering, no draft event
@@ -954,6 +1009,8 @@ UI spec cards are agent-authored and display-first, and a press is only a turn, 
   - a retry of the same press reuses its `pressId`;
   - a press refused as `busy` waits in the browser's queue, is sent again when the turn
     ends, and can be cancelled there;
+  - a queued press whose card another tab settles first is dropped from the queue, and
+    the card shows the other press;
   - a settled card shows the pressed button from the row, with nothing in `localStorage`;
   - a card refused as `expired` renders disabled;
   - buttons are disabled without a live socket;
@@ -962,8 +1019,25 @@ UI spec cards are agent-authored and display-first, and a press is only a turn, 
   that appears element by element, write a correct one on the turn after a deliberately
   invalid one, and continue after a button press. Check the result on mobile and in dark
   mode, and check that a scheduled turn of the same session shows the Markdown rendering.
-  Record how often each agent writes a fence that is refused, because the format now rests
-  on instructions and not on a tool schema.
+  Check too that a refused card leaves its content in the reply.
+
+### Measurement before the build
+
+The fence rests on instructions and not on a tool schema, and no spike has measured how
+reliably an agent writes it. That number decides between this design and the tool (§11),
+so it is measured before the build PR opens, and the result is added to this section.
+
+- **Setup.** The standing-context paragraph and the `getToolGuide` entry as they would
+  ship, the protocol module's schemas and draft accumulator, and a script that feeds each
+  reply through the splitter. No daemon, relay or Console change is needed.
+- **Runs.** Claude and Codex, each over the same 30 prompts that call for a card (status
+  summaries, comparisons, choices, and tables near the size limits) and 10 that should
+  get no card, five times each.
+- **Threshold.** For each agent, at most 2% of the fences it writes are refused, and no
+  prose-only prompt gets a fence in more than 1 run in 10.
+- **Otherwise.** One round of instruction changes, then a second measurement. If that
+  misses too, phase 1 is built with the `showCard` tool as specified at commit `ad931608`
+  of this document, and the Markdown rendering is kept for its other uses.
 
 ### Later candidates
 
@@ -1069,5 +1143,5 @@ divider, two buttons and a link button:
 Not covered by the spikes: posting a card to a real platform, which each platform phase
 does before its build (§10). Also not covered: the Console components themselves, the
 Next.js lazy loading, and the bundle size json-render adds to a page that shows a card.
-No spike measured how reliably Claude or Codex writes the fence from instructions alone,
-which is why the acceptance run records it.
+No spike measured how reliably Claude or Codex writes the fence from instructions alone.
+The measurement above does, before the build.
