@@ -5,9 +5,11 @@ import {
   isOneShotSchedule,
   type AgentCronResult,
   type AgentCronSave,
-  type AgentCronView
+  type AgentCronView,
+  type ReadAccessAsker
 } from '@agentconnect.md/protocol'
 import { CronId, IntegrationId } from '../domain/ids.js'
+import { OrgMembershipMissing } from '../persistence/errors.js'
 import { refreshMutationAgent } from '../http/mutation-agent.js'
 import type { AgentRecord, AgentRepo, AuditRepo, CronRecord, CronRepo, IntegrationRepo } from '../persistence/ports.js'
 import { toDbPlatform } from '../persistence/platform.js'
@@ -25,6 +27,8 @@ export interface AgentCronDeps {
   recomputeDuties?: (orgId: string) => void
   /** Re-judges the agent's open `cron` capability requests against its crons. */
   cronsChanged?: (agent: AgentRecord) => Promise<void>
+  /** The console user of the agent's organization the asker resolves to, as read-access resolves them; null for none, rejects when it cannot say. */
+  consoleUserOf?: (agent: AgentRecord, asker: ReadAccessAsker) => Promise<string | null>
   now?: () => Date
   log: { warn(obj: object, msg: string): void }
 }
@@ -112,7 +116,7 @@ export class AgentCronService {
     return { status: 'ok', crons: crons.filter((c) => c.orgId === agent.orgId).map(agentCronView) }
   }
 
-  async save(agent: AgentRecord, input: AgentCronSave): Promise<AgentCronResult> {
+  async save(agent: AgentRecord, input: AgentCronSave, asker?: ReadAccessAsker): Promise<AgentCronResult> {
     if ((input.schedule === undefined) === (input.runAt === undefined))
       return refused('give exactly one of schedule (recurring) or runAt (once)')
     if (!validTimezone(input.timezone)) return refused(`not a valid IANA timezone: ${input.timezone}`)
@@ -142,12 +146,20 @@ export class AgentCronService {
       targetPlatform = toDbPlatform(integration.platform)
     }
 
+    // The agent's edit is an edit by the one person its turn reads as; with none, its runs read as no one (§4.13).
+    let editor: string | null = null
+    if (asker && this.deps.consoleUserOf) {
+      const resolved = await this.deps.consoleUserOf(agent, asker).catch(() => undefined)
+      if (resolved === undefined) return refused('who is asking could not be confirmed; try again')
+      editor = resolved
+    }
+
     const release = this.deps.mutations.tryBeginMutation(agent.id)
     if (!release) return refused('your agent is being moved; try again in a moment')
     try {
       const current = await refreshMutationAgent(this.deps.agents, agent)
       if (!current) return refused('your agent changed meanwhile; try again')
-      const cron = await this.deps.crons.upsert({
+      const upserted = this.deps.crons.upsert({
         cronId: existing?.id ?? CronId(randomUUID()),
         orgId: agent.orgId,
         agentId: agent.id,
@@ -165,15 +177,23 @@ export class AgentCronService {
               }
             : {}),
         trigger: input.trigger,
-        enabled: input.enabled ?? existing?.enabled ?? true
+        enabled: input.enabled ?? existing?.enabled ?? true,
+        ...(editor ? { lastModifiedByUserId: editor } : { readsAsNoPerson: true })
       })
+      const cron = await upserted.catch((err: unknown) => {
+        if (err instanceof OrgMembershipMissing) return null
+        throw err
+      })
+      // An editor stamped must be an active member, as in the console.
+      if (!cron) return refused('the person asking is not an active member of your organization')
       this.deps.recomputeDuties?.(agent.orgId)
       this.audit(agent, 'cron/upsert', `cron ${cron.id} upserted by its agent`, {
         cronId: cron.id,
         schedule: cron.schedule,
         timezone: cron.timezone,
         targetChannel: cron.targetChannel,
-        enabled: cron.enabled
+        enabled: cron.enabled,
+        readsAs: editor
       })
       const wire = cronToUpsert(cron)
       if (wire) await this.deps.delivery.cronUpsert(current, wire, this.pushFailed('cron/upsert'))

@@ -1452,6 +1452,11 @@ export function buildContainer(
           cronsChanged: (agent) => capabilityRequests.orgChanged(agent.orgId, { kind: 'cron', agentId: agent.id }, null)
         }
       : {}),
+    // Lazy over `wsDeps` (assigned below): the person a turn reads as, resolved as the read rule resolves them.
+    consoleUserOf: async (agent, asker) => {
+      const answer = await wsDeps.readAccess?.({ agentId: agent.id, asker, sessionIds: [] }, agent.orgId)
+      return answer?.asker === 'linked' ? (answer.consoleUserId ?? null) : null
+    },
     log: { warn: (o, m) => http.log.warn(o, m) }
   })
 

@@ -25,6 +25,8 @@ export interface PlaceMembersHost {
   readAccessOwned?(agentId: string, asker: ReadAsker, sessionIds: readonly string[]): Promise<ConsoleVerdict>
   /** The member id the console user behind the asker linked in that bot's workspace, null for none; rejects when the Control Plane cannot say. */
   linkedMember?(agentId: string, integrationId: string, asker: ReadAsker): Promise<string | null>
+  /** Whether the console user behind the asker owns the agent's organization now; rejects when the Control Plane cannot say. */
+  orgOwner?(agentId: string, asker: ReadAsker): Promise<boolean>
 }
 
 interface Entry<T> {
@@ -88,6 +90,13 @@ export class PlaceMembers {
     return await this.cached(this.links, key, () => ask(agentId, integrationId, asker))
   }
 
+  /** Whether the console user behind the asker owns the agent's organization, never cached, so a demotion holds from the next read; rejects when it cannot be asked. */
+  async isOrgOwner(agentId: string, asker: ReadAsker): Promise<boolean> {
+    const ask = this.host.orgOwner
+    if (!ask) throw new Error('no organization role on this daemon')
+    return await ask(agentId, asker)
+  }
+
   /** The read rule's lookups for one agent. */
   lookupsFor(agentId: string): ReadLookups {
     return {
@@ -95,7 +104,8 @@ export class PlaceMembers {
       fullMember: (integrationId, userId) => this.isFullMember(integrationId, userId),
       console: (asker, sessionIds, ownerOnly) => this.consoleVerdict(agentId, asker, sessionIds, ownerOnly),
       consoleOwned: (asker, sessionIds) => this.ownedVerdict(agentId, asker, sessionIds),
-      linked: (integrationId, asker) => this.linkedMember(agentId, integrationId, asker)
+      linked: (integrationId, asker) => this.linkedMember(agentId, integrationId, asker),
+      owner: (asker) => this.isOrgOwner(agentId, asker)
     }
   }
 

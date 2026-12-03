@@ -39,6 +39,16 @@ describe('agent/read-access frames', () => {
     )
     const decoded = decodeEnvelope(JSON.stringify(linked))
     expect(decoded.ok && (decoded.frame.payload as { consoleUserId?: string }).consoleUserId).toBe('user-1')
+    // Whether that console user owns the organization rides the same answer (wecom-conversation-archive.md §4).
+    for (const orgOwner of [true, false]) {
+      const rep = buildEnvelope(
+        'agent/read-access/ok',
+        { asker: 'linked', visibleSessionIds: [], consoleUserId: 'user-1', orgOwner },
+        { orgId: 'org-a' }
+      )
+      const answer = decodeEnvelope(JSON.stringify(rep))
+      expect(answer.ok && (answer.frame.payload as { orgOwner?: boolean }).orgOwner).toBe(orgOwner)
+    }
     expect(READ_ACCESS_V1_FEATURE).toBe('read-access-v1')
   })
 

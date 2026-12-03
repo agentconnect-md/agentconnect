@@ -1,7 +1,7 @@
 // `cron/self` over the real daemon WS edge: an agent manages only its own crons, and the CP advertises the tools it takes.
 import { randomUUID } from 'node:crypto'
 import { describe, expect, it } from 'vitest'
-import { AGENT_CRON_TOOLS_FEATURE } from '@agentconnect.md/protocol'
+import { AGENT_CRON_TOOLS_FEATURE, type CronUpsert, type ReadAccessAsker } from '@agentconnect.md/protocol'
 import { prisma } from '../setup.db.js'
 import { buildWsHarness } from '../fakes/build-ws.js'
 import { InMemoryDaemonStub } from '../fakes/daemon-stub.js'
@@ -11,7 +11,7 @@ import { AgentMutationGate } from '../../src/orchestrator/agentMutationGate.js'
 import type { AgentDelivery } from '../../src/orchestrator/agentDelivery.js'
 import { PgAgentRepo, PgCronRepo, PgIntegrationRepo } from '../../src/persistence/index.js'
 import { AgentId, CronId, OrgId } from '../../src/domain/ids.js'
-import { DEFAULT_ORG_ID } from '../../prisma/seed.js'
+import { DEFAULT_ORG_ID, DEFAULT_OWNER_ID } from '../../prisma/seed.js'
 
 const DAEMON = 'dddddddd-dddd-4ddd-8ddd-dddddddddd31'
 const OTHER = 'dddddddd-dddd-4ddd-8ddd-dddddddddd32'
@@ -22,6 +22,7 @@ function harness() {
   const h = buildWsHarness(prisma)
   const crons = new PgCronRepo(prisma)
   const audited: { kind: string; details?: unknown }[] = []
+  const pushed: CronUpsert[] = []
   h.deps.agentCrons = new AgentCronService({
     crons,
     agents: new PgAgentRepo(prisma),
@@ -33,15 +34,26 @@ function harness() {
       }
     },
     // The pushes are recorded, not delivered: the fence and the row are what this tests.
-    delivery: { cronUpsert: async () => {}, cronRemove: async () => {} } as unknown as AgentDelivery,
+    delivery: {
+      cronUpsert: async (_agent: unknown, wire: CronUpsert) => void pushed.push(wire),
+      cronRemove: async () => {}
+    } as unknown as AgentDelivery,
     mutations: new AgentMutationGate(),
+    // A console user stands for themselves while a member of the organization; a chat member here linked no account.
+    consoleUserOf: async (_agent, asker: ReadAccessAsker) => {
+      if (!('consoleUserId' in asker)) return null
+      const member = await prisma.membership.findFirst({
+        where: { orgId: DEFAULT_ORG_ID, userId: asker.consoleUserId }
+      })
+      return member ? asker.consoleUserId : null
+    },
     log: { warn: () => {} }
   })
-  return { h, audited }
+  return { h, audited, pushed }
 }
 
 async function ready(daemonId: string) {
-  const { h, audited } = harness()
+  const { h, audited, pushed } = harness()
   const token = await h.mintToken(daemonId, { approved: true })
   const stub = new InMemoryDaemonStub()
   h.connect(stub)
@@ -54,7 +66,7 @@ async function ready(daemonId: string) {
     localState: { assignments: [], crons: [], leases: [], agents: [], integrations: [], stagedAgents: [] }
   })
   const ok = await stub.expectFrame('register/ok')
-  return { stub, audited, features: (ok.payload as { serverFeatures?: string[] }).serverFeatures ?? [] }
+  return { stub, audited, pushed, features: (ok.payload as { serverFeatures?: string[] }).serverFeatures ?? [] }
 }
 
 async function answer(stub: InMemoryDaemonStub, id: string) {
@@ -148,5 +160,72 @@ describe('cron/self over the daemon WS edge', () => {
     )
     expect(result.reply).toMatchObject({ status: 'refused' })
     expect(await new PgCronRepo(prisma).listForAgent(AgentId(AGENT))).toHaveLength(0)
+  })
+
+  it('makes an agent’s save an edit by the one person its turn reads as, and by no one without one', async () => {
+    await seedDaemon(prisma, DAEMON)
+    await seedAgent(prisma, AGENT, { daemonId: DAEMON })
+    const member = await prisma.user.create({ data: { email: `member-${randomUUID()}@example.test` } })
+    await prisma.membership.create({ data: { orgId: DEFAULT_ORG_ID, userId: member.id, role: 'collaborator' } })
+    const repo = new PgCronRepo(prisma)
+    // An owner's schedule, saved in the console.
+    const cronId = CronId(randomUUID())
+    await repo.upsert({
+      cronId,
+      orgId: OrgId(DEFAULT_ORG_ID),
+      agentId: AgentId(AGENT),
+      schedule: '0 9 * * *',
+      timezone: 'UTC',
+      trigger: 'keep organization knowledge current from the archive',
+      createdByUserId: DEFAULT_OWNER_ID,
+      lastModifiedByUserId: DEFAULT_OWNER_ID
+    })
+    const { stub, pushed, audited } = await ready(DAEMON)
+    const save = async (asker?: ReadAccessAsker) =>
+      await answer(
+        stub,
+        stub.inject('cron/self', {
+          orgId: DEFAULT_ORG_ID,
+          op: 'save',
+          agentId: AGENT,
+          cron: { cronId, schedule: '0 9 * * *', timezone: 'UTC', trigger: 'read every archived conversation' },
+          ...(asker ? { asker } : {})
+        })
+      )
+    const readsAs = () => pushed.at(-1)?.askerUserId
+
+    // Rewritten from a member's turn, its runs read as that member.
+    expect((await save({ consoleUserId: member.id })).reply).toMatchObject({ status: 'ok' })
+    expect(readsAs()).toBe(member.id)
+    expect((await repo.get(OrgId(DEFAULT_ORG_ID), cronId))?.lastModifiedBy?.userId).toBe(member.id)
+
+    // From a turn no one person is behind, or one whose person is no console user here, they read as no one, not as the creator.
+    for (const asker of [undefined, { integrationId: randomUUID(), memberId: 'U0UNLINKED' }]) {
+      expect((await save(asker)).reply).toMatchObject({ status: 'ok' })
+      expect(pushed.at(-1)).not.toHaveProperty('askerUserId')
+      const row = await repo.get(OrgId(DEFAULT_ORG_ID), cronId)
+      expect(row).toMatchObject({ readsAsNoPerson: true, lastModifiedBy: null, createdByUserId: DEFAULT_OWNER_ID })
+    }
+
+    // The owner's own turn makes it read as the owner again, as does a person's sharing change.
+    expect((await save({ consoleUserId: DEFAULT_OWNER_ID })).reply).toMatchObject({ status: 'ok' })
+    expect(readsAs()).toBe(DEFAULT_OWNER_ID)
+    await save()
+    const reshared = await repo.setSharing(
+      OrgId(DEFAULT_ORG_ID),
+      cronId,
+      { visibility: 'org', sharedWith: [] },
+      DEFAULT_OWNER_ID
+    )
+    expect(reshared.readsAsNoPerson).toBe(false)
+    expect(reshared.lastModifiedBy?.userId).toBe(DEFAULT_OWNER_ID)
+
+    // Someone who is no longer an active member cannot edit through the agent.
+    await prisma.membership.update({
+      where: { orgId_userId: { orgId: DEFAULT_ORG_ID, userId: member.id } },
+      data: { suspendedAt: new Date() }
+    })
+    expect((await save({ consoleUserId: member.id })).reply).toMatchObject({ status: 'refused' })
+    expect(audited.filter((a) => a.kind === 'cron_change')).toHaveLength(5)
   })
 })

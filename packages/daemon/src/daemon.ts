@@ -182,6 +182,7 @@ import {
   CODEHOST_FEEDBACK_FEATURE,
   FOLLOW_UP_WAKE_FEATURE,
   AGENT_CRON_TOOLS_FEATURE,
+  type AgentCronReq,
   CAPABILITY_REQUESTS_FEATURE,
   CAPABILITY_REQUESTS_V2_FEATURE,
   CAPABILITY_REQUESTS_V3_FEATURE,
@@ -2830,7 +2831,8 @@ export class Daemon {
     gatewayFor: (integrationId) => this.gatewayForIntegration(integrationId),
     readAccess: (agentId, asker, sessionIds, ownerOnly) => this.readAccess(agentId, asker, sessionIds, ownerOnly),
     readAccessOwned: (agentId, asker, sessionIds) => this.readAccessOwned(agentId, asker, sessionIds),
-    linkedMember: (agentId, integrationId, asker) => this.linkedAccount(agentId, integrationId, asker)
+    linkedMember: (agentId, integrationId, asker) => this.linkedAccount(agentId, integrationId, asker),
+    orgOwner: (agentId, asker) => this.askerOwnsOrg(agentId, asker)
   })
   /** Who opened each sub-session, by its session key: a sub-session reads as the person whose turn started it (§5.5). */
   private readonly subsessionOpeners = new Map<string, TurnAskers>()
@@ -5621,7 +5623,8 @@ export class Daemon {
       draftPost: (ctx, post) => this.draftPost(ctx, post),
       agentCrons: {
         offered: (ctx) => agentCronToolsFor(this.agentCronsServed(), ctx).length > 0 && this.agents.has(ctx.agentId),
-        call: async (ctx, req) => await this.cpClient!.agentCron(req, this.orgForAgent(ctx.agentId))
+        call: async (ctx, req) =>
+          await this.cpClient!.agentCron(await this.withCronEditor(ctx, req), this.orgForAgent(ctx.agentId))
       },
       capabilityRequests: {
         offered: (ctx) => this.capabilityOffered(ctx),
@@ -14197,6 +14200,14 @@ export class Daemon {
     return this.capabilityRequestService
   }
 
+  /** A save names the one person the turn reads as, whose edit it is; a turn with none or several saves it as no one's (capability-requests.md §4.13). */
+  private async withCronEditor(ctx: SessionContext, req: AgentCronReq): Promise<AgentCronReq> {
+    if (req.op !== 'save') return req
+    const askers = await this.readAskersFor(ctx).catch(() => NOBODY)
+    const [only] = askers.people
+    return !askers.nobody && askers.people.length === 1 && only ? { ...req, asker: readAccessAsker(only) } : req
+  }
+
   /** Whether the CP takes `cron/self`, an agent's own cron operations. */
   private agentCronsServed(): boolean {
     return this.cpClient?.supportsServerFeature?.(AGENT_CRON_TOOLS_FEATURE) === true
@@ -15166,6 +15177,17 @@ export class Daemon {
     // One that advertises the feature but answers without the field cannot be trusted, so the read or write is refused.
     if (res.linkedMemberId === undefined) throw new Error('linked identity unavailable')
     return res.linkedMemberId
+  }
+
+  /** Whether the console user behind the asker owns the agent's organization, as the Control Plane answers now; an older one never says so. */
+  private async askerOwnsOrg(agentId: string, asker: ReadAsker): Promise<boolean> {
+    const cp = this.cpClient
+    if (cp?.supportsServerFeature?.(READ_ACCESS_V1_FEATURE) !== true) throw new Error('read access unavailable')
+    const res = await cp.readAccess(
+      { agentId, asker: readAccessAsker(asker), sessionIds: [] },
+      this.cpAgents?.orgForAgent(agentId) ?? this.cpCollab.orgForAgent(agentId)
+    )
+    return res.asker === 'linked' && res.orgOwner === true
   }
 
   /** A snapshot row for the read rule: its privacy only from a complete listing, or when it says private. */

@@ -36,6 +36,8 @@ export const AgentReadAccessOk = z.object({
   visibleSessionIds: z.array(z.string().min(1).max(256)).max(READ_ACCESS_BATCH_SESSIONS),
   // The console user a `linked` asker resolved to, which keys their memory layer; absent from an older Control Plane.
   consoleUserId: z.string().min(1).max(256).optional(),
+  // Whether that console user is an owner of the agent's organization as of this answer; absent from an older Control Plane, which reads as not.
+  orgOwner: z.boolean().optional(),
   // The member id the asker's console user linked in `linkedOn`'s workspace, null for none; absent from an older Control Plane.
   linkedMemberId: z.string().min(1).max(256).nullable().optional(),
   commitAuthors: z.array(CommitAuthor).max(8).optional()

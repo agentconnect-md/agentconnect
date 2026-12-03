@@ -1,6 +1,6 @@
 # WeCom conversation archive
 
-> **Status:** In progress; steps 1 and 3 of §8 are built (2026-12-02)
+> **Status:** Built; every step of §8 (2026-12-02)
 >
 > **Scope:** daemon (WeCom module), control plane, web console
 >
@@ -115,13 +115,20 @@ with an archived conversation as a private one: its members read it, and so
 does an organization owner, because the archive is the organization's own
 export and its administrators already read all of it in the platform. That is
 the one line this design adds to the convention, a deliberate exception to
-"Another person's DM never" for archived conversations only; the change that
-builds it amends that sentence. The owner's role is checked when the read
-happens, on the same path that decides who is asking. Who is asking is
+"Another person's DM never" for archived conversations only. The owner's role
+is checked when the read happens, on the same path that decides who is asking:
+the daemon asks the Control Plane at every archived read, through the read-access
+answer that already resolves the asker to a console user, and keeps no answer
+for the next read, so a demoted owner reads nothing more. Who is asking is
 unchanged: a scheduled run reads as the console user who last edited the
 schedule, so an owner's schedule reads every archived conversation and anyone
 else's reads only what that person may; a run with no person behind it reads
-none.
+none. An agent's change to a schedule is an edit by the one person its turn
+reads as, and with no such person the schedule reads as no one
+([capability-requests.md](capability-requests.md) §4.13), so asking the agent
+to rewrite an owner's schedule never borrows the owner's reach. A schedule
+saved with an owner's API key is that owner's edit, as every write with a key
+is, so whoever holds the key can set a schedule that reads the whole archive.
 
 **After the read.** A page is a tool result. It rests in the transcript of
 the session that read it, on the daemon, for as long as that session is kept,
@@ -236,11 +243,17 @@ Media, and the member id mapping of §4.
    then every ten minutes, and reports it to the Control Plane, which keeps
    the last report for the current address. No one may read an archived
    conversation yet: the read rule refuses every asker until step 2.
-2. The owner read rule and the amended convention sentence (§4). It ships
+2. **Built.** The owner read rule and the amended convention sentence (§4),
    after the schedule audience of
-   [session-visibility.md](session-visibility.md) §4.6 is built, so that from
-   the first read an owner can keep a scheduled one to a chosen audience.
-   Every read this version allows is an owner's.
+   [session-visibility.md](session-visibility.md) §4.6, so that from the first
+   read an owner can keep a scheduled one to a chosen audience. The Control
+   Plane's read-access answer says whether the console user behind the asker
+   is an owner of the organization; an older Control Plane says nothing, which
+   reads as not. An owner lists and reads without `participant`, anyone else
+   reaches the server not at all, and every page carries its private-source
+   note. An agent's `saveSchedule` stamps the one person its turn reads as,
+   else marks the schedule as reading as no one. Every read this version
+   allows is an owner's.
 3. **Built.** The console's settings for the two fields, in the WeCom bot's
    row: an owner saves, changes or removes them, confirms once when both are
    first set, and enters the token again for a new address; anyone else sees

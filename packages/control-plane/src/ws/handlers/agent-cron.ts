@@ -24,7 +24,7 @@ export const handleAgentCron: Handler = async (frame, conn, deps) => {
       p.op === 'list'
         ? await deps.agentCrons.list(agent)
         : p.op === 'save'
-          ? await deps.agentCrons.save(agent, p.cron)
+          ? await deps.agentCrons.save(agent, p.cron, p.asker)
           : await deps.agentCrons.remove(agent, p.cronId)
     conn.replyTo(frame, 'cron/self/result', result)
   } catch (error) {

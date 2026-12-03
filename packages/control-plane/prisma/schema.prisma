@@ -2283,6 +2283,7 @@ model CronDef {
   // system writes (e.g. `lastRunAt` advanced by a daemon cron/report).
   lastModifiedByUserId String? // WebUI user who last edited the cron (null ⇒ never edited by a human)
   lastModifiedAt       DateTime           @default(now()) @db.Timestamptz(6) // defaults to createdAt; app-bumped on each upsert-edit
+  readsAsNoPerson      Boolean            @default(false) // the agent last saved it from a turn no one person is behind: its runs read as no one until a person saves it (capability-requests.md §4.13)
   // ── visibility / sharing (docs/designs/resource-visibility.md) ──
   visibility           ResourceVisibility @default(org) // 'org' = all members; 'restricted' = the complete sharedWith audience
   sharedWith           String[]           @default([]) // complete app_user.id audience when visibility='restricted'

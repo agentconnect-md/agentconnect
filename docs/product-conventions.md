@@ -1494,7 +1494,16 @@ readable.
   full member, a channel it confirms public is readable;
 - a private channel or group DM, for its current members, by the platform's own member list, looked
   up when the read happens and trusted for at most a minute;
-- the asker's own 1:1 DM with the agent. Another person's DM never.
+- the asker's own 1:1 DM with the agent. Another person's DM never, except in an archived
+  conversation.
+
+**An archived conversation** (a WeCom integration's conversation archive) is a private one: its
+members read it, and so does an owner of the organization, because the archive is the
+organization's own export. That is the one exception to "Another person's DM never". The owner's
+role is checked when the read happens, as the person asking, so a scheduled run reads every archived
+conversation only while the person who last edited the schedule is an owner. Until the product can
+match a chat member to an archived conversation's participants, only owners read archived
+conversations.
 
 **On another platform or another of the agent's bots**, and for a webchat or console user, a person
 the product can identify is judged on the target platform by the chat account they linked there,
@@ -1520,7 +1529,12 @@ shows them to every member.
 - in webchat or a console continuation, the console user;
 - in a delegated task, the person whose turn delegated it (a restart forgets them, and it then
   reads as no one); in a follow-up's check or an approved proposal, the person who confirmed the
-  follow-up, and in a check a message started also everyone behind that message; in a scheduled run, the console user who last edited the schedule, a change to who can see it included, else the one who created it;
+  follow-up, and in a check a message started also everyone behind that message; in a scheduled
+  run, the console user who last edited the schedule, a change to who can see it included, else the
+  one who created it. An agent's change to a schedule through its own schedule tools is an edit by
+  the one person its turn reads as; when no one person is behind that turn (several people, or none,
+  or someone the console cannot identify), the schedule reads as no one until a person saves it
+  again;
 - no one, for a scheduled run that records no person, a hook run, a task's report,
   and an agent's message to another agent. Such a turn reads only its own conversation and the
   public channels its own bot confirms. A hook or a schedule anchored to a conversation reads that
@@ -1534,8 +1548,9 @@ view, and nothing per member; Telegram, which has no history reads, a group with
 A refused read answers "I can't share that here." and never says whether the conversation exists.
 Someone who linked no console account is also told that reading a conversation on another platform
 or bot needs their account linked under Sign-in methods in their console Profile. Content from a
-private channel, a group DM, a DM or a webchat conversation comes with a note naming it, and the
-agent says where it came from in one short clause when it uses it; the note never blocks anything.
+private channel, a group DM, a DM, a webchat or an archived conversation comes with a note naming
+it, and the agent says where it came from in one short clause when it uses it; the note never blocks
+anything.
 `recall` lists the public conversations the person may read. In their own DM or webchat
 conversation, with no one else asking, it also lists their other DMs with the agent, on any platform
 and bot, and their webchat conversations: a DM as `DM with <their name> on <platform>`, a webchat

@@ -59,7 +59,14 @@ export async function resolveReadAccess(
   const authors = req.includeCommitAuthors
     ? { commitAuthors: (await deps.commitAuthorsFor?.(viewer).catch(() => [])) ?? [] }
     : {}
-  return { asker: 'linked', visibleSessionIds, consoleUserId: viewer.userId, ...linked, ...authors }
+  return {
+    asker: 'linked',
+    visibleSessionIds,
+    consoleUserId: viewer.userId,
+    orgOwner: viewer.role === 'owner',
+    ...linked,
+    ...authors
+  }
 }
 
 /** The agent's bot and the tenant its chat members are matched under (Slack's workspace, Feishu/Lark's region), or null. */

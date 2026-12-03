@@ -1236,6 +1236,12 @@ describe('cronToUpsert asker (assistant-mode.md §5.5)', () => {
     expect(cronToUpsert(cron({}))).not.toHaveProperty('askerUserId')
   })
 
+  it('reads as nobody after an agent saved it from a turn no one person is behind, never falling back to the creator', () => {
+    expect(cronToUpsert(cron({ createdByUserId: 'user-creator', readsAsNoPerson: true }))).not.toHaveProperty(
+      'askerUserId'
+    )
+  })
+
   it('carries the display name the anchor shows in place of the prompt, and none for an unnamed row', () => {
     expect(cronToUpsert(cron({ name: 'weekly-deploy-report' }))?.name).toBe('weekly-deploy-report')
     expect(cronToUpsert(cron({}))).not.toHaveProperty('name')
