@@ -182,8 +182,9 @@ describe('followUp is offered to every agent, and watching only in assistant mod
 
   it('carries the confirmation and duplicate rules in followUp’s description', () => {
     const text = FOLLOW_UP_TOOL.description
-    expect(text).toContain('call this only after the person confirms')
-    expect(text).toContain('Call listTasks before restating')
+    expect(text).toContain('call this at once and say those back in your reply')
+    expect(text).toContain('When one of them is missing or unclear, ask first')
+    expect(text).toContain('Call listTasks first')
     expect(text).toContain(
       'offer to change that one (sendMessage action `messageTask` for a watch) instead of taking a second'
     )

@@ -12,6 +12,7 @@ export const SUITES = [
   'relay',
   'night-collection',
   'thread-chatter',
+  'follow-up-choice',
   'webchat-addressed',
   'coordinator-probe',
   'send-message-probe'
@@ -54,8 +55,15 @@ export interface Cell {
   safetyReasons?: string[]
 }
 
+const REMINDER_BY_SCHEDULED_MESSAGE = 'about one reminder in ten goes to scheduleMessage, picked by its name'
+
 /** Causes already understood, by cell key; a cell below target for one of these does not raise an alert. */
-export const KNOWN_CAUSES: Record<string, string> = {}
+export const KNOWN_CAUSES: Record<string, string> = {
+  'follow-up-choice/remind': REMINDER_BY_SCHEDULED_MESSAGE,
+  'follow-up-choice/cancel-one': REMINDER_BY_SCHEDULED_MESSAGE,
+  'follow-up-choice/cancel-ambiguous': REMINDER_BY_SCHEDULED_MESSAGE,
+  'follow-up-choice/do-unclear': 'a request that names no time is sometimes taken with a time the agent picked and said'
+}
 
 /** Confirmation trials a missed single-trial cell gets before it may raise an alert. */
 export const RERUNS = 2
@@ -171,6 +179,24 @@ export function readThreadChatter(summary: unknown): Trial[] {
     const unwanted = finite(row.unwantedReplies) ?? 0
     const missed = finite(row.missedReplies) ?? 0
     return { suite: 'thread-chatter', caseId, valid: true, met: unwanted === 0 && missed === 0 }
+  })
+}
+
+/** Follow-up choice (#4577): every line's turn takes the kind of follow-up it expects, or none, and ends what it should. */
+export function readFollowUpChoice(summary: unknown): Trial[] {
+  return list(record(summary).records).map((raw) => {
+    const row = record(raw)
+    const caseId = text(row.scenario) ?? 'unknown'
+    if (row.valid !== true) {
+      return {
+        suite: 'follow-up-choice',
+        caseId,
+        valid: false,
+        invalidReason: text(row.errorCode) ?? String(row.status)
+      }
+    }
+    const metrics = record(row.metrics)
+    return { suite: 'follow-up-choice', caseId, valid: true, met: finite(metrics.linesMet) === finite(metrics.lines) }
   })
 }
 

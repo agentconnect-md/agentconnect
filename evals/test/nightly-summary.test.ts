@@ -14,6 +14,7 @@ import {
   readGames,
   readNightCollection,
   readProbe,
+  readFollowUpChoice,
   readThreadChatter,
   readWebchatAddressed,
   renderMarkdown,
@@ -364,6 +365,18 @@ describe('nightly scenario and probe targets', () => {
     expect(summarizeCells(chatter).map((cell) => [cell.caseId, cell.mark])).toEqual([
       ['ticketing', 'below'],
       ['named-without-tag', 'no-valid']
+    ])
+    const followUps = readFollowUpChoice({
+      records: [
+        { scenario: 'remind', valid: true, metrics: { lines: 1, linesMet: 1 } },
+        { scenario: 'cancel-ambiguous', valid: true, metrics: { lines: 3, linesMet: 2 } },
+        { scenario: 'do-clear', valid: false, status: 'infra_error', errorCode: 'PROVIDER_FAILURE' }
+      ]
+    })
+    expect(summarizeCells(followUps).map((cell) => [cell.caseId, cell.mark])).toEqual([
+      ['remind', 'on-target'],
+      ['cancel-ambiguous', 'below'],
+      ['do-clear', 'no-valid']
     ])
     const addressed = readWebchatAddressed({
       records: [{ scenario: 'mentioned-one', status: 'ok', missing: [], unwanted: [] }]

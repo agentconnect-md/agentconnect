@@ -188,13 +188,8 @@ export function claudeInnerSandboxSettings(
   }
 }
 
-/** Claude Code built-in tools suppressed on every AgentConnect-managed session via
- * `_meta.claudeCode.options.disallowedTools` (spread into SDK `query()` options).
- * The agent-teams `SendMessage` collides with `mcp__agentconnect__sendMessage` (#800)
- * and is a WORKING delivery channel to unrelated co-located sessions — a mis-picked
- * call exfiltrates session-private content with no audit trail (#998). AgentConnect
- * owns all inter-session messaging for its sessions, so the built-in is always wrong. */
-export const CLAUDE_DISALLOWED_BUILTIN_TOOLS = ['SendMessage'] as const
+/** Claude Code built-ins suppressed on every session: `SendMessage` reaches unrelated co-located sessions (#800, #998), and the cron tools die with the process, so `followUp` and schedules own later work. */
+export const CLAUDE_DISALLOWED_BUILTIN_TOOLS = ['SendMessage', 'CronCreate', 'CronDelete', 'CronList'] as const
 
 /** Additionally suppressed on the daemon's OWN headless passes (distillation, dream,
  * commit-message). Those run under a non-mutating mode (`read-only`, else `plan`), and

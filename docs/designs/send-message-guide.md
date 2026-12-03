@@ -166,7 +166,7 @@ only to its parent cannot be joined by anyone else; and every level of nesting n
 stop and lifetime conventions. A task is a step and has none of these.
 
 A follow-up and an approved proposal are tasks too, but no session hands them off as one of its
-steps. A follow-up is taken with its own tool, `followUp`, after the person confirms it: a
+steps. A follow-up is taken with its own tool, `followUp`, for a person who asked: a
 read-only commitment whose rounds are checks, woken by time. It belongs to the place it was taken
 in, not to one session row, so the place's current long session, after `!new` or a rollover the
 new one, messages it with `messageTask`, which runs a check at once, ends it with `stopTask` and
