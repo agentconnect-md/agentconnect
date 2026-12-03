@@ -404,7 +404,9 @@ member, on every request:
   membership, so a non-member learns nothing about the organization's sign-in; and
   where a credential for the organization is minted or reissued outside that
   subtree: a personal API key (`POST /me/keys`, its edit and its regeneration) and an
-  OAuth grant (`POST /oauth/consent`). Revoking a key stays open.
+  OAuth grant (`POST /oauth/consent`), and a phone's QR sign-in (`POST /me/device-links`
+  and its approval; [mobile-devices-qr-login.md](mobile-devices-qr-login.md) §3.4). Revoking
+  a key stays open.
 - **Who it applies to.** Browser sessions only: requests authenticated by an access
   token of the identity service. API keys, OAuth tokens, service accounts and an
   agent's delegated calls carry no sign-in method. They were issued earlier and keep

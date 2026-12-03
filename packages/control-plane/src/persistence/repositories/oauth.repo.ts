@@ -6,7 +6,14 @@
  * (rotated via compare-and-swap on the current hash). Access tokens live in `api_key`
  * (principalType='oauth'), NOT here.
  */
-import type { AppDevice, OAuthClient, OAuthCode, OAuthGrant, Prisma } from '../../generated/prisma/client.js'
+import type {
+  AppDevice,
+  DeviceLink,
+  OAuthClient,
+  OAuthCode,
+  OAuthGrant,
+  Prisma
+} from '../../generated/prisma/client.js'
 import { withAmbientTx, type PrismaLike } from '../prisma.js'
 import type {
   OAuthRepo,
@@ -20,7 +27,12 @@ import type {
   AppDeviceRecord,
   AppDeviceListing,
   DeviceGrantMethod,
-  DevicePlatform
+  DevicePlatform,
+  DeviceInfoInput,
+  DeviceLinkGuard,
+  DeviceLinkPatch,
+  DeviceLinkRecord,
+  DeviceLinkStatus
 } from '../ports.js'
 
 function toClient(c: OAuthClient): OAuthClientRecord {
@@ -90,6 +102,28 @@ function toDevice(d: AppDevice): AppDeviceRecord {
     signInMethod: d.signInMethod as 'qr' | 'browser',
     createdAt: d.createdAt,
     lastSeenAt: d.lastSeenAt
+  }
+}
+
+function toLink(l: DeviceLink): DeviceLinkRecord {
+  return {
+    id: l.id,
+    codeHash: l.codeHash,
+    userId: l.userId,
+    orgId: l.orgId,
+    scopes: l.scopes,
+    status: l.status as DeviceLinkStatus,
+    createdAt: l.createdAt,
+    expiresAt: l.expiresAt,
+    heartbeatAt: l.heartbeatAt,
+    lastPolledAt: l.lastPolledAt,
+    pollInterval: l.pollInterval,
+    signInSubject: l.signInSubject,
+    signInSsoConnector: l.signInSsoConnector,
+    clientId: l.clientId,
+    codeChallenge: l.codeChallenge,
+    device: (l.device as DeviceInfoInput | null) ?? null,
+    deviceId: l.deviceId
   }
 }
 
@@ -382,6 +416,68 @@ export class PgOAuthRepo implements OAuthRepo {
     const res = await this.db.appDevice.updateMany({ where: { id }, data })
     if (res.count !== 1) return null
     return this.getDevice(id)
+  }
+
+  async createDeviceLink(input: {
+    codeHash: string
+    userId: string
+    orgId: string
+    scopes: string[]
+    expiresAt: Date
+    now: Date
+  }): Promise<DeviceLinkRecord> {
+    const row = await this.db.deviceLink.create({
+      data: {
+        codeHash: input.codeHash,
+        userId: input.userId,
+        orgId: input.orgId,
+        scopes: input.scopes,
+        status: 'waiting',
+        createdAt: input.now,
+        expiresAt: input.expiresAt,
+        heartbeatAt: input.now
+      }
+    })
+    return toLink(row)
+  }
+
+  async getDeviceLink(id: string): Promise<DeviceLinkRecord | null> {
+    const row = await this.db.deviceLink.findUnique({ where: { id } })
+    return row ? toLink(row) : null
+  }
+
+  async getDeviceLinkByCode(codeHash: string): Promise<DeviceLinkRecord | null> {
+    const row = await this.db.deviceLink.findUnique({ where: { codeHash } })
+    return row ? toLink(row) : null
+  }
+
+  async countDeviceLinks(userId: string, since: Date, now: Date): Promise<{ created: number; open: number }> {
+    const rows = await this.db.deviceLink.findMany({
+      where: { userId, createdAt: { gt: since } },
+      select: { status: true, expiresAt: true, createdAt: true }
+    })
+    const open = rows.filter((r) => ['waiting', 'claimed', 'approved'].includes(r.status) && r.expiresAt > now)
+    return { created: rows.length, open: open.length }
+  }
+
+  async transitionDeviceLink(id: string, guard: DeviceLinkGuard, patch: DeviceLinkPatch): Promise<boolean> {
+    const where: Prisma.DeviceLinkWhereInput = { id, status: { in: guard.from } }
+    if (guard.userId !== undefined) where.userId = guard.userId
+    if (guard.alive) {
+      where.expiresAt = { gt: guard.alive.now }
+      where.createdAt = { gt: guard.alive.createdAfter }
+      where.heartbeatAt = { gt: guard.alive.heartbeatAfter }
+    }
+    const { device, ...rest } = patch
+    const data: Prisma.DeviceLinkUpdateManyMutationInput = { ...rest }
+    if (device !== undefined) data.device = device as unknown as Prisma.InputJsonValue
+    const res = await this.db.deviceLink.updateMany({ where, data })
+    return res.count === 1
+  }
+
+  async reapDeviceLinks(before: Date): Promise<number> {
+    const res = await this.db.deviceLink.deleteMany({ where: { createdAt: { lt: before } } })
+    return res.count
   }
 
   async reapExpired(before: Date): Promise<{ codes: number; clients: number; devices: number }> {

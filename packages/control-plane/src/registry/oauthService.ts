@@ -9,7 +9,7 @@
  * this module never sees a password. Pure logic + repos — no Fastify, so it is unit-
  * and integration-testable in isolation.
  */
-import { randomUUID, createHash } from 'node:crypto'
+import { randomBytes, randomUUID, createHash } from 'node:crypto'
 import { OrgId } from '../domain/ids.js'
 import type { Clock } from '../domain/clock.js'
 import type { ApiKeyAdmin } from '../ports.js'
@@ -19,6 +19,8 @@ import type {
   AuditRepo,
   DeviceGrantMethod,
   DeviceInfoInput,
+  DeviceLinkRecord,
+  DeviceLinkStatus,
   DeviceSignOutBy,
   OAuthRepo,
   OAuthClientRecord,
@@ -64,6 +66,11 @@ export interface OAuthFailure {
     | 'unauthorized_client'
     | 'unsupported_grant_type'
     | 'invalid_scope'
+    | 'invalid_target'
+    | 'authorization_pending'
+    | 'slow_down'
+    | 'access_denied'
+    | 'expired_token'
   error_description?: string
 }
 
@@ -137,6 +144,27 @@ export function ahpResourceAgent(
   const match = /^\/ahp\/agents\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/.exec(url.pathname)
   if (url.protocol !== 'https:' || url.host !== new URL(relayUrl).host || url.search || url.hash) return undefined
   return match?.[1]
+}
+
+/** The QR sign-in's grant type and its windows (mobile-devices-qr-login.md §3.3). */
+export const DEVICE_LINK_GRANT_TYPE = 'urn:agentconnect:params:oauth:grant-type:device-link'
+const LINK_CLAIM_MS = 120_000 // waiting → claimed
+const LINK_STEP_MS = 60_000 // claimed → approved, approved → redeemed
+const LINK_MAX_AGE_MS = 240_000 // no link outlives creation + the sum of the windows
+const LINK_HEARTBEAT_MS = 10_000 // the dialog must have polled this recently
+const LINK_POLL_SEC = 2
+const LINK_MAX_OPEN = 3
+const LINK_MAX_PER_HOUR = 30
+const LINK_CODE_RE = /^[A-Za-z0-9_-]{22}$/
+const OPEN_LINK: DeviceLinkStatus[] = ['waiting', 'claimed', 'approved']
+
+/** What the console's dialog sees of a link (§3.4). */
+export interface DeviceLinkView {
+  status: DeviceLinkStatus
+  expiresAt: Date
+  device: DeviceInfoInput | null
+  deviceId: string | null
+  orgId: string
 }
 
 const DEVICE_PLATFORMS = ['ios', 'android', 'macos'] as const
@@ -380,6 +408,7 @@ export class OAuthService {
     canSwitch: boolean
     signInSubject: string | null
     signInSsoConnector: string | null
+    onDevice?: (deviceId: string) => Promise<void>
   }): Promise<OAuthResult<OAuthTokens>> {
     const rt = this.codec.mint()
     const now = new Date(this.now())
@@ -405,6 +434,7 @@ export class OAuthService {
       oauthGrantId: grant.id,
       ttlSeconds: ACCESS_TTL_SEC
     })
+    await input.onDevice?.(device.id)
     await this.audit?.append({
       kind: 'device_sign_in',
       orgId: OrgId(input.orgId),
@@ -509,6 +539,196 @@ export class OAuthService {
     if (!grant && input.tokenTypeHint === 'access_token') grant = await this.oauth.findGrantByRefreshHash(hash)
     if (!grant || grant.revokedAt || grant.clientId !== input.clientId) return
     await this.endGrant(grant, 'app')
+  }
+
+  // ── QR sign-in (mobile-devices-qr-login.md §3) ─────────────────────────────
+
+  private linkAlive(now: number): { now: Date; createdAfter: Date; heartbeatAfter: Date } {
+    return {
+      now: new Date(now),
+      createdAfter: new Date(now - LINK_MAX_AGE_MS),
+      heartbeatAfter: new Date(now - LINK_HEARTBEAT_MS)
+    }
+  }
+
+  private isAlive(link: DeviceLinkRecord, now: number): boolean {
+    return (
+      link.expiresAt.getTime() > now &&
+      link.createdAt.getTime() > now - LINK_MAX_AGE_MS &&
+      link.heartbeatAt.getTime() > now - LINK_HEARTBEAT_MS
+    )
+  }
+
+  /** The status the dialog and the phone act on: an open link past any deadline reads as expired. */
+  private effectiveStatus(link: DeviceLinkRecord, now: number): DeviceLinkStatus {
+    return OPEN_LINK.includes(link.status) && !this.isAlive(link, now) ? 'expired' : link.status
+  }
+
+  private linkHash(code: string): string | null {
+    return LINK_CODE_RE.test(code) ? this.codec.hash(code) : null
+  }
+
+  /** A new link for the console dialog; null when the member has too many open or made too many this hour (§4.3). */
+  async createDeviceLink(input: {
+    userId: string
+    orgId: string
+    scopes: string[]
+  }): Promise<{ id: string; code: string; expiresAt: Date } | null> {
+    const now = this.now()
+    const counts = await this.oauth.countDeviceLinks(input.userId, new Date(now - 3_600_000), new Date(now))
+    if (counts.open >= LINK_MAX_OPEN || counts.created >= LINK_MAX_PER_HOUR) return null
+    const code = randomBytes(16).toString('base64url')
+    const link = await this.oauth.createDeviceLink({
+      codeHash: this.codec.hash(code),
+      userId: input.userId,
+      orgId: input.orgId,
+      scopes: input.scopes,
+      expiresAt: new Date(now + LINK_CLAIM_MS),
+      now: new Date(now)
+    })
+    return { id: link.id, code, expiresAt: link.expiresAt }
+  }
+
+  /** The dialog's poll, which is also its heartbeat; null when the link is not the caller's. */
+  async pollDeviceLink(userId: string, id: string): Promise<DeviceLinkView | null> {
+    const now = this.now()
+    let link = await this.oauth.getDeviceLink(id)
+    if (!link || link.userId !== userId) return null
+    if (OPEN_LINK.includes(link.status) && this.isAlive(link, now)) {
+      await this.oauth.transitionDeviceLink(
+        id,
+        { from: OPEN_LINK, userId, alive: this.linkAlive(now) },
+        { heartbeatAt: new Date(now) }
+      )
+      link = (await this.oauth.getDeviceLink(id)) ?? link
+    }
+    return {
+      status: this.effectiveStatus(link, now),
+      expiresAt: link.expiresAt,
+      device: link.device,
+      deviceId: link.deviceId,
+      orgId: link.orgId
+    }
+  }
+
+  /** The member approves the claimed device in the open dialog (§3.3); false when it is no longer claimed and alive. */
+  async approveDeviceLink(
+    userId: string,
+    id: string,
+    signIn: { signInSubject: string | null; signInSsoConnector: string | null }
+  ): Promise<boolean> {
+    const now = this.now()
+    return this.oauth.transitionDeviceLink(
+      id,
+      { from: ['claimed'], userId, alive: this.linkAlive(now) },
+      { status: 'approved', expiresAt: new Date(now + LINK_STEP_MS), ...signIn }
+    )
+  }
+
+  async denyDeviceLink(userId: string, id: string): Promise<boolean> {
+    const link = await this.oauth.getDeviceLink(id)
+    if (!link || link.userId !== userId) return false
+    await this.oauth.transitionDeviceLink(id, { from: ['waiting', 'claimed'], userId }, { status: 'denied' })
+    return true
+  }
+
+  /** Closing the dialog ends the link (idempotent); false when it is not the caller's. */
+  async cancelDeviceLink(userId: string, id: string): Promise<boolean> {
+    const link = await this.oauth.getDeviceLink(id)
+    if (!link || link.userId !== userId) return false
+    await this.oauth.transitionDeviceLink(id, { from: OPEN_LINK, userId }, { status: 'cancelled' })
+    return true
+  }
+
+  /** The phone claims a scanned code with its PKCE challenge and device (§3.4). */
+  async claimDeviceLink(input: {
+    code: string
+    clientId: string
+    codeChallenge: string
+    device: DeviceInfoInput
+  }): Promise<OAuthResult<{ interval: number; expires_in: number }>> {
+    const hash = this.linkHash(input.code)
+    const link = hash ? await this.oauth.getDeviceLinkByCode(hash) : null
+    if (!link) return fail('invalid_grant', 'unknown code')
+    if (!(await this.getActiveClient(input.clientId))) return fail('invalid_client', 'unknown or expired client')
+    const now = this.now()
+    if (link.status !== 'waiting') {
+      return this.effectiveStatus(link, now) === 'expired' || link.status === 'cancelled'
+        ? fail('expired_token', 'the code expired or its dialog was closed')
+        : fail('invalid_grant', 'the code was already used')
+    }
+    const expiresAt = new Date(now + LINK_STEP_MS)
+    const claimed = await this.oauth.transitionDeviceLink(
+      link.id,
+      { from: ['waiting'], alive: this.linkAlive(now) },
+      {
+        status: 'claimed',
+        expiresAt,
+        clientId: input.clientId,
+        codeChallenge: input.codeChallenge,
+        device: input.device
+      }
+    )
+    if (claimed) return { ok: true, value: { interval: LINK_POLL_SEC, expires_in: LINK_STEP_MS / 1000 } }
+    const again = await this.oauth.getDeviceLink(link.id)
+    return again && again.status !== 'waiting'
+      ? fail('invalid_grant', 'the code was already used')
+      : fail('expired_token', 'the code expired or its dialog was closed')
+  }
+
+  /** The phone's token poll for a claimed link (§3.3, RFC 8628 §3.5 errors). */
+  async redeemDeviceLink(input: {
+    code: string
+    clientId: string
+    codeVerifier: string
+  }): Promise<OAuthResult<OAuthTokens>> {
+    const hash = this.linkHash(input.code)
+    const link = hash ? await this.oauth.getDeviceLinkByCode(hash) : null
+    if (!link || !link.codeChallenge || link.clientId !== input.clientId || !link.device)
+      return fail('invalid_grant', 'unknown code')
+    if (s256(input.codeVerifier) !== link.codeChallenge) return fail('invalid_grant', 'PKCE verification failed')
+    const now = this.now()
+    const status = this.effectiveStatus(link, now)
+    if (status === 'redeemed') return fail('invalid_grant', 'the code was already used')
+    if (status === 'denied') return fail('access_denied', 'sign-in was cancelled on the console')
+    if (status !== 'claimed' && status !== 'approved')
+      return fail('expired_token', 'the code expired or its dialog was closed')
+    // Polling faster than the interval earns slow_down and a longer interval, judged from the row so it holds across replicas.
+    if (link.lastPolledAt && now - link.lastPolledAt.getTime() < link.pollInterval * 1000 - 500) {
+      await this.oauth.transitionDeviceLink(
+        link.id,
+        { from: ['claimed', 'approved'] },
+        { pollInterval: link.pollInterval + 2, lastPolledAt: new Date(now) }
+      )
+      return fail('slow_down')
+    }
+    await this.oauth.transitionDeviceLink(link.id, { from: ['claimed', 'approved'] }, { lastPolledAt: new Date(now) })
+    if (status === 'claimed') return fail('authorization_pending')
+    const won = await this.oauth.transitionDeviceLink(
+      link.id,
+      { from: ['approved'], alive: this.linkAlive(now) },
+      { status: 'redeemed' }
+    )
+    if (!won) return fail('invalid_grant', 'the code was already used')
+    if ((await this.orgs.roleOf(link.orgId, link.userId)) === null)
+      return fail('invalid_grant', 'no longer a member of the organization')
+    const result = await this.mintDeviceGrantTokens({
+      userId: link.userId,
+      orgId: link.orgId,
+      clientId: input.clientId,
+      scopes: link.scopes,
+      resource: null,
+      device: link.device,
+      method: 'qr',
+      canSwitch: true,
+      signInSubject: link.signInSubject,
+      signInSsoConnector: link.signInSsoConnector,
+      // The dialog shows the new device's row once it sees the id.
+      onDevice: async (deviceId) => {
+        await this.oauth.transitionDeviceLink(link.id, { from: ['redeemed'] }, { deviceId })
+      }
+    })
+    return result
   }
 
   // ── Devices (mobile-devices-qr-login.md §5.4) ──────────────────────────────

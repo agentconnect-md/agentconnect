@@ -13,8 +13,10 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify'
 import type { HttpDeps } from '../deps.js'
 import { publicBaseUrl } from './base.js'
+import { McpRateLimiter } from '../mcp/rate-limit.js'
 import {
   AHP_SCOPE,
+  DEVICE_LINK_GRANT_TYPE,
   ahpResourceAgent,
   normalizeScopes,
   parseDeviceInfo,
@@ -32,12 +34,21 @@ function redirectWith(redirectUri: string, params: Record<string, string | undef
 
 /** Where the browser consent page lives: the web console origin (PUBLIC_WEB_URL), or the
  *  CP origin as a single-origin fallback. */
-function consentOrigin(req: FastifyRequest, deps: HttpDeps): string {
+export function consentOrigin(req: FastifyRequest, deps: Pick<HttpDeps, 'config'>): string {
   return (deps.config.PUBLIC_WEB_URL ?? publicBaseUrl(req, deps.config)).replace(/\/+$/, '')
+}
+
+/** The address the nearest proxy saw (the last `x-forwarded-for` entry, which a client cannot forge), else the socket's. */
+function clientAddress(req: FastifyRequest): string {
+  const fwd = req.headers['x-forwarded-for']
+  const last = (Array.isArray(fwd) ? fwd.join(',') : fwd)?.split(',').pop()?.trim()
+  return last || req.ip
 }
 
 export function oauthRoutes(deps: HttpDeps) {
   return async function oauthRoutesPlugin(app: FastifyInstance): Promise<void> {
+    // Claims are unauthenticated, so each replica admits 20 per minute per client address (mobile-devices-qr-login.md §4.3).
+    const claimLimiter = new McpRateLimiter(deps.clock, { total: 20, write: 20, windowMs: 60_000 })
     // /token is form-urlencoded (OAuth 2.1); the global JSON parser would 415 it.
     // Scoped to this plugin so it doesn't affect the rest of the API.
     app.addContentTypeParser('application/x-www-form-urlencoded', { parseAs: 'string' }, (_req, body, done) => {
@@ -173,6 +184,24 @@ export function oauthRoutes(deps: HttpDeps) {
         return reply.send(result.value)
       }
 
+      if (grantType === DEVICE_LINK_GRANT_TYPE) {
+        const code = str(b.code)
+        const clientId = str(b.client_id)
+        const codeVerifier = str(b.code_verifier)
+        if (!code || !clientId || !codeVerifier)
+          return reply
+            .code(400)
+            .send({ error: 'invalid_request', error_description: 'code, client_id and code_verifier required' })
+        const result = await deps.oauth.redeemDeviceLink({ code, clientId, codeVerifier })
+        if (!result.ok) {
+          // Pending and slow_down are the normal poll; the code itself is never logged.
+          if (result.failure.error !== 'authorization_pending' && result.failure.error !== 'slow_down')
+            req.log.info({ clientId, failure: result.failure }, 'oauth: device-link redemption refused')
+          return reply.code(400).send(result.failure)
+        }
+        return reply.send(result.value)
+      }
+
       if (grantType === 'refresh_token') {
         const refreshToken = str(b.refresh_token)
         if (!refreshToken) {
@@ -189,6 +218,32 @@ export function oauthRoutes(deps: HttpDeps) {
 
       req.log.warn({ grantType }, 'oauth: token rejected — unsupported grant_type')
       return reply.code(400).send({ error: 'unsupported_grant_type' })
+    })
+
+    // ── QR sign-in claim (mobile-devices-qr-login.md §3.4): the phone binds the scanned code to its PKCE challenge ──
+    app.post('/oauth/device-link', { schema: { hide: true } }, async (req, reply) => {
+      void reply.header('cache-control', 'no-store')
+      const retryAfter = claimLimiter.check(clientAddress(req), true)
+      if (retryAfter !== null) {
+        void reply.header('retry-after', String(retryAfter))
+        return reply.code(429).send({ error: 'slow_down', error_description: 'too many sign-in attempts' })
+      }
+      const b = (req.body ?? {}) as Record<string, unknown>
+      const code = str(b.code)
+      const clientId = str(b.client_id)
+      const codeChallenge = str(b.code_challenge)
+      const device = parseDeviceInfo(b)
+      if (!code || !clientId || !codeChallenge || str(b.code_challenge_method) !== 'S256' || !device)
+        return reply.code(400).send({
+          error: 'invalid_request',
+          error_description: 'code, client_id, an S256 code_challenge and the device fields are required'
+        })
+      const result = await deps.oauth.claimDeviceLink({ code, clientId, codeChallenge, device })
+      if (!result.ok) {
+        req.log.info({ clientId, failure: result.failure }, 'oauth: device-link claim refused')
+        return reply.code(result.failure.error === 'invalid_client' ? 401 : 400).send(result.failure)
+      }
+      return reply.send({ ...result.value, console_origin: consentOrigin(req, deps) })
     })
 
     // ── RFC 7009 revocation (mobile-devices-qr-login.md §7.1): always 200, whatever matched ──
