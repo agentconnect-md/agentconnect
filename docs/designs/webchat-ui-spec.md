@@ -3,7 +3,7 @@
 **Status:** Proposal.
 
 A webchat agent can show a small native card (a status summary, a comparison table, a
-set of choices) by calling one daemon-local tool, `showUi`, with a declarative spec. The
+set of choices) by calling one daemon-local tool, `showCard`, with a declarative spec. The
 spec names only components from a fixed catalog that the protocol defines in zod. The
 catalog matches the standard chat-card components of `@json-render/chat`, so the same spec also renders on Slack, Microsoft Teams, Google Chat, Discord and Telegram in this first phase (§10). The Console renders it with
 [json-render](https://github.com/vercel-labs/json-render) mapped onto its own components.
@@ -204,9 +204,9 @@ and the agent is told which path failed:
 This validation is the only gate. json-render's own `catalog.validate` accepts every item
 in this list, and its renderer acts on them (§12).
 
-## 4. The `showUi` tool
+## 4. The `showCard` tool
 
-`showUi` is a daemon-local tool on the reserved `agentconnect` MCP server. Its input is
+`showCard` is a daemon-local tool on the reserved `agentconnect` MCP server. Its input is
 `UiSpecIntent`, validated in full at execution.
 
 The descriptor stays small: a one-paragraph description and an input schema that only
@@ -219,7 +219,7 @@ The description tells the agent to read that entry first, as `sendMessage` does.
 
 The descriptor is static per session, following the `consoleImages` pattern. A console
 turn may reach a session that was not born in webchat, so the session's own platform
-cannot decide this. The daemon lists `showUi` when the relay connection advertises
+cannot decide this. The daemon lists `showCard` when the relay connection advertises
 `webchat-ui-spec-v1` (§9). It also lists the tool for a session whose own platform surface has the `uiCards` facet
 (§10). Otherwise the tool does not exist for the agent. The relay feature only says a relay carries the card and the press event, so the execution checks below
 still decide whether this turn's reader can render it.
@@ -260,7 +260,7 @@ Console path:
 3. Record the card, then publish it. One helper, extracted from the code path
    `projectNativeIntegration` uses today, allocates the `appId` and builds the row with
    `server: ''`, the intent, and the chrome from `nativeUiChrome` (`toolFor` gains
-   `UI_SPEC_URI → 'showUi'`).
+   `UI_SPEC_URI → 'showCard'`).
    - Today's `writeAppRow` writes in the background and only logs a failure. For this card
      the helper awaits the write, because a press depends on the row (§6) and a card that
      disappears on reload is worse than no card. If the write fails, refuse with "The card
@@ -338,7 +338,7 @@ reader typed. A press therefore carries provenance, not text:
 3. The daemon starts the reader's turn and records the press provenance on the user turn.
    The transcript renders it as a press, for example "Pressed _Promote staging to
    production_". The agent's input is one marked line that also names the card, because
-   the `showUi` receipt kept no spec in context and the card may be many turns old:
+   the `showCard` receipt kept no spec in context and the card may be many turns old:
 
    ```text
    [Pressed "Promote staging to production" on the card "Deploy status"]
@@ -435,7 +435,7 @@ relay feature and a per-turn client declaration:
 - `protocol` adds `WEBCHAT_UI_SPEC_FEATURE = 'webchat-ui-spec-v1'`, re-exported for the
   relay–daemon handshake like `RD_WEBCHAT_IMAGES_V1`.
 - The relay advertises it for its own Console, which ships with it.
-- The daemon offers `showUi` only while the relay connection advertises it (§4). A daemon
+- The daemon offers `showCard` only while the relay connection advertises it (§4). A daemon
   that is newer than its relay never offers the tool. A relay that is newer than its
   daemon advertises a feature that no tool uses.
 - The Console declares `uiSpec` on each turn it starts, and the daemon publishes a card
@@ -550,7 +550,7 @@ interface UiCardFacet {
 }
 ```
 
-A missing facet means the session is never offered `showUi`. Five surfaces implement the
+A missing facet means the session is never offered `showCard`. Five surfaces implement the
 member in the change that adds it, so it is not extracted from a single implementer, and
 no core `switch` learns a platform name.
 
