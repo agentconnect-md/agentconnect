@@ -83,20 +83,20 @@ describe('the agent cron tools', () => {
     ])
   })
 
-  it('creates a one-shot task headless where there is no chat integration', async () => {
+  it('creates a task headless where there is no chat integration', async () => {
     const { sent, deps } = harness()
     await executeTool(
       webchat,
       'saveSchedule',
-      { runAt: '2026-11-12T09:00:00+08:00', timezone: 'Asia/Shanghai', prompt: 'check the deploy' },
+      { schedule: '0 9 * * *', timezone: 'Asia/Shanghai', prompt: 'check the deploy' },
       deps
     )
-    expect(sent[0]).toMatchObject({ op: 'save', cron: { runAt: '2026-11-12T09:00:00+08:00', target: null } })
+    expect(sent[0]).toMatchObject({ op: 'save', cron: { schedule: '0 9 * * *', target: null } })
     await expect(
       executeTool(
         webchat,
         'saveSchedule',
-        { runAt: '2026-11-12T09:00:00+08:00', timezone: 'UTC', prompt: 'x', postHere: true },
+        { schedule: '0 9 * * *', timezone: 'UTC', prompt: 'x', postHere: true },
         deps
       )
     ).rejects.toThrow(/no chat integration/)
@@ -120,23 +120,25 @@ describe('the agent cron tools', () => {
     expect(sent[1]).toMatchObject({ cron: { cronId: CRON, target: null } })
   })
 
-  it('needs exactly one of schedule or runAt, and runAt with an offset', async () => {
+  it('saves only a schedule that repeats: none, or a date-time, is refused before the CP is asked', async () => {
     const { sent, deps } = harness()
     await expect(executeTool(slack, 'saveSchedule', { timezone: 'UTC', prompt: 'p' }, deps)).rejects.toThrow(
-      /exactly one/
+      /missing required string argument: schedule/
     )
     await expect(
-      executeTool(
-        slack,
-        'saveSchedule',
-        { schedule: '* * * * *', runAt: '2026-11-12T09:00:00Z', timezone: 'UTC', prompt: 'p' },
-        deps
-      )
-    ).rejects.toThrow(/exactly one/)
-    await expect(
-      executeTool(slack, 'saveSchedule', { runAt: '2026-11-12T09:00:00', timezone: 'UTC', prompt: 'p' }, deps)
-    ).rejects.toThrow(/offset/)
+      executeTool(slack, 'saveSchedule', { runAt: '2026-11-12T09:00:00+08:00', timezone: 'UTC', prompt: 'p' }, deps)
+    ).rejects.toThrow(/missing required string argument: schedule/)
+    for (const schedule of ['2026-11-12T09:00:00', '2026-11-12T09:00:00+08:00'])
+      await expect(
+        executeTool(slack, 'saveSchedule', { schedule, timezone: 'UTC', prompt: 'p' }, deps)
+      ).rejects.toThrow(/not a date-time/)
     expect(sent).toEqual([])
+    const save = agentCronToolsFor({ list: true, change: true }, { thread: '1.1' }).find(
+      (tool) => tool.name === 'saveSchedule'
+    )!
+    const schema = save.inputSchema as { properties: object; required: string[] }
+    expect(schema.properties).not.toHaveProperty('runAt')
+    expect(schema.required).toContain('schedule')
   })
 
   it("surfaces the CP's refusal and refuses a session that is not offered them", async () => {

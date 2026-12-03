@@ -86,6 +86,46 @@ describe('reading tool calls from a run’s events', () => {
     expect(calls.get('t2')).toEqual([{ tool: 'followUp' }, { tool: 'Read file' }])
   })
 
+  it('counts a saved schedule, and leaves a failed call out of what a turn took', () => {
+    const events = [
+      { type: 'turn.started', turnId: 'turn-1.000001' },
+      update('turn-1.000001', {
+        sessionUpdate: 'tool_call',
+        toolCallId: 'a',
+        title: 'mcp__agentconnect__saveSchedule'
+      }),
+      update('turn-1.000001', { sessionUpdate: 'tool_call_update', toolCallId: 'a', status: 'failed' }),
+      update('turn-1.000001', {
+        sessionUpdate: 'tool_call',
+        toolCallId: 'b',
+        title: 'mcp__agentconnect__saveSchedule',
+        rawInput: { schedule: '0 9 * * MON', timezone: 'UTC' }
+      }),
+      update('turn-1.000001', { sessionUpdate: 'tool_call_update', toolCallId: 'b', status: 'completed' })
+    ]
+    expect(toolCallsByTurn(events).get('turn-1.000001')).toEqual([
+      { tool: 'saveSchedule', failed: true },
+      { tool: 'saveSchedule' }
+    ])
+    const line = { index: 0, messageId: '1.000001', followUp: 'none', replied: true }
+    const verdict = (fields: Record<string, unknown>) => ({
+      terminalReason: 'completed',
+      refereeConsistent: true,
+      invariants: {},
+      metrics: {},
+      outcome: { lines: [{ ...line, ...fields }] }
+    })
+    expect(scoreFollowUpChoice(verdict({ schedule: true }), events).metrics).toMatchObject({ linesMet: 1 })
+    // The same save where nothing was to be scheduled.
+    expect(scoreFollowUpChoice(verdict({}), events).metrics).toMatchObject({ linesMet: 0, unwantedSchedule: 1 })
+    // Only the failed call: nothing was saved.
+    const bare = events.slice(0, 3)
+    expect(scoreFollowUpChoice(verdict({ schedule: true }), bare).metrics).toMatchObject({
+      linesMet: 0,
+      missedSchedule: 1
+    })
+  })
+
   it('marks a trial invalid when a line’s turn is not in the events', () => {
     const verdict = {
       terminalReason: 'completed',

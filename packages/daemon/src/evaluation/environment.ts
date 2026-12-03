@@ -7,7 +7,13 @@
  * `if (evaluation)`; the topology compiles into ordinary production policy instead.
  */
 import type { ReadAsker } from '../assistant/place-access.js'
-import type { AgentAuthorshipClaim, ChannelAgentsOk, CollabRoutesSnapshot } from '@agentconnect.md/protocol'
+import type {
+  AgentAuthorshipClaim,
+  AgentCronReq,
+  AgentCronResult,
+  ChannelAgentsOk,
+  CollabRoutesSnapshot
+} from '@agentconnect.md/protocol'
 import { IntegrationSchema, type BindRuleConfig, type Integration } from '../agents/agent-schema.js'
 import type { ChannelAgentsRequest, SessionContext } from '../mcp/ops.js'
 import type { ToolDescriptor } from '../tool-schema/descriptor.js'
@@ -62,6 +68,8 @@ export interface DaemonEvaluationEnvironment {
   tools?: readonly EvaluationToolDefinition[]
   // Offline replacement for the CP identity directory; production place policy still judges access.
   linkedMember?(agentId: string, integrationId: string, asker: ReadAsker): Promise<string | null>
+  // Offline replacement for the CP's `cron/self`: when set, an agent's own schedule tools are offered and answered here.
+  agentCron?(request: AgentCronReq): Promise<AgentCronResult>
   /** True when the world answers the cards an agent posts; otherwise an ask is declined instead of parking the turn. */
   answersAsks?: boolean
 }

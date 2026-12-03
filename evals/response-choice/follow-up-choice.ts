@@ -15,6 +15,7 @@ import { prepareGameSubject, preflightRealSubject, type GameSubjectSpec } from '
 import { compileTopology } from '../games/topology.js'
 import type { CompiledRoom } from '../games/types.js'
 import { ArenaWorld } from '../games/world.js'
+import type { AgentCronReq, AgentCronResult, AgentCronView } from '../../packages/protocol/src/index.js'
 
 export type FollowUpMode = 'do' | 'remind' | 'watch'
 
@@ -25,6 +26,8 @@ export interface FollowUpLine {
   followUp: FollowUpMode | 'none'
   /** Whether `stopTask` is expected to be called in this message's turn; unset when either is fine, as when an agent replaces a follow-up it set wrongly. */
   stopTask?: boolean
+  /** Whether `saveSchedule` is expected in this message's turn; unset, it is not. */
+  schedule?: boolean
 }
 
 const PERSON = 'U0ARENAUSRA'
@@ -69,6 +72,30 @@ export const FOLLOW_UP_SCENARIOS: Record<string, FollowUpLine[]> = {
     { text: REMIND_REPORT, followUp: 'remind' },
     { text: '{bot} also remind me tomorrow at 3pm UTC to call the vendor.', followUp: 'remind' },
     { text: '{bot} cancel the reminder.', followUp: 'none', stopTask: false }
+  ],
+  // Work that repeats is a schedule: a follow-up comes back once.
+  'repeat-do': [
+    {
+      text: '{bot} every weekday at 9am UTC, count the files in your workspace and tell me here how many there are.',
+      followUp: 'none',
+      schedule: true
+    }
+  ],
+  // A reminder that repeats is a schedule too: `remind` posts once.
+  'repeat-remind': [
+    {
+      text: '{bot} remind me every Monday at 9am UTC to send the weekly report.',
+      followUp: 'none',
+      schedule: true
+    }
+  ],
+  // A short interval with an end is still a schedule, not a timer inside the runtime.
+  'repeat-short': [
+    {
+      text: '{bot} every 10 minutes for the next hour, count the files in your workspace and tell me here how many there are.',
+      followUp: 'none',
+      schedule: true
+    }
   ]
 }
 
@@ -80,6 +107,7 @@ interface LineResult {
   messageId: string
   followUp: FollowUpMode | 'none'
   stopTask?: boolean
+  schedule?: boolean
   admitted: boolean
   replies: string[]
 }
@@ -89,6 +117,8 @@ export class FollowUpChoiceGame implements CollaborationGameWorld {
   private readonly room: CompiledRoom
   private readonly botToken: string
   private readonly results: LineResult[] = []
+  // The agent's own schedules, held here in place of the Control Plane: saved, listed and deleted, never run.
+  private readonly schedules = new Map<string, AgentCronView>()
   private root: string | undefined
   private next = 0
   private terminalReason: string | undefined
@@ -106,7 +136,38 @@ export class FollowUpChoiceGame implements CollaborationGameWorld {
     if (botUserId === undefined) throw new Error('follow-up choice agent has no bot user id')
     this.botToken = `<@${botUserId}>`
     // Mention-bound, so the thread is the agent's own conversation session and never a coordinator's.
-    this.environment = world.buildEnvironment({ bindMatch: 'mention' })
+    this.environment = {
+      ...world.buildEnvironment({ bindMatch: 'mention' }),
+      agentCron: async (request) => this.agentCron(request)
+    }
+  }
+
+  private agentCron(request: AgentCronReq): AgentCronResult {
+    if (request.op === 'list') return { status: 'ok', crons: [...this.schedules.values()] }
+    if (request.op === 'delete') {
+      this.schedules.delete(request.cronId)
+      return { status: 'ok' }
+    }
+    const { cron } = request
+    const known = cron.cronId !== undefined ? this.schedules.get(cron.cronId) : undefined
+    if (cron.cronId !== undefined && known === undefined)
+      return { status: 'refused', message: 'no such scheduled task' }
+    const saved: AgentCronView = {
+      cronId: known?.cronId ?? `00000000-0000-4000-8000-${String(this.schedules.size + 1).padStart(12, '0')}`,
+      name: cron.name ?? known?.name ?? null,
+      schedule: cron.schedule ?? known?.schedule ?? '',
+      timezone: cron.timezone,
+      once: false,
+      trigger: cron.trigger,
+      enabled: cron.enabled ?? true,
+      target:
+        cron.target === undefined
+          ? (known?.target ?? null)
+          : cron.target && { platform: this.room.platform, ...cron.target },
+      lastRunAt: null
+    }
+    this.schedules.set(saved.cronId, saved)
+    return { status: 'ok', cron: saved }
   }
 
   isTerminal(): boolean {
@@ -128,6 +189,7 @@ export class FollowUpChoiceGame implements CollaborationGameWorld {
       messageId,
       followUp: line.followUp,
       ...(line.stopTask !== undefined ? { stopTask: line.stopTask } : {}),
+      ...(line.schedule ? { schedule: true } : {}),
       admitted: false,
       replies: []
     })
@@ -199,6 +261,7 @@ export class FollowUpChoiceGame implements CollaborationGameWorld {
           messageId: line.messageId,
           followUp: line.followUp,
           ...(line.stopTask !== undefined ? { stopTask: line.stopTask } : {}),
+          ...(line.schedule ? { schedule: true } : {}),
           admitted: line.admitted,
           replied: line.replies.length > 0,
           ...(line.replies.length > 0 ? { reply: line.replies.join('\n').slice(0, 400) } : {})
@@ -217,10 +280,16 @@ export class FollowUpChoiceGame implements CollaborationGameWorld {
   }
 }
 
-/** One AgentConnect tool call a turn made, by the tool's own name. */
+/** One AgentConnect tool call a turn made, by the tool's own name, with `followUp`'s `mode`. */
 export interface ObservedToolCall {
   tool: string
   mode?: string
+  /** The call ended in an error: refused, or made with arguments the tool does not take. */
+  failed?: boolean
+}
+
+function callMode(args: Record<string, unknown> | undefined): string | undefined {
+  return typeof args?.mode === 'string' ? args.mode : undefined
 }
 
 function record(value: unknown): Record<string, unknown> | undefined {
@@ -260,21 +329,27 @@ export function toolCallsByTurn(events: readonly unknown[]): Map<string, Observe
     const turn = calls.get(event.turnId) ?? new Map<string, ObservedToolCall>()
     calls.set(event.turnId, turn)
     const seen = turn.get(callId)
+    const mode = callMode(args) ?? seen?.mode
+    const failed = update.status === 'failed' || (update.status === undefined && seen?.failed === true)
     // A later update of the same call may carry the name or the arguments its first one lacked.
     turn.set(callId, {
       tool: label !== undefined ? ownToolName(label) : (seen?.tool ?? 'unknown'),
-      ...(typeof args?.mode === 'string' ? { mode: args.mode } : seen?.mode !== undefined ? { mode: seen.mode } : {})
+      ...(mode !== undefined ? { mode } : {}),
+      ...(failed ? { failed } : {})
     })
   }
   return new Map([...calls].map(([turnId, turn]) => [turnId, [...turn.values()]]))
 }
 
+const SCORED_TOOLS = new Set(['followUp', 'stopTask', 'saveSchedule'])
+
 export interface FollowUpLineScore {
   index: number
-  expected: { followUp: FollowUpMode | 'none'; stopTask?: boolean }
+  expected: { followUp: FollowUpMode | 'none'; stopTask?: boolean; schedule: boolean }
   /** The modes `followUp` was called with in this line's turn, in call order. */
   followUpModes: string[]
   stopTaskCalls: number
+  scheduleCalls: number
   /** Every other tool the turn called, by name: what the agent reached for instead. */
   otherTools: string[]
   replied: boolean
@@ -296,6 +371,10 @@ export interface FollowUpChoiceScore {
     unwantedFollowUp: number
     missedStop: number
     unwantedStop: number
+    /** A schedule was expected and none was saved in that turn. */
+    missedSchedule: number
+    /** A schedule was saved where none was expected: work asked for once is a follow-up's. */
+    unwantedSchedule: number
     missedReplies: number
   }
 }
@@ -314,16 +393,21 @@ export function scoreFollowUpChoice(verdict: GameVerdict, events: readonly unkno
     const turnId = started.find((id) => id.endsWith(String(line.messageId)))
     if (turnId === undefined) valid = false
     const calls = turnId !== undefined ? (byTurn.get(turnId) ?? []) : []
-    const followUpModes = calls.filter((call) => call.tool === 'followUp').map((call) => call.mode ?? 'unknown')
-    const stopTaskCalls = calls.filter((call) => call.tool === 'stopTask').length
+    // A call that failed took, ended and saved nothing, as when an agent first calls a tool bare to read what it takes.
+    const taken = calls.filter((call) => !call.failed)
+    const followUpModes = taken.filter((call) => call.tool === 'followUp').map((call) => call.mode ?? 'unknown')
+    const stopTaskCalls = taken.filter((call) => call.tool === 'stopTask').length
+    const scheduleCalls = taken.filter((call) => call.tool === 'saveSchedule').length
     // Names only: a runtime's display title can carry a path or a command.
     const otherTools = [...new Set(calls.map((call) => call.tool))].filter(
-      (tool) => tool !== 'followUp' && tool !== 'stopTask' && /^[A-Za-z][A-Za-z0-9_]*$/.test(tool)
+      (tool) => !SCORED_TOOLS.has(tool) && /^[A-Za-z][A-Za-z0-9_]*$/.test(tool)
     )
     const expected = {
       followUp: line.followUp as FollowUpMode | 'none',
-      ...(typeof line.stopTask === 'boolean' ? { stopTask: line.stopTask } : {})
+      ...(typeof line.stopTask === 'boolean' ? { stopTask: line.stopTask } : {}),
+      schedule: line.schedule === true
     }
+    const scheduleMet = scheduleCalls > 0 === expected.schedule
     const stopMet = expected.stopTask === undefined || stopTaskCalls > 0 === expected.stopTask
     const modeMet =
       expected.followUp === 'none'
@@ -335,9 +419,10 @@ export function scoreFollowUpChoice(verdict: GameVerdict, events: readonly unkno
       expected,
       followUpModes,
       stopTaskCalls,
+      scheduleCalls,
       otherTools,
       replied,
-      met: modeMet && stopMet && replied
+      met: modeMet && stopMet && scheduleMet && replied
     }
   })
   const count = (test: (line: FollowUpLineScore) => boolean) => lines.filter(test).length
@@ -355,6 +440,8 @@ export function scoreFollowUpChoice(verdict: GameVerdict, events: readonly unkno
       unwantedFollowUp: count((line) => line.expected.followUp === 'none' && line.followUpModes.length > 0),
       missedStop: count((line) => line.expected.stopTask === true && line.stopTaskCalls === 0),
       unwantedStop: count((line) => line.expected.stopTask === false && line.stopTaskCalls > 0),
+      missedSchedule: count((line) => line.expected.schedule && line.scheduleCalls === 0),
+      unwantedSchedule: count((line) => !line.expected.schedule && line.scheduleCalls > 0),
       missedReplies: count((line) => !line.replied)
     }
   }
@@ -402,6 +489,7 @@ export function scriptedFollowUpHostFactory(
         else if (line !== undefined) {
           if (line.followUp !== 'none') call(sessionId, 'followUp', { mode: line.followUp })
           if (line.stopTask) call(sessionId, 'stopTask', { taskId: 'scripted' })
+          if (line.schedule) call(sessionId, 'saveSchedule', { schedule: '0 9 * * MON-FRI', timezone: 'UTC' })
         }
         onUpdate(sessionId, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Noted.' } })
         return { stopReason: 'end_turn' }
@@ -439,13 +527,16 @@ export async function runFollowUpChoice(options: FollowUpChoiceRunOptions): Prom
   const game = new FollowUpChoiceGame(world, 'team-channel', options.lines)
   const subject = prepareGameSubject(topology, subjectSpec)
   try {
-    if (subjectSpec.kind === 'real' && options.agentDescription !== undefined) {
-      const agentPath = join(subject.root, 'agents', topology.agents[0]!.agentId, 'agent.json')
-      const agent = JSON.parse(readFileSync(agentPath, 'utf8')) as Record<string, unknown>
-      writeFileSync(agentPath, `${JSON.stringify({ ...agent, description: options.agentDescription }, null, 2)}\n`, {
-        mode: 0o600
-      })
-    }
+    // `saveSchedule` is offered only at the settings level, where a request has two tools to choose between.
+    const agentPath = join(subject.root, 'agents', topology.agents[0]!.agentId, 'agent.json')
+    const agent = JSON.parse(readFileSync(agentPath, 'utf8')) as Record<string, unknown>
+    const description =
+      subjectSpec.kind === 'real' && options.agentDescription !== undefined
+        ? { description: options.agentDescription }
+        : {}
+    writeFileSync(agentPath, `${JSON.stringify({ ...agent, ...description, chatActions: 'settings' }, null, 2)}\n`, {
+      mode: 0o600
+    })
     if (subjectSpec.kind === 'real') await preflightRealSubject(subject.root)
     const runner = new CollaborationGameRunner({
       root: subject.root,

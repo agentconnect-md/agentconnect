@@ -744,9 +744,15 @@ to anyone, so the daemon offers it none of the three. They ride one D→C reques
   level. The CP refuses any save or delete below that level itself, whichever daemon sends it.
 - **Where it posts.** A new task in a chat conversation posts each run into that conversation unless the agent
   says `postHere: false`; elsewhere it is headless. An edit keeps the cron's target unless told otherwise.
-- **One-shot tasks.** `runAt` (an ISO-8601 instant with an offset, at least a minute ahead) is stored as the
-  wall-clock time in the cron's timezone (`2026-11-12T09:00:00`), which croner fires once. The CP deletes a
-  one-shot cron, with its run history, when its run's completion report arrives. Retirement is fenced twice:
+- **Recurring only.** `saveSchedule` takes a cron expression that repeats; the daemon refuses a date-time
+  before the CP is asked. One thing at a set time is `followUp`'s (assistant-mode.md §5.12): it comes back to
+  the conversation that asked, with what was said there, and is listed and ended with that conversation's
+  tasks. Offering a second tool for the same request sent it to a fresh turn outside the conversation, listed
+  only with the agent's schedules.
+- **One-shot crons.** `cron/self` still takes `runAt` (an ISO-8601 instant with an offset, at least a minute
+  ahead) from a daemon that predates the rule above, and one-shot crons saved earlier still fire. It is stored
+  as the wall-clock time in the cron's timezone (`2026-11-12T09:00:00`), which croner fires once. The CP
+  deletes a one-shot cron, with its run history, when its run's completion report arrives. Retirement is fenced twice:
   the schedule's single moment must be at or before the reported fire, and the delete compares that
   definition in the same transaction, so a save that lands in between wins and the new schedule keeps its own
   later fire. A one-shot whose time passed while no daemon served it (beyond the scheduler's catch-up grace)

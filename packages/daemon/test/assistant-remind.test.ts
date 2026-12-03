@@ -88,10 +88,10 @@ describe('a reminder is a mode of followUp, for every agent', () => {
     }
   })
 
-  it('points a scheduled task’s fixed text at the mode', () => {
+  it('points a scheduled task’s one-time work and fixed text at the modes', () => {
     const saveSchedule = AGENT_CRON_TOOLS.find((tool) => tool.name === 'saveSchedule')!
     expect(saveSchedule.description).toContain(
-      'For fixed text at a set time with no work, use followUp with mode `remind`'
+      'for one thing at a set time use followUp when you have it, mode `do` to come back and do it, mode `remind` for fixed text'
     )
   })
 })

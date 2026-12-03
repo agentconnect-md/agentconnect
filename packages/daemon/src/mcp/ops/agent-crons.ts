@@ -19,33 +19,28 @@ export interface AgentCronToolDeps {
   }
 }
 
-const OFFSET_INSTANT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})$/
+// A schedule here repeats; a date-time, which fires once, is `followUp`'s.
+const DATE_TIME = /^\d{4}-\d{2}-\d{2}T/
 const CRON_ID = z
   .string('argument cronId must be a string')
   .uuid('argument cronId must be an id listSchedules returned')
 
 export const LIST_SCHEDULES_ARGS = z.object({})
 
-export const SAVE_SCHEDULE_ARGS = z
-  .object({
-    cronId: CRON_ID.optional(),
-    name: z.string().trim().min(1).max(120, 'argument name must be at most 120 characters').optional(),
-    schedule: z.string().trim().min(1).max(200).optional(),
-    runAt: z
-      .string()
-      .regex(
-        OFFSET_INSTANT,
-        'argument runAt must be an ISO-8601 instant with an offset, e.g. 2026-11-12T09:00:00+08:00'
-      )
-      .optional(),
-    timezone: requiredString('timezone').max(100),
-    prompt: requiredString('prompt').max(20_000, 'argument prompt must be at most 20000 characters'),
-    enabled: z.boolean('argument enabled must be a boolean').optional(),
-    postHere: z.boolean('argument postHere must be a boolean').optional()
-  })
-  .refine((args) => (args.schedule === undefined) !== (args.runAt === undefined), {
-    message: 'give exactly one of schedule (recurring) or runAt (once)'
-  })
+export const SAVE_SCHEDULE_ARGS = z.object({
+  cronId: CRON_ID.optional(),
+  name: z.string().trim().min(1).max(120, 'argument name must be at most 120 characters').optional(),
+  schedule: requiredString('schedule')
+    .trim()
+    .max(200)
+    .refine((schedule) => !DATE_TIME.test(schedule), {
+      message: 'argument schedule must be a cron expression that repeats, e.g. 0 9 * * MON-FRI, not a date-time'
+    }),
+  timezone: requiredString('timezone').max(100),
+  prompt: requiredString('prompt').max(20_000, 'argument prompt must be at most 20000 characters'),
+  enabled: z.boolean('argument enabled must be a boolean').optional(),
+  postHere: z.boolean('argument postHere must be a boolean').optional()
+})
 
 export const DELETE_SCHEDULE_ARGS = z.object({ cronId: CRON_ID })
 
@@ -61,25 +56,19 @@ export const LIST_SCHEDULES_TOOL: ToolDescriptor = {
 export const SAVE_SCHEDULE_TOOL: ToolDescriptor = {
   name: 'saveSchedule',
   description:
-    'Create or change a scheduled task that runs you later: at each fire you get a new turn with `prompt` and can ' +
-    'do the work then. Only for a person who may change your settings from chat, never in a turn no person sent; ' +
-    'it takes effect at once, with no approval. Give `schedule` for a recurring task or `runAt` ' +
-    'for one that runs once and is then deleted. Pass `cronId` (from listSchedules) to change an existing one; this ' +
-    'replaces its schedule, timezone, prompt and on/off state. Say in your reply what you scheduled, when, and in ' +
-    'which timezone. For fixed text at a set time with no work, use followUp with mode `remind`; to come back to this ' +
-    'conversation once at a set time, followUp with mode `do`.',
+    'Create or change a scheduled task that runs you on a repeating schedule: at each fire you get a new turn with ' +
+    '`prompt` and can do the work then. Only for a person who may change your settings from chat, never in a turn ' +
+    'no person sent; it takes effect at once, with no approval. Pass `cronId` (from listSchedules) to change an ' +
+    'existing one; this replaces its schedule, timezone, prompt and on/off state. Say in your reply what you ' +
+    'scheduled, when, and in which timezone. It never runs just once: for one thing at a set time use followUp when ' +
+    'you have it, mode `do` to come back and do it, mode `remind` for fixed text.',
   inputSchema: obj(
     {
       cronId: { type: 'string', description: 'The task to change, from listSchedules. Omit to create one.' },
       name: { type: 'string', maxLength: 120, description: 'A short name people see, e.g. "weekly-deploy-report".' },
       schedule: {
         type: 'string',
-        description: 'Recurring: a cron expression in croner syntax read in `timezone`, e.g. `0 9 * * MON-FRI`.'
-      },
-      runAt: {
-        type: 'string',
-        description:
-          'Once: an ISO-8601 instant with an offset, at least a minute ahead, e.g. `2026-11-12T09:00:00+08:00`.'
+        description: 'A cron expression in croner syntax read in `timezone`, e.g. `0 9 * * MON-FRI`.'
       },
       timezone: {
         type: 'string',
@@ -100,7 +89,7 @@ export const SAVE_SCHEDULE_TOOL: ToolDescriptor = {
           'runs it without posting anywhere. Omit on an edit to keep where it posts.'
       }
     },
-    ['timezone', 'prompt']
+    ['schedule', 'timezone', 'prompt']
   )
 }
 
@@ -159,8 +148,7 @@ export const saveSchedule: ToolHandler<AgentCronToolDeps> = async (ctx, args, de
     cron: {
       ...(a.cronId ? { cronId: a.cronId } : {}),
       ...(a.name ? { name: a.name } : {}),
-      ...(a.schedule ? { schedule: a.schedule } : {}),
-      ...(a.runAt ? { runAt: a.runAt } : {}),
+      schedule: a.schedule,
       timezone: a.timezone,
       trigger: a.prompt,
       ...(a.enabled !== undefined ? { enabled: a.enabled } : {}),
