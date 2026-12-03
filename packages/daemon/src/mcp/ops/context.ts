@@ -10,6 +10,8 @@ import type {
   PlatformChannelHistoryOptions,
   PlatformChannelHistoryPage,
   PlatformChannelInfo,
+  PlatformChannelListOptions,
+  PlatformChannelRef,
   PlatformConversationSpec,
   PlatformBookmark,
   PlatformDocumentReach,
@@ -145,12 +147,14 @@ export interface MessageGateway {
   isFullMember?(user: string): Promise<boolean>
   /** Whether the platform reports the account deactivated or gone; rejects when it cannot tell. */
   memberGone?(user: string): Promise<boolean>
-  listChannels(): Promise<{ id: string; name?: string; isPrivate?: boolean; joined?: boolean }[]>
+  listChannels(options?: PlatformChannelListOptions): Promise<PlatformChannelRef[]>
   /** The id of the one channel `listChannels` names `channel`; undefined for an id or a name it cannot pin to one channel. */
   resolveChannelName?(channel: string): Promise<string | undefined>
   getUserProfile(user: string): Promise<{ id: string; name?: string; realName?: string; isBot?: boolean }>
   /** Read one bounded page from the conversation bound to the current session. */
   getChannelHistory?(channel: string, options?: PlatformChannelHistoryOptions): Promise<PlatformChannelHistoryPage>
+  /** Whether `channel` names an archived conversation: read as a private one, never posted to. */
+  isArchivedConversation?(channel: string): boolean
   /** Root + replies of one thread. Long a daemon-internal context read; the `getThreadHistory`
    *  tool is the same port handed to the agent. */
   getThreadReplies?(

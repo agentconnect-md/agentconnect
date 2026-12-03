@@ -88,10 +88,21 @@ export const IntegrationDingTalkConfig = z.object({
 })
 export type IntegrationDingTalkConfig = z.infer<typeof IntegrationDingTalkConfig>
 
+// The conversation archive's server and its access token, both set or absent (wecom-conversation-archive.md §3).
+export const IntegrationWeComArchive = z.object({
+  serverUrl: z
+    .string()
+    .url({ protocol: /^https?$/ })
+    .max(1024), // normalized base URL without trailing slash
+  token: z.string().min(1).max(1024) // access token (plaintext — never log, never into a runtime's environment)
+})
+export type IntegrationWeComArchive = z.infer<typeof IntegrationWeComArchive>
+
 // The WeCom payload: a smart bot's long-connection credentials, sent in `aibot_subscribe`; its BotID is also the inbound `aibotid`.
 export const IntegrationWeComConfig = z.object({
   botId: z.string().min(1), // BotID, semi-public
-  secret: z.string().min(1) // long-connection Secret (plaintext — never log)
+  secret: z.string().min(1), // long-connection Secret (plaintext — never log)
+  archive: IntegrationWeComArchive.optional()
 })
 export type IntegrationWeComConfig = z.infer<typeof IntegrationWeComConfig>
 
@@ -588,6 +599,37 @@ export const IntegrationTenant = z.object({
   tenantId: z.string().min(1).max(200)
 })
 export type IntegrationTenant = z.infer<typeof IntegrationTenant>
+
+/** An archive server's own `GET /v1/status` (wecom-conversation-archive.md §5): bounded codes and times only, never its free text. */
+export const ArchiveServerStatus = z.object({
+  state: z.enum(['pulling', 'failing']),
+  lastPulledAt: z.string().datetime().nullable(),
+  errorCode: z
+    .string()
+    .regex(/^[a-z0-9_]{1,64}$/)
+    .optional(),
+  gap: z.object({ from: z.string().datetime(), to: z.string().datetime() }).optional(),
+  egressAddresses: z.array(z.string().min(1).max(64)).max(16)
+})
+export type ArchiveServerStatus = z.infer<typeof ArchiveServerStatus>
+
+/** Why the daemon got no status: no answer, the token refused, the address refused by its guard, or an answer outside the contract. */
+export const ArchiveCheckFailure = z.enum(['unreachable', 'unauthorized', 'address_refused', 'invalid_response'])
+export type ArchiveCheckFailure = z.infer<typeof ArchiveCheckFailure>
+
+/** D→C EVT: the archive server's status as the serving daemon last asked it, when the fields arrive and with the integration's health. */
+export const IntegrationArchiveStatus = z.object({
+  // The integrations the connection serves; one connection is one bot, so they share one archive.
+  integrationIds: z.array(z.string().uuid()).min(1).max(256),
+  // The address asked, so a report about a replaced address is dropped.
+  serverUrl: z.string().url().max(1024),
+  checkedAt: z.string().datetime(),
+  result: z.discriminatedUnion('ok', [
+    z.object({ ok: z.literal(true), status: ArchiveServerStatus }),
+    z.object({ ok: z.literal(false), failure: ArchiveCheckFailure })
+  ])
+})
+export type IntegrationArchiveStatus = z.infer<typeof IntegrationArchiveStatus>
 
 /** D→C REQ: a turn of a conversation-gated integration makes a room of its own (a Slack code channel) from `origin`, so the room opens to that agent without an editor (resource-visibility.md §14.10). */
 export const IntegrationRoomGrant = z.object({

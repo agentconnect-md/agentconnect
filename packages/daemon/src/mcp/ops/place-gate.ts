@@ -1,5 +1,6 @@
 // The place rules on the bridge (assistant-mode.md §5.5): every agent's cross-place reads and platform writes are judged by who is asking.
 import {
+  archivedScope,
   askerMayRead,
   askerUnlinked,
   checkPlaceRead,
@@ -25,6 +26,7 @@ import {
   type TurnAskers
 } from '../../assistant/place-access.js'
 import type { InterceptedPost, PostInterception } from '../../assistant/drafts.js'
+import type { ArchivedConversationScope } from '../../platforms/contract.js'
 import { tellsWorkspaceMembers } from '../../platforms/read-ports.js'
 import type { SessionRecord, TranscriptRow, TranscriptSessionScope } from '../../store/local-store.js'
 import { isSyntheticA2aChannel } from '../../cp/cp-collab-routes.js'
@@ -103,14 +105,16 @@ export async function describePlace(
   integrationId: string | undefined,
   deps: Pick<PlaceAccessDeps, 'gatewayFor' | 'placeSnapshot'>
 ): Promise<SourcePlace> {
-  const snapshot = integrationId ? deps.placeSnapshot?.(integrationId, place.channel) : undefined
-  let kind = stricter(rowKind, snapshot?.kind ? SNAPSHOT_KINDS[snapshot.kind] : undefined)
+  const gateway = integrationId ? deps.gatewayFor(integrationId) : undefined
+  // The bot's own connection says whether the id names an archived conversation; nothing else can vouch for one.
+  const archived = gateway?.isArchivedConversation?.(place.channel) === true
+  const snapshot = integrationId && !archived ? deps.placeSnapshot?.(integrationId, place.channel) : undefined
+  let kind = stricter(archived ? undefined : rowKind, snapshot?.kind ? SNAPSHOT_KINDS[snapshot.kind] : undefined)
   let isPrivate = snapshot?.isPrivate
   let name = snapshot?.name
   let external = snapshot?.externalReason === undefined ? undefined : snapshot.externalReason !== null
   if (kind === undefined || (shared(kind) && isPrivate === undefined)) {
-    const gw = integrationId ? deps.gatewayFor(integrationId) : undefined
-    const info = gw ? await gw.getChannelInfo(place.channel).catch(() => undefined) : undefined
+    const info = gateway ? await gateway.getChannelInfo(place.channel).catch(() => undefined) : undefined
     if (info) {
       kind = stricter(kind, info.isIm ? 'dm' : info.isMpim ? 'group_dm' : 'channel')
       if (isPrivate === undefined && typeof info.isPrivate === 'boolean') isPrivate = info.isPrivate
@@ -125,7 +129,8 @@ export async function describePlace(
     ...(kind ? { kind } : {}),
     ...(shared(kind) && isPrivate !== undefined ? { private: isPrivate } : {}),
     ...(name ? { name } : {}),
-    ...(external !== undefined ? { external } : {})
+    ...(external !== undefined ? { external } : {}),
+    ...(archived ? { archived: true } : {})
   }
 }
 
@@ -140,6 +145,33 @@ export async function describeConversation(
   const own = row?.platform === place.platform ? row : undefined
   const rowKind = own ? kindFromRows(place.platform, [own.conversationKind]) : undefined
   return { ...(await describePlace(place, rowKind, bot, deps)), sessions: own?.sessionId ? [own.sessionId] : [] }
+}
+
+/** Whether `channel` names an archived conversation on any of the agent's bots on that platform. */
+function archivedOnPlatform(ctx: SessionContext, platform: string, channel: string, deps: GatewayDeps): boolean {
+  return knownIntegrations(ctx).some(
+    (i) => i.platform === platform && deps.gatewayFor(i.id)?.isArchivedConversation?.(channel) === true
+  )
+}
+
+/** Which archived conversations a listing may include: those every person on the turn reaches; none for a turn no person is behind. */
+export async function archivedReadScope(
+  ctx: SessionContext,
+  deps: Pick<PlaceAccessDeps, 'readAskers' | 'readLookups'>
+): Promise<ArchivedConversationScope | undefined> {
+  const askers = deps.readAskers ? await deps.readAskers(ctx).catch(() => NOBODY) : NOBODY
+  if (askers.nobody || askers.people.length === 0) return undefined
+  const lookups = deps.readLookups?.(ctx.agentId) ?? CLOSED_LOOKUPS
+  let scope: ArchivedConversationScope | undefined
+  for (const asker of askers.people) {
+    const reach = await archivedScope(asker, lookups).catch(() => undefined)
+    if (!reach) return undefined
+    if (reach === 'all') scope ??= 'all'
+    // One listing asks for one participant, so people reaching different ones share none of it.
+    else if (scope === undefined || scope === 'all') scope = reach
+    else if (scope.participant !== reach.participant) return undefined
+  }
+  return scope
 }
 
 /** One of the agent's own bots on that platform, from the trusted session snapshot; undefined for any other id. */
@@ -381,6 +413,9 @@ export async function judgePlaceWrite(
   deps: PlaceAccessDeps,
   post = false
 ): Promise<WriteVerdict> {
+  // An archived conversation is never a send target: refused like a conversation the bot is not in.
+  if (target.kind === 'conversation' && archivedOnPlatform(ctx, target.platform, target.channel, deps))
+    throw refused(tool, NOT_POSTED_HERE)
   // The current conversation takes every write, shared or not (#2979, B4), as does a held channel the turn is delivered in (auto-session-mode.md §6.8).
   if (
     target.kind === 'conversation' &&

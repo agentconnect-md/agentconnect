@@ -4873,6 +4873,8 @@ export interface BotRepo {
     id: BotId,
     merge: (current: BotIdentitySnapshot) => BotIdentityChange
   ): Promise<boolean>
+  /** Write one `platformConfig` entry holding a platform's own state (only string values are public metadata); null removes it. Org-fenced. */
+  setPlatformConfigEntry(orgId: OrgId, id: BotId, key: string, value: Record<string, unknown> | null): Promise<void>
   /** Stamp the freed-bot display hints when its LAST integration is removed.
    *  Org-fenced: a cross-org id writes nothing. */
   markFreed(orgId: OrgId, id: BotId, at: Date, lastAgentName: string | null): Promise<void>
@@ -6261,18 +6263,28 @@ export interface AgentInstallationAuthorizationRepo {
  *  or a Feishu/Lark App ID paired with `botToken`'s App Secret. Feishu HTTP callback
  *  credentials are optional for compatibility with existing platform rows. Every
  *  value is stored through the same cipher boundary. */
+/** A conversation archive's server address and access token, sealed as one value so the token is never sent to another host. */
+export interface BotArchiveCredential {
+  serverUrl: string
+  token: string
+}
+
 export interface BotSecretMaterial {
   botToken: string
   appToken: string | null
   signingSecret: string | null
   verificationToken?: string | null
   encryptKey?: string | null
+  /** Read back by `get`; written only through {@link BotSecretStore.setArchive}, so a credential write never touches it. */
+  archive?: BotArchiveCredential | null
 }
 
 export interface BotSecretStore {
   put(orgId: OrgId, botId: BotId, material: BotSecretMaterial): Promise<void>
   get(orgId: OrgId, botId: BotId): Promise<BotSecretMaterial | null>
   delete(orgId: OrgId, botId: BotId): Promise<void>
+  /** Replace or clear the archive credential alone; false when the bot has no stored credential. Org-fenced. */
+  setArchive(orgId: OrgId, botId: BotId, archive: BotArchiveCredential | null): Promise<boolean>
 }
 
 /** Outcome of a fenced revocation: `applied: false` ⇒ the report was stale and

@@ -34,6 +34,7 @@ class PrefixCipher implements SecretCipher {
   }
 }
 
+const ARCHIVE_PLAIN = JSON.stringify({ serverUrl: 'https://archive.example.test', token: 'archive-token-plain' })
 const AGENT = 'ab11ab11-1111-4111-8111-ab11ab11ab11'
 const BOT = 'b071b071-2222-4222-8222-b071b071b071'
 const MEM_CONNECTION = 'ec111e11-3333-4333-8333-ec111e11ec11'
@@ -87,7 +88,13 @@ async function seedAllSecretTables(): Promise<void> {
 
   await prisma.bot.create({ data: { id: BOT, orgId: DEFAULT_ORG_ID, platform: 'slack', name: 'sweep-bot' } })
   await prisma.botSecret.create({
-    data: { botId: BOT, botToken: 'xoxb-plain', appToken: 'xapp-plain', signingSecret: null }
+    data: {
+      botId: BOT,
+      botToken: 'xoxb-plain',
+      appToken: 'xapp-plain',
+      signingSecret: null,
+      archiveCredential: ARCHIVE_PLAIN
+    }
   })
 
   const hook = await prisma.hookDef.create({
@@ -308,7 +315,7 @@ describe('rewrapAllSecrets — converge lazy migration / post-rotation rewrap (r
     expect(stats.every((s) => s.rows === 1 && s.skipped === 0)).toBe(true)
     expect((await prisma.azureDevOpsUserIdentity.findFirstOrThrow()).refreshToken).toBe('sealed:refresh-plain')
     expect((await prisma.azureDevOpsUserIdentityState.findFirstOrThrow()).verifier).toBe('sealed:verifier-plain')
-    expect(stats.find((s) => s.table === 'bot_secret')!.values).toBe(2)
+    expect(stats.find((s) => s.table === 'bot_secret')!.values).toBe(3)
     // Both nullable columns were populated on the seeded registration row.
     expect(stats.find((s) => s.table === 'feishu_app_registration')!.values).toBe(2)
     expect(stats.find((s) => s.table === 'wechat_pending_login')!.values).toBe(2)
@@ -323,6 +330,7 @@ describe('rewrapAllSecrets — converge lazy migration / post-rotation rewrap (r
     expect(bot.botToken).toBe('sealed:xoxb-plain')
     expect(bot.appToken).toBe('sealed:xapp-plain')
     expect(bot.signingSecret).toBeNull()
+    expect(bot.archiveCredential).toBe(`sealed:${ARCHIVE_PLAIN}`)
     expect((await prisma.deploymentSecret.findFirstOrThrow()).value).toBe('sealed:deployment-plain')
     const agentRow = await prisma.agentSecret.findFirstOrThrow({ where: { agentId: AGENT } })
     expect(agentRow.value).toBe('sealed:sk-agent')
@@ -360,7 +368,8 @@ describe('rewrapAllSecrets — converge lazy migration / post-rotation rewrap (r
       appToken: 'xapp-plain',
       signingSecret: null,
       verificationToken: null,
-      encryptKey: null
+      encryptKey: null,
+      archive: { serverUrl: 'https://archive.example.test', token: 'archive-token-plain' }
     })
     expect(await new PgAgentSecretStore(prisma, cipher).get(OrgId(DEFAULT_ORG_ID), AgentId(AGENT))).toEqual({
       API_KEY: 'sk-agent'

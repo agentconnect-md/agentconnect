@@ -52,6 +52,7 @@ import {
   type IntegrationChannels,
   type IntegrationRevoked,
   type IntegrationTenant,
+  type IntegrationArchiveStatus,
   type IntegrationBotSender,
   type IntegrationRevokedOk,
   type IntegrationRoomGrant,
@@ -206,6 +207,7 @@ import {
   WEBCHAT_MCP_GRANT_RENEW_FEATURE,
   INTEGRATION_REVOKED_FEATURE,
   INTEGRATION_TENANT_FEATURE,
+  INTEGRATION_ARCHIVE_STATUS_FEATURE,
   BOT_SENDERS_V1_FEATURE,
   ROOM_GRANT_FEATURE,
   ORGANIZATION_KNOWLEDGE_FEATURE,
@@ -1179,6 +1181,23 @@ export class CpClient {
     // One connection is one bot, so its integrations share the org of the first.
     this.transport.send(
       encode(this.scopedFrame('integration/tenant', payload, this.deps.orgForIntegration?.(payload.integrationIds[0]!)))
+    )
+    return true
+  }
+
+  /** D→C `integration/archive-status` EVT; false when it was not sent (not ready, or a CP not advertising {@link INTEGRATION_ARCHIVE_STATUS_FEATURE}). */
+  emitIntegrationArchiveStatus(payload: IntegrationArchiveStatus): boolean {
+    if (this.state !== 'READY' && this.state !== 'DRAINING') return false
+    if (!this.supportsServerFeature(INTEGRATION_ARCHIVE_STATUS_FEATURE) || !this.transport) return false
+    // One connection is one bot, so its integrations share the org of the first.
+    this.transport.send(
+      encode(
+        this.scopedFrame(
+          'integration/archive-status',
+          payload,
+          this.deps.orgForIntegration?.(payload.integrationIds[0]!)
+        )
+      )
     )
     return true
   }

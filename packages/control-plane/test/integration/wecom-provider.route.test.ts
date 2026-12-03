@@ -8,6 +8,11 @@ import { DEFAULT_ORG_ID } from '../../prisma/seed.js'
 import type { WeComDial } from '../../src/platforms/wecom/provider.js'
 import type { ControlSender } from '../../src/orchestrator/outbound.js'
 import type { IntegrationRemove, IntegrationUpsert } from '@agentconnect.md/protocol'
+import { OrgId, BotId } from '../../src/domain/ids.js'
+import { PgBotRepo, PgBotSecretStore } from '../../src/persistence/repositories/integration.repo.js'
+import { PgUserRepo } from '../../src/persistence/repositories/user.repo.js'
+import { PlaintextSecretCipher } from '../../src/secrets/cipher.js'
+import { createArchiveStatusRecorder } from '../../src/orchestrator/archiveStatus.js'
 
 const ORG = `/api/v1/orgs/${DEFAULT_ORG_ID}`
 const DAEMON = 'd3d3d3d3-dddd-4ddd-8ddd-dddddddddddd'
@@ -211,5 +216,167 @@ describe('PUT /bots/:id/wecom/credentials', () => {
       payload: { secret: ROTATED }
     })
     expect(res.statusCode).toBe(404)
+  })
+})
+
+describe('a WeCom bot\u2019s conversation archive', () => {
+  const ARCHIVE = 'https://archive.example.test/base'
+  const TOKEN = 'archive-token-placeholder'
+  const archiveUrl = (botId: string) => `${ORG}/bots/${botId}/wecom/archive`
+
+  async function installed() {
+    const agentId = await placedAgent()
+    const h = harness()
+    const { botId } = (await install(h.app, agentId)).json() as { botId: string }
+    return { ...h, botId }
+  }
+
+  const save = (app: HttpApp, botId: string, payload: Record<string, unknown>, headers: Record<string, string> = {}) =>
+    app.app.inject({ method: 'PUT', url: archiveUrl(botId), payload, headers })
+
+  it('stores the address and token for an owner, never returns the token, and pushes both to the daemon', async () => {
+    const { app, control, botId } = await installed()
+
+    const res = await save(app, botId, { serverUrl: `${ARCHIVE}//`, token: TOKEN })
+    expect(res.statusCode).toBe(200)
+    expect(res.body).not.toContain(TOKEN)
+    expect(res.json()).toEqual({ serverUrl: ARCHIVE, tokenSet: true, status: null })
+    expect(control.upserts.at(-1)).toMatchObject({
+      platform: 'wecom',
+      config: { botId: BOT_ID, secret: SECRET, archive: { serverUrl: ARCHIVE, token: TOKEN } }
+    })
+    const read = await app.app.inject({ method: 'GET', url: archiveUrl(botId) })
+    expect(read.json()).toEqual({ serverUrl: ARCHIVE, tokenSet: true, status: null })
+    expect(read.body).not.toContain(TOKEN)
+    // The archive stays out of the public bot row and the credential write leaves it alone.
+    const listed = await app.app.inject({ method: 'GET', url: `${ORG}/bots` })
+    expect(listed.body).not.toContain(ARCHIVE)
+    await app.app.inject({ method: 'PUT', url: `${ORG}/bots/${botId}/wecom/credentials`, payload: { secret: ROTATED } })
+    expect(control.upserts.at(-1)).toMatchObject({
+      config: { secret: ROTATED, archive: { serverUrl: ARCHIVE, token: TOKEN } }
+    })
+  })
+
+  it('binds the token to its address: a new address needs the token again', async () => {
+    const { app, control, botId } = await installed()
+    expect((await save(app, botId, { serverUrl: ARCHIVE, token: TOKEN })).statusCode).toBe(200)
+
+    const moved = await save(app, botId, { serverUrl: 'https://other.example.test' })
+    expect(moved.statusCode).toBe(400)
+    expect(moved.json().code).toBe('WECOM_ARCHIVE_TOKEN_REQUIRED')
+    expect(control.upserts.at(-1)).toMatchObject({ config: { archive: { serverUrl: ARCHIVE } } })
+
+    // The same address keeps the stored token.
+    expect((await save(app, botId, { serverUrl: ARCHIVE })).statusCode).toBe(200)
+    expect(control.upserts.at(-1)).toMatchObject({ config: { archive: { serverUrl: ARCHIVE, token: TOKEN } } })
+
+    const fresh = await save(app, botId, { serverUrl: 'https://other.example.test', token: 'token-two' })
+    expect(fresh.statusCode).toBe(200)
+    expect(control.upserts.at(-1)).toMatchObject({
+      config: { archive: { serverUrl: 'https://other.example.test', token: 'token-two' } }
+    })
+  })
+
+  it('refuses a first save without a token, and addresses the guard does not allow', async () => {
+    const { app, botId } = await installed()
+    expect((await save(app, botId, { serverUrl: ARCHIVE })).json().code).toBe('WECOM_ARCHIVE_TOKEN_REQUIRED')
+    for (const serverUrl of [
+      'ftp://archive.example.test',
+      'https://user:pw@archive.example.test',
+      'https://archive.example.test/?q=1',
+      'http://169.254.169.254',
+      'http://[fe80::1]:8080'
+    ]) {
+      const res = await save(app, botId, { serverUrl, token: TOKEN })
+      expect(res.statusCode, serverUrl).toBe(400)
+      expect(res.json().code).toBe('WECOM_ARCHIVE_SERVER_URL_INVALID')
+    }
+    expect((await app.app.inject({ method: 'GET', url: archiveUrl(botId) })).json().tokenSet).toBe(false)
+  })
+
+  it('clears both fields and withdraws them from the daemon', async () => {
+    const { app, control, botId } = await installed()
+    await save(app, botId, { serverUrl: ARCHIVE, token: TOKEN })
+    const cleared = await app.app.inject({ method: 'DELETE', url: archiveUrl(botId) })
+    expect(cleared.json()).toEqual({ serverUrl: null, tokenSet: false, status: null })
+    expect(control.upserts.at(-1)?.config).not.toHaveProperty('archive')
+  })
+
+  it('lets only an owner save, and only from an interactive sign-in', async () => {
+    const { app, botId } = await installed()
+    const minted = await app.app.inject({ method: 'POST', url: '/api/v1/me/keys', payload: { orgId: DEFAULT_ORG_ID } })
+    const { apiKey } = minted.json() as { apiKey: string }
+    const auth = { authorization: `Bearer ${apiKey}` }
+    for (const method of ['PUT', 'DELETE'] as const) {
+      const byKey = await app.app.inject({
+        method,
+        url: archiveUrl(botId),
+        headers: auth,
+        payload: { serverUrl: ARCHIVE, token: TOKEN }
+      })
+      expect(byKey.statusCode).toBe(403)
+      expect(byKey.json().message).toBe('interactive sign-in required')
+    }
+    await app.close()
+    running = undefined
+
+    const users = new PgUserRepo(prisma)
+    const email = 'wecom-archive-collaborator@example.test'
+    const { userId } = await users.provisionOidcUser({
+      oidcSubject: 'wecom-archive-collaborator',
+      email,
+      emailVerified: true
+    })
+    await users.addMemberByEmail(DEFAULT_ORG_ID, email, 'collaborator')
+    const collaborator = buildHttpApp(
+      prisma,
+      { DEFAULT_OWNER_ID: userId },
+      undefined,
+      new SpyControl() as unknown as ControlSender
+    )
+    running = collaborator
+    expect((await save(collaborator, botId, { serverUrl: ARCHIVE, token: TOKEN })).statusCode).toBe(403)
+    expect((await collaborator.app.inject({ method: 'DELETE', url: archiveUrl(botId) })).statusCode).toBe(403)
+    expect((await collaborator.app.inject({ method: 'GET', url: archiveUrl(botId) })).json().tokenSet).toBe(false)
+  })
+
+  it('shows the status the daemon reported for the current address, and drops one for a replaced address', async () => {
+    const { app, botId } = await installed()
+    await save(app, botId, { serverUrl: ARCHIVE, token: TOKEN })
+    const bots = new PgBotRepo(prisma)
+    const recorder = createArchiveStatusRecorder({
+      bots,
+      secrets: new PgBotSecretStore(prisma, new PlaintextSecretCipher())
+    })
+    const bot = (await bots.get(OrgId(DEFAULT_ORG_ID), BotId(botId)))!
+    const report = {
+      integrationIds: [randomUUID()],
+      serverUrl: ARCHIVE,
+      checkedAt: '2026-12-02T08:15:30.123Z',
+      result: {
+        ok: true as const,
+        status: {
+          state: 'failing' as const,
+          lastPulledAt: '2026-12-01T08:00:00.000Z',
+          errorCode: 'ip_not_allowed',
+          gap: { from: '2026-11-20T00:00:00.000Z', to: '2026-11-27T00:00:00.000Z' },
+          egressAddresses: ['203.0.113.7']
+        }
+      }
+    }
+    expect(await recorder.record(bot, { ...report, serverUrl: 'https://stale.example.test' })).toBe(false)
+    expect(await recorder.record(bot, report)).toBe(true)
+    expect((await app.app.inject({ method: 'GET', url: archiveUrl(botId) })).json().status).toEqual({
+      checkedAt: '2026-12-02T08:15:30.123Z',
+      failure: null,
+      state: 'failing',
+      lastPulledAt: '2026-12-01T08:00:00.000Z',
+      errorCode: 'ip_not_allowed',
+      gap: { from: '2026-11-20T00:00:00.000Z', to: '2026-11-27T00:00:00.000Z' },
+      egressAddresses: ['203.0.113.7']
+    })
+    // A save starts the new address with no status of its own.
+    await save(app, botId, { serverUrl: 'https://other.example.test', token: 'token-two' })
+    expect((await app.app.inject({ method: 'GET', url: archiveUrl(botId) })).json().status).toBeNull()
   })
 })

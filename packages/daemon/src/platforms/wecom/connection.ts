@@ -1,13 +1,18 @@
 // One WeCom smart bot's daemon connection: the long connection, inbound hand-off, stream replies and proactive sends.
 import { createHash, randomUUID } from 'node:crypto'
 import { normalizeWeComMessage, type WeComInboundMessage, type WeComMediaRef } from '@agentconnect.md/message'
+import type { IntegrationArchiveStatus, IntegrationWeComArchive } from '@agentconnect.md/protocol'
 import type { LoadedAgent } from '../../agents/load-agents.js'
 import type { Logger } from '../../log.js'
 import type { NormalizedMessage } from '../../messages/normalized.js'
 import { splitMarkdownByBytes } from '../../messages/split-markdown-bytes.js'
 import type {
   InteractionActor,
+  PlatformChannelHistoryOptions,
+  PlatformChannelHistoryPage,
   PlatformChannelInfo,
+  PlatformChannelListOptions,
+  PlatformChannelRef,
   PlatformConnection,
   PlatformMemberRef,
   PlatformUserProfile
@@ -15,6 +20,7 @@ import type {
 import type { UploadAnchor, UploadOutcome } from '../../mcp/ops/context.js'
 import { platformIntegrationConfig } from '../integration-config.js'
 import { WECOM_ATTACHMENT_TOOL } from './attachments.js'
+import { archiveCheckFailure, isArchiveChannel, WeComArchiveClient, type ArchiveClientDeps } from './archive.js'
 import {
   WECOM_EVENT_CALLBACK,
   WECOM_MSG_CALLBACK,
@@ -43,6 +49,8 @@ export interface WeComConnectionGroup {
   botId: string
   secret: string
   integrations: { agentId: string; integrationId: string }[]
+  /** The conversation archive's server and token, set on the bot and so the same for every integration of it. */
+  archive?: IntegrationWeComArchive
 }
 
 /** A changed Secret or BotID is a new key, so it connects at once instead of waiting out a kick cooldown. */
@@ -60,8 +68,14 @@ export function consolidateWeCom(agents: LoadedAgent[]): Map<string, WeComConnec
       const config = platformIntegrationConfig('wecom', integration)
       if (!config) continue
       const key = weComConnKey(config)
-      const group = groups.get(key) ?? { botId: config.botId, secret: config.secret, integrations: [] }
+      const group: WeComConnectionGroup = groups.get(key) ?? {
+        botId: config.botId,
+        secret: config.secret,
+        integrations: []
+      }
       group.integrations.push({ agentId: agent.id, integrationId: integration.id })
+      // The archive is not part of the key: setting it must not redial the long connection, which WeCom would take as a takeover.
+      if (config.archive && !group.archive) group.archive = config.archive
       groups.set(key, group)
     }
   return groups
@@ -91,6 +105,12 @@ const TAP_LIMIT = 500
 const CLOSED_CARD_LIMIT = 2_000
 const QUESTION_TAG_LIMIT = 500
 const IMAGE_UNAVAILABLE = '[WeCom image unavailable: it could not be downloaded when it arrived.]'
+// The archive server's status is asked again at this interval while the fields are set, as the integration's health.
+export const WECOM_ARCHIVE_STATUS_INTERVAL_MS = 10 * 60_000
+export const WECOM_ARCHIVE_STATUS_RETRY_MS = 60_000
+const ARCHIVED_SEEN_LIMIT = 2_000
+const ARCHIVED_READ_ONLY =
+  'wecom: that is an archived conversation, which is read-only: nothing is ever sent there. Nothing was sent.'
 
 /** A callback a turn may answer under its `req_id`; held by the connection, never put in the message. */
 export interface WeComReplyHandle {
@@ -143,10 +163,14 @@ export function isWeComAddress(channel: string): boolean {
   return WECOM_ID.test(channel.startsWith('dm:') ? channel.slice(3) : channel)
 }
 
-/** Where a proactive send addresses a conversation: a direct chat by its member's userid, a group by its chatid. */
+/** Where a proactive send addresses a conversation: a direct chat by its member's userid, a group by its chatid; an archived conversation is never one. */
 export function weComSendTarget(channel: string): { chatid: string; chat_type: 1 | 2 } {
+  if (isArchiveChannel(channel)) throw new Error(ARCHIVED_READ_ONLY)
   return channel.startsWith('dm:') ? { chatid: channel.slice(3), chat_type: 1 } : { chatid: channel, chat_type: 2 }
 }
+
+/** One archive status check, as the reconciler forwards it with the integrations the connection serves. */
+export type WeComArchiveStatusReport = Omit<IntegrationArchiveStatus, 'integrationIds'>
 
 export interface WeComConnectionDeps {
   onMessage(msg: NormalizedMessage): void
@@ -168,6 +192,10 @@ export interface WeComConnectionDeps {
     ts?: string
     actor?: InteractionActor
   }): Promise<string | undefined>
+  /** The archive server's status, asked when the fields arrive or change and then at an interval; false when it could not be forwarded. */
+  onArchiveStatus?(report: WeComArchiveStatusReport): boolean
+  /** A test seam for the archive client's requests and egress policy. */
+  archiveClient?: ArchiveClientDeps
 }
 
 interface CardTap {
@@ -202,6 +230,12 @@ export class WeComConnection implements PlatformConnection, WeComReplyPort, WeCo
   private readonly closedCards = new Map<string, { channel: string; card: Record<string, unknown> }>()
   // Live numbered text cards by tag, with the conversation each was asked in.
   private readonly questionTags = new Map<string, string>()
+  private archive?: WeComArchiveClient
+  private archiveTimer?: ReturnType<typeof setTimeout>
+  // Archived conversations a listing named, so a later lookup can say whether one is direct.
+  private readonly archivedSeen = new Map<string, { direct: boolean }>()
+  /** Present only while the archive's two fields are set, so core's port probe answers for this connection's configuration. */
+  getChannelHistory?: (channel: string, options?: PlatformChannelHistoryOptions) => Promise<PlatformChannelHistoryPage>
   private stopped = false
   private kicks = 0
   private heldSince = 0
@@ -225,6 +259,65 @@ export class WeComConnection implements PlatformConnection, WeComReplyPort, WeCo
       onKicked: () => this.onKicked('another connection subscribed this bot, so this one stays down'),
       log: deps.log
     })
+    this.setArchive(group.archive)
+  }
+
+  /** Apply the archive's fields: a new server or token replaces the client and is checked at once; none withdraws history. */
+  setArchive(archive: IntegrationWeComArchive | undefined): void {
+    if (archive ? this.archive?.serves(archive) : !this.archive) return
+    if (this.archiveTimer) clearTimeout(this.archiveTimer)
+    this.archiveTimer = undefined
+    this.archivedSeen.clear()
+    if (!archive) {
+      this.archive = undefined
+      delete this.getChannelHistory
+      return
+    }
+    const client = new WeComArchiveClient(archive, { ...this.deps.archiveClient, signal: this.abort.signal })
+    this.archive = client
+    this.getChannelHistory = (channel, options) => this.readArchived(client, channel, options)
+    if (!this.stopped) void this.checkArchive(client)
+  }
+
+  /** Ask the server for its status and forward it; the next check is armed whatever the outcome. */
+  async checkArchive(client = this.archive): Promise<void> {
+    if (!client || this.stopped) return
+    let report: WeComArchiveStatusReport
+    try {
+      report = this.statusReport(client, { ok: true, status: await client.status() })
+    } catch (error) {
+      report = this.statusReport(client, { ok: false, failure: archiveCheckFailure(error) })
+    }
+    if (this.archive !== client || this.stopped) return
+    if (!report.result.ok) this.deps.log.warn(`wecom: archive status check failed (${report.result.failure})`)
+    // A report the Control Plane link could not take yet is asked again sooner, so a restart does not hide the status for long.
+    const forwarded = this.deps.onArchiveStatus?.(report) ?? true
+    if (this.archiveTimer) clearTimeout(this.archiveTimer)
+    const delay = forwarded ? WECOM_ARCHIVE_STATUS_INTERVAL_MS : WECOM_ARCHIVE_STATUS_RETRY_MS
+    this.archiveTimer = setTimeout(() => void this.checkArchive(client), delay)
+    this.archiveTimer.unref?.()
+  }
+
+  private statusReport(
+    client: WeComArchiveClient,
+    result: WeComArchiveStatusReport['result']
+  ): WeComArchiveStatusReport {
+    return { serverUrl: client.serverUrl, checkedAt: new Date(this.now()).toISOString(), result }
+  }
+
+  private async readArchived(
+    client: WeComArchiveClient,
+    channel: string,
+    options?: PlatformChannelHistoryOptions
+  ): Promise<PlatformChannelHistoryPage> {
+    // The archive is not this bot's history: its own conversations are keyed by chatid, which the archive does not use.
+    if (!isArchiveChannel(channel))
+      throw new Error('wecom: history covers archived conversations only; listChannels names them as archive:<key>.')
+    return await client.messages(channel, options)
+  }
+
+  isArchivedConversation(channel: string): boolean {
+    return isArchiveChannel(channel)
   }
 
   private now(): number {
@@ -240,6 +333,7 @@ export class WeComConnection implements PlatformConnection, WeComReplyPort, WeCo
 
   async stop(): Promise<void> {
     this.stopped = true
+    if (this.archiveTimer) clearTimeout(this.archiveTimer)
     this.abort.abort()
     await this.client.stop()
   }
@@ -507,6 +601,7 @@ export class WeComConnection implements PlatformConnection, WeComReplyPort, WeCo
 
   /** The send tool's post: WeCom has no threads, so the conversation is the whole target and the first part's frame names the post. */
   async postMessage(channel: string, text: string): Promise<string | undefined> {
+    if (isArchiveChannel(channel)) throw new Error(ARCHIVED_READ_ONLY)
     if (!isWeComAddress(channel)) throw new Error(notAnAddress(channel))
     const sent = await this.sendMarkdown(channel, text)
     const failed = sent.findIndex((part) => part.error !== undefined)
@@ -529,6 +624,7 @@ export class WeComConnection implements PlatformConnection, WeComReplyPort, WeCo
     comment?: string,
     anchor?: UploadAnchor
   ): Promise<UploadOutcome> {
+    if (isArchiveChannel(channel)) return { ok: false, reason: 'not_found', detail: ARCHIVED_READ_ONLY }
     if (!isWeComAddress(channel)) return { ok: false, reason: 'not_found', detail: notAnAddress(channel) }
     // The thread a WeCom session keys on is the conversation itself, so only that thread is a placement it can honor.
     const ownThread = channel.startsWith('dm:') ? WECOM_DM_THREAD : WECOM_GROUP_THREAD
@@ -624,6 +720,11 @@ export class WeComConnection implements PlatformConnection, WeComReplyPort, WeCo
   }
 
   async getChannelInfo(channel: string): Promise<PlatformChannelInfo> {
+    // An archived conversation is private whatever its kind; one no listing named reads as a group.
+    if (isArchiveChannel(channel)) {
+      const direct = this.archivedSeen.get(channel)?.direct === true
+      return { id: channel, isIm: direct, isMpim: !direct, isPrivate: true }
+    }
     const isIm = this.channels.get(channel)?.isIm ?? channel.startsWith('dm:')
     return { id: channel, isIm, isPrivate: true }
   }
@@ -632,8 +733,19 @@ export class WeComConnection implements PlatformConnection, WeComReplyPort, WeCo
     return [...(this.members.get(channel) ?? [])].map((id) => ({ id, isBot: false }))
   }
 
-  async listChannels() {
-    return [...this.channels.keys()].map((id) => ({ id, isPrivate: true }))
+  /** The conversations the bot has seen, then the archived ones within the scope the read rule granted. */
+  async listChannels(options: PlatformChannelListOptions = {}): Promise<PlatformChannelRef[]> {
+    const own: PlatformChannelRef[] = [...this.channels.keys()].map((id) => ({ id, isPrivate: true }))
+    const client = this.archive
+    if (!client || !options.archived) return own
+    const archived = await client.conversations(options.archived, options.activeSince)
+    for (const ref of archived) {
+      this.archivedSeen.delete(ref.id)
+      this.archivedSeen.set(ref.id, { direct: ref.direct === true })
+    }
+    while (this.archivedSeen.size > ARCHIVED_SEEN_LIMIT)
+      this.archivedSeen.delete(this.archivedSeen.keys().next().value!)
+    return [...own, ...archived]
   }
 
   async getUserProfile(user: string): Promise<PlatformUserProfile> {

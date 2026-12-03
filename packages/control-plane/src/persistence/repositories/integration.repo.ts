@@ -44,6 +44,7 @@ import type {
   CreateBotInput,
   BotSecretStore,
   BotSecretMaterial,
+  BotArchiveCredential,
   IntegrationRepo,
   IntegrationRecord,
   ChannelAgentRecord,
@@ -330,6 +331,24 @@ export class PgBotRepo implements BotRepo {
     })
   }
 
+  async setPlatformConfigEntry(
+    orgId: OrgId,
+    id: BotId,
+    key: string,
+    value: Record<string, unknown> | null
+  ): Promise<void> {
+    await withAmbientTx(this.db, async (tx) => {
+      const locked = await tx.$queryRaw<
+        { platformConfig: unknown }[]
+      >`SELECT "platformConfig" FROM bot WHERE id = ${id} AND "orgId" = ${orgId} FOR UPDATE`
+      if (locked.length === 0) throw new BotMissing(id)
+      const bag = { ...((locked[0]!.platformConfig as Record<string, unknown> | null) ?? {}) }
+      if (value === null) delete bag[key]
+      else bag[key] = value
+      await tx.bot.update({ where: { id, orgId }, data: { platformConfig: bag as Prisma.InputJsonObject } })
+    })
+  }
+
   async markFreed(orgId: OrgId, id: BotId, at: Date, lastAgentName: string | null): Promise<void> {
     // Org-fenced like `setWorkspaceMetadata`: cross-org and missing are the same P2025.
     await this.db.bot.update({ where: { id, orgId }, data: { lastUsedAt: at, lastAgentName } })
@@ -537,13 +556,42 @@ export class PgBotSecretStore implements BotSecretStore {
       appToken: s.appToken === null ? null : await this.cipher.open(s.appToken, scope),
       signingSecret: s.signingSecret === null ? null : await this.cipher.open(s.signingSecret, scope),
       verificationToken: s.verificationToken === null ? null : await this.cipher.open(s.verificationToken, scope),
-      encryptKey: s.encryptKey === null ? null : await this.cipher.open(s.encryptKey, scope)
+      encryptKey: s.encryptKey === null ? null : await this.cipher.open(s.encryptKey, scope),
+      archive:
+        s.archiveCredential === null ? null : readArchiveCredential(await this.cipher.open(s.archiveCredential, scope))
     }
+  }
+
+  async setArchive(orgId: OrgId, botId: BotId, archive: BotArchiveCredential | null): Promise<boolean> {
+    const sealed =
+      archive === null
+        ? null
+        : await this.cipher.seal(
+            JSON.stringify({ serverUrl: archive.serverUrl, token: archive.token }),
+            orgScope(orgId)
+          )
+    const { count } = await this.db.botSecret.updateMany({
+      where: { botId, bot: { orgId } },
+      data: { archiveCredential: sealed }
+    })
+    return count === 1
   }
 
   async delete(orgId: OrgId, botId: BotId): Promise<void> {
     // deleteMany → idempotent (the FK cascade may already have removed it).
     await this.db.botSecret.deleteMany({ where: { botId, bot: { orgId } } })
+  }
+}
+
+/** The sealed pair as stored; anything else reads as no archive, so a damaged value never sends a token anywhere. */
+function readArchiveCredential(raw: string): BotArchiveCredential | null {
+  try {
+    const value = JSON.parse(raw) as { serverUrl?: unknown; token?: unknown }
+    return typeof value.serverUrl === 'string' && typeof value.token === 'string' && value.serverUrl && value.token
+      ? { serverUrl: value.serverUrl, token: value.token }
+      : null
+  } catch {
+    return null
   }
 }
 

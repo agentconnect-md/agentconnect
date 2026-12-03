@@ -24,7 +24,7 @@ import { googleChatRecoveryRoutes } from '../../platforms/googlechat/recovery-ro
 import { createMsTeamsCpProvider } from '../../platforms/msteams/provider.js'
 import { msTeamsRecoveryRoutes } from '../../platforms/msteams/recovery-routes.js'
 import type { MsTeamsConnectSeams } from '../../platforms/msteams/connect-routes.js'
-import { weComCredentialRoutes } from '../../platforms/wecom/routes.js'
+import { weComArchiveRoutes, weComCredentialRoutes } from '../../platforms/wecom/routes.js'
 import { createEmailCpProvider } from '../../platforms/email/provider.js'
 import { emailAddressRoutes } from '../../platforms/email/routes.js'
 import { createMattermostCpProvider } from '../../platforms/mattermost/provider.js'
@@ -59,7 +59,9 @@ function stubDeps(): HttpDeps {
       createFeishuCpProvider({}),
       createMsTeamsCpProvider({ installRoutes: [msTeamsRecoveryRoutes({} as HttpDeps, {} as MsTeamsConnectSeams)] }),
       createWeChatCpProvider({ routes: [weChatLoginRoutes({} as HttpDeps, {} as WeChatLoginService)] }),
-      createWeComCpProvider({ installRoutes: [weComCredentialRoutes({} as HttpDeps)] }),
+      createWeComCpProvider({
+        installRoutes: [weComCredentialRoutes({} as HttpDeps), weComArchiveRoutes({} as HttpDeps)]
+      }),
       createEmailCpProvider({ installRoutes: [emailAddressRoutes({ addresses: { taken: async () => false } })] }),
       createMattermostCpProvider({ installRoutes: [mattermostCredentialRoutes({} as HttpDeps)] })
     ])
@@ -357,6 +359,8 @@ describe('openapi plane', () => {
           'GET /api/v1/orgs/:orgId/integrations/wechat/login/:id',
           'POST /api/v1/orgs/:orgId/integrations/wechat/login',
           'PUT /api/v1/orgs/:orgId/bots/:id/wecom/credentials',
+          'PUT /api/v1/orgs/:orgId/bots/:id/wecom/archive',
+          'DELETE /api/v1/orgs/:orgId/bots/:id/wecom/archive',
           'PUT /api/v1/orgs/:orgId/bots/:id/mattermost/credentials',
           'DELETE /api/v1/orgs/:orgId/daemons/:id/keys/:keyId',
           'GET /api/v1/orgs/:orgId/daemons/:id/keys',

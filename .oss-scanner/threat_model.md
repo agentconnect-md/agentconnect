@@ -115,6 +115,20 @@ whatever authorized its trigger, and is meant to run in `microsandbox` or a pool
     `allow-scripts allow-same-origin` only, fetches each file through a GET the CP presigns after the
     audience check, and answers the worker from `port-server.ts`; its end of the port is the boundary.
     Without a content domain configured, an HTML entry renders as an `allow-scripts` `srcdoc` frame.
+12. **A WeCom conversation archive server** (`daemon/src/platforms/wecom/archive.ts`,
+    `control-plane/src/platforms/wecom/`, `wecom-conversation-archive.md` §5). Two risks. First, the
+    daemon makes credentialed requests to an address an organization owner typed: the CP normalizes it
+    and refuses link-local and metadata literals; the daemon checks it again where it dials, pins DNS
+    so every resolved address is checked (`platforms/egress-guard.ts`), allows a private address only
+    outside the managed pool or for a host the deployment lists, and never follows a redirect. The
+    access token is sealed together with its address (`bot_secret.archiveCredential`), so saving a
+    different address needs the token again and a stored token is never sent to another host; it
+    reaches only the daemon serving the integration, never a runtime's environment, and no route
+    returns it. Second, text written by people outside the organization reaches a model: it arrives
+    as untrusted tool output with the private-source note, the read rule decides who may have the
+    agent read it (today no one, until the owner rule ships), and an archived conversation's key is
+    never a send target. The server's own error text never reaches the agent or a log: failures are
+    a closed set of codes.
 
 ## Invariants worth attacking
 

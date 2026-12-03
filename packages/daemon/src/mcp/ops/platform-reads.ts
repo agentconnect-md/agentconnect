@@ -15,6 +15,7 @@ import {
   type GatewayDeps
 } from './gateway.js'
 import type { AskDeps } from '../ask.js'
+import { archivedReadScope, type PlaceAccessDeps } from './place-gate.js'
 import { optionalBoundedInt, optionalString, parseArgs, requiredString } from './args.js'
 
 const DEFAULT_MAX_ATTACHMENT_BYTES = 8 * 1024 * 1024
@@ -25,7 +26,8 @@ export const LIST_KNOWN_USERS_ARGS = z.object({ platform: optionalString('platfo
 /** `listChannels` arguments. */
 export const LIST_CHANNELS_ARGS = z.object({
   platform: optionalString('platform'),
-  integrationId: optionalString('integrationId')
+  integrationId: optionalString('integrationId'),
+  activeSince: optionalString('activeSince')
 })
 
 /** `listChannelMembers` arguments; `channel` defaults to the current one on the same platform. */
@@ -283,7 +285,7 @@ export async function listKnownUsers(
 export async function listChannels(
   ctx: SessionContext,
   args: Record<string, unknown>,
-  deps: PlatformReadDeps
+  deps: PlatformReadDeps & Pick<PlaceAccessDeps, 'readAskers' | 'readLookups'>
 ): Promise<unknown> {
   const parsed = parseArgs(LIST_CHANNELS_ARGS, args)
   const platform = parsed.platform ?? ctx.platform
@@ -308,14 +310,22 @@ export async function listChannels(
   })
   // A live list is one bot's channels exactly as the observed one is, so it names its bot on the same rule: omitted only where nothing was picked — a single bot on that platform, which is the one an unqualified follow-up resolves to anyway.
   const scoped = parsed.integrationId !== undefined || integrationsOnPlatform(ctx, platform).length > 1
-  const live = await gw.listChannels()
+  // Archived conversations are listed only within what the read rule lets every person asking reach.
+  const archived = gw.isArchivedConversation ? await archivedReadScope(ctx, deps) : undefined
+  const listed = await gw.listChannels(
+    archived ? { archived, ...(parsed.activeSince ? { activeSince: parsed.activeSince } : {}) } : undefined
+  )
+  const readOnly = listed.filter((channel) => channel.readOnly === true)
+  const live = listed.filter((channel) => channel.readOnly !== true)
+  const withArchived = <T extends { channels: unknown[] }>(result: T): T =>
+    readOnly.length > 0 ? { ...result, channels: [...result.channels, ...readOnly] } : result
   // A platform whose bot API can't enumerate chats (Telegram) returns []; fall back to the chats this agent has actually been active in, from local session history.
   if (live.length > 0)
-    return { platform, ...(scoped ? { integrationId: actedAs } : {}), channels: live, source: 'live' }
+    return withArchived({ platform, ...(scoped ? { integrationId: actedAs } : {}), channels: live, source: 'live' })
   // The fallback is ONE physical bot's history: a named integration IS that bot (what the suppression note asks for), otherwise this session's own bot, otherwise the host's answer.
-  if (parsed.integrationId) return await observedResult({ integrationId: parsed.integrationId })
+  if (parsed.integrationId) return withArchived(await observedResult({ integrationId: parsed.integrationId }))
   const bot = historyBot(ctx, deps, platform, 'list the chats it has been active in')
-  return bot ? await observedResult(bot) : suppressed
+  return withArchived(bot ? await observedResult(bot) : suppressed)
 }
 
 export async function listChannelMembers(
