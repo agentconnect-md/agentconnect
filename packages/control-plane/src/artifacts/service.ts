@@ -182,7 +182,7 @@ export interface ArtifactServiceDeps {
   sessions: Pick<SessionRepo, 'get'>
   users: Pick<UserRepo, 'activeMember'>
   agents: Pick<AgentRepo, 'get'>
-  crons: Pick<CronRepo, 'listForAgent'>
+  crons: Pick<CronRepo, 'listForAgent' | 'get'>
   hooks: Pick<HookRepo, 'get'>
   orgs: Pick<OrgRepo, 'slugById'>
   /** Resolves a chat member to the console member who linked it; absent leaves every chat initiator a non-member. */
@@ -643,12 +643,17 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
       }
 
       const limits = { orgBytesLimit: (await deps.orgBytesLimit?.(orgId)) ?? null }
+      // A schedule's run publishes by its schedule's setting as it stands now (session-visibility.md §4.6).
+      const scheduleEveryone =
+        session.visibility === 'schedule' &&
+        session.cronId !== null &&
+        (await deps.crons.get(OrgId(orgId), CronId(session.cronId)))?.visibility === 'org'
       // §6.1 for this session and turn, for a new artifact and a fork alike.
       const create = (title: string, forkedFrom?: { artifactId: string; revision: number }) =>
         artifacts.create(
           {
             ...artifactAudienceFromSession(
-              { ...reachSessionOf(session), ownerIdentity: session.ownerIdentity },
+              { ...reachSessionOf(session), ownerIdentity: session.ownerIdentity, scheduleEveryone },
               initiator
             ),
             title,

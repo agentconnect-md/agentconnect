@@ -284,6 +284,32 @@ describe('Daemon transcript records the agent reply', () => {
     await daemon.stop()
   })
 
+  // session-visibility.md §4.6: only the CP can tell a schedule's setting, so its run starts excluded.
+  it("keeps a schedule's run out of the shared layer until the CP confirms it is open", async () => {
+    const { factory } = replyingHost('here is my answer')
+    const daemon = new Daemon({
+      slackAppFactory: fakeSlackAppFactory(),
+      root: scaffold('medium'),
+      hostFactory: factory
+    })
+    await daemon.start()
+    makeRoutable(daemon)
+    ;(daemon as any).memory.recordTurnForBinding = vi.fn(async () => {})
+
+    const run = {
+      ...channelMsg('100', 'consolidate'),
+      source: 'cron' as const,
+      sender: { id: 'cron:c-1', isBot: false }
+    }
+    await (daemon as any).dispatch('bot-a', run, 'int-a')
+
+    const key = await gateKeyOf(daemon)
+    expect(await (daemon as any).store.isCaptureExcluded('bot-a', key)).toBe(true)
+    expect(await (daemon as any).store.applyCpCaptureGate('bot-a', key, false, 0)).toBe('applied')
+    expect(await (daemon as any).store.isCaptureExcluded('bot-a', key)).toBe(false)
+    await daemon.stop()
+  })
+
   it('rejects a Slack audience change on a session created from another source', async () => {
     const { factory, host } = replyingHost('here is my answer')
     const daemon = new Daemon({

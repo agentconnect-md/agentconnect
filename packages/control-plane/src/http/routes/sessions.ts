@@ -70,7 +70,7 @@ import { ConnectionClosed } from '../../ws/registry.js'
 import { sessionContentReaders } from '../../domain/session-content.js'
 import { visibilityStateOf } from '../../orchestrator/visibilityPush.js'
 import type { PullRequestView } from '../../github/pull-request-view.service.js'
-import type { ConversationCoordinate, ConversationKey, SessionMetaRecord } from '../../persistence/ports.js'
+import type { ConversationCoordinate, ConversationKey, CronRecord, SessionMetaRecord } from '../../persistence/ports.js'
 import { GithubApiError } from '../../github/api.js'
 import { GitCredDeniedError } from '../../github/service.js'
 import { ProtocolError } from '../../domain/errors.js'
@@ -510,12 +510,35 @@ function sessionFacets(
   }
 }
 
+type ScheduleAudience = 'everyone' | 'selected' | 'owners'
+
+/** The setting of each `schedule` row's schedule now, keyed by schedule id (session-visibility.md §4.6). */
+async function scheduleSettingsOf(
+  deps: HttpDeps,
+  rows: readonly { visibility: string; cronId: string | null }[],
+  orgId: OrgId
+): Promise<Map<string, CronRecord['visibility']>> {
+  const ids = [...new Set(rows.flatMap((row) => (row.visibility === 'schedule' && row.cronId ? [row.cronId] : [])))]
+  return new Map((await deps.repos.cron.getMany(orgId, ids)).map((cron) => [cron.id as string, cron.visibility]))
+}
+
+/** Who a `schedule` row's schedule shows it to; a row with no schedule left is organization owners'. */
+function scheduleAudienceOf(
+  s: { visibility: string; cronId: string | null },
+  settings: ReadonlyMap<string, CronRecord['visibility']>
+): { scheduleAudience?: ScheduleAudience } {
+  if (s.visibility !== 'schedule') return {}
+  const setting = s.cronId ? settings.get(s.cronId) : undefined
+  return { scheduleAudience: setting === 'org' ? 'everyone' : setting === 'restricted' ? 'selected' : 'owners' }
+}
+
 function sessionDto(
   s: SessionPageRow,
   hookMetadata: Map<string, HookSessionMetadata>,
   agentNames: ReadonlyMap<string, string>,
   channelNames: ReadonlyMap<string, string>,
   triggerUsers: ReadonlyMap<string, string>,
+  schedules: ReadonlyMap<string, CronRecord['visibility']>,
   unread?: ReadonlySet<string>
 ) {
   const hook = hookMetadataForSession(hookMetadata, s)
@@ -550,6 +573,7 @@ function sessionDto(
     contentSetId: s.contentSetId ?? null,
     workspaceIsolation: s.workspaceIsolation ?? null,
     visibility: s.visibility,
+    ...scheduleAudienceOf(s, schedules),
     externalProvider: s.externalProvider,
     externalResolution: s.externalResolution,
     contentPurgedAt: s.contentPurgedAt ? s.contentPurgedAt.toISOString() : null,
@@ -729,8 +753,7 @@ export function sessionRoutes(deps: HttpDeps) {
       const session = await deps.repos.session.get(orgOf(req), SessionId(sessionId))
       if (!session) return null
       const access = await sessionAccess.forSessions(req, [session])
-      if (!canViewSession(session, ctxOf(req), access.identitySet, access.externalAccess, access.editableAgentIds))
-        return null
+      if (!canViewSession(session, ctxOf(req), access.identitySet, access.externalAccess, access)) return null
       return { session, access }
     }
 
@@ -839,8 +862,7 @@ export function sessionRoutes(deps: HttpDeps) {
       return new Map(
         rows.map((row) => [
           String(row.id),
-          row.agentId === agentId &&
-            canViewSession(row, ctxOf(req), access.identitySet, access.externalAccess, access.editableAgentIds)
+          row.agentId === agentId && canViewSession(row, ctxOf(req), access.identitySet, access.externalAccess, access)
         ])
       )
     }
@@ -1109,11 +1131,12 @@ export function sessionRoutes(deps: HttpDeps) {
           )
           const selected = new Set<string>(selectedAgentIds)
           const rows = members.filter((session) => selected.has(session.agentId))
-          const [hookMetadata, channelNames, representativeSessionId, triggerUsers] = await Promise.all([
+          const [hookMetadata, channelNames, representativeSessionId, triggerUsers, schedules] = await Promise.all([
             hookMetadataForSessions(deps, rows, orgOf(req)),
             channelNamesForSessions(deps, rows, orgOf(req)),
             conversationRepresentativeId(deps, orgOf(req), conversationKey, rows),
-            triggerUsersOf(req, rows)
+            triggerUsersOf(req, rows),
+            scheduleSettingsOf(deps, rows, orgOf(req))
           ])
           return {
             conversations:
@@ -1125,7 +1148,7 @@ export function sessionRoutes(deps: HttpDeps) {
                       channel: conversationKey.channel,
                       thread: conversationKey.thread,
                       sessions: rows.map((session) =>
-                        sessionDto(session, hookMetadata, agentNames, channelNames, triggerUsers)
+                        sessionDto(session, hookMetadata, agentNames, channelNames, triggerUsers, schedules)
                       ),
                       memberSessionIds: members.map((session) => session.id),
                       ...(representativeSessionId ? { representativeSessionId } : {})
@@ -1141,16 +1164,17 @@ export function sessionRoutes(deps: HttpDeps) {
 
         if (!grouped) {
           const page = await deps.repos.session.listPage({ ...query, viewer })
-          const [hookMetadata, channelNames, triggerUsers, unread] = await Promise.all([
+          const [hookMetadata, channelNames, triggerUsers, unread, schedules] = await Promise.all([
             hookMetadataForSessions(deps, page.sessions, orgOf(req)),
             channelNamesForSessions(deps, page.sessions, orgOf(req)),
             triggerUsersOf(req, page.sessions),
-            unreadOf(req, page.sessions)
+            unreadOf(req, page.sessions),
+            scheduleSettingsOf(deps, page.sessions, orgOf(req))
           ])
           const nextCursor = page.hasMore ? encodeSessionCursor(page.sessions[page.sessions.length - 1]!) : null
           return {
             sessions: page.sessions.map((session) =>
-              sessionDto(session, hookMetadata, agentNames, channelNames, triggerUsers, unread)
+              sessionDto(session, hookMetadata, agentNames, channelNames, triggerUsers, schedules, unread)
             ),
             total: page.total,
             nextCursor,
@@ -1162,11 +1186,12 @@ export function sessionRoutes(deps: HttpDeps) {
 
         const page = await deps.repos.session.listConversationPage({ ...query, viewer })
         const allRows = page.conversations.flatMap((c) => c.sessions)
-        const [hookMetadata, channelNames, triggerUsers, unread] = await Promise.all([
+        const [hookMetadata, channelNames, triggerUsers, unread, schedules] = await Promise.all([
           hookMetadataForSessions(deps, allRows, orgOf(req)),
           channelNamesForSessions(deps, allRows, orgOf(req)),
           triggerUsersOf(req, allRows),
-          unreadOf(req, allRows)
+          unreadOf(req, allRows),
+          scheduleSettingsOf(deps, allRows, orgOf(req))
         ])
         // The grouped cursor is the last conversation's REPRESENTATIVE row —
         // emit-at-max makes resumption stateless (§5.2).
@@ -1179,7 +1204,7 @@ export function sessionRoutes(deps: HttpDeps) {
             channel: c.key.channel,
             thread: c.key.thread,
             sessions: c.sessions.map((session) =>
-              sessionDto(session, hookMetadata, agentNames, channelNames, triggerUsers, unread)
+              sessionDto(session, hookMetadata, agentNames, channelNames, triggerUsers, schedules, unread)
             ),
             memberSessionIds: c.memberSessionIds
           })),
@@ -1212,7 +1237,7 @@ export function sessionRoutes(deps: HttpDeps) {
         const sessions = rows.filter((row) => row !== null)
         const access = await sessionAccess.forSessions(req, sessions)
         const viewable = sessions.filter((session) =>
-          canViewSession(session, ctxOf(req), access.identitySet, access.externalAccess, access.editableAgentIds)
+          canViewSession(session, ctxOf(req), access.identitySet, access.externalAccess, access)
         )
         await deps.repos.session.markRead(
           ctxOf(req).userId,
@@ -1301,7 +1326,7 @@ export function sessionRoutes(deps: HttpDeps) {
               ctx,
               audienceAccess.identitySet,
               audienceAccess.externalAccess,
-              audienceAccess.editableAgentIds
+              audienceAccess
             )
           ) {
             return { reason: 'unauthorized', attachments: null }
@@ -1318,35 +1343,17 @@ export function sessionRoutes(deps: HttpDeps) {
         const parentVisible =
           parent !== null &&
           orgAgentIdSet.has(parent.agentId) &&
-          canViewSession(
-            parent,
-            ctx,
-            relatedAccess.identitySet,
-            relatedAccess.externalAccess,
-            relatedAccess.editableAgentIds
-          )
+          canViewSession(parent, ctx, relatedAccess.identitySet, relatedAccess.externalAccess, relatedAccess)
         // A hidden parent is indistinguishable from no parent. Keep its sibling
         // branch hidden too, otherwise the response would still reveal the
         // relationship through the parent's other children.
         const visibleSiblings = parentVisible
           ? siblings.filter((sibling) =>
-              canViewSession(
-                sibling,
-                ctx,
-                relatedAccess.identitySet,
-                relatedAccess.externalAccess,
-                relatedAccess.editableAgentIds
-              )
+              canViewSession(sibling, ctx, relatedAccess.identitySet, relatedAccess.externalAccess, relatedAccess)
             )
           : []
         const visibleChildren = children.filter((child) =>
-          canViewSession(
-            child,
-            ctx,
-            relatedAccess.identitySet,
-            relatedAccess.externalAccess,
-            relatedAccess.editableAgentIds
-          )
+          canViewSession(child, ctx, relatedAccess.identitySet, relatedAccess.externalAccess, relatedAccess)
         )
         const accessIssues = [
           ...new Map(
@@ -1404,6 +1411,7 @@ export function sessionRoutes(deps: HttpDeps) {
           stayedHomeReason: s.stayedHomeReason ?? null,
           activityState: s.activityState,
           visibility: s.visibility,
+          ...scheduleAudienceOf(s, await scheduleSettingsOf(deps, [s], orgOf(req))),
           externalProvider: s.externalProvider,
           externalResolution: s.externalResolution,
           feishuRegion: feishuRegionForSession(s, access.externalScopes),

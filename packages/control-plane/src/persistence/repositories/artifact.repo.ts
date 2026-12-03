@@ -3,7 +3,12 @@ import { randomUUID } from 'node:crypto'
 import { SOURCE_CACHE_GRACE_SECONDS } from '@agentconnect.md/object-store'
 import type { Artifact, ArtifactDeletion, ArtifactRevision } from '../../generated/prisma/client.js'
 import { Prisma } from '../../generated/prisma/client.js'
-import type { ArtifactAudience, ArtifactReachSession, ArtifactViewer } from '../../authorization/artifact-policy.js'
+import type {
+  ArtifactAudience,
+  ArtifactReachSession,
+  ArtifactViewer,
+  ArtifactVisibility
+} from '../../authorization/artifact-policy.js'
 import { withAmbientTx, type PrismaLike } from '../prisma.js'
 import type {
   ArtifactAudienceKeys,
@@ -74,7 +79,8 @@ export function toArtifact(row: Artifact): ArtifactRecord {
     orgId: row.orgId,
     title: row.title,
     ownerIdentity: row.ownerIdentity,
-    visibility: row.visibility,
+    // The column shares the session tier enum, but creation never stores `schedule` (artifactAudienceFromSession).
+    visibility: row.visibility as ArtifactVisibility,
     externalProvider: row.externalProvider,
     externalScopeId: row.externalScopeId,
     editorsAgentId: row.editorsAgentId,
@@ -249,6 +255,7 @@ export function artifactReachWhere(
     case 'private':
       return sessionOwner && sessionOwner.orgId === session.orgId ? artifactViewWhere(sessionOwner) : null
     case 'org':
+    case 'schedule':
       return { orgId: session.orgId, visibility: 'org' }
     case 'editors':
       return {

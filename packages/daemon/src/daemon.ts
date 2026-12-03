@@ -30284,12 +30284,14 @@ export class Daemon {
       ...(callMeta?.platformOrigin === true || callMeta?.placeAudience === true ? { directDestination: true } : {}),
       ...(externalSource ?? {})
     })
-    // An external-source binding (Slack/Feishu channel) no longer marks the
-    // session private for memory — such channels behave like any other channel
-    // (session-visibility.md §5.1). DM / webchat / A2A / launch-correlated turns
-    // stay private.
+    // DM, webchat, A2A, launch-correlated and schedule turns start excluded until the CP confirms otherwise (session-visibility.md §5.1, §4.6).
     const locallyPrivate =
-      !isEvaluation && (isA2aChild || msg.isDm || msg.platform === 'webchat' || launchCorrelationId !== undefined)
+      !isEvaluation &&
+      (isA2aChild ||
+        msg.isDm ||
+        msg.platform === 'webchat' ||
+        launchCorrelationId !== undefined ||
+        msg.source === 'cron')
     await this.store.setLocalCaptureGate(agentId, key, locallyPrivate)
   }
 

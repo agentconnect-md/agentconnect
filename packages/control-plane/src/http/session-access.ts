@@ -8,7 +8,7 @@ import type {
   SessionFilterQuery,
   SessionMetaRecord
 } from '../persistence/ports.js'
-import { editableAgentIdsOf, identitySetOf } from '../authorization/policy.js'
+import { editableAgentIdsOf, identitySetOf, viewableCronIdsOf } from '../authorization/policy.js'
 import type { ViewCtx } from '../authorization/policy.js'
 import { AgentId, type OrgId } from '../domain/ids.js'
 import type { HttpDeps } from './deps.js'
@@ -28,11 +28,14 @@ export interface ResolvedSessionAccess {
   refreshFailedAt?: Date
   /** The `editors` sessions' agents the viewer can edit, read live for this call and never cached; empty for a query, whose SQL decides. */
   editableAgentIds: ReadonlySet<string>
+  /** The `schedule` sessions' schedules the viewer can see, read the same way (session-visibility.md §4.6). */
+  viewableCronIds: ReadonlySet<string>
 }
 
-/** What the resolver reads of a session: its external scope, and its agent for an `editors` row. */
+/** What the resolver reads of a session: its external scope, its agent for an `editors` row, and its schedule for a `schedule` row. */
 export type SessionAccessSubject = Pick<SessionMetaRecord, 'visibility' | 'externalProvider' | 'externalScopeId'> & {
   agentId?: string
+  cronId?: string | null
 }
 
 export interface SessionAccessPrincipal {
@@ -134,8 +137,8 @@ function refreshFailureCause(err: unknown): string {
   return typeof code === 'string' || typeof code === 'number' ? String(code) : err.name
 }
 
-/** The scoped half of a decision, cached across reads; the editors half is added per call. */
-type ScopedAccess = Omit<ResolvedSessionAccess, 'editableAgentIds'>
+/** The scoped half of a decision, cached across reads; the editors and schedule halves are added per call. */
+type ScopedAccess = Omit<ResolvedSessionAccess, 'editableAgentIds' | 'viewableCronIds'>
 
 /** Exactly the inputs `forScopes` reads — org, the viewer it decides for, the
  *  identities it decides with, the scope set it decides about, and whether each
@@ -348,6 +351,21 @@ function buildSessionAccessResolver(deps: HttpDeps): SessionAccessResolver {
     return editableAgentIdsOf(agents, principal)
   }
 
+  // Live the same way, as the schedule's audience stands now: a member selected later sees earlier runs, a removed one stops.
+  const viewableCrons = async (
+    orgId: OrgId,
+    principal: ViewCtx,
+    sessions: readonly SessionAccessSubject[]
+  ): Promise<Set<string>> => {
+    const ids = [
+      ...new Set(
+        sessions.flatMap((session) => (session.visibility === 'schedule' && session.cronId ? [session.cronId] : []))
+      )
+    ]
+    if (ids.length === 0) return new Set()
+    return viewableCronIdsOf(await deps.repos.cron.getMany(orgId, ids), principal)
+  }
+
   const forViewerSessions = async (
     viewer: SessionAccessViewer,
     principal: ViewCtx,
@@ -366,17 +384,18 @@ function buildSessionAccessResolver(deps: HttpDeps): SessionAccessResolver {
         .map((session) => session.externalScopeId)
         .filter((id): id is string => id !== null)
     )
-    const [access, editableAgentIds] = await Promise.all([
+    const [access, editableAgentIds, viewableCronIds] = await Promise.all([
       cachedForScopes(
         scopes.filter((scope) => accessIds.has(scope.id)),
         viewer,
         policies
       ),
-      editableAgents(viewer.orgId, principal, sessions)
+      editableAgents(viewer.orgId, principal, sessions),
+      viewableCrons(viewer.orgId, principal, sessions)
     ])
     // Private rows use scope metadata for provider branding only. Their
     // authorization remains exact owner identity and never reaches a plugin.
-    return { ...access, externalScopes: scopes, editableAgentIds }
+    return { ...access, externalScopes: scopes, editableAgentIds, viewableCronIds }
   }
 
   return {
@@ -389,7 +408,11 @@ function buildSessionAccessResolver(deps: HttpDeps): SessionAccessResolver {
         }),
         readPolicies(viewer.orgId)
       ])
-      return { ...(await cachedForScopes(scopes, viewer, policies)), editableAgentIds: new Set() }
+      return {
+        ...(await cachedForScopes(scopes, viewer, policies)),
+        editableAgentIds: new Set(),
+        viewableCronIds: new Set()
+      }
     },
     async forSessions(req, sessions, principal) {
       return forViewerSessions(await viewerFor(req), principal ?? ctxOf(req), sessions)

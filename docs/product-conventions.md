@@ -1520,7 +1520,7 @@ shows them to every member.
 - in webchat or a console continuation, the console user;
 - in a delegated task, the person whose turn delegated it (a restart forgets them, and it then
   reads as no one); in a follow-up's check or an approved proposal, the person who confirmed the
-  follow-up, and in a check a message started also everyone behind that message; in a scheduled run, the console user who last edited the schedule, else the one who created it;
+  follow-up, and in a check a message started also everyone behind that message; in a scheduled run, the console user who last edited the schedule, a change to who can see it included, else the one who created it;
 - no one, for a scheduled run that records no person, a hook run, a task's report,
   and an agent's message to another agent. Such a turn reads only its own conversation and the
   public channels its own bot confirms. A hook or a schedule anchored to a conversation reads that
@@ -2530,8 +2530,10 @@ access.
 Platform direct messages, Playground and webchat conversations, and sessions launched
 through the Web API default to **private**: only their owner can see them — deliberately no
 role exception, org owners included. Channel sessions, group direct messages, and
-automation-originated sessions (cron, hook, dream, agent-to-agent) default to **org**,
-visible to every organization member. A session's initiator is recorded regardless of
+automation-originated sessions (hook, dream, agent-to-agent) default to **org**,
+visible to every organization member. A schedule's run takes its schedule's audience
+(below), unless it is delivered into a conversation that carries an audience of its own,
+such as a Slack channel, whose audience it keeps. A session's initiator is recorded regardless of
 tier, and re-classification belongs to that recorded initiator alone: the person who
 started a channel conversation may later pull it private, and only a private session's
 owner may publish it back. Roles grant no re-classification rights — an org owner cannot
@@ -2542,6 +2544,17 @@ person: a session someone outside the organization opens by mail goes there by d
 ([Mail from anyone](#mail-from-anyone)). Whoever can edit the agent when the session is
 opened sees it, organization owners included and the viewer role never, so the audience
 grows and shrinks with the agent's editors. No one re-classifies such a session.
+
+A fourth audience, **people who can see this schedule**, belongs to a schedule: a
+schedule's run that is not delivered into a conversation carrying an audience of its own
+goes there. Whoever can see the schedule when the session is opened sees it, the viewer role
+included: every member while the schedule is set to Everyone, its selected members and
+organization owners while it is set to Selected. Selecting or removing someone, or
+switching the setting, reaches the runs that already happened. A deleted schedule leaves
+its Everyone runs to the organization and its Selected runs to organization owners only.
+No one re-classifies such a session; it changes on the schedule. The audience covers the
+run's transcript and what it adds to the agent's shared memory, not what the run posts or
+a knowledge suggestion it makes.
 
 Usage summaries have a separate governance permission: organization Owners can
 attribute the organization's complete persisted usage by Agent, model, source,

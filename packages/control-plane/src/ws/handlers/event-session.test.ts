@@ -403,6 +403,80 @@ describe('handleEventSession', () => {
     )
   })
 
+  describe('a schedule’s run takes its schedule’s audience (session-visibility.md §4.6)', () => {
+    const CRON_ID = '55555555-5555-4555-8555-555555555555'
+    const run = async (opts: {
+      cron?: unknown
+      payload?: Record<string, unknown>
+      session?: Partial<SessionMetaRecord>
+    }) => {
+      const recordMilestone = vi
+        .fn()
+        .mockResolvedValue(
+          recorded({ triggeredBy: `cron:${CRON_ID}`, visibilityRev: 0, visibilityAckedRev: -1, ...opts.session })
+        )
+      const get = vi.fn().mockResolvedValue(opts.cron ?? null)
+      const notifySessions = vi.fn().mockResolvedValue(undefined)
+      const deps = scopedDeps({
+        session: { recordMilestone },
+        cron: { get },
+        visibilityPush: { notifySessions },
+        events: { publish: vi.fn() }
+      })
+      const frame = eventSessionFrame()
+      Object.assign(frame.payload as Record<string, unknown>, {
+        channel: `cron:${CRON_ID}`,
+        triggeredBy: `cron:${CRON_ID}`,
+        conversationKind: 'channel',
+        sourceBindingKind: 'local',
+        ...opts.payload
+      })
+      await handleEventSession(frame, { daemonId: DAEMON_ID, orgId: ORG_ID } as DaemonConnection, deps)
+      return { recordMilestone, get, notifySessions }
+    }
+
+    it('records the schedule its trigger names when it is the reporting agent’s', async () => {
+      const { recordMilestone, get } = await run({ cron: { id: CRON_ID, orgId: ORG_ID, agentId: AGENT_ID } })
+      expect(get).toHaveBeenCalledWith(ORG_ID, CRON_ID)
+      expect(recordMilestone).toHaveBeenCalledWith(
+        expect.objectContaining({
+          classification: { visibility: 'schedule', ownerIdentity: null, source: 'default', cronId: CRON_ID }
+        })
+      )
+    })
+
+    it('leaves a run whose trigger names no schedule of the agent to organization owners, never the organization', async () => {
+      for (const cron of [null, { id: CRON_ID, orgId: ORG_ID, agentId: 'another-agent' }]) {
+        const { recordMilestone } = await run({ cron })
+        expect(recordMilestone).toHaveBeenCalledWith(
+          expect.objectContaining({
+            classification: { visibility: 'schedule', ownerIdentity: null, source: 'default', cronId: null }
+          })
+        )
+      }
+    })
+
+    it('keeps a provider-bound conversation’s audience for a run delivered there', async () => {
+      const { recordMilestone } = await run({
+        cron: { id: CRON_ID, orgId: ORG_ID, agentId: AGENT_ID },
+        payload: { channel: 'C407', sourceBindingKind: undefined, conversationKind: undefined }
+      })
+      expect(recordMilestone).toHaveBeenCalledWith(
+        expect.objectContaining({
+          externalCandidate: { provider: 'slack', resolution: 'pending' },
+          classification: { visibility: 'org', ownerIdentity: null, source: 'default' }
+        })
+      )
+    })
+
+    it('confirms the gate of a run, which its daemon starts excluded, once per revision', async () => {
+      const first = await run({ cron: { id: CRON_ID, orgId: ORG_ID, agentId: AGENT_ID } })
+      expect(first.notifySessions).toHaveBeenCalledWith([expect.objectContaining({ id: SESSION_ID })])
+      const acked = await run({ session: { visibilityAckedRev: 0 } })
+      expect(acked.notifySessions).not.toHaveBeenCalled()
+    })
+  })
+
   describe('a 1:1 DM is private only where its platform names people', () => {
     // Slack can match chat members; Telegram cannot.
     const platforms = {

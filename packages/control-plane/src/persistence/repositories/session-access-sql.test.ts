@@ -36,8 +36,20 @@ describe('sessionViewerSql', () => {
     expect(arm).not.toBeNull()
     expect(arm!.sql).not.toContain('session_external_access_policy')
     expect(arm!.sql).not.toContain('external_scope')
-    // The one correlated subquery is the editors arm's read of the agent's edit grants.
-    expect(existsCount(arm!.sql)).toBe(1)
+    // The two correlated subqueries are the editors arm's read of the agent's edit grants and the schedule arm's of its audience.
+    expect(existsCount(arm!.sql)).toBe(2)
+  })
+
+  it("decides a schedule row by its schedule's live audience, one EXISTS for every role but owner", () => {
+    for (const role of ['collaborator', 'viewer'] as const) {
+      const member = sessionViewerSql({ userId: 'u1', role, identitySet: ['user:u1'] })!
+      expect(member.sql).toContain(`'schedule'::"SessionVisibility"`)
+      expect(member.sql).toContain('cron."sharedWith"')
+      expect(member.values).toContain('u1')
+    }
+    const owner = sessionViewerSql({ userId: 'u1', role: 'owner', identitySet: ['user:u1'] })!
+    expect(owner.sql).toContain(`'schedule'::"SessionVisibility"`)
+    expect(owner.sql).not.toContain('cron_def')
   })
 
   it("decides an editors row by the agent's live edit grants, one EXISTS for any role but viewer", () => {
@@ -50,7 +62,8 @@ describe('sessionViewerSql', () => {
     expect(owner.sql).not.toContain('agent."sharedWith"')
     const viewerRole = sessionViewerSql({ userId: 'u1', role: 'viewer', identitySet: ['user:u1'] })!
     expect(viewerRole.sql).not.toContain(`'editors'`)
-    expect(existsCount(viewerRole.sql)).toBe(0)
+    // A viewer edits no agent; the one subquery left is the schedule arm's.
+    expect(existsCount(viewerRole.sql)).toBe(1)
   })
 
   /**
@@ -65,8 +78,8 @@ describe('sessionViewerSql', () => {
     const many = sessionViewerSql(viewer(50))!.sql
 
     expect(existsCount(many)).toBe(existsCount(one))
-    // the editors arm's agent read, policy-with-fence, policy-presence, and the scope lookup — nothing per scope
-    expect(existsCount(many)).toBe(4)
+    // the editors arm's agent read, the schedule arm's, policy-with-fence, policy-presence, and the scope lookup — nothing per scope
+    expect(existsCount(many)).toBe(5)
   })
 
   it('does not grow a subquery per provider policy', () => {

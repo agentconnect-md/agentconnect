@@ -209,8 +209,8 @@ export interface Shareable {
 export type AssignmentState = 'active' | 'draining' | 'released' | 'frozen'
 export type SessionPhase = 'start' | 'plan' | 'problem' | 'end'
 export type ActivityState = 'thinking' | 'tool_call' | 'awaiting_permission' | 'idle'
-/** Per-session visibility tier (session-visibility.md §1); `editors` is whoever can edit the owning agent at read time. */
-export type SessionVisibility = 'private' | 'org' | 'external' | 'editors'
+/** Per-session visibility tier (session-visibility.md §1); `editors` and `schedule` are read from the agent's edit grants and the schedule's audience at read time. */
+export type SessionVisibility = 'private' | 'org' | 'external' | 'editors' | 'schedule'
 export type ExternalResolution = 'pending' | 'settled' | 'invalid'
 export type ExternalAccessPolicyState = 'disabled' | 'enabling' | 'enabled' | 'degraded'
 /** How a session's visibility was determined — the §4.5 A2A reconciliation
@@ -2178,7 +2178,13 @@ export interface EventSessionInput {
  *  here so the port layer does not depend on the domain module. */
 export type SessionClassification =
   | { inherit: true }
-  | { inherit?: false; visibility: SessionVisibility; ownerIdentity: string | null; source: VisibilitySource }
+  | {
+      inherit?: false
+      visibility: SessionVisibility
+      ownerIdentity: string | null
+      source: VisibilitySource
+      cronId?: string | null
+    }
 
 /** What one `event/session` upsert changed. `recorded: false` means the session
  *  id is already bound to a different agent (nothing was written). `settled`
@@ -2212,6 +2218,8 @@ export interface SessionVisibilityState {
   visibility: SessionVisibility
   sharedMemoryExcluded: boolean
   visibilityRev: number
+  /** A `schedule` row whose schedule is set to Everyone now, which the daemon is told as `org` (§4.6). */
+  scheduleEveryone: boolean
 }
 
 export interface ExternalScopeRecord {
@@ -2303,6 +2311,8 @@ export interface SessionMetaRecord {
    *  turn external access on. */
   legacyUnresolved: boolean
   classifiedPolicyRev: bigint | null
+  /** The schedule a `schedule` row takes its audience from (§4.6); null once it is gone, and on every other tier. */
+  cronId: string | null
   /** Retention GC (#485): when the owning daemon deleted this session's local
    *  content. Non-null ⇒ the transcript is gone for good and `/messages` has
    *  nothing left to proxy; the metadata here is the whole remaining record. */
@@ -2616,6 +2626,13 @@ export interface SessionRepo {
     agentIds: readonly string[],
     limit: number,
     includeExternal?: boolean,
+    afterId?: string
+  ): Promise<SessionVisibilityState[]>
+  /** The sessions naming one schedule that still owe an ack, ordered by id and cursored on `afterId` (§4.6). */
+  scheduleVisibilityPage(
+    orgId: OrgId,
+    cronId: string,
+    limit: number,
     afterId?: string
   ): Promise<SessionVisibilityState[]>
   /** A session plus every descendant — the set a tightening cascade rewrote, so
@@ -3736,6 +3753,8 @@ export interface CronRepo {
    *  missing row. Also the `cron/report` fence's read — it needs the cron's OWNING AGENT before
    *  it can ask the resolver who serves it, fenced on the frame's org like every WS read. */
   get(orgId: OrgId, cronId: CronId): Promise<CronRecord | null>
+  /** Org-fenced batch read; absent ids are missing from the result. */
+  getMany(orgId: OrgId, cronIds: readonly string[]): Promise<CronRecord[]>
 }
 
 // ───────────────────────────────────────────────────────────────────────────

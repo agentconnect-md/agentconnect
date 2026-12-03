@@ -1485,6 +1485,7 @@ enum SessionVisibility {
   org // every organization member
   external // the current provider audience
   editors // whoever can edit the owning Agent, decided at read time
+  schedule // whoever can see the session's schedule, decided at read time; no schedule ⇒ organization owners
 }
 
 enum ExternalResolution {
@@ -1593,6 +1594,8 @@ model SessionMeta {
   // "legacy" is relative to the org's enable, NOT to a release — this is live
   // behavior for any org that turns external access on, not pre-release cruft.
   legacyUnresolved    Boolean             @default(false)
+  // The schedule a `schedule` row takes its audience from (session-visibility.md §4.6); null once it is deleted. No FK: a delete settles its rows first.
+  cronId              String?             @db.Uuid
   // Cursor tokens pass through JavaScript Date (millisecond precision), so the
   // complete keyset tuple must use the same precision in Postgres.
   // ── retention GC receipt (#485, `event/session-purged`) ──
@@ -1637,6 +1640,7 @@ model SessionMeta {
   @@index([launchId])
   @@index([daemonId])
   @@index([orgId, externalProvider, externalScopeId])
+  @@index([cronId])
   @@map("session_meta")
 }
 

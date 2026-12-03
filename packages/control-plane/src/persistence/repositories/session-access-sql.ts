@@ -44,6 +44,24 @@ function editorsArm(viewer: NonNullable<SessionFilterQuery['viewer']>, s: Prisma
     )`
 }
 
+/** The `schedule` arm: `resource.view` on the row's schedule, read live, so every member it shows to passes and an owner always does (§4.6). */
+function scheduleArm(viewer: NonNullable<SessionFilterQuery['viewer']>, s: Prisma.Sql): Prisma.Sql {
+  const visible =
+    viewer.role === 'owner'
+      ? Prisma.empty
+      : Prisma.sql`AND EXISTS (
+        SELECT 1 FROM "cron_def" cron
+        WHERE cron."id" = ${s}."cronId" AND cron."orgId" = ${s}."orgId"
+          AND (cron."visibility" = 'org'::"ResourceVisibility" OR ${viewer.userId} = ANY(cron."sharedWith"))
+      )`
+  return Prisma.sql`
+    OR (
+      ${s}."externalProvider" IS NULL
+      AND ${s}."visibility" = 'schedule'::"SessionVisibility"
+      ${visible}
+    )`
+}
+
 export function sessionViewerSql(
   viewer: SessionFilterQuery['viewer'],
   alias: Prisma.Sql = Prisma.raw('s')
@@ -59,7 +77,7 @@ export function sessionViewerSql(
       ${s}."visibility" = 'private'::"SessionVisibility"
       AND ${s}."ownerIdentity" IS NOT NULL
       AND ${s}."ownerIdentity" = ANY(${viewer.identitySet}::text[])
-    )${editorsArm(viewer, s)}
+    )${editorsArm(viewer, s)}${scheduleArm(viewer, s)}
   )`
   const snapshot = viewer.externalAccess
   if (!snapshot) return direct

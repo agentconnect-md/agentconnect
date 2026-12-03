@@ -58,21 +58,41 @@ export interface SessionClassificationInput {
   groupOwnerUserId?: string | null
   /** The platform answered that a DM's or group conversation's sender is outside the organization, and gives such sessions to the organization or to the agent's editors. */
   outsiderAudience?: 'org' | 'editors'
+  /** Present ⇒ a schedule's run: the schedule of the reporting agent its trigger names, or null when it names none (§4.6). */
+  scheduleCronId?: string | null
+  /** The run is delivered into a conversation a provider audience binds, which keeps that conversation's audience (§4.6). */
+  externalDestination?: boolean
 }
 
 /** A settled classification, or the marker that the row must inherit (§4.5). */
 export type SessionClassification =
   | { inherit: true }
-  | { inherit?: false; visibility: SessionVisibility; ownerIdentity: string | null; source: VisibilitySource }
+  | {
+      inherit?: false
+      visibility: SessionVisibility
+      ownerIdentity: string | null
+      source: VisibilitySource
+      /** The schedule a `schedule` row follows; absent or null on every other tier. */
+      cronId?: string | null
+    }
 
-/** Whether a session stays out of the agent's shared memory layer (§5.1): its audience is narrower than the agent's viewers. */
-export function sharedMemoryExcluded(visibility: SessionVisibility): boolean {
-  return visibility === 'private' || visibility === 'editors'
+/** Whether a session stays out of the agent's shared memory layer (§5.1): its audience is narrower than the agent's viewers; a `schedule` row only while its schedule is not set to Everyone. */
+export function sharedMemoryExcluded(visibility: SessionVisibility, scheduleEveryone = false): boolean {
+  return visibility === 'private' || visibility === 'editors' || (visibility === 'schedule' && !scheduleEveryone)
 }
 
-/** The tier the daemon's capture gate is told: it knows no `editors`, which captures as `private` does. */
-export function wireVisibility(visibility: SessionVisibility): 'private' | 'org' | 'external' {
+/** The tier the daemon's capture gate is told: it knows neither `editors` nor `schedule`, which capture as `private` does unless the schedule is set to Everyone. */
+export function wireVisibility(
+  visibility: SessionVisibility,
+  scheduleEveryone = false
+): 'private' | 'org' | 'external' {
+  if (visibility === 'schedule') return scheduleEveryone ? 'org' : 'private'
   return visibility === 'editors' ? 'private' : visibility
+}
+
+/** The schedule id a `cron:<id>` trigger names, or null for any other trigger. */
+export function scheduleIdOfTrigger(triggeredBy: string | null | undefined): string | null {
+  return triggeredBy?.startsWith('cron:') ? triggeredBy.slice('cron:'.length) : null
 }
 
 function isAutomationTrigger(triggeredBy: string | undefined): boolean {
@@ -97,6 +117,7 @@ function imOwnerIdentity(input: SessionClassificationInput): string | null {
  * | …that child's own conversation| `private` (DM) / `org` | null (the trigger is the agent) |
  * | webchat / Playground          | `private`       | `user:<WebchatConversation.userId>` |
  * | Web API launch (§4.4)         | `private`       | `user:<launch principal>`        |
+ * | schedule, no provider audience| `schedule`      | null (audience read from the schedule) |
  * | cron / hook / dream           | `org`           | null                             |
  * | IM DM, sender bound at install| `private`       | `user:<bound member>`            |
  * | IM DM, platform names people  | `private`       | `<platform>:<scope>:<uid>`       |
@@ -141,6 +162,11 @@ export function classifySession(input: SessionClassificationInput): SessionClass
   if (input.launchCorrelationId) {
     const userId = input.launchOwnerUserId ?? null
     return { visibility: 'private', ownerIdentity: userId ? `user:${userId}` : null, source: 'default' }
+  }
+
+  // A schedule's run outside a provider-bound conversation is seen by whoever can see its schedule; a trigger naming none is organization owners'.
+  if (input.scheduleCronId !== undefined && !input.externalDestination) {
+    return { visibility: 'schedule', ownerIdentity: null, source: 'default', cronId: input.scheduleCronId }
   }
 
   // Automation has no human owner; its output is org-visible by default.

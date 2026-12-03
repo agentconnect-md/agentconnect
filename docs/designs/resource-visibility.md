@@ -98,15 +98,15 @@ The sharing UI must disclose the owner exception wherever it presents Selected.
 
 ## 2. Resource taxonomy
 
-| Category                 | Resource                                                                           | Own audience fields?                                        | Source                                                 |
-| ------------------------ | ---------------------------------------------------------------------------------- | ----------------------------------------------------------- | ------------------------------------------------------ |
-| **Visibility carrier**   | `Agent`, `Daemon`, `CronDef`, `McpProvider`, `SkillSource`, `Decision`, `Computer` | `ResourceVisibility` + `sharedWith`                         | Itself                                                 |
-| **Independent audience** | `SessionMeta`                                                                      | `SessionVisibility` + owner/external scope; no `sharedWith` | Itself; see `session-visibility.md`                    |
-| **Derived**              | `Integration`                                                                      | No                                                          | Its `Agent`                                            |
-| **Aggregate governance** | Usage aggregates                                                                   | No                                                          | Owner role; otherwise `Agent` and `SessionMeta` access |
-| **Derived**              | `CronRun`                                                                          | No                                                          | Its `CronDef`                                          |
-| **Derived**              | daemon `ApiKey`                                                                    | No                                                          | Its `Daemon`; key minting is a credential operation    |
-| **Infrastructure**       | `Bot`                                                                              | No                                                          | Always organization-visible and cannot be restricted   |
+| Category                 | Resource                                                                           | Own audience fields?                                        | Source                                                                      |
+| ------------------------ | ---------------------------------------------------------------------------------- | ----------------------------------------------------------- | --------------------------------------------------------------------------- |
+| **Visibility carrier**   | `Agent`, `Daemon`, `CronDef`, `McpProvider`, `SkillSource`, `Decision`, `Computer` | `ResourceVisibility` + `sharedWith`                         | Itself                                                                      |
+| **Independent audience** | `SessionMeta`                                                                      | `SessionVisibility` + owner/external scope; no `sharedWith` | Itself; a schedule's run reads its `CronDef` (`session-visibility.md` §4.6) |
+| **Derived**              | `Integration`                                                                      | No                                                          | Its `Agent`                                                                 |
+| **Aggregate governance** | Usage aggregates                                                                   | No                                                          | Owner role; otherwise `Agent` and `SessionMeta` access                      |
+| **Derived**              | `CronRun`                                                                          | No                                                          | Its `CronDef`                                                               |
+| **Derived**              | daemon `ApiKey`                                                                    | No                                                          | Its `Daemon`; key minting is a credential operation                         |
+| **Infrastructure**       | `Bot`                                                                              | No                                                          | Always organization-visible and cannot be restricted                        |
 
 **Agent and daemon visibility are independent.** An agent may be visible while
 its hosting daemon is not; see section 7.
@@ -293,7 +293,11 @@ the owning Agent for human reads. The current contract is authoritative in
 tool-body, relationships, and SSE all use the Session predicate plus the active
 organization boundary. A readable Session may project its owning Agent's name,
 but it does not make a restricted Agent resource, configuration, or workspace
-readable. Usage attribution has its own governance permission (§5.6).
+readable. Usage attribution has its own governance permission (§5.6). Two
+Session tiers read a carrier's grants live instead of storing an audience: an
+`editors` session reads `canEdit` on its Agent, and a `schedule` session reads
+`canView` on its `CronDef`, so one Everyone/Selected setting covers a schedule,
+its run history and its runs (`session-visibility.md` §4.6).
 
 ### 5.6 Usage: `usage.ts -> sessionUsage.aggregate`
 
@@ -403,6 +407,10 @@ uses the predicate above.
   organization attribution; other members' attribution intersects Agent and
   Session access. Session content reads retain their own audience.
 - **CronRun derives from CronDef** through `getOrgCron` or a nested relation.
+  So does the session of a schedule's run outside a provider-bound
+  conversation: a `schedule` session passes `canView` on its `CronDef`, read
+  when the session is read, and is organization owners' alone once the
+  schedule is deleted (`session-visibility.md` §4.6).
 - **Daemon API keys derive from Daemon** through `canView` and `canEdit` in
   `keys.ts`.
 - **Agent and daemon are independent.** It is valid for an agent to be visible

@@ -8,7 +8,12 @@ import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react'
 import { Icon } from '@/components/ui'
 import { Spinner } from '@/components/marks'
 import { ConfirmationDialog } from '@/components/console/ConfirmationDialog'
-import { putSessionVisibility, type MutableSessionVisibility, type SessionVisibility } from '@/lib/api'
+import {
+  putSessionVisibility,
+  type MutableSessionVisibility,
+  type ScheduleAudience,
+  type SessionVisibility
+} from '@/lib/api'
 import { useTranslations } from 'next-intl'
 
 export function SessionVisibilityControl({
@@ -20,6 +25,7 @@ export function SessionVisibilityControl({
   externalProvider,
   externalResolution,
   feishuRegion,
+  scheduleAudience,
   nativeMemory = false,
   onChanged
 }: {
@@ -36,6 +42,8 @@ export function SessionVisibilityControl({
   externalProvider?: string | null
   externalResolution?: 'pending' | 'settled' | 'invalid' | null
   feishuRegion?: 'feishu' | 'lark' | null
+  /** Who a `schedule` session's schedule shows it to. */
+  scheduleAudience?: ScheduleAudience | null
   /** The owning agent persists memory inside its runtime (provider `native`),
    *  which has no per-session gate — so the copy must NOT promise that going
    *  private stops what the agent learns. See docs/product-conventions.md. */
@@ -67,9 +75,17 @@ export function SessionVisibilityControl({
     change.pick(next)
   }
 
+  const scheduleLabel = scheduleAudience === 'selected' ? t('schedule') : t('owners')
   if (loading) {
-    const privateSession = effective === 'private' || effective === 'editors'
-    const label = effective === 'editors' ? t('editors') : privateSession ? t('private') : t('everyone')
+    const privateSession = effective === 'private' || effective === 'editors' || effective === 'schedule'
+    const label =
+      effective === 'editors'
+        ? t('editors')
+        : effective === 'schedule'
+          ? scheduleLabel
+          : privateSession
+            ? t('private')
+            : t('everyone')
     return (
       <span
         title={t('settingUp')}
@@ -126,6 +142,20 @@ export function SessionVisibilityControl({
       >
         <Icon name="lock" size={13} color="var(--text-tertiary)" />
         {t('editors')}
+        {state === 'pending' && <Spinner size={10} />}
+      </span>
+    )
+  }
+
+  // A schedule's audience, as the schedule sets it now; it changes there, never here.
+  if (effective === 'schedule') {
+    return (
+      <span
+        title={scheduleAudience === 'selected' ? t('scheduleTitle') : t('ownersTitle')}
+        className="inline-flex h-[26px] flex-none items-center gap-[6px] font-sans text-[12.5px] font-medium leading-normal text-(--text-secondary)"
+      >
+        <Icon name="lock" size={13} color="var(--text-tertiary)" />
+        {scheduleLabel}
         {state === 'pending' && <Spinner size={10} />}
       </span>
     )

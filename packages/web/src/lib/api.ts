@@ -507,9 +507,20 @@ export interface SessionUsageDto {
   costCurrency?: string
 }
 
-// Session-level visibility (docs/designs/session-visibility.md); `editors` is whoever can edit the owning agent, and is never set by hand.
-export type SessionVisibility = 'private' | 'org' | 'external' | 'editors'
+// Session-level visibility (docs/designs/session-visibility.md); `editors` and `schedule` follow the agent's editors and the schedule's audience, and are never set by hand.
+export type SessionVisibility = 'private' | 'org' | 'external' | 'editors' | 'schedule'
 export type MutableSessionVisibility = 'private' | 'org'
+/** Who a `schedule` session's schedule shows it to now; `owners` once the schedule is gone (session-visibility.md §4.6). */
+export type ScheduleAudience = 'everyone' | 'selected' | 'owners'
+
+/** The tier the console shows: a schedule set to Everyone shows what an `org` session shows. */
+export function shownSessionVisibility(
+  visibility: SessionVisibility | null | undefined,
+  scheduleAudience?: ScheduleAudience | null
+): SessionVisibility | undefined {
+  if (visibility === 'schedule' && scheduleAudience === 'everyone') return 'org'
+  return visibility ?? undefined
+}
 
 export interface SessionDto {
   sessionId: string
@@ -524,6 +535,8 @@ export interface SessionDto {
   // Absent/null on a CP that predates session visibility — treated as 'org'
   // (matching the server-side backfill of legacy rows).
   visibility?: SessionVisibility | null
+  /** Set on a `schedule` session only. */
+  scheduleAudience?: ScheduleAudience
   /** Live wait state (slack-approval-dm.md §7); absent on a CP that predates it. */
   activityState?: SessionActivityState | null
   /** A webchat session with activity after the caller last had it open. */
@@ -723,6 +736,8 @@ export interface SessionDetailDto {
   // identity-matched session owner only — roles grant nothing) — the client
   // never re-derives it.
   visibility?: SessionVisibility | null
+  /** Set on a `schedule` session only. */
+  scheduleAudience?: ScheduleAudience
   visibilityState?: 'pending' | 'applied' | null
   canChangeVisibility?: boolean | null
   /** Server-computed continuation gate (webchat-cross-integration-continuation.md
@@ -2444,7 +2459,8 @@ export function sessionFromDto(d: SessionDto): Session {
     ...(d.triggeredByUserId ? { triggeredByUserId: d.triggeredByUserId } : {}),
     ...(d.hookKind ? { hookKind: d.hookKind } : {}),
     // Absent on legacy/pre-feature rows — the views treat undefined as 'org'.
-    ...(d.visibility != null ? { visibility: d.visibility } : {}),
+    ...(d.visibility != null ? { visibility: shownSessionVisibility(d.visibility, d.scheduleAudience) } : {}),
+    ...(d.scheduleAudience ? { scheduleAudience: d.scheduleAudience } : {}),
     ...(d.unread ? { unread: true as const } : {}),
     duration: PLACEHOLDER,
     tokens: fmtCountCompact(usage?.totalTokens),
@@ -2510,6 +2526,7 @@ export function sessionFromDetailDto(d: SessionDetailDto): Session {
     ...(d.triggeredByUserId ? { triggeredByUserId: d.triggeredByUserId } : {}),
     threadUrl: d.threadUrl,
     ...(d.visibility != null ? { visibility: d.visibility } : {}),
+    ...(d.scheduleAudience ? { scheduleAudience: d.scheduleAudience } : {}),
     runtime: d.runtime,
     model: d.model,
     effort: d.effort,
