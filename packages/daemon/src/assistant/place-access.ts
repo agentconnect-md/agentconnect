@@ -74,6 +74,8 @@ export interface ReadLookups {
   consoleOwned?(asker: ReadAsker, sessionIds: readonly string[]): Promise<ConsoleVerdict>
   /** The member id the console user behind the asker linked in that bot's workspace, null for none; rejects when the Control Plane cannot say. */
   linked(integrationId: string, asker: ReadAsker): Promise<string | null>
+  /** Whether the console user behind the asker owns the agent's organization, asked afresh at each read; rejects when the Control Plane cannot say. */
+  owner?(asker: ReadAsker): Promise<boolean>
 }
 
 /** Lookups that confirm nothing, for a host that wires none. */
@@ -105,8 +107,9 @@ export function sourceClass(source: SourcePlace): SourceClass {
   }
 }
 
-/** A source whose content reaches only some people: a private channel, a group DM, a DM or a webchat conversation. */
+/** A source whose content reaches only some people: a private channel, a group DM, a DM, a webchat or an archived conversation. */
 export function isPrivateSource(source: SourcePlace): boolean {
+  if (source.archived === true) return true
   const kind = sourceClass(source)
   return kind === 'members' || kind === 'direct' || kind === 'webchat'
 }
@@ -129,12 +132,12 @@ async function sameBotMayRead(
   return membersAuthoritative(source.platform) && (await lookups.member(bot, source.channel, userId))
 }
 
-/** Which archived conversations a person reaches: none yet, since the owner rule ships later and a member needs the id mapping (wecom-conversation-archive.md §4, §8). */
+/** Which archived conversations a person reaches: all of them for an organization owner, none for anyone else until the member id mapping exists (wecom-conversation-archive.md §4). */
 export async function archivedScope(
-  _asker: ReadAsker,
-  _lookups: ReadLookups
+  asker: ReadAsker,
+  lookups: ReadLookups
 ): Promise<ArchivedConversationScope | undefined> {
-  return undefined
+  return (await lookups.owner?.(asker)) === true ? 'all' : undefined
 }
 
 /** May this person read the source on bot `bot`? On their own bot, or as the chat account they linked in its workspace, as the platform says; else only as the console would show it. */

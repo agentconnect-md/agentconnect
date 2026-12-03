@@ -1494,7 +1494,16 @@ readable.
   full member, a channel it confirms public is readable;
 - a private channel or group DM, for its current members, by the platform's own member list, looked
   up when the read happens and trusted for at most a minute;
-- the asker's own 1:1 DM with the agent. Another person's DM never.
+- the asker's own 1:1 DM with the agent. Another person's DM never, except in an archived
+  conversation.
+
+**An archived conversation** (a WeCom integration's conversation archive) is a private one: its
+members read it, and so does an owner of the organization, because the archive is the
+organization's own export. That is the one exception to "Another person's DM never". The owner's
+role is checked when the read happens, as the person asking, so a scheduled run reads every archived
+conversation only while the person who last edited the schedule is an owner. Until the product can
+match a chat member to an archived conversation's participants, only owners read archived
+conversations.
 
 **On another platform or another of the agent's bots**, and for a webchat or console user, a person
 the product can identify is judged on the target platform by the chat account they linked there,
@@ -1534,8 +1543,9 @@ view, and nothing per member; Telegram, which has no history reads, a group with
 A refused read answers "I can't share that here." and never says whether the conversation exists.
 Someone who linked no console account is also told that reading a conversation on another platform
 or bot needs their account linked under Sign-in methods in their console Profile. Content from a
-private channel, a group DM, a DM or a webchat conversation comes with a note naming it, and the
-agent says where it came from in one short clause when it uses it; the note never blocks anything.
+private channel, a group DM, a DM, a webchat or an archived conversation comes with a note naming
+it, and the agent says where it came from in one short clause when it uses it; the note never blocks
+anything.
 `recall` lists the public conversations the person may read. In their own DM or webchat
 conversation, with no one else asking, it also lists their other DMs with the agent, on any platform
 and bot, and their webchat conversations: a DM as `DM with <their name> on <platform>`, a webchat

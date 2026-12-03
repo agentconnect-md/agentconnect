@@ -2829,7 +2829,8 @@ export class Daemon {
     gatewayFor: (integrationId) => this.gatewayForIntegration(integrationId),
     readAccess: (agentId, asker, sessionIds, ownerOnly) => this.readAccess(agentId, asker, sessionIds, ownerOnly),
     readAccessOwned: (agentId, asker, sessionIds) => this.readAccessOwned(agentId, asker, sessionIds),
-    linkedMember: (agentId, integrationId, asker) => this.linkedAccount(agentId, integrationId, asker)
+    linkedMember: (agentId, integrationId, asker) => this.linkedAccount(agentId, integrationId, asker),
+    orgOwner: (agentId, asker) => this.askerOwnsOrg(agentId, asker)
   })
   /** Who opened each sub-session, by its session key: a sub-session reads as the person whose turn started it (§5.5). */
   private readonly subsessionOpeners = new Map<string, TurnAskers>()
@@ -15163,6 +15164,17 @@ export class Daemon {
     // One that advertises the feature but answers without the field cannot be trusted, so the read or write is refused.
     if (res.linkedMemberId === undefined) throw new Error('linked identity unavailable')
     return res.linkedMemberId
+  }
+
+  /** Whether the console user behind the asker owns the agent's organization, as the Control Plane answers now; an older one never says so. */
+  private async askerOwnsOrg(agentId: string, asker: ReadAsker): Promise<boolean> {
+    const cp = this.cpClient
+    if (cp?.supportsServerFeature?.(READ_ACCESS_V1_FEATURE) !== true) throw new Error('read access unavailable')
+    const res = await cp.readAccess(
+      { agentId, asker: readAccessAsker(asker), sessionIds: [] },
+      this.cpAgents?.orgForAgent(agentId) ?? this.cpCollab.orgForAgent(agentId)
+    )
+    return res.asker === 'linked' && res.orgOwner === true
   }
 
   /** A snapshot row for the read rule: its privacy only from a complete listing, or when it says private. */

@@ -19,6 +19,8 @@ function deps(
   over: {
     links?: Record<string, LinkedChatIdentity[]>
     members?: string[]
+    /** Members whose role is owner, read afresh on every answer. */
+    owners?: Set<string>
     identityAbsent?: boolean
     /** The identity provider can look a link up from the chat side (Slack here; Feishu/Lark keeps its id in the profile). */
     reverse?: boolean
@@ -34,6 +36,8 @@ function deps(
     'user-q': [{ platform: 'slack', tenant: 'T0OTHER', memberId: 'U_P' }]
   }
   const members = over.members ?? ['user-p', 'user-q', 'user-r']
+  const owners = over.owners ?? new Set<string>()
+  const roleOf = (userId: string) => (owners.has(userId) ? 'owner' : 'collaborator')
   const subjectsLinkedTo = vi.fn(async (who: LinkedChatIdentity) =>
     who.platform === 'slack'
       ? Object.entries(links)
@@ -61,12 +65,16 @@ function deps(
           }) as Record<string, Partial<BotRecord>>
         )[String(botId)] as BotRecord
     },
-    org: { roleOf: async (_org, userId) => (members.includes(userId) ? 'viewer' : null) },
+    org: {
+      roleOf: async (_org, userId) => (!members.includes(userId) ? null : owners.has(userId) ? 'owner' : 'viewer')
+    },
     users: {
-      listMembers: async () => members.map((userId) => ({ userId, role: 'collaborator' }) as OrgMemberRecord),
+      listMembers: async () => members.map((userId) => ({ userId, role: roleOf(userId) }) as OrgMemberRecord),
       getOidcSubject: async (userId) => `sub:${userId}`,
       memberByOidcSubject: async (_org, sub) =>
-        members.includes(sub.slice(4)) ? ({ userId: sub.slice(4), role: 'collaborator' } as OrgMemberRecord) : null
+        members.includes(sub.slice(4))
+          ? ({ userId: sub.slice(4), role: roleOf(sub.slice(4)) } as OrgMemberRecord)
+          : null
     },
     platforms: PLATFORMS,
     ...(over.identityAbsent
@@ -114,7 +122,8 @@ describe('resolveReadAccess', () => {
     expect(await resolveReadAccess(ask({ consoleUserId: 'user-r' }), d, ORG)).toEqual({
       asker: 'linked',
       visibleSessionIds: ['visible-1'],
-      consoleUserId: 'user-r'
+      consoleUserId: 'user-r',
+      orgOwner: false
     })
     expect(sessionsVisible).toHaveBeenCalledWith(
       { orgId: ORG, userId: 'user-r', role: 'viewer' },
@@ -141,15 +150,35 @@ describe('resolveReadAccess', () => {
     expect(await resolveReadAccess(ask({ integrationId: SLACK, memberId: 'U_P' }), d, ORG)).toEqual({
       asker: 'linked',
       visibleSessionIds: ['visible-1'],
-      consoleUserId: 'user-p'
+      consoleUserId: 'user-p',
+      orgOwner: false
     })
     expect(sessionsVisible.mock.calls[0]![0]).toEqual({ orgId: ORG, userId: 'user-p', role: 'collaborator' })
     // An empty session list only asks who the asker is, which keys their memory layer.
     expect(await resolveReadAccess(ask({ integrationId: SLACK, memberId: 'U_P' }, []), d, ORG)).toEqual({
       asker: 'linked',
       visibleSessionIds: [],
-      consoleUserId: 'user-p'
+      consoleUserId: 'user-p',
+      orgOwner: false
     })
+  })
+
+  it("says whether the console user is an owner of the agent's organization, as of each answer", async () => {
+    const owners = new Set(['user-p'])
+    const { deps: d } = deps({ owners })
+    // A console user, and a chat member resolved to one, alike (wecom-conversation-archive.md §4).
+    expect(await resolveReadAccess(ask({ consoleUserId: 'user-p' }, []), d, ORG)).toMatchObject({ orgOwner: true })
+    expect(await resolveReadAccess(ask({ integrationId: SLACK, memberId: 'U_P' }, []), d, ORG)).toMatchObject({
+      consoleUserId: 'user-p',
+      orgOwner: true
+    })
+    expect(await resolveReadAccess(ask({ consoleUserId: 'user-r' }, []), d, ORG)).toMatchObject({ orgOwner: false })
+    // Demoted between two answers, the next one says so.
+    owners.delete('user-p')
+    expect(await resolveReadAccess(ask({ consoleUserId: 'user-p' }, []), d, ORG)).toMatchObject({ orgOwner: false })
+    // Nobody the console can identify is anyone's owner.
+    const unlinked = await resolveReadAccess(ask({ integrationId: SLACK, memberId: 'U_NOBODY' }, []), d, ORG)
+    expect(unlinked).not.toHaveProperty('orgOwner')
   })
 
   it('tells an unlinked chat member from one on a platform that cannot match members', async () => {
@@ -208,6 +237,7 @@ describe('resolveReadAccess', () => {
       asker: 'linked',
       visibleSessionIds: [],
       consoleUserId: 'user-p',
+      orgOwner: false,
       linkedMemberId: 'U_P'
     })
     // Feishu/Lark matches its union_id under the bot's region.
@@ -243,6 +273,7 @@ describe('resolveReadAccess', () => {
       asker: 'linked',
       visibleSessionIds: [],
       consoleUserId: 'user-p',
+      orgOwner: false,
       linkedMemberId: 'on_p'
     })
     // An unlinked chat member, and one on a platform that cannot be matched, have none.
