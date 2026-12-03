@@ -3565,6 +3565,47 @@ describe('Daemon idle sweep — background-task lease', () => {
       await daemon.stop()
     })
 
+    it('judges each cycle of one running span at its result: silent ones are cut, spoken ones kept apart', async () => {
+      const clock = new FakeClock()
+      const { daemon, conn } = await bootWithTurn(clock, { agentIdleTimeoutMs: 10_000_000, idleSweepMs: 10_000_000 })
+      await (daemon as any).store.setOutputModeOverride(KEY, 'low')
+      const result = { type: 'result', subtype: 'success', origin: { kind: 'task-notification' } }
+      await (daemon as any).onSdkLifecycle('bot-a', 'acp-1', evt('session_state_changed', { state: 'running' }))
+      // Several hand-backs drained back to back, with no idle edge between them.
+      for (const cycle of [
+        ['AC_NO_RESPONSE'],
+        ['AC_NO', '_RESPONSE'],
+        ['Not mine to answer.\nAC_NO_RESPONSE'],
+        ['The reviewer said yes, ', 'so the job runs.'],
+        ['AC_NO_RESPONSE'],
+        ['Second report.']
+      ]) {
+        for (const text of cycle) await (daemon as any).onAcpUpdate('bot-a', 'acp-1', chunk(text))
+        await (daemon as any).onSdkLifecycle('bot-a', 'acp-1', result)
+      }
+      await (daemon as any).onSdkLifecycle('bot-a', 'acp-1', evt('session_state_changed', { state: 'idle' }))
+      await vi.waitFor(() => expect(conn.postMessage).toHaveBeenCalledTimes(1), WAIT)
+      expect((conn.postMessage as any).mock.calls[0][1]).toBe(
+        'The reviewer said yes, so the job runs.\n\nSecond report.'
+      )
+      await daemon.stop()
+    })
+
+    it('posts nothing for a span whose every cycle was silent', async () => {
+      const clock = new FakeClock()
+      const { daemon, conn } = await bootWithTurn(clock, { agentIdleTimeoutMs: 10_000_000, idleSweepMs: 10_000_000 })
+      await (daemon as any).store.setOutputModeOverride(KEY, 'low')
+      await (daemon as any).onSdkLifecycle('bot-a', 'acp-1', evt('session_state_changed', { state: 'running' }))
+      for (let i = 0; i < 3; i++) {
+        await (daemon as any).onAcpUpdate('bot-a', 'acp-1', chunk('AC_NO_RESPONSE'))
+        await (daemon as any).onSdkLifecycle('bot-a', 'acp-1', { type: 'result', subtype: 'success' })
+      }
+      await (daemon as any).onSdkLifecycle('bot-a', 'acp-1', evt('session_state_changed', { state: 'idle' }))
+      await new Promise((r) => setImmediate(r))
+      expect(conn.postMessage).not.toHaveBeenCalled()
+      await daemon.stop()
+    })
+
     it('drops a straggler chunk that arrives outside a running cycle', async () => {
       const clock = new FakeClock()
       const { daemon, conn } = await bootWithTurn(clock, { agentIdleTimeoutMs: 10_000_000, idleSweepMs: 10_000_000 })
