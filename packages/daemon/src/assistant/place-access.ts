@@ -249,7 +249,8 @@ export async function checkPlaceRead(
   ownBot: boolean,
   recorder: PlaceReadMetrics = placeReadMetrics
 ): Promise<PlaceRefusal | undefined> {
-  if (samePlace(current, source)) return undefined
+  // An archived conversation is never a place, so not even a session keyed on its id reads it without the archive rule.
+  if (samePlace(current, source) && source.archived !== true) return undefined
   const refusal = await readRefusal(source, askers, mayRead, ownBot)
   if (refusal) recorder.refused(tool, refusal)
   return refusal

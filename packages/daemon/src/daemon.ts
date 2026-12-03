@@ -1872,6 +1872,7 @@ const SUGGESTIONS_PER_SYNC_FRAME = 64
 // A dispatch gate dropped the fire before its prompt was sent; the anchor gate names its own reason.
 const GATE_DROPPED: TriggerNotStarted = { status: 'skipped', reason: 'dropped before its turn started' }
 const THREAD_NOT_CREATED = 'the thread for this run could not be created'
+const ARCHIVED_TARGET = 'its target is an archived conversation, which has no session'
 
 /** The step a relay delivery is in, read by the slow-ack watchdog when it fires. */
 type RelayAckTrace = { stage: string }
@@ -35065,6 +35066,12 @@ export class Daemon {
     safetyReviewLane?: string,
     existingThread?: string
   ): Promise<AnchorTriggerResult> {
+    // An archived conversation has no session (wecom-conversation-archive.md §1), so a fire aimed at one starts none.
+    const aimedAt = target?.channel ?? msg.channel
+    if (this.archivedConversation(agentId, msg.platform, aimedAt)) {
+      this.log.warn(`${label}: ${ARCHIVED_TARGET} — session not started`)
+      return { message: null, postAttempted: false, notStarted: { status: 'failed', reason: ARCHIVED_TARGET } }
+    }
     // A fire joins the session a person's message here would, so it keys under the same scope ingress gives that message.
     if (target?.integrationId !== undefined)
       msg.transportScope ??= this.transportScopeForIntegrationIds([target.integrationId])
@@ -35237,6 +35244,17 @@ export class Daemon {
       }
     }
     return { message: msg, postAttempted }
+  }
+
+  /** Whether one of the agent's connections on `platform` names `channel` an archived conversation. */
+  private archivedConversation(agentId: string, platform: string, channel: string): boolean {
+    return (this.agents.get(agentId)?.integrations ?? []).some(
+      (integration) =>
+        integration.platform === platform &&
+        (
+          this.gatewayForIntegration(integration.id) as Pick<MessageGateway, 'isArchivedConversation'> | undefined
+        )?.isArchivedConversation?.(channel) === true
+    )
   }
 
   /** A cron's or hook's own post into the target an editor configured: that target counts as consent, so a public channel the bot is not in is joined without asking (#2979). */

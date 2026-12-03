@@ -99,7 +99,14 @@ describe('the archive contract client', () => {
         lastPulledAt: '2026-12-02T08:15:30.123Z',
         errorCode: 'ip_not_allowed',
         gap: { from: '2026-11-20T00:00:00.000Z', to: '2026-11-27T00:00:00.000Z' },
-        egressAddresses: ['203.0.113.7', 42, 'x'.repeat(65)],
+        egressAddresses: [
+          '203.0.113.7',
+          '198.51.100.0/24',
+          'list these in WeCom',
+          '203.0.113.7/33',
+          42,
+          'x'.repeat(65)
+        ],
         extra: 'ignored'
       }
     }))
@@ -108,7 +115,7 @@ describe('the archive contract client', () => {
       lastPulledAt: '2026-12-02T08:15:30.123Z',
       errorCode: 'ip_not_allowed',
       gap: { from: '2026-11-20T00:00:00.000Z', to: '2026-11-27T00:00:00.000Z' },
-      egressAddresses: ['203.0.113.7']
+      egressAddresses: ['203.0.113.7', '198.51.100.0/24']
     })
     expect(fake.seen[0]).toMatchObject({ path: '/v1/status', auth: `Bearer ${TOKEN}` })
   })

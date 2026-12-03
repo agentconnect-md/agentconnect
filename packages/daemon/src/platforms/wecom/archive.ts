@@ -166,11 +166,18 @@ function historyMessage(row: z.infer<typeof MessagesBody>['messages'][number]): 
   }
 }
 
+/** An IP address, or one with a CIDR prefix: the only shape an egress entry may take. */
+function isEgressAddress(value: unknown): value is string {
+  if (typeof value !== 'string' || value.length > 64) return false
+  const [address, prefix, extra] = value.split('/')
+  const family = isIP(address ?? '')
+  if (family === 0 || extra !== undefined) return false
+  return prefix === undefined || (/^\d{1,3}$/.test(prefix) && Number(prefix) <= (family === 4 ? 32 : 128))
+}
+
 function serverStatus(body: z.infer<typeof StatusBody>): ArchiveServerStatus {
   const code = body.errorCode && /^[a-z0-9_]{1,64}$/.test(body.errorCode) ? body.errorCode : undefined
-  const egress = body.egressAddresses.filter(
-    (a): a is string => typeof a === 'string' && a.length > 0 && a.length <= 64
-  )
+  const egress = body.egressAddresses.filter(isEgressAddress)
   return {
     state: body.state,
     lastPulledAt: body.lastPulledAt === null ? null : iso(body.lastPulledAt),

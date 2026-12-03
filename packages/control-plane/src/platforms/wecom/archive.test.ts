@@ -1,6 +1,7 @@
 // The archive server address as an owner types it, and the status the console reads back (wecom-conversation-archive.md §3).
 import { describe, expect, it } from 'vitest'
-import { ARCHIVE_STATUS_KEY, archiveStatusView, normalizeArchiveServerUrl } from './archive.js'
+import { ARCHIVE_STATUS_KEY } from '../../orchestrator/archiveStatus.js'
+import { archiveStatusView, normalizeArchiveServerUrl } from './archive.js'
 
 describe('normalizeArchiveServerUrl', () => {
   it('keeps a subpath without trailing slashes and allows a private address for the daemon to judge', () => {

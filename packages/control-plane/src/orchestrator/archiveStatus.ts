@@ -1,8 +1,10 @@
 // `integration/archive-status`: record an archive server's status, as the serving daemon asked it, on the bot whose archive it is (wecom-conversation-archive.md §3).
 import type { IntegrationArchiveStatus } from '@agentconnect.md/protocol'
 import type { BotRecord, BotRepo, BotSecretStore } from '../persistence/ports.js'
-import { ARCHIVE_STATUS_KEY } from '../platforms/wecom/archive.js'
 import type { ArchiveStatusRecorder } from '../ws/deps.js'
+
+/** The `platformConfig` entry the last status report lands in; an object, so it never reads as public metadata. */
+export const ARCHIVE_STATUS_KEY = 'archiveStatus'
 
 export interface ArchiveStatusRecorderDeps {
   bots: Pick<BotRepo, 'setPlatformConfigEntry'>

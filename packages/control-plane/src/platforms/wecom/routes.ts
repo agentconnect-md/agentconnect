@@ -11,7 +11,8 @@ import { toBotDto } from '../../http/routes/bots.js'
 import { pushBotConfig } from '../../http/bot-config-push.js'
 import { BotId } from '../../domain/ids.js'
 import type { BotRecord } from '../../persistence/ports.js'
-import { ARCHIVE_STATUS_KEY, archiveStatusView, normalizeArchiveServerUrl } from './archive.js'
+import { ARCHIVE_STATUS_KEY } from '../../orchestrator/archiveStatus.js'
+import { archiveStatusView, normalizeArchiveServerUrl } from './archive.js'
 import { WeComCreateCredentials } from './provider.js'
 
 const ReplaceWeComSecretBody = WeComCreateCredentials.pick({ secret: true })
