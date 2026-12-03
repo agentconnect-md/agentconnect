@@ -97,7 +97,7 @@ async function classificationInput(
   }
 }
 
-/** The schedule a root run's `cron:<id>` trigger names, when it is one of the reporting agent's in this organization; undefined for any other session, null when it names none (§4.6). */
+/** The schedule a root run's `cron:<id>` trigger names, when it is one of the reporting agent's in this organization; null when a run of ours names none, undefined otherwise (§4.6). */
 async function scheduleOfRun(
   p: EventSession,
   orgId: OrgId,
@@ -106,10 +106,12 @@ async function scheduleOfRun(
 ): Promise<string | null | undefined> {
   const cronId = p.parentSessionId ? null : scheduleIdOfTrigger(p.triggeredBy)
   if (cronId === null) return undefined
-  if (!UUID_RE.test(cronId)) return null
+  // A schedule the daemon owns has no row here and no audience to read, so its run stays `org`; only one of ours fails closed.
+  const missing = p.controlPlaneSchedule ? null : undefined
+  if (!UUID_RE.test(cronId)) return missing
   try {
     const cron = await deps.cron.get(orgId, CronId(cronId))
-    return cron?.agentId === agentId ? cron.id : null
+    return cron?.agentId === agentId ? cron.id : missing
   } catch (err) {
     // An unread schedule leaves the run to organization owners, never to the organization.
     deps.log.warn?.({ err, orgId, sessionId: p.sessionId }, 'event/session: reading the schedule of a run failed')

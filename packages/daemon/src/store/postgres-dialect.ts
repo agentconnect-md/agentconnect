@@ -49,6 +49,7 @@ export const canonicalColumns = [
   'completedAt',
   'connectionId',
   'connectionRevision',
+  'controlPlaneSchedule',
   'conversationId',
   'conversationKind',
   'cpPrivate',

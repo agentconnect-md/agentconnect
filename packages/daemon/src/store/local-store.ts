@@ -697,12 +697,14 @@ export interface SessionClassification {
   externalOrigin?: ExternalSessionOrigin
   sourceBindingKind?: 'local' | 'external'
   directDestination?: boolean
+  /** A run of a schedule the Control Plane owns (session-visibility.md §4.6). */
+  controlPlaneSchedule?: boolean
 }
 
 const CLASSIFICATION_SELECT = `SELECT conversationKind, tenantScope, launchCorrelationId,
                 externalProvider, externalRealmKey, externalResourceKind,
                 externalResourceKey, externalIntegrationId, externalOriginJson,
-                sourceBindingKind, directDestination`
+                sourceBindingKind, directDestination, controlPlaneSchedule`
 
 export function sessionKey(
   platform: string,
@@ -1434,7 +1436,7 @@ export const SOURCE_CACHE_SCHEMA = `
       );
 `
 
-export const SCHEMA_VERSION = 88
+export const SCHEMA_VERSION = 89
 
 /**
  * Ordered in-place upgrades for a store created by an EARLIER daemon.
@@ -2258,7 +2260,9 @@ const SCHEMA_MIGRATIONS: ((db: StoreTx, store: { shared: boolean; postgres: bool
     await addColumn(db, store.postgres, 'assistant_subsession', 'postAttempts', 'INTEGER NOT NULL DEFAULT 0')
     await addColumn(db, store.postgres, 'assistant_subsession', 'postClaimedAt', 'INTEGER')
     await migrateReminders(db, store.postgres)
-  }
+  },
+  // v89 marks a run of a schedule the Control Plane owns, which it classifies by that schedule (session-visibility.md §4.6).
+  async (db, store) => await addColumn(db, store.postgres, 'sessions', 'controlPlaneSchedule', 'INTEGER')
 ]
 
 /** Pending reminders of the table that held them become follow-up rows of the session that set each, and the table goes. */
@@ -3236,7 +3240,7 @@ export class LocalStore {
         originSessionId TEXT, lastTurnOutcome TEXT, needsParentReply INTEGER,
         externalProvider TEXT, externalRealmKey TEXT, externalResourceKind TEXT,
         externalResourceKey TEXT, externalIntegrationId TEXT, externalOriginJson TEXT,
-        sourceBindingKind TEXT, directDestination INTEGER,
+        sourceBindingKind TEXT, directDestination INTEGER, controlPlaneSchedule INTEGER,
         -- session-visibility.md §4.1: persisted so EVERY event/session re-emit
         -- carries them, not just the one dispatch that knew the message.
         conversationKind TEXT, tenantScope TEXT, launchCorrelationId TEXT,
@@ -5522,6 +5526,7 @@ export class LocalStore {
       externalOrigin?: ExternalSessionOrigin
       sourceBindingKind?: 'local' | 'external'
       directDestination?: boolean
+      controlPlaneSchedule?: boolean
     }
   ): Promise<void> {
     await this.db
@@ -5538,7 +5543,8 @@ export class LocalStore {
            externalIntegrationId = COALESCE(?, externalIntegrationId),
            externalOriginJson = COALESCE(externalOriginJson, ?),
            sourceBindingKind = COALESCE(sourceBindingKind, ?),
-           directDestination = COALESCE(directDestination, ?)
+           directDestination = COALESCE(directDestination, ?),
+           controlPlaneSchedule = COALESCE(controlPlaneSchedule, ?)
          WHERE key = ?`
       )
       .run(
@@ -5553,6 +5559,7 @@ export class LocalStore {
         c.externalOrigin ? JSON.stringify(c.externalOrigin) : null,
         c.sourceBindingKind ?? null,
         c.directDestination === undefined ? null : c.directDestination ? 1 : 0,
+        c.controlPlaneSchedule ? 1 : null,
         key
       )
   }
@@ -5584,6 +5591,7 @@ export class LocalStore {
           externalOriginJson: string | null
           sourceBindingKind: 'local' | 'external' | null
           directDestination: number | null
+          controlPlaneSchedule: number | null
         }
       | undefined
     if (!row) return undefined
@@ -5600,7 +5608,8 @@ export class LocalStore {
         ? { externalOrigin: JSON.parse(row.externalOriginJson) as ExternalSessionOrigin }
         : {}),
       ...(row.sourceBindingKind ? { sourceBindingKind: row.sourceBindingKind } : {}),
-      ...(row.directDestination ? { directDestination: true } : {})
+      ...(row.directDestination ? { directDestination: true } : {}),
+      ...(row.controlPlaneSchedule ? { controlPlaneSchedule: true } : {})
     }
   }
 

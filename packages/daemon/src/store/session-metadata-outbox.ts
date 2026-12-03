@@ -154,6 +154,8 @@ export class SessionMetadataOutbox {
     // §4.2: this row's coordinates are its own conversation, so `parentSessionId` below is
     // lineage and the CP classifies the row instead of inheriting the parent's audience.
     if (classification?.directDestination) event.directDestination = true
+    // A run of a schedule the Control Plane owns, which it fails closed on when that schedule is gone (session-visibility.md §4.6).
+    if (classification?.controlPlaneSchedule) event.controlPlaneSchedule = true
     // Only a direct trusted ingress reports a credential locator. A2A children
     // persist the same source tuple for the local gate but let the CP inherit
     // the already-validated parent scope instead of presenting the parent's bot

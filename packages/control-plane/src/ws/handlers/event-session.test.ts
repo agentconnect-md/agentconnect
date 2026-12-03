@@ -445,13 +445,22 @@ describe('handleEventSession', () => {
       )
     })
 
-    it('leaves a run whose trigger names no schedule of the agent to organization owners, never the organization', async () => {
+    it('leaves a run of ours whose trigger names no schedule of the agent to organization owners, never the organization', async () => {
       for (const cron of [null, { id: CRON_ID, orgId: ORG_ID, agentId: 'another-agent' }]) {
-        const { recordMilestone } = await run({ cron })
+        const { recordMilestone } = await run({ cron, payload: { controlPlaneSchedule: true } })
         expect(recordMilestone).toHaveBeenCalledWith(
           expect.objectContaining({
             classification: { visibility: 'schedule', ownerIdentity: null, source: 'default', cronId: null }
           })
+        )
+      }
+    })
+
+    it('keeps a hand-authored schedule’s run org, since there is no schedule here to read an audience from', async () => {
+      for (const triggeredBy of [`cron:${CRON_ID}`, 'cron:nightly-digest']) {
+        const { recordMilestone } = await run({ payload: { triggeredBy, channel: triggeredBy } })
+        expect(recordMilestone).toHaveBeenCalledWith(
+          expect.objectContaining({ classification: { visibility: 'org', ownerIdentity: null, source: 'default' } })
         )
       }
     })

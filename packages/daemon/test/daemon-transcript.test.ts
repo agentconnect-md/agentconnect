@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto'
 import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { MAX_AGENT_CALL_HOPS } from '@agentconnect.md/protocol'
+import { MAX_AGENT_CALL_HOPS, SCHEDULE_AUDIENCE_V1_FEATURE } from '@agentconnect.md/protocol'
 import { Daemon } from '../src/daemon.js'
 import { sessionKey, transcriptChannelKey, type TranscriptEntry } from '../src/store/local-store.js'
 import { stableTurnId } from '../src/messages/normalized.js'
@@ -284,30 +284,62 @@ describe('Daemon transcript records the agent reply', () => {
     await daemon.stop()
   })
 
-  // session-visibility.md §4.6: only the CP can tell a schedule's setting, so its run starts excluded.
-  it("keeps a schedule's run out of the shared layer until the CP confirms it is open", async () => {
-    const { factory } = replyingHost('here is my answer')
-    const daemon = new Daemon({
-      slackAppFactory: fakeSlackAppFactory(),
-      root: scaffold('medium'),
-      hostFactory: factory
-    })
-    await daemon.start()
-    makeRoutable(daemon)
-    ;(daemon as any).memory.recordTurnForBinding = vi.fn(async () => {})
-
-    const run = {
+  // session-visibility.md §4.6: only the CP can tell its schedule's setting, so such a run waits for it — and only a CP that will answer.
+  describe("a schedule's run", () => {
+    const run = (cpOwned: boolean) => ({
       ...channelMsg('100', 'consolidate'),
       source: 'cron' as const,
-      sender: { id: 'cron:c-1', isBot: false }
+      sender: { id: 'cron:c-1', isBot: false },
+      ...(cpOwned ? { cronRun: { cronId: 'c-1', firedAt: '2026-12-02T09:00:00.000Z' } } : {})
+    })
+    const start = async (cpFeatures: readonly string[] | null) => {
+      const { factory } = replyingHost('here is my answer')
+      const daemon = new Daemon({
+        slackAppFactory: fakeSlackAppFactory(),
+        root: scaffold('medium'),
+        hostFactory: factory
+      })
+      await daemon.start()
+      makeRoutable(daemon)
+      ;(daemon as any).memory.recordTurnForBinding = vi.fn(async () => {})
+      if (cpFeatures) {
+        const answers: Record<string | symbol, unknown> = {
+          supportsServerFeature: (feature: string) => cpFeatures.includes(feature)
+        }
+        ;(daemon as any).cpClient = new Proxy(answers, {
+          get: (target, name) => (name in target ? target[name] : () => undefined)
+        })
+      }
+      return daemon
     }
-    await (daemon as any).dispatch('bot-a', run, 'int-a')
 
-    const key = await gateKeyOf(daemon)
-    expect(await (daemon as any).store.isCaptureExcluded('bot-a', key)).toBe(true)
-    expect(await (daemon as any).store.applyCpCaptureGate('bot-a', key, false, 0)).toBe('applied')
-    expect(await (daemon as any).store.isCaptureExcluded('bot-a', key)).toBe(false)
-    await daemon.stop()
+    it('of a CP schedule stays out of the shared layer until a CP that confirms it opens the gate', async () => {
+      const daemon = await start([SCHEDULE_AUDIENCE_V1_FEATURE])
+      await (daemon as any).dispatch('bot-a', run(true), 'int-a')
+      const key = await gateKeyOf(daemon)
+      expect(await (daemon as any).store.isCaptureExcluded('bot-a', key)).toBe(true)
+      expect(await (daemon as any).store.getSessionClassificationByKey(key)).toMatchObject({
+        controlPlaneSchedule: true
+      })
+      expect(await (daemon as any).store.applyCpCaptureGate('bot-a', key, false, 0)).toBe('applied')
+      expect(await (daemon as any).store.isCaptureExcluded('bot-a', key)).toBe(false)
+      await daemon.stop()
+    })
+
+    it('keeps capturing for a hand-authored schedule, with no CP, and against a CP that would never confirm it', async () => {
+      const cases: Array<[boolean, readonly string[] | null]> = [
+        [false, [SCHEDULE_AUDIENCE_V1_FEATURE]],
+        [true, null],
+        [true, []]
+      ]
+      for (const [cpOwned, features] of cases) {
+        const daemon = await start(features)
+        await (daemon as any).dispatch('bot-a', run(cpOwned), 'int-a')
+        const key = await gateKeyOf(daemon)
+        expect(await (daemon as any).store.isCaptureExcluded('bot-a', key)).toBe(false)
+        await daemon.stop()
+      }
+    })
   })
 
   it('rejects a Slack audience change on a session created from another source', async () => {

@@ -2531,9 +2531,10 @@ Platform direct messages, Playground and webchat conversations, and sessions lau
 through the Web API default to **private**: only their owner can see them — deliberately no
 role exception, org owners included. Channel sessions, group direct messages, and
 automation-originated sessions (hook, dream, agent-to-agent) default to **org**,
-visible to every organization member. A schedule's run takes its schedule's audience
-(below), unless it is delivered into a conversation that carries an audience of its own,
-such as a Slack channel, whose audience it keeps. A session's initiator is recorded regardless of
+visible to every organization member, and so does the run of a schedule hand-authored in
+an agent's own configuration, which the console never sees. A run of a console schedule
+takes its schedule's audience (below), unless it is delivered into a conversation that
+carries an audience of its own, such as a Slack channel, whose audience it keeps. A session's initiator is recorded regardless of
 tier, and re-classification belongs to that recorded initiator alone: the person who
 started a channel conversation may later pull it private, and only a private session's
 owner may publish it back. Roles grant no re-classification rights — an org owner cannot
@@ -2545,9 +2546,8 @@ person: a session someone outside the organization opens by mail goes there by d
 opened sees it, organization owners included and the viewer role never, so the audience
 grows and shrinks with the agent's editors. No one re-classifies such a session.
 
-A fourth audience, **people who can see this schedule**, belongs to a schedule: a
-schedule's run that is not delivered into a conversation carrying an audience of its own
-goes there. Whoever can see the schedule when the session is opened sees it, the viewer role
+A fourth audience, **people who can see this schedule**, belongs to a console schedule: its
+run that is not delivered into a conversation carrying an audience of its own goes there. Whoever can see the schedule when the session is opened sees it, the viewer role
 included: every member while the schedule is set to Everyone, its selected members and
 organization owners while it is set to Selected. Selecting or removing someone, or
 switching the setting, reaches the runs that already happened. A deleted schedule leaves
