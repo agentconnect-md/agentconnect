@@ -43,7 +43,7 @@ describe('staged knowledge suggestions', () => {
       true
     )
 
-    const inventory = await staging.inventory(10)
+    const inventory = await staging.inventory(['agent-a', 'agent-b'])
     expect(inventory.map((item) => [item.sourceAgentId, item.title])).toEqual([
       ['agent-a', 'Entry 0'],
       ['agent-a', 'Entry 1'],
@@ -51,6 +51,8 @@ describe('staged knowledge suggestions', () => {
       ['agent-b', 'Entry 3']
     ])
     expect(inventory[0]).toMatchObject({ source: 'agent', dreamId: 'session-1', sessionIds: ['session-1'] })
+    expect((await staging.inventory(['agent-b'])).map((item) => item.title)).toEqual(['Entry 3'])
+    expect(await staging.inventory([])).toEqual([])
 
     const read = { sourceAgentId: 'agent-a', dreamId: 'session-1', candidateId: info(1).candidateId }
     const chunk = await staging.read({ ...read, kind: 'knowledge', offset: 0, limit: 8 })
@@ -66,7 +68,7 @@ describe('staged knowledge suggestions', () => {
       true
     )
     expect(await staging.deleteForAgent('agent-a')).toBe(3)
-    expect((await staging.inventory(10)).map((item) => item.sourceAgentId)).toEqual(['agent-b'])
+    expect((await staging.inventory(['agent-a', 'agent-b'])).map((item) => item.sourceAgentId)).toEqual(['agent-b'])
   })
 
   it('serves nothing for a body that no longer matches its digest', async () => {

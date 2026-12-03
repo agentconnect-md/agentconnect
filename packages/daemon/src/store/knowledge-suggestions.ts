@@ -54,11 +54,13 @@ export class KnowledgeSuggestions {
     return changes > 0
   }
 
-  /** Every pending suggestion's metadata, oldest first, for the sync. */
-  async inventory(limit: number): Promise<AgentSuggestionInventoryItem[]> {
+  /** These agents' pending suggestions' metadata, for the sync; the per-agent cap bounds it. */
+  async inventory(agentIds: readonly string[]): Promise<AgentSuggestionInventoryItem[]> {
+    if (agentIds.length === 0) return []
     const { rows } = await this.db.query(
-      `SELECT agentId, sessionId, info FROM knowledge_suggestions ORDER BY createdAt ASC, candidateId ASC LIMIT ?`,
-      [limit]
+      `SELECT agentId, sessionId, info FROM knowledge_suggestions WHERE agentId IN (${agentIds.map(() => '?').join(', ')})
+       ORDER BY createdAt ASC, candidateId ASC`,
+      [...agentIds]
     )
     return (rows as { agentId: string; sessionId: string; info: string }[]).map((row) => ({
       ...(JSON.parse(row.info) as OrganizationSuggestionInfo),

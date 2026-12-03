@@ -758,14 +758,18 @@ describe('Dream organization suggestion review', () => {
 })
 
 describe('an agent-written knowledge suggestion (organization-knowledge.md §16.1)', () => {
-  async function agentSuggestion(operation: 'create' | 'update', target?: { id: string; revision: number }) {
+  async function agentSuggestion(
+    operation: 'create' | 'update',
+    target?: { id: string; revision: number },
+    features = [ORGANIZATION_KNOWLEDGE_FEATURE, ORGANIZATION_SUGGESTION_REVIEW_FEATURE, KNOWLEDGE_SUGGEST_FEATURE]
+  ) {
     const sourceAgentId = randomUUID()
     await seedDaemon(prisma, DAEMON, {
       capabilities: {
         platforms: [],
         runtimes: ['claude'],
         acp: true,
-        features: [ORGANIZATION_KNOWLEDGE_FEATURE, ORGANIZATION_SUGGESTION_REVIEW_FEATURE, KNOWLEDGE_SUGGEST_FEATURE]
+        features
       }
     })
     await seedAgent(prisma, sourceAgentId, { name: 'writer', daemonId: DAEMON })
@@ -844,6 +848,21 @@ describe('an agent-written knowledge suggestion (organization-knowledge.md §16.
       sourceSessionIds: ['session-outward-1'],
       reviewedByUserId: expect.any(String)
     })
+  })
+
+  it('is not reviewable through a source daemon that no longer advertises the feature', async () => {
+    const { owner, reads, pending } = await agentSuggestion('create', undefined, [
+      ORGANIZATION_KNOWLEDGE_FEATURE,
+      ORGANIZATION_SUGGESTION_REVIEW_FEATURE
+    ])
+    const listed = await owner.app.inject({ method: 'GET', url: `${ORG}/knowledge-suggestions?state=pending` })
+    expect(listed.json()).toMatchObject([{ id: pending.id, contentAvailable: false }])
+    const inspected = await owner.app.inject({
+      method: 'GET',
+      url: `${ORG}/knowledge-suggestions/${pending.id}/content`
+    })
+    expect(inspected.statusCode).toBe(503)
+    expect(reads).toEqual([])
   })
 
   it('accepts a revision of an existing entry as its next revision', async () => {

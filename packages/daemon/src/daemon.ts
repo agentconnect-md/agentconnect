@@ -1866,8 +1866,6 @@ const RUNTIME_FAILURE_RETRY_MS = 5_000
 const TASK_HOLD_CLEAR_MS = 2_000
 /** How long a coordinator's turn waits for the history of a thread it meets part-way. */
 const COORDINATOR_THREAD_READ_MS = 5_000
-/** A turn's pending knowledge suggestions one sync carries, across every agent here. */
-const MAX_SYNCED_AGENT_SUGGESTIONS = 2_048
 /** Suggestions per sync frame, which keeps each well under the frame limit. */
 const SUGGESTIONS_PER_SYNC_FRAME = 64
 // A dispatch gate dropped the fire before its prompt was sent; the anchor gate names its own reason.
@@ -11353,7 +11351,7 @@ export class Daemon {
       MAX_PENDING_KNOWLEDGE_SUGGESTIONS
     )
     if (!staged) throw new Error(SUGGEST_KNOWLEDGE_REFUSALS.cap)
-    void this.syncOrganizationSuggestions().catch((err) =>
+    void this.syncOrganizationSuggestions([ctx.agentId]).catch((err) =>
       this.log.warn(`cp: organization suggestion sync failed (${err instanceof Error ? err.name : 'unknown'})`)
     )
     return { status: 'pending_review', message: 'Suggested. It is published once an owner accepts it.' }
@@ -16788,7 +16786,8 @@ export class Daemon {
 
   /** The daemon's single dream-job engine, built on first use (the local store
    *  must exist for the boot-time crash-recovery sweep). */
-  private async syncOrganizationSuggestions(): Promise<void> {
+  /** Sync the suggestion inventory: every served agent's on reconnect, or only `agentIds`' after a suggestion or a gained duty. */
+  private async syncOrganizationSuggestions(agentIds?: readonly string[]): Promise<void> {
     const client = this.cpClient
     if (!client || !client.supportsServerFeature?.(ORGANIZATION_KNOWLEDGE_FEATURE)) return
     const runner = this.dreamRunner()
@@ -16796,11 +16795,14 @@ export class Daemon {
     const frameScoped = client.organizationScope?.() === 'frame'
     type Inventory = OrganizationSuggestionsSyncReq['suggestions']
     const byOrg = new Map<string | undefined, Inventory>()
+    // On a shared store, only the agents this member serves are its to index (k8s-daemon-pool.md).
+    const served = (agentIds ?? [...this.agents.keys()]).filter((agentId) => this.servesAgent(agentId))
+    const only = agentIds ? new Set(served) : undefined
     // A turn's suggestions ride the same sync, toward a Control Plane that indexes them (organization-knowledge.md §16.1).
     const inventory: Inventory = [
-      ...(await runner.organizationSuggestionInventory()),
+      ...(await runner.organizationSuggestionInventory()).filter((s) => !only || only.has(s.sourceAgentId)),
       ...(client.supportsServerFeature(KNOWLEDGE_SUGGEST_FEATURE)
-        ? await this.store.knowledgeSuggestions.inventory(MAX_SYNCED_AGENT_SUGGESTIONS)
+        ? await this.store.knowledgeSuggestions.inventory(served)
         : [])
     ]
     for (const suggestion of inventory) {
@@ -16811,7 +16813,7 @@ export class Daemon {
       suggestions.push(suggestion)
       byOrg.set(orgId, suggestions)
     }
-    if (byOrg.size === 0) {
+    if (byOrg.size === 0 && !agentIds) {
       const orgIds = this.cpAgents?.organizationIds() ?? []
       if (orgIds.length > 0) for (const orgId of orgIds) byOrg.set(orgId, [])
       else if (!frameScoped) byOrg.set(undefined, [])
@@ -22252,6 +22254,7 @@ export class Daemon {
       catchUpMissedSchedules: (agentIds) => this.catchUpMissedSchedules(agentIds),
       drainSessionPurges: () => this.drainSessionPurges(),
       drainCronReports: () => this.cronReportOutbox.drainReports(),
+      syncGainedSuggestions: (agentIds) => this.syncOrganizationSuggestions(agentIds),
       replayGainedSessionMetadata: (agentIds) => this.sessionMetadataOutbox.replayGainedSessionMetadata(agentIds),
       pendingInboxReplayAgents: () => this.pendingInboxReplayAgents,
       // After the registry write, not at the grant: admission is asynchronous and a grant is not held until it settles.

@@ -28,6 +28,7 @@ import { fakeSlackAppFactory } from './fakes/slack-app.js'
 
 const AGENT = '0a0a0a0a-0000-4000-8000-000000000001'
 const OTHER_AGENT = '0a0a0a0a-0000-4000-8000-000000000002'
+const UNSERVED_AGENT = '0a0a0a0a-0000-4000-8000-000000000003'
 const THREAD = appendCoordinate(1)
 const TENANT = 'T-EXAMPLE'
 const ORG = 'org-example'
@@ -124,7 +125,7 @@ const scheduled = (cronId: string, headless = false) => ({
   ...(headless ? { headless: true } : {})
 })
 /** A suggestion staged as an earlier turn left it, with no sync in flight. */
-async function staged(store: LocalStore): Promise<OrganizationSuggestionInfo> {
+async function staged(store: LocalStore, agentId = AGENT): Promise<OrganizationSuggestionInfo> {
   const info: OrganizationSuggestionInfo = {
     candidateId: '6e6e6e6e-0000-4000-8000-000000000001',
     kind: 'knowledge',
@@ -136,7 +137,7 @@ async function staged(store: LocalStore): Promise<OrganizationSuggestionInfo> {
     sessionIds: ['session-outward-1'],
     createdAt: '2026-12-02T00:00:00.000Z'
   }
-  await store.knowledgeSuggestions.stage(AGENT, 'session-outward-1', info, { kind: 'knowledge', content: 'x' }, 50)
+  await store.knowledgeSuggestions.stage(agentId, 'session-outward-1', info, { kind: 'knowledge', content: 'x' }, 50)
   return info
 }
 
@@ -218,7 +219,7 @@ describe('which turns may suggest (§16.1)', () => {
     const w = await world({ snapshot: PUBLIC })
     w.turn(NOBODY_ROUNDS["a hook's run"])
     await expect(w.suggest()).rejects.toThrow(SUGGEST_KNOWLEDGE_REFUSALS.nobody)
-    expect(await w.store.knowledgeSuggestions.inventory(10)).toEqual([])
+    expect(await w.store.knowledgeSuggestions.inventory([AGENT])).toEqual([])
   })
 })
 
@@ -317,14 +318,14 @@ describe('staging and sync (§16.1, §7.2)', () => {
       state: 'accepted'
     })
     expect(runner.organizationSuggestionReview).not.toHaveBeenCalled()
-    expect(await w.store.knowledgeSuggestions.inventory(10)).toEqual([])
+    expect(await w.store.knowledgeSuggestions.inventory([AGENT])).toEqual([])
   })
 
   it('suggests a revision of an existing entry against the id and revision it names', async () => {
     const w = await world({ channel: 'D1', conversationKind: 'dm' })
     w.turn(TYPED)
     await w.suggest({ target: { id: '7c1e0000-0000-4000-8000-000000000001', revision: 3 } })
-    const [item] = await w.store.knowledgeSuggestions.inventory(10)
+    const [item] = await w.store.knowledgeSuggestions.inventory([AGENT])
     expect(item).toMatchObject({
       operation: 'update',
       targetId: '7c1e0000-0000-4000-8000-000000000001',
@@ -337,7 +338,7 @@ describe('staging and sync (§16.1, §7.2)', () => {
     w.turn(TYPED)
     for (let i = 0; i < MAX_PENDING_KNOWLEDGE_SUGGESTIONS; i += 1) await w.suggest({ title: `Entry ${i}` })
     await expect(w.suggest({ title: 'One too many' })).rejects.toThrow(SUGGEST_KNOWLEDGE_REFUSALS.cap)
-    const pending = await w.store.knowledgeSuggestions.inventory(100)
+    const pending = await w.store.knowledgeSuggestions.inventory([AGENT])
     expect(pending).toHaveLength(MAX_PENDING_KNOWLEDGE_SUGGESTIONS)
     // Another agent's suggestions are its own count.
     await w.store.knowledgeSuggestions.stage(
@@ -354,7 +355,7 @@ describe('staging and sync (§16.1, §7.2)', () => {
   it("applies a decision for an agent's suggestion from the sync, and a Dream's to the runner", async () => {
     const w = await world({ snapshot: PUBLIC })
     await staged(w.store)
-    const [item] = await w.store.knowledgeSuggestions.inventory(10)
+    const [item] = await w.store.knowledgeSuggestions.inventory([AGENT])
     const dream = { sourceAgentId: AGENT, dreamId: 'dream-1', candidateId: '5d5d5d5d-0000-4000-8000-000000000001' }
     w.sync.mockResolvedValue({
       decisions: [
@@ -369,9 +370,26 @@ describe('staging and sync (§16.1, §7.2)', () => {
       ]
     })
     await w.daemon.syncOrganizationSuggestions()
-    expect(await w.store.knowledgeSuggestions.inventory(10)).toEqual([])
+    expect(await w.store.knowledgeSuggestions.inventory([AGENT])).toEqual([])
     expect(w.review).toHaveBeenCalledTimes(1)
     expect(w.review).toHaveBeenCalledWith({ ...dream, state: 'accepted' })
+  })
+
+  it("a tool call syncs only its own agent's suggestions; a full sync only the agents this member serves", async () => {
+    const w = await world({ snapshot: PUBLIC })
+    w.daemon.agents.set(OTHER_AGENT, { id: OTHER_AGENT, integrations: [] })
+    w.daemon.agents.set(UNSERVED_AGENT, { id: UNSERVED_AGENT, integrations: [] })
+    w.daemon.servesAgent = (agentId: string) => agentId !== UNSERVED_AGENT
+    for (const agentId of [OTHER_AGENT, UNSERVED_AGENT]) await staged(w.store, agentId)
+    w.turn(TYPED)
+    await w.suggest()
+    await vi.waitFor(() => expect(w.sync).toHaveBeenCalled())
+    const sent = () => w.sync.mock.calls.flatMap(([req]) => req.suggestions.map((s) => s.sourceAgentId))
+    expect(sent()).toEqual([AGENT])
+
+    w.sync.mockClear()
+    await w.daemon.syncOrganizationSuggestions()
+    expect(sent().sort()).toEqual([AGENT, OTHER_AGENT].sort())
   })
 
   it('sends no agent-written suggestion toward a Control Plane that does not index them', async () => {
