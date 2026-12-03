@@ -9003,7 +9003,7 @@ export type AcceptOrganizationSuggestionResult =
   | { outcome: 'target_missing'; suggestion: OrganizationSuggestionRecord }
   | { outcome: 'name_conflict'; suggestion: OrganizationSuggestionRecord }
 
-/** Acceptance without a reviewer (organization-knowledge.md §16.3): every outcome but `accepted` leaves the row pending. */
+/** Acceptance without a reviewer (organization-knowledge.md §16.3): every outcome but `accepted` leaves the row pending, and an owner's outcome clears its mark. */
 export type AutoPublishSuggestionResult =
   | Exclude<AcceptOrganizationSuggestionResult, { outcome: 'name_conflict' }>
   /** Unmarked, or its agent's switch is off now. */
@@ -9119,6 +9119,8 @@ export interface OrganizationKnowledgeRepo {
   ): Promise<AutoPublishSuggestionResult>
   /** How many of an agent's suggestions were published without review since `since`. */
   countAutoPublished(orgId: OrgId, sourceAgentId: string, since: Date): Promise<number>
+  /** Take a pending row out of the automatic path for good: from now on it waits for an owner (§16.3). */
+  holdForOwner(orgId: OrgId, id: string): Promise<void>
   /** Org-fenced like {@link OrganizationKnowledgeRepo.acceptKnowledgeSuggestion}. */
   acceptSkillSuggestion(
     orgId: OrgId,

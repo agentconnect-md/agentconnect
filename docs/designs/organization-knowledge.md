@@ -562,6 +562,10 @@ daemon converges without waiting for an unrelated agent edit or restart.
   advertises the feature; otherwise the route returns 503.
 - Managed-skill enablement requires the target daemon feature. Existing Git
   sources and agent-local Dream skills are unaffected.
+- Automatic publication (§16.3) is decided by the Control Plane alone. A replica that predates
+  it inserts rows unmarked, the safe direction; an owner's acceptance of a marked row by such a
+  replica leaves the mark, so that one revision reads as published without review and stays open
+  to automatic updates until a person revises the entry. The window is the rollout itself.
 - The Control Plane is rolled out before the daemons. An assistant-mode
   agent's memory tools reach the three record names only through
   `knowledge-record-v1`; where the Control Plane does not advertise it, they
@@ -883,7 +887,9 @@ latter adds that a revision of an entry someone else wrote still waits for an ow
 daemon cannot tell which update §16.3 will take. The tool's description no longer says nothing is
 published until an owner accepts it. In the console the switch sits at the top of the agent's
 Knowledge tab: a toggle for owners, On or Off for everyone else, and the confirmation is asked
-each time it is turned on.
+each time it is turned on. The confirmation is the console's: the routes and `updateAgent` take an
+owner's request as the decision, and the tool's description has the model set the switch only when
+the person asks and say in its reply that it skips review.
 
 ### 16.3 Acceptance without a reviewer
 
@@ -929,8 +935,14 @@ reviewer is not: a reviewed acceptance can lack one too.
   other target stays pending for an owner.
 - A **stale update** (the target moved, §7.3) stays pending for an owner.
 
-**As built.** The mark is `autoPublish` on the suggestion row, written only on its insert. An
-owner's own acceptance of a marked row clears it in the accepting transaction, so on an accepted
+**As built.** The mark is `autoPublish` on the suggestion row, set only on its insert and only
+ever cleared afterwards, never set again. A pending marked row therefore means one thing: not
+tried yet, or waiting on a body read. Every outcome the design gives to an owner clears it in the
+attempt's own transaction (`switch_off`, `daily_limit`, `stale_target`, `target_missing`,
+`not_automatic_target`), and so does turning the switch off, for all of the agent's pending rows
+in the same write. A row held once is never published without review later: not when the 24-hour
+window moves, not when the switch is turned on again, not when an owner lets the agent read an
+entry it could not. An owner's own acceptance of a marked row clears it too, so on an accepted
 row the mark means published without review, and an entry whose later text an owner approved is
 not updated automatically again. A revision is read as published without review when the
 suggestion its source ids name is accepted and marked; "every revision of it carries this
@@ -938,11 +950,12 @@ agent's mark" is that test over all of the entry's revisions, with the agent as 
 and "hidden from this agent" is the §15.1 reader test. The sync handler runs the acceptances in
 the background after its answer, one row at a time and only for a daemon that advertises review,
 skipping agents whose switch is off now and, before any body read, an agent already at its
-limit. The transaction holds the agent row `FOR SHARE`, so turning the switch off waits for it,
-and serializes one agent's acceptances on an advisory lock while it counts the last 24 hours
-(accepted marked rows by `reviewedAt`). A failed body read is logged and retried by the next
-sync; every other outcome (`unreadable`, `switch_off`, `daily_limit`, `stale_target`,
-`target_missing`, `not_automatic_target`) leaves the row pending without a log. The
+limit, which holds that row for an owner without reading its body. The sync and the acceptance
+both hold the agent row `FOR SHARE` before any suggestion row, the order an edit turning the switch
+off takes them in, so that edit waits for them and then clears what they marked. The acceptance
+serializes one agent's acceptances on an advisory lock while it counts the last 24 hours
+(accepted marked rows by `reviewedAt`). A body that cannot be read or does not match, and a
+snapshot that moved, keep the mark for the next sync; a failed read is logged. The
 `knowledge/suggestion/review` that follows is best-effort, as in §7.3 step 5.
 
 ### 16.4 What the owner sees

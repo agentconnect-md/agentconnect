@@ -976,6 +976,13 @@ export class PgAgentRepo implements AgentRepo {
       },
       include: withUsers
     })
+    // Turning the switch off gives every suggestion still waiting to be published to an owner, for good (§16.3).
+    if (patch.autoPublishKnowledge === false) {
+      await tx.organizationSuggestion.updateMany({
+        where: { orgId, sourceAgentId: agentId, state: 'pending', autoPublish: true },
+        data: { autoPublish: false }
+      })
+    }
     // Enroll into any `all`-audience entry added since this agent last changed,
     // then validate the COMPLETE resolved configuration under the locks held
     // above. This is also where an agent-local secret that would sit beneath an

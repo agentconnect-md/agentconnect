@@ -574,20 +574,17 @@ export class PgOrganizationKnowledgeRepo implements OrganizationKnowledgeRepo {
   ): Promise<OrganizationSuggestionRecord[]> {
     return withAmbientTx(this.db, async (tx) => {
       const records: OrganizationSuggestionRecord[] = []
-      // The switch as it stands at a row's first insert decides its mark, once (§16.3).
-      const switches = new Map<string, boolean>()
-      const switchOf = async (agentId: string) => {
-        let on = switches.get(agentId)
-        if (on === undefined) {
-          const agent = await tx.agent.findFirst({
-            where: { id: agentId, orgId },
-            select: { autoPublishKnowledge: true }
-          })
-          on = agent?.autoPublishKnowledge === true
-          switches.set(agentId, on)
-        }
-        return on
-      }
+      // The switch as it stands at a row's first insert decides its mark, once (§16.3); its row is held before any suggestion's, as an edit turning it off takes them.
+      const agentIds = [...new Set(suggestions.map((s) => s.sourceAgentId))].sort()
+      const switches =
+        agentIds.length === 0
+          ? []
+          : await tx.$queryRaw<Array<{ id: string; autoPublishKnowledge: boolean }>>(
+              Prisma.sql`SELECT "id", "autoPublishKnowledge" FROM "agent"
+                         WHERE "id" = ANY(${agentIds}::uuid[]) AND "orgId" = ${orgId}
+                         ORDER BY "id" FOR SHARE`
+            )
+      const switchedOn = new Set(switches.filter((row) => row.autoPublishKnowledge).map((row) => row.id))
       const ordered = [...suggestions].sort((left, right) => {
         const a = `${left.sourceAgentId}:${left.dreamId}:${left.candidateId}`
         const b = `${right.sourceAgentId}:${right.dreamId}:${right.candidateId}`
@@ -649,7 +646,7 @@ export class PgOrganizationKnowledgeRepo implements OrganizationKnowledgeRepo {
               data: {
                 ...data,
                 source: suggestion.source ?? 'dream',
-                autoPublish: suggestion.kind === 'knowledge' && (await switchOf(suggestion.sourceAgentId))
+                autoPublish: suggestion.kind === 'knowledge' && switchedOn.has(suggestion.sourceAgentId)
               }
             })
         records.push(toSuggestion(row))
@@ -737,6 +734,13 @@ export class PgOrganizationKnowledgeRepo implements OrganizationKnowledgeRepo {
     return this.db.organizationSuggestion.count({ where: autoPublishedSinceWhere(orgId, sourceAgentId, since) })
   }
 
+  async holdForOwner(orgId: OrgId, id: string): Promise<void> {
+    await this.db.organizationSuggestion.updateMany({
+      where: { id, orgId, state: 'pending', autoPublish: true },
+      data: { autoPublish: false }
+    })
+  }
+
   private async acceptKnowledge(
     orgId: OrgId,
     id: string,
@@ -745,6 +749,21 @@ export class PgOrganizationKnowledgeRepo implements OrganizationKnowledgeRepo {
     mode: KnowledgeAcceptMode
   ): Promise<AutoPublishSuggestionResult> {
     return withAmbientTx(this.db, async (tx) => {
+      const automatic = mode.kind === 'automatic'
+      // §16.3 holds the agent row before the suggestion's, the order an edit turning the switch off takes them in.
+      let switchOn = false
+      if (automatic) {
+        const owner = await tx.organizationSuggestion.findUnique({
+          where: { id, orgId },
+          select: { sourceAgentId: true }
+        })
+        if (owner) {
+          const [agent] = await tx.$queryRaw<Array<{ autoPublishKnowledge: boolean }>>(
+            Prisma.sql`SELECT "autoPublishKnowledge" FROM "agent" WHERE "id" = ${owner.sourceAgentId}::uuid AND "orgId" = ${orgId} FOR SHARE`
+          )
+          switchOn = agent?.autoPublishKnowledge === true
+        }
+      }
       // The lock and the fenced read below select the SAME row set: a
       // cross-org id locks nothing rather than parking on another org's row.
       await tx.$queryRaw(
@@ -756,8 +775,18 @@ export class PgOrganizationKnowledgeRepo implements OrganizationKnowledgeRepo {
       const suggestion = await tx.organizationSuggestion.findUniqueOrThrow({ where: { id, orgId } })
       if (suggestion.state !== 'pending') return { outcome: 'not_pending', suggestion: toSuggestion(suggestion) }
       if (suggestion.kind !== 'knowledge') throw new Error('suggestion kind mismatch')
-      const automatic = mode.kind === 'automatic'
       if (automatic && !suggestion.autoPublish) return { outcome: 'switch_off', suggestion: toSuggestion(suggestion) }
+      // An outcome §16.3 gives to an owner takes the row out of the automatic path for good; a review returns it as is.
+      const held = async <
+        O extends 'switch_off' | 'daily_limit' | 'stale_target' | 'target_missing' | 'not_automatic_target'
+      >(
+        outcome: O
+      ) => {
+        const row = automatic
+          ? await tx.organizationSuggestion.update({ where: { id }, data: { autoPublish: false } })
+          : suggestion
+        return { outcome, suggestion: toSuggestion(row) }
+      }
       if (organizationSuggestionSnapshotToken(toSuggestion(suggestion)) !== expectedSnapshotToken) {
         return { outcome: 'metadata_changed', suggestion: toSuggestion(suggestion) }
       }
@@ -770,11 +799,7 @@ export class PgOrganizationKnowledgeRepo implements OrganizationKnowledgeRepo {
         return { outcome: 'metadata_changed', suggestion: toSuggestion(suggestion) }
       }
       if (mode.kind === 'automatic') {
-        // The switch still on, held against an owner turning it off until this commits (§16.3).
-        const [agent] = await tx.$queryRaw<Array<{ autoPublishKnowledge: boolean }>>(
-          Prisma.sql`SELECT "autoPublishKnowledge" FROM "agent" WHERE "id" = ${suggestion.sourceAgentId} AND "orgId" = ${orgId} FOR SHARE`
-        )
-        if (agent?.autoPublishKnowledge !== true) return { outcome: 'switch_off', suggestion: toSuggestion(suggestion) }
+        if (!switchOn) return held('switch_off')
         // One agent's automatic acceptances count one at a time, so the limit holds under concurrent syncs.
         const lockKey = `organization-suggestion-auto-publish:${suggestion.sourceAgentId}`
         await tx.$queryRaw(
@@ -783,7 +808,7 @@ export class PgOrganizationKnowledgeRepo implements OrganizationKnowledgeRepo {
         const published = await tx.organizationSuggestion.count({
           where: autoPublishedSinceWhere(orgId, suggestion.sourceAgentId, mode.since)
         })
-        if (published >= mode.max) return { outcome: 'daily_limit', suggestion: toSuggestion(suggestion) }
+        if (published >= mode.max) return held('daily_limit')
       }
 
       // A suggestion an agent wrote keeps that on the revision it becomes; a Dream's stays `dream`.
@@ -818,24 +843,22 @@ export class PgOrganizationKnowledgeRepo implements OrganizationKnowledgeRepo {
         artifactId = created.id
         revision = 1
       } else {
-        if (!suggestion.targetArtifactId || !suggestion.targetRevision)
-          return { outcome: 'target_missing', suggestion: toSuggestion(suggestion) }
+        if (!suggestion.targetArtifactId || !suggestion.targetRevision) return held('target_missing')
         // A record entry is written directly, never by a dream (§15.2): its id reads as no target.
         const target = await tx.organizationKnowledge.findFirst({
           where: { id: suggestion.targetArtifactId, orgId: suggestion.orgId, archivedAt: null, kind: 'entry' }
         })
-        if (!target) return { outcome: 'target_missing', suggestion: toSuggestion(suggestion) }
-        if (target.currentRevision !== suggestion.targetRevision)
-          return { outcome: 'stale_target', suggestion: toSuggestion(suggestion) }
+        if (!target) return held('target_missing')
+        if (target.currentRevision !== suggestion.targetRevision) return held('stale_target')
         if (automatic && !(await isOwnAutoPublishedEntry(tx, target, suggestion.sourceAgentId))) {
-          return { outcome: 'not_automatic_target', suggestion: toSuggestion(suggestion) }
+          return held('not_automatic_target')
         }
         revision = target.currentRevision + 1
         const advanced = await tx.organizationKnowledge.updateMany({
           where: { id: target.id, currentRevision: target.currentRevision, archivedAt: null, kind: 'entry' },
           data: { title: body.title, currentRevision: revision }
         })
-        if (advanced.count === 0) return { outcome: 'stale_target', suggestion: toSuggestion(suggestion) }
+        if (advanced.count === 0) return held('stale_target')
         await tx.organizationKnowledgeRevision.create({
           data: {
             knowledgeId: target.id,

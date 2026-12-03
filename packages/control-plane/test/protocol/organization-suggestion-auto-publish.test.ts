@@ -11,7 +11,8 @@ import { prisma } from '../setup.db.js'
 import { buildWsHarness } from '../fakes/build-ws.js'
 import { seedDaemon } from '../fixtures/seed.js'
 import { DEFAULT_ORG_ID } from '../../prisma/seed.js'
-import { OrgId } from '../../src/domain/ids.js'
+import { AgentId, OrgId } from '../../src/domain/ids.js'
+import { PgAgentRepo } from '../../src/persistence/repositories/agent.repo.js'
 import { PgOrganizationKnowledgeRepo } from '../../src/persistence/repositories/organization-knowledge.repo.js'
 import { AUTO_PUBLISH_DAILY_LIMIT, KnowledgeAutoPublisher } from '../../src/organization-knowledge/auto-publish.js'
 import { organizationSuggestionSnapshotToken } from '../../src/organization-knowledge/suggestion-snapshot.js'
@@ -242,6 +243,28 @@ describe('acceptance without a reviewer (§16.3)', () => {
     expect((await rowOf(altered)).state).toBe('pending')
   })
 
+  it('gives what is still waiting to an owner when the switch is turned off, so turning it on again publishes none of it', async () => {
+    const h = buildWsHarness(prisma)
+    const agent = await seedAgent(true)
+    const waiting = written(agent, '# Waiting on its body')
+    const bodies = new Map<string, OrganizationSuggestionContentBody>()
+    const stub = await member(h, bodies)
+    await sync(stub, [waiting])
+    await vi.waitFor(() => expect(stub.sent.some((f) => f.type === 'knowledge/suggestion/read')).toBe(true))
+    expect(await rowOf(waiting)).toMatchObject({ state: 'pending', autoPublish: true })
+
+    const agents = new PgAgentRepo(prisma)
+    await agents.update(ORG, AgentId(agent), { autoPublishKnowledge: false })
+    expect(await rowOf(waiting)).toMatchObject({ state: 'pending', autoPublish: false })
+    await agents.update(ORG, AgentId(agent), { autoPublishKnowledge: true }, { mayTurnOnAutoPublishKnowledge: true })
+
+    bodies.set(waiting.item.candidateId, waiting.body)
+    const reads = stub.sent.filter((f) => f.type === 'knowledge/suggestion/read').length
+    await sync(stub, [waiting])
+    expect(stub.sent.filter((f) => f.type === 'knowledge/suggestion/read')).toHaveLength(reads)
+    expect(await rowOf(waiting)).toMatchObject({ state: 'pending', autoPublish: false })
+  })
+
   it('reads no body for an agent whose switch is off now, and leaves its marked rows for an owner', async () => {
     const h = buildWsHarness(prisma)
     const agent = await seedAgent(true)
@@ -328,19 +351,37 @@ describe('the transaction that publishes (§16.3)', () => {
     expect((await publish(written(agent, '# Fits'))).outcome).toBe('accepted')
     const over = await publish(written(agent, '# Over'))
     expect(over.outcome).toBe('daily_limit')
-    expect(over.suggestion.state).toBe('pending')
+    expect(over.suggestion).toMatchObject({ state: 'pending', autoPublish: false })
     // Another agent's count is its own.
     expect((await publish(written(other, '# Other agent'))).outcome).toBe('accepted')
-    // The publisher skips the read once the agent is at its limit.
+
+    // Past the limit a row waits for an owner for good: the window moving on publishes nothing held.
+    const later = new Date(NOW.getTime() + 25 * 60 * 60 * 1000)
+    const held = await repo().publishKnowledgeSuggestion(
+      ORG,
+      over.suggestion.id,
+      { title: over.suggestion.title, content: '# Over', summary: null, tags: [] },
+      organizationSuggestionSnapshotToken(over.suggestion),
+      { now: later, since: NOW, max: AUTO_PUBLISH_DAILY_LIMIT }
+    )
+    expect(held).toMatchObject({ outcome: 'switch_off', suggestion: { state: 'pending' } })
+
+    // The publisher skips the read once the agent is at its limit, and holds the row too.
     const read = vi.fn()
-    const publisher = new KnowledgeAutoPublisher({
-      repo: repo(),
-      control: { organizationSuggestionRead: read, organizationSuggestionReview: vi.fn() },
-      clock: { now: () => NOW.getTime() },
-      log: { warn: () => undefined }
-    })
-    expect(await publisher.publish(ORG, DAEMON, over.suggestion)).toBe('daily_limit')
+    const publisher = (now: Date) =>
+      new KnowledgeAutoPublisher({
+        repo: repo(),
+        control: { organizationSuggestionRead: read, organizationSuggestionReview: vi.fn() },
+        clock: { now: () => now.getTime() },
+        log: { warn: () => undefined }
+      })
+    const also = await index(written(agent, '# Also over'))
+    expect(await publisher(NOW).publish(ORG, DAEMON, also)).toBe('daily_limit')
+    const after = (await repo().getSuggestion(ORG, also.id))!
+    expect(after).toMatchObject({ state: 'pending', autoPublish: false })
+    await publisher(later).afterSync(ORG, DAEMON, [after])
     expect(read).not.toHaveBeenCalled()
+    expect((await repo().getSuggestion(ORG, also.id))?.state).toBe('pending')
   })
 
   it('updates only an entry this agent published without review, visible to it, that no person has revised since', async () => {
@@ -367,12 +408,20 @@ describe('the transaction that publishes (§16.3)', () => {
     expect((await publish(written(other, '# theirs', { targetId: entryId, targetRevision: 2 }))).outcome).toBe(
       'not_automatic_target'
     )
-    // Hidden from this agent, it stays pending too.
+    // Hidden from this agent, it stays pending too, and for an owner even once the agent reads the entry again.
     await prisma.organizationKnowledge.update({ where: { id: entryId }, data: { readers: [other] } })
-    expect((await publish(written(agent, '# hidden', { targetId: entryId, targetRevision: 2 }))).outcome).toBe(
-      'not_automatic_target'
-    )
+    const hidden = await publish(written(agent, '# hidden', { targetId: entryId, targetRevision: 2 }))
+    expect(hidden.outcome).toBe('not_automatic_target')
+    expect(hidden.suggestion.autoPublish).toBe(false)
     await prisma.organizationKnowledge.update({ where: { id: entryId }, data: { readers: [agent] } })
+    const retried = await repo().publishKnowledgeSuggestion(
+      ORG,
+      hidden.suggestion.id,
+      { title: hidden.suggestion.title, content: '# hidden', summary: null, tags: [] },
+      organizationSuggestionSnapshotToken(hidden.suggestion),
+      limit
+    )
+    expect(retried).toMatchObject({ outcome: 'switch_off', suggestion: { state: 'pending' } })
 
     // A person's revision in between returns its later updates to review.
     const manual = await repo().updateKnowledge(

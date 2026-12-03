@@ -21,7 +21,7 @@ export type AutoPublishOutcome =
   | 'not_automatic_target'
 
 export interface KnowledgeAutoPublisherDeps {
-  repo: Pick<OrganizationKnowledgeRepo, 'publishKnowledgeSuggestion' | 'countAutoPublished'>
+  repo: Pick<OrganizationKnowledgeRepo, 'publishKnowledgeSuggestion' | 'countAutoPublished' | 'holdForOwner'>
   control: Pick<ControlSender, 'organizationSuggestionRead' | 'organizationSuggestionReview'>
   clock: Pick<Clock, 'now'>
   log: { warn: (obj: Record<string, unknown>, message: string) => void }
@@ -52,9 +52,11 @@ export class KnowledgeAutoPublisher {
   async publish(orgId: OrgId, daemonId: string, row: OrganizationSuggestionRecord): Promise<AutoPublishOutcome> {
     const now = new Date(this.deps.clock.now())
     const since = new Date(now.getTime() - AUTO_PUBLISH_WINDOW_MS)
-    // The cheap read first, so an agent at its limit costs no body reads; the transaction decides.
-    if ((await this.deps.repo.countAutoPublished(orgId, row.sourceAgentId, since)) >= AUTO_PUBLISH_DAILY_LIMIT)
+    // The cheap read first, so an agent at its limit costs no body read; past it the row waits for an owner.
+    if ((await this.deps.repo.countAutoPublished(orgId, row.sourceAgentId, since)) >= AUTO_PUBLISH_DAILY_LIMIT) {
+      await this.deps.repo.holdForOwner(orgId, row.id)
       return 'daily_limit'
+    }
     const ref = {
       sourceAgentId: row.sourceAgentId,
       dreamId: row.dreamId,
