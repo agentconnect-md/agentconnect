@@ -322,8 +322,13 @@ export default function AddDeviceModal({
   const code = mobile ? (
     <div className="flex flex-col gap-3">
       {link && !paused ? (
-        // `ph-no-capture`: the link carries the code, so click analytics must not record its address.
-        <a href={link.url} rel="noreferrer" className="ph-no-capture dsbtn dsbtn-primary self-start no-underline">
+        // A new tab keeps this dialog polling and approving when no app link catches the URL; `ph-no-capture` keeps the code out of click analytics.
+        <a
+          href={link.url}
+          target="_blank"
+          rel="noreferrer"
+          className="ph-no-capture dsbtn dsbtn-primary self-start no-underline"
+        >
           <Icon name="smartphone" size={15} />
           {t('add.openInApp')}
         </a>

@@ -263,6 +263,8 @@ describe('AddDeviceModal', () => {
       'https://console.example.test/mobile/link#v=1&s=api.example.test%2Fv1&c=code1'
     )
     expect(link.classList.contains('ph-no-capture')).toBe(true)
+    // The fallback page must not replace the tab that keeps the code alive and approves it.
+    expect(link.getAttribute('target')).toBe('_blank')
     mocks.view.l1 = { status: 'claimed', device: PIXEL }
     await advance(DEVICE_LINK_POLL_MS)
     expect(host.textContent).toContain('Allow Pixel 8 (Android · App 0.6.0) to sign in?')
