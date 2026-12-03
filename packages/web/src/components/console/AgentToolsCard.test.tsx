@@ -88,6 +88,7 @@ async function render(
         runtime={runtime}
         permissionMode={permissionMode}
         daemon={daemon}
+        placementName={daemon?.name ?? '—'}
         canEdit={canEdit}
       />
     )

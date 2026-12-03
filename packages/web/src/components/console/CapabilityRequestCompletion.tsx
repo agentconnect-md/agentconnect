@@ -24,6 +24,7 @@ import {
   type SkillSourceDto
 } from '@/lib/api'
 import { useConsoleData } from '@/lib/data-context'
+import { agentCapabilitySource, agentDaemonLabel } from '@/lib/data'
 import { useOrgs } from '@/lib/org-context'
 import { capabilityProviderId, grantNamesRepository, splitSkillRef } from '@/lib/capability-requests'
 import { Button } from '@/components/ui'
@@ -145,7 +146,7 @@ function CronCompletion({ request, onSettled }: CompletionProps) {
 function SettingsAndTools({ request, onSettled }: CompletionProps) {
   const t = useTranslations('CapabilityRequests.complete')
   const { orgPath } = useOrgs()
-  const { agents, daemons, skillSources, updateAgent } = useConsoleData()
+  const { agents, daemons, memberSets, skillSources, updateAgent } = useConsoleData()
   const agent = agents.find((item) => item.id === request.agentId)
   const [dialog, setDialog] = useState<'settings' | 'registry' | null>(null)
   const [showRoster, setShowRoster] = useState(false)
@@ -220,7 +221,8 @@ function SettingsAndTools({ request, onSettled }: CompletionProps) {
               agentId={agent.id}
               runtime={agent.runtime}
               permissionMode={agent.permissionMode}
-              daemon={daemons.find((item) => item.daemonId === agent.daemon)}
+              daemon={agentCapabilitySource(agent, daemons, memberSets)}
+              placementName={agentDaemonLabel(agent, daemons, memberSets)}
               canEdit={agent.canEdit && !busy}
               onBusyChange={setRosterBusy}
             />

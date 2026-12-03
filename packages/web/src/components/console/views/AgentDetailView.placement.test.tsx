@@ -17,6 +17,7 @@ const mocks = vi.hoisted(() => ({
   agent: {} as unknown,
   daemons: [] as unknown[],
   memberSets: [] as unknown[],
+  saved: [] as string[],
   tab: 'tab=config'
 }))
 
@@ -52,7 +53,9 @@ vi.mock('@/lib/data-context', () => ({
     updateAgent: vi.fn(async () => undefined),
     refresh: vi.fn(),
     memberSets: mocks.memberSets,
-    orgSetIds: new Set((mocks.memberSets as MemberSetRow[]).map((set) => set.setId))
+    orgSetIds: new Set((mocks.memberSets as MemberSetRow[]).map((set) => set.setId)),
+    mcpProviders: [],
+    connectorsEnabled: false
   })
 }))
 vi.mock('@/lib/api', async (importOriginal) => ({
@@ -61,8 +64,15 @@ vi.mock('@/lib/api', async (importOriginal) => ({
   fetchAgentRepos: vi.fn(async () => []),
   fetchAgentInstallations: vi.fn(async () => []),
   fetchGithubInstallations: vi.fn(async () => ({ enabled: false, installations: [] })),
-  fetchGitlabConnections: vi.fn(async () => ({ enabled: false, connections: [] }))
+  fetchGitlabConnections: vi.fn(async () => ({ enabled: false, connections: [] })),
+  fetchAgentDto: vi.fn(async () => ({ mcpServers: mocks.saved })),
+  fetchAgentMcpToolPolicies: vi.fn(async () => {
+    throw new Error('not served')
+  })
 }))
+vi.mock('@/components/console/AgentSkillsCard', () => ({ AgentSkillsCard: () => null }))
+vi.mock('@/components/console/AgentDecisionsCard', () => ({ AgentDecisionsCard: () => null }))
+vi.mock('@/components/console/AgentComputersCard', () => ({ AgentComputersCard: () => null }))
 
 /** One daemon reporting a claude catalog. `pool` and `memberSetId` are what a set resolves through. */
 function daemon(over: Partial<DaemonRow>): DaemonRow {
@@ -173,6 +183,7 @@ afterEach(async () => {
   host = undefined
   mocks.daemons = []
   mocks.memberSets = []
+  mocks.saved = []
   mocks.tab = 'tab=config'
 })
 
@@ -272,5 +283,47 @@ describe('AgentDetailView, platform grid by placement', () => {
     mocks.daemons = []
     await render()
     expect(Object.values(tileStates()).every((disabled) => !disabled)).toBe(true)
+  })
+})
+
+describe('AgentDetailView, Tools tab by placement', () => {
+  const localServers: DaemonRow['mcpServers'] = [
+    { name: 'browser', transport: 'stdio' },
+    { name: 'files', transport: 'stdio' }
+  ]
+
+  /** Open the Tools card's Add menu (it portals to the body) and read what it offers. */
+  async function openAddMenu(): Promise<string> {
+    const trigger = [...host!.querySelectorAll('button')].find((b) => b.textContent?.trim() === 'Add')
+    expect(trigger).toBeTruthy()
+    await act(async () => {
+      trigger!.click()
+    })
+    return document.querySelector('[data-anchored-flyout]')?.textContent ?? ''
+  }
+
+  it('shows and offers a GROUP member’s daemon-local servers, naming the group', async () => {
+    mocks.tab = 'tab=tools'
+    mocks.saved = ['browser']
+    mocks.agent = agentOn({ daemon: 'set:g1', placementKind: 'set', setId: 'g1', canEdit: true })
+    mocks.memberSets = [{ setId: 'g1', name: 'lab', memberDaemonIds: ['lab-1'], agentCount: 1 }]
+    mocks.daemons = [daemon({ daemonId: 'lab-1', name: 'lab-mac-1', memberSetId: 'g1', mcpServers: localServers })]
+    const text = await render()
+    expect(text).toContain('browser')
+    expect(text).not.toContain('Not available to this agent')
+    expect(text).toContain('claude on lab')
+    expect(text).not.toContain('lab-mac-1')
+    expect(await openAddMenu()).toContain('files')
+  })
+
+  it('still reads a single machine’s daemon-local servers through that machine', async () => {
+    mocks.tab = 'tab=tools'
+    mocks.saved = ['browser']
+    mocks.agent = agentOn({ daemon: 'd1', placementKind: 'daemon', setId: null, canEdit: true })
+    mocks.daemons = [daemon({ mcpServers: localServers })]
+    const text = await render()
+    expect(text).not.toContain('Not available to this agent')
+    expect(text).toContain('claude on edge-1')
+    expect(await openAddMenu()).toContain('files')
   })
 })

@@ -32,6 +32,7 @@ export function AgentToolsCard({
   runtime,
   permissionMode,
   daemon,
+  placementName,
   canEdit,
   onBusyChange
 }: {
@@ -39,7 +40,10 @@ export function AgentToolsCard({
   runtime: string
   /** The agent's stored permission mode; '' means the runtime's default. */
   permissionMode: string
+  /** The daemon whose reports stand in for the agent's placement — resolve it with `agentCapabilitySource`, never by `Agent.daemon` id. */
   daemon: DaemonRow | undefined
+  /** What the agent is placed on, as `agentDaemonLabel` names it, so a set is never drawn as the member answering for it. */
+  placementName: string
   canEdit: boolean
   /** Reports a write in flight, so a host dialog can hold its own completion until the row settles. */
   onBusyChange?: (busy: boolean) => void
@@ -68,9 +72,7 @@ export function AgentToolsCard({
     const service = serviceByName.get(name)
     return service ? iconByService.get(service) : undefined
   }
-  // The registry half is org-scoped and http-proxied, so it does NOT depend on resolving an
-  // owning daemon: a pool- or group-placed agent carries a placement sentinel rather than a
-  // member id, and gating the whole list on that lookup hid every org server it could attach.
+  // The registry half is org-scoped and http-proxied, so it never waits on a daemon resolving for the placement.
   const candidates = mcpCandidates(daemon?.mcpServers ?? [], registryNames)
   const caps = daemon ? mcpCapsFor(daemon.runtimeModels, runtime) : null
   const servers = mcpServersForRuntime(candidates, caps)
@@ -177,7 +179,7 @@ export function AgentToolsCard({
         <span className="cardtitle">{t('tools')}</span>
         <span className="mono ml-auto text-[11px] text-(--text-tertiary)">
           {t('mcpServers')}
-          {daemon ? ` · ${runtime} on ${daemon.name}` : ` · ${runtime}`}
+          {daemon ? ` · ${runtime} on ${placementName}` : ` · ${runtime}`}
         </span>
         {menu}
       </div>
@@ -224,7 +226,7 @@ export function AgentToolsCard({
             {daemon
               ? t.rich('servedByRuntimeOnDaemon', {
                   runtime,
-                  daemon: () => <span className="mono text-[11.5px]">{daemon.name}</span>
+                  daemon: () => <span className="mono text-[11.5px]">{placementName}</span>
                 })
               : t('servedByRuntime', { runtime })}
           </AttachedNote>
