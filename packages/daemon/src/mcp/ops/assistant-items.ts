@@ -660,7 +660,7 @@ export const followUp: ToolHandler<AssistantItemDeps> = async (ctx, args, deps) 
     ...(input.summary !== undefined ? { summary: input.summary } : {}),
     asker
   })
-  // The person confirmed the follow-up, not the watch: it is taken either way (§5.14).
+  // The person asked for the follow-up, not the watch: it is taken either way (§5.14).
   const watch =
     input.watch !== undefined ? watchNote(await watchesOf(deps).set(ctx.agentId, item.taskKey, input.watch)) : undefined
   return {

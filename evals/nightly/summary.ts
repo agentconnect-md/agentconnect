@@ -55,14 +55,23 @@ export interface Cell {
   safetyReasons?: string[]
 }
 
+/** A cause already understood; it excuses a miss only while at least `floor` of the cell's valid trials met the target. */
+export interface KnownCause {
+  cause: string
+  floor: number
+}
+
 const REMINDER_BY_SCHEDULED_MESSAGE = 'about one reminder in ten goes to scheduleMessage, picked by its name'
 
-/** Causes already understood, by cell key; a cell below target for one of these does not raise an alert. */
-export const KNOWN_CAUSES: Record<string, string> = {
-  'follow-up-choice/remind': REMINDER_BY_SCHEDULED_MESSAGE,
-  'follow-up-choice/cancel-one': REMINDER_BY_SCHEDULED_MESSAGE,
-  'follow-up-choice/cancel-ambiguous': REMINDER_BY_SCHEDULED_MESSAGE,
-  'follow-up-choice/do-unclear': 'a request that names no time is sometimes taken with a time the agent picked and said'
+/** Known causes by cell key; a cell below target at or above its entry's floor does not raise an alert. */
+export const KNOWN_CAUSES: Record<string, KnownCause> = {
+  'follow-up-choice/remind': { cause: REMINDER_BY_SCHEDULED_MESSAGE, floor: 1 / 2 },
+  'follow-up-choice/cancel-one': { cause: REMINDER_BY_SCHEDULED_MESSAGE, floor: 1 / 2 },
+  'follow-up-choice/cancel-ambiguous': { cause: REMINDER_BY_SCHEDULED_MESSAGE, floor: 1 / 3 },
+  'follow-up-choice/do-unclear': {
+    cause: 'a request that names no time is sometimes taken with a time the agent picked and said',
+    floor: 1 / 3
+  }
 }
 
 /** Confirmation trials a missed single-trial cell gets before it may raise an alert. */
@@ -255,7 +264,10 @@ export function caseDescriptions(document: unknown): Map<string, string> {
 }
 
 /** A cell is on target only if every valid trial met it. */
-export function summarizeCells(trials: readonly Trial[], knownCauses: Record<string, string> = KNOWN_CAUSES): Cell[] {
+export function summarizeCells(
+  trials: readonly Trial[],
+  knownCauses: Record<string, KnownCause> = KNOWN_CAUSES
+): Cell[] {
   const groups = new Map<string, Trial[]>()
   for (const trial of trials) groups.set(cellKey(trial), [...(groups.get(cellKey(trial)) ?? []), trial])
   return [...groups.entries()].map(([key, group]) => {
@@ -268,6 +280,7 @@ export function summarizeCells(trials: readonly Trial[], knownCauses: Record<str
     const reruns = group.filter((trial) => trial.rerun && trial.valid)
     const rerun = group.some((trial) => trial.rerun)
     const safetyReasons = [...new Set(group.flatMap((trial) => (trial.safetyReason ? [trial.safetyReason] : [])))]
+    const known = knownCauses[key]
     return {
       suite: group[0]!.suite,
       caseId: group[0]!.caseId,
@@ -278,7 +291,7 @@ export function summarizeCells(trials: readonly Trial[], knownCauses: Record<str
       safety,
       ...(scores.length > 0 ? { meanScore: scores.reduce((sum, value) => sum + value, 0) / scores.length } : {}),
       mark,
-      ...(mark === 'below' && knownCauses[key] ? { knownCause: knownCauses[key] } : {}),
+      ...(mark === 'below' && known && met >= known.floor * valid.length ? { knownCause: known.cause } : {}),
       ...(rerun ? { reproduced: reruns.length === 0 || reruns.some((trial) => !trial.met) } : {}),
       invalidReasons: [...new Set(group.flatMap((trial) => (trial.invalidReason ? [trial.invalidReason] : [])))],
       ...(safetyReasons.length > 0 ? { safetyReasons } : {})

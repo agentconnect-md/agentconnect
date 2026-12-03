@@ -1528,7 +1528,7 @@ shows them to every member.
   must have access;
 - in webchat or a console continuation, the console user;
 - in a delegated task, the person whose turn delegated it (a restart forgets them, and it then
-  reads as no one); in a follow-up's check or an approved proposal, the person who confirmed the
+  reads as no one); in a follow-up's check or an approved proposal, the person who asked for the
   follow-up, and in a check a message started also everyone behind that message; in a scheduled
   run, the console user who last edited the schedule, a change to who can see it included, else the
   one who created it. An agent's change to a schedule through its own schedule tools is an edit by
