@@ -76,6 +76,10 @@ function deps(
     unackedAfter?: number[]
     /** Successive PRIVATE pages (phase 2), newest call first. */
     privatePages?: Array<Array<{ orgId: string; sessionId: string; visibility: 'private'; visibilityRev: number }>>
+    /** Successive pages of one schedule's unacked rows. */
+    schedulePages?: Array<Array<Record<string, unknown>>>
+    /** The schedule `cron.get` answers with. */
+    cron?: { visibility: 'org' | 'restricted' } | null
   } = {}
 ) {
   const recordVisibilityAck = vi.fn(async () => {})
@@ -98,12 +102,19 @@ function deps(
   const sessionVisibilitySnapshot = vi.fn<
     (daemonId: string, orgId: string, entries: Array<Omit<PrivateRow, 'orgId'>>) => Promise<{ ok: boolean }>
   >(async () => ({ ok: true }))
+  const schedulePages = [...(over.schedulePages ?? [[]])]
+  const scheduleVisibilityPage = vi.fn<
+    (orgId: string, cronId: string, limit: number, afterId?: string) => Promise<Array<Record<string, unknown>>>
+  >(async () => schedulePages.shift() ?? [])
+  const cronGet = vi.fn(async () => over.cron ?? null)
   return {
     recordVisibilityAck,
     sessionVisibility,
     visibilitySnapshotForAgents,
     privateVisibilityPage,
     sessionVisibilitySnapshot,
+    scheduleVisibilityPage,
+    cronGet,
     push: new SessionVisibilityPushService({
       repos: {
         session: {
@@ -111,9 +122,11 @@ function deps(
           visibilitySnapshotForAgents,
           countUnackedVisibilityForAgents,
           privateVisibilityPage,
+          scheduleVisibilityPage,
           get: vi.fn(async () => null)
         } as never,
-        agent: agentRepo(daemonId)
+        agent: agentRepo(daemonId),
+        cron: { get: cronGet } as never
       },
       control: { sessionVisibility, sessionVisibilitySnapshot } as never,
       connReg: over.connReg ?? connReg(),
@@ -146,6 +159,27 @@ describe('notifySessions', () => {
       ORG,
       expect.objectContaining({ visibility: 'private', sharedMemoryExcluded: true })
     )
+  })
+
+  it('tells the daemon a schedule session is org only while its schedule is set to Everyone (§4.6)', async () => {
+    const cases: Array<[{ visibility: 'org' | 'restricted' } | null, 'org' | 'private']> = [
+      [{ visibility: 'org' }, 'org'],
+      [{ visibility: 'restricted' }, 'private'],
+      [null, 'private']
+    ]
+    for (const [cron, visibility] of cases) {
+      const { push, sessionVisibility } = deps({ cron })
+      await push.notifySessions([session({ visibility: 'schedule', ownerIdentity: null, cronId: 'c-1' })])
+      expect(sessionVisibility).toHaveBeenCalledWith(
+        DAEMON,
+        ORG,
+        expect.objectContaining({ visibility, sharedMemoryExcluded: visibility === 'private' })
+      )
+    }
+    const gone = deps({ cron: { visibility: 'org' } })
+    await gone.push.notifySessions([session({ visibility: 'schedule', ownerIdentity: null, cronId: null })])
+    expect(gone.cronGet).not.toHaveBeenCalled()
+    expect(gone.sessionVisibility).toHaveBeenCalledWith(DAEMON, ORG, expect.objectContaining({ visibility: 'private' }))
   })
 
   it('records the ack for a `superseded` reply too — the daemon already holds it', async () => {
@@ -205,6 +239,50 @@ describe('notifySessions', () => {
     const { push, recordVisibilityAck } = deps({ sessionVisibility })
     await push.notifySessions([session({ id: SessionId('acp-bad') }), session({ id: SessionId('acp-good') })])
     expect(recordVisibilityAck).toHaveBeenCalledWith('acp-good', 2)
+  })
+})
+
+describe('notifySchedule — a switch between Everyone and Selected (§4.6)', () => {
+  const page = (n: number, from = 0, scheduleEveryone = true) =>
+    Array.from({ length: n }, (_, i) => ({
+      orgId: ORG,
+      agentId: AGENT,
+      sessionId: `acp-${from + i}`,
+      visibility: 'schedule' as const,
+      sharedMemoryExcluded: !scheduleEveryone,
+      visibilityRev: 1,
+      scheduleEveryone
+    }))
+
+  it('sends the outstanding rows as snapshot frames of at most one page, cursored on the last id', async () => {
+    const d = deps({ schedulePages: [page(500), page(3, 500)] })
+    await d.push.notifySchedule(ORG as never, 'c-1')
+    expect(d.sessionVisibilitySnapshot).toHaveBeenCalledTimes(2)
+    expect(d.scheduleVisibilityPage.mock.calls.map((call) => call[3])).toEqual([undefined, 'acp-499'])
+    expect(d.recordVisibilityAck).toHaveBeenCalledTimes(503)
+    const [, orgId, entries] = d.sessionVisibilitySnapshot.mock.calls[0]!
+    expect(orgId).toBe(ORG)
+    expect(entries[0]).toEqual({
+      agentId: AGENT,
+      sessionId: 'acp-0',
+      visibility: 'org',
+      sharedMemoryExcluded: false,
+      visibilityRev: 1
+    })
+  })
+
+  it('tells a Selected schedule’s runs private', async () => {
+    const d = deps({ schedulePages: [page(2, 0, false)] })
+    await d.push.notifySchedule(ORG as never, 'c-1')
+    const [, , entries] = d.sessionVisibilitySnapshot.mock.calls[0]!
+    expect(entries.map((entry) => entry.visibility)).toEqual(['private', 'private'])
+  })
+
+  it('sends nothing for rows whose agent no supporting daemon serves, and still walks past them', async () => {
+    const d = deps({ daemonId: null, schedulePages: [page(500), page(1, 500)] })
+    await d.push.notifySchedule(ORG as never, 'c-1')
+    expect(d.sessionVisibilitySnapshot).not.toHaveBeenCalled()
+    expect(d.scheduleVisibilityPage).toHaveBeenCalledTimes(2)
   })
 })
 

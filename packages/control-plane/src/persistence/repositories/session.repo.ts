@@ -113,10 +113,44 @@ function toRecord(s: SessionMeta): SessionMetaRecord {
     externalResolution: (s.externalResolution as ExternalResolution | null) ?? null,
     legacyUnresolved: s.legacyUnresolved,
     classifiedPolicyRev: s.classifiedPolicyRev,
+    cronId: s.cronId ?? null,
     contentPurgedAt: s.contentPurgedAt,
     contentPurgedReason: s.contentPurgedReason,
     startedAt: s.startedAt,
     endedAt: s.endedAt
+  }
+}
+
+/** Whether `s`, a `schedule` row, names a schedule of its organization set to Everyone now (§4.6). */
+const SCHEDULE_EVERYONE_SQL = Prisma.sql`EXISTS (
+  SELECT 1 FROM "cron_def" c
+  WHERE c."id" = s."cronId" AND c."orgId" = s."orgId" AND c."visibility" = 'org'::"ResourceVisibility"
+)`
+
+/** The §5.1 gate columns of `session_meta s`. */
+const GATE_COLUMNS = Prisma.sql`s."id", s."orgId", s."agentId", s."visibility", s."visibilityRev",
+  (s."visibility" = 'schedule'::"SessionVisibility" AND ${SCHEDULE_EVERYONE_SQL}) AS "scheduleEveryone"`
+
+type GateRow = {
+  id: string
+  orgId: string
+  agentId: string
+  visibility: string
+  visibilityRev: number
+  scheduleEveryone: boolean
+}
+
+function gateStateOf(r: GateRow): SessionVisibilityState {
+  const visibility = r.visibility as SessionVisibility
+  return {
+    orgId: OrgId(r.orgId),
+    agentId: AgentId(r.agentId),
+    sessionId: SessionId(r.id),
+    visibility,
+    // Keep in step with `toPush`: `private`, `editors`, and a `schedule` row not set to Everyone exclude memory (§5.1).
+    sharedMemoryExcluded: sharedMemoryExcluded(visibility, r.scheduleEveryone),
+    visibilityRev: r.visibilityRev,
+    scheduleEveryone: r.scheduleEveryone
   }
 }
 
@@ -460,6 +494,8 @@ type ResolvedSessionClassification = {
   // the mark, and an A2A child copies it from the parent whose audience it takes.
   legacyUnresolved: boolean
   classifiedPolicyRev: bigint | null
+  /** The schedule a `schedule` row follows; a delegation child copies its parent's (§4.6). */
+  cronId: string | null
 }
 
 function toFacetRecord(row: SessionFacetDbRow): SessionFacetRecord {
@@ -514,6 +550,7 @@ export class PgSessionRepo implements SessionRepo {
         ? null
         : {
             ...classification,
+            cronId: classification.visibility === 'schedule' ? (classification.cronId ?? null) : null,
             externalProvider: null,
             externalScopeId: null,
             externalResolution: null,
@@ -537,12 +574,13 @@ export class PgSessionRepo implements SessionRepo {
             externalResolution: string | null
             legacyUnresolved: boolean
             classifiedPolicyRev: bigint | null
+            cronId: string | null
           }>
         >(
           Prisma.sql`
             SELECT "visibility", "ownerIdentity", "visibilitySource",
                    "externalProvider", "externalScopeId", "externalResolution",
-                   "legacyUnresolved", "classifiedPolicyRev"
+                   "legacyUnresolved", "classifiedPolicyRev", "cronId"::text AS "cronId"
             FROM "session_meta"
             WHERE "id" = ${ev.parentSessionId} AND "orgId" = ${orgId}
             FOR SHARE
@@ -566,7 +604,13 @@ export class PgSessionRepo implements SessionRepo {
           ? // The cascade quarantines a shared descendant instead of hiding it: the audience is
             // immutable, so its resolution is invalidated and it reads to nobody.
             { ...row, visibility: 'external', ownerIdentity: null, externalResolution: 'invalid', source: 'inherited' }
-          : { ...row, visibility: 'private', ownerIdentity: parent[0]!.ownerIdentity, source: 'inherited' }
+          : {
+              ...row,
+              visibility: 'private',
+              ownerIdentity: parent[0]!.ownerIdentity,
+              source: 'inherited',
+              cronId: null
+            }
     if (ev.externalCandidate) {
       const candidate = ev.externalCandidate
       await tx.sessionExternalAccessPolicy.upsert({
@@ -636,6 +680,7 @@ export class PgSessionRepo implements SessionRepo {
       const base = direct ?? { visibility: 'org' as const, ownerIdentity: null, source: 'default' as const }
       return applyParentTightening({
         ...base,
+        cronId: null,
         ...(parentUnsettled ? { parentUnsettled } : {}),
         // A Feishu/Lark p2p conversation is both a private direct session and a
         // provider-bound candidate. Keep its owner-only baseline while sync is
@@ -659,7 +704,8 @@ export class PgSessionRepo implements SessionRepo {
         externalScopeId: null,
         externalResolution: null,
         legacyUnresolved: false,
-        classifiedPolicyRev: null
+        classifiedPolicyRev: null,
+        cronId: null
       }
     }
     // Parent not here yet (it may live on another daemon, or simply arrive
@@ -680,13 +726,16 @@ export class PgSessionRepo implements SessionRepo {
         externalScopeId: null,
         externalResolution: null,
         legacyUnresolved: false,
-        classifiedPolicyRev: null
+        classifiedPolicyRev: null,
+        cronId: null
       }
     }
     return {
       visibility: parent[0]!.visibility as SessionVisibility,
       ownerIdentity: parent[0]!.ownerIdentity,
       source: 'inherited',
+      // A delegation child of a schedule's run follows the same schedule (§4.6).
+      cronId: parent[0]!.cronId,
       externalProvider: parent[0]!.externalProvider,
       externalScopeId: parent[0]!.externalScopeId,
       externalResolution: parent[0]!.externalResolution as ExternalResolution | null,
@@ -722,6 +771,7 @@ export class PgSessionRepo implements SessionRepo {
           "externalResolution" = ${parent.externalResolution}::"ExternalResolution",
           "legacyUnresolved" = ${parent.legacyUnresolved},
           "classifiedPolicyRev" = ${parent.classifiedPolicyRev},
+          "cronId" = ${parent.cronId}::uuid,
           "visibilitySource" = 'inherited'::"VisibilitySource",
           "visibilityRev" = "visibilityRev" + 1,
           "updatedAt" = CURRENT_TIMESTAMP
@@ -799,7 +849,7 @@ export class PgSessionRepo implements SessionRepo {
         Prisma.sql`
           SELECT "visibility", "ownerIdentity", "visibilitySource",
                  "externalProvider", "externalScopeId", "externalResolution",
-                 "legacyUnresolved", "classifiedPolicyRev"
+                 "legacyUnresolved", "classifiedPolicyRev", "cronId"::text AS "cronId"
           FROM "session_meta"
           WHERE "id" = ${parentSessionId} AND "orgId" = ${orgId}
           FOR SHARE
@@ -819,6 +869,7 @@ export class PgSessionRepo implements SessionRepo {
           -- look like a post-enable failure and degrade the policy for good.
           "legacyUnresolved" = ${parent[0]!.legacyUnresolved},
           "classifiedPolicyRev" = ${parent[0]!.classifiedPolicyRev},
+          "cronId" = ${parent[0]!.cronId}::uuid,
           "visibilitySource" = 'inherited'::"VisibilitySource",
           "visibilityRev" = "visibilityRev" + 1,
           "updatedAt" = CURRENT_TIMESTAMP
@@ -990,7 +1041,7 @@ export class PgSessionRepo implements SessionRepo {
         "executorDaemonId", "stayedHomeReason", "orgId", "visibility",
         "ownerIdentity", "visibilitySource", "externalProvider",
         "externalScopeId", "externalResolution", "legacyUnresolved",
-        "classifiedPolicyRev", "startedAt", "endedAt", "updatedAt"
+        "classifiedPolicyRev", "cronId", "startedAt", "endedAt", "updatedAt"
       ) VALUES (
         ${ev.sessionId}, ${ev.parentSessionId ?? null}, ${ev.taskParentSessionId ?? null}, ${ev.agentId},
         ${ev.launchId ?? null}, ${ev.platform ?? null}, ${ev.channel ?? null},
@@ -1026,7 +1077,7 @@ export class PgSessionRepo implements SessionRepo {
         ${cls.visibility}::"SessionVisibility", ${cls.ownerIdentity},
         ${cls.source}::"VisibilitySource", ${cls.externalProvider},
         ${cls.externalScopeId}::uuid, ${cls.externalResolution}::"ExternalResolution",
-        ${cls.legacyUnresolved}, ${cls.classifiedPolicyRev}, ${ev.at},
+        ${cls.legacyUnresolved}, ${cls.classifiedPolicyRev}, ${cls.cronId}::uuid, ${ev.at},
         ${endedAt ?? null}, CURRENT_TIMESTAMP
       )
       -- Visibility remains first-wins here. The narrow legacy pending → trusted
@@ -1953,12 +2004,14 @@ export class PgSessionRepo implements SessionRepo {
       // ancestor cascade committing in between can re-own this session, and the
       // former owner's in-flight request must not still widen it.
       if (authorize && !authorize(current)) return { affected: [], forbidden: true }
-      // Shared inputs and an agent's editors have no owner to change them; keep this guard even for callers that omit `authorize`.
+      // Shared inputs, an agent's editors and a schedule's audience have no owner to change them; keep this guard even for callers that omit `authorize`.
       if (
         current.externalProvider !== null ||
         visibility === 'external' ||
         current.visibility === 'editors' ||
-        visibility === 'editors'
+        visibility === 'editors' ||
+        current.visibility === 'schedule' ||
+        visibility === 'schedule'
       ) {
         return { affected: [], forbidden: true }
       }
@@ -2139,33 +2192,37 @@ export class PgSessionRepo implements SessionRepo {
     // while this daemon was offline is by definition unacked, so it replays no
     // matter how old it is — a plain newest-first window would drop it past the
     // cap and leave the daemon capturing with a stale `org` gate forever.
-    const rows = await this.db.$queryRaw<
-      Array<{
-        id: string
-        orgId: string
-        agentId: string
-        visibility: string
-        externalProvider: string | null
-        visibilityRev: number
-      }>
-    >(Prisma.sql`
-      SELECT "id", "orgId", "agentId", "visibility", "externalProvider", "visibilityRev"
-      FROM "session_meta"
-      WHERE "agentId" = ANY(${[...agentIds]}::uuid[])
-        AND (${includeExternal} OR "externalProvider" IS NULL)
-      ORDER BY ("visibilityAckedRev" < "visibilityRev") DESC,
-               "lastActivityAt" DESC, "startedAt" DESC, "id" DESC
+    const rows = await this.db.$queryRaw<GateRow[]>(Prisma.sql`
+      SELECT ${GATE_COLUMNS}
+      FROM "session_meta" s
+      WHERE s."agentId" = ANY(${[...agentIds]}::uuid[])
+        AND (${includeExternal} OR s."externalProvider" IS NULL)
+      ORDER BY (s."visibilityAckedRev" < s."visibilityRev") DESC,
+               s."lastActivityAt" DESC, s."startedAt" DESC, s."id" DESC
       LIMIT ${limit}
     `)
-    return rows.map((r) => ({
-      orgId: OrgId(r.orgId),
-      agentId: AgentId(r.agentId),
-      sessionId: SessionId(r.id),
-      visibility: r.visibility as SessionVisibility,
-      // Only a `private` or `editors` session excludes memory (session-visibility.md §5.1); keep in step with `toPush`.
-      sharedMemoryExcluded: sharedMemoryExcluded(r.visibility as SessionVisibility),
-      visibilityRev: r.visibilityRev
-    }))
+    return rows.map(gateStateOf)
+  }
+
+  async scheduleVisibilityPage(
+    orgId: OrgId,
+    cronId: string,
+    limit: number,
+    afterId?: string
+  ): Promise<SessionVisibilityState[]> {
+    // Only what is outstanding: a switch bumped every row naming the schedule in one UPDATE, and each ack drops one out.
+    const rows = await this.db.$queryRaw<GateRow[]>(Prisma.sql`
+      SELECT ${GATE_COLUMNS}
+      FROM "session_meta" s
+      WHERE s."orgId" = ${orgId}
+        AND s."cronId" = ${cronId}::uuid
+        AND s."visibility" = 'schedule'::"SessionVisibility"
+        AND s."visibilityAckedRev" < s."visibilityRev"
+        ${afterId ? Prisma.sql`AND s."id" > ${afterId}` : Prisma.empty}
+      ORDER BY s."id"
+      LIMIT ${limit}
+    `)
+    return rows.map(gateStateOf)
   }
 
   async privateVisibilityPage(
@@ -2175,38 +2232,21 @@ export class PgSessionRepo implements SessionRepo {
     afterId?: string
   ): Promise<SessionVisibilityState[]> {
     if (agentIds.length === 0) return []
-    // The rows a member must not be wrong about: `sharedMemoryExcluded` is `visibility IN
-    // ('private', 'editors')`, and a member that never heard of a session already fails closed. So the ONLY way
-    // to leak is a stale non-private gate left from an earlier hold — which is what this page
-    // overwrites. Cursored on `id` and blind to `visibilityAckedRev` on purpose: that watermark is
-    // per SESSION, not per daemon, so an ack from the previous holder says nothing about this one.
-    const rows = await this.db.$queryRaw<
-      Array<{
-        id: string
-        orgId: string
-        agentId: string
-        visibility: string
-        externalProvider: string | null
-        visibilityRev: number
-      }>
-    >(Prisma.sql`
-      SELECT "id", "orgId", "agentId", "visibility", "externalProvider", "visibilityRev"
-      FROM "session_meta"
-      WHERE "agentId" = ANY(${[...agentIds]}::uuid[])
-        AND "visibility" IN ('private'::"SessionVisibility", 'editors'::"SessionVisibility")
-        AND (${includeExternal} OR "externalProvider" IS NULL)
-        ${afterId ? Prisma.sql`AND "id" > ${afterId}` : Prisma.empty}
-      ORDER BY "id"
+    // Every excluded gate, overwriting a stale open one an earlier holder left; blind to the ack watermark, which is per session, not per daemon.
+    const rows = await this.db.$queryRaw<GateRow[]>(Prisma.sql`
+      SELECT ${GATE_COLUMNS}
+      FROM "session_meta" s
+      WHERE s."agentId" = ANY(${[...agentIds]}::uuid[])
+        AND (
+          s."visibility" IN ('private'::"SessionVisibility", 'editors'::"SessionVisibility")
+          OR (s."visibility" = 'schedule'::"SessionVisibility" AND NOT ${SCHEDULE_EVERYONE_SQL})
+        )
+        AND (${includeExternal} OR s."externalProvider" IS NULL)
+        ${afterId ? Prisma.sql`AND s."id" > ${afterId}` : Prisma.empty}
+      ORDER BY s."id"
       LIMIT ${limit}
     `)
-    return rows.map((r) => ({
-      orgId: OrgId(r.orgId),
-      agentId: AgentId(r.agentId),
-      sessionId: SessionId(r.id),
-      visibility: r.visibility as SessionVisibility,
-      sharedMemoryExcluded: true,
-      visibilityRev: r.visibilityRev
-    }))
+    return rows.map(gateStateOf)
   }
 
   async countUnackedVisibilityForAgents(agentIds: readonly string[], includeExternal = true): Promise<number> {

@@ -103,9 +103,11 @@ export const ResourceVisibilityEnum = z.enum(['org', 'restricted'])
 /** Per-SESSION visibility (docs/designs/session-visibility.md §1) — a different
  *  tier vocabulary from `ResourceVisibilityEnum`: sessions have no share set,
  *  their owner is a namespaced identity string (§2). */
-export const SessionVisibilityEnum = z.enum(['private', 'org', 'external', 'editors'])
-/** Only identity-owned direct sessions can be reclassified manually; an `editors` session follows its agent's editors. */
+export const SessionVisibilityEnum = z.enum(['private', 'org', 'external', 'editors', 'schedule'])
+/** Only identity-owned direct sessions can be reclassified manually; an `editors` session follows its agent's editors, a `schedule` one its schedule. */
 export const MutableSessionVisibilityEnum = z.enum(['private', 'org'])
+/** Who a `schedule` session's schedule shows it to now: every member, its Selected audience, or organization owners once it is gone (§4.6). */
+export const ScheduleAudienceEnum = z.enum(['everyone', 'selected', 'owners'])
 /** Whether a visibility change has reached the daemons that enforce it (§5.1). */
 export const SessionVisibilityStateEnum = z.enum(['pending', 'applied'])
 /** Resource sharing changes use the same canEdit gate as content changes. */
@@ -3954,6 +3956,8 @@ export const SessionDto = z.object({
   contentSetId: z.string().nullable(),
   workspaceIsolation: z.enum(['shared', 'session']).nullable(),
   visibility: SessionVisibilityEnum,
+  /** Set on a `schedule` session only. */
+  scheduleAudience: ScheduleAudienceEnum.optional(),
   externalProvider: z.string().nullable(),
   externalResolution: z.enum(['pending', 'settled', 'invalid']).nullable(),
   /** Retention GC (#485): when the owning daemon deleted this session's local
@@ -4107,6 +4111,8 @@ export const SessionDetailDto = z.object({
   activityState: z.string(),
   // ── session visibility (docs/designs/session-visibility.md) ──
   visibility: SessionVisibilityEnum,
+  /** Set on a `schedule` session only. */
+  scheduleAudience: ScheduleAudienceEnum.optional(),
   externalProvider: z.string().nullable(),
   externalResolution: z.enum(['pending', 'settled', 'invalid']).nullable(),
   /** Feishu/Lark share one protocol provider. A settled external scope carries

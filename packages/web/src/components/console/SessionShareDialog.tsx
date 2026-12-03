@@ -7,7 +7,7 @@ import { Button, Icon } from '@/components/ui'
 import { PlatformMark, Spinner } from '@/components/marks'
 import { Scrim } from '@/components/console/Scrim'
 import { useSessionVisibilityChange } from '@/components/console/SessionVisibilityControl'
-import type { MutableSessionVisibility, SessionVisibility } from '@/lib/api'
+import type { MutableSessionVisibility, ScheduleAudience, SessionVisibility } from '@/lib/api'
 
 export interface ShareVisibility {
   sessionId: string
@@ -18,6 +18,8 @@ export interface ShareVisibility {
   externalProvider?: string | null
   externalResolution?: 'pending' | 'settled' | 'invalid' | null
   feishuRegion?: 'feishu' | 'lark' | null
+  /** Who a `schedule` session's schedule shows it to. */
+  scheduleAudience?: ScheduleAudience | null
   nativeMemory?: boolean
   onChanged: (next: { visibility: SessionVisibility; state: 'pending' | 'applied' }) => void
 }
@@ -179,6 +181,17 @@ function ShareDialogContent({
         mark: <Icon name="lock" size={17} color="var(--text-secondary)" />,
         label: tv('editors'),
         description: tv('editorsTitle'),
+        selected: true
+      })
+    }
+    // A schedule's audience changes on the schedule, never here; one with no schedule left is organization owners'.
+    if (effective === 'schedule') {
+      const selected = visibility.scheduleAudience === 'selected'
+      return card({
+        key: 'schedule',
+        mark: <Icon name="lock" size={17} color="var(--text-secondary)" />,
+        label: selected ? tv('schedule') : tv('owners'),
+        description: selected ? tv('scheduleTitle') : tv('ownersTitle'),
         selected: true
       })
     }

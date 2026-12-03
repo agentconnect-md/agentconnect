@@ -115,7 +115,7 @@ export function webchatTokenRoutes(deps: HttpDeps) {
       for (const m of members) {
         // Newest first, so a conversation larger than a verdict can carry keeps its most recently active members.
         if (peers.length >= MAX_CONVERSATION_PEERS) break
-        if (!canContinueSession(m, ctx, access.identitySet, access.externalAccess, access.editableAgentIds)) continue
+        if (!canContinueSession(m, ctx, access.identitySet, access.externalAccess, access)) continue
         if (m.contentPurgedAt || !continuableOrigin(m.platform ?? '')) continue
         const peerAgent = agentsById.get(m.agentId)
         if (!peerAgent || !canView(peerAgent, ctx)) continue
@@ -186,9 +186,7 @@ export function webchatTokenRoutes(deps: HttpDeps) {
       if (rows.length !== sessions.length) return null
       const access = await sessionAccess.forSessions(req, rows)
       const ctx = ctxOf(req)
-      return rows.every((s) =>
-        canContinueSession(s, ctx, access.identitySet, access.externalAccess, access.editableAgentIds)
-      )
+      return rows.every((s) => canContinueSession(s, ctx, access.identitySet, access.externalAccess, access))
         ? resumable
         : null
     }
@@ -369,10 +367,7 @@ export function webchatTokenRoutes(deps: HttpDeps) {
           parentId ? await deps.repos.session.get(orgOf(req), SessionId(parentId)) : null
         )
         const access = await sessionAccess.forSessions(req, [audience ?? s])
-        if (
-          !audience ||
-          !canContinueSession(audience, ctx, access.identitySet, access.externalAccess, access.editableAgentIds)
-        ) {
+        if (!audience || !canContinueSession(audience, ctx, access.identitySet, access.externalAccess, access)) {
           return refuse(403, 'not authorized to continue this session')
         }
         if (s.contentPurgedAt) return refuse(409, 'session content was purged')

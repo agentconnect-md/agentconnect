@@ -1680,7 +1680,8 @@ describe('session visibility — §5.1 daemon-ack cutover', () => {
         agentId,
         visibility: 'private',
         sharedMemoryExcluded: true,
-        visibilityRev: 1
+        visibilityRev: 1,
+        scheduleEveryone: false
       }
     ])
   })
@@ -1732,7 +1733,8 @@ describe('session visibility — §5.1 daemon-ack cutover', () => {
         agentId,
         visibility: 'private',
         sharedMemoryExcluded: true,
-        visibilityRev: 0
+        visibilityRev: 0,
+        scheduleEveryone: false
       },
       {
         sessionId: older,
@@ -1740,7 +1742,8 @@ describe('session visibility — §5.1 daemon-ack cutover', () => {
         agentId,
         visibility: 'org',
         sharedMemoryExcluded: false,
-        visibilityRev: 0
+        visibilityRev: 0,
+        scheduleEveryone: false
       }
     ])
   })

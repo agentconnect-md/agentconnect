@@ -17,8 +17,22 @@
 import { chatAuthorityOf } from '../../orchestrator/placement.js'
 import { PLACEMENT_ONLY } from '../../orchestrator/placementResolver.js'
 import { isFrame, SESSION_LIMIT_REACHED, type EventSession } from '@agentconnect.md/protocol'
-import { AgentId, BotId, DaemonId, HookId, IntegrationId, LaunchId, OrgId, SessionId } from '../../domain/ids.js'
-import { classifySession } from '../../domain/session-visibility.js'
+import {
+  AgentId,
+  BotId,
+  CronId,
+  DaemonId,
+  HookId,
+  IntegrationId,
+  LaunchId,
+  OrgId,
+  SessionId
+} from '../../domain/ids.js'
+import {
+  classifySession,
+  scheduleIdOfTrigger,
+  type SessionClassificationInput
+} from '../../domain/session-visibility.js'
 import type { MilestoneAdmissionRefusal } from '../../persistence/ports.js'
 import type { DaemonWsDeps } from '../deps.js'
 import { frameOrgId } from './frame-org.js'
@@ -36,7 +50,12 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
  * the reporting agent — a conversation id is only an owner claim for the agent
  * it was minted against.
  */
-async function classifyMilestone(p: EventSession, orgId: OrgId, agentId: AgentId, deps: DaemonWsDeps) {
+async function classificationInput(
+  p: EventSession,
+  orgId: OrgId,
+  agentId: AgentId,
+  deps: DaemonWsDeps
+): Promise<SessionClassificationInput> {
   const webchatOwnerUserId =
     // An A2A child uses a daemon-minted `a2a:<caller>` channel even when the
     // parent transport is webchat. Its audience comes exclusively from the
@@ -56,7 +75,8 @@ async function classifyMilestone(p: EventSession, orgId: OrgId, agentId: AgentId
   const bound = await boundOwner(p, orgId, agentId, deps)
   const outsiderAudience = typeof bound === 'object' && bound !== null ? bound.outsider : undefined
   const boundOwnerUserId = outsiderAudience ? null : (bound as string | null | undefined)
-  return classifySession({
+  const scheduleCronId = await scheduleOfRun(p, orgId, agentId, deps)
+  return {
     ...(p.platform !== undefined ? { platform: p.platform } : {}),
     ...(p.conversationKind !== undefined ? { conversationKind: p.conversationKind } : {}),
     ...(p.transportScope !== undefined ? { transportScope: p.transportScope } : {}),
@@ -72,8 +92,31 @@ async function classifyMilestone(p: EventSession, orgId: OrgId, agentId: AgentId
     ...(boundOwnerUserId !== undefined && p.conversationKind === 'group_dm'
       ? { groupOwnerUserId: boundOwnerUserId }
       : {}),
-    ...(outsiderAudience ? { outsiderAudience } : {})
-  })
+    ...(outsiderAudience ? { outsiderAudience } : {}),
+    ...(scheduleCronId !== undefined ? { scheduleCronId } : {})
+  }
+}
+
+/** The schedule a root run's `cron:<id>` trigger names, when it is one of the reporting agent's in this organization; null when a run of ours names none, undefined otherwise (§4.6). */
+async function scheduleOfRun(
+  p: EventSession,
+  orgId: OrgId,
+  agentId: AgentId,
+  deps: DaemonWsDeps
+): Promise<string | null | undefined> {
+  const cronId = p.parentSessionId ? null : scheduleIdOfTrigger(p.triggeredBy)
+  if (cronId === null) return undefined
+  // A schedule the daemon owns has no row here and no audience to read, so its run stays `org`; only one of ours fails closed.
+  const missing = p.controlPlaneSchedule ? null : undefined
+  if (!UUID_RE.test(cronId)) return missing
+  try {
+    const cron = await deps.cron.get(orgId, CronId(cronId))
+    return cron?.agentId === agentId ? cron.id : missing
+  } catch (err) {
+    // An unread schedule leaves the run to organization owners, never to the organization.
+    deps.log.warn?.({ err, orgId, sessionId: p.sessionId }, 'event/session: reading the schedule of a run failed')
+    return null
+  }
 }
 
 /** The member the agent's own bot binds the sender of a root IM DM to, or of a group conversation where the platform gives that to its opener, or the audience for a sender the platform answered is outside the organization; undefined where the platform binds no one, null when nothing matched or the read failed. */
@@ -307,10 +350,12 @@ async function recordEventSession(
   /** Lifecycle snapshots may capture only their own session's PR. */
   pullRequestFeedback?: DaemonWsDeps['pullRequestFeedback']
 ): Promise<MilestoneAdmissionRefusal | undefined> {
-  const [classification, candidate] = await Promise.all([
-    classifyMilestone(p, orgId, agentId, deps),
+  const [input, candidate] = await Promise.all([
+    classificationInput(p, orgId, agentId, deps),
     externalCandidate(p, orgId, agentId, deps)
   ])
+  // A run delivered into a provider-bound conversation keeps that conversation's audience, whatever its schedule's.
+  const classification = classifySession({ ...input, ...(candidate ? { externalDestination: true } : {}) })
   const { recorded, session, settled, refused } = await deps.session.recordMilestone({
     sessionId: SessionId(p.sessionId),
     ...(p.parentSessionId !== undefined ? { parentSessionId: SessionId(p.parentSessionId) } : {}),
@@ -358,12 +403,9 @@ async function recordEventSession(
   if (refused) return refused
   if (!recorded) return
   await recordReportedExecutor(p, agentId, deps)
-  // Confirm the capture gate for the rows whose privacy the daemon cannot
-  // infer locally (§5.1): an A2A child always starts excluded and only a
-  // CP-confirmed `org` state may open it, and a settled child's tier is by
-  // definition news to the daemon that runs it. The ack watermark keeps this
-  // to one push per revision — later milestones of the same session are silent.
-  const confirm = [...settled, ...(session?.parentSessionId ? [session] : [])].filter(
+  // An A2A child and a schedule's run start excluded until the CP confirms their gate, as does a settled child; the ack watermark makes it one push per revision (§5.1).
+  const unknownToDaemon = session && (session.parentSessionId || scheduleIdOfTrigger(session.triggeredBy) !== null)
+  const confirm = [...settled, ...(unknownToDaemon ? [session] : [])].filter(
     (s) => s.visibilityAckedRev < s.visibilityRev
   )
   if (confirm.length > 0) void deps.visibilityPush?.notifySessions(confirm)

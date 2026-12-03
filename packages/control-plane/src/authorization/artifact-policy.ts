@@ -2,10 +2,13 @@
 import type { SessionExternalAccessSnapshot, SessionVisibility, ViewCtx } from '../persistence/ports.js'
 import { externalScopeIsAllowed } from './policy.js'
 
+/** An artifact's tier: a `schedule` session's live audience cannot be copied at creation, so no artifact carries it. */
+export type ArtifactVisibility = Exclude<SessionVisibility, 'schedule'>
+
 /** The audience-bearing fields of an artifact; `private` with no owner is organization owners only. */
 export interface ArtifactAudience {
   orgId: string
-  visibility: SessionVisibility
+  visibility: ArtifactVisibility
   ownerIdentity: string | null
   externalProvider: string | null
   externalScopeId: string | null
@@ -128,7 +131,9 @@ export function agentCanReachArtifact(
       return (
         sessionOwner !== undefined && sessionOwner.orgId === session.orgId && canViewArtifact(artifact, sessionOwner)
       )
+    // A schedule's audience is never wider than the organization's, so its run reaches what every member may see.
     case 'org':
+    case 'schedule':
       return artifact.visibility === 'org'
     case 'editors':
       return (
@@ -150,6 +155,8 @@ export function agentCanReachArtifact(
 /** The session row an artifact is created from. */
 export interface ArtifactOriginSession extends ArtifactReachSession {
   ownerIdentity: string | null
+  /** A `schedule` session whose schedule is set to Everyone now; unread counts as Selected. */
+  scheduleEveryone?: boolean
 }
 
 /** Who started the publishing turn, resolved by the caller (§6.1, §7.3). */
@@ -183,6 +190,12 @@ export function artifactAudienceFromSession(
       : initiator.kind === 'trigger' && initiator.createdByUserId !== null
         ? `user:${initiator.createdByUserId}`
         : null
+  // A schedule's live audience cannot be copied: Everyone's run publishes as an `org` session does, Selected's to its owner only (session-visibility.md §4.6).
+  if (session.visibility === 'schedule') {
+    return session.scheduleEveryone
+      ? { ...base, visibility: 'org', ownerIdentity }
+      : { ...base, visibility: 'private', ownerIdentity }
+  }
   if (session.visibility === 'org') return { ...base, visibility: 'org', ownerIdentity }
   if (session.externalResolution === 'settled' && session.externalProvider && session.externalScopeId) {
     return {

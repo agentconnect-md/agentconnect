@@ -33,8 +33,14 @@ import {
   SLACK_SESSION_AUDIENCE_FEATURE,
   type SessionVisibilityPush
 } from '@agentconnect.md/protocol'
-import type { AgentRepo, SessionMetaRecord, SessionRepo, SessionVisibilityState } from '../persistence/ports.js'
-import { SessionId, type DaemonId } from '../domain/ids.js'
+import type {
+  AgentRepo,
+  CronRepo,
+  SessionMetaRecord,
+  SessionRepo,
+  SessionVisibilityState
+} from '../persistence/ports.js'
+import { CronId, DaemonId, SessionId, type AgentId, type OrgId } from '../domain/ids.js'
 import { sharedMemoryExcluded, wireVisibility } from '../domain/session-visibility.js'
 import { systemClock, type Clock } from '../domain/clock.js'
 import { ConnectionClosed, type ConnectionRegistry } from '../ws/registry.js'
@@ -51,7 +57,8 @@ export const SNAPSHOT_CHUNK = 500
 const REPLAY_RETRY_MS = 30_000
 
 export interface VisibilityPushDeps {
-  repos: { session: SessionRepo; agent: AgentRepo }
+  /** `cron` tells a `schedule` row's gate; absent pushes every such row as excluded. */
+  repos: { session: SessionRepo; agent: AgentRepo; cron?: Pick<CronRepo, 'get'> }
   control: ControlSender
   connReg: ConnectionRegistry
   /** Resolves the member that serves each session's agent. Absent ⇒ placement alone. */
@@ -63,15 +70,15 @@ export interface VisibilityPushDeps {
   log?: { warn(obj: unknown, msg?: string): void }
 }
 
-function toPush(s: SessionMetaRecord): SessionVisibilityPush {
+function toPush(s: SessionMetaRecord, scheduleEveryone: boolean): SessionVisibilityPush {
   return {
     sessionId: s.id,
     // The gate is keyed by (agent, ACP session id) on the daemon: ACP ids are
     // runtime-local, so the id alone would answer for a colliding neighbour.
     agentId: s.agentId,
-    visibility: wireVisibility(s.visibility),
-    // An `external` session captures like `org`; a `private` or `editors` one excludes memory (session-visibility.md §5.1).
-    sharedMemoryExcluded: sharedMemoryExcluded(s.visibility),
+    visibility: wireVisibility(s.visibility, scheduleEveryone),
+    // An `external` session captures like `org`; a `private` or `editors` one excludes memory, and a `schedule` one unless set to Everyone (session-visibility.md §5.1, §4.6).
+    sharedMemoryExcluded: sharedMemoryExcluded(s.visibility, scheduleEveryone),
     visibilityRev: s.visibilityRev
   }
 }
@@ -143,6 +150,21 @@ export class SessionVisibilityPushService {
     // Resolved, not read: a pool agent's gate belongs on whichever member holds it, and
     // `agent.daemonId` names no machine for one — the whole session set would silently skip.
     const byAgent = new Map<string, string | null>()
+    // A `schedule` row's gate is its schedule's setting now, read once per schedule per call.
+    const everyone = new Map<string, Promise<boolean>>()
+    const scheduleEveryone = (s: SessionMetaRecord): Promise<boolean> => {
+      if (s.visibility !== 'schedule' || !s.cronId || !this.deps.repos.cron) return Promise.resolve(false)
+      const key = `${s.orgId}\u0000${s.cronId}`
+      let read = everyone.get(key)
+      if (!read) {
+        read = this.deps.repos.cron.get(s.orgId, CronId(s.cronId)).then(
+          (cron) => cron?.visibility === 'org',
+          () => false
+        )
+        everyone.set(key, read)
+      }
+      return read
+    }
     for (const s of sessions) {
       if (!byAgent.has(s.agentId)) {
         const agent = await this.deps.repos.agent.getUnscoped(s.agentId)
@@ -153,7 +175,7 @@ export class SessionVisibilityPushService {
         continue
       }
       try {
-        const ok = await this.deps.control.sessionVisibility(daemonId, s.orgId, toPush(s))
+        const ok = await this.deps.control.sessionVisibility(daemonId, s.orgId, toPush(s, await scheduleEveryone(s)))
         await this.deps.repos.session.recordVisibilityAck(SessionId(ok.sessionId), ok.visibilityRev)
       } catch (err) {
         if (err instanceof NoConnection) continue // offline → the register snapshot carries it
@@ -162,6 +184,34 @@ export class SessionVisibilityPushService {
           'session visibility push failed'
         )
       }
+    }
+  }
+
+  /** Push a schedule's Everyone↔Selected switch to its unacknowledged runs in register-replay-sized frames; a missed one converges at register (§4.6). */
+  async notifySchedule(orgId: OrgId, cronId: string): Promise<void> {
+    const serving = new Map<string, string | null>()
+    const daemonFor = async (agentId: AgentId): Promise<string | null> => {
+      if (!serving.has(agentId)) {
+        const agent = await this.deps.repos.agent.getUnscoped(agentId)
+        const daemonId = agent ? await this.placement().servingDaemon(agent) : null
+        serving.set(agentId, daemonId && this.supports(daemonId) ? daemonId : null)
+      }
+      return serving.get(agentId) ?? null
+    }
+    let afterId: string | undefined
+    for (;;) {
+      if (this.stopped) return
+      const page = await this.deps.repos.session.scheduleVisibilityPage(orgId, cronId, SNAPSHOT_CHUNK, afterId)
+      if (page.length === 0) return
+      const byDaemon = new Map<string, SessionVisibilityState[]>()
+      for (const entry of page) {
+        const daemonId = await daemonFor(entry.agentId)
+        if (!daemonId) continue
+        byDaemon.set(daemonId, [...(byDaemon.get(daemonId) ?? []), entry])
+      }
+      for (const [daemonId, entries] of byDaemon) await this.sendSnapshotChunk(DaemonId(daemonId), entries)
+      if (page.length < SNAPSHOT_CHUNK) return
+      afterId = page.at(-1)!.sessionId
     }
   }
 
@@ -338,9 +388,9 @@ export class SessionVisibilityPushService {
     }
     for (const [orgId, entries] of byOrg) {
       try {
-        const payload = entries.map(({ orgId: _orgId, ...entry }) => ({
+        const payload = entries.map(({ orgId: _orgId, scheduleEveryone, ...entry }) => ({
           ...entry,
-          visibility: wireVisibility(entry.visibility)
+          visibility: wireVisibility(entry.visibility, scheduleEveryone)
         }))
         const ack = await this.deps.control.sessionVisibilitySnapshot(daemonId, orgId, payload)
         if (!ack.ok) {

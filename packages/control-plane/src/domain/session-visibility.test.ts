@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { classifySession } from './session-visibility.js'
+import { classifySession, sharedMemoryExcluded, wireVisibility } from './session-visibility.js'
 
 describe('classifySession — the §4.2 default rules', () => {
   it('inherits for an A2A child before any other rule', () => {
@@ -92,6 +92,47 @@ describe('classifySession — the §4.2 default rules', () => {
       ownerIdentity: null,
       source: 'default'
     })
+  })
+
+  // §4.6: a schedule's run is seen by whoever can see its schedule, read live from the schedule it names.
+  it('gives a schedule’s run its schedule’s audience, and owners only when the trigger names none', () => {
+    const run = { platform: 'slack', triggeredBy: 'cron:c-1', transportScope: 'T1' }
+    expect(classifySession({ ...run, scheduleCronId: 'c-1' })).toEqual({
+      visibility: 'schedule',
+      ownerIdentity: null,
+      source: 'default',
+      cronId: 'c-1'
+    })
+    expect(classifySession({ ...run, scheduleCronId: null })).toEqual({
+      visibility: 'schedule',
+      ownerIdentity: null,
+      source: 'default',
+      cronId: null
+    })
+  })
+
+  it('keeps a provider-bound conversation’s audience for a run delivered there, and leaves hooks and dreams org', () => {
+    const run = { platform: 'slack', triggeredBy: 'cron:c-1', transportScope: 'T1', scheduleCronId: 'c-1' }
+    expect(classifySession({ ...run, externalDestination: true })).toEqual({
+      visibility: 'org',
+      ownerIdentity: null,
+      source: 'default'
+    })
+    for (const triggeredBy of ['hook:def', 'dream:ghi']) {
+      expect(classifySession({ platform: 'slack', triggeredBy, transportScope: 'T1' })).toMatchObject({
+        visibility: 'org'
+      })
+    }
+    expect(classifySession({ ...run, parentSessionId: 'parent-1' })).toEqual({ inherit: true })
+  })
+
+  it('tells the daemon a schedule session as org only while its schedule is set to Everyone', () => {
+    expect(wireVisibility('schedule', true)).toBe('org')
+    expect(sharedMemoryExcluded('schedule', true)).toBe(false)
+    expect(wireVisibility('schedule')).toBe('private')
+    expect(sharedMemoryExcluded('schedule')).toBe(true)
+    expect(wireVisibility('editors', true)).toBe('private')
+    expect(sharedMemoryExcluded('org')).toBe(false)
   })
 
   it('classifies an IM DM private with the three-part identity tuple where the platform names people', () => {

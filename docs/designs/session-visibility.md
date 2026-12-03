@@ -4,7 +4,7 @@
 > `editors` audience, Slack and
 > Feishu/Lark conversation audiences, GitHub repository audiences, and their Console
 > settings/profile-linking surfaces. Share-by-link and additional providers remain
-> future work. The schedule audience of §4.6 is designed and not yet built.
+> future work. The schedule audience of §4.6 is built.
 >
 > **Scope:** protocol + control-plane + daemon + web. Console authorization is
 > enforced on CP/BFF read paths. The daemon reports immutable source metadata,
@@ -57,8 +57,10 @@ This design gives every session its own visibility:
   a session a person outside the organization opens by mail
   ([email-integration.md §5.3](email-integration.md#53-visibility)); no one
   sets or clears it through §4.3.
-- **A schedule's audience** — designed in §4.6 and not yet built: the session of
-  a schedule's run is seen by whoever can see that schedule, in place of `org`.
+- **`schedule`** — the session of a schedule's run outside a provider-bound
+  conversation is seen by whoever can see that schedule, read when someone reads
+  it, in place of `org`; once the schedule is gone, by organization owners only
+  (§4.6).
 - **Share-by-link ("public")** — future work; a session with an active share
   link is readable by anyone holding the link. Deliberately **not** a member of
   the visibility enum; see §8.
@@ -145,6 +147,7 @@ enum SessionVisibility {
   org
   external
   editors
+  schedule
 }
 ```
 
@@ -344,6 +347,7 @@ the other origin scalars:
 | DM or group conversation whose sender the platform answered is outside the organization, where it admits such senders (Email under Anyone); precedes the row above | `editors`, `org` or `private` | Initiator tuple as provenance; the platform's setting picks the tier: the Agent's editors (the default), the organization, or `private` to one member as `user:<id>`; a failed read keeps it `private` to the tuple |
 | Other IM group DM / channel (or absent kind)                                                                                                                       | `org`                         | `<platform>:<workspace>:<uid>` (initiator)                                                                                                                                                                          |
 | Agent-to-agent child (`triggeredBy` is an agent UUID)                                                                                                              | inherits parent               | inherits direct owner or external source scope; unresolved parent ⇒ private/unreadable (fail closed)                                                                                                                |
+| A Control Plane schedule's run without a trusted external destination (`triggeredBy` is `cron:<id>`, §4.6); precedes the next row                                  | `schedule`                    | `null`; `cronId` names the schedule when it is the reporting agent's, else null (organization owners only) for a run marked `controlPlaneSchedule`; an unmarked run with no schedule here is the next row           |
 | Automation without a trusted external destination                                                                                                                  | `org`                         | `null`                                                                                                                                                                                                              |
 
 Notes:
@@ -404,9 +408,8 @@ Notes:
   new provider sessions remain `org`.
 - A cron or daemon-owned continuation delivered into an attributable Slack
   conversation is provider-bound at creation just like a human-started thread.
-  Automation without a trusted external destination remains `org` with no owner.
-  §4.6 gives a schedule's run its schedule's audience there instead; it is
-  designed and not yet built.
+  Automation without a trusted external destination remains `org` with no owner,
+  except a schedule's run, which takes its schedule's audience there instead (§4.6).
 - **Agent-to-agent children inherit.** A delegation from a private DM or
   Playground session copies the delegated prompt into the child transcript;
   classifying children `org` would expose that to every viewer of the target
@@ -566,16 +569,16 @@ orders, including the depth-2 grandchild interleaving.
 
 ### 4.6 A schedule's run takes the schedule's audience
 
-> **Status:** designed (2026-12-02), not built.
+> **Status:** built (2026-12-02).
 
 A schedule carries Team visibility of its own, set by whoever creates or edits
 it ([resource-visibility.md §2](resource-visibility.md)), and its run history
-follows that setting. The session a run opens does not: §4.2 makes it `org`
-with no owner. A schedule set to Selected is therefore hidden, with its run
-history, from everyone but its selected members and organization owners, while
-its prompt and everything a run read and did stay open to every member in the
-run's session. And because the session records no owner, no one can narrow it
-(§4.3).
+follows that setting. Before this rule the session a run opened did not: §4.2
+made it `org` with no owner. A schedule set to Selected was therefore hidden,
+with its run history, from everyone but its selected members and organization
+owners, while its prompt and everything a run read and did stayed open to every
+member in the run's session. And because the session recorded no owner, no one
+could narrow it (§4.3).
 
 **Rule.** Where §4.2 classifies a schedule's run as automation without a
 trusted external destination (a headless run, or one anchored to a
@@ -595,11 +598,34 @@ the console user who last edited its schedule
 ([product conventions](../product-conventions.md#reading-other-conversations)):
 this rule decides who sees a run, not what the run may read.
 
+Changing who sees a schedule counts as such an edit. `PUT /crons/:id/sharing`
+stamps `lastModifiedByUserId` and sends the schedule to its daemon again, so
+later runs read as whoever last changed who sees them. A selected collaborator
+who widens an owner's schedule to Everyone therefore also stops its later runs
+from reading as the owner.
+
+The audience covers the run's transcript and its capture into the shared memory
+layer. It does not cover what the run posts, the place layer of a conversation
+it is anchored to, or a knowledge suggestion:
+[organization-knowledge.md §16.1](organization-knowledge.md) lets a scheduled
+run suggest whatever its schedule's setting, on purpose, so the pages a run
+read can stay narrow while what is distilled from them reaches the Library.
+
 **Stored.** `SessionVisibility` gains `schedule`, and `SessionMeta` gains a
 nullable `cronId` that names the schedule of a `schedule` row. Ingest reads the
-id from the run's `cron:<id>` trigger, which the daemon already reports, so
-the protocol does not change, and records it only when it names a schedule of
-the reporting agent in the same organization. `ownerIdentity` stays `null`.
+id from the run's `cron:<id>` trigger, which the daemon already reports, and
+records it only when it names a schedule of the reporting agent in the same
+organization. `ownerIdentity` stays `null`.
+
+**Only the Control Plane's schedules.** An agent may also run a schedule
+hand-authored in its own configuration, which the Control Plane never sees and
+which has no audience here to read; its run stays `org`, as automation does
+(§4.2). Ingest cannot tell such a schedule from one of ours that was deleted
+by the trigger alone, so `event/session` carries `controlPlaneSchedule` on a
+run of a schedule the Control Plane owns, set by the daemon from the fire and
+kept with the session for every re-emit. A run of ours whose trigger names no
+schedule here fails closed (below); a run without the mark whose schedule is
+not here is `org`.
 The audience is never copied onto the row: it is read from the schedule when
 someone reads the session, as an `editors` session reads its Agent's grants.
 Selecting or removing a member, or switching the schedule between Everyone and
@@ -614,9 +640,20 @@ of a schedule set to Selected keep the tier with no schedule left to read, and
 are seen by organization owners only: a session has no member list of its own
 to keep the selection in (§3). A one-time schedule is removed after its run,
 and its session settles the same way then. Ingest fails closed in the same
-manner: a run whose trigger names no schedule of the reporting agent is
-classified `schedule` with no `cronId`, for organization owners only and never
-`org`.
+manner: a run marked `controlPlaneSchedule` whose trigger names no schedule of
+the reporting agent is classified `schedule` with no `cronId`, for
+organization owners only and never `org`. The settling clears `cronId` on every row that named the schedule. A
+run that commits while the delete runs may keep the old id; it then reads as
+owners-only, and a new schedule is refused an id that any session still names,
+so it can never take over those runs' audience.
+
+**Size of a switch or a delete.** Each is one set-based `UPDATE` over the
+sessions naming the schedule (indexed on `cronId`), in the transaction that
+changes the schedule. After a switch the CP pushes what is still unacknowledged
+as snapshot frames of at most 500 sessions to the member serving each
+session's agent, the batching a register replay uses, so a frequent schedule
+costs one frame per 500 runs, and a member that misses one converges at its
+next register. A delete pushes nothing, since its gates do not change.
 
 **Predicate.** `canViewSession` (§5) gains one arm for a direct session: a
 `schedule` row passes for an organization owner, and for anyone else when
@@ -626,7 +663,9 @@ access resolver on every call, outside its provider snapshot cache, from the
 schedules of the `schedule` rows being judged, and per event on the SSE path.
 The list SQL adds one arm with one `EXISTS` on the row's schedule
 (`visibility = 'org' OR :userId = ANY(sharedWith)`), and none for an owner.
-The viewer role passes as any other member does, as it passes `canView`.
+The viewer role passes as any other member does, as it passes `canView`. The
+predicate takes both live sets together, `editableAgentIds` and
+`viewableCronIds`, as one `SessionAudienceGrants` argument.
 
 **No re-classification, and children.** The §4.3 endpoint refuses a `schedule`
 session and never sets the tier: its audience changes on the schedule, by
@@ -640,9 +679,14 @@ narrower than the Agent's viewers, who all read that layer (§5.1). The CP
 sends that state on the existing `session/visibility` frame, as `private` with
 `sharedMemoryExcluded` then and as `org` otherwise, so a daemon needs no new
 vocabulary, and a run whose layer would be the shared one writes nothing while
-excluded. A daemon cannot tell a schedule's setting itself, so a schedule's run
-starts excluded there and capture opens only once the CP confirms `org`, as
-for an A2A child. Switching a schedule between Everyone and Selected is a
+excluded. A daemon cannot tell a schedule's setting itself, so a run of a
+schedule the Control Plane owns starts excluded there and capture opens only
+once the CP confirms `org`, as for an A2A child; ingest confirms the gate of
+every run whose trigger is `cron:<id>`, a provider-bound one included. The
+daemon does so only when the connected Control Plane advertises
+`schedule-audience-v1`, the promise of that confirmation: a hand-authored
+schedule's run, a daemon with no Control Plane, and one connected to an older
+Control Plane keep capturing as before. Switching a schedule between Everyone and Selected is a
 visibility change of its sessions for this gate: the same transaction bumps
 `visibilityRev` on every row that names it, and the new state is pushed as
 §5.1 describes. The read gates apply at commit and capture stops at daemon
@@ -660,29 +704,43 @@ is set to Selected.
 share dialog, and offers no change: labelled "People who can see this
 schedule" while its schedule is set to Selected, and "Organization owners"
 once it has none. While its schedule is set to Everyone it shows what an `org`
-session shows.
+session shows. The session DTOs carry the stored tier and, on a `schedule`
+row, `scheduleAudience` (`everyone`, `selected` or `owners`), read from the
+schedule with the page.
 
 **Earlier rows.** The rule applies to sessions classified from then on. A run
 classified before it keeps `org`; nothing is backfilled.
 
-**Conventions and tests.** The change that builds this amends
+**Behaviour changes.** A daemon that predates the start-excluded rule captures
+a Selected schedule's first turns into the shared layer until the CP's frame
+arrives. A run marked as ours that is ingested after its Everyone schedule is
+gone, such as a one-time schedule retired before its run reported or a run
+from a daemon that was offline, now lands as owners-only where it was `org`; a
+daemon that predates the mark reports such a run unmarked, and it lands `org`
+as before. A hand-authored schedule's run is unchanged: `org`, and captured.
+
+Three narrow cases stay open. A daemon learns the Control Plane's features at
+its first register, so a schedule that fires before then starts its run
+capturing, and a Selected schedule's run is captured into the shared layer if
+the Control Plane stays unreachable for the whole turn; a running daemon keeps
+the feature set across a disconnect. A task started in a room a fire made is
+neither marked nor started excluded: it still takes the schedule's audience and
+its gate is closed by ingest's confirmation, and it differs only before that
+frame arrives and once the schedule is deleted, when it lands `org`. And a
+schedule read that fails at ingest leaves even an unmarked run owners-only,
+which only matters for a hand-authored schedule whose id is a UUID.
+
+**Conventions and tests.** This change amends
 [Session visibility](../product-conventions.md#session-visibility): a
 schedule's run leaves the automation sessions that default to `org`, and this
-audience is named beside "people who can edit this agent". It adds to §9 the
-`canViewSession` truth table against `canView` on the schedule for every role;
-the list SQL arm agreeing with the single read; a member selected and removed
-and a schedule switched each way, reaching earlier runs and their children; a
-schedule deleted while set each way, a one-time schedule's run included, and a
-trigger that names no schedule; the memory gate from a run's first turn and
-across those switches; refusal of §4.3 changes; and a provider-bound run, a
-hook's session and a dream's left as they are.
+audience is named beside "people who can edit this agent". §9 lists its tests.
 
 ## 5. Enforcement points (control-plane)
 
 The authoritative predicate, mirroring `canView`:
 
 ```ts
-canViewSession(s, ctx, identitySet, externalAccess, editableAgentIds) =
+canViewSession(s, ctx, identitySet, externalAccess, { editableAgentIds, viewableCronIds }) =
   // deliberately NO role-based governance exception — private is owner-only
   s.externalProvider != null
     ? s.visibility === 'private'
@@ -690,7 +748,9 @@ canViewSession(s, ctx, identitySet, externalAccess, editableAgentIds) =
       : currentExternalAudienceAllows(s, ctx)
     : s.visibility === 'editors'
       ? editableAgentIds.has(s.agentId) // canEdit(agent, ctx), read for this decision
-      : s.visibility === 'org' || (s.ownerIdentity != null && identitySet.has(s.ownerIdentity))
+      : s.visibility === 'schedule'
+        ? ctx.role === 'owner' || (s.cronId != null && viewableCronIds.has(s.cronId)) // canView(cron, ctx), §4.6
+        : s.visibility === 'org' || (s.ownerIdentity != null && identitySet.has(s.ownerIdentity))
 ```
 
 `editableAgentIds` is resolved by the BFF access resolver on every call, outside
@@ -955,7 +1015,10 @@ the agent learned from it"); silence is not an option.
   for `external`, and the §4.3 visibility control only for direct-session
   owners allowed to use it. An `editors` session shows a lock labelled "People
   who can edit this agent" in the list, the header and the share dialog, and
-  never offers a change.
+  never offers a change. A `schedule` session does the same, labelled "People
+  who can see this schedule" while its schedule is set to Selected and
+  "Organization owners" once it has none, and shows what an `org` session shows
+  while its schedule is set to Everyone (§4.6).
 - Settings exposes owner-only provider access-sync switches, disabled by
   default. Slack follows current channel access (workspace access for public
   channels; conversation membership for restricted audiences); Feishu/Lark
@@ -1091,6 +1154,22 @@ link ends public access without touching the session row.
   Postgres, list and detail agreeing for an editor, an owner, a non-editor and a
   viewer on the Agent's list, an editor added later and one removed or demoted,
   A2A inheritance, the memory gate, and refusal of §4.3 changes.
+- **Schedule audience (§4.6):** the `canViewSession` truth table against
+  `canView` on the schedule for every role, fail-closed without the schedule or
+  the resolved set; the list SQL arm per role; ingest naming the schedule only
+  when it is the reporting agent's, owners-only for a marked run whose trigger
+  names none, `org` for a hand-authored schedule's, and a provider-bound run left
+  with its conversation's audience while hooks and dreams stay `org`; the daemon
+  marking a Control Plane schedule's run and starting it excluded only against a
+  Control Plane that advertises the confirmation, while a hand-authored or
+  Control Plane-less run keeps capturing; and, against real Postgres, list and detail agreeing for a
+  selected collaborator and viewer, an unselected member and an owner, a member
+  selected and removed and a switch each way reaching earlier runs and their
+  children, one revision bump per switch and none for a member change, a
+  delete while set each way and a one-time schedule's retirement, the memory
+  gate from a run's first turn (the daemon starts it excluded), the batched
+  push after a switch, refusal of §4.3 changes, and refusal of a new schedule
+  under an id its runs still name.
 - **Slack external audience:** disabled baseline and owner-only enablement;
   linked full-workspace access for public channels; current-membership checks
   for restricted audiences; allow/deny/error behavior; Slack

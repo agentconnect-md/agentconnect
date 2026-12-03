@@ -105,6 +105,20 @@ function PurgedMark({ session }: { session: Session }) {
   )
 }
 
+/** The title of the lock a session narrower than the organization shows, or null for one everyone sees. */
+function lockTitleKey(s: Pick<Session, 'visibility' | 'scheduleAudience'>) {
+  switch (s.visibility) {
+    case 'private':
+      return 'privateSession' as const
+    case 'editors':
+      return 'editorsSession' as const
+    case 'schedule':
+      return s.scheduleAudience === 'selected' ? ('scheduleSession' as const) : ('ownersSession' as const)
+    default:
+      return null
+  }
+}
+
 function activityMs(s: Session): number {
   if (!s.lastActivityAt) return Number.NEGATIVE_INFINITY
   const ms = Date.parse(s.lastActivityAt)
@@ -796,10 +810,7 @@ export default function SessionsView() {
                   {s.title}
                 </span>
                 <CoordinatorTag show={s.coordinator} />
-                <RestrictedLock
-                  show={s.visibility === 'private' || s.visibility === 'editors'}
-                  title={s.visibility === 'editors' ? t('editorsSession') : t('privateSession')}
-                />
+                <RestrictedLock show={lockTitleKey(s) !== null} title={t(lockTitleKey(s) ?? 'privateSession')} />
                 <PurgedMark session={s} />
                 <SessionStatus label={s.statusLabel || ss.label} />
               </span>
@@ -845,10 +856,7 @@ export default function SessionsView() {
                     {s.title}
                   </span>
                   <CoordinatorTag show={s.coordinator} />
-                  <RestrictedLock
-                    show={s.visibility === 'private' || s.visibility === 'editors'}
-                    title={s.visibility === 'editors' ? t('editorsSession') : t('privateSession')}
-                  />
+                  <RestrictedLock show={lockTitleKey(s) !== null} title={t(lockTitleKey(s) ?? 'privateSession')} />
                   <PurgedMark session={s} />
                 </div>
                 <div className="mono text-[11px] text-(--text-tertiary)">
