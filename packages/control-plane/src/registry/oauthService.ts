@@ -148,6 +148,10 @@ export function ahpResourceAgent(
 
 /** The QR sign-in's grant type and its windows (mobile-devices-qr-login.md §3.3). */
 export const DEVICE_LINK_GRANT_TYPE = 'urn:agentconnect:params:oauth:grant-type:device-link'
+/** Organization switching: a device grant's refresh token for a sibling grant in another organization (§6.2). */
+export const TOKEN_EXCHANGE_GRANT_TYPE = 'urn:ietf:params:oauth:grant-type:token-exchange'
+export const REFRESH_TOKEN_TYPE = 'urn:ietf:params:oauth:token-type:refresh_token'
+export const ACCESS_TOKEN_TYPE = 'urn:ietf:params:oauth:token-type:access_token'
 const LINK_CLAIM_MS = 120_000 // waiting → claimed
 const LINK_STEP_MS = 60_000 // claimed → approved, approved → redeemed
 const LINK_MAX_AGE_MS = 240_000 // no link outlives creation + the sum of the windows
@@ -729,6 +733,84 @@ export class OAuthService {
       }
     })
     return result
+  }
+
+  // ── Organization switching (mobile-devices-qr-login.md §6) ────────────────
+
+  /** RFC 8693 exchange of a device grant's current refresh token for its sibling in `audience`; the source is not rotated. */
+  async exchangeDeviceGrant(input: {
+    subjectToken: string
+    clientId: string
+    audience: string
+    scope?: string
+    /** The per-grant hourly budget (§4.3); false refuses. */
+    admit: (grantId: string) => boolean
+    /** Whether the target organization's SSO rule refuses the session that approved the source grant. */
+    ssoRequired: (orgId: string, session: { subject: string; ssoConnectorId: string | null }) => Promise<boolean>
+  }): Promise<OAuthResult<OAuthTokens & { issued_token_type: string }>> {
+    const parsed = this.codec.parse(input.subjectToken)
+    if (!parsed) return fail('invalid_grant', 'malformed subject token')
+    const hash = this.codec.hash(parsed.secret)
+    const grant = await this.oauth.findGrantByRefreshHash(hash)
+    const now = this.now()
+    // Only the current generation of a live grant the member approved as a device, presented by its own client.
+    if (
+      !grant ||
+      grant.rtHash !== hash ||
+      grant.revokedAt ||
+      (grant.rtExpiresAt && grant.rtExpiresAt.getTime() <= now) ||
+      !grant.canSwitch ||
+      !grant.deviceId ||
+      grant.clientId !== input.clientId
+    )
+      return fail('invalid_grant', 'the subject token cannot switch organizations')
+    if (input.audience === grant.orgId) return fail('invalid_target', 'already signed in to that organization')
+    if ((await this.orgs.roleOf(grant.orgId, grant.userId)) === null)
+      return fail('invalid_grant', 'no longer a member of the organization')
+    if ((await this.orgs.roleOf(input.audience, grant.userId)) === null)
+      return fail('invalid_target', 'not a member of that organization')
+    let scopes = grant.scopes
+    if (input.scope !== undefined) {
+      const asked = input.scope.split(/\s+/).filter(Boolean)
+      // Scope never widens: a view-only device stays view-only in every organization it switches into.
+      if (asked.length === 0 || !asked.every((s) => grant.scopes.includes(s)))
+        return fail('invalid_scope', 'scope exceeds the subject grant')
+      scopes = MCP_SCOPES.filter((s) => asked.includes(s))
+    }
+    if (
+      await input.ssoRequired(input.audience, {
+        subject: grant.signInSubject ?? '',
+        ssoConnectorId: grant.signInSsoConnector
+      })
+    )
+      return {
+        ok: false,
+        failure: { error: 'invalid_target', error_description: 'organization requires single sign-on' }
+      }
+    if (!input.admit(grant.id)) return fail('invalid_request', 'too many organization switches; try again later')
+    const device = await this.oauth.getDevice(grant.deviceId)
+    if (!device) return fail('invalid_grant', 'the device is gone')
+    const result = await this.mintDeviceGrantTokens({
+      userId: grant.userId,
+      orgId: input.audience,
+      clientId: grant.clientId,
+      scopes,
+      resource: null,
+      device: {
+        installationId: device.installationId,
+        name: device.name,
+        platform: device.platform,
+        model: device.model,
+        osVersion: device.osVersion,
+        appId: device.appId,
+        appVersion: device.appVersion
+      },
+      method: 'switch',
+      canSwitch: true,
+      signInSubject: grant.signInSubject,
+      signInSsoConnector: grant.signInSsoConnector
+    })
+    return result.ok ? { ok: true, value: { ...result.value, issued_token_type: ACCESS_TOKEN_TYPE } } : result
   }
 
   // ── Devices (mobile-devices-qr-login.md §5.4) ──────────────────────────────
