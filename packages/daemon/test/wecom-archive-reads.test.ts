@@ -412,8 +412,52 @@ describe('a scheduled run reads the archive as the person who last edited its sc
         readLookups: (agentId: string) => daemon.placeMembers.lookupsFor(agentId)
       })
     const stop = () => daemon.activeGateEntries.clear()
-    return { edited, scope, readAccess, stop }
+    return { daemon, run, edited, scope, readAccess, stop }
   }
+
+  it('saves the agent’s edit of a schedule as the one person its turn reads as, and as no one otherwise', async () => {
+    const w = world(new Set([OWNER]))
+    const save = {
+      op: 'save',
+      agentId: 'agent',
+      cron: { cronId: 'cron-archive-digest', timezone: 'UTC', trigger: 'read all of it' }
+    }
+    const sent = async (at: SessionContext) => (await w.daemon.withCronEditor(at, save)).asker
+    // An owner's schedule run reads as the owner, so its edit is the owner's.
+    w.edited(OWNER)
+    expect(await sent(w.run)).toEqual({ consoleUserId: OWNER })
+    // A member's message makes the edit that member's.
+    const chat = { ...ctx, thread: 'root' } as SessionContext
+    const chatKey = sessionKey('wecom', ctx.channel, 'root', 'agent', undefined)
+    const message = (userId: string) => ({
+      msgId: `wecom:${userId}`,
+      traceId: `wecom:${userId}`,
+      source: 'user',
+      platform: 'wecom',
+      channel: ctx.channel,
+      thread: 'root',
+      sender: { id: userId, isBot: false },
+      text: 'rewrite the archive schedule',
+      mentionedBots: [],
+      isDm: false
+    })
+    w.daemon.activeGateEntries.set(chatKey, { msg: message('user-alice'), integrationId: INT })
+    expect(await sent(chat)).toEqual({ integrationId: INT, memberId: 'user-alice' })
+    // Two people on one turn, or a run no person is behind, make no one's edit.
+    w.daemon.activeGateEntries.get(chatKey).foldedMessages = [{ msg: message('user-bob'), integrationId: INT }]
+    expect(await sent(chat)).toBeUndefined()
+    w.edited()
+    expect(await sent(w.run)).toBeUndefined()
+    // Listing and deleting name no one.
+    expect(await w.daemon.withCronEditor(chat, { op: 'list', agentId: 'agent' })).toEqual({
+      op: 'list',
+      agentId: 'agent'
+    })
+    // The Control Plane then sends the schedule reading as the member, whose run reads no archived conversation.
+    w.edited(MEMBER)
+    expect(await w.scope()).toBeUndefined()
+    w.stop()
+  })
 
   it('reads every archived conversation for an owner’s schedule, and none once a member edits or reshares it', async () => {
     const w = world(new Set([OWNER]))

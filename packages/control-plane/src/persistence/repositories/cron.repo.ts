@@ -62,8 +62,15 @@ function toRecord(c: CronWithUsers): CronRecord {
     lastModifiedAt: c.lastModifiedAt,
     lastModifiedBy: c.lastModifiedBy
       ? { userId: c.lastModifiedBy.id, displayName: c.lastModifiedBy.displayName, email: c.lastModifiedBy.email }
-      : null
+      : null,
+    readsAsNoPerson: c.readsAsNoPerson
   }
+}
+
+/** Who this save makes the cron read as: a person clears the no-person mark, a person-less agent save sets it and clears the editor. */
+function editorOf(input: UpsertCronInput): { lastModifiedByUserId?: string | null; readsAsNoPerson?: boolean } {
+  if (input.lastModifiedByUserId) return { lastModifiedByUserId: input.lastModifiedByUserId, readsAsNoPerson: false }
+  return input.readsAsNoPerson ? { lastModifiedByUserId: null, readsAsNoPerson: true } : {}
 }
 
 export class PgCronRepo implements CronRepo {
@@ -106,7 +113,7 @@ export class PgCronRepo implements CronRepo {
           id: input.cronId,
           ...data,
           ...(input.createdByUserId ? { createdByUserId: input.createdByUserId } : {}),
-          ...(input.lastModifiedByUserId ? { lastModifiedByUserId: input.lastModifiedByUserId } : {}),
+          ...editorOf(input),
           // Initial visibility on create only; the update branch never touches
           // sharing — that goes through setSharing / PUT /sharing.
           ...(input.visibility ? { visibility: input.visibility } : {}),
@@ -115,7 +122,7 @@ export class PgCronRepo implements CronRepo {
         update: {
           ...data,
           lastModifiedAt: new Date(),
-          ...(input.lastModifiedByUserId ? { lastModifiedByUserId: input.lastModifiedByUserId } : {})
+          ...editorOf(input)
         },
         include: withUsers
       })
@@ -154,7 +161,7 @@ export class PgCronRepo implements CronRepo {
           visibility: sharing.visibility,
           sharedWith: memberships.sharedWith ?? [],
           lastModifiedAt: new Date(),
-          ...(byUserId ? { lastModifiedByUserId: byUserId } : {})
+          ...(byUserId ? { lastModifiedByUserId: byUserId, readsAsNoPerson: false } : {})
         },
         include: withUsers
       })

@@ -1529,7 +1529,12 @@ shows them to every member.
 - in webchat or a console continuation, the console user;
 - in a delegated task, the person whose turn delegated it (a restart forgets them, and it then
   reads as no one); in a follow-up's check or an approved proposal, the person who confirmed the
-  follow-up, and in a check a message started also everyone behind that message; in a scheduled run, the console user who last edited the schedule, a change to who can see it included, else the one who created it;
+  follow-up, and in a check a message started also everyone behind that message; in a scheduled
+  run, the console user who last edited the schedule, a change to who can see it included, else the
+  one who created it. An agent's change to a schedule through its own schedule tools is an edit by
+  the one person its turn reads as; when no one person is behind that turn (several people, or none,
+  or someone the console cannot identify), the schedule reads as no one until a person saves it
+  again;
 - no one, for a scheduled run that records no person, a hook run, a task's report,
   and an agent's message to another agent. Such a turn reads only its own conversation and the
   public channels its own bot confirms. A hook or a schedule anchored to a conversation reads that

@@ -127,7 +127,9 @@ whatever authorized its trigger, and is meant to run in `microsandbox` or a pool
     returns it. Second, text written by people outside the organization reaches a model: it arrives
     as untrusted tool output with the private-source note, the read rule decides who may have the
     agent read it (an organization owner, by a role the CP answers at each read; nobody else reaches
-    the server, and a turn no person is behind reads none), and an archived conversation's key is
+    the server, and a turn no person is behind reads none; an agent's edit of a schedule is its turn's
+    person's edit, else no one's, so rewriting an owner's schedule through the agent never runs as the
+    owner), and an archived conversation's key is
     never a send target. No session is keyed on one: a schedule or hook aimed at an archived id starts
     no session, and the read rule's "own conversation" shortcut does not cover an archived id. The server's own error text never reaches the agent or a log: failures are
     a closed set of codes.

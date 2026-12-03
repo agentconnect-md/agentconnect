@@ -123,7 +123,12 @@ for the next read, so a demoted owner reads nothing more. Who is asking is
 unchanged: a scheduled run reads as the console user who last edited the
 schedule, so an owner's schedule reads every archived conversation and anyone
 else's reads only what that person may; a run with no person behind it reads
-none.
+none. An agent's change to a schedule is an edit by the one person its turn
+reads as, and with no such person the schedule reads as no one
+([capability-requests.md](capability-requests.md) §4.13), so asking the agent
+to rewrite an owner's schedule never borrows the owner's reach. A schedule
+saved with an owner's API key is that owner's edit, as every write with a key
+is, so whoever holds the key can set a schedule that reads the whole archive.
 
 **After the read.** A page is a tool result. It rests in the transcript of
 the session that read it, on the daemon, for as long as that session is kept,
@@ -246,7 +251,9 @@ Media, and the member id mapping of §4.
    is an owner of the organization; an older Control Plane says nothing, which
    reads as not. An owner lists and reads without `participant`, anyone else
    reaches the server not at all, and every page carries its private-source
-   note. Every read this version allows is an owner's.
+   note. An agent's `saveSchedule` stamps the one person its turn reads as,
+   else marks the schedule as reading as no one. Every read this version
+   allows is an owner's.
 3. **Built.** The console's settings for the two fields, in the WeCom bot's
    row: an owner saves, changes or removes them, confirms once when both are
    first set, and enters the token again for a new address; anyone else sees

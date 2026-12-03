@@ -721,8 +721,17 @@ that serves the named agent (`orchestrator/agentCrons.ts`).
   definition in the same transaction, so a save that lands in between wins and the new schedule keeps its own
   later fire. A one-shot whose time passed while no daemon served it (beyond the scheduler's catch-up grace)
   stays inert until someone deletes it.
-- **Audit.** Each write is a `cron_change` audit row with no actor user. The cron records no creator, so its
-  runs read as no person (assistant-mode.md §5.5) until a person edits it in the console.
+- **Whose edit it is.** A save is an edit by the one person the calling turn reads as (assistant-mode.md
+  §5.5): the daemon names that person on a `cron/self` save as `asker`, and the CP resolves them to a
+  console user of the agent's organization the way `agent/read-access` does and stamps them as the cron's
+  last editor, so its runs read as them, whoever set the cron before. A turn with several people or none
+  behind it, or a person the CP resolves to no console user (an unlinked or outside sender), names no one:
+  the cron records that it reads as no person (`readsAsNoPerson`) and its runs read as no one, never falling
+  back to its creator, until a person saves it or changes its sharing in the console. A save is refused
+  when the CP cannot resolve the `asker` for a moment, or resolves a suspended member. A Control Plane that
+  predates this ignores `asker` and keeps the last editor it had.
+- **Audit.** Each write is a `cron_change` audit row with no actor user; its details name whom the cron now
+  reads as. A cron the agent creates records no creator.
 
 The tools are on by default; capability requests are too (`CAPABILITY_REQUESTS_ENABLED` and the chart's
 `features.capabilityRequests` default to on), and the console lists an agent's open requests without a flag.

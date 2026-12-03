@@ -3629,6 +3629,8 @@ export interface UpsertCronInput {
   /** WebUI user performing THIS upsert → stamps the last-modified audit on both
    *  create and edit (absent under devAuth). */
   lastModifiedByUserId?: string
+  /** An agent's save from a turn no one person is behind: clears the last editor and its runs read as no one until a person saves it. */
+  readsAsNoPerson?: boolean
   /** Initial visibility + share set — written ONLY on create (a fresh cronId);
    *  the update branch never touches sharing (that goes through setSharing). */
   visibility?: ResourceVisibility
@@ -3659,6 +3661,8 @@ export interface CronRecord {
   lastModifiedAt: Date
   /** WebUI user who last edited it; null ⇒ never edited by a human. */
   lastModifiedBy: { userId: string; displayName: string | null; email: string } | null
+  /** The agent last saved it from a turn no one person is behind, so its runs read as no one, not as its creator. */
+  readsAsNoPerson?: boolean
 }
 
 /** One daemon-reported fire of a schedule (console run history). */

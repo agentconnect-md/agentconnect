@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { ReadAccessAsker } from './read-access.js'
 import { Platform } from './route.js'
 
 /**
@@ -143,7 +144,13 @@ export type AgentCronSave = z.infer<typeof AgentCronSave>
 /** D→C REQ, `cron/self`: the agent's own cron operation, sent by the daemon that serves it. */
 export const AgentCronReq = z.discriminatedUnion('op', [
   z.object({ op: z.literal('list'), agentId: z.string().uuid() }),
-  z.object({ op: z.literal('save'), agentId: z.string().uuid(), cron: AgentCronSave }),
+  z.object({
+    op: z.literal('save'),
+    agentId: z.string().uuid(),
+    cron: AgentCronSave,
+    // The one person the calling turn reads as, whose edit this is; absent ⇒ no person, and the cron's runs then read as no one.
+    asker: ReadAccessAsker.optional()
+  }),
   z.object({ op: z.literal('delete'), agentId: z.string().uuid(), cronId: z.string().uuid() })
 ])
 export type AgentCronReq = z.infer<typeof AgentCronReq>

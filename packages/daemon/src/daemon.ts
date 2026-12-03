@@ -182,6 +182,7 @@ import {
   CODEHOST_FEEDBACK_FEATURE,
   FOLLOW_UP_WAKE_FEATURE,
   AGENT_CRON_TOOLS_FEATURE,
+  type AgentCronReq,
   CAPABILITY_REQUESTS_FEATURE,
   CAPABILITY_REQUESTS_V2_FEATURE,
   CAPABILITY_REQUESTS_V3_FEATURE,
@@ -5621,7 +5622,8 @@ export class Daemon {
       draftPost: (ctx, post) => this.draftPost(ctx, post),
       agentCrons: {
         offered: (ctx) => agentCronToolsFor(this.agentCronsServed(), ctx).length > 0 && this.agents.has(ctx.agentId),
-        call: async (ctx, req) => await this.cpClient!.agentCron(req, this.orgForAgent(ctx.agentId))
+        call: async (ctx, req) =>
+          await this.cpClient!.agentCron(await this.withCronEditor(ctx, req), this.orgForAgent(ctx.agentId))
       },
       capabilityRequests: {
         offered: (ctx) => this.capabilityOffered(ctx),
@@ -14193,6 +14195,14 @@ export class Daemon {
       }
     })
     return this.capabilityRequestService
+  }
+
+  /** A save names the one person the turn reads as, whose edit it is; a turn with none or several saves it as no one's (capability-requests.md §4.13). */
+  private async withCronEditor(ctx: SessionContext, req: AgentCronReq): Promise<AgentCronReq> {
+    if (req.op !== 'save') return req
+    const askers = await this.readAskersFor(ctx).catch(() => NOBODY)
+    const [only] = askers.people
+    return !askers.nobody && askers.people.length === 1 && only ? { ...req, asker: readAccessAsker(only) } : req
   }
 
   /** Whether the CP takes `cron/self`, an agent's own cron operations. */
