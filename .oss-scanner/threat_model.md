@@ -131,8 +131,11 @@ whatever authorized its trigger, and is meant to run in `microsandbox` or a pool
     person's edit, else no one's, so rewriting an owner's schedule through the agent never runs as the
     owner), and an archived conversation's key is
     never a send target. No session is keyed on one: a schedule or hook aimed at an archived id starts
-    no session, and the read rule's "own conversation" shortcut does not cover an archived id. The server's own error text never reaches the agent or a log: failures are
-    a closed set of codes.
+    no session, and the read rule's "own conversation" shortcut does not cover an archived id. The
+    converse holds too: a schedule the agent creates or changes on an owner's turn reads as that owner
+    at once, with no approval, so text the agent reads on that turn can leave a standing schedule that
+    reads the whole archive on every run. The server's own error text never reaches the agent or a
+    log: failures are a closed set of codes.
 
 ## Invariants worth attacking
 
