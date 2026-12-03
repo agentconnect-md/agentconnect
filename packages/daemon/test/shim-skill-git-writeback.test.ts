@@ -1,6 +1,6 @@
 import { spawnSync } from 'node:child_process'
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
-import { appendFileSync, existsSync, realpathSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
@@ -445,6 +445,67 @@ describe.skipIf(process.platform === 'win32')('unchanged Git plan short-circuit 
     })
     expect(deleted.secondCalls).toBeGreaterThan(0)
     expect(deleted.two).toMatchObject({ roots: deleted.one.roots })
+  }, 120_000)
+
+  // A second origin whose skill holds a symlink, which the snapshot inspection refuses at any time.
+  function linkedOrigin(w: World): string {
+    const origin = join(w.root, 'linked.git')
+    const seed = join(w.root, 'linked-seed')
+    ok(w.root, ['init', '-q', '--bare', '--initial-branch=main', origin])
+    ok(origin, ['config', 'uploadpack.allowFilter', 'true'])
+    ok(origin, ['config', 'uploadpack.allowAnySHA1InWant', 'true'])
+    mkdirSync(join(seed, 'skills', 'beta'), { recursive: true })
+    ok(seed, ['init', '-q', '--initial-branch=main'])
+    writeFileSync(join(seed, 'skills', 'beta', 'SKILL.md'), body('beta'))
+    symlinkSync('SKILL.md', join(seed, 'skills', 'beta', 'alias.md'))
+    ok(seed, ['add', '-A'])
+    ok(seed, ['commit', '-qm', 'linked'])
+    ok(seed, ['remote', 'add', 'origin', origin])
+    ok(seed, ['push', '-q', 'origin', 'main'])
+    return ok(seed, ['rev-parse', 'HEAD'])
+  }
+
+  it('answers again from its receipts when the only skip is a Source whose content is refused', async () => {
+    const w = await world()
+    const commit = linkedOrigin(w)
+    const { writeBack: _writeBack, ...bare } = plan(w, {
+      sourceId: `agent:1:${'e'.repeat(64)}:${commit}`,
+      url: `${HOST}linked.git`,
+      plannedCommit: commit,
+      selections: ['beta']
+    })
+    const { one, two, firstCalls, secondCalls } = await twice(w, [plan(w), bare])
+    expect(firstCalls).toBeGreaterThan(0)
+    expect(one.skipped).toEqual([expect.objectContaining({ sourceId: bare.sourceId, code: 'limits_exceeded' })])
+    expect(one.roots.map((root) => root.path.split('/').at(-1))).toEqual(['alpha'])
+    expect(secondCalls).toBe(0)
+    expect(two.roots).toEqual(one.roots)
+    expect(two.skipped).toEqual(one.skipped)
+    expect(two.gitSources).toEqual(one.gitSources)
+    expect(two.conflicts).toEqual([])
+    expect(await readdir(w.staging)).toEqual([])
+  }, 120_000)
+
+  it('clones the refused Source again once its planned commit moves', async () => {
+    const w = await world()
+    const commit = linkedOrigin(w)
+    const { writeBack: _writeBack, ...bare } = plan(w, {
+      sourceId: `agent:1:${'e'.repeat(64)}:${commit}`,
+      url: `${HOST}linked.git`,
+      plannedCommit: commit,
+      selections: ['beta']
+    })
+    const seed = join(w.root, 'linked-seed')
+    rmSync(join(seed, 'skills', 'beta', 'alias.md'))
+    ok(seed, ['commit', '-qam', 'unlinked'])
+    ok(seed, ['push', '-q', 'origin', 'main'])
+    const fixed = ok(seed, ['rev-parse', 'HEAD'])
+    const moved = { ...bare, sourceId: `agent:1:${'e'.repeat(64)}:${fixed}`, plannedCommit: fixed }
+    const { one, two, secondCalls } = await twice(w, [plan(w), bare], [plan(w), moved])
+    expect(one.skipped?.map((entry) => entry.sourceId)).toEqual([bare.sourceId])
+    expect(secondCalls).toBeGreaterThan(0)
+    expect(two).not.toHaveProperty('skipped')
+    expect(two.roots.map((root) => root.path.split('/').at(-1)).sort()).toEqual(['alpha', 'beta'])
   }, 120_000)
 
   it('clones again after a run that skipped a Source, and when the receipts are not what it published', async () => {
