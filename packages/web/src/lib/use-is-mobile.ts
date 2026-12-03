@@ -7,6 +7,11 @@ import { useEffect, useState } from 'react'
 // flips to the real value after mount and stays in sync via matchMedia. The 768px
 // breakpoint mirrors the `@media (max-width: 768px)` layer in globals.css, so JS and
 // CSS agree on where "mobile" begins.
+/** The viewport right now, for a decision taken once (client-only; false without `matchMedia`). */
+export function isMobileViewport(breakpoint = 768): boolean {
+  return typeof window !== 'undefined' && !!window.matchMedia?.(`(max-width: ${breakpoint}px)`).matches
+}
+
 export function useIsMobile(breakpoint = 768): boolean {
   const [isMobile, setIsMobile] = useState(false)
   useEffect(() => {

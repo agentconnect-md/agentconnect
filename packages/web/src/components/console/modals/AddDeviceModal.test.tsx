@@ -34,7 +34,7 @@ vi.mock('@/lib/api', async (importOriginal) => ({
 vi.mock('@/lib/org-context', () => ({
   useOrgs: () => ({ orgs: mocks.orgs, activeOrg: mocks.orgs[0] })
 }))
-vi.mock('@/lib/use-is-mobile', () => ({ useIsMobile: () => mocks.mobile }))
+vi.mock('@/lib/use-is-mobile', () => ({ useIsMobile: () => mocks.mobile, isMobileViewport: () => mocks.mobile }))
 vi.mock('@/components/console/OrgGate', () => ({ signInThroughOrgSso: mocks.signInThroughOrgSso }))
 vi.mock('swr', async (importOriginal) => ({
   ...(await importOriginal<typeof import('swr')>()),
@@ -265,8 +265,15 @@ describe('AddDeviceModal', () => {
     expect(link.classList.contains('ph-no-capture')).toBe(true)
     // The fallback page must not replace the tab that keeps the code alive and approves it.
     expect(link.getAttribute('target')).toBe('_blank')
-    // The phone pauses this tab while the app claims, so the link is asked for without the heartbeat rule.
+    // The phone pauses this tab while the app claims, so the link is asked for without the heartbeat rule, once.
+    expect(mocks.createDeviceLink).toHaveBeenCalledTimes(1)
     expect(mocks.createDeviceLink).toHaveBeenLastCalledWith('o1', ['mcp:read', 'mcp:write'], true)
+    // A rotation past the breakpoint keeps the link and its presentation: no new code, no cancel, never a QR code.
+    mocks.mobile = false
+    await advance(DEVICE_LINK_POLL_MS)
+    expect(mocks.createDeviceLink).toHaveBeenCalledTimes(1)
+    expect(mocks.cancelDeviceLink).not.toHaveBeenCalled()
+    expect(host.querySelector('svg[role="img"]')).toBeNull()
     mocks.view.l1 = { status: 'claimed', device: PIXEL }
     await advance(DEVICE_LINK_POLL_MS)
     expect(host.textContent).toContain('Allow Pixel 8 (Android · App 0.6.0) to sign in?')
