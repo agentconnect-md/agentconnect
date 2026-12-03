@@ -8892,6 +8892,8 @@ export interface OrganizationSuggestionDto {
   sourceDaemonId: string | null
   dreamId: string
   candidateId: string
+  /** `agent`: written by the agent in a turn, `sessionIds` naming that session (organization-knowledge.md §16.1). */
+  source: 'dream' | 'agent'
   kind: 'knowledge' | 'skill'
   operation: 'create' | 'update'
   targetArtifactId: string | null

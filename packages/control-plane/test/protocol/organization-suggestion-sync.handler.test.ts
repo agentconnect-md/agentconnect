@@ -2,9 +2,10 @@
 // org-scoped by nature, and the authority for each source agent is the LIVE seam — placement plus
 // the duty leases this member holds — never `agent.daemonId`, which a pool agent leaves null.
 import { randomUUID } from 'node:crypto'
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi } from 'vitest'
 import {
   isFrame,
+  KNOWLEDGE_SUGGEST_FEATURE,
   ORGANIZATION_KNOWLEDGE_FEATURE,
   ORGANIZATION_SUGGESTION_REVIEW_FEATURE
 } from '@agentconnect.md/protocol'
@@ -41,7 +42,10 @@ async function seedLease(holder: string, agentId: string, expiresAt: Date): Prom
 }
 
 /** An install-wide (frame-mode) member advertising the organization-knowledge surface. */
-async function readyMember(h: ReturnType<typeof buildWsHarness>) {
+async function readyMember(
+  h: ReturnType<typeof buildWsHarness>,
+  features = [ORGANIZATION_KNOWLEDGE_FEATURE, ORGANIZATION_SUGGESTION_REVIEW_FEATURE]
+) {
   const { stub } = h.connect()
   const saToken = await h.mintPoolMember(DAEMON)
   stub.inject('auth', { serviceAccountToken: saToken, daemonId: DAEMON, agentVersion: '1.4.0' }, { id: AUTH_ID })
@@ -54,7 +58,7 @@ async function readyMember(h: ReturnType<typeof buildWsHarness>) {
         platforms: [],
         runtimes: ['claude'],
         acp: true,
-        features: [ORGANIZATION_KNOWLEDGE_FEATURE, ORGANIZATION_SUGGESTION_REVIEW_FEATURE]
+        features
       },
       maxAgents: 8,
       localState: { assignments: [], crons: [], leases: [], agents: [], integrations: [], stagedAgents: [] }
@@ -138,5 +142,79 @@ describe('knowledge/suggestions/sync from an install-wide member', () => {
     await stub.expectFrame('knowledge/suggestions/sync/ok')
 
     expect(await prisma.organizationSuggestion.count({ where: { sourceAgentId: agentId } })).toBe(1)
+  })
+})
+
+describe('knowledge/suggestions/sync carrying a suggestion an agent wrote in a turn (§16.1)', () => {
+  const written = (sourceAgentId: string, kind = 'knowledge') => ({
+    ...suggestion(sourceAgentId),
+    dreamId: 'session-outward-1',
+    sessionIds: ['session-outward-1'],
+    source: 'agent',
+    kind
+  })
+
+  it('indexes it with its source, and returns its decision naming that source', async () => {
+    const h = buildWsHarness(prisma)
+    const agentId = await seedPoolAgent()
+    await seedLease(DAEMON, agentId, new Date(h.clock.now() + 120_000))
+    const stub = await readyMember(h, [
+      ORGANIZATION_KNOWLEDGE_FEATURE,
+      ORGANIZATION_SUGGESTION_REVIEW_FEATURE,
+      KNOWLEDGE_SUGGEST_FEATURE
+    ])
+    const item = written(agentId)
+
+    stub.inject('knowledge/suggestions/sync', { suggestions: [item] }, { orgId: DEFAULT_ORG_ID })
+    await stub.expectFrame('knowledge/suggestions/sync/ok')
+    const [row] = await prisma.organizationSuggestion.findMany({ where: { sourceAgentId: agentId } })
+    expect(row).toMatchObject({ source: 'agent', dreamId: 'session-outward-1', state: 'pending' })
+
+    await prisma.organizationSuggestion.update({
+      where: { id: row!.id },
+      data: { state: 'rejected', reviewedAt: new Date() }
+    })
+    stub.inject('knowledge/suggestions/sync', { suggestions: [item] }, { orgId: DEFAULT_ORG_ID })
+    await vi.waitFor(() =>
+      expect(stub.sent.filter((frame) => frame.type === 'knowledge/suggestions/sync/ok')).toHaveLength(2)
+    )
+    const ok = stub.lastSent('knowledge/suggestions/sync/ok') as { payload: { decisions: unknown[] } }
+    expect(ok.payload.decisions).toEqual([
+      {
+        sourceAgentId: agentId,
+        dreamId: 'session-outward-1',
+        candidateId: item.candidateId,
+        source: 'agent',
+        state: 'rejected'
+      }
+    ])
+  })
+
+  it('indexes none from a member that does not advertise it', async () => {
+    const h = buildWsHarness(prisma)
+    const agentId = await seedPoolAgent()
+    await seedLease(DAEMON, agentId, new Date(h.clock.now() + 120_000))
+    const older = await readyMember(h)
+    older.inject('knowledge/suggestions/sync', { suggestions: [written(agentId)] }, { orgId: DEFAULT_ORG_ID })
+    await older.expectFrame('knowledge/suggestions/sync/ok')
+    expect(await prisma.organizationSuggestion.count({ where: { sourceAgentId: agentId } })).toBe(0)
+  })
+
+  it('never indexes an agent-written skill', async () => {
+    const h = buildWsHarness(prisma)
+    const agentId = await seedPoolAgent()
+    await seedLease(DAEMON, agentId, new Date(h.clock.now() + 120_000))
+    const current = await readyMember(h, [
+      ORGANIZATION_KNOWLEDGE_FEATURE,
+      ORGANIZATION_SUGGESTION_REVIEW_FEATURE,
+      KNOWLEDGE_SUGGEST_FEATURE
+    ])
+    current.inject(
+      'knowledge/suggestions/sync',
+      { suggestions: [written(agentId, 'skill')] },
+      { orgId: DEFAULT_ORG_ID }
+    )
+    await current.expectFrame('knowledge/suggestions/sync/ok')
+    expect(await prisma.organizationSuggestion.count({ where: { sourceAgentId: agentId } })).toBe(0)
   })
 })

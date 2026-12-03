@@ -63,6 +63,9 @@ export function useProvenanceLabel(): (value: KnowledgeProvenance) => string {
     if (value.source === 'agent') {
       const writer = agents.find((candidate) => candidate.id === value.sourceAgentId)
       const name = writer ? agentLabel(writer) : t('removedAgent')
+      // An agent's suggestion an owner accepted names both (organization-knowledge.md §16.1).
+      if (value.reviewedByUserId)
+        return `${t('proposedBy', { name })} · ${t('reviewedBy', { name: creatorLabel(value.reviewedByUserId, me) })}`
       return value.writerKind
         ? t('writtenByKind', { name, kind: t(`writers.${WRITER_KEYS[value.writerKind]}`) })
         : t('writtenBy', { name })

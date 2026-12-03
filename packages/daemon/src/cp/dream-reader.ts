@@ -30,7 +30,8 @@ import {
   type Ack
 } from '@agentconnect.md/protocol'
 import { fitToBudget, utf8Boundary } from '../wire-slice.js'
-import type { DreamRunner } from '../dream/runner.js'
+import { DreamViolationError, type DreamRunner } from '../dream/runner.js'
+import type { KnowledgeSuggestions } from '../store/knowledge-suggestions.js'
 
 export interface DreamReader {
   start(req: DreamStartReq): Promise<DreamState>
@@ -52,7 +53,11 @@ export interface DreamReader {
   organizationSuggestionReview(req: OrganizationSuggestionReviewReq): Promise<Ack>
 }
 
-export function createDreamReader(runner: DreamRunner): DreamReader {
+/** `suggestions` holds the knowledge an agent suggested in a turn (organization-knowledge.md §16.1), read and settled by its `source`. */
+export function createDreamReader(
+  runner: DreamRunner,
+  suggestions?: Pick<KnowledgeSuggestions, 'read' | 'settle'>
+): DreamReader {
   return {
     async start(req) {
       return {
@@ -159,11 +164,19 @@ export function createDreamReader(runner: DreamRunner): DreamReader {
     },
 
     async organizationSuggestionRead(req) {
-      return runner.organizationSuggestionRead(req)
+      if (req.source !== 'agent') return runner.organizationSuggestionRead(req)
+      if (!suggestions) throw new DreamViolationError('agent-written suggestions are not kept here')
+      return suggestions.read(req).catch((err: unknown) => {
+        throw err instanceof RangeError ? new DreamViolationError(err.message) : err
+      })
     },
 
     async organizationSuggestionReview(req) {
-      return runner.organizationSuggestionReview(req)
+      if (req.source !== 'agent') return runner.organizationSuggestionReview(req)
+      if (!suggestions) throw new DreamViolationError('agent-written suggestions are not kept here')
+      // The decision is central, so nothing of the suggestion is kept once it lands.
+      await suggestions.settle(req.sourceAgentId, req.dreamId, req.candidateId)
+      return { ok: true }
     }
   }
 }

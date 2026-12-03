@@ -3,6 +3,7 @@ import { z } from 'zod'
 import {
   ORGANIZATION_KNOWLEDGE_FEATURE,
   ORGANIZATION_SUGGESTION_REVIEW_FEATURE,
+  KNOWLEDGE_SUGGEST_FEATURE,
   organizationSuggestionCanonical,
   type OrganizationSuggestionContentBody
 } from '@agentconnect.md/protocol'
@@ -105,6 +106,7 @@ function suggestionDto(row: OrganizationSuggestionRecord, sourceAgentName: strin
     sourceDaemonId: row.sourceDaemonId,
     dreamId: row.dreamId,
     candidateId: row.candidateId,
+    source: row.source,
     kind: row.kind,
     operation: row.operation,
     targetArtifactId: row.targetArtifactId,
@@ -180,7 +182,8 @@ async function suggestionReviewAvailable(
   deps: HttpDeps,
   orgId: OrgId,
   sourceDaemonId: string | null,
-  sourceAgentId: string
+  sourceAgentId: string,
+  source: OrganizationSuggestionRecord['source'] = 'dream'
 ): Promise<boolean> {
   if (!sourceDaemonId) return false
   const live = deps.liveness.get(sourceDaemonId)
@@ -196,7 +199,9 @@ async function suggestionReviewAvailable(
   return (
     serving.includes(sourceDaemonId) &&
     daemon?.capabilities.features.includes(ORGANIZATION_KNOWLEDGE_FEATURE) === true &&
-    daemon.capabilities.features.includes(ORGANIZATION_SUGGESTION_REVIEW_FEATURE)
+    daemon.capabilities.features.includes(ORGANIZATION_SUGGESTION_REVIEW_FEATURE) &&
+    // An agent's suggestion is read and decided with `source`, which only a daemon still advertising it takes.
+    (source !== 'agent' || daemon.capabilities.features.includes(KNOWLEDGE_SUGGEST_FEATURE))
   )
 }
 
@@ -557,7 +562,7 @@ export function organizationKnowledgeRoutes(deps: HttpDeps) {
         schema: {
           tags: [Tag.Knowledge],
           summary: 'List retained Dream suggestions',
-          description: 'Lists owner-reviewable Dream suggestion metadata retained by the control plane.',
+          description: 'Lists owner-reviewable suggestion metadata, from a Dream or written by an agent in a turn.',
           operationId: 'listOrganizationKnowledgeSuggestions',
           querystring: OrganizationSuggestionListQuery,
           response: { 200: OrganizationSuggestionListDto, 403: ErrorDto, 503: ErrorDto }
@@ -575,18 +580,21 @@ export function organizationKnowledgeRoutes(deps: HttpDeps) {
           })
         )
         const availability = new Map<string, boolean>()
-        const availabilityKey = (daemonId: string, agentId: string) => `${daemonId}:${agentId}`
+        const availabilityKey = (daemonId: string, agentId: string, source: string) =>
+          `${daemonId}:${agentId}:${source}`
         await Promise.all(
           [
             ...new Map(
               rows.flatMap((row) =>
-                row.sourceDaemonId ? [[availabilityKey(row.sourceDaemonId, row.sourceAgentId), row] as const] : []
+                row.sourceDaemonId
+                  ? [[availabilityKey(row.sourceDaemonId, row.sourceAgentId, row.source), row] as const]
+                  : []
               )
             ).entries()
           ].map(async ([key, row]) => {
             availability.set(
               key,
-              await suggestionReviewAvailable(deps, orgOf(req), row.sourceDaemonId, row.sourceAgentId)
+              await suggestionReviewAvailable(deps, orgOf(req), row.sourceDaemonId, row.sourceAgentId, row.source)
             )
           })
         )
@@ -596,7 +604,7 @@ export function organizationKnowledgeRoutes(deps: HttpDeps) {
             names.get(row.sourceAgentId) ?? null,
             row.state === 'pending' &&
               row.sourceDaemonId !== null &&
-              availability.get(availabilityKey(row.sourceDaemonId, row.sourceAgentId)) === true
+              availability.get(availabilityKey(row.sourceDaemonId, row.sourceAgentId, row.source)) === true
           )
         )
       }
@@ -629,7 +637,15 @@ export function organizationKnowledgeRoutes(deps: HttpDeps) {
           return reply.code(409).send({ error: 'Conflict', statusCode: 409, message: 'suggestion is already reviewed' })
         }
         if (!suggestion.sourceDaemonId) return unavailable(reply)
-        if (!(await suggestionReviewAvailable(deps, orgOf(req), suggestion.sourceDaemonId, suggestion.sourceAgentId))) {
+        if (
+          !(await suggestionReviewAvailable(
+            deps,
+            orgOf(req),
+            suggestion.sourceDaemonId,
+            suggestion.sourceAgentId,
+            suggestion.source
+          ))
+        ) {
           return unavailable(reply)
         }
         try {
@@ -639,6 +655,7 @@ export function organizationKnowledgeRoutes(deps: HttpDeps) {
               sourceAgentId: suggestion.sourceAgentId,
               dreamId: suggestion.dreamId,
               candidateId: suggestion.candidateId,
+              ...(suggestion.source === 'agent' ? { source: 'agent' as const } : {}),
               kind: suggestion.kind
             },
             orgOf(req)
@@ -680,7 +697,7 @@ export function organizationKnowledgeRoutes(deps: HttpDeps) {
       {
         schema: {
           tags: [Tag.Knowledge],
-          summary: 'Accept or reject one Dream suggestion',
+          summary: 'Accept or reject one suggestion',
           description: 'Records an owner decision; acceptance requires the exact token returned during inspection.',
           operationId: 'reviewOrganizationKnowledgeSuggestion',
           params: IdParam,
@@ -707,7 +724,13 @@ export function organizationKnowledgeRoutes(deps: HttpDeps) {
         if (req.body.decision === 'reject') {
           if (!suggestion.sourceDaemonId) return unavailable(reply)
           if (
-            !(await suggestionReviewAvailable(deps, orgOf(req), suggestion.sourceDaemonId, suggestion.sourceAgentId))
+            !(await suggestionReviewAvailable(
+              deps,
+              orgOf(req),
+              suggestion.sourceDaemonId,
+              suggestion.sourceAgentId,
+              suggestion.source
+            ))
           ) {
             return unavailable(reply)
           }
@@ -726,6 +749,7 @@ export function organizationKnowledgeRoutes(deps: HttpDeps) {
                 sourceAgentId: suggestion.sourceAgentId,
                 dreamId: suggestion.dreamId,
                 candidateId: suggestion.candidateId,
+                ...(suggestion.source === 'agent' ? { source: 'agent' as const } : {}),
                 state: 'rejected'
               },
               orgOf(req)
@@ -749,7 +773,15 @@ export function organizationKnowledgeRoutes(deps: HttpDeps) {
         }
 
         if (!suggestion.sourceDaemonId) return unavailable(reply)
-        if (!(await suggestionReviewAvailable(deps, orgOf(req), suggestion.sourceDaemonId, suggestion.sourceAgentId))) {
+        if (
+          !(await suggestionReviewAvailable(
+            deps,
+            orgOf(req),
+            suggestion.sourceDaemonId,
+            suggestion.sourceAgentId,
+            suggestion.source
+          ))
+        ) {
           return unavailable(reply)
         }
         let content
@@ -760,6 +792,7 @@ export function organizationKnowledgeRoutes(deps: HttpDeps) {
               sourceAgentId: suggestion.sourceAgentId,
               dreamId: suggestion.dreamId,
               candidateId: suggestion.candidateId,
+              ...(suggestion.source === 'agent' ? { source: 'agent' as const } : {}),
               kind: suggestion.kind
             },
             orgOf(req)
@@ -838,6 +871,7 @@ export function organizationKnowledgeRoutes(deps: HttpDeps) {
               sourceAgentId: suggestion.sourceAgentId,
               dreamId: suggestion.dreamId,
               candidateId: suggestion.candidateId,
+              ...(suggestion.source === 'agent' ? { source: 'agent' as const } : {}),
               state: 'accepted'
             },
             orgOf(req)

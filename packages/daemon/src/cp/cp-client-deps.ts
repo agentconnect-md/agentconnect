@@ -572,7 +572,7 @@ export function buildCpClientDeps(host: CpClientDepsHost): CpClientDeps {
       (id) => host.agents().has(id) && (!host.dutyCoordinator().dutyEnforced() || host.duties().holdsAgent(id))
     ),
     memoryReader: createMemoryReader((id) => host.memoryHomePortsFor(id), host.memory()),
-    dreamReader: createDreamReader(host.dreamRunner()),
+    dreamReader: createDreamReader(host.dreamRunner(), host.store().knowledgeSuggestions),
     decisionEvaluator: host.decisionEvaluator(),
     decisionEvaluations: host.decisionEvaluations(),
     decisionModelEvaluations: host.decisionModelEvaluations(),

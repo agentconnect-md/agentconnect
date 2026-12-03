@@ -755,7 +755,9 @@ released.
 
 ## 16. Knowledge an agent writes, and automatic publication
 
-> **Status:** Proposed (2026-12-02).
+> **Status:** §16.1 and its rows in Suggestions (§16.4) built (2026-12-02); the switch and
+> acceptance without a reviewer (§16.2–§16.3) proposed. Until they are built every suggestion
+> waits for an owner's review, and the tool says so.
 
 An agent that learns something worth sharing has nowhere to put it. Memory is
 its own, and knowledge enters only through an owner or a Dream candidate, which
@@ -829,6 +831,23 @@ without one (§16.2); it does not wait for either.
 
 An agent holds at most 50 pending suggestions of its own writing. Past that the
 tool is refused and says so, so a looping agent cannot bury the queue.
+
+**As built.** Both sides advertise `knowledge-suggest-v1`. The tool is offered toward a
+Control Plane that advertises it, and is not offered to a Dream, a check or research, which
+read knowledge with their own tool sets. The body is staged in the daemon's local store,
+beside the session rows rather than in a Dream's staging area, and is dropped when the Control
+Plane's decision reaches the daemon; the cap counts what is staged there. A sync carries only
+the agents the daemon serves: all of them on reconnect, the calling agent after a suggestion,
+and the agents a duty grant adds. The sync,
+`knowledge/suggestion/read`, `knowledge/suggestion/review` and the sync's decisions carry
+`source: 'agent'` for such a suggestion, its session id in `dreamId`; absent, `source` reads as
+`dream`. The Control Plane keeps `source` on the row, indexes an agent's suggestion only from a
+daemon that advertises the feature and only as knowledge, offers it for review only through a
+source daemon that still advertises it, and records an accepted one's
+revision as `source: agent` with its reviewer, so the entry page reads "Proposed by" the agent
+and "reviewed by" the owner. An update target is checked as a Dream's is: its shape at the
+tool, and its existence, kind and revision when an owner accepts. A scheduled run with no
+conversation to post into is anchored to none, so only its person decides.
 
 ### 16.2 The switch
 

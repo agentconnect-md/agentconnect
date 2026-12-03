@@ -261,6 +261,7 @@ export async function applyReconcileSnapshot(host: ConfigApplyHost, snap: Regist
                 await host.store().assistantDrafts.deleteForAgent(agentId)
                 await host.store().assistantSubsessions.deleteForAgent(agentId)
                 await host.store().placeTimeZones.deleteForAgent(agentId)
+                await host.store().knowledgeSuggestions.deleteForAgent(agentId)
                 await host.store().workCanvases.deleteForAgent(agentId)
                 await host.store().sessionMessages.deleteForAgent(agentId)
                 await host.discardClusterSandbox(agentId)
@@ -478,6 +479,7 @@ export function applyAgentRemove(host: ConfigApplyHost, agentId: string): Promis
         await host.store().assistantDrafts.deleteForAgent(agentId)
         await host.store().assistantSubsessions.deleteForAgent(agentId)
         await host.store().placeTimeZones.deleteForAgent(agentId)
+        await host.store().knowledgeSuggestions.deleteForAgent(agentId)
         await host.store().workCanvases.deleteForAgent(agentId)
         await host.store().sessionMessages.deleteForAgent(agentId)
       } catch (cleanupError) {

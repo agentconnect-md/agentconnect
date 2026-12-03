@@ -38,6 +38,7 @@ export const canonicalColumns = [
   'bookmarkId',
   'callEnvelope',
   'callMeta',
+  'candidateId',
   'canvasId',
   'capsJson',
   'chargedAt',

@@ -117,6 +117,11 @@ import {
   GITLAB_EFFECT_V1_FEATURE,
   ORGANIZATION_KNOWLEDGE_FEATURE,
   KNOWLEDGE_RECORD_FEATURE,
+  KNOWLEDGE_SUGGEST_FEATURE,
+  organizationSuggestionCanonical,
+  type OrganizationSuggestionInfo,
+  type OrganizationSuggestionsSyncReq,
+  type OrganizationSuggestionsSyncOk,
   type KnowledgeRecordWriterKind,
   MEMORY_PERSON_LAYER_FEATURE,
   MCP_AGENT_DEFS_V1_FEATURE,
@@ -449,6 +454,12 @@ import { AhpFillSubmit, PendingFillCards, type FillCardAnswer } from './computer
 import type { ComputerFillCard, ComputerFillCardOutcome } from '@agentconnect.md/protocol/computer-form-fill'
 import { ADMIN_MCP_SERVER_NAME, RemoteWebchatGrantManager } from './mcp/remote-webchat-grant.js'
 import type { CodeHostEffectReq, MessageGateway, SessionContext } from './mcp/ops.js'
+import {
+  MAX_PENDING_KNOWLEDGE_SUGGESTIONS,
+  SUGGEST_KNOWLEDGE_REFUSALS,
+  type KnowledgeSuggestionAnswer,
+  type KnowledgeSuggestionInput
+} from './mcp/ops/knowledge.js'
 import type { SendIdentity } from './mcp/ops/context.js'
 import { notJoinedChannel } from './platforms/not-joined.js'
 import { GitCredentialCache, type ProxyLeaseAsk } from './cp/git-credential.js'
@@ -1856,6 +1867,8 @@ const RUNTIME_FAILURE_RETRY_MS = 5_000
 const TASK_HOLD_CLEAR_MS = 2_000
 /** How long a coordinator's turn waits for the history of a thread it meets part-way. */
 const COORDINATOR_THREAD_READ_MS = 5_000
+/** Suggestions per sync frame, which keeps each well under the frame limit. */
+const SUGGESTIONS_PER_SYNC_FRAME = 64
 // A dispatch gate dropped the fire before its prompt was sent; the anchor gate names its own reason.
 const GATE_DROPPED: TriggerNotStarted = { status: 'skipped', reason: 'dropped before its turn started' }
 const THREAD_NOT_CREATED = 'the thread for this run could not be created'
@@ -5839,6 +5852,7 @@ export class Daemon {
         if (!client) throw Object.assign(new Error('control plane is not connected'), { code: 'INTERNAL' })
         return client.orgSkills(req)
       },
+      suggestKnowledge: (ctx, input) => this.suggestKnowledge(ctx, input),
       // Agent→agent wake (§2.2). Same-daemon delivery only in P1; the daemon owns the
       // trusted caller identity + policy check + dispatch (a target elsewhere gets
       // reason:'not_local' — cross-daemon relay is P2).
@@ -10897,6 +10911,8 @@ export class Daemon {
       MEMORY_ENTRIES_WRITE_V1_FEATURE,
       ORGANIZATION_KNOWLEDGE_FEATURE,
       KNOWLEDGE_RECORD_FEATURE,
+      // organization-knowledge.md §16.1: stages a turn's knowledge suggestion and takes its decision back.
+      KNOWLEDGE_SUGGEST_FEATURE,
       MEMORY_PERSON_LAYER_FEATURE,
       MEMORY_PLACE_CLEAR_FEATURE,
       // Layers agent-scoped MCP definitions over its organization's (mcp-tool-permissions.md §7.1).
@@ -11276,6 +11292,70 @@ export class Daemon {
   private personTypedTurn(key: string): boolean {
     const live = this.activeGateEntries.get(key)
     return !!live && [live.msg, ...(live.foldedMessages ?? []).map((m) => m.msg)].some(typedByPerson)
+  }
+
+  /** Why this turn may not suggest knowledge: the shared layer's rule, but a schedule that reads as a person may (organization-knowledge.md §16.1). */
+  private async knowledgeSuggestionRefusal(ctx: SessionContext): Promise<string | undefined> {
+    if (isCheckCoordinate(ctx.thread)) return SUGGEST_KNOWLEDGE_REFUSALS.check
+    const live = this.liveTurn(ctx)
+    const askers = await this.readAskersFor(ctx).catch(() => NOBODY)
+    if (!live || askers.nobody) return SUGGEST_KNOWLEDGE_REFUSALS.nobody
+    // A headless schedule is anchored to no conversation, so no audience holds it back.
+    if (live.msg.source === 'cron' && live.msg.headless === true) return undefined
+    const key = this.sessionKeyOf(ctx)
+    const place = this.memoryPlaceOf(ctx.agentId, ctx, await this.store.getSession(key), live.msg)
+    // Judged whatever the memory backend: a conversation that cannot be placed counts as one with outsiders.
+    const audience = await this.memoryLayers
+      .audienceOf(place)
+      .catch(() => ({ layer: 'place' as const, external: true }))
+    if (audience.external) return SUGGEST_KNOWLEDGE_REFUSALS.external
+    if (live.msg.source === 'cron') return undefined
+    return audience.layer === 'shared' || this.personTypedTurn(key) ? undefined : SUGGEST_KNOWLEDGE_REFUSALS.person
+  }
+
+  /** Stage a knowledge suggestion from this turn, its session standing where a Dream candidate has its dream, and index it (§16.1). */
+  private async suggestKnowledge(
+    ctx: SessionContext,
+    input: KnowledgeSuggestionInput
+  ): Promise<KnowledgeSuggestionAnswer> {
+    if (this.cpClient?.supportsServerFeature?.(KNOWLEDGE_SUGGEST_FEATURE) !== true)
+      throw new Error('suggesting organization knowledge is not available in this session')
+    const refusal = await this.knowledgeSuggestionRefusal(ctx)
+    if (refusal) throw new Error(refusal)
+    const now = this.clock.now()
+    const sessionId = await this.store.ensureOutwardSessionId(this.sessionKeyOf(ctx), ctx.agentId, now)
+    const shown = {
+      ...(input.summary !== undefined ? { summary: input.summary } : {}),
+      ...(input.tags.length ? { tags: input.tags } : {})
+    }
+    const body = { kind: 'knowledge' as const, content: input.content, ...shown }
+    const canonical = organizationSuggestionCanonical(body)
+    const info: OrganizationSuggestionInfo = {
+      candidateId: randomUUID(),
+      kind: 'knowledge',
+      ...(input.target
+        ? { operation: 'update' as const, targetId: input.target.id, targetRevision: input.target.revision }
+        : { operation: 'create' as const }),
+      title: input.title,
+      ...shown,
+      digest: `sha256:${createHash('sha256').update(canonical).digest('hex')}`,
+      contentBytes: Buffer.byteLength(canonical),
+      state: 'proposed',
+      sessionIds: [sessionId],
+      createdAt: new Date(now).toISOString()
+    }
+    const staged = await this.store.knowledgeSuggestions.stage(
+      ctx.agentId,
+      sessionId,
+      info,
+      body,
+      MAX_PENDING_KNOWLEDGE_SUGGESTIONS
+    )
+    if (!staged) throw new Error(SUGGEST_KNOWLEDGE_REFUSALS.cap)
+    void this.syncOrganizationSuggestions([ctx.agentId]).catch((err) =>
+      this.log.warn(`cp: organization suggestion sync failed (${err instanceof Error ? err.name : 'unknown'})`)
+    )
+    return { status: 'pending_review', message: 'Suggested. It is published once an owner accepts it.' }
   }
 
   /** The layer a session's conversation writes with no `layer`, as `memoryLayerFor` decides it, and whether outsiders are known there; one it cannot place counts as external. */
@@ -12925,6 +13005,7 @@ export class Daemon {
     })
     let tools = toolsForIntegrations(agent.integrations, {
       organizationKnowledge: this.cpClient?.supportsServerFeature?.(ORGANIZATION_KNOWLEDGE_FEATURE) === true,
+      suggestKnowledge: this.cpClient?.supportsServerFeature?.(KNOWLEDGE_SUGGEST_FEATURE) === true,
       decisions:
         !!agent.decisionIds?.length && this.cpClient?.supportsServerFeature?.(DECISION_TOOLS_V1_FEATURE) === true,
       currentPlatform: platform,
@@ -16706,14 +16787,25 @@ export class Daemon {
 
   /** The daemon's single dream-job engine, built on first use (the local store
    *  must exist for the boot-time crash-recovery sweep). */
-  private async syncOrganizationSuggestions(): Promise<void> {
+  /** Sync the suggestion inventory: every served agent's on reconnect, or only `agentIds`' after a suggestion or a gained duty. */
+  private async syncOrganizationSuggestions(agentIds?: readonly string[]): Promise<void> {
     const client = this.cpClient
     if (!client || !client.supportsServerFeature?.(ORGANIZATION_KNOWLEDGE_FEATURE)) return
     const runner = this.dreamRunner()
     // Install-wide connection: this frame is org-scoped by nature and there is no connection org behind it.
     const frameScoped = client.organizationScope?.() === 'frame'
-    const byOrg = new Map<string | undefined, Awaited<ReturnType<DreamRunner['organizationSuggestionInventory']>>>()
-    const inventory = await runner.organizationSuggestionInventory()
+    type Inventory = OrganizationSuggestionsSyncReq['suggestions']
+    const byOrg = new Map<string | undefined, Inventory>()
+    // On a shared store, only the agents this member serves are its to index (k8s-daemon-pool.md).
+    const served = (agentIds ?? [...this.agents.keys()]).filter((agentId) => this.servesAgent(agentId))
+    const only = agentIds ? new Set(served) : undefined
+    // A turn's suggestions ride the same sync, toward a Control Plane that indexes them (organization-knowledge.md §16.1).
+    const inventory: Inventory = [
+      ...(await runner.organizationSuggestionInventory()).filter((s) => !only || only.has(s.sourceAgentId)),
+      ...(client.supportsServerFeature(KNOWLEDGE_SUGGEST_FEATURE)
+        ? await this.store.knowledgeSuggestions.inventory(served)
+        : [])
+    ]
     for (const suggestion of inventory) {
       const orgId = this.cpAgents?.orgForAgent(suggestion.sourceAgentId)
       // An org we cannot name has no frame to ride; holding it back beats failing every other org's replay.
@@ -16722,28 +16814,39 @@ export class Daemon {
       suggestions.push(suggestion)
       byOrg.set(orgId, suggestions)
     }
-    if (byOrg.size === 0) {
+    if (byOrg.size === 0 && !agentIds) {
       const orgIds = this.cpAgents?.organizationIds() ?? []
       if (orgIds.length > 0) for (const orgId of orgIds) byOrg.set(orgId, [])
       else if (!frameScoped) byOrg.set(undefined, [])
     }
-    // One org's refusal must not cost the others their decisions: the replay is per-org, not per-connection.
-    const replies = await Promise.allSettled(
-      [...byOrg].map(([orgId, suggestions]) =>
-        orgId
-          ? client.syncOrganizationSuggestions({ suggestions }, orgId)
-          : client.syncOrganizationSuggestions({ suggestions })
-      )
+    // Bounded frames: an org's inventory goes in slices, each upserted on its own.
+    const frames = [...byOrg].flatMap(([orgId, suggestions]) =>
+      Array.from({ length: Math.max(1, Math.ceil(suggestions.length / SUGGESTIONS_PER_SYNC_FRAME)) }, (_, i) => ({
+        orgId,
+        suggestions: suggestions.slice(i * SUGGESTIONS_PER_SYNC_FRAME, (i + 1) * SUGGESTIONS_PER_SYNC_FRAME)
+      }))
     )
-    for (const reply of replies)
-      if (reply.status === 'rejected')
+    // One frame at a time, so a member serving many agents does not flood its control socket; one org's refusal costs the others nothing.
+    const decisions: OrganizationSuggestionsSyncOk['decisions'] = []
+    for (const { orgId, suggestions } of frames) {
+      try {
+        const reply = orgId
+          ? await client.syncOrganizationSuggestions({ suggestions }, orgId)
+          : await client.syncOrganizationSuggestions({ suggestions })
+        decisions.push(...reply.decisions)
+      } catch (err) {
         this.log.warn(
-          `cp: organization suggestion sync refused for one organization (${reply.reason instanceof Error ? reply.reason.name : 'unknown'})`
+          `cp: organization suggestion sync refused for one organization (${err instanceof Error ? err.name : 'unknown'})`
         )
-    const decisions = replies.flatMap((reply) => (reply.status === 'fulfilled' ? reply.value.decisions : []))
-    // During the production hold, publish inventory but do not apply destructive review decisions.
-    if (!this.dreamOperationsAllowed()) return
-    for (const decision of decisions) await runner.organizationSuggestionReview(decision)
+      }
+    }
+    for (const decision of decisions) {
+      // A turn's suggestion is decided centrally, so nothing of it is kept here.
+      if (decision.source === 'agent')
+        await this.store.knowledgeSuggestions.settle(decision.sourceAgentId, decision.dreamId, decision.candidateId)
+      // During the production hold, publish inventory but do not apply destructive review decisions.
+      else if (this.dreamOperationsAllowed()) await runner.organizationSuggestionReview(decision)
+    }
   }
 
   private dreamRunner(): DreamRunner {
@@ -22152,6 +22255,7 @@ export class Daemon {
       catchUpMissedSchedules: (agentIds) => this.catchUpMissedSchedules(agentIds),
       drainSessionPurges: () => this.drainSessionPurges(),
       drainCronReports: () => this.cronReportOutbox.drainReports(),
+      syncGainedSuggestions: (agentIds) => this.syncOrganizationSuggestions(agentIds),
       replayGainedSessionMetadata: (agentIds) => this.sessionMetadataOutbox.replayGainedSessionMetadata(agentIds),
       pendingInboxReplayAgents: () => this.pendingInboxReplayAgents,
       // After the registry write, not at the grant: admission is asynchronous and a grant is not held until it settles.

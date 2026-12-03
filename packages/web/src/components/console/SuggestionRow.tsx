@@ -1,6 +1,6 @@
 'use client'
 
-// One Dream proposal in Knowledge → Suggestions: opening a pending row fetches the body Accept binds to (organization-knowledge.md §2, §7.3).
+// One suggestion in Knowledge → Suggestions, a Dream's or one an agent wrote in a turn: opening a pending row fetches the body Accept binds to (organization-knowledge.md §2, §7.3, §16.4).
 
 import dynamic from 'next/dynamic'
 import Link from 'next/link'
@@ -174,9 +174,13 @@ export function SuggestionRow({
     }
   }
 
+  const name = suggestion.sourceAgentName ?? t('removedAgent')
+  // An agent-written suggestion came from one session, which the opened row links to.
+  const session = suggestion.source === 'agent' ? suggestion.sessionIds[0] : undefined
   const meta = [
-    t('proposedBy', { name: suggestion.sourceAgentName ?? t('removedAgent') }),
-    t('sessions', { count: suggestion.sessionIds.length }),
+    ...(suggestion.source === 'agent'
+      ? [t('suggestedBy', { name })]
+      : [t('proposedBy', { name }), t('sessions', { count: suggestion.sessionIds.length })]),
     fmtDate(suggestion.createdAt)
   ].join(' · ')
 
@@ -258,13 +262,18 @@ export function SuggestionRow({
                   {suggestion.summary}
                 </p>
               )}
-              {(suggestion.tags.length > 0 || suggestion.targetRevision !== null) && (
+              {(suggestion.tags.length > 0 || suggestion.targetRevision !== null || session) && (
                 <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
                   <TagChips values={suggestion.tags} />
                   {suggestion.targetRevision !== null && (
                     <span className="font-sans text-[11.5px] font-normal leading-normal text-(--text-tertiary)">
                       {t('replacesRevision', { revision: suggestion.targetRevision })}
                     </span>
+                  )}
+                  {session && (
+                    <Link href={orgPath(`/sessions/${encodeURIComponent(session)}`)} className="lnk text-[11.5px]">
+                      {t('openSession')}
+                    </Link>
                   )}
                 </div>
               )}

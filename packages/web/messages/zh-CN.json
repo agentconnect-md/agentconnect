@@ -5068,9 +5068,11 @@
       "rejected": "已拒绝"
     },
     "emptySuggestions": "{state, select, pending {暂无待处理建议} accepted {暂无已接受建议} other {暂无已拒绝建议}}",
-    "emptySuggestionsHint": "Dream 会在这里提出知识和技能建议，等待审核。",
+    "emptySuggestionsHint": "Agent 及其 Dream 会在这里提出知识和技能建议，等待审核。",
     "suggestionCount": "{count, plural, other {# 条建议}}",
     "proposedBy": "提议者：{name}",
+    "suggestedBy": "{name} 在会话中建议",
+    "openSession": "打开会话",
     "publishedBy": "发布者：{name}",
     "reviewedBy": "审核者：{name}",
     "removedAgent": "已移除的 Agent",

@@ -11,6 +11,13 @@ export type OrganizationSuggestionOperation = z.infer<typeof OrganizationSuggest
 export const OrganizationSuggestionState = z.enum(['proposed', 'accepted', 'rejected'])
 export type OrganizationSuggestionState = z.infer<typeof OrganizationSuggestionState>
 
+/** Who wrote a suggestion: a Dream, or an agent in a turn (§16.1), whose session stands in `dreamId`; absent reads as `dream`. */
+export const OrganizationSuggestionSource = z.enum(['dream', 'agent'])
+export type OrganizationSuggestionSource = z.infer<typeof OrganizationSuggestionSource>
+
+/** Both sides index a knowledge suggestion an agent writes in a turn (§16.1): `source: 'agent'` is sent only when the peer advertises it. */
+export const KNOWLEDGE_SUGGEST_FEATURE = 'knowledge-suggest-v1'
+
 /** Pending suggestion JSON is pulled in bounded chunks so even the largest
  * accepted skill candidate remains below the control wire's 256 KiB frame cap. */
 export const MAX_ORGANIZATION_SUGGESTION_BODY_BYTES = 4 * 1024 * 1024
@@ -66,7 +73,8 @@ export const OrganizationSuggestionsSyncReq = z
       .array(
         OrganizationSuggestionInfo.extend({
           sourceAgentId: z.string().uuid(),
-          dreamId: z.string().min(1).max(128)
+          dreamId: z.string().min(1).max(128),
+          source: OrganizationSuggestionSource.optional()
         }).strict()
       )
       .max(256)
@@ -79,6 +87,7 @@ export const OrganizationSuggestionDecision = z
     sourceAgentId: z.string().uuid(),
     dreamId: z.string().min(1).max(128),
     candidateId: z.string().uuid(),
+    source: OrganizationSuggestionSource.optional(),
     state: z.enum(['accepted', 'rejected'])
   })
   .strict()
@@ -231,6 +240,7 @@ export const OrganizationSuggestionReadReq = z
     sourceAgentId: z.string().uuid(),
     dreamId: z.string().min(1).max(128),
     candidateId: z.string().uuid(),
+    source: OrganizationSuggestionSource.optional(),
     kind: OrganizationArtifactKind,
     offset: z.number().int().nonnegative().max(MAX_ORGANIZATION_SUGGESTION_BODY_BYTES).default(0),
     limit: z
@@ -338,6 +348,7 @@ export const OrganizationSuggestionReviewReq = z
     sourceAgentId: z.string().uuid(),
     dreamId: z.string().min(1).max(128),
     candidateId: z.string().uuid(),
+    source: OrganizationSuggestionSource.optional(),
     state: z.enum(['accepted', 'rejected'])
   })
   .strict()
