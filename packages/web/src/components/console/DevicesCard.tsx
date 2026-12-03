@@ -1,7 +1,7 @@
 'use client'
 
 // The phones and Macs signed in through the AgentConnect app, with rename and per-organization sign-out (mobile-devices-qr-login.md §8.1).
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import useSWR from 'swr'
 import { useFormatter, useTranslations } from 'next-intl'
 import { Button, Icon } from '@/components/ui'
@@ -14,13 +14,14 @@ import {
   fmtDate,
   type DeviceDto,
   type DeviceOrgDto,
-  type DevicePlatform,
   type OrgDto
 } from '@/lib/api'
 import { profileKeys } from '@/lib/swr-keys'
 import { Scrim } from '@/components/console/Scrim'
 import { ConfirmationDialog } from '@/components/console/ConfirmationDialog'
+import { useModal } from '@/components/console/ModalProvider'
 import {
+  DEVICE_PLATFORM_NAMES,
   ConnectedCard,
   ConnectedChip,
   ConnectedNote,
@@ -30,7 +31,8 @@ import {
   orgDisplayName
 } from '@/components/console/ConnectedRow'
 
-const PLATFORM_NAMES: Record<DevicePlatform, string> = { ios: 'iOS', android: 'Android', macos: 'macOS' }
+/** How long the row a QR sign-in just added stays highlighted. */
+export const HIGHLIGHT_MS = 10_000
 
 type SignOut = { device: DeviceDto; org: DeviceOrgDto | null }
 
@@ -39,6 +41,8 @@ export default function DevicesCard({ orgs, mobile = false }: { orgs: OrgDto[]; 
   const format = useFormatter()
   const [renaming, setRenaming] = useState<DeviceDto | null>(null)
   const [signingOut, setSigningOut] = useState<SignOut | null>(null)
+  const [added, setAdded] = useState<string | null>(null)
+  const { openModal } = useModal()
   const { data, error, isLoading, mutate } = useSWR<DeviceDto[]>(MOCK_MODE ? null : profileKeys.devices, fetchMyDevices)
   const devices = data ?? []
   const reload = () => {
@@ -46,9 +50,27 @@ export default function DevicesCard({ orgs, mobile = false }: { orgs: OrgDto[]; 
   }
   const orgName = (o: DeviceOrgDto) => orgDisplayName(o.orgId, o.orgName, orgs)
 
+  useEffect(() => {
+    if (!added) return
+    const timer = setTimeout(() => setAdded(null), HIGHLIGHT_MS)
+    return () => clearTimeout(timer)
+  }, [added])
+
+  // Mock mode has no Control Plane to issue a code.
+  const addButton = MOCK_MODE ? null : (
+    <Button
+      variant="secondary"
+      size="xs"
+      onClick={() => openModal('addDevice', undefined, { onDeviceAdded: setAdded })}
+    >
+      <Icon name="plus" size={14} />
+      {t('addDevice')}
+    </Button>
+  )
+
   const rows = devices.map((d) => {
     const meta = [
-      d.osVersion ? `${PLATFORM_NAMES[d.platform]} ${d.osVersion}` : PLATFORM_NAMES[d.platform],
+      d.osVersion ? `${DEVICE_PLATFORM_NAMES[d.platform]} ${d.osVersion}` : DEVICE_PLATFORM_NAMES[d.platform],
       d.appVersion ? t('appVersion', { version: d.appVersion }) : null,
       d.signInMethod === 'qr' ? t('signInQr') : t('signInBrowser'),
       fmtDate(d.createdAt)
@@ -77,6 +99,7 @@ export default function DevicesCard({ orgs, mobile = false }: { orgs: OrgDto[]; 
         }
         meta={meta}
         chips={chips}
+        highlighted={d.id === added}
         actions={
           <ConnectedRowMenu
             label={t('menu', { name: d.name })}
@@ -108,13 +131,18 @@ export default function DevicesCard({ orgs, mobile = false }: { orgs: OrgDto[]; 
     ) : isLoading ? (
       <ConnectedNote>{t('loading')}</ConnectedNote>
     ) : devices.length === 0 ? (
-      <ConnectedNote>{t('empty')}</ConnectedNote>
+      <ConnectedNote>
+        <div className="flex flex-col items-start gap-3">
+          <span>{t('empty')}</span>
+          {addButton}
+        </div>
+      </ConnectedNote>
     ) : (
       rows
     )
 
   return (
-    <ConnectedCard title={t('title')} mobile={mobile}>
+    <ConnectedCard title={t('title')} mobile={mobile} action={addButton}>
       {body}
       {renaming && <RenameDeviceModal device={renaming} onClose={() => setRenaming(null)} onSaved={reload} />}
       {signingOut && (

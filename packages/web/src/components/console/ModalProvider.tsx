@@ -15,6 +15,7 @@ import type { NativeDialogReport } from './modals/native-dialog-report'
 import AddAgentModal from './modals/AddAgentModal'
 import AddDaemonModal from './modals/AddDaemonModal'
 import AddComputerModal from './modals/AddComputerModal'
+import AddDeviceModal from './modals/AddDeviceModal'
 import AddPoolComputer from './modals/AddPoolComputer'
 import AddIntegrationModal, {
   AddIntegrationForOrgModal,
@@ -45,6 +46,7 @@ export type ModalKind =
   | 'agent'
   | 'daemon'
   | 'computer'
+  | 'addDevice'
   | 'poolComputer'
   | 'integration'
   | 'deleteIntegration'
@@ -86,6 +88,8 @@ interface ModalOpts {
   daemonId?: string
   /** Edit agent: fired once the save went through, so the opener can re-read what it shows. */
   onSaved?: () => void
+  /** Add device: the new device's id once the phone signed in, so Devices can highlight its row. */
+  onDeviceAdded?: (deviceId: string) => void
 }
 
 interface ModalData {
@@ -184,6 +188,7 @@ export function ModalProvider({ children }: { children: ReactNode }) {
             )}
             {open.kind === 'agent' && <AddAgentModal onClose={close} />}
             {open.kind === 'computer' && <AddComputerModal onClose={close} />}
+            {open.kind === 'addDevice' && <AddDeviceModal onClose={close} onDeviceAdded={open.opts?.onDeviceAdded} />}
             {open.kind === 'poolComputer' && <AddPoolComputer onClose={close} />}
             {/* Opened from an agent's "Add daemon" affordance: once the daemon connects,
                 Continue chains back into that agent's edit dialog with the fresh daemon

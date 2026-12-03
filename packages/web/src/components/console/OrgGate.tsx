@@ -33,6 +33,13 @@ export function OrgGate({ children, orgless }: { children: ReactNode; orgless?: 
   return <LoadingState fill />
 }
 
+/** Signs this browser in through an organization's SSO connection; the callback returns to the current page. */
+export async function signInThroughOrgSso(connectorId: string): Promise<void> {
+  writeFlowState('returnTo', window.location.pathname + window.location.search)
+  clearSsoTest()
+  await loginWithSso(connectorId, currentUser()?.email ?? undefined)
+}
+
 // The organization accepts this browser session only once it signs in through its SSO connection (organization-sso.md §4.5).
 function OrgSsoSignIn({ org, connection }: { org: OrgDto; connection: { connectorId: string } }) {
   const t = useTranslations('Common.organizationSso')
@@ -44,10 +51,7 @@ function OrgSsoSignIn({ org, connection }: { org: OrgDto; connection: { connecto
     setPending(true)
     setFailed(null)
     try {
-      // The sign-in lands on the callback, which returns here.
-      writeFlowState('returnTo', window.location.pathname + window.location.search)
-      clearSsoTest()
-      await loginWithSso(connection.connectorId, currentUser()?.email ?? undefined)
+      await signInThroughOrgSso(connection.connectorId)
     } catch (e) {
       setFailed(e instanceof Error ? e.message : String(e))
       setPending(false)

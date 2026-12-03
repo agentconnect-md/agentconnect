@@ -4,7 +4,9 @@
 import type { ReactNode } from 'react'
 import { Icon } from '@/components/ui'
 import { AnchoredFlyout } from '@/components/ui/AnchoredFlyout'
-import type { OrgDto } from '@/lib/api'
+import type { DevicePlatform, OrgDto } from '@/lib/api'
+
+export const DEVICE_PLATFORM_NAMES: Record<DevicePlatform, string> = { ios: 'iOS', android: 'Android', macos: 'macOS' }
 
 /** Read-only sign-ins show as "View only"; `mcp:write` is the default and shows nothing. */
 export const isViewOnly = (scopes: string[]) => scopes.includes('mcp:read') && !scopes.includes('mcp:write')
@@ -24,21 +26,33 @@ export interface ConnectedRowAction {
   onSelect: () => void
 }
 
-/** The card around the rows, styled like `ApiKeysCard` on each form factor. */
-export function ConnectedCard({ title, mobile, children }: { title: string; mobile: boolean; children: ReactNode }) {
+/** The card around the rows, styled like `ApiKeysCard` on each form factor; `action` sits in its header. */
+export function ConnectedCard({
+  title,
+  mobile,
+  action,
+  children
+}: {
+  title: string
+  mobile: boolean
+  action?: ReactNode
+  children: ReactNode
+}) {
   if (mobile)
     return (
       <div className="overflow-hidden rounded-lg border border-(--border-subtle) bg-(--surface-card) shadow-(--shadow-xs)">
-        <div className="border-b border-(--border-subtle) px-4 py-3 font-sans text-[14px] font-semibold leading-normal">
-          {title}
+        <div className="flex items-center justify-between gap-3 border-b border-(--border-subtle) px-4 py-3">
+          <span className="font-sans text-[14px] font-semibold leading-normal">{title}</span>
+          {action}
         </div>
         <div className="py-1">{children}</div>
       </div>
     )
   return (
     <div className="card mt-[18px]">
-      <div className="cardhead">
+      <div className="cardhead justify-between">
         <span className="cardtitle">{title}</span>
+        {action}
       </div>
       {children}
     </div>
@@ -66,7 +80,8 @@ export function ConnectedRow({
   lastUsed,
   meta,
   chips,
-  actions
+  actions,
+  highlighted = false
 }: {
   icon: string
   title: string
@@ -74,9 +89,19 @@ export function ConnectedRow({
   meta?: ReactNode
   chips?: ReactNode
   actions: ReactNode
+  /** The row a sign-in just added, marked until the card lets go of it. */
+  highlighted?: boolean
 }) {
   return (
-    <div className="row grid-cols-[auto_1fr_auto] items-start gap-3" data-connected-row="">
+    <div
+      className={
+        highlighted
+          ? 'row grid-cols-[auto_1fr_auto] items-start gap-3 bg-(--brand-soft)'
+          : 'row grid-cols-[auto_1fr_auto] items-start gap-3'
+      }
+      data-connected-row=""
+      data-highlighted={highlighted ? '' : undefined}
+    >
       <span className="mt-[1px] flex h-8 w-8 flex-none items-center justify-center rounded-md bg-(--surface-active)">
         <Icon name={icon} size={16} color="var(--text-secondary)" />
       </span>

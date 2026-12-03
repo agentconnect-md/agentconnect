@@ -50,9 +50,14 @@ export function redactShareTokens<T>(value: T): T {
   return value
 }
 
+/** The QR sign-in fallback pages carry a sign-in code in their address, so nothing there is measured (mobile-devices-qr-login.md §3.2). */
+export function isUntrackedPage(pathname: string): boolean {
+  return pathname === '/mobile' || pathname.startsWith('/mobile/')
+}
+
 /** Initialize posthog-js once, on the client, when a project key is configured. */
 export async function initAnalytics(): Promise<void> {
-  if (ph || starting || typeof window === 'undefined') return
+  if (ph || starting || typeof window === 'undefined' || isUntrackedPage(window.location.pathname)) return
   const { key, host } = readConfig()
   if (!key) return // opt-in: no key ⇒ SDK never loads, everything stays inert
   starting = true
