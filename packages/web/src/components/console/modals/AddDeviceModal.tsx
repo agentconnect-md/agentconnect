@@ -90,7 +90,8 @@ export default function AddDeviceModal({
     if (!orgId) return
     let live = true
     let minted: string | null = null
-    createDeviceLink(orgId, allowChanges ? ['mcp:read', 'mcp:write'] : ['mcp:read']).then(
+    // On a phone-width console the link opens the app on this phone, which pauses this tab and its heartbeat.
+    createDeviceLink(orgId, allowChanges ? ['mcp:read', 'mcp:write'] : ['mcp:read'], mobile).then(
       (next) => {
         minted = next.id
         if (!live) {
@@ -108,7 +109,7 @@ export default function AddDeviceModal({
       live = false
       if (minted) void cancelDeviceLink(minted).catch(() => undefined)
     }
-  }, [orgId, allowChanges, round])
+  }, [orgId, allowChanges, round, mobile])
 
   const settled = view !== null && SETTLED.has(view.status)
   useEffect(() => {

@@ -57,8 +57,10 @@ async function phone(base: string): Promise<Phone> {
   }
 }
 
-async function showCode(base: string, scopes = ['mcp:read', 'mcp:write']) {
-  const res = await req(base, 'POST', '/api/v1/me/device-links', { json: { orgId: DEFAULT_ORG_ID, scopes } })
+async function showCode(base: string, scopes = ['mcp:read', 'mcp:write'], sameDevice?: boolean) {
+  const res = await req(base, 'POST', '/api/v1/me/device-links', {
+    json: { orgId: DEFAULT_ORG_ID, scopes, ...(sameDevice ? { sameDevice } : {}) }
+  })
   expect(res.status).toBe(201)
   const { id, url } = res.json() as { id: string; url: string }
   const fragment = new URLSearchParams(new URL(url).hash.slice(1))
@@ -200,6 +202,47 @@ describe('QR sign-in (§3.3)', () => {
     await claim(base, p, code)
     await req(base, 'POST', `/api/v1/me/device-links/${id}/approve`)
     expect((await redeem(base, p, code)).json()).toMatchObject({ scope: 'mcp:read' })
+  })
+})
+
+describe('a link opened on the phone itself (§3.3, phone-width console)', () => {
+  const silence = (id: string) =>
+    prisma.deviceLink.update({ where: { id }, data: { heartbeatAt: new Date(Date.now() - 90_000) } })
+
+  it('stays claimable, approvable and redeemable without the dialog heartbeat', async () => {
+    const base = await start()
+    const { id, code } = await showCode(base, ['mcp:read', 'mcp:write'], true)
+    await silence(id)
+    const p = await phone(base)
+    expect((await claim(base, p, code)).status).toBe(200)
+    await silence(id)
+    expect(await poll(base, id)).toMatchObject({ status: 'claimed' })
+    await silence(id)
+    expect((await req(base, 'POST', `/api/v1/me/device-links/${id}/approve`)).status).toBe(204)
+    await silence(id)
+    expect((await redeem(base, p, code)).status).toBe(200)
+    expect((await prisma.appDevice.findFirstOrThrow()).signInMethod).toBe('qr')
+  })
+
+  it('still dies at its deadlines, on cancel, and needs the console’s approval', async () => {
+    const base = await start()
+    const late = await showCode(base, ['mcp:read'], true)
+    await prisma.deviceLink.update({ where: { id: late.id }, data: { expiresAt: new Date(Date.now() - 1) } })
+    expect(error(await claim(base, await phone(base), late.code))).toBe('expired_token')
+
+    const old = await showCode(base, ['mcp:read'], true)
+    await prisma.deviceLink.update({ where: { id: old.id }, data: { createdAt: new Date(Date.now() - 241_000) } })
+    expect(error(await claim(base, await phone(base), old.code))).toBe('expired_token')
+
+    const closed = await showCode(base, ['mcp:read'], true)
+    await req(base, 'DELETE', `/api/v1/me/device-links/${closed.id}`)
+    expect(error(await claim(base, await phone(base), closed.code))).toBe('expired_token')
+
+    const pending = await showCode(base, ['mcp:read'], true)
+    const p = await phone(base)
+    await claim(base, p, pending.code)
+    await silence(pending.id)
+    expect(error(await redeem(base, p, pending.code))).toBe('authorization_pending')
   })
 })
 

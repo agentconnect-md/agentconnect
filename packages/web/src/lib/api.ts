@@ -6729,8 +6729,13 @@ export interface DeviceLinkViewDto {
   orgName: string | null
 }
 
-export function createDeviceLink(orgId: string, scopes: ('mcp:read' | 'mcp:write')[]): Promise<DeviceLinkDto> {
-  return apiPost<DeviceLinkDto>('/me/device-links', { orgId, scopes })
+/** `sameDevice`: the link opens on the phone showing this console, so the CP does not hold it to the dialog's heartbeat. */
+export function createDeviceLink(
+  orgId: string,
+  scopes: ('mcp:read' | 'mcp:write')[],
+  sameDevice = false
+): Promise<DeviceLinkDto> {
+  return apiPost<DeviceLinkDto>('/me/device-links', { orgId, scopes, ...(sameDevice ? { sameDevice: true } : {}) })
 }
 
 export function fetchDeviceLink(id: string): Promise<DeviceLinkViewDto> {
