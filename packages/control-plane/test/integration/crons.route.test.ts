@@ -182,6 +182,9 @@ describe('cron replication CP→daemon (REST → cron/upsert·remove)', () => {
     const refused = await put(body(agentId, { until: '2000-01-01T00:00:00Z' }))
     expect(refused.statusCode).toBe(400)
     expect(await stored()).toEqual(new Date('2099-01-01T00:00:00.000Z'))
+    // A schedule changed so that it never fires at or before the end it keeps is refused too.
+    await prisma.cronDef.update({ where: { id: cronId }, data: { until: new Date(Date.now() + 60 * 60 * 1000) } })
+    expect((await put(body(agentId, { schedule: '0 0 29 2 *' }))).statusCode).toBe(400)
     // An end already passed stays through an edit that leaves it alone.
     const passed = new Date('2000-01-01T00:00:00.000Z')
     await prisma.cronDef.update({ where: { id: cronId }, data: { until: passed } })

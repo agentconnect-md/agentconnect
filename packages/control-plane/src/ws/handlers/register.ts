@@ -18,6 +18,7 @@ import {
   CAPABILITY_REQUESTS_V4_FEATURE,
   AGENT_CRON_TOOLS_FEATURE,
   AGENT_CRON_TOOLS_V2_FEATURE,
+  AGENT_CRON_UNTIL_FEATURE,
   FRAME_FRAGMENTS_FEATURE,
   DECISION_TOOLS_V1_FEATURE,
   DECISION_MODEL_SELECTION_V1_FEATURE,
@@ -299,6 +300,8 @@ export const handleRegister: Handler = async (frame, conn, deps) => {
       ...(deps.agentCrons ? [AGENT_CRON_TOOLS_FEATURE] : []),
       // …and shows each turn only the crons its person may see, and takes a change only at the settings level (capability-requests.md §4.13).
       ...(deps.agentCrons ? [AGENT_CRON_TOOLS_V2_FEATURE] : []),
+      // …and stores the end a save names, so a schedule stops by itself.
+      ...(deps.agentCrons ? [AGENT_CRON_UNTIL_FEATURE] : []),
       // A daemon socket reports explicit credential-lifecycle events only to a CP that applies them.
       ...(deps.socketBotRevocation ? [INTEGRATION_REVOKED_FEATURE] : []),
       // A daemon socket reports the tenant its traffic named only to a CP that records it.

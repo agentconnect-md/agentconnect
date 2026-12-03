@@ -3,6 +3,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { describe, expect, it, vi } from 'vitest'
 import {
   AGENT_CRON_TOOLS_V2_FEATURE,
+  AGENT_CRON_UNTIL_FEATURE,
   AGENT_CRON_TOOLS_FEATURE,
   CHAT_ACTOR_V1_FEATURE,
   type AgentCronReq,
@@ -90,7 +91,12 @@ function world(
   })
   const agentCron = vi.fn(async (_req: AgentCronReq) => ({ status: 'ok' as const }))
   const features = new Set(
-    opts.features ?? [AGENT_CRON_TOOLS_FEATURE, AGENT_CRON_TOOLS_V2_FEATURE, CHAT_ACTOR_V1_FEATURE]
+    opts.features ?? [
+      AGENT_CRON_TOOLS_FEATURE,
+      AGENT_CRON_TOOLS_V2_FEATURE,
+      AGENT_CRON_UNTIL_FEATURE,
+      CHAT_ACTOR_V1_FEATURE
+    ]
   )
   daemon.cpClient = { supportsServerFeature: (f: string) => features.has(f), approvalRoute, agentCron }
 
@@ -263,6 +269,18 @@ describe('a schedule change from a platform without that sync', () => {
       expect(w.sentEditedBy()).toBeUndefined()
     }
     expect(await w.call(w.chat(OPEN, [{ sender: STRANGER }]), remove)).toEqual({ status: 'ok' })
+  })
+
+  it('sends a save that names an end only to a Control Plane that stores it', async () => {
+    const ending = { ...save, cron: { ...save.cron, until: '2099-01-01T00:00:00.000Z' } } as AgentCronReq
+    const stores = world()
+    expect(await stores.call(stores.chat(OPEN, [{ sender: MEMBER }]), ending)).toEqual({ status: 'ok' })
+    const drops = world({ features: [AGENT_CRON_TOOLS_FEATURE, AGENT_CRON_TOOLS_V2_FEATURE, CHAT_ACTOR_V1_FEATURE] })
+    const refused = await drops.call(drops.chat(OPEN, [{ sender: MEMBER }]), ending)
+    expect(refused).toMatchObject({ status: 'refused', message: expect.stringMatching(/nothing was saved/) })
+    expect(drops.agentCron).not.toHaveBeenCalled()
+    // One with no end is saved as before.
+    expect(await drops.call(drops.chat(OPEN, [{ sender: MEMBER }]), save)).toEqual({ status: 'ok' })
   })
 })
 

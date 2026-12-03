@@ -74,6 +74,10 @@ const REFUSALS: Record<ScheduleRefusal, string> = {
 }
 
 /** What a refused saveSchedule or deleteSchedule says: who may change scheduled tasks, that the console's Schedules can, and how an unlinked member links. */
+/** What a save that names an end is told toward a Control Plane that would drop it. */
+export const SCHEDULE_END_NOT_STORED =
+  'this Control Plane cannot give a scheduled task an end yet, so nothing was saved; tell them, and save it without `until` only if they accept that it runs until someone deletes it'
+
 export function scheduleRefusalText(why: ScheduleRefusal, schedulesUrl: string): string {
   const text = `${REFUSALS[why]} in the console under Schedules: ${schedulesUrl}`
   return why === 'unlinked' ? `${text}\n${CHAT_LINK_HINT}` : text

@@ -106,6 +106,9 @@ export const AGENT_CRON_TOOLS_FEATURE = 'agent-cron-tools-v1'
 /** CP shows `cron/self` only the crons its `asker` may see in the console, and takes a save or delete only at the settings level from people who may edit the cron. */
 export const AGENT_CRON_TOOLS_V2_FEATURE = 'agent-cron-tools-v2'
 
+/** CP stores the end (`until`) a `cron/self` save names; a daemon sends none to a CP without it. */
+export const AGENT_CRON_UNTIL_FEATURE = 'agent-cron-until-v1'
+
 /** The one person the calling turn reads as, which decides the crons it sees; absent ⇒ no person, who sees only crons set to Everyone. */
 const Asker = ReadAccessAsker.optional()
 
