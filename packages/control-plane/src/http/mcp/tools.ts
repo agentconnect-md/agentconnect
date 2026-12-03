@@ -982,6 +982,12 @@ export const MCP_TOOLS: McpToolDef[] = [
         fastMode: z.boolean().nullable().optional(),
         permissionMode: z.string().min(1).nullable().optional(),
         pause: z.boolean().optional().describe('true pauses the agent; false resumes it'),
+        autoPublishKnowledge: z
+          .boolean()
+          .optional()
+          .describe(
+            'true publishes the agent’s knowledge suggestions without an owner’s review, at once and readable by every member: set it only when the person asks for that, and say in your reply that it skips review. Only an organization owner may turn it on; false returns them to review'
+          ),
         env: z
           .record(EnvVarName, z.string().nullable())
           .optional()

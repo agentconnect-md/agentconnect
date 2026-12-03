@@ -191,7 +191,11 @@ export function SuggestionRow({
         <Title suggestion={suggestion} meta={meta} />
         <div className="flex min-w-0 flex-none items-center gap-2 font-sans text-[12px] font-normal leading-normal text-(--text-secondary)">
           <Icon name="circle-check" size={14} color="var(--status-online)" className="flex-none" />
-          <span className="truncate">{t('acceptedAs', { revision: suggestion.acceptedArtifactRevision ?? '—' })}</span>
+          <span className="truncate">
+            {t(suggestion.autoPublish ? 'publishedAs' : 'acceptedAs', {
+              revision: suggestion.acceptedArtifactRevision ?? '—'
+            })}
+          </span>
           <span className="hidden text-(--text-tertiary) desktop:inline">{fmtDate(suggestion.reviewedAt)}</span>
           {suggestion.kind === 'knowledge' && suggestion.acceptedArtifactId && (
             <Icon name="chevron-right" size={14} color="var(--text-tertiary)" className="flex-none" />

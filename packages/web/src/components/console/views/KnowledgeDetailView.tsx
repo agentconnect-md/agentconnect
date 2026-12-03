@@ -98,7 +98,14 @@ function VisibilityEditor({
   onSaved: () => Promise<void>
 }) {
   const t = useTranslations('Knowledge.visibility')
+  const tk = useTranslations('Knowledge')
+  const { agents } = useConsoleData()
   const [value, setValue] = useState<AgentVisibilityValue>({ visibility: record.visibility, readers: record.readers })
+  // An entry its agent publishes without review stays so for every agent added here (organization-knowledge.md §16.3).
+  const writer = record.autoPublished ? agents.find((agent) => agent.id === record.sourceAgentId) : undefined
+  const title = record.autoPublished
+    ? t('titleAutoPublished', { name: writer ? agentLabel(writer) : tk('removedAgent') })
+    : t('title')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const save = async () => {
@@ -117,7 +124,7 @@ function VisibilityEditor({
     <Scrim onEscape={busy ? undefined : onClose} onClick={busy ? undefined : onClose}>
       <div className="modal max-w-[620px]" role="dialog" aria-modal="true" onClick={(e) => e.stopPropagation()}>
         <div className="modalhead">
-          <span className="flex-1 font-sans text-[16px] font-semibold leading-normal">{t('title')}</span>
+          <span className="flex-1 font-sans text-[16px] font-semibold leading-normal">{title}</span>
           <button type="button" className="iconbtn" onClick={onClose} aria-label={t('close')}>
             <Icon name="x" size={16} />
           </button>

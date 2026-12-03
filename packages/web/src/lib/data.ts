@@ -707,6 +707,8 @@ export interface Agent {
   allowedTargetAgentIds: string[]
   /** #536: when true, the agent introduces itself to peers on a genuine channel join. */
   introduceOnJoin: boolean
+  /** Its knowledge suggestions are published without an owner's review (organization-knowledge.md §16.2). */
+  autoPublishKnowledge: boolean
   /** What its new rooms and group DMs start at; null or absent ⇒ the platform default, Auto. */
   newConversationMode?: NewConversationMode | null
   githubAppId?: string | null // the organization GitHub App the agent works through; null ⇒ the built-in App
@@ -1700,6 +1702,7 @@ export const AGENTS: Agent[] = (
       outboundPolicy: 'all',
       allowedTargetAgentIds: [],
       introduceOnJoin: false,
+      autoPublishKnowledge: false,
       execution: 'host',
       strategies: { host: { available: true }, srt: { available: true } },
       name: 'agentconnect',
@@ -1752,6 +1755,7 @@ export const AGENTS: Agent[] = (
       outboundPolicy: 'all',
       allowedTargetAgentIds: [],
       introduceOnJoin: false,
+      autoPublishKnowledge: false,
       execution: 'host',
       strategies: { host: { available: true }, srt: { available: true } },
       name: 'deploy-bot',
@@ -1849,6 +1853,7 @@ export const AGENTS: Agent[] = (
       outboundPolicy: 'all',
       allowedTargetAgentIds: [],
       introduceOnJoin: true,
+      autoPublishKnowledge: false,
       execution: 'host',
       strategies: { host: { available: true }, srt: { available: true } },
       name: 'review-bot',
@@ -1929,6 +1934,7 @@ export const AGENTS: Agent[] = (
       outboundPolicy: 'selected',
       allowedTargetAgentIds: ['deploy'],
       introduceOnJoin: false,
+      autoPublishKnowledge: false,
       execution: 'host',
       strategies: { host: { available: true }, srt: { available: true } },
       name: 'oncall-bot',
@@ -1996,6 +2002,7 @@ export const AGENTS: Agent[] = (
       outboundPolicy: 'selected',
       allowedTargetAgentIds: ['review'],
       introduceOnJoin: false,
+      autoPublishKnowledge: false,
       execution: 'host',
       strategies: { host: { available: true }, srt: { available: true } },
       name: 'docs-bot',

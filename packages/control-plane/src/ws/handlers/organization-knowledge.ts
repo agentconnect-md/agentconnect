@@ -317,9 +317,12 @@ export const handleOrganizationSuggestionsSync: Handler = async (frame, conn, de
       .map((suggestion) => suggestion.sourceAgentId)
   )
   const allowed = new Set<string>()
+  const switchedOn = new Set<string>()
   for (const agent of await deps.agent.list(orgId)) {
     if (!claimed.has(String(agent.id))) continue
-    if (await resolver.mayAct(agent, conn.daemonId)) allowed.add(String(agent.id))
+    if (!(await resolver.mayAct(agent, conn.daemonId))) continue
+    allowed.add(String(agent.id))
+    if (agent.autoPublishKnowledge) switchedOn.add(String(agent.id))
   }
   // An agent-written suggestion is indexed only from a daemon that takes its decisions back (§16.1).
   const agentWritten = daemon.capabilities.features.includes(KNOWLEDGE_SUGGEST_FEATURE)
@@ -330,8 +333,9 @@ export const handleOrganizationSuggestionsSync: Handler = async (frame, conn, de
       (suggestion.source !== 'agent' || (agentWritten && suggestion.kind === 'knowledge'))
   )
   const records = await repo.syncSuggestions(orgId, conn.daemonId, proposed)
+  const decides = daemon.capabilities.features.includes(ORGANIZATION_SUGGESTION_REVIEW_FEATURE)
   conn.replyTo(frame, 'knowledge/suggestions/sync/ok', {
-    decisions: daemon.capabilities.features.includes(ORGANIZATION_SUGGESTION_REVIEW_FEATURE)
+    decisions: decides
       ? records
           .filter((row) => row.state !== 'pending')
           .map((row) => ({
@@ -343,6 +347,17 @@ export const handleOrganizationSuggestionsSync: Handler = async (frame, conn, de
           }))
       : []
   })
+  // §16.3: answered, the inventory's marked rows of agents still switched on are published without review.
+  const marked = records.filter(
+    (row) => row.autoPublish && row.state === 'pending' && switchedOn.has(row.sourceAgentId)
+  )
+  if (decides && marked.length > 0 && deps.knowledgeAutoPublish) {
+    void deps.knowledgeAutoPublish
+      .afterSync(orgId, conn.daemonId, marked)
+      .catch((err: unknown) =>
+        deps.log.warn?.({ err, daemonId: conn.daemonId }, 'organization suggestion automatic publication failed')
+      )
+  }
 }
 
 /** Download one immutable ZIP revision only for an agent that explicitly has

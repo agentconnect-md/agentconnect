@@ -178,6 +178,10 @@ import {
   onboardingHintsFor
 } from '../../agents/assistant-mode.js'
 import { readySetMembers, usesDecisionMaterialize } from '../repository-selection.js'
+import {
+  AUTO_PUBLISH_KNOWLEDGE_OWNER_ONLY,
+  AutoPublishKnowledgeOwnerOnly
+} from '../../organization-knowledge/auto-publish-switch.js'
 import { NoConnection } from '../../orchestrator/outbound.js'
 import { AgentMoveConflict, AgentMoveFailed } from '../../orchestrator/agentMove.js'
 import { AgentWakeCoordinator, agentWakeRequest } from '../../orchestrator/agentWake.js'
@@ -477,6 +481,7 @@ function toDto(
     outboundPolicy: a.outboundPolicy,
     allowedTargetAgentIds: a.allowedTargetAgentIds,
     introduceOnJoin: a.introduceOnJoin,
+    autoPublishKnowledge: a.autoPublishKnowledge,
     newConversationMode: a.newConversationMode,
     githubAppId: a.githubAppId ?? null,
     execution: a.execution,
@@ -2053,7 +2058,7 @@ export function agentRoutes(deps: HttpDeps) {
           tags: [Tag.Agents],
           summary: 'Create an agent',
           description:
-            'Mint a new agent definition scoped to the caller’s org; the CP assigns its UUID. With ?connect=true, also provisions a daemon connect token and start command for onboarding; a request authenticated by an API key cannot use it. A managed memory binding is stored with its resolved home: an agent placed on a group or the managed pool keeps its memory in the Control Plane (an explicit daemon home there is refused with 409); anywhere else the given home or daemon. `execution` names the strategy sessions run in and is checked against the strategies the placement reports: one it does not offer, or offers but cannot run now, is refused with 409 and the reason; absent, it is `host` where the placement runs it, else the first available sandbox. `repositorySelector` names the Decision provider and model the per-session repository selector asks; one that does not answer Choice questions is refused with 400. Placement on the managed pool is refused with 402 (`ORG_SUSPENDED`, the key server’s message) when the organization may not start Cloud compute, and 503 (`ORG_STANDING_UNAVAILABLE`) when that cannot be confirmed.',
+            'Mint a new agent definition scoped to the caller’s org; the CP assigns its UUID. With ?connect=true, also provisions a daemon connect token and start command for onboarding; a request authenticated by an API key cannot use it. A managed memory binding is stored with its resolved home: an agent placed on a group or the managed pool keeps its memory in the Control Plane (an explicit daemon home there is refused with 409); anywhere else the given home or daemon. `execution` names the strategy sessions run in and is checked against the strategies the placement reports: one it does not offer, or offers but cannot run now, is refused with 409 and the reason; absent, it is `host` where the placement runs it, else the first available sandbox. `repositorySelector` names the Decision provider and model the per-session repository selector asks; one that does not answer Choice questions is refused with 400. Placement on the managed pool is refused with 402 (`ORG_SUSPENDED`, the key server’s message) when the organization may not start Cloud compute, and 503 (`ORG_STANDING_UNAVAILABLE`) when that cannot be confirmed. `autoPublishKnowledge: true` lets the agent’s knowledge suggestions be published without review and is refused with 403 unless the caller is an organization owner.',
           operationId: 'createAgent',
           body: CreateAgentBody,
           querystring: z.object({ connect: z.stringbool().default(false) }),
@@ -2071,6 +2076,15 @@ export function agentRoutes(deps: HttpDeps) {
       },
       async (req, reply) => {
         if (denyViewerWrite(req, reply)) return
+        // A new agent's switch is off, so turning it on is an owner's (organization-knowledge.md §16.2).
+        if (
+          req.body.autoPublishKnowledge === true &&
+          !can(ctxOf(req), { action: AuthorizationAction.OrganizationManage })
+        ) {
+          return reply
+            .code(403)
+            .send({ error: 'Forbidden', statusCode: 403, message: AUTO_PUBLISH_KNOWLEDGE_OWNER_ONLY })
+        }
         // `?connect=true` mints a daemon key, which only an interactive sign-in may do, as on `POST /daemons/token`.
         if (req.query.connect && (req.apiKeyId !== undefined || req.delegatedInvocation !== undefined)) {
           return reply.code(403).send({ error: 'Forbidden', statusCode: 403, message: 'interactive sign-in required' })
@@ -2284,6 +2298,9 @@ export function agentRoutes(deps: HttpDeps) {
                   ...(req.body.chatActions !== undefined ? { chatActions: req.body.chatActions } : {}),
                   ...(req.body.pause !== undefined ? { pause: req.body.pause } : {}),
                   ...(req.body.introduceOnJoin !== undefined ? { introduceOnJoin: req.body.introduceOnJoin } : {}),
+                  ...(req.body.autoPublishKnowledge !== undefined
+                    ? { autoPublishKnowledge: req.body.autoPublishKnowledge }
+                    : {}),
                   ...(req.body.newConversationMode !== undefined
                     ? { newConversationMode: req.body.newConversationMode }
                     : {}),
@@ -2813,7 +2830,7 @@ export function agentRoutes(deps: HttpDeps) {
           tags: [Tag.Agents],
           summary: 'Update an agent',
           description:
-            'Edit the agent spec or widen an existing GitHub workspace from read to write access; the change hot-syncs the owning daemon’s replica and rides the next register/launch. A managed memory binding without a home keeps the current one. Switching the home from daemon to control-plane is accepted and flags a migration the owning daemon completes; the reverse is refused with 409 unless force is set, and then drops every memory file and change-log record the Control Plane holds for the agent. An agent placed on a group or the managed pool cannot name the daemon home, nor can an agent in assistant mode: turning assistant mode on switches a daemon home to control-plane in the same write and flags the migration, and while it is on the memory must stay managed and the forced return is refused with 409. A new `execution` is checked against the strategies the placement reports and refused with 409 when it cannot run there; it reaches only sessions created afterwards. `repositorySelector` names the Decision provider and model the per-session repository selector asks, must answer Choice questions (400 otherwise), and null clears it (409 while any repository authorization or installation grant is marked `decision`). `coordinatorDisabled: true` turns the `auto` coordinator off: the agent’s conversations can no longer be set to Auto, new rooms start Per thread, and its Auto conversations run Single session until it is turned back on, which their stored mode then resumes. `coordinatorFilter` names the Decision provider and model that screen each unaddressed message before the coordinator, must answer Boolean questions (400 otherwise), and null removes it. `liveSecrets` merges key by key like `secrets` (an object `{ value, description? }` sets one, null deletes it): a live secret is fetched by the agent’s own shell when a command needs it, never placed in its environment, and saving one restarts nothing; a name already used by an environment variable or secret of the agent or its organization answers 409.',
+            'Edit the agent spec or widen an existing GitHub workspace from read to write access; the change hot-syncs the owning daemon’s replica and rides the next register/launch. A managed memory binding without a home keeps the current one. Switching the home from daemon to control-plane is accepted and flags a migration the owning daemon completes; the reverse is refused with 409 unless force is set, and then drops every memory file and change-log record the Control Plane holds for the agent. An agent placed on a group or the managed pool cannot name the daemon home, nor can an agent in assistant mode: turning assistant mode on switches a daemon home to control-plane in the same write and flags the migration, and while it is on the memory must stay managed and the forced return is refused with 409. A new `execution` is checked against the strategies the placement reports and refused with 409 when it cannot run there; it reaches only sessions created afterwards. `repositorySelector` names the Decision provider and model the per-session repository selector asks, must answer Choice questions (400 otherwise), and null clears it (409 while any repository authorization or installation grant is marked `decision`). `coordinatorDisabled: true` turns the `auto` coordinator off: the agent’s conversations can no longer be set to Auto, new rooms start Per thread, and its Auto conversations run Single session until it is turned back on, which their stored mode then resumes. `coordinatorFilter` names the Decision provider and model that screen each unaddressed message before the coordinator, must answer Boolean questions (400 otherwise), and null removes it. `liveSecrets` merges key by key like `secrets` (an object `{ value, description? }` sets one, null deletes it): a live secret is fetched by the agent’s own shell when a command needs it, never placed in its environment, and saving one restarts nothing; a name already used by an environment variable or secret of the agent or its organization answers 409. Turning `autoPublishKnowledge` on, judged against the stored value in the same write, is an organization owner’s only (403 otherwise); anyone who may edit the agent may save it while it is on, or turn it off.',
           operationId: 'updateAgent',
           params: IdParam,
           body: UpdateAgentBody,
@@ -3145,7 +3162,8 @@ export function agentRoutes(deps: HttpDeps) {
                     authorizeMcpServers,
                     ...(skillsFence ? { skillSources: skillsFence } : {}),
                     ...(memoryHome ? { memoryHome } : {}),
-                    ...(assistantOnboardingHints ? { assistantOnboardingHints } : {})
+                    ...(assistantOnboardingHints ? { assistantOnboardingHints } : {}),
+                    mayTurnOnAutoPublishKnowledge: can(ctxOf(req), { action: AuthorizationAction.OrganizationManage })
                   }
                 )
             )
@@ -3164,6 +3182,9 @@ export function agentRoutes(deps: HttpDeps) {
               return reply
                 .code(409)
                 .send({ error: 'Conflict', statusCode: 409, message: e.message, code: ASSISTANT_MODE_NOT_ADMITTED })
+            }
+            if (e instanceof AutoPublishKnowledgeOwnerOnly) {
+              return reply.code(403).send({ error: 'Forbidden', statusCode: 403, message: e.message })
             }
             throw e
           }

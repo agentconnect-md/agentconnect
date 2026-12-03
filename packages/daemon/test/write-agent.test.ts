@@ -372,6 +372,22 @@ describe('writeAgentSpec — merge (agent.json exists)', () => {
     expect(readJson(file).introduceOnJoin).toBe(true)
   })
 
+  it('folds the knowledge switch into raw.autoPublishKnowledge (organization-knowledge.md §16.2)', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'ac-write-agent-'))
+    const file = seedAgent(dir, 'bot-a', {
+      id: 'bot-a',
+      name: 'bot-a',
+      status: 'active',
+      runtime: 'claude',
+      workspace: { mode: 'from-scratch', path: './workspace' }
+    })
+
+    writeAgentSpec(dir, 'bot-a', baseSpec({ autoPublishKnowledge: true }), deps)
+    expect(readJson(file).autoPublishKnowledge).toBe(true)
+    writeAgentSpec(dir, 'bot-a', baseSpec({ autoPublishKnowledge: false }), deps)
+    expect(readJson(file).autoPublishKnowledge).toBe(false)
+  })
+
   it('folds the builtin preset marker into raw.builtin', () => {
     const dir = mkdtempSync(join(tmpdir(), 'ac-write-agent-'))
     const file = seedAgent(dir, 'bot-a', {

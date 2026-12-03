@@ -755,9 +755,9 @@ released.
 
 ## 16. Knowledge an agent writes, and automatic publication
 
-> **Status:** §16.1 and its rows in Suggestions (§16.4) built (2026-12-02); the switch and
-> acceptance without a reviewer (§16.2–§16.3) proposed. Until they are built every suggestion
-> waits for an owner's review, and the tool says so.
+> **Status:** built (2026-12-02): §16.1, the switch (§16.2), acceptance without a reviewer
+> (§16.3) and what the owner sees (§16.4). Each subsection's **As built** paragraph records what
+> the implementation settled that the design left open.
 
 An agent that learns something worth sharing has nowhere to put it. Memory is
 its own, and knowledge enters only through an owner or a Dream candidate, which
@@ -874,6 +874,17 @@ to confirm once, and the confirmation says so and says who reads the result:
 this agent alone through its knowledge tool, and every member of the
 organization in the Library, at once.
 
+**As built.** `autoPublishKnowledge` is a column on the agent. The update route passes the
+caller's ownership into the row-locked write, which reads the stored value `FOR UPDATE` before it
+writes and throws when a non-owner's save would move it from off to on; the route answers 403.
+`updateAgent` sends the field to that route. The agent's spec carries the switch so the daemon can
+answer `suggestKnowledge` with `pending_review` or `publishing_without_review`; the answer for the
+latter adds that a revision of an entry someone else wrote still waits for an owner, since the
+daemon cannot tell which update §16.3 will take. The tool's description no longer says nothing is
+published until an owner accepts it. In the console the switch sits at the top of the agent's
+Knowledge tab: a toggle for owners, On or Off for everyone else, and the confirmation is asked
+each time it is turned on.
+
 ### 16.3 Acceptance without a reviewer
 
 A §7.2 sync replays the daemon's whole inventory, so "new in this sync" cannot
@@ -918,6 +929,22 @@ reviewer is not: a reviewed acceptance can lack one too.
   other target stays pending for an owner.
 - A **stale update** (the target moved, §7.3) stays pending for an owner.
 
+**As built.** The mark is `autoPublish` on the suggestion row, written only on its insert. An
+owner's own acceptance of a marked row clears it in the accepting transaction, so on an accepted
+row the mark means published without review, and an entry whose later text an owner approved is
+not updated automatically again. A revision is read as published without review when the
+suggestion its source ids name is accepted and marked; "every revision of it carries this
+agent's mark" is that test over all of the entry's revisions, with the agent as their source,
+and "hidden from this agent" is the §15.1 reader test. The sync handler runs the acceptances in
+the background after its answer, one row at a time and only for a daemon that advertises review,
+skipping agents whose switch is off now and, before any body read, an agent already at its
+limit. The transaction holds the agent row `FOR SHARE`, so turning the switch off waits for it,
+and serializes one agent's acceptances on an advisory lock while it counts the last 24 hours
+(accepted marked rows by `reviewedAt`). A failed body read is logged and retried by the next
+sync; every other outcome (`unreadable`, `switch_off`, `daily_limit`, `stale_target`,
+`target_missing`, `not_automatic_target`) leaves the row pending without a log. The
+`knowledge/suggestion/review` that follows is best-effort, as in §7.3 step 5.
+
 ### 16.4 What the owner sees
 
 Suggestions lists an agent-written suggestion like a Dream candidate, with the
@@ -926,3 +953,9 @@ published revision as such, with its agent, and the revision list keeps every
 one. Undoing one is the existing editing path: an owner publishes the earlier
 text as a new revision, which also returns the entry's later updates to
 review, or archives the entry.
+
+**As built.** Suggestions reads an accepted marked row "Published without review as rev N". The
+Library's row and the entry page name the agent ("Published by Atlas without review") from
+`autoPublished` on the entry and on each revision, and the dialog that changes an automatically
+published entry's readers is titled "Which agents read it — Atlas keeps it up to date without
+review for each".

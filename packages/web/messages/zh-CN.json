@@ -4072,7 +4072,14 @@
       "knowledge": {
         "handbook": "手册",
         "library": "知识库",
-        "openKnowledge": "打开知识库"
+        "openKnowledge": "打开知识库",
+        "autoPublish": "建议无需审核直接发布",
+        "on": "开启",
+        "off": "关闭",
+        "autoPublishConfirmTitle": "不经审核发布 {name} 的建议？",
+        "autoPublishConfirmBody": "审核能防止模型根据 {name} 读到的内容写出的文字，在无人读过之前就作为知识进入它之后的会话。关闭审核后，每条建议都会立即发布：新条目只有 {name} 能通过知识工具找到，组织内的每位成员都能在知识库中读到。",
+        "autoPublishConfirm": "不经审核发布",
+        "saving": "保存中…"
       },
       "computers": {
         "title": "电脑",
@@ -5236,7 +5243,8 @@
       "close": "关闭",
       "cancel": "取消",
       "save": "保存",
-      "saving": "正在保存…"
+      "saving": "正在保存…",
+      "titleAutoPublished": "哪些 Agent 可以查阅——{name} 会为每个 Agent 持续更新它，无需审核"
     },
     "handbook": {
       "title": "手册",
@@ -5308,7 +5316,9 @@
       "gettingToKnow": "了解频道",
       "conversation": "对话",
       "person": "本人条目"
-    }
+    },
+    "publishedWithoutReview": "由 {name} 发布，未经审核",
+    "publishedAs": "已不经审核发布为版本 {revision}"
   },
   "Usage": {
     "metadata": {

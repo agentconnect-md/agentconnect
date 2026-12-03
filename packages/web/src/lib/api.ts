@@ -452,6 +452,7 @@ export interface AgentDto {
   outboundPolicy: AgentCallPolicy // which peer agents this agent may discover/call
   allowedTargetAgentIds: string[] // agent.id set, meaningful when outboundPolicy='selected'
   introduceOnJoin: boolean // #536: self-introduce to peers on a genuine channel join
+  autoPublishKnowledge?: boolean // its knowledge suggestions are published without review (organization-knowledge.md §16.2); absent on an older CP
   newConversationMode?: NewConversationMode | null // what its new rooms and group DMs start at; null or absent ⇒ the platform default (Auto where the daemon reads it, else @-mentions)
   githubAppId?: string | null // the organization GitHub App the agent works through; null or absent ⇒ the built-in App
   execution?: string // the strategy slug sessions run in (session-executors.md §5); absent only on an older CP
@@ -1230,6 +1231,8 @@ export interface UpdateAgentInput {
   pause?: boolean | null
   /** #536: self-introduce to peers on a genuine channel join (default off). */
   introduceOnJoin?: boolean
+  /** Its knowledge suggestions are published without review; turning it on is an owner's (403 otherwise). */
+  autoPublishKnowledge?: boolean
   /** What new rooms and group DMs start at; null restores the platform default. Existing conversations keep theirs. */
   newConversationMode?: NewConversationMode | null
   /** The managed computer mode, replaced wholesale; null clears (computer-use.md §4.1). */
@@ -2327,6 +2330,7 @@ export function agentFromDto(d: AgentDto): Agent {
     allowedTargetAgentIds: d.allowedTargetAgentIds ?? [],
     // Unset (older CP) reads as off — the product default.
     introduceOnJoin: d.introduceOnJoin ?? false,
+    autoPublishKnowledge: d.autoPublishKnowledge ?? false,
     newConversationMode: d.newConversationMode ?? null,
     githubAppId: d.githubAppId ?? null,
     // An older CP that names no strategy is read as the unplaced agent's host-only table.
@@ -8810,6 +8814,8 @@ export interface OrganizationKnowledgeDto {
   sourceSessionIds: string[]
   createdByUserId: string | null
   reviewedByUserId: string | null
+  /** The current revision was published without review; its agent keeps the entry up to date (§16.3). Absent on an older CP. */
+  autoPublished?: boolean
   archivedAt: string | null
   createdAt: string
   updatedAt: string
@@ -8831,6 +8837,8 @@ export interface OrganizationKnowledgeRevisionDto {
   sourceSessionIds: string[]
   createdByUserId: string | null
   reviewedByUserId: string | null
+  /** Published without review, by `sourceAgentId` (§16.3). Absent on an older CP. */
+  autoPublished?: boolean
   createdAt: string
 }
 
@@ -8894,6 +8902,8 @@ export interface OrganizationSuggestionDto {
   candidateId: string
   /** `agent`: written by the agent in a turn, `sessionIds` naming that session (organization-knowledge.md §16.1). */
   source: 'dream' | 'agent'
+  /** Published without review: its agent's switch was on when it was indexed (§16.3). Absent on an older CP. */
+  autoPublish?: boolean
   kind: 'knowledge' | 'skill'
   operation: 'create' | 'update'
   targetArtifactId: string | null

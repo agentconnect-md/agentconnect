@@ -798,6 +798,8 @@ export const CreateAgentBody = z.object({
   chatActions: ChatActions.optional(), // what people can do in chat; absent ⇒ 'approve'
   pause: z.boolean().optional(), // operational message-processing toggle (#288)
   introduceOnJoin: z.boolean().optional(), // #536: self-introduce to peers on a genuine channel join
+  // Its knowledge suggestions are published without review (organization-knowledge.md §16.2); true is an owner's only.
+  autoPublishKnowledge: z.boolean().optional(),
   newConversationMode: NewConversationMode.optional(), // what its new rooms and group DMs start at; absent ⇒ the platform default
   computerUse: AgentComputerSetting.optional(), // the managed computer mode (computer-use.md §4.1); access is set on each Computer
   // The strategy sessions run in (session-executors.md §5), checked against the placement's table; absent ⇒ host where it runs, else the first available sandbox.
@@ -861,6 +863,8 @@ export const UpdateAgentBody = z
     chatActions: ChatActions.optional(),
     pause: z.boolean().nullable().optional(), // operational toggle (#288); null clears
     introduceOnJoin: z.boolean().optional(), // #536: self-introduce to peers on a genuine channel join
+    // Off→on is an owner's only (403 otherwise); anyone who may edit the agent may save it on or turn it off (§16.2).
+    autoPublishKnowledge: z.boolean().optional(),
     newConversationMode: NewConversationMode.nullable().optional(), // what new rooms start at; null restores the platform default
     computerUse: AgentComputerSetting.nullable().optional(), // the managed computer mode (computer-use.md §4.1); null clears
     execution: ExecutorStrategyName.optional(), // the strategy sessions run in, checked against the placement's table
@@ -1035,6 +1039,7 @@ export const AgentDto = z.object({
   outboundPolicy: AgentCallPolicyEnum, // which peer agents this agent may discover/call
   allowedTargetAgentIds: z.array(z.string()), // agent.id set, meaningful when outboundPolicy='selected'
   introduceOnJoin: z.boolean(), // #536: self-introduce to peers on a genuine channel join
+  autoPublishKnowledge: z.boolean(), // its knowledge suggestions are published without review (organization-knowledge.md §16.2)
   /** What a new room or group DM of its installs starts at; null ⇒ the platform default (Auto where the daemon reads it, else Mention). Existing conversations and DMs keep theirs. */
   newConversationMode: NewConversationMode.nullable(),
   githubAppId: z.string().nullable(), // the agent's dedicated GitHub App; null ⇒ the deployment App
@@ -1625,6 +1630,11 @@ export const OrganizationKnowledgeDto = z.object({
   sourceSessionIds: z.array(z.string()),
   createdByUserId: z.string().nullable(),
   reviewedByUserId: z.string().nullable(),
+  autoPublished: z
+    .boolean()
+    .describe(
+      'The current revision was published without review; its agent keeps it up to date for every agent that reads it.'
+    ),
   kind: OrganizationKnowledgeKindDto,
   visibility: OrganizationKnowledgeVisibilityDto,
   readers: z.array(z.string()).describe('Agent ids that read the entry under `selected`; empty under `all`.'),
@@ -1650,6 +1660,7 @@ export const OrganizationKnowledgeRevisionDto = z.object({
   sourceSessionIds: z.array(z.string()),
   createdByUserId: z.string().nullable(),
   reviewedByUserId: z.string().nullable(),
+  autoPublished: z.boolean().describe('Published without review, by the agent in `sourceAgentId`.'),
   createdAt: z.string()
 })
 export const OrganizationKnowledgeRevisionListDto = z.array(OrganizationKnowledgeRevisionDto)
@@ -1774,6 +1785,11 @@ export const OrganizationSuggestionDto = z.object({
   candidateId: z.string().uuid(),
   // `agent`: written by the agent in a turn, `dreamId` and `sessionIds` naming that session (organization-knowledge.md §16.1).
   source: z.enum(['dream', 'agent']),
+  autoPublish: z
+    .boolean()
+    .describe(
+      'Published without review: its agent’s switch was on when it was indexed, and no owner accepted it themselves.'
+    ),
   kind: z.enum(['knowledge', 'skill']),
   operation: z.enum(['create', 'update']),
   targetArtifactId: z.string().nullable(),

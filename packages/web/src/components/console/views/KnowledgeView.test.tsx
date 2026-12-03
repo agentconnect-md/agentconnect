@@ -351,6 +351,21 @@ describe('organization suggestion review row', () => {
     expect(host.textContent).not.toContain('sha256')
   })
 
+  it('reads an automatic acceptance as published without review (organization-knowledge.md §16.4)', async () => {
+    vi.stubGlobal('fetch', vi.fn())
+    await renderRow({
+      ...BASE,
+      source: 'agent',
+      autoPublish: true,
+      state: 'accepted',
+      reviewedAt: '2026-08-01T00:00:00.000Z',
+      acceptedArtifactId: KNOWLEDGE.id,
+      acceptedArtifactRevision: 1
+    })
+    expect(host.textContent).toContain('Published without review as rev 1')
+    expect(host.textContent).not.toContain('Accepted as')
+  })
+
   it('shows a rejection with its reason and nothing to click', async () => {
     vi.stubGlobal('fetch', vi.fn())
     await renderRow({
@@ -405,6 +420,28 @@ describe('organization knowledge surface', () => {
     expect(button('Publish')).toBeDefined()
     const urls = fetchMock.mock.calls.map(([input]) => String(input))
     expect(urls.some((url) => url.includes('/knowledge-suggestions?state=pending'))).toBe(true)
+  })
+
+  it('names the agent on an entry it published without review, and nothing on one a person published', async () => {
+    const automatic = {
+      ...KNOWLEDGE,
+      id: '66666666-6666-4666-8666-666666666666',
+      title: 'Customer escalations',
+      source: 'agent' as const,
+      sourceAgentId: 'agent-atlas',
+      autoPublished: true,
+      visibility: 'selected' as const,
+      readers: ['agent-atlas']
+    }
+    vi.stubGlobal(
+      'fetch',
+      withRecord((url) => (url.includes('/knowledge?') ? json([KNOWLEDGE, automatic]) : json([])))
+    )
+    await renderView()
+    await settleUntil(() => host.textContent?.includes('Customer escalations') === true)
+    const row = (id: string) => host.querySelector<HTMLAnchorElement>(`a[href="/knowledge/${id}"]`)
+    expect(row(automatic.id)?.textContent).toContain('Published by Atlas without review')
+    expect(row(KNOWLEDGE.id)?.textContent).not.toContain('without review')
   })
 
   it('reviews from the Suggestions tab: one row opens at a time, and a decision refreshes the list', async () => {

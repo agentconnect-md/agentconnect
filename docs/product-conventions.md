@@ -2404,7 +2404,12 @@ listed under Handbook on the Knowledge page.
   note in the conversation's own layer. The tool tells the model to suggest from a private
   conversation only what its person asked to share. A suggestion waits in Suggestions, listed
   with the agent and the session it came from, until an owner accepts or rejects it; an agent
-  holds at most 50 waiting, and past that the tool is refused.
+  holds at most 50 waiting, and past that the tool is refused. An owner may switch review off
+  for one agent (`autoPublishKnowledge`, off by default, and only an owner turns it on after a
+  confirmation): that agent's knowledge suggestions, its Dream's included, are then published at
+  once, a new entry read by that agent alone until an owner widens it and by every member in the
+  Library, at most 50 a day. Its updates land only on an entry it published that way and no
+  person has revised since; anything else waits for an owner, and the tool's answer says which.
 - **Who reads it.** Every agent of the organization finds About and Channels with
   `findKnowledge`. People is read by the organization's assistant-mode agents: switching an
   agent's assistant mode on adds it to People's readers until a person edits that list by hand,

@@ -456,6 +456,7 @@ import { ADMIN_MCP_SERVER_NAME, RemoteWebchatGrantManager } from './mcp/remote-w
 import type { CodeHostEffectReq, MessageGateway, SessionContext } from './mcp/ops.js'
 import {
   MAX_PENDING_KNOWLEDGE_SUGGESTIONS,
+  SUGGEST_KNOWLEDGE_ANSWERS,
   SUGGEST_KNOWLEDGE_REFUSALS,
   type KnowledgeSuggestionAnswer,
   type KnowledgeSuggestionInput
@@ -11356,7 +11357,9 @@ export class Daemon {
     void this.syncOrganizationSuggestions([ctx.agentId]).catch((err) =>
       this.log.warn(`cp: organization suggestion sync failed (${err instanceof Error ? err.name : 'unknown'})`)
     )
-    return { status: 'pending_review', message: 'Suggested. It is published once an owner accepts it.' }
+    return this.agents.get(ctx.agentId)?.autoPublishKnowledge === true
+      ? SUGGEST_KNOWLEDGE_ANSWERS.automatic
+      : SUGGEST_KNOWLEDGE_ANSWERS.review
   }
 
   /** The layer a session's conversation writes with no `layer`, as `memoryLayerFor` decides it, and whether outsiders are known there; one it cannot place counts as external. */

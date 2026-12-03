@@ -570,6 +570,8 @@ export const AgentSpec = z.object({
   // → messageAgent) so they can record it in memory. Replicated CP→daemon. Optional
   // (absent ⇒ leave the on-disk agent.json value alone — same contract as pause/fastMode).
   introduceOnJoin: z.boolean().optional(),
+  // Its knowledge suggestions are published without review (organization-knowledge.md §16.2); the daemon reads it only to tell the agent so. Absent ⇒ leave the on-disk value alone.
+  autoPublishKnowledge: z.boolean().optional(),
   // The strategy this agent's sessions run in (session-executors.md §5). A current CP always ships it; absent ⇒ leave the on-disk value alone, which reads as `host`.
   execution: ExecutorStrategyName.optional(),
   // True when this agent is an org built-in preset (preset-agents.md §3.1): a
