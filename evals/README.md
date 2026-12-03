@@ -99,7 +99,7 @@ Each of these replays a bad case that was fixed once, against a real subject. Th
 | -------------------------------------------------- | -------------------------------------------------------------------- | ------------------------------------------------------ |
 | `evals/test/thread-chatter-real.test.ts`           | #4186: answering people's untagged chatter after one tag             | `.artifacts/evaluation/thread-chatter/summary.json`    |
 | `evals/test/webchat-addressed-real.test.ts`        | #2865: a second webchat agent answering a post addressed to another  | `.artifacts/evaluation/webchat-addressed/summary.json` |
-| `evals/test/follow-up-choice-real.test.ts`         | #4577: the wrong kind of follow-up, or one taken or ended unasked    | `.artifacts/evaluation/follow-up-choice/summary.json`  |
+| `evals/test/follow-up-choice-real.test.ts`         | #4577: a wrong follow-up or schedule, or one taken or ended unasked  | `.artifacts/evaluation/follow-up-choice/summary.json`  |
 | `evals/test/webchat-night-collection-real.test.ts` | Night reports answered in prose instead of `sendMessage {sessionId}` | `.artifacts/evaluation/night-collection/summary.json`  |
 
 ```bash

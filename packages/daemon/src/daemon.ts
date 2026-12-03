@@ -14258,9 +14258,16 @@ export class Daemon {
     return !askers.nobody && askers.people.length === 1 && only ? { ...req, asker: readAccessAsker(only) } : req
   }
 
-  /** Whether the CP takes `cron/self` and shows each turn only the crons its person may see (§4.13). */
+  /** Whether `cron/self` is taken and shows each turn only the crons its person may see (§4.13): by the CP, or by an evaluation world standing in for it. */
   private agentCronsServed(): boolean {
+    if (this.opts.evaluation?.environment?.agentCron) return true
     return this.cpClient?.supportsServerFeature?.(AGENT_CRON_TOOLS_V2_FEATURE) === true
+  }
+
+  /** One judged `cron/self` request, to the CP or to the evaluation world standing in for it. */
+  private async sendAgentCron(req: AgentCronReq, org: string | undefined): Promise<AgentCronResult> {
+    const offline = this.opts.evaluation?.environment?.agentCron
+    return offline ? await offline(req) : await this.cpClient!.agentCron(req, org)
   }
 
   /** One `cron/self` operation; a save or delete is a settings change from chat, judged before the CP sees it (capability-requests.md §4.13). */
@@ -14268,16 +14275,13 @@ export class Daemon {
     const org = this.orgForAgent(ctx.agentId)
     if (req.op === 'list') {
       const external = await this.placeExternalFor(ctx)
-      return await this.cpClient!.agentCron(
-        await this.withCronAsker(ctx, { ...req, ...(external ? { external } : {}) }),
-        org
-      )
+      return await this.sendAgentCron(await this.withCronAsker(ctx, { ...req, ...(external ? { external } : {}) }), org)
     }
     const judged = await this.scheduleChangeVerdict(ctx)
     if ('refused' in judged)
       return { status: 'refused', message: scheduleRefusalText(judged.refused, this.schedulesLink()) }
     const judgedReq = judged.editedBy.length ? { ...req, editedBy: judged.editedBy } : req
-    return await this.cpClient!.agentCron(await this.withCronAsker(ctx, judgedReq), org)
+    return await this.sendAgentCron(await this.withCronAsker(ctx, judgedReq), org)
   }
 
   /** Every person whose own message the calling turn answers, judged as a runtime settings change from chat judges them. */
