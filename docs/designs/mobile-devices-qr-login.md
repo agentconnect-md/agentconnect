@@ -47,7 +47,7 @@ Notation: **(read)** means checked in the code (agentconnect `ced1e4263`, mobile
 1. **A device = one install of the app, for one member, on one server** (`app_device`). Its first sign-in creates it (either method), and every grant and push registration of that install points at it (§5).
 2. **QR sign-in = "OAuth with the redirect replaced by polling"**: the console creates a one-time link, the phone claims it with a PKCE challenge, **the console approves it by device name**, and the phone redeems it at `/oauth/token` with a new grant type (§3). Default TTL 2 minutes, single use, and valid only while the dialog showing it is open.
 3. **The QR code is an https URL on the console host** with the secret in the fragment: `https://console.example.test/mobile/link#v=1&s=api.example.test%2Fv1&c=<code>` (§3.2). The app's own scanner reads it; with universal links / App Links configured, the system camera opens the app directly, otherwise a static fallback page opens.
-4. **Switch organizations with token exchange (RFC 8693)**: a grant already on the device is exchanged for a sibling grant in another of the same member's organizations, without a browser; the exchange is refused when the target organization's SSO rule would refuse the original sign-in session (§6).
+4. **Switch organizations with token exchange (RFC 8693)**: the refresh token of a grant the member approved as a device sign-in on the console is exchanged for a sibling grant in another of the same member's organizations, without a browser; the exchange is refused when the target organization's SSO rule would refuse the session that approved the source grant (§6).
 5. **Revoke per device and per organization**: from the console (interactive) or from the app itself (RFC 7009 `/oauth/revoke` and "Sign out of this device"); SSE streams end within one keepalive period (§7). An owner revoking another member's devices is **out of scope** (§7.5).
 6. Token responses carry the organization (`org_id`, `org_name`), so the app stops probing (§3.5).
 
@@ -71,7 +71,7 @@ The chosen flow is the authorization code flow with two changes: the code travel
 https://<console host>/mobile/link#v=1&s=<API base without https://, URI-encoded>&c=<code>
 ```
 
-- **Host** = the deployment's console origin (`PUBLIC_WEB_URL`, else the CP's public base). The app records it as the account's console host (for console links, and for later browser sign-ins to that server).
+- **Host** = the deployment's console origin (`PUBLIC_WEB_URL`, else the CP's public base, the same single-origin fallback the consent page uses (read: `consentOrigin` in `http/oauth/routes.ts`)). The app records it as the account's console host (for console links, and for later browser sign-ins to that server).
 - **`s`** = the public API base the app talks to: `publicBaseUrl` + `/v1`, the same as the app uses today (read: `oauth/base.ts`, `MCP_PUBLIC_PATH`). Always written out, so a two-origin deployment needs no guessing.
 - **`c`** = 128 random bits, base64url (22 characters). Only an HMAC is stored (`ApiKeyCodec`, as for `OAuthCode.codeHash`).
 - **`v`** = payload version; for a version it does not know, the app says "Please update the app".
@@ -111,11 +111,11 @@ States of a `device_link` row: `waiting → claimed → approved → redeemed`, 
 
 | Step    | Window                                                                                 | Refusal                                                                                 |
 | ------- | -------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
-| Claim   | ≤ 120 s after creation, and the dialog polled within the last 10 s                     | `expired_token` (expired or dialog closed), `invalid_grant` (unknown or used)           |
+| Claim   | ≤ 120 s after creation                                                                 | `expired_token` (expired or dialog closed), `invalid_grant` (unknown or used)           |
 | Approve | ≤ 60 s after the claim, by the same member in an interactive session                   | 409 once the status is no longer `claimed`                                              |
 | Redeem  | ≤ 60 s after approval, with the claim's `client_id` and the verifier for its challenge | `authorization_pending`, `slow_down`, `access_denied`, `expired_token`, `invalid_grant` |
 
-Closing the dialog sends `DELETE /me/device-links/:id` (→ `cancelled`); if the tab crashes, the heartbeat stops and the claim window closes within 10 seconds. While the dialog is open, an expired code is replaced automatically, up to 5 times (10 minutes); after that a **Show new code** button appears.
+Two rules hold across all three steps: a link never outlives creation + 4 minutes (the sum of the windows), and a link whose dialog has not polled for 10 seconds is refused at claim, approval and redemption alike (`expired_token` to the phone). Closing the dialog sends `DELETE /me/device-links/:id` (→ `cancelled`); if the tab crashes, the heartbeat stops and the link dies within 10 seconds. The dialog keeps polling until it sees `redeemed`. While the dialog is open, an expired code is replaced automatically, up to 5 times (10 minutes); after that a **Show new code** button appears.
 
 ### 3.4 Control Plane interface
 
@@ -129,7 +129,7 @@ POST   /api/v1/me/device-links/:id/deny        → 204
 DELETE /api/v1/me/device-links/:id             → 204    (cancel; idempotent)
 ```
 
-`POST` checks membership of `orgId` and applies `refuseWithoutOrgSso`, exactly like `POST /oauth/consent`, so a QR code never reaches an organization the session could not authorize. `approve` checks again. At approval, the session's OIDC subject and SSO connector are stored on the link and then copied onto the device (§6.2).
+`POST` checks membership of `orgId` and applies `refuseWithoutOrgSso`, exactly like `POST /oauth/consent`, so a QR code never reaches an organization the session could not authorize. `approve` checks again. At approval, the session's OIDC subject and SSO connector are stored on the link and then copied onto the grant it creates (§6.2). Approval is also what makes that grant a device grant that may switch organizations (§5.3).
 
 Phone side: mounted at the root, next to `/oauth/token`, unauthenticated:
 
@@ -145,7 +145,7 @@ POST /oauth/token  grant_type=urn:agentconnect:params:oauth:grant-type:device-li
 → 200 {access_token, token_type, expires_in, refresh_token, scope, org_id, org_name}
 ```
 
-Device fields have length caps (name 64, model 64, versions 32) and are shown to the member only as plain text. The AS metadata (`authorizationServerMetadata` in `http/oauth/base.ts`, served by `http/oauth/metadata.ts`) gains `agentconnect_device_link_endpoint` and adds the grant type to `grant_types_supported`; without them the app says "This server does not support QR sign-in yet". `OAuthService` gains `claimDeviceLink` and `redeemDeviceLink`; redemption creates the device (§5) and the grant in one transaction through the same `mintGrantTokens`.
+Device fields have length caps (name 64, model 64, versions 32) and are shown to the member only as plain text. The AS metadata (`authorizationServerMetadata` in `http/oauth/base.ts`, served by `http/oauth/metadata.ts`) gains `agentconnect_device_link_endpoint` and adds the grant type to `grant_types_supported`; without them the app says "This server does not support QR sign-in yet". `OAuthService` gains `claimDeviceLink` and `redeemDeviceLink`; redemption creates the device (§5) and the grant in one transaction through the same `mintGrantTokens`. `slow_down` is judged from the link row (`lastPolledAt`, `pollInterval`), so it holds across replicas.
 
 ```prisma
 // One QR sign-in attempt shown on the console (mobile-devices-qr-login.md §3). Reaped after expiry.
@@ -159,6 +159,8 @@ model DeviceLink {
   createdAt          DateTime  @default(now()) @db.Timestamptz(6)
   expiresAt          DateTime  @db.Timestamptz(6)    // deadline of the current step
   heartbeatAt        DateTime  @db.Timestamptz(6)    // the dialog's latest poll
+  lastPolledAt       DateTime? @db.Timestamptz(6)    // the phone's latest token poll, for slow_down
+  pollInterval       Int       @default(2)            // seconds; +2 on each slow_down
   signInSubject      String?                          // OIDC subject of the approving session
   signInSsoConnector String?                          // and its SSO connector, for §6.2
   clientId           String?
@@ -183,15 +185,21 @@ The existing `OAuthService` reaper (`reapExpired`) also deletes links older than
 
 ### 4.1 Threats and mitigations
 
-| Threat                                                                                                        | Mitigation                                                                                                                                                                                                                                                                                                                 |
-| ------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **The code is seen remotely** (screen sharing, shoulder surfing, a "support agent" asking for a screenshot)   | Scanning alone does not sign in. The console shows **"Allow Pixel 8 (Android · App 0.6.0) to sign in?"** with "Only approve if this phone is in your hand right now", and **Sign in / Cancel**. A phone not in the member's hand shows up under its own name; the member's own phone, scanning second, gets "already used" |
-| **A screenshot leaked later**                                                                                 | Dead once the dialog closes (heartbeat ≤ 10 s), and after 2 minutes regardless; single use                                                                                                                                                                                                                                 |
-| **Replaying the claim or the redemption**                                                                     | Conditional state transitions; redemption needs the PKCE verifier only the claiming phone has, and the claim's `client_id`                                                                                                                                                                                                 |
-| **Brute-forcing `c`**                                                                                         | 128 bits; plus the rate limits below                                                                                                                                                                                                                                                                                       |
-| **A forged QR code pointing the app at a malicious server** (phishing: the member "signs in" to a look-alike) | §4.2: https only; an unknown host first shows a confirmation page naming the host; the claim response's `console_origin` must equal the QR code's host                                                                                                                                                                     |
-| **A forged device name** (the attacker's phone calls itself "iPhone")                                         | Accepted. The approval step defends against an unattended or forwarded code, not against a member who approves on an attacker's instructions over the phone. The new device then appears in Devices with **Revoke**, and there is an audit record                                                                          |
-| **A stolen phone token spreading to every organization** (§6)                                                 | Exchange only from a device-bound grant, scope never widens, every exchange is audited and shown in Devices; revoking the device ends all of it                                                                                                                                                                            |
+| Threat                                                                                                                           | Mitigation                                                                                                                                                                                                                                                                                                                 |
+| -------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **The code is seen remotely** (screen sharing, shoulder surfing, a "support agent" asking for a screenshot)                      | Scanning alone does not sign in. The console shows **"Allow Pixel 8 (Android · App 0.6.0) to sign in?"** with "Only approve if this phone is in your hand right now", and **Sign in / Cancel**. A phone not in the member's hand shows up under its own name; the member's own phone, scanning second, gets "already used" |
+| **A screenshot leaked later**                                                                                                    | Dead once the dialog closes (heartbeat ≤ 10 s); unclaimed after 2 minutes, and no link outlives 4 minutes; single use                                                                                                                                                                                                      |
+| **Replaying the claim or the redemption**                                                                                        | Conditional state transitions; redemption needs the PKCE verifier only the claiming phone has, and the claim's `client_id`                                                                                                                                                                                                 |
+| **Brute-forcing `c`**                                                                                                            | 128 bits; plus the rate limits below                                                                                                                                                                                                                                                                                       |
+| **A forged QR code pointing the app at a malicious server** (phishing: the member "signs in" to a look-alike)                    | §4.2: https only; an unknown host first shows a confirmation page naming the host; the claim response's `console_origin` must equal the QR code's host                                                                                                                                                                     |
+| **Another OAuth client posing as the phone** (a connector approved for one organization adds device fields to its token request) | Device fields only describe a device. A grant becomes a device grant only through a console approval that said so: the QR dialog, or a consent page that showed the switching notice (§5.3). A client whose consent page carried that notice was granted switching by the member, like any other consent                   |
+| **A forged device name** (the attacker's phone calls itself "iPhone")                                                            | Accepted. The approval step defends against an unattended or forwarded code, not against a member who approves on an attacker's instructions over the phone. The new device then appears in Devices with **Revoke**, and there is an audit record                                                                          |
+| **A stolen phone token spreading to every organization** (§6)                                                                    | Exchange needs the refresh token of a grant the member approved as a device on the console, never an access token, so a leaked access token is still worth at most one hour in one organization; scope never widens, every exchange is audited and shown in Devices; revoking the device ends all of it                    |
+
+Two residual risks are accepted:
+
+- Until number matching ships (phase 4), someone watching a shared screen can claim first under the member's phone model; only the member noticing "already used" on their own phone stops the approval.
+- A member who scans someone else's code signs in to that person's account on a known server. The phone names the account and organization (from `org_id` / `org_name` and `GET /me`) before it opens it.
 
 **Approval on the console is required before tokens are issued.** The member is already looking at the dialog, approval costs one click, and it is the only thing that makes a seen code useless. Number matching (the phone shows two digits, the console asks to pick them from three) also guards against reflexive approval; it comes in phase 4 (§9).
 
@@ -245,22 +253,31 @@ model AppDevice {
   osVersion          String?
   appId              String?                          // bundle id / package name
   appVersion         String?
+  clientId           String                           // the OAuth client of this install; a device is one client
   signInMethod       String                           // qr | browser: the first sign-in's method
-  signInSubject      String?                          // OIDC subject of the session that admitted it (§6.2)
-  signInSsoConnector String?
   createdAt          DateTime  @default(now()) @db.Timestamptz(6)
   lastSeenAt         DateTime  @db.Timestamptz(6)      // updated by the PUT at app start (§5.4)
 
   grants      OAuthGrant[]
   pushDevices PushDevice[]
-  @@unique([userId, installationId])
+  @@unique([userId, clientId, installationId])
   @@map("app_device")
+}
+
+model OAuthCode {
+  // … existing fields …
+  device             Boolean  @default(false) // the consent page showed the device notice
+  signInSubject      String?
+  signInSsoConnector String?
 }
 
 model OAuthGrant {
   // … existing fields …
-  deviceId String? @db.Uuid   // FK app_device, SetNull; null for MCP / AHP clients and old app versions
-  method   String?            // qr | browser | switch
+  deviceId           String?  @db.Uuid  // FK app_device, SetNull; set only on a console-approved device sign-in
+  method             String?            // qr | browser | switch
+  canSwitch          Boolean  @default(false) // the member approved switching on the console (§5.3)
+  signInSubject      String?            // OIDC subject of the approving session; exchanged grants inherit it (§6.2)
+  signInSsoConnector String?            // and its SSO connector
   @@index([deviceId])
 }
 
@@ -270,12 +287,14 @@ model PushDevice {
 }
 ```
 
-`app_device` is user-level rather than organization-level because one install spans several organizations; what it can reach is decided by its live grants. The table holds no secrets.
+`app_device` is user-level rather than organization-level because one install spans several organizations; what it can reach is decided by its live grants. The table holds no secrets. A device is bound to its OAuth client: a second client of the same member presenting the same `installationId` does not join it. When the app has to register a new client (its registration expired), it also generates a new `installationId`, so it becomes a new device and the old one ages out with its grants.
 
 ### 5.3 How each sign-in attaches the device
 
-- **QR**: the claim carries the device fields (§3.4); redemption upserts `app_device` by `(userId, installationId)` and creates the grant with `deviceId` set and `method = qr`.
-- **Browser**: the app adds the same fields to the authorization code token request (extension parameters `installation_id`, `device_name`, `device_platform`, …; today's `/oauth/token` ignores them (read), so a new app still works against an old server). `exchangeCode` upserts the device and sets `deviceId` and `method = browser`.
+**What the member approved on the console decides whether a grant is a device grant; request parameters only describe the device.**
+
+- **QR**: the claim carries the device fields (§3.4); the member approves the named device in the dialog, whose text says the phone will be able to switch to the member's other organizations. Redemption upserts `app_device` by `(userId, clientId, installationId)` and creates the grant with `deviceId`, `method = qr`, `canSwitch = true` and the approving session's `signInSubject` / `signInSsoConnector`.
+- **Browser**: the app asks for a device sign-in on `/oauth/authorize` (extension parameter `agentconnect_device=1`). The consent page then also says "This app will be able to switch to your other organizations without asking again". Approving records `device = true` and the session's sign-in subject and SSO connector (the value `refuseWithoutOrgSso` reads) on the `OAuthCode`. The app adds the device fields to the token request (extension parameters `installation_id`, `device_name`, `device_platform`, …; today's `/oauth/token` ignores them (read), so a new app still works against an old server). `exchangeCode` upserts the device and sets `deviceId`, `method = browser`, `canSwitch = true` and the sign-in fields **only when the code carries `device = true`**; on any other code the device fields are ignored and the grant stays a connected app (§5.5).
 - **Push**: `PushRepo.register` already reads the registering key's `oauthGrantId` (read); it also copies that grant's `deviceId` into `appDeviceId`. No app change needed.
 - **One grant per device per organization**: issuing a new grant for a `(deviceId, orgId)` that already has a live grant revokes the old one in the same transaction. Today, signing in to the same organization again leaves the old grant on the server (read: `_store` only deletes the local tokens).
 
@@ -294,7 +313,7 @@ PUT    /api/v1/me/devices/current     {name?, appVersion?, osVersion?} → Devic
 DELETE /api/v1/me/devices/current                 → 204  (the app's "Sign out of this device")
 ```
 
-The `current` routes accept only OAuth tokens and find the device through `apiKeyId → grant → deviceId`; this is the one place a non-interactive credential may revoke credentials, and only its own device's, so it can only reduce access. They are not under `/orgs/:orgId`, so the organization-level write guard does not apply; whether `humanAuth` itself restricts `mcp:read` tokens outside the organization subtree is to be checked during implementation (inferred: it does not).
+The `current` routes accept only OAuth access tokens of a device grant and find the device through `apiKeyId → grant → deviceId`; they refuse personal API keys, service accounts and an agent's delegated calls themselves. The `mcp:write` guard and the `ownStateWrite` mark live only in `org-scope.ts` (read), so on these user-level routes the mark does nothing and the routes carry the check. This is the first route where a non-interactive credential revokes credentials, and only its own device's, so it can only reduce access; the exception to CLAUDE.md's `interactiveOnly` rule and to item 4 of the threat model is written down when it lands (§9).
 
 ```ts
 type DeviceDto = {
@@ -319,7 +338,7 @@ type DeviceDto = {
 }
 ```
 
-Listed are the devices with at least one live grant (not revoked, refresh not expired) in an organization the member still belongs to. A device left with no grants is deleted by the OAuth reaper after one day (its push rows cascade).
+Listed are the devices with at least one live grant (not revoked, refresh not expired) in an organization the member still belongs to. A device row is deleted in the same transaction that revokes its last live grant, on every path (console, app, `/oauth/revoke`, membership end); its push rows cascade. The OAuth reaper only removes devices whose grants all expired unused (refresh older than 30 days).
 
 ### 5.5 Other connected apps
 
@@ -336,28 +355,31 @@ Grants without a device (claude.ai, Claude Code, the VS Code extension, old app 
 | C. Keep one browser (or QR) sign-in per organization                   | No work                                                                   | Exactly what the owner wants changed                                                                                                                                              |
 | D. One token valid for every organization                              | Simplest app                                                              | Changes the auth model every route relies on (`apiKeyOrgId`, MCP taking the organization from the key, per-grant push and audit); not worth it for one client                     |
 
-**Chosen: B.** Organizations need no extra setting to forbid browserless switching: an organization that requires SSO already refuses a device admitted through a non-SSO session (§6.2).
+**Chosen: B**, for device grants only. Organizations need no extra setting to forbid browserless switching: an organization that requires SSO already refuses an exchange from a grant approved in a non-SSO session (§6.2).
 
 ### 6.2 The exchange
 
 ```
 POST /oauth/token
   grant_type=urn:ietf:params:oauth:grant-type:token-exchange
-  subject_token=<access token of a live grant on this device>
-  subject_token_type=urn:ietf:params:oauth:token-type:access_token
+  subject_token=<current refresh token of a live device grant>
+  subject_token_type=urn:ietf:params:oauth:token-type:refresh_token
   client_id=<the device's client>
-  audience=<target orgId>
+  audience=<target orgId; never the source grant's organization>
   scope=<optional; ⊆ the source grant's scope>
 → 200 {access_token, issued_token_type: …:access_token, token_type, expires_in, refresh_token, scope, org_id, org_name}
 ```
 
 It succeeds only when all of these hold, otherwise `invalid_grant` (`invalid_target` for organization problems):
 
-- the subject token is a live `oauth` key whose grant is live and has a `deviceId` (MCP and AHP grants cannot be exchanged), and the `client_id` matches;
+- the subject token is the current refresh token (not the previous generation) of a live, unexpired grant with `canSwitch = true`, and the `client_id` matches; grants the member did not approve as a device (MCP, AHP, other connected apps) cannot be exchanged. The exchange neither rotates nor consumes the source refresh token;
+- `audience` differs from the source grant's organization (`invalid_target` otherwise), so an exchange can never replace the grant it came from;
 - the member belongs to the target organization (`roleOf`);
-- the target organization's SSO rule admits the device's stored `signInSubject` / `signInSsoConnector` (`OrgSsoSessionRule.requirement`, read): a phone admitted through a non-SSO session cannot switch into an organization that requires SSO. The app then offers a browser sign-in for that organization (the consent page goes through SSO), and the resulting grant attaches to the same device.
+- the target organization's SSO rule admits the source grant's `signInSubject` / `signInSsoConnector` (`OrgSsoSessionRule.requirement`, read): a grant approved from a non-SSO session cannot switch into an organization that requires SSO. SSO admission is a fact about one approval, so it lives on the grant, not on the device. The app then offers a browser sign-in for that organization (the consent page goes through SSO), and the resulting grant attaches to the same device.
 
-The new grant has `method = switch` and the same `deviceId`, and replaces the device's existing live grant in that organization (§5.3). Scope never widens: a view-only device stays view-only in every organization it switches into, until it signs in again with "Allow changes".
+The new grant has `method = switch`, the same `deviceId`, `canSwitch = true`, and inherits the source grant's `signInSubject` / `signInSsoConnector`; it replaces the device's existing live grant in that organization (§5.3). Scope never widens: a view-only device stays view-only in every organization it switches into, until it signs in again with "Allow changes".
+
+This deliberately relaxes two rules of agent-assistant.md §7 for device grants only: "switching organizations means reauthorizing" (the member's console approval of the device covers later switches), and "existing personal keys and OAuth access tokens cannot mint or manage further credentials" (a device grant's refresh token mints sibling grants through the exchange, and `DELETE /me/devices/current` revokes them). Every other client keeps both rules. The two new places where a credential for an organization is minted outside the `/orgs/:orgId` subtree, device-link approval (§3.4) and the exchange, join the list in organization-sso.md §4.5 (§9).
 
 ### 6.3 App
 
@@ -373,15 +395,15 @@ One row per device; under the name, organization chips (`Acme`, `Beta · View on
 
 ### 7.1 Actions
 
-| Action                                 | Who                           | Effect                                                                                                                                             |
-| -------------------------------------- | ----------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Sign out of one organization (console) | The member, interactive       | `revokeGrant` on the device's grant in that organization                                                                                           |
-| Sign out everywhere (console)          | The member, interactive       | `revokeGrant` on every grant of the device; the device row goes with the last one                                                                  |
-| Revoke after a QR sign-in              | The member, in the dialog     | Same as "Sign out of one organization"                                                                                                             |
-| App: sign out of one organization      | The app                       | RFC 7009 `POST /oauth/revoke` with the refresh token (the app already calls a declared endpoint, read)                                             |
-| App: sign out of this device           | The app                       | `DELETE /me/devices/current`                                                                                                                       |
-| Membership ends                        | Owner removes / member leaves | Already immediate (read, #4256): `removeMembershipTx` revokes the member's `oauth` keys and grants in the organization and deletes their push rows |
-| Refresh unused for 30 days             | —                             | Existing expiry; the device drops out of the list (§5.4)                                                                                           |
+| Action                                 | Who                           | Effect                                                                                                                                                                                                   |
+| -------------------------------------- | ----------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Sign out of one organization (console) | The member, interactive       | `revokeGrant` on the device's grant in that organization                                                                                                                                                 |
+| Sign out everywhere (console)          | The member, interactive       | `revokeGrant` on every grant of the device; the device row goes with the last one                                                                                                                        |
+| Revoke after a QR sign-in              | The member, in the dialog     | Same as "Sign out of one organization"                                                                                                                                                                   |
+| App: sign out of one organization      | The app                       | RFC 7009 `POST /oauth/revoke` with the refresh token (the app already calls a declared endpoint, read)                                                                                                   |
+| App: sign out of this device           | The app                       | `DELETE /me/devices/current`                                                                                                                                                                             |
+| Membership ends                        | Owner removes / member leaves | Already immediate (read, #4256): `removeMembershipTx` revokes the member's `oauth` keys and grants in the organization and deletes their push rows; new: it also deletes devices left with no live grant |
+| Refresh unused for 30 days             | —                             | Existing expiry; the device drops out of the list (§5.4)                                                                                                                                                 |
 
 `/oauth/revoke` (new, `http/oauth/routes.ts`): form parameters `token`, `token_type_hint`, `client_id`; a grant's refresh token (current or previous generation) or access token revokes the whole grant when the `client_id` matches; always 200 per RFC 7009. Declared in the AS metadata as `revocation_endpoint`.
 
@@ -436,7 +458,7 @@ This design does not do it. Today an owner ends all of a member's phone access b
   3. On expiry the code is replaced in place (§3.3); after five replacements, a blurred code with **Show new code**.
   4. Claimed: device name, platform, app version, **Sign in** / **Cancel**.
   5. Done: "Pixel 8 is signed in to Acme." **Done** / **Revoke**.
-  - Errors: the link was cancelled elsewhere; the organization requires SSO (reusing the console's existing SSO prompt); the server has no public console address ("QR sign-in requires PUBLIC_WEB_URL to be configured").
+  - Errors: the link was cancelled elsewhere; the organization requires SSO (reusing the console's existing SSO prompt).
 - **A phone-width console** (≤ 768 px) shows **Open in the AgentConnect app** instead of the QR code, linking to the same URL (the universal link / App Link opens the app on the same phone), with the same approval step.
 - i18n: add `Profile.devices.*` and `Profile.connectedApps.*` to `packages/web/messages/en.json` and `zh-CN.json`; relative times and dates use the existing helpers (`fmtDate`). At launch, add a short "Devices" section next to "Phone notifications" in product-conventions.
 
@@ -452,16 +474,18 @@ This design does not do it. Today an owner ends all of a member's phone access b
 
 ## 9. Rollout phases
 
-| Phase        | Control Plane                                                                                                                                                                                                                                                                                     | Web                                                                                             | App                                                                                                                                                                                       | Effort (rough)                       |
-| ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------ |
-| 1            | `app_device`, `OAuthGrant.deviceId/method`, `PushDevice.appDeviceId`; device fields on the authorization code exchange; one grant per device per organization; `org_id`/`org_name` in token responses; `/oauth/revoke` + metadata; `/me/devices*` routes; SSE ends on key revocation; audit kinds | Devices card (list, rename, sign out per organization / everywhere); Connected apps card        | Per-server `installationId`; device fields at sign-in; `PUT /me/devices/current` at start; use `org_id` (drop probing); sign out through `/oauth/revoke` and `DELETE /me/devices/current` | CP ~5 days; web ~3 days; app ~2 days |
-| 2            | `device_link` + console routes; `/oauth/device-link`; device-link grant type; metadata; rate limits; reaping                                                                                                                                                                                      | Add device dialog; `/mobile/link` fallback page; route + AASA path on the hosted mobile service | QR sign-in (scanner, permission, server trust, polling, errors); `/mobile/link` links; per-account `consoleOrigin`                                                                        | CP ~4 days; web ~3 days; app ~4 days |
-| 3            | Token exchange grant with the SSO check                                                                                                                                                                                                                                                           | Organization chips already in phase 1                                                           | Organization switcher sheet; silent account creation; browser fallback on SSO                                                                                                             | CP ~2 days; app ~3 days              |
-| 4 (optional) | Final "signed out" background push; number matching; new-device email                                                                                                                                                                                                                             | Number matching step                                                                            | Clear notifications on the signed-out push; show the matching number                                                                                                                      | Estimated when needed                |
+| Phase        | Control Plane                                                                                                                                                                                                                                                                                                                                                                         | Web                                                                                             | App                                                                                                                                                                                       | Effort (rough)                       |
+| ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------ |
+| 1            | `app_device`, `OAuthGrant.deviceId/method/canSwitch/signIn*`, `OAuthCode.device/signIn*`, `PushDevice.appDeviceId`; device notice on the consent page and device fields on the authorization code exchange; one grant per device per organization; `org_id`/`org_name` in token responses; `/oauth/revoke` + metadata; `/me/devices*` routes; SSE ends on key revocation; audit kinds | Devices card (list, rename, sign out per organization / everywhere); Connected apps card        | Per-server `installationId`; device fields at sign-in; `PUT /me/devices/current` at start; use `org_id` (drop probing); sign out through `/oauth/revoke` and `DELETE /me/devices/current` | CP ~5 days; web ~3 days; app ~2 days |
+| 2            | `device_link` + console routes; `/oauth/device-link`; device-link grant type; metadata; rate limits; reaping                                                                                                                                                                                                                                                                          | Add device dialog; `/mobile/link` fallback page; route + AASA path on the hosted mobile service | QR sign-in (scanner, permission, server trust, polling, errors); `/mobile/link` links; per-account `consoleOrigin`                                                                        | CP ~4 days; web ~3 days; app ~4 days |
+| 3            | Token exchange grant with the SSO check                                                                                                                                                                                                                                                                                                                                               | Organization chips already in phase 1                                                           | Organization switcher sheet; silent account creation; browser fallback on SSO                                                                                                             | CP ~2 days; app ~3 days              |
+| 4 (optional) | Final "signed out" background push; number matching; new-device email                                                                                                                                                                                                                                                                                                                 | Number matching step                                                                            | Clear notifications on the signed-out push; show the matching number                                                                                                                      | Estimated when needed                |
+
+Documentation lands with the phase that changes the behavior: `.oss-scanner/threat_model.md` (phase 1: the non-interactive revoke on `/me/devices/current`; phase 2: the unauthenticated `/oauth/device-link` and the device-link grant type; phase 3: the token-exchange grant type); CLAUDE.md's `interactiveOnly` rule (phase 1, the same exception); agent-assistant.md §7 (phase 1 for device grants, phase 3 for the exchange: the two relaxed rules, §6.2); organization-sso.md §4.5 (phases 2 and 3: the two new minting points).
 
 Independence: phase 1's CP part ships first and is backward compatible (old apps send no device fields; their grants show under Connected apps). The web cards depend on phase 1 CP. The app's phase 1 also works against an old CP (extra token parameters are ignored; no `org_id` → keep probing; no `revocation_endpoint` → local sign-out only). After phase 1, phases 2 and 3 are independent of each other; an app without QR support shows no button, and a CP without the metadata field makes the app hide the button.
 
-Verification: integration tests on Testcontainers Postgres with `FakeClock` covering every §3.3 transition, window and race (two claims, a claim after the dialog closed, redemption by another client, approval after expiry), every exchange refusal (MCP grant, non-member, SSO-required organization, widened scope), and the effect of revocation on access keys, push rows and open SSE streams. On the test environment: QR sign-in, organization switching, and revocation from the console while the app is open, with an Android build and an iOS TestFlight build.
+Verification: integration tests on Testcontainers Postgres with `FakeClock` covering every §3.3 transition, window and race (two claims, a claim after the dialog closed, redemption by another client, approval after expiry), every exchange refusal (a grant without `canSwitch`, including a code without `device` that sent device fields; an access token or a previous-generation refresh token as subject; `audience` equal to the source organization; non-member; SSO-required organization; widened scope), and the effect of revocation on access keys, push rows and open SSE streams. On the test environment: QR sign-in, organization switching, and revocation from the console while the app is open, with an Android build and an iOS TestFlight build.
 
 ## 10. Decisions (2026-12-03)
 
