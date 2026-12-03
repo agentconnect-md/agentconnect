@@ -7898,7 +7898,7 @@
         "confirm": {
           "title": "Connect the conversation archive?",
           "action": "Connect",
-          "body": "Organization owners can then have the agent read every archived conversation. What a scheduled run reads is visible to whoever can see the schedule, or, for a run delivered into a chat, to that chat’s members."
+          "body": "Organization owners can then have the agent read every archived conversation. What a scheduled run reads is visible to whoever can see the schedule. A run delivered into a chat whose access the organization syncs is visible to whoever can see that chat’s sessions instead."
         },
         "status": {
           "label": "Status",

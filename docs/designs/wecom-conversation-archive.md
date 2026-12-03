@@ -68,7 +68,8 @@ The first time the two fields are saved, the console has the owner confirm
 once what that opens (§4): an owner may have the agent read every archived
 conversation, and what a scheduled run read is seen by whoever can see its
 schedule, except a run delivered into a conversation that a provider audience
-binds, which keeps that conversation's audience.
+binds, which keeps that conversation's audience. Changing the address later is
+not confirmed again: what it opens is the same.
 
 Telling members and outside contacts that their conversations are archived is
 the organization's obligation under WeCom's own rules. The product adds no

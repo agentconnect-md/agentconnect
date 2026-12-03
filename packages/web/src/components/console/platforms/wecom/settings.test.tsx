@@ -93,7 +93,8 @@ async function render(row: BotDto, canWrite = true): Promise<void> {
 
 async function flush(): Promise<void> {
   await act(async () => {
-    await new Promise((resolve) => setTimeout(resolve, 0))
+    if (vi.isFakeTimers()) await vi.advanceTimersByTimeAsync(0)
+    else await new Promise((resolve) => setTimeout(resolve, 0))
   })
 }
 
@@ -151,6 +152,7 @@ beforeEach(() => {
 afterEach(async () => {
   await act(async () => root.unmount())
   host.remove()
+  vi.useRealTimers()
 })
 
 describe('WeCom bot settings', () => {
@@ -221,8 +223,12 @@ describe('WeCom conversation archive settings', () => {
     await click(buttonWith('Save', host))
     expect(dialog()?.textContent).toContain('Connect the conversation archive?')
     expect(dialog()?.textContent).toContain('read every archived conversation')
-    expect(dialog()?.textContent).toContain('whoever can see the schedule')
-    expect(dialog()?.textContent).toContain('a run delivered into a chat, to that chat’s members')
+    expect(dialog()?.textContent).toContain('visible to whoever can see the schedule.')
+    // Only a chat whose access is synced keeps its own audience; any other takes the schedule's.
+    expect(dialog()?.textContent).toContain(
+      'A run delivered into a chat whose access the organization syncs is visible to whoever can see that chat’s sessions instead.'
+    )
+    expect(dialog()?.textContent).not.toContain('members.')
     await click(buttonWith('Cancel'))
     expect(dialog()).toBeNull()
     expect(mocks.saveArchive).not.toHaveBeenCalled()
@@ -291,6 +297,27 @@ describe('WeCom conversation archive settings', () => {
       token: 'token-placeholder'
     })
     expect(tokenInput().placeholder).toBe('Saved · enter a new one to replace it')
+  })
+
+  it('re-reads a missing status for two minutes after a save, then stops', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+    await renderArchive(archive({ status: null }))
+    expect(mocks.fetchArchive).toHaveBeenCalledTimes(1)
+    await act(async () => vi.advanceTimersByTimeAsync(5_000))
+    expect(mocks.fetchArchive).toHaveBeenCalledTimes(2)
+    await act(async () => vi.advanceTimersByTimeAsync(10 * 60_000))
+    const settled = mocks.fetchArchive.mock.calls.length
+    expect(settled).toBeLessThanOrEqual(26)
+    await act(async () => vi.advanceTimersByTimeAsync(10 * 60_000))
+    expect(mocks.fetchArchive).toHaveBeenCalledTimes(settled)
+
+    // A save waits afresh for its own status.
+    mocks.saveArchive.mockResolvedValue(archive({ status: null }))
+    await type(tokenInput(), 'token-placeholder')
+    await click(buttonWith('Save', host))
+    expect(mocks.saveArchive).toHaveBeenCalledTimes(1)
+    await act(async () => vi.advanceTimersByTimeAsync(5_000))
+    expect(mocks.fetchArchive).toHaveBeenCalledTimes(settled + 1)
   })
 
   it('removes the address and token after the owner confirms', async () => {

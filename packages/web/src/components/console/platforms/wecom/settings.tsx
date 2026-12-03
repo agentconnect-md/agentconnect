@@ -2,7 +2,7 @@
 
 import { createContext, useContext, useRef, useState, type ReactNode } from 'react'
 import { useFormatter, useTranslations } from 'next-intl'
-import useSWR, { type KeyedMutator } from 'swr'
+import useSWR from 'swr'
 import { ApiError, type BotDto } from '@/lib/api'
 import { MOCK_MODE } from '@/lib/data'
 import { useOrgs } from '@/lib/org-context'
@@ -118,24 +118,39 @@ const isServerError = (code: string): code is (typeof SERVER_ERRORS)[number] =>
   (SERVER_ERRORS as readonly string[]).includes(code)
 const isCheckFailure = (code: string): code is (typeof CHECK_FAILURES)[number] =>
   (CHECK_FAILURES as readonly string[]).includes(code)
-// A save clears the status until the daemon asks the server, which takes seconds.
+// A save clears the status until the daemon asks the server, which takes seconds; without a serving daemon none comes.
 const PENDING_REFRESH_MS = 5000
+const PENDING_REFRESH_LIMIT_MS = 120_000
 
 /** A WeCom bot's conversation archive (wecom-conversation-archive.md §3): an owner sets it; anyone else sees it once set. */
 function ArchiveSettings({ bot }: { bot: BotDto; canWrite: boolean }) {
   const t = useTranslations('Platforms.wecom.archive')
   const { activeOrg, myRole } = useOrgs()
   const path = !MOCK_MODE && activeOrg ? weComArchivePath(bot.id, activeOrg.id) : null
+  // Each save opens its own window of re-reads, and its render restarts SWR's polling even when the data is unchanged.
+  const [saves, setSaves] = useState(0)
+  const pending = useRef<{ save: number; since: number } | null>(null)
   const { data, mutate } = useSWR(path, fetchWeComArchive, {
-    refreshInterval: (latest) => (latest?.tokenSet && !latest.status ? PENDING_REFRESH_MS : 0)
+    refreshInterval: (latest) => {
+      if (!latest?.tokenSet || latest.status) {
+        pending.current = null
+        return 0
+      }
+      if (pending.current?.save !== saves) pending.current = { save: saves, since: Date.now() }
+      return Date.now() - pending.current.since < PENDING_REFRESH_LIMIT_MS ? PENDING_REFRESH_MS : 0
+    }
   })
+  const update = (next: WeComArchive) => {
+    setSaves((count) => count + 1)
+    return mutate(next, { revalidate: false })
+  }
   const isOwner = myRole === 'owner'
   if (!data || (!isOwner && !data.serverUrl)) return null
   return (
     <div className="mb-3 flex flex-col gap-3 rounded-lg border border-(--border-subtle) bg-(--surface-card) px-3 py-3">
       <span className="font-sans text-[12.5px] font-semibold leading-normal text-(--text-primary)">{t('title')}</span>
       {isOwner ? (
-        <ArchiveForm bot={bot} saved={data} mutate={mutate} />
+        <ArchiveForm bot={bot} saved={data} update={update} />
       ) : (
         <Value label={t('address')} mono>
           {data.serverUrl}
@@ -148,7 +163,15 @@ function ArchiveSettings({ bot }: { bot: BotDto; canWrite: boolean }) {
 
 type FieldError = { field: 'address' | 'token'; text: string }
 
-function ArchiveForm({ bot, saved, mutate }: { bot: BotDto; saved: WeComArchive; mutate: KeyedMutator<WeComArchive> }) {
+function ArchiveForm({
+  bot,
+  saved,
+  update
+}: {
+  bot: BotDto
+  saved: WeComArchive
+  update: (next: WeComArchive) => Promise<unknown>
+}) {
   const t = useTranslations('Platforms.wecom.archive')
   const common = useTranslations('Platforms.wecom.settings')
   const [address, setAddress] = useState(saved.serverUrl ?? '')
@@ -177,7 +200,7 @@ function ArchiveForm({ bot, saved, mutate }: { bot: BotDto; saved: WeComArchive;
     setResult(null)
     try {
       const next = await action()
-      await mutate(next, { revalidate: false })
+      await update(next)
       setAddress(next.serverUrl ?? '')
       setResult({ ok: true, text: done })
     } catch (error) {
