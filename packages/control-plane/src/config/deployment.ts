@@ -59,6 +59,10 @@ const MANAGED_KEYS = [
   'LOGTO_MGMT_APP_SECRET',
   'LOGTO_MGMT_RESOURCE',
   'MATTERMOST_OAUTH_SERVER_URL',
+  'PUSH_MODE',
+  'PUSH_FCM_PROJECT_ID',
+  'PUSH_FCM_APP_IDS',
+  'PUSH_FCM_SERVICE_ACCOUNT',
   'PRESET_AGENTS_ENABLED'
 ] as const
 
@@ -145,6 +149,16 @@ export function applyDeploymentEnvironment(
     set('EMAIL_PLATFORM_INGRESS_SECRET', secrets['email.ingressSecret'])
     if (values.email.dailySendLimit != null) {
       set('EMAIL_PLATFORM_DAILY_SEND_LIMIT', String(values.email.dailySendLimit))
+    }
+  }
+
+  // Mobile push (mobile-push.md §7.1); a document without it leaves push off.
+  if (values.push) {
+    set('PUSH_MODE', values.push.mode)
+    if (values.push.fcm) {
+      set('PUSH_FCM_PROJECT_ID', values.push.fcm.projectId)
+      set('PUSH_FCM_APP_IDS', values.push.fcm.appIds.join(','))
+      set('PUSH_FCM_SERVICE_ACCOUNT', secrets['push.fcm.serviceAccount'])
     }
   }
 

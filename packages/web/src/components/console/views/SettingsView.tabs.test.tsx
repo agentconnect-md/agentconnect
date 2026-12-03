@@ -129,6 +129,7 @@ describe('organization settings tabs', () => {
       'agent-visibility',
       'session-access',
       'daemon-auto-upgrade',
+      'push-titles',
       'environment'
     ])
   })

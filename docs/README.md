@@ -44,6 +44,7 @@ the picture it draws.
 - [slack-identity.md](designs/slack-identity.md) — Slack accounts as a sign-in method, and the one rule for reading that identity.
 - [telegram-discord-permission-sync.md](designs/telegram-discord-permission-sync.md) — Shared login applications (Telegram, Discord, Microsoft) and conversation permission checks for Telegram and Discord.
 - [slack-approval-dm.md](designs/slack-approval-dm.md) — DM-ing a linked agent editor to decide a pending approval from Slack, the editor check on synced platforms' in-chat cards, and one settle path for every approval surface.
+- [mobile-push.md](designs/mobile-push.md) — Mobile push notifications: registering app installs per account, the Control Plane worker that pushes "replied" and "needs your approval" through FCM (APNs later) and clears them on read, and the deployment's `push` section.
 - [slack-streaming-turn-output.md](designs/slack-streaming-turn-output.md) — Streaming a Slack turn's tool-call chrome over one native card stream.
 - **(draft)** [slack-code-channels.md](designs/slack-code-channels.md) — Slack Code code channels: what is buildable now on generally available primitives, and what waits on the partner-only API.
 - [feishu-integration.md](designs/feishu-integration.md) — The Lark / Feishu integration, international and CN variants.

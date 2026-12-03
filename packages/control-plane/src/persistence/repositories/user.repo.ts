@@ -353,6 +353,9 @@ async function removeMembershipTx(
     data: { revokedAt: endedAt, revokedReason: 'member removed' }
   })
   await tx.oAuthGrant.updateMany({ where: { orgId, userId, revokedAt: null }, data: { revokedAt: endedAt } })
+  // Their phones stop hearing about this organization (mobile-push.md §4.3); pending deliveries cascade.
+  await tx.pushDevice.deleteMany({ where: { orgId, userId } })
+  await tx.pushNotice.deleteMany({ where: { orgId, userId } })
   // Their artifacts pass to organization owners for good (artifacts.md §6.3); coming back does not restore them.
   await tx.artifact.updateMany({
     where: { orgId, ownerIdentity: { in: [`user:${userId}`, ...linkedIdentities] } },

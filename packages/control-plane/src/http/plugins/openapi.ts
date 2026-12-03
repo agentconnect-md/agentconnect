@@ -57,6 +57,7 @@ export const Tag = {
   Deployment: 'Deployment',
   Organizations: 'Organizations',
   Profile: 'Profile',
+  Notifications: 'Notifications',
   Members: 'Members',
   Daemons: 'Daemons',
   MemberSets: 'Member sets',
@@ -92,6 +93,10 @@ const TAG_DESCRIPTIONS: ReadonlyArray<{ name: string; description: string }> = [
   { name: Tag.Deployment, description: 'Secret-free runtime metadata for deployment clients.' },
   { name: Tag.Organizations, description: 'The caller’s organizations — list, create, rename, delete.' },
   { name: Tag.Profile, description: 'The signed-in user’s own profile.' },
+  {
+    name: Tag.Notifications,
+    description: 'Mobile push: the caller’s registered devices in an organization and what waits on them.'
+  },
   { name: Tag.Members, description: 'Organization membership and roles.' },
   {
     name: Tag.Daemons,

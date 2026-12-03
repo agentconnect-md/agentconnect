@@ -1,0 +1,590 @@
+// Mobile push (mobile-push.md): registration routes, each trigger hook, the worker's reconcile and outbox, and lifecycle.
+import { randomUUID } from 'node:crypto'
+import { afterEach, describe, expect, it } from 'vitest'
+import { prisma } from '../setup.db.js'
+import { buildHttpApp, type HttpApp } from '../fakes/build-http.js'
+import { FakeClock } from '../fakes/fake-clock.js'
+import { seedAgent, seedDaemon } from '../fixtures/seed.js'
+import { DEFAULT_ORG_ID, DEFAULT_OWNER_ID } from '../../prisma/seed.js'
+import { PgAgentRepo, PgSessionRepo } from '../../src/persistence/index.js'
+import { PgOAuthRepo } from '../../src/persistence/repositories/oauth.repo.js'
+import { PgUserRepo } from '../../src/persistence/repositories/user.repo.js'
+import { PgPushRepo } from '../../src/persistence/repositories/push.repo.js'
+import type { PushTriggerPolicy } from '../../src/persistence/push-trigger.js'
+import { PlaintextSecretCipher } from '../../src/secrets/cipher.js'
+import { PushService } from '../../src/push/service.js'
+import { PushWorker, DEVICE_ALERT_CAP } from '../../src/push/worker.js'
+import type { PushMessage, PushProvider } from '../../src/push/model.js'
+import type { PushDeviceAddress, PushSendResult, PushTransport } from '../../src/push/transport.js'
+import { AgentId, DaemonId, SessionId } from '../../src/domain/ids.js'
+
+const ORG = `/api/v1/orgs/${DEFAULT_ORG_ID}`
+const APP_ID = 'com.example.app'
+const GRACE = 8_000
+const T0 = Date.parse('2026-12-03T10:00:00.000Z')
+
+class FakeTransport implements PushTransport {
+  readonly provider = 'fcm' as const
+  sent: Array<{ device: PushDeviceAddress; message: PushMessage }> = []
+  answers: PushSendResult[] = []
+  accepts(appId: string): boolean {
+    return appId === APP_ID
+  }
+  async send(device: PushDeviceAddress, message: PushMessage): Promise<PushSendResult> {
+    const answer = this.answers.shift() ?? { status: 'sent' }
+    if (answer.status === 'sent') this.sent.push({ device, message })
+    return answer
+  }
+}
+
+function harness() {
+  const clock = new FakeClock(T0)
+  const transport = new FakeTransport()
+  const transports = new Map<PushProvider, PushTransport>([['fcm', transport]])
+  const policy: PushTriggerPolicy = { enabled: true, graceMs: GRACE, now: () => clock.now() }
+  const repo = new PgPushRepo(prisma)
+  const session = new PgSessionRepo(prisma, {}, policy)
+  const agents = new PgAgentRepo(prisma)
+  const cipher = new PlaintextSecretCipher()
+  const service = new PushService({
+    mode: 'direct',
+    transports,
+    repo,
+    cipher,
+    digestKey: 'test-digest-key',
+    clock,
+    agents
+  })
+  const worker = new PushWorker({ repo, agents, session, transports, cipher, clock, random: () => 1 })
+  const register = (userId: string, installationId = randomUUID(), events?: Record<string, boolean>) =>
+    service.register({ orgId: DEFAULT_ORG_ID, userId }, installationId, {
+      provider: 'fcm',
+      platform: 'android',
+      appId: APP_ID,
+      token: `token-${installationId}`,
+      ...(events ? { events } : {})
+    })
+  /** Run the worker after `ms`: evaluation and delivery happen in one tick. */
+  const after = async (ms: number) => {
+    clock.advance(ms)
+    await worker.tick()
+  }
+  return { clock, transport, repo, session, service, worker, register, after }
+}
+
+async function member(role: 'owner' | 'collaborator' | 'viewer' = 'collaborator'): Promise<string> {
+  const user = await prisma.user.create({ data: { email: `m-${randomUUID()}@example.test` } })
+  await prisma.membership.create({ data: { orgId: DEFAULT_ORG_ID, userId: user.id, role } })
+  return user.id
+}
+
+async function webchatSession(
+  agentId: string,
+  ownerId: string,
+  opts: { title?: string; lastActivityAt?: Date; taskParentSessionId?: string } = {}
+): Promise<string> {
+  const id = randomUUID()
+  await prisma.sessionMeta.create({
+    data: {
+      id,
+      agentId,
+      orgId: DEFAULT_ORG_ID,
+      platform: 'webchat',
+      channel: randomUUID(),
+      phase: 'start',
+      visibility: 'private',
+      ownerIdentity: `user:${ownerId}`,
+      title: opts.title ?? 'Ship the 1.4 notes',
+      lastActivityAt: opts.lastActivityAt ?? new Date(T0 - 60_000),
+      ...(opts.taskParentSessionId ? { taskParentSessionId: opts.taskParentSessionId } : {})
+    }
+  })
+  return id
+}
+
+/** A milestone that moves the session's activity, as `event/session` records it. */
+async function milestone(
+  h: ReturnType<typeof harness>,
+  agentId: string,
+  sessionId: string,
+  at = new Date(h.clock.now())
+) {
+  const result = await h.session.recordMilestone({
+    sessionId: SessionId(sessionId),
+    agentId: AgentId(agentId),
+    phase: 'start',
+    platform: 'webchat',
+    at,
+    lastActivityAt: at
+  } as Parameters<PgSessionRepo['recordMilestone']>[0])
+  expect(result.recorded).toBe(true)
+}
+
+async function seedPushAgent(opts: Parameters<typeof seedAgent>[2] = {}): Promise<string> {
+  const id = randomUUID()
+  await seedAgent(prisma, id, { name: `push-${id.slice(0, 8)}`, ...opts })
+  await prisma.agent.update({ where: { id }, data: { displayName: 'Release bot' } })
+  return id
+}
+
+let running: HttpApp | undefined
+afterEach(async () => {
+  await running?.close()
+  running = undefined
+})
+
+describe('push device routes', () => {
+  it('registers, refreshes, lists without the token, and removes a device', async () => {
+    const h = harness()
+    running = buildHttpApp(prisma, undefined, undefined, undefined, { push: h.service })
+    const id = randomUUID()
+    const put = (body: Record<string, unknown>) =>
+      running!.app.inject({ method: 'PUT', url: `${ORG}/me/push-devices/${id}`, payload: body })
+    const first = await put({ provider: 'fcm', platform: 'android', appId: APP_ID, token: 'secret-token-1' })
+    expect(first.statusCode).toBe(200)
+    expect(first.json()).toEqual({
+      installationId: id,
+      delivery: 'on',
+      events: { replies: true, approvals: true, allApprovals: false, requests: true }
+    })
+    // A token rotation updates the same row; omitted events keep the stored ones.
+    await put({
+      provider: 'fcm',
+      platform: 'android',
+      appId: APP_ID,
+      token: 'secret-token-2',
+      events: { replies: false }
+    })
+    const again = await put({
+      provider: 'fcm',
+      platform: 'android',
+      appId: APP_ID,
+      token: 'secret-token-3',
+      appVersion: '1.2.0'
+    })
+    expect(again.json().events).toEqual({ replies: false, approvals: true, allApprovals: false, requests: true })
+    const rows = await prisma.pushDevice.findMany()
+    expect(rows).toHaveLength(1)
+    expect(rows[0]!.token).toBe('secret-token-3')
+    expect(rows[0]!.tokenDigest).not.toContain('secret-token')
+
+    const list = await running.app.inject({ method: 'GET', url: `${ORG}/me/push-devices` })
+    expect(list.statusCode).toBe(200)
+    expect(list.body).not.toContain('secret-token')
+    expect(list.json().devices).toMatchObject([{ installationId: id, provider: 'fcm', appVersion: '1.2.0' }])
+
+    expect((await running.app.inject({ method: 'DELETE', url: `${ORG}/me/push-devices/${id}` })).statusCode).toBe(204)
+    expect((await running.app.inject({ method: 'DELETE', url: `${ORG}/me/push-devices/${id}` })).statusCode).toBe(204)
+    expect(await prisma.pushDevice.count()).toBe(0)
+  })
+
+  it('answers off for APNs, an unknown app, or a deployment without push, and keeps nothing', async () => {
+    const h = harness()
+    running = buildHttpApp(prisma, undefined, undefined, undefined, { push: h.service })
+    const id = randomUUID()
+    await h.register(DEFAULT_OWNER_ID, id)
+    const apns = await running.app.inject({
+      method: 'PUT',
+      url: `${ORG}/me/push-devices/${id}`,
+      payload: { provider: 'apns', platform: 'ios', appId: APP_ID, apnsEnvironment: 'sandbox', token: 'ab12' }
+    })
+    expect(apns.json()).toMatchObject({ delivery: 'off', reason: 'not_configured' })
+    expect(await prisma.pushDevice.count()).toBe(0)
+    const other = await running.app.inject({
+      method: 'PUT',
+      url: `${ORG}/me/push-devices/${randomUUID()}`,
+      payload: { provider: 'fcm', platform: 'android', appId: 'com.example.other', token: 'x' }
+    })
+    expect(other.json()).toMatchObject({ delivery: 'off', reason: 'unsupported_app' })
+    const invalid = await running.app.inject({
+      method: 'PUT',
+      url: `${ORG}/me/push-devices/${randomUUID()}`,
+      payload: { provider: 'apns', platform: 'ios', appId: APP_ID, token: 'ab12' }
+    })
+    expect(invalid.statusCode).toBe(400)
+    await running.close()
+
+    running = buildHttpApp(prisma)
+    const off = await running.app.inject({
+      method: 'PUT',
+      url: `${ORG}/me/push-devices/${randomUUID()}`,
+      payload: { provider: 'fcm', platform: 'android', appId: APP_ID, token: 'x' }
+    })
+    expect(off.json()).toMatchObject({ delivery: 'off', reason: 'not_configured' })
+  })
+
+  it('counts the badge: unread own chats, approvals the caller may answer, and confirmations', async () => {
+    const h = harness()
+    running = buildHttpApp(prisma, undefined, undefined, undefined, { push: h.service })
+    const agentId = await seedPushAgent()
+    const unread = await webchatSession(agentId, DEFAULT_OWNER_ID, { lastActivityAt: new Date(T0) })
+    await prisma.sessionReadState.create({
+      data: { userId: DEFAULT_OWNER_ID, sessionId: unread, readAt: new Date(T0 - 1_000) }
+    })
+    const read = await webchatSession(agentId, DEFAULT_OWNER_ID, { lastActivityAt: new Date(T0 - 5_000) })
+    await prisma.sessionReadState.create({ data: { userId: DEFAULT_OWNER_ID, sessionId: read, readAt: new Date(T0) } })
+    const awaiting = await webchatSession(agentId, await member())
+    await prisma.sessionMeta.update({ where: { id: awaiting }, data: { activityState: 'awaiting_permission' } })
+    const res = await running.app.inject({ method: 'GET', url: `${ORG}/me/attention` })
+    expect(res.json()).toEqual({ unreadMyChats: 1, pendingApprovals: 1, pendingConfirmations: 0, badge: 2 })
+  })
+})
+
+describe('push triggers and worker', () => {
+  it('pushes "replied" once a milestone leaves the owner’s chat unread past the grace period', async () => {
+    const h = harness()
+    await h.register(DEFAULT_OWNER_ID)
+    const agentId = await seedPushAgent()
+    const sessionId = await webchatSession(agentId, DEFAULT_OWNER_ID)
+    await h.session.markRead(DEFAULT_OWNER_ID, [SessionId(sessionId)], new Date(T0 - 30_000))
+
+    await milestone(h, agentId, sessionId)
+    const trigger = await prisma.pushTrigger.findUniqueOrThrow({ where: { subject: `session:${sessionId}` } })
+    expect(trigger.dueAt.getTime()).toBe(T0 + GRACE)
+    // A repeat inside the burst never postpones the trigger.
+    await h.after(3_000)
+    await milestone(h, agentId, sessionId)
+    expect(
+      (await prisma.pushTrigger.findUniqueOrThrow({ where: { subject: `session:${sessionId}` } })).dueAt.getTime()
+    ).toBe(T0 + GRACE)
+    expect(h.transport.sent).toHaveLength(0)
+
+    await h.after(GRACE)
+    expect(h.transport.sent).toHaveLength(1)
+    expect(h.transport.sent[0]!.message).toEqual({
+      type: 'alert',
+      kind: 'reply',
+      orgId: DEFAULT_ORG_ID,
+      key: `conv:${sessionId}`,
+      target: { kind: 'conversation', id: sessionId },
+      agent: 'Release bot',
+      title: 'Ship the 1.4 notes',
+      badge: 1
+    })
+    expect(await prisma.pushTrigger.count()).toBe(0)
+    expect(await prisma.pushDelivery.count()).toBe(0)
+    expect(await prisma.pushNotice.findMany()).toMatchObject([{ userId: DEFAULT_OWNER_ID, kind: 'reply' }])
+
+    // More activity on a chat already shown as unread sends nothing new.
+    await milestone(h, agentId, sessionId)
+    await h.after(GRACE)
+    expect(h.transport.sent).toHaveLength(1)
+  })
+
+  it('sends nothing to a member who reads the chat within the grace period', async () => {
+    const h = harness()
+    await h.register(DEFAULT_OWNER_ID)
+    const agentId = await seedPushAgent()
+    const sessionId = await webchatSession(agentId, DEFAULT_OWNER_ID)
+    await h.session.markRead(DEFAULT_OWNER_ID, [SessionId(sessionId)], new Date(T0 - 30_000))
+    await milestone(h, agentId, sessionId)
+    await h.after(2_000)
+    await h.session.markRead(DEFAULT_OWNER_ID, [SessionId(sessionId)], new Date(h.clock.now()))
+    await h.after(GRACE)
+    expect(h.transport.sent).toHaveLength(0)
+    expect(await prisma.pushTrigger.count()).toBe(0)
+  })
+
+  it('clears a delivered notification when the chat is read on another device', async () => {
+    const h = harness()
+    await h.register(DEFAULT_OWNER_ID)
+    const agentId = await seedPushAgent()
+    const sessionId = await webchatSession(agentId, DEFAULT_OWNER_ID)
+    await h.session.markRead(DEFAULT_OWNER_ID, [SessionId(sessionId)], new Date(T0 - 30_000))
+    await milestone(h, agentId, sessionId)
+    await h.after(GRACE)
+    expect(h.transport.sent).toHaveLength(1)
+
+    // Marking a chat with no notice writes no trigger; this one has one and is evaluated at once.
+    await h.session.markRead(DEFAULT_OWNER_ID, [SessionId(sessionId)], new Date(h.clock.now()))
+    const trigger = await prisma.pushTrigger.findUniqueOrThrow({ where: { subject: `session:${sessionId}` } })
+    expect(trigger.dueAt.getTime()).toBe(h.clock.now())
+    await h.after(0)
+    expect(h.transport.sent[1]!.message).toEqual({
+      type: 'background',
+      orgId: DEFAULT_ORG_ID,
+      clear: [`conv:${sessionId}`],
+      badge: 0
+    })
+    expect(await prisma.pushNotice.count()).toBe(0)
+  })
+
+  it('writes no trigger for an organization without devices, nor for a channel session', async () => {
+    const h = harness()
+    const agentId = await seedPushAgent()
+    const sessionId = await webchatSession(agentId, DEFAULT_OWNER_ID)
+    await milestone(h, agentId, sessionId)
+    expect(await prisma.pushTrigger.count()).toBe(0)
+    await h.register(DEFAULT_OWNER_ID)
+    const slack = randomUUID()
+    await prisma.sessionMeta.create({
+      data: {
+        id: slack,
+        agentId,
+        orgId: DEFAULT_ORG_ID,
+        platform: 'slack',
+        channel: 'C1',
+        phase: 'start',
+        lastActivityAt: new Date(T0)
+      }
+    })
+    await h.session.recordMilestone({
+      sessionId: SessionId(slack),
+      agentId: AgentId(agentId),
+      phase: 'start',
+      platform: 'slack',
+      channel: 'C1',
+      at: new Date(T0)
+    } as Parameters<PgSessionRepo['recordMilestone']>[0])
+    expect(await prisma.pushTrigger.count()).toBe(0)
+  })
+
+  it('files a task session’s milestone under the conversation it belongs to', async () => {
+    const h = harness()
+    await h.register(DEFAULT_OWNER_ID)
+    const agentId = await seedPushAgent()
+    const root = await webchatSession(agentId, DEFAULT_OWNER_ID)
+    const task = await webchatSession(agentId, DEFAULT_OWNER_ID, { taskParentSessionId: root })
+    await h.session.markRead(DEFAULT_OWNER_ID, [SessionId(root)], new Date(T0 - 30_000))
+    await milestone(h, agentId, task)
+    expect(await prisma.pushTrigger.findMany({ select: { subject: true } })).toEqual([{ subject: `session:${root}` }])
+    await h.after(GRACE)
+    expect(h.transport.sent).toMatchObject([{ message: { kind: 'reply', target: { id: root } } }])
+  })
+
+  it('pushes an approval to the one routed member, opt-ins too, and clears it when answered', async () => {
+    const h = harness()
+    const owner = await member()
+    const editor = await member()
+    const optIn = await member()
+    await h.register(owner)
+    await h.register(editor)
+    await h.register(optIn, randomUUID(), { allApprovals: true })
+    const agentId = await seedPushAgent({ visibility: 'restricted', sharedWith: [editor, optIn] })
+    const sessionId = await webchatSession(agentId, owner)
+
+    // The owner is neither an editor nor allowed to approve in chat, so the route falls to the first editor shared with.
+    expect(await h.session.setActivityState(SessionId(sessionId), AgentId(agentId), 'awaiting_permission')).toBe(true)
+    await h.after(GRACE)
+    const approvals = h.transport.sent.map((s) => [s.device.token, s.message])
+    expect(approvals).toHaveLength(2)
+    const recipients = await prisma.pushNotice.findMany({ select: { userId: true, kind: true } })
+    expect(recipients.map((r) => r.userId).sort()).toEqual([editor, optIn].sort())
+    expect(h.transport.sent[0]!.message).toMatchObject({
+      type: 'alert',
+      kind: 'approval',
+      agent: 'Release bot',
+      badge: 1
+    })
+
+    await h.session.setActivityState(SessionId(sessionId), AgentId(agentId), 'thinking')
+    await h.after(GRACE)
+    expect(h.transport.sent.slice(2).map((s) => s.message.type)).toEqual(['background', 'background'])
+    expect(await prisma.pushNotice.count()).toBe(0)
+  })
+
+  it('routes an approval to the chat owner where people in chat may approve', async () => {
+    const h = harness()
+    const owner = await member()
+    await h.register(owner)
+    await h.register(DEFAULT_OWNER_ID)
+    const agentId = await seedPushAgent({ runtimeOverrides: { chatActions: 'approve' } })
+    const sessionId = await webchatSession(agentId, owner)
+    await h.session.setActivityState(SessionId(sessionId), AgentId(agentId), 'awaiting_permission')
+    await h.after(GRACE)
+    expect(await prisma.pushNotice.findMany({ select: { userId: true } })).toEqual([{ userId: owner }])
+  })
+
+  it('falls back to the first organization owner', async () => {
+    const h = harness()
+    const owner = await member('viewer')
+    await h.register(owner)
+    await h.register(DEFAULT_OWNER_ID)
+    // A viewer the agent is shared with cannot edit it, and nobody created it in the console.
+    const agentId = await seedPushAgent({ visibility: 'restricted', sharedWith: [owner] })
+    const sessionId = await webchatSession(agentId, owner)
+    await h.session.setActivityState(SessionId(sessionId), AgentId(agentId), 'awaiting_permission')
+    await h.after(GRACE)
+    expect(await prisma.pushNotice.findMany({ select: { userId: true } })).toEqual([{ userId: DEFAULT_OWNER_ID }])
+  })
+
+  it('absorbs the reconnect flap of a closed connection and keeps the approval shown', async () => {
+    const h = harness()
+    await h.register(DEFAULT_OWNER_ID)
+    const daemonId = randomUUID()
+    await seedDaemon(prisma, daemonId)
+    const agentId = await seedPushAgent()
+    const sessionId = await webchatSession(agentId, DEFAULT_OWNER_ID)
+    await prisma.sessionMeta.update({ where: { id: sessionId }, data: { daemonId } })
+    await h.session.setActivityState(SessionId(sessionId), AgentId(agentId), 'awaiting_permission')
+    await h.after(GRACE)
+    expect(h.transport.sent).toHaveLength(1)
+
+    const cleared = await h.session.clearAwaitingPermissionForDaemon(DaemonId(daemonId))
+    expect(cleared).toHaveLength(1)
+    await h.after(50)
+    await h.session.setActivityState(SessionId(sessionId), AgentId(agentId), 'awaiting_permission')
+    await h.after(GRACE)
+    expect(h.transport.sent).toHaveLength(1)
+    expect(await prisma.pushNotice.findMany({ select: { kind: true } })).toEqual([{ kind: 'approval' }])
+  })
+
+  it('leaves the title out when the organization hides titles', async () => {
+    const h = harness()
+    await prisma.org.update({ where: { id: DEFAULT_ORG_ID }, data: { pushHideTitles: true } })
+    await h.register(DEFAULT_OWNER_ID)
+    const agentId = await seedPushAgent()
+    const sessionId = await webchatSession(agentId, DEFAULT_OWNER_ID)
+    await h.session.setActivityState(SessionId(sessionId), AgentId(agentId), 'awaiting_permission')
+    await h.after(GRACE)
+    expect(h.transport.sent[0]!.message).not.toHaveProperty('title')
+  })
+
+  it('honours a device that turned a kind off', async () => {
+    const h = harness()
+    await h.register(DEFAULT_OWNER_ID, randomUUID(), { replies: false })
+    const agentId = await seedPushAgent()
+    const sessionId = await webchatSession(agentId, DEFAULT_OWNER_ID)
+    await h.session.markRead(DEFAULT_OWNER_ID, [SessionId(sessionId)], new Date(T0 - 30_000))
+    await milestone(h, agentId, sessionId)
+    await h.after(GRACE)
+    expect(h.transport.sent).toHaveLength(0)
+    expect(await prisma.pushNotice.count()).toBe(0)
+  })
+
+  it('falls back to "replied" for a member whose devices turned approvals off', async () => {
+    const h = harness()
+    await h.register(DEFAULT_OWNER_ID, randomUUID(), { approvals: false })
+    const agentId = await seedPushAgent()
+    const sessionId = await webchatSession(agentId, DEFAULT_OWNER_ID)
+    await h.session.markRead(DEFAULT_OWNER_ID, [SessionId(sessionId)], new Date(T0 - 30_000))
+    await milestone(h, agentId, sessionId)
+    await h.session.setActivityState(SessionId(sessionId), AgentId(agentId), 'awaiting_permission')
+    await h.after(GRACE)
+    expect(h.transport.sent).toMatchObject([{ message: { type: 'alert', kind: 'reply' } }])
+  })
+
+  it('caps alerts per device and sends the badge-only form above it', async () => {
+    const h = harness()
+    await h.register(DEFAULT_OWNER_ID)
+    const agentId = await seedPushAgent()
+    const sessions: string[] = []
+    for (let i = 0; i <= DEVICE_ALERT_CAP; i++) sessions.push(await webchatSession(agentId, DEFAULT_OWNER_ID))
+    for (const id of sessions) await h.session.setActivityState(SessionId(id), AgentId(agentId), 'awaiting_permission')
+    await h.after(GRACE)
+    const types = h.transport.sent.map((s) => s.message.type)
+    expect(types.filter((t) => t === 'alert')).toHaveLength(DEVICE_ALERT_CAP)
+    expect(types.filter((t) => t === 'background')).toHaveLength(1)
+  })
+})
+
+describe('push outbox', () => {
+  async function oneApproval(h: ReturnType<typeof harness>) {
+    await h.register(DEFAULT_OWNER_ID)
+    const agentId = await seedPushAgent()
+    const sessionId = await webchatSession(agentId, DEFAULT_OWNER_ID)
+    await h.session.setActivityState(SessionId(sessionId), AgentId(agentId), 'awaiting_permission')
+  }
+
+  it('deletes a device the provider no longer knows', async () => {
+    const h = harness()
+    h.transport.answers = [{ status: 'unregistered' }]
+    await oneApproval(h)
+    await h.after(GRACE)
+    expect(await prisma.pushDevice.count()).toBe(0)
+    expect(await prisma.pushDelivery.count()).toBe(0)
+    expect(await prisma.pushNotice.count()).toBe(0)
+  })
+
+  it('retries with backoff, honouring Retry-After', async () => {
+    const h = harness()
+    h.transport.answers = [{ status: 'retry', retryAfterMs: 5_000 }, { status: 'retry' }]
+    await oneApproval(h)
+    await h.after(GRACE)
+    const first = await prisma.pushDelivery.findFirstOrThrow()
+    expect(first.attempts).toBe(1)
+    expect(first.nextAttemptAt.getTime()).toBe(h.clock.now() + 5_000)
+    await h.after(5_000)
+    const second = await prisma.pushDelivery.findFirstOrThrow()
+    expect(second.attempts).toBe(2)
+    expect(second.nextAttemptAt.getTime()).toBe(h.clock.now() + 2_000)
+    await h.after(2_000)
+    expect(h.transport.sent).toHaveLength(1)
+    expect(await prisma.pushDelivery.count()).toBe(0)
+  })
+
+  it('pauses the transport on refused credentials and keeps the row', async () => {
+    const h = harness()
+    h.transport.answers = [{ status: 'credentials', message: 'auth' }]
+    await oneApproval(h)
+    await h.after(GRACE)
+    const row = await prisma.pushDelivery.findFirstOrThrow()
+    expect(row.attempts).toBe(0)
+    expect(row.nextAttemptAt.getTime()).toBe(h.clock.now() + 5 * 60_000)
+    await h.after(5 * 60_000)
+    expect(h.transport.sent).toHaveLength(1)
+  })
+
+  it('drops a message past its expiry instead of sending it', async () => {
+    const h = harness()
+    h.transport.answers = [{ status: 'credentials', message: 'auth' }]
+    await oneApproval(h)
+    await h.after(GRACE)
+    await h.after(2 * 60 * 60_000)
+    expect(h.transport.sent).toHaveLength(0)
+    expect(await prisma.pushDelivery.count()).toBe(0)
+  })
+})
+
+describe('push lifecycle', () => {
+  it('removes a member’s devices and notices when they leave the organization', async () => {
+    const h = harness()
+    const leaving = await member()
+    await h.register(leaving)
+    await prisma.pushNotice.create({
+      data: {
+        orgId: DEFAULT_ORG_ID,
+        userId: leaving,
+        key: 'conv:x',
+        kind: 'reply',
+        sessionId: 'x',
+        notifiedAt: new Date(T0)
+      }
+    })
+    await new PgUserRepo(prisma).removeMember(DEFAULT_ORG_ID, leaving, DEFAULT_OWNER_ID)
+    expect(await prisma.pushDevice.count()).toBe(0)
+    expect(await prisma.pushNotice.count()).toBe(0)
+  })
+
+  it('removes the devices a revoked OAuth grant registered', async () => {
+    const h = harness()
+    const grant = await prisma.oAuthGrant.create({
+      data: { userId: DEFAULT_OWNER_ID, orgId: DEFAULT_ORG_ID, clientId: 'client-1', scopes: ['mcp:read'] }
+    })
+    const key = await prisma.apiKey.create({
+      data: {
+        principalType: 'oauth',
+        orgId: DEFAULT_ORG_ID,
+        userId: DEFAULT_OWNER_ID,
+        oauthGrantId: grant.id,
+        hash: randomUUID(),
+        displayTail: '…test',
+        scopes: ['mcp:read']
+      }
+    })
+    const viaGrant = randomUUID()
+    await h.service.register({ orgId: DEFAULT_ORG_ID, userId: DEFAULT_OWNER_ID, apiKeyId: key.id }, viaGrant, {
+      provider: 'fcm',
+      platform: 'android',
+      appId: APP_ID,
+      token: 't1'
+    })
+    const viaConsole = randomUUID()
+    await h.register(DEFAULT_OWNER_ID, viaConsole)
+    expect((await prisma.pushDevice.findFirstOrThrow({ where: { installationId: viaGrant } })).oauthGrantId).toBe(
+      grant.id
+    )
+    await new PgOAuthRepo(prisma).revokeGrant(grant.id, new Date(T0))
+    expect((await prisma.pushDevice.findMany()).map((d) => d.installationId)).toEqual([viaConsole])
+  })
+})

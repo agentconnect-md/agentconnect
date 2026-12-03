@@ -7972,6 +7972,8 @@ export interface OrgRecord {
   defaultAgentVisibility: AgentCallPolicy
   /** Seeds the auto-upgrade switch of daemons created in this org from now on. */
   defaultDaemonAutoUpgrade: boolean
+  /** Mobile push notifications leave the conversation title out (mobile-push.md §5.3). */
+  pushHideTitles: boolean
   /** Console onboarding wizard done (finish OR skip) — owners of a false org get the wizard. */
   onboardingCompleted: boolean
   /** Getting-started tutorial position: checklist steps passed (completed or skipped). */
@@ -8194,6 +8196,7 @@ export interface OrgRepo {
       icon?: AgentIcon | null
       defaultAgentVisibility?: AgentCallPolicy
       defaultDaemonAutoUpgrade?: boolean
+      pushHideTitles?: boolean
       onboardingCompleted?: boolean
       gettingStartedStep?: number
     }

@@ -14,6 +14,7 @@ import {
 import { createFeishuAppSetupAuditor, type FeishuAppSetupAuditor } from '@agentconnect.md/control-plane/feishu-identity'
 import { createSlackConfigApi, type SlackConfigApi } from '@agentconnect.md/control-plane/slack-config-api'
 import { checkGoogleChatApp, probeFailureIsConnectivity } from '@agentconnect.md/control-plane/google-chat-credential'
+import { checkFcmServiceAccount, mintFcmAccessToken } from '@agentconnect.md/control-plane/push-credential'
 import {
   DEFAULT_DEPLOYMENT_CONFIG_VALUES_V1,
   DEPLOYMENT_CONFIG_SCHEMA_VERSION,
@@ -49,6 +50,7 @@ import {
   emailDeploymentPut,
   googleChatDeploymentPut,
   linearDeploymentPut,
+  pushDeploymentPut,
   localAuthLogtoPut,
   logtoGoogleConnectorPut,
   logtoLoginAppPut,
@@ -182,6 +184,18 @@ const ConfigureLinearBody = z.strictObject({
       clientId: z.string().trim().min(1).max(500),
       clientSecret: z.string().min(1).max(10_000).optional(),
       signingSecret: z.string().min(1).max(10_000).optional()
+    })
+    .nullable()
+})
+
+// Mobile push through the deployment's own Firebase project (mobile-push.md §7.1); null turns push off.
+const ConfigurePushBody = z.strictObject({
+  push: z
+    .strictObject({
+      projectId: z.string().trim().min(1).max(100),
+      appIds: z.array(z.string().trim().min(1).max(255)).min(1).max(20),
+      /** The downloaded key file's JSON; omitted re-validates the stored key of the same project. */
+      serviceAccount: z.string().trim().min(1).max(20_000).optional()
     })
     .nullable()
 })
@@ -1369,6 +1383,59 @@ export function buildSetupServer(deps: SetupServerDeps, options: SetupServerOpti
         callbackUrl: urls.callbackUrl,
         probe: { status: checked.status, message: checked.message }
       }
+    })
+  })
+
+  app.post('/api/v1/configure/push', { preHandler: requireConfigurationAccess }, async (request, reply) => {
+    const parsed = ConfigurePushBody.safeParse(request.body)
+    if (!parsed.success)
+      return problem(reply, 400, 'a Firebase project ID and at least one app package name are required')
+    const push = parsed.data.push
+    if (!push) {
+      return serializeMutation(async () => {
+        const current = await deps.store.getAdmin()
+        if (!current) return problem(reply, 409, 'save deployment settings before configuring push')
+        const saved = await deps.store.replace({
+          expectedRevision: current.revision,
+          ...pushDeploymentPut(current, null)
+        })
+        return { revision: saved.revision, restartRequired: true as const }
+      })
+    }
+    let rawKey = push.serviceAccount
+    if (!rawKey) {
+      // Only the same project may keep its sealed key, and that key is checked again like a new one.
+      const runtime = await deps.store.getRuntime(['push.fcm.serviceAccount'])
+      const stored = runtime?.secrets['push.fcm.serviceAccount']
+      if (!stored || runtime?.values.push?.fcm?.projectId !== push.projectId) {
+        return problem(reply, 400, 'paste the service-account key JSON for this Firebase project')
+      }
+      rawKey = stored
+    }
+    const checked = checkFcmServiceAccount(rawKey, push.projectId)
+    if (checked.status !== 'ok') return problem(reply, 400, checked.message, checked.status)
+    // Minting a firebase.messaging token proves Google accepts the key; nothing is sent.
+    const minted = await mintFcmAccessToken(checked.key, fetchImpl, (deps.now ?? (() => new Date()))().getTime())
+    if (minted.status !== 'ok') {
+      return problem(reply, minted.status === 'key_rejected' ? 400 : 502, minted.message, minted.status)
+    }
+    return serializeMutation(async () => {
+      const current = await deps.store.getAdmin()
+      if (!current) return problem(reply, 409, 'save deployment settings before configuring push')
+      let put: ReturnType<typeof pushDeploymentPut>
+      try {
+        put = pushDeploymentPut(current, {
+          projectId: checked.key.projectId,
+          appIds: push.appIds,
+          ...(push.serviceAccount ? { serviceAccount: checked.key.json } : {})
+        })
+      } catch (error) {
+        const message =
+          error instanceof z.ZodError ? 'check the Firebase project ID and the app package names' : undefined
+        return problem(reply, 400, message ?? (error instanceof Error ? error.message : 'invalid push configuration'))
+      }
+      const saved = await deps.store.replace({ expectedRevision: current.revision, ...put })
+      return { revision: saved.revision, restartRequired: true as const }
     })
   })
 

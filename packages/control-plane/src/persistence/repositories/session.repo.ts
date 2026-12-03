@@ -25,6 +25,12 @@ import { withAmbientTx, type PrismaLike } from '../prisma.js'
 import { lockSessionLineage } from '../session-lineage-lock.js'
 import { admitAtMilestone, countSessionStart, sessionAdmitted } from '../org-session-count.js'
 import type { SessionPolicyEnforcementOptions } from '../org-session-count.js'
+import {
+  PUSH_TRIGGERS_OFF,
+  enqueueOrgPushTriggers,
+  enqueueReadPushTriggers,
+  type PushTriggerPolicy
+} from '../push-trigger.js'
 import { fromDbHookKind, isStoredHookKind } from '../hook-kind.js'
 import type {
   HookKind,
@@ -512,7 +518,8 @@ export class PgSessionRepo implements SessionRepo {
 
   constructor(
     private readonly db: PrismaLike,
-    options: SessionPolicyEnforcementOptions = {}
+    options: SessionPolicyEnforcementOptions = {},
+    private readonly pushTriggers: PushTriggerPolicy = PUSH_TRIGGERS_OFF
   ) {
     this.sessionPolicyEnforcement = options.enforcement ?? true
   }
@@ -1255,29 +1262,59 @@ export class PgSessionRepo implements SessionRepo {
     }
     // Last statement, so the org's month row stays locked only until commit (org-session-policy.md).
     // An admitted session counted at admission; admit takes this id's lineage fence first too, so the check cannot race.
+    // In this transaction, so an outbox replay of a committed milestone (a no-op) cannot lose it (mobile-push.md §3.2).
+    if (session.platform === 'webchat' || session.taskParentSessionId) {
+      await enqueueOrgPushTriggers(tx, this.pushTriggers, session.orgId, [session.taskParentSessionId ?? session.id])
+    }
     if (firstRecord && !(await sessionAdmitted(tx, session.id))) await countSessionStart(tx, session.orgId)
     return { recorded: true, session, settled, ...(cls.parentUnsettled ? { parentUnsettled: true } : {}) }
   }
 
   async setActivityState(sessionId: SessionId, agentId: AgentId, state: ActivityState): Promise<boolean> {
-    const result = await this.db.sessionMeta.updateMany({
-      where: { id: sessionId, agentId },
-      data: { activityState: state }
+    if (!this.pushTriggers.enabled) {
+      const result = await this.db.sessionMeta.updateMany({
+        where: { id: sessionId, agentId },
+        data: { activityState: state }
+      })
+      return result.count === 1
+    }
+    return withAmbientTx(this.db, async (tx) => {
+      const rows = await tx.$queryRaw<Array<{ orgId: string; taskParentSessionId: string | null; moved: boolean }>>(
+        Prisma.sql`
+          UPDATE "session_meta" AS s SET "activityState" = ${state}::"ActivityState", "updatedAt" = CURRENT_TIMESTAMP
+          FROM (SELECT "id", "activityState" FROM "session_meta" WHERE "id" = ${sessionId} FOR UPDATE) AS prev
+          WHERE s."id" = prev."id" AND s."agentId" = ${agentId}
+          RETURNING s."orgId", s."taskParentSessionId", (prev."activityState" IS DISTINCT FROM s."activityState") AS "moved"
+        `
+      )
+      const row = rows[0]
+      if (!row) return false
+      // Only the awaiting edge changes who is shown an approval (mobile-push.md §3.2).
+      if (row.moved) {
+        await enqueueOrgPushTriggers(tx, this.pushTriggers, row.orgId, [row.taskParentSessionId ?? sessionId])
+      }
+      return true
     })
-    return result.count === 1
   }
 
   async clearAwaitingPermissionForDaemon(daemonId: DaemonId): Promise<Array<{ id: SessionId; agentId: AgentId }>> {
-    const rows = await this.db.sessionMeta.findMany({
-      where: { daemonId, activityState: 'awaiting_permission' },
-      select: { id: true, agentId: true }
+    return withAmbientTx(this.db, async (tx) => {
+      const rows = await tx.sessionMeta.findMany({
+        where: { daemonId, activityState: 'awaiting_permission' },
+        select: { id: true, agentId: true, orgId: true, taskParentSessionId: true }
+      })
+      if (rows.length === 0) return []
+      await tx.sessionMeta.updateMany({
+        where: { id: { in: rows.map((row) => row.id) }, activityState: 'awaiting_permission' },
+        data: { activityState: 'idle' }
+      })
+      const byOrg = new Map<string, string[]>()
+      for (const row of rows) {
+        byOrg.set(row.orgId, [...(byOrg.get(row.orgId) ?? []), row.taskParentSessionId ?? row.id])
+      }
+      for (const [orgId, roots] of byOrg) await enqueueOrgPushTriggers(tx, this.pushTriggers, orgId, roots)
+      return rows.map((row) => ({ id: SessionId(row.id), agentId: AgentId(row.agentId) }))
     })
-    if (rows.length === 0) return []
-    await this.db.sessionMeta.updateMany({
-      where: { id: { in: rows.map((row) => row.id) }, activityState: 'awaiting_permission' },
-      data: { activityState: 'idle' }
-    })
-    return rows.map((row) => ({ id: SessionId(row.id), agentId: AgentId(row.agentId) }))
   }
 
   async listPage(q: SessionPageQuery): Promise<SessionPageRecord> {
@@ -1466,11 +1503,17 @@ export class PgSessionRepo implements SessionRepo {
 
   async markRead(userId: string, sessionIds: SessionId[], at: Date): Promise<void> {
     if (sessionIds.length === 0) return
-    await this.db.$executeRaw`
-      INSERT INTO "session_read_state" ("userId", "sessionId", "readAt")
-      SELECT ${userId}, id, ${at} FROM unnest(${sessionIds}::text[]) AS id
-      ON CONFLICT ("userId", "sessionId")
-      DO UPDATE SET "readAt" = GREATEST("session_read_state"."readAt", EXCLUDED."readAt")`
+    const write = async (tx: PrismaLike) => {
+      await tx.$executeRaw`
+        INSERT INTO "session_read_state" ("userId", "sessionId", "readAt")
+        SELECT ${userId}, id, ${at} FROM unnest(${sessionIds}::text[]) AS id
+        ON CONFLICT ("userId", "sessionId")
+        DO UPDATE SET "readAt" = GREATEST("session_read_state"."readAt", EXCLUDED."readAt")`
+      // Only conversations with a notice for this member re-evaluate, so ordinary marking costs one indexed read.
+      await enqueueReadPushTriggers(tx, this.pushTriggers, userId, sessionIds)
+    }
+    if (!this.pushTriggers.enabled) return write(this.db)
+    await withAmbientTx(this.db, write)
   }
 
   async unreadAmong(userId: string, sessionIds: string[]): Promise<Set<string>> {

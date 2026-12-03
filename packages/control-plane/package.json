@@ -52,6 +52,12 @@
       "import": "./dist/platforms/googlechat/credential.js",
       "default": "./dist/platforms/googlechat/credential.js"
     },
+    "./push-credential": {
+      "development": "./src/push/fcm-credential.ts",
+      "types": "./dist/push/fcm-credential.d.ts",
+      "import": "./dist/push/fcm-credential.js",
+      "default": "./dist/push/fcm-credential.js"
+    },
     "./msteams-credential": {
       "development": "./src/platforms/msteams/provider.ts",
       "types": "./dist/platforms/msteams/provider.d.ts",

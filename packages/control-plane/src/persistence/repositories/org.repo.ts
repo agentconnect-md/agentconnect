@@ -69,6 +69,7 @@ export class PgOrgRepo implements OrgRepo {
       icon: parseAgentIcon(m.org.icon),
       defaultAgentVisibility: m.org.defaultAgentVisibility as AgentCallPolicy,
       defaultDaemonAutoUpgrade: m.org.defaultDaemonAutoUpgrade,
+      pushHideTitles: m.org.pushHideTitles,
       onboardingCompleted: m.org.onboardingCompleted,
       gettingStartedStep: m.org.gettingStartedStep,
       role: m.role as OrgMemberRole,
@@ -129,6 +130,7 @@ export class PgOrgRepo implements OrgRepo {
       icon: parseAgentIcon(org.icon),
       defaultAgentVisibility: org.defaultAgentVisibility as AgentCallPolicy,
       defaultDaemonAutoUpgrade: org.defaultDaemonAutoUpgrade,
+      pushHideTitles: org.pushHideTitles,
       onboardingCompleted: org.onboardingCompleted,
       gettingStartedStep: org.gettingStartedStep,
       role: 'owner',
@@ -147,6 +149,7 @@ export class PgOrgRepo implements OrgRepo {
       icon?: AgentIcon | null
       defaultAgentVisibility?: AgentCallPolicy
       defaultDaemonAutoUpgrade?: boolean
+      pushHideTitles?: boolean
       onboardingCompleted?: boolean
       gettingStartedStep?: number
     }
@@ -170,6 +173,7 @@ export class PgOrgRepo implements OrgRepo {
       ...(patch.defaultDaemonAutoUpgrade !== undefined
         ? { defaultDaemonAutoUpgrade: patch.defaultDaemonAutoUpgrade }
         : {}),
+      ...(patch.pushHideTitles !== undefined ? { pushHideTitles: patch.pushHideTitles } : {}),
       ...(patch.onboardingCompleted !== undefined ? { onboardingCompleted: patch.onboardingCompleted } : {})
     }
     const org =

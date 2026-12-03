@@ -256,6 +256,12 @@ import {
 import { RelaySweeper } from './orchestrator/relaySweeper.js'
 import { RelayRoster } from './orchestrator/relayRoster.js'
 import { WebchatMcpOperationReaper } from './orchestrator/webchatMcpOperationReaper.js'
+import { PgPushRepo } from './persistence/repositories/push.repo.js'
+import type { PushTriggerPolicy } from './persistence/push-trigger.js'
+import { PushService, buildPushTransports, resolvePushConfig } from './push/service.js'
+import { PushWorker } from './push/worker.js'
+import type { PushTransport } from './push/transport.js'
+import type { PushProvider } from './push/model.js'
 import { OAuthReaper, OAUTH_REAP_GRACE_MS, OAUTH_REAP_INTERVAL_MS } from './orchestrator/oauthReaper.js'
 import {
   ComputerRegistrationReaper,
@@ -588,6 +594,8 @@ export interface ContainerOpts {
   /** The at-rest transform every persisted secret VALUE passes through. Absent ⇒
    *  selected from `config.SECRET_CIPHER` (none → identity, vault-transit → Vault). */
   secretCipher?: SecretCipher
+  /** FCM's HTTP seam; tests point it at a fake server. */
+  pushFetch?: typeof fetch
   /** Immutable DB-backed desired state loaded by the process bootstrap. */
   deploymentConfig?: DeploymentConfigRuntime
   /** Org standing override for tests; absent ⇒ built from KEY_SERVER_URL, and no gate when that is unset. */
@@ -621,6 +629,20 @@ export function buildContainer(
   prisma = withSharedTxRouting(prisma)
   // The install-level switch every session policy read honors: off counts sessions only, for every organization.
   const sessionPolicyOptions = { enforcement: config.SESSION_POLICY_ENFORCEMENT === 'on' }
+  // Mobile push (mobile-push.md §7.1): an unusable credential leaves push off instead of failing the boot.
+  const pushConfig = resolvePushConfig(config)
+  let pushTransports: Map<PushProvider, PushTransport> = new Map()
+  let pushConfigError: unknown
+  try {
+    pushTransports = buildPushTransports(pushConfig, clock, opts.pushFetch)
+  } catch (err) {
+    pushConfigError = err
+  }
+  const pushTriggers: PushTriggerPolicy = {
+    enabled: pushTransports.size > 0,
+    graceMs: pushConfig.graceMs,
+    now: () => clock.now()
+  }
 
   // The single value-reading seam for organization secrets. Named before the repo
   // map because both the registry repo's resolver and the assembler share ONE
@@ -666,7 +688,7 @@ export function buildContainer(
     relay: new PgRelayRepo(prisma),
     agent: new PgAgentRepo(prisma),
     assignment: new PgAssignmentRepo(prisma),
-    session: new PgSessionRepo(prisma, sessionPolicyOptions),
+    session: new PgSessionRepo(prisma, sessionPolicyOptions, pushTriggers),
     sessionPullRequestFeedback: new PgSessionPullRequestFeedbackRepo(prisma),
     followUpWatch: new PgFollowUpWatchRepo(prisma),
     capabilityRequest: new PgCapabilityRequestRepo(prisma),
@@ -2877,8 +2899,19 @@ export function buildContainer(
     clock,
     log: { warn: (o, m) => http.log.warn(o, m) }
   })
+  const pushRepo = new PgPushRepo(prisma)
+  const pushService = new PushService({
+    mode: pushConfig.mode,
+    transports: pushTransports,
+    repo: pushRepo,
+    cipher: secretCipher,
+    digestKey: config.API_KEY_PEPPER,
+    clock,
+    agents: repos.agent
+  })
   const httpDeps: HttpDeps = {
     capabilityRequests,
+    push: pushService,
     mcpToolCatalog,
     providerCredentialsChanged: (orgId, provider) => {
       for (const peer of connReg.reachableDaemons()) {
@@ -3264,6 +3297,21 @@ export function buildContainer(
     undefined,
     repos.agentMemoryStoreOperation
   )
+
+  if (pushConfigError) http.log.error({ err: pushConfigError }, 'push: configuration unusable; push stays off')
+  // Reconciles notices and drains the outbox on every replica; only exists when a transport does (§3.3).
+  const pushWorker =
+    pushTransports.size > 0
+      ? new PushWorker({
+          repo: pushRepo,
+          agents: repos.agent,
+          session: repos.session,
+          transports: pushTransports,
+          cipher: secretCipher,
+          clock,
+          log: http.log
+        })
+      : undefined
 
   // Durable one-time assertion recovery. Invocation rows are reaped before
   // expired delegations so a parent is never removed while cached/recoverable
@@ -4630,6 +4678,7 @@ export function buildContainer(
       artifactDeletionReaper?.start()
       poolMemberReaper?.start()
       webchatMcpOperationReaper.start()
+      pushWorker?.start()
       agentMemoryStagingSweeper.start()
       githubRunReporter?.start()
       giteaStatusReporter.start()
@@ -4678,6 +4727,7 @@ export function buildContainer(
       artifactDeletionReaper?.stop()
       poolMemberReaper?.stop()
       const webchatMcpOperationSettled = webchatMcpOperationReaper.stopAndSettle()
+      const pushSettled = pushWorker?.stopAndSettle()
       agentMemoryStagingSweeper.stop()
       githubApps?.stop()
       githubRunReporter?.stop()
@@ -4708,6 +4758,7 @@ export function buildContainer(
       visibilityPush.stop()
       await Promise.allSettled([
         webchatMcpOperationSettled,
+        ...(pushSettled ? [pushSettled] : []),
         ...relayRegistrationTasks,
         visibilityPush.settle(),
         sessionAccessWarmer.settle(),

@@ -6101,6 +6101,12 @@
       "help": "Installs new releases automatically and restarts only when the daemon is idle.",
       "ownerOnly": "Only organization owners can change this setting"
     },
+    "pushTitles": {
+      "title": "Mobile notifications",
+      "label": "Hide conversation titles in notifications",
+      "help": "Phone notifications then read only “‹agent› replied” or “‹agent› needs your approval”. Agent names and titles otherwise pass through Apple and Google, like a Slack notification.",
+      "ownerOnly": "Only organization owners can change this setting"
+    },
     "inviteLinks": {
       "title": "Invite links",
       "generating": "Generating…",

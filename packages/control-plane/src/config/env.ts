@@ -149,6 +149,15 @@ const CoreConfigShape = {
   // installs are unavailable.
   PUBLIC_RELAY_URL: z.string().url().optional(),
   AHP_MODE: z.enum(['off', 'shadow', 'on']).default('off'),
+  // Mobile push (mobile-push.md §7.1), projected from the deployment document's `push` section.
+  PUSH_MODE: z.enum(['off', 'direct']).default('off'),
+  PUSH_FCM_PROJECT_ID: z.string().optional(),
+  // Comma-separated Android package names the Firebase project sends to.
+  PUSH_FCM_APP_IDS: z.string().optional(),
+  // The Firebase service-account key JSON; secret material, never logged.
+  PUSH_FCM_SERVICE_ACCOUNT: z.string().optional(),
+  // How long a trigger waits before it is evaluated, so a member reading the chat gets nothing (§2.3).
+  PUSH_GRACE_MS: z.coerce.number().int().min(0).max(300_000).default(8_000),
   WEBCHAT_PROTOCOL: z.enum(['legacy', 'ahp']).default('legacy'),
   AHP_PUBLIC_ACCESS: z
     .enum(['true', 'false'])

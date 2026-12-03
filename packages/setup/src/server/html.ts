@@ -575,6 +575,31 @@ export const SETUP_HTML = String.raw`<!doctype html>
       </section>
 
 
+      <section id="push-section" class="panel setup-section" aria-labelledby="push-heading">
+        <div class="provider-head">
+          <div><h3 id="push-heading">Mobile push</h3><p class="muted">Push notifications to the AgentConnect Android app through your own Firebase project. Off until configured; the app then keeps its own local notifications.</p></div>
+          <span id="push-match" class="badge">Off</span>
+        </div>
+        <dl class="credentials">
+          <dt>Firebase project ID</dt><dd class="value-line"><code id="push-project-id">Not configured</code><button class="edit-configuration" data-provider="push">Edit</button></dd>
+          <dt>Android package names</dt><dd class="value-line"><code id="push-app-ids">Not configured</code><button class="edit-configuration" data-provider="push">Edit</button></dd>
+          <dt>Service-account key</dt><dd class="value-line"><span id="push-key-display" class="muted">Not configured</span><button class="edit-configuration" data-provider="push">Edit</button></dd>
+        </dl>
+        <p id="push-status" class="muted"></p>
+        <ol class="muted">
+          <li>Create a Firebase project and add the Android app with the package name your app build uses.</li>
+          <li>In Project settings → Service accounts, generate a new private key. The Firebase Admin SDK service account can send messages; any service account with the Firebase Cloud Messaging API Admin role works.</li>
+          <li>Save the project ID, the package names (comma-separated) and the key JSON here, then restart AgentConnect. Only an app signed for that Firebase project receives pushes.</li>
+        </ol>
+        <div id="push-config-controls" class="subsection">
+          <h3 id="push-edit-heading" hidden>Edit mobile push</h3>
+          <label class="field">Firebase project ID<input id="push-project-id-input" autocomplete="off"></label>
+          <label class="field">Android package names<input id="push-app-ids-input" autocomplete="off" placeholder="com.example.app, com.example.app.test"></label>
+          <label class="field">Service-account key JSON<input id="push-key" type="password" autocomplete="off" placeholder="Required when the project ID changes"></label>
+        </div>
+        <div class="row"><button id="save-push">Save mobile push</button><button id="cancel-push-configuration" hidden>Cancel</button><button id="clear-push" class="danger" hidden>Turn off and clear</button></div>
+      </section>
+
       <section id="feishu-section" class="panel setup-section" aria-labelledby="feishu-heading">
         <div class="provider-head">
           <div><h3 id="feishu-heading">Feishu</h3><p class="muted">Matches the Logto OAuth 2.0 connector named Feishu, OAuth callbacks, and published App setup.</p></div>
@@ -1152,6 +1177,24 @@ export const SETUP_HTML = String.raw`<!doctype html>
       el('cancel-googlechat-configuration').hidden = true;
       el('clear-googlechat').hidden = !googleChat;
 
+      const pushFcm = values.push && values.push.mode === 'direct' ? values.push.fcm : null;
+      const pushKey = configured(byKey, 'push.fcm.serviceAccount');
+      text('push-project-id', pushFcm && pushFcm.projectId);
+      text('push-app-ids', pushFcm && pushFcm.appIds.join(', '));
+      el('push-key-display').textContent = pushKey ? '***' : 'Not configured';
+      el('push-key-display').className = pushKey ? 'redacted' : 'muted';
+      showIdentityEditors('push', Boolean(pushFcm));
+      el('push-project-id-input').value = pushFcm ? pushFcm.projectId : '';
+      el('push-app-ids-input').value = pushFcm ? pushFcm.appIds.join(', ') : '';
+      el('push-key').value = '';
+      el('push-status').textContent = pushFcm ? 'Push is on through ' + pushFcm.projectId + '.' : 'Push is off.';
+      match('push-match', pushFcm && pushKey ? 'pass' : pushFcm ? 'warn' : '', !pushFcm ? 'Off' : !pushKey ? 'Missing key' : 'On');
+      el('push-edit-heading').hidden = true;
+      el('push-config-controls').hidden = Boolean(pushFcm);
+      el('save-push').hidden = Boolean(pushFcm);
+      el('cancel-push-configuration').hidden = true;
+      el('clear-push').hidden = !pushFcm;
+
       const email = values.email;
       const emailToken = configured(byKey, 'email.apiToken');
       const emailIngress = configured(byKey, 'email.ingressSecret');
@@ -1417,6 +1460,17 @@ export const SETUP_HTML = String.raw`<!doctype html>
         el('cancel-googlechat-configuration').hidden = false;
         el('clear-googlechat').hidden = true;
         el('googlechat-project-id-input').focus();
+      } else if (provider === 'push') {
+        if (!values.push || !values.push.fcm) return;
+        el('push-project-id-input').value = values.push.fcm.projectId;
+        el('push-app-ids-input').value = values.push.fcm.appIds.join(', ');
+        el('push-key').value = '';
+        el('push-edit-heading').hidden = false;
+        el('push-config-controls').hidden = false;
+        el('save-push').hidden = false;
+        el('cancel-push-configuration').hidden = false;
+        el('clear-push').hidden = true;
+        el('push-project-id-input').focus();
       } else if (provider === 'email') {
         if (!values.email) return;
         el('email-mail-domain-input').value = values.email.mailDomain;
@@ -1609,7 +1663,7 @@ export const SETUP_HTML = String.raw`<!doctype html>
 
     async function clearProvider(provider) {
       if (!currentStatus) throw new Error('Deployment configuration is not loaded');
-      const label = provider === 'github' ? 'GitHub' : provider === 'gitlab' ? 'GitLab' : provider === 'gitea' ? 'Gitea' : provider === 'slack' ? 'Slack' : provider === 'googlechat' ? 'Google Chat' : provider === 'email' ? 'Email' : provider === 'linear' ? 'Linear' : provider === 'google' ? 'Google' : provider === 'mattermost' ? 'Mattermost' : provider === 'feishu' ? 'Feishu' : 'Lark';
+      const label = provider === 'github' ? 'GitHub' : provider === 'gitlab' ? 'GitLab' : provider === 'gitea' ? 'Gitea' : provider === 'slack' ? 'Slack' : provider === 'googlechat' ? 'Google Chat' : provider === 'push' ? 'mobile push' : provider === 'email' ? 'Email' : provider === 'linear' ? 'Linear' : provider === 'google' ? 'Google' : provider === 'mattermost' ? 'Mattermost' : provider === 'feishu' ? 'Feishu' : 'Lark';
       if (!window.confirm('Clear the saved ' + label + ' configuration and secrets?')) return;
       const values = currentStatus.values;
       let next = values;
@@ -1656,6 +1710,9 @@ export const SETUP_HTML = String.raw`<!doctype html>
       } else if (provider === 'googlechat') {
         next = { ...values, googleChat: null };
         secrets = { 'googleChat.serviceAccountKey': null };
+      } else if (provider === 'push') {
+        next = { ...values, push: null };
+        secrets = { 'push.fcm.serviceAccount': null };
       } else if (provider === 'email') {
         next = { ...values, email: null };
         secrets = { 'email.apiToken': null, 'email.ingressSecret': null };
@@ -2014,6 +2071,24 @@ export const SETUP_HTML = String.raw`<!doctype html>
       }
       await load();
       message('Google Chat app saved. ' + saved.probe.message + '. Restart AgentConnect to apply it.');
+    }
+
+    async function savePush() {
+      const appIds = el('push-app-ids-input').value.split(',').map((id) => id.trim()).filter(Boolean);
+      if (appIds.length === 0) throw new Error('Enter at least one Android package name.');
+      const push = { projectId: requiredInput('push-project-id-input', 'the Firebase project ID'), appIds };
+      const serviceAccount = el('push-key').value.trim();
+      try {
+        await json(await fetch(api + '/configure/push', {
+          method: 'POST', headers: { 'content-type': 'application/json', ...bearer() },
+          body: JSON.stringify({ push: { ...push, ...(serviceAccount ? { serviceAccount } : {}) } })
+        }));
+      } finally {
+        // The key never stays in the page once it has been submitted, whatever the outcome.
+        el('push-key').value = '';
+      }
+      await load();
+      message('Mobile push saved. Restart AgentConnect to apply it.');
     }
 
     async function saveEmail(rotateIngressSecret) {
@@ -2538,6 +2613,9 @@ export const SETUP_HTML = String.raw`<!doctype html>
     }
     el('cancel-googlechat-configuration').onclick = cancelConfigurationEdit;
     el('clear-googlechat').onclick = () => clearProvider('googlechat').catch((error) => message(error.message, true));
+    el('save-push').onclick = () => savePush().catch((error) => message(error.message, true));
+    el('cancel-push-configuration').onclick = cancelConfigurationEdit;
+    el('clear-push').onclick = () => clearProvider('push').catch((error) => message(error.message, true));
     el('save-email').onclick = () => saveEmail(false).catch((error) => message(error.message, true));
     el('rotate-email-ingress').onclick = () => confirmEmailIngressRotation(true);
     el('cancel-rotate-email-ingress').onclick = () => confirmEmailIngressRotation(false);
