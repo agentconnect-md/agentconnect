@@ -20,47 +20,57 @@ app slots.
 
 ## 1. Decision and user experience
 
-- **Where.** Webchat only in v1, and only in a conversation whose replies stay in the
-  Console. A console continuation of a Slack, Telegram, Discord or Lark session is
-  excluded, because its reply is also delivered to a platform that cannot show the card
-  yet. A webchat turn whose client is not the Console is excluded too: the agent chat API
-  (`/ai-sdk`, `/ag-ui`) and AHP clients such as the VS Code extension share the webchat
-  turn context and relay bridge but have no renderer (§4, §10). Rendering is a property of
-  the reading client, not of the conversation.
+- **Where.** Webchat only in v1, and only for a reader whose Console declared, on the turn
+  it sent, that it renders UI spec cards (§4). Three kinds of turn are excluded:
+  - A console continuation of a Slack, Telegram, Discord or Lark session, because its
+    reply is also delivered to a platform that cannot show the card yet.
+  - A Console conversation attached over AHP (`WEBCHAT_PROTOCOL=ahp` with agents that
+    serve it). Its cards and presses would travel the AHP apps projection, which v1 does
+    not extend (§10).
+  - A webchat turn whose client is not the Console: the agent chat API (`/ai-sdk`,
+    `/ag-ui`) and AHP clients such as the VS Code extension share the webchat turn context
+    and relay bridge but have no renderer.
+
+  Rendering is a property of the reading client, not of the conversation, and a client
+  that declares nothing is treated as unable to render.
+
 - **What the reader sees.** A card in the agent's reply, between the text the agent wrote
   before and after the call. The card keeps the Console's typography, colors, dark mode and
   mobile layout because every component is a Console component.
-- **What the agent learns.** The tool's result says whether the card was shown. A refusal
-  names the reason (the surface cannot show cards, or the spec is invalid and why), so
-  the agent either corrects the spec or answers in Markdown. The agent never assumes a
-  card was seen when it was not.
+- **What the agent learns.** The tool's result says whether the card was published:
+  recorded in the transcript and sent to a client that declared it renders cards. A
+  refusal names the reason (the surface cannot show cards, the spec is invalid and why, or
+  the card could not be recorded), so the agent either corrects the spec or answers in
+  Markdown. Published does not mean read, as with any other reply.
 - **Interaction.** v1 has one action. Pressing a button starts the agent's next turn with
-  the button's text, marked in the transcript and in the agent's input as a press on that
-  card (§6). A link button opens a URL. History views render the same card read-only.
+  the button's label, so the reader sees the exact text before pressing. The press is
+  marked in the transcript and in the agent's input as a press on that card (§6). A card
+  takes one press. A link button opens a URL. History views render the same card
+  read-only.
 - **When not to use it.** Ordinary answers stay Markdown. The tool description says a card is
   for structured results the reader scans, with optional suggested follow-ups, not for
   prose.
-- **Not a question.** A card never blocks the turn and stays pressable later, so it is not
-  a way to ask. When the agent needs an answer before it can continue, it uses
-  elicitation, which parks the turn and has one settle path. The tool guide states this
-  rule.
+- **Not a question.** A card never blocks the turn, and its buttons may be pressed much
+  later or never, so it is not a way to ask. When the agent needs an answer before it can
+  continue, it uses elicitation, which parks the turn and has one settle path. The tool
+  guide states this rule.
 
 ## 2. Existing foundations
 
-| Foundation                                                                         | Reused for                                                                                                  |
-| ---------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
-| `NativeMcpUi` in `protocol/src/mcp-app.ts`                                         | The intent union. The UI spec becomes one more member, keyed by its `resourceUri`.                          |
-| `McpAppCard` frame (`kind: 'app'`) in `protocol/src/frames/webchat.ts`             | Carrying the card to the browser. Its `nativeUi` field already accepts any member of the union.             |
-| `appSurface.open` and `writeAppRow` in the daemon                                  | Posting the card on the turn's stream and persisting it as a transcript row, exactly as a native form does. |
-| `McpAppCard` / `NativeIntegrationAppCard` in the web console                       | Dispatching on `nativeUi.resourceUri` and rendering the card chrome.                                        |
-| Fill-card answers (`pgAnswerFill`) in `SessionDetailView`                          | Sending a press as a structured event on the composer's live socket, never through a card bridge.           |
-| `apiProtocol` on the webchat turn (`ChatTurnContext`)                              | Telling a Console reader from an agent chat API or AHP client.                                              |
-| `MarkdownText` in the web console                                                  | Rendering `Text` content with the existing Markdown pipeline and link policy.                               |
-| Relay feature advertisement (`webchat-images-v1` → `advertisesWebchatImages`)      | Offering the tool only when the relay and its Console can render the new intent.                            |
-| Static-descriptor, dynamic-authority tools (`consoleImages` gating of `shareFile`) | Listing the tool once per session and deciding at execution time whether this turn can show a card.         |
+| Foundation                                                                         | Reused for                                                                                                                                      |
+| ---------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| `NativeMcpUi` in `protocol/src/mcp-app.ts`                                         | The intent union. The UI spec becomes one more member, keyed by its `resourceUri`.                                                              |
+| `McpAppCard` frame (`kind: 'app'`) in `protocol/src/frames/webchat.ts`             | Carrying the card to the browser. Its `nativeUi` field already accepts any member of the union.                                                 |
+| `appSurface.open` and `writeAppRow` in the daemon                                  | Posting the card on the turn's stream and persisting it as a transcript row, exactly as a native form does.                                     |
+| `McpAppCard` / `NativeIntegrationAppCard` in the web console                       | Dispatching on `nativeUi.resourceUri` and rendering the card chrome.                                                                            |
+| Fill-card answers (`pgAnswerFill`) in the playground adapters                      | Sending a press as a structured event on the composer's live socket, never through a card bridge.                                               |
+| `apiProtocol` on the webchat turn (`ChatTurnContext`)                              | Telling a legacy-attached Console turn from an agent chat API or AHP turn, including a Console attached over AHP.                               |
+| `MarkdownText` in the web console                                                  | Rendering `Text` content with the existing Markdown pipeline, which applies the link policy and shows an image as a link instead of loading it. |
+| Relay feature advertisement (`webchat-images-v1` → `advertisesWebchatImages`)      | Offering the tool only when the relay and its Console can render the new intent.                                                                |
+| Static-descriptor, dynamic-authority tools (`consoleImages` gating of `shareFile`) | Listing the tool once per session and deciding at execution time whether this turn can show a card.                                             |
 
-What is missing is the catalog, the tool, the daemon's direct card opening, and the
-web renderer.
+What is missing is the catalog, the tool, the Console's per-turn declaration, the daemon's
+direct card opening, the press record, and the web renderer.
 
 ## 3. The spec and its catalog
 
@@ -83,7 +93,7 @@ visibility and form features without changing the format:
     "elements": {
       "card": {
         "type": "Card",
-        "props": { "title": "staging", "subtitle": "Deploy status" },
+        "props": { "title": "staging", "subtitle": "Build 4821, deployed 2 minutes ago" },
         "children": ["fields", "actions"]
       },
       "fields": { "type": "Fields", "props": {}, "children": ["pods", "latency"] },
@@ -92,12 +102,7 @@ visibility and form features without changing the format:
       "actions": { "type": "Actions", "props": {}, "children": ["promote", "logs"] },
       "promote": {
         "type": "Button",
-        "props": {
-          "id": "promote",
-          "label": "Promote to production",
-          "style": "primary",
-          "value": "Promote staging to production"
-        },
+        "props": { "id": "promote", "label": "Promote staging to production", "style": "primary" },
         "children": []
       },
       "logs": {
@@ -114,7 +119,9 @@ visibility and form features without changing the format:
 with the same `nativeApp` helper as the existing members, so it carries
 `resourceUri: 'ui://agentconnect/ui-spec'`, `resourceVersion: 1`, `orgId` (filled by the
 daemon from the agent's organization, never by the model) and `intent: UiSpecIntent`.
-`nativeUiTitle` returns the intent's `title`, or `Card` when it has none.
+The intent's `title` names the card in the frame chrome, the transcript row and
+notifications. The root `Card`'s own `title` is the heading inside the card. `nativeUiTitle`
+returns the intent's `title`, then the root `Card`'s `title`, then `Card`.
 
 ### v1 catalog
 
@@ -138,16 +145,21 @@ which becomes the tool's input documentation (§4).
 | `Table`      | `headers: string[]`, `rows: string[][]`, `align?` (per column), `caption?` | none                           |
 | `Divider`    | none                                                                       | none                           |
 | `Actions`    | none                                                                       | `Button`, `LinkButton` only    |
-| `Button`     | `id`, `label`, `style?: 'primary' \| 'danger' \| 'default'`, `value?`      | none                           |
+| `Button`     | `id`, `label`, `style?: 'primary' \| 'danger' \| 'default'`                | none                           |
 | `LinkButton` | `label`, `url`                                                             | none                           |
 
 - **Text** is Markdown, matching `@json-render/chat`, because every chat platform renders
-  some Markdown dialect. The Console renders it with `MarkdownText`, which skips raw HTML
-  and applies the agent-Markdown link policy.
+  some Markdown dialect. The Console renders it with `MarkdownText`, which skips raw HTML,
+  applies the agent-Markdown link policy, and shows a Markdown image as a link to its URL
+  instead of loading it (§7).
+- **Table** headers and cells are plain text. Every row has exactly as many cells as
+  `headers`, and `align`, when present, has one entry per column.
 - **Button.** `id` is unique within the spec. A press names the card and the button `id`,
-  and the daemon derives the text, `value` or `label` when `value` is absent, from its
-  stored spec instead of trusting the client (§6). Platform clicks later use the same
-  shape (§10).
+  and the daemon takes the text from the `label` in its stored spec instead of trusting
+  the client (§6). The reader therefore always sees what a press will send.
+  `@json-render/chat`'s separate `value` is not in v1: a hidden `value` would let an agent
+  send words the reader never saw under the reader's name. Platform clicks later use the
+  same shape (§10).
 - **LinkButton** and Markdown links accept only `https:`, `http:` and `mailto:`, and they
   open in a new, opener-isolated tab.
 - **Not in v1:** `Image` and `Chart`. An `Image` would make the reader's browser fetch an
@@ -164,11 +176,17 @@ which becomes the tool's input documentation (§4).
 - The graph is a tree. No element has two parents, there is no cycle, and every element is
   reachable from `root`.
 - Each element's children obey the "Children" column above.
-- At most 200 elements and a depth of at most 6.
+- Element ids and button `id`s match `^[A-Za-z][A-Za-z0-9-]{0,63}$`, and the map is read by
+  its own keys only.
+- At most 200 elements. A depth limit is not needed, because the children rules allow at
+  most four levels (`Card`, `Section`, `Fields`, `Field`).
+- A `Card`, `Section`, `Fields` and `Actions` each have at least one child, and a `Table`
+  has at least one column.
 - Each string prop is at most 2,000 characters. A `Table` has at most 12 columns and
   50 rows, a `Fields` has at most 20 fields, and an `Actions` has at most 5 buttons, which is
   the smallest row any supported platform allows.
-- The encoded intent is at most 32 KiB, well under `MCP_APP_CARD_MAX_BYTES`, so a valid
+- The intent, serialized as JSON, is at most 32 KiB of UTF-8, well under
+  `MCP_APP_CARD_MAX_BYTES`, so a valid
   spec always fits its frame and its transcript row.
 
 ### What v1 excludes
@@ -196,8 +214,22 @@ The descriptor is static per session, following the `consoleImages` pattern. A c
 turn may reach a session that was not born in webchat, so the session's own platform
 cannot decide this. The daemon lists `showUi` when the relay connection advertises
 `webchat-ui-spec-v1` (§9). Otherwise the tool does not exist for the agent. The feature
-only says the relay's own Console can render the card, so the execution checks below
-still decide whether this turn's reader is that Console.
+only says a relay carries the card and the press event, so the execution checks below
+still decide whether this turn's reader can render it.
+
+### Client declaration
+
+A Console that can render the card says so on each composer message it sends over the
+legacy webchat socket: the send frame gains an optional `uiSpec: 1`, the highest spec
+version that tab renders. The relay copies it onto the turn it forwards, and the daemon
+keeps it on the turn's `ChatTurnContext`. A press (§6) carries the same declaration,
+because it starts a turn too.
+
+The value describes the tab that started the turn. A tab loaded before an upgrade and
+every API client arrive without it and get Markdown. The declaration also reaches the
+daemon only through a relay that knows the field, so it proves that the relay carrying
+this turn can carry the card. The offer gate cannot prove that, because it is one answer
+aggregated over every relay the daemon is connected to.
 
 ### Execution
 
@@ -209,18 +241,26 @@ observe the tool result in the ACP stream:
    Markdown." when any of these holds:
    - there is no turn, or the turn is not webchat;
    - the turn is a console continuation;
-   - the turn carries an `apiProtocol` (an agent chat API protocol, `ahp`, or any other), so its
-     client is not the Console;
-   - output is suppressed.
+   - the turn carries an `apiProtocol`, which covers the agent chat API, AHP clients, and a
+     Console attached over AHP (§1);
+   - the turn carries no `uiSpec` declaration, or one lower than this spec version;
+   - output is suppressed;
+   - the turn has already published four cards.
 2. Parse the arguments with `UiSpecIntent`. On failure, return the zod issues as a tool
    error with their paths, so the agent can repair the spec in its next call.
-3. Open the card through the code path `projectNativeIntegration` uses today, extracted into
-   one helper. The helper allocates the `appId`, calls `appSurface.open`, and calls
-   `writeAppRow` with `server: ''`, the intent, and the chrome from `nativeUiChrome`
-   (`toolFor` gains `UI_SPEC_URI → 'showUi'`). If `appSurface.open` reports the card was
-   not shown, refuse with that reason.
-4. Return a short receipt such as `{ shown: true, appId }`. The receipt does not repeat the
-   spec, which keeps model context small. It also does not parse as an intent, so the
+3. Record the card, then publish it. One helper, extracted from the code path
+   `projectNativeIntegration` uses today, allocates the `appId` and builds the row with
+   `server: ''`, the intent, and the chrome from `nativeUiChrome` (`toolFor` gains
+   `UI_SPEC_URI → 'showUi'`).
+   - Today's `writeAppRow` writes in the background and only logs a failure. For this card
+     the helper awaits the write, because a press depends on the row (§6) and a card that
+     disappears on reload is worse than no card. If the write fails, refuse with "The card
+     could not be recorded; answer in Markdown." and publish nothing.
+   - Then call `appSurface.open`. If it reports the card was not shown, rewrite the row
+     with the `closed` outcome, which no view renders for a UI spec card, and refuse with
+     that reason.
+4. Return a short receipt such as `{ published: true, appId }`. The receipt does not repeat
+   the spec, which keeps model context small. It also does not parse as an intent, so the
    ACP-stream projection never opens the same card a second time.
 
 ### Not a dialog invitation
@@ -231,7 +271,7 @@ that. The UI spec member is excluded from each of them by its `resourceUri`:
 - **`LiveAppRegistry`.** The card is not registered as a `native` live app. It has no RPC
   bridge to authorize and does not count against `MCP_APP_LIVE_CAP`, so it never
   supersedes an MCP App or a native form, and those never supersede it. Session expiry
-  and conversation close have nothing to settle for it.
+  and conversation close have nothing to settle for it. Only a press settles it (§6).
 - **`reviveAppRow`.** A native row with no outcome is revivable. A UI spec row is never
   revived, because there is nothing to re-arm.
 - **The Console's native-card handling.** `McpAppCard` checks for the UI spec member before
@@ -242,7 +282,7 @@ that. The UI spec member is excluded from each of them by its `resourceUri`:
 ## 5. Rendering in the Console
 
 The web package pins `@json-render/core` and `@json-render/react` to an exact version
-(0.23.1 at the time of writing). It does not use `@json-render/shadcn`, because the
+(0.23.2 at the time of writing). It does not use `@json-render/shadcn`, because the
 Console has its own component set and styling rules (`packages/web/STYLE.md`).
 
 - `components/console/ui-spec/catalog.ts` wraps the protocol schemas with json-render's
@@ -272,31 +312,58 @@ reader typed. A press therefore carries provenance, not text:
    the conversation's roster before forwarding, and the daemon's refusal in step 2 is the
    second check. `pressId` is generated once per press by the Console. The event never goes
    through a card bridge, and the browser does not send the button's text.
-2. The daemon loads that agent's stored row for the card in that conversation, checks that the button
-   exists, and derives the text: `value`, or `label` when `value` is absent. An unknown
-   card or button is refused, and nothing is sent.
-3. The daemon starts the reader's turn with that text and records the press provenance on
-   the user turn. The transcript renders it as a press, for example "Pressed _Promote to
-   production_" with the derived text shown beneath. The agent's input marks it the same
-   way, so neither the reader nor the agent can mistake a press for typed words.
+2. The daemon loads that agent's stored row for the card in that conversation, checks that
+   the button exists, and takes the text from the button's `label`. It refuses, and sends
+   nothing, for an unknown card or button, and for a card whose session is no longer the
+   conversation's current one, for example after `/new`. The agent that would receive that
+   press no longer has the card in its context.
+3. The daemon starts the reader's turn and records the press provenance on the user turn.
+   The transcript renders it as a press, for example "Pressed _Promote staging to
+   production_". The agent's input is one marked line that also names the card, because
+   the `showUi` receipt kept no spec in context and the card may be many turns old:
+
+   ```text
+   [Pressed "Promote staging to production" on the card "Deploy status"]
+   ```
+
+   Neither the reader nor the agent can mistake a press for typed words.
 
 A platform click later carries the same provenance, card and button, with the agent
 implied by the integration it arrives through (§10), so the Console and chat platforms
 share one press path.
 
-- **Admission.** The press event is part of `webchat-ui-spec-v1`, so a relay or daemon
-  without the feature never carries it. The derived turn passes the same admission as a
-  composer message: it carries the relay-stamped author, it queues behind a running turn,
-  and it lands in the card's own thread.
-- **Retry.** The press is asynchronous, so the card disables its buttons only once the
-  daemon accepts the press. Acceptance means the derived turn was admitted, including into
-  the queue behind a running turn, so a queued press counts as accepted. A refused press
-  leaves the buttons enabled and shows why, so the reader can retry. The daemon also uses
-  `pressId` as the turn's idempotency key, so a retry after a lost acknowledgement never
-  starts a second turn.
-- After an accepted press, the card shows which button was pressed. It
-  remembers this in `localStorage` keyed by `appId`, as `NativeIntegrationAppCard`
-  does, so a second tab also shows the card as answered. This is presentational only.
+### Admission
+
+The press event is part of `webchat-ui-spec-v1`, so a relay or daemon without the feature
+never carries it. The derived turn passes the same admission as a composer message: it
+carries the relay-stamped author and queues behind a running turn. Two things differ from
+a composer message. A press never steers a running turn. Its thread is the stored row's
+thread, not one the client names.
+
+### One press per card
+
+The card's row is the only record of a press, which is why §4 awaits the row before it
+publishes the card.
+
+- **Accepting.** When the derived turn is admitted, including into the queue behind a
+  running turn, the daemon writes `press: { pressId, buttonId, author, turnId }` on the row
+  before it acknowledges. `author` is the relay-stamped reader.
+- **Repeats.** A press with the recorded `pressId` from the same author is answered with
+  the original acceptance and `turnId`, and starts nothing. This holds after a reconnect
+  and after a daemon restart, because the record is on the row. The in-memory stream table
+  that deduplicates composer sends by `turnId` gives neither guarantee, and it answers a
+  repeat with `busy`, which a retried press must not receive. Any other press on a card
+  that has a record is refused as already answered, naming the pressed button.
+- **Settling.** When the derived turn starts, the daemon settles the row with the
+  `completed` outcome and sends `app_resolved`, so every open tab shows which button was
+  pressed and disables the rest. If the reader cancels the turn while it is still queued,
+  the daemon clears the record and the card is pressable again. Accepting a turn is not
+  delivering it, the same distinction `NativeIntegrationAppCard` draws.
+- **In the browser.** While a press awaits its acknowledgement, the card holds all its
+  buttons pending, so one card never has two presses in flight. A refusal enables them
+  again and shows why. A lost acknowledgement is retried with the same `pressId`. The
+  answered state comes from the row, so the card stores nothing in `localStorage` and looks
+  the same in every browser.
 - Where the view has no live socket (history views, non-live sessions, shared read-only
   views), buttons render disabled. Link buttons stay usable.
 
@@ -308,13 +375,17 @@ share one press path.
   replies, which skips raw HTML.
 - **Validation on both sides.** The daemon refuses an invalid spec before the reader sees
   anything. The Console validates again because the transcript row is persisted data.
-- **Links.** URLs are limited to web and mail schemes and open in a new tab with
-  `rel="noopener noreferrer"`. No image or other resource is fetched from an agent-chosen
-  host.
-- **Actions.** The only action starts a turn with text the daemon derives from its own
-  stored spec, marked as a press on a named card. A prompt-injected agent can still author
-  a button's `value`, but the result reads as "the reader pressed this button", not as
-  the reader's own words, in both the transcript and the agent's input. A button cannot
+- **Links and images.** URLs are limited to web and mail schemes and open in a new tab
+  with `rel="noopener noreferrer"`. A Markdown image in `Text` renders as a link to its
+  URL (`SAFE_MARKDOWN_COMPONENTS` in `markdown-text.tsx`), so no image or other resource is
+  fetched from an agent-chosen host. A web test asserts that a card renders no `img`
+  element.
+- **Actions.** The only action starts a turn with a button's label, the text the reader
+  saw before pressing, which the daemon takes from its own stored spec and marks as a press
+  on a named card. A prompt-injected agent can still author a misleading label, but it
+  cannot send words the reader did not see, and the result reads as "the reader pressed
+  this button", not as the reader's own words, in both the transcript and the agent's
+  input. A button cannot
   call a tool, read a resource, or act with any authority the reader's own message would
   not have.
 - **Size.** The structural limits in §3 bound both rendering cost and row size.
@@ -323,7 +394,8 @@ share one press path.
 
 The spec travels the same way a native form's intent does: from the daemon, on the
 webchat stream through the relay, to the browser, and into the daemon's transcript store
-as an app row. The Control Plane neither receives nor stores it. Authorized transcript
+as an app row. The press record (§6) is part of that row. The Control Plane neither
+receives nor stores it. Authorized transcript
 reads proxy it like any other row. This keeps the invariant that agent output stays on
 the data plane.
 
@@ -332,7 +404,7 @@ the data plane.
 The relay and the browser decode the `app` frame against `McpAppCard`. A relay or Console
 that predates the new `NativeMcpUi` member rejects the whole frame, so the reader sees
 nothing while the agent believes it showed a card. The rollout therefore uses an explicit
-feature:
+relay feature and a per-turn client declaration:
 
 - `protocol` adds `WEBCHAT_UI_SPEC_FEATURE = 'webchat-ui-spec-v1'`, re-exported for the
   relay–daemon handshake like `RD_WEBCHAT_IMAGES_V1`.
@@ -340,18 +412,23 @@ feature:
 - The daemon offers `showUi` only while the relay connection advertises it (§4). A daemon
   that is newer than its relay never offers the tool. A relay that is newer than its
   daemon advertises a feature that no tool uses.
+- The Console declares `uiSpec` on each turn it starts, and the daemon publishes a card
+  only on a declared turn (§4).
 
-Two cases remain that the feature cannot close:
+What the declaration closes, and what remains:
 
-- **A Console tab loaded before an upgrade.** The relay advertises the feature, but the
-  old tab drops the frame while the agent holds `shown: true`. Earlier native members had
-  the tool's own text as a fallback; this one does not. Reloading renders the card from the
-  transcript row. This is accepted for v1 because the window lasts only until the tab
-  reloads.
+- **A Console tab loaded before an upgrade** sends no declaration, so its turns get
+  Markdown until the tab reloads. The agent is never told a card was published to it.
+- **A second tab on the same conversation.** The declaration describes the tab that started
+  the turn. An older tab that only watches the conversation drops the frame and shows the
+  card after it reloads, from the transcript row. This is accepted for v1.
 - **A Console downgraded below the feature.** The older Console does not know the member,
   fails to parse `nativeUi`, and shows the row as an unarmed app card. The "cannot be
   displayed" notice in §5 applies only to a Console that knows the member but not the
   spec's exact shape, such as a row written by a newer daemon.
+- **A Console attached over AHP** is refused in v1 (§1). A deployment that sets
+  `WEBCHAT_PROTOCOL=ahp` gets Markdown in those conversations until the AHP path in §10
+  exists.
 
 ## 10. Other chat platforms
 
@@ -420,21 +497,19 @@ seam member is extracted with its second implementer.
 
 ### API and AHP clients
 
-The agent chat API and AHP clients are refused in v1 (§4). A client joins by declaring
-that it renders UI spec cards, for example as a capability in its protocol handshake. The
-execution check then becomes "the reading client declares UI spec rendering", with the
-Console's declaration implied by the relay feature. For the AI SDK protocol, a natural
-carrier is a data part holding the intent. For AHP, it is the existing apps projection. Each
-of these is decided in its client's own design.
+The agent chat API and AHP clients are refused in v1 (§4). A client joins the way the
+legacy Console does: it declares that it renders UI spec cards, for example as a capability
+in its protocol handshake, and that declaration lifts the `apiProtocol` refusal for it. For
+the AI SDK protocol, a natural carrier is a data part holding the intent. For AHP, it is
+the existing apps projection plus an action for the press, and a Console attached over AHP
+is the first candidate. Each of these is decided in its client's own design.
 
 ### Relation to sticky choice cards
 
-The open
-[sticky choice cards proposal](https://github.com/agentconnect-md/agentconnect/issues/3583)
-covers cards that a local service creates and reads, with their own state. UI spec cards
-are agent-authored and display-first, and a press is only a turn. `uiCards` does not
-replace that proposal. If both land, a platform renderer may share its button and layout
-code between them.
+The [sticky choice cards proposal](https://github.com/agentconnect-md/agentconnect/issues/3583),
+since closed, covered cards that a local service creates and reads, with their own state.
+UI spec cards are agent-authored and display-first, and a press is only a turn, so
+`uiCards` does not take over that use case.
 
 ## 11. Alternatives considered
 
@@ -469,9 +544,13 @@ code between them.
 
 ### v1 scope
 
-- Protocol: the schemas, the press event, and the feature constant.
-- Relay: the feature advertisement.
-- Daemon: the tool and its gates, the press derivation, and the readers excluded in §4.
+- Protocol: the schemas, the `uiSpec` field on the webchat send frame, the press event,
+  the `press` record on the app row body, the press provenance on the user turn row, and
+  the feature constant.
+- Relay: the feature advertisement, the declaration copied onto the forwarded turn, and
+  the roster check on a press.
+- Daemon: the tool and its gates, the awaited card row, the press derivation and record,
+  and the readers excluded in §4.
 - Web: the renderer, with a lint rule (`no-restricted-imports`) so that nothing outside
   `components/console/ui-spec/` imports `@json-render/*`.
 - Text: the `getToolGuide` entry, and a [product conventions](../product-conventions.md)
@@ -485,31 +564,42 @@ code between them.
 - Protocol unit tests accept the example spec and reject: an unknown component, an extra
   prop, a `$state` expression, a non-`Card` root, a nested `Card`, a child type its parent
   does not allow, a dangling child, a shared child, a cycle, an unreachable element, a
-  duplicate button `id`, a `javascript:` URL, and each size limit.
+  duplicate button `id`, a malformed element id, an empty container, a `Table` row whose
+  length differs from `headers`, a `value` on a `Button`, a `javascript:` URL, and each
+  size limit.
 - Daemon unit tests cover:
   - the tool absent without the relay feature;
-  - refusal outside a webchat turn, in a console continuation, and on a turn with any
-    `apiProtocol`;
+  - refusal outside a webchat turn, in a console continuation, on a turn with any
+    `apiProtocol`, on a turn without a `uiSpec` declaration, and for a fifth card in one
+    turn;
   - zod issues returned as a tool error;
-  - a valid call opening exactly one card and one app row, with `orgId` taken from the
-    agent's organization;
+  - a valid call recording one app row and then opening exactly one card, with `orgId`
+    taken from the agent's organization;
+  - a failed row write refusing the call and publishing nothing;
   - no `LiveAppRegistry` entry, and a UI spec row that `reviveAppRow` never revives;
   - the receipt not parsing as an intent;
-  - a press deriving `value`, or `label` when `value` is absent, from the stored row,
-    recording provenance on the user turn, and refusing an unknown card, an unknown
-    button, a card from another conversation, or a card of another agent;
+  - a press taking the `label` from the stored row, recording provenance on the user turn,
+    and refusing an unknown card, an unknown button, a card from another conversation, a
+    card of another agent, or a card from a session the conversation has left;
   - a press admitted like a composer message: the relay-stamped author, queued behind a
-    running turn and acknowledged as accepted, and in the card's thread;
-  - a repeated `pressId` starting no second turn.
+    running turn and acknowledged as accepted, never steering, and in the stored row's
+    thread;
+  - a repeated `pressId` returning the original acceptance and starting no second turn,
+    including after a restart;
+  - a different press on a card with a record being refused, and a cancelled queued press
+    making the card pressable again.
 - Relay unit tests cover a press whose `agentId` is not on the conversation's roster being
-  refused before it is forwarded.
+  refused before it is forwarded, and the `uiSpec` declaration reaching the forwarded turn.
 - Web tests cover:
-  - every component renders, and `Text` Markdown skips raw HTML;
+  - every component renders, `Text` Markdown skips raw HTML, and a Markdown image renders
+    as a link with no `img` element;
+  - a composer message carries the `uiSpec` declaration;
   - an invalid persisted spec degrades to the notice;
   - a UI spec card registers no pending action and shows no Waiting or Done state;
-  - a press sends only `{ agentId, appId, buttonId, pressId }`, disables the buttons only
-    after it is accepted, and leaves them enabled with the reason after a refusal;
+  - a press sends only `{ agentId, appId, buttonId, pressId }`, holds every button pending
+    until it is acknowledged, and enables them again with the reason after a refusal;
   - a retry of the same press reuses its `pressId`;
+  - a settled card shows the pressed button from the row, with nothing in `localStorage`;
   - buttons are disabled without a live socket;
   - a press renders in the transcript as a press.
 - Acceptance: a local webchat conversation in which Claude and Codex each show a card,
@@ -521,13 +611,15 @@ code between them.
 These are not designed here. Each needs its own review.
 
 - Platform renderers through `uiCards` (§10).
+- Cards for a Console attached over AHP, and for other declaring clients (§10).
+- `Button.value`, with the full text shown to the reader before the press.
 - `Image`, after a decision on fetching agent-chosen hosts, and `Chart`.
 - Local state and form inputs (`$state`, `$bindState`, text and select inputs) with a
   `submit` action, in the Console only, since chat cards have no inputs.
 
 ### Before the build PR
 
-A spike against the pinned json-render version settles three questions. Its results are
+A spike against the pinned json-render version settles these questions. Its results are
 recorded here before implementation starts. If the library does not fit, v1 falls back to
 the hand-written renderer from §11, and the spec format does not change.
 
@@ -536,4 +628,6 @@ the hand-written renderer from §11, and the spec format does not change.
   and the workspace should resolve one instance.
 - The `Table` `align` shape, and any other prop where the protocol schemas differ from
   `standardComponentDefinitions` in the pinned `@json-render/chat` version, so the
-  alignment claimed in §3 holds.
+  alignment claimed in §3 holds. `Button` without `value` is one known difference.
+- Whether the legacy webchat send frame tolerates the new `uiSpec` field on a relay one
+  version older, so a newer tab never breaks sending during a relay rollback.
