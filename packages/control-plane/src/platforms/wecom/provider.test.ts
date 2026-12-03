@@ -205,6 +205,21 @@ describe('WeCom installation', () => {
     expect(IntegrationWeComConfig.parse(config)).toEqual({ botId: 'aibot-example', secret: 'secret-placeholder' })
   })
 
+  it('projects the conversation archive only as its sealed address and token pair', async () => {
+    const archive = { serverUrl: 'https://archive.example.test', token: 'archive-token-placeholder' }
+    const config = await createWeComCpProvider().projectIntegrationConfig(
+      {} as IntegrationRecord,
+      { externalAppId: 'aibot-example' } as BotRecord,
+      {} as IntegrationCoreEnvelope,
+      { botToken: 'secret-placeholder', appToken: 'aibot-example', signingSecret: null, archive }
+    )
+    expect(IntegrationWeComConfig.parse(config)).toEqual({
+      botId: 'aibot-example',
+      secret: 'secret-placeholder',
+      archive
+    })
+  })
+
   it('exposes the credential block through the actual create schema', () => {
     const schema = buildCreateIntegrationBody(buildCpPlatformRegistry([createWeComCpProvider()]))
     const agentId = '00000000-0000-4000-8000-000000000001'

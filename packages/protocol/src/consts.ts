@@ -287,6 +287,9 @@ export const BOT_SENDERS_V1_FEATURE = 'bot-senders-v1'
 /** CP accepts `integration/tenant`, the tenant a daemon socket's own traffic named; the daemon sends it only to a CP advertising this. */
 export const INTEGRATION_TENANT_FEATURE = 'integration-tenant-v1'
 
+/** CP records `integration/archive-status`, an archive server's status as a daemon asked it; the daemon sends it only to a CP advertising this. */
+export const INTEGRATION_ARCHIVE_STATUS_FEATURE = 'integration-archive-status-v1'
+
 /**
  * Daemon understands the `session/visibility` gate pushes + register-time
  * snapshot replay (session-visibility.md §5.1). Advertised by the daemon in

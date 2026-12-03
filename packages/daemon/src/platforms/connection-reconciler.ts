@@ -454,7 +454,13 @@ export class ConnectionReconciler {
             this.host.onInbound(msg, this.host.srcIntegrationIds(conn))
           },
           onKicked: (redialAt) => this.armWeComRedial(key, redialAt),
-          onElicitChoice: (a) => this.host.handleElicitCardTap(a)
+          onElicitChoice: (a) => this.host.handleElicitCardTap(a),
+          onArchiveStatus: (report) => {
+            const ids = conn ? this.host.srcIntegrationIds(conn) : []
+            const integrationIds = ids.filter((id) => this.host.integrationConfigById(id)?.origin === 'cp')
+            if (!integrationIds.length) return false
+            return this.host.cpClient()?.emitIntegrationArchiveStatus({ integrationIds, ...report }) ?? false
+          }
         })
         try {
           await conn.start()
@@ -470,7 +476,10 @@ export class ConnectionReconciler {
         } finally {
           this.weComPool.endConnect(key)
         }
-      } else if (!this.host.draining()) await conn.redial()
+      } else if (!this.host.draining()) {
+        conn.setArchive(group.archive)
+        await conn.redial()
+      }
       for (const { integrationId } of group.integrations) this.host.bindWeCom?.(integrationId, conn, conn.botUserId)
     }
   }

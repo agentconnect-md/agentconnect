@@ -47,6 +47,7 @@ import { EMAIL_AGENT_TOOLS } from './email/agent-tools.js'
 import { GOOGLECHAT_ATTACHMENT_TOOL } from './googlechat/attachments.js'
 import { WECHAT_ATTACHMENT_TOOL } from './wechat/attachments.js'
 import { WECOM_ATTACHMENT_TOOL } from './wecom/attachments.js'
+import { weComOffersHistory } from './wecom/module.js'
 import { MATTERMOST_ATTACHMENT_TOOL } from './mattermost/attachments.js'
 import { LINEAR_SESSION_TOOLS } from './linear/agent-tools.js'
 import { QQ_ATTACHMENT_TOOL } from './qq/attachments.js'
@@ -176,6 +177,8 @@ export interface PlatformReadPorts {
   readonly channelMentions?: 'body' | 'gateway'
   /** The agent-facing channel history tool backed by this platform's cursor API. */
   readonly channelHistory?: boolean
+  /** A connection offers channel history only while its integration's configuration says so; core still asks the connection at run time. */
+  readonly historyWhen?: (integration: Integration) => boolean
   /** `getThreadReplies`: the root + replies of one thread can be read on demand. */
   readonly threadHistory?: boolean
   /** `addReaction` / `getReactions`: arbitrary emoji, not just the turn-chrome intent. */
@@ -283,8 +286,17 @@ const READ_PORTS = new Map<string, PlatformReadPorts>([
     }
   ],
   ['wechat', { platform: 'wechat', label: 'WeChat', attachmentReadTool: WECHAT_ATTACHMENT_TOOL }],
-  // A direct chat is addressed by userid; WeCom documents no mention in a bot's proactive message, so no channel mentions.
-  ['wecom', { platform: 'wecom', label: 'WeCom', openDirectMessage: true, attachmentReadTool: WECOM_ATTACHMENT_TOOL }],
+  // A direct chat is addressed by userid; WeCom documents no mention in a bot's proactive message, so no channel mentions. History is the conversation archive's, where configured.
+  [
+    'wecom',
+    {
+      platform: 'wecom',
+      label: 'WeCom',
+      openDirectMessage: true,
+      historyWhen: weComOffersHistory,
+      attachmentReadTool: WECOM_ATTACHMENT_TOOL
+    }
+  ],
   [
     'discord',
     {
@@ -480,6 +492,16 @@ export type PlatformToolPort =
  *  behind: a tool is injected for a session ON a declaring platform, never reached across. */
 export function declaresPort(platform: string, port: PlatformToolPort): boolean {
   return READ_PORTS.get(platform)?.[port] === true
+}
+
+/** Whether a session on `platform` is offered channel history: the platform declares it, or one of the agent's integrations there is configured to offer it. */
+export function offersChannelHistory(platform: string, integrations: readonly Integration[]): boolean {
+  const decl = READ_PORTS.get(platform)
+  if (decl?.channelHistory === true) return true
+  const when = decl?.historyWhen
+  return (
+    when !== undefined && integrations.some((integration) => integration.platform === platform && when(integration))
+  )
 }
 
 /** Every registered platform, in registry order. Building the tool list against this

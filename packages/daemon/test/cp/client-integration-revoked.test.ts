@@ -1,6 +1,11 @@
 // `integration/revoked` and `integration/tenant` go on the wire only to a CP that advertised them, scoped to the reported integration's org.
 import { describe, it, expect } from 'vitest'
-import { INTEGRATION_REVOKED_FEATURE, INTEGRATION_TENANT_FEATURE, buildEnvelope } from '@agentconnect.md/protocol'
+import {
+  INTEGRATION_ARCHIVE_STATUS_FEATURE,
+  INTEGRATION_REVOKED_FEATURE,
+  INTEGRATION_TENANT_FEATURE,
+  buildEnvelope
+} from '@agentconnect.md/protocol'
 import { CpClient, type CpClientDeps } from '../../src/cp/client.js'
 import { FakeTransport } from './fake-transport.js'
 import { FakeClock } from './fake-clock.js'
@@ -105,5 +110,28 @@ describe('CpClient.emitIntegrationTenant', () => {
     const { client, t } = await ready([INTEGRATION_TENANT_FEATURE])
     expect(client.emitIntegrationTenant(TENANT)).toBe(true)
     expect(tenants(t)).toMatchObject([{ orgId: ORG, payload: TENANT }])
+  })
+})
+
+describe('CpClient.emitIntegrationArchiveStatus', () => {
+  const STATUS = {
+    integrationIds: [INTEGRATION],
+    serverUrl: 'https://archive.example.test',
+    checkedAt: '2026-12-02T08:15:30.123Z',
+    result: { ok: false as const, failure: 'unreachable' as const }
+  }
+  const reports = (t: FakeTransport) =>
+    t.sent.map((raw) => JSON.parse(raw)).filter((f) => f.type === 'integration/archive-status')
+
+  it('sends nothing to a CP that does not advertise the frame', async () => {
+    const { client, t } = await ready([])
+    expect(client.emitIntegrationArchiveStatus(STATUS)).toBe(false)
+    expect(reports(t)).toEqual([])
+  })
+
+  it("sends the report in the integration's org", async () => {
+    const { client, t } = await ready([INTEGRATION_ARCHIVE_STATUS_FEATURE])
+    expect(client.emitIntegrationArchiveStatus(STATUS)).toBe(true)
+    expect(reports(t)).toMatchObject([{ orgId: ORG, payload: STATUS }])
   })
 })

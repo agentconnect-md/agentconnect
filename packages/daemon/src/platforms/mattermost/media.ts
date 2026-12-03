@@ -6,6 +6,14 @@ import type { MattermostFileInfo } from '@agentconnect.md/message'
 import type { UploadOutcome } from '../../mcp/ops/context.js'
 import { isSendQueueTimeout } from '../send-queue.js'
 import { abortableSleep, parseRetryAfterMs, type MattermostRateLimiter } from './rate-limit.js'
+import { isBlockedPrivateAddress, isLinkLocalOrUnspecifiedAddress, normalizeLiteralIp } from '../egress-guard.js'
+
+export {
+  isBlockedPrivateAddress,
+  isLinkLocalOrUnspecifiedAddress,
+  linkLocalOrUnspecifiedV4,
+  linkLocalOrUnspecifiedV6
+} from '../egress-guard.js'
 
 export const MATTERMOST_DOWNLOAD_TIMEOUT_MS = 30_000
 export const MATTERMOST_UPLOAD_MAX_FILES = 10
@@ -13,143 +21,6 @@ const MATTERMOST_FILE_ID_RE = /^[A-Za-z0-9_-]{1,64}$/
 const NAME_MAX_CHARS = 200
 const UPLOAD_NAME_MAX_BYTES = 256
 const MAX_DOWNLOAD_RETRIES = 2
-
-function normalizeLiteralIp(ip: string): string {
-  return ip
-    .trim()
-    .toLowerCase()
-    .replace(/^\[|\]$/g, '')
-}
-
-function parseIpv4Tail(part: string): [number, number] | null {
-  const octets = part.split('.')
-  if (octets.length !== 4 || octets.some((o) => !/^\d+$/.test(o))) return null
-  const nums = octets.map(Number)
-  if (nums.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return null
-  const [a, b, c, d] = nums as [number, number, number, number]
-  return [((a << 8) | b) & 0xffff, ((c << 8) | d) & 0xffff]
-}
-
-function expandIpv6Side(raw: string, allowTrailingV4: boolean): number[] | null {
-  if (!raw) return []
-  const parts = raw.split(':')
-  const out: number[] = []
-  for (let i = 0; i < parts.length; i++) {
-    const part = parts[i]!
-    if (!part) return null
-    if (allowTrailingV4 && i === parts.length - 1 && part.includes('.')) {
-      const pair = parseIpv4Tail(part)
-      if (!pair) return null
-      out.push(pair[0], pair[1])
-      continue
-    }
-    if (!/^[0-9a-f]{1,4}$/.test(part)) return null
-    out.push(parseInt(part, 16))
-  }
-  return out
-}
-
-function parseIpv6Hextets(ip: string): number[] | null {
-  const clean = normalizeLiteralIp(ip).split('%')[0]
-  if (!clean) return null
-  const compressed = clean.split('::')
-  if (compressed.length > 2) return null
-  if (compressed.length === 1) {
-    const hextets = expandIpv6Side(compressed[0]!, true)
-    return hextets && hextets.length === 8 ? hextets : null
-  }
-  const left = expandIpv6Side(compressed[0]!, false)
-  const right = expandIpv6Side(compressed[1]!, true)
-  if (!left || !right || left.length + right.length >= 8) return null
-  return [...left, ...new Array<number>(8 - left.length - right.length).fill(0), ...right]
-}
-
-function embeddedV4FromHextets(h: readonly number[]): string | null {
-  const toV4 = (hi: number, lo: number): string => `${(hi >> 8) & 0xff}.${hi & 0xff}.${(lo >> 8) & 0xff}.${lo & 0xff}`
-  const zero0to4 = h[0] === 0 && h[1] === 0 && h[2] === 0 && h[3] === 0 && h[4] === 0
-  if (zero0to4 && h[5] === 0xffff) return toV4(h[6]!, h[7]!) // ::ffff:0:0/96
-  if (h[0] === 0 && h[1] === 0 && h[2] === 0 && h[3] === 0 && h[4] === 0xffff && h[5] === 0) {
-    return toV4(h[6]!, h[7]!) // ::ffff:0:0:0/96
-  }
-  if (zero0to4 && h[5] === 0 && (h[6] !== 0 || (h[7] ?? 0) > 1)) return toV4(h[6]!, h[7]!) // ::/96
-  if (h[0] === 0x0064 && h[1] === 0xff9b && h[2] === 0 && h[3] === 0 && h[4] === 0 && h[5] === 0) {
-    return toV4(h[6]!, h[7]!) // NAT64 64:ff9b::/96
-  }
-  if (h[0] === 0x0064 && h[1] === 0xff9b && h[2] === 0x0001) return toV4(h[6]!, h[7]!) // NAT64 64:ff9b:1::/48
-  return null
-}
-
-/** This-host (`0.0.0.0/8`), link-local (`169.254.0.0/16`), cloud IMDS (`100.100.100.200`, `192.0.0.0/24`), benchmarking, and multicast/reserved IPv4. */
-export function linkLocalOrUnspecifiedV4(ip: string): boolean {
-  const o = ip.split('.').map(Number)
-  if (o.length !== 4 || o.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return false
-  const [a, b, c, d] = o as [number, number, number, number]
-  if (a === 0 || (a === 169 && b === 254)) return true
-  if (a === 100 && b === 100 && c === 100 && d === 200) return true
-  if (a === 192 && b === 0 && c === 0) return true
-  if (a === 198 && (b === 18 || b === 19)) return true
-  if (a >= 224) return true
-  return false
-}
-
-/** Unspecified (`::`), link-local (`fe80::/10`), multicast (`ff00::/8`), AWS IMDS (`fd00:ec2::254`), plus embedded IPv4 equivalents. */
-export function linkLocalOrUnspecifiedV6(ip: string): boolean {
-  const h = parseIpv6Hextets(ip)
-  if (!h) return false
-  if (h.every((x) => x === 0)) return true
-  if ((h[0]! & 0xffc0) === 0xfe80) return true
-  if ((h[0]! & 0xff00) === 0xff00) return true
-  if (
-    h[0] === 0xfd00 &&
-    h[1] === 0x0ec2 &&
-    h[2] === 0 &&
-    h[3] === 0 &&
-    h[4] === 0 &&
-    h[5] === 0 &&
-    h[6] === 0 &&
-    h[7] === 0x0254
-  ) {
-    return true
-  }
-  const v4 = embeddedV4FromHextets(h)
-  return v4 ? linkLocalOrUnspecifiedV4(v4) : false
-}
-
-/**
- * Always-blocked address guard: link-local (`169.254.0.0/16`, `fe80::/10`), cloud IMDS (`100.100.100.200`, `192.0.0.192`,
- * `fd00:ec2::254`), multicast/reserved, and unspecified (`0.0.0.0/8`, `::`), including NAT64 and mapped/translated IPv6 forms.
- */
-export function isLinkLocalOrUnspecifiedAddress(ip: string): boolean {
-  const addr = normalizeLiteralIp(ip)
-  if (isIP(addr) === 4) return linkLocalOrUnspecifiedV4(addr)
-  if (isIP(addr) === 6) return linkLocalOrUnspecifiedV6(addr)
-  return false
-}
-
-function privateV4(ip: string): boolean {
-  if (linkLocalOrUnspecifiedV4(ip)) return true
-  const o = ip.split('.').map(Number)
-  if (o.length !== 4 || o.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return false
-  const [a, b] = o as [number, number, number, number]
-  if (a === 127 || a === 10) return true
-  if (a === 172 && b >= 16 && b <= 31) return true
-  if (a === 192 && b === 168) return true
-  if (a === 100 && b >= 64 && b <= 127) return true
-  return false
-}
-
-/** Full private + loopback + ULA + link-local + IMDS address block (enforced in shared cloud workers). */
-export function isBlockedPrivateAddress(ip: string): boolean {
-  if (isLinkLocalOrUnspecifiedAddress(ip)) return true
-  const addr = normalizeLiteralIp(ip)
-  if (isIP(addr) === 4) return privateV4(addr)
-  const h = parseIpv6Hextets(addr)
-  if (!h) return false
-  if (h.slice(0, 7).every((x) => x === 0) && h[7] === 1) return true // ::1
-  const v4 = embeddedV4FromHextets(h)
-  if (v4) return privateV4(v4)
-  return (h[0]! & 0xfe00) === 0xfc00 // fc00::/7
-}
 
 /** Whether private/loopback Mattermost targets are permitted in this daemon process. */
 export function allowMattermostPrivateNetwork(env: NodeJS.ProcessEnv = process.env): boolean {

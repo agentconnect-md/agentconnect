@@ -49,6 +49,7 @@ import type { SessionVisibilityPushService } from '../orchestrator/visibilityPus
 import type {
   DutyAgentBundle,
   IntegrationRevoked,
+  IntegrationArchiveStatus,
   IntegrationTenant,
   RelayRosterEntry
 } from '@agentconnect.md/protocol'
@@ -102,6 +103,12 @@ export interface SocketBotRevocation {
 export interface SocketBotTenant {
   /** Record the tenant and name it; false ⇒ the report was refused. */
   record(bot: BotRecord, reported: Pick<IntegrationTenant, 'botUserId' | 'tenantId'>): Promise<boolean>
+}
+
+/** Records an archive server's status a daemon reported on one bot it may speak for. */
+export interface ArchiveStatusRecorder {
+  /** False ⇒ the report was not about the bot's current archive address. */
+  record(bot: BotRecord, reported: IntegrationArchiveStatus): Promise<boolean>
 }
 
 /** Config slice the WS edge reads. */
@@ -179,6 +186,8 @@ export interface DaemonWsDeps {
   socketBotRevocation?: SocketBotRevocation
   /** Applies a daemon socket's `integration/tenant`; absent ⇒ the frame is dropped and `register/ok` does not advertise it. */
   socketBotTenant?: SocketBotTenant
+  /** Records `integration/archive-status`; absent ⇒ the frame is dropped and `register/ok` does not advertise it. */
+  archiveStatus?: ArchiveStatusRecorder
   /** §14.10 for a relay-hosted bot: tell relays a member is making a room, and give the one it made to that member; absent ⇒ such a room keeps its defaults. */
   httpBotRooms?: {
     granted(botId: string, integrationId: string, channelId: string): Promise<boolean>

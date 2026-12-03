@@ -124,7 +124,8 @@ import {
   IntegrationRevokedOk,
   IntegrationRoomGrant,
   IntegrationRoomGrantOk,
-  IntegrationTenant
+  IntegrationTenant,
+  IntegrationArchiveStatus
 } from './frames/integration.js'
 import { McpServerUpsert, McpServerRemove } from './frames/mcpserver.js'
 import { MemoryConnectionUpsert, MemoryConnectionRemove, MemoryConnectionFacts } from './frames/memory-connection.js'
@@ -520,6 +521,7 @@ export const FRAME_SCHEMAS = {
   'integration/revoked': IntegrationRevoked,
   'integration/revoked/ok': IntegrationRevokedOk,
   'integration/tenant': IntegrationTenant,
+  'integration/archive-status': IntegrationArchiveStatus,
   'integration/room-grant': IntegrationRoomGrant,
   'integration/room-grant/ok': IntegrationRoomGrantOk,
   // ── MCP provider registry (CP-owned defs pushed to daemons; grant-key-bearing — never log) ──
@@ -984,6 +986,7 @@ export const AnyFrame = z.discriminatedUnion('type', [
   frame('integration/revoked', FRAME_SCHEMAS['integration/revoked']),
   frame('integration/revoked/ok', FRAME_SCHEMAS['integration/revoked/ok']),
   frame('integration/tenant', FRAME_SCHEMAS['integration/tenant']),
+  frame('integration/archive-status', FRAME_SCHEMAS['integration/archive-status']),
   frame('integration/room-grant', FRAME_SCHEMAS['integration/room-grant']),
   frame('integration/room-grant/ok', FRAME_SCHEMAS['integration/room-grant/ok']),
   frame('mcpserver/upsert', FRAME_SCHEMAS['mcpserver/upsert']),

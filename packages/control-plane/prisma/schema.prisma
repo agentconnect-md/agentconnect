@@ -3022,6 +3022,9 @@ model BotSecret {
   // sent to daemons, while the Feishu app secret remains daemon-only.
   verificationToken String?
   encryptKey        String?
+  // A conversation archive's server address and access token, sealed together as one JSON value so the token is
+  // never sent to another host (wecom-conversation-archive.md §3). Daemon-only, like the app secret.
+  archiveCredential String?
 
   bot Bot @relation(fields: [botId], references: [id], onDelete: Cascade)
 

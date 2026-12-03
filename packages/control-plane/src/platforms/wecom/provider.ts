@@ -228,7 +228,15 @@ export function createWeComCpProvider(deps: WeComCpProviderDeps = {}): CpPlatfor
       httpAssignRequires: []
     },
     async projectIntegrationConfig(_integration, bot, _core, secrets): Promise<IntegrationWeComConfig> {
-      return { botId: secrets.appToken ?? bot.externalAppId ?? '', secret: secrets.botToken }
+      // The archive's address and token travel only as the sealed pair, so the token goes to no other host.
+      const archive = secrets.archive
+        ? { serverUrl: secrets.archive.serverUrl, token: secrets.archive.token }
+        : undefined
+      return {
+        botId: secrets.appToken ?? bot.externalAppId ?? '',
+        secret: secrets.botToken,
+        ...(archive ? { archive } : {})
+      }
     }
   }
 }

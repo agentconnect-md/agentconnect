@@ -80,7 +80,8 @@ export async function rewrapAllSecrets(
         appToken: await resealNullable(r.appToken, scope),
         signingSecret: await resealNullable(r.signingSecret, scope),
         verificationToken: await resealNullable(r.verificationToken, scope),
-        encryptKey: await resealNullable(r.encryptKey, scope)
+        encryptKey: await resealNullable(r.encryptKey, scope),
+        archiveCredential: await resealNullable(r.archiveCredential, scope)
       }
       // CAS on the snapshot bytes: a concurrent store.put() (already sealed) wins.
       const res = await prisma.botSecret.updateMany({
@@ -90,7 +91,8 @@ export async function rewrapAllSecrets(
           appToken: r.appToken,
           signingSecret: r.signingSecret,
           verificationToken: r.verificationToken,
-          encryptKey: r.encryptKey
+          encryptKey: r.encryptKey,
+          archiveCredential: r.archiveCredential
         },
         data: sealed
       })
@@ -102,7 +104,8 @@ export async function rewrapAllSecrets(
           (r.appToken === null ? 0 : 1) +
           (r.signingSecret === null ? 0 : 1) +
           (r.verificationToken === null ? 0 : 1) +
-          (r.encryptKey === null ? 0 : 1)
+          (r.encryptKey === null ? 0 : 1) +
+          (r.archiveCredential === null ? 0 : 1)
       }
     }
     done('bot_secret', rows, values, skipped)

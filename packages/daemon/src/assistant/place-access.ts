@@ -1,5 +1,6 @@
 // The read and write rules (assistant-mode.md §5.5): every agent's reach into another conversation is judged by who is asking.
 import { metrics } from '@opentelemetry/api'
+import type { ArchivedConversationScope } from '../platforms/contract.js'
 import { membersAuthoritative, reportsChannelPrivacy, tellsWorkspaceMembers } from '../platforms/read-ports.js'
 
 /** What a conversation is to the rule; `webchat` is the console's own conversation. */
@@ -22,6 +23,8 @@ export interface SourcePlace extends PlaceRef {
   external?: boolean
   /** The agent's sessions there by outward id, newest first: what a cross-platform read is judged by. */
   sessions?: readonly string[]
+  /** An archived conversation (wecom-conversation-archive.md §4): private, and read only as {@link archivedScope} allows. */
+  archived?: boolean
 }
 
 /** One person a turn speaks for: a chat member on one of the agent's bots, or a console user. */
@@ -126,6 +129,14 @@ async function sameBotMayRead(
   return membersAuthoritative(source.platform) && (await lookups.member(bot, source.channel, userId))
 }
 
+/** Which archived conversations a person reaches: none yet, since the owner rule ships later and a member needs the id mapping (wecom-conversation-archive.md §4, §8). */
+export async function archivedScope(
+  _asker: ReadAsker,
+  _lookups: ReadLookups
+): Promise<ArchivedConversationScope | undefined> {
+  return undefined
+}
+
 /** May this person read the source on bot `bot`? On their own bot, or as the chat account they linked in its workspace, as the platform says; else only as the console would show it. */
 export async function askerMayRead(
   asker: ReadAsker,
@@ -133,6 +144,8 @@ export async function askerMayRead(
   bot: string | undefined,
   lookups: ReadLookups
 ): Promise<boolean> {
+  // No membership listing or session vouches for an archived conversation, so only the archive's own rule opens one.
+  if (source.archived) return (await archivedScope(asker, lookups)) === 'all'
   if (asker.kind === 'member' && bot !== undefined && asker.platform === source.platform && asker.integrationId === bot)
     return await sameBotMayRead(asker.userId, source, bot, lookups)
   // A webchat source stays its owner's, so only a platform conversation asks for the person's linked account.
@@ -203,7 +216,8 @@ const SOURCE_WORDS: Record<PlaceKind, string> = {
 
 /** What a read of a private source tells the model alongside it; a hint, never a gate. */
 export function privateSourceNote(source: SourcePlace): string {
-  const what = `${SOURCE_WORDS[source.kind ?? 'channel']} "${source.name ?? source.channel}"`
+  const words = source.archived ? 'the archived conversation' : SOURCE_WORDS[source.kind ?? 'channel']
+  const what = `${words} "${source.name ?? source.channel}"`
   return (
     `This comes from ${what}, a private conversation. When you use it, say so in one short clause, so the ` +
     'person can judge whether it belongs here.'

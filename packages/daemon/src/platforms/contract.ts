@@ -104,6 +104,26 @@ export interface PlatformChannelRef {
   /** The conversation's short platform handle and the page it opens there (a Linear team). */
   key?: string
   url?: string
+  /** An archived conversation (wecom-conversation-archive.md §4): readable, never a send target. */
+  readOnly?: boolean
+  /** A 1:1 conversation rather than a group, where the listing says. */
+  direct?: boolean
+  /** Who took part, where the listing names them; `outside` is someone outside the organization. */
+  participants?: { id: string; isBot?: boolean; outside?: boolean }[]
+  /** When it last had a message (ISO 8601), where the listing says. */
+  lastActivityAt?: string
+}
+
+/** Which archived conversations a listing may include: all of them, or only those one person took part in. */
+export type ArchivedConversationScope = 'all' | { participant: string }
+
+/** What a `listChannels` call may ask beyond the bot's own conversations. */
+export interface PlatformChannelListOptions {
+  signal?: AbortSignal
+  /** Include archived conversations, only where the read rule granted this scope. */
+  archived?: ArchivedConversationScope
+  /** Keep archived conversations to those with a message at or after this time (ISO 8601 or epoch milliseconds). */
+  activeSince?: string
 }
 
 /** A conversation member — enough to resolve a mention and drop bots. */
@@ -166,6 +186,10 @@ export interface PlatformChannelHistoryMessage {
   replyCount?: number
   /** The message's own link, only where the platform can form one; never guessed. */
   link?: string
+  /** What a message without text was (an image, a file), where the read returns no content for it. */
+  kind?: string
+  /** The sender is outside the organization, where the read says. */
+  outside?: boolean
 }
 
 export interface PlatformChannelHistoryOptions {
@@ -385,7 +409,7 @@ export interface PlatformConnection {
   // ── 3. read / query port (the MessageGateway surface) ──
   getChannelInfo(channel: string): Promise<PlatformChannelInfo>
   listMembers(channel: string): Promise<PlatformMemberRef[]>
-  listChannels(): Promise<PlatformChannelRef[]>
+  listChannels(options?: PlatformChannelListOptions): Promise<PlatformChannelRef[]>
   getUserProfile(user: string): Promise<PlatformUserProfile>
   /** Fetch an attachment with the connection's own credential, bounded by
    *  `maxBytes`. `null` = unavailable/oversized, never a throw. */
@@ -394,6 +418,8 @@ export interface PlatformConnection {
   // ── optional facets: what core PROBES for today ──
   /** Fetch one provider-paginated page of channel messages. */
   getChannelHistory?(channel: string, options?: PlatformChannelHistoryOptions): Promise<PlatformChannelHistoryPage>
+  /** Whether `channel` names an archived conversation, from the id alone: readable as a private one, never posted to. */
+  isArchivedConversation?(channel: string): boolean
   /** Provider thread history — backs mid-thread context recovery; absent ⇒ observed-only transcript rows. */
   getThreadReplies?(
     channel: string,

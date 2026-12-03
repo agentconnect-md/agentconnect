@@ -8,6 +8,7 @@ import {
   allPortPlatforms,
   allSessionToolDescriptors,
   declaresPort,
+  offersChannelHistory,
   attachmentReadToolsFor,
   sessionToolsFor,
   type PlatformToolPort
@@ -201,7 +202,11 @@ function buildShareFileTool(): ToolDescriptor {
   }
 }
 
-function buildReadTools(platforms: string[], currentPlatform?: string): ToolDescriptor[] {
+function buildReadTools(
+  platforms: string[],
+  currentPlatform?: string,
+  integrations: readonly Integration[] = []
+): ToolDescriptor[] {
   const platform = {
     type: 'string',
     enum: platforms,
@@ -229,7 +234,11 @@ function buildReadTools(platforms: string[], currentPlatform?: string): ToolDesc
   // gets the tool, any other session does not — cross-platform reach of a platform-shaped
   // capability was never asked for, and it cost every other session the descriptors.
   const sessionPlatform = currentPlatform ?? (platforms.length === 1 ? platforms[0] : undefined)
-  const offered = (port: PlatformToolPort) => sessionPlatform !== undefined && declaresPort(sessionPlatform, port)
+  const offered = (port: PlatformToolPort) =>
+    sessionPlatform !== undefined &&
+    (port === 'channelHistory'
+      ? offersChannelHistory(sessionPlatform, integrations)
+      : declaresPort(sessionPlatform, port))
   return [
     {
       name: 'getCurrentChannel',
@@ -253,8 +262,19 @@ function buildReadTools(platforms: string[], currentPlatform?: string): ToolDesc
         'several bots and none of them owns this conversation — one a human is asked to choose; with no answer the ' +
         'fallback is suppressed and the result carries a `note`. A result scoped to one bot names it back as ' +
         '`integrationId`: pass that id to sendMessage/listChannelMembers/getUserProfile, or the ids it returned may ' +
-        'not be reachable by the bot those calls pick.',
-      inputSchema: obj({ platform, integrationId })
+        'not be reachable by the bot those calls pick. Where a conversation archive is configured, the archived ' +
+        'conversations the person asking may read follow, each `readOnly` with its `participants` and ' +
+        '`lastActivityAt`: read one with getChannelHistory, never post to it.',
+      inputSchema: obj({
+        platform,
+        integrationId,
+        activeSince: {
+          type: 'string',
+          description:
+            'Optional. Keep archived conversations to those with a message at or after this time (ISO 8601 or epoch ' +
+            'milliseconds), for a run that looks only at what is new.'
+        }
+      })
     },
     ...(offered('channelHistory')
       ? [
@@ -1097,7 +1117,7 @@ export function toolsForIntegrations(
   add([buildSendMessageTool(platforms, reach), GET_TOOL_GUIDE_TOOL])
   // Platform read helpers only make sense once the agent has at least one integration.
   if (platforms.length > 0) {
-    add(buildReadTools(platforms, options.currentPlatform))
+    add(buildReadTools(platforms, options.currentPlatform, integrations))
     // The current-conversation file share (docs/designs/agent-authored-attachments.md §3):
     // platform-gated like the read tools; sessions without a file-hosting gateway get a
     // clean refusal at call time (port probe / coordinate gates).

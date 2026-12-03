@@ -434,7 +434,8 @@ import { dingTalkCredentialRoutes } from './platforms/dingtalk/routes.js'
 import { createMsTeamsCpProvider } from './platforms/msteams/provider.js'
 import { createWeChatCpProvider } from './platforms/wechat/provider.js'
 import { createWeComCpProvider } from './platforms/wecom/provider.js'
-import { weComCredentialRoutes } from './platforms/wecom/routes.js'
+import { weComArchiveRoutes, weComCredentialRoutes } from './platforms/wecom/routes.js'
+import { createArchiveStatusRecorder } from './orchestrator/archiveStatus.js'
 import { createMattermostCpProvider, deriveMattermostActionSecret } from './platforms/mattermost/provider.js'
 import { mattermostCredentialRoutes } from './platforms/mattermost/routes.js'
 import { createEmailCpProvider } from './platforms/email/provider.js'
@@ -3747,7 +3748,7 @@ export function buildContainer(
       reapIntervalMs: config.SLACK_INSTALL_REAP_INTERVAL_SEC * 1000
     }),
     createWeComCpProvider({
-      installRoutes: [weComCredentialRoutes(httpDeps)],
+      installRoutes: [weComCredentialRoutes(httpDeps), weComArchiveRoutes(httpDeps)],
       isInstalled: async (botId) =>
         (await repos.bot.getByExternalIdentity(WECOM_PLATFORM, botId, TENANTLESS_SENTINEL)) !== null
     }),
@@ -3915,6 +3916,7 @@ export function buildContainer(
       platforms,
       log: http.log
     }),
+    archiveStatus: createArchiveStatusRecorder({ bots: repos.bot, secrets: repos.botSecret }),
     githubInstallation: repos.githubInstallation,
     gitlabProjectBinding: repos.gitlabProjectBinding,
     ...(gitlabAppCfg ? { gitlabBaseUrl: gitlabAppCfg.baseUrl } : {}),

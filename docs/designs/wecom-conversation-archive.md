@@ -1,6 +1,6 @@
 # WeCom conversation archive
 
-> **Status:** Proposed (2026-12-02)
+> **Status:** In progress; step 1 of §8 is built (2026-12-02)
 >
 > **Scope:** daemon (WeCom module), control plane, web console
 >
@@ -221,9 +221,16 @@ Media, and the member id mapping of §4.
 
 ## 8. Build order
 
-1. The contract client and the two read ports in the WeCom module, against a
+1. **Built.** The contract client and the two read ports in the WeCom module, against a
    fake server in tests; the integration's two fields with their guard and
-   binding, and the status in its health.
+   binding, and the status in its health. An archived conversation's id is
+   `archive:` and the server's key. The token is sealed together with its
+   address, and the owner saves both through `PUT /bots/:id/wecom/archive`;
+   `GET` on the same path returns the address, whether a token is stored and
+   the last status. The daemon asks for the status when the fields arrive and
+   then every ten minutes, and reports it to the Control Plane, which keeps
+   the last report for the current address. No one may read an archived
+   conversation yet: the read rule refuses every asker until step 2.
 2. The owner read rule and the amended convention sentence (§4). It ships
    after the schedule audience of
    [session-visibility.md](session-visibility.md) §4.6 is built, so that from

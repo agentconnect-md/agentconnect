@@ -6,6 +6,8 @@ import {
   IntegrationRevoked,
   IntegrationRevokedOk,
   IntegrationTenant,
+  IntegrationArchiveStatus,
+  IntegrationWeComConfig,
   mergePlaceExternalReason
 } from './integration.js'
 import { buildEnvelope, decodeEnvelope, encode } from '../codec.js'
@@ -231,6 +233,44 @@ describe('IntegrationTenant', () => {
     expect(decoded.ok && decoded.frame).toMatchObject({ type: 'integration/tenant', orgId: 'org-a', payload: report })
     expect(IntegrationTenant.safeParse({ ...report, integrationIds: [] }).success).toBe(false)
     expect(IntegrationTenant.safeParse({ ...report, tenantId: '' }).success).toBe(false)
+  })
+})
+
+// A WeCom bot's conversation archive: both fields or neither, and the status a daemon reports for its address.
+describe('the WeCom conversation archive on the wire', () => {
+  const report = {
+    integrationIds: ['0f0e0d0c-0b0a-4908-8706-050403020100'],
+    serverUrl: 'https://archive.example.test',
+    checkedAt: '2026-12-02T08:15:30.123Z',
+    result: {
+      ok: true,
+      status: { state: 'pulling', lastPulledAt: null, egressAddresses: ['203.0.113.7'] }
+    }
+  }
+
+  it('carries the archive beside the bot credentials, and an older config without it still parses', () => {
+    const base = { botId: 'aibot-example', secret: 'secret-placeholder' }
+    expect(IntegrationWeComConfig.parse(base)).toEqual(base)
+    const archive = { serverUrl: 'https://archive.example.test', token: 'archive-token-placeholder' }
+    expect(IntegrationWeComConfig.parse({ ...base, archive }).archive).toEqual(archive)
+    expect(
+      IntegrationWeComConfig.safeParse({ ...base, archive: { ...archive, serverUrl: 'ftp://x.example.test' } }).success
+    ).toBe(false)
+    expect(IntegrationWeComConfig.safeParse({ ...base, archive: { serverUrl: archive.serverUrl } }).success).toBe(false)
+  })
+
+  it('round-trips a status report and keeps its codes bounded', () => {
+    const decoded = decodeEnvelope(encode(buildEnvelope('integration/archive-status', report, { orgId: 'org-a' })))
+    expect(decoded.ok && decoded.frame).toMatchObject({ type: 'integration/archive-status', payload: report })
+    const failed = { ...report, result: { ok: false, failure: 'unauthorized' } }
+    expect(IntegrationArchiveStatus.safeParse(failed).success).toBe(true)
+    expect(
+      IntegrationArchiveStatus.safeParse({ ...report, result: { ok: false, failure: 'server said no' } }).success
+    ).toBe(false)
+    const freeText = { ...report.result.status, state: 'failing', errorCode: 'The SDK said: denied' }
+    expect(IntegrationArchiveStatus.safeParse({ ...report, result: { ok: true, status: freeText } }).success).toBe(
+      false
+    )
   })
 })
 

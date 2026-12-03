@@ -160,7 +160,7 @@ import { dingTalkCredentialRoutes } from '../../src/platforms/dingtalk/routes.js
 import { createMsTeamsCpProvider } from '../../src/platforms/msteams/provider.js'
 import { createWeChatCpProvider } from '../../src/platforms/wechat/provider.js'
 import { createWeComCpProvider, type WeComDial } from '../../src/platforms/wecom/provider.js'
-import { weComCredentialRoutes } from '../../src/platforms/wecom/routes.js'
+import { weComArchiveRoutes, weComCredentialRoutes } from '../../src/platforms/wecom/routes.js'
 import { createEmailCpProvider } from '../../src/platforms/email/provider.js'
 import { emailSettingsRoutes } from '../../src/platforms/email/settings-routes.js'
 import { emailAddressRoutes } from '../../src/platforms/email/routes.js'
@@ -1120,7 +1120,7 @@ export function buildHttpApp(
     }),
     createWeComCpProvider({
       dial: weComDial,
-      installRoutes: [weComCredentialRoutes(deps)],
+      installRoutes: [weComCredentialRoutes(deps), weComArchiveRoutes(deps)],
       isInstalled: async (botId) =>
         (await deps.repos.bot.getByExternalIdentity('wecom', botId, TENANTLESS_SENTINEL)) !== null
     }),

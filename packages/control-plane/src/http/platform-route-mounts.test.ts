@@ -52,7 +52,7 @@ import { createWeChatCpProvider } from '../platforms/wechat/provider.js'
 import { weChatLoginRoutes } from '../platforms/wechat/routes.js'
 import type { WeChatLoginService } from '../platforms/wechat/login.js'
 import { createWeComCpProvider } from '../platforms/wecom/provider.js'
-import { weComCredentialRoutes } from '../platforms/wecom/routes.js'
+import { weComArchiveRoutes, weComCredentialRoutes } from '../platforms/wecom/routes.js'
 import { createEmailCpProvider } from '../platforms/email/provider.js'
 import { emailAddressRoutes } from '../platforms/email/routes.js'
 import { createMattermostCpProvider } from '../platforms/mattermost/provider.js'
@@ -109,6 +109,11 @@ const EXPECTED_MOUNTS: Record<CpRouteScope, Record<string, string[]>> = {
     dingTalkCredentialRoutesPlugin: ['PUT /bots/:id/dingtalk/credentials'],
     weChatLoginRoutesPlugin: ['POST /integrations/wechat/login', 'GET /integrations/wechat/login/:id'],
     weComCredentialRoutesPlugin: ['PUT /bots/:id/wecom/credentials'],
+    weComArchiveRoutesPlugin: [
+      'GET /bots/:id/wecom/archive',
+      'PUT /bots/:id/wecom/archive',
+      'DELETE /bots/:id/wecom/archive'
+    ],
     mattermostCredentialRoutesPlugin: [
       'GET /integrations/:id/mattermost/reply-settings',
       'PUT /integrations/:id/mattermost/reply-settings',
@@ -225,7 +230,7 @@ function productionPlatforms(deps: HttpDeps): CpPlatformRegistry {
     createDingTalkCpProvider({ installRoutes: [dingTalkCredentialRoutes(deps)] }),
     createMsTeamsCpProvider({ installRoutes: [msTeamsRoutes(deps)] }),
     createWeChatCpProvider({ routes: [weChatLoginRoutes(deps, {} as WeChatLoginService)] }),
-    createWeComCpProvider({ installRoutes: [weComCredentialRoutes(deps)] }),
+    createWeComCpProvider({ installRoutes: [weComCredentialRoutes(deps), weComArchiveRoutes(deps)] }),
     createEmailCpProvider({ installRoutes: [emailAddressRoutes({ addresses: { taken: async () => false } })] }),
     createMattermostCpProvider({ installRoutes: [mattermostCredentialRoutes(deps)] })
   ])
@@ -268,6 +273,8 @@ const INTERACTIVE_ONLY_MOUNTS = new Set([
   'POST /integrations/wechat/login',
   'GET /integrations/wechat/login/:id',
   'PUT /bots/:id/wecom/credentials',
+  'PUT /bots/:id/wecom/archive',
+  'DELETE /bots/:id/wecom/archive',
   'PUT /bots/:id/mattermost/credentials'
 ])
 

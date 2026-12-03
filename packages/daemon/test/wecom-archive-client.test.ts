@@ -1,0 +1,388 @@
+// The conversation archive's contract client and the WeCom connection's read ports, against a fake archive server (wecom-conversation-archive.md §5).
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
+import type { AddressInfo } from 'node:net'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import {
+  ARCHIVE_LIST_MAX_PAGES,
+  ArchiveError,
+  WeComArchiveClient,
+  archiveCheckFailure,
+  checkArchiveServerUrl
+} from '../src/platforms/wecom/archive.js'
+import { EGRESS_BLOCKED_CODE, makePinnedLookup, type EgressPolicy } from '../src/platforms/egress-guard.js'
+import {
+  WeComConnection,
+  consolidateWeCom,
+  weComSendTarget,
+  type WeComArchiveStatusReport
+} from '../src/platforms/wecom/connection.js'
+import { offersReadPort } from '../src/platforms/read-ports.js'
+import type { LoadedAgent } from '../src/agents/load-agents.js'
+import { FakeWeComServer, quietLog } from './fakes/wecom-server.js'
+
+const TOKEN = 'archive-token-placeholder'
+
+interface Seen {
+  path: string
+  query: URLSearchParams
+  auth: string | undefined
+}
+
+/** A fake archive server: routes answer by path, and every request is recorded. */
+class FakeArchiveServer {
+  readonly seen: Seen[] = []
+  routes = new Map<
+    string,
+    (q: URLSearchParams) => { status?: number; body?: unknown; raw?: string; headers?: Record<string, string> }
+  >()
+  private server!: Server
+  url = ''
+
+  async start(): Promise<void> {
+    this.server = createServer((req: IncomingMessage, res: ServerResponse) => {
+      const url = new URL(req.url ?? '/', 'http://archive.invalid')
+      this.seen.push({ path: url.pathname, query: url.searchParams, auth: req.headers.authorization })
+      if (req.headers.authorization !== `Bearer ${TOKEN}`) {
+        res.writeHead(401, { 'content-type': 'application/json' })
+        res.end(JSON.stringify({ error: { code: 'unauthorized', message: 'no' } }))
+        return
+      }
+      const route = this.routes.get(url.pathname)
+      if (!route) {
+        res.writeHead(404, { 'content-type': 'application/json' })
+        res.end(JSON.stringify({ error: { code: 'not_found', message: 'unknown conversation' } }))
+        return
+      }
+      const answer = route(url.searchParams)
+      res.writeHead(answer.status ?? 200, { 'content-type': 'application/json', ...answer.headers })
+      res.end(answer.raw ?? JSON.stringify(answer.body))
+    })
+    await new Promise<void>((resolve) => this.server.listen(0, '127.0.0.1', resolve))
+    this.url = `http://127.0.0.1:${(this.server.address() as AddressInfo).port}/`
+  }
+
+  async stop(): Promise<void> {
+    await new Promise<void>((resolve) => this.server.close(() => resolve()))
+  }
+}
+
+const OPEN: EgressPolicy = { allowPrivate: true, allowedHosts: new Set() }
+const POOL: EgressPolicy = { allowPrivate: false, allowedHosts: new Set() }
+
+const conversation = (key: string, kind = 'group') => ({
+  key,
+  kind,
+  participants: [
+    { id: 'member-a', kind: 'member' },
+    { id: 'contact-b', kind: 'contact' },
+    { id: 'bot-c', kind: 'bot' }
+  ],
+  lastActivityAt: '2026-12-02T08:15:30.123+08:00'
+})
+
+let fake: FakeArchiveServer
+beforeEach(async () => {
+  fake = new FakeArchiveServer()
+  await fake.start()
+})
+afterEach(async () => {
+  await fake.stop()
+})
+
+const client = (token = TOKEN) => new WeComArchiveClient({ serverUrl: fake.url, token }, { policy: () => OPEN })
+
+describe('the archive contract client', () => {
+  it('asks /v1/status with the bearer token and keeps only bounded fields', async () => {
+    fake.routes.set('/v1/status', () => ({
+      body: {
+        state: 'failing',
+        lastPulledAt: '2026-12-02T08:15:30.123Z',
+        errorCode: 'ip_not_allowed',
+        gap: { from: '2026-11-20T00:00:00.000Z', to: '2026-11-27T00:00:00.000Z' },
+        egressAddresses: ['203.0.113.7', 42, 'x'.repeat(65)],
+        extra: 'ignored'
+      }
+    }))
+    await expect(client().status()).resolves.toEqual({
+      state: 'failing',
+      lastPulledAt: '2026-12-02T08:15:30.123Z',
+      errorCode: 'ip_not_allowed',
+      gap: { from: '2026-11-20T00:00:00.000Z', to: '2026-11-27T00:00:00.000Z' },
+      egressAddresses: ['203.0.113.7']
+    })
+    expect(fake.seen[0]).toMatchObject({ path: '/v1/status', auth: `Bearer ${TOKEN}` })
+  })
+
+  it('drops an error code while pulling and one outside the bounded form', async () => {
+    fake.routes.set('/v1/status', () => ({
+      body: { state: 'pulling', lastPulledAt: null, errorCode: 'Free text, from the server!', egressAddresses: [] }
+    }))
+    await expect(client().status()).resolves.toEqual({ state: 'pulling', lastPulledAt: null, egressAddresses: [] })
+  })
+
+  it('reports a refused token, a redirect, a non-contract body and a server failure as closed codes', async () => {
+    await expect(client('wrong-token').status()).rejects.toMatchObject({ code: 'unauthorized' })
+    fake.routes.set('/v1/status', () => ({ status: 302, headers: { location: 'http://elsewhere.example.test/' } }))
+    await expect(client().status()).rejects.toMatchObject({ code: 'invalid_response' })
+    fake.routes.set('/v1/status', () => ({ raw: '<html>not json</html>' }))
+    await expect(client().status()).rejects.toMatchObject({ code: 'invalid_response' })
+    fake.routes.set('/v1/status', () => ({ body: { state: 'sleeping', lastPulledAt: null, egressAddresses: [] } }))
+    await expect(client().status()).rejects.toMatchObject({ code: 'invalid_response' })
+    fake.routes.set('/v1/status', () => ({
+      status: 500,
+      body: { error: { code: 'internal', message: 'secret detail' } }
+    }))
+    const failure = await client()
+      .status()
+      .catch((e: unknown) => e)
+    expect(failure).toBeInstanceOf(ArchiveError)
+    // The server's own text never reaches the agent or a log.
+    expect((failure as Error).message).not.toContain('secret detail')
+    expect(archiveCheckFailure(failure)).toBe('unreachable')
+  })
+
+  it('refuses a response past its size bound instead of holding it', async () => {
+    fake.routes.set('/v1/status', () => ({ raw: `"${'x'.repeat(5 * 1024 * 1024)}"` }))
+    await expect(client().status()).rejects.toMatchObject({ code: 'invalid_response' })
+  })
+
+  it('reports a server that does not answer as unreachable', async () => {
+    await fake.stop()
+    await expect(client().status()).rejects.toMatchObject({ code: 'unreachable' })
+    await fake.start()
+  })
+
+  it('lists archived conversations across pages as read-only refs with their participants', async () => {
+    fake.routes.set('/v1/conversations', (q) =>
+      q.get('cursor') === 'page-2'
+        ? { body: { conversations: [conversation('key/2', 'direct')] } }
+        : { body: { conversations: [conversation('key 1')], nextCursor: 'page-2' } }
+    )
+    const refs = await client().conversations({ participant: 'member-a' }, '2026-12-01T00:00:00Z')
+    expect(refs).toEqual([
+      {
+        id: 'archive:key 1',
+        isPrivate: true,
+        readOnly: true,
+        direct: false,
+        participants: [{ id: 'member-a' }, { id: 'contact-b', outside: true }, { id: 'bot-c', isBot: true }],
+        lastActivityAt: '2026-12-02T00:15:30.123Z'
+      },
+      expect.objectContaining({ id: 'archive:key/2', direct: true })
+    ])
+    expect(
+      fake.seen.map((s) => [s.query.get('activeSince'), s.query.get('participant'), s.query.get('cursor')])
+    ).toEqual([
+      ['2026-12-01T00:00:00Z', 'member-a', null],
+      ['2026-12-01T00:00:00Z', 'member-a', 'page-2']
+    ])
+  })
+
+  it('asks no participant filter for the whole archive, and stops after a bounded number of pages', async () => {
+    let page = 0
+    fake.routes.set('/v1/conversations', () => ({
+      body: { conversations: [conversation(`k${page}`)], nextCursor: `c${++page}` }
+    }))
+    const refs = await client().conversations('all')
+    expect(refs).toHaveLength(ARCHIVE_LIST_MAX_PAGES)
+    expect(fake.seen.every((s) => !s.query.has('participant'))).toBe(true)
+  })
+
+  it('reads one conversation newest first: text, else the message kind, and who is outside', async () => {
+    fake.routes.set('/v1/conversations/key%2F1%3Fx/messages', () => ({
+      body: {
+        messages: [
+          {
+            id: 'm2',
+            sentAt: '2026-12-02T08:15:31.000Z',
+            sender: { id: 'contact-b', kind: 'contact' },
+            kind: 'image',
+            text: null
+          },
+          {
+            id: 'm1',
+            sentAt: '2026-12-02T08:15:30.000Z',
+            sender: { id: 'member-a', kind: 'member' },
+            kind: 'text',
+            text: 'hello'
+          }
+        ],
+        nextCursor: 'older'
+      }
+    }))
+    const page = await client().messages('archive:key/1?x', {
+      limit: 500,
+      oldest: '1764662400000',
+      latest: '2026-12-02T09:00:00Z'
+    })
+    expect(page).toEqual({
+      messages: [
+        {
+          sender: 'contact-b',
+          ts: String(Date.parse('2026-12-02T08:15:31.000Z')),
+          text: '',
+          isBot: false,
+          kind: 'image',
+          outside: true
+        },
+        { sender: 'member-a', ts: String(Date.parse('2026-12-02T08:15:30.000Z')), text: 'hello', isBot: false }
+      ],
+      hasMore: true,
+      nextCursor: 'older'
+    })
+    expect(fake.seen[0]!.query.get('limit')).toBe('200')
+    expect(fake.seen[0]!.query.get('oldest')).toBe('1764662400000')
+  })
+
+  it('refuses a malformed time bound before asking, and an unknown conversation as not found', async () => {
+    await expect(client().messages('archive:k', { oldest: 'yesterday' })).rejects.toMatchObject({ code: 'bad_request' })
+    expect(fake.seen).toHaveLength(0)
+    await expect(client().messages('archive:missing')).rejects.toMatchObject({ code: 'not_found' })
+  })
+})
+
+describe('the archive server address where it is dialed', () => {
+  it('normalizes the address and refuses credentials, query strings and link-local or metadata literals', () => {
+    expect(checkArchiveServerUrl('https://archive.example.test/base//', OPEN)).toBe('https://archive.example.test/base')
+    expect(checkArchiveServerUrl('ftp://archive.example.test', OPEN)).toBeUndefined()
+    expect(checkArchiveServerUrl('https://user:pw@archive.example.test', OPEN)).toBeUndefined()
+    expect(checkArchiveServerUrl('https://archive.example.test/?a=1', OPEN)).toBeUndefined()
+    expect(checkArchiveServerUrl('http://169.254.169.254/', OPEN)).toBeUndefined()
+    expect(checkArchiveServerUrl('http://[fe80::1]/', OPEN)).toBeUndefined()
+  })
+
+  it('allows a private literal only where the deployment does, or lists the host', () => {
+    expect(checkArchiveServerUrl('http://10.0.0.5:8080', OPEN)).toBe('http://10.0.0.5:8080')
+    expect(checkArchiveServerUrl('http://10.0.0.5:8080', POOL)).toBeUndefined()
+    expect(checkArchiveServerUrl('http://10.0.0.5:8080', { ...POOL, allowedHosts: new Set(['10.0.0.5']) })).toBe(
+      'http://10.0.0.5:8080'
+    )
+  })
+
+  it('never dials an address the guard refused', async () => {
+    const refused = new WeComArchiveClient({ serverUrl: fake.url, token: TOKEN }, { policy: () => POOL })
+    await expect(refused.status()).rejects.toMatchObject({ code: 'address_refused' })
+    expect(fake.seen).toHaveLength(0)
+  })
+
+  it('pins DNS: a name resolving to metadata is refused always, to a private address unless allowed', async () => {
+    const resolveTo = (address: string) =>
+      ((_host: string, _opts: unknown, cb: (e: null, a: { address: string; family: number }[]) => void) =>
+        cb(null, [{ address, family: 4 }])) as never
+    const lookup = (policy: EgressPolicy, address: string) =>
+      new Promise<unknown>((resolve) =>
+        makePinnedLookup(() => policy, resolveTo(address))('archive.example.test', {}, (err) => resolve(err))
+      )
+    expect(await lookup(OPEN, '169.254.169.254')).toMatchObject({ code: EGRESS_BLOCKED_CODE })
+    expect(await lookup(POOL, '10.1.2.3')).toMatchObject({ code: EGRESS_BLOCKED_CODE })
+    expect(await lookup(OPEN, '10.1.2.3')).toBeNull()
+    expect(await lookup({ ...POOL, allowedHosts: new Set(['archive.example.test']) }, '10.1.2.3')).toBeNull()
+    expect(await lookup(POOL, '203.0.113.9')).toBeNull()
+  })
+})
+
+describe('the WeCom connection with an archive', () => {
+  const connections: WeComConnection[] = []
+  afterEach(async () => {
+    for (const conn of connections.splice(0)) await conn.stop()
+  })
+
+  function connect(archive?: { serverUrl: string; token: string }) {
+    const reports: WeComArchiveStatusReport[] = []
+    const conn = new WeComConnection(
+      {
+        botId: 'aibot-example',
+        secret: 'secret-placeholder',
+        integrations: [{ agentId: 'agent', integrationId: 'int-wecom' }],
+        ...(archive ? { archive } : {})
+      },
+      {
+        onMessage: () => undefined,
+        log: quietLog,
+        createSocket: new FakeWeComServer().createSocket,
+        archiveClient: { policy: () => OPEN },
+        onArchiveStatus: (report) => (reports.push(report), true)
+      }
+    )
+    connections.push(conn)
+    return { conn, reports }
+  }
+
+  beforeEach(() => {
+    fake.routes.set('/v1/status', () => ({
+      body: { state: 'pulling', lastPulledAt: null, egressAddresses: ['203.0.113.7'] }
+    }))
+  })
+
+  it('offers history only while both fields are set, and asks the status when they arrive', async () => {
+    const { conn, reports } = connect()
+    expect(offersReadPort(conn, 'getChannelHistory')).toBe(false)
+    conn.setArchive({ serverUrl: fake.url, token: TOKEN })
+    expect(offersReadPort(conn, 'getChannelHistory')).toBe(true)
+    await vi.waitFor(() => expect(reports).toHaveLength(1))
+    expect(reports[0]).toMatchObject({
+      serverUrl: fake.url.replace(/\/$/, ''),
+      result: { ok: true, status: { state: 'pulling', egressAddresses: ['203.0.113.7'] } }
+    })
+    conn.setArchive(undefined)
+    expect(offersReadPort(conn, 'getChannelHistory')).toBe(false)
+  })
+
+  it('reports a status it could not get as a closed failure', async () => {
+    const { reports } = connect({ serverUrl: fake.url, token: 'wrong-token' })
+    await vi.waitFor(() => expect(reports).toHaveLength(1))
+    expect(reports[0]!.result).toEqual({ ok: false, failure: 'unauthorized' })
+  })
+
+  it('lists archived conversations only when a scope is granted, and describes them as private', async () => {
+    fake.routes.set('/v1/conversations', () => ({ body: { conversations: [conversation('k1', 'direct')] } }))
+    const { conn } = connect({ serverUrl: fake.url, token: TOKEN })
+    expect(await conn.listChannels()).toEqual([])
+    expect(fake.seen.some((s) => s.path === '/v1/conversations')).toBe(false)
+    expect(await conn.listChannels({ archived: 'all' })).toEqual([
+      expect.objectContaining({ id: 'archive:k1', readOnly: true })
+    ])
+    expect(conn.isArchivedConversation('archive:k1')).toBe(true)
+    expect(conn.isArchivedConversation('chat-example-group')).toBe(false)
+    expect(await conn.getChannelInfo('archive:k1')).toEqual({
+      id: 'archive:k1',
+      isIm: true,
+      isMpim: false,
+      isPrivate: true
+    })
+  })
+
+  it('reads history of archived conversations only', async () => {
+    const { conn } = connect({ serverUrl: fake.url, token: TOKEN })
+    await expect(conn.getChannelHistory!('chat-example-group')).rejects.toThrow('archived conversations only')
+  })
+
+  it('never sends to an archived conversation', async () => {
+    const { conn } = connect({ serverUrl: fake.url, token: TOKEN })
+    await expect(conn.postMessage('archive:k1', 'hello')).rejects.toThrow('read-only')
+    await expect(
+      conn.uploadFile('archive:k1', { bytes: Buffer.from('hello world'), name: 'a.txt', mimeType: 'text/plain' })
+    ).resolves.toMatchObject({ ok: false, reason: 'not_found' })
+    expect(() => weComSendTarget('archive:k1')).toThrow('read-only')
+  })
+
+  it('keeps the archive out of the connection key, so setting it never redials the bot', () => {
+    const agent = (archive?: { serverUrl: string; token: string }) =>
+      ({
+        id: 'agent',
+        integrations: [
+          {
+            id: 'int-wecom',
+            platform: 'wecom',
+            config: { botId: 'aibot-example', secret: 'secret-placeholder', ...(archive ? { archive } : {}) }
+          }
+        ]
+      }) as unknown as LoadedAgent
+    const without = [...consolidateWeCom([agent()]).entries()]
+    const withArchive = [
+      ...consolidateWeCom([agent({ serverUrl: 'https://archive.example.test', token: TOKEN })]).entries()
+    ]
+    expect(withArchive[0]![0]).toBe(without[0]![0])
+    expect(withArchive[0]![1].archive).toEqual({ serverUrl: 'https://archive.example.test', token: TOKEN })
+  })
+})
