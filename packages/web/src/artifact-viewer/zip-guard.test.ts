@@ -97,8 +97,10 @@ describe('readZipEntries', () => {
   it('answers null for a directory cut short', async () => {
     const bytes = await zip({ 'a.txt': 'alpha', 'b.txt': 'beta' })
     const cut = bytes.slice()
-    // Break the second directory entry's signature.
-    const second = cut.lastIndexOf(0x50, cut.length - 23)
+    // Break the second directory entry's signature; a lone 0x50 can also be a byte of its timestamp.
+    const { view, end } = endOf(cut)
+    let second = end - 4
+    while (view.getUint32(second, true) !== 0x02014b50) second -= 1
     cut[second] = 0
     expect(readZipEntries(cut)).toBeNull()
   })
