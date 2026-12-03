@@ -6,6 +6,7 @@ import type { ReaperLog } from './cronRunReaper.js'
 export const OAUTH_REAP_INTERVAL_MS = 10 * 60_000
 // A row outlives its expiry, consumption or revocation by a week, so an audit entry's key id still resolves to its grant.
 export const OAUTH_REAP_GRACE_MS = 7 * 86_400_000
+const DEVICE_LINK_KEEP_MS = 3_600_000
 
 export interface OAuthReaperConfig {
   intervalMs: number
@@ -17,7 +18,7 @@ export class OAuthReaper {
   private stopped = false
 
   constructor(
-    private readonly oauth: Pick<OAuthRepo, 'reapExpired'>,
+    private readonly oauth: Pick<OAuthRepo, 'reapExpired' | 'reapDeviceLinks'>,
     private readonly apiKeys: Pick<ApiKeyRepo, 'reapOAuthAccessTokens'>,
     private readonly clock: Clock,
     private readonly cfg: OAuthReaperConfig,
@@ -50,9 +51,11 @@ export class OAuthReaper {
       const before = new Date(this.clock.now() - this.cfg.graceMs)
       const { codes, clients, devices } = await this.oauth.reapExpired(before)
       const accessTokens = await this.apiKeys.reapOAuthAccessTokens(before)
-      if (codes + clients + devices + accessTokens > 0)
+      // A QR sign-in link is dead within four minutes; an hour keeps it readable while someone looks (mobile-devices-qr-login.md §3.4).
+      const links = await this.oauth.reapDeviceLinks(new Date(this.clock.now() - DEVICE_LINK_KEEP_MS))
+      if (codes + clients + devices + accessTokens + links > 0)
         this.log?.info(
-          { codes, clients, devices, accessTokens, before: before.toISOString() },
+          { codes, clients, devices, accessTokens, links, before: before.toISOString() },
           'oauth-reaper: deleted dead OAuth rows'
         )
     } catch (err) {

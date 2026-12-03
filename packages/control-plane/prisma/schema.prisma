@@ -154,6 +154,7 @@ model Org {
   sessionMonths             OrgSessionMonth[]
   sessionAdmissions         OrgSessionAdmission[]
   pushDevices               PushDevice[]
+  deviceLinks               DeviceLink[]
   pushNotices               PushNotice[]
 
   @@index([createdByUserId])
@@ -222,6 +223,7 @@ model User {
   pushDevices                      PushDevice[]
   pushNotices                      PushNotice[]
   appDevices                       AppDevice[]
+  deviceLinks                      DeviceLink[]
   createdAgents                    Agent[]                    @relation("AgentCreatedBy")
   modifiedAgents                   Agent[]                    @relation("AgentModifiedBy")
   createdIntegrations              Integration[]
@@ -948,6 +950,35 @@ model AppDevice {
 
   @@unique([userId, clientId, installationId])
   @@map("app_device")
+}
+
+// One QR sign-in attempt shown on the console (mobile-devices-qr-login.md §3). Reaped an hour after creation.
+model DeviceLink {
+  id                 String    @id @default(uuid()) @db.Uuid
+  codeHash           String    @unique // HMAC of the QR code; never the plaintext
+  userId             String
+  orgId              String
+  scopes             String[]
+  status             String // waiting|claimed|approved|redeemed|denied|cancelled|expired
+  createdAt          DateTime  @default(now()) @db.Timestamptz(6)
+  expiresAt          DateTime  @db.Timestamptz(6) // deadline of the current step
+  heartbeatAt        DateTime  @db.Timestamptz(6) // the dialog's latest poll
+  lastPolledAt       DateTime? @db.Timestamptz(6) // the phone's latest token poll, for slow_down
+  pollInterval       Int       @default(2) // seconds; +2 on each slow_down
+  signInSubject      String? // OIDC subject of the approving session
+  signInSsoConnector String? // and its SSO connector
+  clientId           String?
+  codeChallenge      String?
+  installationId     String?   @db.Uuid
+  device             Json?     @db.JsonB // DeviceInfo reported at claim
+  deviceId           String?   @db.Uuid // written at redemption
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  org  Org  @relation(fields: [orgId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
+  @@index([expiresAt])
+  @@map("device_link")
 }
 
 // ───────────────────────────────────────────────────────────────────────────

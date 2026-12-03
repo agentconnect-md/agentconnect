@@ -14,6 +14,9 @@ class FakeOAuthRepo {
     if (this.fail) throw new Error('db down')
     return { codes: 2, clients: 1, devices: 0 }
   }
+  async reapDeviceLinks(): Promise<number> {
+    return 0
+  }
 }
 
 class FakeApiKeyRepo {

@@ -1580,6 +1580,54 @@ export interface CreateDeviceGrantInput extends CreateOAuthGrantInput {
   now: Date
 }
 
+export type DeviceLinkStatus = 'waiting' | 'claimed' | 'approved' | 'redeemed' | 'denied' | 'cancelled' | 'expired'
+
+/** One QR sign-in attempt (mobile-devices-qr-login.md §3.4). Holds only the code's HMAC. */
+export interface DeviceLinkRecord {
+  id: string
+  codeHash: string
+  userId: string
+  orgId: string
+  scopes: string[]
+  status: DeviceLinkStatus
+  createdAt: Date
+  expiresAt: Date
+  heartbeatAt: Date
+  lastPolledAt: Date | null
+  pollInterval: number
+  signInSubject: string | null
+  signInSsoConnector: string | null
+  clientId: string | null
+  codeChallenge: string | null
+  device: DeviceInfoInput | null
+  deviceId: string | null
+}
+
+/** What a conditional transition may write besides the new status. */
+export type DeviceLinkPatch = Partial<
+  Pick<
+    DeviceLinkRecord,
+    | 'expiresAt'
+    | 'heartbeatAt'
+    | 'lastPolledAt'
+    | 'pollInterval'
+    | 'signInSubject'
+    | 'signInSsoConnector'
+    | 'clientId'
+    | 'codeChallenge'
+    | 'device'
+    | 'deviceId'
+  >
+> & { status?: DeviceLinkStatus }
+
+/** The guard a conditional transition holds: the row's status is one of `from`, and optionally owner and liveness. */
+export interface DeviceLinkGuard {
+  from: DeviceLinkStatus[]
+  userId?: string
+  /** Every deadline still ahead of `now`: the step, creation + max age, and the dialog's heartbeat. */
+  alive?: { now: Date; createdAfter: Date; heartbeatAfter: Date }
+}
+
 export interface OAuthRepo {
   createClient(input: CreateOAuthClientInput): Promise<OAuthClientRecord>
   getClient(clientId: string): Promise<OAuthClientRecord | null>
@@ -1623,6 +1671,22 @@ export interface OAuthRepo {
     id: string,
     patch: { name?: string; appVersion?: string | null; osVersion?: string | null; seenAt?: Date }
   ): Promise<AppDeviceRecord | null>
+  createDeviceLink(input: {
+    codeHash: string
+    userId: string
+    orgId: string
+    scopes: string[]
+    expiresAt: Date
+    now: Date
+  }): Promise<DeviceLinkRecord>
+  getDeviceLink(id: string): Promise<DeviceLinkRecord | null>
+  getDeviceLinkByCode(codeHash: string): Promise<DeviceLinkRecord | null>
+  /** Links of a member created after `since`, and how many of them are still in progress at `now`. */
+  countDeviceLinks(userId: string, since: Date, now: Date): Promise<{ created: number; open: number }>
+  /** One conditional `UPDATE … WHERE status IN from …`; true only for the single caller whose update landed. */
+  transitionDeviceLink(id: string, guard: DeviceLinkGuard, patch: DeviceLinkPatch): Promise<boolean>
+  /** Delete links created before `before` (mobile-devices-qr-login.md §3.4). */
+  reapDeviceLinks(before: Date): Promise<number>
   /** Delete codes and clients dead before `before`, and devices whose grants all expired unused (audited); grants are never touched. */
   reapExpired(before: Date): Promise<{ codes: number; clients: number; devices: number }>
 }
