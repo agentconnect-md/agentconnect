@@ -111,7 +111,7 @@ does not pretend to defend against effects it cannot defend against.
   its own identity and writes nothing through AgentConnect. "Does not touch your workspace" holds
   when the runtime has a read-only mode or runs in a sandbox; without either, the settings page
   shows its checks as _degraded_ (§5.9 says what that means).
-- What a person asked it to do at a set time, and confirmed, it does then: it comes back to that
+- What a person asked it to do at a set time, it does then: it comes back to that
   conversation once, with its normal permissions, and nobody is asked again (§5.12). Anything it
   comes up with by itself is still a card.
 - Three outcomes: something you should know → one message; something it wants to do → a card
@@ -1411,7 +1411,7 @@ The word "patrol" leaves visible text; a round of a follow-up is a check.
   - It is a tool of its own, not a `delegateTask` option. A follow-up is a commitment to a person,
     which needs that confirmation. A watched one is read-only by construction, so nothing changes
     outside the workspace while nobody is around; one that comes back does only what the person
-    confirmed. Its time argument is `at`. `sendMessage` and its guide are unchanged.
+    asked for. Its time argument is `at`. `sendMessage` and its guide are unchanged.
 - **`recordCheck`** replaces the patrol's restricted `updateItem` without the version handshake,
   since only the follow-up itself writes it.
   - `observation` is required; a check that records nothing counts as a failure, as today.

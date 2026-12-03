@@ -13741,7 +13741,7 @@ export class Daemon {
     )
   }
 
-  /** A follow-up comes back (§5.12): one durable daemon-made message into the session that owns it, which does the work in a turn of its own and asks as the person who confirmed it. */
+  /** A follow-up comes back (§5.12): one durable daemon-made message into the session that owns it, which does the work in a turn of its own and asks as the person who asked for it. */
   private async comeBack(item: WatchTaskOverview): Promise<boolean> {
     const { agentId, taskKey } = item
     const now = this.clock.now()
@@ -14813,7 +14813,7 @@ export class Daemon {
     // A round a look back sent a task to asks as the person it was opened for, or as no one (assistant-mode.md §5.20).
     const lookBackWake = this.activeGateEntries.get(key)?.msg.lookBackWake?.askers
     if (lookBackWake) return lookBackWake
-    // A follow-up that came back asks as the person who confirmed it (assistant-mode.md §5.12).
+    // A follow-up that came back asks as the person who asked for it (assistant-mode.md §5.12).
     const followUpWake = this.activeGateEntries.get(key)?.msg.followUpWake?.askers
     if (followUpWake) return followUpWake
     if (isCheckCoordinate(thread)) {
@@ -14843,7 +14843,7 @@ export class Daemon {
     return isSubsessionCoordinate(thread) ? (this.subsessionOpeners.get(key) ?? NOBODY) : undefined
   }
 
-  /** The person who confirmed a follow-up, on the bot its place is reached through. */
+  /** The person who asked for a follow-up, on the bot its place is reached through. */
   private async itemAskers(
     agentId: string,
     item: Pick<CheckedTask, 'asker' | 'origin'> | undefined

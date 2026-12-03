@@ -285,11 +285,27 @@ describe('nightly add-on targets', () => {
     const [cell] = summarizeCells(
       readAddons(promptfoo([addonRow('core-simple-instruction', 'daemon-core', 'passed', 0)])),
       {
-        'addons/core-simple-instruction/daemon-core': 'a cause already understood'
+        'addons/core-simple-instruction/daemon-core': { cause: 'a cause already understood', floor: 0 }
       }
     )
     expect(cell!.knownCause).toBe('a cause already understood')
     expect(needsAttention(run([cell!]))).toBe(false)
+  })
+
+  it('keeps a known cause from excusing a cell that fell under its floor', () => {
+    const records = (met: number) =>
+      [0, 1, 2].map((trial) => ({
+        scenario: 'remind',
+        valid: true,
+        metrics: { lines: 1, linesMet: trial < met ? 1 : 0 }
+      }))
+    const known = { 'follow-up-choice/remind': { cause: 'a cause already understood', floor: 1 / 2 } }
+    const [above] = summarizeCells(readFollowUpChoice({ records: records(2) }), known)
+    expect(above!.knownCause).toBe('a cause already understood')
+    expect(needsAttention(run([above!]))).toBe(false)
+    const [under] = summarizeCells(readFollowUpChoice({ records: records(1) }), known)
+    expect(under!.knownCause).toBeUndefined()
+    expect(needsAttention(run([under!]))).toBe(true)
   })
 })
 
@@ -437,8 +453,8 @@ describe('nightly report', () => {
         )
       ],
       {
-        'addons/core-simple-instruction/daemon-core': 'a cause already understood',
-        'addons/memory-cross-session-recall/memory-only': 'a cause already understood'
+        'addons/core-simple-instruction/daemon-core': { cause: 'a cause already understood', floor: 0 },
+        'addons/memory-cross-session-recall/memory-only': { cause: 'a cause already understood', floor: 0 }
       }
     )
     const markdown = renderMarkdown(

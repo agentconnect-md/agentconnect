@@ -125,7 +125,7 @@ export interface NormalizedMessage extends Omit<
   }
   /** A task sent back to work by a look back (assistant-mode.md §5.20): whom its round asks as, the person it was opened for or no one, persisted with the message. Set only by the daemon. */
   lookBackWake?: { askers: { people: ReadAsker[]; nobody: boolean } }
-  /** A follow-up coming back to its conversation (assistant-mode.md §5.12): which one, and the person who confirmed it, whom its turn asks as, persisted with the message. Set only by the daemon. */
+  /** A follow-up coming back to its conversation (assistant-mode.md §5.12): which one, and the person who asked for it, whom its turn asks as, persisted with the message. Set only by the daemon. */
   followUpWake?: { taskKey: string; askers: { people: ReadAsker[]; nobody: boolean } }
   /**
    * This delivery CONTINUES a session the control plane authorized, synthesized on that

@@ -697,8 +697,9 @@ function buildScheduleMessageTool(offered: boolean, integrationId: SchemaProp): 
       description:
         'Hand the platform a message to post at a FUTURE time. Nothing is posted now. Use it for something that ' +
         'must land at a wall-clock moment; to remind someone, or to come back and do something at a set time, use ' +
-        'followUp instead. `postAt` is an ISO-8601 instant WITH an offset (`2026-09-01T09:00:00+08:00`), ' +
-        'at least 2 minutes out and at most 120 days. The post lands at the channel root under the bare bot ' +
+        'followUp instead, and for something that repeats, saveSchedule when you have it. `postAt` is an ISO-8601 ' +
+        'instant WITH an offset (`2026-09-01T09:00:00+08:00`), at least 2 minutes out and at most 120 days. ' +
+        'The post lands at the channel root under the bare bot ' +
         'identity — the platform will not carry your agent name or icon on it — and it opens no conversation you ' +
         'can be replied into; a reply reaches you as an ordinary new message.',
       inputSchema: obj(
