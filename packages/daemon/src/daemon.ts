@@ -14941,7 +14941,7 @@ export class Daemon {
       ...((entry.webchat && entry.webchat.initiator !== 'agent') || entry.msg.platform === 'webchat'
         ? { console: true }
         : {}),
-      ...(entry.webchat?.callerRole ? { callerRole: entry.webchat.callerRole } : {}),
+      ...(entry.msg.callerRole ? { callerRole: entry.msg.callerRole } : {}),
       ...(userId ? { person: { kind: 'console' as const, userId } } : {})
     }
   }

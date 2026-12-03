@@ -34,7 +34,7 @@
       "optionTitle": {
         "talk": "Tool calls that need approval go to the agent's editors, in the console or in their direct messages.",
         "approve": "Respond to tool approval prompts: allow once, always allow that tool, or deny.",
-        "settings": "Also change the model, effort, permission mode, and Fast mode from chat."
+        "settings": "Also change the model, effort, permission mode, and Fast mode from chat, and have the agent change its scheduled tasks."
       }
     },
     "executionStrategy": {

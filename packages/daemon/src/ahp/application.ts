@@ -222,7 +222,11 @@ export class AhpApplication {
       conversationId: scope.conversationId,
       turnId: action.turnId,
       text: action.message.text,
-      author: { ...scope.author, ...(context.timeZone ? { timeZone: context.timeZone } : {}) },
+      author: {
+        ...scope.author,
+        callerRole: scope.callerRole,
+        ...(context.timeZone ? { timeZone: context.timeZone } : {})
+      },
       ...(context.mentions ? { mentions: context.mentions } : {}),
       ...(attachments.length ? { attachments } : {}),
       post: { postId: canonicalPostId(action.turnId), at: this.host.now() },
@@ -238,7 +242,6 @@ export class AhpApplication {
     authorize(hooks)
     if (!steering && !hooks.canStart(action.turnId)) refuse('The session already has an active turn')
     const turnContext = hooks.context(action.turnId)
-    turnContext.callerRole = scope.callerRole
     if (context.runtimeConfig) turnContext.runtime = context.runtimeConfig
     if (context.worktree !== undefined) turnContext.worktree = context.worktree
     let resolve!: () => void, reject!: (error: unknown) => void

@@ -4,7 +4,12 @@ import { ChatSessionApplication } from '../src/session/chat-application.js'
 import { ChatSessionContinuation } from '../src/session/chat-continuation.js'
 import { coordinatorCoordinate } from '../src/session/append-coordinate.js'
 import { sessionKey, transcriptChannelKey, type LocalStore } from '../src/store/local-store.js'
-import { WebchatTransport, type WebchatHost, type WebchatReplyConnection } from '../src/webchat/transport.js'
+import {
+  WebchatTransport,
+  webchatAuthorOf,
+  type WebchatHost,
+  type WebchatReplyConnection
+} from '../src/webchat/transport.js'
 import { memoryStoreDatabase, openTestStore } from './store-support.js'
 
 const agentId = 'bot-a'
@@ -108,6 +113,15 @@ describe('shared chat application with the legacy adapter', () => {
         recipient: agentId
       })
     ).toMatchObject({ postId: 'turn-a' })
+  })
+
+  it('keeps the role the relay verified on the message itself, so it survives a hand-off to a task', async () => {
+    const { host, transport, sink } = await fixture()
+    const op = { user: 'Person', userId: 'principal', callerRole: 'owner' as const }
+    await transport.dispatchWebchatTurn(agentId, conversationId, 'hello', webchatAuthorOf(op), sink, 'turn-r')
+    expect(vi.mocked(host.dispatch).mock.calls[0]?.[1]).toMatchObject({ callerRole: 'owner' })
+    await transport.dispatchWebchatTurn(agentId, conversationId, 'hi', webchatAuthorOf({ user: 'X' }), sink, 'turn-s')
+    expect(vi.mocked(host.dispatch).mock.calls[1]?.[1]).not.toHaveProperty('callerRole')
   })
 
   it('carries collision-bumped admission coordinates into dispatch and retains the runtime policy', async () => {

@@ -263,7 +263,6 @@ export class WebchatTransport {
     stream.postSink = (p) => this.host.sendWebchatPost(p)
     if (result.turn.answersIn !== undefined) stream.thread = result.turn.answersIn
     if (apiProtocol !== undefined) stream.apiProtocol = apiProtocol
-    if (author.callerRole) stream.callerRole = author.callerRole
     const recorded = this.application.recordAdmission(result.turn, request)
     if (recorded) await recorded
     if (steer) {
@@ -373,7 +372,6 @@ export class WebchatTransport {
     if (this.webchatStreams.has(this.webchatStreamKey(turnId, agentId)))
       return { accepted: false, turnId, reason: 'busy' }
     const stream = this.createWebchatTurnStream(agentId, chatId, turnId, sink)
-    if (author.callerRole) stream.callerRole = author.callerRole
     const verdict = await this.continuation.dispatch(prepared.turn, stream, () =>
       this.removeWebchatStream(this.webchatStreamKey(turnId, agentId), stream)
     )

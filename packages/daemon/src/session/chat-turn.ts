@@ -1,5 +1,4 @@
 import type {
-  ChatCallerRole,
   ElicitCard,
   McpAppCard,
   McpAppOutcome,
@@ -157,8 +156,6 @@ export interface ChatTurnContext {
   worktree?: boolean
   // Verified authority is never model input and grants no permissions beyond its existing lifetime.
   remoteMcp?: { authorityId: string; authorityGeneration: number; expiresAt: string }
-  // The author's verified role in the conversation; a settings change from chat is judged by it.
-  callerRole?: ChatCallerRole
   doneSent?: boolean
   apiProtocol?: string
   evaluation?: boolean

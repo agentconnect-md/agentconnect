@@ -730,8 +730,10 @@ to anyone, so the daemon offers it none of the three. They ride one D→C reques
   answers, the way a model, effort, permission-mode or fast-mode change from chat is (`settingsChangeVerdict`,
   `agents/schedule-changes.ts`): in a conversation open to settings changes, on a platform whose permissions
   are synced only a linked Agent editor, on one without that sync anyone who can talk to the agent there, and
-  in webchat the agent's editors and the conversation's owner, a console message with no verified role
-  counting as a participant's. A turn no person is behind changes no schedule: a schedule's own run, a hook,
+  in webchat the agent's editors and the conversation's owner. The role the relay verified rides on the
+  message itself, so it holds when a coordinator hands the message to a task that has no browser turn
+  (auto-session-mode.md §4.2, §10); a console message with none, such as a page's or an older relay's,
+  counts as a participant's. A turn no person is behind changes no schedule: a schedule's own run, a hook,
   another agent's message, a task's report round, an approved proposal's run or a follow-up's return. This
   is a change in behaviour: before, any session could save or delete. A refusal says who may change
   scheduled tasks, that the console's Schedules can, and how someone linked to no console account links one.

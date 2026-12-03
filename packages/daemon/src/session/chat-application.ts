@@ -147,6 +147,7 @@ export class ChatSessionApplication {
       ...(physicalThread ? { thread: physicalThread } : {}),
       sender: { id: author.id, isBot: false, name: author.name },
       ...(author.timeZone ? { senderTimeZone: author.timeZone } : {}),
+      ...(author.callerRole ? { callerRole: author.callerRole } : {}),
       text,
       mentionedBots: mentions ?? [],
       ...(post ? { transcriptTs: String(post.at), transcriptPostId: post.postId } : {}),

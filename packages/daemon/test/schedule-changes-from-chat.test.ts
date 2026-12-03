@@ -11,9 +11,11 @@ import {
 } from '@agentconnect.md/protocol'
 import { CHAT_LINK_HINT } from '../src/agents/chat-actions.js'
 import { scheduleRefusalText } from '../src/agents/schedule-changes.js'
+import { messageForTask } from '../src/auto-session/coordinator-sessions.js'
 import { ConfigSchema } from '../src/config/config-schema.js'
 import { Daemon } from '../src/daemon.js'
 import type { SessionContext } from '../src/mcp/ops/context.js'
+import type { NormalizedMessage } from '../src/messages/normalized.js'
 import { LocalStore, sessionKey } from '../src/store/local-store.js'
 import { SqliteAsyncDatabase } from '../src/store/sqlite-async-database.js'
 
@@ -126,7 +128,22 @@ function world(
     return ctx
   }
 
-  /** A live webchat turn by a console user, with the role the relay verified, if any. */
+  /** A console user's webchat message, carrying the role the relay verified, if any. */
+  const consoleMessage = (userId: string, callerRole?: ChatCallerRole): NormalizedMessage => ({
+    msgId: `webchat:conv-1:${userId}`,
+    traceId: 't-1',
+    source: 'user',
+    platform: 'webchat',
+    channel: 'conv-1',
+    thread: 'conv-1',
+    sender: { id: userId, isBot: false },
+    text: 'set up a weekly digest',
+    mentionedBots: [],
+    isDm: false,
+    ...(callerRole ? { callerRole } : {})
+  })
+
+  /** A live webchat turn on the browser turn that sent the message. */
   const webchat = (userId: string, callerRole?: ChatCallerRole) => {
     const ctx = {
       agentId: AGENT,
@@ -136,18 +153,19 @@ function world(
       isDm: false
     } as SessionContext
     daemon.activeGateEntries.set(sessionKey('webchat', 'conv-1', 'conv-1', AGENT, undefined), {
-      msg: {
-        msgId: 'w-1',
-        source: 'user',
-        platform: 'webchat',
-        channel: 'conv-1',
-        thread: 'conv-1',
-        sender: { id: userId, isBot: false },
-        text: 'change the weekly digest',
-        mentionedBots: [],
-        isDm: false
-      },
-      webchat: { conversationId: 'conv-1', turnId: 't-1', ...(callerRole ? { callerRole } : {}) }
+      msg: consoleMessage(userId, callerRole),
+      webchat: { conversationId: 'conv-1', turnId: 't-1' }
+    })
+    return ctx
+  }
+
+  /** A task's turn on the message its coordinator handed it, on a post-only context with no browser turn. */
+  const handedToTask = (userId: string, callerRole?: ChatCallerRole) => {
+    const task = 'subsession:digest'
+    const ctx = { agentId: AGENT, platform: 'webchat', channel: 'conv-1', thread: task, isDm: false } as SessionContext
+    daemon.activeGateEntries.set(sessionKey('webchat', 'conv-1', task, AGENT, undefined), {
+      msg: messageForTask(consoleMessage(userId, callerRole), { sessionThread: task, title: 'Weekly digest' }),
+      webchat: { conversationId: 'conv-1', turnId: 't-2', initiator: 'agent' }
     })
     return ctx
   }
@@ -155,7 +173,7 @@ function world(
   const call = async (ctx: SessionContext, req: AgentCronReq) => await daemon.agentCronCall(ctx, req)
   const sentEditedBy = () => (agentCron.mock.calls.at(-1)?.[0] as { editedBy?: unknown } | undefined)?.editedBy
   const lastSent = () => agentCron.mock.calls.at(-1)?.[0]
-  return { daemon, agentCron, chat, webchat, call, sentEditedBy, lastSent }
+  return { daemon, agentCron, chat, webchat, handedToTask, call, sentEditedBy, lastSent }
 }
 
 const list: AgentCronReq = { op: 'list', agentId: AGENT }
@@ -263,6 +281,18 @@ describe('a schedule change from webchat', () => {
     expect(await w.call(w.webchat('user-guest', 'participant'), remove)).toEqual(refused(participant))
     expect(await w.call(w.webchat('user-unknown'), save)).toEqual(refused(participant))
     expect(w.agentCron).not.toHaveBeenCalled()
+  })
+
+  it('keeps the verified role when a coordinator hands the message to a task with no browser turn', async () => {
+    const w = world()
+    const participant = `Only an Agent editor or this conversation’s owner can change scheduled tasks from chat. They can change them in the console under Schedules: ${SCHEDULES}`
+    expect(await w.call(w.handedToTask('user-owner', 'owner'), save)).toEqual({ status: 'ok' })
+    expect(w.lastSent()).toMatchObject({
+      asker: { consoleUserId: 'user-owner' },
+      editedBy: [{ consoleUserId: 'user-owner' }]
+    })
+    expect(await w.call(w.handedToTask('user-guest', 'participant'), save)).toEqual(refused(participant))
+    expect(w.agentCron).toHaveBeenCalledTimes(1)
   })
 })
 
