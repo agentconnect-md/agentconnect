@@ -20,7 +20,7 @@ import {
 } from '@/lib/api'
 import { useOrgs } from '@/lib/org-context'
 import { profileKeys } from '@/lib/swr-keys'
-import { useIsMobile } from '@/lib/use-is-mobile'
+import { isMobileViewport } from '@/lib/use-is-mobile'
 import { Button, Icon, Toggle } from '@/components/ui'
 import { DEVICE_PLATFORM_NAMES, orgDisplayName } from '@/components/console/ConnectedRow'
 import { signInThroughOrgSso } from '@/components/console/OrgGate'
@@ -67,7 +67,8 @@ export default function AddDeviceModal({
   onDeviceAdded?: (deviceId: string) => void
 }) {
   const t = useTranslations('Profile.devices')
-  const mobile = useIsMobile()
+  // Fixed when the dialog opens: a same-device link is never drawn as a QR code, and a rotation must not replace it.
+  const [sameDevice] = useState(isMobileViewport)
   const { orgs, activeOrg } = useOrgs()
   const { mutate } = useSWRConfig()
   const [orgId, setOrgId] = useState(() => activeOrg?.id ?? orgs[0]?.id ?? '')
@@ -90,7 +91,8 @@ export default function AddDeviceModal({
     if (!orgId) return
     let live = true
     let minted: string | null = null
-    createDeviceLink(orgId, allowChanges ? ['mcp:read', 'mcp:write'] : ['mcp:read']).then(
+    // On a phone-width console the link opens the app on this phone, which pauses this tab and its heartbeat.
+    createDeviceLink(orgId, allowChanges ? ['mcp:read', 'mcp:write'] : ['mcp:read'], sameDevice).then(
       (next) => {
         minted = next.id
         if (!live) {
@@ -108,7 +110,7 @@ export default function AddDeviceModal({
       live = false
       if (minted) void cancelDeviceLink(minted).catch(() => undefined)
     }
-  }, [orgId, allowChanges, round])
+  }, [orgId, allowChanges, round, sameDevice])
 
   const settled = view !== null && SETTLED.has(view.status)
   useEffect(() => {
@@ -319,7 +321,7 @@ export default function AddDeviceModal({
     </Button>
   )
 
-  const code = mobile ? (
+  const code = sameDevice ? (
     <div className="flex flex-col gap-3">
       {link && !paused ? (
         // A new tab keeps this dialog polling and approving when no app link catches the URL; `ph-no-capture` keeps the code out of click analytics.

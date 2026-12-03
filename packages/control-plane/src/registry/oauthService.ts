@@ -19,6 +19,7 @@ import type {
   AuditRepo,
   DeviceGrantMethod,
   DeviceInfoInput,
+  DeviceLinkGuard,
   DeviceLinkRecord,
   DeviceLinkStatus,
   DeviceSignOutBy,
@@ -547,11 +548,12 @@ export class OAuthService {
 
   // ── QR sign-in (mobile-devices-qr-login.md §3) ─────────────────────────────
 
-  private linkAlive(now: number): { now: Date; createdAfter: Date; heartbeatAfter: Date } {
+  /** The deadlines a transition holds; a link opened on the phone itself has no heartbeat rule (§3.3). */
+  private linkAlive(now: number, link: Pick<DeviceLinkRecord, 'sameDevice'>): DeviceLinkGuard['alive'] {
     return {
       now: new Date(now),
       createdAfter: new Date(now - LINK_MAX_AGE_MS),
-      heartbeatAfter: new Date(now - LINK_HEARTBEAT_MS)
+      ...(link.sameDevice ? {} : { heartbeatAfter: new Date(now - LINK_HEARTBEAT_MS) })
     }
   }
 
@@ -559,7 +561,7 @@ export class OAuthService {
     return (
       link.expiresAt.getTime() > now &&
       link.createdAt.getTime() > now - LINK_MAX_AGE_MS &&
-      link.heartbeatAt.getTime() > now - LINK_HEARTBEAT_MS
+      (link.sameDevice || link.heartbeatAt.getTime() > now - LINK_HEARTBEAT_MS)
     )
   }
 
@@ -577,6 +579,8 @@ export class OAuthService {
     userId: string
     orgId: string
     scopes: string[]
+    /** The phone-width console opens the link on the phone itself, so the dialog cannot keep a heartbeat (§3.3). */
+    sameDevice?: boolean
   }): Promise<{ id: string; code: string; expiresAt: Date } | null> {
     const now = this.now()
     const counts = await this.oauth.countDeviceLinks(input.userId, new Date(now - 3_600_000), new Date(now))
@@ -587,6 +591,7 @@ export class OAuthService {
       userId: input.userId,
       orgId: input.orgId,
       scopes: input.scopes,
+      sameDevice: input.sameDevice ?? false,
       expiresAt: new Date(now + LINK_CLAIM_MS),
       now: new Date(now)
     })
@@ -601,7 +606,7 @@ export class OAuthService {
     if (OPEN_LINK.includes(link.status) && this.isAlive(link, now)) {
       await this.oauth.transitionDeviceLink(
         id,
-        { from: OPEN_LINK, userId, alive: this.linkAlive(now) },
+        { from: OPEN_LINK, userId, alive: this.linkAlive(now, link) },
         { heartbeatAt: new Date(now) }
       )
       link = (await this.oauth.getDeviceLink(id)) ?? link
@@ -622,9 +627,11 @@ export class OAuthService {
     signIn: { signInSubject: string | null; signInSsoConnector: string | null }
   ): Promise<boolean> {
     const now = this.now()
+    const link = await this.oauth.getDeviceLink(id)
+    if (!link || link.userId !== userId) return false
     return this.oauth.transitionDeviceLink(
       id,
-      { from: ['claimed'], userId, alive: this.linkAlive(now) },
+      { from: ['claimed'], userId, alive: this.linkAlive(now, link) },
       { status: 'approved', expiresAt: new Date(now + LINK_STEP_MS), ...signIn }
     )
   }
@@ -664,7 +671,7 @@ export class OAuthService {
     const expiresAt = new Date(now + LINK_STEP_MS)
     const claimed = await this.oauth.transitionDeviceLink(
       link.id,
-      { from: ['waiting'], alive: this.linkAlive(now) },
+      { from: ['waiting'], alive: this.linkAlive(now, link) },
       {
         status: 'claimed',
         expiresAt,
@@ -710,7 +717,7 @@ export class OAuthService {
     if (status === 'claimed') return fail('authorization_pending')
     const won = await this.oauth.transitionDeviceLink(
       link.id,
-      { from: ['approved'], alive: this.linkAlive(now) },
+      { from: ['approved'], alive: this.linkAlive(now, link) },
       { status: 'redeemed' }
     )
     if (!won) return fail('invalid_grant', 'the code was already used')

@@ -89,7 +89,9 @@ whatever authorized its trigger, and is meant to run in `microsandbox` or a pool
    dialog; rate-limited per address) and the `urn:agentconnect:params:oauth:grant-type:device-link`
    token grant, which issues tokens only after the code's owner approved the named device in the
    still-open dialog and only to the claiming client holding the PKCE verifier. A code is dead once
-   its dialog stops polling for 10 s, and every state change is one conditional update.
+   its dialog stops polling for 10 s (a `sameDevice` link, opened on the phone showing the
+   console and never displayed as a QR code, waits out its 2-minute window instead), and every
+   state change is one conditional update.
    Organization switching adds the RFC 8693 `token-exchange` grant: only the current refresh token
    of a live grant the member approved as a device (`canSwitch`), presented by its own client, mints
    a sibling grant in another organization the member belongs to; scope never widens, an

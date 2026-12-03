@@ -1593,6 +1593,8 @@ export interface DeviceLinkRecord {
   createdAt: Date
   expiresAt: Date
   heartbeatAt: Date
+  /** Opened on the phone itself, so the dialog's heartbeat is not required (mobile-devices-qr-login.md §3.3). */
+  sameDevice: boolean
   lastPolledAt: Date | null
   pollInterval: number
   signInSubject: string | null
@@ -1624,8 +1626,8 @@ export type DeviceLinkPatch = Partial<
 export interface DeviceLinkGuard {
   from: DeviceLinkStatus[]
   userId?: string
-  /** Every deadline still ahead of `now`: the step, creation + max age, and the dialog's heartbeat. */
-  alive?: { now: Date; createdAfter: Date; heartbeatAfter: Date }
+  /** Every deadline still ahead of `now`: the step, creation + max age, and (unless omitted) the dialog's heartbeat. */
+  alive?: { now: Date; createdAfter: Date; heartbeatAfter?: Date }
 }
 
 export interface OAuthRepo {
@@ -1676,6 +1678,7 @@ export interface OAuthRepo {
     userId: string
     orgId: string
     scopes: string[]
+    sameDevice?: boolean
     expiresAt: Date
     now: Date
   }): Promise<DeviceLinkRecord>

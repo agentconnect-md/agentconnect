@@ -11,7 +11,9 @@ import { consentOrigin } from '../oauth/routes.js'
 
 const CreateBody = z.strictObject({
   orgId: z.string().min(1),
-  scopes: z.array(z.enum(['mcp:read', 'mcp:write'])).max(2)
+  scopes: z.array(z.enum(['mcp:read', 'mcp:write'])).max(2),
+  // The phone-width console opens the link on the phone itself; no heartbeat rule, approval still required (§3.3).
+  sameDevice: z.boolean().optional()
 })
 const LinkParams = z.object({ id: z.string().uuid() })
 
@@ -65,7 +67,7 @@ export function deviceLinkRoutes(deps: HttpDeps) {
           tags: [Tag.Profile],
           summary: 'Show a QR code to sign a phone in',
           description:
-            'Creates a two-minute, single-use sign-in link for the AgentConnect app in one of your organizations. The returned URL carries the code in its fragment; the dialog must poll the link to keep it alive. Interactive sign-in only.',
+            'Creates a two-minute, single-use sign-in link for the AgentConnect app in one of your organizations. The returned URL carries the code in its fragment; the dialog must poll the link to keep it alive, except for a `sameDevice` link opened on the phone itself, which lives out its two minutes. Interactive sign-in only.',
           operationId: 'createDeviceLink',
           body: CreateBody,
           response: {
@@ -78,7 +80,12 @@ export function deviceLinkRoutes(deps: HttpDeps) {
       async (req, reply) => {
         if (!(await admitted(req, reply, req.body.orgId))) return reply
         const scopes = req.body.scopes.includes('mcp:write') ? ['mcp:read', 'mcp:write'] : ['mcp:read']
-        const link = await deps.oauth.createDeviceLink({ userId: req.principal!.userId, orgId: req.body.orgId, scopes })
+        const link = await deps.oauth.createDeviceLink({
+          userId: req.principal!.userId,
+          orgId: req.body.orgId,
+          scopes,
+          ...(req.body.sameDevice ? { sameDevice: true } : {})
+        })
         if (!link)
           return reply.code(429).send({
             error: 'Too Many Requests',

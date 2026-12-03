@@ -963,6 +963,8 @@ model DeviceLink {
   createdAt          DateTime  @default(now()) @db.Timestamptz(6)
   expiresAt          DateTime  @db.Timestamptz(6) // deadline of the current step
   heartbeatAt        DateTime  @db.Timestamptz(6) // the dialog's latest poll
+  // Opened on the phone itself (phone-width console): no heartbeat rule, only the step deadlines (§3.3).
+  sameDevice         Boolean   @default(false)
   lastPolledAt       DateTime? @db.Timestamptz(6) // the phone's latest token poll, for slow_down
   pollInterval       Int       @default(2) // seconds; +2 on each slow_down
   signInSubject      String? // OIDC subject of the approving session

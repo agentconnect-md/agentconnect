@@ -117,12 +117,18 @@ States of a `device_link` row: `waiting → claimed → approved → redeemed`, 
 
 Two rules hold across all three steps: a link never outlives creation + 4 minutes (the sum of the windows), and a link whose dialog has not polled for 10 seconds is refused at claim, approval and redemption alike (`expired_token` to the phone). Closing the dialog sends `DELETE /me/device-links/:id` (→ `cancelled`); if the tab crashes, the heartbeat stops and the link dies within 10 seconds. The dialog keeps polling until it sees `redeemed`. While the dialog is open, an expired code is replaced automatically, up to 5 times (10 minutes); after that a **Show new code** button appears.
 
+**A link opened on the phone itself** (the phone-width console's **Open in the AgentConnect app**, §8.1) is created with `sameDevice: true` and has **no heartbeat rule**: opening the app sends the console tab to the background, where phone browsers pause its timers, so the dialog cannot poll while the app claims. Such a link stays claimable for its full 2-minute window and keeps every other rule: the step windows, creation + 4 minutes, single use, cancel on close, and the console's approval, for which the person returns to the browser (the poll resumes there). Why this is acceptable:
+
+- The heartbeat defends a code that is **shown**: a QR code on a laptop screen can be seen, photographed or screenshotted, and closing the dialog must kill it at once. A same-device link is never displayed as a code; it lives in a link on the phone that is signed in to the console, and no QR code is rendered.
+- What the relaxation loses is bounded: a same-device link whose tab was closed without `DELETE` (a crash, a killed browser) stays claimable for at most the rest of its 2 minutes instead of 10 seconds, and a claim still cannot produce tokens without the member pressing **Sign in** in that console, with the claiming device named.
+- The laptop QR dialog keeps the heartbeat rule; the console asks for `sameDevice` only at phone width, and nothing else about the link changes, so a forged `sameDevice` request gains an attacker nothing beyond a code that lives as long as the TTL already allows.
+
 ### 3.4 Control Plane interface
 
 Console side: a new file `http/routes/device-links.ts`, mounted under `/api/v1` (user-level, not under `/orgs/:orgId`, because the organization is picked in the dialog), all `interactiveOnly` (credential management, see CLAUDE.md) and added to the list in `openapi.test.ts`:
 
 ```
-POST   /api/v1/me/device-links                 {orgId, scopes: ('mcp:read'|'mcp:write')[]} → 201 {id, url, expiresAt}
+POST   /api/v1/me/device-links                 {orgId, scopes: ('mcp:read'|'mcp:write')[], sameDevice?: boolean} → 201 {id, url, expiresAt}
 GET    /api/v1/me/device-links/:id             → {status, expiresAt, device?: DeviceInfo, deviceId?, orgName}
 POST   /api/v1/me/device-links/:id/approve     → 204    (409 when not claimed)
 POST   /api/v1/me/device-links/:id/deny        → 204
@@ -159,6 +165,7 @@ model DeviceLink {
   createdAt          DateTime  @default(now()) @db.Timestamptz(6)
   expiresAt          DateTime  @db.Timestamptz(6)    // deadline of the current step
   heartbeatAt        DateTime  @db.Timestamptz(6)    // the dialog's latest poll
+  sameDevice         Boolean   @default(false)        // opened on the phone itself: no heartbeat rule (§3.3)
   lastPolledAt       DateTime? @db.Timestamptz(6)    // the phone's latest token poll, for slow_down
   pollInterval       Int       @default(2)            // seconds; +2 on each slow_down
   signInSubject      String?                          // OIDC subject of the approving session
@@ -188,7 +195,7 @@ The existing `OAuthService` reaper (`reapExpired`) also deletes links older than
 | Threat                                                                                                                           | Mitigation                                                                                                                                                                                                                                                                                                                 |
 | -------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **The code is seen remotely** (screen sharing, shoulder surfing, a "support agent" asking for a screenshot)                      | Scanning alone does not sign in. The console shows **"Allow Pixel 8 (Android · App 0.6.0) to sign in?"** with "Only approve if this phone is in your hand right now", and **Sign in / Cancel**. A phone not in the member's hand shows up under its own name; the member's own phone, scanning second, gets "already used" |
-| **A screenshot leaked later**                                                                                                    | Dead once the dialog closes (heartbeat ≤ 10 s); unclaimed after 2 minutes, and no link outlives 4 minutes; single use                                                                                                                                                                                                      |
+| **A screenshot leaked later**                                                                                                    | Dead once the dialog closes (heartbeat ≤ 10 s); unclaimed after 2 minutes, and no link outlives 4 minutes; single use. A same-device link shows no code and skips the heartbeat (§3.3)                                                                                                                                     |
 | **Replaying the claim or the redemption**                                                                                        | Conditional state transitions; redemption needs the PKCE verifier only the claiming phone has, and the claim's `client_id`                                                                                                                                                                                                 |
 | **Brute-forcing `c`**                                                                                                            | 128 bits; plus the rate limits below                                                                                                                                                                                                                                                                                       |
 | **A forged QR code pointing the app at a malicious server** (phishing: the member "signs in" to a look-alike)                    | §4.2: https only; an unknown host first shows a confirmation page naming the host; the claim response's `console_origin` must equal the QR code's host                                                                                                                                                                     |
@@ -459,7 +466,7 @@ This design does not do it. Today an owner ends all of a member's phone access b
   4. Claimed: device name, platform, app version, **Sign in** / **Cancel**.
   5. Done: "Pixel 8 is signed in to Acme." **Done** / **Revoke**.
   - Errors: the link was cancelled elsewhere; the organization requires SSO (reusing the console's existing SSO prompt).
-- **A phone-width console** (≤ 768 px) shows **Open in the AgentConnect app** instead of the QR code, linking to the same URL (the universal link / App Link opens the app on the same phone), with the same approval step.
+- **A phone-width console** (≤ 768 px) shows **Open in the AgentConnect app** instead of the QR code, linking to the same URL (the universal link / App Link opens the app on the same phone), with the same approval step. That link is created with `sameDevice: true` (§3.3), so it survives the console tab being paused while the app claims it.
 - i18n: add `Profile.devices.*` and `Profile.connectedApps.*` to `packages/web/messages/en.json` and `zh-CN.json`; relative times and dates use the existing helpers (`fmtDate`). At launch, add a short "Devices" section next to "Phone notifications" in product-conventions.
 
 ### 8.2 Mobile app
@@ -500,3 +507,4 @@ The owner accepted every recommendation:
 7. **Connected apps card**: ships with Devices in phase 1 (§5.5).
 8. **An owner revoking another member's devices**: out of scope (§7.5).
 9. **Mac app**: listed in Devices as a device with the macOS platform (§5.1).
+10. **Phone-width console** (follow-up, 2026-12-03): a link opened on the phone itself stays claimable for its full 2-minute window without the dialog's heartbeat; the console's approval is still required, and the laptop QR dialog keeps the heartbeat rule (§3.3).

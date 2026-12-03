@@ -116,6 +116,7 @@ function toLink(l: DeviceLink): DeviceLinkRecord {
     createdAt: l.createdAt,
     expiresAt: l.expiresAt,
     heartbeatAt: l.heartbeatAt,
+    sameDevice: l.sameDevice,
     lastPolledAt: l.lastPolledAt,
     pollInterval: l.pollInterval,
     signInSubject: l.signInSubject,
@@ -423,6 +424,7 @@ export class PgOAuthRepo implements OAuthRepo {
     userId: string
     orgId: string
     scopes: string[]
+    sameDevice?: boolean
     expiresAt: Date
     now: Date
   }): Promise<DeviceLinkRecord> {
@@ -433,6 +435,7 @@ export class PgOAuthRepo implements OAuthRepo {
         orgId: input.orgId,
         scopes: input.scopes,
         status: 'waiting',
+        sameDevice: input.sameDevice ?? false,
         createdAt: input.now,
         expiresAt: input.expiresAt,
         heartbeatAt: input.now
@@ -466,7 +469,7 @@ export class PgOAuthRepo implements OAuthRepo {
     if (guard.alive) {
       where.expiresAt = { gt: guard.alive.now }
       where.createdAt = { gt: guard.alive.createdAfter }
-      where.heartbeatAt = { gt: guard.alive.heartbeatAfter }
+      if (guard.alive.heartbeatAfter) where.heartbeatAt = { gt: guard.alive.heartbeatAfter }
     }
     const { device, ...rest } = patch
     const data: Prisma.DeviceLinkUpdateManyMutationInput = { ...rest }
