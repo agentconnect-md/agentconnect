@@ -1,6 +1,6 @@
 # Mobile Devices, QR Sign-In, Organization Switching and Revocation
 
-**Status:** Decided design (owner review 2026-12-03, all recommendations accepted, §10). Phases 1 and 2 of the Control Plane are implemented; tracking in agentconnect #4615.
+**Status:** Decided design (owner review 2026-12-03, all recommendations accepted, §10). Phases 1–3 of the Control Plane are implemented; tracking in agentconnect #4615.
 
 **In one sentence:** a member's phone becomes a first-class **device** on the console's Profile page: the member adds a phone by scanning a short-lived QR code (or signs in through the browser as today), the phone switches between all of the member's organizations without signing in again, and the console shows each phone's sign-ins and push registrations as one row that can be signed out per organization or as a whole device.
 

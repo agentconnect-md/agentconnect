@@ -3,7 +3,12 @@
  */
 import type { FastifyRequest } from 'fastify'
 import type { HttpServerConfig } from '../deps.js'
-import { DEVICE_LINK_GRANT_TYPE, MCP_SCOPES, OAUTH_SCOPES } from '../../registry/oauthService.js'
+import {
+  DEVICE_LINK_GRANT_TYPE,
+  MCP_SCOPES,
+  OAUTH_SCOPES,
+  TOKEN_EXCHANGE_GRANT_TYPE
+} from '../../registry/oauthService.js'
 
 /** The externally-reachable CP origin. Prefer the configured PUBLIC_CP_URL;
  *  otherwise derive it from the request, honoring a proxy's
@@ -98,7 +103,7 @@ export function authorizationServerMetadata(base: string, config: McpUrlConfig):
     // The app hides "Sign in with QR code" on a server without these (mobile-devices-qr-login.md §3.4).
     agentconnect_device_link_endpoint: `${as}/oauth/device-link`,
     response_types_supported: ['code'],
-    grant_types_supported: ['authorization_code', 'refresh_token', DEVICE_LINK_GRANT_TYPE],
+    grant_types_supported: ['authorization_code', 'refresh_token', DEVICE_LINK_GRANT_TYPE, TOKEN_EXCHANGE_GRANT_TYPE],
     code_challenge_methods_supported: ['S256'],
     token_endpoint_auth_methods_supported: ['none'],
     scopes_supported: [...OAUTH_SCOPES]

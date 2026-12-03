@@ -13,6 +13,7 @@ import { systemClock } from '../../src/domain/clock.js'
 import { PushService } from '../../src/push/service.js'
 import type { PushTransport } from '../../src/push/transport.js'
 import { DEFAULT_ORG_ID, DEFAULT_OWNER_ID } from '../../prisma/seed.js'
+import type { HttpDeps } from '../../src/http/deps.js'
 
 const REDIRECT = 'https://console.example.test/mobile/oauth/callback'
 const INSTALL = '0b6c8f8e-6a43-4f7e-9d0c-2f1b7f5c9a11'
@@ -397,4 +398,100 @@ describe('an open event stream ends with its key (§7.2)', () => {
     expect(body).toContain(': connected')
     expect(body).not.toContain(': keepalive')
   }, 40_000)
+})
+
+describe('organization switching by token exchange (§6.2)', () => {
+  const EXCHANGE = 'urn:ietf:params:oauth:grant-type:token-exchange'
+  const REFRESH = 'urn:ietf:params:oauth:token-type:refresh_token'
+  const exchange = (base: string, clientId: string, subject: string, audience: string, scope?: string) =>
+    req(base, 'POST', '/oauth/token', {
+      form: {
+        grant_type: EXCHANGE,
+        subject_token: subject,
+        subject_token_type: REFRESH,
+        client_id: clientId,
+        audience,
+        ...(scope ? { scope } : {})
+      }
+    })
+  const errorOf = (r: { json: () => unknown }) => (r.json() as { error: string }).error
+
+  it('mints a sibling grant on the same device without rotating the source', async () => {
+    await addBetaOrg()
+    const base = await start()
+    const { clientId, tokens } = await signIn(base, { scope: 'mcp:read' })
+    const res = await exchange(base, clientId, tokens.refresh_token, BETA)
+    expect(res.status).toBe(200)
+    const switched = res.json() as Tokens & { issued_token_type: string }
+    expect(switched).toMatchObject({
+      org_id: BETA,
+      org_name: 'Beta',
+      scope: 'mcp:read',
+      issued_token_type: 'urn:ietf:params:oauth:token-type:access_token'
+    })
+    expect((await orgAgents(base, switched.access_token, BETA)).status).toBe(200)
+    const grants = await prisma.oAuthGrant.findMany({ orderBy: { createdAt: 'asc' } })
+    expect(grants.map((g) => [g.orgId, g.method])).toEqual([
+      [DEFAULT_ORG_ID, 'browser'],
+      [BETA, 'switch']
+    ])
+    expect(grants[1]!.deviceId).toBe(grants[0]!.deviceId)
+    expect(await prisma.appDevice.count()).toBe(1)
+    // The source keeps working, and its refresh token is still current.
+    expect((await orgAgents(base, tokens.access_token)).status).toBe(200)
+    const again = await exchange(base, clientId, tokens.refresh_token, BETA)
+    expect(again.status).toBe(200)
+    expect(await prisma.oAuthGrant.count({ where: { orgId: BETA, revokedAt: null } })).toBe(1)
+    // The replaced grant is gone; the new one may switch too, taking over the first organization's slot.
+    expect((await orgAgents(base, switched.access_token, BETA)).status).toBe(401)
+    const back = await exchange(base, clientId, (again.json() as Tokens).refresh_token, DEFAULT_ORG_ID)
+    expect(back.status).toBe(200)
+    expect((await orgAgents(base, tokens.access_token)).status).toBe(401)
+  })
+
+  it('refuses every subject and target the design rules out', async () => {
+    await addBetaOrg()
+    await prisma.org.create({ data: { id: 'org-foreign', slug: 'org-foreign' } })
+    const base = await start()
+    const device = await signIn(base, { scope: 'mcp:read' })
+    const connected = await signIn(base, { device: false, consentDevice: false })
+    const fieldsOnly = await signIn(base, { device: true, consentDevice: false })
+
+    expect(errorOf(await exchange(base, connected.clientId, connected.tokens.refresh_token, BETA))).toBe(
+      'invalid_grant'
+    )
+    expect(errorOf(await exchange(base, fieldsOnly.clientId, fieldsOnly.tokens.refresh_token, BETA))).toBe(
+      'invalid_grant'
+    )
+    expect(errorOf(await exchange(base, device.clientId, device.tokens.access_token, BETA))).toBe('invalid_grant')
+    expect(errorOf(await exchange(base, 'mcp-other', device.tokens.refresh_token, BETA))).toBe('invalid_grant')
+    expect(errorOf(await exchange(base, device.clientId, device.tokens.refresh_token, DEFAULT_ORG_ID))).toBe(
+      'invalid_target'
+    )
+    expect(errorOf(await exchange(base, device.clientId, device.tokens.refresh_token, 'org-foreign'))).toBe(
+      'invalid_target'
+    )
+    expect(
+      errorOf(await exchange(base, device.clientId, device.tokens.refresh_token, BETA, 'mcp:read mcp:write'))
+    ).toBe('invalid_scope')
+    // A previous-generation refresh token still refreshes once, but never switches.
+    const refreshed = await req(base, 'POST', '/oauth/token', {
+      form: { grant_type: 'refresh_token', refresh_token: device.tokens.refresh_token, client_id: device.clientId }
+    })
+    expect(refreshed.status).toBe(200)
+    expect(errorOf(await exchange(base, device.clientId, device.tokens.refresh_token, BETA))).toBe('invalid_grant')
+    expect(await prisma.oAuthGrant.count({ where: { orgId: BETA } })).toBe(0)
+  })
+
+  it('refuses an organization whose SSO rule the approving session does not meet', async () => {
+    await addBetaOrg()
+    const rule = { requirement: async (orgId: string) => (orgId === BETA ? { connectorId: 'sso-beta' } : null) }
+    const base = await start({ orgSsoSession: rule as unknown as NonNullable<HttpDeps['orgSsoSession']> })
+    const { clientId, tokens } = await signIn(base)
+    const res = await exchange(base, clientId, tokens.refresh_token, BETA)
+    expect(res.json()).toMatchObject({
+      error: 'invalid_target',
+      error_description: 'organization requires single sign-on'
+    })
+  })
 })

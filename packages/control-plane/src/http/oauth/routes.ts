@@ -17,6 +17,8 @@ import { McpRateLimiter } from '../mcp/rate-limit.js'
 import {
   AHP_SCOPE,
   DEVICE_LINK_GRANT_TYPE,
+  REFRESH_TOKEN_TYPE,
+  TOKEN_EXCHANGE_GRANT_TYPE,
   ahpResourceAgent,
   normalizeScopes,
   parseDeviceInfo,
@@ -49,6 +51,8 @@ export function oauthRoutes(deps: HttpDeps) {
   return async function oauthRoutesPlugin(app: FastifyInstance): Promise<void> {
     // Claims are unauthenticated, so each replica admits 20 per minute per client address (mobile-devices-qr-login.md §4.3).
     const claimLimiter = new McpRateLimiter(deps.clock, { total: 20, write: 20, windowMs: 60_000 })
+    // Organization switches: 20 per source grant per hour on each replica (§4.3).
+    const exchangeLimiter = new McpRateLimiter(deps.clock, { total: 20, write: 20, windowMs: 3_600_000 })
     // /token is form-urlencoded (OAuth 2.1); the global JSON parser would 415 it.
     // Scoped to this plugin so it doesn't affect the rest of the API.
     app.addContentTypeParser('application/x-www-form-urlencoded', { parseAs: 'string' }, (_req, body, done) => {
@@ -197,6 +201,31 @@ export function oauthRoutes(deps: HttpDeps) {
           // Pending and slow_down are the normal poll; the code itself is never logged.
           if (result.failure.error !== 'authorization_pending' && result.failure.error !== 'slow_down')
             req.log.info({ clientId, failure: result.failure }, 'oauth: device-link redemption refused')
+          return reply.code(400).send(result.failure)
+        }
+        return reply.send(result.value)
+      }
+
+      if (grantType === TOKEN_EXCHANGE_GRANT_TYPE) {
+        const subjectToken = str(b.subject_token)
+        const clientId = str(b.client_id)
+        const audience = str(b.audience)
+        if (!subjectToken || !clientId || !audience || str(b.subject_token_type) !== REFRESH_TOKEN_TYPE)
+          return reply.code(400).send({
+            error: 'invalid_request',
+            error_description: 'subject_token (a refresh token), client_id and audience required'
+          })
+        const rule = deps.orgSsoSession
+        const result = await deps.oauth.exchangeDeviceGrant({
+          subjectToken,
+          clientId,
+          audience,
+          ...(typeof b.scope === 'string' ? { scope: b.scope } : {}),
+          admit: (grantId) => exchangeLimiter.check(grantId, true) === null,
+          ssoRequired: async (orgId, session) => (rule ? (await rule.requirement(orgId, session)) !== null : false)
+        })
+        if (!result.ok) {
+          req.log.info({ clientId, failure: result.failure }, 'oauth: organization switch refused')
           return reply.code(400).send(result.failure)
         }
         return reply.send(result.value)

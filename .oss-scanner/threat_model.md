@@ -90,6 +90,11 @@ whatever authorized its trigger, and is meant to run in `microsandbox` or a pool
    token grant, which issues tokens only after the code's owner approved the named device in the
    still-open dialog and only to the claiming client holding the PKCE verifier. A code is dead once
    its dialog stops polling for 10 s, and every state change is one conditional update.
+   Organization switching adds the RFC 8693 `token-exchange` grant: only the current refresh token
+   of a live grant the member approved as a device (`canSwitch`), presented by its own client, mints
+   a sibling grant in another organization the member belongs to; scope never widens, an
+   organization's SSO rule is checked against the session that approved the source grant, and each
+   source grant gets at most 20 switches per hour per replica.
    Existing-daemon key issuance additionally requires an organization owner or the recorded creator with current edit permission.
 5. **Daemon and relay WebSockets to the CP** (`control-plane/src/ws/`, `daemon-api-key-auth.md`,
    `daemon-cp-ws-protocol.md`): opaque bearer keys stored as `HMAC-SHA256(secret, API_KEY_PEPPER)`,

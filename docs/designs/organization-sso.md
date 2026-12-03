@@ -405,8 +405,9 @@ member, on every request:
   where a credential for the organization is minted or reissued outside that
   subtree: a personal API key (`POST /me/keys`, its edit and its regeneration) and an
   OAuth grant (`POST /oauth/consent`), and a phone's QR sign-in (`POST /me/device-links`
-  and its approval; [mobile-devices-qr-login.md](mobile-devices-qr-login.md) §3.4). Revoking
-  a key stays open.
+  and its approval; [mobile-devices-qr-login.md](mobile-devices-qr-login.md) §3.4). A phone's
+  organization switch (the token exchange of §6.2 there) has no browser session, so it checks
+  the session that approved the source grant, recorded on that grant. Revoking a key stays open.
 - **Who it applies to.** Browser sessions only: requests authenticated by an access
   token of the identity service. API keys, OAuth tokens, service accounts and an
   agent's delegated calls carry no sign-in method. They were issued earlier and keep
