@@ -1614,6 +1614,48 @@ describe('auto conversations route to the coordinator', () => {
     await daemon.stop()
   })
 
+  it('binds only the agent’s pod for its cold launch on the pool, never preparing the checkout it does not read', async () => {
+    const { daemon, d } = await boot(async () => 'end_turn')
+    const key = sessionKey('slack', 'C1', coordinatorCoordinate(1), 'bot-a')
+    const thread = sessionKey('slack', 'C1', '1.1', 'bot-a')
+    const agent = d.agents.get('bot-a')
+    const steps: string[] = []
+    const saved = { plane: d.k8sPlane, workspaces: d.workspaces, skills: d.reconcileClusterSkills }
+    const fs = { mkdir: vi.fn(async (path: string) => void steps.push(`mkdir ${path}`)) }
+    const prepareClusterWorkspace = vi.fn(async () => '/agent/repo')
+    try {
+      d.k8sPlane = {
+        withSandbox: async (_subject: string, work: () => Promise<unknown>) => await work(),
+        ensureChannel: async (subject: string) => void steps.push(`bind ${subject}`),
+        workspaceRootFor: () => '/agent'
+      }
+      d.reconcileClusterSkills = async () => void steps.push('skills')
+      d.workspaces = {
+        ...saved.workspaces,
+        offDiskFsFor: () => fs,
+        sandboxMountFor: () => '/agent',
+        prepareClusterWorkspace
+      }
+      expect(await d.coordinatorPodLaunch(agent, key)).toBe('/agent/.agentconnect/coordinator')
+      expect(steps).toEqual([expect.stringMatching(/^bind /), 'skills', 'mkdir /agent/.agentconnect/coordinator'])
+      expect(prepareClusterWorkspace).not.toHaveBeenCalled()
+      // Any other session, and a coordinator whose pod gave it no directory, prepare as before.
+      steps.length = 0
+      expect(await d.coordinatorPodLaunch(agent, thread)).toBeUndefined()
+      expect(await d.coordinatorPodLaunch(agent, undefined)).toBeUndefined()
+      expect(steps).toEqual([])
+      d.workspaces = { ...d.workspaces, offDiskFsFor: () => 'unbound' }
+      expect(await d.coordinatorPodLaunch(agent, key)).toBeUndefined()
+      d.k8sPlane = undefined
+      expect(await d.coordinatorPodLaunch(agent, key)).toBeUndefined()
+    } finally {
+      d.k8sPlane = saved.plane
+      d.workspaces = saved.workspaces
+      d.reconcileClusterSkills = saved.skills
+    }
+    await daemon.stop()
+  })
+
   it('opens a task for a mention when the turn fails, and still runs the messages queued behind it', async () => {
     let release!: () => void
     const held = new Promise<void>((resolve) => (release = resolve))

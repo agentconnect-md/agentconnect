@@ -99,6 +99,7 @@ async function poolDaemon(): Promise<{ d: any; built: any[] }> {
   d.cpAgents = { orgForAgent: () => 'org-a' }
   // The pod's preparation is the plane's suite; these launches start where a pool session does.
   d.prepareAgentWorkspace = async () => '/agent'
+  d.coordinatorPodLaunch = async () => undefined
   d.coordinatorDir = async () => '/agent/.agentconnect/coordinator'
   // Each launch is the real one; its runtime never spawns.
   const built: any[] = []

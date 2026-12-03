@@ -9895,6 +9895,33 @@ export class Daemon {
     )
   }
 
+  /** A coordinator's cold gate on the pool: bind the agent's pod and re-verify its skills, leaving alone the checkout it never reads (auto-session-mode.md §5.4); undefined when it has no directory of its own there. */
+  private async coordinatorPodLaunch(
+    agent: Agent,
+    sessionKey: string | undefined,
+    allowAgentDrain = false
+  ): Promise<string | undefined> {
+    if (!this.k8sPlane || sessionKey === undefined || !isCoordinatorSessionKey(sessionKey)) return undefined
+    if (this.placedSession(sessionKey)) return undefined
+    const pod = agentSandboxSubject(agent.id)
+    return await withStartupPhase('workspace', () =>
+      this.withWorkspaceTimings(agent.id, sessionKey, (admitted) =>
+        this.enqueueAgentWorkspacePreparation(
+          agent,
+          () => (
+            admitted(),
+            this.withSandboxVolume(pod, async () => {
+              await timeStartupStep('skills', () => this.reconcileClusterSkills(agent, pod))
+              return await this.coordinatorDir(agent.id, sessionKey, true)
+            })
+          ),
+          undefined,
+          allowAgentDrain
+        )
+      )
+    )
+  }
+
   private async waitForWorkspacePreparations(agentId: string): Promise<void> {
     await this.workspacePreparations.idle(agentId)
   }
@@ -11062,15 +11089,20 @@ export class Daemon {
       const hostKey = sessionHostKey(agent.id, entry.sessionKey)
       // Organization research starts in its own empty directory here too (assistant-mode.md §5.15).
       const researchDir = isResearchSessionKey(entry.sessionKey) ? await this.researchCwd(agent, hostKey) : undefined
+      // A coordinator on the pool prepares only its pod and its empty directory there; without one it prepares as any launch does.
+      const coordinatorCwd =
+        researchDir === undefined ? await this.coordinatorPodLaunch(agent, entry.sessionKey) : undefined
       const workspaceCwd =
         researchDir ??
+        coordinatorCwd ??
         (inSessionPod
           ? await this.prepareSessionPodLaunch(agent, entry.sessionKey)
           : await this.prepareAgentWorkspace(agent, undefined, undefined))
       // A coordinator starts in its empty directory in the agent's pod once the preparation bound it (auto-session-mode.md §5.4).
-      const cwd = isCoordinatorSessionKey(entry.sessionKey)
-        ? ((await this.coordinatorDir(agent.id, entry.sessionKey, true)) ?? workspaceCwd)
-        : workspaceCwd
+      const cwd =
+        coordinatorCwd === undefined && isCoordinatorSessionKey(entry.sessionKey)
+          ? ((await this.coordinatorDir(agent.id, entry.sessionKey, true)) ?? workspaceCwd)
+          : workspaceCwd
       // The clones it holds on that pod, as an ordinary start lists them.
       const sessionGitDirs = inSessionPod
         ? await this.listSessionGitDirs(agent, entry.sessionKey, hostKeyLabel(hostKey))
@@ -29981,8 +30013,14 @@ export class Daemon {
       const researchDir = isResearchSessionKey(boundKey || undefined) ? await this.researchCwd(agent, key) : undefined
       // The cold gate, before every fresh spawn: a failed child had write authority, so its replacement re-verifies the skill receipts; a review in its own pod needs only that, its cwd already prepared.
       // A shared host started for a session prepares that session's share too (its on-demand clone directory), since the session consumes this one preparation.
+      // A coordinator on the pool prepares only its pod and its empty directory there, never the checkout it does not read.
+      const coordinatorCwd =
+        researchDir === undefined && boundKey
+          ? await this.coordinatorPodLaunch(agent, boundKey, allowAgentDrain)
+          : undefined
       const workspaceCwd =
         researchDir ??
+        coordinatorCwd ??
         (bound?.cwd !== undefined && this.runsInSessionPod(agent, boundKey)
           ? await this.prepareSessionPodLaunch(agent, boundKey, allowAgentDrain)
           : await this.prepareAgentWorkspace(
@@ -29991,9 +30029,9 @@ export class Daemon {
               session && session.cwd === undefined ? session.workspace : undefined,
               allowAgentDrain
             ))
-      // A coordinator's host of its own prepares as any launch does, then starts in its empty directory (auto-session-mode.md §5.4).
+      // Elsewhere a coordinator's host of its own prepares as any launch does, then starts in its empty directory (auto-session-mode.md §5.4).
       const prepared =
-        boundKey && isCoordinatorSessionKey(boundKey)
+        coordinatorCwd === undefined && boundKey && isCoordinatorSessionKey(boundKey)
           ? ((await this.coordinatorDir(agentId, boundKey, true)) ?? workspaceCwd)
           : workspaceCwd
       if (!this.usesMicrosandbox(agent))
