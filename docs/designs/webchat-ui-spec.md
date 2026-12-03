@@ -265,9 +265,13 @@ observe the tool result in the ACP stream:
      the helper awaits the write, because a press depends on the row (§6) and a card that
      disappears on reload is worse than no card. If the write fails, refuse with "The card
      could not be recorded; answer in Markdown." and publish nothing.
-   - Then call `appSurface.open`. If it reports the card was not shown, rewrite the row
-     with the `closed` outcome, which no view renders for a UI spec card, and refuse with
-     that reason.
+   - Then call `appSurface.open`. With the checks in step 1 passed and the intent far
+     below the frame budget, the only way left for it to report the card as not shown is a
+     sink that throws. In that case, rewrite the row with the `closed` outcome and refuse
+     with that reason. The store keys an app row by its channel, thread, sender and
+     `appId`, so the second write replaces the first. `UiSpecCard` renders nothing for a
+     `closed` row. A reader that does not know the member, such as the session work
+     summary, counts it as a closed card.
 4. Return a short receipt such as `{ published: true, appId }`. The receipt does not repeat
    the spec, which keeps model context small. It also does not parse as an intent, so the
    ACP-stream projection never opens the same card a second time.
@@ -368,11 +372,16 @@ publishes the card.
   that deduplicates composer sends by `turnId` gives neither guarantee, and it answers a
   repeat with `busy`, which a retried press must not receive. Any other press on a card
   that has a record is refused as already answered, naming the pressed button.
-- **Settling.** When the derived turn starts, the daemon settles the row with the
-  `completed` outcome and sends `app_resolved`, so every open tab shows which button was
-  pressed and disables the rest. If the reader cancels the turn while it is still queued,
-  the daemon clears the record and the card is pressable again. Accepting a turn is not
-  delivering it, the same distinction `NativeIntegrationAppCard` draws.
+- **Settling.** When the derived turn starts, the daemon rewrites the row with the
+  `completed` outcome and sends `app_resolved` on the press turn's own stream through
+  `appSurface.settle`, which needs a stream and not a `LiveAppRegistry` entry. The Console
+  applies `app_resolved` by `appId` across the whole transcript, and also when the stream
+  that carried the card has ended, so every open tab disables the card's buttons. The
+  event carries no button, so a tab marks the pressed one from the press provenance on the
+  user turn, which every tab receives, or from the row's `press` record after a reload. If
+  the reader cancels the turn while it is still queued, the daemon clears the record and
+  the card is pressable again. Accepting a turn is not delivering it, the same distinction
+  `NativeIntegrationAppCard` draws.
 - **In the browser.** While a press awaits its acknowledgement, the card holds all its
   buttons pending, so one card never has two presses in flight. A refusal enables them
   again and shows why. A lost acknowledgement is retried with the same `pressId`. The
@@ -661,6 +670,17 @@ renderer from §11 is not needed.
   message. The relay-to-daemon `turn` frame is not strict either, so an older daemon
   ignores the field, as it does `timeZone`. An older relay answers a press event with its
   ordinary "unrecognized frame" error, which the card shows as a refusal.
+
+Two mechanisms this design reuses were also checked against the code:
+
+- **Rewriting a card row.** `upsertApp` inserts or updates by channel, thread, sender and
+  `appId`, and `writeAppRow` already takes an outcome, so both the `closed` rewrite in §4
+  and the `completed` rewrite in §6 are ordinary writes. `McpAppBody` is not strict, so
+  the optional `press` field is ignored by an older reader.
+- **Settling a card that is not a live app.** `AppSurface.settle` only needs a stream, and
+  the Console applies `app_resolved` by `appId` on the agent's lane, including out of band
+  after the lane has ended. The press turn belongs to the card's agent, so its stream is
+  on the same lane.
 
 Not covered by the spike: the Console components themselves, the Next.js lazy loading, and
 the bundle size json-render adds to a page that shows a card.
