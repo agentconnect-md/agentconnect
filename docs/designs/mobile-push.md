@@ -644,6 +644,13 @@ published app's keys are not handed out.
 Changes take effect on the next process restart, as for the rest of the deployment document **(read:
 file header of `deployment-config.ts`)**.
 
+**Where the credentials live** (owner decision, 2026-12-04): hosted deployments take them from a
+Kubernetes Secret through the chart's `push` values (`charts/agentconnect`, README "Mobile push"), which
+render the plain fields as the `PUSH_*` environment and the two keys as optional `secretKeyRef`s;
+self-hosted deployments use the Setup Server. Unlike the other provider keys, the `PUSH_*` variables
+belong to the deployment document only when it has a `push` section, which then replaces all of them;
+a document without one leaves the startup environment in force.
+
 ### 7.2 Test and production
 
 Owner decision (2026-12-03, replacing "separate bundle ids and Firebase projects"): **one app and one

@@ -1059,6 +1059,31 @@ computerViewer:
     # stun: URLs (at most 2) viewers hole-punch with, in place of relay.stun; e.g. stun:stun.cloudflare.com:3478.
     urls: []
 
+# Mobile push to the published apps (docs/designs/mobile-push.md §7.1). Hosted installs set it here, with the
+# provider keys in a Secret; a self-hosted install uses the Setup Server's Mobile push section instead, and a
+# deployment document with a `push` section replaces all of this. Takes effect on the next CP restart.
+push:
+  # 'off' or 'direct' (quoted: bare off is a YAML boolean); direct needs apns.teamId or fcm.projectId.
+  mode: 'off'
+  # Secret holding the provider keys below; empty means secrets.existingSecret. Each key is optional:
+  # a missing one leaves that provider off and the CP logs why.
+  existingSecret: ''
+  apns:
+    # Apple Team ID and APNs Key ID (10 characters each); an empty teamId leaves APNs off.
+    teamId: ''
+    keyId: ''
+    # iOS bundle ids the CP accepts registrations for.
+    topics: []
+    # Key in existingSecret holding the AuthKey_<KeyID>.p8 text.
+    privateKeySecretKey: PUSH_APNS_PRIVATE_KEY
+  fcm:
+    # Firebase project id; empty leaves FCM off.
+    projectId: ''
+    # Android package names the CP accepts registrations for.
+    appIds: []
+    # Key in existingSecret holding the Firebase service-account key JSON.
+    serviceAccountSecretKey: PUSH_FCM_SERVICE_ACCOUNT
+
 # Bootstrap/runtime roots are read from an existing Secret you create in the
 # namespace (the chart never holds their values). Provider credentials are not
 # injected from this Secret; Setup Server seals them in deployment_secret.

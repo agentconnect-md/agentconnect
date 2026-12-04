@@ -59,6 +59,11 @@ const MANAGED_KEYS = [
   'LOGTO_MGMT_APP_SECRET',
   'LOGTO_MGMT_RESOURCE',
   'MATTERMOST_OAUTH_SERVER_URL',
+  'PRESET_AGENTS_ENABLED'
+] as const
+
+// Owned by the document only when it has a `push` section; otherwise startup env (a hosted chart's Secret) keeps them.
+const PUSH_KEYS = [
   'PUSH_MODE',
   'PUSH_FCM_PROJECT_ID',
   'PUSH_FCM_APP_IDS',
@@ -66,8 +71,7 @@ const MANAGED_KEYS = [
   'PUSH_APNS_TEAM_ID',
   'PUSH_APNS_KEY_ID',
   'PUSH_APNS_TOPICS',
-  'PUSH_APNS_PRIVATE_KEY',
-  'PRESET_AGENTS_ENABLED'
+  'PUSH_APNS_PRIVATE_KEY'
 ] as const
 
 export function applyDeploymentEnvironment(
@@ -156,8 +160,9 @@ export function applyDeploymentEnvironment(
     }
   }
 
-  // Mobile push (mobile-push.md §7.1); a document without it leaves push off.
+  // Mobile push (mobile-push.md §7.1): a `push` section replaces every startup PUSH_* key; without one they stand.
   if (values.push) {
+    for (const key of PUSH_KEYS) delete env[key]
     set('PUSH_MODE', values.push.mode)
     if (values.push.fcm) {
       set('PUSH_FCM_PROJECT_ID', values.push.fcm.projectId)

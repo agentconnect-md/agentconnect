@@ -595,6 +595,34 @@ desktop's kept volume. `computerPlan.egress.orgProxy` lets an organization send 
 desktops' browser traffic through its own HTTP(S) proxy, and `computerPlan.egress.description`
 is the line the console shows about the deployment's own egress.
 
+## Mobile push
+
+`push` turns on push notifications to the AgentConnect mobile apps
+([design](../../docs/designs/mobile-push.md#71-modes)) for a deployment that holds the apps'
+signing credentials. The plain values become Control Plane environment; the APNs `.p8` key and
+the Firebase service-account JSON are read only by reference from a Secret you create:
+
+```bash
+kubectl -n secret generic agentconnect-push \
+  --from-file=PUSH_APNS_PRIVATE_KEY=AuthKey_ \
+  --from-file=PUSH_FCM_SERVICE_ACCOUNT=service-account.json < namespace > create < KeyID > .p8
+```
+
+Each key is optional: a missing one leaves that provider off and the Control Plane logs why at
+boot. A self-hosted deployment usually configures push in the Setup Server instead; a deployment
+document with a `push` section replaces these values, which take effect on the next restart.
+
+| Value                              | Default                    | Meaning                                                     |
+| ---------------------------------- | -------------------------- | ----------------------------------------------------------- |
+| `push.mode`                        | `'off'`                    | `'off'` or `direct`; direct needs APNs, FCM, or both        |
+| `push.existingSecret`              | `''`                       | Secret with the keys below; empty: `secrets.existingSecret` |
+| `push.apns.teamId` / `keyId`       | `''`                       | Apple Team ID and APNs Key ID; empty `teamId`: APNs off     |
+| `push.apns.topics`                 | `[]`                       | iOS bundle ids the Control Plane registers                  |
+| `push.apns.privateKeySecretKey`    | `PUSH_APNS_PRIVATE_KEY`    | Key with the `.p8` text                                     |
+| `push.fcm.projectId`               | `''`                       | Firebase project id; empty: FCM off                         |
+| `push.fcm.appIds`                  | `[]`                       | Android package names the Control Plane registers           |
+| `push.fcm.serviceAccountSecretKey` | `PUSH_FCM_SERVICE_ACCOUNT` | Key with the service-account JSON                           |
+
 ## Sandbox runtime class
 
 Agent sandboxes run under the cluster's default container runtime unless

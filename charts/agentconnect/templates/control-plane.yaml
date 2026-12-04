@@ -265,6 +265,54 @@ spec:
             # Computer quotas, the metered desktop volume size and egress choices (computer-use.md §15.4, §15.5).
             - name: AC_COMPUTER_PLAN
               value: {{ include "agentconnect.computerPlan" . | quote }}
+            {{- with .Values.push }}
+            {{- $pushMode := toString .mode }}
+            {{- if not (has $pushMode (list "off" "false" "direct")) }}{{ fail (printf "push.mode must be off or direct, not %s" $pushMode) }}{{ end }}
+            {{- if eq $pushMode "direct" }}
+            {{- range list "PUSH_MODE" "PUSH_APNS_TEAM_ID" "PUSH_APNS_KEY_ID" "PUSH_APNS_TOPICS" "PUSH_APNS_PRIVATE_KEY" "PUSH_FCM_PROJECT_ID" "PUSH_FCM_APP_IDS" "PUSH_FCM_SERVICE_ACCOUNT" }}
+            {{- if hasKey $.Values.controlPlane.extraEnv . }}
+            {{- fail (printf "controlPlane.extraEnv.%s collides with the chart-owned push values" .) }}
+            {{- end }}
+            {{- end }}
+            {{- if not (or .apns.teamId .fcm.projectId) }}{{ fail "push.mode direct needs push.apns.teamId or push.fcm.projectId" }}{{ end }}
+            {{- $pushSecret := .existingSecret | default $.Values.secrets.existingSecret }}
+            # Mobile push (mobile-push.md §7.1); a missing secret key leaves its provider off and the CP logs why.
+            - name: PUSH_MODE
+              value: direct
+            {{- with .apns }}
+            {{- if .teamId }}
+            - name: PUSH_APNS_TEAM_ID
+              value: {{ .teamId | quote }}
+            - name: PUSH_APNS_KEY_ID
+              value: {{ required "push.apns.keyId is required with push.apns.teamId" .keyId | quote }}
+            - name: PUSH_APNS_TOPICS
+              {{- if not .topics }}{{ fail "push.apns.topics is required with push.apns.teamId" }}{{ end }}
+              value: {{ join "," .topics | quote }}
+            - name: PUSH_APNS_PRIVATE_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $pushSecret }}
+                  key: {{ .privateKeySecretKey | default "PUSH_APNS_PRIVATE_KEY" }}
+                  optional: true
+            {{- end }}
+            {{- end }}
+            {{- with .fcm }}
+            {{- if .projectId }}
+            - name: PUSH_FCM_PROJECT_ID
+              value: {{ .projectId | quote }}
+            - name: PUSH_FCM_APP_IDS
+              {{- if not .appIds }}{{ fail "push.fcm.appIds is required with push.fcm.projectId" }}{{ end }}
+              value: {{ join "," .appIds | quote }}
+            - name: PUSH_FCM_SERVICE_ACCOUNT
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $pushSecret }}
+                  key: {{ .serviceAccountSecretKey | default "PUSH_FCM_SERVICE_ACCOUNT" }}
+                  optional: true
+            {{- end }}
+            {{- end }}
+            {{- end }}
+            {{- end }}
             {{- with (include "agentconnect.emailFrom" .) }}
             # Sender the waitlist flow shows users ("check your inbox for mail from …"). Only
             # NAMED here — whatever actually sends the activation mail lives outside this chart,
