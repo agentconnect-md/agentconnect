@@ -1090,8 +1090,13 @@ Decisions recorded while building it:
   owning session, `session.continue` on that audience (private sessions stay
   owner-only), and the agent visible to the caller — without the mint's
   delivery checks, since a merge writes GitHub directly and needs no daemon to
-  hold the session. A caller who may only read the session gets 403
-  `PULL_REQUEST_MERGE_FORBIDDEN`. The read projection carries the same answer
+  hold the session. A run link may name another agent than the session's, so
+  the caller must also see the agent whose grant the write rides. A caller who
+  may only read the session gets 403 `PULL_REQUEST_MERGE_FORBIDDEN`. A
+  `linkScope: shared` pull request is linked from every session of the agent,
+  so for it the gate effectively means anyone who may message the agent in any
+  of those sessions; a private session's owner-only rule does not make that
+  pull request theirs alone. The read projection carries the same answer
   as a per-caller `canMerge`, beside the agent-level `canArmAutoMerge`, and the
   panel replaces the merge box with a one-line reason when it is false. Every
   merge and every arm or disarm is written to the organization audit log

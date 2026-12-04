@@ -21,6 +21,7 @@ import { orgOf, ctxOf, denyNonOwner, denyViewerWrite } from '../rbac.js'
 import { decodeConversationKey, encodeConversationKey } from '../conversation-key.js'
 import {
   canChangeSessionVisibility,
+  canView,
   canViewSession,
   ownsSession,
   type SubsessionFacts
@@ -1966,6 +1967,8 @@ export function sessionRoutes(deps: HttpDeps) {
             .code(403)
             .send({ error: 'Forbidden', statusCode: 403, message: 'the owning agent no longer exists' })
         }
+        // A run's agent writes with its own grant, so the caller must be able to see that agent too.
+        if (!canView(agent, ctxOf(req))) return reply.code(403).send(PULL_REQUEST_WRITE_FORBIDDEN)
         // The capability gate is unchanged even though the CP performs no mutation here: the edge
         // merges under this same clamped grant, so a read- or comment-tier agent must be refused at
         // the door rather than arming a watcher whose merge would be denied a minute later.
@@ -2064,6 +2067,8 @@ export function sessionRoutes(deps: HttpDeps) {
             .code(403)
             .send({ error: 'Forbidden', statusCode: 403, message: 'the owning agent no longer exists' })
         }
+        // A run's agent writes with its own grant, so the caller must be able to see that agent too.
+        if (!canView(agent, ctxOf(req))) return reply.code(403).send(PULL_REQUEST_WRITE_FORBIDDEN)
         try {
           const cred = await github.mintAutoMergeForAgent(agent, linked.repoId, linked.repoFullName)
           // Pin the head the operator was shown: the projection is the same cached one the panel renders,
