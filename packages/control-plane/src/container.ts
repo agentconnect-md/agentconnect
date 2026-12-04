@@ -260,8 +260,6 @@ import { PgPushRepo } from './persistence/repositories/push.repo.js'
 import type { PushTriggerPolicy } from './persistence/push-trigger.js'
 import { PushService, buildPushTransports, resolvePushConfig } from './push/service.js'
 import { PushWorker } from './push/worker.js'
-import type { PushTransport } from './push/transport.js'
-import type { PushProvider } from './push/model.js'
 import { OAuthReaper, OAUTH_REAP_GRACE_MS, OAUTH_REAP_INTERVAL_MS } from './orchestrator/oauthReaper.js'
 import {
   ComputerRegistrationReaper,
@@ -629,15 +627,13 @@ export function buildContainer(
   prisma = withSharedTxRouting(prisma)
   // The install-level switch every session policy read honors: off counts sessions only, for every organization.
   const sessionPolicyOptions = { enforcement: config.SESSION_POLICY_ENFORCEMENT === 'on' }
-  // Mobile push (mobile-push.md §7.1): an unusable credential leaves push off instead of failing the boot.
+  // Mobile push (mobile-push.md §7.1): an unusable credential leaves its provider off instead of failing the boot.
   const pushConfig = resolvePushConfig(config)
-  let pushTransports: Map<PushProvider, PushTransport> = new Map()
-  let pushConfigError: unknown
-  try {
-    pushTransports = buildPushTransports(pushConfig, clock, opts.pushFetch)
-  } catch (err) {
-    pushConfigError = err
-  }
+  const { transports: pushTransports, errors: pushConfigErrors } = buildPushTransports(
+    pushConfig,
+    clock,
+    opts.pushFetch
+  )
   const pushTriggers: PushTriggerPolicy = {
     enabled: pushTransports.size > 0,
     graceMs: pushConfig.graceMs,
@@ -3299,7 +3295,7 @@ export function buildContainer(
     repos.agentMemoryStoreOperation
   )
 
-  if (pushConfigError) http.log.error({ err: pushConfigError }, 'push: configuration unusable; push stays off')
+  for (const err of pushConfigErrors) http.log.error({ err }, 'push: configuration unusable; that provider stays off')
   // Reconciles notices and drains the outbox on every replica; only exists when a transport does (§3.3).
   const pushWorker =
     pushTransports.size > 0

@@ -92,6 +92,7 @@ export class PushWorker {
   async stopAndSettle(): Promise<void> {
     this.stop()
     await this.activeTick
+    for (const transport of this.deps.transports.values()) transport.close?.()
   }
 
   private arm(): void {

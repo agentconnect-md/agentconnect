@@ -24,7 +24,7 @@ const GRACE = 8_000
 const T0 = Date.parse('2026-12-03T10:00:00.000Z')
 
 class FakeTransport implements PushTransport {
-  readonly provider = 'fcm' as const
+  constructor(readonly provider: PushProvider = 'fcm') {}
   sent: Array<{ device: PushDeviceAddress; message: PushMessage }> = []
   answers: PushSendResult[] = []
   accepts(appId: string): boolean {
@@ -37,10 +37,12 @@ class FakeTransport implements PushTransport {
   }
 }
 
-function harness() {
+function harness(opts: { apns?: boolean } = {}) {
   const clock = new FakeClock(T0)
   const transport = new FakeTransport()
+  const apns = new FakeTransport('apns')
   const transports = new Map<PushProvider, PushTransport>([['fcm', transport]])
+  if (opts.apns) transports.set('apns', apns)
   const policy: PushTriggerPolicy = { enabled: true, graceMs: GRACE, now: () => clock.now() }
   const repo = new PgPushRepo(prisma)
   const session = new PgSessionRepo(prisma, {}, policy)
@@ -68,7 +70,7 @@ function harness() {
     clock.advance(ms)
     await worker.tick()
   }
-  return { clock, transport, repo, session, service, worker, register, after }
+  return { clock, transport, apns, repo, session, service, worker, register, after }
 }
 
 async function member(role: 'owner' | 'collaborator' | 'viewer' = 'collaborator'): Promise<string> {
@@ -214,6 +216,32 @@ describe('push device routes', () => {
       payload: { provider: 'fcm', platform: 'android', appId: APP_ID, token: 'x' }
     })
     expect(off.json()).toMatchObject({ delivery: 'off', reason: 'not_configured' })
+  })
+
+  it('accepts an iOS device once APNs is configured and sends to it with its APNs environment', async () => {
+    const h = harness({ apns: true })
+    running = buildHttpApp(prisma, undefined, undefined, undefined, { push: h.service })
+    const id = randomUUID()
+    const registered = await running.app.inject({
+      method: 'PUT',
+      url: `${ORG}/me/push-devices/${id}`,
+      payload: { provider: 'apns', platform: 'ios', appId: APP_ID, apnsEnvironment: 'sandbox', token: 'ab12' }
+    })
+    expect(registered.json()).toMatchObject({ installationId: id, delivery: 'on' })
+    expect(await prisma.pushDevice.findMany()).toMatchObject([{ provider: 'apns', apnsEnvironment: 'sandbox' }])
+
+    const agentId = await seedPushAgent()
+    const sessionId = await webchatSession(agentId, DEFAULT_OWNER_ID)
+    await h.session.markRead(DEFAULT_OWNER_ID, [SessionId(sessionId)], new Date(T0 - 30_000))
+    await milestone(h, agentId, sessionId)
+    await h.after(GRACE)
+    expect(h.transport.sent).toHaveLength(0)
+    expect(h.apns.sent).toMatchObject([
+      {
+        device: { provider: 'apns', platform: 'ios', appId: APP_ID, apnsEnvironment: 'sandbox', token: 'ab12' },
+        message: { type: 'alert', kind: 'reply', key: `conv:${sessionId}` }
+      }
+    ])
   })
 
   it('counts the badge: unread own chats, approvals the caller may answer, and confirmations', async () => {

@@ -26,4 +26,6 @@ export interface PushTransport {
   /** Whether a registration for this app may be accepted (§7.1). */
   accepts(appId: string): boolean
   send(device: PushDeviceAddress, message: PushMessage, expiresAt: Date): Promise<PushSendResult>
+  /** Release held connections at shutdown. */
+  close?(): void
 }

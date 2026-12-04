@@ -1,8 +1,8 @@
 # Mobile Push Notifications (APNs / FCM)
 
 **Status:** Decided design (owner review 2026-12-03, §10). Phase 1 is built on the Control Plane for
-Android (FCM); APNs is not built yet, so an `apns` registration answers `delivery: off,
-reason: not_configured` (§4.1). Where building it changed the design, the text below says so in place
+Android (FCM) and iOS (APNs); each provider answers registrations `delivery: on` once the deployment
+configures it (§4.1, §7.1). Where building it changed the design, the text below says so in place
 and §12 lists the changes.
 
 **In one sentence:** when one of a member's own web chats turns unread or something waits on them,
@@ -293,8 +293,8 @@ absorbs that: the trigger is evaluated once, after both, and finds the session s
    after 10).
 
 A delivery loop on the same worker claims due `push_delivery` rows and sends them through a
-`PushTransport` port (`push/transport.ts`), implemented by `FcmTransport` (FCM HTTP v1) and later an
-APNs HTTP/2 transport. The port keeps a later transport (§11) a drop-in.
+`PushTransport` port (`push/transport.ts`), implemented by `FcmTransport` (FCM HTTP v1) and
+`ApnsTransport` (APNs HTTP/2, `push/apns-transport.ts`). The port keeps a later transport (§11) a drop-in.
 
 Ordering: when a member's notice for a conversation changes, older outbox rows for that member's tag
 are void. Unclaimed ones are deleted; one another replica is sending right now has its `expiresAt`
@@ -314,6 +314,13 @@ As built: `SENDER_ID_MISMATCH` means that one token belongs to another Firebase 
 the device instead of pausing the transport; pausing would let any member stop every push by
 registering a foreign token. A plain 404 is a wrong project id, not a gone token, so it pauses rather
 than deleting every device.
+
+APNs as built: one HTTP/2 connection per APNs host per replica, dialled on demand and again after a
+`GOAWAY` or a stalled request; the host is `api.sandbox.push.apple.com` or `api.push.apple.com` by
+the row's `apnsEnvironment`. The ES256 provider token is cached for 50 minutes (Apple refuses one older
+than an hour and throttles one renewed more often than every 20 minutes) and minted afresh after any 403. A 410 or a 400 `BadDeviceToken` / `DeviceTokenNotForTopic` deletes the device; a 400
+`TopicDisallowed` / `BadTopic` / `MissingTopic` pauses like a 403, since it means the key and the
+configured bundle ids disagree.
 
 ### 3.4 Rate limiting, dedupe, scale
 
@@ -604,12 +611,18 @@ push: {
 
 As built: `fcm` is one object, `{ projectId, appIds }`, with the one secret `push.fcm.serviceAccount`:
 the secret keys are a fixed enum (`DEPLOYMENT_SECRET_KEYS`) and one project serves every package
-(§7.2). `apns` is not accepted until APNs is built, and `direct` requires `fcm` until then. The section
-projects onto `PUSH_MODE`, `PUSH_FCM_PROJECT_ID`, `PUSH_FCM_APP_IDS` (comma-separated) and
-`PUSH_FCM_SERVICE_ACCOUNT` (`config/deployment.ts`); `PUSH_GRACE_MS` (default 8000) is startup
-environment. A key the CP cannot read at boot leaves push off and logs why instead of failing the boot.
-The Setup Server's `POST /api/v1/configure/push` checks the key and mints a `firebase.messaging` token
-before it saves anything.
+(§7.2). `apns` is `{ teamId, keyId, topics }` with the secret `push.apns.p8`, which a new Team ID or
+Key ID must replace. `direct` needs at least one of the two. The section projects onto `PUSH_MODE`,
+`PUSH_FCM_PROJECT_ID`, `PUSH_FCM_APP_IDS` (comma-separated), `PUSH_FCM_SERVICE_ACCOUNT`,
+`PUSH_APNS_TEAM_ID`, `PUSH_APNS_KEY_ID`, `PUSH_APNS_TOPICS` (comma-separated) and
+`PUSH_APNS_PRIVATE_KEY` (`config/deployment.ts`); `PUSH_GRACE_MS` (default 8000) is startup
+environment. A key the CP cannot read at boot leaves that provider off and logs why instead of failing
+the boot; the other provider still runs. The Setup Server's `POST /api/v1/configure/push` checks the
+Firebase key and mints a `firebase.messaging` token before it saves anything;
+`POST /api/v1/configure/push/apns` checks that the `.p8` is an EC P-256 PKCS#8 key and that both IDs are
+Apple's 10-character form (Apple has no call that checks a key without a device token, so a key Apple
+refuses shows up as `push: provider refused our credentials` in the CP log on the first send). Each
+provider is added and removed on its own; push turns off when neither is left.
 
 - **`off`** (default, every open-source install until configured): routes answer `delivery: off`;
   the worker sends nothing. The app keeps local notifications.
@@ -635,7 +648,7 @@ Firebase project for every build and every server.**
   `agentconnect-prod`. The app picks its server at sign-in and registers each account with that
   account's server only, so each CP pushes only to devices registered with it. For iOS, Xcode debug
   builds get sandbox APNs tokens and TestFlight and App Store builds production ones; the app reports
-  which in `apnsEnvironment`, and the CP will pick the APNs host per row.
+  which in `apnsEnvironment`, and the CP picks the APNs host per row.
 - **Servers.** The test and the production CP both configure
   `push.fcm = { projectId: 'agentconnect-prod', appIds: ['md.agentconnect.app'] }`. Each may use its
   own service account of that project, so one can be revoked without the other.
@@ -652,8 +665,22 @@ Firebase project for every build and every server.**
    `push: configuration unusable`; otherwise the app's registrations now answer `delivery: on`.
 4. **Turn off and clear** in the same section, and a restart, turns it off.
 
+For iOS:
+
+1. In the Apple Developer account, Certificates, Identifiers & Profiles → **Keys**: create a key with
+   **Apple Push Notifications service (APNs)**, environment Sandbox & Production, and download its
+   `AuthKey_<KeyID>.p8` (downloadable once; it never goes into a repository). Note its Key ID and the
+   Team ID. The App ID `md.agentconnect.app` needs the Push Notifications and Time Sensitive
+   Notifications capabilities.
+2. Setup Server, **Mobile push → iOS (APNs)**: Team ID, Key ID, bundle ID `md.agentconnect.app`, and
+   the `.p8` file's text. Saving writes `push.apns = { teamId, keyId, topics }` and the write-only
+   secret `push.apns.p8`, beside any Firebase project.
+3. Restart every Control Plane replica; iOS registrations now answer `delivery: on`, and each device
+   is sent to on the APNs host its build reported.
+
 A deployment whose document is managed outside the Setup UI writes the same values through the Setup
-Server's `PUT /api/v1/deployment-config` (`values.push` and `secrets["push.fcm.serviceAccount"]`).
+Server's `PUT /api/v1/deployment-config` (`values.push` and `secrets["push.fcm.serviceAccount"]` /
+`secrets["push.apns.p8"]`).
 
 ## 8. macOS and double notifications
 
@@ -675,11 +702,11 @@ is in front (Android).
 
 ## 9. Rollout
 
-| Phase | Server (agentconnect)                                                                                                                                                                                                                                                                                                                                     | Mobile app                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    | Size (rough)                   |
-| ----- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------ |
-| 1     | Tables + migration; `push-devices` routes (scope exemption) and `/me/attention`; deployment `push` section and Setup Server fields; triggers for milestones, wait state and read state; worker + `FcmTransport` (built), APNs transport (to do); `reply` and `approval` with `allApprovals`; lifecycle hooks; `Org.pushHideTitles` and its console toggle | One package `md.agentconnect.app` in the Firebase project `agentconnect-prod` (§7.2); push and Time Sensitive capabilities, `aps-environment`; Firebase on Android; per-account `installationId`; register/unregister on the master switch, launch and sign-out; localization keys (§5.1); background clear handler (iOS) and `FirebaseMessagingService` (Android); tap-to-open from `ac.target`; stop local `reply`/`approval` notices for push-enabled accounts; badge from `/me/attention` | Server ~1.5 weeks; app ~1 week |
-| 2     | `confirm` (MCP write confirmations); per-kind preferences (the server already stores them); metrics and Setup status for credential failures                                                                                                                                                                                                              | Per-kind toggles in Settings > Notifications; "Your devices" list (optional)                                                                                                                                                                                                                                                                                                                                                                                                                  | Server ~4 days; app ~2 days    |
-| 3     | `request` (capability requests)                                                                                                                                                                                                                                                                                                                           | Open the capability request page from `request` pushes                                                                                                                                                                                                                                                                                                                                                                                                                                        | Server ~2 days; app ~1 day     |
+| Phase | Server (agentconnect)                                                                                                                                                                                                                                                                                                                                 | Mobile app                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    | Size (rough)                   |
+| ----- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------ |
+| 1     | Tables + migration; `push-devices` routes (scope exemption) and `/me/attention`; deployment `push` section and Setup Server fields; triggers for milestones, wait state and read state; worker + `FcmTransport` and `ApnsTransport` (built); `reply` and `approval` with `allApprovals`; lifecycle hooks; `Org.pushHideTitles` and its console toggle | One package `md.agentconnect.app` in the Firebase project `agentconnect-prod` (§7.2); push and Time Sensitive capabilities, `aps-environment`; Firebase on Android; per-account `installationId`; register/unregister on the master switch, launch and sign-out; localization keys (§5.1); background clear handler (iOS) and `FirebaseMessagingService` (Android); tap-to-open from `ac.target`; stop local `reply`/`approval` notices for push-enabled accounts; badge from `/me/attention` | Server ~1.5 weeks; app ~1 week |
+| 2     | `confirm` (MCP write confirmations); per-kind preferences (the server already stores them); metrics and Setup status for credential failures                                                                                                                                                                                                          | Per-kind toggles in Settings > Notifications; "Your devices" list (optional)                                                                                                                                                                                                                                                                                                                                                                                                                  | Server ~4 days; app ~2 days    |
+| 3     | `request` (capability requests)                                                                                                                                                                                                                                                                                                                       | Open the capability request page from `request` pushes                                                                                                                                                                                                                                                                                                                                                                                                                                        | Server ~2 days; app ~1 day     |
 
 Each phase ships behind `push.mode`, so a deployment that leaves it `off` sees no change.
 Verification: an integration test per trigger hook with a fake `PushTransport` (Testcontainers
@@ -729,8 +756,11 @@ from a TestFlight / internal-track build on the test environment.
 - **Table shapes** (§3.1): surrogate device id with `installationId` in its own column; per-device alert
   window columns; `PushNotice.sessionId` required and indexed instead of `key`.
 - **FCM error mapping** (§3.3): `SENDER_ID_MISMATCH` removes the device; a plain 404 pauses.
-- **Deployment section** (§7.1): `fcm` is one project with the secret `push.fcm.serviceAccount`; a bad
-  key at boot leaves push off rather than failing the boot.
+- **Deployment section** (§7.1): `fcm` is one project with the secret `push.fcm.serviceAccount`, `apns`
+  one key with the secret `push.apns.p8`; a bad key at boot leaves its provider off rather than failing
+  the boot.
+- **APNs topic errors pause** (§3.3): `TopicDisallowed` / `BadTopic` / `MissingTopic` are a configuration
+  mismatch, not a bad message.
 - **`off` keeps nothing**, the scope exemption is `config: { ownStateWrite: true }`, and only an OAuth
   grant or a console session may register (§4.1).
 - **Visibility** (§2.2): a push, its title and the badge's approval count go only to members who may
