@@ -1,24 +1,26 @@
 // The mobile app's artifact host page contract, version 1 (mobile-artifacts.md §4.2): what the page and native send each other over the bridge.
+// Evolution: within v1 a field, event or fallback reason may be added; each side ignores the ones it does not know, and anything else bumps `v`.
+import { MOBILE_ARTIFACT_HOST_PATH, MOBILE_ARTIFACT_HOST_VERSION } from '@agentconnect.md/protocol/mobile-artifact-host'
 import type { ArtifactManifestFile } from '@/lib/artifact'
 import { readViewerPath } from './viewer-path'
 
-/** The bridge contract this page speaks; runtime-config advertises it as `artifacts.mobileHost.version`. */
-export const MOBILE_HOST_VERSION = 1
+/** The bridge contract this page speaks; runtime-config advertises the same constant as `artifacts.mobileHost.version`. */
+export const MOBILE_HOST_VERSION = MOBILE_ARTIFACT_HOST_VERSION
 /** The page's path on the console origin, which the app loads as its WebView's top level. */
-export const MOBILE_HOST_PATH = '/mobile/artifact-host'
+export const MOBILE_HOST_PATH = MOBILE_ARTIFACT_HOST_PATH
 /** The channel object native injects into the main frame: `window.acArtifactHost` (Android) or `window.webkit.messageHandlers.acArtifactHost` (Apple). */
 export const MOBILE_HOST_CHANNEL = 'acArtifactHost'
 
 /** Files one revision may hold, as the CP enforces (protocol `ARTIFACT_MAX_FILES`). */
 export const MOBILE_HOST_MAX_FILES = 200
-/** Characters of one manifest path; the CP caps it at 768 UTF-8 bytes. */
-const MAX_PATH = 768
+/** Characters of one manifest path; the CP caps it at 768 UTF-8 bytes (protocol `ARTIFACT_PATH_MAX_BYTES`). */
+export const MOBILE_HOST_MAX_PATH = 768
 const MAX_TITLE = 512
 const MAX_ID = 64
 const MAX_MEDIA_TYPE = 255
 const MAX_URL = 8192
 /** Bytes of the largest revision the CP admits (protocol `ARTIFACT_MAX_BYTES`). */
-const MAX_BYTES = 200 * 1024 * 1024
+export const MOBILE_HOST_MAX_BYTES = 200 * 1024 * 1024
 
 /** Page → native, answered with `open` (or an `error`). */
 export interface HelloRequest {
@@ -105,14 +107,20 @@ const boundedString = (value: unknown, max: number): value is string =>
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const SHA256_RE = /^[0-9a-f]{64}$/
-const MEDIA_TYPE_RE = /^[\w.+-]+\/[\w.+-]+(?:\s*;.*)?$/
+/** Protocol's `ArtifactMediaType`, which the CP checked at publish. */
+export const MOBILE_HOST_MEDIA_TYPE_RE = /^[A-Za-z0-9][A-Za-z0-9!#$&^_.+-]*\/[A-Za-z0-9][A-Za-z0-9!#$&^_.+-]*$/
 const LANG_RE = /^[A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8}){0,6}$/
 const CODE_RE = /^[A-Za-z0-9_.:-]{1,64}$/
 const CONTROL_RE = /[\u0000-\u001f\u007f]/
 
 /** A relative manifest path the CP could have written, or undefined. */
 function manifestPath(value: unknown): string | undefined {
-  if (!boundedString(value, MAX_PATH) || value.startsWith('/') || value.includes('\\') || CONTROL_RE.test(value))
+  if (
+    !boundedString(value, MOBILE_HOST_MAX_PATH) ||
+    value.startsWith('/') ||
+    value.includes('\\') ||
+    CONTROL_RE.test(value)
+  )
     return undefined
   return value.split('/').some((segment) => segment === '' || segment === '.' || segment === '..') ? undefined : value
 }
@@ -121,9 +129,18 @@ function manifestFile(value: unknown): ArtifactManifestFile | undefined {
   if (!isObject(value)) return undefined
   const path = manifestPath(value.path)
   const { bytes, mediaType, sha256 } = value
-  if (path === undefined || !Number.isSafeInteger(bytes) || (bytes as number) < 0 || (bytes as number) > MAX_BYTES)
+  if (
+    path === undefined ||
+    !Number.isSafeInteger(bytes) ||
+    (bytes as number) < 0 ||
+    (bytes as number) > MOBILE_HOST_MAX_BYTES
+  )
     return undefined
-  if (!boundedString(mediaType, MAX_MEDIA_TYPE) || !MEDIA_TYPE_RE.test(mediaType) || CONTROL_RE.test(mediaType))
+  if (
+    !boundedString(mediaType, MAX_MEDIA_TYPE) ||
+    !MOBILE_HOST_MEDIA_TYPE_RE.test(mediaType) ||
+    CONTROL_RE.test(mediaType)
+  )
     return undefined
   if (typeof sha256 !== 'string' || !SHA256_RE.test(sha256)) return undefined
   return { path, bytes: bytes as number, mediaType, sha256 }

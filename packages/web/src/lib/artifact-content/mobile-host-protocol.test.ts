@@ -1,5 +1,17 @@
+import {
+  ARTIFACT_MAX_BYTES,
+  ARTIFACT_MAX_FILES,
+  ARTIFACT_PATH_MAX_BYTES,
+  ArtifactMediaType
+} from '@agentconnect.md/protocol'
 import { describe, expect, it } from 'vitest'
-import { MOBILE_HOST_MAX_FILES, readNativeMessage } from './mobile-host-protocol'
+import {
+  MOBILE_HOST_MAX_BYTES,
+  MOBILE_HOST_MAX_FILES,
+  MOBILE_HOST_MAX_PATH,
+  MOBILE_HOST_MEDIA_TYPE_RE,
+  readNativeMessage
+} from './mobile-host-protocol'
 
 const ID = '0B6D1D55-5F43-4C8E-9A51-2F0A8F5B1C3D'
 const SHA = 'a'.repeat(64)
@@ -126,5 +138,34 @@ describe('readNativeMessage', () => {
     expect(read([{ v: 1 }])).toBeNull()
     expect(read({ v: 1, t: 'signed', url: 'https://store.example.test/a' })).toBeNull()
     expect(read({ v: 1, id: 'h1', t: 'hello' })).toBeNull()
+  })
+})
+
+describe('the limits the page restates', () => {
+  it('match what the CP admits at publish', () => {
+    expect(MOBILE_HOST_MAX_FILES).toBe(ARTIFACT_MAX_FILES)
+    expect(MOBILE_HOST_MAX_BYTES).toBe(ARTIFACT_MAX_BYTES)
+    expect(MOBILE_HOST_MAX_PATH).toBe(ARTIFACT_PATH_MAX_BYTES)
+    for (const mediaType of [
+      'text/html',
+      'application/x-foo!#$&^',
+      'text/x-c++src',
+      'text/html; charset=utf-8',
+      'text',
+      '-x/y',
+      'a/b/c',
+      `a/${'b'.repeat(260)}`
+    ])
+      expect([mediaType, MOBILE_HOST_MEDIA_TYPE_RE.test(mediaType) && mediaType.length <= 255]).toEqual([
+        mediaType,
+        ArtifactMediaType.safeParse(mediaType).success
+      ])
+  })
+
+  it('reads a media type the CP admits, parameters excepted', () => {
+    for (const mediaType of ['application/vnd.ms-excel', 'text/x-c++src', 'application/x-foo!#$&^'])
+      expect(
+        read(open({ revision: { number: 1, manifest: { entry: 'a', files: [file('a', mediaType)] } } }))
+      ).not.toBeNull()
   })
 })

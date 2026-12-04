@@ -1,5 +1,6 @@
 import type { FastifyInstance } from 'fastify'
 import { z } from 'zod'
+import { MOBILE_ARTIFACT_HOST_PATH, MOBILE_ARTIFACT_HOST_VERSION } from '@agentconnect.md/protocol/mobile-artifact-host'
 import type { ZodTypeProvider } from '../plugins/zod.js'
 import { Tag } from '../plugins/openapi.js'
 
@@ -26,8 +27,8 @@ const PublicBrowserAuth = z
 // needs for tile/source derivation; gitlab.com when the deployment carries none.
 const PublicGitlabInstance = z.object({ instanceUrl: z.string().url() }).strict()
 
-/** The console page the mobile app's artifact WebView loads and its bridge contract version (mobile-artifacts.md §6 S4); web's `mobile-host-protocol.ts` owns both. */
-export const MOBILE_ARTIFACT_HOST = { path: '/mobile/artifact-host', version: 1 } as const
+/** The console page the mobile app's artifact WebView loads and its bridge contract version (mobile-artifacts.md §6 S4). */
+const MOBILE_ARTIFACT_HOST = { path: MOBILE_ARTIFACT_HOST_PATH, version: MOBILE_ARTIFACT_HOST_VERSION }
 
 const PublicArtifacts = z
   .object({

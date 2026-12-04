@@ -153,6 +153,7 @@ export * from './slack-app-home.js'
 export * from './code-host.js'
 
 export * from './provider-key.js'
+export * from './mobile-artifact-host.js'
 export * from './decision.js'
 export * from './decision-api.js'
 export * from './auto-upgrade.js'

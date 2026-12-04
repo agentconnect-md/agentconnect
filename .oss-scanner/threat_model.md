@@ -135,10 +135,11 @@ whatever authorized its trigger, and is meant to run in `microsandbox` or a pool
 12. **The mobile app's artifact host page** (`mobile-artifacts.md` §4.2, §4.3;
     `web/src/app/mobile/artifact-host/`, `web/src/lib/artifact-content/mobile-host-{protocol,bridge}.ts`):
     a public console page any browser can open, which renders whatever revision its feeder names in
-    the same `ArtifactBody` the console uses. Its only feeder is the channel object the app injects
-    into the WebView's main frame for the console origin (`acArtifactHost`: Android
-    `addWebMessageListener`, Apple `WKScriptMessageHandlerWithReply`); native holds the OAuth token,
-    calls the CP and hands the page only signed GETs for the one revision it opened.
+    the same `ArtifactBody` the console uses. Its only feeder is a channel object named
+    `acArtifactHost` injected into the main frame (Android `addWebMessageListener`, Apple
+    `WKScriptMessageHandlerWithReply`); the app is meant to hold the OAuth token, call the CP and hand
+    the page only signed GETs for the one revision it opened. Any app that embeds a WebView can inject
+    an object of that name, but such an embedder already owns that WebView and its data store.
 13. **A WeCom conversation archive server** (`daemon/src/platforms/wecom/archive.ts`,
     `control-plane/src/platforms/wecom/`, `wecom-conversation-archive.md` §5). Two risks. First, the
     daemon makes credentialed requests to an address an organization owner typed: the CP normalizes it
@@ -330,9 +331,12 @@ whatever authorized its trigger, and is meant to run in `microsandbox` or a pool
   Every native message is validated (`readNativeMessage`: types, sizes, the entry among the files)
   and a malformed one is ignored; an answer in another contract version stops the bridge. In the
   other direction the artifact runs in the same cross-site sandboxed frame as on the console, and
-  native exposes the channel to the main frame and console origin only (Android origin rules and
-  `isMainFrame`, never `addJavascriptInterface`; Apple `frameInfo.isMainFrame`), so an artifact frame
-  cannot reach the bridge; the native half is §4.3's checklist. The page sets no cookies, reads no
+  web adds no barrier between that frame and the channel: keeping it out is a requirement on the app,
+  which must expose the channel to the main frame and console origin only (Android origin rules and
+  `isMainFrame`, never `addJavascriptInterface`; Apple `frameInfo.isMainFrame` and `securityOrigin`,
+  the only barrier there, since a handler name is visible in every frame). The app repository's
+  phase 1 hostile check (a bridge message from an artifact frame is refused, §8) is what verifies
+  it, not web's unit tests; the native half is §4.3's checklist. The page sets no cookies, reads no
   sign-in state, calls no CP endpoint, and is sent with `frame-ancestors 'none'` and `no-store`
   (`web/src/proxy.ts`).
 - **Artifact links** (`artifacts.md` §6.3, §7.3, §8.3, D27; `artifacts/shares.ts`,
