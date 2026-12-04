@@ -307,7 +307,7 @@ alert in flight. Results:
 | APNs 200, FCM 200                                                                                                                                             | delete the row                                                                                                                   |
 | APNs 410 `Unregistered`, 400 `BadDeviceToken` / `DeviceTokenNotForTopic`; FCM `UNREGISTERED`, `SENDER_ID_MISMATCH`, 400 `INVALID_ARGUMENT` on `message.token` | delete the device (and its pending deliveries); the app re-registers on its next launch if it is still installed                 |
 | APNs 429, 5xx; FCM 429, 500, 503, network, an unreachable token endpoint                                                                                      | retry with exponential backoff and jitter (1 s → 5 min), honouring `Retry-After`; drop at `expiresAt`                            |
-| APNs 403 `InvalidProviderToken` / `ExpiredProviderToken`; FCM 401/403, 404 without `UNREGISTERED`, a key Google will not mint for                             | credentials or configuration are wrong: pause that transport for 5 min, keep rows, log it (Setup status and metrics are Phase 2) |
+| APNs 403 `InvalidProviderToken` / `ExpiredProviderToken` / `MissingProviderToken`; FCM 401/403, 404 without `UNREGISTERED`, a key Google will not mint for    | credentials or configuration are wrong: pause that transport for 5 min, keep rows, log it (Setup status and metrics are Phase 2) |
 | Any other refusal of one message                                                                                                                              | drop that delivery                                                                                                               |
 
 As built: `SENDER_ID_MISMATCH` means that one token belongs to another Firebase project, so it removes
@@ -318,9 +318,14 @@ than deleting every device.
 APNs as built: one HTTP/2 connection per APNs host per replica, dialled on demand and again after a
 `GOAWAY` or a stalled request; the host is `api.sandbox.push.apple.com` or `api.push.apple.com` by
 the row's `apnsEnvironment`. The ES256 provider token is cached for 50 minutes (Apple refuses one older
-than an hour and throttles one renewed more often than every 20 minutes) and minted afresh after any 403. A 410 or a 400 `BadDeviceToken` / `DeviceTokenNotForTopic` deletes the device; a 400
-`TopicDisallowed` / `BadTopic` / `MissingTopic` pauses like a 403, since it means the key and the
-configured bundle ids disagree.
+than an hour and throttles one renewed more often than every 20 minutes) and minted afresh only after
+`ExpiredProviderToken`. A 410 or a 400 `BadDeviceToken` / `DeviceTokenNotForTopic` deletes the device.
+Only the three provider-token refusals in the table pause APNs: they hold for every device. A refusal
+that follows from one row's own values drops that message and pauses nothing, as `SENDER_ID_MISMATCH`
+does for FCM, so no member can stop every push by registering an odd device: `403
+BadEnvironmentKeyInToken` (the key is scoped to the other APNs host than the row's `apnsEnvironment`),
+`TopicDisallowed` / `BadTopic`, and any other 403. A row whose `appId` the configuration no longer lists
+(after `topics` or `appIds` change) is deleted when its next delivery is due, instead of being sent.
 
 ### 3.4 Rate limiting, dedupe, scale
 
@@ -668,10 +673,12 @@ Firebase project for every build and every server.**
 For iOS:
 
 1. In the Apple Developer account, Certificates, Identifiers & Profiles → **Keys**: create a key with
-   **Apple Push Notifications service (APNs)**, environment Sandbox & Production, and download its
+   **Apple Push Notifications service (APNs)**, environment **Sandbox & Production**, and download its
    `AuthKey_<KeyID>.p8` (downloadable once; it never goes into a repository). Note its Key ID and the
    Team ID. The App ID `md.agentconnect.app` needs the Push Notifications and Time Sensitive
-   Notifications capabilities.
+   Notifications capabilities. Debug builds register sandbox tokens and TestFlight and App Store builds
+   production ones against the same server (§7.2); a key scoped to one environment drops every
+   message to devices of the other (`BadEnvironmentKeyInToken`, logged as a rejected message).
 2. Setup Server, **Mobile push → iOS (APNs)**: Team ID, Key ID, bundle ID `md.agentconnect.app`, and
    the `.p8` file's text. Saving writes `push.apns = { teamId, keyId, topics }` and the write-only
    secret `push.apns.p8`, beside any Firebase project.
@@ -759,8 +766,8 @@ from a TestFlight / internal-track build on the test environment.
 - **Deployment section** (§7.1): `fcm` is one project with the secret `push.fcm.serviceAccount`, `apns`
   one key with the secret `push.apns.p8`; a bad key at boot leaves its provider off rather than failing
   the boot.
-- **APNs topic errors pause** (§3.3): `TopicDisallowed` / `BadTopic` / `MissingTopic` are a configuration
-  mismatch, not a bad message.
+- **APNs pauses only on a refused provider token** (§3.3): an environment or topic refusal drops that
+  message, and a row whose app is no longer configured is deleted at send time.
 - **`off` keeps nothing**, the scope exemption is `config: { ownStateWrite: true }`, and only an OAuth
   grant or a console session may register (§4.1).
 - **Visibility** (§2.2): a push, its title and the badge's approval count go only to members who may

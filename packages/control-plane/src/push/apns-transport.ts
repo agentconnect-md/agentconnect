@@ -65,10 +65,11 @@ export class ApnsTransport implements PushTransport {
       return { status: 'retry' }
     }
     if (answer.status === 200) return { status: 'sent' }
-    // A refused provider token is minted afresh on the next send.
-    if (answer.status === 403) this.token = undefined
+    const reason = apnsReason(answer.body)
+    // Only an aged-out provider token is minted afresh; Apple throttles renewals.
+    if (reason === 'ExpiredProviderToken') this.token = undefined
     const retryAfter = retryAfterMs(headerText(answer.headers['retry-after']) ?? null, this.opts.clock.now())
-    return mapApnsError(answer.status, apnsReason(answer.body), retryAfter)
+    return mapApnsError(answer.status, reason, retryAfter)
   }
 
   /** Close the HTTP/2 connections; a later send opens new ones. */
@@ -188,9 +189,10 @@ export function apnsPayload(message: PushMessage): Record<string, unknown> {
 }
 
 const GONE_TOKEN_REASONS = new Set(['BadDeviceToken', 'DeviceTokenNotForTopic', 'Unregistered', 'ExpiredToken'])
-const TOPIC_REASONS = new Set(['TopicDisallowed', 'BadTopic', 'MissingTopic'])
+// Refusals of the provider token itself, the same for every device; anything scoped to one row's host or topic is not here.
+const KEY_REASONS = new Set(['InvalidProviderToken', 'ExpiredProviderToken', 'MissingProviderToken'])
 
-/** APNs answers (§3.3): a gone token deletes the device, throttling retries, a refused key or topic pauses. */
+/** APNs answers (§3.3): a gone token deletes the device, throttling retries, only a refused provider token pauses. */
 export function mapApnsError(
   status: number,
   reason: string | undefined,
@@ -203,7 +205,8 @@ export function mapApnsError(
   if (status === 429 || status >= 500) {
     return { status: 'retry', ...(retryAfter !== undefined ? { retryAfterMs: retryAfter } : {}) }
   }
-  if (status === 403 || (reason !== undefined && TOPIC_REASONS.has(reason))) return { status: 'credentials', message }
+  if (status === 403 && reason !== undefined && KEY_REASONS.has(reason)) return { status: 'credentials', message }
+  // E.g. BadEnvironmentKeyInToken (a key scoped to the other host) or TopicDisallowed: this message only.
   return { status: 'rejected', message }
 }
 

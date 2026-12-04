@@ -19,9 +19,11 @@ export interface PushConfig {
   graceMs: number
   fcm?: { projectId: string; appIds: string[]; serviceAccount: string }
   apns?: { teamId: string; keyId: string; topics: string[]; privateKey: string }
+  /** Providers left off because their variables are only partly set. */
+  errors: string[]
 }
 
-/** The deployment's push settings from the projected environment; throws on a partial FCM or APNs set. */
+/** The deployment's push settings from the projected environment; a partial provider set leaves that provider off. */
 export function resolvePushConfig(env: {
   PUSH_MODE: PushMode
   PUSH_GRACE_MS: number
@@ -33,7 +35,9 @@ export function resolvePushConfig(env: {
   PUSH_APNS_TOPICS?: string | undefined
   PUSH_APNS_PRIVATE_KEY?: string | undefined
 }): PushConfig {
+  const errors: string[] = []
   const fcm = complete(
+    errors,
     'FCM',
     {
       PUSH_FCM_PROJECT_ID: env.PUSH_FCM_PROJECT_ID,
@@ -47,6 +51,7 @@ export function resolvePushConfig(env: {
     })
   )
   const apns = complete(
+    errors,
     'APNs',
     {
       PUSH_APNS_TEAM_ID: env.PUSH_APNS_TEAM_ID,
@@ -61,11 +66,18 @@ export function resolvePushConfig(env: {
       privateKey: v.PUSH_APNS_PRIVATE_KEY
     })
   )
-  return { mode: env.PUSH_MODE, graceMs: env.PUSH_GRACE_MS, ...(fcm ? { fcm } : {}), ...(apns ? { apns } : {}) }
+  return {
+    mode: env.PUSH_MODE,
+    graceMs: env.PUSH_GRACE_MS,
+    ...(fcm ? { fcm } : {}),
+    ...(apns ? { apns } : {}),
+    errors
+  }
 }
 
-/** All of a provider's variables or none; a partial set is a configuration error. */
+/** All of a provider's variables or none; a partial set is recorded in `errors` and leaves the provider off. */
 function complete<K extends string, T>(
+  errors: string[],
   provider: string,
   values: Record<K, string | undefined>,
   build: (values: Record<K, string>) => T
@@ -73,7 +85,10 @@ function complete<K extends string, T>(
   const names = Object.keys(values) as K[]
   const set = names.filter((name) => values[name] !== undefined && values[name] !== '').length
   if (set === 0) return undefined
-  if (set < names.length) throw new Error(`push ${provider} config is partial: set ${names.join(', ')} together`)
+  if (set < names.length) {
+    errors.push(`push ${provider} config is partial: set ${names.join(', ')} together`)
+    return undefined
+  }
   return build(values as Record<K, string>)
 }
 
@@ -91,8 +106,8 @@ export function buildPushTransports(
   fetchImpl?: typeof fetch
 ): { transports: Map<PushProvider, PushTransport>; errors: Error[] } {
   const transports = new Map<PushProvider, PushTransport>()
-  const errors: Error[] = []
-  if (config.mode !== 'direct') return { transports, errors }
+  if (config.mode !== 'direct') return { transports, errors: [] }
+  const errors = config.errors.map((message) => new Error(message))
   if (config.fcm) {
     const checked = checkFcmServiceAccount(config.fcm.serviceAccount, config.fcm.projectId)
     if (checked.status !== 'ok') errors.push(new Error(`push FCM service account: ${checked.message}`))

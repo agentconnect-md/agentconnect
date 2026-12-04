@@ -244,6 +244,25 @@ describe('push device routes', () => {
     ])
   })
 
+  it('removes at send time a device registered under an app the configuration no longer lists', async () => {
+    const h = harness({ apns: true })
+    await h.service.register({ orgId: DEFAULT_ORG_ID, userId: DEFAULT_OWNER_ID }, randomUUID(), {
+      provider: 'apns',
+      platform: 'ios',
+      appId: APP_ID,
+      apnsEnvironment: 'production',
+      token: 'ab12'
+    })
+    h.apns.accepts = () => false
+    const agentId = await seedPushAgent()
+    const sessionId = await webchatSession(agentId, DEFAULT_OWNER_ID)
+    await h.session.markRead(DEFAULT_OWNER_ID, [SessionId(sessionId)], new Date(T0 - 30_000))
+    await milestone(h, agentId, sessionId)
+    await h.after(GRACE)
+    expect(h.apns.sent).toHaveLength(0)
+    expect(await prisma.pushDevice.count()).toBe(0)
+  })
+
   it('counts the badge: unread own chats, approvals the caller may answer, and confirmations', async () => {
     const h = harness()
     running = buildHttpApp(prisma, undefined, undefined, undefined, { push: h.service })

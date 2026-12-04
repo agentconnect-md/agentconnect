@@ -202,16 +202,25 @@ describe('ApnsTransport', () => {
     apns.close()
   })
 
-  it('mints a new provider token after APNs refuses one', async () => {
+  it('mints a new provider token after APNs says it aged out, and not after other refusals', async () => {
     const { apns, clock } = transport()
-    replies = [{ status: 403, body: { reason: 'ExpiredProviderToken' } }]
+    replies = [
+      { status: 403, body: { reason: 'InvalidProviderToken' } },
+      { status: 403, body: { reason: 'ExpiredProviderToken' } }
+    ]
+    expect(await apns.send(device(), approval, expiresAt)).toEqual({
+      status: 'credentials',
+      message: 'APNs 403 InvalidProviderToken'
+    })
+    clock.advance(1_000)
     expect(await apns.send(device(), approval, expiresAt)).toEqual({
       status: 'credentials',
       message: 'APNs 403 ExpiredProviderToken'
     })
+    expect(seen[1]!.headers.authorization).toBe(seen[0]!.headers.authorization)
     clock.advance(1_000)
     await apns.send(device(), approval, expiresAt)
-    expect(seen[1]!.headers.authorization).not.toBe(seen[0]!.headers.authorization)
+    expect(seen[2]!.headers.authorization).not.toBe(seen[1]!.headers.authorization)
   })
 
   it('dials again after the server closes the connection', async () => {
@@ -244,10 +253,16 @@ describe('ApnsTransport', () => {
         { status: 403, body: { reason: 'InvalidProviderToken' } },
         { status: 'credentials', message: 'APNs 403 InvalidProviderToken' }
       ],
+      // Scoped to this row's host or topic, so they drop the one message and never pause every device.
+      [
+        { status: 403, body: { reason: 'BadEnvironmentKeyInToken' } },
+        { status: 'rejected', message: 'APNs 403 BadEnvironmentKeyInToken' }
+      ],
       [
         { status: 400, body: { reason: 'TopicDisallowed' } },
-        { status: 'credentials', message: 'APNs 400 TopicDisallowed' }
+        { status: 'rejected', message: 'APNs 400 TopicDisallowed' }
       ],
+      [{ status: 403 }, { status: 'rejected', message: 'APNs HTTP 403' }],
       [
         { status: 413, body: { reason: 'PayloadTooLarge' } },
         { status: 'rejected', message: 'APNs 413 PayloadTooLarge' }
@@ -304,7 +319,11 @@ describe('push configuration with APNs', () => {
     expect(both.errors.map((e) => e.message)).toEqual([expect.stringContaining('push APNs key')])
   })
 
-  it('refuses a partial APNs set', () => {
-    expect(() => resolvePushConfig({ ...env, PUSH_APNS_PRIVATE_KEY: undefined })).toThrow(/APNs config is partial/)
+  it('leaves a partly set provider off and names it', () => {
+    const config = resolvePushConfig({ ...env, PUSH_APNS_PRIVATE_KEY: undefined })
+    expect(config.apns).toBeUndefined()
+    const built = buildPushTransports(config, new FakeClock(T0))
+    expect(built.transports.size).toBe(0)
+    expect(built.errors.map((e) => e.message)).toEqual([expect.stringContaining('APNs config is partial')])
   })
 })

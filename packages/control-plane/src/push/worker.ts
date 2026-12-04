@@ -303,6 +303,8 @@ export class PushWorker {
       if (claim.expiresAt.getTime() <= now) return await repo.deleteDelivery(claim.id)
       const transport = this.deps.transports.get(claim.device.provider)
       if (!transport) return await repo.deleteDelivery(claim.id)
+      // A row registered under an app the configuration no longer lists can never be sent to (§4.1).
+      if (!transport.accepts(claim.device.appId)) return await repo.deleteDeviceById(claim.device.id)
       const pausedUntil = this.paused.get(claim.device.provider)
       if (pausedUntil !== undefined && pausedUntil > now) {
         return await repo.rescheduleDelivery(claim.id, new Date(pausedUntil), false)
