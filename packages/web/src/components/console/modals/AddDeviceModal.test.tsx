@@ -147,14 +147,11 @@ describe('AddDeviceModal', () => {
     expect(mocks.fetchDeviceLink).toHaveBeenLastCalledWith('l1')
   })
 
-  it('mints a view-only code once Allow changes is off, cancelling the previous one', async () => {
+  it('offers no scope choice: every code asks for changes', async () => {
     const host = await render()
-    const toggle = host.querySelector<HTMLButtonElement>('button[role="switch"]')!
-    expect(toggle.getAttribute('aria-checked')).toBe('true')
-    await act(async () => toggle.click())
-    await advance(0)
-    expect(mocks.cancelDeviceLink).toHaveBeenCalledWith('l1')
-    expect(mocks.createDeviceLink).toHaveBeenLastCalledWith('o1', ['mcp:read'], false)
+    expect(host.querySelector('button[role="switch"]')).toBeNull()
+    expect(mocks.createDeviceLink).toHaveBeenCalledTimes(1)
+    expect(mocks.createDeviceLink).toHaveBeenCalledWith('o1', ['mcp:read', 'mcp:write'], false)
   })
 
   it('asks for approval, signs the phone in, and offers to revoke it', async () => {
@@ -162,6 +159,7 @@ describe('AddDeviceModal', () => {
     mocks.view.l1 = { status: 'claimed', device: PIXEL }
     await advance(DEVICE_LINK_POLL_MS)
     expect(host.textContent).toContain('Allow Pixel 8 (Android · App 0.6.0) to sign in?')
+    expect(host.textContent).toContain('It will sign in to Acme and can make changes there.')
     expect(host.textContent).toContain('Only approve if this phone is in your hand right now.')
     expect(host.querySelector('svg[role="img"]')).toBeNull()
 
