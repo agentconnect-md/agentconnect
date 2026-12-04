@@ -107,7 +107,7 @@ RUN curl --retry 5 -fsSL -o /tmp/antigravity.tar.gz \
   && rm /tmp/antigravity.tar.gz
 
 # Build Muse's adapter against Bookworm: upstream Linux binaries require glibc 2.39.
-FROM rust:1.100.0-slim-bookworm@sha256:7c7d4eb4d05b7781187a327809466cfddf29753f6defdc3d19a0e291951b7a37 AS muse-acp
+FROM rust:1.100.1-slim-bookworm@sha256:e7e97f5b70b6b2ddad4aa07a235d2cf56863618ea254483aebf9e93fbac6f3bc AS muse-acp
 ARG MUSE_ACP_VERSION=0.25.0
 ARG MUSE_ACP_SOURCE_SHA256=55470fd9a2473857a2e4130f98cfd8bf446797b4084dd1822a2e82a794fac9ec
 RUN apt-get update \
