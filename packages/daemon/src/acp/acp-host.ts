@@ -430,17 +430,14 @@ export { ULTRACODE_EFFORT }
  *    replacing it. Honored by claude-agent-acp #91; older runtimes ignore the unknown
  *    `_meta` key. This is the only channel for the system prompt — ACP session/new has
  *    no such field, and other runtimes have no equivalent yet (see cp-overlay.ts). */
-/** The Claude SDK lifecycle subtypes the daemon's background-task lease needs, as
- *  `SDKMessageFilter`s for claude-agent-acp's `emitRawSDKMessages` (matched by
- *  `type`+`subtype`). Deliberately NOT `true`: the unfiltered feed is a firehose
- *  (every stream_event / assistant chunk / hook). Requested on every Claude session
- *  via {@link claudeSessionMeta}; adapters < 0.59.0 ignore the unknown `_meta` field. */
+/** claude-agent-acp `emitRawSDKMessages` filters for the bg-task lease (not `true`, a firehose; ignored < 0.59.0); `result` ends a drain cycle. */
 export const SDK_LIFECYCLE_FILTERS = [
   { type: 'system', subtype: 'session_state_changed' },
   { type: 'system', subtype: 'background_tasks_changed' },
   { type: 'system', subtype: 'task_started' },
   { type: 'system', subtype: 'task_updated' },
-  { type: 'system', subtype: 'task_notification' }
+  { type: 'system', subtype: 'task_notification' },
+  { type: 'result' }
 ] as const
 
 export interface AcpToolSandbox {
@@ -491,7 +488,7 @@ export function claudeSessionMeta(
           settings?: ClaudeSessionSettings
           sandbox?: ClaudeInnerSandboxSettings
         }
-        emitRawSDKMessages: ReadonlyArray<{ type: string; subtype: string }>
+        emitRawSDKMessages: ReadonlyArray<{ type: string; subtype?: string }>
       }
       systemPrompt?: { append: string }
     }

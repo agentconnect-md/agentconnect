@@ -2163,6 +2163,8 @@ export class Daemon {
        *  Pending) instead of being dropped — delivered on the idle edge or ahead of the
        *  next real dispatch. Capped at {@link MAX_DRAIN_TEXT_CHARS}. */
       drainText: string
+      /** Where the current drain cycle's text starts in `drainText`; {@link sealDrainCycle} moves it at each `result`. */
+      drainCycleStart?: number
       /** Clock ms of the last delivered drain narration — the wake reads it at fire time
        *  and stands down for the completions the narration already covered. */
       drainDeliveredAt?: number
@@ -31825,6 +31827,7 @@ export class Daemon {
       patch?: { status?: unknown }
       tasks?: unknown
     } | null
+    if (m?.type === 'result') return this.sealDrainCycle(owner, acpSessionId)
     if (!m || m.type !== 'system' || typeof m.subtype !== 'string') return
     // The lease's decisions (reclaim deferral, §5.1 wake) are only as good as this feed, and
     // the feed is the one thing we cannot reproduce offline — log the accepted edges so a
@@ -31996,6 +31999,18 @@ export class Daemon {
     }
   }
 
+  /** Ends a drain cycle at its `result`: a cycle that answered only the no-response sentinel is cut, and kept cycles get a blank line between them. */
+  private sealDrainCycle(owner: HostKey, acpSessionId: string): void {
+    const lease = this.sdkLease.get(sdkLeaseKey(owner, acpSessionId))
+    if (lease?.sdkState !== 'running') return
+    const start = lease.drainCycleStart ?? 0
+    const cycle = lease.drainText.slice(start).trim()
+    const kept = lease.drainText.slice(0, start)
+    lease.drainText =
+      !cycle || isNoResponseBody(cycle) ? kept : `${kept}${kept ? '\n\n' : ''}${cycle}`.slice(0, MAX_DRAIN_TEXT_CHARS)
+    lease.drainCycleStart = lease.drainText.length
+  }
+
   /** Deliver the narration a runtime-initiated drain cycle produced (§5.2 of
    *  background-task-aware-reclaim.md) — the text the model wrote right after a background
    *  task finished, which previously had no Pending to ride and was dropped. The buffer is
@@ -32009,6 +32024,7 @@ export class Daemon {
     if (!lease?.drainText) return
     const text = lease.drainText.trim()
     lease.drainText = ''
+    lease.drainCycleStart = 0
     // The sentinel is a control marker, never chat; past the budget the narration drops as
     // it always did — the cap is what bounds a model that keeps self-continuing via tasks.
     if (!text || isNoResponseBody(text)) return
