@@ -56,7 +56,7 @@ export function proxy(req: NextRequest) {
       response.headers.set('Referrer-Policy', 'no-referrer')
       response.headers.set('X-Robots-Tag', 'noindex')
     }
-    const host = pathname === MOBILE_HOST_PATH || pathname.startsWith(`${MOBILE_HOST_PATH}/`)
+    const host = pathname === MOBILE_HOST_PATH
     // The QR sign-in fallback and the app's artifact host: nothing caches, indexes or refers from them (mobile-devices-qr-login.md §3.2).
     if (first === 'mobile' || host) {
       response.headers.set('Referrer-Policy', 'no-referrer')

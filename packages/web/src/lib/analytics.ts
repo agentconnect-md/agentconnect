@@ -13,6 +13,7 @@
 // browser + key guards) — a static top-level import would evaluate posthog-js's
 // browser-dependent module code the moment anything imports this file (e.g.
 // lib/auth or lib/api under SSR or Vitest), which crashes when there is no DOM.
+import { MOBILE_ARTIFACT_HOST_PATH } from '@agentconnect.md/protocol/mobile-artifact-host'
 
 // Type-only import — erased at compile time, so it does NOT load the SDK at runtime.
 type PostHogClient = (typeof import('posthog-js'))['default']
@@ -50,9 +51,9 @@ export function redactShareTokens<T>(value: T): T {
   return value
 }
 
-/** The QR sign-in fallback pages carry a sign-in code in their address, so nothing there is measured (mobile-devices-qr-login.md §3.2). */
+/** Unmeasured: QR sign-in pages carry a code in their address, and the app's artifact host sees signed file URLs (mobile-artifacts.md §6 S3). */
 export function isUntrackedPage(pathname: string): boolean {
-  return pathname === '/mobile' || pathname.startsWith('/mobile/')
+  return pathname === '/mobile' || pathname.startsWith('/mobile/') || pathname === MOBILE_ARTIFACT_HOST_PATH
 }
 
 /** Initialize posthog-js once, on the client, when a project key is configured. */

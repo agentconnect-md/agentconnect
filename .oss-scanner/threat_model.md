@@ -338,7 +338,8 @@ whatever authorized its trigger, and is meant to run in `microsandbox` or a pool
   phase 1 hostile check (a bridge message from an artifact frame is refused, §8) is what verifies
   it, not web's unit tests; the native half is §4.3's checklist. The page sets no cookies, reads no
   sign-in state, calls no CP endpoint, and is sent with `frame-ancestors 'none'` and `no-store`
-  (`web/src/proxy.ts`).
+  (`web/src/proxy.ts`). It loads no product analytics or browser telemetry (`isUntrackedPage` in
+  `web/src/lib/analytics.ts`), so the signed file URLs it fetches never reach a span or event.
 - **Artifact links** (`artifacts.md` §6.3, §7.3, §8.3, D27; `artifacts/shares.ts`,
   `artifact-share.repo.ts`, `http/routes/artifacts.ts`, `http/routes/artifact-shares.ts`): an artifact
   has one `latest` link, which opens the newest ready revision when it is read, and one link per
