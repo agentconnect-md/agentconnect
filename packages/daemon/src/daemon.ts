@@ -13859,7 +13859,7 @@ export class Daemon {
     }
     await this.store.assistantWatchTasks.schedule(agentId, taskKey, { status: 'done', nextAt: null }, now)
     await this.store.assistantWatchTasks
-      .appendObservation(agentId, taskKey, { text: 'Came back to its conversation at its time.', now })
+      .appendObservation(agentId, taskKey, { text: 'Came back to its conversation on schedule.', now })
       .catch(() => undefined)
     this.log.info(`follow-up ${taskKey}: came back to ${rec.key}`)
     return true
@@ -13872,7 +13872,7 @@ export class Daemon {
     const now = this.clock.now()
     await this.store.assistantWatchTasks.schedule(agentId, taskKey, { status: 'done', nextAt: null }, now)
     await this.store.assistantWatchTasks
-      .appendObservation(agentId, taskKey, { text: 'A restart cut it at its time; it is not run again.', now })
+      .appendObservation(agentId, taskKey, { text: 'Interrupted by a restart; it won’t run again.', now })
       .catch(() => undefined)
     await this.tellComeBack(item, comeBackCutText(item))
   }

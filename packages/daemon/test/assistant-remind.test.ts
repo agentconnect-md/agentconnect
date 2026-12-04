@@ -311,7 +311,7 @@ describe('delivery', () => {
     await h.reminders.sweep()
     expect(h.host.post).toHaveBeenCalledTimes(1)
     expect(h.host.post.mock.calls[0]![0]).toMatchObject({ taskKey: r.taskKey, remindText: 'Send the report.' })
-    expect(await h.get(r.taskKey)).toMatchObject({ status: 'done', summary: 'Posted at its time.' })
+    expect(await h.get(r.taskKey)).toMatchObject({ status: 'done', summary: 'Posted on schedule.' })
   })
 
   it('posts once when two daemons sweep at the same time', async () => {
@@ -738,7 +738,7 @@ describe('the daemon delivers reminders', () => {
         expect.objectContaining({ username: 'Butler', agentAuthorId: BOT })
       )
       expect(dispatch).not.toHaveBeenCalled()
-      expect(await h.get(id)).toMatchObject({ status: 'done', summary: 'Posted at its time.' })
+      expect(await h.get(id)).toMatchObject({ status: 'done', summary: 'Posted on schedule.' })
       // Recorded in the thread like any message the agent sends, so a reply to it reaches the conversation.
       const rows = await h.d.store.threadTranscript(
         transcriptChannelKey('C1', h.ctx.transportScope),
@@ -1032,7 +1032,7 @@ describe('the daemon delivers reminders', () => {
         initiator: 'agent'
       })
       expect(h.conn.postMessage).not.toHaveBeenCalled()
-      expect(await h.get(set.taskId)).toMatchObject({ status: 'done', summary: 'Posted at its time.' })
+      expect(await h.get(set.taskId)).toMatchObject({ status: 'done', summary: 'Posted on schedule.' })
       // Once the conversation has no session left, a post would be a row nobody can open: it is dropped, not posted.
       const later = (await executeTool(
         ctx as SessionContext,

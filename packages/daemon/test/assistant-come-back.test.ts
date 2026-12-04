@@ -151,7 +151,7 @@ describe('a follow-up that comes back to its conversation', () => {
     expect(h.sent[0]!.turnBody?.followUpWake).toEqual({ title: 'Rerun the backfill' })
     expect(h.sent[0]!.turnBody?.prompt).toContain('Title: Rerun the backfill')
     expect(h.sent[0]!.turnBody?.prompt).toContain('Background: Alice asked; job orders_backfill.')
-    expect(h.sent[0]!.text).toBe('It is time to come back to this: Rerun the backfill')
+    expect(h.sent[0]!.text).toBe('It’s time to come back to this: Rerun the backfill')
     // No person sent it, so the turn it starts cannot take a follow-up of its own: it never re-arms itself.
     expect(askerIdentity(h.sent[0]!, 'T1')).toBeUndefined()
     expect(await h.item(taskKey)).toMatchObject({ status: 'done' })
@@ -259,7 +259,7 @@ describe('a follow-up that comes back to its conversation', () => {
     await h.d.sweepComeBacks()
     expect(h.sent).toEqual([])
     expect(h.told).toHaveLength(1)
-    expect(h.told[0]).toContain('It was not done')
+    expect(h.told[0]).toContain('so it wasn’t done')
     const ended = await h.item(taskKey)
     expect(ended).toMatchObject({ status: 'dropped' })
     expect(ended.observations.at(-1).text).toBe('Did not come back: it was more than 24 hours late.')
@@ -331,7 +331,9 @@ describe('a follow-up that comes back to its conversation', () => {
     expect(ended).toMatchObject({ status: 'dropped' })
     expect(ended.observations.at(-1).text).toBe('Did not come back: the session it was taken in is gone.')
     // Its row still knows the thread, so the people there are told once.
-    expect(h.told).toEqual([expect.stringContaining('the session I promised it in no longer exists. It was not done')])
+    expect(h.told).toEqual([
+      expect.stringContaining('the session I promised it in no longer exists, so it wasn’t done')
+    ])
     await h.daemon.stop()
   })
 
@@ -341,7 +343,7 @@ describe('a follow-up that comes back to its conversation', () => {
     const taskKey = await h.take(a, Date.now() - 60_000)
 
     await h.d.cutComeBack('bot-a', taskKey)
-    expect(h.told).toEqual([expect.stringContaining('it is not run again, so it may be partly done')])
+    expect(h.told).toEqual([expect.stringContaining('it won’t run again automatically, so it may be partly done')])
     expect(await h.item(taskKey)).toMatchObject({ status: 'done' })
     await h.d.sweepComeBacks()
     expect(h.sent).toEqual([])
