@@ -156,6 +156,12 @@ const CoreConfigShape = {
   PUSH_FCM_APP_IDS: z.string().optional(),
   // The Firebase service-account key JSON; secret material, never logged.
   PUSH_FCM_SERVICE_ACCOUNT: z.string().optional(),
+  PUSH_APNS_TEAM_ID: z.string().optional(),
+  PUSH_APNS_KEY_ID: z.string().optional(),
+  // Comma-separated iOS bundle ids the APNs key sends to.
+  PUSH_APNS_TOPICS: z.string().optional(),
+  // The APNs .p8 signing key (PEM); secret material, never logged.
+  PUSH_APNS_PRIVATE_KEY: z.string().optional(),
   // How long a trigger waits before it is evaluated, so a member reading the chat gets nothing (§2.3).
   PUSH_GRACE_MS: z.coerce.number().int().min(0).max(300_000).default(8_000),
   WEBCHAT_PROTOCOL: z.enum(['legacy', 'ahp']).default('legacy'),

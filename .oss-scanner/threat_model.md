@@ -374,10 +374,13 @@ whatever authorized its trigger, and is meant to run in `microsandbox` or a pool
   `limits.maxAttachmentBytes`.
 
 - **Mobile push** (`mobile-push.md`): the Control Plane calls Google's fixed token and FCM hosts with
-  the deployment's Firebase service-account key, a write-only deployment secret; it never follows the
-  key's own `token_uri`. Device tokens are sealed under the org scope and never returned or logged.
-  A push carries an agent name and, unless the organization hides titles, a conversation title in
-  plaintext through Google; it must reach only a member the session predicate admits (a private
+  the deployment's Firebase service-account key, and Apple's two fixed APNs hosts with an ES256 token
+  signed by the deployment's APNs `.p8` key (`push.apns.p8`); both keys are write-only deployment
+  secrets, and it never follows the Firebase key's own `token_uri`. The APNs host is chosen from the
+  row's `apnsEnvironment` between those two constants only, and no refusal tied to one device row
+  pauses delivery to other members. Device tokens are sealed under the org scope and never returned or
+  logged. A push carries an agent name and, unless the organization hides titles, a conversation title
+  in plaintext through Google or Apple; it must reach only a member the session predicate admits (a private
   chat's owner, an `org` session's members, an `editors` session's editors), and never message
   bodies, summaries, tool arguments or approval content. Only an OAuth grant's token or a console
   session may register a device, so revoking the grant or removing the member removes it; a personal

@@ -434,7 +434,17 @@ export interface PushDeploymentInput {
   serviceAccount?: string
 }
 
-/** Null turns push off and drops its key (mobile-push.md §7.1); a Firebase project turns on `direct`. */
+type PushValues = NonNullable<DeploymentConfigValuesV1['push']>
+
+/** Replace one provider of the push section; push turns off when neither provider is left (mobile-push.md §7.1). */
+function pushWith(current: CurrentDeploymentConfig, change: Pick<PushValues, 'fcm'> | Pick<PushValues, 'apns'>) {
+  const previous = current.values.push
+  const fcm = 'fcm' in change ? change.fcm : previous?.fcm
+  const apns = 'apns' in change ? change.apns : previous?.apns
+  return fcm || apns ? { mode: 'direct' as const, ...(fcm ? { fcm } : {}), ...(apns ? { apns } : {}) } : null
+}
+
+/** Null removes the Firebase project and drops its key; a project turns on `direct` beside any APNs key. */
 export function pushDeploymentPut(
   current: CurrentDeploymentConfig,
   push: PushDeploymentInput | null
@@ -446,9 +456,36 @@ export function pushDeploymentPut(
   return DeploymentConfigPutSchema.parse({
     values: {
       ...current.values,
-      push: push ? { mode: 'direct', fcm: { projectId: push.projectId, appIds: push.appIds } } : null
+      push: pushWith(current, { fcm: push ? { projectId: push.projectId, appIds: push.appIds } : null })
     },
     ...(secret === undefined ? {} : { secrets: { 'push.fcm.serviceAccount': secret } })
+  })
+}
+
+export interface ApnsDeploymentInput {
+  teamId: string
+  keyId: string
+  topics: string[]
+  /** The checked `.p8` PEM; omitted keeps the sealed key, which only the same team and key id may reuse. */
+  privateKey?: string
+}
+
+/** Null removes the APNs key; a key turns on `direct` beside any Firebase project. */
+export function apnsDeploymentPut(
+  current: CurrentDeploymentConfig,
+  apns: ApnsDeploymentInput | null
+): DeploymentConfigPut {
+  const previous = current.values.push?.apns
+  if (apns && !apns.privateKey && (previous?.teamId !== apns.teamId || previous?.keyId !== apns.keyId)) {
+    throw new Error('a new APNs key requires its .p8 file')
+  }
+  const secret = apns ? apns.privateKey : null
+  return DeploymentConfigPutSchema.parse({
+    values: {
+      ...current.values,
+      push: pushWith(current, { apns: apns ? { teamId: apns.teamId, keyId: apns.keyId, topics: apns.topics } : null })
+    },
+    ...(secret === undefined ? {} : { secrets: { 'push.apns.p8': secret } })
   })
 }
 

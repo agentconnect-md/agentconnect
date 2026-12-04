@@ -192,6 +192,28 @@ describe('applyDeploymentEnvironment', () => {
     expect(loadConfig(cleared).PUSH_MODE).toBe('off')
   })
 
+  it('projects an APNs key beside or without Firebase', () => {
+    const base = runtime()
+    const p8 = '-----BEGIN PRIVATE KEY-----\nexample\n-----END PRIVATE KEY-----\n'
+    const values = {
+      ...base.values,
+      push: {
+        mode: 'direct' as const,
+        apns: { teamId: 'EXAMPLE123', keyId: 'KEYEXAMPLE', topics: ['com.example.app', 'com.example.beta'] }
+      }
+    }
+    const managed = applyDeploymentEnvironment(bootstrap, runtime({ values, secrets: { 'push.apns.p8': p8 } }))
+    expect(managed.PUSH_MODE).toBe('direct')
+    expect(managed.PUSH_APNS_TEAM_ID).toBe('EXAMPLE123')
+    expect(managed.PUSH_APNS_KEY_ID).toBe('KEYEXAMPLE')
+    expect(managed.PUSH_APNS_TOPICS).toBe('com.example.app,com.example.beta')
+    expect(managed.PUSH_APNS_PRIVATE_KEY).toBe(p8)
+    expect(managed.PUSH_FCM_PROJECT_ID).toBeUndefined()
+
+    const cleared = applyDeploymentEnvironment({ ...bootstrap, PUSH_APNS_TEAM_ID: 'STARTUP123' }, runtime())
+    expect(cleared.PUSH_APNS_TEAM_ID).toBeUndefined()
+  })
+
   it('projects the mail domain with its token and ingress secret, and clears stale startup values', () => {
     const base = runtime()
     const email = { mailDomain: 'mail.example.test', accountId: '0123456789abcdef0123456789abcdef' }

@@ -58,6 +58,12 @@
       "import": "./dist/push/fcm-credential.js",
       "default": "./dist/push/fcm-credential.js"
     },
+    "./push-apns-credential": {
+      "development": "./src/push/apns-credential.ts",
+      "types": "./dist/push/apns-credential.d.ts",
+      "import": "./dist/push/apns-credential.js",
+      "default": "./dist/push/apns-credential.js"
+    },
     "./msteams-credential": {
       "development": "./src/platforms/msteams/provider.ts",
       "types": "./dist/platforms/msteams/provider.d.ts",

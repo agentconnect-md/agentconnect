@@ -313,7 +313,13 @@ const MobileAppIdSchema = z
   .regex(/^[A-Za-z][A-Za-z0-9_-]*(?:\.[A-Za-z0-9_-]+)+$/, 'must be an app package name or bundle id')
   .max(255)
 
-// Mobile push (mobile-push.md §7.1): off, or sent with the deployment's own credentials; the FCM key is the write-only 'push.fcm.serviceAccount'.
+// An Apple Team ID or Key ID: ten uppercase letters and digits.
+const AppleIdSchema = z
+  .string()
+  .trim()
+  .regex(/^[A-Z0-9]{10}$/, 'must be a 10-character Apple ID')
+
+// Mobile push (mobile-push.md §7.1): off, or sent with the deployment's own credentials, each key a write-only secret.
 const PushSchema = z
   .strictObject({
     mode: z.enum(['off', 'direct']),
@@ -327,11 +333,20 @@ const PushSchema = z
         appIds: z.array(MobileAppIdSchema).min(1).max(20)
       })
       .nullable()
+      .optional(),
+    // One APNs auth key ('push.apns.p8') of an Apple team covers its bundle ids and both APNs environments.
+    apns: z
+      .strictObject({
+        teamId: AppleIdSchema,
+        keyId: AppleIdSchema,
+        topics: z.array(MobileAppIdSchema).min(1).max(20)
+      })
+      .nullable()
       .optional()
   })
   .superRefine((push, ctx) => {
-    if (push.mode === 'direct' && !push.fcm) {
-      ctx.addIssue({ code: 'custom', path: ['fcm'], message: 'direct push needs a Firebase project' })
+    if (push.mode === 'direct' && !push.fcm && !push.apns) {
+      ctx.addIssue({ code: 'custom', path: ['fcm'], message: 'direct push needs a Firebase project or an APNs key' })
     }
   })
 
@@ -509,7 +524,8 @@ export const DEPLOYMENT_SECRET_KEYS = [
   'logto.mattermostConnectorClientSecret',
   'logto.ssoConnectorClientSecret',
   'msTeams.blueprintClientSecret',
-  'push.fcm.serviceAccount'
+  'push.fcm.serviceAccount',
+  'push.apns.p8'
 ] as const
 
 export const DeploymentSecretKeySchema = z.enum(DEPLOYMENT_SECRET_KEYS)
@@ -752,6 +768,10 @@ export function deploymentSecretsRequiringRefresh(
   // A secret belongs to one blueprint, so another blueprint needs its own.
   // A service-account key belongs to one Firebase project.
   const pushFcmProjectChanged = next.push?.fcm && previous?.push?.fcm?.projectId !== next.push.fcm.projectId
+  // A .p8 key is one key of one team.
+  const pushApnsKeyChanged =
+    next.push?.apns &&
+    (previous?.push?.apns?.teamId !== next.push.apns.teamId || previous?.push?.apns?.keyId !== next.push.apns.keyId)
   const msTeamsBlueprintChanged =
     next.msTeams?.agentBots && previous?.msTeams?.agentBots?.blueprintId !== next.msTeams.agentBots.blueprintId
   return [
@@ -765,6 +785,7 @@ export function deploymentSecretsRequiringRefresh(
     ...(emailAccountChanged ? (['email.apiToken'] as const) : []),
     ...(msTeamsBlueprintChanged ? (['msTeams.blueprintClientSecret'] as const) : []),
     ...(pushFcmProjectChanged ? (['push.fcm.serviceAccount'] as const) : []),
+    ...(pushApnsKeyChanged ? (['push.apns.p8'] as const) : []),
     ...(feishuIdentityChanged ? (['feishu.loginAppSecret'] as const) : []),
     ...(larkIdentityChanged ? (['lark.loginAppSecret'] as const) : []),
     ...(logtoIdentityChanged ? (['logto.managementAppSecret'] as const) : []),
@@ -793,6 +814,7 @@ function requiredSecrets(values: DeploymentConfigValuesV1): DeploymentSecretKey[
     ...(values.msTeams ? (['logto.azureadConnectorClientSecret'] as const) : []),
     ...(values.msTeams?.agentBots ? (['msTeams.blueprintClientSecret'] as const) : []),
     ...(values.push?.fcm ? (['push.fcm.serviceAccount'] as const) : []),
+    ...(values.push?.apns ? (['push.apns.p8'] as const) : []),
     ...(values.feishu ? (['feishu.loginAppSecret'] as const) : []),
     ...(values.lark ? (['lark.loginAppSecret'] as const) : []),
     ...(values.logto ? (['logto.managementAppSecret'] as const) : []),

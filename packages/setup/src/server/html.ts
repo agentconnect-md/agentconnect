@@ -577,11 +577,11 @@ export const SETUP_HTML = String.raw`<!doctype html>
 
       <section id="push-section" class="panel setup-section" aria-labelledby="push-heading">
         <div class="provider-head">
-          <div><h3 id="push-heading">Mobile push</h3><p class="muted">Push notifications to the AgentConnect Android app through your own Firebase project. Off until configured; the app then keeps its own local notifications.</p></div>
+          <div><h3 id="push-heading">Mobile push</h3><p class="muted">Push notifications to the AgentConnect Android app through your own Firebase project, and to the iOS app through your own APNs key. Each is off until configured; the app then keeps its own local notifications.</p></div>
           <span id="push-match" class="badge">Off</span>
         </div>
         <dl class="credentials">
-          <dt>Firebase project ID</dt><dd class="value-line"><code id="push-project-id">Not configured</code><button class="edit-configuration" data-provider="push">Edit</button></dd>
+          <dt>Android: Firebase project ID</dt><dd class="value-line"><code id="push-project-id">Not configured</code><button class="edit-configuration" data-provider="push">Edit</button></dd>
           <dt>Android package names</dt><dd class="value-line"><code id="push-app-ids">Not configured</code><button class="edit-configuration" data-provider="push">Edit</button></dd>
           <dt>Service-account key</dt><dd class="value-line"><span id="push-key-display" class="muted">Not configured</span><button class="edit-configuration" data-provider="push">Edit</button></dd>
         </dl>
@@ -597,7 +597,32 @@ export const SETUP_HTML = String.raw`<!doctype html>
           <label class="field">Android package names<input id="push-app-ids-input" autocomplete="off" placeholder="com.example.app, com.example.app.test"></label>
           <label class="field">Service-account key JSON<input id="push-key" type="password" autocomplete="off" placeholder="Required when the project ID changes"></label>
         </div>
-        <div class="row"><button id="save-push">Save mobile push</button><button id="cancel-push-configuration" hidden>Cancel</button><button id="clear-push" class="danger" hidden>Turn off and clear</button></div>
+        <div class="row"><button id="save-push">Save Android push</button><button id="cancel-push-configuration" hidden>Cancel</button><button id="clear-push" class="danger" hidden>Turn off and clear</button></div>
+        <div class="subsection">
+          <div class="provider-head">
+            <div><h3 id="apns-heading">iOS (APNs)</h3><p class="muted">One APNs auth key covers every bundle ID of the team and both the sandbox and production APNs servers.</p></div>
+            <span id="apns-match" class="badge">Off</span>
+          </div>
+          <dl class="credentials">
+            <dt>Team ID</dt><dd class="value-line"><code id="apns-team-id">Not configured</code><button class="edit-configuration" data-provider="apns">Edit</button></dd>
+            <dt>Key ID</dt><dd class="value-line"><code id="apns-key-id">Not configured</code><button class="edit-configuration" data-provider="apns">Edit</button></dd>
+            <dt>iOS bundle IDs</dt><dd class="value-line"><code id="apns-topics">Not configured</code><button class="edit-configuration" data-provider="apns">Edit</button></dd>
+            <dt>APNs key (.p8)</dt><dd class="value-line"><span id="apns-key-display" class="muted">Not configured</span><button class="edit-configuration" data-provider="apns">Edit</button></dd>
+          </dl>
+          <ol class="muted">
+            <li>In the Apple Developer account, under Certificates, Identifiers &amp; Profiles → Keys, create a key with Apple Push Notifications service (APNs) enabled for Sandbox &amp; Production, and download its .p8 file. Apple lets you download it once.</li>
+            <li>Note the key's Key ID and the account's Team ID (Membership details).</li>
+            <li>Save the Team ID, the Key ID, the bundle IDs (comma-separated) and the .p8 file's text here, then restart AgentConnect. Only an app with those bundle IDs, signed by that team, receives pushes.</li>
+          </ol>
+          <div id="apns-config-controls" class="subsection">
+            <h3 id="apns-edit-heading" hidden>Edit iOS push</h3>
+            <label class="field">Team ID<input id="apns-team-id-input" autocomplete="off" placeholder="10 characters"></label>
+            <label class="field">Key ID<input id="apns-key-id-input" autocomplete="off" placeholder="10 characters"></label>
+            <label class="field">iOS bundle IDs<input id="apns-topics-input" autocomplete="off" placeholder="com.example.app"></label>
+            <label class="field">APNs key (.p8 file contents)<textarea id="apns-key" autocomplete="off" spellcheck="false" placeholder="-----BEGIN PRIVATE KEY----- … Required when the Team ID or Key ID changes"></textarea></label>
+          </div>
+          <div class="row"><button id="save-apns">Save iOS push</button><button id="cancel-apns-configuration" hidden>Cancel</button><button id="clear-apns" class="danger" hidden>Turn off and clear</button></div>
+        </div>
       </section>
 
       <section id="feishu-section" class="panel setup-section" aria-labelledby="feishu-heading">
@@ -1187,13 +1212,32 @@ export const SETUP_HTML = String.raw`<!doctype html>
       el('push-project-id-input').value = pushFcm ? pushFcm.projectId : '';
       el('push-app-ids-input').value = pushFcm ? pushFcm.appIds.join(', ') : '';
       el('push-key').value = '';
-      el('push-status').textContent = pushFcm ? 'Push is on through ' + pushFcm.projectId + '.' : 'Push is off.';
+      el('push-status').textContent = pushFcm ? 'Android push is on through ' + pushFcm.projectId + '.' : 'Android push is off.';
       match('push-match', pushFcm && pushKey ? 'pass' : pushFcm ? 'warn' : '', !pushFcm ? 'Off' : !pushKey ? 'Missing key' : 'On');
       el('push-edit-heading').hidden = true;
       el('push-config-controls').hidden = Boolean(pushFcm);
       el('save-push').hidden = Boolean(pushFcm);
       el('cancel-push-configuration').hidden = true;
       el('clear-push').hidden = !pushFcm;
+
+      const pushApns = values.push && values.push.mode === 'direct' ? values.push.apns : null;
+      const apnsKey = configured(byKey, 'push.apns.p8');
+      text('apns-team-id', pushApns && pushApns.teamId);
+      text('apns-key-id', pushApns && pushApns.keyId);
+      text('apns-topics', pushApns && pushApns.topics.join(', '));
+      el('apns-key-display').textContent = apnsKey ? '***' : 'Not configured';
+      el('apns-key-display').className = apnsKey ? 'redacted' : 'muted';
+      showIdentityEditors('apns', Boolean(pushApns));
+      el('apns-team-id-input').value = pushApns ? pushApns.teamId : '';
+      el('apns-key-id-input').value = pushApns ? pushApns.keyId : '';
+      el('apns-topics-input').value = pushApns ? pushApns.topics.join(', ') : '';
+      el('apns-key').value = '';
+      match('apns-match', pushApns && apnsKey ? 'pass' : pushApns ? 'warn' : '', !pushApns ? 'Off' : !apnsKey ? 'Missing key' : 'On');
+      el('apns-edit-heading').hidden = true;
+      el('apns-config-controls').hidden = Boolean(pushApns);
+      el('save-apns').hidden = Boolean(pushApns);
+      el('cancel-apns-configuration').hidden = true;
+      el('clear-apns').hidden = !pushApns;
 
       const email = values.email;
       const emailToken = configured(byKey, 'email.apiToken');
@@ -1471,6 +1515,18 @@ export const SETUP_HTML = String.raw`<!doctype html>
         el('cancel-push-configuration').hidden = false;
         el('clear-push').hidden = true;
         el('push-project-id-input').focus();
+      } else if (provider === 'apns') {
+        if (!values.push || !values.push.apns) return;
+        el('apns-team-id-input').value = values.push.apns.teamId;
+        el('apns-key-id-input').value = values.push.apns.keyId;
+        el('apns-topics-input').value = values.push.apns.topics.join(', ');
+        el('apns-key').value = '';
+        el('apns-edit-heading').hidden = false;
+        el('apns-config-controls').hidden = false;
+        el('save-apns').hidden = false;
+        el('cancel-apns-configuration').hidden = false;
+        el('clear-apns').hidden = true;
+        el('apns-team-id-input').focus();
       } else if (provider === 'email') {
         if (!values.email) return;
         el('email-mail-domain-input').value = values.email.mailDomain;
@@ -1663,7 +1719,7 @@ export const SETUP_HTML = String.raw`<!doctype html>
 
     async function clearProvider(provider) {
       if (!currentStatus) throw new Error('Deployment configuration is not loaded');
-      const label = provider === 'github' ? 'GitHub' : provider === 'gitlab' ? 'GitLab' : provider === 'gitea' ? 'Gitea' : provider === 'slack' ? 'Slack' : provider === 'googlechat' ? 'Google Chat' : provider === 'push' ? 'mobile push' : provider === 'email' ? 'Email' : provider === 'linear' ? 'Linear' : provider === 'google' ? 'Google' : provider === 'mattermost' ? 'Mattermost' : provider === 'feishu' ? 'Feishu' : 'Lark';
+      const label = provider === 'github' ? 'GitHub' : provider === 'gitlab' ? 'GitLab' : provider === 'gitea' ? 'Gitea' : provider === 'slack' ? 'Slack' : provider === 'googlechat' ? 'Google Chat' : provider === 'push' ? 'Android push' : provider === 'apns' ? 'iOS push' : provider === 'email' ? 'Email' : provider === 'linear' ? 'Linear' : provider === 'google' ? 'Google' : provider === 'mattermost' ? 'Mattermost' : provider === 'feishu' ? 'Feishu' : 'Lark';
       if (!window.confirm('Clear the saved ' + label + ' configuration and secrets?')) return;
       const values = currentStatus.values;
       let next = values;
@@ -1710,9 +1766,11 @@ export const SETUP_HTML = String.raw`<!doctype html>
       } else if (provider === 'googlechat') {
         next = { ...values, googleChat: null };
         secrets = { 'googleChat.serviceAccountKey': null };
-      } else if (provider === 'push') {
-        next = { ...values, push: null };
-        secrets = { 'push.fcm.serviceAccount': null };
+      } else if (provider === 'push' || provider === 'apns') {
+        // Each provider clears alone; push turns off once neither is left.
+        const keep = provider === 'push' ? 'apns' : 'fcm';
+        next = { ...values, push: values.push && values.push[keep] ? { mode: 'direct', [keep]: values.push[keep] } : null };
+        secrets = provider === 'push' ? { 'push.fcm.serviceAccount': null } : { 'push.apns.p8': null };
       } else if (provider === 'email') {
         next = { ...values, email: null };
         secrets = { 'email.apiToken': null, 'email.ingressSecret': null };
@@ -2088,7 +2146,29 @@ export const SETUP_HTML = String.raw`<!doctype html>
         el('push-key').value = '';
       }
       await load();
-      message('Mobile push saved. Restart AgentConnect to apply it.');
+      message('Android push saved. Restart AgentConnect to apply it.');
+    }
+
+    async function saveApns() {
+      const topics = el('apns-topics-input').value.split(',').map((id) => id.trim()).filter(Boolean);
+      if (topics.length === 0) throw new Error('Enter at least one iOS bundle ID.');
+      const apns = {
+        teamId: requiredInput('apns-team-id-input', 'the Team ID'),
+        keyId: requiredInput('apns-key-id-input', 'the Key ID'),
+        topics
+      };
+      const privateKey = el('apns-key').value.trim();
+      try {
+        await json(await fetch(api + '/configure/push/apns', {
+          method: 'POST', headers: { 'content-type': 'application/json', ...bearer() },
+          body: JSON.stringify({ apns: { ...apns, ...(privateKey ? { privateKey } : {}) } })
+        }));
+      } finally {
+        // The key never stays in the page once it has been submitted, whatever the outcome.
+        el('apns-key').value = '';
+      }
+      await load();
+      message('iOS push saved. Restart AgentConnect to apply it.');
     }
 
     async function saveEmail(rotateIngressSecret) {
@@ -2616,6 +2696,9 @@ export const SETUP_HTML = String.raw`<!doctype html>
     el('save-push').onclick = () => savePush().catch((error) => message(error.message, true));
     el('cancel-push-configuration').onclick = cancelConfigurationEdit;
     el('clear-push').onclick = () => clearProvider('push').catch((error) => message(error.message, true));
+    el('save-apns').onclick = () => saveApns().catch((error) => message(error.message, true));
+    el('cancel-apns-configuration').onclick = cancelConfigurationEdit;
+    el('clear-apns').onclick = () => clearProvider('apns').catch((error) => message(error.message, true));
     el('save-email').onclick = () => saveEmail(false).catch((error) => message(error.message, true));
     el('rotate-email-ingress').onclick = () => confirmEmailIngressRotation(true);
     el('cancel-rotate-email-ingress').onclick = () => confirmEmailIngressRotation(false);
