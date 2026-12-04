@@ -3481,7 +3481,8 @@ function AgentDetail() {
             agentId={da.id}
             runtime={da.runtime}
             permissionMode={da.permissionMode}
-            daemon={owningDaemon}
+            daemon={capabilitySource}
+            placementName={daemonLabel}
             canEdit={!da.name.startsWith(MOCK_PREFIX) && da.canEdit}
           />
           <AgentSkillsCard agentId={da.id} canEdit={!da.name.startsWith(MOCK_PREFIX) && da.canEdit} />

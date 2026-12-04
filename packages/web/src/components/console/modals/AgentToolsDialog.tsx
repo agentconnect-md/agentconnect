@@ -11,7 +11,7 @@ import { AGENT_TOOLS_URI, nativeUiTitle, type NativeMcpUi } from '@agentconnect.
 import { Button } from '@/components/ui'
 import { useOrgs } from '@/lib/org-context'
 import { useConsoleData } from '@/lib/data-context'
-import { agentLabel } from '@/lib/data'
+import { agentCapabilitySource, agentDaemonLabel, agentLabel } from '@/lib/data'
 import { fetchAgentDto } from '@/lib/api'
 import { AgentToolsCard } from '@/components/console/AgentToolsCard'
 import { AgentSkillsCard } from '@/components/console/AgentSkillsCard'
@@ -31,7 +31,7 @@ export default function AgentToolsDialog({
 }) {
   const { activeOrg } = useOrgs()
   const t = useTranslations('Agents.detail.toolsDialog')
-  const { agents, daemons, loading } = useConsoleData()
+  const { agents, daemons, memberSets, loading } = useConsoleData()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   // A row saves itself the moment it is toggled, so Done must not read the roster — or close over
@@ -84,7 +84,8 @@ export default function AgentToolsDialog({
             agentId={agent.id}
             runtime={agent.runtime}
             permissionMode={agent.permissionMode}
-            daemon={daemons.find((item) => item.daemonId === agent.daemon)}
+            daemon={agentCapabilitySource(agent, daemons, memberSets)}
+            placementName={agentDaemonLabel(agent, daemons, memberSets)}
             canEdit={canEdit}
             onBusyChange={mcpBusy}
           />
