@@ -185,10 +185,15 @@ describe('cron replication CP→daemon (REST → cron/upsert·remove)', () => {
     // A schedule changed so that it never fires at or before the end it keeps is refused too.
     await prisma.cronDef.update({ where: { id: cronId }, data: { until: new Date(Date.now() + 60 * 60 * 1000) } })
     expect((await put(body(agentId, { schedule: '0 0 29 2 *' }))).statusCode).toBe(400)
+    // One whose last fire has passed before its end still takes a save that leaves when it fires alone, as the off switch sends.
+    await prisma.cronDef.update({ where: { id: cronId }, data: { schedule: '0 0 29 2 *' } })
+    expect((await put(body(agentId, { schedule: '0 0 29 2 *', enabled: false }))).statusCode).toBe(200)
     // An end already passed stays through an edit that leaves it alone.
     const passed = new Date('2000-01-01T00:00:00.000Z')
     await prisma.cronDef.update({ where: { id: cronId }, data: { until: passed } })
-    expect((await put(body(agentId, { name: 'renamed', until: passed.toISOString() }))).statusCode).toBe(200)
+    expect(
+      (await put(body(agentId, { schedule: '0 0 29 2 *', name: 'renamed', until: passed.toISOString() }))).statusCode
+    ).toBe(200)
     expect(await stored()).toEqual(passed)
     expect(untilOf(await put(body(agentId, { until: null })))).toBeNull()
     expect(await stored()).toBeNull()

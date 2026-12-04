@@ -761,8 +761,9 @@ to anyone, so the daemon offers it none of the three. They ride one D→C reques
   by hand. A save replaces the end with the rest of the definition: one that names no `until` has no end, so
   an edit passes the current one to keep it. The console's schedule form sets, moves or clears the end on the
   schedule's own clock; `PUT /crons/:id` keeps the end of a cron when the body names none, clears it on
-  `null`, and refuses a save whose schedule has no fire at or before its end, unless that end has already passed
-  and is left as it was. A daemon sends a save that names an end only to a CP that stores one
+  `null`, and refuses a save that changes when the schedule fires (its expression, timezone or end) and leaves
+  no fire at or before the end; a save that leaves those alone, such as a rename or the off switch, always
+  goes through. A daemon sends a save that names an end only to a CP that stores one
   (`agent-cron-until-v1`); toward another it refuses the save, since the CP would drop the end and the schedule
   would never stop.
 - **One-shot crons.** `cron/self` still takes `runAt` (an ISO-8601 instant with an offset, at least a minute

@@ -155,12 +155,19 @@ export function cronRoutes(deps: HttpDeps) {
           targetIntegrationId = integ.id
           targetPlatform = toDbPlatform(integ.platform)
         }
-        // A body that names no end keeps the one the cron has; an end needs a fire at or before it, unless it has passed and is left as it was.
+        // A body that names no end keeps the one the cron has; a save that changes when it fires needs a fire at or before its end.
         const timezone = req.body.timezone ?? existing?.timezone ?? 'UTC'
-        const until = req.body.until === undefined ? existing?.until : req.body.until && new Date(req.body.until)
-        const now = new Date()
-        if (until && (until.getTime() !== existing?.until?.getTime() || until.getTime() > now.getTime())) {
-          const next = nextFire(req.body.schedule, timezone, now, until)
+        const until = req.body.until
+          ? new Date(req.body.until)
+          : req.body.until === undefined
+            ? (existing?.until ?? null)
+            : null
+        const firesAsBefore =
+          existing?.schedule === req.body.schedule &&
+          existing.timezone === timezone &&
+          existing.until?.getTime() === until?.getTime()
+        if (until && !firesAsBefore) {
+          const next = nextFire(req.body.schedule, timezone, new Date(), until)
           if (typeof next === 'string')
             return reply.code(400).send({ error: 'Bad Request', statusCode: 400, message: next })
         }

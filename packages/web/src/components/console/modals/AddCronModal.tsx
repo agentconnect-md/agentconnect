@@ -213,9 +213,9 @@ export default function AddCronModal({
   // An end left as it was is sent back to the second; one typed here is read on the chosen clock.
   const endKept = endsAt === initialEndsAt && timezoneValue === timezoneModel.initialValue
   const until = endKept ? (cron?.until ?? null) : endsAt ? zonedInstant(endsAt, timezoneValue) : null
-  // An end needs a run at or before it, unless it has already passed and is left as it was.
-  const endPassed = endKept && until !== null && new Date(until).getTime() <= Date.now()
-  const endValid = until === null ? !endsAt : endPassed || cronNext(schedule, timezoneValue, until) !== null
+  // A save that changes when it fires needs a run at or before its end; one that leaves that alone always goes through.
+  const firesAsBefore = endKept && schedule === cron?.schedule
+  const endValid = until === null ? !endsAt : firesAsBefore || cronNext(schedule, timezoneValue, until) !== null
   // A cron drives one agent — name + agent + schedule + prompt are required;
   // the target is optional output routing (empty ⇒ session only). Presets always
   // yield a valid expression; a Custom one must parse before we let it save.
