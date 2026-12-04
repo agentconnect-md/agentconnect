@@ -9061,5 +9061,13 @@
     "body": "Open the AgentConnect app and choose <b>Sign in with QR code</b>.",
     "open": "Open the app",
     "incomplete": "This sign-in link is incomplete. Show a new code on your computer and scan it again."
+  },
+  "MobileArtifactHost": {
+    "title": "Artifact",
+    "absentTitle": "Open this in the AgentConnect app",
+    "absentBody": "This page shows artifacts inside the AgentConnect app. Open the artifact from the app or from the console instead.",
+    "updateTitle": "Please update the app",
+    "updateBody": "This version of the AgentConnect app cannot show artifacts from this console. Update the app, then open the artifact again.",
+    "failed": "The artifact could not be opened. Close it and try again."
   }
 }

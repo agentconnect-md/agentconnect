@@ -9061,5 +9061,13 @@
     "body": "打开 AgentConnect 应用并选择<b>扫码登录</b>。",
     "open": "打开应用",
     "incomplete": "此登录链接不完整。请在电脑上显示新二维码后重新扫描。"
+  },
+  "MobileArtifactHost": {
+    "title": "Artifact",
+    "absentTitle": "请在 AgentConnect 应用中打开",
+    "absentBody": "此页面用于在 AgentConnect 应用内显示 Artifact。请从应用或控制台中打开该 Artifact。",
+    "updateTitle": "请更新应用",
+    "updateBody": "此版本的 AgentConnect 应用无法显示该控制台的 Artifact。请更新应用后重新打开该 Artifact。",
+    "failed": "无法打开该 Artifact。请关闭后重试。"
   }
 }

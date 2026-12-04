@@ -17,6 +17,7 @@ import {
 import type { ArtifactRevisionDto } from '@/lib/artifact'
 import { ARTIFACT_SITE_SANDBOX } from './ArtifactSite'
 import { useShimFrame } from './shim-frame'
+import { ArtifactReport, useArtifactReports, type ArtifactBodyReport } from './artifact-report'
 
 interface PreviewProps {
   artifactId: string
@@ -30,6 +31,8 @@ interface PreviewProps {
   /** The body when the viewer cannot draw the entry: its files are missing, the frame cannot be routed, or it did not answer. */
   fallback: ReactNode
 }
+
+const NO_VIEWER: ArtifactBodyReport[] = [{ t: 'viewer', state: 'failed' }]
 
 function Loading() {
   return (
@@ -52,7 +55,13 @@ export function ArtifactPreview(props: PreviewProps) {
       live = false
     }
   }, [])
-  if (build === false) return <>{props.fallback}</>
+  if (build === false)
+    return (
+      <>
+        <ArtifactReport reports={NO_VIEWER} />
+        {props.fallback}
+      </>
+    )
   if (build === null)
     return (
       <div className="relative flex min-h-0 flex-1 flex-col">
@@ -106,6 +115,14 @@ function PreviewFrame({
     const timer = window.setTimeout(() => setState('failed'), PREVIEW_ANSWER_MS)
     return () => window.clearTimeout(timer)
   }, [state])
+
+  useArtifactReports(
+    state === 'ready'
+      ? [{ t: 'viewer', state: 'ready' }, { t: 'rendered' }]
+      : state === 'failed'
+        ? [{ t: 'viewer', state: 'failed' }]
+        : []
+  )
 
   if (state === 'failed') return <>{fallback}</>
   return (

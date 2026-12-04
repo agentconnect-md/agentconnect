@@ -192,6 +192,8 @@ by the §4.3 probe).
   `contentDomain` comes from the page's own runtime config (`window.__AC_ENV`), never from a message. Otherwise a page
   that opens it could name a victim artifact's id and revision, supply its own bytes, and run script at that revision's
   origin (reading what the real artifact stored there), or show its own content under the console's address.
+- **Bridge contract v1** lives in `web/src/lib/artifact-content/mobile-host-protocol.ts` (messages and limits) and
+  `mobile-host-bridge.ts` (the Android and Apple transports); runtime-config's `artifacts.mobileHost` names its version.
 - **No CP change is needed** to make it work: the signed GET exists and the bucket's CORS already admits the console
   origin (read, artifacts.md §5.1). Optional optimization: a multi-file site makes one signing request per file (web
   does too: `port-server.ts`'s `load`, wired in `ArtifactSite.tsx` to `fetchArtifactFile`), and RTTs hurt more on

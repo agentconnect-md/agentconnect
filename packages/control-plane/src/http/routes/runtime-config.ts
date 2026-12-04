@@ -26,6 +26,21 @@ const PublicBrowserAuth = z
 // needs for tile/source derivation; gitlab.com when the deployment carries none.
 const PublicGitlabInstance = z.object({ instanceUrl: z.string().url() }).strict()
 
+/** The console page the mobile app's artifact WebView loads and its bridge contract version (mobile-artifacts.md §6 S4); web's `mobile-host-protocol.ts` owns both. */
+export const MOBILE_ARTIFACT_HOST = { path: '/mobile/artifact-host', version: 1 } as const
+
+const PublicArtifacts = z
+  .object({
+    enabled: z.boolean(),
+    contentDomain: z.string().nullable(),
+    // Present only while artifacts are enabled; an older console has no host page, so the app falls back before loading one.
+    mobileHost: z
+      .object({ path: z.string().startsWith('/'), version: z.number().int().positive() })
+      .strict()
+      .optional()
+  })
+  .strict()
+
 export const RuntimeConfigDto = z
   .object({
     schemaVersion: z.literal('1'),
@@ -46,7 +61,7 @@ export const RuntimeConfigDto = z
       .nullable()
       .optional(),
     // Artifacts (artifacts.md §12): on only with a transfer bucket and a content domain, whose wildcard serves revisions.
-    artifacts: z.object({ enabled: z.boolean(), contentDomain: z.string().nullable() }).strict().optional()
+    artifacts: PublicArtifacts.optional()
   })
   .strict()
 
@@ -75,7 +90,7 @@ export function runtimeConfigRoutes(deps: RuntimeConfigRouteDeps) {
           tags: [Tag.Deployment],
           summary: 'Get public runtime configuration',
           description:
-            'Returns the secret-free browser configuration loaded for this process: authentication, the GitLab instance the deployment talks to, whether console file transfer is available with its per-file cap and, when uploads may go in parts, the largest part, and whether artifacts are enabled with the content domain their revisions render under. A deployment change takes effect after restart.',
+            'Returns the secret-free browser configuration loaded for this process: authentication, the GitLab instance the deployment talks to, whether console file transfer is available with its per-file cap and, when uploads may go in parts, the largest part, and whether artifacts are enabled with the content domain their revisions render under and, while they are, the console page and bridge contract version the artifact viewer of the mobile app loads. A deployment change takes effect after restart.',
           operationId: 'getRuntimeConfig',
           response: { 200: RuntimeConfigDto }
         }
@@ -87,10 +102,10 @@ export function runtimeConfigRoutes(deps: RuntimeConfigRouteDeps) {
         revision: deps.deploymentRevision ?? null,
         config: deps.publicRuntimeConfig ?? null,
         fileTransfer: deps.fileTransfer?.() ?? null,
-        artifacts: {
-          enabled: deps.artifactsContentDomain !== undefined,
-          contentDomain: deps.artifactsContentDomain ?? null
-        }
+        artifacts:
+          deps.artifactsContentDomain === undefined
+            ? { enabled: false, contentDomain: null }
+            : { enabled: true, contentDomain: deps.artifactsContentDomain, mobileHost: { ...MOBILE_ARTIFACT_HOST } }
       })
     )
   }
