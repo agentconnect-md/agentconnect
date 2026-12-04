@@ -765,7 +765,10 @@ to anyone, so the daemon offers it none of the three. They ride one D→C reques
   no fire at or before the end; a save that leaves those alone, such as a rename or the off switch, always
   goes through. A daemon sends a save that names an end only to a CP that stores one
   (`agent-cron-until-v1`); toward another it refuses the save, since the CP would drop the end and the schedule
-  would never stop.
+  would never stop. The other direction has no gate: a daemon that predates the end ignores it and keeps
+  firing while the console shows the schedule as ended, until that daemon is updated or the schedule is turned
+  off or deleted. A save is taken with the daemon offline, so the CP cannot refuse an end by the daemon's
+  version.
 - **One-shot crons.** `cron/self` still takes `runAt` (an ISO-8601 instant with an offset, at least a minute
   ahead) from a daemon that predates the rule above, and one-shot crons saved earlier still fire. It is stored
   as the wall-clock time in the cron's timezone (`2026-11-12T09:00:00`), which croner fires once. The CP
