@@ -185,7 +185,7 @@ The existing `OAuthService` reaper (`reapExpired`) also deletes links older than
 ### 3.5 Organization and scope of the resulting grant
 
 - **One organization**, picked in the dialog (default: the console's current organization). Other organizations come through switching (§6); no grant is issued up front for each organization.
-- **Scope** is always `mcp:read mcp:write`: the dialog offers no scope choice (§10 item 11). View-only `mcp:read` grants still come from the browser consent page, and those devices keep their "View only" chip. Never includes `ahp`.
+- **Scope** is always `mcp:read mcp:write`: the dialog offers no scope choice (§10 item 11). View-only `mcp:read` grants still come from the browser consent page, and those devices keep their "View only" chip. Adding a view-only phone again through the dialog replaces its grant in that organization with a full-access one; the approval text states the access it gets. Never includes `ahp`.
 - Every token response (code, device-link, exchange, refresh) gains `org_id` and `org_name` (RFC 6749 allows extra fields). The app then drops the per-organization probing in `_boundOrg`, closing the gap recorded in API_NOTES.
 
 ## 4. Security
