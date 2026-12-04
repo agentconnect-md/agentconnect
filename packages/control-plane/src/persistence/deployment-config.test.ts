@@ -417,4 +417,24 @@ describe('deploymentSecretsRequiringRefresh', () => {
       })
     ).toEqual(['push.fcm.serviceAccount'])
   })
+
+  it('asks for a new APNs key only when the team or key id changes', () => {
+    const apns = { teamId: 'EXAMPLE123', keyId: 'KEYEXAMPLE', topics: ['com.example.app'] }
+    const withPush = { ...base, push: { mode: 'direct' as const, apns } }
+    expect(deploymentSecretsRequiringRefresh(base, withPush)).toEqual(['push.apns.p8'])
+    const topics = { ...withPush, push: { ...withPush.push, apns: { ...apns, topics: ['com.example.beta'] } } }
+    expect(deploymentSecretsRequiringRefresh(withPush, topics)).toEqual([])
+    const rotated = { ...withPush, push: { ...withPush.push, apns: { ...apns, keyId: 'KEYROTATED' } } }
+    expect(deploymentSecretsRequiringRefresh(withPush, rotated)).toEqual(['push.apns.p8'])
+  })
+
+  it('accepts direct push with only APNs and refuses one with neither provider', () => {
+    const apns = { teamId: 'EXAMPLE123', keyId: 'KEYEXAMPLE', topics: ['com.example.app'] }
+    expect(DeploymentConfigValuesV1Schema.safeParse({ ...base, push: { mode: 'direct', apns } }).success).toBe(true)
+    expect(DeploymentConfigValuesV1Schema.safeParse({ ...base, push: { mode: 'direct' } }).success).toBe(false)
+    const lower = { ...apns, teamId: 'example123' }
+    expect(DeploymentConfigValuesV1Schema.safeParse({ ...base, push: { mode: 'direct', apns: lower } }).success).toBe(
+      false
+    )
+  })
 })

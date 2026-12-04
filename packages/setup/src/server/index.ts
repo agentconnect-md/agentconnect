@@ -15,6 +15,7 @@ import { createFeishuAppSetupAuditor, type FeishuAppSetupAuditor } from '@agentc
 import { createSlackConfigApi, type SlackConfigApi } from '@agentconnect.md/control-plane/slack-config-api'
 import { checkGoogleChatApp, probeFailureIsConnectivity } from '@agentconnect.md/control-plane/google-chat-credential'
 import { checkFcmServiceAccount, mintFcmAccessToken } from '@agentconnect.md/control-plane/push-credential'
+import { checkApnsKey } from '@agentconnect.md/control-plane/push-apns-credential'
 import {
   DEFAULT_DEPLOYMENT_CONFIG_VALUES_V1,
   DEPLOYMENT_CONFIG_SCHEMA_VERSION,
@@ -51,6 +52,7 @@ import {
   googleChatDeploymentPut,
   linearDeploymentPut,
   pushDeploymentPut,
+  apnsDeploymentPut,
   localAuthLogtoPut,
   logtoGoogleConnectorPut,
   logtoLoginAppPut,
@@ -196,6 +198,19 @@ const ConfigurePushBody = z.strictObject({
       appIds: z.array(z.string().trim().min(1).max(255)).min(1).max(20),
       /** The downloaded key file's JSON; omitted re-validates the stored key of the same project. */
       serviceAccount: z.string().trim().min(1).max(20_000).optional()
+    })
+    .nullable()
+})
+
+// Mobile push to iOS through the deployment's own APNs auth key (mobile-push.md §7.1); null removes it.
+const ConfigureApnsBody = z.strictObject({
+  apns: z
+    .strictObject({
+      teamId: z.string().trim().min(1).max(20),
+      keyId: z.string().trim().min(1).max(20),
+      topics: z.array(z.string().trim().min(1).max(255)).min(1).max(20),
+      /** The downloaded `.p8` file's text; omitted re-validates the stored key of the same team and key id. */
+      privateKey: z.string().trim().min(1).max(10_000).optional()
     })
     .nullable()
 })
@@ -1432,6 +1447,57 @@ export function buildSetupServer(deps: SetupServerDeps, options: SetupServerOpti
       } catch (error) {
         const message =
           error instanceof z.ZodError ? 'check the Firebase project ID and the app package names' : undefined
+        return problem(reply, 400, message ?? (error instanceof Error ? error.message : 'invalid push configuration'))
+      }
+      const saved = await deps.store.replace({ expectedRevision: current.revision, ...put })
+      return { revision: saved.revision, restartRequired: true as const }
+    })
+  })
+
+  app.post('/api/v1/configure/push/apns', { preHandler: requireConfigurationAccess }, async (request, reply) => {
+    const parsed = ConfigureApnsBody.safeParse(request.body)
+    if (!parsed.success) return problem(reply, 400, 'a Team ID, a Key ID and at least one bundle ID are required')
+    const apns = parsed.data.apns
+    if (!apns) {
+      return serializeMutation(async () => {
+        const current = await deps.store.getAdmin()
+        if (!current) return problem(reply, 409, 'save deployment settings before configuring push')
+        const saved = await deps.store.replace({
+          expectedRevision: current.revision,
+          ...apnsDeploymentPut(current, null)
+        })
+        return { revision: saved.revision, restartRequired: true as const }
+      })
+    }
+    const teamId = apns.teamId.toUpperCase()
+    const keyId = apns.keyId.toUpperCase()
+    let rawKey = apns.privateKey
+    if (!rawKey) {
+      // Only the same team and key id may keep the sealed key, and it is checked again like a new one.
+      const runtime = await deps.store.getRuntime(['push.apns.p8'])
+      const stored = runtime?.secrets['push.apns.p8']
+      const previous = runtime?.values.push?.apns
+      if (!stored || previous?.teamId !== teamId || previous.keyId !== keyId) {
+        return problem(reply, 400, 'paste the .p8 key file for this Key ID')
+      }
+      rawKey = stored
+    }
+    // Apple offers no call that checks a key without a device, so the format is what is checked here.
+    const checked = checkApnsKey(rawKey, teamId, keyId)
+    if (checked.status !== 'ok') return problem(reply, 400, checked.message, checked.status)
+    return serializeMutation(async () => {
+      const current = await deps.store.getAdmin()
+      if (!current) return problem(reply, 409, 'save deployment settings before configuring push')
+      let put: ReturnType<typeof apnsDeploymentPut>
+      try {
+        put = apnsDeploymentPut(current, {
+          teamId,
+          keyId,
+          topics: apns.topics,
+          ...(apns.privateKey ? { privateKey: checked.key.pem } : {})
+        })
+      } catch (error) {
+        const message = error instanceof z.ZodError ? 'check the iOS bundle IDs' : undefined
         return problem(reply, 400, message ?? (error instanceof Error ? error.message : 'invalid push configuration'))
       }
       const saved = await deps.store.replace({ expectedRevision: current.revision, ...put })

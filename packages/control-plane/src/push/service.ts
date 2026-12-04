@@ -9,6 +9,8 @@ import { attentionFor, type Attention, type PushAgent } from './recipients.js'
 import type { PushTransport } from './transport.js'
 import { checkFcmServiceAccount } from './fcm-credential.js'
 import { FcmTransport } from './fcm-transport.js'
+import { checkApnsKey } from './apns-credential.js'
+import { ApnsTransport } from './apns-transport.js'
 
 export type PushMode = 'off' | 'direct'
 
@@ -16,59 +18,115 @@ export interface PushConfig {
   mode: PushMode
   graceMs: number
   fcm?: { projectId: string; appIds: string[]; serviceAccount: string }
+  apns?: { teamId: string; keyId: string; topics: string[]; privateKey: string }
+  /** Providers left off because their variables are only partly set. */
+  errors: string[]
 }
 
-/** The deployment's push settings from the projected environment; throws on a partial or unreadable FCM set. */
+/** The deployment's push settings from the projected environment; a partial provider set leaves that provider off. */
 export function resolvePushConfig(env: {
   PUSH_MODE: PushMode
   PUSH_GRACE_MS: number
   PUSH_FCM_PROJECT_ID?: string | undefined
   PUSH_FCM_APP_IDS?: string | undefined
   PUSH_FCM_SERVICE_ACCOUNT?: string | undefined
+  PUSH_APNS_TEAM_ID?: string | undefined
+  PUSH_APNS_KEY_ID?: string | undefined
+  PUSH_APNS_TOPICS?: string | undefined
+  PUSH_APNS_PRIVATE_KEY?: string | undefined
 }): PushConfig {
-  const fcmKeys = [env.PUSH_FCM_PROJECT_ID, env.PUSH_FCM_APP_IDS, env.PUSH_FCM_SERVICE_ACCOUNT]
-  const set = fcmKeys.filter((value) => value !== undefined && value !== '').length
-  if (set > 0 && set < 3) {
-    throw new Error(
-      'push FCM config is partial: set PUSH_FCM_PROJECT_ID, PUSH_FCM_APP_IDS and PUSH_FCM_SERVICE_ACCOUNT together'
-    )
+  const errors: string[] = []
+  const fcm = complete(
+    errors,
+    'FCM',
+    {
+      PUSH_FCM_PROJECT_ID: env.PUSH_FCM_PROJECT_ID,
+      PUSH_FCM_APP_IDS: env.PUSH_FCM_APP_IDS,
+      PUSH_FCM_SERVICE_ACCOUNT: env.PUSH_FCM_SERVICE_ACCOUNT
+    },
+    (v) => ({
+      projectId: v.PUSH_FCM_PROJECT_ID,
+      appIds: list(v.PUSH_FCM_APP_IDS),
+      serviceAccount: v.PUSH_FCM_SERVICE_ACCOUNT
+    })
+  )
+  const apns = complete(
+    errors,
+    'APNs',
+    {
+      PUSH_APNS_TEAM_ID: env.PUSH_APNS_TEAM_ID,
+      PUSH_APNS_KEY_ID: env.PUSH_APNS_KEY_ID,
+      PUSH_APNS_TOPICS: env.PUSH_APNS_TOPICS,
+      PUSH_APNS_PRIVATE_KEY: env.PUSH_APNS_PRIVATE_KEY
+    },
+    (v) => ({
+      teamId: v.PUSH_APNS_TEAM_ID,
+      keyId: v.PUSH_APNS_KEY_ID,
+      topics: list(v.PUSH_APNS_TOPICS),
+      privateKey: v.PUSH_APNS_PRIVATE_KEY
+    })
+  )
+  return {
+    mode: env.PUSH_MODE,
+    graceMs: env.PUSH_GRACE_MS,
+    ...(fcm ? { fcm } : {}),
+    ...(apns ? { apns } : {}),
+    errors
   }
-  const fcm =
-    set === 3
-      ? {
-          projectId: env.PUSH_FCM_PROJECT_ID!,
-          appIds: env
-            .PUSH_FCM_APP_IDS!.split(',')
-            .map((id) => id.trim())
-            .filter(Boolean),
-          serviceAccount: env.PUSH_FCM_SERVICE_ACCOUNT!
-        }
-      : undefined
-  return { mode: env.PUSH_MODE, graceMs: env.PUSH_GRACE_MS, ...(fcm ? { fcm } : {}) }
 }
 
-/** The transports `direct` sends through; APNs is not built yet, so an `apns` registration answers `not_configured`. */
+/** All of a provider's variables or none; a partial set is recorded in `errors` and leaves the provider off. */
+function complete<K extends string, T>(
+  errors: string[],
+  provider: string,
+  values: Record<K, string | undefined>,
+  build: (values: Record<K, string>) => T
+): T | undefined {
+  const names = Object.keys(values) as K[]
+  const set = names.filter((name) => values[name] !== undefined && values[name] !== '').length
+  if (set === 0) return undefined
+  if (set < names.length) {
+    errors.push(`push ${provider} config is partial: set ${names.join(', ')} together`)
+    return undefined
+  }
+  return build(values as Record<K, string>)
+}
+
+function list(value: string): string[] {
+  return value
+    .split(',')
+    .map((id) => id.trim())
+    .filter(Boolean)
+}
+
+/** The transports `direct` sends through; a provider whose credential is unusable stays off without taking the other down. */
 export function buildPushTransports(
   config: PushConfig,
   clock: Clock,
   fetchImpl?: typeof fetch
-): Map<PushProvider, PushTransport> {
+): { transports: Map<PushProvider, PushTransport>; errors: Error[] } {
   const transports = new Map<PushProvider, PushTransport>()
-  if (config.mode !== 'direct') return transports
+  if (config.mode !== 'direct') return { transports, errors: [] }
+  const errors = config.errors.map((message) => new Error(message))
   if (config.fcm) {
     const checked = checkFcmServiceAccount(config.fcm.serviceAccount, config.fcm.projectId)
-    if (checked.status !== 'ok') throw new Error(`push FCM service account: ${checked.message}`)
-    transports.set(
-      'fcm',
-      new FcmTransport({
+    if (checked.status !== 'ok') errors.push(new Error(`push FCM service account: ${checked.message}`))
+    else {
+      const fcm = new FcmTransport({
         key: checked.key,
         appIds: config.fcm.appIds,
         clock,
         ...(fetchImpl ? { fetch: fetchImpl } : {})
       })
-    )
+      transports.set('fcm', fcm)
+    }
   }
-  return transports
+  if (config.apns) {
+    const checked = checkApnsKey(config.apns.privateKey, config.apns.teamId, config.apns.keyId)
+    if (checked.status !== 'ok') errors.push(new Error(`push APNs key: ${checked.message}`))
+    else transports.set('apns', new ApnsTransport({ key: checked.key, topics: config.apns.topics, clock }))
+  }
+  return { transports, errors }
 }
 
 export interface PushRegistration {

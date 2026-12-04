@@ -63,6 +63,10 @@ const MANAGED_KEYS = [
   'PUSH_FCM_PROJECT_ID',
   'PUSH_FCM_APP_IDS',
   'PUSH_FCM_SERVICE_ACCOUNT',
+  'PUSH_APNS_TEAM_ID',
+  'PUSH_APNS_KEY_ID',
+  'PUSH_APNS_TOPICS',
+  'PUSH_APNS_PRIVATE_KEY',
   'PRESET_AGENTS_ENABLED'
 ] as const
 
@@ -159,6 +163,12 @@ export function applyDeploymentEnvironment(
       set('PUSH_FCM_PROJECT_ID', values.push.fcm.projectId)
       set('PUSH_FCM_APP_IDS', values.push.fcm.appIds.join(','))
       set('PUSH_FCM_SERVICE_ACCOUNT', secrets['push.fcm.serviceAccount'])
+    }
+    if (values.push.apns) {
+      set('PUSH_APNS_TEAM_ID', values.push.apns.teamId)
+      set('PUSH_APNS_KEY_ID', values.push.apns.keyId)
+      set('PUSH_APNS_TOPICS', values.push.apns.topics.join(','))
+      set('PUSH_APNS_PRIVATE_KEY', secrets['push.apns.p8'])
     }
   }
 

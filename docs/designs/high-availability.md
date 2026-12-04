@@ -178,8 +178,9 @@ dedicated direct or session-pooled connection for `LISTEN`; transaction pooling
 does not preserve the listener ([pooling compatibility](https://www.pgbouncer.org/features.html)).
 The mobile push worker ([mobile-push.md](mobile-push.md) §3) runs on every replica on these terms:
 its triggers and outbox are PostgreSQL rows claimed with `FOR UPDATE SKIP LOCKED` and an expiring
-claim, and its only replica-local state is a five-minute pause after a provider refuses its
-credentials.
+claim, and its replica-local state is a five-minute pause after a provider refuses its credentials,
+the cached FCM access token and APNs provider token, and one APNs HTTP/2 connection per host, all
+rebuilt on demand.
 
 The current Helm deployment already has surge-first rolling updates, readiness,
 `preStop`, `1012` control-socket closure, reconnect snapshots, and an acknowledged
