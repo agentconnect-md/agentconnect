@@ -3784,6 +3784,8 @@ export interface UpsertCronInput {
   targetIntegrationId?: IntegrationId
   trigger: CronUpsert['trigger']
   enabled?: boolean
+  /** Its last run is the last one at or before this; absent ⇒ no end, on an edit too. */
+  until?: Date
   /** Creator (WebUI user) — stamped on CREATE only; an edit through the same
    *  upsert never reassigns it. */
   createdByUserId?: string
@@ -3810,6 +3812,8 @@ export interface CronRecord {
   targetIntegrationId: IntegrationId | null // null ⇒ legacy / integration uninstalled (SetNull)
   trigger: string
   enabled: boolean
+  /** Its last run is the last one at or before this; after it the cron stays, ended. Null ⇒ no end. */
+  until: Date | null
   lastRunAt: Date | null
   /** Creator, joined for the console (audit); null for CLI/legacy rows. */
   createdBy: { userId: string; displayName: string | null; email: string } | null

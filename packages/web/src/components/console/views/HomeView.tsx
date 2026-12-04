@@ -77,7 +77,7 @@ import {
 import { agentSessionIsolationLabel } from '@/lib/session-isolation'
 import { chatSettingsAllowed } from '@/lib/session-runtime-controls'
 import { localizedPermissionChoices } from '@/lib/permission-mode-i18n'
-import { cronNext, cronHuman, fmtNextRun } from '@/lib/cron'
+import { cronEnded, cronNext, cronHuman, fmtNextRun } from '@/lib/cron'
 import { useScheduleTimeZone } from '@/lib/schedule-timezone'
 import { useDaemonDetail } from '@/lib/use-daemon-detail'
 import { agentStrategyValue, HOST_STRATEGY, strategyModelSource, strategyUsesImage } from '@/lib/execution-strategy'
@@ -1039,7 +1039,7 @@ export default function HomeView() {
                 const owner = c.agentId ? getAgent(c.agentId) : undefined
                 const nextRun =
                   c.enabled && clock.ready
-                    ? fmtNextRun(cronNext(c.schedule, c.timezone), clock.zoneFor(c.timezone))
+                    ? fmtNextRun(cronNext(c.schedule, c.timezone, c.until), clock.zoneFor(c.timezone))
                     : '—'
                 return (
                   <Link
@@ -1057,7 +1057,7 @@ export default function HomeView() {
                       </span>
                     </span>
                     <span className="mono self-start whitespace-nowrap text-[11.5px] text-(--text-secondary)">
-                      {c.enabled ? nextRun : t('dashboard.paused')}
+                      {cronEnded(c) ? t('dashboard.ended') : c.enabled ? nextRun : t('dashboard.paused')}
                     </span>
                   </Link>
                 )

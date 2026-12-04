@@ -23,6 +23,7 @@ import { canView, canEdit, canManageSharing, type ViewCtx } from '../../authoriz
 import { resolveShareSet } from '../sharing.js'
 import { NoConnection } from '../../orchestrator/outbound.js'
 import { cronToUpsert } from '../../orchestrator/placement.js'
+import { nextFire } from '../../orchestrator/agentCrons.js'
 import { toDbPlatform } from '../../persistence/platform.js'
 import { Tag } from '../plugins/openapi.js'
 import {
@@ -51,6 +52,7 @@ function toDto(c: CronRecord, ctx: ViewCtx, failing?: CronFailureStreak): CronDt
     targetIntegrationId: c.targetIntegrationId,
     trigger: c.trigger,
     enabled: c.enabled,
+    until: c.until ? c.until.toISOString() : null,
     lastRunAt: c.lastRunAt ? c.lastRunAt.toISOString() : null,
     // The creator's userId (web resolves it to a display name / "You"); a synthesized
     // `<sub>@oidc.local` placeholder means a non-human creator → null (shows "—").
@@ -153,6 +155,22 @@ export function cronRoutes(deps: HttpDeps) {
           targetIntegrationId = integ.id
           targetPlatform = toDbPlatform(integ.platform)
         }
+        // A body that names no end keeps the one the cron has; a save that changes when it fires needs a fire at or before its end.
+        const timezone = req.body.timezone ?? existing?.timezone ?? 'UTC'
+        const until = req.body.until
+          ? new Date(req.body.until)
+          : req.body.until === undefined
+            ? (existing?.until ?? null)
+            : null
+        const firesAsBefore =
+          existing?.schedule === req.body.schedule &&
+          existing.timezone === timezone &&
+          existing.until?.getTime() === until?.getTime()
+        if (until && !firesAsBefore) {
+          const next = nextFire(req.body.schedule, timezone, new Date(), until)
+          if (typeof next === 'string')
+            return reply.code(400).send({ error: 'Bad Request', statusCode: 400, message: next })
+        }
         const release = deps.agentMutations.tryBeginMutation([
           agent.id,
           ...(existing?.agentId && existing.agentId !== agent.id ? [existing.agentId] : [])
@@ -191,12 +209,13 @@ export function cronRoutes(deps: HttpDeps) {
             // The server never guesses a zone. This used to fall back to the CP PROCESS's own zone —
             // UTC in a container — so an omission put a schedule on a clock nobody chose, and an edit
             // that omitted it moved an existing schedule off the one it was authored on.
-            timezone: req.body.timezone ?? existing?.timezone ?? 'UTC',
+            timezone,
             targetPlatform,
             ...(req.body.targetChannel ? { targetChannel: req.body.targetChannel } : {}),
             ...(targetIntegrationId ? { targetIntegrationId } : {}),
             trigger: req.body.trigger,
             enabled: req.body.enabled,
+            ...(until ? { until } : {}),
             ...(!existing && req.body.visibility ? { visibility: req.body.visibility } : {}),
             ...(initialSharedWith ? { sharedWith: initialSharedWith } : {}),
             // createdByUserId is stamped on create only; lastModifiedByUserId is
@@ -221,7 +240,8 @@ export function cronRoutes(deps: HttpDeps) {
                 schedule: cron.schedule,
                 timezone: cron.timezone,
                 targetChannel: cron.targetChannel,
-                enabled: cron.enabled
+                enabled: cron.enabled,
+                until: cron.until?.toISOString() ?? null
               }
             })
             .catch(() => {})

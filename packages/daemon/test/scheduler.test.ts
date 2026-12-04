@@ -265,6 +265,34 @@ describe('Scheduler (per-agent converge — §5.2 crons change → upsert/remove
       vi.useRealTimers()
     }
   })
+
+  // Sync on purpose, as above.
+  it('runs a schedule with an end up to and at its end, and never after', () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-03-07T09:35:00.000Z'))
+    const firedAt: string[] = []
+    const s = new Scheduler({
+      onFire: () => firedAt.push(new Date().toISOString()),
+      newTraceId: () => 't',
+      warn: vi.fn()
+    })
+    const bounded = cron('next-half-hour', {
+      schedule: '*/10 * * * *',
+      timezone: 'Etc/UTC',
+      until: '2026-03-07T10:00:00.000Z'
+    })
+
+    try {
+      expect(cronNextRunText(bounded, new Date('2026-03-07T09:55:00.000Z'))).toBe('2026-03-07 10:00 UTC')
+      expect(cronNextRunText(bounded, new Date('2026-03-07T10:00:00.000Z'))).toBeUndefined()
+      s.sync('bot-a', [bounded])
+      vi.advanceTimersByTime(2 * 60 * 60 * 1_000)
+      expect(firedAt).toEqual(['2026-03-07T09:40:00.000Z', '2026-03-07T09:50:00.000Z', '2026-03-07T10:00:00.000Z'])
+    } finally {
+      s.stop()
+      vi.useRealTimers()
+    }
+  })
 })
 
 // #1031 — the arm-time question a duty handover creates: was a fire due while nobody held this
@@ -309,6 +337,22 @@ describe('missedOccurrence (handover catch-up)', () => {
     expect(
       missedOccurrence(DAILY, { lastRunAt: at('2026-03-06T03:00:00.000Z'), definition: null }, now)
     ).toBeUndefined()
+  })
+
+  it('owes a fire missed before a schedule’s end, never one after it, and reads a moved end as another definition', () => {
+    const bounded = { schedule: '0 * * * *', timezone: 'Etc/UTC', enabled: true, until: '2026-03-07T04:00:00.000Z' }
+    expect(missedOccurrence(bounded, ranAt('2026-03-07T03:00:00.000Z', bounded), at('2026-03-07T04:00:40.000Z'))).toBe(
+      at('2026-03-07T04:00:00.000Z')
+    )
+    expect(
+      missedOccurrence(bounded, ranAt('2026-03-07T04:00:00.000Z', bounded), at('2026-03-07T05:00:40.000Z'))
+    ).toBeUndefined()
+    const moved = { ...bounded, until: '2026-03-07T06:00:00.000Z' }
+    expect(
+      missedOccurrence(moved, ranAt('2026-03-07T03:00:00.000Z', bounded), at('2026-03-07T04:00:40.000Z'))
+    ).toBeUndefined()
+    // A schedule with no end keeps the fingerprint it had before ends existed.
+    expect(scheduleFingerprint(DAILY)).toBe(JSON.stringify([true, '0 3 * * *', 'Etc/UTC']))
   })
 
   it('returns nothing for a disabled definition — it is not armed, so nothing is owed', () => {

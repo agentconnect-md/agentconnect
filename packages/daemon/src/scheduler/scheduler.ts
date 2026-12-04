@@ -1,4 +1,5 @@
-import { Cron } from 'croner'
+import { Cron, type CronOptions } from 'croner'
+import { scheduleStopAt } from '@agentconnect.md/protocol'
 import type { CronDef } from '../agents/agent-schema.js'
 import type { NormalizedMessage } from '../messages/normalized.js'
 import { deriveTitle } from '../session/derive-title.js'
@@ -59,11 +60,19 @@ export function cronLabel(cron: CronDef): string {
   return cron.name?.trim() || (cron.origin === 'cp' ? 'Scheduled task' : cron.id)
 }
 
+/** How croner reads a schedule: on its own clock when it names one, and never past its end. */
+function cronOptions(definition: { timezone?: string; until?: string }): CronOptions {
+  return {
+    ...(definition.timezone ? { timezone: definition.timezone } : {}),
+    ...(definition.until ? { stopAt: scheduleStopAt(definition.until) } : {})
+  }
+}
+
 /** A schedule's next run after `now`, on its own clock as its anchor writes the time; undefined when none is due or the expression does not parse. */
 export function cronNextRunText(cron: CronDef, now: Date): string | undefined {
   const { zone } = firingZone(cron.timezone)
   try {
-    const next = new Cron(cron.schedule, cron.timezone ? { timezone: cron.timezone, paused: true } : { paused: true })
+    const next = new Cron(cron.schedule, { ...cronOptions(cron), paused: true })
     const at = next.nextRun(now)
     next.stop()
     return at ? `${wallClock(at, zone)} ${zone}` : undefined
@@ -155,6 +164,8 @@ export interface ScheduleDefinition {
   schedule: string
   timezone?: string
   enabled: boolean
+  /** The instant after which it no longer fires; absent ⇒ it has no end. */
+  until?: string
 }
 
 /** Durable record of the last fire: when it happened, and under which definition. */
@@ -172,7 +183,9 @@ export interface ScheduleRun {
  * Comparing this fingerprint answers "is that stamp a fire of THIS definition".
  */
 export function scheduleFingerprint(definition: ScheduleDefinition): string {
-  return JSON.stringify([definition.enabled, definition.schedule, definition.timezone ?? null])
+  // An end joins only where there is one, so a stamp written before ends existed still matches its schedule.
+  const end = definition.until ? [definition.until] : []
+  return JSON.stringify([definition.enabled, definition.schedule, definition.timezone ?? null, ...end])
 }
 
 /**
@@ -195,10 +208,7 @@ export function missedOccurrence(
   let runs: Date[]
   try {
     // Pattern-only: croner schedules nothing without a handler, so this is a pure query.
-    runs = new Cron(definition.schedule, definition.timezone ? { timezone: definition.timezone } : {}).previousRuns(
-      2,
-      new Date(now)
-    )
+    runs = new Cron(definition.schedule, cronOptions(definition)).previousRuns(2, new Date(now))
   } catch {
     return undefined // malformed patterns are warned about where they are armed
   }
@@ -234,7 +244,7 @@ export class Scheduler {
       if (cron.enabled === false) continue
       try {
         jobs.push(
-          new Cron(cron.schedule, cron.timezone ? { timezone: cron.timezone } : {}, () => {
+          new Cron(cron.schedule, cronOptions(cron), () => {
             const { msg } = buildSyntheticMessage(agentId, cron, this.deps.newTraceId())
             this.deps.onFire(agentId, msg, cron)
           })

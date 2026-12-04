@@ -1886,7 +1886,8 @@
       "allSchedules": "全部定时任务",
       "noSchedules": "暂无定时任务。",
       "ran": "上次运行",
-      "paused": "已暂停"
+      "paused": "已暂停",
+      "ended": "已结束"
     }
   },
   "GettingStarted": {
@@ -4607,6 +4608,7 @@
     "enabled": "{count} 个已启用",
     "next": "下次：{value}",
     "off": "已关闭",
+    "ended": "已结束",
     "ran": "运行于",
     "invalidExpression": "无效表达式",
     "restrictedHint": "指定成员：仅指定成员可查看此定时任务",
@@ -4676,6 +4678,8 @@
       "timezone": "时区",
       "timezoneBrowserDefault": "浏览器默认（{timezone}）",
       "validTimezone": "请选择有效的 IANA 时区。",
+      "ends": "结束时间",
+      "noRunBeforeEnd": "到这个时间为止，一次都不会运行。",
       "prompt": "提示词",
       "promptPlaceholder": "总结上周的部署和回滚，并把报告发送到 #deploys。",
       "currentTarget": "{channel}（当前）",
@@ -4708,6 +4712,9 @@
       "enabled": "已启用",
       "disabled": "已停用",
       "nextRun": "下次运行",
+      "ends": "结束于",
+      "ended": "结束于",
+      "endedBadge": "已结束",
       "editSchedule": "编辑定时任务",
       "task": "任务",
       "configuration": "配置",

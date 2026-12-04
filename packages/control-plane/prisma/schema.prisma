@@ -2442,6 +2442,7 @@ model CronDef {
   targetIntegrationId  String?            @db.Uuid // CronUpsert.target.integrationId — the agent integration posting the anchor; null (legacy / uninstalled) ⇒ daemon falls back to the agent's first integration
   trigger              String             @db.Text // synthetic trigger text (control metadata)
   enabled              Boolean            @default(true)
+  until                DateTime?          @db.Timestamptz(6) // its last run is the last one at or before this; after it the cron stays, ended. Null ⇒ no end (capability-requests.md §4.13)
   lastRunAt            DateTime?          @db.Timestamptz(6) // advisory (cron/report EVT, latest-wins); daemon authoritative
   createdByUserId      String? // WebUI user who created the cron (immutable audit; stamped on create only)
   // Last-modification audit (human edits only): stamped on create AND on every

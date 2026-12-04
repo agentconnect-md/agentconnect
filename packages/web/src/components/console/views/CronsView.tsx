@@ -10,7 +10,7 @@ import { useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { agentLabel } from '@/lib/data'
 import type { CronDto } from '@/lib/api'
-import { cronHuman, cronNext, cronUpdateInput, fmtNextRun } from '@/lib/cron'
+import { cronEnded, cronHuman, cronNext, cronUpdateInput, fmtNextRun } from '@/lib/cron'
 import { useScheduleTimeZone } from '@/lib/schedule-timezone'
 import { useConsoleData } from '@/lib/data-context'
 import { useModal } from '@/components/console/ModalProvider'
@@ -76,12 +76,12 @@ export default function CronsView() {
       )
     }
 
-    const enabledCount = crons.filter((c) => c.enabled).length
+    const enabledCount = crons.filter((c) => c.enabled && !cronEnded(c)).length
     // The list DTO carries no per-cron last-run status, so "failing" can't be
     // derived here — omit the failing chip (see spec Step 1 §2).
     const nextTimes = crons
       .filter((c) => c.enabled)
-      .map((c) => cronNext(c.schedule, c.timezone))
+      .map((c) => cronNext(c.schedule, c.timezone, c.until))
       .filter((d): d is Date => d !== null)
       .sort((a, b) => a.getTime() - b.getTime())
     const soonest = nextTimes[0] ?? null
@@ -167,7 +167,11 @@ function CronRow({ c }: { c: CronDto }) {
   const clock = useScheduleTimeZone()
   // The expression is never converted, so its reading names the zone it is interpreted in.
   const human = cronHuman(c.schedule, locale)
-  const next = c.enabled ? fmtNextRun(cronNext(c.schedule, c.timezone), clock.zoneFor(c.timezone)) : '—'
+  const next = cronEnded(c)
+    ? t('ended')
+    : c.enabled
+      ? fmtNextRun(cronNext(c.schedule, c.timezone, c.until), clock.zoneFor(c.timezone))
+      : '—'
   const ran = !!c.lastRunAt
   const whenLabels = {
     never: t('when.never'),
@@ -249,7 +253,11 @@ function MobileCronRow({ c, i }: { c: CronDto; i: number }) {
   const clock = useScheduleTimeZone()
   const human = cronHuman(c.schedule, locale)
   const meta = `${agentName} · ${human ? `${human} · ${c.timezone}` : c.schedule}`
-  const next = c.enabled ? fmtNextRun(cronNext(c.schedule, c.timezone), clock.zoneFor(c.timezone)) : t('off')
+  const next = cronEnded(c)
+    ? t('ended')
+    : c.enabled
+      ? fmtNextRun(cronNext(c.schedule, c.timezone, c.until), clock.zoneFor(c.timezone))
+      : t('off')
   const ran = !!c.lastRunAt
   const whenLabels = {
     never: t('when.never'),

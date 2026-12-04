@@ -1886,7 +1886,8 @@
       "allSchedules": "All schedules",
       "noSchedules": "No schedules yet.",
       "ran": "ran",
-      "paused": "paused"
+      "paused": "paused",
+      "ended": "ended"
     }
   },
   "GettingStarted": {
@@ -4607,6 +4608,7 @@
     "enabled": "{count} enabled",
     "next": "next: {value}",
     "off": "off",
+    "ended": "ended",
     "ran": "ran",
     "invalidExpression": "invalid expression",
     "restrictedHint": "Selected: only shared members can see this schedule",
@@ -4676,6 +4678,8 @@
       "timezone": "Timezone",
       "timezoneBrowserDefault": "Browser default ({timezone})",
       "validTimezone": "Select a valid IANA timezone.",
+      "ends": "Ends",
+      "noRunBeforeEnd": "No run comes at or before this time.",
       "prompt": "Prompt",
       "promptPlaceholder": "Summarize last week's deploys and rollbacks, and post the report to #deploys.",
       "currentTarget": "{channel} (current)",
@@ -4708,6 +4712,9 @@
       "enabled": "Enabled",
       "disabled": "Disabled",
       "nextRun": "next run",
+      "ends": "ends",
+      "ended": "ended",
+      "endedBadge": "Ended",
       "editSchedule": "Edit schedule",
       "task": "Task",
       "configuration": "Configuration",

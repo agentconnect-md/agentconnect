@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { CronDto } from './api'
 import {
+  cronEnded,
   cronHuman,
   cronNext,
   cronTimezoneInput,
@@ -8,7 +9,9 @@ import {
   cronUpdateInput,
   fmtNextRun,
   isIanaTimezone,
-  zonedDay
+  zonedDay,
+  zonedInstant,
+  zonedWallClock
 } from './cron'
 
 afterEach(() => vi.useRealTimers())
@@ -33,6 +36,15 @@ describe('cronNext', () => {
 
     expect(cronNext('0 9 * * *', 'UTC')?.toISOString()).toBe('2026-01-01T09:00:00.000Z')
     expect(cronNext('0 9 * * *', 'Asia/Tokyo')?.toISOString()).toBe('2026-01-02T00:00:00.000Z')
+  })
+
+  it('has no next run past a schedule’s end, and counts a fire exactly at it', () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-01-01T00:30:00.000Z'))
+
+    expect(cronNext('0 9 * * *', 'UTC', '2026-01-01T09:00:00.000Z')?.toISOString()).toBe('2026-01-01T09:00:00.000Z')
+    expect(cronNext('0 9 * * *', 'UTC', '2026-01-01T08:59:59.000Z')).toBeNull()
+    expect(cronNext('0 9 * * *', 'UTC', null)?.toISOString()).toBe('2026-01-01T09:00:00.000Z')
   })
 })
 
@@ -84,6 +96,36 @@ describe('zonedDay', () => {
   })
 })
 
+describe('cronEnded', () => {
+  it('is true only once the end has passed', () => {
+    const now = new Date('2026-01-01T10:00:00.000Z').getTime()
+    expect(cronEnded({ until: '2026-01-01T09:59:59.000Z' }, now)).toBe(true)
+    expect(cronEnded({ until: '2026-01-01T10:00:00.000Z' }, now)).toBe(false)
+    expect(cronEnded({ until: null }, now)).toBe(false)
+  })
+})
+
+describe('a schedule’s end on its own clock', () => {
+  it('reads an instant as the wall-clock time of the zone, and back', () => {
+    expect(zonedWallClock('2026-01-01T10:00:30.000Z', 'Asia/Shanghai')).toBe('2026-01-01T18:00')
+    expect(zonedInstant('2026-01-01T18:00', 'Asia/Shanghai')).toBe('2026-01-01T10:00:00.000Z')
+    expect(zonedInstant('2026-01-01T18:00', 'UTC')).toBe('2026-01-01T18:00:00.000Z')
+  })
+
+  it('uses the offset in force at that time across a clock change', () => {
+    // New York is UTC-5 before 2026-03-08 02:00 and UTC-4 after it.
+    expect(zonedInstant('2026-03-07T09:00', 'America/New_York')).toBe('2026-03-07T14:00:00.000Z')
+    expect(zonedInstant('2026-03-08T09:00', 'America/New_York')).toBe('2026-03-08T13:00:00.000Z')
+    expect(zonedWallClock('2026-03-08T13:00:00.000Z', 'America/New_York')).toBe('2026-03-08T09:00')
+  })
+
+  it('answers nothing for a time or a zone it cannot read', () => {
+    expect(zonedInstant('tomorrow', 'UTC')).toBeNull()
+    expect(zonedInstant('2026-01-01T18:00', 'Mars/Olympus')).toBeNull()
+    expect(zonedWallClock('not a date', 'UTC')).toBe('')
+  })
+})
+
 describe('cronUpdateInput', () => {
   const cron: CronDto = {
     id: 'cron-1',
@@ -97,6 +139,7 @@ describe('cronUpdateInput', () => {
     targetIntegrationId: null,
     trigger: 'daily report',
     enabled: true,
+    until: null,
     lastRunAt: null,
     createdBy: null,
     createdAt: '2026-01-01T00:00:00.000Z',

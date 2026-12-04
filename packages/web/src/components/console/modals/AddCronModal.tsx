@@ -12,11 +12,14 @@ import type { CronDto } from '@/lib/api'
 import {
   buildCron,
   cronHuman,
+  cronNext,
   cronTimezoneInput,
   cronTimezoneSelectModel,
   cronUpdateInput,
   type CronMode,
-  parseCron
+  parseCron,
+  zonedInstant,
+  zonedWallClock
 } from '@/lib/cron'
 import { useConsoleData } from '@/lib/data-context'
 import { displayRow } from '@/components/console/IntegrationChannelList'
@@ -132,6 +135,9 @@ export default function AddCronModal({
     return cronTimezoneSelectModel(prefill?.timezone ?? cron?.timezone, browserTimezone, supportedTimezones)
   })
   const [timezone, setTimezone] = useState(timezoneModel.initialValue)
+  // The end is typed on the schedule's own clock, like its fire times; empty ⇒ no end.
+  const [initialEndsAt] = useState(() => (cron?.until ? zonedWallClock(cron.until, timezoneModel.initialValue) : ''))
+  const [endsAt, setEndsAt] = useState(initialEndsAt)
   const [target, setTarget] = useState<Target>(
     cron?.targetChannel
       ? {
@@ -204,6 +210,12 @@ export default function AddCronModal({
   const timezoneValue = timezone.trim()
   const timezoneInput = cronTimezoneInput(cron, timezone)
   const timezoneValid = timezoneInput !== null
+  // An end left as it was is sent back to the second; one typed here is read on the chosen clock.
+  const endKept = endsAt === initialEndsAt && timezoneValue === timezoneModel.initialValue
+  const until = endKept ? (cron?.until ?? null) : endsAt ? zonedInstant(endsAt, timezoneValue) : null
+  // A save that changes when it fires needs a run at or before its end; one that leaves that alone always goes through.
+  const firesAsBefore = endKept && schedule === cron?.schedule
+  const endValid = until === null ? !endsAt : firesAsBefore || cronNext(schedule, timezoneValue, until) !== null
   // A cron drives one agent — name + agent + schedule + prompt are required;
   // the target is optional output routing (empty ⇒ session only). Presets always
   // yield a valid expression; a Custom one must parse before we let it save.
@@ -213,7 +225,8 @@ export default function AddCronModal({
     schedule &&
     trigger.trim() &&
     (mode !== 'custom' || human) &&
-    timezoneValid
+    timezoneValid &&
+    endValid
   )
 
   const save = async () => {
@@ -241,6 +254,7 @@ export default function AddCronModal({
         // No enabled toggle in this modal — new crons start enabled; edits keep
         // the current state (managed from the crons list / schedule detail page).
         enabled: cron?.enabled ?? true,
+        until,
         // Atomic restricted-create: the visibility rides the create body (the CP
         // honors it only on create). On EDIT it goes through the dedicated /sharing
         // endpoint below, since the content upsert never touches sharing.
@@ -459,6 +473,26 @@ export default function AddCronModal({
           {!timezoneValid && (
             <span className="mt-1 font-sans text-[11.5px] font-normal leading-normal text-(--text-tertiary)">
               {t('validTimezone')}
+            </span>
+          )}
+        </div>
+
+        <div className="fld mt-3">
+          <span className="fldlbl">
+            {t('ends')}{' '}
+            <span className="font-normal tracking-normal normal-case text-(--text-tertiary)">— {t('optional')}</span>
+          </span>
+          <input
+            type="datetime-local"
+            className="inp mn"
+            aria-label={t('ends')}
+            aria-invalid={!endValid}
+            value={endsAt}
+            onChange={(e) => setEndsAt(e.target.value)}
+          />
+          {!endValid && (
+            <span className="mt-1 font-sans text-[11.5px] font-normal leading-normal text-(--text-tertiary)">
+              {t('noRunBeforeEnd')}
             </span>
           )}
         </div>

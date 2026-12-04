@@ -895,6 +895,7 @@ export interface CronDto {
   targetIntegrationId: string | null // null ⇒ legacy row / integration uninstalled
   trigger: string
   enabled: boolean
+  until: string | null // its last run is the last one at or before this; after it the schedule stays, ended. Null ⇒ no end
   lastRunAt: string | null
   createdBy: string | null // creator's userId (resolved to a name / "You" in the UI); null for CLI/legacy
   createdAt: string // ISO-8601
@@ -919,6 +920,7 @@ export interface UpsertCronInput {
   targetIntegrationId?: string // the agent integration posting the anchor (platform derives from it)
   trigger: string
   enabled: boolean
+  until?: string | null // the schedule's end; null clears it, omitted keeps the one it has
   visibility?: ResourceVisibility // initial visibility — honored only on create (a fresh id)
   sharedWith?: string[] // initial share set (create only; intersected with members server-side)
 }

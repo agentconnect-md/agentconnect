@@ -182,6 +182,7 @@ import {
   CODEHOST_FEEDBACK_FEATURE,
   FOLLOW_UP_WAKE_FEATURE,
   AGENT_CRON_TOOLS_V2_FEATURE,
+  AGENT_CRON_UNTIL_FEATURE,
   type AgentCronReq,
   type AgentCronResult,
   CAPABILITY_REQUESTS_FEATURE,
@@ -355,7 +356,12 @@ import {
   type ChatSurface
 } from './agents/chat-actions.js'
 import { ChatActors, type ChatActorAnswer } from './agents/chat-actor.js'
-import { judgeScheduleChange, scheduleRefusalText, type SchedulePerson } from './agents/schedule-changes.js'
+import {
+  judgeScheduleChange,
+  SCHEDULE_END_NOT_STORED,
+  scheduleRefusalText,
+  type SchedulePerson
+} from './agents/schedule-changes.js'
 import { diffAgents } from './reconciler/reconciler.js'
 import {
   resolveRoot,
@@ -14280,8 +14286,17 @@ export class Daemon {
     const judged = await this.scheduleChangeVerdict(ctx)
     if ('refused' in judged)
       return { status: 'refused', message: scheduleRefusalText(judged.refused, this.schedulesLink()) }
+    // A CP that does not store an end would drop it and save a schedule that never stops.
+    if (req.op === 'save' && req.cron.until !== undefined && !this.agentCronEndsServed())
+      return { status: 'refused', message: SCHEDULE_END_NOT_STORED }
     const judgedReq = judged.editedBy.length ? { ...req, editedBy: judged.editedBy } : req
     return await this.sendAgentCron(await this.withCronAsker(ctx, judgedReq), org)
+  }
+
+  /** Whether an end a save names is stored: by the CP, or by an evaluation world standing in for it. */
+  private agentCronEndsServed(): boolean {
+    if (this.opts.evaluation?.environment?.agentCron) return true
+    return this.cpClient?.supportsServerFeature?.(AGENT_CRON_UNTIL_FEATURE) === true
   }
 
   /** Every person whose own message the calling turn answers, judged as a runtime settings change from chat judges them. */
@@ -22411,7 +22426,12 @@ export class Daemon {
 
   /** The definition a cron entry fires under — an entry with no explicit `enabled` is enabled. */
   private cronDefinition(cron: CronDef): ScheduleDefinition {
-    return { schedule: cron.schedule, timezone: cron.timezone, enabled: cron.enabled !== false }
+    return {
+      schedule: cron.schedule,
+      timezone: cron.timezone,
+      enabled: cron.enabled !== false,
+      ...(cron.until ? { until: cron.until } : {})
+    }
   }
 
   /** The definition an agent's dream schedule fires under; an absent or scheduleless policy is

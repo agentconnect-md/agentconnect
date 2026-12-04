@@ -51,6 +51,7 @@ function toRecord(c: CronWithUsers): CronRecord {
     targetIntegrationId: c.targetIntegrationId ? IntegrationId(c.targetIntegrationId) : null,
     trigger: c.trigger,
     enabled: c.enabled,
+    until: c.until,
     lastRunAt: c.lastRunAt,
     createdBy: c.createdBy
       ? { userId: c.createdBy.id, displayName: c.createdBy.displayName, email: c.createdBy.email }
@@ -87,7 +88,8 @@ export class PgCronRepo implements CronRepo {
       targetChannel: input.targetChannel ?? null,
       targetIntegrationId: input.targetIntegrationId ?? null,
       trigger: input.trigger,
-      enabled: input.enabled ?? true
+      enabled: input.enabled ?? true,
+      until: input.until ?? null
     }
     return withAmbientTx(this.db, async (tx) => {
       // Serialize on the client-minted id before the org fence so concurrent creation cannot take over the row.

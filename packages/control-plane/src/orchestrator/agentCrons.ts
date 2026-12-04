@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { Cron } from 'croner'
 import {
   isOneShotSchedule,
+  scheduleStopAt,
   type AgentCronResult,
   type AgentCronSave,
   type AgentCronView,
@@ -99,13 +100,13 @@ function firedThisOneShot(schedule: string, timezone: string, firedAt: Date): bo
   }
 }
 
-/** The schedule's next fire after `now`, or a reason it has none. */
-function nextFire(schedule: string, timezone: string, now: Date): Date | string {
+/** The schedule's next fire after `now` and no later than `until`, or a reason it has none. */
+export function nextFire(schedule: string, timezone: string, now: Date, until?: Date): Date | string {
   try {
-    const cron = new Cron(schedule, { timezone, paused: true })
+    const cron = new Cron(schedule, { timezone, paused: true, ...(until ? { stopAt: scheduleStopAt(until) } : {}) })
     const next = cron.nextRun(now)
     cron.stop()
-    return next ?? 'the schedule never fires after now'
+    return next ?? (until ? 'the schedule never fires between now and until' : 'the schedule never fires after now')
   } catch (err) {
     return `not a valid croner schedule: ${(err as Error).message}`
   }
@@ -118,6 +119,7 @@ export function agentCronView(cron: CronRecord): AgentCronView {
     schedule: cron.schedule,
     timezone: cron.timezone,
     once: isOneShotSchedule(cron.schedule),
+    until: cron.until ? cron.until.toISOString() : null,
     trigger: cron.trigger,
     enabled: cron.enabled,
     target: cron.targetChannel
@@ -169,7 +171,9 @@ export class AgentCronService {
     if (!validTimezone(input.timezone)) return refused(`not a valid IANA timezone: ${input.timezone}`)
     const now = this.deps.now?.() ?? new Date()
     let schedule: string
+    const until = input.until === undefined ? undefined : new Date(input.until)
     if (input.runAt !== undefined) {
+      if (until) return refused('until ends a recurring schedule; a one-shot has none')
       const at = new Date(input.runAt)
       if (at.getTime() <= now.getTime() + 60_000) return refused('runAt must be at least a minute in the future')
       schedule = wallClockIn(at, input.timezone)
@@ -178,7 +182,7 @@ export class AgentCronService {
       if (isOneShotSchedule(schedule))
         return refused('a date-time schedule fires once: pass it as runAt with an offset')
     }
-    const next = nextFire(schedule, input.timezone, now)
+    const next = nextFire(schedule, input.timezone, now, until)
     if (typeof next === 'string') return refused(next)
 
     // The person the turn reads as decides what it sees, and the save is their edit (§4.13).
@@ -225,6 +229,7 @@ export class AgentCronService {
             : {}),
         trigger: input.trigger,
         enabled: input.enabled ?? existing?.enabled ?? true,
+        ...(until ? { until } : {}),
         ...(editor ? { lastModifiedByUserId: editor } : { readsAsNoPerson: true })
       })
       const cron = await upserted.catch((err: unknown) => {
@@ -240,6 +245,7 @@ export class AgentCronService {
         timezone: cron.timezone,
         targetChannel: cron.targetChannel,
         enabled: cron.enabled,
+        until: cron.until?.toISOString() ?? null,
         readsAs: editor
       })
       const wire = cronToUpsert(cron)

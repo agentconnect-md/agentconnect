@@ -171,6 +171,7 @@ const cron = {
   targetIntegrationId: null,
   trigger: 'daily',
   enabled: true,
+  until: null,
   lastRunAt: null,
   createdBy: null,
   createdByUserId: null,

@@ -28,6 +28,7 @@ function row(input: UpsertCronInput): CronRecord {
     targetIntegrationId: input.targetIntegrationId ?? null,
     trigger: input.trigger,
     enabled: input.enabled ?? true,
+    until: input.until ?? null,
     lastRunAt: null,
     createdBy: null,
     createdByUserId: null,
@@ -299,6 +300,62 @@ describe('an agent’s own crons', () => {
     await service.retireOneShot(daily, fired)
     expect([...crons.keys()]).toEqual([daily.id])
     expect(delivery.cronRemove).toHaveBeenCalledOnce()
+  })
+
+  it('saves a schedule with an end, pushes it, and drops the end on an edit that names none', async () => {
+    const { service, crons, delivery } = harness()
+    const saved = await service.save(agent, {
+      schedule: '*/10 * * * *',
+      timezone: 'Asia/Shanghai',
+      until: '2026-11-11T09:00:00+08:00',
+      trigger: 'check the deploy'
+    })
+    expect(saved).toMatchObject({ status: 'ok', cron: { once: false, until: '2026-11-11T01:00:00.000Z' } })
+    expect(delivery.cronUpsert).toHaveBeenCalledWith(
+      agent,
+      expect.objectContaining({ until: '2026-11-11T01:00:00.000Z' }),
+      expect.anything()
+    )
+    const edited = await service.save(agent, {
+      cronId: saved.cron!.cronId,
+      schedule: '*/10 * * * *',
+      timezone: 'Asia/Shanghai',
+      trigger: 'check the deploy'
+    })
+    expect(edited).toMatchObject({ status: 'ok', cron: { until: null } })
+    expect([...crons.values()][0]!.until).toBeNull()
+  })
+
+  it('refuses an end no fire comes before, and an end on a one-shot', async () => {
+    const { service, crons } = harness()
+    const base = { timezone: 'UTC', trigger: 'p' }
+    for (const input of [
+      { ...base, schedule: '0 9 * * *', until: '2026-11-11T08:59:59Z' },
+      { ...base, schedule: '0 9 * * *', until: '2026-11-10T09:00:00Z' },
+      { ...base, runAt: '2026-11-12T00:00:00Z', until: '2026-11-13T00:00:00Z' }
+    ])
+      expect((await service.save(agent, input)).status).toBe('refused')
+    // A fire exactly at the end is its last run.
+    expect((await service.save(agent, { ...base, schedule: '0 9 * * *', until: '2026-11-11T09:00:00Z' })).status).toBe(
+      'ok'
+    )
+    expect(crons.size).toBe(1)
+  })
+
+  it('leaves a schedule with an end in place after its last run, with nothing pushed', async () => {
+    const bounded = row({
+      cronId: CronId(CRON_A),
+      orgId: ORG,
+      agentId: AGENT,
+      schedule: '*/10 * * * *',
+      timezone: 'UTC',
+      until: new Date('2026-11-11T01:00:00Z'),
+      trigger: 'a'
+    })
+    const { service, crons, delivery } = harness([bounded])
+    await service.retireOneShot(bounded, new Date('2026-11-11T01:00:00Z'))
+    expect(crons.size).toBe(1)
+    expect(delivery.cronRemove).not.toHaveBeenCalled()
   })
 
   it('does not retire a one-shot whose definition a concurrent save replaced', async () => {

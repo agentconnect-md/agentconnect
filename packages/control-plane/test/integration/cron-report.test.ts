@@ -346,6 +346,55 @@ describe('a one-shot cron after its run', () => {
     expect(cronRemove).toHaveBeenCalledOnce()
   })
 
+  it('keeps a schedule with an end, and its run history, after the report of its last run', async () => {
+    await seedDaemon(prisma, DAEMON)
+    const agentId = randomUUID()
+    await seedAgent(prisma, agentId, { daemonId: DAEMON })
+    const repo = new PgCronRepo(prisma)
+    const cronId = randomUUID()
+    await repo.upsert({
+      cronId: CronId(cronId),
+      orgId: OrgId(DEFAULT_ORG_ID),
+      agentId: AgentId(agentId),
+      schedule: '*/10 * * * *',
+      timezone: 'UTC',
+      until: new Date('2026-07-03T10:00:00.000Z'),
+      trigger: 'check for an hour'
+    })
+    const cronRemove = vi.fn(async () => {})
+    const agents = new PgAgentRepo(prisma)
+    const deps = {
+      cron: repo,
+      agent: agents,
+      log: { error: () => {} },
+      placementResolver: new PlacementResolver({ duties: new PgDutyGroupRepo(prisma), clock: systemClock }),
+      agentCrons: new AgentCronService({
+        crons: repo,
+        agents,
+        integrations: { get: async () => null },
+        audit: { append: async () => ({}) as never },
+        delivery: { cronUpsert: async () => {}, cronRemove },
+        mutations: new AgentMutationGate(),
+        log: { warn: () => {} }
+      })
+    } as unknown as DaemonWsDeps
+    await handleCronReport(
+      {
+        v: 1,
+        id: randomUUID(),
+        ts: new Date().toISOString(),
+        type: 'cron/report',
+        orgId: DEFAULT_ORG_ID,
+        payload: { cronId, agentId, firedAt: '2026-07-03T10:00:00.000Z', status: 'success', durationMs: 1000 }
+      } as AnyFrame,
+      { daemonId: DAEMON } as DaemonConnection,
+      deps
+    )
+    expect((await repo.get(OrgId(DEFAULT_ORG_ID), CronId(cronId)))?.until).toEqual(new Date('2026-07-03T10:00:00.000Z'))
+    expect(await repo.listRuns(OrgId(DEFAULT_ORG_ID), CronId(cronId))).toHaveLength(1)
+    expect(cronRemove).not.toHaveBeenCalled()
+  })
+
   it('keeps a one-shot whose only fire was skipped, so it can still be run', async () => {
     await seedDaemon(prisma, DAEMON)
     const agentId = randomUUID()

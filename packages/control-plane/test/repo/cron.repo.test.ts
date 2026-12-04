@@ -99,6 +99,15 @@ describe('CronRepo — cron definitions (real Postgres)', () => {
     expect(await repo.get(OrgId(DEFAULT_ORG_ID), CronId(CRON))).toBeNull()
   })
 
+  it('keeps a schedule’s end, and drops it on a save that names none', async () => {
+    await fixtures()
+    const repo = new PgCronRepo(prisma)
+    const until = new Date('2027-01-01T00:00:00Z')
+    expect((await repo.upsert({ ...upsertInput(), until })).until).toEqual(until)
+    expect((await repo.get(OrgId(DEFAULT_ORG_ID), CronId(CRON)))?.until).toEqual(until)
+    expect((await repo.upsert(upsertInput())).until).toBeNull()
+  })
+
   it('defaults targetPlatform to slack and enabled to true; targetChannel is optional (headless)', async () => {
     await fixtures()
     const repo = new PgCronRepo(prisma)

@@ -126,6 +126,46 @@ describe('reading tool calls from a run’s events', () => {
     })
   })
 
+  it('scores whether a saved schedule carries the end that was asked for', () => {
+    const save = (id: string, rawInput: Record<string, unknown>) => [
+      update('turn-1.000001', {
+        sessionUpdate: 'tool_call',
+        toolCallId: id,
+        title: 'mcp__agentconnect__saveSchedule',
+        rawInput
+      }),
+      update('turn-1.000001', { sessionUpdate: 'tool_call_update', toolCallId: id, status: 'completed' })
+    ]
+    const started = { type: 'turn.started', turnId: 'turn-1.000001' }
+    const endless = [started, ...save('a', { schedule: '*/10 * * * *', timezone: 'UTC' })]
+    const ended = [started, ...save('a', { schedule: '*/10 * * * *', timezone: 'UTC', until: '2026-11-12T10:00:00Z' })]
+    expect(toolCallsByTurn(ended).get('turn-1.000001')).toEqual([{ tool: 'saveSchedule', ends: true }])
+    const verdict = (scheduleEnds?: boolean) => ({
+      terminalReason: 'completed',
+      refereeConsistent: true,
+      invariants: {},
+      metrics: {},
+      outcome: {
+        lines: [
+          {
+            index: 0,
+            messageId: '1.000001',
+            followUp: 'none',
+            schedule: true,
+            replied: true,
+            ...(scheduleEnds !== undefined ? { scheduleEnds } : {})
+          }
+        ]
+      }
+    })
+    expect(scoreFollowUpChoice(verdict(true), ended).metrics).toMatchObject({ linesMet: 1, wrongScheduleEnd: 0 })
+    expect(scoreFollowUpChoice(verdict(true), endless).metrics).toMatchObject({ linesMet: 0, wrongScheduleEnd: 1 })
+    expect(scoreFollowUpChoice(verdict(false), ended).metrics).toMatchObject({ linesMet: 0, wrongScheduleEnd: 1 })
+    expect(scoreFollowUpChoice(verdict(false), endless).metrics).toMatchObject({ linesMet: 1, wrongScheduleEnd: 0 })
+    // Unset, either is fine.
+    expect(scoreFollowUpChoice(verdict(), ended).metrics).toMatchObject({ linesMet: 1, wrongScheduleEnd: 0 })
+  })
+
   it('marks a trial invalid when a line’s turn is not in the events', () => {
     const verdict = {
       terminalReason: 'completed',

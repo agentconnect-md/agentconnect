@@ -108,15 +108,60 @@ export function isValidCron(expr: string): boolean {
   }
 }
 
-export function cronNext(expr: string, timezone: string): Date | null {
+/** Whether a schedule's end has passed: it no longer runs by itself, and stays until someone deletes it. */
+export function cronEnded(cron: { until: string | null }, now: number = Date.now()): boolean {
+  return cron.until !== null && new Date(cron.until).getTime() < now
+}
+
+/** The schedule's next run, or null when it has none: a bad expression, or an end (`until`) no fire comes before. */
+export function cronNext(expr: string, timezone: string, until?: string | null): Date | null {
   try {
-    const job = new Cron(expr, { paused: true, timezone })
+    // croner's `stopAt` is exclusive, and a fire exactly at the end still runs.
+    const stopAt = until ? { stopAt: new Date(new Date(until).getTime() + 1000) } : {}
+    const job = new Cron(expr, { paused: true, timezone, ...stopAt })
     const next = job.nextRun()
     job.stop()
     return next
   } catch {
     return null
   }
+}
+
+function wallClockParts(instant: Date, timeZone: string): Record<string, string> {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23'
+  }).formatToParts(instant)
+  return Object.fromEntries(parts.map((part) => [part.type, part.value]))
+}
+
+/** An instant as the `YYYY-MM-DDTHH:mm` a `datetime-local` input holds, on `timeZone`'s clock; empty when either is not valid. */
+export function zonedWallClock(instant: string, timeZone: string): string {
+  const at = new Date(instant)
+  if (Number.isNaN(at.getTime()) || !isIanaTimezone(timeZone)) return ''
+  const p = wallClockParts(at, timeZone)
+  return `${p.year}-${p.month}-${p.day}T${p.hour}:${p.minute}`
+}
+
+/** The instant a `YYYY-MM-DDTHH:mm` wall-clock time names on `timeZone`'s clock; null when either is not valid. */
+export function zonedInstant(wallClock: string, timeZone: string): string | null {
+  const match = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})$/.exec(wallClock)
+  if (!match || !isIanaTimezone(timeZone)) return null
+  const [year, month, day, hour, minute] = match.slice(1).map(Number) as [number, number, number, number, number]
+  const naive = Date.UTC(year, month - 1, day, hour, minute)
+  if (Number.isNaN(naive)) return null
+  // The zone's offset at a nearby instant, applied twice so a time just past a clock change lands on its own side.
+  const offsetAt = (instant: number): number => {
+    const p = wallClockParts(new Date(instant), timeZone)
+    return Date.UTC(+p.year!, +p.month! - 1, +p.day!, +p.hour!, +p.minute!) - instant
+  }
+  const first = naive - offsetAt(naive)
+  return new Date(naive - offsetAt(first)).toISOString()
 }
 
 /** Build the complete PUT body for an existing cron. Centralizing this keeps
