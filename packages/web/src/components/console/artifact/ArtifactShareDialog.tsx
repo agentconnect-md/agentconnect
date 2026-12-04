@@ -44,7 +44,7 @@ export function ArtifactShareDialog({
   newest,
   onClose
 }: {
-  artifact: Pick<ArtifactDto, 'id' | 'title' | 'viewerIsOwner'>
+  artifact: Pick<ArtifactDto, 'id' | 'title' | 'permissions'>
   /** The revision the viewer shows. */
   revision: number
   /** Whether that is the newest revision, so the dialog gives the artifact's latest link. */
@@ -70,7 +70,7 @@ function ShareDialogContent({
   newest,
   onClose
 }: {
-  artifact: Pick<ArtifactDto, 'id' | 'title' | 'viewerIsOwner'>
+  artifact: Pick<ArtifactDto, 'id' | 'title' | 'permissions'>
   revision: number
   newest: boolean
   onClose: () => void
@@ -78,11 +78,11 @@ function ShareDialogContent({
   const t = useTranslations('Artifacts.share')
   const format = useFormatter()
   const titleId = useId()
-  const { activeOrg, myRole } = useOrgs()
+  const { activeOrg } = useOrgs()
   const { me } = useProfile()
   const orgName = activeOrg?.name || activeOrg?.slug || ''
-  const viewer: ShareViewer = { artifact, role: myRole, userId: me?.userId ?? null }
-  // A 403 on going `public` settles it even when the role read beforehand said otherwise.
+  const viewer: ShareViewer = { artifact, userId: me?.userId ?? null }
+  // A 403 on going `public` settles it even when the permissions read beforehand said otherwise.
   const [publicRefused, setPublicRefused] = useState(false)
   const publicAllowed = canSharePublicly(viewer) && !publicRefused
   const [target, setTarget] = useState<ShareTarget>(() => defaultShareTarget(revision, newest))

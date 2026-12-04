@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ArtifactShareDto, CreatedArtifactShareDto } from '@/lib/artifact'
 
 const api = vi.hoisted(() => ({ list: vi.fn(), create: vi.fn(), update: vi.fn(), revoke: vi.fn(), reset: vi.fn() }))
-const who = vi.hoisted(() => ({ role: 'collaborator' as string | null, userId: 'user-2' }))
+const who = vi.hoisted(() => ({ userId: 'user-2' }))
 
 vi.mock(import('@/lib/api'), async (importOriginal) => ({
   ...(await importOriginal()),
@@ -18,7 +18,7 @@ vi.mock(import('@/lib/api'), async (importOriginal) => ({
   resetArtifactShare: api.reset
 }))
 vi.mock('@/lib/org-context', () => ({
-  useOrgs: () => ({ activeOrg: { id: 'org-1', name: 'Example Org', slug: 'example' }, myRole: who.role })
+  useOrgs: () => ({ activeOrg: { id: 'org-1', name: 'Example Org', slug: 'example' } })
 }))
 vi.mock('@/lib/profile', () => ({ useProfile: () => ({ me: { userId: who.userId } }) }))
 
@@ -68,12 +68,14 @@ async function settle() {
     })
 }
 
+/** `owner` stands for the CP granting the owner's rights, as it does an organization owner who can view. */
 async function open({ owner = false, revision = 3, newest = true } = {}) {
+  const permissions = { rename: owner, changeAudience: owner, sharePublic: owner, revokeShares: owner }
   await act(async () => {
     root.render(
       <SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}>
         <ArtifactShareDialog
-          artifact={{ id: ID, title: 'Release notes', viewerIsOwner: owner }}
+          artifact={{ id: ID, title: 'Release notes', permissions }}
           revision={revision}
           newest={newest}
           onClose={onClose}
@@ -104,7 +106,6 @@ beforeEach(() => {
   container = document.createElement('div')
   document.body.appendChild(container)
   root = createRoot(container)
-  who.role = 'collaborator'
   who.userId = 'user-2'
   api.list.mockReset().mockResolvedValue([])
   api.create.mockReset()
@@ -277,9 +278,8 @@ describe('an off or new link', () => {
   })
 
   it('stops offering public once the server refuses it', async () => {
-    who.role = 'owner'
     api.create.mockRejectedValue(new ApiError('nope', 403, 'ARTIFACT_SHARE_FORBIDDEN'))
-    await open()
+    await open({ owner: true })
     await click(choice('public'))
     await click(button('Share publicly'))
     expect(choice('public').disabled).toBe(true)

@@ -21,21 +21,20 @@ export const ARTIFACT_SHARE_REVISION_CHANGED = 'ARTIFACT_SHARE_REVISION_CHANGED'
 /** The console page a share link opens, outside every organization path. */
 export const SHARE_PAGE_PREFIX = '/share/'
 
-/** Who is looking at the dialog: the artifact as the viewer read it, their organization role and their user id. */
+/** Who is looking at the dialog: the artifact with the CP's `permissions` for them, and their user id. */
 export interface ShareViewer {
-  artifact: Pick<ArtifactDto, 'viewerIsOwner'>
-  role: string | null
+  artifact: Pick<ArtifactDto, 'permissions'>
   userId: string | null
 }
 
-/** §6.3: making a link `public` and switching its audience belong to the owner and organization owners who can view. */
+/** §6.3: making a link `public` and switching its audience, as the CP decided for the viewer. */
 export function canSharePublicly(viewer: ShareViewer): boolean {
-  return viewer.artifact.viewerIsOwner || viewer.role === 'owner'
+  return viewer.artifact.permissions.sharePublic
 }
 
-/** §6.3: the owner and organization owners turn off or reset any link, even without viewing the artifact. */
+/** §6.3: turning off or resetting any link, as the CP decided for the viewer. */
 export function canManageLinks(viewer: ShareViewer): boolean {
-  return viewer.artifact.viewerIsOwner || viewer.role === 'owner'
+  return viewer.artifact.permissions.revokeShares
 }
 
 /** The member who last turned a link on may also turn it off; the server confirms with their linked identities. */

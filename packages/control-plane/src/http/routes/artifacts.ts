@@ -214,7 +214,13 @@ export function artifactRoutes(deps: HttpDeps) {
               }
             : null,
         createdAt: artifact.createdAt.toISOString(),
-        updatedAt: artifact.updatedAt.toISOString()
+        updatedAt: artifact.updatedAt.toISOString(),
+        permissions: {
+          rename: canActOnArtifact(ArtifactAction.Rename, artifact, viewer),
+          changeAudience: canActOnArtifact(ArtifactAction.ChangeAudience, artifact, viewer),
+          sharePublic: canActOnArtifact(ArtifactAction.SharePublic, artifact, viewer),
+          revokeShares: canActOnArtifact(ArtifactAction.RevokeShare, artifact, viewer)
+        }
       }
     }
 
@@ -370,7 +376,7 @@ export function artifactRoutes(deps: HttpDeps) {
           tags: [Tag.Artifacts],
           summary: 'List the organization’s artifacts',
           description:
-            'Every artifact the caller can view, most recently updated first, each with `listSessionArtifacts`’s fields plus its `kind`, whether it has an active share and an active `public` one, whether its originating session still exists and is visible to the caller, and which of rename, audience change, `public` sharing and revoking the caller may do. Another member’s private artifact is never listed, even to an organization owner. Filters: `scope=mine` keeps what the caller owns; `agentId` keeps artifacts with a ready revision that agent produced; `type` keeps those whose latest entry opens as `page` (HTML), `document` (Markdown), `image`, `pdf`, `code` (any text, JSON, XML or source) or `other`; `publiclyShared=true` keeps those with an active `public` share. A `type` filter reads at most 400 artifacts per request, so its page may be shorter than `limit`, or empty, and still carry a `nextCursor`. Pass a page’s `nextCursor` back as `cursor` for older artifacts. The set of `kind` values may grow: a client shows one it does not know as `other`.',
+            'Every artifact the caller can view, most recently updated first, each with `listSessionArtifacts`’s fields plus its `kind`, whether it has an active share and an active `public` one, and whether its originating session still exists and is visible to the caller. Another member’s private artifact is never listed, even to an organization owner. Filters: `scope=mine` keeps what the caller owns; `agentId` keeps artifacts with a ready revision that agent produced; `type` keeps those whose latest entry opens as `page` (HTML), `document` (Markdown), `image`, `pdf`, `code` (any text, JSON, XML or source) or `other`; `publiclyShared=true` keeps those with an active `public` share. A `type` filter reads at most 400 artifacts per request, so its page may be shorter than `limit`, or empty, and still carry a `nextCursor`. Pass a page’s `nextCursor` back as `cursor` for older artifacts. The set of `kind` values may grow: a client shows one it does not know as `other`.',
           operationId: 'listArtifacts',
           querystring: ArtifactListQuery,
           response: { 200: OrgArtifactPageDto, 400: ErrorDto, 409: ErrorDto }
@@ -437,13 +443,7 @@ export function artifactRoutes(deps: HttpDeps) {
               any: audiences.some((row) => row.artifactId === artifact.id),
               public: audiences.some((row) => row.artifactId === artifact.id && row.audience === 'public')
             },
-            originSessionVisible: artifact.originSessionId !== null && sessions.has(artifact.originSessionId),
-            permissions: {
-              rename: canActOnArtifact(ArtifactAction.Rename, artifact, viewer),
-              changeAudience: canActOnArtifact(ArtifactAction.ChangeAudience, artifact, viewer),
-              sharePublic: canActOnArtifact(ArtifactAction.SharePublic, artifact, viewer),
-              revokeShares: canActOnArtifact(ArtifactAction.RevokeShare, artifact, viewer)
-            }
+            originSessionVisible: artifact.originSessionId !== null && sessions.has(artifact.originSessionId)
           }))
         )
         return { artifacts, nextCursor }
@@ -567,7 +567,7 @@ export function artifactRoutes(deps: HttpDeps) {
           tags: [Tag.Artifacts],
           summary: 'Get an artifact',
           description:
-            'An artifact’s title, owner, audience and ready revisions, newest first, each with its entry file, size and the agent that produced it. A fork names in `forkedFrom` the artifact it was made from and the revision it was built on, with that artifact’s title only when the caller can view it. The caller must be an organization member in the artifact’s audience; anything else, including an artifact whose first revision is not ready yet, is not found. Every artifact route answers 409 `ARTIFACTS_NOT_ENABLED` on a deployment without a transfer bucket and a content domain.',
+            'An artifact’s title, owner, audience and ready revisions, newest first, each with its entry file, size and the agent that produced it. `permissions` says which of rename, audience change, `public` sharing and revoking any link (and deleting) the caller may do (artifacts.md §6.3); revoking a link one turned on oneself is allowed beyond `revokeShares`. A fork names in `forkedFrom` the artifact it was made from and the revision it was built on, with that artifact’s title only when the caller can view it. The caller must be an organization member in the artifact’s audience; anything else, including an artifact whose first revision is not ready yet, is not found. Every artifact route answers 409 `ARTIFACTS_NOT_ENABLED` on a deployment without a transfer bucket and a content domain.',
           operationId: 'getArtifact',
           params: ArtifactParams,
           response: { 200: ArtifactDto, 404: ErrorDto, 409: ErrorDto }

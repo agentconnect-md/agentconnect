@@ -33,6 +33,14 @@ export interface ArtifactEdit {
   session: { id: string; conversationId: string } | null
 }
 
+/** What the caller may do with an artifact (artifacts.md §6.3); `revokeShares` is also the right to reset links and delete. */
+export interface ArtifactPermissions {
+  rename: boolean
+  changeAudience: boolean
+  sharePublic: boolean
+  revokeShares: boolean
+}
+
 /** `GET /artifacts/:artifactId`; revisions are the ready ones, newest first. */
 export interface ArtifactDto {
   id: string
@@ -46,6 +54,7 @@ export interface ArtifactDto {
   forkedFrom: { artifactId: string; revision: number; title: string | null } | null
   createdAt: string
   updatedAt: string
+  permissions: ArtifactPermissions
   edit: ArtifactEdit
   revisions: ArtifactRevisionSummary[]
 }
@@ -67,21 +76,12 @@ export interface SessionArtifactPageDto {
   nextCursor: string | null
 }
 
-/** What the caller may do with a listed artifact (artifacts.md §6.3); `revokeShares` is also the right to delete. */
-export interface ArtifactPermissions {
-  rename: boolean
-  changeAudience: boolean
-  sharePublic: boolean
-  revokeShares: boolean
-}
-
 /** One row of `GET /orgs/:orgId/artifacts`, the Artifacts page (artifacts.md §11.5). */
 export interface OrgArtifactDto extends SessionArtifactDto {
   kind: ArtifactKind
   shared: { any: boolean; public: boolean }
   /** Whether the originating session still exists and the caller can open it. */
   originSessionVisible: boolean
-  permissions: ArtifactPermissions
 }
 
 /** A page of the organization's artifacts; a `type` filter can return a short or empty page while `nextCursor` names more. */
