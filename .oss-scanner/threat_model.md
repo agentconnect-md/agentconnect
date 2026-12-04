@@ -133,7 +133,7 @@ whatever authorized its trigger, and is meant to run in `microsandbox` or a pool
     audience check, and answers the worker from `port-server.ts`; its end of the port is the boundary.
     Without a content domain configured, an HTML entry renders as an `allow-scripts` `srcdoc` frame.
 12. **The mobile app's artifact host page** (`mobile-artifacts.md` §4.2, §4.3;
-    `web/src/app/mobile/artifact-host/`, `web/src/lib/artifact-content/mobile-host-{protocol,bridge}.ts`):
+    `web/src/app/artifact-host/`, `web/src/lib/artifact-content/mobile-host-{protocol,bridge}.ts`):
     a public console page any browser can open, which renders whatever revision its feeder names in
     the same `ArtifactBody` the console uses. Its only feeder is a channel object named
     `acArtifactHost` injected into the main frame (Android `addWebMessageListener`, Apple
@@ -546,7 +546,7 @@ and the daemon from `packages/daemon/dist/index.js`; both expect a CP to dial. P
 them, and that is where most of the boundaries above live.
 
 The mobile artifact host's input contract has unit tests (`src/lib/artifact-content/mobile-host-*.test.ts` and
-`src/app/mobile/artifact-host/MobileArtifactHost.test.tsx` in `pnpm --filter @agentconnect.md/web test`): no
+`src/app/artifact-host/MobileArtifactHost.test.tsx` in `pnpm --filter @agentconnect.md/web test`): no
 channel object, a framed or opened page, and a `window` message carrying a valid-looking `open` all leave it inert.
 
 The artifact content domain has unit tests (`src/proxy.test.ts` and `src/lib/artifact-content/` in

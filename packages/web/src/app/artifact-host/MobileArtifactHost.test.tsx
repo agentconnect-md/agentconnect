@@ -5,7 +5,7 @@ import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import type { AbstractIntlMessages } from 'next-intl'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import english from '../../../../messages/en.json'
+import english from '../../../messages/en.json'
 import { MobileArtifactHost } from './MobileArtifactHost'
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
