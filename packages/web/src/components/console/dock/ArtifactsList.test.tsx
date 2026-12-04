@@ -58,6 +58,7 @@ const row = (n: number, entryMediaType = 'text/html', entry = 'index.html'): Ses
   audience: { visibility: 'org', externalProvider: null, editorsAgentId: null },
   owner: null,
   viewerIsOwner: true,
+  permissions: { rename: true, changeAudience: true, sharePublic: true, revokeShares: true },
   originSessionId: SESSION,
   latestRevision: n,
   forkedFrom: null,

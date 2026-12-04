@@ -68,6 +68,7 @@ const ARTIFACT: ArtifactDto = {
   audience: { visibility: 'org', externalProvider: null, editorsAgentId: null },
   owner: null,
   viewerIsOwner: true,
+  permissions: { rename: true, changeAudience: true, sharePublic: true, revokeShares: true },
   originSessionId: 'session-1',
   latestRevision: 3,
   forkedFrom: null,

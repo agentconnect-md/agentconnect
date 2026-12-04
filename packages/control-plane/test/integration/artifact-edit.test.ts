@@ -186,6 +186,7 @@ describe('the fork made at the click', () => {
       agentId,
       linkPath: expect.stringMatching(new RegExp(`/artifacts/${fork.id}\\?revision=1$`)),
       edit: { action: 'edit', reason: null, agentId, session: null },
+      permissions: { rename: true, changeAudience: true, sharePublic: true, revokeShares: true },
       revisions: [{ number: 1, producedBy: { agentId }, producedInSessionId: null, fileCount: 2 }]
     })
     // Every file was copied inside the bucket under the live tag, from revision 1 of the source.

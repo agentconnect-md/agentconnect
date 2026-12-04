@@ -16,7 +16,10 @@ import {
   upsertShare
 } from './artifact-share'
 
-const member = { artifact: { viewerIsOwner: false }, role: 'collaborator', userId: 'user-2' }
+const none = { rename: false, changeAudience: false, sharePublic: false, revokeShares: false }
+const all = { rename: true, changeAudience: true, sharePublic: true, revokeShares: true }
+const member = { artifact: { permissions: none }, userId: 'user-2' }
+const manager = { ...member, artifact: { permissions: all } }
 const person = (userId: string | null) => ({ userId, displayName: null, email: null, platform: null })
 const link = (id: string, over: Partial<ArtifactShareDto> = {}): ArtifactShareDto => ({
   id,
@@ -39,25 +42,27 @@ const link = (id: string, over: Partial<ArtifactShareDto> = {}): ArtifactShareDt
 })
 
 describe('who may act in the Share dialog (artifacts.md §6.3)', () => {
-  it('leaves public links and audience switches to the owner and organization owners', () => {
-    expect(canSharePublicly({ ...member, artifact: { viewerIsOwner: true } })).toBe(true)
-    expect(canSharePublicly({ ...member, role: 'owner' })).toBe(true)
+  it('leaves public links and audience switches to the CP’s `sharePublic`', () => {
+    expect(canSharePublicly(manager)).toBe(true)
+    expect(canSharePublicly({ ...member, artifact: { permissions: { ...none, sharePublic: true } } })).toBe(true)
+    expect(canSharePublicly({ ...member, artifact: { permissions: { ...all, sharePublic: false } } })).toBe(false)
     expect(canSharePublicly(member)).toBe(false)
-    expect(canSharePublicly({ ...member, role: 'viewer' })).toBe(false)
   })
 
   it('lets the member who last turned a link on turn it off, and only that one', () => {
     expect(canTurnOffShare(member, { enabledBy: person('user-2') })).toBe(true)
     expect(canTurnOffShare(member, { enabledBy: person('user-3') })).toBe(false)
     expect(canTurnOffShare({ ...member, userId: null }, { enabledBy: person(null) })).toBe(false)
-    expect(canTurnOffShare({ ...member, role: 'owner' }, { enabledBy: person('user-3') })).toBe(true)
+    expect(canTurnOffShare(manager, { enabledBy: person('user-3') })).toBe(true)
   })
 
-  it('resets only for the owner and organization owners, and never a legacy link', () => {
+  it('resets only with the CP’s `revokeShares`, and never a legacy link', () => {
     expect(canResetShare(member, { legacy: false })).toBe(false)
-    expect(canResetShare({ ...member, role: 'owner' }, { legacy: false })).toBe(true)
-    expect(canResetShare({ ...member, artifact: { viewerIsOwner: true } }, { legacy: false })).toBe(true)
-    expect(canResetShare({ ...member, role: 'owner' }, { legacy: true })).toBe(false)
+    expect(canResetShare(manager, { legacy: false })).toBe(true)
+    expect(
+      canResetShare({ ...member, artifact: { permissions: { ...none, revokeShares: true } } }, { legacy: false })
+    ).toBe(true)
+    expect(canResetShare(manager, { legacy: true })).toBe(false)
   })
 })
 

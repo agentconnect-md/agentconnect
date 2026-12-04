@@ -156,6 +156,43 @@ describe('organization artifact list', () => {
     expect(ownerRows.get(ownerless.artifactId)?.permissions).toMatchObject({ rename: true, changeAudience: true })
   })
 
+  it('carries the same permissions on getArtifact and listSessionArtifacts as on the list', async () => {
+    const h = harness()
+    const dana = await makeUser(`perm-dana-${randomUUID()}`, 'collaborator')
+    const erin = await makeUser(`perm-erin-${randomUUID()}`, 'collaborator')
+    const org = await agentAndSession()
+    const danaOrg = await publish(h, org.agent, org.sessionId, { initiator: { kind: 'console', userId: dana } })
+    const editors = await agentAndSession({ visibility: 'editors', ownerIdentity: 'slack:T1:U1' })
+    const editorsArtifact = await publish(h, editors.agent, editors.sessionId)
+    const get = async (userId: string, artifactId: string) => {
+      const res = await appAs(userId, h.service).inject({ method: 'GET', url: `${ORG}/artifacts/${artifactId}` })
+      expect(res.statusCode, res.body).toBe(200)
+      return res.json().permissions as Row['permissions']
+    }
+    const inSession = async (userId: string, sessionId: string) => {
+      const res = await appAs(userId, h.service).inject({
+        method: 'GET',
+        url: `${ORG}/sessions/${sessionId}/artifacts`
+      })
+      expect(res.statusCode, res.body).toBe(200)
+      return (res.json().artifacts as Row[]).map((row) => row.permissions)
+    }
+
+    const all = { rename: true, changeAudience: true, sharePublic: true, revokeShares: true }
+    const none = { rename: false, changeAudience: false, sharePublic: false, revokeShares: false }
+    for (const [userId, artifact, sessionId, expected] of [
+      [dana, danaOrg, org.sessionId, all],
+      [erin, danaOrg, org.sessionId, none],
+      [DEFAULT_OWNER_ID, danaOrg, org.sessionId, all],
+      [DEFAULT_OWNER_ID, editorsArtifact, editors.sessionId, { ...all, changeAudience: false }]
+    ] as const) {
+      const listed = (await listAs(userId, h.service)).artifacts.find((row) => row.id === artifact.artifactId)
+      expect(listed?.permissions).toEqual(expected)
+      expect(await get(userId, artifact.artifactId)).toEqual(expected)
+      expect(await inSession(userId, sessionId)).toEqual([expected])
+    }
+  })
+
   it('filters by owner, producing agent, type and public sharing', async () => {
     const h = harness()
     const dana = await makeUser(`filter-dana-${randomUUID()}`, 'collaborator')

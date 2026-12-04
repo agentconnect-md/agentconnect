@@ -5617,6 +5617,13 @@ export const ArtifactDto = z.object({
   forkedFrom: z.object({ artifactId: z.string(), revision: z.number().int(), title: z.string().nullable() }).nullable(),
   createdAt: z.string(),
   updatedAt: z.string(),
+  /** What the caller may do (artifacts.md §6.3); `revokeShares` also resets links and deletes, and one's own link may be turned off without it. */
+  permissions: z.object({
+    rename: z.boolean(),
+    changeAudience: z.boolean(),
+    sharePublic: z.boolean(),
+    revokeShares: z.boolean()
+  }),
   edit: ArtifactEditDto,
   /** Ready revisions, newest first. */
   revisions: z.array(ArtifactRevisionSummaryDto)
@@ -5649,21 +5656,14 @@ export const ArtifactListQuery = z.object({
   /** Only artifacts with an active `public` share. */
   publiclyShared: z.enum(['true']).optional()
 })
-/** A list row: `listSessionArtifacts`'s fields plus what the Artifacts page shows and may offer. */
+/** A list row: `listSessionArtifacts`'s fields plus what the Artifacts page shows. */
 export const OrgArtifactDto = SessionArtifactDto.extend({
   /** How the latest revision's entry opens (artifacts.md §9). */
   kind: ArtifactKindDto,
   /** Whether the artifact has any active share, and any active `public` share. */
   shared: z.object({ any: z.boolean(), public: z.boolean() }),
   /** Whether `originSessionId` still exists and the caller can view it, for the link back to the session. */
-  originSessionVisible: z.boolean(),
-  /** What the caller may do (artifacts.md §6.3); revoking one's own share is allowed beyond `revokeShares`. */
-  permissions: z.object({
-    rename: z.boolean(),
-    changeAudience: z.boolean(),
-    sharePublic: z.boolean(),
-    revokeShares: z.boolean()
-  })
+  originSessionVisible: z.boolean()
 })
 export const OrgArtifactPageDto = z.object({
   artifacts: z.array(OrgArtifactDto),
