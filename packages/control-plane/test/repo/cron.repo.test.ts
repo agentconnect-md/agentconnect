@@ -99,23 +99,13 @@ describe('CronRepo — cron definitions (real Postgres)', () => {
     expect(await repo.get(OrgId(DEFAULT_ORG_ID), CronId(CRON))).toBeNull()
   })
 
-  it('keeps a schedule’s end, drops it on a save that names none, and a delete keyed on another end deletes nothing', async () => {
+  it('keeps a schedule’s end, and drops it on a save that names none', async () => {
     await fixtures()
     const repo = new PgCronRepo(prisma)
     const until = new Date('2027-01-01T00:00:00Z')
     expect((await repo.upsert({ ...upsertInput(), until })).until).toEqual(until)
-    const definition = { schedule: '0 9 * * *', timezone: 'Asia/Singapore' }
-    // The end a retirement read has been moved by a save in between.
-    expect(
-      await repo.remove(OrgId(DEFAULT_ORG_ID), CronId(CRON), AgentId(AGENT), {
-        ...definition,
-        until: new Date('2026-12-31T00:00:00Z')
-      })
-    ).toBe(false)
-    expect(await repo.remove(OrgId(DEFAULT_ORG_ID), CronId(CRON), AgentId(AGENT), definition)).toBe(false)
+    expect((await repo.get(OrgId(DEFAULT_ORG_ID), CronId(CRON)))?.until).toEqual(until)
     expect((await repo.upsert(upsertInput())).until).toBeNull()
-    expect(await repo.remove(OrgId(DEFAULT_ORG_ID), CronId(CRON), AgentId(AGENT), { ...definition, until })).toBe(false)
-    expect(await repo.remove(OrgId(DEFAULT_ORG_ID), CronId(CRON), AgentId(AGENT), definition)).toBe(true)
   })
 
   it('defaults targetPlatform to slack and enabled to true; targetChannel is optional (headless)', async () => {

@@ -895,7 +895,7 @@ export interface CronDto {
   targetIntegrationId: string | null // null ⇒ legacy row / integration uninstalled
   trigger: string
   enabled: boolean
-  until: string | null // its last run is the last one at or before this, and it is deleted after that run; null ⇒ no end
+  until: string | null // its last run is the last one at or before this; after it the schedule stays, ended. Null ⇒ no end
   lastRunAt: string | null
   createdBy: string | null // creator's userId (resolved to a name / "You" in the UI); null for CLI/legacy
   createdAt: string // ISO-8601

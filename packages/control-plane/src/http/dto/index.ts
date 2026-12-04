@@ -3587,7 +3587,7 @@ export const UpsertCronBody = z.object({
   targetIntegrationId: z.string().uuid().optional(),
   trigger: z.string().min(1),
   enabled: z.boolean().default(true),
-  // The schedule's end: its last run is the last one at or before this, and it is deleted after that run. Null clears it; omitted keeps the one it has.
+  // The schedule's end: its last run is the last one at or before this, after which it stays, ended. Null clears it; omitted keeps the one it has.
   until: z.string().datetime({ offset: true }).nullable().optional(),
   // Initial visibility — honored only on CREATE (a fresh cron id); on an EDIT it is
   // ignored (sharing changes go through PUT /crons/:id/sharing). `sharedWith` is
@@ -3608,7 +3608,7 @@ export const CronDto = z.object({
   targetIntegrationId: z.string().nullable(), // null ⇒ legacy / integration uninstalled
   trigger: z.string(),
   enabled: z.boolean(),
-  until: z.string().nullable(), // its last run is the last one at or before this, and it is deleted after that run; null ⇒ no end
+  until: z.string().nullable(), // its last run is the last one at or before this; after it the cron stays, ended. Null ⇒ no end
   lastRunAt: z.string().nullable(),
   createdBy: z.string().nullable(), // creator's userId (web resolves to a name / "You"); null for CLI/legacy
   createdAt: z.string(),

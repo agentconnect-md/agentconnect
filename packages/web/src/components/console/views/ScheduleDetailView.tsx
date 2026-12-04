@@ -15,7 +15,7 @@ import { useLocale, useTranslations } from 'next-intl'
 import { agentLabel, platName } from '@/lib/data'
 import { chatRoomSigil } from '@/lib/platform-labels'
 import { creatorLabel, fetchCronRuns, fmtDate, runCronNow } from '@/lib/api'
-import { cronHuman, cronNext, cronUpdateInput, fmtNextRun, zonedDay } from '@/lib/cron'
+import { cronEnded, cronHuman, cronNext, cronUpdateInput, fmtNextRun, zonedDay } from '@/lib/cron'
 import { useScheduleTimeZone } from '@/lib/schedule-timezone'
 import { useConsoleData } from '@/lib/data-context'
 import { displayRow } from '@/components/console/IntegrationChannelList'
@@ -201,7 +201,8 @@ export default function ScheduleDetailView() {
             </div>
             {c.until && (
               <div className="mt-[2px] font-mono text-[12px] font-normal leading-normal text-(--text-tertiary)">
-                {t('ends')} <span className="text-(--text-primary)">{fmtStarted(c.until, zone)}</span>
+                {cronEnded(c) ? t('ended') : t('ends')}{' '}
+                <span className="text-(--text-primary)">{fmtStarted(c.until, zone)}</span>
               </div>
             )}
             <div className="mt-[2px]">
@@ -444,13 +445,15 @@ export default function ScheduleDetailView() {
             <h1 className="ptitle">{c.name ?? '—'}</h1>
             <span
               className={`badge ${
-                c.enabled
+                c.enabled && !cronEnded(c)
                   ? 'bg-(--status-online-soft) text-(--status-online-text)'
                   : 'bg-(--surface-active) text-(--text-secondary)'
               }`}
             >
-              <span className={`dot h-[6px] w-[6px] ${c.enabled ? 'bg-(--status-online)' : 'bg-(--text-disabled)'}`} />
-              {c.enabled ? t('enabled') : t('disabled')}
+              <span
+                className={`dot h-[6px] w-[6px] ${c.enabled && !cronEnded(c) ? 'bg-(--status-online)' : 'bg-(--text-disabled)'}`}
+              />
+              {cronEnded(c) ? t('endedBadge') : c.enabled ? t('enabled') : t('disabled')}
             </span>
           </div>
         </div>
@@ -527,7 +530,9 @@ export default function ScheduleDetailView() {
         {c.until && (
           <span className="inline-flex items-center gap-[6px]">
             <Icon name="calendar-x" size={13} color="var(--text-tertiary)" />
-            <span className="font-sans text-[12px] font-normal leading-normal text-(--text-tertiary)">{t('ends')}</span>
+            <span className="font-sans text-[12px] font-normal leading-normal text-(--text-tertiary)">
+              {cronEnded(c) ? t('ended') : t('ends')}
+            </span>
             <span className="mono text-[12px] text-(--text-secondary)">{fmtStarted(c.until, zone)}</span>
           </span>
         )}

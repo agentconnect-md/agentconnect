@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { CronDto } from './api'
 import {
+  cronEnded,
   cronHuman,
   cronNext,
   cronTimezoneInput,
@@ -92,6 +93,15 @@ describe('zonedDay', () => {
     const instant = new Date('2026-01-01T20:30:00.000Z')
     expect(zonedDay(instant, 'UTC')).toBe('2026-01-01')
     expect(zonedDay(instant, 'Asia/Tokyo')).toBe('2026-01-02')
+  })
+})
+
+describe('cronEnded', () => {
+  it('is true only once the end has passed', () => {
+    const now = new Date('2026-01-01T10:00:00.000Z').getTime()
+    expect(cronEnded({ until: '2026-01-01T09:59:59.000Z' }, now)).toBe(true)
+    expect(cronEnded({ until: '2026-01-01T10:00:00.000Z' }, now)).toBe(false)
+    expect(cronEnded({ until: null }, now)).toBe(false)
   })
 })
 

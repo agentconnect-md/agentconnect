@@ -88,9 +88,10 @@ export const SAVE_SCHEDULE_TOOL: ToolDescriptor = {
         type: 'string',
         description:
           'When it ends, as an ISO-8601 instant with an offset, e.g. `2026-10-09T18:00:00+08:00`: its last run is ' +
-          'the last one at or before then, and the task is deleted after that run. Set it whenever they asked for ' +
-          'an end ("every 10 minutes for the next hour", "daily until Friday"); a run cannot delete its own task. ' +
-          'Omit for no end; on an edit, pass the current one to keep it.'
+          'the last one at or before then. After that it no longer runs and stays listed, with its run history, ' +
+          'until someone deletes it. Set it whenever they asked for an end ("every 10 minutes for the next hour", ' +
+          '"daily until Friday"); a run cannot stop its own task. Omit for no end; on an edit, pass the current ' +
+          'one to keep it.'
       },
       prompt: {
         type: 'string',

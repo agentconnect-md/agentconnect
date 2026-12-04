@@ -1,4 +1,4 @@
-// An agent's own crons: only those bound to it, a one-shot stored as wall-clock time, and one retired after its last run.
+// An agent's own crons: only those bound to it, a one-shot stored as wall-clock time and retired after its run.
 import { describe, expect, it, vi } from 'vitest'
 import { AgentId, CronId, IntegrationId, OrgId } from '../domain/ids.js'
 import type { ReadAccessAsker } from '@agentconnect.md/protocol'
@@ -296,8 +296,8 @@ describe('an agent’s own crons', () => {
     })
     const fired = new Date('2026-11-12T09:00:00Z')
     const { service, crons, delivery } = harness([once, daily])
-    await service.retireFinished(once, fired)
-    await service.retireFinished(daily, fired)
+    await service.retireOneShot(once, fired)
+    await service.retireOneShot(daily, fired)
     expect([...crons.keys()]).toEqual([daily.id])
     expect(delivery.cronRemove).toHaveBeenCalledOnce()
   })
@@ -342,7 +342,7 @@ describe('an agent’s own crons', () => {
     expect(crons.size).toBe(1)
   })
 
-  it('retires a schedule with an end after its last run, never after an earlier one', async () => {
+  it('leaves a schedule with an end in place after its last run, with nothing pushed', async () => {
     const bounded = row({
       cronId: CronId(CRON_A),
       orgId: ORG,
@@ -353,27 +353,9 @@ describe('an agent’s own crons', () => {
       trigger: 'a'
     })
     const { service, crons, delivery } = harness([bounded])
-    await service.retireFinished(bounded, new Date('2026-11-11T00:50:00Z'))
+    await service.retireOneShot(bounded, new Date('2026-11-11T01:00:00Z'))
     expect(crons.size).toBe(1)
-    // The daemon stamps a fire a few milliseconds off its tick.
-    await service.retireFinished(bounded, new Date('2026-11-11T00:59:59.998Z'))
-    expect(crons.size).toBe(0)
-    expect(delivery.cronRemove).toHaveBeenCalledOnce()
-  })
-
-  it('does not retire a schedule whose end a save moved while its run was in flight', async () => {
-    const moved = row({
-      cronId: CronId(CRON_A),
-      orgId: ORG,
-      agentId: AGENT,
-      schedule: '*/10 * * * *',
-      timezone: 'UTC',
-      until: new Date('2026-11-11T02:00:00Z'),
-      trigger: 'a'
-    })
-    const { service, crons } = harness([moved])
-    await service.retireFinished(moved, new Date('2026-11-11T01:00:00Z'))
-    expect(crons.size).toBe(1)
+    expect(delivery.cronRemove).not.toHaveBeenCalled()
   })
 
   it('does not retire a one-shot whose definition a concurrent save replaced', async () => {
@@ -416,7 +398,7 @@ describe('an agent’s own crons', () => {
       now: () => NOW,
       log: { warn: () => {} }
     })
-    await service.retireFinished(firedRow, fired)
+    await service.retireOneShot(firedRow, fired)
     expect(stored.get(replacement.id)?.schedule).toBe('0 9 * * *')
   })
 
@@ -431,7 +413,7 @@ describe('an agent’s own crons', () => {
       trigger: 'moved'
     })
     const { service, crons, delivery } = harness([later])
-    await service.retireFinished(later, fired)
+    await service.retireOneShot(later, fired)
     expect([...crons.keys()]).toEqual([later.id])
     expect(delivery.cronRemove).not.toHaveBeenCalled()
   })

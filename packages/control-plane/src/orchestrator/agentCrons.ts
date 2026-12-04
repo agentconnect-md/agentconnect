@@ -1,4 +1,4 @@
-// An agent's own crons (`cron/self`, agent-cron-tools-v1): list, save and delete the crons bound to it, and retire one after its last run.
+// An agent's own crons (`cron/self`, agent-cron-tools-v1): list, save and delete the crons bound to it, and retire a one-shot after its run.
 import { randomUUID } from 'node:crypto'
 import { Cron } from 'croner'
 import {
@@ -95,17 +95,6 @@ function firedThisOneShot(schedule: string, timezone: string, firedAt: Date): bo
   if (!isOneShotSchedule(schedule)) return false
   try {
     return new Cron(schedule, { timezone, paused: true }).previousRuns(1, new Date(firedAt.getTime() + 1000)).length > 0
-  } catch {
-    return false
-  }
-}
-
-/** Whether the run that fired at `firedAt` was the last of a schedule with an end; never for one whose expression does not parse. */
-function firedLastBeforeEnd(schedule: string, timezone: string, until: Date | null, firedAt: Date): boolean {
-  if (!until || isOneShotSchedule(schedule)) return false
-  try {
-    const cron = new Cron(schedule, { timezone, paused: true, stopAt: scheduleStopAt(until) })
-    return !cron.nextRun(new Date(firedAt.getTime() + 1000))
   } catch {
     return false
   }
@@ -306,22 +295,18 @@ export class AgentCronService {
     return undefined
   }
 
-  /** A run completed that was the last its cron has, a one-shot's one moment or the last before a schedule's end: the cron goes, unless the definition stored now has a fire left. */
-  async retireFinished(cron: CronRecord, firedAt: Date): Promise<void> {
+  /** A one-shot cron's run completed: it has nothing left to fire, so it goes — but only if the
+   *  run reported is a fire of the definition stored now, never one of a schedule since replaced. */
+  async retireOneShot(cron: CronRecord, firedAt: Date): Promise<void> {
     if (!cron.agentId) return
     const current = await this.deps.crons.get(cron.orgId, cron.id)
-    if (!current?.agentId) return
-    const last =
-      firedThisOneShot(current.schedule, current.timezone, firedAt) ||
-      firedLastBeforeEnd(current.schedule, current.timezone, current.until, firedAt)
-    if (!last) return
+    if (!current?.agentId || !firedThisOneShot(current.schedule, current.timezone, firedAt)) return
     const agent = await this.deps.agents.get(cron.orgId, current.agentId)
     if (!agent) return
     // The definition is re-checked inside the delete, so a save that lands in between wins.
-    await this.removeBound(agent, current, 'after its last run', {
+    await this.removeBound(agent, current, 'after its one run', {
       schedule: current.schedule,
-      timezone: current.timezone,
-      until: current.until
+      timezone: current.timezone
     })
   }
 
@@ -329,7 +314,7 @@ export class AgentCronService {
     agent: AgentRecord,
     cron: CronRecord,
     why: string,
-    definition?: { schedule: string; timezone: string; until: Date | null }
+    definition?: { schedule: string; timezone: string }
   ): Promise<boolean> {
     const release = this.deps.mutations.tryBeginMutation(agent.id)
     if (!release) return false

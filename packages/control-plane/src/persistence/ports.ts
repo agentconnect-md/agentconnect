@@ -3812,7 +3812,7 @@ export interface CronRecord {
   targetIntegrationId: IntegrationId | null // null ⇒ legacy / integration uninstalled (SetNull)
   trigger: string
   enabled: boolean
-  /** Its last run is the last one at or before this, and it is deleted after that run; null ⇒ no end. */
+  /** Its last run is the last one at or before this; after it the cron stays, ended. Null ⇒ no end. */
   until: Date | null
   lastRunAt: Date | null
   /** Creator, joined for the console (audit); null for CLI/legacy rows. */
@@ -3881,7 +3881,7 @@ export interface CronRepo {
     orgId: OrgId,
     cronId: CronId,
     expectedAgentId: AgentId | null,
-    expectedDefinition?: { schedule: string; timezone: string; until?: Date | null }
+    expectedDefinition?: { schedule: string; timezone: string }
   ): Promise<boolean>
   /** Console list (org-wide, orphans included). Every supplied human principal
    *  is resource-filtered; undefined is reserved for unfiltered internal reads

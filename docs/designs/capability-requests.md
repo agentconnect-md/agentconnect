@@ -755,10 +755,10 @@ to anyone, so the daemon offers it none of the three. They ride one D→C reques
   refused. It has to be part of the definition: a schedule's own run changes no schedule (above), so a prompt
   that tells a run to delete its task leaves the task running until a person deletes it. The end is stored on
   the cron (`cron_def.until`) and rides `cron/upsert`, so the daemon stops firing at it with the Control Plane
-  down, and the console shows it and no next run past it. When the completion report of a run arrives and the
-  stored definition has no fire left at or before its end, the CP deletes the cron with its run history, under
-  the same two fences as a one-shot below; a run that was skipped retires nothing, so the cron stays to be run
-  by hand. A save replaces the end with the rest of the definition: one that names no `until` has no end, so
+  down. A schedule past its end is not deleted: it stays with its run history and its audience, the console
+  shows it as ended with no next run, it can still be run by hand, and a person deletes it or moves its end.
+  Deleting it would take a history its people never asked to lose and, for a schedule set to Selected, their
+  access to every run (session-visibility.md §4.6), on an event nobody watches. A save replaces the end with the rest of the definition: one that names no `until` has no end, so
   an edit passes the current one to keep it. The console's schedule form sets, moves or clears the end on the
   schedule's own clock; `PUT /crons/:id` keeps the end of a cron when the body names none, clears it on
   `null`, and refuses a save that changes when the schedule fires (its expression, timezone or end) and leaves

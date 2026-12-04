@@ -346,7 +346,7 @@ describe('a one-shot cron after its run', () => {
     expect(cronRemove).toHaveBeenCalledOnce()
   })
 
-  it('deletes a schedule with an end on the report of its last run, not of an earlier one', async () => {
+  it('keeps a schedule with an end, and its run history, after the report of its last run', async () => {
     await seedDaemon(prisma, DAEMON)
     const agentId = randomUUID()
     await seedAgent(prisma, agentId, { daemonId: DAEMON })
@@ -378,25 +378,21 @@ describe('a one-shot cron after its run', () => {
         log: { warn: () => {} }
       })
     } as unknown as DaemonWsDeps
-    const complete = (firedAt: string) =>
-      handleCronReport(
-        {
-          v: 1,
-          id: randomUUID(),
-          ts: new Date().toISOString(),
-          type: 'cron/report',
-          orgId: DEFAULT_ORG_ID,
-          payload: { cronId, agentId, firedAt, status: 'success', durationMs: 1000 }
-        } as AnyFrame,
-        { daemonId: DAEMON } as DaemonConnection,
-        deps
-      )
-
-    await complete('2026-07-03T09:50:00.000Z')
-    expect(await repo.get(OrgId(DEFAULT_ORG_ID), CronId(cronId))).not.toBeNull()
-    await complete('2026-07-03T10:00:00.000Z')
-    expect(await repo.get(OrgId(DEFAULT_ORG_ID), CronId(cronId))).toBeNull()
-    expect(cronRemove).toHaveBeenCalledOnce()
+    await handleCronReport(
+      {
+        v: 1,
+        id: randomUUID(),
+        ts: new Date().toISOString(),
+        type: 'cron/report',
+        orgId: DEFAULT_ORG_ID,
+        payload: { cronId, agentId, firedAt: '2026-07-03T10:00:00.000Z', status: 'success', durationMs: 1000 }
+      } as AnyFrame,
+      { daemonId: DAEMON } as DaemonConnection,
+      deps
+    )
+    expect((await repo.get(OrgId(DEFAULT_ORG_ID), CronId(cronId)))?.until).toEqual(new Date('2026-07-03T10:00:00.000Z'))
+    expect(await repo.listRuns(OrgId(DEFAULT_ORG_ID), CronId(cronId))).toHaveLength(1)
+    expect(cronRemove).not.toHaveBeenCalled()
   })
 
   it('keeps a one-shot whose only fire was skipped, so it can still be run', async () => {
@@ -413,13 +409,13 @@ describe('a one-shot cron after its run', () => {
       timezone: 'UTC',
       trigger: 'check once'
     })
-    const retireFinished = vi.fn(async () => {})
+    const retireOneShot = vi.fn(async () => {})
     const deps = {
       cron: repo,
       agent: new PgAgentRepo(prisma),
       log: { error: () => {} },
       placementResolver: new PlacementResolver({ duties: new PgDutyGroupRepo(prisma), clock: systemClock }),
-      agentCrons: { retireFinished }
+      agentCrons: { retireOneShot }
     } as unknown as DaemonWsDeps
     await handleCronReport(
       {
@@ -433,7 +429,7 @@ describe('a one-shot cron after its run', () => {
       { daemonId: DAEMON } as DaemonConnection,
       deps
     )
-    expect(retireFinished).not.toHaveBeenCalled()
+    expect(retireOneShot).not.toHaveBeenCalled()
     expect(await repo.get(OrgId(DEFAULT_ORG_ID), CronId(cronId))).not.toBeNull()
     expect((await repo.listRuns(OrgId(DEFAULT_ORG_ID), CronId(cronId)))[0]).toMatchObject({ status: 'skipped' })
   })

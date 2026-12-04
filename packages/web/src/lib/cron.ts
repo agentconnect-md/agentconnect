@@ -108,6 +108,11 @@ export function isValidCron(expr: string): boolean {
   }
 }
 
+/** Whether a schedule's end has passed: it no longer runs by itself, and stays until someone deletes it. */
+export function cronEnded(cron: { until: string | null }, now: number = Date.now()): boolean {
+  return cron.until !== null && new Date(cron.until).getTime() < now
+}
+
 /** The schedule's next run, or null when it has none: a bad expression, or an end (`until`) no fire comes before. */
 export function cronNext(expr: string, timezone: string, until?: string | null): Date | null {
   try {

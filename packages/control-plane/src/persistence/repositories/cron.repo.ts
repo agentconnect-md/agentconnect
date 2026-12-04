@@ -183,22 +183,20 @@ export class PgCronRepo implements CronRepo {
     orgId: OrgId,
     cronId: CronId,
     expectedAgentId: AgentId | null,
-    expectedDefinition?: { schedule: string; timezone: string; until?: Date | null }
+    expectedDefinition?: { schedule: string; timezone: string }
   ): Promise<boolean> {
     return withAmbientTx(this.db, async (tx) => {
       await lockCronMutationScope(tx, cronId)
       const current = await tx.cronDef.findUnique({
         where: { id: cronId, orgId },
-        select: { agentId: true, schedule: true, timezone: true, until: true, visibility: true }
+        select: { agentId: true, schedule: true, timezone: true, visibility: true }
       })
       if (current && current.agentId !== expectedAgentId) return false
       // A retirement keyed on a definition a concurrent save replaced deletes nothing.
       if (
         current &&
         expectedDefinition &&
-        (current.schedule !== expectedDefinition.schedule ||
-          current.timezone !== expectedDefinition.timezone ||
-          current.until?.getTime() !== expectedDefinition.until?.getTime())
+        (current.schedule !== expectedDefinition.schedule || current.timezone !== expectedDefinition.timezone)
       )
         return false
       // A live audience cannot outlast its schedule: Everyone's runs become `org`, Selected's stay for organization owners (§4.6).
