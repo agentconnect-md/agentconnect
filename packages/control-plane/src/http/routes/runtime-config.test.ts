@@ -139,13 +139,17 @@ describe('runtime config route', () => {
     })
   })
 
-  it('tells the console artifacts are enabled and the content domain revisions render under', async () => {
+  it('tells the console artifacts are enabled, the content domain revisions render under and the mobile host page', async () => {
     const app = Fastify()
     installZod(app)
     await app.register(runtimeConfigRoutes({ artifactsContentDomain: 'example-usercontent.net' }), {
       prefix: '/api/v1'
     })
     const response = await app.inject({ method: 'GET', url: '/api/v1/runtime-config' })
-    expect(response.json().artifacts).toEqual({ enabled: true, contentDomain: 'example-usercontent.net' })
+    expect(response.json().artifacts).toEqual({
+      enabled: true,
+      contentDomain: 'example-usercontent.net',
+      mobileHost: { path: '/mobile/artifact-host', version: 1 }
+    })
   })
 })

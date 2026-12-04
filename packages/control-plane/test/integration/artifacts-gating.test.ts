@@ -116,7 +116,11 @@ describe('artifact feature gating', () => {
     expect(both.features).toContain(ARTIFACT_BASE_FEATURE)
     expect(both.features).toContain(ARTIFACT_LINKS_FEATURE)
     expect(both.features).toContain(ARTIFACT_FORK_FEATURE)
-    expect(both.artifacts).toEqual({ enabled: true, contentDomain: 'example-usercontent.net' })
+    expect(both.artifacts).toEqual({
+      enabled: true,
+      contentDomain: 'example-usercontent.net',
+      mobileHost: { path: '/mobile/artifact-host', version: 1 }
+    })
 
     const halves: Record<string, string>[] = [
       { AC_FILE_TRANSFER: BUCKET },

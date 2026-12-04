@@ -132,7 +132,15 @@ whatever authorized its trigger, and is meant to run in `microsandbox` or a pool
     `allow-scripts allow-same-origin` only, fetches each file through a GET the CP presigns after the
     audience check, and answers the worker from `port-server.ts`; its end of the port is the boundary.
     Without a content domain configured, an HTML entry renders as an `allow-scripts` `srcdoc` frame.
-12. **A WeCom conversation archive server** (`daemon/src/platforms/wecom/archive.ts`,
+12. **The mobile app's artifact host page** (`mobile-artifacts.md` §4.2, §4.3;
+    `web/src/app/mobile/artifact-host/`, `web/src/lib/artifact-content/mobile-host-{protocol,bridge}.ts`):
+    a public console page any browser can open, which renders whatever revision its feeder names in
+    the same `ArtifactBody` the console uses. Its only feeder is a channel object named
+    `acArtifactHost` injected into the main frame (Android `addWebMessageListener`, Apple
+    `WKScriptMessageHandlerWithReply`); the app is meant to hold the OAuth token, call the CP and hand
+    the page only signed GETs for the one revision it opened. Any app that embeds a WebView can inject
+    an object of that name, but such an embedder already owns that WebView and its data store.
+13. **A WeCom conversation archive server** (`daemon/src/platforms/wecom/archive.ts`,
     `control-plane/src/platforms/wecom/`, `wecom-conversation-archive.md` §5). Two risks. First, the
     daemon makes credentialed requests to an address an organization owner typed: the CP normalizes it
     and refuses link-local and metadata literals; the daemon checks it again where it dials, pins DNS
@@ -314,6 +322,23 @@ whatever authorized its trigger, and is meant to run in `microsandbox` or a pool
   console response refuses a framer other than its own origin (`frame-ancestors 'self'`,
   `X-Frame-Options: SAMEORIGIN`, `web/src/proxy.ts`), since the page can frame any site at its real
   origin.
+- **Mobile artifact host** (`mobile-artifacts.md` §4.2, §6 S3): the page reads input only from the
+  channel object native injects, captured once at mount before anything renders, and only in a
+  top-level document no other page opened; it never reads `window` `message` events, an opener, the
+  URL or storage, and without the object it shows a neutral notice and makes no request. So a page
+  that opens or links the host page cannot name a victim revision or supply bytes to run at its
+  origin, and the content domain comes from the page's own runtime config, never from a message.
+  Every native message is validated (`readNativeMessage`: types, sizes, the entry among the files)
+  and a malformed one is ignored; an answer in another contract version stops the bridge. In the
+  other direction the artifact runs in the same cross-site sandboxed frame as on the console, and
+  web adds no barrier between that frame and the channel: keeping it out is a requirement on the app,
+  which must expose the channel to the main frame and console origin only (Android origin rules and
+  `isMainFrame`, never `addJavascriptInterface`; Apple `frameInfo.isMainFrame` and `securityOrigin`,
+  the only barrier there, since a handler name is visible in every frame). The app repository's
+  phase 1 hostile check (a bridge message from an artifact frame is refused, §8) is what verifies
+  it, not web's unit tests; the native half is §4.3's checklist. The page sets no cookies, reads no
+  sign-in state, calls no CP endpoint, and is sent with `frame-ancestors 'none'` and `no-store`
+  (`web/src/proxy.ts`).
 - **Artifact links** (`artifacts.md` §6.3, §7.3, §8.3, D27; `artifacts/shares.ts`,
   `artifact-share.repo.ts`, `http/routes/artifacts.ts`, `http/routes/artifact-shares.ts`): an artifact
   has one `latest` link, which opens the newest ready revision when it is read, and one link per
@@ -519,6 +544,10 @@ REST on :8080, OpenAPI at `/api/v1/openapi.json`). The relay starts from `packag
 and the daemon from `packages/daemon/dist/index.js`; both expect a CP to dial. Pure ingress logic
 (signature verification, demux, frame scoping, authorization policy) is unit-testable without any of
 them, and that is where most of the boundaries above live.
+
+The mobile artifact host's input contract has unit tests (`src/lib/artifact-content/mobile-host-*.test.ts` and
+`src/app/mobile/artifact-host/MobileArtifactHost.test.tsx` in `pnpm --filter @agentconnect.md/web test`): no
+channel object, a framed or opened page, and a `window` message carrying a valid-looking `open` all leave it inert.
 
 The artifact content domain has unit tests (`src/proxy.test.ts` and `src/lib/artifact-content/` in
 `pnpm --filter @agentconnect.md/web test`, and the CP's `artifacts/content-domain.test.ts` and

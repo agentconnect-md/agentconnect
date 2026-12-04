@@ -12,7 +12,10 @@ import { createPortServer, entryPagePath, servedPath } from '@/lib/artifact-cont
 import { createPathSync, readViewerPath } from '@/lib/artifact-content/viewer-path'
 import { consoleViewer } from '@/lib/artifact-preview'
 import { useShimFrame } from './shim-frame'
+import { ArtifactReport, type ArtifactBodyReport } from './artifact-report'
 import type { ArtifactRevisionDto } from '@/lib/artifact'
+
+const RENDERED: ArtifactBodyReport[] = [{ t: 'rendered' }]
 
 /** The content-domain frame's sandbox: same-origin so the shim can register its worker; no top navigation, popups or forms. */
 export const ARTIFACT_SITE_SANDBOX = 'allow-scripts allow-same-origin'
@@ -72,7 +75,7 @@ export function ArtifactSite({
   )
   useEffect(() => () => server.close(), [server])
 
-  const [fallback, setFallback] = useState(false)
+  const [fallback, setFallback] = useState<false | 'timeout' | 'no-service-worker' | 'registration-failed'>(false)
   const [opened] = useState(() => readViewerPath(path) ?? entryPath)
   const onPathRef = useRef(onPath)
   useEffect(() => {
@@ -84,17 +87,17 @@ export function ArtifactSite({
   const [sync] = useState(() => createPathSync((next) => onPathRef.current?.(next), pageParam(opened)))
   // A site that fell back shows one page as `srcdoc`, so no path is written after that.
   useEffect(() => {
-    if (fallback) sync.cancel()
+    if (fallback !== false) sync.cancel()
     return () => sync.cancel()
   }, [sync, fallback])
   const { frame, ready } = useShimFrame({
     origin,
     server,
-    disabled: fallback,
+    disabled: fallback !== false,
     entry: () => current.current,
-    onTimeout: () => setFallback(true),
+    onTimeout: () => setFallback('timeout'),
     onMessage: (message) => {
-      if (message.t === 'unsupported') return setFallback(true)
+      if (message.t === 'unsupported') return setFallback(message.reason)
       if (message.t !== 'path') return
       const next = readViewerPath(message.path)
       if (next === null) return
@@ -103,8 +106,13 @@ export function ArtifactSite({
     }
   })
 
-  if (fallback)
-    return <SiteFallback server={server} entry={entry} title={title} download={download} notice={t('siteFallback')} />
+  if (fallback !== false)
+    return (
+      <>
+        <ArtifactReport reports={[{ t: 'fallback', reason: fallback }]} />
+        <SiteFallback server={server} entry={entry} title={title} download={download} notice={t('siteFallback')} />
+      </>
+    )
   return (
     <div className="relative flex min-h-0 flex-1 flex-col">
       <iframe
@@ -115,7 +123,9 @@ export function ArtifactSite({
         referrerPolicy="no-referrer"
         className="block min-h-0 w-full flex-1 border-0 bg-white"
       />
-      {!ready && (
+      {ready ? (
+        <ArtifactReport reports={RENDERED} />
+      ) : (
         <div className="absolute inset-0 flex items-center justify-center bg-(--surface-card)" aria-busy="true">
           <Spinner size={30} />
         </div>
@@ -169,13 +179,17 @@ function SiteFallback({
           className="flex flex-1 items-center justify-center px-6 py-12 text-center font-sans text-[13px] font-normal leading-[1.55] text-(--text-secondary)"
         >
           {t('loadFailed')}
+          <ArtifactReport reports={[{ t: 'failed', message: 'the entry could not be loaded' }]} />
         </div>
       ) : html === null ? (
         <div className="flex flex-1 items-center justify-center py-12" aria-busy="true">
           <Spinner size={30} />
         </div>
       ) : (
-        <SrcdocPage html={html} title={title} />
+        <>
+          <SrcdocPage html={html} title={title} />
+          <ArtifactReport reports={RENDERED} />
+        </>
       )}
     </div>
   )

@@ -22,6 +22,7 @@ vi.mock('next/dynamic', async () => {
 })
 
 import { ArtifactBody } from './ArtifactBody'
+import { ArtifactReportProvider, type ArtifactBodyReport } from './artifact-report'
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
 
@@ -176,6 +177,51 @@ describe('ArtifactBody', () => {
     expect(frame.getAttribute('sandbox')).toBe('allow-scripts allow-same-origin')
     expect(container.querySelector('object')).toBeNull()
     expect(bytes.fetch).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['phone', { phone: false }, 'iframe'],
+    ['desktop', { phone: true }, 'object']
+  ] as const)("follows an embedder's %s form factor over the width for a PDF", async (formFactor, options, shown) => {
+    browser(options)
+    bytes.fetch.mockImplementation(async () => new Blob(['%PDF-1.7'], { type: 'application/pdf' }))
+    await act(async () => {
+      root.render(
+        <ArtifactBody
+          artifactId={ID}
+          revision={revisionOf('report.pdf', { 'report.pdf': ['application/pdf', '%PDF-1.7'] })}
+          title="Report"
+          download={null}
+          contentDomain="example-usercontent.net"
+          formFactor={formFactor}
+        />
+      )
+    })
+    await settle()
+    expect(container.querySelector(shown)).not.toBeNull()
+    expect(container.querySelector(shown === 'iframe' ? 'object' : 'iframe')).toBeNull()
+  })
+
+  it('tells an embedder what it drew, a fallback included', async () => {
+    const reports: ArtifactBodyReport[] = []
+    bytes.fetch.mockImplementation(async () => new Blob(['png'], { type: 'image/png' }))
+    const body = (entry: string, mediaType: string) => (
+      <ArtifactReportProvider value={(report) => reports.push(report)}>
+        <ArtifactBody
+          artifactId={ID}
+          revision={revisionOf(entry, { [entry]: [mediaType, 'x'] })}
+          title="Report"
+          download={null}
+        />
+      </ArtifactReportProvider>
+    )
+    await act(async () => root.render(body('chart.png', 'image/png')))
+    await settle()
+    expect(reports).toEqual([{ t: 'rendered' }])
+    reports.length = 0
+    await act(async () => root.render(body('deck.ppt', 'application/vnd.ms-powerpoint')))
+    await settle()
+    expect(reports).toEqual([{ t: 'fallback', reason: 'no-preview' }, { t: 'rendered' }])
   })
 
   it("embeds a PDF in the browser's viewer on a phone when no content domain is configured", async () => {

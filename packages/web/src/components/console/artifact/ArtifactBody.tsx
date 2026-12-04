@@ -21,6 +21,7 @@ import {
 } from '@/lib/artifact-preview'
 import { ArtifactPreview } from './ArtifactPreview'
 import { ArtifactSite, SrcdocPage } from './ArtifactSite'
+import { ArtifactReport, type ArtifactBodyReport } from './artifact-report'
 import {
   ARTIFACT_KIND_ICON,
   artifactFileName,
@@ -54,6 +55,9 @@ async function displayUrl(blob: Blob): Promise<string> {
 function revoke(url: string): void {
   if (url.startsWith('blob:')) URL.revokeObjectURL(url)
 }
+
+const RENDERED: ArtifactBodyReport[] = [{ t: 'rendered' }]
+const LOAD_FAILED: ArtifactBodyReport[] = [{ t: 'failed', message: 'the entry could not be loaded' }]
 
 /** The revision fields a body reads; a share link's revision carries no more than these. */
 export type ArtifactBodyRevision = Pick<ArtifactRevisionDto, 'number' | 'manifest'>
@@ -148,7 +152,8 @@ export function ArtifactBody({
   contentDomain,
   path,
   onPath,
-  fileUrl
+  fileUrl,
+  formFactor
 }: {
   artifactId: string
   revision: ArtifactBodyRevision
@@ -163,6 +168,8 @@ export function ArtifactBody({
   onPath?: (path: string | null) => void
   /** Where the files are read; a member's organization routes when absent, a share link's on the share page. */
   fileUrl?: ArtifactFileUrl
+  /** The layout whose viewers to use, from an embedder that knows it; the console reads its own width. */
+  formFactor?: 'phone' | 'desktop'
 }) {
   const t = useTranslations('Artifacts.viewer')
   const number = revision.number
@@ -171,7 +178,7 @@ export function ArtifactBody({
   const kind = entry ? artifactKind(entry.mediaType, entry.path) : 'other'
   const site = kind === 'page' && contentDomain !== undefined
   // Read once at mount, so a rotated phone or a resized window never swaps one viewer for the other under the reader.
-  const [phone] = useState(() => onPhoneLayout())
+  const [phone] = useState(() => (formFactor === undefined ? onPhoneLayout() : formFactor === 'phone'))
   const preview = entry ? previewKind(entry.mediaType, entry.path) : null
   // PDF keeps the browser's viewer on a desktop that has one and opens in pdf.js everywhere else (artifact-file-preview.md F6).
   const inBrowser = preview === 'pdf' && pdfOpensInBrowserViewer(phone, browserShowsPdf())
@@ -189,6 +196,7 @@ export function ArtifactBody({
           {entry ? formatFileSize(entry.bytes) : ''} · {t('noPreview')}
         </span>
         {download}
+        <ArtifactReport reports={[{ t: 'fallback', reason: 'no-preview' }, { t: 'rendered' }]} />
       </ArtifactBodyNotice>
     )
   if (site)
@@ -206,17 +214,18 @@ export function ArtifactBody({
       />
     )
   if (framed && contentDomain !== undefined) {
-    const unpreviewed = (reason: string) => (
+    const unpreviewed = (reason: string, code: 'too-large' | 'preview-failed') => (
       <ArtifactBodyNotice icon={ARTIFACT_KIND_ICON[kind]} tone="muted">
         <span className="font-medium text-(--text-primary)">{artifactFileName(entry.path)}</span>
         <span className="text-(--text-tertiary)">
           {formatFileSize(entry.bytes)} · {reason}
         </span>
         {download}
+        <ArtifactReport reports={[{ t: 'fallback', reason: code }, { t: 'rendered' }]} />
       </ArtifactBodyNotice>
     )
     if (entry.bytes > PREVIEW_MAX_BYTES[framed])
-      return unpreviewed(t('previewTooLarge', { limit: formatFileSize(PREVIEW_MAX_BYTES[framed]) }))
+      return unpreviewed(t('previewTooLarge', { limit: formatFileSize(PREVIEW_MAX_BYTES[framed]) }), 'too-large')
     if (previewHasSource(framed))
       return (
         <ArtifactDelimited
@@ -258,7 +267,7 @@ export function ArtifactBody({
           framed === 'pdf' && browserShowsPdf() ? (
             <ArtifactPdfFile fileUrl={files} entry={entry} title={title} download={download} />
           ) : (
-            unpreviewed(t('previewFailed'))
+            unpreviewed(t('previewFailed'), 'preview-failed')
           )
         }
       />
@@ -274,14 +283,30 @@ export function ArtifactBody({
     return (
       <ArtifactBodyNotice icon="triangle-exclamation-point" tone="error">
         {t('loadFailed')}
+        <ArtifactReport reports={LOAD_FAILED} />
       </ArtifactBodyNotice>
     )
-  if (kind === 'page') return <ArtifactPage blob={loaded.blob} title={title} />
-  if (kind === 'image') return <ArtifactImage blob={loaded.blob} title={title} />
-  if (kind === 'pdf') return <ArtifactPdf blob={loaded.blob} title={title} download={download} />
-  if (kind === 'document')
-    return <ArtifactMarkdown fileUrl={files} entry={entry.path} files={revision.manifest.files} blob={loaded.blob} />
-  return <ArtifactSource blob={loaded.blob} name={entry.path} />
+  if (kind === 'page')
+    return (
+      <>
+        <ArtifactPage blob={loaded.blob} title={title} />
+        <ArtifactReport reports={[{ t: 'fallback', reason: 'no-content-domain' }, { t: 'rendered' }]} />
+      </>
+    )
+  return (
+    <>
+      {kind === 'image' ? (
+        <ArtifactImage blob={loaded.blob} title={title} />
+      ) : kind === 'pdf' ? (
+        <ArtifactPdf blob={loaded.blob} title={title} download={download} />
+      ) : kind === 'document' ? (
+        <ArtifactMarkdown fileUrl={files} entry={entry.path} files={revision.manifest.files} blob={loaded.blob} />
+      ) : (
+        <ArtifactSource blob={loaded.blob} name={entry.path} />
+      )}
+      <ArtifactReport reports={RENDERED} />
+    </>
+  )
 }
 
 /** A page as `srcdoc`, where no content domain is configured. */
@@ -392,9 +417,15 @@ function ArtifactSourceFile({ fileUrl, entry }: { fileUrl: ArtifactFileUrl; entr
     return (
       <ArtifactBodyNotice icon="triangle-exclamation-point" tone="error">
         {t('loadFailed')}
+        <ArtifactReport reports={LOAD_FAILED} />
       </ArtifactBodyNotice>
     )
-  return <ArtifactSource blob={loaded.blob} name={entry.path} />
+  return (
+    <>
+      <ArtifactSource blob={loaded.blob} name={entry.path} />
+      <ArtifactReport reports={RENDERED} />
+    </>
+  )
 }
 
 /** The browser's viewer for an entry whose bytes are not fetched yet: what pdf.js falls back to where the browser has one. */
@@ -421,9 +452,15 @@ function ArtifactPdfFile({
     return (
       <ArtifactBodyNotice icon="triangle-exclamation-point" tone="error">
         {t('loadFailed')}
+        <ArtifactReport reports={LOAD_FAILED} />
       </ArtifactBodyNotice>
     )
-  return <ArtifactPdf blob={loaded.blob} title={title} download={download} />
+  return (
+    <>
+      <ArtifactPdf blob={loaded.blob} title={title} download={download} />
+      <ArtifactReport reports={RENDERED} />
+    </>
+  )
 }
 
 function ArtifactSource({ blob, name }: { blob: Blob; name: string }) {

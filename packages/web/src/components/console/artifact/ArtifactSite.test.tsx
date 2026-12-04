@@ -13,6 +13,7 @@ const bytes = vi.hoisted(() => ({ fetch: vi.fn() }))
 vi.mock('@/lib/artifact-download', () => ({ fetchArtifactFile: bytes.fetch }))
 
 import { ArtifactSite } from './ArtifactSite'
+import { ArtifactReportProvider, type ArtifactBodyReport } from './artifact-report'
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
 
@@ -51,6 +52,7 @@ let container: HTMLDivElement
 let root: ReturnType<typeof createRoot>
 let shim: { postMessage: ReturnType<typeof vi.fn> }
 const onPath = vi.fn()
+const reports: ArtifactBodyReport[] = []
 
 async function flush() {
   for (let i = 0; i < 4; i++) await act(async () => await Promise.resolve())
@@ -59,16 +61,18 @@ async function flush() {
 async function render(path: string | null = null) {
   await act(async () => {
     root.render(
-      <ArtifactSite
-        artifactId={ID}
-        revision={revision()}
-        title="Site"
-        domain={DOMAIN}
-        path={path}
-        onPath={onPath}
-        download={<button type="button">Download</button>}
-        fileUrl={FILE_URL}
-      />
+      <ArtifactReportProvider value={(report) => reports.push(report)}>
+        <ArtifactSite
+          artifactId={ID}
+          revision={revision()}
+          title="Site"
+          domain={DOMAIN}
+          path={path}
+          onPath={onPath}
+          download={<button type="button">Download</button>}
+          fileUrl={FILE_URL}
+        />
+      </ArtifactReportProvider>
     )
   })
   const frame = container.querySelector('iframe')!
@@ -93,6 +97,7 @@ beforeEach(() => {
   vi.stubGlobal('MessageChannel', NodeChannel)
   shim = { postMessage: vi.fn() }
   onPath.mockReset()
+  reports.length = 0
   container = document.createElement('div')
   document.body.append(container)
   root = createRoot(container)
@@ -177,6 +182,7 @@ describe('ArtifactSite', () => {
     expect(frame.getAttribute('sandbox')).toBe('allow-scripts')
     expect(frame.getAttribute('src')).toBeNull()
     expect(container.querySelector('[data-testid="artifact-site-fallback"]')!.textContent).toContain('Download')
+    expect(reports).toEqual([{ t: 'fallback', reason: 'no-service-worker' }, { t: 'rendered' }])
   })
 
   it('falls back when no ready arrives in time', async () => {
@@ -186,11 +192,14 @@ describe('ArtifactSite', () => {
     act(() => vi.advanceTimersByTime(1))
     await flush()
     expect(container.querySelector('iframe')!.getAttribute('srcdoc')).toBe('<h1>index</h1>')
+    expect(reports[0]).toEqual({ t: 'fallback', reason: 'timeout' })
   })
 
   it('does not fall back once ready', async () => {
     await render()
+    expect(reports).toEqual([])
     fromShim({ t: 'ready' })
+    expect(reports).toEqual([{ t: 'rendered' }])
     act(() => vi.advanceTimersByTime(SHIM_READY_MS * 2))
     expect(container.querySelector('[data-testid="artifact-site-fallback"]')).toBeNull()
   })

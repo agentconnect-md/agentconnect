@@ -5,6 +5,7 @@ import {
   contentHostRevision,
   type ContentHostConfig
 } from './lib/artifact-content/content-host'
+import { MOBILE_HOST_PATH } from './lib/artifact-content/mobile-host-protocol'
 
 // Console URLs carry an org segment (`-` is the local default org); bare entries rewrite to `/-/…`, then OrgProvider moves to the user's server-stored org, never a cookie's.
 const CONSOLE_ROOTS = [
@@ -55,11 +56,16 @@ export function proxy(req: NextRequest) {
       response.headers.set('Referrer-Policy', 'no-referrer')
       response.headers.set('X-Robots-Tag', 'noindex')
     }
-    // A QR sign-in fallback page: its code stays in the fragment, and nothing caches or indexes the page (mobile-devices-qr-login.md §3.2).
+    // A `/mobile` page (the QR sign-in fallback, the app's artifact host): nothing caches, indexes or refers from it (mobile-devices-qr-login.md §3.2).
     if (first === 'mobile') {
       response.headers.set('Referrer-Policy', 'no-referrer')
       response.headers.set('X-Robots-Tag', 'noindex')
       response.headers.set('Cache-Control', 'no-store')
+      // The app's artifact host lives only as a WebView's top level, so nothing may frame it (mobile-artifacts.md §6 S3).
+      if (pathname === MOBILE_HOST_PATH || pathname.startsWith(`${MOBILE_HOST_PATH}/`)) {
+        response.headers.set('Content-Security-Policy', "frame-ancestors 'none'")
+        response.headers.set('X-Frame-Options', 'DENY')
+      }
     }
     return response
   }

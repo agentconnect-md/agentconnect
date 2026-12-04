@@ -89,6 +89,12 @@
       "import": "./dist/decision-api.js",
       "default": "./dist/decision-api.js"
     },
+    "./mobile-artifact-host": {
+      "development": "./src/mobile-artifact-host.ts",
+      "types": "./dist/mobile-artifact-host.d.ts",
+      "import": "./dist/mobile-artifact-host.js",
+      "default": "./dist/mobile-artifact-host.js"
+    },
     "./provider-key": {
       "development": "./src/provider-key.ts",
       "types": "./dist/provider-key.d.ts",
