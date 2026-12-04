@@ -39,6 +39,15 @@ export interface HumanPrincipal {
   isAdmin?: boolean
 }
 
+/** How the caller authenticated, for audit: a person's sign-in, a personal API key, an OAuth token, or an agent's delegated call. */
+export type CredentialKind = 'interactive' | 'api_key' | 'oauth_token' | 'delegated'
+
+export function credentialKindOf(req: FastifyRequest): CredentialKind {
+  if (req.delegatedInvocation) return 'delegated'
+  if (req.apiKeyId === undefined) return 'interactive'
+  return (req.apiKeyScopes?.length ?? 0) > 0 ? 'oauth_token' : 'api_key'
+}
+
 const ADMIN_ROLE = 'ADMIN'
 
 /** How long a deleted account's sign-in cutoff is kept: far beyond any access-token lifetime. */

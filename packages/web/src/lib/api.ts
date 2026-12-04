@@ -4563,6 +4563,8 @@ export interface SessionPullRequestDto {
   /** Whether an arm from this session names it, so this session's own wake starts the pod a sleeping arm is refused for; absent from a CP that predates it, which reads as no. */
   autoMergeSessionPlaced?: boolean
   canArmAutoMerge: boolean // the owning agent's clamp allows the write; false renders a disabled control
+  /** Whether this caller may merge or arm/disarm merge-when-ready: anyone who may send messages in this session, never an org viewer; absent from an older CP, which reads as yes. */
+  canMerge?: boolean
   degraded: boolean
   degradedReason: 'rate_limited' | 'denied' | 'unreachable' | null
   /** The agent's own recorded review, present ONLY on a degraded answer — the one review state the deployment knows without GitHub. */

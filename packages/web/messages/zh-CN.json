@@ -1180,7 +1180,8 @@
           "pending": "待处理"
         },
         "threadsTruncated": "未解决的讨论较多，当前仅显示前 {count} 条。",
-        "lastCheck": "上次检查：{error}"
+        "lastCheck": "上次检查：{error}",
+        "mergeForbidden": "只有能在此会话中发送消息的成员才能合并其拉取请求。"
       },
       "tasksPanel": {
         "idle": "后台没有正在运行的工作。",

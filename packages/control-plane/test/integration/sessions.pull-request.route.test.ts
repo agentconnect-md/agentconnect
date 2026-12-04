@@ -161,11 +161,11 @@ function fakeGithub(deny?: 'SCOPE_DENIED' | 'LEASE_DENIED'): GithubService {
   } as unknown as GithubService
 }
 
-async function makeUser(sub: string): Promise<string> {
+async function makeUser(sub: string, role: 'collaborator' | 'viewer' = 'collaborator'): Promise<string> {
   const users = new PgUserRepo(prisma)
   const email = `${sub}@acme.dev`
   const { userId } = await users.provisionOidcUser({ oidcSubject: sub, email, emailVerified: true })
-  await users.addMemberByEmail(DEFAULT_ORG_ID, email, 'collaborator')
+  await users.addMemberByEmail(DEFAULT_ORG_ID, email, role)
   return userId
 }
 
@@ -214,10 +214,16 @@ function fakeEdge(opts: { fail?: Error; placement?: 'sandbox' | 'daemon' } = {})
   return { control: control as unknown as ControlSender, calls, armed }
 }
 
-async function seedAgentAndSession(opts: { visibility?: 'org' | 'private'; ownerIdentity?: string } = {}) {
+async function seedAgentAndSession(
+  opts: { visibility?: 'org' | 'private'; ownerIdentity?: string; agentSharedWith?: string[] } = {}
+) {
+  const { agentSharedWith, ...session } = opts
   await seedDaemon(prisma, DAEMON, { capabilities: EDGE_CAPABILITIES })
-  await seedAgent(prisma, AGENT, { daemonId: DAEMON })
-  return seedSessionMeta(prisma, randomUUID(), AGENT, { daemonId: DAEMON, ...opts })
+  await seedAgent(prisma, AGENT, {
+    daemonId: DAEMON,
+    ...(agentSharedWith ? { visibility: 'restricted' as const, sharedWith: agentSharedWith } : {})
+  })
+  return seedSessionMeta(prisma, randomUUID(), AGENT, { daemonId: DAEMON, ...session })
 }
 
 // A PR-subject run bound to `sessionId`; overrides shape the legacy/degraded scenarios.
@@ -300,6 +306,7 @@ describe('GET /sessions/:id/pull-request', () => {
       // Nobody to ask either whether an arm would name this session, so the console offers no wake.
       autoMergeSessionPlaced: false,
       canArmAutoMerge: false,
+      canMerge: true,
       degraded: false,
       degradedReason: null,
       agentReview: null,
@@ -974,6 +981,140 @@ describe('POST /sessions/:id/pull-request/merge', () => {
     expect(res.statusCode).toBe(404)
     expect(res.json()).toEqual(NOT_FOUND)
     expect(github.calls).toHaveLength(0)
+  })
+})
+
+// Owner rule: whoever may send messages in the session may merge or arm/disarm Merge-when-ready, never an org viewer.
+describe('who may write a session’s pull request', () => {
+  const FORBIDDEN = {
+    error: 'Forbidden',
+    statusCode: 403,
+    message: 'only someone who may send messages in this session can merge its pull request',
+    code: 'PULL_REQUEST_MERGE_FORBIDDEN'
+  }
+  const mergeReplies = () => [
+    graphqlOk(fullAnswer()),
+    graphqlOk({ data: { repository: { pullRequest: { id: 'PR_node1', state: 'OPEN', merged: false } } } }),
+    graphqlOk({ data: { mergePullRequest: { clientMutationId: null } } })
+  ]
+  const write = (running: HttpApp, sessionId: string) => ({
+    merge: () => running.app.inject({ method: 'POST', url: `${ORG}/sessions/${sessionId}/pull-request/merge` }),
+    arm: (enabled = true) =>
+      running.app.inject({
+        method: 'POST',
+        url: `${ORG}/sessions/${sessionId}/pull-request/auto-merge`,
+        payload: { enabled }
+      }),
+    read: () => running.app.inject({ method: 'GET', url: `${ORG}/sessions/${sessionId}/pull-request` })
+  })
+  const audits = () =>
+    prisma.auditEvent.findMany({
+      where: { kind: { in: ['pull_request_merge', 'pull_request_auto_merge'] } },
+      orderBy: { id: 'asc' }
+    })
+
+  it('refuses an org viewer both writes, spending nothing, and tells the panel', async () => {
+    const viewer = await makeUser(`pr-viewer-${randomUUID()}`, 'viewer')
+    const session = await seedAgentAndSession()
+    await seedPullRequestRun(session)
+    const github = githubStub([graphqlOk(fullAnswer())])
+    const edge = fakeEdge()
+    const calls = write(app(github.view, viewer, fakeGithub(), undefined, edge.control), session)
+
+    const read = await calls.read()
+    expect(read.statusCode).toBe(200)
+    expect(read.json()).toMatchObject({ canMerge: false })
+    const merged = await calls.merge()
+    expect(merged.statusCode).toBe(403)
+    expect(merged.json()).toMatchObject({ statusCode: 403, message: 'viewers are read-only' })
+    expect((await calls.arm()).statusCode).toBe(403)
+    expect((await calls.arm(false)).statusCode).toBe(403)
+    expect(github.calls).toHaveLength(1) // the read's projection only
+    expect(edge.calls.filter((c) => c.op === 'set')).toHaveLength(0)
+    expect(await audits()).toHaveLength(0)
+  })
+
+  it('refuses a member who can see the session but may not send in it', async () => {
+    const member = await makeUser(`pr-reader-${randomUUID()}`)
+    const other = await makeUser(`pr-other-${randomUUID()}`)
+    // An org-visible session on an agent shared with someone else: readable, but not the member's to message.
+    const session = await seedAgentAndSession({ agentSharedWith: [other] })
+    await seedPullRequestRun(session)
+    const github = githubStub([graphqlOk(fullAnswer())])
+    const edge = fakeEdge()
+    const calls = write(app(github.view, member, fakeGithub(), undefined, edge.control), session)
+
+    const read = await calls.read()
+    expect(read.statusCode).toBe(200)
+    expect(read.json()).toMatchObject({ canMerge: false })
+    const merged = await calls.merge()
+    expect(merged.statusCode).toBe(403)
+    expect(merged.json()).toEqual(FORBIDDEN)
+    const armed = await calls.arm()
+    expect(armed.statusCode).toBe(403)
+    expect(armed.json()).toEqual(FORBIDDEN)
+    expect(github.calls).toHaveLength(1)
+    expect(edge.calls.filter((c) => c.op === 'set')).toHaveLength(0)
+    expect(await audits()).toHaveLength(0)
+  })
+
+  it('lets a member who may send merge and arm, auditing who did it with which credential', async () => {
+    const member = await makeUser(`pr-sender-${randomUUID()}`)
+    const session = await seedAgentAndSession()
+    await seedPullRequestRun(session)
+    const github = githubStub(mergeReplies())
+    const edge = fakeEdge()
+    const calls = write(app(github.view, member, fakeGithub(), undefined, edge.control), session)
+
+    expect((await calls.read()).json()).toMatchObject({ canMerge: true })
+    const armed = await calls.arm()
+    expect(armed.statusCode).toBe(200)
+    expect((await calls.arm(false)).statusCode).toBe(200)
+    // The read cached the projection, so the merge spends only the node read and the mutation.
+    const merged = await calls.merge()
+    expect(merged.statusCode).toBe(200)
+    expect(merged.json()).toEqual({ merged: true })
+
+    const rows = await audits()
+    expect(rows.map((row) => [row.kind, (row.details as { operation?: string }).operation ?? null])).toEqual([
+      ['pull_request_auto_merge', 'arm'],
+      ['pull_request_auto_merge', 'disarm'],
+      ['pull_request_merge', null]
+    ])
+    for (const row of rows) {
+      expect(row).toMatchObject({ orgId: DEFAULT_ORG_ID, agentId: AGENT, sessionId: session, actorUserId: member })
+      expect(row.details).toMatchObject({ repoFullName: REPO, pullNumber: PULL, credential: 'interactive' })
+    }
+    expect(rows[2]!.details).toMatchObject({ headOid: 'sha_HEAD', method: 'squash' })
+  })
+
+  it('lets a private session’s owner merge it', async () => {
+    const owner = await makeUser(`pr-owner-${randomUUID()}`)
+    const session = await seedAgentAndSession({ visibility: 'private', ownerIdentity: `user:${owner}` })
+    await seedPullRequestRun(session)
+    const github = githubStub(mergeReplies())
+    const calls = write(app(github.view, owner, fakeGithub()), session)
+
+    const merged = await calls.merge()
+    expect(merged.statusCode).toBe(200)
+    expect(merged.json()).toEqual({ merged: true })
+    expect(await audits()).toMatchObject([{ kind: 'pull_request_merge', actorUserId: owner }])
+  })
+
+  it('still refuses a sender when the owning agent is below write tier', async () => {
+    const member = await makeUser(`pr-readtier-${randomUUID()}`)
+    const session = await seedAgentAndSession()
+    await seedPullRequestRun(session)
+    const github = githubStub([])
+    const edge = fakeEdge()
+    const calls = write(app(github.view, member, fakeGithub('SCOPE_DENIED'), undefined, edge.control), session)
+
+    expect((await calls.merge()).statusCode).toBe(403)
+    const armed = await calls.arm()
+    expect(armed.statusCode).toBe(403)
+    expect(armed.json()).toMatchObject({ message: 'the owning agent’s repository access is below write tier' })
+    expect(github.calls).toHaveLength(0)
+    expect(await audits()).toHaveLength(0)
   })
 })
 

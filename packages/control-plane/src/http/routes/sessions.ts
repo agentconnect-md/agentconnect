@@ -17,11 +17,10 @@ import { z } from 'zod'
 import type { ZodTypeProvider } from '../plugins/zod.js'
 import type { HttpDeps } from '../deps.js'
 import { AgentId, DaemonId, HookId, OrgId, SessionId } from '../../domain/ids.js'
-import { orgOf, ctxOf, denyNonOwner } from '../rbac.js'
+import { orgOf, ctxOf, denyNonOwner, denyViewerWrite } from '../rbac.js'
 import { decodeConversationKey, encodeConversationKey } from '../conversation-key.js'
 import {
   canChangeSessionVisibility,
-  canContinueSession,
   canView,
   canViewSession,
   ownsSession,
@@ -50,7 +49,8 @@ import {
 import type { ResolvableAgent } from '../../orchestrator/placementResolver.js'
 import { makeSessionAccessResolver } from '../session-access.js'
 import { makeSenderIdentityResolver, withSenderIdentity, type SenderIdentity } from '../sender-identity.js'
-import { continuationAudience, continuationParentId } from '../../domain/continuation-audience.js'
+import { maySendInSession } from '../session-send-access.js'
+import { credentialKindOf } from '../plugins/auth.js'
 import {
   threadSummaryFor,
   threadTaskSessionIds,
@@ -639,6 +639,7 @@ export interface AutoMergeOverlay {
 function toSessionPullRequestDto(
   view: PullRequestView,
   canArmAutoMerge: boolean,
+  canMerge: boolean,
   autoMerge: AutoMergeOverlay | null,
   // How this PR was found. Defaulted to the run, which is the only source that existed before §12.6.
   link: {
@@ -656,6 +657,7 @@ function toSessionPullRequestDto(
   return {
     ...link,
     canArmAutoMerge,
+    canMerge,
     autoMergeArmed: autoMerge ? autoMerge.armed : null,
     autoMergePlacement: autoMerge?.placement ?? null,
     autoMergeWaitingOn: autoMerge?.waitingOn ?? null,
@@ -1309,27 +1311,7 @@ export function sessionRoutes(deps: HttpDeps) {
           attachments: ContinuationAttachments
         }> => {
           const owningAgent = orgAgents.find((agent) => agent.id === s.agentId)
-          // A task is continued by whoever may continue its owning session (auto-session-mode.md §10).
-          const continuationParent = continuationParentId(s)
-          const audience = continuationAudience(
-            s,
-            continuationParent === null || continuationParent === parent?.id
-              ? parent
-              : await deps.repos.session.get(orgOf(req), SessionId(continuationParent))
-          )
-          const audienceAccess = audience === s || !audience ? access : await sessionAccess.forSessions(req, [audience])
-          if (
-            !owningAgent ||
-            !canView(owningAgent, ctx) ||
-            !audience ||
-            !canContinueSession(
-              audience,
-              ctx,
-              audienceAccess.identitySet,
-              audienceAccess.externalAccess,
-              audienceAccess
-            )
-          ) {
+          if (!owningAgent || !(await maySendInSession(deps, req, s, { parent, agent: owningAgent }))) {
             return { reason: 'unauthorized', attachments: null }
           }
           if (s.contentPurgedAt) return { reason: 'content_purged', attachments: null }
@@ -1779,6 +1761,41 @@ export function sessionRoutes(deps: HttpDeps) {
       return branchPullRequestLink(req, session, false)
     }
 
+    // The pull-request writes' caller gate: whoever may send this session's agent a message, never an org viewer.
+    const mayWritePullRequest = async (req: FastifyRequest, session: SessionMetaRecord) =>
+      ctxOf(req).role !== 'viewer' && (await maySendInSession(deps, req, session))
+    const PULL_REQUEST_WRITE_FORBIDDEN = {
+      error: 'Forbidden',
+      statusCode: 403,
+      message: 'only someone who may send messages in this session can merge its pull request',
+      code: 'PULL_REQUEST_MERGE_FORBIDDEN'
+    }
+    // Who merged or armed what, and with which credential; never content, never a token.
+    const auditPullRequestWrite = (
+      req: FastifyRequest,
+      session: SessionMetaRecord,
+      kind: 'pull_request_merge' | 'pull_request_auto_merge',
+      target: { repoFullName: string; pullNumber: number; agentId: AgentId },
+      details: Record<string, unknown>
+    ) =>
+      deps.repos.audit
+        .append({
+          kind,
+          orgId: orgOf(req),
+          agentId: target.agentId,
+          sessionId: session.id,
+          ...(req.principal ? { actorUserId: req.principal.userId } : {}),
+          message: `${target.repoFullName}#${target.pullNumber}`,
+          details: {
+            repoFullName: target.repoFullName,
+            pullNumber: target.pullNumber,
+            credential: credentialKindOf(req),
+            ...(req.apiKeyId ? { apiKeyId: req.apiKeyId } : {}),
+            ...details
+          }
+        })
+        .catch((err: unknown) => req.log.warn({ err }, 'pull request: audit append failed'))
+
     /**
      * Ask the edge what its merge-when-ready watcher holds for this pull request.
      *
@@ -1832,7 +1849,7 @@ export function sessionRoutes(deps: HttpDeps) {
           tags: [Tag.Sessions],
           summary: 'Get the session’s pull request',
           description:
-            'This session’s pull request: identity (repo, number, url, head/base) plus live state (checks, current reviews, unresolved review threads) proxied from GitHub in one GraphQL read. Identity comes from the owning hook run where one exists (`linkedBy: run`, which also carries the review facts a rate-limited answer falls back on); otherwise from the head branch of the checkout this session works in (`linkedBy: head-branch`, `linkBranch`, `linkScope`), so a pull request the agent opened mid-conversation is linked too — `linkScope: shared` means the branch came from the agent’s primary checkout, which every session on a shared-workspace agent works in, so the pull request is real but not exclusively this session’s; `linkAmbiguous` says the branch has more than one open pull request and this is the first of them. `autoMergeSessionPlaced` says whether an arm from this session names it — the pull request’s agent is this session’s and the serving daemon places arms by session — which is the one case in which this session’s own wake starts the pod a sleeping arm is refused for. GitHub being rate limited, denying the installation, or unreachable is data — `degraded` names which, identity survives, and the live lists are empty — because a panel that still names its PR beats an empty one. 404 when neither source names a pull request (no run and no pull request for that branch, a purged session, a workspace that is not a checkout, no daemon serving the agent) or when the deployment has no GitHub App configured; the console then draws its branch state and a create action instead. Review thread bodies are user content: proxied, never stored.',
+            'This session’s pull request: identity (repo, number, url, head/base) plus live state (checks, current reviews, unresolved review threads) proxied from GitHub in one GraphQL read. Identity comes from the owning hook run where one exists (`linkedBy: run`, which also carries the review facts a rate-limited answer falls back on); otherwise from the head branch of the checkout this session works in (`linkedBy: head-branch`, `linkBranch`, `linkScope`), so a pull request the agent opened mid-conversation is linked too — `linkScope: shared` means the branch came from the agent’s primary checkout, which every session on a shared-workspace agent works in, so the pull request is real but not exclusively this session’s; `linkAmbiguous` says the branch has more than one open pull request and this is the first of them. `canMerge` says whether the caller may merge or arm merge-when-ready here — anyone who may send messages in this session, never an organization viewer — apart from `canArmAutoMerge`, which says whether the owning agent’s repository access allows it. `autoMergeSessionPlaced` says whether an arm from this session names it — the pull request’s agent is this session’s and the serving daemon places arms by session — which is the one case in which this session’s own wake starts the pod a sleeping arm is refused for. GitHub being rate limited, denying the installation, or unreachable is data — `degraded` names which, identity survives, and the live lists are empty — because a panel that still names its PR beats an empty one. 404 when neither source names a pull request (no run and no pull request for that branch, a purged session, a workspace that is not a checkout, no daemon serving the agent) or when the deployment has no GitHub App configured; the console then draws its branch state and a create action instead. Review thread bodies are user content: proxied, never stored.',
           operationId: 'getSessionPullRequest',
           params: IdParam,
           querystring: SessionPullRequestQueryDto,
@@ -1848,6 +1865,7 @@ export function sessionRoutes(deps: HttpDeps) {
         const view = deps.pullRequestView
         if (!view) return absent()
         const run = await deps.repos.hook.latestPullRequestRunForSession(orgOf(req), owned.session.id)
+        const canMerge = await mayWritePullRequest(req, owned.session)
         // No run, or a legacy row that predates repo/installation capture (nothing to mint against):
         // fall back to the branch. A PR the agent opened from a conversation creates no HookRun at all,
         // which is the whole reason this arm exists — the run stays the PREFERRED source, because it
@@ -1870,6 +1888,7 @@ export function sessionRoutes(deps: HttpDeps) {
               req.query.refresh === true
             ),
             canArmBranch,
+            canMerge,
             await autoMergeOverlay(req, link.agent, link.repoFullName, link.pullNumber, owned.session),
             {
               linkedBy: 'head-branch',
@@ -1902,6 +1921,8 @@ export function sessionRoutes(deps: HttpDeps) {
             req.query.refresh === true
           ),
           canArm,
+          // The write also needs the run's agent visible to the caller, so the panel agrees with it.
+          canMerge && agent !== null && canView(agent, ctxOf(req)),
           await autoMergeOverlay(req, agent, run.repoFullName, run.pullNumber, owned.session)
         )
       }
@@ -1917,7 +1938,7 @@ export function sessionRoutes(deps: HttpDeps) {
           tags: [Tag.Sessions],
           summary: 'Arm or disarm auto-merge on the session’s pull request',
           description:
-            'Arms or disarms merge-when-ready (squash) for this session’s pull request. The watcher runs at the EDGE — in a sandbox pod when the agent’s work runs in pods (an isolated session’s own pod when armed from a session that has one, on a daemon advertising `auto-merge-session-v1`; otherwise the agent’s), else in the owning daemon’s process — and polls GitHub until the pull request is open, undrafted, conflict-free, with no failing or running check and no requested changes, then squash-merges the head it judged. It is deliberately NOT GitHub’s own auto-merge: `enablePullRequestAutoMerge` refuses every pull request that is not BLOCKED, so on a repository without required status checks it can never be armed at all. A pull request is watched in one place however many sessions name it: arming one already watched returns that watcher’s state, and disarming finds it wherever it runs. Nothing is persisted: the armed set is in memory at the edge, so a reclaimed sandbox, a retired session’s pod or a restarted daemon forgets it and the box reads back unchecked. Arming needs the owning agent’s clamped grant to carry `pull_requests: write`, so a read- or comment-tier agent is refused (403); idempotent — asking for the state it is already in returns that state. 404 mirrors the GET. 409 with a `code` for every refusal the edge names: `AUTO_MERGE_SANDBOX_ASLEEP` (the pod the watcher belongs in is down — an isolated session’s own, else the agent’s — so start that sandbox first), `AUTO_MERGE_ALREADY_MERGEABLE` (the pull request can be merged now, and arming would merge it on the first tick with no confirmation — use the Merge route, which the console confirms), `AUTO_MERGE_UNSUPPORTED_IMAGE` (a sandbox from an image predating the watcher — resume it), `DAEMON_FEATURE_MISSING`, `NO_DAEMON`. 503 when the daemon is unreachable.',
+            'Arms or disarms merge-when-ready (squash) for this session’s pull request. The watcher runs at the EDGE — in a sandbox pod when the agent’s work runs in pods (an isolated session’s own pod when armed from a session that has one, on a daemon advertising `auto-merge-session-v1`; otherwise the agent’s), else in the owning daemon’s process — and polls GitHub until the pull request is open, undrafted, conflict-free, with no failing or running check and no requested changes, then squash-merges the head it judged. It is deliberately NOT GitHub’s own auto-merge: `enablePullRequestAutoMerge` refuses every pull request that is not BLOCKED, so on a repository without required status checks it can never be armed at all. A pull request is watched in one place however many sessions name it: arming one already watched returns that watcher’s state, and disarming finds it wherever it runs. Nothing is persisted: the armed set is in memory at the edge, so a reclaimed sandbox, a retired session’s pod or a restarted daemon forgets it and the box reads back unchecked. The caller must be someone who may send messages in this session (the session-continuation rule) and not an organization viewer, else 403 (`PULL_REQUEST_MERGE_FORBIDDEN` when the session is the reason); arming also needs the owning agent’s clamped grant to carry `pull_requests: write`, so a read- or comment-tier agent is refused (403). Every arm and disarm is audited with the caller and credential kind; idempotent — asking for the state it is already in returns that state. 404 mirrors the GET. 409 with a `code` for every refusal the edge names: `AUTO_MERGE_SANDBOX_ASLEEP` (the pod the watcher belongs in is down — an isolated session’s own, else the agent’s — so start that sandbox first), `AUTO_MERGE_ALREADY_MERGEABLE` (the pull request can be merged now, and arming would merge it on the first tick with no confirmation — use the Merge route, which the console confirms), `AUTO_MERGE_UNSUPPORTED_IMAGE` (a sandbox from an image predating the watcher — resume it), `DAEMON_FEATURE_MISSING`, `NO_DAEMON`. 503 when the daemon is unreachable.',
           operationId: 'setSessionPullRequestAutoMerge',
           params: IdParam,
           body: SessionPullRequestAutoMergeBodyDto,
@@ -1933,8 +1954,10 @@ export function sessionRoutes(deps: HttpDeps) {
       async (req, reply) => {
         const absent = () =>
           reply.code(404).send({ error: 'Not Found', statusCode: 404, message: 'pull request not found' })
+        if (denyViewerWrite(req, reply)) return reply
         const owned = await getOrgViewableSession(req, req.params.id)
         if (!owned) return absent()
+        if (!(await mayWritePullRequest(req, owned.session))) return reply.code(403).send(PULL_REQUEST_WRITE_FORBIDDEN)
         const github = deps.github
         if (!github) return absent()
         const linked = await pullRequestWriteLink(req, owned.session)
@@ -1945,6 +1968,8 @@ export function sessionRoutes(deps: HttpDeps) {
             .code(403)
             .send({ error: 'Forbidden', statusCode: 403, message: 'the owning agent no longer exists' })
         }
+        // A run's agent writes with its own grant, so the caller must be able to see that agent too.
+        if (!canView(agent, ctxOf(req))) return reply.code(403).send(PULL_REQUEST_WRITE_FORBIDDEN)
         // The capability gate is unchanged even though the CP performs no mutation here: the edge
         // merges under this same clamped grant, so a read- or comment-tier agent must be refused at
         // the door rather than arming a watcher whose merge would be denied a minute later.
@@ -1981,6 +2006,13 @@ export function sessionRoutes(deps: HttpDeps) {
             daemon.capabilities.features
           )
           const state = await deps.control.autoMergeSet(servingDaemonId, orgOf(req), frame)
+          await auditPullRequestWrite(
+            req,
+            owned.session,
+            'pull_request_auto_merge',
+            { repoFullName: linked.repoFullName, pullNumber: linked.pullNumber, agentId: agent.id },
+            { operation: req.body.enabled ? 'arm' : 'disarm', armed: state.armed }
+          )
           return {
             armed: state.armed,
             placement: state.placement ?? null,
@@ -2005,7 +2037,7 @@ export function sessionRoutes(deps: HttpDeps) {
           tags: [Tag.Sessions],
           summary: 'Merge the session’s pull request',
           description:
-            'Merges this session’s pull request (squash) — the same identity the GET resolves, from the owning run or the session branch — using an installation token clamped to the owning agent’s repository tier (the write requires `pull_requests: write`, so a read- or comment-tier agent is refused 403). Idempotent: an already-merged pull request succeeds without a mutation. 404 mirrors the GET; 409 relays GitHub declining the merge (not mergeable, checks failing); 429 is GitHub rate limiting; 502 is GitHub unreachable.',
+            'Merges this session’s pull request (squash) — the same identity the GET resolves, from the owning run or the session branch — using an installation token clamped to the owning agent’s repository tier (the write requires `pull_requests: write`, so a read- or comment-tier agent is refused 403). The caller must be someone who may send messages in this session and not an organization viewer, else 403 (`PULL_REQUEST_MERGE_FORBIDDEN` when the session is the reason); each merge is audited with the caller and credential kind. Idempotent: an already-merged pull request succeeds without a mutation. 404 mirrors the GET; 409 relays GitHub declining the merge (not mergeable, checks failing); 429 is GitHub rate limiting; 502 is GitHub unreachable.',
           operationId: 'mergeSessionPullRequest',
           params: IdParam,
           response: {
@@ -2021,8 +2053,10 @@ export function sessionRoutes(deps: HttpDeps) {
       async (req, reply) => {
         const absent = () =>
           reply.code(404).send({ error: 'Not Found', statusCode: 404, message: 'pull request not found' })
+        if (denyViewerWrite(req, reply)) return reply
         const owned = await getOrgViewableSession(req, req.params.id)
         if (!owned) return absent()
+        if (!(await mayWritePullRequest(req, owned.session))) return reply.code(403).send(PULL_REQUEST_WRITE_FORBIDDEN)
         const view = deps.pullRequestView
         const github = deps.github
         if (!view || !github) return absent()
@@ -2034,6 +2068,8 @@ export function sessionRoutes(deps: HttpDeps) {
             .code(403)
             .send({ error: 'Forbidden', statusCode: 403, message: 'the owning agent no longer exists' })
         }
+        // A run's agent writes with its own grant, so the caller must be able to see that agent too.
+        if (!canView(agent, ctxOf(req))) return reply.code(403).send(PULL_REQUEST_WRITE_FORBIDDEN)
         try {
           const cred = await github.mintAutoMergeForAgent(agent, linked.repoId, linked.repoFullName)
           // Pin the head the operator was shown: the projection is the same cached one the panel renders,
@@ -2052,11 +2088,19 @@ export function sessionRoutes(deps: HttpDeps) {
               message: 'pull request head unavailable — refresh and retry'
             })
           }
-          return await view.merge(
+          const merged = await view.merge(
             { repoId: linked.repoId, repoFullName: linked.repoFullName, pullNumber: linked.pullNumber },
             cred.token,
             projection.headOid
           )
+          await auditPullRequestWrite(
+            req,
+            owned.session,
+            'pull_request_merge',
+            { repoFullName: linked.repoFullName, pullNumber: linked.pullNumber, agentId: agent.id },
+            { headOid: projection.headOid, method: 'squash' }
+          )
+          return merged
         } catch (err) {
           const failure = prWriteFailureOf(err)
           if (!failure) throw err

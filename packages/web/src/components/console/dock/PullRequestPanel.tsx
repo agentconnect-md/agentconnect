@@ -836,7 +836,17 @@ export function PullRequestPanel({
         )}
       </div>
       {/* The merge box (§3.4): a direct Merge (squash) for a pull request that is ready now, plus the merge-when-ready toggle for one that is not — the watcher runs at the EDGE, so unlike GitHub's auto-merge it arms in any state. Open PRs only; a degraded read has no armed fact to draw a control over. */}
-      {!view.degraded && view.state === 'open' ? (
+      {/* Merging is the caller's to do only where they may send messages in this session; the CP refuses the write otherwise, so the box says why instead. */}
+      {!view.degraded && view.state === 'open' && view.canMerge === false ? (
+        <div
+          data-pr-merge-forbidden=""
+          className="flex flex-none items-start gap-2 border-t border-(--border-subtle) px-3 py-2 font-sans text-[11.5px] font-normal leading-[1.5] text-(--text-tertiary)"
+        >
+          <Icon name="lock" size={13} className="mt-[2px] flex-none" />
+          <span>{t('mergeForbidden')}</span>
+        </div>
+      ) : null}
+      {!view.degraded && view.state === 'open' && view.canMerge !== false ? (
         <div data-pr-merge="" className="flex flex-none flex-col gap-[6px] border-t border-(--border-subtle) px-3 py-2">
           <div className="flex items-center gap-2">
             {mergeArmed ? (

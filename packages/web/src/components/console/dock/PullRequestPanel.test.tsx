@@ -114,6 +114,7 @@ function pr(overrides: Partial<SessionPullRequestDto> = {}): SessionPullRequestD
     threadsTruncated: false,
     autoMergeArmed: false,
     canArmAutoMerge: true,
+    canMerge: true,
     degraded: false,
     degradedReason: null,
     agentReview: null,
@@ -540,6 +541,15 @@ describe('PullRequestPanel body', () => {
     await render()
     expect(container?.querySelector<HTMLInputElement>('[data-pr-automerge]')?.disabled).toBe(true)
     expect(container?.querySelector<HTMLButtonElement>('[data-pr-merge-arm]')?.disabled).toBe(true)
+
+    // A caller who may not send messages in the session gets the reason in place of the controls.
+    wire.data = pr({ canMerge: false })
+    await render()
+    expect(container?.querySelector('[data-pr-merge]')).toBeNull()
+    expect(container?.querySelector('[data-pr-automerge]')).toBeNull()
+    expect(container?.querySelector('[data-pr-merge-forbidden]')?.textContent).toContain(
+      'Only people who can send messages in this session can merge its pull request.'
+    )
 
     // A draft PR is not mergeable — the button stays disabled rather than learning "no" from GitHub.
     wire.data = pr({ isDraft: true })

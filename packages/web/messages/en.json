@@ -1180,7 +1180,8 @@
           "pending": "pending"
         },
         "threadsTruncated": "Showing the first {count} unresolved threads.",
-        "lastCheck": "Last check: {error}"
+        "lastCheck": "Last check: {error}",
+        "mergeForbidden": "Only people who can send messages in this session can merge its pull request."
       },
       "tasksPanel": {
         "idle": "Nothing running in the background.",
