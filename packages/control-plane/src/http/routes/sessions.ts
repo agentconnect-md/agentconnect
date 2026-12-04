@@ -1921,7 +1921,8 @@ export function sessionRoutes(deps: HttpDeps) {
             req.query.refresh === true
           ),
           canArm,
-          canMerge,
+          // The write also needs the run's agent visible to the caller, so the panel agrees with it.
+          canMerge && agent !== null && canView(agent, ctxOf(req)),
           await autoMergeOverlay(req, agent, run.repoFullName, run.pullNumber, owned.session)
         )
       }
