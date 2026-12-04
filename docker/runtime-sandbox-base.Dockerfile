@@ -2,7 +2,7 @@
 
 # Build and publish these dependency images manually; release builds use pinned digests.
 # ───────────────────────────── gh CLI fetch ─────────────────────────────────
-FROM node:26.13.1-bookworm-slim@sha256:5df79989ed685e09f0a98019db4cebfb22fb9df1a53c0161664a011f7ff6b0f1 AS gh-cli
+FROM node:26.14.0-bookworm-slim@sha256:c54438ba7af5c051f986abcbd084d07111a0c442343f3c27941806a4dddcb57c AS gh-cli
 RUN apt-get update \
   && apt-get install --no-install-recommends -y ca-certificates curl \
   && rm -rf /var/lib/apt/lists/*
@@ -25,7 +25,7 @@ RUN set -eu; \
   /out/gh --version
 
 # ──────────────────────────── glab CLI fetch ────────────────────────────────
-FROM node:26.13.1-bookworm-slim@sha256:5df79989ed685e09f0a98019db4cebfb22fb9df1a53c0161664a011f7ff6b0f1 AS glab-cli
+FROM node:26.14.0-bookworm-slim@sha256:c54438ba7af5c051f986abcbd084d07111a0c442343f3c27941806a4dddcb57c AS glab-cli
 RUN apt-get update \
   && apt-get install --no-install-recommends -y ca-certificates curl \
   && rm -rf /var/lib/apt/lists/*
@@ -49,7 +49,7 @@ RUN set -eu; \
   /out/glab --version
 
 # ───────────────────────────── tea CLI fetch ────────────────────────────────
-FROM node:26.13.1-bookworm-slim@sha256:5df79989ed685e09f0a98019db4cebfb22fb9df1a53c0161664a011f7ff6b0f1 AS tea-cli
+FROM node:26.14.0-bookworm-slim@sha256:c54438ba7af5c051f986abcbd084d07111a0c442343f3c27941806a4dddcb57c AS tea-cli
 RUN apt-get update \
   && apt-get install --no-install-recommends -y ca-certificates curl xz-utils \
   && rm -rf /var/lib/apt/lists/*
@@ -72,7 +72,7 @@ RUN set -eu; \
   /out/tea --version
 
 # ─────────────────────────── Chrome for Testing ─────────────────────────────
-FROM node:26.13.1-bookworm-slim@sha256:5df79989ed685e09f0a98019db4cebfb22fb9df1a53c0161664a011f7ff6b0f1 AS chrome
+FROM node:26.14.0-bookworm-slim@sha256:c54438ba7af5c051f986abcbd084d07111a0c442343f3c27941806a4dddcb57c AS chrome
 RUN apt-get update \
   && apt-get install --no-install-recommends -y ca-certificates curl unzip \
   && rm -rf /var/lib/apt/lists/*
@@ -96,7 +96,7 @@ RUN set -eu; \
   chmod -R a-w /out
 
 # ─────────────────────────────── runtime ────────────────────────────────────
-FROM node:26.13.1-bookworm-slim@sha256:5df79989ed685e09f0a98019db4cebfb22fb9df1a53c0161664a011f7ff6b0f1 AS runtime-base
+FROM node:26.14.0-bookworm-slim@sha256:c54438ba7af5c051f986abcbd084d07111a0c442343f3c27941806a4dddcb57c AS runtime-base
 
 # Install the baseline Git, Python and native build toolchain.
 RUN apt-get update \
@@ -163,7 +163,7 @@ USER 10001:10001
 ENTRYPOINT ["/usr/bin/tini", "--", "node", "/opt/agentconnect/shim/index.js"]
 
 # Codex needs --argv0 to re-enter its sandbox while its credential directory stays hidden.
-FROM node:26.13.1-bookworm-slim@sha256:5df79989ed685e09f0a98019db4cebfb22fb9df1a53c0161664a011f7ff6b0f1 AS bubblewrap-builder
+FROM node:26.14.0-bookworm-slim@sha256:c54438ba7af5c051f986abcbd084d07111a0c442343f3c27941806a4dddcb57c AS bubblewrap-builder
 ARG BUBBLEWRAP_VERSION=0.13.1
 ARG BUBBLEWRAP_SHA256=0e85c8702248b8dd64144f594147553650cdd0e4c951690345faace79c217c4d
 RUN apt-get update \
