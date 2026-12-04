@@ -75,6 +75,13 @@ export const DIRECT_AGENT_CALL_REMINDER =
   `normally. Do not return ${NO_RESPONSE_SENTINEL} merely because the body names or discusses another agent.\n` +
   `</system-reminder>`
 
+/** A headless direct call posts nothing, which the callee cannot tell from its prompt. */
+export const HEADLESS_AGENT_CALL_REMINDER =
+  `<system-reminder>\n` +
+  `Routing fact: Nothing you write in this turn is posted to a conversation, so people will not see it. ` +
+  `If the caller asked for an answer, send it with \`sendMessage\` action \`replyToSession\`.\n` +
+  `</system-reminder>`
+
 /** Routing context for a webchat continuation the human's @mention left out (webchat-multi-agents.md §5.2a). */
 export const OUTSIDE_HUMAN_SCOPE_REMINDER =
   `<system-reminder>\n` +
