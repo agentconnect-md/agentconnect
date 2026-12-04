@@ -490,7 +490,6 @@
       "addDevice": "添加设备",
       "add": {
         "organization": "组织",
-        "allowChanges": "允许修改",
         "qrAlt": "AgentConnect 应用登录二维码",
         "expiresIn": "{time} 后过期",
         "expired": "此二维码已过期。",
@@ -503,7 +502,6 @@
         "openInAppHint": "应用会在这部手机上打开。之后回到此页面批准登录。",
         "approveTitle": "允许 {name}（{details}）登录？",
         "approveOrg": "它将登录 {org}，并可以在其中进行修改。",
-        "approveOrgViewOnly": "它将以仅查看权限登录 {org}。",
         "approveWarning": "仅当这部手机此刻就在你手中时才批准。",
         "signIn": "登录",
         "approving": "正在批准…",

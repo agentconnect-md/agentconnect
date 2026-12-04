@@ -490,7 +490,6 @@
       "addDevice": "Add device",
       "add": {
         "organization": "Organization",
-        "allowChanges": "Allow changes",
         "qrAlt": "Sign-in QR code for the AgentConnect app",
         "expiresIn": "Expires in {time}",
         "expired": "This code has expired.",
@@ -503,7 +502,6 @@
         "openInAppHint": "The app opens on this phone. Come back to this page to approve the sign-in.",
         "approveTitle": "Allow {name} ({details}) to sign in?",
         "approveOrg": "It will sign in to {org} and can make changes there.",
-        "approveOrgViewOnly": "It will sign in to {org} with view-only access.",
         "approveWarning": "Only approve if this phone is in your hand right now.",
         "signIn": "Sign in",
         "approving": "Approving…",

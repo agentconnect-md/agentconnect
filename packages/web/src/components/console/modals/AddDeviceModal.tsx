@@ -21,7 +21,7 @@ import {
 import { useOrgs } from '@/lib/org-context'
 import { profileKeys } from '@/lib/swr-keys'
 import { isMobileViewport } from '@/lib/use-is-mobile'
-import { Button, Icon, Toggle } from '@/components/ui'
+import { Button, Icon } from '@/components/ui'
 import { DEVICE_PLATFORM_NAMES, orgDisplayName } from '@/components/console/ConnectedRow'
 import { signInThroughOrgSso } from '@/components/console/OrgGate'
 
@@ -72,7 +72,6 @@ export default function AddDeviceModal({
   const { orgs, activeOrg } = useOrgs()
   const { mutate } = useSWRConfig()
   const [orgId, setOrgId] = useState(() => activeOrg?.id ?? orgs[0]?.id ?? '')
-  const [allowChanges, setAllowChanges] = useState(true)
   // Bumped to mint a fresh code; the effect that minted the previous one cancels it.
   const [round, setRound] = useState(0)
   const [link, setLink] = useState<Link | null>(null)
@@ -92,7 +91,7 @@ export default function AddDeviceModal({
     let live = true
     let minted: string | null = null
     // On a phone-width console the link opens the app on this phone, which pauses this tab and its heartbeat.
-    createDeviceLink(orgId, allowChanges ? ['mcp:read', 'mcp:write'] : ['mcp:read'], sameDevice).then(
+    createDeviceLink(orgId, ['mcp:read', 'mcp:write'], sameDevice).then(
       (next) => {
         minted = next.id
         if (!live) {
@@ -110,7 +109,7 @@ export default function AddDeviceModal({
       live = false
       if (minted) void cancelDeviceLink(minted).catch(() => undefined)
     }
-  }, [orgId, allowChanges, round, sameDevice])
+  }, [orgId, round, sameDevice])
 
   const settled = view !== null && SETTLED.has(view.status)
   useEffect(() => {
@@ -189,14 +188,6 @@ export default function AddDeviceModal({
     setView(null)
     setFailure(null)
     setOrgId(next)
-  }
-  const changeScope = (next: boolean) => {
-    setReplaced(0)
-    setPaused(false)
-    setLink(null)
-    setView(null)
-    setFailure(null)
-    setAllowChanges(next)
   }
 
   const approve = async () => {
@@ -277,30 +268,24 @@ export default function AddDeviceModal({
   const bold = (chunks: ReactNode) => <strong className="font-semibold text-(--text-primary)">{chunks}</strong>
 
   const settings = (
-    <div className="mb-4 flex flex-col gap-3 desktop:flex-row desktop:items-end">
-      <div className="fld min-w-0 flex-1">
-        <span className="fldlbl">{t('add.organization')}</span>
-        <div className="inp relative">
-          <span className="truncate text-(--text-primary)">{orgDisplayName(orgId, null, orgs)}</span>
-          <Icon name="chevron-down" size={15} color="var(--text-tertiary)" className="ml-auto" />
-          <select
-            value={orgId}
-            onChange={(e) => changeOrg(e.target.value)}
-            className="absolute inset-0 cursor-pointer opacity-0"
-            aria-label={t('add.organization')}
-          >
-            {orgs.map((o) => (
-              <option key={o.id} value={o.id}>
-                {o.name ?? o.slug}
-              </option>
-            ))}
-          </select>
-        </div>
+    <div className="fld mb-4 min-w-0">
+      <span className="fldlbl">{t('add.organization')}</span>
+      <div className="inp relative">
+        <span className="truncate text-(--text-primary)">{orgDisplayName(orgId, null, orgs)}</span>
+        <Icon name="chevron-down" size={15} color="var(--text-tertiary)" className="ml-auto" />
+        <select
+          value={orgId}
+          onChange={(e) => changeOrg(e.target.value)}
+          className="absolute inset-0 cursor-pointer opacity-0"
+          aria-label={t('add.organization')}
+        >
+          {orgs.map((o) => (
+            <option key={o.id} value={o.id}>
+              {o.name ?? o.slug}
+            </option>
+          ))}
+        </select>
       </div>
-      <label className="flex h-9 items-center gap-2 font-sans text-[13px] font-medium leading-normal text-(--text-secondary)">
-        <Toggle checked={allowChanges} onChange={changeScope} ariaLabel={t('add.allowChanges')} />
-        {t('add.allowChanges')}
-      </label>
     </div>
   )
 
@@ -401,7 +386,7 @@ export default function AddDeviceModal({
           {t('add.approveTitle', { name: device.name, details: deviceDetails })}
         </div>
         <div className="font-sans text-[13px] font-normal leading-[1.5] text-(--text-secondary)">
-          {t(allowChanges ? 'add.approveOrg' : 'add.approveOrgViewOnly', { org: orgName })}
+          {t('add.approveOrg', { org: orgName })}
         </div>
         <div className="mt-1 flex items-start gap-[6px] rounded-md bg-(--surface-sunken) px-3 py-2 font-sans text-[12.5px] font-medium leading-[1.5] text-(--text-primary)">
           <Icon name="shield-exclamation-point" size={14} color="var(--status-paused)" className="mt-[2px] flex-none" />

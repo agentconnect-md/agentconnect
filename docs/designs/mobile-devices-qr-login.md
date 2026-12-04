@@ -185,7 +185,7 @@ The existing `OAuthService` reaper (`reapExpired`) also deletes links older than
 ### 3.5 Organization and scope of the resulting grant
 
 - **One organization**, picked in the dialog (default: the console's current organization). Other organizations come through switching (§6); no grant is issued up front for each organization.
-- **Scope** follows the dialog's "Allow changes" toggle (on → `mcp:read mcp:write`, off → `mcp:read`), the same choice the consent page offers. Never includes `ahp`.
+- **Scope** is always `mcp:read mcp:write`: the dialog offers no scope choice (§10 item 11). View-only `mcp:read` grants still come from the browser consent page, and those devices keep their "View only" chip. Never includes `ahp`.
 - Every token response (code, device-link, exchange, refresh) gains `org_id` and `org_name` (RFC 6749 allows extra fields). The app then drops the per-organization probing in `_boundOrg`, closing the gap recorded in API_NOTES.
 
 ## 4. Security
@@ -384,7 +384,7 @@ It succeeds only when all of these hold, otherwise `invalid_grant` (`invalid_tar
 - the member belongs to the target organization (`roleOf`);
 - the target organization's SSO rule admits the source grant's `signInSubject` / `signInSsoConnector` (`OrgSsoSessionRule.requirement`, read): a grant approved from a non-SSO session cannot switch into an organization that requires SSO. SSO admission is a fact about one approval, so it lives on the grant, not on the device. The app then offers a browser sign-in for that organization (the consent page goes through SSO), and the resulting grant attaches to the same device.
 
-The new grant has `method = switch`, the same `deviceId`, `canSwitch = true`, and inherits the source grant's `signInSubject` / `signInSsoConnector`; it replaces the device's existing live grant in that organization (§5.3). Scope never widens: a view-only device stays view-only in every organization it switches into, until it signs in again with "Allow changes".
+The new grant has `method = switch`, the same `deviceId`, `canSwitch = true`, and inherits the source grant's `signInSubject` / `signInSsoConnector`; it replaces the device's existing live grant in that organization (§5.3). Scope never widens: a view-only device stays view-only in every organization it switches into, until it signs in again through **Add device** or with changes allowed on the consent page.
 
 This deliberately relaxes two rules of agent-assistant.md §7 for device grants only: "switching organizations means reauthorizing" (the member's console approval of the device covers later switches), and "existing personal keys and OAuth access tokens cannot mint or manage further credentials" (a device grant's refresh token mints sibling grants through the exchange, and `DELETE /me/devices/current` revokes them). Every other client keeps both rules. The two new places where a credential for an organization is minted outside the `/orgs/:orgId` subtree, device-link approval (§3.4) and the exchange, join the list in organization-sso.md §4.5 (§9).
 
@@ -460,7 +460,7 @@ This design does not do it. Today an owner ends all of a member's phone access b
 - **Empty state:** "No phones yet. Install the AgentConnect app, then add it here." with **Add device**, plus app store links when the deployment's runtime config provides them (inferred: no such field today; without it the line has no links).
 - **Sign out** confirms first: "Pixel 8 will be signed out of Acme. You can sign in again later."
 - **Add device dialog** (`modals/AddDeviceModal.tsx`, opened through `useModal`):
-  1. Organization dropdown (default: current organization) and an **Allow changes** toggle (default on).
+  1. Organization dropdown (default: current organization); no scope toggle, the phone always gets full access (§3.5).
   2. The QR code (`qrcode.react`, already used by `platforms/wechat/login.tsx`), 220 px, with the server host below it, a countdown "Expires in 1:47", and three steps: open the app, tap **Sign in with QR code**, point it here. "Do not share this code or a screenshot of it."
   3. On expiry the code is replaced in place (§3.3); after five replacements, a blurred code with **Show new code**.
   4. Claimed: device name, platform, app version, **Sign in** / **Cancel**.
@@ -508,3 +508,4 @@ The owner accepted every recommendation:
 8. **An owner revoking another member's devices**: out of scope (§7.5).
 9. **Mac app**: listed in Devices as a device with the macOS platform (§5.1).
 10. **Phone-width console** (follow-up, 2026-12-03): a link opened on the phone itself stays claimable for its full 2-minute window without the dialog's heartbeat; the console's approval is still required, and the laptop QR dialog keeps the heartbeat rule (§3.3).
+11. **No scope choice in Add device** (follow-up, 2026-12-04): the dialog drops its "Allow changes" toggle and always requests `mcp:read mcp:write`, so its approval text always says the phone can make changes. Server-side scope support stays: the consent page still offers view-only, which third-party OAuth clients also use (§3.5).
