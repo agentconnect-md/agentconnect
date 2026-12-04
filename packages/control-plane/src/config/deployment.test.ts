@@ -4,7 +4,7 @@ import { googleChatRelayApp } from '../platforms/googlechat/deployment-app.js'
 import { googleChatClaimAnchor } from '../platforms/googlechat/provider.js'
 import { msTeamsConnectAnchor, msTeamsRelayApp, resolveMsTeamsAgentBots } from '../platforms/msteams/deployment-app.js'
 import { emailRelayDeployment, resolveEmailDeployment } from '../platforms/email/deployment.js'
-import { applyDeploymentEnvironment, relayDeploymentSnapshot } from './deployment.js'
+import { applyDeploymentEnvironment, relayDeploymentSnapshot, supersededStartupPushKeys } from './deployment.js'
 import { loadConfig } from './env.js'
 
 const bootstrap = {
@@ -221,6 +221,10 @@ describe('applyDeploymentEnvironment', () => {
 
     const kept = applyDeploymentEnvironment({ ...bootstrap, PUSH_APNS_TEAM_ID: 'STARTUP123' }, runtime())
     expect(kept.PUSH_APNS_TEAM_ID).toBe('STARTUP123')
+
+    const startup = { ...bootstrap, PUSH_APNS_TEAM_ID: 'STARTUP123', PUSH_FCM_PROJECT_ID: '' }
+    expect(supersededStartupPushKeys(startup, runtime({ values }))).toEqual(['PUSH_APNS_TEAM_ID'])
+    expect(supersededStartupPushKeys(startup, runtime())).toEqual([])
   })
 
   it('projects the mail domain with its token and ingress secret, and clears stale startup values', () => {

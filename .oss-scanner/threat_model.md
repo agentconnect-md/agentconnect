@@ -376,7 +376,8 @@ whatever authorized its trigger, and is meant to run in `microsandbox` or a pool
 - **Mobile push** (`mobile-push.md`): the Control Plane calls Google's fixed token and FCM hosts with
   the deployment's Firebase service-account key, and Apple's two fixed APNs hosts with an ES256 token
   signed by the deployment's APNs `.p8` key (`push.apns.p8`); both keys are write-only deployment
-  secrets, and it never follows the Firebase key's own `token_uri`. The APNs host is chosen from the
+  secrets, or on a hosted deployment a Kubernetes Secret the chart maps into the Control Plane's
+  environment by reference, and it never follows the Firebase key's own `token_uri`. The APNs host is chosen from the
   row's `apnsEnvironment` between those two constants only, and no refusal tied to one device row
   pauses delivery to other members. Device tokens are sealed under the org scope and never returned or
   logged. A push carries an agent name and, unless the organization hides titles, a conversation title

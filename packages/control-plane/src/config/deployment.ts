@@ -16,7 +16,7 @@ import type { DeploymentConfigRuntime } from '../persistence/deployment-config.j
  * Public service URLs, database/bootstrap/Vault settings, and CORS remain
  * process topology owned by the startup environment. A persisted row owns
  * every key below, including absence, so disabling OIDC or a provider does not
- * silently fall back to stale container env.
+ * silently fall back to stale container env; push keys are the exception (PUSH_KEYS).
  */
 const MANAGED_KEYS = [
   'OIDC_AUDIENCE',
@@ -73,6 +73,15 @@ const PUSH_KEYS = [
   'PUSH_APNS_TOPICS',
   'PUSH_APNS_PRIVATE_KEY'
 ] as const
+
+/** Startup PUSH_* names a document `push` section discards, so the boot can say a hosted Secret lost (names only). */
+export function supersededStartupPushKeys(
+  base: NodeJS.ProcessEnv,
+  deployment: Pick<DeploymentConfigRuntime, 'values'>
+): string[] {
+  if (!deployment.values.push) return []
+  return PUSH_KEYS.filter((key) => base[key] !== undefined && base[key] !== '')
+}
 
 export function applyDeploymentEnvironment(
   base: NodeJS.ProcessEnv,

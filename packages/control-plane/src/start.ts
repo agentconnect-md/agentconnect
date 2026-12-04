@@ -33,7 +33,7 @@ type Telemetry = ReturnType<typeof startControlPlaneOpenTelemetry>
 async function main(telemetry: Telemetry, options: StartControlPlaneOptions): Promise<void> {
   const [
     { loadBootstrapConfig, loadConfig },
-    { applyDeploymentEnvironment },
+    { applyDeploymentEnvironment, supersededStartupPushKeys },
     { systemClock },
     { createPrisma },
     { PgDeploymentConfigStore },
@@ -81,6 +81,13 @@ async function main(telemetry: Telemetry, options: StartControlPlaneOptions): Pr
     ...(options.extension ? { extension: options.extension } : {}),
     fastify: { logger: true }
   })
+  const supersededPush = deploymentConfig ? supersededStartupPushKeys(process.env, deploymentConfig) : []
+  if (supersededPush.length > 0) {
+    app.http.log.warn(
+      { keys: supersededPush },
+      "push: the deployment document's push section replaces these startup values"
+    )
+  }
 
   // 4. Listen, then mount the daemon WS gateway (needs the live http.Server).
   const address = await app.http.listen({ port: config.PORT, host: config.HOST })

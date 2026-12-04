@@ -1069,7 +1069,7 @@ push:
   # a missing one leaves that provider off and the CP logs why.
   existingSecret: ''
   apns:
-    # Apple Team ID and APNs Key ID (10 characters each); an empty teamId leaves APNs off.
+    # Apple Team ID and APNs Key ID (10 characters each, quoted if all digits); an empty teamId leaves APNs off.
     teamId: ''
     keyId: ''
     # iOS bundle ids the CP accepts registrations for.
@@ -1086,7 +1086,8 @@ push:
 
 # Bootstrap/runtime roots are read from an existing Secret you create in the
 # namespace (the chart never holds their values). Provider credentials are not
-# injected from this Secret; Setup Server seals them in deployment_secret.
+# injected from this Secret; Setup Server seals them in deployment_secret. The
+# exception is mobile push, whose keys an empty push.existingSecret reads from here.
 # API_KEY_PEPPER is the HMAC pepper for the CP's stored API-key hashes: required, ≥32 chars,
 # effectively immutable — rotating it invalidates every stored API-key hash.
 #   kubectl -n <namespace> create secret generic agentconnect-secrets \

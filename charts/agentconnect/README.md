@@ -603,14 +603,15 @@ signing credentials. The plain values become Control Plane environment; the APNs
 the Firebase service-account JSON are read only by reference from a Secret you create:
 
 ```bash
-kubectl -n secret generic agentconnect-push \
-  --from-file=PUSH_APNS_PRIVATE_KEY=AuthKey_ \
-  --from-file=PUSH_FCM_SERVICE_ACCOUNT=service-account.json < namespace > create < KeyID > .p8
+kubectl -n "$NAMESPACE" create secret generic agentconnect-push \
+  --from-file=PUSH_APNS_PRIVATE_KEY="AuthKey_${KEY_ID}.p8" \
+  --from-file=PUSH_FCM_SERVICE_ACCOUNT=service-account.json
 ```
 
 Each key is optional: a missing one leaves that provider off and the Control Plane logs why at
 boot. A self-hosted deployment usually configures push in the Setup Server instead; a deployment
-document with a `push` section replaces these values, which take effect on the next restart.
+document with a `push` section replaces these values, and the Control Plane warns at boot when it
+does. Quote an Apple ID that is all digits so YAML keeps it a string.
 
 | Value                              | Default                    | Meaning                                                     |
 | ---------------------------------- | -------------------------- | ----------------------------------------------------------- |

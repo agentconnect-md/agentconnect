@@ -667,30 +667,47 @@ Firebase project for every build and every server.**
 
 #### Turning it on for an environment
 
-1. In the Firebase project, create a service account with the **Firebase Cloud Messaging API Admin**
-   role (or use the Admin SDK account) and download a JSON key. It never goes into a repository.
-2. Open that deployment's Setup Server, section **Mobile push**: Firebase project ID
-   `agentconnect-prod`, Android package names `md.agentconnect.app`, and the key JSON. Saving checks
+The credentials, for any deployment:
+
+1. **Firebase.** In the Firebase project, create a service account with the **Firebase Cloud
+   Messaging API Admin** role (or use the Admin SDK account) and download a JSON key. It never goes
+   into a repository.
+2. **APNs.** In the Apple Developer account, Certificates, Identifiers & Profiles → **Keys**: create a
+   key with **Apple Push Notifications service (APNs)**, environment **Sandbox & Production**, and
+   download its `AuthKey_<KeyID>.p8` (downloadable once; it never goes into a repository). Note its
+   Key ID and the Team ID. The App ID `md.agentconnect.app` needs the Push Notifications and Time
+   Sensitive Notifications capabilities. Debug builds register sandbox tokens and TestFlight and App
+   Store builds production ones against the same server (§7.2); a key scoped to one environment drops
+   every message to devices of the other (`BadEnvironmentKeyInToken`, logged as a rejected message).
+
+**Hosted deployments (test, production): a Kubernetes Secret and the chart.**
+
+1. Put both keys in a Secret in the release's namespace, under `PUSH_APNS_PRIVATE_KEY` (the `.p8`
+   text) and `PUSH_FCM_SERVICE_ACCOUNT` (the JSON); the chart README's "Mobile push" section has the
+   command.
+2. In the environment's values: `push.mode: direct`, `push.existingSecret`, `push.apns` (Team ID, Key
+   ID, topics `[md.agentconnect.app]`) and `push.fcm` (project `agentconnect-prod`, app ids
+   `[md.agentconnect.app]`). Deploy; the Control Plane restarts with them.
+3. The boot log says `push: direct delivery enabled` with the providers it built, or
+   `push: configuration unusable` with the reason for one it could not.
+4. One time, for a deployment that saved push in the Setup Server earlier: **Turn off and clear** that
+   section there (and restart), or its `push` section keeps replacing the chart's values. The boot log
+   warns `push: the deployment document's push section replaces these startup values` while it does.
+
+To turn push off, set `push.mode: 'off'` and deploy.
+
+**Self-hosted deployments: the Setup Server.**
+
+1. Section **Mobile push**: Firebase project ID, Android package names and the key JSON. Saving checks
    the key with Google, then writes `push = { mode: 'direct', fcm: { projectId, appIds } }` and the
    write-only secret `push.fcm.serviceAccount`.
-3. Restart every Control Plane replica. If the key cannot be read the boot log says
-   `push: configuration unusable`; otherwise the app's registrations now answer `delivery: on`.
-4. **Turn off and clear** in the same section, and a restart, turns it off.
-
-For iOS:
-
-1. In the Apple Developer account, Certificates, Identifiers & Profiles → **Keys**: create a key with
-   **Apple Push Notifications service (APNs)**, environment **Sandbox & Production**, and download its
-   `AuthKey_<KeyID>.p8` (downloadable once; it never goes into a repository). Note its Key ID and the
-   Team ID. The App ID `md.agentconnect.app` needs the Push Notifications and Time Sensitive
-   Notifications capabilities. Debug builds register sandbox tokens and TestFlight and App Store builds
-   production ones against the same server (§7.2); a key scoped to one environment drops every
-   message to devices of the other (`BadEnvironmentKeyInToken`, logged as a rejected message).
-2. Setup Server, **Mobile push → iOS (APNs)**: Team ID, Key ID, bundle ID `md.agentconnect.app`, and
-   the `.p8` file's text. Saving writes `push.apns = { teamId, keyId, topics }` and the write-only
-   secret `push.apns.p8`, beside any Firebase project.
-3. Restart every Control Plane replica; iOS registrations now answer `delivery: on`, and each device
-   is sent to on the APNs host its build reported.
+2. **Mobile push → iOS (APNs)**: Team ID, Key ID, bundle IDs and the `.p8` file's text. Saving writes
+   `push.apns = { teamId, keyId, topics }` and the write-only secret `push.apns.p8`, beside any
+   Firebase project.
+3. Restart every Control Plane replica; registrations now answer `delivery: on`, and each iOS device is
+   sent to on the APNs host its build reported.
+4. **Turn off and clear** in the same section, and a restart, turns it off, unless `PUSH_*` variables
+   are also in the Control Plane's container environment: without a `push` section those apply.
 
 A deployment whose document is managed outside the Setup UI writes the same values through the Setup
 Server's `PUT /api/v1/deployment-config` (`values.push` and `secrets["push.fcm.serviceAccount"]` /
