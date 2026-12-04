@@ -3757,6 +3757,8 @@ enum AuditKind {
   computer_change
   device_sign_in
   device_sign_out
+  pull_request_merge
+  pull_request_auto_merge
 }
 
 model AuditEvent {

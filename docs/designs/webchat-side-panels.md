@@ -1073,13 +1073,31 @@ Decisions recorded while building it:
   Merge-when-ready checkbox, each backed by its own route —
   `POST /sessions/:id/pull-request/merge` and
   `POST /sessions/:id/pull-request/auto-merge`. Both are disabled below write
-  tier via the read projection's per-caller `canArmAutoMerge` flag
+  tier via the read projection's agent-level `canArmAutoMerge` flag
   (Postgres-only, computed in the route like the overlay facts — never cached).
   The Merge route is idempotent on a fresh node read, pins `expectedHeadOid` to
   the head the operator was shown, and relays GitHub declining it as a 409 the
   box shows as data; the mint carries `contents: write` beside
   `pull_requests: write` because the merge needs both, and the additional-repo
   comment tier is deliberately excluded (merging code).
+- **Who may merge is who may send messages in the session, never a viewer.**
+  The agent's write tier says what the agent may do; it is not authority for
+  the caller. Both write routes — Merge, and arming or disarming
+  Merge-when-ready — first refuse an organization Viewer (`denyViewerWrite`),
+  then require `maySendInSession` (`http/session-send-access.ts`): the
+  authorization half of the session-continuation mint
+  (webchat-cross-integration-continuation.md §6.2) — a task judged by its
+  owning session, `session.continue` on that audience (private sessions stay
+  owner-only), and the agent visible to the caller — without the mint's
+  delivery checks, since a merge writes GitHub directly and needs no daemon to
+  hold the session. A caller who may only read the session gets 403
+  `PULL_REQUEST_MERGE_FORBIDDEN`. The read projection carries the same answer
+  as a per-caller `canMerge`, beside the agent-level `canArmAutoMerge`, and the
+  panel replaces the merge box with a one-line reason when it is false. Every
+  merge and every arm or disarm is written to the organization audit log
+  (`pull_request_merge`, `pull_request_auto_merge`) with the caller, the
+  credential kind (`interactive`, `api_key`, `oauth_token`, `delegated`), the
+  pull request and, for a merge, the head it pinned.
 - **`enablePullRequestAutoMerge` cannot back Merge-when-ready, so the watcher is
   ours and it runs at the EDGE.** GitHub refuses that mutation for any pull
   request whose `mergeStateStatus` is not `BLOCKED` — "Pull request is in clean

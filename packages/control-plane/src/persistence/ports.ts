@@ -255,6 +255,8 @@ export type AuditKind =
   | 'computer_change'
   | 'device_sign_in'
   | 'device_sign_out'
+  | 'pull_request_merge'
+  | 'pull_request_auto_merge'
 
 // ───────────────────────────────────────────────────────────────────────────
 // DaemonRepo (C4) — fleet registry & fencing root (§3.3)

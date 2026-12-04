@@ -5042,9 +5042,10 @@ export const SessionPullRequestDto = z.object({
   autoMergeError: z.string().nullable(),
   // true ⇒ an arm from this session names it (its agent is the pull request's and the serving daemon places arms by session), so this session's wake starts the pod a sleeping arm is refused for.
   autoMergeSessionPlaced: z.boolean(),
-  // Whether THIS caller may arm auto-merge: the owning agent is write-tier and the installation accepted
-  // pull_requests:write. Postgres-only, so a read-tier agent renders a disabled control, not a failed call.
+  // Whether the owning agent may merge or arm: write-tier and the installation accepted pull_requests:write. Postgres-only, so a read-tier agent renders a disabled control.
   canArmAutoMerge: z.boolean(),
+  // Whether THIS caller may merge or arm/disarm merge-when-ready: anyone who may send messages in this session, never an org viewer.
+  canMerge: z.boolean(),
   degraded: z.boolean(),
   degradedReason: z.enum(['rate_limited', 'denied', 'unreachable']).nullable(),
   // The agent's own recorded review, present ONLY on a degraded answer — GitHub's list is authoritative when it answered.
