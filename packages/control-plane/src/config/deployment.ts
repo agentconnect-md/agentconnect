@@ -16,7 +16,7 @@ import type { DeploymentConfigRuntime } from '../persistence/deployment-config.j
  * Public service URLs, database/bootstrap/Vault settings, and CORS remain
  * process topology owned by the startup environment. A persisted row owns
  * every key below, including absence, so disabling OIDC or a provider does not
- * silently fall back to stale container env.
+ * silently fall back to stale container env; push keys are the exception (PUSH_KEYS).
  */
 const MANAGED_KEYS = [
   'OIDC_AUDIENCE',
@@ -59,6 +59,11 @@ const MANAGED_KEYS = [
   'LOGTO_MGMT_APP_SECRET',
   'LOGTO_MGMT_RESOURCE',
   'MATTERMOST_OAUTH_SERVER_URL',
+  'PRESET_AGENTS_ENABLED'
+] as const
+
+// Owned by the document only when it has a `push` section; otherwise startup env (a hosted chart's Secret) keeps them.
+const PUSH_KEYS = [
   'PUSH_MODE',
   'PUSH_FCM_PROJECT_ID',
   'PUSH_FCM_APP_IDS',
@@ -66,9 +71,17 @@ const MANAGED_KEYS = [
   'PUSH_APNS_TEAM_ID',
   'PUSH_APNS_KEY_ID',
   'PUSH_APNS_TOPICS',
-  'PUSH_APNS_PRIVATE_KEY',
-  'PRESET_AGENTS_ENABLED'
+  'PUSH_APNS_PRIVATE_KEY'
 ] as const
+
+/** Startup PUSH_* names a document `push` section discards, so the boot can say a hosted Secret lost (names only). */
+export function supersededStartupPushKeys(
+  base: NodeJS.ProcessEnv,
+  deployment: Pick<DeploymentConfigRuntime, 'values'>
+): string[] {
+  if (!deployment.values.push) return []
+  return PUSH_KEYS.filter((key) => base[key] !== undefined && base[key] !== '')
+}
 
 export function applyDeploymentEnvironment(
   base: NodeJS.ProcessEnv,
@@ -156,8 +169,9 @@ export function applyDeploymentEnvironment(
     }
   }
 
-  // Mobile push (mobile-push.md §7.1); a document without it leaves push off.
+  // Mobile push (mobile-push.md §7.1): a `push` section replaces every startup PUSH_* key; without one they stand.
   if (values.push) {
+    for (const key of PUSH_KEYS) delete env[key]
     set('PUSH_MODE', values.push.mode)
     if (values.push.fcm) {
       set('PUSH_FCM_PROJECT_ID', values.push.fcm.projectId)

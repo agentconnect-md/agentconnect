@@ -1339,4 +1339,45 @@ ks_refused, ks_refused_status = Open3.capture2e(
 abort('controlPlane.extraEnv.KEY_SERVER_URL must be refused beside daemonPool.keyServer') if ks_refused_status.success?
 abort("key server collision must say why:\n#{ks_refused}") unless ks_refused.include?('collides with the chart-owned daemonPool.keyServer values')
 
+
+# Mobile push (mobile-push.md §7.1): plain values as env, provider keys by optional reference only.
+push_names = %w[PUSH_MODE PUSH_APNS_TEAM_ID PUSH_APNS_KEY_ID PUSH_APNS_TOPICS PUSH_APNS_PRIVATE_KEY
+                PUSH_FCM_PROJECT_ID PUSH_FCM_APP_IDS PUSH_FCM_SERVICE_ACCOUNT]
+abort('push must be off by default') if
+  control_plane_of.call(public_documents)[1].fetch('env').any? { |item| push_names.include?(item['name']) }
+push_base = [
+  *command, '--set', 'push.mode=direct', '--set', 'push.existingSecret=example-push',
+  '--set', 'push.apns.teamId=EXAMPLE123', '--set', 'push.apns.keyId=KEYEXAMPLE',
+  '--set-json', 'push.apns.topics=["com.example.app","com.example.beta"]',
+  '--set', 'push.fcm.projectId=example-push-project', '--set-json', 'push.fcm.appIds=["com.example.app"]'
+]
+push_rendered, push_error, push_status = Open3.capture3(*push_base)
+abort("helm template (push) failed:\n#{push_error}") unless push_status.success?
+push_env = control_plane_of.call(YAML.load_stream(push_rendered).compact)[1].fetch('env')
+  .select { |item| item['name'].start_with?('PUSH_') }.to_h { |item| [item['name'], item] }
+abort("push must render every provider variable: #{push_env.keys}") unless push_env.keys.sort == push_names.sort
+abort('push must render its plain values') unless
+  push_env.slice(*push_names.grep_v(/PRIVATE_KEY|SERVICE_ACCOUNT/)).transform_values { |item| item['value'] } == {
+    'PUSH_MODE' => 'direct', 'PUSH_APNS_TEAM_ID' => 'EXAMPLE123', 'PUSH_APNS_KEY_ID' => 'KEYEXAMPLE',
+    'PUSH_APNS_TOPICS' => 'com.example.app,com.example.beta', 'PUSH_FCM_PROJECT_ID' => 'example-push-project',
+    'PUSH_FCM_APP_IDS' => 'com.example.app'
+  }
+%w[PUSH_APNS_PRIVATE_KEY PUSH_FCM_SERVICE_ACCOUNT].each do |name|
+  abort("#{name} must be an optional reference into push.existingSecret") unless
+    push_env.dig(name, 'valueFrom', 'secretKeyRef') == { 'name' => 'example-push', 'key' => name, 'optional' => true }
+end
+apns_only, apns_only_error, apns_only_status = Open3.capture3(*push_base, '--set', 'push.fcm.projectId=')
+abort("helm template (push, APNs only) failed:\n#{apns_only_error}") unless apns_only_status.success?
+abort('an unconfigured FCM must render no FCM variable') if control_plane_of.call(YAML.load_stream(apns_only).compact)[1]
+  .fetch('env').any? { |item| item['name'].start_with?('PUSH_FCM_') }
+[
+  [['--set', 'controlPlane.extraEnv.PUSH_APNS_TOPICS=x'], 'collides with the chart-owned push values'],
+  [['--set', 'push.apns.teamId=', '--set', 'push.fcm.projectId='], 'needs push.apns.teamId or push.fcm.projectId'],
+  [['--set-json', 'push.fcm.appIds=[]'], 'push.fcm.appIds is required'],
+  [['--set', 'push.mode=on'], 'push.mode must be off or direct']
+].each do |extra, reason|
+  refused, refused_status = Open3.capture2e(*push_base, *extra)
+  abort("push render must refuse #{extra.join(' ')}: #{reason}") if refused_status.success? || !refused.include?(reason)
+end
+
 puts 'chart render contract: ok'

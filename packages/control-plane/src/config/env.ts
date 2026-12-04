@@ -149,7 +149,7 @@ const CoreConfigShape = {
   // installs are unavailable.
   PUBLIC_RELAY_URL: z.string().url().optional(),
   AHP_MODE: z.enum(['off', 'shadow', 'on']).default('off'),
-  // Mobile push (mobile-push.md §7.1), projected from the deployment document's `push` section.
+  // Mobile push (mobile-push.md §7.1): the chart's push values, or the deployment document's `push` section.
   PUSH_MODE: z.enum(['off', 'direct']).default('off'),
   PUSH_FCM_PROJECT_ID: z.string().optional(),
   // Comma-separated Android package names the Firebase project sends to.

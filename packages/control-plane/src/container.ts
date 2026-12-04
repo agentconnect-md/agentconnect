@@ -3296,6 +3296,7 @@ export function buildContainer(
   )
 
   for (const err of pushConfigErrors) http.log.error({ err }, 'push: configuration unusable; that provider stays off')
+  if (pushTransports.size > 0) http.log.info({ providers: [...pushTransports.keys()] }, 'push: direct delivery enabled')
   // Reconciles notices and drains the outbox on every replica; only exists when a transport does (§3.3).
   const pushWorker =
     pushTransports.size > 0

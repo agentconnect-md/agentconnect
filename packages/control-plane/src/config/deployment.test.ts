@@ -4,7 +4,7 @@ import { googleChatRelayApp } from '../platforms/googlechat/deployment-app.js'
 import { googleChatClaimAnchor } from '../platforms/googlechat/provider.js'
 import { msTeamsConnectAnchor, msTeamsRelayApp, resolveMsTeamsAgentBots } from '../platforms/msteams/deployment-app.js'
 import { emailRelayDeployment, resolveEmailDeployment } from '../platforms/email/deployment.js'
-import { applyDeploymentEnvironment, relayDeploymentSnapshot } from './deployment.js'
+import { applyDeploymentEnvironment, relayDeploymentSnapshot, supersededStartupPushKeys } from './deployment.js'
 import { loadConfig } from './env.js'
 
 const bootstrap = {
@@ -167,7 +167,7 @@ describe('applyDeploymentEnvironment', () => {
     expect(cleared.GOOGLE_CHAT_PLATFORM_SERVICE_ACCOUNT_KEY).toBeUndefined()
   })
 
-  it('projects mobile push with its Firebase key, and leaves push off without a section', () => {
+  it('projects mobile push with its Firebase key, and keeps startup push without a section', () => {
     const base = runtime()
     const key = '{"type":"service_account","project_id":"example-push-project"}'
     const values = {
@@ -178,18 +178,27 @@ describe('applyDeploymentEnvironment', () => {
       }
     }
     const managed = applyDeploymentEnvironment(
-      { ...bootstrap, PUSH_MODE: 'direct' },
+      { ...bootstrap, PUSH_MODE: 'direct', PUSH_APNS_TEAM_ID: 'STARTUP123' },
       runtime({ values, secrets: { 'push.fcm.serviceAccount': key } })
     )
+    expect(managed.PUSH_APNS_TEAM_ID).toBeUndefined()
     expect(managed.PUSH_MODE).toBe('direct')
     expect(managed.PUSH_FCM_PROJECT_ID).toBe('example-push-project')
     expect(managed.PUSH_FCM_APP_IDS).toBe('com.example.app,com.example.beta')
     expect(managed.PUSH_FCM_SERVICE_ACCOUNT).toBe(key)
     expect(loadConfig(managed).PUSH_MODE).toBe('direct')
 
-    const cleared = applyDeploymentEnvironment({ ...bootstrap, PUSH_MODE: 'direct' }, runtime())
-    expect(cleared.PUSH_MODE).toBeUndefined()
-    expect(loadConfig(cleared).PUSH_MODE).toBe('off')
+    expect(loadConfig(applyDeploymentEnvironment(bootstrap, runtime())).PUSH_MODE).toBe('off')
+    const startup = {
+      ...bootstrap,
+      PUSH_MODE: 'direct',
+      PUSH_FCM_PROJECT_ID: 'startup-project',
+      PUSH_FCM_SERVICE_ACCOUNT: key
+    }
+    const kept = applyDeploymentEnvironment(startup, runtime())
+    expect(kept.PUSH_MODE).toBe('direct')
+    expect(kept.PUSH_FCM_PROJECT_ID).toBe('startup-project')
+    expect(kept.PUSH_FCM_SERVICE_ACCOUNT).toBe(key)
   })
 
   it('projects an APNs key beside or without Firebase', () => {
@@ -210,8 +219,12 @@ describe('applyDeploymentEnvironment', () => {
     expect(managed.PUSH_APNS_PRIVATE_KEY).toBe(p8)
     expect(managed.PUSH_FCM_PROJECT_ID).toBeUndefined()
 
-    const cleared = applyDeploymentEnvironment({ ...bootstrap, PUSH_APNS_TEAM_ID: 'STARTUP123' }, runtime())
-    expect(cleared.PUSH_APNS_TEAM_ID).toBeUndefined()
+    const kept = applyDeploymentEnvironment({ ...bootstrap, PUSH_APNS_TEAM_ID: 'STARTUP123' }, runtime())
+    expect(kept.PUSH_APNS_TEAM_ID).toBe('STARTUP123')
+
+    const startup = { ...bootstrap, PUSH_APNS_TEAM_ID: 'STARTUP123', PUSH_FCM_PROJECT_ID: '' }
+    expect(supersededStartupPushKeys(startup, runtime({ values }))).toEqual(['PUSH_APNS_TEAM_ID'])
+    expect(supersededStartupPushKeys(startup, runtime())).toEqual([])
   })
 
   it('projects the mail domain with its token and ingress secret, and clears stale startup values', () => {
