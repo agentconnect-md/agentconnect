@@ -116,7 +116,7 @@ describe('proxy on the console', () => {
   })
 
   it('serves the mobile artifact host unframeable, uncached and without cookies', () => {
-    const host = proxy(request('console.example.test', '/mobile/artifact-host'))
+    const host = proxy(request('console.example.test', '/artifact-host'))
     expect(host.headers.get('x-middleware-rewrite')).toBeNull()
     expect(host.headers.get('content-security-policy')).toBe("frame-ancestors 'none'")
     expect(host.headers.get('x-frame-options')).toBe('DENY')

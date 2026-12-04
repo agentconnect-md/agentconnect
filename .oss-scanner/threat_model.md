@@ -133,7 +133,7 @@ whatever authorized its trigger, and is meant to run in `microsandbox` or a pool
     audience check, and answers the worker from `port-server.ts`; its end of the port is the boundary.
     Without a content domain configured, an HTML entry renders as an `allow-scripts` `srcdoc` frame.
 12. **The mobile app's artifact host page** (`mobile-artifacts.md` §4.2, §4.3;
-    `web/src/app/mobile/artifact-host/`, `web/src/lib/artifact-content/mobile-host-{protocol,bridge}.ts`):
+    `web/src/app/artifact-host/`, `web/src/lib/artifact-content/mobile-host-{protocol,bridge}.ts`):
     a public console page any browser can open, which renders whatever revision its feeder names in
     the same `ArtifactBody` the console uses. Its only feeder is a channel object named
     `acArtifactHost` injected into the main frame (Android `addWebMessageListener`, Apple
@@ -338,7 +338,8 @@ whatever authorized its trigger, and is meant to run in `microsandbox` or a pool
   phase 1 hostile check (a bridge message from an artifact frame is refused, §8) is what verifies
   it, not web's unit tests; the native half is §4.3's checklist. The page sets no cookies, reads no
   sign-in state, calls no CP endpoint, and is sent with `frame-ancestors 'none'` and `no-store`
-  (`web/src/proxy.ts`).
+  (`web/src/proxy.ts`). It loads no product analytics or browser telemetry (`isUntrackedPage` in
+  `web/src/lib/analytics.ts`), so the signed file URLs it fetches never reach a span or event.
 - **Artifact links** (`artifacts.md` §6.3, §7.3, §8.3, D27; `artifacts/shares.ts`,
   `artifact-share.repo.ts`, `http/routes/artifacts.ts`, `http/routes/artifact-shares.ts`): an artifact
   has one `latest` link, which opens the newest ready revision when it is read, and one link per
@@ -546,7 +547,7 @@ and the daemon from `packages/daemon/dist/index.js`; both expect a CP to dial. P
 them, and that is where most of the boundaries above live.
 
 The mobile artifact host's input contract has unit tests (`src/lib/artifact-content/mobile-host-*.test.ts` and
-`src/app/mobile/artifact-host/MobileArtifactHost.test.tsx` in `pnpm --filter @agentconnect.md/web test`): no
+`src/app/artifact-host/MobileArtifactHost.test.tsx` in `pnpm --filter @agentconnect.md/web test`): no
 channel object, a framed or opened page, and a `window` message carrying a valid-looking `open` all leave it inert.
 
 The artifact content domain has unit tests (`src/proxy.test.ts` and `src/lib/artifact-content/` in

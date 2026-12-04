@@ -91,4 +91,16 @@ describe('QR sign-in fallback', () => {
       window.history.replaceState(null, '', '/')
     }
   })
+
+  it('never loads the SDK on the mobile artifact host, which handles signed file URLs', async () => {
+    window.history.replaceState(null, '', '/artifact-host')
+    try {
+      const a = await import('./analytics')
+      await a.initAnalytics()
+      expect(sdk.init).not.toHaveBeenCalled()
+      expect(a.isUntrackedPage('/artifact-hostx')).toBe(false)
+    } finally {
+      window.history.replaceState(null, '', '/')
+    }
+  })
 })

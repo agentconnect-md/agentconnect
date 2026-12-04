@@ -119,7 +119,7 @@ describe('artifact feature gating', () => {
     expect(both.artifacts).toEqual({
       enabled: true,
       contentDomain: 'example-usercontent.net',
-      mobileHost: { path: '/mobile/artifact-host', version: 1 }
+      mobileHost: { path: '/artifact-host', version: 1 }
     })
 
     const halves: Record<string, string>[] = [

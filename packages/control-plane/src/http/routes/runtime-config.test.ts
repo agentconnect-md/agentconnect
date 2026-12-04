@@ -149,7 +149,7 @@ describe('runtime config route', () => {
     expect(response.json().artifacts).toEqual({
       enabled: true,
       contentDomain: 'example-usercontent.net',
-      mobileHost: { path: '/mobile/artifact-host', version: 1 }
+      mobileHost: { path: '/artifact-host', version: 1 }
     })
   })
 })

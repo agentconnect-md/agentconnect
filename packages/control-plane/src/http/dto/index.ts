@@ -3417,7 +3417,8 @@ const RESERVED_SLUGS = new Set([
   'health',
   'stream',
   'assets',
-  'share' // artifact share links (artifacts.md §8.3)
+  'share', // artifact share links (artifacts.md §8.3)
+  'artifact-host' // the mobile app's artifact WebView page (mobile-artifacts.md §4.2)
 ])
 
 /** Lowercase letters, digits and hyphens — the org-slug shape shown in URLs. */
