@@ -1113,6 +1113,8 @@ function realSocketModeApp(o: { token: string; appToken: string }, boltDebug?: b
   // Route Slack API calls and WebSocket connections through HTTPS_PROXY/HTTP_PROXY when configured.
   const dispatcher = proxyDispatcher()
   const clientOptions: WebClientOptions = {
+    // Bolt reads SLACK_API_URL from the process unless the app pins the API endpoint.
+    slackApiUrl: 'https://slack.com/api/',
     fetch: fetchWithDispatcher(dispatcher),
     // Bound retries and request time so one transient failure cannot block the serial send queue indefinitely.
     timeout: SLACK_API_TIMEOUT_MS,
