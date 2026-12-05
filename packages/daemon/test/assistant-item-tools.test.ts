@@ -15,6 +15,8 @@ import {
   FOLLOW_UP_WATCH_TOOL,
   followUpToolsFor,
   FOLLOW_UP_DO_TOOL,
+  LATER_WORK_GUIDANCE,
+  laterWorkGuidance,
   PROPOSE_OFFER_TOOL,
   PROPOSE_OFFER_WATCH_TOOL,
   PROPOSE_PLACE_TOOL,
@@ -28,6 +30,7 @@ import {
   type WatchOutcomeView
 } from '../src/mcp/ops/assistant-items.js'
 import type { ObjectToolSchema, ToolDescriptor } from '../src/tool-schema/descriptor.js'
+import { subsessionCoordinate } from '../src/session/subsession-coordinate.js'
 import { CheckedTasks } from '../src/assistant/checked-tasks.js'
 import { watchTarget } from '../src/assistant/follow-up-watches.js'
 import { ALL_TOOL_NAMES } from '../src/mcp/tools.js'
@@ -157,6 +160,34 @@ describe('followUp is offered to every agent, and watching only in assistant mod
     expect(Object.keys(schema.properties)).toEqual(['mode', 'text', 'at'])
     // Every other session keeps `do`.
     expect(modes(followUpToolsFor({})[0]!)).toEqual(['do', 'remind'])
+  })
+
+  it('says where work for later goes only to a conversation’s own session, which alone may take a come-back', () => {
+    // A runtime that loads tools on demand reads no description first, and a wait in its shell is lost with the session.
+    const chat = { platform: 'slack', thread: 't1', integrationId: 'i1' }
+    for (const tool of [FOLLOW_UP_DO_TOOL, FOLLOW_UP_TOOL, FOLLOW_UP_WATCH_TOOL]) {
+      expect(laterWorkGuidance([PROPOSE_TOOL, tool], chat)).toBe(LATER_WORK_GUIDANCE)
+      expect(laterWorkGuidance([tool], { platform: 'webchat', thread: 't1' })).toBe(LATER_WORK_GUIDANCE)
+    }
+    // An assistant-mode agent's hook and background sessions are offered `do` and always refused it, with nobody there to ask.
+    for (const at of [
+      { ...chat, platform: 'hook' },
+      { ...chat, thread: subsessionCoordinate('d1') },
+      { platform: 'slack', thread: 't1' }
+    ])
+      expect(laterWorkGuidance([FOLLOW_UP_TOOL], at)).toBeUndefined()
+    for (const tool of [
+      FOLLOW_UP_COORDINATOR_REMIND_TOOL,
+      FOLLOW_UP_COORDINATOR_TOOL,
+      FOLLOW_UP_COORDINATOR_WATCH_TOOL
+    ])
+      expect(laterWorkGuidance([tool], chat)).toBeUndefined()
+    expect(laterWorkGuidance([PROPOSE_TOOL, RECORD_CHECK_TOOL], chat)).toBeUndefined()
+    expect(LATER_WORK_GUIDANCE).toContain('Never wait for later work in a shell, a background command or a timer')
+    expect(LATER_WORK_GUIDANCE).toContain('`followUp` (once) or, when you have it, `saveSchedule` (repeating)')
+    // Naming the tool must not hurry the taking; a watch that waits to be messaged needs no time and is not held up.
+    expect(LATER_WORK_GUIDANCE).toContain('When it needs a time and the person gave none, ask first; never pick one')
+    expect(LATER_WORK_GUIDANCE.length).toBeLessThanOrEqual(450)
   })
 
   it('derives the offered set from the agent’s switch and reserves every name, the item tools gone', () => {
