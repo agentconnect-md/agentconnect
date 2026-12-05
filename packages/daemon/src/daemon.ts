@@ -590,6 +590,7 @@ import {
   assistantModeOn,
   followUpOfferToolsFor,
   followUpToolsFor,
+  laterWorkGuidance,
   memberAskerIdentity,
   placeOfSession,
   proposalWork,
@@ -6462,6 +6463,7 @@ export class Daemon {
             coordinator ? this.coordinatorInstructions(agent, { platform, channel, integrationId }) : undefined,
             codeHostEffectGuidance(tools),
             agentToolInstructions(agent.integrations, tools).join('\n') || undefined,
+            laterWorkGuidance(tools),
             systemSkillsInstructions(skillsOffered),
             computers && tools.length > 0
               ? [

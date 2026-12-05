@@ -1337,6 +1337,13 @@ proposals.
     may be partly done.
   - It is listed with `listTasks` and ended with `stopTask` by the session that owns it, takes no
     `messageTask`, and keeps that session from being closed or swept as idle until it has come back.
+  - A session whose `followUp` takes this mode is told in its standing instructions that work for
+    later, even minutes away, is a follow-up or a schedule, never a wait in the runtime's shell, its
+    background commands or its timers. A runtime that loads tools on demand chooses before it has
+    read any tool's description, and a wait inside the runtime is lost when the session ends, is
+    listed nowhere and can be stopped by nobody. The same paragraph says to ask first when the work
+    needs a time and the person gave none, because naming the tool alone made such a request be
+    taken at a time the agent picked.
 - **A reminder.** `followUp` mode `remind` sets one: fixed text the daemon posts at `at`, up to 366 days
   ahead, with no model turn and no confirmation (§5.9). It is a follow-up like the other two: a row of
   the task store, listed by `listTasks` as kind `reminder` with its time and text, ended by

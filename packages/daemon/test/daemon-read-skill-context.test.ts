@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import { Daemon } from '../src/daemon.js'
 import { checkCoordinate, gettingToKnowCoordinate, researchCoordinate } from '../src/session/subsession-coordinate.js'
+import { LATER_WORK_GUIDANCE } from '../src/mcp/ops/assistant-items.js'
 
 function scaffold(): string {
   const root = mkdtempSync(join(tmpdir(), 'ac-read-skill-'))
@@ -130,6 +131,27 @@ describe('toolContextFor and readSkill', () => {
         const restricted = context({ thread, hasAdminMcp: true })
         expect(restricted.builtinSkills).toBeUndefined()
         expect(readSkillEnum(restricted.tools)).toBeUndefined()
+      }
+    } finally {
+      await daemon.stop()
+    }
+  })
+})
+
+describe('toolContextFor and work for later', () => {
+  it('tells a conversation that has followUp where later work goes, and no session that cannot take it', async () => {
+    const { daemon, context } = await boot(true)
+    try {
+      const conversation = context({ thread: 't1' })
+      expect(conversation.tools.map((tool: { name: string }) => tool.name)).toContain('followUp')
+      expect(conversation.instructions).toContain(LATER_WORK_GUIDANCE)
+      // Nobody is there to ask in a hook's session, and a check only reads: neither is offered a follow-up to take.
+      for (const narrowed of [
+        context({ thread: 't1', platform: 'hook' }),
+        context({ thread: checkCoordinate('f1') })
+      ]) {
+        expect(narrowed.tools.map((tool: { name: string }) => tool.name)).not.toContain('followUp')
+        expect(narrowed.instructions ?? '').not.toContain('# Work for later')
       }
     } finally {
       await daemon.stop()

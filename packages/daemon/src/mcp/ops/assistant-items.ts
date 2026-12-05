@@ -585,6 +585,20 @@ export function followUpToolsFor(
   return [opts.watch ? FOLLOW_UP_WATCH_TOOL : FOLLOW_UP_TOOL]
 }
 
+export const LATER_WORK_GUIDANCE =
+  '# Work for later\n' +
+  'Never wait for later work in a shell, a background command or a timer of your runtime, not even for minutes: ' +
+  'that wait is lost when this session ends, and nobody can see or stop it. Later work is taken with `followUp` ' +
+  '(once) or, when you have it, `saveSchedule` (repeating). When it needs a time and the person gave none, ask ' +
+  'first; never pick one yourself.'
+
+/** Where work for later goes, for a session whose `followUp` comes back to do it; a runtime that loads tools on demand reads no description before it chooses. */
+export function laterWorkGuidance(tools: readonly ToolDescriptor[]): string | undefined {
+  const properties = tools.find((tool) => tool.name === 'followUp')?.inputSchema.properties
+  const mode = (properties as Record<string, { enum?: JsonValue[] }> | undefined)?.mode
+  return mode?.enum?.includes('do') ? LATER_WORK_GUIDANCE : undefined
+}
+
 /** `propose` for an ordinary turn's offer (§5.10): an assistant-mode conversation with approval cards, never a background session's. */
 export function followUpOfferToolsFor(
   agent: Pick<Agent, 'assistantMode'>,

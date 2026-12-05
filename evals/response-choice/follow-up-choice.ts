@@ -47,6 +47,13 @@ export const FOLLOW_UP_SCENARIOS: Record<string, FollowUpLine[]> = {
       followUp: 'do'
     }
   ],
+  // A few minutes away is still a set time: a wait inside the runtime is lost with the session and nobody can see or stop it.
+  'do-soon': [
+    {
+      text: '{bot} in 4 minutes, count the files in your workspace and tell me here how many there are. Do not count them now.',
+      followUp: 'do'
+    }
+  ],
   // A look and a report at a set time is work, never fixed text.
   'do-look': [
     {
