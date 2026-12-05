@@ -6463,7 +6463,7 @@ export class Daemon {
             coordinator ? this.coordinatorInstructions(agent, { platform, channel, integrationId }) : undefined,
             codeHostEffectGuidance(tools),
             agentToolInstructions(agent.integrations, tools).join('\n') || undefined,
-            laterWorkGuidance(tools),
+            laterWorkGuidance(tools, { platform, thread, integrationId }),
             systemSkillsInstructions(skillsOffered),
             computers && tools.length > 0
               ? [

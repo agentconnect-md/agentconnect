@@ -592,8 +592,14 @@ export const LATER_WORK_GUIDANCE =
   '(once) or, when you have it, `saveSchedule` (repeating). When it needs a time and the person gave none, ask ' +
   'first; never pick one yourself.'
 
-/** Where work for later goes, for a session whose `followUp` comes back to do it; a runtime that loads tools on demand reads no description before it chooses. */
-export function laterWorkGuidance(tools: readonly ToolDescriptor[]): string | undefined {
+/** Where work for later goes, told only to a conversation's own session, the one `admitComeBack` lets take a come-back; a runtime that loads tools on demand reads no description before it chooses. */
+export function laterWorkGuidance(
+  tools: readonly ToolDescriptor[],
+  at: { platform: string; thread: string; integrationId?: string | undefined }
+): string | undefined {
+  // An assistant-mode agent's hook and background sessions are offered `do` and always refused it, with nobody there to ask.
+  if (at.platform === 'hook' || isSubsessionCoordinate(at.thread)) return undefined
+  if (at.platform !== 'webchat' && at.integrationId === undefined) return undefined
   const properties = tools.find((tool) => tool.name === 'followUp')?.inputSchema.properties
   const mode = (properties as Record<string, { enum?: JsonValue[] }> | undefined)?.mode
   return mode?.enum?.includes('do') ? LATER_WORK_GUIDANCE : undefined

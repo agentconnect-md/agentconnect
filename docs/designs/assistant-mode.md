@@ -1337,13 +1337,22 @@ proposals.
     may be partly done.
   - It is listed with `listTasks` and ended with `stopTask` by the session that owns it, takes no
     `messageTask`, and keeps that session from being closed or swept as idle until it has come back.
-  - A session whose `followUp` takes this mode is told in its standing instructions that work for
-    later, even minutes away, is a follow-up or a schedule, never a wait in the runtime's shell, its
-    background commands or its timers. A runtime that loads tools on demand chooses before it has
-    read any tool's description, and a wait inside the runtime is lost when the session ends, is
-    listed nowhere and can be stopped by nobody. The same paragraph says to ask first when the work
-    needs a time and the person gave none, because naming the tool alone made such a request be
-    taken at a time the agent picked.
+  - A conversation's own session, the one admitted above, is told in its standing instructions that
+    work a person asks for at a later time, even minutes away, is a follow-up or a schedule, never a
+    wait in the runtime's shell, its background commands or its timers, and to ask first when the
+    work needs a time and the person gave none. A runtime that loads tools on demand chooses before
+    it has read any tool's description, and naming the tools alone made a request with no time be
+    taken at a time the agent picked. A hook's session, a background session and a coordinator are
+    not told, in or out of assistant mode: a come-back is refused there and nobody is present to
+    ask.
+    - The reason is what a wait inside the runtime does not survive. Its session is held while the
+      wait is live ([background-task-aware-reclaim.md](background-task-aware-reclaim.md) §4), but a
+      daemon restart or the host's lifetime limit ends it, it is no row of `listTasks`, and no
+      person can stop it. That wait stays the way a turn waits on work it has already started, such
+      as a build.
+    - Known gap: the paragraph is the session's, so a turn no person started there (a scheduled run,
+      a come-back) reads it too, and `followUp` still refuses that turn with its own sentence. The
+      tool set is per session and that refusal is per turn.
 - **A reminder.** `followUp` mode `remind` sets one: fixed text the daemon posts at `at`, up to 366 days
   ahead, with no model turn and no confirmation (§5.9). It is a follow-up like the other two: a row of
   the task store, listed by `listTasks` as kind `reminder` with its time and text, ended by

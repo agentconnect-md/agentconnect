@@ -19,6 +19,11 @@ Explicit shutdown, agent
 removal, configuration replacement, and the absolute host-lifetime safeguard
 may still stop the host and its background work.
 
+The lease is for work a turn has already started, such as a build it waits on.
+Work a person asks for at a later time is a follow-up
+([assistant-mode.md](assistant-mode.md) §5.12), which survives what the lease
+does not: a daemon restart and the host-lifetime safeguard.
+
 ## 2. Lifecycle Signal
 
 For Claude sessions, [`claudeSessionMeta()`](../../packages/daemon/src/acp/acp-host.ts)
