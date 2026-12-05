@@ -599,7 +599,7 @@ is the line the console shows about the deployment's own egress.
 
 `push` turns on push notifications to the AgentConnect mobile apps
 ([design](../../docs/designs/mobile-push.md#71-modes)) for a deployment that holds the apps'
-signing credentials. The plain values become Control Plane environment; the APNs `.p8` key and
+signing credentials. The plain values become Control Plane environment variables; the APNs `.p8` key and
 the Firebase service-account JSON are read only by reference from a Secret you create:
 
 ```bash
@@ -618,9 +618,9 @@ does. Quote an Apple ID that is all digits so YAML keeps it a string.
 | `push.mode`                        | `'off'`                    | `'off'` or `direct`; direct needs APNs, FCM, or both        |
 | `push.existingSecret`              | `''`                       | Secret with the keys below; empty: `secrets.existingSecret` |
 | `push.apns.teamId` / `keyId`       | `''`                       | Apple Team ID and APNs Key ID; empty `teamId`: APNs off     |
-| `push.apns.topics`                 | `[]`                       | iOS bundle ids the Control Plane registers                  |
+| `push.apns.topics`                 | `[]`                       | iOS bundle IDs the Control Plane registers                  |
 | `push.apns.privateKeySecretKey`    | `PUSH_APNS_PRIVATE_KEY`    | Key with the `.p8` text                                     |
-| `push.fcm.projectId`               | `''`                       | Firebase project id; empty: FCM off                         |
+| `push.fcm.projectId`               | `''`                       | Firebase project ID; empty: FCM off                         |
 | `push.fcm.appIds`                  | `[]`                       | Android package names the Control Plane registers           |
 | `push.fcm.serviceAccountSecretKey` | `PUSH_FCM_SERVICE_ACCOUNT` | Key with the service-account JSON                           |
 

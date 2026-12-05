@@ -106,7 +106,7 @@ export function nextFire(schedule: string, timezone: string, now: Date, until?: 
     const cron = new Cron(schedule, { timezone, paused: true, ...(until ? { stopAt: scheduleStopAt(until) } : {}) })
     const next = cron.nextRun(now)
     cron.stop()
-    return next ?? (until ? 'the schedule never fires between now and until' : 'the schedule never fires after now')
+    return next ?? (until ? 'the schedule never fires at or before the end time' : 'the schedule never fires after now')
   } catch (err) {
     return `not a valid croner schedule: ${(err as Error).message}`
   }
