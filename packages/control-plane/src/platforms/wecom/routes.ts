@@ -391,7 +391,7 @@ export function weComScanRoutes(deps: HttpDeps, scan: WeComScanClient) {
           tags: [Tag.Integrations],
           summary: 'Claim a scanned WeCom smart bot',
           description:
-            'Check once whether the code was scanned; until then the answer is `waiting`, so poll every few seconds. Once WeCom has created the bot, the Control Plane installs it on the agent in this same request under the given name and answers `completed`. WeCom gives a code’s result only once, so if the install then fails the answer is `WECOM_SCAN_INSTALL_FAILED` with the BotID, and the bot can still be connected by pasting its BotID and Secret. The Secret is never returned.',
+            'Check once whether the code was scanned; until then the answer is `waiting`, so poll every few seconds. Once WeCom has created the bot, the Control Plane installs it on the agent in this same request under the given name and answers `completed`. WeCom gives a code’s result only once, so if the install fails or its outcome is unknown, the answer is `WECOM_SCAN_INSTALL_FAILED` or `WECOM_SCAN_INSTALL_UNKNOWN` with the BotID, and the bot can still be connected by pasting its BotID and Secret. The Secret is never returned.',
           operationId: 'claimWeComScan',
           body: WeComScanClaimBody,
           response: {
@@ -451,7 +451,7 @@ export function weComScanRoutes(deps: HttpDeps, scan: WeComScanClient) {
               statusCode: 502,
               code: 'WECOM_SCAN_INSTALL_UNKNOWN' as const,
               botId: result.botId,
-              message: `The bot was created in WeCom, but whether it was connected is not known. Reload this agent's integrations: if the bot is listed it is connected; otherwise connect it by pasting its BotID (${result.botId}) and Secret from the WeCom admin console.`
+              message: `The bot was created in WeCom, but AgentConnect could not tell whether it was connected. Reload this agent's integrations: if the bot is listed, it is connected. Otherwise, connect it by pasting its BotID (${result.botId}) and Secret from the WeCom admin console.`
             })
           }
           return reply.code(502).send({
