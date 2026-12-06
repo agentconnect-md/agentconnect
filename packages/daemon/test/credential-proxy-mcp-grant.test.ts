@@ -161,10 +161,10 @@ describe('the mcp-grant placeholder', () => {
       action: 'deny',
       status: 403
     })
-    expect(await proxy.decide(get(at(), `Bearer ${placeholder.slice(0, -2)}xx`), info)).toMatchObject({
-      action: 'deny',
-      status: 403
-    })
+    // The tag's first character is swapped, never its last: base64url drops a last character's spare bits, so a changed tail can decode to the same tag.
+    const forged = placeholder.replace(/\.(.)/, (_, first: string) => `.${first === 'A' ? 'B' : 'A'}`)
+    expect(forged).not.toBe(placeholder)
+    expect(await proxy.decide(get(at(), `Bearer ${forged}`), info)).toMatchObject({ action: 'deny', status: 403 })
     expect(await proxy.decide(get(at(), `token ${placeholder}`), info)).toMatchObject({ action: 'deny', status: 400 })
     // Nor is it a code-host token, nor a code-host placeholder the grant.
     expect(
