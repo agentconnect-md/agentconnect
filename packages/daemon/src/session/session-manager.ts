@@ -671,7 +671,11 @@ export class SessionManager {
       ? (rec.originSessionId ?? undefined)
       : (originSessionId ?? webchatTask?.parentSessionId)
     // Names a session's branch by whoever opened it, so a shared thread keeps its owner when someone else replies.
-    const initiatedBy = await sessionInitiatedBy((ids) => this.deps.store.getDisplayNames(ids), rec?.triggeredBy, msg)
+    const initiatedBy = await sessionInitiatedBy(
+      (ids) => this.deps.store.getDisplayNames(ids, rec?.transportScope ?? msg.transportScope),
+      rec?.triggeredBy,
+      msg
+    )
     const workspaceRequest = { sessionKey: key, isolation: workspaceIsolation, initiatedBy }
     // Production hostFor owns the single cold-host preparation gate before spawn.
     // After it resolves, consume that already-prepared cwd through the pure resolver.
@@ -737,10 +741,10 @@ export class SessionManager {
       // A standing rule that needs no memory home; a failed lookup leaves only the common rules.
       memoryGuidance = (await this.deps.memoryGuidanceFor?.(agentId, msg, integrationId, rec).catch(() => '')) ?? ''
     }
-    // The channel's human display name, if the daemon has resolved one (Slack bulk refresh /
-    // ChannelNameResolver, cached in `display_names`). Stored bare for a group/channel,
-    // `@name` for a DM (same value the console labels with), surfaced as-is.
-    const channelName = await (await this.deps.store.getDisplayNames([msg.channel])).get(msg.channel)
+    // The conversation's cached name as the console shows it, bare for a group and `@name` for a DM, which may be kept for this bot alone.
+    const channelName = (
+      await this.deps.store.getDisplayNames([msg.channel], rec?.transportScope ?? msg.transportScope)
+    ).get(msg.channel)
     const secretNames = (agent.runtimeOverrides?.secrets ?? []).map((s) => s.name)
     // Match the spawn merge so an explicit pointer in any layer suppresses file materialization here too.
     const fileSecrets = planConfigFiles({

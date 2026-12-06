@@ -346,7 +346,8 @@ async function threadSummaries(
         ...mentionedUserIds(stat?.latest?.text),
         ...mentionedUserIds(roots.get(id)?.text)
       ]
-    })
+    }),
+    rec.transportScope
   )
   const avatars = rec.transportScope
     ? await store.getProfileAvatars(
@@ -477,7 +478,8 @@ async function readTranscriptPage(
   const projected = ordered.map((row) => ({ row, sender: row.sender }))
   // Cached names for senders and `<@U…>` mentions; an unresolved id stays raw and omits `senderName`.
   const names = await store.getDisplayNames(
-    projected.flatMap(({ row, sender }) => [sender, ...mentionedUserIds(row.text)])
+    projected.flatMap(({ row, sender }) => [sender, ...mentionedUserIds(row.text)]),
+    rec.transportScope
   )
   const avatars = rec.transportScope
     ? await store.getProfileAvatars(
@@ -718,16 +720,18 @@ export async function projectSessionRows(
       )
     enriched.push({ r, rawTitle })
   }
-  // Display names for every channel + triggering sender + `<@U…>` mention in a
-  // title we know one for (daemon-resolved + cached; absent ids just stay raw).
-  const names = await store.getDisplayNames(
-    enriched.flatMap(({ r, rawTitle }) => [
-      r.channel,
-      ...(r.triggeredBy ? [r.triggeredBy] : []),
-      ...mentionedUserIds(rawTitle)
-    ])
-  )
+  // Cached names for each channel, sender and title mention, asked per bot because a name kept for one bot labels only its sessions.
+  const idsByScope = new Map<string, string[]>()
+  for (const { r, rawTitle } of enriched) {
+    const ids = idsByScope.get(r.transportScope ?? '') ?? []
+    ids.push(r.channel, ...(r.triggeredBy ? [r.triggeredBy] : []), ...mentionedUserIds(rawTitle))
+    idsByScope.set(r.transportScope ?? '', ids)
+  }
+  const namesByScope = new Map<string, Map<string, string>>()
+  for (const [transportScope, ids] of idsByScope)
+    namesByScope.set(transportScope, await store.getDisplayNames(ids, transportScope))
   const sessions = enriched.map(({ r, rawTitle }) => {
+    const names = namesByScope.get(r.transportScope ?? '')!
     const usage = parseUsage(r.usage)
     const channelName = names.get(r.channel)
     const triggeredByName = r.triggeredBy ? names.get(r.triggeredBy) : undefined

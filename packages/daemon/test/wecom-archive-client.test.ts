@@ -490,11 +490,15 @@ describe('the WeCom connection with an archive', () => {
     expect(personAsked('alice')).toBe(2)
   })
 
-  it('gives a profile no name, so none is saved under an account id that another organization may also use', async () => {
+  it("gives a profile the archive's name and declares its account ids its organization's own", async () => {
     person('alice', '示例成员')
     const { conn } = connect({ serverUrl: fake.url, token: TOKEN })
-    expect(await conn.getUserProfile('alice')).toEqual({ id: 'alice' })
-    expect(personAsked('alice')).toBe(0)
+    expect(conn.personIdsPerOrganization).toBe(true)
+    expect(await conn.getUserProfile('alice')).toEqual({ id: 'alice', name: '示例成员' })
+    expect(await conn.getUserProfile('alice')).toEqual({ id: 'alice', name: '示例成员' })
+    expect(personAsked('alice')).toBe(1)
+    expect(await conn.getUserProfile('nobody')).toEqual({ id: 'nobody' })
+    expect(await connect().conn.getUserProfile('alice')).toEqual({ id: 'alice' })
   })
 
   it('drops the names worked out before an archive arrives, so the next ask reads the new one', async () => {

@@ -3353,6 +3353,11 @@ export class LocalStore {
       CREATE TABLE IF NOT EXISTS display_names (
         id TEXT PRIMARY KEY, name TEXT NOT NULL, updatedAt INTEGER
       );
+      -- A name keyed on an id that is unique only inside one organization (a person's account), kept per physical bot.
+      CREATE TABLE IF NOT EXISTS scoped_display_names (
+        transportScope TEXT NOT NULL, id TEXT NOT NULL, name TEXT NOT NULL, updatedAt INTEGER,
+        PRIMARY KEY (transportScope, id)
+      );
       -- Platform id → public provider-hosted profile image. Kept separate from
       -- display_names because a provider may expose an avatar without a name.
       CREATE TABLE IF NOT EXISTS profile_avatars (
@@ -4255,15 +4260,16 @@ export class LocalStore {
   ): Promise<{ id: string; name?: string }[]> {
     return (await this.db
       .prepare(
-        `SELECT s.channel AS id, d.name AS name
+        `SELECT s.channel AS id, COALESCE(p.name, d.name) AS name
          FROM (SELECT channel, MAX(updatedAt) AS updatedAt FROM sessions
                WHERE agentId = ? AND platform = ? AND transportScope = ?
                  AND channel IS NOT NULL AND channel <> ''
                GROUP BY channel) s
          LEFT JOIN display_names d ON d.id = s.channel
+         LEFT JOIN scoped_display_names p ON p.transportScope = ? AND p.id = s.channel
          ORDER BY s.updatedAt DESC`
       )
-      .all(agentId, platform, transportScope)) as { id: string; name?: string }[]
+      .all(agentId, platform, transportScope, transportScope)) as { id: string; name?: string }[]
   }
 
   /** Distinct users this agent has been triggered by through one physical bot,
@@ -4276,15 +4282,16 @@ export class LocalStore {
   ): Promise<{ id: string; name?: string }[]> {
     return (await this.db
       .prepare(
-        `SELECT s.triggeredBy AS id, d.name AS name
+        `SELECT s.triggeredBy AS id, COALESCE(p.name, d.name) AS name
          FROM (SELECT triggeredBy, MAX(updatedAt) AS updatedAt FROM sessions
                WHERE agentId = ? AND platform = ? AND transportScope = ?
                  AND triggeredBy IS NOT NULL AND triggeredBy <> ''
                GROUP BY triggeredBy) s
          LEFT JOIN display_names d ON d.id = s.triggeredBy
+         LEFT JOIN scoped_display_names p ON p.transportScope = ? AND p.id = s.triggeredBy
          ORDER BY s.updatedAt DESC`
       )
-      .all(agentId, platform, transportScope)) as { id: string; name?: string }[]
+      .all(agentId, platform, transportScope, transportScope)) as { id: string; name?: string }[]
   }
 
   /** The distinct people who started one agent's sessions in a conversation through one physical bot, most recent first. */
@@ -9246,9 +9253,17 @@ export class LocalStore {
     return await this.threadAgentsByState(channel, thread, transportScope, 'closed')
   }
 
-  /** Cache a platform id's human display name (channel or user; Slack ids don't
-   *  collide across the two). Latest-wins — renames overwrite. */
-  async setDisplayName(id: string, name: string, updatedAt: number): Promise<void> {
+  /** Cache a platform id's display name, latest-wins; with a transport scope it is kept for that bot only and read only by a reader passing the same scope. */
+  async setDisplayName(id: string, name: string, updatedAt: number, transportScope?: string): Promise<void> {
+    if (transportScope) {
+      await this.db
+        .prepare(
+          `INSERT INTO scoped_display_names (transportScope, id, name, updatedAt) VALUES (?, ?, ?, ?)
+           ON CONFLICT(transportScope, id) DO UPDATE SET name=excluded.name, updatedAt=excluded.updatedAt`
+        )
+        .run(transportScope, id, name, updatedAt)
+      return
+    }
     await this.db
       .prepare(
         `INSERT INTO display_names (id, name, updatedAt) VALUES (?, ?, ?)
@@ -9257,16 +9272,21 @@ export class LocalStore {
       .run(id, name, updatedAt)
   }
 
-  /** Display names for a set of platform ids — only the ids that have one.
-   *  One batched `IN (…)` query, not a round-trip per id. */
-  async getDisplayNames(ids: string[]): Promise<Map<string, string>> {
+  /** Display names for a set of platform ids, only the ids that have one; a transport scope adds that bot's own names over the shared ones. */
+  async getDisplayNames(ids: string[], transportScope?: string | null): Promise<Map<string, string>> {
     const out = new Map<string, string>()
     const unique = [...new Set(ids)]
     if (unique.length === 0) return out
+    const marks = unique.map(() => '?').join(',')
     const rows = (await this.db
-      .prepare(`SELECT id, name FROM display_names WHERE id IN (${unique.map(() => '?').join(',')})`)
+      .prepare(`SELECT id, name FROM display_names WHERE id IN (${marks})`)
       .all(...unique)) as unknown as { id: string; name: string }[]
     for (const r of rows) if (r.name) out.set(r.id, r.name)
+    if (!transportScope) return out
+    const scoped = (await this.db
+      .prepare(`SELECT id, name FROM scoped_display_names WHERE transportScope = ? AND id IN (${marks})`)
+      .all(transportScope, ...unique)) as unknown as { id: string; name: string }[]
+    for (const r of scoped) if (r.name) out.set(r.id, r.name)
     return out
   }
 

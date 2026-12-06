@@ -1684,11 +1684,11 @@ export class ConnectionReconciler {
     }
   }
 
-  /** Names the conversations and people of stored sessions through each one's own bot, since a per-message lookup waits for new traffic; the resolver's TTL makes every reconcile's call cheap, except for a connection in `renamed`, whose conversations are asked afresh. */
+  /** Names the conversations and people of stored sessions through each one's own bot, since a per-message lookup waits for new traffic; the resolver's TTL makes every reconcile's call cheap, except for a connection in `renamed`, whose conversations and people are asked afresh. */
   async backfillChannelNames(renamed?: ReadonlySet<unknown>): Promise<void> {
     const resolver = this.host.channelNameResolver()
     if (!resolver) return
-    const forgotten = new Set<string>()
+    const forgotten = new Map<unknown, Set<string>>()
     for (const row of await this.host.store().listSessions()) {
       // Only chat platforms without a bulk membership snapshot need per-session
       // channel resolution; Slack's analog is refreshChannels' bulk snapshot.
@@ -1703,9 +1703,14 @@ export class ConnectionReconciler {
       // a map by platform (§7.5 read side).
       const conn = this.host.connForIntegration(integrationId)
       if (!conn) continue
-      if (renamed?.has(conn) && !forgotten.has(row.channel)) {
-        forgotten.add(row.channel)
-        resolver.forget(row.channel)
+      if (renamed?.has(conn)) {
+        const asked = forgotten.get(conn) ?? new Set<string>()
+        forgotten.set(conn, asked)
+        for (const id of [row.channel, row.triggeredBy]) {
+          if (!id || asked.has(id)) continue
+          asked.add(id)
+          resolver.forget(conn, id)
+        }
       }
       if (row.triggeredBy) {
         resolver.noteMessage(conn, {

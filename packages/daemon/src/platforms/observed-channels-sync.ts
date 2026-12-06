@@ -73,17 +73,18 @@ export class ObservedChannelsSync {
           // Subtracted AFTER the compatibility collapse: a legacy Discord observation
           // may still be a thread id, while the tombstone names its enclosing channel.
           const retracted = await store.retractedConversations(integ.id)
+          const transportScope = this.host.transportScopeForIntegration(integ)
           const observed = (
-            await this.collapseObserved(
-              await store.observedChannels(agent.id, platform, this.host.transportScopeForIntegration(integ)),
-              platform
-            )
+            await this.collapseObserved(await store.observedChannels(agent.id, platform, transportScope), platform)
           ).filter((c) => !retracted.has(c.id))
           const prior = (snapshots.get(integ.id)?.channels ?? []).filter((c) => !retracted.has(c.id))
           if (observed.length === 0 && prior.length === 0) continue
           const priorById = new Map(prior.map((c) => [c.id, c]))
           const observedIds = new Set(observed.map((c) => c.id))
-          const names = await store.getDisplayNames([...new Set([...observedIds, ...prior.map((c) => c.id)])])
+          const names = await store.getDisplayNames(
+            [...new Set([...observedIds, ...prior.map((c) => c.id)])],
+            transportScope
+          )
           // The sessions table cannot distinguish DMs from groups, so the kind comes
           // from the channel lookup's own verdict (`channel_scopes.isIm`), falling back
           // to the kind explicit gated-conversation discovery established. Without it a

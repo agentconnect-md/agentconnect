@@ -205,7 +205,7 @@ describe('ChannelNameResolver', () => {
     r.noteChannel(settled, 'G1')
     await flush()
     expect(settled.getChannelInfo).toHaveBeenCalledTimes(1)
-    r.forget('G1')
+    r.forget(settled, 'G1')
     r.noteChannel(settled, 'G1')
     await flush()
     expect(settled.getChannelInfo).toHaveBeenCalledTimes(2)
@@ -270,7 +270,7 @@ describe('ChannelNameResolver', () => {
     r.noteMessage(src, { channel: 'C1', sender: { id: 'U9', isBot: false, name: '@dana' } })
     r.noteMessage(src, { channel: 'C1', sender: { id: 'U9', isBot: false, name: '@dana' } })
     await flush()
-    expect(save.mock.calls.filter(([id]) => id === 'U9')).toEqual([['U9', '@dana']])
+    expect(save.mock.calls.filter(([id]) => id === 'U9')).toEqual([['U9', '@dana', undefined]])
     expect(src.getUserProfile).not.toHaveBeenCalled()
   })
 
@@ -282,5 +282,63 @@ describe('ChannelNameResolver', () => {
     await flush()
     expect(src.getUserProfile).not.toHaveBeenCalled()
     expect(saved.has('B1')).toBe(false)
+  })
+
+  describe("a source whose person ids are its organization's own", () => {
+    const orgSource = (name: string): ChannelInfoSource & { getUserProfile: ReturnType<typeof vi.fn> } => ({
+      personIdsPerOrganization: true,
+      getChannelInfo: vi.fn(async (id: string) =>
+        id.startsWith('dm:') ? { id, isIm: true } : { id, name: 'Release team' }
+      ),
+      getUserProfile: vi.fn(async (id: string) => ({ id, name }))
+    })
+
+    it("keeps each bot's people and direct chats under its own scope, asked once per bot", async () => {
+      const saved: [string, string, string | undefined][] = []
+      const one = orgSource('Org one person')
+      const two = orgSource('Org two person')
+      const scopes = new Map<ChannelInfoSource, string>([
+        [one, 'wecom:scope-one'],
+        [two, 'wecom:scope-two']
+      ])
+      const r = new ChannelNameResolver((id, name, scope) => void saved.push([id, name, scope]), {
+        transportScope: (src) => scopes.get(src)
+      })
+      for (const src of [one, two]) {
+        r.noteMessage(src, { channel: 'dm:admin', sender: { id: 'admin', isBot: false } })
+        r.noteMessage(src, { channel: 'chat-shared', sender: { id: 'admin', isBot: false } })
+      }
+      await flush()
+      expect(saved).toEqual(
+        expect.arrayContaining([
+          ['admin', 'Org one person', 'wecom:scope-one'],
+          ['dm:admin', '@Org one person', 'wecom:scope-one'],
+          ['admin', 'Org two person', 'wecom:scope-two'],
+          ['dm:admin', '@Org two person', 'wecom:scope-two'],
+          ['chat-shared', 'Release team', undefined]
+        ])
+      )
+      expect(saved.filter(([id]) => id === 'admin')).toHaveLength(2)
+      expect(one.getChannelInfo).toHaveBeenCalledTimes(2)
+      expect(two.getChannelInfo).toHaveBeenCalledTimes(2)
+      // Forgetting for one bot releases only that bot's attempt.
+      r.forget(one, 'chat-shared')
+      r.noteChannel(one, 'chat-shared')
+      r.noteChannel(two, 'chat-shared')
+      await flush()
+      expect(one.getChannelInfo).toHaveBeenCalledTimes(3)
+      expect(two.getChannelInfo).toHaveBeenCalledTimes(2)
+    })
+
+    it('learns nothing through a bot whose scope cannot be told', async () => {
+      const save = vi.fn()
+      const src = orgSource('Org one person')
+      const r = new ChannelNameResolver(save, { transportScope: () => undefined })
+      r.noteMessage(src, { channel: 'dm:admin', sender: { id: 'admin', isBot: false, name: 'Admin' } })
+      await flush()
+      expect(save).not.toHaveBeenCalled()
+      expect(src.getUserProfile).not.toHaveBeenCalled()
+      expect(await r.timeZoneOf(src, 'admin')).toBeUndefined()
+    })
   })
 })

@@ -1639,6 +1639,49 @@ describe('LocalStore session/transcript read-back (session/list, session/history
     await s.close()
   })
 
+  it("display names kept for one bot are read only with that bot's scope, over the shared ones", async () => {
+    const s = await store()
+    await s.setDisplayName('chat-shared', 'Release team', 1)
+    await s.setDisplayName('admin', 'Org one person', 1, 'wecom:scope-one')
+    await s.setDisplayName('admin', 'Org two person', 1, 'wecom:scope-two')
+    await s.setDisplayName('dm:admin', '@Org one person', 1, 'wecom:scope-one')
+    await s.setDisplayName('admin', 'Org one renamed', 2, 'wecom:scope-one')
+    const ids = ['admin', 'dm:admin', 'chat-shared']
+    expect([...(await s.getDisplayNames(ids))]).toEqual([['chat-shared', 'Release team']])
+    expect(Object.fromEntries(await s.getDisplayNames(ids, 'wecom:scope-one'))).toEqual({
+      admin: 'Org one renamed',
+      'dm:admin': '@Org one person',
+      'chat-shared': 'Release team'
+    })
+    expect(Object.fromEntries(await s.getDisplayNames(ids, 'wecom:scope-two'))).toEqual({
+      admin: 'Org two person',
+      'chat-shared': 'Release team'
+    })
+    // The observed-conversation joins read the same way, for the bot they already name.
+    for (const transportScope of ['wecom:scope-one', 'wecom:scope-two'])
+      await s.upsertSession({
+        key: `k-${transportScope}`,
+        agentId: 'agent',
+        platform: 'wecom',
+        channel: 'dm:admin',
+        thread: 't',
+        transportScope,
+        triggeredBy: 'admin',
+        acpSessionId: null,
+        state: 'idle',
+        lastDeliveredTs: null,
+        updatedAt: 1
+      })
+    expect(await s.observedUsers('agent', 'wecom', 'wecom:scope-two')).toEqual([
+      { id: 'admin', name: 'Org two person' }
+    ])
+    expect(await s.observedChannels('agent', 'wecom', 'wecom:scope-one')).toEqual([
+      { id: 'dm:admin', name: '@Org one person' }
+    ])
+    expect(await s.observedChannels('agent', 'wecom', 'wecom:scope-two')).toEqual([{ id: 'dm:admin', name: null }])
+    await s.close()
+  })
+
   it('profile avatars: latest-wins upsert, batch lookup returns only known ids', async () => {
     const s = await store()
     await s.setProfileAvatar('slack:one', 'bad', 'not-a-url', 1)

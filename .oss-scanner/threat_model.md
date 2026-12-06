@@ -167,12 +167,18 @@ whatever authorized its trigger, and is meant to run in `microsandbox` or a pool
     tool argument or a schedule target cannot read out the name or people of a group the bot is not
     in. The name is a conversation name, outside the owner rule: whoever sees the bot's
     conversations sees it, with up to three members' names or account ids for a group that has
-    none. The name alone is kept, never the member list. A member's name is asked for
-    (`GET /v1/users/{id}`) only to build such a label, and is saved only inside that group's name,
-    under the group's id, which WeCom mints. Nothing is saved under an account id: an organization
-    chooses its own, two can use the same one, and the name cache keys on the bare id in a store
-    that can serve several organizations. So a profile read returns no name, and no tool turns an
-    account id into a name.
+    none. The name alone is kept, never the member list. A member's name (`GET /v1/users/{id}`)
+    answers such a label and a profile read, so the agent's profile tool turns an account id into
+    the name the bot's own organization wrote for that member, as a Slack profile read does for a
+    workspace member. An organization chooses its own account ids and two can use the same one in
+    a store that serves several organizations, so the WeCom connection declares its person ids
+    per organization and the daemon keeps a person's name and a direct chat's `@name` under the
+    bot's transport scope (`scoped_display_names`), with its lookup keys and retry times scoped the
+    same way. Only a reader that passes that scope (a session's sender, transcript, title and
+    initiator, and the bot's channel directory) reads it; every other reader reads the shared names
+    alone and shows the account id. A shared id therefore never shows one organization's member
+    under another's name, and one bot's lookup neither holds back nor releases another's. A group's
+    name stays under the group's id, which WeCom mints.
 14. **WeCom's scan-to-create service** (`control-plane/src/platforms/wecom/{scan,routes}.ts`,
     `wecom-integration.md` §3 to §5). The CP asks WeCom for a code and later reads its result,
     which carries a new smart bot's BotID and Secret exactly once. Whoever reads it first holds the
