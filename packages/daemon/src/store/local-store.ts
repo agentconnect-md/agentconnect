@@ -2285,7 +2285,7 @@ const SCHEMA_MIGRATIONS: ((db: StoreTx, store: { shared: boolean; postgres: bool
     await db.query(
       `DELETE FROM display_names WHERE id IN (
         SELECT sender FROM transcript WHERE kind = 'text' AND channel IN (
-          SELECT channel || ? || transportScope FROM sessions WHERE platform = 'dingtalk' AND transportScope IS NOT NULL
+          SELECT CONCAT(channel, ?, transportScope) FROM sessions WHERE platform = 'dingtalk' AND transportScope IS NOT NULL
           UNION SELECT channel FROM sessions WHERE platform = 'dingtalk'))`,
       [TRANSCRIPT_SCOPE_SEPARATOR]
     )
