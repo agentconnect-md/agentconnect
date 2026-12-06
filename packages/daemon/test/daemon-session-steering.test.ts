@@ -137,6 +137,108 @@ describe('mid-turn session steering', () => {
     await daemon.stop()
   })
 
+  describe('while the live turn is headless', () => {
+    // A postless agent call into a thread where the agent also talks to people: nothing it writes is posted.
+    const call = () =>
+      msg('100.1', 'the field is called tags', {
+        source: 'agent',
+        sender: { id: 'bot-b', isBot: true },
+        headless: true
+      })
+    const question = () => msg('100.2', 'did you get the field name?')
+    const asked = (prompt: string) => prompt.includes('did you get the field name?')
+
+    it.each([
+      ['can steer', true],
+      ['cannot steer', false]
+    ])('runs a visible message as its own turn when the runtime %s', async (_runtime, supported) => {
+      const h = steeringHost({ supported })
+      const daemon = await boot(h.host)
+      const p1 = (daemon as any).dispatch('bot-a', call(), 'int-a')
+      await vi.waitFor(() => expect(h.host.prompt).toHaveBeenCalledOnce(), WAIT)
+
+      const p2 = (daemon as any).dispatch('bot-a', question(), 'int-a')
+      await vi.waitFor(() => expect((daemon as any).serialQueue.get(keyFor(call()))).toHaveLength(1), WAIT)
+      await settleAll(h, [p1, p2])
+
+      if (supported) expect(h.host.steer).not.toHaveBeenCalled()
+      expect(h.prompts.map(asked)).toEqual([false, true])
+      expect(h.prompts[1]).not.toContain('the conversation changed while you were working')
+      await daemon.stop()
+    })
+
+    it('still runs the visible message when the headless turn read its row first', async () => {
+      const h = steeringHost({ supported: false })
+      const daemon = await boot(h.host)
+      const p1 = (daemon as any).dispatch('bot-a', call(), 'int-a')
+      await vi.waitFor(() => expect(h.host.prompt).toHaveBeenCalledOnce(), WAIT)
+
+      // Platform ingress records the row before its activation reaches the gate.
+      await (daemon as any).admitInbound(question(), 'bot-a')
+      h.releaseOne()
+      await vi.waitFor(() => expect(h.prompts).toHaveLength(2), WAIT)
+      expect(asked(h.prompts[1]!)).toBe(true)
+
+      const p2 = (daemon as any).dispatch('bot-a', question(), 'int-a')
+      await settleAll(h, [p1, p2])
+      expect(h.prompts).toHaveLength(3)
+      expect(asked(h.prompts[2]!)).toBe(true)
+      await daemon.stop()
+    })
+
+    it('still runs the visible message when it arrived while the headless turn was starting', async () => {
+      const h = steeringHost({ supported: false })
+      let opened!: () => void
+      h.host.newSession.mockImplementationOnce(async () => {
+        await new Promise<void>((r) => (opened = r))
+        return 'acp-1'
+      })
+      const daemon = await boot(h.host)
+      const p1 = (daemon as any).dispatch('bot-a', call(), 'int-a')
+      await vi.waitFor(() => expect(h.host.newSession).toHaveBeenCalledOnce(), WAIT)
+
+      const p2 = (daemon as any).dispatch('bot-a', question(), 'int-a')
+      await vi.waitFor(() => expect((daemon as any).serialQueue.get(keyFor(call()))).toHaveLength(1), WAIT)
+      opened()
+      await settleAll(h, [p1, p2])
+      expect(h.prompts).toHaveLength(2)
+      expect(asked(h.prompts[1]!)).toBe(true)
+      await daemon.stop()
+    })
+
+    it.each([
+      ['a webhook session', { platform: 'hook' as const, channel: 'H1' }],
+      ['a call with no conversation', { channel: 'a2a:bot-b' }]
+    ])('still steers a console message into %s, which has nowhere to post', async (_session, place) => {
+      const h = steeringHost()
+      const daemon = await boot(h.host)
+      const p1 = (daemon as any).dispatch('bot-a', { ...call(), ...place }, undefined)
+      await vi.waitFor(() => expect(h.host.prompt).toHaveBeenCalledOnce(), WAIT)
+      const p2 = (daemon as any).dispatch('bot-a', { ...question(), ...place }, undefined)
+      await vi.waitFor(() => expect(h.host.steer).toHaveBeenCalledOnce(), WAIT)
+      await settleAll(h, [p1, p2])
+      expect(h.prompts).toHaveLength(1)
+      await daemon.stop()
+    })
+
+    it('still folds in a message that is headless too', async () => {
+      const h = steeringHost({ supported: false })
+      const daemon = await boot(h.host)
+      const p1 = (daemon as any).dispatch('bot-a', call(), 'int-a')
+      await vi.waitFor(() => expect(h.host.prompt).toHaveBeenCalledOnce(), WAIT)
+      const p2 = (daemon as any).dispatch(
+        'bot-a',
+        { ...call(), ...msg('100.2', 'one more thing'), headless: true },
+        'int-a'
+      )
+      await vi.waitFor(() => expect((daemon as any).serialQueue.get(keyFor(call()))).toHaveLength(1), WAIT)
+      await settleAll(h, [p1, p2])
+      expect(h.prompts).toHaveLength(2)
+      expect(h.prompts[1]).toContain('the conversation changed while you were working')
+      await daemon.stop()
+    })
+  })
+
   it('falls back to the queue when the runtime declines, the call fails, or the runtime cannot steer', async () => {
     for (const variant of ['declined', 'threw', 'unsupported'] as const) {
       const h =

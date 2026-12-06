@@ -356,6 +356,17 @@ fences skip a held row, and the entry stays queued until it runs with its link. 
 steer-only console send is refused `busy` instead, and the browser re-sends it once the
 turn ends.
 
+**A headless turn never settles a message that is answered in the conversation.** Nothing a
+headless turn writes is posted, so a postless agent call running in a thread's session must
+not take a person's message, or another agent's post, along with it. Such an arrival is not
+steered in, its transcript `ts` is held for its own turn as an upload's is, and it stays
+queued. When the headless prompt already carried the row, because it was still starting or
+ingress recorded the row first, the activation still runs and its trigger is delivered again.
+Only the start and final refresh record what a headless prompt carried, so with
+`features.turnFinalContextRefresh` off, a row the headless turn's catch-up read is skipped as
+already delivered; such an arrival is still never steered in. Headless arrivals fold into a headless turn as before, and so does a console message to a
+session with no chat conversation, such as a webhook's.
+
 ## 6. Proposed Interfaces and State
 
 The names below are illustrative; the separation of responsibilities is normative.

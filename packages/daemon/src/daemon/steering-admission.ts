@@ -1,4 +1,5 @@
 import type { ContentBlock } from '@agentclientprotocol/sdk/unstable'
+import { isMintedChannel, originKindOf } from '@agentconnect.md/protocol'
 import { sessionThreadOf, type NormalizedMessage } from '../messages/normalized.js'
 import { isCoordinatorCoordinate } from '../session/append-coordinate.js'
 import { isSubsessionCoordinate } from '../session/subsession-coordinate.js'
@@ -29,6 +30,19 @@ export function steerEligibleEntry(entry: SteerCandidate): boolean {
     !isCoordinatorCoordinate(sessionThreadOf(entry.msg)) &&
     // A message on a task's page runs as its own turn, so its answer reaches the page rather than the parent's report (auto-session-mode.md §10).
     !isSubsessionCoordinate(sessionThreadOf(entry.msg))
+  )
+}
+
+/** A headless turn posts nothing, so a message answered in a chat conversation never joins one. */
+export function answerWouldBeHidden(
+  live: Pick<NormalizedMessage, 'headless'> | undefined,
+  arrival: Pick<NormalizedMessage, 'headless' | 'platform' | 'channel'>
+): boolean {
+  return (
+    live?.headless === true &&
+    arrival.headless !== true &&
+    originKindOf(arrival.platform) === 'chat' &&
+    !isMintedChannel(arrival.channel)
   )
 }
 

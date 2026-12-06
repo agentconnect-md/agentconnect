@@ -3057,6 +3057,39 @@ describe('SessionManager — collaboration preamble', () => {
     await (await store).close()
   })
 
+  it.each([
+    ['a headless direct call', { headless: true }, true],
+    ['an ordinary direct call', {}, false],
+    ['a task, whose round is reported for it', { headless: true, sessionThread: subsessionCoordinate('d-1') }, false],
+    [
+      "an agent's own join introduction, which has no caller",
+      { headless: true, source: 'cron' as const, sender: { id: 'intro:bot-a', isBot: false } },
+      false
+    ]
+  ])('says whether people can read the turn: %s', async (_label, over, hidden) => {
+    const store = await newStore()
+    const host = { newSession: vi.fn(async () => 'acp-1'), usesMetaSystemPrompt: () => true } as any
+    const sm = new SessionManager({ store, hostFor: async () => host, agentById: () => agent, memory })
+    const { blocks } = await sm.handle(
+      'bot-a',
+      {
+        ...msg({ ts: '100.1', source: 'agent', sender: { id: 'bot-b', isBot: true }, text: 'From bot-b: hello' }),
+        ...over
+      },
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      { directAgentCall: true }
+    )
+
+    const prompt = blocks.map((block: any) => block.text ?? '').join('\n')
+    expect(prompt).toContain('trusted direct agent call addressed to you')
+    expect(prompt.includes('Nothing you write in this turn is posted')).toBe(hidden)
+    await (await store).close()
+  })
+
   it('does not mark a synthetic agent-source wake as a direct agent call', async () => {
     const store = await newStore()
     const host = { newSession: vi.fn(async () => 'acp-1'), usesMetaSystemPrompt: () => true } as any
