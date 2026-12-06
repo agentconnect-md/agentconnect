@@ -31,7 +31,8 @@ ignoredOptionalDependencies:
 overrides:
   '@prisma/config@7>deepmerge-ts': 8.0.2
   'prisma@7>mysql2': 3.24.4
-  # Security floors for transitive copies still inside their parents' ranges; remove once no lockfile entry is older.
+  # Security floors for transitive copies (promptfoo's @opencode-ai/sdk pins cross-spawn 7.0.6 exactly); remove each once its parents' ranges start at or above it.
+  'body-parser@>=2 <2.4.0': ^2.4.0
   'cross-spawn@>=7 <7.1.1': ^7.1.1
   'minimatch@>=11 <11.0.10': ^11.0.10
   'node-forge@<1.4.4': ^1.4.4
