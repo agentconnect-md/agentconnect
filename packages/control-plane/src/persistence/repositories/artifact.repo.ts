@@ -266,6 +266,8 @@ export function artifactFilterWhere(filter: ArtifactListFilter): Prisma.Artifact
   else if (filter.notes) {
     where.push({
       notesAgentId: { not: null },
+      // Notes with no ready revision do not open, so they are not listed.
+      latestRevision: { gt: 0 },
       ...(filter.notes.kind ? { notesKind: filter.notes.kind } : {}),
       ...(filter.notes.week ? { notesWeek: filter.notes.week } : {})
     })

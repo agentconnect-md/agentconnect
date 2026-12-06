@@ -31,6 +31,13 @@ const VIEWER_FORMATS: ReadonlyArray<[ArtifactKind, string, RegExp]> = [
 // The types a publisher gives a file it does not know, where the name decides.
 const GENERIC_TYPES = new Set(['', 'application/octet-stream', 'application/zip'])
 
+/** Whether a file opens as a Markdown document: by its type, else by its name unless the type says HTML. */
+export function isMarkdown(mediaType: string, path: string): boolean {
+  const type = (mediaType.toLowerCase().split(';')[0] ?? '').trim()
+  if (type === 'text/html' || type === 'application/xhtml+xml') return false
+  return type === 'text/markdown' || type === 'text/x-markdown' || MARKDOWN_RE.test(path)
+}
+
 /** HTML is a page, Markdown and DOCX a document, PPTX slides, a workbook or delimited file a spreadsheet, then image, PDF, text or code, and the rest. */
 export function artifactKind(mediaType: string, path: string): ArtifactKind {
   const type = (mediaType.toLowerCase().split(';')[0] ?? '').trim()

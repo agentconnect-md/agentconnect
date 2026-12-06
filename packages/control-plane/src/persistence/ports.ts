@@ -2346,7 +2346,7 @@ export interface EventSessionInput {
    *  already resolved). Absent ⇒ the row is classified `org` with no owner —
    *  the pre-visibility behavior, kept for internal callers and fixtures. */
   classification?: SessionClassification
-  /** A notes run's validated source conversation (notes.md §5); recorded first-wins. */
+  /** A notes run's validated source conversation (notes.md §5); recorded when the row is first inserted, never after. */
   notesSource?: NotesSource
   at: Date
 }

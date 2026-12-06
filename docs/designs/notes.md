@@ -134,13 +134,15 @@ A run's session holds what the run read, so it is seen by organization owners on
 schedule's run with no audience is ([session-visibility.md](session-visibility.md) §4.6).
 The daemon marks it by sending `notesSource` (integration id, conversation id, kind, week)
 on `event/session`; the Control Plane classifies it as a `schedule` row naming no schedule,
-and records the source only when the integration is the reporting agent's own. Schedule
+and records the source only when the integration is the reporting agent's own, and only
+on the session's first report: a session first reported as an ordinary one already has its
+audience and never becomes a notes run. Schedule
 runs are not filtered out of session lists today, so neither is a notes run: owners see it
 there as they see any schedule's run.
 
 ## 5. The artifact
 
-Notes use the artifact store with three additions.
+Notes use the artifact store with four additions.
 
 - **A notes run is its own kind of publisher.** An artifact it creates has no owner and is
   managed by organization owners, who are also its whole audience
@@ -152,11 +154,14 @@ Notes use the artifact store with three additions.
 - **Only that conversation's notes run may add a revision,** and it may always do so: the
   same agent, the same source, the same week. A person edits notes by sharing or forking
   them as any artifact, never in place.
+- **A notes revision is one Markdown file.** The Control Plane refuses anything else, so a
+  run that was steered cannot publish a page in the notes' place.
 
 A notes run reaches only its own notes; one agent, integration, conversation and week have
 at most one. A run that publishes without naming the artifact while its notes exist adds a
 replacing revision to them, so a daemon that lost the id still keeps one document per week.
-Notes stay out of the Artifacts list and are listed by `GET /notes` (§7.2).
+Notes stay out of the Artifacts list and are listed by `GET /notes` (§7.2), once their
+first revision is ready.
 
 Everything else is unchanged: revisions, the viewer, deletion and share links. Someone the
 notes are shared with sees the notes and not the source conversation.

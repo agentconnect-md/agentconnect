@@ -1174,8 +1174,7 @@ export class PgSessionRepo implements SessionRepo {
           ELSE "session_meta"."stayedHomeReason"
         END,
         "endedAt" = COALESCE(EXCLUDED."endedAt", "session_meta"."endedAt"),
-        -- A notes run is one from its first report, so the first source recorded stays.
-        "notesSource" = COALESCE("session_meta"."notesSource", EXCLUDED."notesSource"),
+        -- "notesSource" is set on insert only: a session is a notes run from its first report or never.
         "updatedAt" = CURRENT_TIMESTAMP
       WHERE "session_meta"."agentId" = EXCLUDED."agentId"
       -- xmax is 0 only on a tuple this statement inserted; the ON CONFLICT update stamps it.
