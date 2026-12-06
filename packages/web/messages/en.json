@@ -8033,7 +8033,7 @@
       "brand": "WeCom",
       "scan": {
         "title": "Create a smart bot with the WeCom app",
-        "body": "Scan the code with the WeCom app to create a smart bot. AgentConnect receives its BotID and Secret and connects it to this agent; nothing to copy.",
+        "body": "Scan the code with the WeCom app to create a smart bot. AgentConnect receives its BotID and Secret and connects it to this agent, with nothing to copy.",
         "name": "Bot name",
         "namePlaceholder": "Name shown in AgentConnect",
         "scan": "Scan with the WeCom app",
