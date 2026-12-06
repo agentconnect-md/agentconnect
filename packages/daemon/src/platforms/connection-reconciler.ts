@@ -81,7 +81,6 @@ import {
 import type { MattermostActionCallbackConfig } from './mattermost/action-button.js'
 import type { ChatCardClick, InteractionActor, PlatformChannelRef } from './contract.js'
 import { weComDmChannel } from '@agentconnect.md/message'
-import { WECOM_PLATFORM } from '@agentconnect.md/protocol'
 import { consolidateEmail, EmailConnection } from './email/connection.js'
 import type { EmailMembers } from './email/members.js'
 import { transcriptChannelKey } from '../store/local-store.js'
