@@ -11,7 +11,7 @@ import {
 } from 'node:fs'
 import { createServer as createHttpServer } from 'node:http'
 import { createServer as createHttpsServer, type Server as HttpsServer } from 'node:https'
-import { connect as netConnect, type AddressInfo, type LookupFunction } from 'node:net'
+import { connect as netConnect, createServer as createNetServer, type AddressInfo, type LookupFunction } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { Duplex } from 'node:stream'
@@ -352,12 +352,56 @@ describe('a host session with the credential proxy on', () => {
     expect(readFileSync(join(dir, 'hosts.yml'), 'utf8')).toContain(`oauth_token: "${placeholder}"`)
     if (!hasCommand('gh')) return
     const scrubbed = Object.fromEntries(Object.entries(child).filter(([name]) => !/TOKEN/i.test(name)))
-    // Never a blocking call: the child's proxy is served by this process, and a blocking call stops it from answering.
-    const { stdout } = await run('gh', ['auth', 'token', '--hostname', 'github.com'], {
-      env: { ...scrubbed, GH_PROMPT_DISABLED: '1' }
+    // TEMPORARY PROBE, not for merge: times gh variants and prints them for the CI log.
+    const base: NodeJS.ProcessEnv = { ...scrubbed, GH_PROMPT_DISABLED: '1' }
+    const timed = async (label: string, args: string[], env: NodeJS.ProcessEnv) => {
+      const started = performance.now()
+      let outcome = 'ok'
+      let out = { stdout: '', stderr: '' }
+      try {
+        out = await run('gh', args, { env, timeout: 20_000 })
+      } catch (error) {
+        const failure = error as { code?: unknown; signal?: unknown; stdout?: unknown; stderr?: unknown }
+        outcome = `failed code=${String(failure.code)} signal=${String(failure.signal)}`
+        out = { stdout: String(failure.stdout ?? ''), stderr: String(failure.stderr ?? '') }
+      }
+      console.log(`[gh-probe] ${label}: ${Math.round(performance.now() - started)} ms, ${outcome}`)
+      return out
+    }
+    const token = ['auth', 'token', '--hostname', 'github.com']
+    const names = Object.keys(base).filter((name) =>
+      /^(GH_|GITHUB_|CI$|SSL_|NODE_|XDG_|APPDATA|LOCALAPPDATA|HOME$|USERPROFILE)|PROXY/i.test(name)
+    )
+    console.log(`[gh-probe] platform ${process.platform}, env names: ${names.sort().join(' ')}`)
+    const version = await timed('1 gh --version (first gh call of this test)', ['--version'], base)
+    console.log(`[gh-probe] ${version.stdout.split('\n')[0]}`)
+    await timed('2 gh --version again', ['--version'], base)
+    const first = await timed('3 auth token, the test env', token, base)
+    await timed('4 auth token, the test env again', token, base)
+    await timed('5 auth token, the test env a third time', token, base)
+    const noProxy = Object.fromEntries(Object.entries(base).filter(([name]) => !/proxy/i.test(name)))
+    await timed('6 auth token, proxy variables removed', token, noProxy)
+    const seen: string[] = []
+    const sink = createNetServer((socket) => {
+      socket.on('error', () => undefined)
+      socket.once('data', (chunk) => {
+        seen.push(chunk.toString('latin1').split('\r\n')[0] ?? '')
+        socket.destroy()
+      })
     })
-    expect(stdout.trim()).toBe(placeholder)
-  })
+    await new Promise<void>((resolve) => sink.listen(0, '127.0.0.1', resolve))
+    const sinkUrl = `http://127.0.0.1:${(sink.address() as AddressInfo).port}`
+    const viaSink = { ...noProxy, HTTPS_PROXY: sinkUrl, HTTP_PROXY: sinkUrl }
+    await timed('7 auth token, proxy pointed at a recording listener', token, viaSink)
+    console.log(`[gh-probe] connections the listener saw: ${seen.length} ${JSON.stringify(seen)}`)
+    await new Promise((resolve) => sink.close(resolve))
+    const debug = await timed('8 auth token, GH_DEBUG=api', token, { ...base, GH_DEBUG: 'api' })
+    const requests = debug.stderr.split('\n').filter((line) => line.startsWith('* Request to'))
+    console.log(`[gh-probe] debug stderr ${debug.stderr.length} chars, requests: ${JSON.stringify(requests)}`)
+    const quiet = { ...base, GH_TELEMETRY: 'false', DO_NOT_TRACK: '1', GH_NO_UPDATE_NOTIFIER: '1' }
+    await timed('9 auth token, telemetry and update notice off', token, quiet)
+    expect(first.stdout.trim()).toBe(placeholder)
+  }, 240_000)
 
   it('leaves gh to a GH_TOKEN the agent was configured with', async () => {
     const { d } = await startDaemon()
