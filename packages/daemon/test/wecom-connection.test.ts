@@ -4,9 +4,11 @@ import {
   WECOM_KICK_COOLDOWN_BASE_MS,
   WECOM_KICK_COOLDOWN_MAX_MS,
   WECOM_MARKDOWN_MAX_BYTES,
+  WECOM_GROUP_NAME_TTL_MS,
   WeComConnection,
   consolidateWeCom,
   weComConnKey,
+  weComPeopleLabel,
   weComSendTarget
 } from '../src/platforms/wecom/connection.js'
 import { WeComRequestError } from '../src/platforms/wecom/client.js'
@@ -59,7 +61,14 @@ afterEach(async () => {
   vi.useRealTimers()
 })
 
-function setup(opts: { now?: () => number; log?: typeof quietLog; fetchImpl?: typeof fetch } = {}) {
+function setup(
+  opts: {
+    now?: () => number
+    log?: typeof quietLog
+    fetchImpl?: typeof fetch
+    knownSenders?: (channel: string) => Promise<string[]>
+  } = {}
+) {
   const server = new FakeWeComServer()
   const messages: NormalizedMessage[] = []
   const kicks: number[] = []
@@ -71,12 +80,54 @@ function setup(opts: { now?: () => number; log?: typeof quietLog; fetchImpl?: ty
       log: opts.log ?? quietLog,
       createSocket: server.createSocket,
       ...(opts.now ? { now: opts.now } : {}),
-      ...(opts.fetchImpl ? { fetchImpl: opts.fetchImpl } : {})
+      ...(opts.fetchImpl ? { fetchImpl: opts.fetchImpl } : {}),
+      ...(opts.knownSenders ? { knownSenders: opts.knownSenders } : {})
     }
   )
   connections.push(conn)
   return { server, conn, messages, kicks }
 }
+
+describe('a WeCom group with no name', () => {
+  it('reads as up to three plain accounts, with an ellipsis when anyone is left out or the list may be partial', () => {
+    const opaque = 'a'.repeat(32)
+    expect(weComPeopleLabel(['alice', 'bob'], true)).toBe('alice、bob')
+    expect(weComPeopleLabel(['alice', 'bob'], false)).toBe('alice、bob…')
+    expect(weComPeopleLabel(['alice', 'bob', 'carol', 'dave'], true)).toBe('alice、bob、carol…')
+    expect(weComPeopleLabel(['alice', opaque], true)).toBe('alice…')
+    expect(weComPeopleLabel([opaque, 'cron:schedule-1'], false)).toBeUndefined()
+    expect(weComPeopleLabel([], true)).toBeUndefined()
+  })
+
+  it('is named provisionally by the people seen and recorded in it, and again once the name is due', async () => {
+    let now = 1_000
+    const knownSenders = vi.fn(async () => ['user-bob'])
+    const { server, conn } = setup({ now: () => now, knownSenders })
+    await conn.start()
+    server.last.message('req-1', groupMention as Record<string, unknown>)
+    expect(await conn.getChannelInfo(GROUP)).toEqual({
+      id: GROUP,
+      isIm: false,
+      isPrivate: true,
+      name: 'user-alice、user-bob…',
+      provisional: true
+    })
+    server.last.message('req-2', { ...groupMention, msgid: 'msg-group-0002', from: { userid: 'user-carol' } })
+    expect((await conn.getChannelInfo(GROUP)).name).toBe('user-alice、user-bob…')
+    expect(knownSenders).toHaveBeenCalledTimes(1)
+    now += WECOM_GROUP_NAME_TTL_MS
+    expect((await conn.getChannelInfo(GROUP)).name).toBe('user-alice、user-bob、user-carol…')
+    expect(knownSenders).toHaveBeenCalledWith(GROUP)
+  })
+
+  it('stays nameless while no plain account is known, and a direct chat is never named here', async () => {
+    const { server, conn } = setup({ knownSenders: async () => ['a'.repeat(32)] })
+    await conn.start()
+    expect(await conn.getChannelInfo(GROUP)).toEqual({ id: GROUP, isIm: false, isPrivate: true, provisional: true })
+    server.last.message('req-1', dmText as Record<string, unknown>)
+    expect(await conn.getChannelInfo(`dm:${USER}`)).toEqual({ id: `dm:${USER}`, isIm: true, isPrivate: true })
+  })
+})
 
 describe('WeCom connection', () => {
   it('keys one connection per BotID and Secret, so a changed Secret is a new connection', () => {

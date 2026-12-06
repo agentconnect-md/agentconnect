@@ -454,6 +454,7 @@ export class ConnectionReconciler {
             this.host.onInbound(msg, this.host.srcIntegrationIds(conn))
           },
           onKicked: (redialAt) => this.armWeComRedial(key, redialAt),
+          knownSenders: (channel) => this.host.store().channelSenders('wecom', channel),
           onElicitChoice: (a) => this.host.handleElicitCardTap(a),
           onArchiveStatus: (report) => {
             const ids = conn ? this.host.srcIntegrationIds(conn) : []

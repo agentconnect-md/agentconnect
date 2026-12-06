@@ -69,6 +69,8 @@ export type PlatformReactionIntent = 'seen' | 'triaging'
 export interface PlatformChannelInfo {
   id: string
   name?: string
+  /** The name is a stand-in its platform expects to better, so the name cache asks again soon instead of holding it. */
+  provisional?: boolean
   isIm?: boolean
   isMpim?: boolean
   isPrivate?: boolean

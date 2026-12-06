@@ -1741,6 +1741,40 @@ describe('LocalStore session/transcript read-back (session/list, session/history
     await s.close()
   })
 
+  it('channelSenders: the distinct people who started a session in one conversation, most recent first', async () => {
+    const s = await store()
+    const sess = async (
+      key: string,
+      platform: string,
+      channel: string,
+      triggeredBy: string | null,
+      updatedAt: number
+    ) =>
+      await s.upsertSession({
+        key,
+        agentId: 'bot-a',
+        platform,
+        channel,
+        thread: key,
+        transportScope: 'bot-scope-a',
+        acpSessionId: null,
+        state: 'idle',
+        lastDeliveredTs: null,
+        triggeredBy,
+        updatedAt
+      })
+    await sess('k1', 'wecom', 'chat-example-group', 'alice', 1)
+    await sess('k2', 'wecom', 'chat-example-group', 'bob', 2)
+    await sess('k3', 'wecom', 'chat-example-group', 'alice', 3)
+    await sess('k4', 'wecom', 'chat-example-group', null, 4)
+    await sess('k5', 'wecom', 'chat-other-group', 'carol', 5)
+    await sess('k6', 'slack', 'chat-example-group', 'dave', 6)
+    expect(await s.channelSenders('wecom', 'chat-example-group')).toEqual(['alice', 'bob'])
+    expect(await s.channelSenders('wecom', 'chat-example-group', 1)).toEqual(['alice'])
+    expect(await s.channelSenders('wecom', 'chat-unseen-group')).toEqual([])
+    await s.close()
+  })
+
   it('transcriptPage returns newest-first, paginates via beforeSeq, and reports hasMore', async () => {
     const s = await store()
     // seq is AUTOINCREMENT → insertion order 1..4

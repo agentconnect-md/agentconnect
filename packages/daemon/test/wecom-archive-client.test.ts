@@ -248,6 +248,32 @@ describe('the archive contract client', () => {
   })
 })
 
+describe('a group asked of the archive', () => {
+  const client = () => new WeComArchiveClient({ serverUrl: fake.url, token: TOKEN }, { policy: () => OPEN })
+
+  it('returns its name and members by its WeCom id', async () => {
+    fake.routes.set('/v1/groups/chat-example-group', () => ({
+      body: { id: 'chat-example-group', name: 'Release team', members: [{ id: 'member-a', kind: 'member' }], extra: 1 }
+    }))
+    expect(await client().group('chat-example-group')).toEqual({
+      name: 'Release team',
+      members: [{ id: 'member-a', kind: 'member' }]
+    })
+    expect(fake.seen.at(-1)).toMatchObject({ path: '/v1/groups/chat-example-group', auth: `Bearer ${TOKEN}` })
+  })
+
+  it('reads a server that knows no such group, or has no such request, as no answer', async () => {
+    expect(await client().group('chat-unknown-group')).toBeUndefined()
+  })
+
+  it('refuses an answer outside the contract and reports a failing server', async () => {
+    fake.routes.set('/v1/groups/chat-example-group', () => ({ body: { name: 'Release team' } }))
+    await expect(client().group('chat-example-group')).rejects.toMatchObject({ code: 'invalid_response' })
+    fake.routes.set('/v1/groups/chat-example-group', () => ({ status: 503, body: { error: { code: 'unavailable' } } }))
+    await expect(client().group('chat-example-group')).rejects.toMatchObject({ code: 'server_error' })
+  })
+})
+
 describe('the archive server address where it is dialed', () => {
   it('normalizes the address and refuses credentials, query strings and link-local or metadata literals', () => {
     expect(checkArchiveServerUrl('https://archive.example.test/base//', OPEN)).toBe('https://archive.example.test/base')
@@ -357,6 +383,48 @@ describe('the WeCom connection with an archive', () => {
       isMpim: false,
       isPrivate: true
     })
+  })
+
+  const GROUP = 'chat-example-group'
+  const groupAsked = () => fake.seen.filter((s) => s.path === `/v1/groups/${GROUP}`).length
+  const member = (id: string, kind = 'member') => ({ id, kind })
+
+  it('names its own group as the archive does, asking once while the name holds', async () => {
+    fake.routes.set(`/v1/groups/${GROUP}`, () => ({
+      body: { id: GROUP, name: 'Release team', members: [member('alice'), member('aibot-example', 'bot')] }
+    }))
+    const { conn } = connect({ serverUrl: fake.url, token: TOKEN })
+    expect(await conn.getChannelInfo(GROUP)).toEqual({ id: GROUP, isIm: false, isPrivate: true, name: 'Release team' })
+    expect((await conn.getChannelInfo(GROUP)).name).toBe('Release team')
+    expect(groupAsked()).toBe(1)
+  })
+
+  it('names a group the archive gives no name by its members, leaving every bot out', async () => {
+    fake.routes.set(`/v1/groups/${GROUP}`, () => ({
+      body: {
+        id: GROUP,
+        name: '',
+        members: [member('alice'), member('bob'), member('aibot-example', 'bot'), member('aibot-other', 'bot')]
+      }
+    }))
+    const { conn } = connect({ serverUrl: fake.url, token: TOKEN })
+    expect(await conn.getChannelInfo(GROUP)).toEqual({ id: GROUP, isIm: false, isPrivate: true, name: 'alice、bob' })
+  })
+
+  it('takes no name from an answer that does not list this bot', async () => {
+    fake.routes.set(`/v1/groups/${GROUP}`, () => ({
+      body: { id: GROUP, name: 'Someone else’s group', members: [member('alice'), member('aibot-other', 'bot')] }
+    }))
+    const { conn } = connect({ serverUrl: fake.url, token: TOKEN })
+    expect(await conn.getChannelInfo(GROUP)).toEqual({ id: GROUP, isIm: false, isPrivate: true, provisional: true })
+  })
+
+  it('falls back to no name when the archive knows no such group or cannot answer', async () => {
+    const { conn } = connect({ serverUrl: fake.url, token: TOKEN })
+    expect(await conn.getChannelInfo(GROUP)).toEqual({ id: GROUP, isIm: false, isPrivate: true, provisional: true })
+    fake.routes.set('/v1/groups/chat-failing-group', () => ({ status: 503, body: {} }))
+    expect(await conn.getChannelInfo('chat-failing-group')).toMatchObject({ provisional: true })
+    expect((await conn.getChannelInfo('chat-failing-group')).name).toBeUndefined()
   })
 
   it('reads history of archived conversations only', async () => {

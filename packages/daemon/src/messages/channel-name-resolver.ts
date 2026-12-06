@@ -11,6 +11,8 @@ export interface ChannelInfoSource {
   getChannelInfo(channel: string): Promise<{
     id: string
     name?: string
+    /** The name is a stand-in the source expects to better: it is saved, and asked again as soon as a failed lookup is. */
+    provisional?: boolean
     isIm?: boolean
     isPrivate?: boolean
     /** Enclosing channel id when `channel` is itself a thread (Discord). */
@@ -163,6 +165,7 @@ export class ChannelNameResolver {
     if (!this.claim(channel)) return
     try {
       const info = await src.getChannelInfo(channel)
+      if (info.provisional) this.nextAttemptAt.set(channel, this.now() + FAIL_TTL_MS)
       // Where the conversation sits and whether it is private, saved before the name so a nameless lookup still contributes them.
       if (info.parentId || info.spaceId || info.isIm !== undefined || info.isPrivate !== undefined)
         this.persist(

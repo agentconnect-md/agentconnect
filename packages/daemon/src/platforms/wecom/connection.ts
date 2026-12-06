@@ -6,6 +6,7 @@ import type { LoadedAgent } from '../../agents/load-agents.js'
 import type { Logger } from '../../log.js'
 import type { NormalizedMessage } from '../../messages/normalized.js'
 import { splitMarkdownByBytes } from '../../messages/split-markdown-bytes.js'
+import { within } from '../../messages/time-zone.js'
 import type {
   InteractionActor,
   PlatformChannelHistoryOptions,
@@ -94,6 +95,13 @@ const SEEN_LIMIT = 2_000
 const REPLY_LIMIT = 2_000
 const MEDIA_LIMIT = 2_000
 const MEMBERS_PER_CHANNEL = 200
+// A group with no name reads as its people: this many of them, and only accounts short and plain enough to read.
+const GROUP_LABEL_PEOPLE = 3
+const PLAIN_ACCOUNT = /^[A-Za-z0-9][A-Za-z0-9_.@-]{0,19}$/
+// A group's name is worked out at most this often, and a caller waits this long for it before going on without one.
+export const WECOM_GROUP_NAME_TTL_MS = 10 * 60_000
+const GROUP_NAME_WAIT_MS = 2_000
+const GROUP_NAMES_LIMIT = 2_000
 const DEFAULT_MAX_ATTACHMENT_BYTES = 8 * 1024 * 1024
 // Conservative choice: received bytes are held in memory, at most 64 MiB per bot and for 24 hours, then read as unavailable.
 const HELD_MAX_BYTES = 64 * 1024 * 1024
@@ -196,6 +204,17 @@ export interface WeComConnectionDeps {
   onArchiveStatus?(report: WeComArchiveStatusReport): boolean
   /** A test seam for the archive client's requests and egress policy. */
   archiveClient?: ArchiveClientDeps
+  /** The people recorded starting a session in a conversation, since the set seen here does not outlive the process. */
+  knownSenders?(channel: string): Promise<string[]>
+}
+
+type GroupName = { name?: string; provisional?: true }
+
+/** A nameless group's label: up to three plain accounts, with an ellipsis when anyone is left out or the list may be partial. */
+export function weComPeopleLabel(ids: readonly string[], complete: boolean): string | undefined {
+  const shown = ids.filter((id) => PLAIN_ACCOUNT.test(id)).slice(0, GROUP_LABEL_PEOPLE)
+  if (shown.length === 0) return undefined
+  return `${shown.join('、')}${complete && shown.length === ids.length ? '' : '…'}`
 }
 
 interface CardTap {
@@ -223,6 +242,8 @@ export class WeComConnection implements PlatformConnection, WeComReplyPort, WeCo
   private readonly abort = new AbortController()
   private readonly channels = new Map<string, { isIm: boolean }>()
   private readonly members = new Map<string, Set<string>>()
+  // Each group's name as last worked out, shared by every caller until it is due again.
+  private readonly groupNames = new Map<string, { at: number; name: Promise<GroupName> }>()
   private readonly sendChains = new Map<string, Promise<unknown>>()
   // A question card's latest tap, whose req_id an update must go out under.
   private readonly taps = new Map<string, CardTap>()
@@ -726,7 +747,40 @@ export class WeComConnection implements PlatformConnection, WeComReplyPort, WeCo
       return { id: channel, isIm: direct, isMpim: !direct, isPrivate: true }
     }
     const isIm = this.channels.get(channel)?.isIm ?? channel.startsWith('dm:')
-    return { id: channel, isIm, isPrivate: true }
+    if (isIm) return { id: channel, isIm, isPrivate: true }
+    // A name still being worked out is not waited on for long: this read also sits on a turn's path.
+    const named = (await within(this.groupName(channel), GROUP_NAME_WAIT_MS)) ?? { provisional: true as const }
+    return { id: channel, isIm, isPrivate: true, ...named }
+  }
+
+  private groupName(channel: string): Promise<GroupName> {
+    const cached = this.groupNames.get(channel)
+    if (cached && this.now() - cached.at < WECOM_GROUP_NAME_TTL_MS) return cached.name
+    const name = this.nameGroup(channel).catch((): GroupName => ({ provisional: true }))
+    this.groupNames.delete(channel)
+    this.groupNames.set(channel, { at: this.now(), name })
+    while (this.groupNames.size > GROUP_NAMES_LIMIT) this.groupNames.delete(this.groupNames.keys().next().value!)
+    return name
+  }
+
+  /** A group's name: the one the archive's organization gives it, else its people; a list of those seen here stays provisional. */
+  private async nameGroup(channel: string): Promise<GroupName> {
+    const group = await this.archive?.group(channel).catch(() => undefined)
+    // Only an answer that lists this bot is about a group it is in; any other id could name someone else's group.
+    if (group?.members.some((member) => member.id === this.group.botId)) {
+      const others = group.members.filter((member) => member.kind !== 'bot' && member.id !== this.group.botId)
+      const name =
+        group.name.trim() ||
+        weComPeopleLabel(
+          others.map((member) => member.id),
+          true
+        )
+      if (name) return { name }
+    }
+    const stored = (await this.deps.knownSenders?.(channel).catch(() => undefined)) ?? []
+    const seen = [...new Set([...stored, ...(this.members.get(channel) ?? [])])].sort((a, b) => a.localeCompare(b))
+    const name = weComPeopleLabel(seen, false)
+    return name ? { name, provisional: true } : { provisional: true }
   }
 
   async listMembers(channel: string): Promise<PlatformMemberRef[]> {
