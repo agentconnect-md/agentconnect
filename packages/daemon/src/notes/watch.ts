@@ -141,7 +141,9 @@ export class NotesWatch {
       const now = this.deps.now()
       const rows = await this.deps.records.uncovered(agentId)
       const held = new Set(agent.integrations.map((i) => i.id))
-      const row = rows.find((r) => held.has(r.integrationId) && notesDue(r, now, agent.notes.quietMinutes))
+      // A bot whose connection is away leaves its conversations pending and does not hold up the agent's other bots.
+      const usable = (id: string) => held.has(id) && servesArchive(this.deps.connection(id))
+      const row = rows.find((r) => usable(r.integrationId) && notesDue(r, now, agent.notes.quietMinutes))
       if (!row) return
       const conn = this.deps.connection(row.integrationId)
       if (!servesArchive(conn)) return

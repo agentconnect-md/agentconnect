@@ -131,6 +131,43 @@ describe('the Notes watch', () => {
     expect(await store!.notesRecords.uncovered(AGENT)).toEqual([])
   })
 
+  it('passes over a bot whose connection is away, so the agent’s other bots still get their notes', async () => {
+    store = await openTestStore()
+    const OTHER = '00000000-0000-4000-8000-0000000000b2'
+    let now = T0
+    let away = false
+    const jobs: NotesJob[] = []
+    const first = fakeConn(() => [ref('archive:a', T0 + 2 * MIN)])
+    const second = fakeConn(() => [ref('archive:b', T0 + 3 * MIN)])
+    const watch = new NotesWatch({
+      now: () => now,
+      agents: () => [
+        { id: AGENT, notes: { enabled: true, quietMinutes: 30 }, integrations: [{ id: INT }, { id: OTHER }] }
+      ],
+      mayRun: () => true,
+      available: () => true,
+      connection: (id) => (id === INT ? (away ? undefined : first) : second),
+      records: store.notesRecords,
+      run: async (job) => (jobs.push(job), {}),
+      log: { warn: () => {} }
+    })
+    const sweep = async () => {
+      await watch.sweep()
+      for (let i = 0; i < 20; i++) await new Promise((r) => setImmediate(r))
+    }
+    await sweep()
+    away = true
+    now = T0 + 40 * MIN
+    await sweep()
+    expect(jobs.map((j) => j.conversationId)).toEqual(['archive:b'])
+    expect((await store.notesRecords.uncovered(AGENT)).map((r) => r.conversationId)).toEqual(['archive:a'])
+    // Its conversation runs once the connection is back.
+    away = false
+    now = T0 + 50 * MIN
+    await sweep()
+    expect(jobs.map((j) => j.conversationId)).toEqual(['archive:b', 'archive:a'])
+  })
+
   it('retries a failed run at later looks, at most three times for the same activity', async () => {
     const w = await world(
       () => [ref('archive:c', T0 + MIN)],
