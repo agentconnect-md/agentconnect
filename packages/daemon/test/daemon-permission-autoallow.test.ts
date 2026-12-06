@@ -466,6 +466,30 @@ describe('built-in MCP approvals use one policy on both ACP paths', () => {
     })
   })
 
+  it("names the requester as the session's own bot knows them, when two bots know the same id", async () => {
+    // The same account id is a different person on each bot.
+    const names: Record<string, string> = { T0BOT1: 'Turn User', T0BOT2: 'Robin Lee' }
+    for (const [scope, name] of Object.entries(names)) {
+      const daemon = new Daemon({ slackAppFactory: fakeSlackAppFactory(), sandboxMechanism: null })
+      installPending(daemon).plan.approvalSurfaceSuppressed = true
+      const store = (daemon as any).store
+      store.getSessionByAcpIdForAgent = () => ({ triggeredBy: 'user-1', transportScope: scope })
+      store.getDisplayNames = (ids: string[], transportScope?: string | null) =>
+        new Map(ids.flatMap((id) => (id === 'turn-user' && transportScope ? [[id, names[transportScope]]] : [])))
+      void (daemon as any).permissions.onAcpPermission(
+        'agent-1',
+        's1',
+        req({ title: 'Bash', rawInput: { command: 'ls' } })
+      )
+      await vi.waitFor(() =>
+        expect(store.createPermissionRequest).toHaveBeenCalledWith(
+          expect.objectContaining({ requesterId: 'turn-user', requesterName: name })
+        )
+      )
+      await (daemon as any).permissions.releaseApprovals('agent-1', 's1')
+    }
+  })
+
   it('routes non-Slack and webchat requests to Agent editors instead of auto-allowing them', async () => {
     for (const platform of ['telegram', 'discord', 'feishu', 'webchat']) {
       const daemon = new Daemon({ slackAppFactory: fakeSlackAppFactory(), sandboxMechanism: null })

@@ -784,7 +784,7 @@ export class PermissionCoordinator {
     const requesterName = requester
       ? requester.name
       : requesterId
-        ? ((await store.getDisplayNames([requesterId])).get(requesterId) ?? null)
+        ? ((await store.getDisplayNames([requesterId], session?.transportScope)).get(requesterId) ?? null)
         : null
     await store.createPermissionRequest({
       id,

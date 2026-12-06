@@ -883,4 +883,66 @@ describe('looking back at a place’s quiet tasks', () => {
     expect((await index.get('bot-a', key))?.lookBack).not.toHaveProperty('stoppedAt')
     await daemon.stop()
   })
+
+  it('names a task’s owner and the person it looks back for as their own bot knows them, when two bots know the same id', async () => {
+    const { daemon, d, scope } = await boot()
+    const other = 'T0OTHER'
+    // The same account id is a different person on each bot, and the shared names know neither.
+    await d.store.setDisplayName('U0SAME01', 'Alice', 1_000, scope)
+    await d.store.setDisplayName('U0SAME01', 'Robin', 1_000, other)
+    const index = d.store.assistantSubsessions
+    const owners: Record<string, string> = {}
+    for (const transportScope of [scope, other]) {
+      const coordinatorKey = sessionKey('slack', 'C1', 'append:coordinator-1', 'bot-a', transportScope)
+      const key = sessionKey('slack', 'C1', '1.1', 'bot-a', transportScope)
+      await d.store.upsertSession({
+        key,
+        agentId: 'bot-a',
+        platform: 'slack',
+        channel: 'C1',
+        thread: '1.1',
+        transportScope,
+        acpSessionId: `acp-${transportScope}`,
+        sessionId: `sid-${transportScope}`,
+        triggeredBy: 'U0SAME01',
+        state: 'idle',
+        lastDeliveredTs: null,
+        updatedAt: Date.now()
+      })
+      await index.open({
+        agentId: 'bot-a',
+        childSessionKey: key,
+        parentSessionId: 'sid-coordinator',
+        parentSessionKey: coordinatorKey,
+        title: 'Task 1.1',
+        now: 1_000
+      })
+      // A follow-up's asker, read with the bot of the place it was asked in.
+      const watchKey = sessionKey('slack', 'C1', checkCoordinate('1700000000.000001'), 'bot-a', transportScope)
+      await d.store.assistantWatchTasks.open({
+        agentId: 'bot-a',
+        taskKey: watchKey,
+        title: 'Tell them when it merges',
+        origin: { platform: 'slack', channel: 'C1', transportScope },
+        owner: { sessionId: 'sid-coordinator', key: coordinatorKey },
+        asker: 'slack:T0TENANT:U0SAME01',
+        now: 1_000
+      })
+      owners[transportScope] = [
+        await d.taskOwnerName(await index.get('bot-a', key)),
+        await d.taskOwnerName(await index.get('bot-a', watchKey))
+      ].join(', ')
+    }
+    expect(owners).toEqual({ [scope]: 'Alice, Alice', [other]: 'Robin, Robin' })
+    // A person who wrote in its thread through the harness's bot reads as that bot knows them.
+    const key = sessionKey('slack', 'C1', '1.1', 'bot-a', scope)
+    await index.notePerson('bot-a', key, {
+      asker: { kind: 'member', platform: 'slack', integrationId: 'int-bot-a', userId: 'U0SAME01' },
+      now: 2_000
+    })
+    expect(await d.lookBackFacts('bot-a', await index.get('bot-a', key), false)).toMatchObject({
+      person: { name: 'Alice (U0SAME01)' }
+    })
+    await daemon.stop()
+  })
 })

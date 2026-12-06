@@ -8,7 +8,7 @@ import {
   type DecisionModelEvaluationRequest,
   type DecisionModelEvaluationReply
 } from '@agentconnect.md/protocol'
-import type { LocalStore, DecisionModelEvaluationRow } from '../store/local-store.js'
+import { displayNamesPerScope, type LocalStore, type DecisionModelEvaluationRow } from '../store/local-store.js'
 import { dropStepRaw } from './chain-steps.js'
 import { DecisionEvaluationScopeError } from './evaluations.js'
 import { mentionedUserIds, substituteUserMentions } from '../slack/mentions.js'
@@ -47,14 +47,25 @@ export class DecisionModelEvaluationReader {
     agentId: string
   ): Promise<DecisionModelEvaluationRecord[]> {
     const store = this.deps.store()
-    const raw = new Map<string, string | null>()
+    const raw = new Map<string, { title: string | null; transportScope?: string | null }>()
     for (const { sessionId } of items)
-      if (!raw.has(sessionId))
-        raw.set(sessionId, (await store.getSessionByOutwardId(sessionId, agentId))?.title?.trim() || null)
-    const names = await store.getDisplayNames([...raw.values()].flatMap((title) => mentionedUserIds(title)))
+      if (!raw.has(sessionId)) {
+        const rec = await store.getSessionByOutwardId(sessionId, agentId)
+        raw.set(sessionId, { title: rec?.title?.trim() || null, transportScope: rec?.transportScope })
+      }
+    // Each title's mentions are named by its own session's bot.
+    const names = await displayNamesPerScope(
+      store,
+      [...raw.values()].flatMap(({ title, transportScope }) =>
+        mentionedUserIds(title).map((id) => ({ id, transportScope }))
+      )
+    )
     return items.map((item) => {
-      const title = raw.get(item.sessionId)
-      return { ...item, title: title ? [...substituteUserMentions(title, names)].slice(0, 256).join('') : null }
+      const { title, transportScope } = raw.get(item.sessionId) ?? { title: null }
+      return {
+        ...item,
+        title: title ? [...substituteUserMentions(title, names(transportScope))].slice(0, 256).join('') : null
+      }
     })
   }
 

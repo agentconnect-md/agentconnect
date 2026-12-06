@@ -24,6 +24,7 @@ import { openTestStore } from './store-support.js'
 
 const SUPPORT = { platform: 'slack', channel: 'C0SUPPORT', transportScope: 'T0EXAMPLE' }
 const NOW = 10_000
+const BOT_SCOPES: Record<string, string> = { 'int-a': 'T0EXAMPLE', 'int-b': 'T0OTHER' }
 /** A background sub-session's request awaiting an answer, as the permission path lists it. */
 const PERMISSION: AssistantActivityPermission = {
   requestId: '00000000-0000-4000-8000-0000000000aa',
@@ -70,6 +71,8 @@ async function setup() {
     decideDraft,
     stopSession,
     pendingPermissions,
+    // Two bots, each keeping the names it learned under its own scope.
+    transportScopeOf: (integrationId) => BOT_SCOPES[integrationId],
     // As the daemon settles them where the place's long session is in force.
     settleFollowUpOwners: async (agentId, place) => {
       const rec = await s.placeSession(agentId, place.platform, place.channel, place.transportScope)
@@ -861,6 +864,26 @@ describe('the Activity view: drafts', () => {
       ],
       truncated: false
     })
+  })
+
+  it("names each draft's approver as their own bot knows them, when two bots know the same id", async () => {
+    const { s, a, activity } = await setup()
+    // The same account id is a different person on each bot.
+    await s.setDisplayName('U0SAME01', 'Alice', 1_000, 'T0EXAMPLE')
+    await s.setDisplayName('U0SAME01', 'Robin', 1_000, 'T0OTHER')
+    const approver = (integrationId: string) => ({
+      kind: 'member' as const,
+      integrationId,
+      channel: 'D0SAME01',
+      userId: 'U0SAME01',
+      teamId: 'T0EXAMPLE',
+      consoleUserId: null
+    })
+    const onA = await s.assistantDrafts.create({ ...draftInput(a), approver: approver('int-a'), now: 1_000 })
+    const onB = await s.assistantDrafts.create({ ...draftInput(a), approver: approver('int-b'), now: 1_000 })
+    const page = await read(activity, { agentId: a, operation: 'drafts', limit: 10 })
+    const nameOf = (id: string) => page.drafts.find((draft) => draft.id === id)?.approver?.name
+    expect([nameOf(onA.id), nameOf(onB.id)]).toEqual(['Alice', 'Robin'])
   })
 
   it('lists sub-sessions’ permission requests waiting for an answer only for a Control Plane that asks', async () => {

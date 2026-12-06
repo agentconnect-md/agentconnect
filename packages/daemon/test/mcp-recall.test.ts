@@ -1280,6 +1280,37 @@ describe("recall — a person's own DMs and webchat conversations", () => {
     expect(await excerptsOf(inWebchatOfU, 'slack:D_P2', deps)).toEqual([])
   })
 
+  it('names each DM and what was said there as its own bot knows the person, when both bots know the same id', async () => {
+    // Each id is a different person on each bot, and the shared names know neither.
+    const BY_BOT: Record<string, Record<string, string>> = {
+      'scope-slack': { [P]: 'pat', U_P2: 'sam' },
+      'scope-other': { U_P2: 'pat.two', [P]: 'robin' }
+    }
+    const said = [row('s-dm-p', P, 'first bot notes', 50), row('s-dm-p2', P, 'second bot notes', 51)]
+    const base = ownStore(OWN_SESSIONS)
+    const store: PlaceStore = {
+      ...base,
+      transcriptPageForAgent: async (scope, beforeSeq, limit) => {
+        const rows = said.filter((r) => r.sessionKey === scope.sessionKey).map((r) => r.row)
+        return rows.length ? { rows, hasMore: false } : await base.transcriptPageForAgent(scope, beforeSeq, limit)
+      },
+      getDisplayNames: async (ids, scope) =>
+        new Map(Object.entries(BY_BOT[scope ?? ''] ?? {}).filter(([id]) => ids.includes(id)))
+    }
+    const world = own()
+    const deps = { ...world.deps, placeStore: store }
+    world.asks(fromU, { console: true })
+    const listed = await listingOf(inWebchatOfU, deps)
+    expect(listed).toContainEqual({ place: 'slack:D_P', name: 'DM with pat on Slack', kind: 'dm' })
+    expect(listed).toContainEqual({ place: 'slack:D_P2', name: 'DM with pat.two on Slack', kind: 'dm' })
+    const fromOf = async (place: string) =>
+      ((await executeTool(inWebchatOfU, 'recall', { place }, deps)) as { excerpts: { from: string }[] }).excerpts.map(
+        (e) => e.from
+      )
+    expect(await fromOf('slack:D_P')).toEqual(['pat'])
+    expect(await fromOf('slack:D_P2')).toEqual(['robin'])
+  })
+
   it('lists none of them in a shared channel or a group DM, though the asker owns them', async () => {
     const { deps, asks, readAccessOwned } = own()
     for (const ctx of [room, ctxAt('slack', 'G_MPIM', { integrations: twoBots })]) {

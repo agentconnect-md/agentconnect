@@ -731,6 +731,22 @@ export function transcriptChannelKey(channel: string, transportScope?: string | 
 /** The U+001F that {@link transcriptChannelKey} joins a channel to its physical-bot scope with. */
 export const TRANSCRIPT_SCOPE_SEPARATOR = '\u001f'
 
+/** Display names for ids of several bots, each read with its own bot's transport scope; the result gives one bot's names. */
+export async function displayNamesPerScope(
+  store: Pick<LocalStore, 'getDisplayNames'>,
+  reads: Iterable<{ id: string; transportScope?: string | null }>
+): Promise<(transportScope?: string | null) => Map<string, string>> {
+  const idsByScope = new Map<string, string[]>()
+  for (const { id, transportScope } of reads) {
+    const ids = idsByScope.get(transportScope ?? '')
+    if (ids) ids.push(id)
+    else idsByScope.set(transportScope ?? '', [id])
+  }
+  const names = new Map<string, Map<string, string>>()
+  for (const [scope, ids] of idsByScope) names.set(scope, await store.getDisplayNames(ids, scope || null))
+  return (transportScope) => names.get(transportScope ?? '') ?? new Map<string, string>()
+}
+
 // One session's rows, binding (coordinate, sessionKey); the thread disjunct stays for mid-turn refresh (message-intake.md §3), and backgroundSeqsForAdmission excludes exactly its rows.
 const SESSION_ROW_SCOPE_SQL = `(transcript.thread = ? OR EXISTS (
         SELECT 1 FROM transcript_recipient tr_s

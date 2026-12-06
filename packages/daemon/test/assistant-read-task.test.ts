@@ -21,6 +21,8 @@ import { openTestStore } from './store-support.js'
 
 const AGENT = 'agent-read'
 const SCOPE = 'T0EXAMPLE'
+/** Another bot, whose organization uses the same account id for someone else. */
+const OTHER_SCOPE = 'T0OTHER'
 const BOT = 'int-slack'
 const DEPLOY = 'C0DEPLOY'
 const PRIV = 'C0PRIVATE'
@@ -111,7 +113,13 @@ function placeStore(sessions: SessionRecord[], rows = transcript()): PlaceStore 
         .sort((a, b) => b.seq - a.seq)
       return { rows: all.slice(0, limit), hasMore: all.length > limit }
     },
-    getDisplayNames: async (ids) => new Map(ids.filter((id) => id === alice.userId).map((id) => [id, 'Alice']))
+    // Alice's name is known to her own bot only; the other bot knows its own person by her id.
+    getDisplayNames: async (ids, scope) =>
+      new Map(
+        ids
+          .filter((id) => id === alice.userId && (scope === SCOPE || scope === OTHER_SCOPE))
+          .map((id) => [id, scope === SCOPE ? 'Alice' : 'Robin'])
+      )
   }
 }
 
@@ -259,6 +267,14 @@ describe('readTask (assistant-mode.md §5.18 ④)', () => {
     // Reading wakes nothing: the record is as it was.
     expect(await w.s.assistantSubsessions.record(AGENT, taskKey(DEPLOY))).toEqual(before)
     await expect(read(w, taskKey(DEPLOY), 'not-a-cursor')).rejects.toThrow(/after must be a nextCursor/)
+  })
+
+  it("names the task's speakers as its own session's bot knows them", async () => {
+    const w = await world()
+    expect((await read(w, taskKey(DEPLOY))).excerpts[0]).toMatchObject({ from: 'Alice' })
+    // The same task on another bot: the same account id is that bot's own person.
+    await w.s.upsertSession({ ...w.sessions[1]!, transportScope: OTHER_SCOPE })
+    expect((await read(w, taskKey(DEPLOY))).excerpts[0]).toMatchObject({ from: 'Robin' })
   })
 
   it('reads a follow-up as a watch task, with what it watches', async () => {

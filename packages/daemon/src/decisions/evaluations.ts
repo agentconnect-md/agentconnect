@@ -449,6 +449,7 @@ export class DecisionEvaluationReader {
   ): Promise<{
     lane: { orgId: string; integrationId: string; channel?: string; subject: string }
     conversation: DecisionEvaluationConversation
+    transportScope?: string
   }> {
     if (req.source === 'hook_routing') {
       if (!(await this.deps.servedHookRouting?.(orgId, req.agentId, req.integrationId)))
@@ -469,19 +470,20 @@ export class DecisionEvaluationReader {
         channel: transcriptChannelKey(req.channel, served.transportScope),
         subject: req.agentId
       },
-      conversation
+      conversation,
+      transportScope: served.transportScope
     }
   }
 
-  // One lookup per page names the `<@U…>` mentions its titles quote, as a session title reads.
-  private async mentionNames(rows: readonly VerdictRow[]): Promise<Names> {
+  // One lookup per page names the `<@U…>` mentions its titles quote, as a session title reads, by the lane's bot.
+  private async mentionNames(rows: readonly VerdictRow[], transportScope: string | undefined): Promise<Names> {
     const ids = [...new Set(rows.flatMap((row) => mentionedUserIds(row.inputJson)))]
-    return ids.length ? await this.deps.store().getDisplayNames(ids) : new Map()
+    return ids.length ? await this.deps.store().getDisplayNames(ids, transportScope) : new Map()
   }
 
   // Each reply names the lane's session namespace so the CP gates it on that install's audience alone.
   async list(orgId: string, req: DecisionEvaluationsRequest): Promise<DecisionEvaluationsReply> {
-    const { lane, conversation } = await this.lane(orgId, req)
+    const { lane, conversation, transportScope } = await this.lane(orgId, req)
     const rows = await this.deps.store().listDecisionVerdicts({
       ...lane,
       ...(req.decisionId ? { decisionId: req.decisionId } : {}),
@@ -491,7 +493,7 @@ export class DecisionEvaluationReader {
     const items: DecisionEvaluationRecord[] = []
     let more = rows.length > req.limit
     const page = rows.slice(0, req.limit)
-    const names = await this.mentionNames(page)
+    const names = await this.mentionNames(page, transportScope)
     for (const row of page) {
       const parsed = DecisionEvaluationRecord.safeParse(summaryRow(row, names))
       if (!parsed.success) continue
@@ -510,10 +512,10 @@ export class DecisionEvaluationReader {
   }
 
   async get(orgId: string, req: DecisionEvaluationRequest): Promise<DecisionEvaluationReply> {
-    const { lane, conversation } = await this.lane(orgId, req)
+    const { lane, conversation, transportScope } = await this.lane(orgId, req)
     const [row] = await this.deps.store().listDecisionVerdicts({ ...lane, seq: req.seq, limit: 1 })
     if (!row) return { evaluation: null, conversation }
-    const summary = DecisionEvaluationRecord.safeParse(summaryRow(row, await this.mentionNames([row])))
+    const summary = DecisionEvaluationRecord.safeParse(summaryRow(row, await this.mentionNames([row], transportScope)))
     if (!summary.success) return { evaluation: null, conversation }
     const expired = summary.data.detailsExpired
     const fullAnswer = expired ? null : answerOf(row).answer
@@ -540,11 +542,11 @@ export class DecisionEvaluationReader {
     if (!served || served.botId !== req.botId) throw new DecisionEvaluationScopeError()
     const conversation: DecisionEvaluationConversation = { platform: served.platform, tenantScope: served.tenantScope }
     const channel = (raw: string) => transcriptChannelKey(raw, served.transportScope)
-    return { subject: routerSubject(req.botId), channel, conversation }
+    return { subject: routerSubject(req.botId), channel, conversation, transportScope: served.transportScope }
   }
 
   async listRouting(orgId: string, req: DecisionRoutingEvaluationsRequest): Promise<DecisionRoutingEvaluationsReply> {
-    const { subject, channel, conversation } = await this.routingLane(orgId, req)
+    const { subject, channel, conversation, transportScope } = await this.routingLane(orgId, req)
     const rows = await this.deps.store().listRouterVerdicts({
       orgId,
       subject,
@@ -556,7 +558,7 @@ export class DecisionEvaluationReader {
     const items: DecisionRoutingEvaluationRecord[] = []
     let more = rows.length > req.limit
     const page = rows.slice(0, req.limit)
-    const names = await this.mentionNames(page)
+    const names = await this.mentionNames(page, transportScope)
     for (const row of page) {
       const parsed = DecisionRoutingEvaluationRecord.safeParse(routerSummaryRow(row, names))
       if (!parsed.success) continue
@@ -575,12 +577,14 @@ export class DecisionEvaluationReader {
   }
 
   async getRouting(orgId: string, req: DecisionRoutingEvaluationRequest): Promise<DecisionRoutingEvaluationReply> {
-    const { subject, channel, conversation } = await this.routingLane(orgId, req)
+    const { subject, channel, conversation, transportScope } = await this.routingLane(orgId, req)
     const [row] = await this.deps
       .store()
       .listRouterVerdicts({ orgId, subject, channels: [channel(req.channel)], seq: req.seq, limit: 1 })
     if (!row) return { evaluation: null, conversation }
-    const summary = DecisionRoutingEvaluationRecord.safeParse(routerSummaryRow(row, await this.mentionNames([row])))
+    const summary = DecisionRoutingEvaluationRecord.safeParse(
+      routerSummaryRow(row, await this.mentionNames([row], transportScope))
+    )
     if (!summary.success) return { evaluation: null, conversation }
     const expired = summary.data.detailsExpired
     const chain = expired ? {} : chainOf(row)

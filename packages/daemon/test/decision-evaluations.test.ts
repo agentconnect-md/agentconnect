@@ -16,7 +16,7 @@ import {
   decisionRoutingEvaluations
 } from '../src/cp/control/decision.js'
 import type { ControlWire } from '../src/cp/control/context.js'
-import type { DecisionVerdictReservation, LocalStore } from '../src/store/local-store.js'
+import { transcriptChannelKey, type DecisionVerdictReservation, type LocalStore } from '../src/store/local-store.js'
 import { openTestStore } from './store-support.js'
 
 // decisions.md §9.5: Recent evaluations read one lane's decision_verdict rows, bounded, on the owning daemon.
@@ -255,6 +255,34 @@ describe('DecisionEvaluationReader', () => {
     expect((await readerFor(s).get(ORG, { ...lane, seq: mention })).evaluation?.title).toBe(
       '@Dana Reyes hi, cc <@U0UNKNWN>'
     )
+    await s.close()
+  })
+
+  it("names a mention as the lane's own bot knows the person, when two bots know the same id", async () => {
+    const s = await openTestStore()
+    const scopes: Record<string, string> = { 'int-a': 'T0BOT1', 'int-b': 'T0BOT2' }
+    const reader = new DecisionEvaluationReader({
+      store: () => s,
+      servedIntegration: async (orgId, agentId, integrationId) =>
+        orgId === ORG && agentId === AGENT && scopes[integrationId]
+          ? { ...SCOPE, transportScope: scopes[integrationId] }
+          : undefined
+    })
+    // The same account id is a different person on each bot.
+    await s.setDisplayName('U0SAME01', 'Dana Reyes', AT, 'T0BOT1')
+    await s.setDisplayName('U0SAME01', 'Robin Lee', AT, 'T0BOT2')
+    const input = JSON.stringify({ currentMessage: { id: 'cur', sender: { id: 'U1' }, text: '<@U0SAME01> hi' } })
+    for (const [n, integrationId] of [
+      [1, 'int-a'],
+      [2, 'int-b']
+    ] as const) {
+      const { seq } = await reserve(s, n, { integrationId, channel: transcriptChannelKey(CH, scopes[integrationId]) })
+      await settle(s, seq, 'skip', no, [], input)
+    }
+    const titleOn = async (integrationId: string) =>
+      (await reader.list(ORG, { ...lane, integrationId, limit: 10 })).items.map((item) => item.title)
+    expect(await titleOn('int-a')).toEqual(['@Dana Reyes hi'])
+    expect(await titleOn('int-b')).toEqual(['@Robin Lee hi'])
     await s.close()
   })
 

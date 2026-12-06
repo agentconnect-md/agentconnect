@@ -43,7 +43,7 @@ export interface PlaceStore {
     beforeSeq: number | null,
     limit: number
   ): Promise<{ rows: TranscriptRow[]; hasMore: boolean }>
-  getDisplayNames(ids: string[]): Promise<Map<string, string>>
+  getDisplayNames(ids: string[], transportScope?: string | null): Promise<Map<string, string>>
 }
 
 /** One conversation in an integration's snapshot (membership listing and observed chats): its kind, `isPrivate` and name. */

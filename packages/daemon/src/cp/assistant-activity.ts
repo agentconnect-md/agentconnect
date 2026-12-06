@@ -28,7 +28,12 @@ import type { AssistantItemLedger } from '../store/assistant-items.js'
 import type { AssistantWatchTasks } from '../store/assistant-watch-tasks.js'
 import type { AssistantCheckLedger } from '../store/assistant-checks.js'
 import type { AssistantSubsession, AssistantSubsessionIndex } from '../store/assistant-subsessions.js'
-import { transcriptChannelKey, type SessionRecord, type TranscriptSessionScope } from '../store/local-store.js'
+import {
+  displayNamesPerScope,
+  transcriptChannelKey,
+  type SessionRecord,
+  type TranscriptSessionScope
+} from '../store/local-store.js'
 
 /** A refused request → `BAD_PAYLOAD` with `reason` in the error frame's details. */
 export class AssistantActivityViolationError extends Error {
@@ -51,7 +56,7 @@ export interface AssistantActivityStore {
   assistantSubsessions: Pick<AssistantSubsessionIndex, 'list' | 'listForParent' | 'get' | 'threadsOf'>
   getSession(key: string): Promise<SessionRecord | undefined>
   getSessionByOutwardId(sessionId: string, agentId?: string): Promise<SessionRecord | undefined>
-  getDisplayNames(ids: string[]): Promise<Map<string, string>>
+  getDisplayNames(ids: string[], transportScope?: string | null): Promise<Map<string, string>>
   sessionTextStats(scope: TranscriptSessionScope): Promise<{ count: number; lastEventTimeUs: number | null }>
 }
 
@@ -79,6 +84,8 @@ export interface AssistantActivityDeps {
   pendingPermissions?(agentId: string): AssistantActivityPermission[]
   /** Make a place's follow-up rows name the sessions that own them now (assistant-mode.md §5.12). */
   settleFollowUpOwners?(agentId: string, place: AssistantPlaceRef): Promise<void>
+  /** A bot's transport scope, which a person's name it learned is kept under. */
+  transportScopeOf?(integrationId: string): string | undefined
 }
 
 /** A place as follow-ups name it. */
@@ -216,8 +223,12 @@ export function createAssistantActivity(deps: AssistantActivityDeps): AssistantA
                   ...(place ? { place } : {})
                 })
           const page = rows.slice(0, req.limit)
-          const names = await store.getDisplayNames(
-            page.flatMap((d) => (d.approver?.userId ? [d.approver.userId] : []))
+          // Each approver is named as their own bot knows them.
+          const scopeOf = (d: AssistantDraft) =>
+            d.approver?.integrationId ? deps.transportScopeOf?.(d.approver.integrationId) : undefined
+          const names = await displayNamesPerScope(
+            store,
+            page.flatMap((d) => (d.approver?.userId ? [{ id: d.approver.userId, transportScope: scopeOf(d) }] : []))
           )
           const titles = new Map<string, string | null>()
           for (const draft of page) {
@@ -226,7 +237,7 @@ export function createAssistantActivity(deps: AssistantActivityDeps): AssistantA
             if (taskKey && !titles.has(taskKey))
               titles.set(taskKey, (await checkedTaskOf(store, req.agentId, taskKey))?.title ?? null)
           }
-          const { kept, trimmed } = withinBudget(page.map((draft) => draftOf(draft, names, titles)))
+          const { kept, trimmed } = withinBudget(page.map((draft) => draftOf(draft, names(scopeOf(draft)), titles)))
           // Permission requests only for a Control Plane that asked, as proposals are, and never with one conversation's proposals.
           const permissions =
             req.permissions === true && !req.conversation ? (deps.pendingPermissions?.(req.agentId) ?? []) : undefined

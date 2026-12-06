@@ -11286,7 +11286,8 @@ export class Daemon {
         return undefined
       }
     },
-    placeName: async (place) => (await this.store.getDisplayNames([place.channel])).get(place.channel),
+    placeName: async (place) =>
+      (await this.store.getDisplayNames([place.channel], place.transportScope)).get(place.channel),
     linked: async (agentId, from, to) => {
       if (this.organizationRecordFor(agentId)) {
         // A marker on either key marks both and drops both entries; else the entry moves to the console key.
@@ -11537,7 +11538,9 @@ export class Daemon {
     const audience = await this.memoryLayers.audienceOf(place).catch(() => undefined)
     if (audience?.layer !== 'shared' || audience.external) return undefined
     const name =
-      (await this.store.getDisplayNames([read.channel])).get(read.channel)?.replace(/^[#@]/, '') ??
+      (await this.store.getDisplayNames([read.channel], place.transportScope))
+        .get(read.channel)
+        ?.replace(/^[#@]/, '') ??
       (
         await this.gatewayForIntegration(integrationId)
           ?.getChannelInfo(read.channel)
@@ -11608,7 +11611,9 @@ export class Daemon {
       for (const uid of m.msg.mentionedUsers ?? [])
         for (const k of await this.memoryLayers.memberKeys(ctx.agentId, m.msg.platform, bot, uid)) mentioned.add(k)
     }
-    const name = (await this.store.getDisplayNames([ctx.channel])).get(ctx.channel)?.replace(/^[#@]/, '')
+    const name = (await this.store.getDisplayNames([ctx.channel], ctx.transportScope))
+      .get(ctx.channel)
+      ?.replace(/^[#@]/, '')
     return { kind: 'conversation', senders, mentioned, ...(name ? { place: name } : {}) }
   }
 
@@ -13636,7 +13641,10 @@ export class Daemon {
     )
     const person = look?.person && look.personAt !== undefined ? look.person : undefined
     const userId = person?.asker.userId
-    const shown = userId ? (person!.name ?? (await this.store.getDisplayNames([userId])).get(userId)) : undefined
+    // A chat member is named as their own bot knows them.
+    const scope =
+      person?.asker.kind === 'member' ? this.transportScopeForIntegrationIds([person.asker.integrationId]) : undefined
+    const shown = userId ? (person!.name ?? (await this.store.getDisplayNames([userId], scope)).get(userId)) : undefined
     // Named with the id the coordinator's messages carry for them, so a reminder can address them.
     const name = shown && shown !== userId ? `${shown} (${userId})` : userId
     const zone = person ? await this.personTimeZone(agentId, person.asker) : undefined
@@ -15205,33 +15213,36 @@ export class Daemon {
     })
   }
 
-  /** Who a task works for (auto-session-mode.md §6.2), by platform user id: a follow-up's asker, else the opener of the first session above it that is no task. */
-  private async taskOwnerId(row: AssistantSubsession): Promise<string | undefined> {
-    let id: string | undefined
+  /** Who a task works for (auto-session-mode.md §6.2), by platform user id and the bot that knows them: a follow-up's asker in its place, else the opener of the first session above it that is no task. */
+  private async taskOwner(
+    row: AssistantSubsession
+  ): Promise<{ id: string; transportScope?: string | null } | undefined> {
     if (row.mode === 'watch') {
-      const asker = (await this.checkedTasks.get(row.agentId, row.childSessionKey))?.asker
+      const task = await this.checkedTasks.get(row.agentId, row.childSessionKey)
+      const asker = task?.asker
       // A platform asker is `<platform>:<scope>:<uid>`; a console asker's `user:<id>` names no one people know.
-      id = asker && !asker.startsWith('user:') ? asker.slice(asker.lastIndexOf(':') + 1) : undefined
-    } else {
-      let key = row.childSessionKey
-      let parent: string | undefined = row.parentSessionKey
-      // Nesting is two levels deep (§6.3), so this climbs at most twice.
-      for (let hops = 0; isSubsessionKey(key) && parent !== undefined && hops < 4; hops++) {
-        key = parent
-        parent = isSubsessionKey(key)
-          ? (await this.store.assistantSubsessions.get(row.agentId, key))?.parentSessionKey
-          : undefined
-      }
-      id = isSubsessionKey(key) ? undefined : ((await this.store.getSession(key))?.triggeredBy ?? undefined)
+      return asker && !asker.startsWith('user:')
+        ? { id: asker.slice(asker.lastIndexOf(':') + 1), transportScope: task.origin.transportScope }
+        : undefined
     }
-    return id
+    let key = row.childSessionKey
+    let parent: string | undefined = row.parentSessionKey
+    // Nesting is two levels deep (§6.3), so this climbs at most twice.
+    for (let hops = 0; isSubsessionKey(key) && parent !== undefined && hops < 4; hops++) {
+      key = parent
+      parent = isSubsessionKey(key)
+        ? (await this.store.assistantSubsessions.get(row.agentId, key))?.parentSessionKey
+        : undefined
+    }
+    const rec = isSubsessionKey(key) ? undefined : await this.store.getSession(key)
+    return rec?.triggeredBy ? { id: rec.triggeredBy, transportScope: rec.transportScope } : undefined
   }
 
   /** Who a task works for, by the name people know them by. */
   private async taskOwnerName(row: AssistantSubsession): Promise<string | undefined> {
-    const id = await this.taskOwnerId(row)
-    if (!id) return undefined
-    return (await this.store.getDisplayNames([id])).get(id) ?? id
+    const owner = await this.taskOwner(row)
+    if (!owner) return undefined
+    return (await this.store.getDisplayNames([owner.id], owner.transportScope)).get(owner.id) ?? owner.id
   }
 
   /** A coordinator's work board as `askers` may see it (assistant-mode.md §5.18): other places' lines only in assistant mode, and never into a place shared with another organization. */
@@ -17885,7 +17896,7 @@ export class Daemon {
     this.coordinators.beginTurn(key, entry.agentId, messages)
     void this.prewarmCoordinatorTasks(entry.agentId, key, messages)
     const { channel } = entry.msg
-    const channelName = (await this.store.getDisplayNames([channel])).get(channel)
+    const channelName = (await this.store.getDisplayNames([channel], entry.msg.transportScope)).get(channel)
     const transcriptChannel = transcriptChannelKey(channel, entry.msg.transportScope)
     // A thread the coordinator holds nothing of is one it joins part-way: it reads what a thread session would catch up (§4.1).
     const threads = await coordinatorThreadContext({
@@ -24638,8 +24649,9 @@ export class Daemon {
     // Substituted at push time — a first-message fallback carries raw `<@U…>` mentions, and
     // the stored value stays canonical so a display-name change converges on the next turn.
     if (turnChromeFor(run.plan.platform).sessionTitle) {
-      const storedTitle = (await this.store.getSession(run.plan.sessionKey))?.title?.trim()
-      if (storedTitle) p.chrome.sessionTitleToPush = await this.displayTitle(storedTitle)
+      const stored = await this.store.getSession(run.plan.sessionKey)
+      const storedTitle = stored?.title?.trim()
+      if (storedTitle) p.chrome.sessionTitleToPush = await this.displayTitle(storedTitle, stored?.transportScope)
     }
     // Prompt assembly ran before the hook/start barrier, so a block learned there is seated on the model's copy too.
     const activeTurn = await this.installActiveTurnContext(run, sessionId, outwardSessionId, (block) =>
@@ -29111,7 +29123,7 @@ export class Daemon {
     })
     const agent = this.agents.get(rec.agentId)
     const name = agent?.displayName?.trim() || agent?.name || rec.agentId
-    const sessionTitle = rec.title?.trim() ? await this.displayTitle(rec.title.trim()) : undefined
+    const sessionTitle = rec.title?.trim() ? await this.displayTitle(rec.title.trim(), rec.transportScope) : undefined
     const iconUrl = agent?.iconUrl?.trim()
     const identity: StatusModalIdentity = {
       name,
@@ -29600,12 +29612,11 @@ export class Daemon {
     }
   }
 
-  /** A title for DISPLAY on a platform surface: raw `<@U…>` mentions rewritten to `@name`,
-   *  exactly as the console's session reader does at read time. */
-  private async displayTitle(title: string): Promise<string> {
+  /** A title for display on a platform surface, its raw `<@U…>` mentions named by the session's bot as the console's reader does. */
+  private async displayTitle(title: string, transportScope: string | null | undefined): Promise<string> {
     const ids = mentionedUserIds(title)
     if (ids.length === 0) return title
-    return substituteUserMentions(title, await this.store.getDisplayNames(ids))
+    return substituteUserMentions(title, await this.store.getDisplayNames(ids, transportScope))
   }
 
   /** Report a session's status to the CP without touching its row; no `status` re-reports the row's own state. */
@@ -31529,7 +31540,7 @@ export class Daemon {
     // Who the row is with (§14.8), reported for a 1:1 DM only — the CP seeds a gated
     // agent's DM to its ordinary default when this member is one of the agent's own.
     const dmUserId = kind === 'im' ? { dmUserId: msg.sender.id } : undefined
-    const known = (await this.store.getDisplayNames([channel])).get(channel)
+    const known = (await this.store.getDisplayNames([channel], msg.transportScope)).get(channel)
     // The space the channel sits in (a Discord server, a Teams team) — see spaceFor. Direct rows have none.
     const found =
       kind === 'channel' ? await this.observedChannelsSync.spaceFor(msg.platform, channel, integrationId) : undefined
@@ -35311,6 +35322,7 @@ export class Daemon {
       pendingSubsessionApprovals: (agentId) => this.permissions.pendingSubsessionApprovals(agentId),
       stopAssistantFollowUp: (agentId, item, actor) => this.followUpChecks.stop(agentId, item, actor),
       settleFollowUpOwners: (agentId, place) => this.settleFollowUpOwners(agentId, place),
+      transportScopeOfIntegration: (integrationId) => this.transportScopeForIntegrationIds([integrationId]),
       assistantFollowUpWake: (req) => this.followUpChecks.wake(req.agentId, req),
       capabilitySettled: (req: SessionCapabilitySettled) => this.capabilities.settled(req),
       capabilityReopened: (req: CapabilityReopened) => this.capabilities.reopened(req),

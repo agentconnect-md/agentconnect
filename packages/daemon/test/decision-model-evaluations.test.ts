@@ -99,6 +99,44 @@ describe('model selection evaluation history', () => {
     await store.close()
   })
 
+  it("names a title's mention as its own session's bot knows the person, when two bots know the same id", async () => {
+    const store = await openTestStore()
+    const reader = new DecisionModelEvaluationReader({ store: () => store, servesAgent: () => true })
+    for (const i of [1, 2])
+      await store.saveDecisionModelEvaluation(
+        AGENT,
+        sessionId(i),
+        {
+          at: new Date(AT).toISOString(),
+          sessionId: sessionId(i),
+          decisionId: DECISION,
+          outcome: 'selected',
+          reason: null,
+          target: { runtime: 'test', model: 'chosen' },
+          answer: null,
+          requestedModel: null,
+          actualModel: null,
+          latencyMs: null,
+          usage: null
+        },
+        { selection: null, question: null, input: null, fullAnswer: null, rawRequest: null, rawResponse: null },
+        AT
+      )
+    // The same account id is a different person on each bot.
+    await store.setDisplayName('U0SAME01', 'Dana Reyes', AT, 'T0BOT1')
+    await store.setDisplayName('U0SAME01', 'Robin Lee', AT, 'T0BOT2')
+    const scopes: Record<string, string> = { [sessionId(1)]: 'T0BOT1', [sessionId(2)]: 'T0BOT2' }
+    vi.spyOn(store, 'getSessionByOutwardId').mockImplementation(
+      async (id: string) => ({ title: '<@U0SAME01> hi', transportScope: scopes[id] }) as never
+    )
+    const titles = (await reader.list('', { agentId: AGENT, limit: 10 })).items.map((item) => [
+      item.sessionId,
+      item.title
+    ])
+    expect(Object.fromEntries(titles)).toEqual({ [sessionId(1)]: '@Dana Reyes hi', [sessionId(2)]: '@Robin Lee hi' })
+    await store.close()
+  })
+
   it('keeps a separate per-agent lane, strips bodies after 20 newer choices or 24 hours, and deletes summaries after seven days', async () => {
     const store = await openTestStore()
     const reader = new DecisionModelEvaluationReader({
