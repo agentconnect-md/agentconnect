@@ -197,6 +197,20 @@ describe('ChannelNameResolver', () => {
     expect(settled.getChannelInfo).toHaveBeenCalledTimes(1)
   })
 
+  it('asks at once for an id it was told to forget, whatever was asked before', async () => {
+    const r = new ChannelNameResolver(() => undefined)
+    const settled = source({ id: 'G1', name: 'Release team' })
+    r.noteChannel(settled, 'G1')
+    await flush()
+    r.noteChannel(settled, 'G1')
+    await flush()
+    expect(settled.getChannelInfo).toHaveBeenCalledTimes(1)
+    r.forget('G1')
+    r.noteChannel(settled, 'G1')
+    await flush()
+    expect(settled.getChannelInfo).toHaveBeenCalledTimes(2)
+  })
+
   it('keeps the channel name when there is no parent', async () => {
     const saved = new Map<string, string>()
     const r = new ChannelNameResolver((id, name) => void saved.set(id, name))

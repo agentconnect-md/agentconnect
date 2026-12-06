@@ -104,10 +104,12 @@ const MEMBERS_PER_CHANNEL = 200
 // A group with no name reads as its people: this many of them, and only accounts short and plain enough to read.
 const GROUP_LABEL_PEOPLE = 3
 const PLAIN_ACCOUNT = /^[A-Za-z0-9][A-Za-z0-9_.@-]{0,19}$/
-// A group's name is worked out at most this often; only its first lookup is waited on, this long at most.
+// What WeCom accepts as a member's account, so nothing else is asked of the archive as a person.
+const MEMBER_ACCOUNT = /^[A-Za-z0-9][A-Za-z0-9_.@-]{0,63}$/
+// A group's or a person's name is worked out at most this often; only a group's first lookup is waited on, this long at most.
 export const WECOM_GROUP_NAME_TTL_MS = 10 * 60_000
 const GROUP_NAME_WAIT_MS = 2_000
-const GROUP_NAMES_LIMIT = 2_000
+const NAMES_LIMIT = 2_000
 const DEFAULT_MAX_ATTACHMENT_BYTES = 8 * 1024 * 1024
 // Conservative choice: received bytes are held in memory, at most 64 MiB per bot and for 24 hours, then read as unavailable.
 const HELD_MAX_BYTES = 64 * 1024 * 1024
@@ -227,11 +229,20 @@ export interface WeComConnectionDeps {
 
 type GroupName = { name?: string; provisional?: true }
 
-/** A nameless group's label: up to three plain accounts, with an ellipsis when anyone is left out or the list may be partial. */
-export function weComPeopleLabel(ids: readonly string[], complete: boolean): string | undefined {
-  const shown = ids.filter((id) => PLAIN_ACCOUNT.test(id)).slice(0, GROUP_LABEL_PEOPLE)
+/** The people a nameless group's label shows: its first three plain accounts. */
+function labelAccounts(ids: readonly string[]): string[] {
+  return ids.filter((id) => PLAIN_ACCOUNT.test(id)).slice(0, GROUP_LABEL_PEOPLE)
+}
+
+/** A nameless group's label: up to three people, each by the name given for them or else their plain account, with an ellipsis when anyone is left out or the list may be partial. */
+export function weComPeopleLabel(
+  ids: readonly string[],
+  complete: boolean,
+  names: ReadonlyMap<string, string> = new Map()
+): string | undefined {
+  const shown = labelAccounts(ids)
   if (shown.length === 0) return undefined
-  return `${shown.join('、')}${complete && shown.length === ids.length ? '' : '…'}`
+  return `${shown.map((id) => names.get(id) ?? id).join('、')}${complete && shown.length === ids.length ? '' : '…'}`
 }
 
 interface CardTap {
@@ -264,6 +275,8 @@ export class WeComConnection implements PlatformConnection, WeComReplyPort, WeCo
     string,
     { at: number; name: Promise<GroupName>; settled?: GroupName; last?: GroupName }
   >()
+  // Each person's name as the archive last gave it, until it is due again; an ask that failed is not kept.
+  private readonly personNames = new Map<string, { at: number; name: Promise<string | undefined> }>()
   private readonly sendChains = new Map<string, Promise<unknown>>()
   // A question or approval card's latest tap, whose req_id an update must go out under.
   private readonly taps = new Map<string, CardTap>()
@@ -309,21 +322,24 @@ export class WeComConnection implements PlatformConnection, WeComReplyPort, WeCo
     this.setArchive(group.archive)
   }
 
-  /** Apply the archive's fields: a new server or token replaces the client and is checked at once; none withdraws history. */
-  setArchive(archive: IntegrationWeComArchive | undefined): void {
-    if (archive ? this.archive?.serves(archive) : !this.archive) return
+  /** Apply the archive's fields, true when they changed: a new server or token replaces the client, is checked at once and drops the names worked out before it; none withdraws history. */
+  setArchive(archive: IntegrationWeComArchive | undefined): boolean {
+    if (archive ? this.archive?.serves(archive) : !this.archive) return false
     if (this.archiveTimer) clearTimeout(this.archiveTimer)
     this.archiveTimer = undefined
     this.archivedSeen.clear()
+    this.groupNames.clear()
+    this.personNames.clear()
     if (!archive) {
       this.archive = undefined
       delete this.getChannelHistory
-      return
+      return true
     }
     const client = new WeComArchiveClient(archive, { ...this.deps.archiveClient, signal: this.abort.signal })
     this.archive = client
     this.getChannelHistory = (channel, options) => this.readArchived(client, channel, options)
     if (!this.stopped) void this.checkArchive(client)
+    return true
   }
 
   /** Ask the server for its status and forward it; the next check is armed whatever the outcome. */
@@ -844,7 +860,7 @@ export class WeComConnection implements PlatformConnection, WeComReplyPort, WeCo
       void name.then((settled) => (fresh.settled = settled))
       this.groupNames.delete(channel)
       this.groupNames.set(channel, fresh)
-      while (this.groupNames.size > GROUP_NAMES_LIMIT) this.groupNames.delete(this.groupNames.keys().next().value!)
+      while (this.groupNames.size > NAMES_LIMIT) this.groupNames.delete(this.groupNames.keys().next().value!)
       entry = fresh
     }
     if (entry.settled) return entry.settled
@@ -858,18 +874,44 @@ export class WeComConnection implements PlatformConnection, WeComReplyPort, WeCo
     // Only an answer that lists this bot is about a group it is in; any other id could name someone else's group.
     if (group?.members.some((member) => member.id === this.group.botId)) {
       const others = group.members.filter((member) => member.kind !== 'bot' && member.id !== this.group.botId)
-      const name =
-        group.name.trim() ||
-        weComPeopleLabel(
-          others.map((member) => member.id),
-          true
-        )
+      const name = group.name.trim()
       if (name) return { name }
+      const people = await this.peopleLabel(
+        others.map((member) => member.id),
+        true
+      )
+      if (people.name) return people
     }
     const stored = (await this.deps.knownSenders?.(channel).catch(() => undefined)) ?? []
     const seen = [...new Set([...stored, ...(this.members.get(channel) ?? [])])].sort((a, b) => a.localeCompare(b))
-    const name = weComPeopleLabel(seen, false)
-    return name ? { name, provisional: true } : { provisional: true }
+    return { ...(await this.peopleLabel(seen, false)), provisional: true }
+  }
+
+  /** A nameless group's label with each person by the archive's name for them; provisional when a name could not be asked. */
+  private async peopleLabel(ids: readonly string[], complete: boolean): Promise<GroupName> {
+    const shown = labelAccounts(ids)
+    const asked = await Promise.allSettled(shown.map((id) => this.personName(id)))
+    const names = new Map<string, string>()
+    asked.forEach((answer, index) => {
+      if (answer.status === 'fulfilled' && answer.value) names.set(shown[index]!, answer.value)
+    })
+    const name = weComPeopleLabel(ids, complete, names)
+    const unasked = asked.some((answer) => answer.status === 'rejected')
+    return { ...(name ? { name } : {}), ...(unasked ? { provisional: true as const } : {}) }
+  }
+
+  /** A person's name as the archive's organization wrote it; undefined without an archive, an account or a name for them. */
+  private personName(id: string): Promise<string | undefined> {
+    const client = this.archive
+    if (!client || !MEMBER_ACCOUNT.test(id)) return Promise.resolve(undefined)
+    const held = this.personNames.get(id)
+    if (held && this.now() - held.at < WECOM_GROUP_NAME_TTL_MS) return held.name
+    const name = client.person(id)
+    name.catch(() => this.personNames.get(id)?.name === name && this.personNames.delete(id))
+    this.personNames.delete(id)
+    this.personNames.set(id, { at: this.now(), name })
+    while (this.personNames.size > NAMES_LIMIT) this.personNames.delete(this.personNames.keys().next().value!)
+    return name
   }
 
   async listMembers(channel: string): Promise<PlatformMemberRef[]> {
@@ -892,7 +934,8 @@ export class WeComConnection implements PlatformConnection, WeComReplyPort, WeCo
   }
 
   async getUserProfile(user: string): Promise<PlatformUserProfile> {
-    return { id: user }
+    const name = await this.personName(user)
+    return { id: user, ...(name ? { name } : {}) }
   }
 
   /** A received attachment's plaintext by its reference: the bytes fetched at receipt, or a fetch while its URL is valid. */

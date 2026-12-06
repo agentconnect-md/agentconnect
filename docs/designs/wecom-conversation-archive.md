@@ -182,6 +182,7 @@ configured address with the access token as a bearer:
 | `GET /v1/conversations?activeSince=&participant=&cursor=`             | Conversations, latest activity first: key, direct or group, participants and their kind, last activity.          |
 | `GET /v1/conversations/{key}/messages?oldest=&latest=&cursor=&limit=` | Messages, newest first, at most 200: id, time, sender and their kind (member, outside contact, bot), kind, text. |
 | `GET /v1/groups/{id}`                                                 | A group by its WeCom id, archived or not: its name, empty when it has none, and its members with their kind.     |
+| `GET /v1/users/{id}`                                                  | A member by their account id: their name as the organization wrote it.                                           |
 
 A group's members include each bot in it under the id WeCom gives that bot,
 the one it connects with: §5.1 depends on finding the asking bot there.
@@ -210,12 +211,15 @@ private-source note, and what the agent may then write is bounded by the
 rules of the turn it runs in, including
 [organization-knowledge.md](organization-knowledge.md) §16.1 for knowledge.
 
-### 5.1 Naming the bot's own groups
+### 5.1 Naming the bot's own groups and people
 
-WeCom gives a smart bot a group's id with each message and never its name, so
-a group would read as a placeholder. The archive's organization knows the same
-group by the same id, so where the archive is set the daemon asks the server
-for it with `GET /v1/groups/{id}`:
+WeCom gives a smart bot a group's id and a person's account id with each
+message and never a name, so a group would read as a placeholder and a person
+as their account. The archive's organization knows both by the same ids. A
+name is shown as the organization wrote it, in whatever script that is.
+
+Where the archive is set the daemon asks the server for a group with
+`GET /v1/groups/{id}`:
 
 - **Only for a group the bot is in.** The answer counts only when its members
   include the bot itself. A group id can reach the daemon as a tool argument,
@@ -223,9 +227,11 @@ for it with `GET /v1/groups/{id}`:
   the bot was never added to. `not_found` covers an id the organization does
   not have.
 - **A named group takes its name.** A group with none reads as its members,
-  every bot left out: up to three account ids joined, with an ellipsis when
-  anyone is left out. Only an account id short and plain enough to read is
-  shown; an opaque one counts among those left out.
+  every bot left out: up to three of them joined, with an ellipsis when
+  anyone is left out. Each is shown by their name where the server gives one
+  and by their account id otherwise. Only a member whose account id is short
+  and plain enough to read is shown; an opaque one counts among those left
+  out.
 - **Without an answer the group reads as the people known in it**: those who
   wrote to this bot there since the daemon started and those who started a
   session there with this bot. Sessions another bot or another agent holds
@@ -236,19 +242,32 @@ for it with `GET /v1/groups/{id}`:
   archive gets.
 - **With no readable account the placeholder stays.**
 
+A person is asked for with `GET /v1/users/{id}`, and the answer is their
+profile's name: the session's sender, a direct chat's title and the people in
+a nameless group's label all read from it. Any account id may be asked, as a
+profile read answers for any user on every platform; what comes back is the
+name alone. Only what WeCom accepts as an account id is asked. A label built
+while a name could not be asked is provisional.
+
+**Setting or changing the archive renames at once.** The connection drops the
+names it worked out before, and the daemon asks again for every conversation
+and person in that bot's stored sessions, without waiting for a message or for
+an earlier answer to age. Removing it does the same, so a group returns to the
+people known in it; a person's name already saved stays.
+
 The name travels as every platform's conversation names do, through the
 daemon's display-name cache to the session and the channel directory, so no
 surface has a WeCom branch. It is therefore outside §4's owner rule, as any
 conversation's name is: whoever sees the bot's conversations in the console
 sees it, and so does the agent on a turn there. For a group with no name that
-shows up to three members' account ids, people who never wrote to the bot
-among them. The name alone is kept: the member list is used for the label and
-dropped, and backs no tool.
+shows up to three members, people who never wrote to the bot among them. The
+name alone is kept: the member list is used for the label and dropped, and
+backs no tool.
 
-The connection works a group's name out at most once in ten minutes. The same
-read sits on a turn's path, so only a group's first lookup is waited on, two
-seconds at most; after that the last name stands in, marked provisional,
-while a new one is worked out.
+The connection works a group's or a person's name out at most once in ten
+minutes. The same read sits on a turn's path, so only a group's first lookup
+is waited on, two seconds at most; after that the last name stands in, marked
+provisional, while a new one is worked out.
 
 ## 6. Working from a schedule
 
@@ -305,7 +324,8 @@ Media, and the member id mapping of §4.
    first set, and enters the token again for a new address; anyone else sees
    the address and the status once they are set. The status is the last
    successful pull or the error, any gap, and the egress addresses to list.
-4. **Built.** The group request and the names of §5.1, in the WeCom module:
-   `WeComArchiveClient.group`, the connection's `getChannelInfo`, a
-   `provisional` mark the name cache honors, and the store's
-   `channelSenders`.
+4. **Built.** The group and person requests and the names of §5.1, in the
+   WeCom module: `WeComArchiveClient.group` and `person`, the connection's
+   `getChannelInfo` and `getUserProfile`, a `provisional` mark the name cache
+   honors, the store's `channelSenders`, and the renaming pass a changed
+   archive starts.

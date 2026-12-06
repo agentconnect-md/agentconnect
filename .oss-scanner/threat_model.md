@@ -166,8 +166,12 @@ whatever authorized its trigger, and is meant to run in `microsandbox` or a pool
     sessions (agent and transport scope) and what its connection saw, so a group id supplied as a
     tool argument or a schedule target cannot read out the name or people of a group the bot is not
     in. The name is a conversation name, outside the owner rule: whoever sees the bot's
-    conversations sees it, with up to three members' account ids for a group that has none. The
-    name alone is kept, never the member list.
+    conversations sees it, with up to three members' names or account ids for a group that has
+    none. The name alone is kept, never the member list. The server names people too
+    (`GET /v1/users/{id}`): a profile read answers with the member's name for any account id, as a
+    profile read answers for any user on other platforms, so an agent can turn an account id it was
+    given into that member's name. Nothing else of the member is read, and only what WeCom accepts
+    as an account id is asked.
 14. **WeCom's scan-to-create service** (`control-plane/src/platforms/wecom/{scan,routes}.ts`,
     `wecom-integration.md` §3 to §5). The CP asks WeCom for a code and later reads its result,
     which carries a new smart bot's BotID and Secret exactly once. Whoever reads it first holds the
