@@ -70,6 +70,7 @@ import { useScheduleNotifier } from '@/lib/schedule-notifier'
 import { EscapeLayer } from './Scrim'
 import { localeList } from '@/i18n/config'
 import { NAV_GROUPS, NAV_LABEL_KEYS, SECTIONS, navVisible } from './nav'
+import { useNavHolds } from './useNavHolds'
 import { HELP_LINK_DEFAULTS, helpDocsBase, helpSupportUrl } from '@/lib/help-links'
 import { DaemonApprovalCount } from './DaemonApproval'
 
@@ -423,6 +424,7 @@ function ShellChromeInner({ children, authConfigured }: { children: ReactNode; a
   const searchParams = useSearchParams()
   const params = useParams<{ slug?: string }>()
   const { orgPath, orgs, activeOrg, setActiveOrg, loading: orgsLoading, error: orgsError } = useOrgs()
+  const navHolds = useNavHolds()
   const { openModal } = useModal()
   const navLabel = (href: string, fallback: string) => {
     const key = NAV_LABEL_KEYS[href]
@@ -803,7 +805,7 @@ function ShellChromeInner({ children, authConfigured }: { children: ReactNode; a
                 <Icon name="search" size={18} />
                 <span>{t('actions.search')}</span>
               </button>
-              {NAV_GROUPS.map((g) => g.filter(navVisible)).map((group, groupIndex) => (
+              {NAV_GROUPS.map((g) => g.filter((item) => navVisible(item, navHolds))).map((group, groupIndex) => (
                 <Fragment key={group[0]?.href ?? groupIndex}>
                   {groupIndex > 0 && <div className="navsep" />}
                   {group.map((item) => {
@@ -1298,6 +1300,7 @@ function MobileDrawer({
   onClose: () => void
 }) {
   const t = useTranslations('Shell')
+  const navHolds = useNavHolds()
   const navLabel = (href: string, fallback: string) => {
     const key = NAV_LABEL_KEYS[href]
     return key ? t(`navigation.${key}`) : fallback
@@ -1333,7 +1336,7 @@ function MobileDrawer({
         {t('actions.search')}
       </button>
       <nav className="flex min-h-0 flex-1 flex-col overflow-y-auto">
-        {NAV_GROUPS.map((g) => g.filter(navVisible)).map((group, groupIndex) => (
+        {NAV_GROUPS.map((g) => g.filter((item) => navVisible(item, navHolds))).map((group, groupIndex) => (
           <Fragment key={group[0]?.href ?? groupIndex}>
             {groupIndex > 0 && <div className="navsep" />}
             {group.map((item) => (

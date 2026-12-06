@@ -34,6 +34,7 @@ import { Icon } from '@/components/ui'
 import { AgentIconView } from '@/components/marks'
 import type { AgentIcon } from '@/lib/agent-icon'
 import { SEARCH_PAGES, navVisible, type ConsolePage } from './nav'
+import { useNavHolds } from './useNavHolds'
 
 type SearchKind = 'agent' | 'daemon' | 'schedule' | 'decision' | 'session' | 'page' | 'setting'
 
@@ -116,6 +117,7 @@ export function GlobalSearch({
   const unnamedLabel = useUnnamedLabel()
   const router = useRouter()
   const { orgPath, myRole, activeOrg } = useOrgs()
+  const navHolds = useNavHolds()
   const { agents, daemons, crons, allSessions, memberSets, orgSetIds } = useConsoleData()
   const decisions = useOptionalDecisionsPrototype()?.decisions
 
@@ -318,7 +320,7 @@ export function GlobalSearch({
     })
     // `navVisible` keeps search from offering a destination this deployment does
     // not have — the rail hides those, and a result must not dead-end either.
-    const pageMatches = SEARCH_PAGES.filter((p) => p.kind === 'page' && navVisible(p) && pageHit(p))
+    const pageMatches = SEARCH_PAGES.filter((p) => p.kind === 'page' && navVisible(p, navHolds) && pageHit(p))
     // Owner-only entries point at cards SettingsView doesn't render for other
     // roles — hide them so a result never navigates to a missing anchor. Same
     // for Session access when the whole card is absent on this deployment.

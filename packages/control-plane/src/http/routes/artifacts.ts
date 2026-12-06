@@ -267,7 +267,8 @@ export function artifactRoutes(deps: HttpDeps) {
         : null
       const { action, reason } = artifactEditAction({
         canView: canViewArtifact(artifact, viewer),
-        mayChange: canActOnArtifact(ArtifactAction.Update, artifact, viewer),
+        // Only a notes run replaces notes, so a person is offered Fork (notes.md §5).
+        mayChange: artifact.notesSource == null && canActOnArtifact(ArtifactAction.Update, artifact, viewer),
         agent: !agent ? 'deleted' : canView(agent, ctxOf(req)) ? 'usable' : 'unavailable'
       })
       const agentId = action === 'none' || reason !== null ? null : (producerId as string)

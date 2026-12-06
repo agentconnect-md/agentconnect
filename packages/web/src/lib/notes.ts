@@ -12,7 +12,14 @@ export interface NotesFilters {
   week: string | null
 }
 
-const WEEK = /^\d{4}-\d{2}-\d{2}$/
+const DAY = /^\d{4}-\d{2}-\d{2}$/
+
+/** A real calendar day as `YYYY-MM-DD`; a well-formed string that names no day is not one. */
+function isDay(value: string): boolean {
+  if (!DAY.test(value)) return false
+  const at = Date.parse(`${value}T00:00:00Z`)
+  return !Number.isNaN(at) && new Date(at).toISOString().startsWith(value)
+}
 
 /** The list's filters from its query string; anything unknown reads as no filter. */
 export function readNotesFilters(params: { get(name: string): string | null }): NotesFilters {
@@ -20,7 +27,7 @@ export function readNotesFilters(params: { get(name: string): string | null }): 
   const week = params.get('week')
   return {
     kind: kind === 'group' || kind === 'direct' ? kind : null,
-    week: week && WEEK.test(week) ? week : null
+    week: week && isDay(week) ? week : null
   }
 }
 

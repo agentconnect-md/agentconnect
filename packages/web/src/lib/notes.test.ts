@@ -38,6 +38,11 @@ describe('filters', () => {
     expect(readNotesFilters(new URLSearchParams('kind=meeting&week=soon'))).toEqual({ kind: null, week: null })
   })
 
+  it('drops a week that names no calendar day, which no range can be drawn for', () => {
+    for (const week of ['2026-99-99', '2026-02-30', '2026-13-01'])
+      expect(readNotesFilters(new URLSearchParams({ week }))).toEqual({ kind: null, week: null })
+  })
+
   it('writes only what is set', () => {
     expect(notesFiltersQuery({ kind: 'direct', week: null })).toBe('kind=direct')
     expect(notesFiltersQuery({ kind: null, week: null })).toBe('')

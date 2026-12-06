@@ -57,13 +57,10 @@ export default function NoteView() {
             <NotesSource read={source} />
           </div>
         )}
-        {/* The artifact page sizes itself to the viewport; here it fills what the back link leaves. */}
         <div
-          className={`flex min-h-0 min-w-0 flex-1 flex-col [&>div]:h-full [&>div]:w-full ${
-            pane && view === 'conversation' ? 'max-desktop:hidden' : ''
-          }`}
+          className={`flex min-h-0 min-w-0 flex-1 flex-col ${pane && view === 'conversation' ? 'max-desktop:hidden' : ''}`}
         >
-          <ArtifactView />
+          <ArtifactView embedded />
         </div>
       </div>
     </div>

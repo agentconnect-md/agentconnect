@@ -15,11 +15,22 @@ export interface NavItem {
   requires?: FeatureFlagId
   /** A deployment capability the destination needs; `artifacts` exists only with a content domain (artifacts.md §12). */
   capability?: 'artifacts'
+  /** What the viewer must be able to see for the destination to show; `notes` is at least one set of notes (notes.md §7.1). */
+  holds?: keyof NavHolds
 }
 
-/** Is the destination's feature switched on for this deployment? */
-export function navVisible(item: { requires?: FeatureFlagId; capability?: 'artifacts' }): boolean {
+/** What the viewer can see now, for a destination that shows only once it holds something. */
+export interface NavHolds {
+  notes: boolean
+}
+
+/** Is the destination's feature switched on for this deployment, and does it hold what it needs for this viewer? */
+export function navVisible(
+  item: { requires?: FeatureFlagId; capability?: 'artifacts'; holds?: keyof NavHolds },
+  holds: NavHolds
+): boolean {
   if (item.capability === 'artifacts' && artifactsContentDomain() === undefined) return false
+  if (item.holds && !holds[item.holds]) return false
   return item.requires ? featureFlagEnabled(item.requires) : true
 }
 
@@ -33,8 +44,8 @@ export const NAV_GROUPS: NavItem[][] = [
     { href: '/home', label: 'Home', icon: 'house' },
     { href: '/agents', label: 'Agents', icon: 'bot' },
     { href: '/sessions', label: 'Sessions', icon: 'messages-square' },
-    // Notes on archived conversations, written beside the sessions agents run.
-    { href: '/notes', label: 'Notes', icon: 'notebook-text', capability: 'artifacts' },
+    // Notes on archived conversations, shown once the viewer can see a set of them.
+    { href: '/notes', label: 'Notes', icon: 'notebook-text', capability: 'artifacts', holds: 'notes' },
     // What agents published from sessions, so it sits beside them.
     { href: '/artifacts', label: 'Artifacts', icon: 'shapes', capability: 'artifacts' },
     // The judgement a channel consults, so it sits with the work rather than with Infra.

@@ -3604,9 +3604,6 @@ export interface NotesSourcePageDto {
   gap?: { from: string; to: string }
 }
 
-/** 503 code when the source conversation cannot be read now. */
-export const NOTES_SOURCE_UNAVAILABLE = 'NOTES_SOURCE_UNAVAILABLE'
-
 /** One page of the notes the caller can view, most recently written first; 409 without artifacts. */
 export function listNotes(
   filters: { kind?: NotesKind | null; week?: string | null },
