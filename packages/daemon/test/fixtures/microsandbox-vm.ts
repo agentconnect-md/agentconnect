@@ -180,7 +180,10 @@ export function fakeVm(
   const sandbox = {
     id: 'vm-1',
     name: 'vm-name',
-    config: () => ({ env: [{ key: 'PATH', value: process.env.PATH ?? '' }], runtime: { user: 'agent' } })
+    config: async () => ({
+      kind: 'local',
+      spec: { env: [{ key: 'PATH', value: process.env.PATH ?? '' }], runtime: { user: 'agent' } }
+    })
   } as unknown as Sandbox
   return {
     sdk,

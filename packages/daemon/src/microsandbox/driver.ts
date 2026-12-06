@@ -3,7 +3,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { link, mkdir, readFile, readdir, readlink, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { promisify } from 'node:util'
-import type { ImageHandle, Sandbox, SandboxBuilder, SandboxHandle } from 'microsandbox'
+import type { ImageHandle, Sandbox, SandboxBuilder, SandboxStatus } from 'microsandbox'
 import type { SecretBuilder } from 'microsandbox/native'
 import { z } from 'zod'
 import type { SpawnedRuntime } from '../acp/spawn-driver.js'
@@ -23,6 +23,7 @@ import { startGuestShim, type GuestShim } from './shim.js'
 import {
   MICROSANDBOX_NODE,
   imageEnv,
+  localSpec,
   openExecStream,
   type MicrosandboxExecuteOptions,
   type MicrosandboxExecStdin,
@@ -118,7 +119,10 @@ interface EnvironmentState {
 interface OwnedSandbox {
   sandboxName?: string
   sandboxId: string
+  // Hash of the config the 0.7 SDK returned; kept as written so a daemon from before `specHash` still reads its own bindings.
   configHash: string
+  // Hash of the persisted local spec; absent until this release first resumes a VM bound before it.
+  specHash?: string
   dockerVolume?: string
   overlayVolume?: string
 }
@@ -451,8 +455,7 @@ export class MicrosandboxManager {
     const current = await this.imageIdentity(this.options.config.image)
     if (!binding?.imageIdentity || !current || binding.imageIdentity === current) return false
     const handle = await this.find(this.sandboxName(id, binding))
-    if (handle && (handle.status === 'running' || handle.status === 'starting' || handle.status === 'draining'))
-      return false
+    if (handle && live(await handle.status())) return false
     if (this.environments.has(id)) return false
     // The marker goes first: a crash after it leaves a binding the next start drops, never an id that vanished.
     const marker = this.dormantPath(id)
@@ -644,9 +647,7 @@ export class MicrosandboxManager {
         const handle = await this.find(this.sandboxName(id, binding))
         if (handle) {
           if (handle.id !== binding?.sandboxId) throw new Error('microsandbox persisted environment identity changed')
-          if (handle.status === 'running' || handle.status === 'starting' || handle.status === 'draining') {
-            await handle.stopWithTimeout(STOP_TIMEOUT_MS)
-          }
+          if (live(await handle.status())) await handle.stopWithTimeout(STOP_TIMEOUT_MS)
         }
         if (binding) {
           // Capture legacy cache identity before pulling a tag that could have moved.
@@ -702,7 +703,7 @@ export class MicrosandboxManager {
       await sandbox.stopWithTimeout(STOP_TIMEOUT_MS)
       await sandbox.detach()
       this.assertOpen()
-      sandbox = await this.startVm(name, async () => (await this.options.sdk.Sandbox.get(name)).startDetached())
+      sandbox = await this.startVm(name, () => this.options.sdk.Sandbox.startDetached(name))
       await sandbox.ping()
       this.options.log?.info('microsandbox: image, Node, Python, runtime table and disk resume verified')
       await this.recordTable(table)
@@ -864,7 +865,7 @@ export class MicrosandboxManager {
     return ids
   }
 
-  private async find(name: string): Promise<SandboxHandle | undefined> {
+  private async find(name: string): Promise<Sandbox | undefined> {
     try {
       return await this.options.sdk.Sandbox.get(name)
     } catch (error) {
@@ -993,6 +994,7 @@ export class MicrosandboxManager {
           (name === this.name(id) || new RegExp(`^${this.name(id)}-[a-f0-9]{32}$`).test(name)) &&
           typeof owned.sandboxId === 'string' &&
           typeof owned.configHash === 'string' &&
+          (owned.specHash === undefined || typeof owned.specHash === 'string') &&
           (owned.dockerVolume === undefined || owned.dockerVolume === `${name}-docker`) &&
           (owned.overlayVolume === undefined || owned.overlayVolume === `${name}-overlays`)
         )
@@ -1035,19 +1037,12 @@ export class MicrosandboxManager {
     const existing = await this.find(name)
     if (binding || existing) {
       const matchingSpec = binding?.spec === spec
-      if (
-        !binding ||
-        !existing ||
-        binding.sandboxId !== existing.id ||
-        binding.configHash !== hash(stableJson(existing.config()))
-      ) {
+      if (!binding || !existing || binding.sandboxId !== existing.id || !(await specMatches(binding, existing))) {
         throw new Error(
           `microsandbox environment ${environment.id} has missing or changed persisted configuration. Restore its recorded VM identity and configuration before retrying. Existing session data has been retained.`
         )
       }
-      if (existing.status === 'running' || existing.status === 'starting' || existing.status === 'draining') {
-        await existing.stopWithTimeout(STOP_TIMEOUT_MS)
-      }
+      if (live(await existing.status())) await existing.stopWithTimeout(STOP_TIMEOUT_MS)
       if (!matchingSpec || !sameImage) return this.replace(environment, binding, targetIdentity)
       if (environment.secrets?.length) {
         const result = await existing.modify({
@@ -1056,13 +1051,15 @@ export class MicrosandboxManager {
         })
         if (!result.applied && (result.changes.length || result.conflicts.length))
           throw new Error('microsandbox could not update its host-side credentials')
-        const configHash = hash(stableJson((await this.options.sdk.Sandbox.get(name)).config()))
-        if (binding.configHash !== configHash) {
-          binding.configHash = configHash
-          await this.writeBinding(binding)
-        }
       }
-      const sandbox = await this.startVm(environment.id, () => existing.connectOrStart({ detached: true }))
+      // Records a credential update, and adopts a VM bound before spec hashes once its identity has matched.
+      const recorded = await specHash(await this.options.sdk.Sandbox.get(name))
+      if (binding.specHash !== recorded) {
+        binding.specHash = recorded
+        await this.writeBinding(binding)
+      }
+      // The VM was stopped above, so a detached start is the only case: the daemon never owns the run.
+      const sandbox = await this.startVm(environment.id, () => this.options.sdk.Sandbox.startDetached(name))
       try {
         await prepareOverlayMounts(sandbox, environment.mounts)
         await this.startShim(environment, sandbox)
@@ -1083,7 +1080,7 @@ export class MicrosandboxManager {
         environmentId: environment.id,
         spec,
         sandboxId: persisted.id,
-        configHash: hash(stableJson(persisted.config())),
+        ...(await recordedHashes(persisted)),
         imageIdentity: targetIdentity,
         dockerVolume: `${name}-docker`,
         ...(overlayMounts(environment.mounts).length ? { overlayVolume: `${name}-overlays` } : {})
@@ -1106,7 +1103,7 @@ export class MicrosandboxManager {
   private async destroyOwned(id: string, owned: OwnedSandbox): Promise<void> {
     const handle = await this.find(this.sandboxName(id, owned))
     if (handle) {
-      if (handle.id !== owned.sandboxId || hash(stableJson(handle.config())) !== owned.configHash)
+      if (handle.id !== owned.sandboxId || !(await specMatches(owned, handle)))
         throw new Error('microsandbox retired environment identity changed')
       await handle.destroy({ timeoutMs: STOP_TIMEOUT_MS })
     }
@@ -1130,7 +1127,7 @@ export class MicrosandboxManager {
     const name = `${this.name(binding.environmentId)}-${binding.replacement}`
     const handle = await this.find(name)
     if (handle) {
-      const { labels } = z.object({ labels: z.record(z.string(), z.string()) }).parse(handle.config())
+      const { labels } = z.object({ labels: z.record(z.string(), z.string()) }).parse(await localSpec(handle))
       if (labels[REPLACEMENT_LABEL] !== binding.replacement)
         throw new Error('microsandbox replacement environment identity changed')
       await handle.destroy({ timeoutMs: STOP_TIMEOUT_MS })
@@ -1170,6 +1167,7 @@ export class MicrosandboxManager {
         sandboxName: binding.sandboxName,
         sandboxId: binding.sandboxId,
         configHash: binding.configHash,
+        ...(binding.specHash === undefined ? {} : { specHash: binding.specHash }),
         dockerVolume: binding.dockerVolume,
         overlayVolume: binding.overlayVolume
       }
@@ -1178,7 +1176,7 @@ export class MicrosandboxManager {
         environmentId: environment.id,
         sandboxName: name,
         sandboxId: persisted.id,
-        configHash: hash(stableJson(persisted.config())),
+        ...(await recordedHashes(persisted)),
         spec: this.spec(environment),
         imageIdentity,
         dockerVolume: `${name}-docker`,
@@ -1665,6 +1663,27 @@ async function createLock(path: string): Promise<boolean> {
 async function lockHolderPid(path: string): Promise<number | undefined> {
   const pid = Number.parseInt(await readFile(path, 'utf8').catch(() => ''), 10)
   return Number.isInteger(pid) && pid > 0 ? pid : undefined
+}
+
+/** A VM in these states holds its run and must be stopped before it is modified or retired. */
+function live(status: SandboxStatus): boolean {
+  return status === 'running' || status === 'starting' || status === 'draining'
+}
+
+/** Hashes the persisted spec alone, so the inspection's redaction and availability lists never move a binding's hash. */
+async function specHash(sandbox: Sandbox): Promise<string> {
+  return hash(stableJson(await localSpec(sandbox)))
+}
+
+/** A VM bound before spec hashes records none, and is held to its recorded identity alone until its next start records one. */
+async function specMatches(owned: OwnedSandbox, sandbox: Sandbox): Promise<boolean> {
+  return owned.specHash === undefined || owned.specHash === (await specHash(sandbox))
+}
+
+/** A new binding's hashes; `configHash` repeats the spec hash because an earlier daemon requires the field. */
+async function recordedHashes(sandbox: Sandbox): Promise<Pick<OwnedSandbox, 'configHash' | 'specHash'>> {
+  const recorded = await specHash(sandbox)
+  return { configHash: recorded, specHash: recorded }
 }
 
 function hash(value: string): string {

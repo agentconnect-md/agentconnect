@@ -24,9 +24,16 @@ const ConfigSchema = z.object({
   runtime: z.object({ workdir: z.string().nullable().optional(), user: z.string().nullable().optional() })
 })
 
+/** The persisted local spec, which the SDK's config inspection wraps with its backend kind. */
+export async function localSpec(sandbox: Sandbox): Promise<unknown> {
+  const config = await sandbox.config()
+  if (config.kind !== 'local') throw new Error(`microsandbox sandbox ${sandbox.name} is not local`)
+  return config.spec
+}
+
 /** The image's own environment, which every process in the VM starts from unless its caller replaces it. */
 export async function imageEnv(sandbox: Sandbox): Promise<Record<string, string>> {
-  return Object.fromEntries(ConfigSchema.parse(await sandbox.config()).env.map(({ key, value }) => [key, value]))
+  return Object.fromEntries(ConfigSchema.parse(await localSpec(sandbox)).env.map(({ key, value }) => [key, value]))
 }
 
 // The pinned SDK exposes deterministic close on AgentClient, but not on its typed exec handles.
@@ -40,7 +47,7 @@ export async function openExecStream(
   const { decode, encode } = await import('cborg')
   const message = (type: string, payload: unknown) =>
     Buffer.from(encode({ v: HOST_GENERATION, t: `core.exec.${type}`, p: encode(payload) }))
-  const config = ConfigSchema.parse(await sandbox.config())
+  const config = ConfigSchema.parse(await localSpec(sandbox))
   const env = {
     ...(options.inheritEnv === false ? {} : Object.fromEntries(config.env.map(({ key, value }) => [key, value]))),
     ...options.env
