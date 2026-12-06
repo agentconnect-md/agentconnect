@@ -1,6 +1,7 @@
 // Where a place opens on its platform: every console surface that names a conversation resolves its link here.
 import { channelListSemantics, platformThreadShape } from '@/components/console/platforms/registry'
 import { isAppendCoordinate } from '@agentconnect.md/protocol/append-coordinate'
+import { isMintedChannel } from '@agentconnect.md/protocol/minted-channel'
 import { isSubsessionCoordinate } from '@agentconnect.md/protocol/subsession-coordinate'
 import type { BotDto } from '@/lib/api'
 import type { IntegrationChannelRow, IntegrationRow } from '@/lib/data'
@@ -135,9 +136,11 @@ const isSyntheticCoordinate = (thread: string): boolean => isAppendCoordinate(th
 
 /** Where a session's place opens: the link its daemon reported, else its thread's page, else its conversation's. */
 export function sessionPlaceLink(session: SessionPlaceRef, directory: PlaceDirectory): PlaceLink | undefined {
+  const { channelId, thread } = session
+  // A schedule's or an agent call's own channel is no conversation on its session key's platform, whatever link a daemon reported for it.
+  if (channelId && isMintedChannel(channelId)) return undefined
   const reportedThreadUrl = safeExternalHttpUrl(session.threadUrl)
   if (reportedThreadUrl) return { url: reportedThreadUrl, opens: 'thread' }
-  const { channelId, thread } = session
   if (!channelId) return undefined
   // A session on a synthetic coordinate (a whole conversation's, a coordinator's, a task's) runs in no platform thread.
   const shape = platformThreadShape(session.platform)

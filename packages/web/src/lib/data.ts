@@ -10,6 +10,7 @@ import type {
   ChannelDecisionBinding
 } from '@agentconnect.md/protocol/decision'
 import type { NativeMcpUi } from '@agentconnect.md/protocol/mcp-app'
+import { scheduleOfChannel } from '@agentconnect.md/protocol/minted-channel'
 import {
   COORDINATOR_DEFAULT_EFFORT,
   defaultCoordinatorModel,
@@ -2745,10 +2746,8 @@ export function sessionChannelDisplay(
   cronName: (id: string) => string | null | undefined,
   unnamed?: (platform: string, subject: { kind: 'place'; id: string }) => string | undefined
 ): { platform: string; label: string } {
-  if (s.channel.startsWith('cron:')) {
-    const id = s.channel.slice('cron:'.length)
-    return { platform: 'schedule', label: cronName(id)?.trim() || `Schedule ${id.slice(0, 8)}` }
-  }
+  const id = scheduleOfChannel(s.channel)
+  if (id !== undefined) return { platform: 'schedule', label: cronName(id)?.trim() || `Schedule ${id.slice(0, 8)}` }
   const platform = sessionPlatform(s)
   // An unnamed conversation prints its platform's placeholder where it has one; the id itself is untouched.
   const placeholder = s.channelUnnamed ? unnamed?.(platform, { kind: 'place', id: s.channel }) : undefined

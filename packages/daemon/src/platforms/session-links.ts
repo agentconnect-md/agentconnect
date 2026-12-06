@@ -1,3 +1,4 @@
+import { isMintedChannel } from '@agentconnect.md/protocol'
 import { isAppendCoordinate } from '../session/append-coordinate.js'
 import { isSubsessionCoordinate } from '../session/subsession-coordinate.js'
 import type { SessionRecord } from '../store/local-store.js'
@@ -49,5 +50,7 @@ export function sessionThreadUrlFor(session: SessionThread, connection?: Session
   // nothing to link: every strategy here builds a URL out of `session.thread`, and doing
   // that with an append coordinate yields a permalink to a message that does not exist.
   if (isAppendCoordinate(session.thread) || isSubsessionCoordinate(session.thread)) return undefined
+  // A schedule's or an agent call's own channel is no conversation on the platform its session key names.
+  if (isMintedChannel(session.channel)) return undefined
   return STRATEGIES.get(session.platform)?.(connection, session)
 }

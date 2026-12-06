@@ -400,6 +400,18 @@ function BotsCard({
     document.getElementById(`integration-bot-${targetBotId}`)?.scrollIntoView({ block: 'start' })
   }, [openBotId, targetBotId])
 
+  const tabStrip = useRef<HTMLDivElement>(null)
+  // The strip hides its scrollbar, so the selected tab is scrolled whole into view, a deep-linked one included.
+  useEffect(() => {
+    const strip = tabStrip.current
+    const tab = strip?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')
+    if (!strip || !tab) return
+    const bounds = strip.getBoundingClientRect()
+    const box = tab.getBoundingClientRect()
+    if (box.left < bounds.left) strip.scrollLeft -= bounds.left - box.left
+    else if (box.right > bounds.right) strip.scrollLeft += box.right - bounds.right
+  }, [platformTab.key])
+
   const flipShareable = async (b: BotDto, next: boolean) => {
     if (botBusyId) return
     setBotBusyId(b.id)
@@ -436,6 +448,7 @@ function BotsCard({
     <div className="card">
       <div className="cardhead gap-0 py-0">
         <div
+          ref={tabStrip}
           className="flex min-w-0 flex-1 gap-0 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
           role="tablist"
           aria-label={t('botPlatform')}
