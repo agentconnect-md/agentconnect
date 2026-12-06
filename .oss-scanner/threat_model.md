@@ -179,6 +179,21 @@ whatever authorized its trigger, and is meant to run in `microsandbox` or a pool
     alone and shows the account id. A shared id therefore never shows one organization's member
     under another's name, and one bot's lookup neither holds back nor releases another's. A group's
     name stays under the group's id, which WeCom mints.
+    **Notes runs** (`daemon/src/notes/`, `notes.md` §4) are turns no person starts: once an archived
+    conversation is quiet, the daemon itself reads that one conversation's new messages through the
+    connection (at most 400 and 200,000 characters, newest kept) and puts them in the prompt as
+    quoted JSON lines between markers carrying a random nonce. The agent is not granted the archive
+    read rule; the run's session (`notes:` coordinate, headless, no platform output) is offered only
+    `fetchArtifact` and `publishArtifact`, and every other AgentConnect tool is refused at the
+    operation too, along with every runtime ask; it attaches no connector and feeds no memory
+    capture. Its session and its notes are organization owners' only. Residual risk in the runtime's
+    built-in tools: a Claude runtime starts the run in `acceptEdits` without Bash, WebFetch, WebSearch,
+    NotebookEdit or sub-agents, so it can read and write files in its workspace and nothing more; a
+    Codex runtime runs in `workspace-write` with every escalation refused, but its shell stays, inside
+    Codex's own sandbox and whatever network that and the daemon's outer sandbox allow; any other
+    runtime runs read-only where it offers that (and then cannot write its notes), else in its own
+    mode. Text from outside the organization can therefore steer what a Codex or unknown runtime does
+    in its workspace, and at worst spoil that conversation's notes.
 14. **WeCom's scan-to-create service** (`control-plane/src/platforms/wecom/{scan,routes}.ts`,
     `wecom-integration.md` §3 to §5). The CP asks WeCom for a code and later reads its result,
     which carries a new smart bot's BotID and Secret exactly once. Whoever reads it first holds the

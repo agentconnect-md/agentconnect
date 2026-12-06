@@ -156,6 +156,8 @@ export class SessionMetadataOutbox {
     if (classification?.directDestination) event.directDestination = true
     // A run of a schedule the Control Plane owns, which it fails closed on when that schedule is gone (session-visibility.md §4.6).
     if (classification?.controlPlaneSchedule) event.controlPlaneSchedule = true
+    // A notes run, which the Control Plane gives organization owners only (notes.md §4.5).
+    if (classification?.notesSource) event.notesSource = classification.notesSource
     // Only a direct trusted ingress reports a credential locator. A2A children
     // persist the same source tuple for the local gate but let the CP inherit
     // the already-validated parent scope instead of presenting the parent's bot

@@ -1,3 +1,4 @@
+import { isNotesCoordinate, notesToolRefusal } from '../notes/scope.js'
 import { randomUUID } from 'node:crypto'
 import {
   listDecisions,
@@ -500,6 +501,9 @@ export async function executeTool(
   deps: OpsDeps
 ): Promise<unknown> {
   if (deps.canRun && !(await deps.canRun(ctx, name))) throw new Error('this agent turn has been stopped')
+  // notes.md §4.3: a notes run fetches and publishes its own notes and nothing else, whatever name the runtime sends.
+  const notesRefusal = isNotesCoordinate(ctx.thread) ? notesToolRefusal(name) : undefined
+  if (notesRefusal) throw new Error(notesRefusal)
   // assistant-mode.md §5.12: a follow-up's check runs only the read tools it was offered, whatever name the runtime sends.
   if (isCheckCoordinate(ctx.thread) && !ctx.tools.some((tool) => tool.name === name))
     throw new Error(`${name} is not available in a follow-up’s read-only check`)

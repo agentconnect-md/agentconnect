@@ -294,6 +294,8 @@ export class WeComConnection implements PlatformConnection, WeComReplyPort, WeCo
   private archiveTimer?: ReturnType<typeof setTimeout>
   // Archived conversations a listing named, so a later lookup can say whether one is direct.
   private readonly archivedSeen = new Map<string, { direct: boolean }>()
+  // The span the archive's last status said it did not keep.
+  private gap: { from: string; to: string } | undefined
   /** Present only while the archive's two fields are set, so core's port probe answers for this connection's configuration. */
   getChannelHistory?: (channel: string, options?: PlatformChannelHistoryOptions) => Promise<PlatformChannelHistoryPage>
   private stopped = false
@@ -328,6 +330,7 @@ export class WeComConnection implements PlatformConnection, WeComReplyPort, WeCo
     if (this.archiveTimer) clearTimeout(this.archiveTimer)
     this.archiveTimer = undefined
     this.archivedSeen.clear()
+    this.gap = undefined
     this.groupNames.clear()
     this.personNames.clear()
     if (!archive) {
@@ -352,6 +355,7 @@ export class WeComConnection implements PlatformConnection, WeComReplyPort, WeCo
       report = this.statusReport(client, { ok: false, failure: archiveCheckFailure(error) })
     }
     if (this.archive !== client || this.stopped) return
+    if (report.result.ok) this.gap = report.result.status.gap
     if (!report.result.ok) this.deps.log.warn(`wecom: archive status check failed (${report.result.failure})`)
     // A report the Control Plane link could not take yet is asked again sooner, so a restart does not hide the status for long.
     const forwarded = this.deps.onArchiveStatus?.(report) ?? true
@@ -381,6 +385,10 @@ export class WeComConnection implements PlatformConnection, WeComReplyPort, WeCo
 
   isArchivedConversation(channel: string): boolean {
     return isArchiveChannel(channel)
+  }
+
+  archiveGap(): { from: string; to: string } | undefined {
+    return this.archive ? this.gap : undefined
   }
 
   private now(): number {

@@ -495,6 +495,8 @@ const REFUSALS: Record<string, Refusal> = {
     'this one was refused and nothing was published. Check listArtifacts for the latest revision: if your change ' +
     'is not in it, fetch that revision, reapply your change and publish again with its number as `baseRevision`.',
   'title-required': (name) => `${name}: a new artifact needs a \`title\`.`,
+  'notes-format': (name) =>
+    `${name}: notes are exactly one Markdown file; nothing was published. Publish a single \`.md\` file, not a directory.`,
   incomplete: (name, err) => {
     const paths = Array.isArray(err.details?.paths) ? (err.details.paths as unknown[]).map(String) : []
     return (
