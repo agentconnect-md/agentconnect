@@ -319,8 +319,8 @@ in a DM channel routes exactly like one in the session thread:
 
 A notice still reading "Permission requested" after an editor answered sends
 people after an editor who already acted, and one left by a stopped turn or a
-restart waits forever. So on a platform with an approval card (Slack, Teams,
-Telegram, Discord, Feishu/Lark, Google Chat) the editor path's notice is posted
+restart waits forever. So on a platform with an approval card that can edit its
+messages (Slack, Teams, Telegram, Discord, Feishu/Lark, Google Chat) the editor path's notice is posted
 through the card facet (`turnNotice`, on the turn's apply chain), its handle is
 kept, and it is rewritten in place once the request settles (`turnNoticeSettled`):
 
@@ -345,6 +345,19 @@ connection can edit the message it sent, and a second line on every decision
 would double the noise (and QQ's passive replies are limited in number and
 time). A webchat conversation lists its pending requests itself, and Linear's
 activity feed already follows a gate through to its decision.
+
+WeCom has an approval card although its long connection cannot edit a message
+at will: it may replace a template card only under the `req_id` of a tap on
+that card, within 5 seconds of the tap. The card is a `button_interaction` card
+of up to six options whose task id (`aca-<requestId>`) tells its taps apart from
+a question card's; a tap reaches core by option position with the tapper's
+userid as the actor, and the decision replaces the card under that tap. A card
+settled any other way (in the console, by expiry, by a cancelled turn) stays as
+it is until someone taps it, and that tap replaces it with the settled card
+without asking core. WeCom has nowhere to tell one member something privately,
+so a refused tap is answered in the card's conversation. A longer option list,
+and the editor path's notice, stay as on DingTalk: the notice is posted once and
+never rewritten.
 
 ## 6. Recording the decision
 

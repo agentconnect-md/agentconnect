@@ -1,6 +1,11 @@
 // One WeCom smart bot's daemon connection: the long connection, inbound hand-off, stream replies and proactive sends.
 import { createHash, randomUUID } from 'node:crypto'
-import { normalizeWeComMessage, type WeComInboundMessage, type WeComMediaRef } from '@agentconnect.md/message'
+import {
+  normalizeWeComMessage,
+  weComDmChannel,
+  type WeComInboundMessage,
+  type WeComMediaRef
+} from '@agentconnect.md/message'
 import type { IntegrationArchiveStatus, IntegrationWeComArchive } from '@agentconnect.md/protocol'
 import type { LoadedAgent } from '../../agents/load-agents.js'
 import type { Logger } from '../../log.js'
@@ -192,6 +197,13 @@ export interface WeComConnectionDeps {
     ts?: string
     actor?: InteractionActor
   }): Promise<string | undefined>
+  /** A tap on an approval card, by option position; a refusal for the tapper comes back, which the connection posts in the card's conversation. */
+  onPermissionChoice?(a: {
+    requestId: string
+    option: number
+    ts?: string
+    actor?: InteractionActor
+  }): Promise<string | undefined>
   /** The archive server's status, asked when the fields arrive or change and then at an interval; false when it could not be forwarded. */
   onArchiveStatus?(report: WeComArchiveStatusReport): boolean
   /** A test seam for the archive client's requests and egress policy. */
@@ -224,7 +236,7 @@ export class WeComConnection implements PlatformConnection, WeComReplyPort, WeCo
   private readonly channels = new Map<string, { isIm: boolean }>()
   private readonly members = new Map<string, Set<string>>()
   private readonly sendChains = new Map<string, Promise<unknown>>()
-  // A question card's latest tap, whose req_id an update must go out under.
+  // A question or approval card's latest tap, whose req_id an update must go out under.
   private readonly taps = new Map<string, CardTap>()
   // A settled card's replacement, sent under any later tap so a card that could not be closed in time closes then.
   private readonly closedCards = new Map<string, { channel: string; card: Record<string, unknown> }>()
@@ -420,8 +432,20 @@ export class WeComConnection implements PlatformConnection, WeComReplyPort, WeCo
       void this.closeQuestionCard(tap.taskId, closed.channel, closed.card)
       return
     }
-    if (!this.deps.onElicitChoice) return
     const actor: InteractionActor = { userId: tap.userId }
+    if (tap.kind === 'approval') {
+      if (!this.deps.onPermissionChoice || tap.option === undefined) return
+      // WeCom has nowhere private to tell one member, so a refusal goes to the card's conversation, as a direct chat would show it.
+      const channel = typeof callback.body.chatid === 'string' ? callback.body.chatid : weComDmChannel(tap.userId)
+      void this.deps
+        .onPermissionChoice({ requestId: tap.requestId, option: tap.option, ts: tap.taskId, actor })
+        .then(async (refusal) => {
+          if (refusal && !this.stopped) await this.sendText(channel, refusal)
+        })
+        .catch((error: unknown) => this.deps.log.warn(`wecom: approval tap failed (${sendErrorLabel(error)})`))
+      return
+    }
+    if (!this.deps.onElicitChoice) return
     void this.deps
       .onElicitChoice({ requestId: tap.requestId, token: tap.token, ts: tap.taskId, actor })
       .catch((error: unknown) => this.deps.log.warn(`wecom: card tap failed (${sendErrorLabel(error)})`))

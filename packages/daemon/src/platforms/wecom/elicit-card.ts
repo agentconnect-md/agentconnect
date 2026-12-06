@@ -22,6 +22,7 @@ import {
   type ElicitSurface,
   type ElicitTarget
 } from '../../slack/render.js'
+import { weComApprovalOption, weComApprovalRequest } from './approval-card.js'
 import type { WeComQuestionPort } from './connection.js'
 import type { WeComTurnState } from './turn-output.js'
 
@@ -131,12 +132,24 @@ export function weComQuestionCard(
 }
 
 /** One tap on a question card, as the connection hands it to core; `token` is null for a tap that names no option. */
-export interface WeComCardTap {
+export interface WeComQuestionTap {
+  kind: 'question'
   taskId: string
   requestId: string
   token: string | null
   userId: string
 }
+
+/** One tap on an approval card: the option's position, undefined for a key that names none. */
+export interface WeComApprovalTap {
+  kind: 'approval'
+  taskId: string
+  requestId: string
+  option: number | undefined
+  userId: string
+}
+
+export type WeComCardTap = WeComQuestionTap | WeComApprovalTap
 
 function record(value: unknown): Record<string, unknown> | undefined {
   return value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : undefined
@@ -162,21 +175,25 @@ function votedOption(selected: unknown): string | undefined {
   return undefined
 }
 
-/** Read one `template_card_event` callback body; null when it is not a tap on a question card this daemon sent. */
+/** Read one `template_card_event` callback body; null when it is not a tap on a question or approval card this daemon sent. */
 export function weComCardTap(body: Record<string, unknown>): WeComCardTap | null {
   const event = record(body.event)
   if (event?.eventtype !== 'template_card_event') return null
   // The doc nests the fields under `template_card_event`; the official SDK reads them from `event` itself, so both are read.
   const data = record(event.template_card_event) ?? event
   const taskId = text(data.task_id) ?? text(data.taskid)
-  const track = taskLayout(taskId)
   const userId = text(record(body.from)?.userid)
-  if (!track || !userId) return null
   const key = text(data.event_key) ?? text(data.eventkey)
+  const approval = weComApprovalRequest(taskId)
+  if (approval !== undefined && userId)
+    return { kind: 'approval', taskId: taskId!, requestId: approval, option: weComApprovalOption(key), userId }
+  const track = taskLayout(taskId)
+  if (!track || !userId) return null
   const option =
     track.layout === 'vote' ? (key === VOTE_SUBMIT_KEY ? votedOption(data.selected_items) : undefined) : key
   const index = option === undefined ? null : BUTTON_KEY.exec(option)
   return {
+    kind: 'question',
     taskId: taskId!,
     requestId: track.requestId,
     token: index ? elicitOptionToken(Number(index[1])) : null,

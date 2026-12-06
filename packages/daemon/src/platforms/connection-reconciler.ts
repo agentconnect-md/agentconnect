@@ -455,6 +455,7 @@ export class ConnectionReconciler {
           },
           onKicked: (redialAt) => this.armWeComRedial(key, redialAt),
           onElicitChoice: (a) => this.host.handleElicitCardTap(a),
+          onPermissionChoice: (a) => this.host.handlePermissionPick(a),
           onArchiveStatus: (report) => {
             const ids = conn ? this.host.srcIntegrationIds(conn) : []
             const integrationIds = ids.filter((id) => this.host.integrationConfigById(id)?.origin === 'cp')
