@@ -160,7 +160,14 @@ whatever authorized its trigger, and is meant to run in `microsandbox` or a pool
     converse holds too: a schedule the agent creates or changes on an owner's turn reads as that owner
     at once, with no approval, so text the agent reads on that turn can leave a standing schedule that
     reads the whole archive on every run. The server's own error text never reaches the agent or a
-    log: failures are a closed set of codes.
+    log: failures are a closed set of codes. The same server names the bot's own groups
+    (`GET /v1/groups/{id}`, §5.1): the daemon takes a name only from an answer whose members include
+    the bot itself, and its fallback, the people who wrote to the bot, reads only this bot's own
+    sessions (agent and transport scope) and what its connection saw, so a group id supplied as a
+    tool argument or a schedule target cannot read out the name or people of a group the bot is not
+    in. The name is a conversation name, outside the owner rule: whoever sees the bot's
+    conversations sees it, with up to three members' account ids for a group that has none. The
+    name alone is kept, never the member list.
 
 ## Invariants worth attacking
 
