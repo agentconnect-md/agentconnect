@@ -352,10 +352,11 @@ describe('a host session with the credential proxy on', () => {
     expect(readFileSync(join(dir, 'hosts.yml'), 'utf8')).toContain(`oauth_token: "${placeholder}"`)
     if (!hasCommand('gh')) return
     const scrubbed = Object.fromEntries(Object.entries(child).filter(([name]) => !/TOKEN/i.test(name)))
-    const token = execFileSync('gh', ['auth', 'token', '--hostname', 'github.com'], {
+    // Never a blocking call: the child's proxy is served by this process, and a blocking call stops it from answering.
+    const { stdout } = await run('gh', ['auth', 'token', '--hostname', 'github.com'], {
       env: { ...scrubbed, GH_PROMPT_DISABLED: '1' }
     })
-    expect(token.toString().trim()).toBe(placeholder)
+    expect(stdout.trim()).toBe(placeholder)
   })
 
   it('leaves gh to a GH_TOKEN the agent was configured with', async () => {
