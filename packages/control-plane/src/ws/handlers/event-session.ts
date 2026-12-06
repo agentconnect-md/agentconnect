@@ -93,8 +93,24 @@ async function classificationInput(
       ? { groupOwnerUserId: boundOwnerUserId }
       : {}),
     ...(outsiderAudience ? { outsiderAudience } : {}),
-    ...(scheduleCronId !== undefined ? { scheduleCronId } : {})
+    ...(scheduleCronId !== undefined ? { scheduleCronId } : {}),
+    ...(p.notesSource !== undefined && !p.parentSessionId ? { notesRun: true } : {})
   }
+}
+
+/** A root notes run's source when its integration is one of the reporting agent's in this organization; otherwise none is recorded. */
+async function notesSourceOf(p: EventSession, orgId: OrgId, agentId: AgentId, deps: DaemonWsDeps) {
+  if (!p.notesSource || p.parentSessionId) return undefined
+  try {
+    const integration = await deps.integration.get(orgId, IntegrationId(p.notesSource.integrationId))
+    if (integration?.agentId === agentId && integration.orgId === orgId) return p.notesSource
+  } catch (err) {
+    deps.log.warn?.(
+      { err, orgId, sessionId: p.sessionId },
+      'event/session: reading the integration of a notes run failed'
+    )
+  }
+  return undefined
 }
 
 /** The schedule a root run's `cron:<id>` trigger names, when it is one of the reporting agent's in this organization; null when a run of ours names none, undefined otherwise (§4.6). */
@@ -350,9 +366,11 @@ async function recordEventSession(
   /** Lifecycle snapshots may capture only their own session's PR. */
   pullRequestFeedback?: DaemonWsDeps['pullRequestFeedback']
 ): Promise<MilestoneAdmissionRefusal | undefined> {
-  const [input, candidate] = await Promise.all([
+  const [input, candidate, notesSource] = await Promise.all([
     classificationInput(p, orgId, agentId, deps),
-    externalCandidate(p, orgId, agentId, deps)
+    // A notes run is organization owners' whatever conversation it names, so it claims no shared audience.
+    p.notesSource && !p.parentSessionId ? undefined : externalCandidate(p, orgId, agentId, deps),
+    notesSourceOf(p, orgId, agentId, deps)
   ])
   // A run delivered into a provider-bound conversation keeps that conversation's audience, whatever its schedule's.
   const classification = classifySession({ ...input, ...(candidate ? { externalDestination: true } : {}) })
@@ -395,6 +413,7 @@ async function recordEventSession(
     ...(p.launchCorrelationId !== undefined ? { launchCorrelationId: p.launchCorrelationId } : {}),
     ...(candidate ? { externalCandidate: candidate } : {}),
     classification,
+    ...(notesSource ? { notesSource } : {}),
     // The reporting daemon comes from the AUTHENTICATED connection, not the
     // frame payload.
     daemonId,
@@ -404,7 +423,8 @@ async function recordEventSession(
   if (!recorded) return
   await recordReportedExecutor(p, agentId, deps)
   // An A2A child and a schedule's run start excluded until the CP confirms their gate, as does a settled child; the ack watermark makes it one push per revision (§5.1).
-  const unknownToDaemon = session && (session.parentSessionId || scheduleIdOfTrigger(session.triggeredBy) !== null)
+  const unknownToDaemon =
+    session && (session.parentSessionId || scheduleIdOfTrigger(session.triggeredBy) !== null || session.notesSource)
   const confirm = [...settled, ...(unknownToDaemon ? [session] : [])].filter(
     (s) => s.visibilityAckedRev < s.visibilityRev
   )

@@ -1,6 +1,7 @@
 # Notes
 
-**Status:** Proposed. Product decisions recorded 2026-12-06 (§3); the rollout is in §10.
+**Status:** Step 1 of the rollout (§10, Control Plane and protocol) is implemented; steps 2
+to 4 are proposed. Product decisions recorded 2026-12-06 (§3).
 
 **Builds on:** [wecom-conversation-archive.md](wecom-conversation-archive.md) (the archive
 server, its read rule and the names of §5.1), [artifacts.md](artifacts.md) (what notes are
@@ -131,7 +132,11 @@ earlier revision. A run that finds nothing worth changing publishes nothing.
 
 A run's session holds what the run read, so it is seen by organization owners only, as a
 schedule's run with no audience is ([session-visibility.md](session-visibility.md) §4.6).
-It is not listed among an agent's conversations.
+The daemon marks it by sending `notesSource` (integration id, conversation id, kind, week)
+on `event/session`; the Control Plane classifies it as a `schedule` row naming no schedule,
+and records the source only when the integration is the reporting agent's own. Schedule
+runs are not filtered out of session lists today, so neither is a notes run: owners see it
+there as they see any schedule's run.
 
 ## 5. The artifact
 
@@ -147,6 +152,11 @@ Notes use the artifact store with three additions.
 - **Only that conversation's notes run may add a revision,** and it may always do so: the
   same agent, the same source, the same week. A person edits notes by sharing or forking
   them as any artifact, never in place.
+
+A notes run reaches only its own notes; one agent, integration, conversation and week have
+at most one. A run that publishes without naming the artifact while its notes exist adds a
+replacing revision to them, so a daemon that lost the id still keeps one document per week.
+Notes stay out of the Artifacts list and are listed by `GET /notes` (§7.2).
 
 Everything else is unchanged: revisions, the viewer, deletion and share links. Someone the
 notes are shared with sees the notes and not the source conversation.

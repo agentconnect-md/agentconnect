@@ -72,6 +72,7 @@ const AGENT: AgentRecord = {
   allowedTargetAgentIds: [],
   introduceOnJoin: false,
   autoPublishKnowledge: false,
+  notes: { enabled: true, quietMinutes: 30 },
   newConversationMode: null,
   execution: 'host',
   lastModifiedAt: new Date('2026-01-01T00:00:00Z'),

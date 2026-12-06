@@ -13,6 +13,18 @@ import { RuntimeStrategyEntries, SessionStayedHomeReason } from './executor.js'
  * capability feed; `heartbeat` drives the watchdog.
  */
 
+// The source conversation a notes run writes for (notes.md §5): its bot's integration, the conversation, its kind, and the Monday of its week.
+export const NotesSource = z.object({
+  integrationId: z.string().uuid(),
+  conversationId: z.string().min(1).max(512),
+  kind: z.enum(['group', 'direct']),
+  week: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/)
+    .refine((day) => new Date(`${day}T00:00:00Z`).getUTCDay() === 1, 'week must be a Monday')
+})
+export type NotesSource = z.infer<typeof NotesSource>
+
 export const Heartbeat = z.object({
   load: z.object({
     cpu: z.number(), // 0..1 CPU utilization fraction (busy-time across cores) — NOT a raw load average
@@ -133,6 +145,8 @@ export const EventSession = z.object({
   directDestination: z.literal(true).optional(),
   // A run of a schedule the Control Plane owns, so a trigger naming no schedule there fails closed; absent for a hand-authored one (session-visibility.md §4.6).
   controlPlaneSchedule: z.literal(true).optional(),
+  // A notes run (notes.md §4): the session writes the notes of this source conversation and is seen by organization owners only.
+  notesSource: NotesSource.optional(),
   // Immutable audience candidate for a supported shared input. This is
   // metadata-only: the CP validates the integration before binding a scope and
   // resolves current provider membership only on authorized read paths.

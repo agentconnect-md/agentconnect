@@ -13,7 +13,8 @@ import {
   isCoordinatorCoordinate,
   type CodeHostProvider,
   type Platform,
-  type SessionStayedHomeReason
+  type SessionStayedHomeReason,
+  type NotesSource
 } from '@agentconnect.md/protocol'
 import {
   Prisma,
@@ -120,6 +121,7 @@ function toRecord(s: SessionMeta): SessionMetaRecord {
     legacyUnresolved: s.legacyUnresolved,
     classifiedPolicyRev: s.classifiedPolicyRev,
     cronId: s.cronId ?? null,
+    notesSource: (s.notesSource as NotesSource | null) ?? null,
     contentPurgedAt: s.contentPurgedAt,
     contentPurgedReason: s.contentPurgedReason,
     startedAt: s.startedAt,
@@ -1048,7 +1050,7 @@ export class PgSessionRepo implements SessionRepo {
         "executorDaemonId", "stayedHomeReason", "orgId", "visibility",
         "ownerIdentity", "visibilitySource", "externalProvider",
         "externalScopeId", "externalResolution", "legacyUnresolved",
-        "classifiedPolicyRev", "cronId", "startedAt", "endedAt", "updatedAt"
+        "classifiedPolicyRev", "cronId", "notesSource", "startedAt", "endedAt", "updatedAt"
       ) VALUES (
         ${ev.sessionId}, ${ev.parentSessionId ?? null}, ${ev.taskParentSessionId ?? null}, ${ev.agentId},
         ${ev.launchId ?? null}, ${ev.platform ?? null}, ${ev.channel ?? null},
@@ -1084,7 +1086,8 @@ export class PgSessionRepo implements SessionRepo {
         ${cls.visibility}::"SessionVisibility", ${cls.ownerIdentity},
         ${cls.source}::"VisibilitySource", ${cls.externalProvider},
         ${cls.externalScopeId}::uuid, ${cls.externalResolution}::"ExternalResolution",
-        ${cls.legacyUnresolved}, ${cls.classifiedPolicyRev}, ${cls.cronId}::uuid, ${ev.at},
+        ${cls.legacyUnresolved}, ${cls.classifiedPolicyRev}, ${cls.cronId}::uuid,
+        ${ev.notesSource ? JSON.stringify(ev.notesSource) : null}::jsonb, ${ev.at},
         ${endedAt ?? null}, CURRENT_TIMESTAMP
       )
       -- Visibility remains first-wins here. The narrow legacy pending → trusted
@@ -1171,6 +1174,8 @@ export class PgSessionRepo implements SessionRepo {
           ELSE "session_meta"."stayedHomeReason"
         END,
         "endedAt" = COALESCE(EXCLUDED."endedAt", "session_meta"."endedAt"),
+        -- A notes run is one from its first report, so the first source recorded stays.
+        "notesSource" = COALESCE("session_meta"."notesSource", EXCLUDED."notesSource"),
         "updatedAt" = CURRENT_TIMESTAMP
       WHERE "session_meta"."agentId" = EXCLUDED."agentId"
       -- xmax is 0 only on a tuple this statement inserted; the ON CONFLICT update stamps it.

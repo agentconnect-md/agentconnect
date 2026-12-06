@@ -111,6 +111,17 @@ describe('classifySession — the §4.2 default rules', () => {
     })
   })
 
+  // notes.md §4.5: a notes run is organization owners' only, whatever conversation it names.
+  it('gives a notes run to organization owners only, as a schedule’s run with no audience', () => {
+    const owners = { visibility: 'schedule', ownerIdentity: null, source: 'default', cronId: null }
+    expect(classifySession({ platform: 'webchat', notesRun: true })).toEqual(owners)
+    expect(
+      classifySession({ platform: 'chat-example', conversationKind: 'dm', triggeredBy: 'u', notesRun: true })
+    ).toEqual(owners)
+    expect(classifySession({ notesRun: true, externalDestination: true, scheduleCronId: 'c-1' })).toEqual(owners)
+    expect(classifySession({ notesRun: true, parentSessionId: 'p-1' })).toEqual({ inherit: true })
+  })
+
   it('keeps a provider-bound conversation’s audience for a run delivered there, and leaves hooks and dreams org', () => {
     const run = { platform: 'slack', triggeredBy: 'cron:c-1', transportScope: 'T1', scheduleCronId: 'c-1' }
     expect(classifySession({ ...run, externalDestination: true })).toEqual({

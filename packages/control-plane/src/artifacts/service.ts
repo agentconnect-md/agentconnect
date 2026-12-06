@@ -33,6 +33,7 @@ import {
 import { SOURCE_CACHE_GRACE_SECONDS } from '@agentconnect.md/object-store'
 import {
   agentCanReachArtifact,
+  isNotesOfRun,
   ArtifactAction,
   artifactAudienceFromSession,
   canActOnArtifact,
@@ -274,7 +275,8 @@ function reachSessionOf(session: SessionMetaRecord): ArtifactReachSession {
     visibility: session.visibility,
     externalProvider: session.externalProvider,
     externalScopeId: session.externalScopeId,
-    externalResolution: session.externalResolution
+    externalResolution: session.externalResolution,
+    notesSource: session.notesSource ?? null
   }
 }
 
@@ -484,6 +486,8 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
     artifact: ArtifactRecord
   ): Promise<UpdateAuthority> => {
     const { initiator } = resolved
+    // A notes run revises only its own notes, decided before this (notes.md §5).
+    if (initiator.kind === 'notes') return { refused: 'non-member', retryable: false }
     if (initiator.kind === 'nonMember') {
       return { refused: resolved.unlinked ? 'unlinked' : 'non-member', retryable: resolved.lookupFailed === true }
     }
@@ -624,7 +628,10 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
         )
       }
       const session = await agentSession(orgId, agent.id, req.sessionId)
-      const resolved = await initiatorOf(orgId, agent.id, req.initiator)
+      // A notes run has no person behind it and publishes as its own kind (notes.md §5).
+      const resolved: ResolvedInitiator = session.notesSource
+        ? { initiator: { kind: 'notes' }, initiatedBy: null }
+        : await initiatorOf(orgId, agent.id, req.initiator)
       const { initiator, initiatedBy } = resolved
       const revision = {
         manifest: req.manifest,
@@ -665,7 +672,14 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
         )
       let result
       try {
-        if (req.artifactId === undefined) {
+        // A notes run that names no artifact replaces its source's notes when they exist, so one week keeps one document.
+        const notes = session.notesSource
+          ? await artifacts.findNotes(orgId, { agentId: agent.id, ...session.notesSource })
+          : null
+        if (req.artifactId === undefined && notes) {
+          result = await artifacts.appendRevision(orgId, notes.id, revision, limits)
+          if (!result) throw notFound()
+        } else if (req.artifactId === undefined) {
           if (req.title === undefined)
             throw new ArtifactRefusal('title-required', 'BAD_PAYLOAD', 'a new artifact needs a title')
           result = await create(req.title)
@@ -676,9 +690,20 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
           if (artifact.producedByAgentId !== agent.id) {
             throw new ArtifactRefusal('not-producer', 'SCOPE_DENIED', 'an agent revises only the artifacts it produced')
           }
+          // Notes change only through their own conversation's notes run, which always may (notes.md §5).
+          if (artifact.notesSource && !isNotesOfRun(artifact, reachSessionOf(session))) {
+            throw new ArtifactRefusal(
+              'not-producer',
+              'SCOPE_DENIED',
+              'only the notes run of their conversation revises notes'
+            )
+          }
           // A replayed key keeps what was decided when it began, a fork included; completion does not decide again.
           result = await artifacts.recorded(agent.id, req.idempotencyKey)
-          if (!result) {
+          if (!result && artifact.notesSource) {
+            result = await artifacts.appendRevision(orgId, artifact.id, revision, limits)
+            if (!result) throw notFound()
+          } else if (!result) {
             const authority = await updateAuthority(orgId, resolved, artifact)
             if (authority === 'direct') {
               result = await artifacts.appendRevision(orgId, artifact.id, revision, limits)

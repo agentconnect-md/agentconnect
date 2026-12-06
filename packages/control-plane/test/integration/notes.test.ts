@@ -1,0 +1,196 @@
+// Notes (notes.md §5, §6, §7.2): the agent's setting, the notes publisher, and the notes list, against real Postgres.
+import { randomUUID } from 'node:crypto'
+import { afterEach, describe, expect, it } from 'vitest'
+import { prisma } from '../setup.db.js'
+import { buildHttpApp, type HttpApp } from '../fakes/build-http.js'
+import { agentAndSession, harness, makeUser, manifestOf, newSession, publish } from '../fixtures/artifacts.js'
+import { ArtifactRefusal } from '../../src/artifacts/service.js'
+import { PgArtifactRepo } from '../../src/persistence/index.js'
+import { PgSessionRepo } from '../../src/persistence/repositories/session.repo.js'
+import { classifySession } from '../../src/domain/session-visibility.js'
+import { AgentId, SessionId } from '../../src/domain/ids.js'
+import { DEFAULT_ORG_ID, DEFAULT_OWNER_ID } from '../../prisma/seed.js'
+
+const ORG = `/api/v1/orgs/${DEFAULT_ORG_ID}`
+const opened: HttpApp[] = []
+afterEach(async () => {
+  await Promise.all(opened.splice(0).map((a) => a.close()))
+})
+
+const INTEGRATION = 'b1b1b1b1-1111-4111-8111-111111111111'
+const WEEK = '2026-11-30'
+const source = (conversationId = 'chat-example-group', kind: 'group' | 'direct' = 'group', week = WEEK) => ({
+  integrationId: INTEGRATION,
+  conversationId,
+  kind,
+  week
+})
+
+/** A notes-run session of `agentId`, as ingest records one: organization owners only, with its source. */
+async function notesRun(agentId: string, notesSource = source()) {
+  const sessionId = await newSession(agentId)
+  await prisma.sessionMeta.update({ where: { id: sessionId }, data: { visibility: 'schedule', notesSource } })
+  return sessionId
+}
+
+const refusal = async (p: Promise<unknown>) => {
+  const err = await p.catch((e: unknown) => e)
+  expect(err).toBeInstanceOf(ArtifactRefusal)
+  return err as ArtifactRefusal
+}
+
+function appAs(userId: string, service?: ReturnType<typeof harness>['service']): HttpApp {
+  const app = buildHttpApp(
+    prisma,
+    { DEFAULT_OWNER_ID: userId },
+    undefined,
+    undefined,
+    service ? { artifacts: service } : {}
+  )
+  opened.push(app)
+  return app
+}
+
+describe('the notes publisher (notes.md §5)', () => {
+  it('creates ownerless owners-only notes with their source, and replaces them from the same source', async () => {
+    const h = harness()
+    const { agent, agentId } = await agentAndSession()
+    const run = await notesRun(agentId)
+    const first = await publish(h, agent, run, { initiator: { kind: 'console', userId: DEFAULT_OWNER_ID } })
+    expect(first.audience).toEqual({ visibility: 'private', owned: false })
+    const row = await new PgArtifactRepo(prisma).get(DEFAULT_ORG_ID, first.artifactId)
+    expect(row?.ownerIdentity).toBeNull()
+    expect(row?.notesSource).toEqual({ agentId, ...source() })
+    expect((await new PgArtifactRepo(prisma).getRevision(DEFAULT_ORG_ID, first.artifactId, 1))?.initiatedBy).toBeNull()
+
+    // A later run of the same source, naming the artifact or not, adds a revision; no creator check, no fork.
+    const later = await notesRun(agentId)
+    expect((await publish(h, agent, later, { artifactId: first.artifactId })).revision).toBe(2)
+    const unnamed = await publish(h, agent, await notesRun(agentId))
+    expect(unnamed).toMatchObject({ artifactId: first.artifactId, revision: 3 })
+    expect(await prisma.artifact.count({ where: { notesAgentId: agentId } })).toBe(1)
+  })
+
+  it('lets a notes run reach only its own notes, and nothing else revise them', async () => {
+    const h = harness()
+    const { agent, agentId, sessionId } = await agentAndSession()
+    const ordinary = await publish(h, agent, sessionId)
+    const notes = await publish(h, agent, await notesRun(agentId))
+    const begin = (session: string, artifactId: string) =>
+      h.service.begin(DEFAULT_ORG_ID, agent, {
+        agentId,
+        sessionId: session,
+        artifactId,
+        manifest: manifestOf(['index.html', 'x']),
+        idempotencyKey: `notes-${randomUUID()}`,
+        network: 'cluster',
+        initiator: { kind: 'console', userId: DEFAULT_OWNER_ID }
+      })
+    // Another conversation's or week's run, and an org artifact, read as absent to a notes run.
+    expect((await refusal(begin(await notesRun(agentId, source('other')), notes.artifactId))).reason).toBe('not-found')
+    expect(
+      (await refusal(begin(await notesRun(agentId, source(undefined, 'group', '2026-12-07')), notes.artifactId))).reason
+    ).toBe('not-found')
+    expect((await refusal(begin(await notesRun(agentId), ordinary.artifactId))).reason).toBe('not-found')
+    // An owner's own session reaches the notes but may not revise them.
+    const ownersSession = await newSession(agentId, {
+      visibility: 'private',
+      ownerIdentity: `user:${DEFAULT_OWNER_ID}`
+    })
+    expect((await refusal(begin(ownersSession, notes.artifactId))).reason).toBe('not-producer')
+  })
+})
+
+describe('the notes list (notes.md §7.2)', () => {
+  it('lists notes with their source for organization owners, filtered by kind and week, and keeps them off the artifacts list', async () => {
+    const h = harness()
+    const { agent, agentId, sessionId } = await agentAndSession()
+    const ordinary = await publish(h, agent, sessionId)
+    const group = await publish(h, agent, await notesRun(agentId))
+    const direct = await publish(h, agent, await notesRun(agentId, source('user-alice', 'direct', '2026-12-07')))
+
+    const owner = appAs(DEFAULT_OWNER_ID, h.service).app
+    const list = async (query = '') => (await owner.inject({ method: 'GET', url: `${ORG}/notes${query}` })).json()
+    const all = (await list()) as { notes: Array<Record<string, unknown>>; nextCursor: string | null }
+    expect(all.notes.map((n) => n.artifactId)).toEqual([direct.artifactId, group.artifactId])
+    expect(all.notes[1]).toMatchObject({
+      title: 'Weekly report',
+      agentId,
+      integrationId: INTEGRATION,
+      conversationId: 'chat-example-group',
+      kind: 'group',
+      week: WEEK,
+      latestRevision: 1
+    })
+    expect(((await list('?kind=direct')) as typeof all).notes.map((n) => n.artifactId)).toEqual([direct.artifactId])
+    expect(((await list(`?week=${WEEK}`)) as typeof all).notes.map((n) => n.artifactId)).toEqual([group.artifactId])
+    const paged = (await list('?limit=1')) as typeof all
+    expect(paged.notes.map((n) => n.artifactId)).toEqual([direct.artifactId])
+    expect(((await list(`?limit=1&cursor=${paged.nextCursor}`)) as typeof all).notes.map((n) => n.artifactId)).toEqual([
+      group.artifactId
+    ])
+    expect((await owner.inject({ method: 'GET', url: `${ORG}/notes?week=2026-12-01` })).statusCode).toBe(400)
+
+    const artifacts = (await owner.inject({ method: 'GET', url: `${ORG}/artifacts` })).json() as {
+      artifacts: Array<{ id: string }>
+    }
+    expect(artifacts.artifacts.map((a) => a.id)).toContain(ordinary.artifactId)
+    expect(artifacts.artifacts.map((a) => a.id)).not.toContain(group.artifactId)
+
+    // Notes are organization owners' only.
+    const dana = await makeUser(`notes-dana-${randomUUID()}`, 'collaborator')
+    const asDana = (
+      await appAs(dana, h.service).app.inject({ method: 'GET', url: `${ORG}/notes` })
+    ).json() as typeof all
+    expect(asDana.notes).toEqual([])
+  })
+})
+
+describe('a notes run’s session (notes.md §4.5)', () => {
+  it('records its source first-wins and is seen by organization owners only', async () => {
+    const { agentId } = await agentAndSession()
+    const sessionId = `s-notes-${randomUUID()}`
+    const record = (notesSource: ReturnType<typeof source>) =>
+      new PgSessionRepo(prisma).recordMilestone({
+        sessionId: SessionId(sessionId),
+        agentId: AgentId(agentId),
+        phase: 'start',
+        at: new Date(),
+        notesSource,
+        classification: classifySession({ platform: 'webchat', notesRun: true })
+      })
+    await record(source())
+    await record(source('other'))
+    const row = await prisma.sessionMeta.findUniqueOrThrow({ where: { id: sessionId } })
+    expect(row).toMatchObject({ visibility: 'schedule', cronId: null, ownerIdentity: null, notesSource: source() })
+
+    const dana = await makeUser(`notes-run-${randomUUID()}`, 'collaborator')
+    const read = async (userId: string) =>
+      (await appAs(userId).app.inject({ method: 'GET', url: `${ORG}/sessions/${sessionId}` })).statusCode
+    expect(await read(DEFAULT_OWNER_ID)).toBe(200)
+    expect(await read(dana)).toBe(404)
+  })
+})
+
+describe('the Notes setting (notes.md §6)', () => {
+  it('defaults to on after thirty minutes and changes part by part', async () => {
+    const app = appAs(DEFAULT_OWNER_ID).app
+    const created = await app.inject({
+      method: 'POST',
+      url: `${ORG}/agents`,
+      payload: { name: `notes-${randomUUID().slice(0, 8)}`, runtime: 'claude' }
+    })
+    expect(created.statusCode).toBe(201)
+    const { id, notes } = created.json() as { id: string; notes: unknown }
+    expect(notes).toEqual({ enabled: true, quietMinutes: 30 })
+    const patch = (payload: Record<string, unknown>) =>
+      app.inject({ method: 'PATCH', url: `${ORG}/agents/${id}`, payload })
+    expect((await patch({ notes: { quietMinutes: 240 } })).json()).toMatchObject({
+      notes: { enabled: true, quietMinutes: 240 }
+    })
+    expect((await patch({ notes: { enabled: false } })).json()).toMatchObject({
+      notes: { enabled: false, quietMinutes: 240 }
+    })
+    expect((await patch({ notes: { quietMinutes: 45 } })).statusCode).toBe(400)
+  })
+})
