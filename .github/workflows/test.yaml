@@ -290,6 +290,9 @@ jobs:
         run: |
           echo "TMP=$RUNNER_TEMP" >> "$GITHUB_ENV"
           echo "TEMP=$RUNNER_TEMP" >> "$GITHUB_ENV"
+      # gh's first start on this runner took 3.8, 4.0 and 4.0 s in three samples and later ones about 0.1 s; paid here, it stays out of a test's timeout.
+      - name: Start gh once before the tests
+        run: gh --version || true
       # POSIX-only files self-skip via `it.skipIf(process.platform === 'win32')`, or — when every
       # case in the file is POSIX-only — via `WINDOWS_EXCLUDED` in that package's vitest.config.ts.
       #
