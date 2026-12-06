@@ -53,6 +53,7 @@ import {
   CHAT_ACTOR_V1_FEATURE,
   EMAIL_MEMBERS_V1_FEATURE,
   SCHEDULE_AUDIENCE_V1_FEATURE,
+  NOTES_V1_FEATURE,
   COMPUTER_APPROVERS_V1_FEATURE,
   READ_ACCESS_V1_FEATURE,
   READ_ACCESS_LINKED_V1_FEATURE,
@@ -277,6 +278,8 @@ export const handleRegister: Handler = async (frame, conn, deps) => {
       ...(deps.emailMembers ? [EMAIL_MEMBERS_V1_FEATURE] : []),
       // session-visibility.md §4.6: this CP gives a run of its schedule that schedule's audience and confirms its memory gate.
       SCHEDULE_AUDIENCE_V1_FEATURE,
+      // notes.md: this CP records a notes run's source and shows its session and artifact to owners only.
+      NOTES_V1_FEATURE,
       // memory-evolution.md §3.2.1: this CP serves the whole `memory/store` family, the migration completion included.
       AGENT_MEMORY_STORE_V1_FEATURE,
       AGENT_MEMORY_HISTORY_READ_V1_FEATURE,

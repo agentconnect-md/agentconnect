@@ -733,7 +733,7 @@ import {
 import { webchatCoordinatorTask } from './auto-session/webchat-task.js'
 import { CLAUDE_HEADLESS_DISALLOWED_TOOLS, isClaudeRuntimeDef } from './runtime-defs/claude-runtime.js'
 import { isNotesCoordinate, notesPermissionMode, notesTools } from './notes/scope.js'
-import { NotesWatch } from './notes/watch.js'
+import { NotesWatch, notesServed } from './notes/watch.js'
 import { NotesRuns } from './notes/run.js'
 import { applyOpenCodeReadOnlyMode } from './runtime-defs/opencode-runtime.js'
 import {
@@ -13573,7 +13573,7 @@ export class Daemon {
       now: () => this.clock.now(),
       agents: () => this.agents.values(),
       mayRun: (agentId) => this.servesAgent(agentId) && !this.paused(agentId) && !this.drainingAgents.has(agentId),
-      available: () => !this.draining && this.cpClient?.supportsArtifacts?.() === true,
+      available: () => !this.draining && notesServed(this.cpClient),
       connection: (integrationId) => this.connForIntegration(integrationId),
       records: this.store.notesRecords,
       run: (job, conn) => this.notesRuns.run(job, conn),

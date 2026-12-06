@@ -4,7 +4,7 @@ import type { PlatformChannelHistoryMessage, PlatformChannelRef } from '../src/p
 import { NOTES_RECORD_SCHEMA } from '../src/store/notes-records.js'
 import type { LocalStore } from '../src/store/local-store.js'
 import { canonicalColumns } from '../src/store/postgres-dialect.js'
-import { NotesWatch, notesDue, notesWeek, type NotesJob, type NotesRunResult } from '../src/notes/watch.js'
+import { NotesWatch, notesDue, notesServed, notesWeek, type NotesJob, type NotesRunResult } from '../src/notes/watch.js'
 import { NOTES_MAX_MESSAGES, notesPlaceholderName, notesPrompt, readForNotes } from '../src/notes/prompt.js'
 import { notesRunMessage } from '../src/notes/run.js'
 import { isNotesCoordinate, notesPermissionMode, notesToolRefusal, notesTools } from '../src/notes/scope.js'
@@ -51,7 +51,11 @@ const ref = (id: string, at: number, direct = false): PlatformChannelRef => ({
   lastActivityAt: new Date(at).toISOString()
 })
 
-async function world(refs: () => PlatformChannelRef[], result: (job: NotesJob) => NotesRunResult = () => ({})) {
+async function world(
+  refs: () => PlatformChannelRef[],
+  result: (job: NotesJob) => NotesRunResult = () => ({}),
+  available: () => boolean = () => true
+) {
   store = await openTestStore()
   let now = T0
   let enabled = true
@@ -61,7 +65,7 @@ async function world(refs: () => PlatformChannelRef[], result: (job: NotesJob) =
     now: () => now,
     agents: () => [{ id: AGENT, notes: { enabled, quietMinutes: 30 }, integrations: [{ id: INT }] }],
     mayRun: () => true,
-    available: () => true,
+    available,
     connection: () => conn,
     records: store.notesRecords,
     run: async (job) => (jobs.push(job), result(job)),
@@ -106,6 +110,22 @@ describe('the Notes watch', () => {
     expect(notesDue(row, T0 + 30 * MIN, 30)).toBe(true)
     expect(notesDue({ ...row, coveredAt: T0 }, T0 + 60 * MIN, 30)).toBe(false)
     expect(notesDue({ ...row, attempts: 3 }, T0 + 60 * MIN, 30)).toBe(false)
+  })
+
+  it('starts no run against a CP that serves artifacts but does not keep notes to owners', async () => {
+    const older = { supportsArtifacts: () => true, supportsServerFeature: (f: string) => f !== 'notes-v1' }
+    expect(notesServed(older)).toBe(false)
+    expect(notesServed({ supportsArtifacts: () => true, supportsServerFeature: () => true })).toBe(true)
+    expect(notesServed({ supportsArtifacts: () => false, supportsServerFeature: () => true })).toBe(false)
+    const w = await world(
+      () => [ref('archive:chat-example-group', T0 + MIN)],
+      undefined,
+      () => notesServed(older)
+    )
+    await w.sweep()
+    w.at(T0 + 40 * MIN)
+    await w.sweep()
+    expect(w.jobs).toEqual([])
   })
 
   it('starts at the first look with no backfill, and persists that moment', async () => {
