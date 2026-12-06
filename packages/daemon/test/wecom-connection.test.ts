@@ -116,8 +116,27 @@ describe('a WeCom group with no name', () => {
     expect((await conn.getChannelInfo(GROUP)).name).toBe('user-alice、user-bob…')
     expect(knownSenders).toHaveBeenCalledTimes(1)
     now += WECOM_GROUP_NAME_TTL_MS
-    expect((await conn.getChannelInfo(GROUP)).name).toBe('user-alice、user-bob、user-carol…')
+    // Once due, the last name stands in while the new one is worked out, so the read is never held up twice.
+    expect((await conn.getChannelInfo(GROUP)).name).toBe('user-alice、user-bob…')
+    await vi.waitFor(async () =>
+      expect((await conn.getChannelInfo(GROUP)).name).toBe('user-alice、user-bob、user-carol…')
+    )
+    expect(knownSenders).toHaveBeenCalledTimes(2)
     expect(knownSenders).toHaveBeenCalledWith(GROUP)
+  })
+
+  it('waits only for a group’s first name, and briefly: a slow lookup leaves the read nameless and provisional', async () => {
+    vi.useFakeTimers()
+    let release!: (senders: string[]) => void
+    const knownSenders = vi.fn(() => new Promise<string[]>((resolve) => (release = resolve)))
+    const { conn } = setup({ knownSenders })
+    const first = conn.getChannelInfo(GROUP)
+    await vi.advanceTimersByTimeAsync(2_000)
+    expect(await first).toEqual({ id: GROUP, isIm: false, isPrivate: true, provisional: true })
+    release(['user-alice'])
+    await vi.advanceTimersByTimeAsync(0)
+    expect((await conn.getChannelInfo(GROUP)).name).toBe('user-alice…')
+    expect(knownSenders).toHaveBeenCalledTimes(1)
   })
 
   it('stays nameless while no plain account is known, and a direct chat is never named here', async () => {

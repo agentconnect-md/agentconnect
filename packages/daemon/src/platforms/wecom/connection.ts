@@ -98,7 +98,7 @@ const MEMBERS_PER_CHANNEL = 200
 // A group with no name reads as its people: this many of them, and only accounts short and plain enough to read.
 const GROUP_LABEL_PEOPLE = 3
 const PLAIN_ACCOUNT = /^[A-Za-z0-9][A-Za-z0-9_.@-]{0,19}$/
-// A group's name is worked out at most this often, and a caller waits this long for it before going on without one.
+// A group's name is worked out at most this often; only its first lookup is waited on, this long at most.
 export const WECOM_GROUP_NAME_TTL_MS = 10 * 60_000
 const GROUP_NAME_WAIT_MS = 2_000
 const GROUP_NAMES_LIMIT = 2_000
@@ -242,8 +242,11 @@ export class WeComConnection implements PlatformConnection, WeComReplyPort, WeCo
   private readonly abort = new AbortController()
   private readonly channels = new Map<string, { isIm: boolean }>()
   private readonly members = new Map<string, Set<string>>()
-  // Each group's name as last worked out, shared by every caller until it is due again.
-  private readonly groupNames = new Map<string, { at: number; name: Promise<GroupName> }>()
+  // Each group's name as last worked out, shared by every caller until it is due again; `last` stands in while a new one is on its way.
+  private readonly groupNames = new Map<
+    string,
+    { at: number; name: Promise<GroupName>; settled?: GroupName; last?: GroupName }
+  >()
   private readonly sendChains = new Map<string, Promise<unknown>>()
   // A question card's latest tap, whose req_id an update must go out under.
   private readonly taps = new Map<string, CardTap>()
@@ -748,19 +751,24 @@ export class WeComConnection implements PlatformConnection, WeComReplyPort, WeCo
     }
     const isIm = this.channels.get(channel)?.isIm ?? channel.startsWith('dm:')
     if (isIm) return { id: channel, isIm, isPrivate: true }
-    // A name still being worked out is not waited on for long: this read also sits on a turn's path.
-    const named = (await within(this.groupName(channel), GROUP_NAME_WAIT_MS)) ?? { provisional: true as const }
-    return { id: channel, isIm, isPrivate: true, ...named }
+    return { id: channel, isIm, isPrivate: true, ...(await this.groupName(channel)) }
   }
 
-  private groupName(channel: string): Promise<GroupName> {
-    const cached = this.groupNames.get(channel)
-    if (cached && this.now() - cached.at < WECOM_GROUP_NAME_TTL_MS) return cached.name
-    const name = this.nameGroup(channel).catch((): GroupName => ({ provisional: true }))
-    this.groupNames.delete(channel)
-    this.groupNames.set(channel, { at: this.now(), name })
-    while (this.groupNames.size > GROUP_NAMES_LIMIT) this.groupNames.delete(this.groupNames.keys().next().value!)
-    return name
+  /** A group's name without holding a turn up: the settled one, else the last one as a stand-in, else a short wait for the first. */
+  private async groupName(channel: string): Promise<GroupName> {
+    let entry = this.groupNames.get(channel)
+    if (!entry || this.now() - entry.at >= WECOM_GROUP_NAME_TTL_MS) {
+      const name = this.nameGroup(channel).catch((): GroupName => ({ provisional: true }))
+      const fresh: typeof entry = { at: this.now(), name, last: entry?.settled ?? entry?.last }
+      void name.then((settled) => (fresh.settled = settled))
+      this.groupNames.delete(channel)
+      this.groupNames.set(channel, fresh)
+      while (this.groupNames.size > GROUP_NAMES_LIMIT) this.groupNames.delete(this.groupNames.keys().next().value!)
+      entry = fresh
+    }
+    if (entry.settled) return entry.settled
+    if (entry.last) return { ...entry.last, provisional: true }
+    return (await within(entry.name, GROUP_NAME_WAIT_MS)) ?? { provisional: true }
   }
 
   /** A group's name: the one the archive's organization gives it, else its people; a list of those seen here stays provisional. */

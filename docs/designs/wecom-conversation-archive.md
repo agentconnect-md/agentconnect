@@ -183,6 +183,9 @@ configured address with the access token as a bearer:
 | `GET /v1/conversations/{key}/messages?oldest=&latest=&cursor=&limit=` | Messages, newest first, at most 200: id, time, sender and their kind (member, outside contact, bot), kind, text. |
 | `GET /v1/groups/{id}`                                                 | A group by its WeCom id, archived or not: its name, empty when it has none, and its members with their kind.     |
 
+A group's members include each bot in it under the id WeCom gives that bot,
+the one it connects with: §5.1 depends on finding the asking bot there.
+
 The status's error code is bounded; the console names `secret_rejected`,
 `ip_not_allowed`, `key_version_missing`, `sdk_unavailable` and `pull_failed`,
 and shows any other code as it is. The server applies no access rule beyond
@@ -224,18 +227,28 @@ for it with `GET /v1/groups/{id}`:
   anyone is left out. Only an account id short and plain enough to read is
   shown; an opaque one counts among those left out.
 - **Without an answer the group reads as the people known in it**: those who
-  wrote to the bot there since the daemon started and those who started a
-  session there. That list is partial, so it always ends in the ellipsis, and
-  the name is provisional: it is asked again after ten minutes where a settled
-  name is kept six hours. This is also what a bot with no archive gets.
+  wrote to this bot there since the daemon started and those who started a
+  session there with this bot. Sessions another bot or another agent holds
+  under the same group id are not read, so a group this bot was never in gets
+  no name this way either. The list is partial, so it always ends in the
+  ellipsis, and the name is provisional: it is asked again after ten minutes
+  where a settled name is kept six hours. This is also what a bot with no
+  archive gets.
 - **With no readable account the placeholder stays.**
 
 The name travels as every platform's conversation names do, through the
 daemon's display-name cache to the session and the channel directory, so no
-surface has a WeCom branch. The name alone is kept: the member list is used
-for the label and dropped, and backs no tool. The connection works a group's
-name out at most once in ten minutes and a caller waits two seconds for it,
-since the same read sits on a turn's path.
+surface has a WeCom branch. It is therefore outside §4's owner rule, as any
+conversation's name is: whoever sees the bot's conversations in the console
+sees it, and so does the agent on a turn there. For a group with no name that
+shows up to three members' account ids, people who never wrote to the bot
+among them. The name alone is kept: the member list is used for the label and
+dropped, and backs no tool.
+
+The connection works a group's name out at most once in ten minutes. The same
+read sits on a turn's path, so only a group's first lookup is waited on, two
+seconds at most; after that the last name stands in, marked provisional,
+while a new one is worked out.
 
 ## 6. Working from a schedule
 
