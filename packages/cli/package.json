@@ -37,16 +37,16 @@
     "@agentconnect.md/connection": "workspace:*",
     "@agentconnect.md/protocol": "workspace:*",
     "commander": "^15.1.0",
-    "ws": "^8.22.2"
+    "ws": "^8.23.1"
   },
   "devDependencies": {
-    "@types/node": "^26.6.7",
+    "@types/node": "^26.6.11",
     "@types/ws": "^8.18.2",
     "json": "^11.0.0",
-    "tsdown": "^0.23.7",
+    "tsdown": "^0.23.8",
     "tsx": "^4.23.15",
     "typescript": "^6.0.3",
-    "vitest": "^5.1.1"
+    "vitest": "^5.1.2"
   },
   "keywords": [
     "agentconnect",
