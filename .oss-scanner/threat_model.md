@@ -194,9 +194,11 @@ whatever authorized its trigger, and is meant to run in `microsandbox` or a pool
     bounds writes and network, not reads, so a steered Codex run may read beyond its workspace); any
     other runtime runs read-only where it offers that (and then cannot write its notes), else in its
     own mode. Text from outside the organization can therefore steer what a Codex or unknown runtime
-    does, and at worst spoil that conversation's notes. Notes are shown with no remote image, so
-    opening them makes no request to an address the notes name; a link in notes still opens what it
-    names when an owner clicks it.
+    does, and at worst spoil that conversation's notes. Notes hold no image: the daemon refuses to
+    publish a notes document that holds one, checking the bytes it publishes, and the console's
+    artifact page shows notes with no remote image, so opening notes there, through a share link
+    or in the mobile viewer makes no request to an address the notes name. A link in notes still
+    opens what it names when someone clicks it.
 14. **WeCom's scan-to-create service** (`control-plane/src/platforms/wecom/{scan,routes}.ts`,
     `wecom-integration.md` §3 to §5). The CP asks WeCom for a code and later reads its result,
     which carries a new smart bot's BotID and Secret exactly once. Whoever reads it first holds the

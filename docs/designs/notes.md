@@ -246,8 +246,11 @@ its own before it is built.
   daemon does not know runs in its own mode, so that text can steer what such a run does; a
   Codex run may read beyond its workspace, since its sandbox bounds writes and network only. The worst outcome through AgentConnect is wrong notes for that conversation,
   which owners read as an agent's summary and can check against the source beside it.
-- **Notes are shown with no remote image,** so opening them makes no request to an address the
-  notes name. A link in notes still opens what it names when an owner clicks it.
+- **Notes hold no image.** The daemon refuses to publish a notes document that holds one,
+  checking the very bytes it publishes, and the console's artifact page shows notes with no
+  remote image. So opening notes, there or through a share link or the mobile viewer, makes
+  no request to an address the notes name. A link in notes still opens what it names when
+  someone clicks it.
 - **A run's session keeps archive text.** Its prompt, up to 400 messages and 200,000
   characters, is a transcript row in the daemon's store and in the runtime's session files.
   It falls under the daemon's session retention like any session: the workspace and runtime
