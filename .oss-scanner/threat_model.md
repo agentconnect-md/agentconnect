@@ -172,13 +172,19 @@ whatever authorized its trigger, and is meant to run in `microsandbox` or a pool
     the name the bot's own organization wrote for that member, as a Slack profile read does for a
     workspace member. An organization chooses its own account ids and two can use the same one in
     a store that serves several organizations, so the WeCom connection declares its person ids
-    per organization and the daemon keeps a person's name and a direct chat's `@name` under the
-    bot's transport scope (`scoped_display_names`), with its lookup keys and retry times scoped the
-    same way. Only a reader that passes that scope (a session's sender, transcript, title and
-    initiator, and the bot's channel directory) reads it; every other reader reads the shared names
-    alone and shows the account id. A shared id therefore never shows one organization's member
-    under another's name, and one bot's lookup neither holds back nor releases another's. A group's
-    name stays under the group's id, which WeCom mints.
+    per organization, as the DingTalk connection does for its staff IDs, and the daemon keeps a
+    person's name and a direct chat's `@name` under the bot's transport scope
+    (`scoped_display_names`), with its lookup keys and retry times scoped the same way. Only a
+    reader that passes that scope (a session's sender, transcript, title and initiator, and the
+    bot's channel directory) reads it; every other reader reads the shared names alone and shows
+    the account or staff ID. Neither connection writes a person's name to the shared names, so a
+    name it learns never shows one organization's member under another's name, and one bot's
+    lookup neither holds back nor releases another's. Older DingTalk names are the exception: a
+    daemon before store v91 saved a member's nickname under the bare staff ID. The v91 step runs
+    once and removes those it finds through sessions, as a session's starter or direct chat; one
+    an older daemon writes while a rolling upgrade is under way, or one for a member who only
+    replied in a session someone else started, stays shared, and a reader of the same ID can
+    still show it. A group's name stays under the group's id, which WeCom and DingTalk mint.
     **Notes runs** (`daemon/src/notes/`, `notes.md` §4) are turns no person starts: once an archived
     conversation is quiet, the daemon itself reads that one conversation's new messages through the
     connection (at most 400 and 200,000 characters, newest kept) and puts them in the prompt as

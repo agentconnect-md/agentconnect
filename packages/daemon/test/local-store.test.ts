@@ -651,6 +651,57 @@ describe.skipIf(pg)('LocalStore schema versioning', () => {
     expect(rebuilt.n).toBe(0) // the CREATE block never ran
     expect(version.user_version).toBe(9999) // and the version was not rewritten
   })
+
+  it('drops the shared names DingTalk saved for its people when upgrading a v90 store, and keeps every other', async () => {
+    const path = join(mkdtempSync(join(tmpdir(), 'ac-schema-v90-')), 'local.sqlite')
+    const initial = await LocalStore.open(path)
+    const sessions: [string, string, string][] = [
+      ['dingtalk', 'dm:admin', 'admin'],
+      ['dingtalk', 'cid-example-group', 'user-0002'],
+      ['telegram', '-1001', '42']
+    ]
+    for (const [platform, channel, triggeredBy] of sessions)
+      await initial.upsertSession({
+        key: `k-${channel}`,
+        agentId: 'agent',
+        platform,
+        channel,
+        thread: 't',
+        transportScope: `${platform}:scope-one`,
+        triggeredBy,
+        acpSessionId: null,
+        state: 'idle',
+        lastDeliveredTs: null,
+        updatedAt: 1
+      })
+    const names: [string, string][] = [
+      ['admin', 'Org one admin'],
+      ['dm:admin', '@Org one admin'],
+      ['user-0002', 'Example User'],
+      ['cid-example-group', 'Example Group'],
+      ['42', 'Telegram user'],
+      ['-1001', 'Telegram group']
+    ]
+    for (const [id, name] of names) await initial.setDisplayName(id, name, 1)
+    await initial.setDisplayName('admin', 'Org one admin', 1, 'dingtalk:scope-one')
+    await initial.close()
+    const legacy = new DatabaseSync(path)
+    legacy.exec('PRAGMA user_version = 90')
+    legacy.close()
+
+    const upgraded = await LocalStore.open(path)
+    const ids = names.map(([id]) => id)
+    expect(Object.fromEntries(await upgraded.getDisplayNames(ids))).toEqual({
+      'cid-example-group': 'Example Group',
+      '42': 'Telegram user',
+      '-1001': 'Telegram group'
+    })
+    expect(Object.fromEntries(await upgraded.getDisplayNames(['admin'], 'dingtalk:scope-one'))).toEqual({
+      admin: 'Org one admin'
+    })
+    await upgraded.close()
+    expect(userVersion(path)).toBe(SCHEMA_VERSION)
+  })
 })
 
 describe('transcript text-row body', () => {
