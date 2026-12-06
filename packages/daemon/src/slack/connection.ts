@@ -37,7 +37,7 @@ import {
 } from '@agentconnect.md/message'
 import type { Agent, Integration } from '../agents/agent-schema.js'
 import { integrationCore, platformIntegrationConfig } from '../platforms/integration-config.js'
-import { conversationAdmitted, integrationRouting } from '../router/routing-rule.js'
+import { DM_WELCOME_TEXT, dmWelcomeAllowed } from '../platforms/welcome.js'
 import { normalizeSlackEvent, toAttachment, type SlackFile, type SlackMessageEvent } from './normalize.js'
 import { ChannelInfoCache } from './channel-info-cache.js'
 import type { SlackChannelInfos } from '../store/slack-channel-infos.js'
@@ -2011,10 +2011,7 @@ export class SlackConnection implements PlatformConnection {
   async welcomeBuiltin(channel: string, agent: Agent, integration: Integration): Promise<void> {
     if (
       !channel.startsWith('D') ||
-      !agent.builtin ||
-      agent.status !== 'active' ||
-      agent.pause ||
-      !conversationAdmitted(integrationRouting(integration), channel) ||
+      !dmWelcomeAllowed(agent, integration, channel) ||
       this.welcomedAppHomes.has(channel)
     )
       return
@@ -2027,7 +2024,7 @@ export class SlackConnection implements PlatformConnection {
         if (history.messages.length === 0) {
           await this.app.client.chat.postMessage({
             channel,
-            text: "Hi! I'm your AgentConnect agent. Send me a task here, or invite me to a channel and @mention me to get started.\n\nI can help with research, code, and documents. For setup and support, open Help in your AgentConnect console.",
+            text: DM_WELCOME_TEXT,
             ...slackMessageMetadata({ chrome: true, chromeOwnerAgentId: agent.id }),
             unfurl_links: false,
             unfurl_media: false

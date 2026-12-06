@@ -607,16 +607,20 @@ redelivery is answered. A surface without the member posts nothing.
 conversation; core composes the platform-neutral welcome (`platforms/welcome.ts`)
 and the module posts it in its own form, as Teams does with a card.
 
-The same welcome greets a member opening a bot's direct chat for the first time
-on a platform that reports the visit on its own connection. WeCom's long
-connection sends `enter_chat`; the connection hands the member to the reconciler,
-core answers with the welcome only when exactly one agent serves the bot and that
-agent has no session in the member's direct chat yet (`firstVisitWelcome`), and
-the connection replies under the event's `req_id` with
-`aibot_respond_welcome_msg`, as text. Its `enabled` is what it is for an install:
-a paused agent, or one not admitted in that chat, says it is not enabled there
-yet. A member is greeted at most once per connection, so reopening the chat
-before a first message does not repeat it.
+A member opening a bot's direct chat gets the direct-message welcome of
+`product-conventions.md` ("Direct messages"), not the install welcome. Core owns
+the rule and the text (`dmWelcomeAllowed`, `DM_WELCOME_TEXT` in
+`platforms/welcome.ts`), which Slack's Messages tab and WeCom share. On WeCom the
+long connection sends `enter_chat`; the reconciler asks core
+(`firstVisitWelcome`), which answers only when exactly one agent serves the bot,
+that agent may welcome there, and the chat holds no message, welcome or session
+of the agent yet. The connection replies under the event's `req_id` with
+`aibot_respond_welcome_msg`, as text, and core then records the welcome in the
+chat's transcript, which is what keeps it from being sent again after a restart.
+Two upstream limits shape this: WeCom sends `enter_chat` on a member's first
+entry of each day rather than once, so "already welcomed" must be durable; and
+the reply is accepted only within 5 seconds of the event, so the decision reads
+only the local store.
 
 `DaemonPlatformModule.registrationFeatures?` lists the features the module adds
 to the daemon's registration; core appends every module's list, so a platform's

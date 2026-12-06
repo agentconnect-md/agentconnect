@@ -15,8 +15,7 @@ import type {
   PlatformChannelRef,
   PlatformConnection,
   PlatformMemberRef,
-  PlatformUserProfile,
-  Welcome
+  PlatformUserProfile
 } from '../contract.js'
 import type { UploadAnchor, UploadOutcome } from '../../mcp/ops/context.js'
 import { platformIntegrationConfig } from '../integration-config.js'
@@ -193,8 +192,10 @@ export interface WeComConnectionDeps {
     ts?: string
     actor?: InteractionActor
   }): Promise<string | undefined>
-  /** A member opened the bot's direct chat; the welcome to answer with comes back, or nothing when none is due. */
-  onEnterChat?(userId: string): Promise<Welcome | undefined>
+  /** A member opened the bot's direct chat; the welcome text comes back, or nothing when none is due. */
+  onEnterChat?(userId: string): Promise<string | undefined>
+  /** The welcome went out, so core records it as the chat's first message. */
+  onWelcomeSent?(userId: string, text: string): Promise<void>
   /** The archive server's status, asked when the fields arrive or change and then at an interval; false when it could not be forwarded. */
   onArchiveStatus?(report: WeComArchiveStatusReport): boolean
   /** A test seam for the archive client's requests and egress policy. */
@@ -233,7 +234,7 @@ export class WeComConnection implements PlatformConnection, WeComReplyPort, WeCo
   private readonly closedCards = new Map<string, { channel: string; card: Record<string, unknown> }>()
   // Live numbered text cards by tag, with the conversation each was asked in.
   private readonly questionTags = new Map<string, string>()
-  // Members greeted on this connection, so reopening the chat before a first message does not greet again.
+  // Members asked about on this connection, so a redelivered or repeated enter_chat is not asked again before core records it.
   private readonly welcomed = new Set<string>()
   private archive?: WeComArchiveClient
   private archiveTimer?: ReturnType<typeof setTimeout>
@@ -442,10 +443,13 @@ export class WeComConnection implements PlatformConnection, WeComReplyPort, WeCo
     while (this.welcomed.size > SEEN_LIMIT) this.welcomed.delete(this.welcomed.values().next().value!)
     void this.deps
       .onEnterChat(userId)
-      .then(async (welcome) => {
-        if (!welcome || this.stopped) return
-        const content = weComWelcomeText(welcome)
-        await this.client.respondWelcome(callback.reqId, callback.generation, { msgtype: 'text', text: { content } })
+      .then(async (text) => {
+        if (!text || this.stopped) return
+        await this.client.respondWelcome(callback.reqId, callback.generation, {
+          msgtype: 'text',
+          text: { content: text }
+        })
+        await this.deps.onWelcomeSent?.(userId, text)
       })
       .catch((error: unknown) => {
         this.welcomed.delete(userId)
@@ -877,10 +881,4 @@ export function sendErrorLabel(error: unknown): string {
   if (error instanceof WeComTransportError)
     return error.maybeDelivered ? 'no answer; may have been delivered' : 'not sent'
   return error instanceof Error ? error.message : 'unknown error'
-}
-
-/** Core's welcome as plain text, the welcome reply's own message type: its title, its lines, then each link on a line. */
-export function weComWelcomeText(welcome: Welcome): string {
-  const links = welcome.links.map((link) => `${link.title}: ${link.url}`)
-  return [welcome.title, '', ...welcome.lines, '', ...links].join('\n')
 }
