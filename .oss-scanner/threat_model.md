@@ -174,7 +174,7 @@ whatever authorized its trigger, and is meant to run in `microsandbox` or a pool
     bot, so the code is as sensitive as the QR on screen: it is never logged, nor the URL carrying
     it. The two routes are interactive only and refuse a caller who cannot edit the agent before
     WeCom is asked anything; the claim never returns the Secret, and an install that fails after
-    the read is retried on reserved ids, then removes its partial rows and answers the BotID alone. A QR URL is accepted only on `https://work.weixin.qq.com`,
+    the read is retried on reserved ids, then removes its bot row only once the integration row is confirmed absent (the Secret goes by cascade), and answers the BotID alone. A QR URL is accepted only on `https://work.weixin.qq.com`,
     calls have timeouts and a bounded body, and a concurrent claim of one code does not read it
     twice. The service is undocumented by WeCom; the pasted BotID and Secret remain the fallback.
 

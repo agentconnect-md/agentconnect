@@ -224,9 +224,9 @@ export const WeComScanClaimDto = z.discriminatedUnion('status', [
   z.object({ status: z.literal('completed'), integrationId: z.string(), botId: z.string() })
 ])
 
-/** A bot WeCom created whose install failed after its single-read result was taken; carries the BotID, never the Secret. */
+/** A bot WeCom created whose install failed (or whose outcome is unknown) after the single read; the BotID, never the Secret. */
 export const WeComScanInstallFailedDto = ErrorDto.extend({
-  code: z.literal('WECOM_SCAN_INSTALL_FAILED'),
+  code: z.enum(['WECOM_SCAN_INSTALL_FAILED', 'WECOM_SCAN_INSTALL_UNKNOWN']),
   botId: z.string()
 })
 
@@ -278,7 +278,7 @@ async function installScanned(
   deps: HttpDeps,
   req: FastifyRequest,
   input: { agent: AgentRecord; botId: string; secret: string; name: string; createdByUserId: string }
-): Promise<{ integrationId: string; botId: string } | null> {
+): Promise<{ ok: true; integrationId: string; botId: string } | { ok: false; outcome: 'not_connected' | 'unknown' }> {
   const orgId = orgOf(req)
   const reservedIds = { botId: BotId(randomUUID()), integrationId: IntegrationId(randomUUID()) }
   // WeCom just issued these credentials, so they skip the long-connection check a pasted pair gets.
@@ -288,8 +288,15 @@ async function installScanned(
     transport: 'socket',
     shareable: false
   })
-  const connected = async () =>
-    (await deps.repos.integration.get(orgId, reservedIds.integrationId).catch(() => null)) !== null
+  const done = { ok: true as const, integrationId: reservedIds.integrationId, botId: reservedIds.botId }
+  // A failed lookup is 'unknown', never taken as absence.
+  const integrationRow = async (): Promise<'present' | 'absent' | 'unknown'> => {
+    try {
+      return (await deps.repos.integration.get(orgId, reservedIds.integrationId)) ? 'present' : 'absent'
+    } catch {
+      return 'unknown'
+    }
+  }
   for (let attempt = 1; attempt <= WECOM_SCAN_INSTALL_ATTEMPTS; attempt++) {
     try {
       await installNewBot(deps, req.log, {
@@ -303,20 +310,24 @@ async function installScanned(
         transport: 'socket',
         createdByUserId: input.createdByUserId
       })
-      return { integrationId: reservedIds.integrationId, botId: reservedIds.botId }
+      return done
     } catch {
       req.log.warn({ provider: WECOM_PLATFORM, stage: 'scan_install', attempt }, 'wecom scanned bot install failed')
       // The integration row is the install; a later step (the daemon push) is reconciled like any install's.
-      if (await connected()) return { integrationId: reservedIds.integrationId, botId: reservedIds.botId }
+      if ((await integrationRow()) === 'present') return done
     }
   }
+  const row = await integrationRow()
+  if (row === 'present') return done
+  if (row === 'unknown') return { ok: false, outcome: 'unknown' }
+  // Confirmed absent: remove the bot row alone; its Secret cascades, and an integration's RESTRICT key would refuse it.
   try {
-    await deps.repos.botSecret.delete(orgId, reservedIds.botId).catch(() => undefined)
     if (await deps.repos.bot.get(orgId, reservedIds.botId)) await deps.repos.bot.delete(orgId, reservedIds.botId)
   } catch {
     req.log.warn({ provider: WECOM_PLATFORM, stage: 'scan_cleanup' }, 'wecom scanned bot cleanup failed')
+    return { ok: false, outcome: 'unknown' }
   }
-  return null
+  return { ok: false, outcome: 'not_connected' }
 }
 
 function scanErrorCode(error: unknown): string {
@@ -431,7 +442,18 @@ export function weComScanRoutes(deps: HttpDeps, scan: WeComScanClient) {
             name,
             createdByUserId: principal.userId
           })
-          if (installed) return { status: 'completed' as const, ...installed }
+          if (installed.ok) {
+            return { status: 'completed' as const, integrationId: installed.integrationId, botId: installed.botId }
+          }
+          if (installed.outcome === 'unknown') {
+            return reply.code(502).send({
+              error: 'Bad Gateway',
+              statusCode: 502,
+              code: 'WECOM_SCAN_INSTALL_UNKNOWN' as const,
+              botId: result.botId,
+              message: `The bot was created in WeCom, but whether it was connected is not known. Reload this agent's integrations: if the bot is listed it is connected; otherwise connect it by pasting its BotID (${result.botId}) and Secret from the WeCom admin console.`
+            })
+          }
           return reply.code(502).send({
             error: 'Bad Gateway',
             statusCode: 502,

@@ -23,6 +23,8 @@ export interface WeComScan {
   // Why the scan stopped: a refusal's text, or the BotID of a bot WeCom created that could not be connected.
   error: string | null
   unconnectedBotId: string | null
+  // The Control Plane could not tell whether the bot was connected.
+  outcomeUnknown: boolean
   // Starting a code failed: WeCom unreachable or its service changed.
   startFailed: boolean
   start(): Promise<void>
@@ -44,6 +46,7 @@ export function useWeComScan(input: {
   const [now, setNow] = useState(() => Date.now())
   const [tick, setTick] = useState(0)
   const [startFailed, setStartFailed] = useState(false)
+  const [outcomeUnknown, setOutcomeUnknown] = useState(false)
   const busy = useRef(false)
   const latest = useRef(input)
   latest.current = input
@@ -100,8 +103,10 @@ export function useWeComScan(input: {
         },
         (failure: unknown) => {
           if (cancelled) return
-          if (failure instanceof ApiError && failure.code === 'WECOM_SCAN_INSTALL_FAILED') {
-            const botId = failure.details?.botId
+          const installCode = failure instanceof ApiError ? failure.code : undefined
+          if (installCode === 'WECOM_SCAN_INSTALL_FAILED' || installCode === 'WECOM_SCAN_INSTALL_UNKNOWN') {
+            const botId = (failure as ApiError).details?.botId
+            setOutcomeUnknown(installCode === 'WECOM_SCAN_INSTALL_UNKNOWN')
             setUnconnectedBotId(typeof botId === 'string' ? botId : '')
           } else if (failure instanceof ApiError && failure.status >= 400 && failure.status < 500) {
             setError(failure.message)
@@ -124,7 +129,7 @@ export function useWeComScan(input: {
         : code
           ? 'active'
           : 'idle'
-  return { phase, code, starting, remainingMs, error, unconnectedBotId, startFailed, start }
+  return { phase, code, starting, remainingMs, error, unconnectedBotId, outcomeUnknown, startFailed, start }
 }
 
 /** The scan's live state: the QR code, its expiry with a refresh, the rename hint once connected, or the failure. */
@@ -156,7 +161,9 @@ export function WeComScanView({
     return (
       <div role="alert" className="flex flex-col items-start gap-2">
         <Line icon="circle-exclamation-point" color="var(--status-error)">
-          {scan.unconnectedBotId !== null ? t('installFailed', { botId: scan.unconnectedBotId }) : scan.error}
+          {scan.unconnectedBotId === null
+            ? scan.error
+            : t(scan.outcomeUnknown ? 'installUnknown' : 'installFailed', { botId: scan.unconnectedBotId })}
         </Line>
         {scan.unconnectedBotId !== null ? (
           <Button size="sm" variant="secondary" onClick={onPasteInstead}>

@@ -287,6 +287,18 @@ describe('WeComWizardBody', () => {
     expect(field('BotID').value).toBe('aibot-example')
   })
 
+  it('says the outcome is unknown when the Control Plane cannot tell', async () => {
+    vi.useFakeTimers()
+    mocks.claim.mockRejectedValue(
+      new ApiError('Control Plane wording', 502, 'WECOM_SCAN_INSTALL_UNKNOWN', { botId: 'aibot-example' })
+    )
+    await render()
+    await act(async () => vi.advanceTimersByTime(3000))
+    const alert = host.querySelector('[role="alert"]')?.textContent ?? ''
+    expect(alert).toContain('couldn’t tell whether it was connected')
+    expect(alert).toContain('BotID (aibot-example)')
+  })
+
   it('renders nothing when reusing an existing bot', async () => {
     await render({ mode: 'existing' })
     expect(host.textContent).toBe('')

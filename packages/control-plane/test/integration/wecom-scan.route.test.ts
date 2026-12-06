@@ -223,6 +223,30 @@ describe('POST /integrations/wecom/scan/claim', () => {
     expect(await prisma.bot.count()).toBe(1)
   })
 
+  it('deletes nothing when the integration exists but its recovery lookup fails, and says the outcome is unknown', async () => {
+    const agentId = await placedAgent()
+    const { app, scan } = harness()
+    app.deps.agentDelivery.integrationUpsert = async () => {
+      throw new Error('push failed')
+    }
+    const integrations = app.deps.repos.integration
+    const get = integrations.get.bind(integrations)
+    // Reads succeed until the row is written, then every lookup fails.
+    integrations.get = async (...args) => {
+      if (await get(...args)) throw new Error('database unreachable')
+      return null
+    }
+    scan.scanned = true
+    const res = await claim(app, agentId)
+    expect(res.statusCode).toBe(502)
+    expect(res.body).not.toContain(SECRET)
+    expect(res.json()).toMatchObject({ code: 'WECOM_SCAN_INSTALL_UNKNOWN', botId: BOT_ID })
+    const bot = await prisma.bot.findFirst({ where: { externalAppId: BOT_ID } })
+    expect(bot).not.toBeNull()
+    expect(await prisma.integration.count({ where: { botId: bot!.id } })).toBe(1)
+    expect(await prisma.botSecret.findUnique({ where: { botId: bot!.id } })).toMatchObject({ botToken: SECRET })
+  })
+
   it('installs once when two claims of one code race', async () => {
     const agentId = await placedAgent()
     const { app, scan } = harness()

@@ -8053,7 +8053,8 @@
           "title": "“{name}” is connected.",
           "rename": "WeCom names a new bot after the person who created it. In the WeCom app, open the bot, tap the pencil beside its name, and rename it to “{name}”."
         },
-        "unavailable": "Scanning isn’t available right now, so paste the BotID and Secret of a smart bot instead."
+        "unavailable": "Scanning isn’t available right now, so paste the BotID and Secret of a smart bot instead.",
+        "installUnknown": "The bot was created in WeCom, but AgentConnect couldn’t tell whether it was connected. Reload this agent’s integrations: if the bot is listed, it’s connected. Otherwise, connect it by pasting its BotID ({botId}) and Secret from the WeCom admin console."
       }
     },
     "mattermost": {

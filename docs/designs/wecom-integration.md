@@ -78,11 +78,18 @@ Because the result is single-read, a failure after the read would lose the Secre
   earlier attempt wrote.
 - The integration row is the install: once it exists the answer is `completed`, whatever failed
   after it, and the daemon gets the bot through the usual reconciliation.
-- If no attempt writes the integration row, the claim removes the bot row and Secret it wrote and
-  answers `WECOM_SCAN_INSTALL_FAILED` with the BotID (never the Secret) and a message that the
-  bot exists in WeCom and can be connected by pasting its BotID and Secret from the WeCom admin
-  console. With no bot row left, that paste is not refused as already installed. The Console
-  opens the paste pane with the BotID filled in.
+- The bot row is removed only after a read has confirmed the integration row is absent. Only the
+  bot row is deleted; its Secret goes with it by the foreign-key cascade, and the integration's
+  restricting foreign key would refuse the delete of a bot that is installed. The answer is then
+  `WECOM_SCAN_INSTALL_FAILED` with the BotID (never the Secret) and a message that the bot exists
+  in WeCom and can be connected by pasting its BotID and Secret from the WeCom admin console.
+  With no bot row left, that paste is not refused as already installed. The Console opens the
+  paste pane with the BotID filled in.
+- If the lookup fails, or the removal fails, the outcome is unknown and nothing is deleted. The
+  answer is `WECOM_SCAN_INSTALL_UNKNOWN` with the BotID and a message to reload the agent's
+  integrations: if the bot is listed it is connected; otherwise connect it by pasting its BotID
+  and Secret. A bot row left without an integration is also offered as an unused WeCom bot to
+  reuse.
 - A second claim of a code this process is already claiming answers `waiting` without reading,
   and the one-bot-per-BotID fence stops a second install of the same bot.
 

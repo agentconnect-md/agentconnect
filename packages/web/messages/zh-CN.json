@@ -8053,7 +8053,8 @@
           "title": "“{name}”已连接。",
           "rename": "企业微信会以创建者的名字命名新的智能机器人。请在企业微信 App 中打开该机器人，点击名称旁的铅笔图标，将其改名为“{name}”。"
         },
-        "unavailable": "暂时无法扫码创建，请改为粘贴智能机器人的 BotID 和 Secret。"
+        "unavailable": "暂时无法扫码创建，请改为粘贴智能机器人的 BotID 和 Secret。",
+        "installUnknown": "智能机器人已在企业微信中创建，但 AgentConnect 无法确认它是否已连接。请重新加载此 Agent 的集成：若列表中有该机器人，则已连接；否则请从企业微信管理后台复制它的 BotID（{botId}）和 Secret，粘贴后连接。"
       }
     },
     "mattermost": {
