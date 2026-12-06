@@ -471,24 +471,30 @@ describe('the WeCom connection with an archive', () => {
     expect(await conn.getChannelInfo(GROUP)).toMatchObject({ name: 'alice', provisional: true })
   })
 
-  it('gives a person their name from the archive, asking once while it holds and never for what is no account', async () => {
-    person('alice', '示例成员')
-    const { conn } = connect({ serverUrl: fake.url, token: TOKEN })
-    expect(await conn.getUserProfile('alice')).toEqual({ id: 'alice', name: '示例成员' })
-    expect(await conn.getUserProfile('alice')).toEqual({ id: 'alice', name: '示例成员' })
-    expect(personAsked('alice')).toBe(1)
-    expect(await conn.getUserProfile('bob')).toEqual({ id: 'bob' })
-    expect(await conn.getUserProfile('cron:schedule-1')).toEqual({ id: 'cron:schedule-1' })
-    expect(fake.seen.some((s) => s.path.includes('cron'))).toBe(false)
-    expect(await connect().conn.getUserProfile('alice')).toEqual({ id: 'alice' })
-  })
-
-  it('asks a person again after a failed ask instead of keeping it', async () => {
+  it('asks a person once for every label they are in, and again after an ask that failed', async () => {
+    const other = 'chat-example-other'
+    for (const id of [GROUP, other])
+      fake.routes.set(`/v1/groups/${id}`, () => ({
+        body: { id, name: '', members: [member('alice'), member('aibot-example', 'bot')] }
+      }))
     fake.routes.set('/v1/users/alice', () => ({ status: 503, body: {} }))
     const { conn } = connect({ serverUrl: fake.url, token: TOKEN })
-    await expect(conn.getUserProfile('alice')).rejects.toMatchObject({ code: 'server_error' })
+    expect(await conn.getChannelInfo(GROUP)).toMatchObject({ name: 'alice', provisional: true })
     person('alice', '示例成员')
-    expect(await conn.getUserProfile('alice')).toEqual({ id: 'alice', name: '示例成员' })
+    expect((await conn.getChannelInfo(other)).name).toBe('示例成员')
+    expect(personAsked('alice')).toBe(2)
+    fake.routes.set('/v1/groups/chat-example-third', () => ({
+      body: { id: 'chat-example-third', name: '', members: [member('alice'), member('aibot-example', 'bot')] }
+    }))
+    expect((await conn.getChannelInfo('chat-example-third')).name).toBe('示例成员')
+    expect(personAsked('alice')).toBe(2)
+  })
+
+  it('gives a profile no name, so none is saved under an account id that another organization may also use', async () => {
+    person('alice', '示例成员')
+    const { conn } = connect({ serverUrl: fake.url, token: TOKEN })
+    expect(await conn.getUserProfile('alice')).toEqual({ id: 'alice' })
+    expect(personAsked('alice')).toBe(0)
   })
 
   it('drops the names worked out before an archive arrives, so the next ask reads the new one', async () => {

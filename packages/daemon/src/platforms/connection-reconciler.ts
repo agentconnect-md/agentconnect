@@ -543,7 +543,7 @@ export class ConnectionReconciler {
         this.host.bindWeCom?.(integrationId, conn, conn.botUserId)
       }
     }
-    // An integration that just got its bot's connection, or whose archive changed, has its stored conversations and people named now, not at each one's next message.
+    // An integration that just got its bot's connection, or whose archive changed, has its stored conversations named now, not at each one's next message.
     if (bound || renamed.size > 0) await this.backfillChannelNames(renamed)
   }
 
@@ -1684,7 +1684,7 @@ export class ConnectionReconciler {
     }
   }
 
-  /** Names the conversations and people of stored sessions through each one's own bot, since a per-message lookup waits for new traffic; the resolver's TTL makes every reconcile's call cheap, except for a connection in `renamed`, whose names are asked afresh. */
+  /** Names the conversations and people of stored sessions through each one's own bot, since a per-message lookup waits for new traffic; the resolver's TTL makes every reconcile's call cheap, except for a connection in `renamed`, whose conversations are asked afresh. */
   async backfillChannelNames(renamed?: ReadonlySet<unknown>): Promise<void> {
     const resolver = this.host.channelNameResolver()
     if (!resolver) return
@@ -1703,12 +1703,10 @@ export class ConnectionReconciler {
       // a map by platform (§7.5 read side).
       const conn = this.host.connForIntegration(integrationId)
       if (!conn) continue
-      if (renamed?.has(conn))
-        for (const id of [row.channel, row.triggeredBy])
-          if (id && !forgotten.has(id)) {
-            forgotten.add(id)
-            resolver.forget(id)
-          }
+      if (renamed?.has(conn) && !forgotten.has(row.channel)) {
+        forgotten.add(row.channel)
+        resolver.forget(row.channel)
+      }
       if (row.triggeredBy) {
         resolver.noteMessage(conn, {
           channel: row.channel,

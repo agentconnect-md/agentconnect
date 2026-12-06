@@ -104,8 +104,6 @@ const MEMBERS_PER_CHANNEL = 200
 // A group with no name reads as its people: this many of them, and only accounts short and plain enough to read.
 const GROUP_LABEL_PEOPLE = 3
 const PLAIN_ACCOUNT = /^[A-Za-z0-9][A-Za-z0-9_.@-]{0,19}$/
-// What WeCom accepts as a member's account, so nothing else is asked of the archive as a person.
-const MEMBER_ACCOUNT = /^[A-Za-z0-9][A-Za-z0-9_.@-]{0,63}$/
 // A group's or a person's name is worked out at most this often; only a group's first lookup is waited on, this long at most.
 export const WECOM_GROUP_NAME_TTL_MS = 10 * 60_000
 const GROUP_NAME_WAIT_MS = 2_000
@@ -900,10 +898,10 @@ export class WeComConnection implements PlatformConnection, WeComReplyPort, WeCo
     return { ...(name ? { name } : {}), ...(unasked ? { provisional: true as const } : {}) }
   }
 
-  /** A person's name as the archive's organization wrote it; undefined without an archive, an account or a name for them. */
+  /** A person's name as the archive's organization wrote it, for a label only; undefined without an archive or a name for them. */
   private personName(id: string): Promise<string | undefined> {
     const client = this.archive
-    if (!client || !MEMBER_ACCOUNT.test(id)) return Promise.resolve(undefined)
+    if (!client) return Promise.resolve(undefined)
     const held = this.personNames.get(id)
     if (held && this.now() - held.at < WECOM_GROUP_NAME_TTL_MS) return held.name
     const name = client.person(id)
@@ -933,9 +931,9 @@ export class WeComConnection implements PlatformConnection, WeComReplyPort, WeCo
     return [...own, ...archived]
   }
 
+  // No name here: the name cache keys a profile's name on the bare account id, which is unique only inside one organization.
   async getUserProfile(user: string): Promise<PlatformUserProfile> {
-    const name = await this.personName(user)
-    return { id: user, ...(name ? { name } : {}) }
+    return { id: user }
   }
 
   /** A received attachment's plaintext by its reference: the bytes fetched at receipt, or a fetch while its URL is valid. */

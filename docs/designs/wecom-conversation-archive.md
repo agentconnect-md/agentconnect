@@ -214,9 +214,9 @@ rules of the turn it runs in, including
 ### 5.1 Naming the bot's own groups and people
 
 WeCom gives a smart bot a group's id and a person's account id with each
-message and never a name, so a group would read as a placeholder and a person
-as their account. The archive's organization knows both by the same ids. A
-name is shown as the organization wrote it, in whatever script that is.
+message and never a name, so a group would read as a placeholder and its
+people as their accounts. The archive's organization knows both by the same
+ids. A name is shown as the organization wrote it, in whatever script that is.
 
 Where the archive is set the daemon asks the server for a group with
 `GET /v1/groups/{id}`:
@@ -242,18 +242,24 @@ Where the archive is set the daemon asks the server for a group with
   archive gets.
 - **With no readable account the placeholder stays.**
 
-A person is asked for with `GET /v1/users/{id}`, and the answer is their
-profile's name: the session's sender, a direct chat's title and the people in
-a nameless group's label all read from it. Any account id may be asked, as a
-profile read answers for any user on every platform; what comes back is the
-name alone. Only what WeCom accepts as an account id is asked. A label built
-while a name could not be asked is provisional.
+A person is asked for with `GET /v1/users/{id}`, and only for such a label:
+the up to three people it shows. A label built while a name could not be
+asked is provisional.
+
+**A person's name is kept inside a group's name and nowhere else.** A group's
+id is minted by WeCom, so a name saved under it belongs to that group alone.
+An account id is chosen by each organization and two organizations can use
+the same one, while the daemon's name cache keys a person on the bare id and
+one store can serve several organizations. So a profile read returns no name,
+and a session's sender and a direct chat's title still read as the account
+id. Showing a name there needs the name cache to key on the bot's scope
+first.
 
 **Setting or changing the archive renames at once.** The connection drops the
 names it worked out before, and the daemon asks again for every conversation
-and person in that bot's stored sessions, without waiting for a message or for
-an earlier answer to age. Removing it does the same, so a group returns to the
-people known in it; a person's name already saved stays.
+in that bot's stored sessions, without waiting for a message or for an
+earlier answer to age. Removing it does the same, so a group returns to the
+people known in it.
 
 The name travels as every platform's conversation names do, through the
 daemon's display-name cache to the session and the channel directory, so no
@@ -326,6 +332,5 @@ Media, and the member id mapping of §4.
    successful pull or the error, any gap, and the egress addresses to list.
 4. **Built.** The group and person requests and the names of §5.1, in the
    WeCom module: `WeComArchiveClient.group` and `person`, the connection's
-   `getChannelInfo` and `getUserProfile`, a `provisional` mark the name cache
-   honors, the store's `channelSenders`, and the renaming pass a changed
-   archive starts.
+   `getChannelInfo`, a `provisional` mark the name cache honors, the store's
+   `channelSenders`, and the renaming pass a changed archive starts.
