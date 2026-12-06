@@ -346,6 +346,14 @@ daemon binary does not restore that catalog, and the older SDK cannot preserve
 scoped credential headers. Keep a consistent backup of stopped VM state and
 bindings before an upgrade that may need rollback.
 
+Upgrading from 0.7 to 0.8 keeps each VM's catalog row, identity and disks, so a
+stopped VM resumes. The SDK's configuration inspection changed shape, so the
+binding records which scheme its hashes use: version 2 hashes the persisted local
+spec. The daemon rewrites a version-1 binding on its first read, re-hashing each
+VM whose recorded identity still holds its name and leaving any other hash as it
+was, so an identity mismatch is still refused. The rewrite is one-way: an earlier
+daemon does not read a version-2 binding.
+
 This implementation adds no new backend for Linux hosts without usable KVM. They can
 keep SRT, including fail-closed startup with `sandbox.host: false`. The
 new VM boundary requires bare metal or a VM exposing nested virtualization;

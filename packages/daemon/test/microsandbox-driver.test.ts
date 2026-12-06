@@ -15,6 +15,7 @@ import {
   type MicrosandboxManagerOptions
 } from '../src/microsandbox/driver.js'
 import { MICROSANDBOX_NODE } from '../src/microsandbox/exec.js'
+import { MICROSANDBOX_VERSION } from '../src/microsandbox/install.js'
 import type { GuestShim, startGuestShim } from '../src/microsandbox/shim.js'
 import { SANDBOX_MCP_BRIDGE_ENTRY } from '../src/shim/sandbox-paths.js'
 import { OVERLAY_BASE_ROOT } from '../src/microsandbox/overlay.js'
@@ -151,9 +152,6 @@ function fakeSdk() {
       }
       this.state = 'running'
       return this
-    }
-    async ensureRunning() {
-      if (this.state !== 'running') await this.startDetached()
     }
     async ping() {}
     readonly execWith = vi.fn(async (_command: string, configure: (exec: any) => unknown) => {
@@ -743,7 +741,7 @@ describe('microsandbox process and VM ownership', () => {
     expect(removeVolume).not.toHaveBeenCalled()
 
     const resumed = new MicrosandboxManager(options)
-    vi.spyOn(created[0]!, 'ensureRunning').mockRejectedValueOnce(
+    vi.spyOn(created[0]!, 'startDetached').mockRejectedValueOnce(
       new options.sdk.InvalidConfigError(`volume "${volume}" is already attached with an incompatible disk mode`)
     )
     const restored = await occupy(resumed, environment)
@@ -944,6 +942,38 @@ describe('microsandbox process and VM ownership', () => {
     created[0]!.spec.image = 'changed-outside-daemon'
     await expect(occupy(resumed, environment)).rejects.toThrow('changed persisted configuration')
     await manager.discard(environment.id)
+  })
+
+  it('re-records the hashes of a binding written by the 0.7 SDK and resumes its VM', async () => {
+    const { manager, options, environment, created } = await fixture()
+    await (await occupy(manager, environment)).stop(0)
+    await manager.stopAll()
+    const directory = join(options.root, 'microsandbox', 'bindings')
+    const path = join(directory, (await readdir(directory))[0]!)
+    const current = JSON.parse(await readFile(path, 'utf8'))
+    expect(current.version).toBe(2)
+    await writeFile(path, JSON.stringify({ ...current, version: 1, configHash: 'hash-of-the-0.7-config-shape' }))
+
+    const resumed = new MicrosandboxManager(options)
+    await (await occupy(resumed, environment)).stop(0)
+    expect(created).toHaveLength(1)
+    expect(JSON.parse(await readFile(path, 'utf8'))).toEqual(current)
+    await resumed.discard(environment.id)
+  })
+
+  it('keeps refusing a version-1 binding whose VM identity changed', async () => {
+    const { manager, options, environment, created } = await fixture()
+    await (await occupy(manager, environment)).stop(0)
+    await manager.stopAll()
+    const directory = join(options.root, 'microsandbox', 'bindings')
+    const path = join(directory, (await readdir(directory))[0]!)
+    const current = JSON.parse(await readFile(path, 'utf8'))
+    await writeFile(path, JSON.stringify({ ...current, version: 1, sandboxId: 'vm-other', configHash: 'stale' }))
+
+    const resumed = new MicrosandboxManager(options)
+    await expect(occupy(resumed, environment)).rejects.toThrow('changed persisted configuration')
+    expect(created).toHaveLength(1)
+    expect(JSON.parse(await readFile(path, 'utf8'))).toMatchObject({ version: 2, configHash: 'stale' })
   })
 
   it('fences an earlier daemon’s running VM at startup without pulling or booting anything (session-executors.md §5)', async () => {
@@ -1731,5 +1761,12 @@ describe('microsandbox process and VM ownership', () => {
     expect(vm.stopWithTimeout.mock.calls).toHaveLength(stops)
     expect(created).toHaveLength(1)
     await manager.stopAll()
+  })
+})
+
+describe('the microsandbox version pins', () => {
+  it('types and tests the driver against the SDK version the daemon installs at run time', async () => {
+    const manifest = JSON.parse(await readFile(join(import.meta.dirname, '..', 'package.json'), 'utf8'))
+    expect(manifest.dependencies.microsandbox ?? manifest.devDependencies.microsandbox).toBe(MICROSANDBOX_VERSION)
   })
 })
