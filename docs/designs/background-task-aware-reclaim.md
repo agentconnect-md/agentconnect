@@ -354,7 +354,12 @@ for the session, whichever comes first — delivers it:
   drain never steals an older response's footer; a daemon restart in between
   loses the record and the old footer simply stays put.
 - The no-response sentinel, a closed session, and `none` output mode keep their
-  usual semantics (sentinel drops; `none` records without posting).
+  usual semantics (sentinel drops; `none` records without posting). The sentinel
+  is judged per cycle: one `running` span can drain several hand-backs back to
+  back, and the SDK `result` that ends each one (forwarded with the lifecycle
+  feed) cuts a cycle whose whole answer was the sentinel, so silent cycles never
+  glue onto the one that speaks. Kept cycles are joined by a blank line. An
+  adapter that doesn't forward `result` falls back to judging the whole buffer.
 - Capture is gated on the lease saying `running`, so a straggler chunk after
   `idle` stays dropped and stale text can never leak into a later flush; a real
   dispatch claims the buffer synchronously before taking the session over.
