@@ -3,7 +3,7 @@
 #   docker build -f packages/computer/docker/Dockerfile -t agentconnect-computer .
 
 # The bundle is plain JavaScript, so it is built once on the build platform for every target arch.
-FROM --platform=$BUILDPLATFORM node:26.13.1-bookworm-slim@sha256:5df79989ed685e09f0a98019db4cebfb22fb9df1a53c0161664a011f7ff6b0f1 AS bundle
+FROM --platform=$BUILDPLATFORM node:26.14.0-bookworm-slim@sha256:c54438ba7af5c051f986abcbd084d07111a0c442343f3c27941806a4dddcb57c AS bundle
 WORKDIR /app
 ENV PNPM_HOME=/pnpm PATH=/pnpm:$PATH
 RUN npm install --global corepack@0.36.0 && corepack enable \
