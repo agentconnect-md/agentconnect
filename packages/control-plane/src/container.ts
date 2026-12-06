@@ -439,7 +439,8 @@ import { dingTalkCredentialRoutes } from './platforms/dingtalk/routes.js'
 import { createMsTeamsCpProvider } from './platforms/msteams/provider.js'
 import { createWeChatCpProvider } from './platforms/wechat/provider.js'
 import { createWeComCpProvider } from './platforms/wecom/provider.js'
-import { weComArchiveRoutes, weComCredentialRoutes } from './platforms/wecom/routes.js'
+import { weComArchiveRoutes, weComCredentialRoutes, weComScanRoutes } from './platforms/wecom/routes.js'
+import { createWeComScanClient } from './platforms/wecom/scan.js'
 import { createArchiveStatusRecorder } from './orchestrator/archiveStatus.js'
 import { createMattermostCpProvider, deriveMattermostActionSecret } from './platforms/mattermost/provider.js'
 import { mattermostCredentialRoutes } from './platforms/mattermost/routes.js'
@@ -3800,7 +3801,11 @@ export function buildContainer(
       reapIntervalMs: config.SLACK_INSTALL_REAP_INTERVAL_SEC * 1000
     }),
     createWeComCpProvider({
-      installRoutes: [weComCredentialRoutes(httpDeps), weComArchiveRoutes(httpDeps)],
+      installRoutes: [
+        weComCredentialRoutes(httpDeps),
+        weComArchiveRoutes(httpDeps),
+        weComScanRoutes(httpDeps, createWeComScanClient())
+      ],
       isInstalled: async (botId) =>
         (await repos.bot.getByExternalIdentity(WECOM_PLATFORM, botId, TENANTLESS_SENTINEL)) !== null
     }),

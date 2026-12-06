@@ -8030,7 +8030,32 @@
           }
         }
       },
-      "brand": "WeCom"
+      "brand": "WeCom",
+      "scan": {
+        "title": "Create a smart bot with the WeCom app",
+        "body": "Scan the code with the WeCom app to create a smart bot. AgentConnect receives its BotID and Secret and connects it to this agent; nothing to copy.",
+        "name": "Bot name",
+        "namePlaceholder": "Name shown in AgentConnect",
+        "scan": "Scan with the WeCom app",
+        "alt": "WeCom QR code",
+        "expiresIn": "Expires in {time}",
+        "expired": "Code expired",
+        "expiredHint": "The code is valid for five minutes. Get a new one to continue.",
+        "refresh": "New code",
+        "starting": "Getting a code…",
+        "retry": "Try again",
+        "haveBot": "I already have a bot",
+        "backToScan": "Create a bot by scanning instead",
+        "installFailed": "The bot was created in WeCom but couldn’t be connected. Connect it by pasting its BotID ({botId}) and Secret from the WeCom admin console.",
+        "pasteInstead": "Paste BotID and Secret",
+        "done": "Done",
+        "completed": {
+          "title": "“{name}” is connected.",
+          "rename": "WeCom names a new bot after the person who created it. In the WeCom app, open the bot, tap the pencil beside its name, and rename it to “{name}”."
+        },
+        "unavailable": "Scanning isn’t available right now, so paste the BotID and Secret of a smart bot instead.",
+        "installUnknown": "The bot was created in WeCom, but AgentConnect couldn’t tell whether it was connected. Reload this agent’s integrations: if the bot is listed, it’s connected. Otherwise, connect it by pasting its BotID ({botId}) and Secret from the WeCom admin console."
+      }
     },
     "mattermost": {
       "checking": "Checking credentials…",

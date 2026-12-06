@@ -160,7 +160,8 @@ import { dingTalkCredentialRoutes } from '../../src/platforms/dingtalk/routes.js
 import { createMsTeamsCpProvider } from '../../src/platforms/msteams/provider.js'
 import { createWeChatCpProvider } from '../../src/platforms/wechat/provider.js'
 import { createWeComCpProvider, type WeComDial } from '../../src/platforms/wecom/provider.js'
-import { weComArchiveRoutes, weComCredentialRoutes } from '../../src/platforms/wecom/routes.js'
+import { weComArchiveRoutes, weComCredentialRoutes, weComScanRoutes } from '../../src/platforms/wecom/routes.js'
+import { WeComScanError, type WeComScanClient } from '../../src/platforms/wecom/scan.js'
 import { createEmailCpProvider } from '../../src/platforms/email/provider.js'
 import { emailSettingsRoutes } from '../../src/platforms/email/settings-routes.js'
 import { emailAddressRoutes } from '../../src/platforms/email/routes.js'
@@ -298,6 +299,8 @@ export interface PlatformStubs {
   weChatLoginClient?: WeChatLoginClient
   /** WeCom's long connection, stubbed; absent ⇒ every credential check is a connectivity failure. */
   weComDial?: WeComDial
+  /** WeCom's QR scan service, stubbed; absent ⇒ WeCom is unreachable. */
+  weComScanClient?: WeComScanClient
   /** The deployment's mail domain; absent ⇒ Email is not set up. */
   emailMailDomain?: string
   /** Mattermost's REST API, stubbed; absent ⇒ every credential check is a connectivity failure. */
@@ -331,6 +334,7 @@ const PLATFORM_STUB_KEYS = [
   'msTeamsPlatformApp',
   'weChatLoginClient',
   'weComDial',
+  'weComScanClient',
   'emailMailDomain',
   'mattermostFetch'
 ] as const satisfies readonly (keyof PlatformStubs)[]
@@ -987,6 +991,11 @@ export function buildHttpApp(
     if (!platformStubs.weComDial) throw new TypeError('no wecom dial stub installed')
     return platformStubs.weComDial(url, handlers)
   }
+  const weComScan: WeComScanClient = {
+    generate: () => platformStubs.weComScanClient?.generate() ?? Promise.reject(new WeComScanError('unavailable')),
+    queryResult: (scode) =>
+      platformStubs.weComScanClient?.queryResult(scode) ?? Promise.reject(new WeComScanError('unavailable'))
+  }
   const mattermostFetch: typeof fetch = (input, init) =>
     platformStubs.mattermostFetch
       ? platformStubs.mattermostFetch(input, init)
@@ -1120,7 +1129,7 @@ export function buildHttpApp(
     }),
     createWeComCpProvider({
       dial: weComDial,
-      installRoutes: [weComCredentialRoutes(deps), weComArchiveRoutes(deps)],
+      installRoutes: [weComCredentialRoutes(deps), weComArchiveRoutes(deps), weComScanRoutes(deps, weComScan)],
       isInstalled: async (botId) =>
         (await deps.repos.bot.getByExternalIdentity('wecom', botId, TENANTLESS_SENTINEL)) !== null
     }),

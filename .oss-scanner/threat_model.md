@@ -168,6 +168,15 @@ whatever authorized its trigger, and is meant to run in `microsandbox` or a pool
     in. The name is a conversation name, outside the owner rule: whoever sees the bot's
     conversations sees it, with up to three members' account ids for a group that has none. The
     name alone is kept, never the member list.
+14. **WeCom's scan-to-create service** (`control-plane/src/platforms/wecom/{scan,routes}.ts`,
+    `wecom-integration.md` §3 to §5). The CP asks WeCom for a code and later reads its result,
+    which carries a new smart bot's BotID and Secret exactly once. Whoever reads it first holds the
+    bot, so the code is as sensitive as the QR on screen: it is never logged, nor the URL carrying
+    it. The two routes are interactive only and refuse a caller who cannot edit the agent before
+    WeCom is asked anything; the claim never returns the Secret, and an install that fails after
+    the read is retried on reserved ids, then removes its bot row only once the integration row is confirmed absent (the Secret goes by cascade), and answers the BotID alone. A QR URL is accepted only on `https://work.weixin.qq.com`,
+    calls have timeouts and a bounded body, and a concurrent claim of one code does not read it
+    twice. The service is undocumented by WeCom; the pasted BotID and Secret remain the fallback.
 
 ## Invariants worth attacking
 

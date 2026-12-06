@@ -963,7 +963,7 @@ export type CreateIntegrationInput =
       slack?: { botToken: string; appToken: string } | { botToken: string; signingSecret: string }
     })
   | (CreateIntegrationBase & { platform: 'qq'; qq?: { appId: string; appSecret: string } })
-  | (CreateIntegrationBase & { platform: 'wecom'; wecom?: { botId: string; secret: string } })
+  | (CreateIntegrationBase & { platform: 'wecom'; wecom?: { botId: string; secret: string; name?: string } })
   | (CreateIntegrationBase & { platform: 'mattermost'; mattermost?: { serverUrl: string; botToken: string } })
   | (CreateIntegrationBase & {
       platform: 'dingtalk'
@@ -5353,6 +5353,24 @@ export interface WeChatLoginDto {
   integrationId: string | null
   botId: string | null
   wechatUserTail: string | null
+}
+/** A WeCom scan code: the link to draw as a QR code, valid until `expiresAt`. */
+export interface WeComScanStartDto {
+  scode: string
+  qrUrl: string
+  expiresAt: string
+}
+export type WeComScanClaimDto = { status: 'waiting' } | { status: 'completed'; integrationId: string; botId: string }
+export async function startWeComScan(input: { agentId: string }): Promise<WeComScanStartDto> {
+  return apiPost<WeComScanStartDto>(`${orgBase()}/integrations/wecom/scan`, input)
+}
+/** One check of the code; once scanned, the CP installs the bot in this same call and never returns its Secret. */
+export async function claimWeComScan(input: {
+  agentId: string
+  scode: string
+  name?: string
+}): Promise<WeComScanClaimDto> {
+  return apiPost<WeComScanClaimDto>(`${orgBase()}/integrations/wecom/scan/claim`, input)
 }
 export async function startWeChatLogin(input: StartWeChatLoginInput): Promise<WeChatLoginDto> {
   return apiPost<WeChatLoginDto>(`${orgBase()}/integrations/wechat/login`, input)

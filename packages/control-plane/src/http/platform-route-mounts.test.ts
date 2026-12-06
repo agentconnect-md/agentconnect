@@ -52,7 +52,8 @@ import { createWeChatCpProvider } from '../platforms/wechat/provider.js'
 import { weChatLoginRoutes } from '../platforms/wechat/routes.js'
 import type { WeChatLoginService } from '../platforms/wechat/login.js'
 import { createWeComCpProvider } from '../platforms/wecom/provider.js'
-import { weComArchiveRoutes, weComCredentialRoutes } from '../platforms/wecom/routes.js'
+import { createWeComScanClient } from '../platforms/wecom/scan.js'
+import { weComArchiveRoutes, weComCredentialRoutes, weComScanRoutes } from '../platforms/wecom/routes.js'
 import { createEmailCpProvider } from '../platforms/email/provider.js'
 import { emailAddressRoutes } from '../platforms/email/routes.js'
 import { createMattermostCpProvider } from '../platforms/mattermost/provider.js'
@@ -109,6 +110,7 @@ const EXPECTED_MOUNTS: Record<CpRouteScope, Record<string, string[]>> = {
     dingTalkCredentialRoutesPlugin: ['PUT /bots/:id/dingtalk/credentials'],
     weChatLoginRoutesPlugin: ['POST /integrations/wechat/login', 'GET /integrations/wechat/login/:id'],
     weComCredentialRoutesPlugin: ['PUT /bots/:id/wecom/credentials'],
+    weComScanRoutesPlugin: ['POST /integrations/wecom/scan', 'POST /integrations/wecom/scan/claim'],
     weComArchiveRoutesPlugin: [
       'GET /bots/:id/wecom/archive',
       'PUT /bots/:id/wecom/archive',
@@ -230,7 +232,13 @@ function productionPlatforms(deps: HttpDeps): CpPlatformRegistry {
     createDingTalkCpProvider({ installRoutes: [dingTalkCredentialRoutes(deps)] }),
     createMsTeamsCpProvider({ installRoutes: [msTeamsRoutes(deps)] }),
     createWeChatCpProvider({ routes: [weChatLoginRoutes(deps, {} as WeChatLoginService)] }),
-    createWeComCpProvider({ installRoutes: [weComCredentialRoutes(deps), weComArchiveRoutes(deps)] }),
+    createWeComCpProvider({
+      installRoutes: [
+        weComCredentialRoutes(deps),
+        weComArchiveRoutes(deps),
+        weComScanRoutes(deps, createWeComScanClient())
+      ]
+    }),
     createEmailCpProvider({ installRoutes: [emailAddressRoutes({ addresses: { taken: async () => false } })] }),
     createMattermostCpProvider({ installRoutes: [mattermostCredentialRoutes(deps)] })
   ])
@@ -273,6 +281,8 @@ const INTERACTIVE_ONLY_MOUNTS = new Set([
   'POST /integrations/wechat/login',
   'GET /integrations/wechat/login/:id',
   'PUT /bots/:id/wecom/credentials',
+  'POST /integrations/wecom/scan',
+  'POST /integrations/wecom/scan/claim',
   'PUT /bots/:id/wecom/archive',
   'DELETE /bots/:id/wecom/archive',
   'PUT /bots/:id/mattermost/credentials'

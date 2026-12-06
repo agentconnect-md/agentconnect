@@ -8030,7 +8030,32 @@
           }
         }
       },
-      "brand": "企业微信"
+      "brand": "企业微信",
+      "scan": {
+        "title": "用企业微信 App 创建智能机器人",
+        "body": "用企业微信 App 扫码即可创建智能机器人。AgentConnect 会收到它的 BotID 和 Secret 并将其连接到此 Agent，无需复制粘贴。",
+        "name": "机器人名称",
+        "namePlaceholder": "在 AgentConnect 中显示的名称",
+        "scan": "用企业微信 App 扫码",
+        "alt": "企业微信二维码",
+        "expiresIn": "{time} 后过期",
+        "expired": "二维码已过期",
+        "expiredHint": "二维码有效期为五分钟。获取新的二维码后继续。",
+        "refresh": "获取新二维码",
+        "starting": "正在获取二维码…",
+        "retry": "重试",
+        "haveBot": "我已有智能机器人",
+        "backToScan": "改为扫码创建",
+        "installFailed": "智能机器人已在企业微信中创建，但未能连接。请从企业微信管理后台复制它的 BotID（{botId}）和 Secret，粘贴后连接。",
+        "pasteInstead": "粘贴 BotID 和 Secret",
+        "done": "完成",
+        "completed": {
+          "title": "“{name}”已连接。",
+          "rename": "企业微信会以创建者的名字命名新的智能机器人。请在企业微信 App 中打开该机器人，点击名称旁的铅笔图标，将其改名为“{name}”。"
+        },
+        "unavailable": "暂时无法扫码创建，请改为粘贴智能机器人的 BotID 和 Secret。",
+        "installUnknown": "智能机器人已在企业微信中创建，但 AgentConnect 无法确认它是否已连接。请重新加载此 Agent 的集成：若列表中有该机器人，则已连接；否则请从企业微信管理后台复制它的 BotID（{botId}）和 Secret，粘贴后连接。"
+      }
     },
     "mattermost": {
       "checking": "正在检查凭据…",
