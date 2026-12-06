@@ -68,7 +68,7 @@
     "@resvg/resvg-wasm": "2.6.2",
     "@slack/bolt": "^5.2.0",
     "@slack/web-api": "^8.6.0",
-    "@tencent-connect/qqbot-nodejs": "1.0.6",
+    "@tencent-connect/qqbot-nodejs": "1.1.0",
     "cborg": "^7.0.0",
     "chokidar": "^6.0.0",
     "commander": "^15.1.0",
@@ -106,7 +106,7 @@
     "json": "^11.0.0",
     "microsandbox": "0.7.15",
     "testcontainers": "^12.2.2",
-    "tsdown": "^0.23.7",
+    "tsdown": "^0.23.8",
     "tsx": "^4.23.15",
     "typescript": "^6.0.3",
     "vitest": "^5.1.2"

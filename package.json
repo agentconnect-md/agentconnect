@@ -50,7 +50,7 @@
     "prettier": "^3.10.1",
     "prettier-package-json": "^2.8.0",
     "prettier-plugin-sh": "^0.20.2",
-    "promptfoo": "0.126.0",
+    "promptfoo": "0.127.0",
     "typescript": "^6.0.3",
     "typescript-eslint": "^8.74.0",
     "vitest": "^5.1.2"
