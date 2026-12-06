@@ -2,6 +2,7 @@ import {
   isAppendCoordinate,
   type ChatCallerRole,
   type NormalizedPlatformMessage,
+  type NotesSource,
   type PlatformAttachment,
   type SessionImageAttachment,
   type TaskInitiator,
@@ -148,6 +149,8 @@ export interface NormalizedMessage extends Omit<
   channelIntake?: ChannelIntake
   /** This independent store may lack observations that the relay did not forward. */
   forwardedHistory?: boolean
+  /** A notes run's source conversation (notes.md §4.5). Set only by the daemon's notes run. */
+  notesSource?: NotesSource
 }
 
 /**

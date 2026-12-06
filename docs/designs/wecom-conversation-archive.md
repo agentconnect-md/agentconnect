@@ -184,6 +184,7 @@ configured address with the access token as a bearer:
 | `GET /v1/groups/{id}`                                                 | A group by its WeCom id, archived or not: its name, empty when it has none, and its members with their kind.     |
 | `GET /v1/users/{id}`                                                  | A member by their account id: their name as the organization wrote it.                                           |
 
+A group conversation's key is the group's WeCom id, so `GET /v1/groups/{id}` answers for it.
 A group's members include each bot in it under the id WeCom gives that bot,
 the one it connects with: §5.1 depends on finding the asking bot there.
 

@@ -291,11 +291,11 @@ export class WeComConnection implements PlatformConnection, WeComReplyPort, WeCo
   // Approval cards whose refusal was already said, since it is public here.
   private readonly refusedCards = new Set<string>()
   private archive?: WeComArchiveClient
-  // The span the archive's last status reported it did not keep.
-  private archiveGap?: { from: string; to: string }
   private archiveTimer?: ReturnType<typeof setTimeout>
   // Archived conversations a listing named, so a later lookup can say whether one is direct.
   private readonly archivedSeen = new Map<string, { direct: boolean }>()
+  // The span the archive's last status said it did not keep.
+  private gap: { from: string; to: string } | undefined
   /** Present only while the archive's two fields are set, so core's port probe answers for this connection's configuration. */
   getChannelHistory?: (channel: string, options?: PlatformChannelHistoryOptions) => Promise<PlatformChannelHistoryPage>
   private stopped = false
@@ -330,7 +330,7 @@ export class WeComConnection implements PlatformConnection, WeComReplyPort, WeCo
     if (this.archiveTimer) clearTimeout(this.archiveTimer)
     this.archiveTimer = undefined
     this.archivedSeen.clear()
-    this.archiveGap = undefined
+    this.gap = undefined
     this.groupNames.clear()
     this.personNames.clear()
     if (!archive) {
@@ -355,7 +355,7 @@ export class WeComConnection implements PlatformConnection, WeComReplyPort, WeCo
       report = this.statusReport(client, { ok: false, failure: archiveCheckFailure(error) })
     }
     if (this.archive !== client || this.stopped) return
-    if (report.result.ok) this.archiveGap = report.result.status.gap
+    if (report.result.ok) this.gap = report.result.status.gap
     else this.deps.log.warn(`wecom: archive status check failed (${report.result.failure})`)
     // A report the Control Plane link could not take yet is asked again sooner, so a restart does not hide the status for long.
     const forwarded = this.deps.onArchiveStatus?.(report) ?? true
@@ -381,12 +381,29 @@ export class WeComConnection implements PlatformConnection, WeComReplyPort, WeCo
     if (!isArchiveChannel(channel))
       throw new Error('wecom: history covers archived conversations only; listChannels names them as archive:<key>.')
     const page = await client.messages(channel, options)
-    const gap = this.archive === client ? this.archiveGap : undefined
+    const gap = this.archive === client ? this.gap : undefined
     return gap ? { ...page, gap } : page
   }
 
   isArchivedConversation(channel: string): boolean {
     return isArchiveChannel(channel)
+  }
+
+  /** A group by its key, which is its WeCom id, else the people in the conversation, bots left out; no membership check, as no tool reaches it. */
+  async nameArchivedConversation(ref: PlatformChannelRef): Promise<string | undefined> {
+    if (!isArchiveChannel(ref.id) || !this.archive) return undefined
+    if (ref.direct !== true) {
+      const group = await this.archive.group(ref.id.slice(ref.id.indexOf(':') + 1)).catch(() => undefined)
+      if (group?.name.trim()) return group.name.trim()
+      const members = group?.members.filter((m) => m.kind !== 'bot').map((m) => m.id)
+      if (members?.length) return (await this.peopleLabel(members, true)).name
+    }
+    const people = (ref.participants ?? []).filter((p) => !p.isBot).map((p) => p.id)
+    return people.length ? (await this.peopleLabel(people, true)).name : undefined
+  }
+
+  archiveGap(): { from: string; to: string } | undefined {
+    return this.archive ? this.gap : undefined
   }
 
   private now(): number {

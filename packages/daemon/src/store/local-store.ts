@@ -24,6 +24,7 @@ import {
   reminderTitle
 } from './assistant-watch-tasks.js'
 import { PLACE_TIME_ZONE_SCHEMA, PlaceTimeZones } from './place-time-zones.js'
+import { NOTES_RECORD_SCHEMA, NotesRecords } from './notes-records.js'
 import { KNOWLEDGE_SUGGESTION_SCHEMA, KnowledgeSuggestions } from './knowledge-suggestions.js'
 import { SLACK_CHANNEL_INFO_SCHEMA, SlackChannelInfos } from './slack-channel-infos.js'
 import { WORK_CANVAS_SCHEMA, WorkCanvases } from './work-canvases.js'
@@ -60,6 +61,7 @@ import {
   type DecisionEvaluationRecordDetail,
   type DreamInfo,
   type ExternalSessionOrigin,
+  type NotesSource,
   type QuotedMessage,
   type SessionImageAttachment,
   type SessionStayedHomeReason
@@ -700,12 +702,14 @@ export interface SessionClassification {
   directDestination?: boolean
   /** A run of a schedule the Control Plane owns (session-visibility.md §4.6). */
   controlPlaneSchedule?: boolean
+  /** A notes run's source conversation (notes.md §4.5). */
+  notesSource?: NotesSource
 }
 
 const CLASSIFICATION_SELECT = `SELECT conversationKind, tenantScope, launchCorrelationId,
                 externalProvider, externalRealmKey, externalResourceKind,
                 externalResourceKey, externalIntegrationId, externalOriginJson,
-                sourceBindingKind, directDestination, controlPlaneSchedule`
+                sourceBindingKind, directDestination, controlPlaneSchedule, notesSourceJson`
 
 export function sessionKey(
   platform: string,
@@ -1437,7 +1441,7 @@ export const SOURCE_CACHE_SCHEMA = `
       );
 `
 
-export const SCHEMA_VERSION = 89
+export const SCHEMA_VERSION = 90
 
 /**
  * Ordered in-place upgrades for a store created by an EARLIER daemon.
@@ -2263,7 +2267,9 @@ const SCHEMA_MIGRATIONS: ((db: StoreTx, store: { shared: boolean; postgres: bool
     await migrateReminders(db, store.postgres)
   },
   // v89 marks a run of a schedule the Control Plane owns, which it classifies by that schedule (session-visibility.md §4.6).
-  async (db, store) => await addColumn(db, store.postgres, 'sessions', 'controlPlaneSchedule', 'INTEGER')
+  async (db, store) => await addColumn(db, store.postgres, 'sessions', 'controlPlaneSchedule', 'INTEGER'),
+  // v90 keeps a notes run's source on its session (notes.md §4.5); the watch's own tables come with the base schema.
+  async (db, store) => await addColumn(db, store.postgres, 'sessions', 'notesSourceJson', 'TEXT')
 ]
 
 /** Pending reminders of the table that held them become follow-up rows of the session that set each, and the table goes. */
@@ -3076,6 +3082,8 @@ export class LocalStore {
   readonly assistantOnboarding: AssistantOnboardingLedger
   /** The time zone last seen from a person in each place, for every agent (product-conventions.md "Local time"). */
   readonly placeTimeZones: PlaceTimeZones
+  /** The Notes watch's bots and conversations (notes.md §4.1). */
+  readonly notesRecords: NotesRecords
   readonly knowledgeSuggestions: KnowledgeSuggestions
   readonly slackChannelInfos: SlackChannelInfos
   /** Each channel's Work page and each targeted cron's latest anchor (assistant-mode.md §5.19). */
@@ -3129,6 +3137,7 @@ export class LocalStore {
     })
     this.assistantOnboarding = new AssistantOnboardingLedger({ query: (sql, params) => this.db.query(sql, params) })
     this.placeTimeZones = new PlaceTimeZones({ query: (sql, params) => this.db.query(sql, params) })
+    this.notesRecords = new NotesRecords({ query: (sql, params) => this.db.query(sql, params) })
     this.knowledgeSuggestions = new KnowledgeSuggestions({ query: (sql, params) => this.db.query(sql, params) })
     this.slackChannelInfos = new SlackChannelInfos({ query: (sql, params) => this.db.query(sql, params) })
     this.workCanvases = new WorkCanvases({ query: (sql, params) => this.db.query(sql, params) })
@@ -3227,6 +3236,7 @@ export class LocalStore {
       ${ASSISTANT_CHECK_SCHEMA}
       ${ASSISTANT_ONBOARDING_SCHEMA}
       ${PLACE_TIME_ZONE_SCHEMA}
+      ${NOTES_RECORD_SCHEMA}
       ${KNOWLEDGE_SUGGESTION_SCHEMA}
       ${SLACK_CHANNEL_INFO_SCHEMA}
       ${WORK_CANVAS_SCHEMA}
@@ -3244,7 +3254,7 @@ export class LocalStore {
         originSessionId TEXT, lastTurnOutcome TEXT, needsParentReply INTEGER,
         externalProvider TEXT, externalRealmKey TEXT, externalResourceKind TEXT,
         externalResourceKey TEXT, externalIntegrationId TEXT, externalOriginJson TEXT,
-        sourceBindingKind TEXT, directDestination INTEGER, controlPlaneSchedule INTEGER,
+        sourceBindingKind TEXT, directDestination INTEGER, controlPlaneSchedule INTEGER, notesSourceJson TEXT,
         -- session-visibility.md §4.1: persisted so EVERY event/session re-emit
         -- carries them, not just the one dispatch that knew the message.
         conversationKind TEXT, tenantScope TEXT, launchCorrelationId TEXT,
@@ -5559,6 +5569,7 @@ export class LocalStore {
       sourceBindingKind?: 'local' | 'external'
       directDestination?: boolean
       controlPlaneSchedule?: boolean
+      notesSource?: NotesSource
     }
   ): Promise<void> {
     await this.db
@@ -5576,7 +5587,8 @@ export class LocalStore {
            externalOriginJson = COALESCE(externalOriginJson, ?),
            sourceBindingKind = COALESCE(sourceBindingKind, ?),
            directDestination = COALESCE(directDestination, ?),
-           controlPlaneSchedule = COALESCE(controlPlaneSchedule, ?)
+           controlPlaneSchedule = COALESCE(controlPlaneSchedule, ?),
+           notesSourceJson = COALESCE(notesSourceJson, ?)
          WHERE key = ?`
       )
       .run(
@@ -5592,6 +5604,7 @@ export class LocalStore {
         c.sourceBindingKind ?? null,
         c.directDestination === undefined ? null : c.directDestination ? 1 : 0,
         c.controlPlaneSchedule ? 1 : null,
+        c.notesSource ? JSON.stringify(c.notesSource) : null,
         key
       )
   }
@@ -5624,6 +5637,7 @@ export class LocalStore {
           sourceBindingKind: 'local' | 'external' | null
           directDestination: number | null
           controlPlaneSchedule: number | null
+          notesSourceJson: string | null
         }
       | undefined
     if (!row) return undefined
@@ -5641,7 +5655,8 @@ export class LocalStore {
         : {}),
       ...(row.sourceBindingKind ? { sourceBindingKind: row.sourceBindingKind } : {}),
       ...(row.directDestination ? { directDestination: true } : {}),
-      ...(row.controlPlaneSchedule ? { controlPlaneSchedule: true } : {})
+      ...(row.controlPlaneSchedule ? { controlPlaneSchedule: true } : {}),
+      ...(row.notesSourceJson ? { notesSource: JSON.parse(row.notesSourceJson) as NotesSource } : {})
     }
   }
 

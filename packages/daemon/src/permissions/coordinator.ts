@@ -1,6 +1,7 @@
 // ACP permission + elicitation policy — the human-approval half of a turn, hoisted out of
 // `Daemon` verbatim. Resolution here is a race between the runtime request, the chat card, the
 // Agent-editor decision, and turn cancellation: every await order and map write is load-bearing.
+import { isNotesCoordinate } from '../notes/scope.js'
 import { hostKeyAgentId, type HostKey } from '../acp/host-key.js'
 import { randomUUID } from 'node:crypto'
 import type {
@@ -662,9 +663,9 @@ interface CallerApproval {
 /** An API turn whose caller is handed the agent's questions: the webchat context a protocol that carries them set up. */
 type CallerTurn = Pending & { webchat: NonNullable<Pending['webchat']> }
 
-/** A session no one answers for: whatever its runtime would ask is refused (assistant-mode.md §5.12, auto-session-mode.md §5.4). */
+/** A session no one answers for: whatever its runtime would ask is refused (assistant-mode.md §5.12, auto-session-mode.md §5.4, notes.md §4.3). */
 function refusesEveryAsk(thread: string | null | undefined): boolean {
-  return isCheckCoordinate(thread) || isCoordinatorCoordinate(thread)
+  return isCheckCoordinate(thread) || isCoordinatorCoordinate(thread) || isNotesCoordinate(thread)
 }
 
 export class PermissionCoordinator {
@@ -2961,7 +2962,11 @@ export class PermissionCoordinator {
     // A check (assistant-mode.md §5.12) and a coordinator (auto-session-mode.md §5.4) are read-only: whatever would need approval is refused, never asked.
     if (refusesEveryAsk(p.plan.sessionThread)) {
       this.permissionEvaluationDetails.set(evaluationParams, {
-        reason: isCheckCoordinate(p.plan.sessionThread) ? 'assistant_check' : 'coordinator'
+        reason: isCheckCoordinate(p.plan.sessionThread)
+          ? 'assistant_check'
+          : isNotesCoordinate(p.plan.sessionThread)
+            ? 'notes_run'
+            : 'coordinator'
       })
       const reject = params.options.find((o) => o.kind === 'reject_once' || o.kind === 'reject_always')
       return reject

@@ -732,6 +732,9 @@ import {
 } from './auto-session/coordinator-filter.js'
 import { webchatCoordinatorTask } from './auto-session/webchat-task.js'
 import { CLAUDE_HEADLESS_DISALLOWED_TOOLS, isClaudeRuntimeDef } from './runtime-defs/claude-runtime.js'
+import { isNotesCoordinate, notesPermissionMode, notesTools } from './notes/scope.js'
+import { NotesWatch } from './notes/watch.js'
+import { NotesRuns } from './notes/run.js'
 import { applyOpenCodeReadOnlyMode } from './runtime-defs/opencode-runtime.js'
 import {
   DREAM_MODEL_READABLE_CREDENTIALS_REASON,
@@ -1206,7 +1209,14 @@ import { RelayManager } from './cp/relay-manager.js'
 import { PlatformRelayUnsent } from './platforms/platform-relay.js'
 import { CP_IDENTITY_TOKEN_PATH, readClusterIdentityToken } from './cp/cluster-identity.js'
 import { CpCollabRoutes, isSyntheticA2aChannel } from './cp/cp-collab-routes.js'
-import { Backoff, ClientTransport, systemClock, type Clock, type TimerHandle } from '@agentconnect.md/connection'
+import {
+  Backoff,
+  ClientTransport,
+  systemClock,
+  WireError,
+  type Clock,
+  type TimerHandle
+} from '@agentconnect.md/connection'
 import { z } from 'zod'
 import { OUTSIDE_HUMAN_SCOPE_REMINDER, isNoResponseBody, isNoResponsePrefix } from './session/no-response.js'
 import { promptSuggestionOf } from './session/prompt-suggestion.js'
@@ -6440,9 +6450,12 @@ export class Daemon {
         const research = isResearchCoordinate(thread)
         // auto-session-mode.md §5.4: a coordinator gets its decision tools and memory, nothing that reads or works elsewhere.
         const coordinator = isCoordinatorCoordinate(thread)
-        const narrowed = check || research || coordinator
+        // notes.md §4.3: a notes run gets its two artifact tools and nothing else.
+        const notes = isNotesCoordinate(thread)
+        const narrowed = check || research || coordinator || notes
         // A getting-to-know task (§5.13) gets only its own place's reads, memory reads and writes (§5.15), and recordCheck.
-        if (coordinator) tools = coordinatorSessionTools(tools)
+        if (notes) tools = notesTools()
+        else if (coordinator) tools = coordinatorSessionTools(tools)
         else if (isGettingToKnowCoordinate(thread)) tools = gettingToKnowTools(tools)
         else if (check) tools = checkTools(tools, { watch: this.followUpWatches.offered() })
         else if (research) tools = researchTools(this.researchBridgeTools(agent, tools))
@@ -6468,11 +6481,13 @@ export class Daemon {
         if (fills) tools.push(...COMPUTER_FILL_TOOLS)
         // skill-over-mcp.md §4.2: create-* need agentconnect-admin, which only an HTTP-MCP runtime can attach.
         const adminMcpActive = hasAdminMcp === true && this.runtimeFacts.mcpCapabilities(agent.runtime)?.http === true
-        const builtinSkills = resolveSessionBuiltinSkills({
-          tools,
-          hasAdminMcp: adminMcpActive,
-          restricted: narrowed || isGettingToKnowCoordinate(thread)
-        })
+        const builtinSkills = notes
+          ? []
+          : resolveSessionBuiltinSkills({
+              tools,
+              hasAdminMcp: adminMcpActive,
+              restricted: narrowed || isGettingToKnowCoordinate(thread)
+            })
         if (builtinSkills.length > 0) tools.push(buildReadSkillTool(builtinSkills))
         if (!this.mcpToolServerReachable()) tools = []
         const skillsOffered = tools.length > 0 ? builtinSkills : []
@@ -6497,17 +6512,18 @@ export class Daemon {
             .filter(Boolean)
             .join('\n\n') || undefined
         const warnings: string[] = []
-        const configuredServers = research
-          ? []
-          : resolveAgentMcpServers({
-              enabled: agent.mcpServers,
-              defs: this.mcpDefsForAgent(agent.id),
-              caps: this.runtimeFacts.mcpCapabilities(agent.runtime),
-              hostsUiServer: (name) => this.appsHost.isUiServer(this.mcpViewFor(agent.id), name),
-              grant: (name, def) => this.sessionMcpGrant(agent, sessionKey, name, def),
-              session: { channel, thread, key: sessionKey },
-              warn: (warning) => warnings.push(warning)
-            })
+        const configuredServers =
+          research || notes
+            ? []
+            : resolveAgentMcpServers({
+                enabled: agent.mcpServers,
+                defs: this.mcpDefsForAgent(agent.id),
+                caps: this.runtimeFacts.mcpCapabilities(agent.runtime),
+                hostsUiServer: (name) => this.appsHost.isUiServer(this.mcpViewFor(agent.id), name),
+                grant: (name, def) => this.sessionMcpGrant(agent, sessionKey, name, def),
+                session: { channel, thread, key: sessionKey },
+                warn: (warning) => warnings.push(warning)
+              })
         const restricted = this.restrictedMcpDefs(agent.id)
         const context: SessionToolContext = {
           fingerprint: toolContextFingerprint(tools, configuredServers, instructions),
@@ -13519,6 +13535,7 @@ export class Daemon {
       await this.lookBack.sweep().catch((err) => this.log.warn(`look-back sweep failed: ${formatErr(err)}`))
       await this.reminders.sweep().catch((err) => this.log.warn(`reminder sweep failed: ${formatErr(err)}`))
       await this.sweepComeBacks().catch((err) => this.log.warn(`follow-up come-back sweep failed: ${formatErr(err)}`))
+      void this.notesWatch.sweep().catch((err) => this.log.warn(`notes sweep failed: ${formatErr(err)}`))
       await this.sweepWorkCanvases().catch((err) => this.log.warn(`work canvas sweep failed: ${formatErr(err)}`))
       // A sub-session failure report whose admission was refused is retried here (assistant-mode.md §5.7).
       await this.collab
@@ -13535,6 +13552,34 @@ export class Daemon {
       )
       if (!this.draining) this.armCheckSweep()
     }, CHECK_SWEEP_INTERVAL_MS)
+  }
+
+  /** Notes runs (notes.md §4.2), built on first use. */
+  private notesRunsService?: NotesRuns
+  private get notesRuns(): NotesRuns {
+    this.notesRunsService ??= new NotesRuns({
+      platformOf: (integrationId) => this.integrationConfigById(integrationId)?.platform,
+      dispatch: (agentId, msg, onSessionReady) =>
+        this.dispatch(agentId, msg, undefined, undefined, undefined, { onSessionReady }),
+      newId: () => randomUUID()
+    })
+    return this.notesRunsService
+  }
+
+  /** The Notes watch (notes.md §4.1), built on first use over the live store; it looks on the check sweep, every five minutes per bot. */
+  private notesWatchService?: NotesWatch
+  private get notesWatch(): NotesWatch {
+    this.notesWatchService ??= new NotesWatch({
+      now: () => this.clock.now(),
+      agents: () => this.agents.values(),
+      mayRun: (agentId) => this.servesAgent(agentId) && !this.paused(agentId) && !this.drainingAgents.has(agentId),
+      available: () => !this.draining && this.cpClient?.supportsArtifacts?.() === true,
+      connection: (integrationId) => this.connForIntegration(integrationId),
+      records: this.store.notesRecords,
+      run: (job, conn) => this.notesRuns.run(job, conn),
+      log: { warn: (m) => this.log.warn(m) }
+    })
+    return this.notesWatchService
   }
 
   /** Looking back at assistant-mode places' quiet tasks (assistant-mode.md §5.20), built on first use over the live store. */
@@ -15476,7 +15521,8 @@ export class Daemon {
     // The turn goes to its conversation's layer (unified-memory-interface.md §6); a session with no row has none.
     const rec = session ? await this.store.getSession(session.key) : undefined
     // A getting-to-know task's or research's own session feeds no capture; memory gets only what it writes explicitly (assistant-mode.md §5.15).
-    if (isGettingToKnowCoordinate(rec?.thread) || isResearchCoordinate(rec?.thread)) return
+    if (isGettingToKnowCoordinate(rec?.thread) || isResearchCoordinate(rec?.thread) || isNotesCoordinate(rec?.thread))
+      return
     const placed = await this.memoryLayerOfSession(agentId, rec, msg)
     if (!placed) return
     // The shared layer never takes a capture-excluded turn, checked before distillation and the external outbox alike.
@@ -16075,7 +16121,17 @@ export class Daemon {
       baseServed: () => this.cpClient?.supportsArtifactBase?.() === true,
       forkServed: () => this.cpClient?.supportsArtifactFork?.() === true,
       turn: (ctx) => this.artifactTurn(ctx),
-      begin: (req) => client().beginArtifactPublish(req, this.orgForAgent(req.agentId)),
+      begin: async (req) => {
+        const begun = await client()
+          .beginArtifactPublish(req, this.orgForAgent(req.agentId))
+          .catch((err: unknown) => {
+            if (err instanceof WireError && err.details?.reason === 'notes-format')
+              this.notesRuns.noteRefused(req.sessionId)
+            throw err
+          })
+        this.notesRuns.notePublished(req.sessionId, begun.artifactId)
+        return begun
+      },
       complete: (req) => client().completeArtifactPublish(req, this.orgForAgent(req.agentId)),
       fetch: (req) => client().fetchArtifact(req, this.orgForAgent(req.agentId)),
       list: (req) => client().listArtifacts(req, this.orgForAgent(req.agentId)),
@@ -26170,17 +26226,22 @@ export class Daemon {
     const coordinatorThread = isCoordinatorCoordinate(p.plan.sessionThread)
     const check = isCheckCoordinate(p.plan.sessionThread) || coordinatorThread
     const offeredModes = host.permissionModeOptions?.(sessionId)?.modes ?? []
-    const checkMode = coordinatorThread
-      ? coordinatorPermissionMode(this.knownRuntimeId(runtimeAgent?.runtime ?? agent.runtime), offeredModes)
-      : check
-        ? this.readOnlyPassMode(runtimeAgent?.runtime ?? agent.runtime, offeredModes)
-        : undefined
+    // notes.md §4.3: a notes run writes its file unasked and every other ask is refused.
+    const notesRun = isNotesCoordinate(p.plan.sessionThread)
+    const checkMode = notesRun
+      ? notesPermissionMode(this.knownRuntimeId(runtimeAgent?.runtime ?? agent.runtime), offeredModes)
+      : coordinatorThread
+        ? coordinatorPermissionMode(this.knownRuntimeId(runtimeAgent?.runtime ?? agent.runtime), offeredModes)
+        : check
+          ? this.readOnlyPassMode(runtimeAgent?.runtime ?? agent.runtime, offeredModes)
+          : undefined
     if (check && !checkMode) this.log.warn(`session ${key}: the runtime offers no read-only mode; it runs in its own`)
-    const effectivePermissionMode = check
-      ? checkMode
-      : (permissionModeOverride ??
-        runtimeAgent?.permissionMode ??
-        this.runtimeFacts.modelCatalog(runtimeAgent?.runtime ?? agent.runtime)?.defaultPermissionMode)
+    const effectivePermissionMode =
+      check || notesRun
+        ? checkMode
+        : (permissionModeOverride ??
+          runtimeAgent?.permissionMode ??
+          this.runtimeFacts.modelCatalog(runtimeAgent?.runtime ?? agent.runtime)?.defaultPermissionMode)
     if (effectivePermissionMode) {
       try {
         await host.setSessionPermissionMode(sessionId, effectivePermissionMode)
@@ -30629,6 +30690,7 @@ export class Daemon {
       ...(callMeta?.platformOrigin === true || callMeta?.placeAudience === true ? { directDestination: true } : {}),
       // Only a schedule the CP owns carries `cronRun`; a hand-authored one has no audience there (session-visibility.md §4.6).
       ...(msg.cronRun ? { controlPlaneSchedule: true } : {}),
+      ...(msg.notesSource ? { notesSource: msg.notesSource } : {}),
       ...(externalSource ?? {})
     })
     // A run of the CP's schedule waits for the CP to confirm its schedule's setting, but only a CP that will confirm it.
@@ -30637,7 +30699,12 @@ export class Daemon {
     // DM, webchat, A2A, launch-correlated and such schedule turns start excluded until the CP confirms otherwise (session-visibility.md §5.1).
     const locallyPrivate =
       !isEvaluation &&
-      (isA2aChild || msg.isDm || msg.platform === 'webchat' || launchCorrelationId !== undefined || scheduleGated)
+      (isA2aChild ||
+        msg.isDm ||
+        msg.platform === 'webchat' ||
+        launchCorrelationId !== undefined ||
+        scheduleGated ||
+        msg.notesSource !== undefined)
     await this.store.setLocalCaptureGate(agentId, key, locallyPrivate)
   }
 

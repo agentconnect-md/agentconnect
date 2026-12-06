@@ -469,6 +469,41 @@ describe('the WeCom connection with an archive', () => {
     expect(await conn.getChannelInfo(GROUP)).toEqual({ id: GROUP, isIm: false, isPrivate: true, name: '示例成员、bob' })
   })
 
+  describe("an archived conversation's name for its notes", () => {
+    const ref = (id: string, direct: boolean, participants: { id: string; isBot?: boolean }[] = []) => ({
+      id: `archive:${id}`,
+      readOnly: true,
+      direct,
+      participants
+    })
+
+    it('takes a group’s own name, though this bot is not in it, and getChannelInfo still gives none', async () => {
+      fake.routes.set(`/v1/groups/${GROUP}`, () => ({
+        body: { id: GROUP, name: 'Release team', members: [member('alice'), member('aibot-other', 'bot')] }
+      }))
+      const { conn } = connect({ serverUrl: fake.url, token: TOKEN })
+      expect(await conn.nameArchivedConversation(ref(GROUP, false))).toBe('Release team')
+      expect((await conn.getChannelInfo(`archive:${GROUP}`)).name).toBeUndefined()
+    })
+
+    it('labels a nameless group by its members’ names, bots left out', async () => {
+      fake.routes.set(`/v1/groups/${GROUP}`, () => ({
+        body: { id: GROUP, name: '', members: [member('alice'), member('bob'), member('aibot-other', 'bot')] }
+      }))
+      person('alice', '示例成员')
+      const { conn } = connect({ serverUrl: fake.url, token: TOKEN })
+      expect(await conn.nameArchivedConversation(ref(GROUP, false))).toBe('示例成员、bob')
+    })
+
+    it('labels a direct chat by its two people, and gives nothing with none readable', async () => {
+      person('alice', '示例成员')
+      const { conn } = connect({ serverUrl: fake.url, token: TOKEN })
+      const people = [{ id: 'alice' }, { id: 'bob' }, { id: 'aibot-other', isBot: true }]
+      expect(await conn.nameArchivedConversation(ref('k-direct', true, people))).toBe('示例成员、bob')
+      expect(await conn.nameArchivedConversation(ref('k-unknown', false))).toBeUndefined()
+    })
+  })
+
   it('keeps a people label provisional while a name could not be asked', async () => {
     fake.routes.set(`/v1/groups/${GROUP}`, () => ({
       body: { id: GROUP, name: '', members: [member('alice'), member('aibot-example', 'bot')] }

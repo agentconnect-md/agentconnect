@@ -428,6 +428,10 @@ export interface PlatformConnection {
   getChannelHistory?(channel: string, options?: PlatformChannelHistoryOptions): Promise<PlatformChannelHistoryPage>
   /** Whether `channel` names an archived conversation, from the id alone: readable as a private one, never posted to. */
   isArchivedConversation?(channel: string): boolean
+  /** An archived conversation's name for its notes (notes.md §5); the notes run's alone, never an agent tool. */
+  nameArchivedConversation?(ref: PlatformChannelRef): Promise<string | undefined>
+  /** The span of archived messages the archive last reported it did not keep, if any. */
+  archiveGap?(): { from: string; to: string } | undefined
   /** Provider thread history — backs mid-thread context recovery; absent ⇒ observed-only transcript rows. */
   getThreadReplies?(
     channel: string,
