@@ -359,7 +359,14 @@ describe('the one-line session header', () => {
   it('opens the schedule from the chip of a schedule\u2019s own run', async () => {
     const webchat = { platform: listRow.platform, channel: listRow.channel, channelId: listRow.channelId }
     Object.assign(listRow, { platform: 'slack', channel: 'cron:sched-1', channelId: undefined })
-    wire.detail = { ...detail(true), platform: 'slack', channel: 'cron:sched-1', channelName: null }
+    wire.detail = {
+      ...detail(true),
+      platform: 'slack',
+      channel: 'cron:sched-1',
+      channelName: null,
+      thread: 'cron:sched-1:run-1',
+      tenantScope: 'T0EXAMPLE'
+    }
     try {
       await render()
       const chip = header()!.querySelector<HTMLElement>('[data-header-place]')!

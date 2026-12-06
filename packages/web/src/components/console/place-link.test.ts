@@ -191,6 +191,14 @@ describe('sessionPlaceLink', () => {
     expect(sessionPlaceLink({ platform: 'slack', channelId: 'cron:sched-1' }, directory)).toBeUndefined()
   })
 
+  it('links nothing for a schedule’s or an agent call’s own channel, whatever its thread', () => {
+    for (const [channelId, thread] of [
+      ['cron:sched-1', 'cron:sched-1:run-1'],
+      ['a2a:agent-1', '1700000000.000100']
+    ])
+      expect(sessionPlaceLink({ ...slack, channelId, thread }, directory)).toBeUndefined()
+  })
+
   it('resolves Mattermost thread links from bot platformConfig.serverUrl when threadUrl is absent', () => {
     const mmRoot = 'a1b2c3d4e5f6g7h8i9j0k1l2m3'
     const mmDirectory: PlaceDirectory = {
