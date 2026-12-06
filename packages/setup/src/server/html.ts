@@ -592,7 +592,7 @@ export const SETUP_HTML = String.raw`<!doctype html>
           <li>Save the project ID, the package names (comma-separated) and the key JSON here, then restart AgentConnect. Only an app signed for that Firebase project receives pushes.</li>
         </ol>
         <div id="push-config-controls" class="subsection">
-          <h3 id="push-edit-heading" hidden>Edit mobile push</h3>
+          <h3 id="push-edit-heading" hidden>Edit Android push</h3>
           <label class="field">Firebase project ID<input id="push-project-id-input" autocomplete="off"></label>
           <label class="field">Android package names<input id="push-app-ids-input" autocomplete="off" placeholder="com.example.app, com.example.app.test"></label>
           <label class="field">Service-account key JSON<input id="push-key" type="password" autocomplete="off" placeholder="Required when the project ID changes"></label>

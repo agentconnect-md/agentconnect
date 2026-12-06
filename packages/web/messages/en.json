@@ -4678,7 +4678,7 @@
       "timezoneBrowserDefault": "Browser default ({timezone})",
       "validTimezone": "Select a valid IANA timezone.",
       "ends": "Ends",
-      "noRunBeforeEnd": "No run comes at or before this time.",
+      "noRunBeforeEnd": "No run is scheduled at or before this time.",
       "prompt": "Prompt",
       "promptPlaceholder": "Summarize last week's deploys and rollbacks, and post the report to #deploys.",
       "currentTarget": "{channel} (current)",

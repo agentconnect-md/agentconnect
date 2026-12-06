@@ -4678,7 +4678,7 @@
       "timezoneBrowserDefault": "浏览器默认（{timezone}）",
       "validTimezone": "请选择有效的 IANA 时区。",
       "ends": "结束时间",
-      "noRunBeforeEnd": "到这个时间为止，一次都不会运行。",
+      "noRunBeforeEnd": "在此时间及之前不会运行。",
       "prompt": "提示词",
       "promptPlaceholder": "总结上周的部署和回滚，并把报告发送到 #deploys。",
       "currentTarget": "{channel}（当前）",
@@ -9065,9 +9065,9 @@
   "MobileArtifactHost": {
     "title": "Artifact",
     "absentTitle": "请在 AgentConnect 应用中打开",
-    "absentBody": "此页面用于在 AgentConnect 应用内显示 Artifact。请从应用或控制台中打开该 Artifact。",
+    "absentBody": "此页面用于在 AgentConnect 应用内显示 Artifact。请改为从应用或控制台中打开。",
     "updateTitle": "请更新应用",
-    "updateBody": "此版本的 AgentConnect 应用无法显示该控制台的 Artifact。请更新应用后重新打开该 Artifact。",
-    "failed": "无法打开该 Artifact。请关闭后重试。"
+    "updateBody": "此版本的 AgentConnect 应用无法显示此控制台的 Artifact。请更新应用后重新打开。",
+    "failed": "无法打开此 Artifact。请关闭后重试。"
   }
 }
