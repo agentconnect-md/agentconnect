@@ -92,7 +92,11 @@ import {
   ArtifactTitle,
   AgentNotesSetting,
   NotesQuietMinutes,
-  NotesSource
+  NotesSource,
+  NotesSourceMessage,
+  NotesSourceMessagesReq,
+  NOTES_SOURCE_PAGE_DEFAULT,
+  NOTES_SOURCE_PAGE_MAX
 } from '@agentconnect.md/protocol'
 import { HEX_COLOR_RE, AGENT_ICON_GLYPHS } from '../../agents/agent-icon.js'
 import { CP_PLATFORM_IDS } from '../../platforms/ids.js'
@@ -5707,6 +5711,18 @@ export const NotesPageDto = z.object({
   notes: z.array(NotesEntryDto),
   /** Pass back as `cursor` for older notes; null on the last page. */
   nextCursor: z.string().nullable()
+})
+export const NotesSourceQuery = z.object({
+  limit: z.coerce.number().int().min(1).max(NOTES_SOURCE_PAGE_MAX).default(NOTES_SOURCE_PAGE_DEFAULT),
+  cursor: NotesSourceMessagesReq.shape.cursor
+})
+export const NotesSourcePageDto = z.object({
+  /** Newest first; `text` only on a text message. */
+  messages: z.array(NotesSourceMessage),
+  /** Pass back as `cursor` for older messages; absent on the last page. */
+  nextCursor: z.string().optional(),
+  /** A span the archive reports it did not keep, as ISO times. */
+  gap: z.object({ from: z.string(), to: z.string() }).optional()
 })
 export const UpdateArtifactBody = z
   .object({ title: ArtifactTitle.optional(), audience: z.enum(['private', 'org']).optional() })

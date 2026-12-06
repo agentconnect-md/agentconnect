@@ -61,7 +61,7 @@ import { DAEMON_VERSION } from '../version.js'
 import type { Logger } from '../log.js'
 import type { LoadedAgent } from '../agents/load-agents.js'
 import type { LocalStore, SessionRecord } from '../store/local-store.js'
-import type { InteractionActor } from '../platforms/contract.js'
+import type { InteractionActor, PlatformConnection } from '../platforms/contract.js'
 import type { ClusterSkillLedger } from '../store/cluster-skill-ledger.js'
 import type { SessionMetadataOutbox } from '../store/session-metadata-outbox.js'
 import type { CronReportOutbox } from '../store/cron-report-outbox.js'
@@ -215,6 +215,7 @@ export interface CpClientSeamHost {
   childSessionStatusProbe(probe: ChildSessionStatusProbe): Promise<ChildSessionStatus>
   dispatchPullRequestFeedback(req: SessionPullRequestFeedback): Promise<SessionPullRequestFeedbackResult>
   resolveSharedImage(req: SharedImageResolveReq, orgId?: string): Promise<SharedImageResolveOk>
+  connectionForIntegration(integrationId: string): PlatformConnection | undefined
   listBackgroundTasks(req: TaskListReq): Promise<TaskList>
   /** An editor's approve or discard of an assistant-mode draft, run exactly as its card click would. */
   decideAssistantDraft: AssistantActivityDeps['decideDraft']
@@ -467,6 +468,7 @@ export function buildCpClientDeps(host: CpClientDepsHost): CpClientDeps {
     // re-done here (the lineage rule lives where the session lives), not trusted from the CP.
     childSessionStatusProbe: (probe) => host.childSessionStatusProbe(probe),
     sharedImageResolve: (req, orgId) => host.resolveSharedImage(req, orgId),
+    connectionForIntegration: (integrationId) => host.connectionForIntegration(integrationId),
     pullRequestFeedback: async (req) => {
       if (host.dutyCoordinator().dutyEnforced() && !host.duties().holdsAgent(req.agentId)) {
         const claimed = await host.dutyCoordinator().claimDutyForTrigger(req.agentId)

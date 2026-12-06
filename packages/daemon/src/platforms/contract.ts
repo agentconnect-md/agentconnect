@@ -178,6 +178,8 @@ export interface PlatformThreadWindow {
 
 /** One bounded page of channel messages from a provider history read. */
 export interface PlatformChannelHistoryMessage {
+  /** The message's own id, where the read carries one apart from its time. */
+  id?: string
   sender: string
   /** The sender's display name, where the platform's read carries one. */
   senderName?: string
@@ -205,6 +207,8 @@ export interface PlatformChannelHistoryPage {
   messages: PlatformChannelHistoryMessage[]
   hasMore: boolean
   nextCursor?: string
+  /** A span the read's source reports it did not keep, as ISO times. */
+  gap?: { from: string; to: string }
 }
 
 /** One emoji tally on a message (`getReactions`). `users` is present where the platform

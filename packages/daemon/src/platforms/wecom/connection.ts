@@ -291,6 +291,8 @@ export class WeComConnection implements PlatformConnection, WeComReplyPort, WeCo
   // Approval cards whose refusal was already said, since it is public here.
   private readonly refusedCards = new Set<string>()
   private archive?: WeComArchiveClient
+  // The span the archive's last status reported it did not keep.
+  private archiveGap?: { from: string; to: string }
   private archiveTimer?: ReturnType<typeof setTimeout>
   // Archived conversations a listing named, so a later lookup can say whether one is direct.
   private readonly archivedSeen = new Map<string, { direct: boolean }>()
@@ -328,6 +330,7 @@ export class WeComConnection implements PlatformConnection, WeComReplyPort, WeCo
     if (this.archiveTimer) clearTimeout(this.archiveTimer)
     this.archiveTimer = undefined
     this.archivedSeen.clear()
+    this.archiveGap = undefined
     this.groupNames.clear()
     this.personNames.clear()
     if (!archive) {
@@ -352,7 +355,8 @@ export class WeComConnection implements PlatformConnection, WeComReplyPort, WeCo
       report = this.statusReport(client, { ok: false, failure: archiveCheckFailure(error) })
     }
     if (this.archive !== client || this.stopped) return
-    if (!report.result.ok) this.deps.log.warn(`wecom: archive status check failed (${report.result.failure})`)
+    if (report.result.ok) this.archiveGap = report.result.status.gap
+    else this.deps.log.warn(`wecom: archive status check failed (${report.result.failure})`)
     // A report the Control Plane link could not take yet is asked again sooner, so a restart does not hide the status for long.
     const forwarded = this.deps.onArchiveStatus?.(report) ?? true
     if (this.archiveTimer) clearTimeout(this.archiveTimer)
@@ -376,7 +380,9 @@ export class WeComConnection implements PlatformConnection, WeComReplyPort, WeCo
     // The archive is not this bot's history: its own conversations are keyed by chatid, which the archive does not use.
     if (!isArchiveChannel(channel))
       throw new Error('wecom: history covers archived conversations only; listChannels names them as archive:<key>.')
-    return await client.messages(channel, options)
+    const page = await client.messages(channel, options)
+    const gap = this.archive === client ? this.archiveGap : undefined
+    return gap ? { ...page, gap } : page
   }
 
   isArchivedConversation(channel: string): boolean {

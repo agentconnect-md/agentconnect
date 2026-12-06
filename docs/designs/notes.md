@@ -198,9 +198,10 @@ Two parts side by side:
   text; a message that is not text shows its kind. A span the server reports it did not
   keep is marked where it falls.
 
-The Control Plane proxies the two reads, a page of one conversation's messages and that
-conversation's people, to the daemon holding the bot's connection, as it proxies a session's
-transcript. It checks that the viewer is an owner, and it stores nothing.
+The Control Plane proxies one read, a page of the conversation the artifact records with each
+sender's name, to the daemon holding the bot's connection, as it proxies a session's
+transcript. It checks that the viewer is an owner, and it stores nothing. A daemon without the
+read, or one that cannot reach the archive, leaves the conversation marked unavailable.
 
 ## 8. Chat
 

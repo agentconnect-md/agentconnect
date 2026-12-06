@@ -85,6 +85,7 @@ import {
 } from './session.js'
 import { runtimeCommands, skillsLocal, type SkillsControlDeps } from './skills.js'
 import { taskList, type TaskControlDeps } from './task.js'
+import { notesSourceMessages, type NotesSourceControlDeps } from './notes-source.js'
 import {
   assistantActivityRead,
   assistantActivityWrite,
@@ -141,6 +142,7 @@ export interface ControlDeps
     ExecutorControlDeps,
     MemoryControlDeps,
     SessionControlDeps,
+    NotesSourceControlDeps,
     SkillsControlDeps,
     TaskControlDeps,
     AssistantControlDeps,
@@ -208,6 +210,7 @@ export const CONTROL_HANDLERS: Map<string, ControlHandler<ControlDeps>> = new Ma
   ['session/pull-request-feedback', sessionPullRequestFeedback],
   ['session/child-status/probe', sessionChildStatusProbe],
   ['session/tool-body', sessionToolBody],
+  ['notes/source/messages', notesSourceMessages],
   ['workspace/list', workspaceList],
   ['workspace/read', workspaceRead],
   ['workspace/write', workspaceWrite],

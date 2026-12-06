@@ -10,6 +10,15 @@ import { PgSessionRepo } from '../../src/persistence/repositories/session.repo.j
 import { classifySession } from '../../src/domain/session-visibility.js'
 import { AgentId, SessionId } from '../../src/domain/ids.js'
 import { DEFAULT_ORG_ID, DEFAULT_OWNER_ID } from '../../prisma/seed.js'
+import { DEFAULT_DAEMON_CAPABILITIES } from '../fixtures/seed.js'
+import { NoConnection, type ControlSender } from '../../src/orchestrator/outbound.js'
+import { PgOrgRepo } from '../../src/persistence/repositories/org.repo.js'
+import { PgUserRepo } from '../../src/persistence/repositories/user.repo.js'
+import {
+  NOTES_SOURCE_READS_FEATURE,
+  type NotesSourceMessagesPage,
+  type NotesSourceMessagesReq
+} from '@agentconnect.md/protocol'
 
 const ORG = `/api/v1/orgs/${DEFAULT_ORG_ID}`
 const opened: HttpApp[] = []
@@ -192,5 +201,137 @@ describe('the Notes setting (notes.md §6)', () => {
       notes: { enabled: false, quietMinutes: 240 }
     })
     expect((await patch({ notes: { quietMinutes: 45 } })).statusCode).toBe(400)
+  })
+})
+
+describe('the notes’ source conversation (notes.md §7.3)', () => {
+  const PAGE: NotesSourceMessagesPage = {
+    messages: [
+      {
+        id: 'm2',
+        ts: '2026-12-01T09:00:00.000Z',
+        senderId: 'user-alice',
+        senderName: '示例成员',
+        senderKind: 'member',
+        kind: 'text',
+        text: 'see you monday'
+      },
+      { id: 'm1', ts: '2026-12-01T08:00:00.000Z', senderId: 'contact-bob', senderKind: 'outside', kind: 'image' }
+    ],
+    nextCursor: 'c-2',
+    gap: { from: '2026-11-20T00:00:00.000Z', to: '2026-11-22T00:00:00.000Z' }
+  }
+
+  class SpyControl {
+    calls: Array<{ daemonId: string; orgId: string; req: NotesSourceMessagesReq }> = []
+    constructor(private readonly answer: NotesSourceMessagesPage | 'offline' = PAGE) {}
+    async notesSourceMessages(daemonId: string, orgId: string, req: NotesSourceMessagesReq) {
+      this.calls.push({ daemonId, orgId, req })
+      if (this.answer === 'offline') throw new NoConnection(daemonId)
+      return this.answer
+    }
+  }
+
+  const appWith = (userId: string, spy: SpyControl, service: ReturnType<typeof harness>['service']) => {
+    const app = buildHttpApp(prisma, { DEFAULT_OWNER_ID: userId }, undefined, spy as unknown as ControlSender, {
+      artifacts: service
+    })
+    opened.push(app)
+    return app.app
+  }
+
+  /** Notes of a group conversation and an ordinary artifact, from an agent on a daemon advertising `features`. */
+  async function seedNotes(features: string[] = [NOTES_SOURCE_READS_FEATURE]) {
+    const h = harness()
+    const { agent, agentId, sessionId, daemonId } = await agentAndSession()
+    await prisma.daemon.update({
+      where: { id: daemonId },
+      data: { capabilities: { ...DEFAULT_DAEMON_CAPABILITIES, features } }
+    })
+    const notes = await publish(h, agent, await notesRun(agentId))
+    const ordinary = await publish(h, agent, sessionId)
+    return { h, daemonId, notes, ordinary }
+  }
+
+  const url = (artifactId: string, query = '', org = DEFAULT_ORG_ID) =>
+    `/api/v1/orgs/${org}/notes/${artifactId}/source/messages${query}`
+
+  it('gives an owner a page of the conversation the artifact records, through the daemon serving its agent', async () => {
+    const { h, daemonId, notes } = await seedNotes()
+    const spy = new SpyControl()
+    const res = await appWith(DEFAULT_OWNER_ID, spy, h.service).inject({
+      method: 'GET',
+      url: url(notes.artifactId, '?limit=20&cursor=c-1&conversationId=chat-other')
+    })
+    expect(res.statusCode).toBe(200)
+    expect(res.json()).toEqual(PAGE)
+    expect(spy.calls).toEqual([
+      {
+        daemonId,
+        orgId: DEFAULT_ORG_ID,
+        req: { integrationId: INTEGRATION, conversationId: 'chat-example-group', limit: 20, cursor: 'c-1' }
+      }
+    ])
+    await appWith(DEFAULT_OWNER_ID, spy, h.service).inject({ method: 'GET', url: url(notes.artifactId) })
+    expect(spy.calls[1]?.req).toEqual({ integrationId: INTEGRATION, conversationId: 'chat-example-group', limit: 50 })
+    const tooMany = await appWith(DEFAULT_OWNER_ID, spy, h.service).inject({
+      method: 'GET',
+      url: url(notes.artifactId, '?limit=101')
+    })
+    expect(tooMany.statusCode).toBe(400)
+  })
+
+  it('reads as not found to a member who is not an owner, another organization’s owner, and for an artifact that is not notes', async () => {
+    const { h, notes, ordinary } = await seedNotes()
+    const spy = new SpyControl()
+    const member = await makeUser(`notes-source-${randomUUID()}`, 'collaborator')
+    expect(
+      (await appWith(member, spy, h.service).inject({ method: 'GET', url: url(notes.artifactId) })).statusCode
+    ).toBe(404)
+
+    const { userId: stranger } = await new PgUserRepo(prisma).provisionOidcUser({
+      oidcSubject: `notes-stranger-${randomUUID()}`,
+      email: `notes-stranger-${randomUUID()}@example.test`,
+      emailVerified: true
+    })
+    const other = await new PgOrgRepo(prisma).create({
+      name: null,
+      slug: `notes-other-${randomUUID().slice(0, 8)}`,
+      ownerUserId: stranger
+    })
+    const foreign = await appWith(stranger, spy, h.service).inject({
+      method: 'GET',
+      url: url(notes.artifactId, '', other.id)
+    })
+    expect(foreign.statusCode).toBe(404)
+
+    const owner = appWith(DEFAULT_OWNER_ID, spy, h.service)
+    expect((await owner.inject({ method: 'GET', url: url(ordinary.artifactId) })).statusCode).toBe(404)
+    expect((await owner.inject({ method: 'GET', url: url(randomUUID()) })).statusCode).toBe(404)
+    expect(spy.calls).toEqual([])
+  })
+
+  it('answers unavailable for an offline daemon, one without the feature, and a refusal, never asking an older daemon', async () => {
+    const unavailable = async (res: { statusCode: number; json: () => unknown }, reason: string) => {
+      expect(res.statusCode).toBe(503)
+      expect(res.json()).toMatchObject({ code: 'NOTES_SOURCE_UNAVAILABLE', details: { reason } })
+    }
+    const older = await seedNotes([])
+    const spy = new SpyControl()
+    await unavailable(
+      await appWith(DEFAULT_OWNER_ID, spy, older.h.service).inject({ method: 'GET', url: url(older.notes.artifactId) }),
+      'daemon_outdated'
+    )
+    expect(spy.calls).toEqual([])
+
+    const current = await seedNotes()
+    const read = (answer: ConstructorParameters<typeof SpyControl>[0]) =>
+      appWith(DEFAULT_OWNER_ID, new SpyControl(answer), current.h.service).inject({
+        method: 'GET',
+        url: url(current.notes.artifactId)
+      })
+    await unavailable(await read('offline'), 'daemon_offline')
+    await unavailable(await read({ refused: 'no_archive' }), 'no_archive')
+    await unavailable(await read({ refused: 'unreachable' }), 'unreachable')
   })
 })

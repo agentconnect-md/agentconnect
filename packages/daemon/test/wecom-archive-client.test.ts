@@ -225,6 +225,7 @@ describe('the archive contract client', () => {
     expect(page).toEqual({
       messages: [
         {
+          id: 'm2',
           sender: 'contact-b',
           ts: String(Date.parse('2026-12-02T08:15:31.000Z')),
           text: '',
@@ -232,7 +233,13 @@ describe('the archive contract client', () => {
           kind: 'image',
           outside: true
         },
-        { sender: 'member-a', ts: String(Date.parse('2026-12-02T08:15:30.000Z')), text: 'hello', isBot: false }
+        {
+          id: 'm1',
+          sender: 'member-a',
+          ts: String(Date.parse('2026-12-02T08:15:30.000Z')),
+          text: 'hello',
+          isBot: false
+        }
       ],
       hasMore: true,
       nextCursor: 'older'
