@@ -212,10 +212,10 @@ export async function giteaProbeWriteScope(token: string, path: string, client: 
   }
 }
 
-/** The instance's paging ceiling (`GET /settings/api`); the Gitea default when it cannot be read. */
-export async function giteaPageSize(client: GiteaApiClient): Promise<number> {
+/** The instance's paging ceiling (`GET /settings/api`), read with the token when there is one; the Gitea default when it cannot be read. */
+export async function giteaPageSize(client: GiteaApiClient, token: string | null = null): Promise<number> {
   try {
-    const settings = await giteaRequest<{ max_response_items?: unknown }>('/settings/api', { token: null, client })
+    const settings = await giteaRequest<{ max_response_items?: unknown }>('/settings/api', { token, client })
     const items = settings?.max_response_items
     return typeof items === 'number' && Number.isInteger(items) && items > 0 ? items : GITEA_DEFAULT_PAGE_SIZE
   } catch {
@@ -223,9 +223,9 @@ export async function giteaPageSize(client: GiteaApiClient): Promise<number> {
   }
 }
 
-/** The instance's self-reported version (`GET /version`, §3) — answers without authentication. */
-export async function giteaVersion(client: GiteaApiClient): Promise<string> {
-  const body = await giteaRequest<{ version?: unknown }>('/version', { token: null, client })
+/** The instance's self-reported version (`GET /version`, §3) — anonymous by default, but an instance that requires sign-in answers only with the token. */
+export async function giteaVersion(client: GiteaApiClient, token: string | null = null): Promise<string> {
+  const body = await giteaRequest<{ version?: unknown }>('/version', { token, client })
   if (typeof body?.version !== 'string') {
     throw new GiteaApiError('gitea /version response carries no version', 0, 'INTERNAL', false)
   }

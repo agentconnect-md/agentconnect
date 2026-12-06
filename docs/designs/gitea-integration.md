@@ -92,10 +92,13 @@ The floor is **Gitea 1.23**, or **Forgejo 15**, its oldest maintained line
 only `issue`, so the relay drops a pull-request mention and has no head or base
 SHA to fence a comment-triggered review on (verified 2026-09-28; every other
 surface matched 1.23). Forgejo carries the field. `GET /api/v1/version` answers without
-authentication, so the Setup Server checks the floor when the URL is saved
-rather than at first credentialed contact; the Control Plane re-reads it at
-connection time and on reconciliation. Below the floor, or unparseable, the
-save is refused with `instance_version_unsupported`. Only URL shape blocks a
+authentication by default, so the Setup Server checks the floor when the URL is
+saved rather than at first credentialed contact; the Control Plane re-reads it
+at connection time and on reconciliation, with the bot token. An instance that
+requires sign-in answers no anonymous API call: there the save-time probe gets
+a 403 and only warns, and the connection check is the first to apply the floor.
+Below the floor, or unparseable, the save is refused with
+`instance_version_unsupported`. Only URL shape blocks a
 save; unreachability and an untrusted chain warn, as in §24.2.
 
 Forgejo reports `15.0.9+gitea-1.22.0`: its own version, then a
@@ -125,7 +128,7 @@ personal access token. Before anything is stored the Control Plane:
 
 1. calls `GET /api/v1/user` with the token and records the numeric user id,
    username, and display name;
-2. calls `GET /api/v1/version` and applies the floor;
+2. calls `GET /api/v1/version` with the token and applies the floor;
 3. refuses a token whose user is already the bot of another connection on
    this deployment (the same bot serving two organizations would merge their
    veto sets and repository catalogs); and
@@ -570,8 +573,9 @@ that names none of the agent's repositories, unlike GitHub and GitLab, whose
 tokens are scoped by the provider. Git is served only on an authorized
 repository, a push only at `write`. On API v1 the proxy serves reads under
 `repos/{owner}/{repo}/…` of an authorized repository. Two other reads are
-allowlisted: `version`, which Gitea answers without a credential and is
-forwarded with none, and `user`, the bot's own profile, read under the workspace
+allowlisted: `version`, which Gitea answers without a credential by default and
+is forwarded with none, so an instance that requires sign-in refuses it, and
+`user`, the bot's own profile, read under the workspace
 repository's lease. Every other read is refused, such as `user/repos`,
 `orgs/{org}/repos`, `repositories/{id}`, `notifications` and `repos/search`. So
 are the settings only an administrator reads on an authorized repository:

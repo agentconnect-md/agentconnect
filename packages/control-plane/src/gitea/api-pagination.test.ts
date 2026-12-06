@@ -85,6 +85,14 @@ describe('GiteaApiClient', () => {
     expect(await giteaPageSize(configured.api)).toBe(25)
     const broken = client(() => Response.json({ message: 'boom' }, { status: 500 }))
     expect(await giteaPageSize(broken.api)).toBe(GITEA_DEFAULT_PAGE_SIZE)
+    // An instance that requires sign-in answers the ceiling only to the token.
+    const gated = client((_url, init) =>
+      (init?.headers as Record<string, string> | undefined)?.authorization === 'token t'
+        ? Response.json({ max_response_items: 10 })
+        : Response.json({ message: 'Only signed in user is allowed to call APIs.' }, { status: 403 })
+    )
+    expect(await giteaPageSize(gated.api, 't')).toBe(10)
+    expect(await giteaPageSize(gated.api)).toBe(GITEA_DEFAULT_PAGE_SIZE)
   })
 
   it('types a 401 and a scope 403 as the definite token rejection, other 403s as forbidden', async () => {

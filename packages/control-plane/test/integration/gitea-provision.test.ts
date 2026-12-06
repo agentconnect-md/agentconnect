@@ -321,6 +321,20 @@ describe('GiteaProvisioner (§4.3, §4.4) — degraded states', () => {
     expect(h.fake.requests).toHaveLength(0)
   })
 
+  it('provisions on an instance that requires sign-in: the floor and the paging ceiling are read with the bot token', async () => {
+    const h = await harness({ requireSignin: true, maxResponseItems: 2 }, EVENTS, { relayObserves: true })
+    expect(await h.provisioner.provision(DEFAULT_ORG_ID, h.binding.id)).toEqual({ state: 'ready', reason: null })
+    expect(h.fake.requests.every((r) => r.token !== null)).toBe(true)
+    // The ceiling was read, not defaulted: the hook listing asks for the instance's two per page.
+    expect(h.fake.requests.some((r) => /\/hooks\?page=1&limit=2$/.test(r.url))).toBe(true)
+    // The floor still holds behind sign-in.
+    h.fake.version = '1.22.9'
+    expect(await h.provisioner.provision(DEFAULT_ORG_ID, h.binding.id)).toEqual({
+      state: 'admin_degraded',
+      reason: 'instance_version_unsupported'
+    })
+  })
+
   it('instance_version_unsupported: a downgraded instance is recorded and refused before any write', async () => {
     const h = await harness()
     h.fake.version = '1.22.9'
