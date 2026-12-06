@@ -128,6 +128,20 @@ export function resolveGatewayForPlatform(
   wantIntegrationId?: string,
   opts?: GatewayAskOpts
 ): { gw: MessageGateway; integrationId: string; sameConvo: boolean } {
+  const id = resolveIntegrationForPlatform(ctx, deps, platform, wantIntegrationId, opts)
+  const gw = deps.gatewayFor(id)
+  if (!gw) throw new Error(`no live ${platform} connection for integration ${id}`)
+  return { gw, integrationId: id, sameConvo: id === ctx.integrationId }
+}
+
+/** Which of the agent's own bots on `platform` a call acts as, by the rules of {@link resolveGatewayForPlatform}, whether or not it is live. */
+export function resolveIntegrationForPlatform(
+  ctx: SessionContext,
+  deps: AskDeps,
+  platform: string,
+  wantIntegrationId?: string,
+  opts?: GatewayAskOpts
+): string {
   const candidates = knownIntegrations(ctx).filter((i) => i.platform === platform)
   if (candidates.length === 0) throw new Error(noIntegrationError(ctx, platform))
   // The ask sits here, not at the ~16 call sites: `AskRequired` is a typed sentinel `McpControlServer` already catches centrally, so a synchronous helper stays synchronous.
@@ -140,7 +154,5 @@ export function resolveGatewayForPlatform(
     ? candidates.find((i) => i.id === want)
     : (candidates.find((i) => i.id === ctx.integrationId) ?? candidates[0])
   if (!target) throw new Error(`this agent has no ${platform} integration with id ${want}`)
-  const gw = deps.gatewayFor(target.id)
-  if (!gw) throw new Error(`no live ${platform} connection for integration ${target.id}`)
-  return { gw, integrationId: target.id, sameConvo: target.id === ctx.integrationId }
+  return target.id
 }

@@ -1215,11 +1215,13 @@ is the **session's** platform, not the agent's integration list: a session on a 
 platform is injected that platform's tools, and the same agent answering where the port is
 undeclared is injected none of them — so these tools carry no `platform` selector, only the
 `integrationId` that picks another of the agent's bots on the same platform. `getChannelHistory` is
-the one exception: a schedule with no target runs in a session on the legacy Slack platform, and it
-reads a conversation on another platform, an archived WeCom conversation for one, only by naming
-that platform. Its name resolution, read rule and handler take the platform from one function
-(`toolPlatform`, `mcp/ops/channel-names.ts`), so the rule never judges one platform while the
-handler reads another; every other tool's `platform` argument is ignored by the rule. The
+the one exception: it takes `platform`, so every session offered it may read a conversation on
+another of the agent's platforms, under the read rule below. A schedule with no target needs it: its
+session is keyed on the legacy Slack platform, and it reads an archived WeCom conversation only by
+naming that platform. Its name resolution, read rule and handler take the platform (`toolPlatform`)
+and the bot (`routedReadBot`, `mcp/ops/channel-names.ts`) from one answer, a person's pick of bot
+included, so the rule judges exactly the bot that reads; every other tool's `platform` argument is
+ignored by the rule. The offer still follows the session's platform. The
 platform-neutral reads (`listChannels`, `listChannelMembers`, `getUserProfile`,
 `listKnownUsers`) and `sendMessage` keep their cross-platform `platform` argument; a
 platform-shaped capability reached from another platform's session was never asked for, and

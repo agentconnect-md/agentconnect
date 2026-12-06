@@ -252,6 +252,12 @@ whatever authorized its trigger, and is meant to run in `microsandbox` or a pool
   one invitee, each a full workspace member and, unless the anchor is confirmed public, a member of it.
   The invitees are model input, so a run reading untrusted content can choose among those people but
   cannot widen the audience past them; a tool's `anchoredIn` alone admits nothing.
+- **A read on another platform** (`daemon-detailed-design.md` "The read rule", `mcp/ops/place-gate.ts`):
+  `getChannelHistory` takes `platform`, so any session offered it may read a conversation on another of
+  the agent's platforms. The read rule must judge the platform and the bot the handler reads through,
+  one answer for both (`toolPlatform` and `routedReadBot` in `mcp/ops/channel-names.ts`), including the
+  bot a person picks; an optional `integrationId` naming that same bot must not change the verdict, and
+  any other tool's `platform` argument must not move what the rule judges.
 - **A gated agent's own code channel** (`resource-visibility.md` §14.10): the one place a restricted
   agent's conversation gate opens without an editor. `integration/room-grant` must open only the
   channel the agent's own turn reports (an id with no row yet, or a row the platform reports as a code

@@ -1,5 +1,12 @@
+import type { AskDeps } from '../ask.js'
 import type { MessageGateway, SessionContext } from './context.js'
-import { ambiguousIntegrations, resolveGatewayForPlatform, type GatewayDeps } from './gateway.js'
+import {
+  ambiguousIntegrations,
+  askOnlyWithChannel,
+  resolveGatewayForPlatform,
+  resolveIntegrationForPlatform,
+  type GatewayDeps
+} from './gateway.js'
 
 /** The tools whose `channel` names a conversation the place rules judge; those in `PLATFORM_ROUTED` name it on their `platform`. */
 const CHANNEL_TOOLS: ReadonlySet<string> = new Set([
@@ -17,9 +24,32 @@ const CHANNEL_TOOLS: ReadonlySet<string> = new Set([
 ])
 const PLATFORM_ROUTED: ReadonlySet<string> = new Set(['sendMessage', 'getChannelHistory'])
 
+/** What each read routed by `platform` asks a person when it must choose a bot. */
+const ROUTED_READS: ReadonlyMap<string, string> = new Map([['getChannelHistory', 'read this channel']])
+
 /** The platform a call acts on, one answer for its name resolution, its read rule and its handler: its `platform` where the tool is routed by one, else this session's. */
 export function toolPlatform(ctx: SessionContext, tool: string, args: Record<string, unknown>): string {
   return PLATFORM_ROUTED.has(tool) && typeof args.platform === 'string' ? args.platform : ctx.platform
+}
+
+/** The bot a read routed by `platform` acts through, one answer for its read rule and its handler; undefined for any other tool. */
+export function routedReadBot(
+  ctx: SessionContext,
+  deps: AskDeps,
+  tool: string,
+  args: Record<string, unknown>
+): string | undefined {
+  const purpose = ROUTED_READS.get(tool)
+  if (purpose === undefined) return undefined
+  const channel = typeof args.channel === 'string' ? args.channel : undefined
+  const named = typeof args.integrationId === 'string' ? args.integrationId : undefined
+  return resolveIntegrationForPlatform(
+    ctx,
+    deps,
+    toolPlatform(ctx, tool, args),
+    named,
+    askOnlyWithChannel(channel, purpose)
+  )
 }
 
 /** A `channel` given by name becomes its id once, on the bot the call acts as, so the rules and the call see one conversation. */

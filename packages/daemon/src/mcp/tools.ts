@@ -285,7 +285,7 @@ function buildReadTools(
               'a private channel or group DM they are in, or their own direct ' +
               'message with you; through another of your bots, as the chat account they linked for that ' +
               "bot's workspace, else only what the console shows that person. A run no " +
-              'person started reads only public channels. Anything else is refused ' +
+              'person started reads only public channels of its own bot. Anything else is refused ' +
               'with one answer that never says whether it exists. A result from a private conversation carries ' +
               '`privateSource`: when you use it, say where it came from in one short clause. Results are ' +
               'newest-first; pass nextCursor as cursor to continue with older messages. This returns channel ' +
