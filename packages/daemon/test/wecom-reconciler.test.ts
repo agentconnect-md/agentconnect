@@ -130,27 +130,35 @@ describe('WeCom connection reconciliation', () => {
     }
   })
 
-  it('names the groups of stored sessions once their bot is connected, without waiting for a new message', async () => {
+  it('names the stored groups of an integration when it gets its connection, without waiting for a new message', async () => {
     const saved: [string, string][] = []
     const resolver = new ChannelNameResolver((id, name) => void saved.push([id, name]))
-    const session = {
-      agentId: 'a',
+    const stored = (agentId: string, channel: string, triggeredBy: string) => ({
+      agentId,
       platform: 'wecom',
-      channel: 'chat-example-group',
-      transportScope: 'scope-int-a',
-      triggeredBy: 'user-alice'
-    }
-    const { reconciler, listSessions } = setup(
+      channel,
+      transportScope: `scope-int-${agentId}`,
+      triggeredBy
+    })
+    const sessions = [stored('a', 'chat-example-group', 'user-alice'), stored('b', 'chat-example-other', 'user-bob')]
+    const read: SenderRead = async (agentId, _platform, _scope, channel) =>
+      sessions.filter((row) => row.agentId === agentId && row.channel === channel).map((row) => row.triggeredBy)
+    const { reconciler, listSessions, setAgents } = setup(
       [agent('a', 'secret-placeholder')],
-      { read: async () => ['user-alice'], scopeOf: (integrationId) => `scope-${integrationId}` },
-      { resolver, sessions: [session] }
+      { read, scopeOf: (integrationId) => `scope-${integrationId}` },
+      { resolver, sessions }
     )
     try {
       await reconciler.reconcileWeComConnections()
       await vi.waitFor(() => expect(saved).toEqual([['chat-example-group', 'user-alice…']]))
-      // A pass that opens no connection reads the stored sessions no second time.
+      // A second integration of the same bot joins the connection that is already open, and its group is named too.
+      setAgents([agent('a', 'secret-placeholder'), agent('b', 'secret-placeholder')])
       await reconciler.reconcileWeComConnections()
-      expect(listSessions).toHaveBeenCalledTimes(1)
+      await vi.waitFor(() => expect(saved.at(-1)).toEqual(['chat-example-other', 'user-bob…']))
+      expect(saved).toHaveLength(2)
+      // A pass that binds nothing new reads the stored sessions no further time.
+      await reconciler.reconcileWeComConnections()
+      expect(listSessions).toHaveBeenCalledTimes(2)
     } finally {
       await reconciler.dispose()
     }

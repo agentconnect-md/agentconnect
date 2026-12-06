@@ -473,7 +473,7 @@ export class ConnectionReconciler {
       this.host.clock().clearTimeout(timer)
       this.weComRedialTimers.delete(key)
     }
-    let opened = false
+    let bound = false
     for (const [key, group] of groups) {
       let conn = this.weComPool.find(key)
       if (!conn) {
@@ -525,7 +525,6 @@ export class ConnectionReconciler {
             continue
           }
           this.weComPool.add(conn)
-          opened = true
         } catch {
           await conn.stop()
           this.log.warn('wecom: could not open the long connection; retry on next reconcile')
@@ -537,10 +536,13 @@ export class ConnectionReconciler {
         conn.setArchive(group.archive)
         await conn.redial()
       }
-      for (const { integrationId } of group.integrations) this.host.bindWeCom?.(integrationId, conn, conn.botUserId)
+      for (const { integrationId } of group.integrations) {
+        if (this.host.bindings().wecom?.get(integrationId) !== conn) bound = true
+        this.host.bindWeCom?.(integrationId, conn, conn.botUserId)
+      }
     }
-    // A bot that just connected names its stored sessions' groups now, not at each one's next message.
-    if (opened) await this.backfillChannelNames()
+    // An integration that just got its bot's connection has its stored groups named now, not at each one's next message.
+    if (bound) await this.backfillChannelNames()
   }
 
   private armWeComRedial(key: string, at: number): void {
