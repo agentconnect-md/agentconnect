@@ -347,8 +347,8 @@ export class GiteaProvisioner {
     owner: string
   ): Promise<ProvisionOutcome> {
     const { api } = this.deps
-    // 0. The §3 floor, re-read unauthenticated and recorded on the connection; below it, nothing is provisioned.
-    const version = parseGiteaVersion(await giteaVersion(api))
+    // 0. The §3 floor, re-read with the bot token and recorded on the connection; below it, nothing is provisioned.
+    const version = parseGiteaVersion(await giteaVersion(api, token))
     await this.deps.connections.update(orgId, binding.connectionId, { instanceVersion: version.raw })
     if (!version.supported) return { state: 'admin_degraded', reason: GITEA_VERSION_UNSUPPORTED_REASON }
     // 1. Refresh the mutable facts by numeric id (rename-proof, §6 step 2).
@@ -359,7 +359,7 @@ export class GiteaProvisioner {
     if (!path) return { state: 'admin_degraded', reason: 'repository_path_unreadable' }
     // 2. §4.4: a bot demoted below `admin` keeps serving, but every webhook write is suspended.
     if (repo.permissions?.admin !== true) return { state: 'admin_degraded', reason: ADMIN_LOST_REASON }
-    const pageSize = await giteaPageSize(api)
+    const pageSize = await giteaPageSize(api, token)
     // 3. The managed webhook, converged against PROVIDER truth to the union current at run end.
     let applied: string | null = null
     let verified = binding.lastVerifiedDeliveryAt !== null
@@ -718,7 +718,7 @@ export class GiteaProvisioner {
         // Then every hook at OUR exact URL: a create whose answer was lost is recorded nowhere but there.
         const url = this.managedUrl()
         if (url) {
-          const pageSize = await giteaPageSize(api)
+          const pageSize = await giteaPageSize(api, token)
           const hooks = await giteaListWebhooks(token, path.owner, path.repo, api, pageSize).catch(noneWhenGone)
           for (const hook of hooks) {
             if (hook.config?.url === url) {

@@ -45,6 +45,8 @@ export interface FakeGiteaOptions {
   /** The instance this fake stands in for; default gitea.com. */
   baseUrl?: string
   version?: string
+  /** Model `REQUIRE_SIGNIN_VIEW`: every anonymous API call answers 403, `/version` included. */
+  requireSignin?: boolean
   /** The bot the accepted token authenticates as. */
   bot?: { id: number; login: string; full_name?: string }
   /** The one token the fake accepts; anything else answers 401. */
@@ -196,6 +198,7 @@ export class FakeGitea {
       teams: options.teams ?? [],
       botRole: options.botRole ?? 'org_owner',
       maxResponseItems: options.maxResponseItems ?? 50,
+      requireSignin: options.requireSignin ?? false,
       ...options
     }
     this.version = this.opts.version
@@ -343,6 +346,9 @@ export class FakeGitea {
       if (path === null) throw new Error(`fake gitea: request outside the instance base: ${url}`)
       const route = path.split('?')[0]!
 
+      if (this.opts.requireSignin && token === null) {
+        return Response.json({ message: 'Only signed in user is allowed to call APIs.' }, { status: 403 })
+      }
       // The unauthenticated reads (§3, git-workspace-model.md §6).
       if (route === '/version') return Response.json({ version: this.version })
       if (route === '/settings/api') {

@@ -164,6 +164,17 @@ describe('POST /gitea/connections (§4.1)', () => {
     expect(await prisma.giteaConnection.count()).toBe(0)
   })
 
+  it('connects to an instance that requires sign-in, and still refuses one below the floor', async () => {
+    const a = app({ fake: { requireSignin: true } })
+    const { body } = await connect(a)
+    expect(body).toMatchObject({ state: 'connected', instanceVersion: '1.27.3', instanceVersionSupported: true })
+    expect(a.seam.fake.requests.every((r) => r.token === TOKEN)).toBe(true)
+    const old = app({ fake: { requireSignin: true, version: '1.22.6' } })
+    const res = await old.app.inject({ method: 'POST', url: `${ORG}/gitea/connections`, payload: { token: TOKEN } })
+    expect(res.statusCode).toBe(409)
+    expect(res.json()).toMatchObject({ code: 'instance_version_unsupported' })
+  })
+
   it('connects to a supported Forgejo and names its floor, not Gitea’s', async () => {
     const { body } = await connect(app({ fake: { version: '15.0.9+gitea-1.22.0' } }))
     expect(body).toMatchObject({

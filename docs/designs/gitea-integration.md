@@ -94,7 +94,8 @@ SHA to fence a comment-triggered review on (verified 2026-09-28; every other
 surface matched 1.23). Forgejo carries the field. `GET /api/v1/version` answers without
 authentication, so the Setup Server checks the floor when the URL is saved
 rather than at first credentialed contact; the Control Plane re-reads it at
-connection time and on reconciliation. Below the floor, or unparseable, the
+connection time and on reconciliation, with the bot token, because an instance
+that requires sign-in answers no anonymous API call. Below the floor, or unparseable, the
 save is refused with `instance_version_unsupported`. Only URL shape blocks a
 save; unreachability and an untrusted chain warn, as in §24.2.
 
@@ -125,7 +126,7 @@ personal access token. Before anything is stored the Control Plane:
 
 1. calls `GET /api/v1/user` with the token and records the numeric user id,
    username, and display name;
-2. calls `GET /api/v1/version` and applies the floor;
+2. calls `GET /api/v1/version` with the token and applies the floor;
 3. refuses a token whose user is already the bot of another connection on
    this deployment (the same bot serving two organizations would merge their
    veto sets and repository catalogs); and

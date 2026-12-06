@@ -97,7 +97,7 @@ export class GiteaConnectionService {
     }
     let reported: string
     try {
-      reported = await giteaVersion(api)
+      reported = await giteaVersion(api, token)
     } catch (e) {
       if (e instanceof GiteaApiError) throw upstream(e)
       throw e

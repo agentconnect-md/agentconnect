@@ -308,7 +308,7 @@ export function giteaRoutes(deps: HttpDeps) {
         if (!connection) return notFound(reply, 'gitea connection')
         try {
           const token = await gitea.connections.withToken(orgId, connection.id)
-          const pageSize = await giteaPageSize(gitea.api)
+          const pageSize = await giteaPageSize(gitea.api, token)
           const byId = new Map<number, GiteaRepository>()
           for (const repo of await giteaListUserRepositories(token, gitea.api, pageSize)) byId.set(repo.id, repo)
           for (const org of await giteaListUserOrganizations(token, gitea.api, pageSize)) {
