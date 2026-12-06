@@ -16,6 +16,7 @@ import {
 } from './gateway.js'
 import type { AskDeps } from '../ask.js'
 import { archivedReadScope, type PlaceAccessDeps } from './place-gate.js'
+import { toolPlatform } from './channel-names.js'
 import { optionalBoundedInt, optionalString, parseArgs, requiredString } from './args.js'
 
 const DEFAULT_MAX_ATTACHMENT_BYTES = 8 * 1024 * 1024
@@ -46,6 +47,7 @@ export const GET_USER_PROFILE_ARGS = z.object({
 
 /** `getChannelHistory` arguments; `channel` defaults to the current one on the same platform. */
 export const GET_CHANNEL_HISTORY_ARGS = z.object({
+  platform: optionalString('platform'),
   integrationId: optionalString('integrationId'),
   channel: optionalString('channel'),
   cursor: optionalString('cursor'),
@@ -429,7 +431,8 @@ export async function getChannelHistory(
   deps: PlatformReadDeps
 ): Promise<unknown> {
   const parsed = parseArgs(GET_CHANNEL_HISTORY_ARGS, args)
-  const platform = ctx.platform
+  // The platform the read rule judged; a run whose session sits on another platform, a schedule with no target, names it.
+  const platform = toolPlatform(ctx, 'getChannelHistory', parsed)
   const { gw, sameConvo } = resolveGatewayForPlatform(
     ctx,
     deps,

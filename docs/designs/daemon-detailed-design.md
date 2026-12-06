@@ -1213,8 +1213,13 @@ A second group is gated by a **declared port** rather than by a platform name
 declares. The gate
 is the **session's** platform, not the agent's integration list: a session on a declaring
 platform is injected that platform's tools, and the same agent answering where the port is
-undeclared is injected none of them — so these tools carry no `platform` selector at all, only the
-`integrationId` that picks another of the agent's bots on the same platform. The
+undeclared is injected none of them — so these tools carry no `platform` selector, only the
+`integrationId` that picks another of the agent's bots on the same platform. `getChannelHistory` is
+the one exception: a schedule with no target runs in a session on the legacy Slack platform, and it
+reads a conversation on another platform, an archived WeCom conversation for one, only by naming
+that platform. Its name resolution, read rule and handler take the platform from one function
+(`toolPlatform`, `mcp/ops/channel-names.ts`), so the rule never judges one platform while the
+handler reads another; every other tool's `platform` argument is ignored by the rule. The
 platform-neutral reads (`listChannels`, `listChannelMembers`, `getUserProfile`,
 `listKnownUsers`) and `sendMessage` keep their cross-platform `platform` argument; a
 platform-shaped capability reached from another platform's session was never asked for, and

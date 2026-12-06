@@ -344,6 +344,42 @@ describe('an owner reading the archive through the tools, against a fake server'
     }
   })
 
+  it('reads one from a schedule with no target, whose session sits on another platform, when the call names WeCom', async () => {
+    const w = world(() => people(consoleUser), withOwners())
+    // A headless fire's session is keyed on the legacy Slack platform with no bot of its own (scheduler.ts).
+    const headless = {
+      ...ctx,
+      platform: 'slack',
+      integrationId: undefined,
+      channel: 'cron:schedule-example',
+      integrations: [{ id: INT, platform: 'wecom' }]
+    } as unknown as SessionContext
+    const listed = (await executeTool(headless, 'listChannels', { platform: 'wecom' }, w.opsDeps)) as Listed & {
+      platform: string
+    }
+    expect(listed.platform).toBe('wecom')
+    expect(listed.channels.filter((c) => c.readOnly).map((c) => c.id)).toEqual([ARCHIVED])
+    const page = (await executeTool(
+      headless,
+      'getChannelHistory',
+      { platform: listed.platform, channel: ARCHIVED },
+      w.opsDeps
+    )) as Page
+    expect(page.messages.map((m) => m.text)).toEqual(['second'])
+    expect(page.privateSource).toContain('the archived conversation')
+    // Without it the read is judged on the session's own platform and refused; a tool not routed by `platform` ignores it.
+    await expect(executeTool(headless, 'getChannelHistory', { channel: ARCHIVED }, w.opsDeps)).rejects.toThrow(
+      NOT_SHARED_HERE
+    )
+    await expect(
+      executeTool(headless, 'getThreadHistory', { platform: 'wecom', channel: ARCHIVED, thread: 'm2' }, w.opsDeps)
+    ).rejects.toThrow(NOT_SHARED_HERE)
+    expect(w.reads().map((url) => url.pathname)).toEqual([
+      '/v1/conversations',
+      '/v1/conversations/conversation-key/messages'
+    ])
+  })
+
   it('checks the role at each read: an owner demoted between two reads is refused the second', async () => {
     const owners = new Set(['user-owner'])
     const lookups = withOwners(owners)

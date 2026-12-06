@@ -30,6 +30,7 @@ import type { ArchivedConversationScope } from '../../platforms/contract.js'
 import { tellsWorkspaceMembers } from '../../platforms/read-ports.js'
 import type { SessionRecord, TranscriptRow, TranscriptSessionScope } from '../../store/local-store.js'
 import { isSyntheticA2aChannel } from '../../cp/cp-collab-routes.js'
+import { toolPlatform } from './channel-names.js'
 import type { SessionContext } from './context.js'
 import { knownIntegrations, type GatewayDeps } from './gateway.js'
 
@@ -233,15 +234,17 @@ export async function assertPlaceRead(
   const tool = PLACE_READS.get(name)
   // A malformed channel never reaches the platform: the handler's own argument check refuses it.
   if (!tool || (!absent(args.channel) && typeof args.channel !== 'string')) return undefined
+  // Judged on the platform the handler reads, never one the call could name without reading there.
+  const platform = toolPlatform(ctx, name, args)
   const source: PlaceRef = {
-    platform: ctx.platform,
+    platform,
     channel: typeof args.channel === 'string' ? args.channel : ctx.channel
   }
   const named = typeof args.integrationId === 'string' ? args.integrationId : ctx.integrationId
-  const bot = ownBot(ctx, ctx.platform, named)
+  const bot = ownBot(ctx, platform, named)
   const here = samePlace({ platform: ctx.platform, channel: ctx.channel }, source)
   // The session's own conversation is read freely, unless its id names an archived conversation on any of the agent's bots.
-  const archived = archivedOnPlatform(ctx, ctx.platform, source.channel, deps)
+  const archived = archivedOnPlatform(ctx, platform, source.channel, deps)
   // A read off the asker's own bot is judged by the console's view of the agent's newest session there.
   const described =
     here && !archived

@@ -95,7 +95,8 @@ For an agent whose WeCom integration has both fields set:
   messages since then, for a run that looks only at what is new.
 - `getChannelHistory` reads one of them, with its existing paging and bounds.
   It returns text, and for anything else the message's kind; media is not
-  fetched in this version.
+  fetched in this version. A run whose session is on another platform, a
+  schedule with no target, passes `platform` as `listChannels` returned it.
 
 The daemon executes both against the server with the access token; the
 Control Plane sees the server's status only.
