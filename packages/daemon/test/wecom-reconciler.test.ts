@@ -44,6 +44,7 @@ function setup(
   let agents = initial
   const bound = new Map<string, WeComConnection>()
   const inbound: [string, string[]][] = []
+  const listSessions = vi.fn(async () => stored?.sessions ?? [])
   const host = {
     log: () => quietLog,
     clock: () => clock,
@@ -74,13 +75,14 @@ function setup(
     cpClient: () => undefined,
     ...(senders
       ? {
-          store: () => ({ channelSenders: senders.read, listSessions: async () => stored?.sessions ?? [] }),
+          store: () => ({ channelSenders: senders.read, listSessions }),
           transportScopeOf: senders.scopeOf
         }
       : {})
   } as unknown as ConnectionReconcilerHost
   const reconciler = new ConnectionReconciler(host)
-  return { server, clock, reconciler, bound, inbound, setAgents: (next: LoadedAgent[]) => void (agents = next) }
+  const setAgents = (next: LoadedAgent[]) => void (agents = next)
+  return { server, clock, reconciler, bound, inbound, listSessions, setAgents }
 }
 
 describe('WeCom connection reconciliation', () => {
@@ -138,7 +140,7 @@ describe('WeCom connection reconciliation', () => {
       transportScope: 'scope-int-a',
       triggeredBy: 'user-alice'
     }
-    const { reconciler } = setup(
+    const { reconciler, listSessions } = setup(
       [agent('a', 'secret-placeholder')],
       { read: async () => ['user-alice'], scopeOf: (integrationId) => `scope-${integrationId}` },
       { resolver, sessions: [session] }
@@ -146,6 +148,9 @@ describe('WeCom connection reconciliation', () => {
     try {
       await reconciler.reconcileWeComConnections()
       await vi.waitFor(() => expect(saved).toEqual([['chat-example-group', 'user-alice…']]))
+      // A pass that opens no connection reads the stored sessions no second time.
+      await reconciler.reconcileWeComConnections()
+      expect(listSessions).toHaveBeenCalledTimes(1)
     } finally {
       await reconciler.dispose()
     }
