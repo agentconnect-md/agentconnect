@@ -1441,7 +1441,7 @@ export const SOURCE_CACHE_SCHEMA = `
       );
 `
 
-export const SCHEMA_VERSION = 91
+export const SCHEMA_VERSION = 92
 
 /**
  * Ordered in-place upgrades for a store created by an EARLIER daemon.
@@ -2277,6 +2277,18 @@ const SCHEMA_MIGRATIONS: ((db: StoreTx, store: { shared: boolean; postgres: bool
     await db.exec(`DELETE FROM display_names WHERE id IN (
       SELECT triggeredBy FROM sessions WHERE platform = 'dingtalk' AND triggeredBy IS NOT NULL
       UNION SELECT channel FROM sessions WHERE platform = 'dingtalk' AND channel LIKE 'dm:%')`)
+  },
+  // v92 drops the same for everyone who wrote in a DingTalk session's conversation, by its transcript, which v91 did not read.
+  async (db, store) => {
+    for (const table of ['sessions', 'transcript', 'display_names'])
+      if (!(await tableExists(db, store.postgres, table))) return
+    await db.query(
+      `DELETE FROM display_names WHERE id IN (
+        SELECT sender FROM transcript WHERE kind = 'text' AND channel IN (
+          SELECT channel || ? || transportScope FROM sessions WHERE platform = 'dingtalk' AND transportScope IS NOT NULL
+          UNION SELECT channel FROM sessions WHERE platform = 'dingtalk'))`,
+      [TRANSCRIPT_SCOPE_SEPARATOR]
+    )
   }
 ]
 
