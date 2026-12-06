@@ -113,6 +113,12 @@
       "import": "./dist/subsession-coordinate.js",
       "default": "./dist/subsession-coordinate.js"
     },
+    "./minted-channel": {
+      "development": "./src/minted-channel.ts",
+      "types": "./dist/minted-channel.d.ts",
+      "import": "./dist/minted-channel.js",
+      "default": "./dist/minted-channel.js"
+    },
     "./slack-app-manifest": {
       "development": "./src/slack-app-manifest.ts",
       "types": "./dist/slack-app-manifest.d.ts",

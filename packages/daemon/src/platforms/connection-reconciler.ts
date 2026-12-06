@@ -13,6 +13,7 @@
 import { randomUUID } from 'node:crypto'
 import {
   MATTERMOST_PLATFORM,
+  WECOM_PLATFORM,
   manifestFor,
   originKindOf,
   type FeishuRegion,
@@ -451,6 +452,21 @@ export class ConnectionReconciler {
   private readonly weComRedialTimers = new Map<string, TimerHandle>()
   private readonly mattermostRetryTimers = new Map<string, TimerHandle>()
 
+  /** The people who started sessions in a conversation with these integrations' own bot; another bot's rows there say nothing about it. */
+  private async ownSenders(
+    integrations: readonly { agentId: string; integrationId: string }[],
+    platform: string,
+    channel: string
+  ): Promise<string[]> {
+    const senders: string[] = []
+    for (const { agentId, integrationId } of integrations) {
+      // A row with no scope cannot be attributed to this physical bot, as in `backfillChannelNames`.
+      const scope = this.host.transportScopeOf?.(integrationId)
+      if (scope) senders.push(...(await this.host.store().channelSenders(agentId, platform, scope, channel)))
+    }
+    return senders
+  }
+
   async reconcileWeComConnections(): Promise<void> {
     const groups = consolidateWeCom(this.host.transportAgents())
     for (const [key, timer] of this.weComRedialTimers) {
@@ -470,6 +486,12 @@ export class ConnectionReconciler {
             this.host.onInbound(msg, this.host.srcIntegrationIds(conn))
           },
           onKicked: (redialAt) => this.armWeComRedial(key, redialAt),
+          knownSenders: (channel) =>
+            this.ownSenders(
+              consolidateWeCom(this.host.transportAgents()).get(key)?.integrations ?? [],
+              WECOM_PLATFORM,
+              channel
+            ),
           onElicitChoice: (a) => this.host.handleElicitCardTap(a),
           onEnterChat: async (userId) =>
             conn

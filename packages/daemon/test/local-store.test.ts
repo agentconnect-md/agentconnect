@@ -1741,6 +1741,47 @@ describe('LocalStore session/transcript read-back (session/list, session/history
     await s.close()
   })
 
+  it('channelSenders: the distinct people who started one agent’s sessions in a conversation through one bot, most recent first', async () => {
+    const s = await store()
+    const sess = async (
+      key: string,
+      platform: string,
+      channel: string,
+      triggeredBy: string | null,
+      updatedAt: number,
+      over: { agentId?: string; transportScope?: string | null } = {}
+    ) =>
+      await s.upsertSession({
+        key,
+        agentId: over.agentId ?? 'bot-a',
+        platform,
+        channel,
+        thread: key,
+        transportScope: over.transportScope === undefined ? 'bot-scope-a' : over.transportScope,
+        acpSessionId: null,
+        state: 'idle',
+        lastDeliveredTs: null,
+        triggeredBy,
+        updatedAt
+      })
+    const GROUP = 'chat-example-group'
+    await sess('k1', 'wecom', GROUP, 'alice', 1)
+    await sess('k2', 'wecom', GROUP, 'bob', 2)
+    await sess('k3', 'wecom', GROUP, 'alice', 3)
+    await sess('k4', 'wecom', GROUP, null, 4)
+    await sess('k5', 'wecom', 'chat-other-group', 'carol', 5)
+    await sess('k6', 'slack', GROUP, 'dave', 6)
+    // The same group id under another agent, another bot, or no recorded bot says nothing about this one.
+    await sess('k7', 'wecom', GROUP, 'erin', 7, { agentId: 'bot-b' })
+    await sess('k8', 'wecom', GROUP, 'frank', 8, { transportScope: 'bot-scope-b' })
+    await sess('k9', 'wecom', GROUP, 'grace', 9, { transportScope: null })
+    expect(await s.channelSenders('bot-a', 'wecom', 'bot-scope-a', GROUP)).toEqual(['alice', 'bob'])
+    expect(await s.channelSenders('bot-a', 'wecom', 'bot-scope-a', GROUP, 1)).toEqual(['alice'])
+    expect(await s.channelSenders('bot-a', 'wecom', 'bot-scope-a', 'chat-unseen-group')).toEqual([])
+    expect(await s.channelSenders('bot-b', 'wecom', 'bot-scope-a', GROUP)).toEqual(['erin'])
+    await s.close()
+  })
+
   it('transcriptPage returns newest-first, paginates via beforeSeq, and reports hasMore', async () => {
     const s = await store()
     // seq is AUTOINCREMENT → insertion order 1..4

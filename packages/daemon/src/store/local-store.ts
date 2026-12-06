@@ -4287,6 +4287,27 @@ export class LocalStore {
       .all(agentId, platform, transportScope)) as { id: string; name?: string }[]
   }
 
+  /** The distinct people who started one agent's sessions in a conversation through one physical bot, most recent first. */
+  async channelSenders(
+    agentId: string,
+    platform: string,
+    transportScope: string,
+    channel: string,
+    limit = 50
+  ): Promise<string[]> {
+    const rows = (await this.db
+      .prepare(
+        `SELECT triggeredBy AS id FROM sessions
+         WHERE agentId = ? AND platform = ? AND transportScope = ? AND channel = ?
+           AND triggeredBy IS NOT NULL AND triggeredBy <> ''
+         GROUP BY triggeredBy
+         ORDER BY MAX(updatedAt) DESC
+         LIMIT ?`
+      )
+      .all(agentId, platform, transportScope, channel, limit)) as { id: string }[]
+    return rows.map((row) => row.id)
+  }
+
   /** The most recently active addressable session (has an ACP id) for an agent in a
    *  channel, or undefined. Backs `/status` when the command message itself doesn't fall
    *  in a session's thread (a bare Telegram `/status` keys to its own reply thread) — we

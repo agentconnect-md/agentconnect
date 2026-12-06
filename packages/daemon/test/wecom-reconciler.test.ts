@@ -28,7 +28,12 @@ function agent(id: string, secret: string): LoadedAgent {
   } as unknown as LoadedAgent
 }
 
-function setup(initial: LoadedAgent[]) {
+type SenderRead = (agentId: string, platform: string, transportScope: string, channel: string) => Promise<string[]>
+
+function setup(
+  initial: LoadedAgent[],
+  senders?: { read: SenderRead; scopeOf: (integrationId: string) => string | undefined }
+) {
   const server = new FakeWeComServer()
   fake.server = server
   const clock = new FakeClock(1_000_000)
@@ -58,7 +63,8 @@ function setup(initial: LoadedAgent[]) {
     channelNameResolver: () => undefined,
     onInbound: (msg: NormalizedMessage, ids: string[]) => void inbound.push([msg.msgId, ids]),
     waitForConnectionUses: async () => {},
-    cpClient: () => undefined
+    cpClient: () => undefined,
+    ...(senders ? { store: () => ({ channelSenders: senders.read }), transportScopeOf: senders.scopeOf } : {})
   } as unknown as ConnectionReconcilerHost
   const reconciler = new ConnectionReconciler(host)
   return { server, clock, reconciler, bound, inbound, setAgents: (next: LoadedAgent[]) => void (agents = next) }
@@ -85,6 +91,25 @@ describe('WeCom connection reconciliation', () => {
         text: { content: 'hi' }
       })
       expect(inbound).toEqual([[`wecom:${BOT}:msg-1`, ['int-a', 'int-b']]])
+    } finally {
+      await reconciler.dispose()
+    }
+  })
+
+  it('names a group from the sessions of its own bot only, and from none it cannot attribute', async () => {
+    const read = vi.fn<SenderRead>(async (agentId) => (agentId === 'a' ? ['user-alice'] : ['user-bob']))
+    const { reconciler, bound } = setup(
+      [agent('a', 'secret-placeholder'), agent('b', 'secret-placeholder'), agent('c', 'secret-placeholder')],
+      { read, scopeOf: (integrationId) => (integrationId === 'int-c' ? undefined : `scope-${integrationId}`) }
+    )
+    try {
+      await reconciler.reconcileWeComConnections()
+      expect((await bound.get('int-a')!.getChannelInfo('chat-example-group')).name).toBe('user-alice、user-bob…')
+      // Each read names one agent and that agent's own bot; the integration with no recorded bot is never read.
+      expect(read.mock.calls).toEqual([
+        ['a', 'wecom', 'scope-int-a', 'chat-example-group'],
+        ['b', 'wecom', 'scope-int-b', 'chat-example-group']
+      ])
     } finally {
       await reconciler.dispose()
     }

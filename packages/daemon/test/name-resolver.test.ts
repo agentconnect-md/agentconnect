@@ -175,6 +175,28 @@ describe('ChannelNameResolver', () => {
     expect(saved.get('T1')).toBe('general')
   })
 
+  it('saves a provisional name and asks again after the failure TTL, where a settled one waits out the long TTL', async () => {
+    let now = 0
+    const saved = new Map<string, string>()
+    const r = new ChannelNameResolver((id, name) => void saved.set(id, name), { now: () => now })
+    const provisional = source({ id: 'G1', name: 'alice…', provisional: true })
+    const settled = source({ id: 'G2', name: 'Release team' })
+    r.noteChannel(provisional, 'G1')
+    r.noteChannel(settled, 'G2')
+    await flush()
+    expect([saved.get('G1'), saved.get('G2')]).toEqual(['alice…', 'Release team'])
+    now = 5 * 60 * 1000
+    r.noteChannel(provisional, 'G1')
+    await flush()
+    expect(provisional.getChannelInfo).toHaveBeenCalledTimes(1)
+    now = 11 * 60 * 1000
+    r.noteChannel(provisional, 'G1')
+    r.noteChannel(settled, 'G2')
+    await flush()
+    expect(provisional.getChannelInfo).toHaveBeenCalledTimes(2)
+    expect(settled.getChannelInfo).toHaveBeenCalledTimes(1)
+  })
+
   it('keeps the channel name when there is no parent', async () => {
     const saved = new Map<string, string>()
     const r = new ChannelNameResolver((id, name) => void saved.set(id, name))
