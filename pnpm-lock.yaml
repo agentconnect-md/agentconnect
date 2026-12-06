@@ -487,8 +487,8 @@ importers:
         specifier: ^5.33.31
         version: 5.33.31
       tar:
-        specifier: 8.0.4
-        version: 8.0.4
+        specifier: 8.1.0
+        version: 8.1.0
       undici:
         specifier: ^8.14.0
         version: 8.14.0
@@ -8920,6 +8920,10 @@ packages:
 
   tar@8.0.4:
     resolution: {integrity: sha512-efl2GHJOnqAV5jVrxbM8T3KrLyCAdcwtqF7tJOEJAe1S8rUJSkGrPu6nSZLJP6/KE7U2hDpMcktnKLx3iPwcZQ==}
+    engines: {node: '>=22'}
+
+  tar@8.1.0:
+    resolution: {integrity: sha512-0QsCa04wk0hddEWM4hSNMtgewhgvFTW+KzMKJzsSIGO2/snEWyaD9s72p9Is8SXHvbd6sxjInzzT39/yxOWTTw==}
     engines: {node: '>=22'}
 
   teex@1.0.1:
@@ -18287,6 +18291,8 @@ snapshots:
       - react-native-b4a
 
   tar@8.0.4: {}
+
+  tar@8.1.0: {}
 
   teex@1.0.1:
     dependencies:
