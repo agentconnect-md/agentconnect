@@ -261,8 +261,11 @@ describe('toolsForIntegrations', () => {
       'integrationId',
       'latest',
       'limit',
-      'oldest'
+      'oldest',
+      'platform'
     ])
+    // A run whose session sits on another platform names the one it reads, such as a schedule with no target.
+    expect(enumOf(historyTool)).toEqual(['slack', 'telegram'])
     expect(props(readTool([slackInt, telegramInt], 'listKnownUsers'))).not.toHaveProperty('integrationId')
   })
 

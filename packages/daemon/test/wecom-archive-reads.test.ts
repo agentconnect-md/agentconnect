@@ -15,7 +15,7 @@ import {
   type ReadLookups,
   type TurnAskers
 } from '../src/assistant/place-access.js'
-import type { Integration } from '../src/agents/agent-schema.js'
+import type { CronDef, Integration } from '../src/agents/agent-schema.js'
 import type { MessageGateway, SessionContext } from '../src/mcp/ops/context.js'
 import { executeTool, type OpsDeps } from '../src/mcp/ops.js'
 import {
@@ -32,6 +32,7 @@ import { offersChannelHistory } from '../src/platforms/read-ports.js'
 import type { PlatformChannelListOptions } from '../src/platforms/contract.js'
 import { WeComConnection } from '../src/platforms/wecom/connection.js'
 import { CpCronRegistry } from '../src/cp/cp-cron.js'
+import { buildSyntheticMessage } from '../src/scheduler/scheduler.js'
 import { Daemon } from '../src/daemon.js'
 import type { NormalizedMessage } from '../src/messages/normalized.js'
 import { LocalStore, sessionKey } from '../src/store/local-store.js'
@@ -344,6 +345,42 @@ describe('an owner reading the archive through the tools, against a fake server'
     }
   })
 
+  it('reads one from a schedule with no target, whose session sits on another platform, when the call names WeCom', async () => {
+    const w = world(() => people(consoleUser), withOwners())
+    // A headless fire's session is keyed on the legacy Slack platform with no bot of its own (scheduler.ts).
+    const headless = {
+      ...ctx,
+      platform: 'slack',
+      integrationId: undefined,
+      channel: 'cron:schedule-example',
+      integrations: [{ id: INT, platform: 'wecom' }]
+    } as unknown as SessionContext
+    const listed = (await executeTool(headless, 'listChannels', { platform: 'wecom' }, w.opsDeps)) as Listed & {
+      platform: string
+    }
+    expect(listed.platform).toBe('wecom')
+    expect(listed.channels.filter((c) => c.readOnly).map((c) => c.id)).toEqual([ARCHIVED])
+    const page = (await executeTool(
+      headless,
+      'getChannelHistory',
+      { platform: listed.platform, channel: ARCHIVED },
+      w.opsDeps
+    )) as Page
+    expect(page.messages.map((m) => m.text)).toEqual(['second'])
+    expect(page.privateSource).toContain('the archived conversation')
+    // Without it the call is on the session's platform, where the agent has no bot; a tool not routed by `platform` ignores it.
+    await expect(executeTool(headless, 'getChannelHistory', { channel: ARCHIVED }, w.opsDeps)).rejects.toThrow(
+      /no slack integration; its platforms are WeCom — pass `platform`/
+    )
+    await expect(
+      executeTool(headless, 'getThreadHistory', { platform: 'wecom', channel: ARCHIVED, thread: 'm2' }, w.opsDeps)
+    ).rejects.toThrow(NOT_SHARED_HERE)
+    expect(w.reads().map((url) => url.pathname)).toEqual([
+      '/v1/conversations',
+      '/v1/conversations/conversation-key/messages'
+    ])
+  })
+
   it('checks the role at each read: an owner demoted between two reads is refused the second', async () => {
     const owners = new Set(['user-owner'])
     const lookups = withOwners(owners)
@@ -515,6 +552,16 @@ describe('history offered by an integration’s configuration', () => {
     expect(offersChannelHistory('wecom', [wecom(archive)])).toBe(true)
     expect(names([wecom()])).not.toContain('getChannelHistory')
     expect(names([wecom(archive)])).toContain('getChannelHistory')
+  })
+
+  it('offers getChannelHistory, routed to WeCom, to a schedule with no target of an agent whose only bot is WeCom', () => {
+    const cron: CronDef = { id: 'c1', schedule: '0 * * * *', trigger: 'read the archive', enabled: true }
+    const { msg } = buildSyntheticMessage('agent', cron, 'trace-1')
+    // The offer follows the run's session platform, the legacy key a fire with no target gets.
+    const tool = toolsForIntegrations([wecom(archive)], { currentPlatform: msg.platform }).find(
+      (t) => t.name === 'getChannelHistory'
+    )
+    expect((tool?.inputSchema.properties as Record<string, { enum: string[] }>).platform?.enum).toEqual(['wecom'])
   })
 
   it('keeps a platform that declares history statically unchanged', () => {

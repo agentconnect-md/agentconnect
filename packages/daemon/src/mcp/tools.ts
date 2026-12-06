@@ -222,17 +222,14 @@ function buildReadTools(
       'the bot is the one that owns this conversation; on another platform where the agent has several and none ' +
       'owns this conversation, a human is asked which one to act as.'
   }
-  // The port-gated tools below act on THIS session's platform only, so their bot selector
-  // never crosses platforms: another bot of this agent on the same platform, nothing else.
+  // The bot selector of the port-gated tools below that act on this session's platform only.
   const sameBotSelector = {
     type: 'string',
     description:
       'Optional. Pick another of this agent’s bots on this platform when it has several. Omit it and the bot is ' +
       'the one that owns this conversation; where none of them does, a human is asked which one to act as.'
   }
-  // Port-gated tools have no platform selector: a session on a platform that declares the port
-  // gets the tool, any other session does not — cross-platform reach of a platform-shaped
-  // capability was never asked for, and it cost every other session the descriptors.
+  // The session's platform decides which port-gated tools it gets; only getChannelHistory also reads another platform.
   const sessionPlatform = currentPlatform ?? (platforms.length === 1 ? platforms[0] : undefined)
   const offered = (port: PlatformToolPort) =>
     sessionPlatform !== undefined &&
@@ -281,20 +278,22 @@ function buildReadTools(
           {
             name: 'getChannelHistory',
             description:
-              'Read one bounded page of messages from a channel on this platform: the channel bound to this ' +
-              'conversation by default, or the one `channel` names. Another conversation is readable only when ' +
-              'the person asking may see it: a public channel (if the bot is not in it, the person asking is asked ' +
-              'first whether it may join), a private channel or group DM they are in, or their own direct ' +
+              'Read one bounded page of messages from a channel: the channel bound to this conversation by ' +
+              'default, or the one `channel` names; one that listChannels returned on another platform is read ' +
+              'with that `platform`. Another conversation is readable only when the person asking may see it: ' +
+              'a public channel (if the bot is not in it, the person asking is asked first whether it may join), ' +
+              'a private channel or group DM they are in, or their own direct ' +
               'message with you; through another of your bots, as the chat account they linked for that ' +
               "bot's workspace, else only what the console shows that person. A run no " +
-              'person started reads only public channels. Anything else is refused ' +
+              'person started reads only public channels of its own bot. Anything else is refused ' +
               'with one answer that never says whether it exists. A result from a private conversation carries ' +
               '`privateSource`: when you use it, say where it came from in one short clause. Results are ' +
               'newest-first; pass nextCursor as cursor to continue with older messages. This returns channel ' +
               'messages, not replies inside a thread: each carries `threadTs` and `replyCount`, and ' +
               '`getThreadHistory` opens one.',
             inputSchema: obj({
-              integrationId: sameBotSelector,
+              platform,
+              integrationId,
               channel: targetChannel,
               cursor: { type: 'string', description: 'Cursor returned by the previous page.' },
               limit: {

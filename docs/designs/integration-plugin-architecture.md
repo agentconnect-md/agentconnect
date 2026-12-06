@@ -479,8 +479,9 @@ reach"), and three
 the read rule asks of a source's own platform: `channelPrivacy` (its `isPrivate` confirms a public channel),
 `authoritativeMembers` (`listMemberIds` names every member) and `workspaceMembers` (`isFullMember` tells a guest
 apart; daemon-detailed-design.md §9.4 "The read rule"). A declaration gates tool INJECTION
-(before any connection exists) for a session ON that platform — the tools carry no `platform`
-selector and never appear in the same agent's sessions elsewhere; the live
+(before any connection exists) for a session ON that platform — the tools never appear in the same
+agent's sessions elsewhere and carry no `platform` selector, except that `getChannelHistory` reads
+another of the agent's platforms when named (daemon-detailed-design.md §9.4 "The read rule"); the live
 `typeof conn.x === 'function'` probe still decides whether this connection can serve the call.
 Fail-closed by absence, so a platform that declares nothing is injected nothing. Slack
 declares all of them but `messageDelete`, which Telegram declares; adding a second implementer is a registry line plus the adapter

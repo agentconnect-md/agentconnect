@@ -16,6 +16,7 @@ import {
 } from './gateway.js'
 import type { AskDeps } from '../ask.js'
 import { archivedReadScope, type PlaceAccessDeps } from './place-gate.js'
+import { routedReadBot, toolPlatform } from './channel-names.js'
 import { optionalBoundedInt, optionalString, parseArgs, requiredString } from './args.js'
 
 const DEFAULT_MAX_ATTACHMENT_BYTES = 8 * 1024 * 1024
@@ -46,6 +47,7 @@ export const GET_USER_PROFILE_ARGS = z.object({
 
 /** `getChannelHistory` arguments; `channel` defaults to the current one on the same platform. */
 export const GET_CHANNEL_HISTORY_ARGS = z.object({
+  platform: optionalString('platform'),
   integrationId: optionalString('integrationId'),
   channel: optionalString('channel'),
   cursor: optionalString('cursor'),
@@ -429,18 +431,14 @@ export async function getChannelHistory(
   deps: PlatformReadDeps
 ): Promise<unknown> {
   const parsed = parseArgs(GET_CHANNEL_HISTORY_ARGS, args)
-  const platform = ctx.platform
-  const { gw, sameConvo } = resolveGatewayForPlatform(
-    ctx,
-    deps,
-    platform,
-    parsed.integrationId,
-    askOnlyWithChannel(parsed.channel, 'read this channel')
-  )
+  // The platform and bot the read rule judged; a run whose session sits on another platform, a schedule with no target, names it.
+  const platform = toolPlatform(ctx, 'getChannelHistory', parsed)
+  const bot = routedReadBot(ctx, deps, 'getChannelHistory', parsed)
+  const { gw, sameConvo } = resolveGatewayForPlatform(ctx, deps, platform, bot)
   const channel = parsed.channel ?? (sameConvo ? ctx.channel : undefined)
   if (!channel) throw new Error(`channel is required to read history on ${platform} (another bot than this session's)`)
   if (!gw.getChannelHistory) throw new Error('channel history is unavailable on this connection')
-  await researchReadRefusal(ctx, deps, { integrationId: parsed.integrationId, channel })
+  await researchReadRefusal(ctx, deps, { integrationId: bot, channel })
   const page = await gw.getChannelHistory(channel, {
     ...(parsed.cursor ? { cursor: parsed.cursor } : {}),
     ...(parsed.limit !== undefined ? { limit: parsed.limit } : {}),
