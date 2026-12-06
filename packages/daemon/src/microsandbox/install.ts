@@ -18,6 +18,8 @@ export interface MicrosandboxInstallOptions {
   config: MicrosandboxConfig | undefined
   sockets: { mcp: string; agent: string }
   log: Logger
+  /** Keep the store's other msb versions, for an install made while another daemon may still launch them. */
+  keepOtherRuntimeVersions?: boolean
 }
 
 /** Why this machine cannot run a VM at all; undefined ⇒ Linux with a usable /dev/kvm. Opens a device and nothing else. */
@@ -43,7 +45,11 @@ export function installedMicrosandbox(root: string): string | undefined {
 export async function installMicrosandbox(opts: MicrosandboxInstallOptions): Promise<MicrosandboxManager> {
   const host = microsandboxHostUnavailable()
   if (host) throw new Error(host)
-  const installed = await new RuntimeStore({ root: opts.root, log: opts.log }).ensure(MSB_PACKAGE)
+  const installed = await new RuntimeStore({
+    root: opts.root,
+    log: opts.log,
+    keepOtherVersions: opts.keepOtherRuntimeVersions
+  }).ensure(MSB_PACKAGE)
   if (installed.version !== MICROSANDBOX_VERSION) {
     throw new Error(`microsandbox requires version ${MICROSANDBOX_VERSION}; found ${installed.version}`)
   }

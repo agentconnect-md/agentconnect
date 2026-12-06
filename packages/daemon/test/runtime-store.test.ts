@@ -147,6 +147,31 @@ describe('RuntimeStore', () => {
     expect(installedRuntimeVersions(dir, name)).toEqual(['1.4.2'])
   })
 
+  it('keeps the running daemon’s version while upgrade preparation installs the next, and drops it when the new daemon starts', async () => {
+    const dir = root()
+    const name = '@agentconnect.md/codex-acp'
+    install(runtimePackageTree(dir, name, '1.0.0'), name, { 'codex-acp': 'dist/index.js' })
+    const { run, calls } = fakeNpm('1.4.2', name, { 'codex-acp': 'dist/index.js' })
+
+    await new RuntimeStore({ root: dir, run, keepOtherVersions: true }).ensure(parseNpxLaunch(CODEX)!)
+    expect(installedRuntimeVersions(dir, name)).toEqual(['1.4.2', '1.0.0'])
+
+    await new RuntimeStore({ root: dir, run }).ensure(parseNpxLaunch(CODEX)!)
+    expect(installedRuntimeVersions(dir, name)).toEqual(['1.4.2'])
+    expect(calls.filter((args) => args[0] === 'install')).toHaveLength(1)
+  })
+
+  it('drops nothing when the registry cannot say which version to launch', async () => {
+    const dir = root()
+    const name = '@agentconnect.md/codex-acp'
+    for (const version of ['1.0.0', '1.4.2']) {
+      install(runtimePackageTree(dir, name, version), name, { 'codex-acp': 'dist/index.js' })
+    }
+    const { run } = fakeNpm(undefined, name, { 'codex-acp': 'dist/index.js' })
+    await new RuntimeStore({ root: dir, run }).ensure(parseNpxLaunch(CODEX)!)
+    expect(installedRuntimeVersions(dir, name)).toEqual(['1.4.2', '1.0.0'])
+  })
+
   it('retries a failed install once its backoff passes, and leaves no staging tree from the failure', async () => {
     const dir = root()
     const clock = new FakeClock()

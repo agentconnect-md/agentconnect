@@ -203,6 +203,8 @@ export interface RuntimeStoreOptions {
   log?: { info(message: string): void; warn(message: string): void }
   /** Times the retry backoff after a failed install. */
   clock?: Clock
+  /** Leave other versions in place; upgrade preparation sets it because the running daemon still launches them. */
+  keepOtherVersions?: boolean
 }
 
 /** Installs daemon-supplied ACP adapters under the daemon root and reports where to launch them. */
@@ -230,7 +232,11 @@ export class RuntimeStore {
     }
     const tree = runtimePackageTree(this.opts.root, launch.name, version)
     const present = installedRuntimeBin(tree, launch)
-    if (present) return { tree, version, bin: present }
+    if (present) {
+      // A version upgrade preparation installed is already here when the new daemon starts, so that start is where the old ones go.
+      if (resolved) this.prune(launch.name, version)
+      return { tree, version, bin: present }
+    }
     // No resolution means an unreachable registry, and the store never installs a version it did not resolve.
     if (!resolved) throw new Error(`${launch.name}@${version} is not installed at ${tree}`)
     await this.installInto(tree, `${launch.name}@${version}`)
@@ -286,6 +292,7 @@ export class RuntimeStore {
 
   /** Drop versions this daemon no longer launches; the store resolves before any host is running. */
   private prune(name: string, keep: string): void {
+    if (this.opts.keepOtherVersions) return
     for (const version of installedRuntimeVersions(this.opts.root, name)) {
       if (version === keep) continue
       try {
