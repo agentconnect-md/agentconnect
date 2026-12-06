@@ -33,6 +33,8 @@ export const NAV_GROUPS: NavItem[][] = [
     { href: '/home', label: 'Home', icon: 'house' },
     { href: '/agents', label: 'Agents', icon: 'bot' },
     { href: '/sessions', label: 'Sessions', icon: 'messages-square' },
+    // Notes on archived conversations, written beside the sessions agents run.
+    { href: '/notes', label: 'Notes', icon: 'notebook-text', capability: 'artifacts' },
     // What agents published from sessions, so it sits beside them.
     { href: '/artifacts', label: 'Artifacts', icon: 'shapes', capability: 'artifacts' },
     // The judgement a channel consults, so it sits with the work rather than with Infra.
@@ -57,6 +59,7 @@ export const SECTIONS: { prefix: string; label: string }[] = [
   { prefix: '/sessions', label: 'Sessions' },
   // Merged conversation pages live in the Sessions section (§5.3).
   { prefix: '/conversations', label: 'Sessions' },
+  { prefix: '/notes', label: 'Notes' },
   { prefix: '/artifacts', label: 'Artifacts' },
   { prefix: '/decisions', label: 'Decisions' },
   { prefix: '/crons', label: 'Schedules' },
@@ -81,6 +84,7 @@ export type ShellNavKey =
   | 'home'
   | 'agents'
   | 'sessions'
+  | 'notes'
   | 'artifacts'
   | 'decisions'
   | 'schedules'
@@ -100,6 +104,7 @@ export const NAV_LABEL_KEYS: Readonly<Record<string, ShellNavKey>> = {
   '/agents': 'agents',
   '/sessions': 'sessions',
   '/conversations': 'sessions',
+  '/notes': 'notes',
   '/artifacts': 'artifacts',
   '/decisions': 'decisions',
   '/crons': 'schedules',
@@ -132,6 +137,7 @@ export interface ConsolePage extends NavItem {
 // like "bots" land on the page that owns that feature.
 const PAGE_KEYWORDS: Record<string, string[]> = {
   '/crons': ['cron'],
+  '/notes': ['archive', 'summary', 'conversations'],
   '/artifacts': ['published', 'pages', 'documents', 'share links'],
   '/billing': ['balance', 'credit', 'invoice', 'payment', 'top up'],
   '/tools': ['mcp', 'connectors', 'skills'],

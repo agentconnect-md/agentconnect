@@ -65,6 +65,20 @@ export const platformRegistry: WebPlatformRegistry = {
   ids: () => IDS
 }
 
+/** Whether any of these bots has a conversation archive set, asked of each bot's own module; a failed read counts as none. */
+export async function botsHaveConversationArchive(
+  bots: readonly { botId: string; platform: string }[],
+  orgId: string
+): Promise<boolean> {
+  const answers = await Promise.all(
+    bots.map(({ botId, platform }) => {
+      const ask = platformRegistry.get(platform)?.conversationArchive
+      return ask ? ask(botId, orgId).catch(() => false) : Promise.resolve(false)
+    })
+  )
+  return answers.some(Boolean)
+}
+
 /** A platform-owned label for an unresolved sender, without changing their stored identity. */
 export function platformSenderFallback(platform: string, sender?: string | null): string | undefined {
   return sender ? platformRegistry.get(platform)?.senderFallback?.(sender) : undefined

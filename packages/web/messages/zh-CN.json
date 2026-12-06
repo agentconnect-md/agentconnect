@@ -1280,7 +1280,8 @@
       "organizationSettings": "组织设置",
       "more": "更多",
       "decisions": "决策",
-      "artifacts": "Artifact"
+      "artifacts": "Artifact",
+      "notes": "纪要"
     },
     "brand": "AgentConnect",
     "brandAgent": "Agent",
@@ -4297,6 +4298,19 @@
         "returnToFull": "恢复完全访问",
         "confirmFull": "要重新允许此 Agent 使用 {provider} 的所有工具吗？",
         "keepRestrictions": "保留限制"
+      },
+      "notes": {
+        "title": "纪要",
+        "on": "开",
+        "off": "关",
+        "quiet": "多久没有新消息后写纪要",
+        "minutes": {
+          "10": "10 分钟",
+          "30": "30 分钟",
+          "60": "1 小时",
+          "240": "4 小时",
+          "1440": "1 天"
+        }
       }
     }
   },
@@ -9094,5 +9108,56 @@
     "updateTitle": "请更新应用",
     "updateBody": "此版本的 AgentConnect 应用无法显示此控制台的 Artifact。请更新应用后重新打开。",
     "failed": "无法打开此 Artifact。请关闭后重试。"
+  },
+  "Notes": {
+    "list": {
+      "kind": {
+        "label": "会话",
+        "all": "全部",
+        "group": "群聊",
+        "direct": "单聊"
+      },
+      "week": {
+        "label": "周",
+        "all": "全部周"
+      },
+      "columns": {
+        "title": "会话",
+        "kind": "类型",
+        "week": "周",
+        "written": "写于"
+      },
+      "empty": "存档会话的纪要显示在这里",
+      "noMatches": "没有符合筛选条件的纪要",
+      "clearFilters": "清除筛选",
+      "loadFailed": "无法加载纪要",
+      "retry": "重试",
+      "loadMore": "加载更多",
+      "loadingMore": "加载中…",
+      "notEnabled": "此部署不提供纪要"
+    },
+    "kind": {
+      "group": "群聊",
+      "direct": "单聊"
+    },
+    "page": {
+      "back": "纪要",
+      "view": {
+        "label": "显示",
+        "notes": "纪要",
+        "conversation": "会话"
+      }
+    },
+    "source": {
+      "title": "会话",
+      "loadEarlier": "加载更早的消息",
+      "loadingEarlier": "加载中…",
+      "outside": "外部联系人",
+      "bot": "机器人",
+      "notArchived": "未存档 · {range}",
+      "unavailable": "会话暂不可读",
+      "retry": "重试",
+      "empty": "没有消息"
+    }
   }
 }

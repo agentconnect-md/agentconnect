@@ -1280,7 +1280,8 @@
       "organizationSettings": "Organization settings",
       "more": "More",
       "decisions": "Decisions",
-      "artifacts": "Artifacts"
+      "artifacts": "Artifacts",
+      "notes": "Notes"
     },
     "brand": "AgentConnect",
     "brandAgent": "Agent",
@@ -4297,6 +4298,19 @@
         "returnToFull": "Return to Full access",
         "confirmFull": "Allow every tool of {provider} for this agent again?",
         "keepRestrictions": "Keep restrictions"
+      },
+      "notes": {
+        "title": "Notes",
+        "on": "On",
+        "off": "Off",
+        "quiet": "Write after quiet of",
+        "minutes": {
+          "10": "10 minutes",
+          "30": "30 minutes",
+          "60": "1 hour",
+          "240": "4 hours",
+          "1440": "1 day"
+        }
       }
     }
   },
@@ -9094,5 +9108,56 @@
     "updateTitle": "Please update the app",
     "updateBody": "This version of the AgentConnect app cannot show artifacts from this console. Update the app, then open the artifact again.",
     "failed": "The artifact could not be opened. Close it and try again."
+  },
+  "Notes": {
+    "list": {
+      "kind": {
+        "label": "Chat",
+        "all": "All",
+        "group": "Group chats",
+        "direct": "Direct chats"
+      },
+      "week": {
+        "label": "Week",
+        "all": "All weeks"
+      },
+      "columns": {
+        "title": "Conversation",
+        "kind": "Chat",
+        "week": "Week",
+        "written": "Written"
+      },
+      "empty": "Notes on archived conversations appear here",
+      "noMatches": "No notes match these filters",
+      "clearFilters": "Clear filters",
+      "loadFailed": "Couldn't load notes",
+      "retry": "Retry",
+      "loadMore": "Load more",
+      "loadingMore": "Loading…",
+      "notEnabled": "Notes are not available on this deployment"
+    },
+    "kind": {
+      "group": "Group chat",
+      "direct": "Direct chat"
+    },
+    "page": {
+      "back": "Notes",
+      "view": {
+        "label": "Show",
+        "notes": "Notes",
+        "conversation": "Conversation"
+      }
+    },
+    "source": {
+      "title": "Conversation",
+      "loadEarlier": "Load earlier",
+      "loadingEarlier": "Loading…",
+      "outside": "Outside contact",
+      "bot": "Bot",
+      "notArchived": "Not archived · {range}",
+      "unavailable": "Conversation unavailable",
+      "retry": "Retry",
+      "empty": "No messages"
+    }
   }
 }

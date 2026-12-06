@@ -735,6 +735,8 @@ export interface WebPlatformModule<TApi = unknown> {
   readonly requires?: FeatureFlagId
   /** Whether a deployment setting offers installing this platform to the organization, read once per organization; absent ⇒ offered. */
   offered?(orgId: string): Promise<boolean>
+  /** Whether this bot has a conversation archive set, which is what lets its agent write notes (notes.md §6); absent ⇒ never. */
+  conversationArchive?(botId: string, orgId: string): Promise<boolean>
   /** Display-only label for an unresolved human sender; stored identities and known names take precedence. */
   senderFallback?(senderId: string): string | undefined
   /** Display-only label for a conversation or person the platform never names; a known name wins, and absent ⇒ the raw id shows. */
