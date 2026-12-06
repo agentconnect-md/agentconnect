@@ -89,7 +89,7 @@
     "smol-toml": "^1.9.1",
     "strip-json-comments": "^5.1.0",
     "systeminformation": "^5.33.31",
-    "tar": "7.5.23",
+    "tar": "8.0.2",
     "undici": "^8.14.0",
     "unique-names-generator": "^4.7.1",
     "ws": "^8.23.1",
