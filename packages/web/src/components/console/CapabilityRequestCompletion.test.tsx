@@ -25,7 +25,11 @@ const mocks = vi.hoisted(() => ({
   mcpProviders: [] as Array<Record<string, unknown>>,
   saveLiveSecret: vi.fn(),
   cronProps: undefined as Record<string, unknown> | undefined,
-  crons: [] as Array<Record<string, unknown>>
+  crons: [] as Array<Record<string, unknown>>,
+  agentPlacement: {} as Record<string, unknown>,
+  daemons: [] as unknown[],
+  memberSets: [] as unknown[],
+  toolsProps: undefined as Record<string, unknown> | undefined
 }))
 
 vi.mock('next/link', () => ({
@@ -34,8 +38,11 @@ vi.mock('next/link', () => ({
 vi.mock('@/lib/org-context', () => ({ useOrgs: () => ({ orgPath: (path: string) => `/acme${path}` }) }))
 vi.mock('@/lib/data-context', () => ({
   useConsoleData: () => ({
-    agents: [{ id: 'agent-1', name: 'pilot', runtime: 'claude-acp', daemon: 'd-1', canEdit: true }],
-    daemons: [],
+    agents: [
+      { id: 'agent-1', name: 'pilot', runtime: 'claude-acp', daemon: 'd-1', canEdit: true, ...mocks.agentPlacement }
+    ],
+    daemons: mocks.daemons,
+    memberSets: mocks.memberSets,
     skillSources: mocks.skillSources,
     mcpProviders: mocks.mcpProviders,
     crons: mocks.crons,
@@ -80,7 +87,12 @@ vi.mock('@/components/console/modals/AddCronModal', () => ({
     return <div data-cron-modal />
   }
 }))
-vi.mock('@/components/console/AgentToolsCard', () => ({ AgentToolsCard: () => <div data-tools-card /> }))
+vi.mock('@/components/console/AgentToolsCard', () => ({
+  AgentToolsCard: (props: Record<string, unknown>) => {
+    mocks.toolsProps = props
+    return <div data-tools-card />
+  }
+}))
 vi.mock('@/components/console/AgentSkillsCard', () => ({ AgentSkillsCard: () => <div data-skills-card /> }))
 vi.mock('@/components/console/InstallRegistrySkillModal', () => ({
   InstallRegistrySkillModal: ({ initialQuery }: { initialQuery?: string }) => <div data-registry={initialQuery} />
@@ -151,6 +163,10 @@ beforeEach(() => {
   mocks.mcpProviders = []
   mocks.cronProps = undefined
   mocks.crons = []
+  mocks.agentPlacement = {}
+  mocks.daemons = []
+  mocks.memberSets = []
+  mocks.toolsProps = undefined
   onSettled.mockReset()
   onRefresh.mockReset()
 })
@@ -222,6 +238,30 @@ describe('completing a capability request', () => {
     await act(async () => button(scope, 'Add Linear')!.click())
     expect(mocks.settle).not.toHaveBeenCalled()
     expect(scope.querySelector('[role="alert"]')?.textContent).toBe('not an editor')
+  })
+
+  // A set placement names no member, so the roster reads a group's daemon-reported servers through one of its members.
+  it('reviews a GROUP agent’s tools through one of its members, naming the group', async () => {
+    mocks.agentPlacement = { daemon: 'set:g1', placementKind: 'set', setId: 'g1' }
+    mocks.memberSets = [{ setId: 'g1', name: 'lab', memberDaemonIds: ['lab-1'], agentCount: 1 }]
+    mocks.daemons = [
+      { daemonId: 'd-other', name: 'other', pool: false, memberSetId: null, status: 'online' },
+      { daemonId: 'lab-1', name: 'lab-mac-1', pool: false, memberSetId: 'g1', status: 'online' }
+    ]
+    const scope = await render(
+      request({ kind: 'mcp-server', want: { server: 'browser' }, current: { attached: false, exists: true } })
+    )
+    await act(async () => button(scope, 'Review tools')!.click())
+    expect(mocks.toolsProps).toMatchObject({ daemon: { daemonId: 'lab-1' }, placementName: 'lab' })
+  })
+
+  it('reviews a single machine’s agent through that machine', async () => {
+    mocks.daemons = [{ daemonId: 'd-1', name: 'edge-1', pool: false, memberSetId: null, status: 'online' }]
+    const scope = await render(
+      request({ kind: 'mcp-server', want: { server: 'browser' }, current: { attached: false, exists: true } })
+    )
+    await act(async () => button(scope, 'Review tools')!.click())
+    expect(mocks.toolsProps).toMatchObject({ daemon: { daemonId: 'd-1' }, placementName: 'edge-1' })
   })
 
   it('points to Tools & Skills for a server the organization never registered', async () => {
