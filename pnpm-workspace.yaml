@@ -38,6 +38,8 @@ overrides:
   'node-forge@<1.4.4': ^1.4.4
   # It imports only `zod/v3`, which zod 4 still ships; remove when it depends on zod 4 itself.
   '@anthropic-ai/sandbox-runtime@0.0.81>zod': 4.6.7
+  # The skills CLI declares tar 7 but only calls `tar.x`, which tar 8 keeps; remove when it depends on tar 8.
+  'skills@1.5.21>tar': 8.0.4
 
 patchedDependencies:
   # Its TLS-terminated upstream leg ignores parentProxy (an upstream TODO), and a filterRequest decision can neither answer itself nor replace the body; remove when upstream does all three.

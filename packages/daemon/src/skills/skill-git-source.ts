@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process'
 import { promises as fsp } from 'node:fs'
-import { join, posix } from 'node:path'
+import { join, posix, resolve } from 'node:path'
 import { Readable, Writable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import { createGunzip } from 'node:zlib'
@@ -10,7 +10,7 @@ import {
   workspaceGitOriginOf,
   type AgentSkillEntry
 } from '@agentconnect.md/protocol'
-import { extract as extractTar, list as listTar, type ReadEntry } from 'tar'
+import { Header, Parser, extract as extractTar, gzip as tarGzipCodec, type EntryData } from 'tar'
 import { authorizeWorkspaceGitUrl } from '../workspace/git-origin-policy.js'
 import { daemonLocalGitEnv, openDaemonSkillCredentialWindow, workspaceGitEnvBase } from '../workspace/git-injection.js'
 import { AGENT_CHANNEL_CAPABILITY_ENV } from '../agent-channel/env.js'
@@ -514,7 +514,7 @@ function countArchiveEntry(state: ArchiveValidationState, limits: GitSkillArchiv
     throw new SkillSourceFailure('limits_exceeded', 'skill GitHub archive contains too many entries')
 }
 
-function validateArchiveEntry(entry: ReadEntry, state: ArchiveValidationState, limits: GitSkillArchiveLimits): void {
+function validateArchiveEntry(entry: EntryData, state: ArchiveValidationState, limits: GitSkillArchiveLimits): void {
   countArchiveEntry(state, limits)
   // Git can only record files, directories, and symlinks (hardlinks can appear
   // in tar re-encodings of identical blobs). Repositories routinely carry
@@ -618,6 +618,40 @@ function rejectLinksInsideSkills(state: ArchiveValidationState): void {
   }
 }
 
+// PAX and GNU meta entries: the parser applies them without an event, so they are counted from their headers.
+const TAR_META_TYPES = new Set([
+  'ExtendedHeader',
+  'OldExtendedHeader',
+  'GlobalExtendedHeader',
+  'NextFileHasLongPath',
+  'NextFileHasLongLinkpath'
+])
+
+const tarPadded = (size: number): number => 512 * Math.ceil(size / 512)
+
+/** Counts the meta entries in the bytes [from, to) that the parser consumed between two entries. */
+function countMetaEntries(
+  tarBody: Buffer,
+  from: number,
+  to: number,
+  state: ArchiveValidationState,
+  limits: GitSkillArchiveLimits,
+  atEnd: boolean
+): void {
+  let offset = from
+  while (offset < to) {
+    if (offset + 512 > to) throw new Error('skill GitHub archive is not a valid tar stream')
+    const header = new Header(tarBody, offset)
+    if (header.nullBlock && atEnd) return
+    if (header.nullBlock || !TAR_META_TYPES.has(header.type) || header.size === undefined) {
+      throw new Error('skill GitHub archive is not a valid tar stream')
+    }
+    countArchiveEntry(state, limits)
+    offset += 512 + tarPadded(header.size)
+  }
+  if (offset !== to) throw new Error('skill GitHub archive is not a valid tar stream')
+}
+
 async function validateAndExtractArchive(
   tarBody: Buffer,
   destination: string,
@@ -633,36 +667,32 @@ async function validateAndExtractArchive(
     inventory: new Map(),
     skippedLinks: new Set()
   }
-  let validationError: Error | undefined
-  const parser = listTar({
-    gzip: false,
-    strict: true,
-    maxMetaEntrySize: limits.maxFileBytes,
-    onReadEntry: (entry) => {
-      try {
-        validateArchiveEntry(entry, state, limits)
-      } catch (error) {
-        validationError = error instanceof Error ? error : new Error('skill GitHub archive contains an invalid entry')
-        throw validationError
+  // The parser does not decompress; the extraction would, so compressed bytes are refused before either pass.
+  const parser = new Parser({ strict: true, maxMetaEntrySize: limits.maxFileBytes })
+  let consumed = 0
+  const drain = () => {
+    for (let event = parser.next(); event; event = parser.next()) {
+      if (event.type === 'entry') {
+        countMetaEntries(tarBody, consumed, parser.offset - 512, state, limits, false)
+        consumed = parser.offset + tarPadded(event.entry.size)
+        if (event.entry.ignore) throw new Error('skill GitHub archive contains a link or special entry')
+        validateArchiveEntry(event.entry, state, limits)
+      } else if (event.type === 'end') {
+        countMetaEntries(tarBody, consumed, parser.offset, state, limits, true)
       }
     }
-  })
-  parser.on('ignoredEntry', () => {
-    validationError ??= new Error('skill GitHub archive contains a link or special entry')
-    parser.abort(validationError)
-  })
-  parser.on('meta', () => {
-    try {
-      countArchiveEntry(state, limits)
-    } catch (error) {
-      validationError = error instanceof Error ? error : new Error('skill GitHub archive contains too many entries')
-      parser.abort(validationError)
-    }
-  })
+  }
   try {
-    await pipeline(Readable.from(bufferChunks(tarBody, signal)), parser, { signal })
+    if (tarGzipCodec.detect(tarBody.subarray(0, tarGzipCodec.headLength))) {
+      throw new Error('skill GitHub archive is not a valid tar stream')
+    }
+    for await (const chunk of bufferChunks(tarBody, signal)) {
+      parser.push(chunk)
+      drain()
+    }
+    parser.end()
+    drain()
   } catch (error) {
-    if (validationError) throw validationError
     if (error instanceof Error && error.message.startsWith('skill GitHub archive')) throw error
     if (signal.aborted) throw error
     throw new Error('skill GitHub archive is not a valid tar stream')
@@ -671,56 +701,50 @@ async function validateAndExtractArchive(
     throw new SkillSourceFailure('limits_exceeded', 'skill GitHub archive contains no files')
   rejectLinksInsideSkills(state)
 
+  // The same bytes reach the same parser, so a type it ignores was already refused by the validation pass.
   const remaining = new Map(state.inventory)
   let extractionError: Error | undefined
-  const extractor = extractTar({
-    cwd: destination,
-    gzip: false,
-    strict: true,
-    strip: 1,
-    maxDepth: limits.maxDepth + 1,
-    maxMetaEntrySize: limits.maxFileBytes,
-    preservePaths: false,
-    preserveOwner: false,
-    noMtime: true,
-    chmod: true,
-    // Also constrains directories that tar creates implicitly for archives
-    // that omit explicit Directory entries.
-    processUmask: 0o077,
-    dmode: 0o700,
-    fmode: 0o600,
-    filter: (_path, entry) => {
-      if (!('type' in entry) || (entry.type !== 'File' && entry.type !== 'Directory')) {
-        // Validated links are skipped without being materialized.
-        if ('type' in entry && (entry.type === 'SymbolicLink' || entry.type === 'Link')) {
-          if (state.skippedLinks.has(entry.path)) return false
-        }
-        extractionError = new Error('skill GitHub archive extraction inventory changed')
-        return false
-      }
-      const path = entry.type === 'Directory' ? entry.path.replace(/\/$/, '') : entry.path
-      const type = entry.type === 'Directory' ? 'directory' : 'file'
-      if (remaining.get(path) !== type) {
-        extractionError = new Error('skill GitHub archive extraction inventory changed')
-        return false
-      }
-      remaining.delete(path)
-      entry.mode = type === 'directory' ? 0o700 : 0o600
-      return true
-    }
-  })
-  extractor.on('ignoredEntry', (entry) => {
-    if (state.skippedLinks.has(entry.path)) return
-    extractionError ??= new Error('skill GitHub archive extraction inventory changed')
-    extractor.abort(extractionError)
-  })
   try {
-    await pipeline(Readable.from(bufferChunks(tarBody, signal)), extractor, { signal })
+    await extractTar({
+      input: bufferChunks(tarBody, signal),
+      cwd: resolve(destination),
+      strict: true,
+      strip: 1,
+      maxDepth: limits.maxDepth + 1,
+      maxMetaEntrySize: limits.maxFileBytes,
+      preservePaths: false,
+      preserveOwner: false,
+      noMtime: true,
+      chmod: true,
+      // Also constrains directories that tar creates implicitly for archives that omit explicit Directory entries.
+      processUmask: 0o077,
+      dmode: 0o700,
+      fmode: 0o600,
+      filter: (_path, entry) => {
+        if (entry.type !== 'File' && entry.type !== 'Directory') {
+          // Validated links are skipped without being materialized.
+          if ((entry.type === 'SymbolicLink' || entry.type === 'Link') && state.skippedLinks.has(entry.path))
+            return false
+          extractionError ??= new Error('skill GitHub archive extraction inventory changed')
+          return false
+        }
+        const path = entry.type === 'Directory' ? entry.path.replace(/\/$/, '') : entry.path
+        const type = entry.type === 'Directory' ? 'directory' : 'file'
+        if (remaining.get(path) !== type) {
+          extractionError ??= new Error('skill GitHub archive extraction inventory changed')
+          return false
+        }
+        remaining.delete(path)
+        entry.mode = type === 'directory' ? 0o700 : 0o600
+        return true
+      }
+    })
   } catch (error) {
     if (extractionError) throw extractionError
     if (signal.aborted) throw error
     throw new Error('skill GitHub archive extraction failed')
   }
+  if (extractionError) throw extractionError
   if (remaining.size !== 0) throw new Error('skill GitHub archive extraction inventory changed')
 }
 
