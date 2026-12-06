@@ -2282,13 +2282,12 @@ const SCHEMA_MIGRATIONS: ((db: StoreTx, store: { shared: boolean; postgres: bool
   async (db, store) => {
     for (const table of ['sessions', 'transcript', 'display_names'])
       if (!(await tableExists(db, store.postgres, table))) return
-    await db.query(
-      `DELETE FROM display_names WHERE id IN (
-        SELECT sender FROM transcript WHERE kind = 'text' AND channel IN (
-          SELECT CONCAT(channel, ?, transportScope) FROM sessions WHERE platform = 'dingtalk' AND transportScope IS NOT NULL
-          UNION SELECT channel FROM sessions WHERE platform = 'dingtalk'))`,
-      [TRANSCRIPT_SCOPE_SEPARATOR]
-    )
+    // The separator is a literal: PostgreSQL cannot type a bare parameter inside CONCAT.
+    await db.exec(`DELETE FROM display_names WHERE id IN (
+      SELECT sender FROM transcript WHERE kind = 'text' AND channel IN (
+        SELECT CONCAT(channel, '${TRANSCRIPT_SCOPE_SEPARATOR}', transportScope) FROM sessions
+          WHERE platform = 'dingtalk' AND transportScope IS NOT NULL
+        UNION SELECT channel FROM sessions WHERE platform = 'dingtalk'))`)
   }
 ]
 
