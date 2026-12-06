@@ -1,4 +1,6 @@
 // Core's first-run welcome for a bot added to a conversation (§7.4 `botAdds`): what it does, how to use it here, whether it is enabled here, and where to go next.
+import type { LoadedAgent } from '../agents/load-agents.js'
+import { conversationAdmitted, integrationRouting } from '../router/routing-rule.js'
 import type { Welcome } from './contract.js'
 
 /** The public guide a welcome and a help reply point to. */
@@ -29,4 +31,25 @@ export function buildWelcome(opts: { isDm: boolean; enabled: boolean; consoleUrl
       { title: 'Contact us', url: `mailto:${SUPPORT_EMAIL}` }
     ]
   }
+}
+
+/** The welcome for a member opening a bot's direct chat: due only when one agent serves the bot and has no session there yet. */
+export async function firstVisitWelcome(opts: {
+  agents: readonly LoadedAgent[]
+  platform: string
+  channel: string
+  integrationIds: readonly string[]
+  hasSession(agentId: string): Promise<boolean>
+  consoleUrl(agentId: string): string
+}): Promise<Welcome | undefined> {
+  const bindings = opts.agents.flatMap((agent) =>
+    agent.integrations
+      .filter((int) => int.platform === opts.platform && opts.integrationIds.includes(int.id))
+      .map((int) => ({ agent, int }))
+  )
+  if (bindings.length !== 1) return undefined
+  const { agent, int } = bindings[0]!
+  if (await opts.hasSession(agent.id)) return undefined
+  const enabled = agent.pause !== true && conversationAdmitted(integrationRouting(int), opts.channel)
+  return buildWelcome({ isDm: true, enabled, consoleUrl: opts.consoleUrl(agent.id) })
 }

@@ -78,6 +78,23 @@ export class FakeWeComSocket implements WeComSocket {
     })
   }
 
+  /** An `enter_chat`: `userid` opened the bot's direct chat. */
+  enterChat(reqId: string, userid: string): void {
+    this.reply({
+      cmd: 'aibot_event_callback',
+      headers: { req_id: reqId },
+      body: {
+        msgid: `event-${reqId}`,
+        create_time: 1700000000,
+        aibotid: 'aibot-example',
+        chattype: 'single',
+        from: { userid },
+        msgtype: 'event',
+        event: { eventtype: 'enter_chat' }
+      }
+    })
+  }
+
   /** A `template_card_event` tap on `taskId` by `userid`, nested as the doc's callback example nests it. */
   cardTap(
     reqId: string,

@@ -607,6 +607,17 @@ redelivery is answered. A surface without the member posts nothing.
 conversation; core composes the platform-neutral welcome (`platforms/welcome.ts`)
 and the module posts it in its own form, as Teams does with a card.
 
+The same welcome greets a member opening a bot's direct chat for the first time
+on a platform that reports the visit on its own connection. WeCom's long
+connection sends `enter_chat`; the connection hands the member to the reconciler,
+core answers with the welcome only when exactly one agent serves the bot and that
+agent has no session in the member's direct chat yet (`firstVisitWelcome`), and
+the connection replies under the event's `req_id` with
+`aibot_respond_welcome_msg`, as text. Its `enabled` is what it is for an install:
+a paused agent, or one not admitted in that chat, says it is not enabled there
+yet. A member is greeted at most once per connection, so reopening the chat
+before a first message does not repeat it.
+
 `DaemonPlatformModule.registrationFeatures?` lists the features the module adds
 to the daemon's registration; core appends every module's list, so a platform's
 capability bit is declared by its module rather than named in core.

@@ -15,7 +15,8 @@ import type {
   PlatformChannelRef,
   PlatformConnection,
   PlatformMemberRef,
-  PlatformUserProfile
+  PlatformUserProfile,
+  Welcome
 } from '../contract.js'
 import type { UploadAnchor, UploadOutcome } from '../../mcp/ops/context.js'
 import { platformIntegrationConfig } from '../integration-config.js'
@@ -192,6 +193,8 @@ export interface WeComConnectionDeps {
     ts?: string
     actor?: InteractionActor
   }): Promise<string | undefined>
+  /** A member opened the bot's direct chat; the welcome to answer with comes back, or nothing when none is due. */
+  onEnterChat?(userId: string): Promise<Welcome | undefined>
   /** The archive server's status, asked when the fields arrive or change and then at an interval; false when it could not be forwarded. */
   onArchiveStatus?(report: WeComArchiveStatusReport): boolean
   /** A test seam for the archive client's requests and egress policy. */
@@ -230,6 +233,8 @@ export class WeComConnection implements PlatformConnection, WeComReplyPort, WeCo
   private readonly closedCards = new Map<string, { channel: string; card: Record<string, unknown> }>()
   // Live numbered text cards by tag, with the conversation each was asked in.
   private readonly questionTags = new Map<string, string>()
+  // Members greeted on this connection, so reopening the chat before a first message does not greet again.
+  private readonly welcomed = new Set<string>()
   private archive?: WeComArchiveClient
   private archiveTimer?: ReturnType<typeof setTimeout>
   // Archived conversations a listing named, so a later lookup can say whether one is direct.
@@ -378,7 +383,7 @@ export class WeComConnection implements PlatformConnection, WeComReplyPort, WeCo
 
   private onCallback(callback: WeComCallback): void {
     if (this.stopped) return
-    // Of the events, only a card tap is served; enter_chat, feedback_event and any new one are left to later changes.
+    // Of the events, a card tap and enter_chat are served; feedback_event and any new one are left to later changes.
     if (callback.cmd === WECOM_EVENT_CALLBACK) return this.onEvent(callback)
     if (callback.cmd !== WECOM_MSG_CALLBACK) return
     const payload = callback.body as WeComInboundMessage
@@ -407,6 +412,8 @@ export class WeComConnection implements PlatformConnection, WeComReplyPort, WeCo
 
   private onEvent(callback: WeComCallback): void {
     const event = callback.body.event as { eventtype?: unknown } | undefined
+    if (event?.eventtype === 'enter_chat' && callback.body.aibotid === this.group.botId)
+      return this.onEnterChat(callback)
     if (event?.eventtype !== 'template_card_event' || callback.body.aibotid !== this.group.botId) return
     if (!this.firstSeen(callback.body.msgid)) return
     const tap = weComCardTap(callback.body)
@@ -425,6 +432,25 @@ export class WeComConnection implements PlatformConnection, WeComReplyPort, WeCo
     void this.deps
       .onElicitChoice({ requestId: tap.requestId, token: tap.token, ts: tap.taskId, actor })
       .catch((error: unknown) => this.deps.log.warn(`wecom: card tap failed (${sendErrorLabel(error)})`))
+  }
+
+  private onEnterChat(callback: WeComCallback): void {
+    const userId = (callback.body.from as { userid?: unknown } | undefined)?.userid
+    if (typeof userId !== 'string' || !userId || this.welcomed.has(userId) || !this.deps.onEnterChat) return
+    if (!this.firstSeen(callback.body.msgid)) return
+    this.welcomed.add(userId)
+    while (this.welcomed.size > SEEN_LIMIT) this.welcomed.delete(this.welcomed.values().next().value!)
+    void this.deps
+      .onEnterChat(userId)
+      .then(async (welcome) => {
+        if (!welcome || this.stopped) return
+        const content = weComWelcomeText(welcome)
+        await this.client.respondWelcome(callback.reqId, callback.generation, { msgtype: 'text', text: { content } })
+      })
+      .catch((error: unknown) => {
+        this.welcomed.delete(userId)
+        this.deps.log.warn(`wecom: welcome not sent (${sendErrorLabel(error)})`)
+      })
   }
 
   // WeCom's quote names no message, so a quote reads as a reply to a numbered text card only when it carries that card's live tag.
@@ -851,4 +877,10 @@ export function sendErrorLabel(error: unknown): string {
   if (error instanceof WeComTransportError)
     return error.maybeDelivered ? 'no answer; may have been delivered' : 'not sent'
   return error instanceof Error ? error.message : 'unknown error'
+}
+
+/** Core's welcome as plain text, the welcome reply's own message type: its title, its lines, then each link on a line. */
+export function weComWelcomeText(welcome: Welcome): string {
+  const links = welcome.links.map((link) => `${link.title}: ${link.url}`)
+  return [welcome.title, '', ...welcome.lines, '', ...links].join('\n')
 }

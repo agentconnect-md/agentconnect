@@ -77,7 +77,9 @@ import {
   type MattermostConnectionDeps
 } from './mattermost/connection.js'
 import type { MattermostActionCallbackConfig } from './mattermost/action-button.js'
-import type { ChatCardClick, InteractionActor, PlatformChannelRef } from './contract.js'
+import type { ChatCardClick, InteractionActor, PlatformChannelRef, Welcome } from './contract.js'
+import { weComDmChannel } from '@agentconnect.md/message'
+import { WECOM_PLATFORM } from '@agentconnect.md/protocol'
 import { consolidateEmail, EmailConnection } from './email/connection.js'
 import type { EmailMembers } from './email/members.js'
 import { transcriptChannelKey } from '../store/local-store.js'
@@ -244,6 +246,12 @@ export interface ConnectionReconcilerHost extends PlatformActionSink {
   bindMsTeams?(integrationId: string, conn: MsTeamsConnection, botUserId: string): void
   /** The bot's `ilink_bot_id`. */
   bindWeChat?(integrationId: string, conn: WeChatConnection, botId: string): void
+  /** Core's welcome for a member opening the bot's direct chat with no earlier session there; undefined when none is due. */
+  welcomeOnFirstVisit?(
+    platform: string,
+    channel: string,
+    integrationIds: readonly string[]
+  ): Promise<Welcome | undefined>
   /** The BotID a group mention names, which WeCom sends as `aibotid`. */
   bindWeCom?(integrationId: string, conn: WeComConnection, botId: string): void
   /** The bot's Mattermost `user_id`, resolved via `GET /api/v4/users/me`. */
@@ -455,6 +463,14 @@ export class ConnectionReconciler {
           },
           onKicked: (redialAt) => this.armWeComRedial(key, redialAt),
           onElicitChoice: (a) => this.host.handleElicitCardTap(a),
+          onEnterChat: async (userId) =>
+            conn
+              ? await this.host.welcomeOnFirstVisit?.(
+                  WECOM_PLATFORM,
+                  weComDmChannel(userId),
+                  this.host.srcIntegrationIds(conn)
+                )
+              : undefined,
           onArchiveStatus: (report) => {
             const ids = conn ? this.host.srcIntegrationIds(conn) : []
             const integrationIds = ids.filter((id) => this.host.integrationConfigById(id)?.origin === 'cp')

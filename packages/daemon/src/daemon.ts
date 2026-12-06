@@ -825,7 +825,7 @@ import type {
   Welcome
 } from './platforms/contract.js'
 import { compoundMentionAddressesFor } from './platforms/mention-address.js'
-import { buildWelcome } from './platforms/welcome.js'
+import { buildWelcome, firstVisitWelcome } from './platforms/welcome.js'
 import {
   rootPostNeedsThreadMaterialization,
   rootPostThreadName,
@@ -3622,6 +3622,15 @@ export class Daemon {
       bindMsTeams: (id, conn, botUserId) => this.bind(this.msTeamsConnByIntegration, id, conn, botUserId),
       bindWeChat: (id, conn, botId) => this.bind(this.weChatConnByIntegration, id, conn, botId),
       bindWeCom: (id, conn, botId) => this.bind(this.weComConnByIntegration, id, conn, botId),
+      welcomeOnFirstVisit: async (platform, channel, integrationIds) =>
+        await firstVisitWelcome({
+          agents: this.transportAgents(),
+          platform,
+          channel,
+          integrationIds,
+          hasSession: async (agentId) => await this.store.hasConversationSession(agentId, platform, channel),
+          consoleUrl: (agentId) => this.agentLink(agentId)
+        }),
       bindMattermost: (id, conn, botUserId) => this.bind(this.mattermostConnByIntegration, id, conn, botUserId),
       bindEmail: (id, conn, address) => this.bind(this.emailConnByIntegration, id, conn, address),
       emailMembers: () => this.emailMembers,
