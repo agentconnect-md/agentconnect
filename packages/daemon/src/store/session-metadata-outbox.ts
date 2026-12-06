@@ -490,11 +490,13 @@ export class SessionMetadataOutbox {
     )
   }
 
-  async emitSessionMetadataSnapshotsForDisplayName(id: string): Promise<void> {
+  /** Re-emit the sessions a newly learned name labels; a name kept for one bot labels only that bot's sessions. */
+  async emitSessionMetadataSnapshotsForDisplayName(id: string, transportScope?: string): Promise<void> {
     if (!this.host.cpClient()) return
     for (const row of await this.host.store().listSessions()) {
       if (!row.acpSessionId) continue
       if (row.channel !== id && row.triggeredBy !== id) continue
+      if (transportScope && row.transportScope !== transportScope) continue
       await this.emitSessionMetadataSnapshot({
         sessionId: row.acpSessionId,
         sessionKey: row.key,

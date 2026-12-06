@@ -141,6 +141,56 @@ describe('SessionReader', () => {
     await s.close()
   })
 
+  it("names each organization's person by its own bot's name for them where two organizations share an account id", async () => {
+    const s = await store()
+    const bots = [
+      { scope: 'wecom:scope-one', sid: 'sid-one', name: 'Org one person' },
+      { scope: 'wecom:scope-two', sid: 'sid-two', name: 'Org two person' },
+      { scope: 'wecom:scope-three', sid: 'sid-three', name: undefined }
+    ]
+    for (const bot of bots) {
+      await s.upsertSession({
+        key: `k-${bot.scope}`,
+        agentId: AGENT,
+        platform: 'wecom',
+        channel: 'dm:admin',
+        thread: 'append:main',
+        transportScope: bot.scope,
+        triggeredBy: 'admin',
+        acpSessionId: `acp-${bot.sid}`,
+        sessionId: bot.sid,
+        state: 'idle',
+        lastDeliveredTs: null,
+        updatedAt: 1
+      })
+      const channel = transcriptChannelKey('dm:admin', bot.scope)
+      await s.appendTranscript({
+        channel,
+        thread: 'append:main',
+        ts: '1',
+        sender: 'admin',
+        ...(await delivered(s, AGENT, channel, 'append:main')),
+        kind: 'text',
+        text: 'hello'
+      })
+      if (bot.name) {
+        await s.setDisplayName('admin', bot.name, 1, bot.scope)
+        await s.setDisplayName('dm:admin', `@${bot.name}`, 1, bot.scope)
+      }
+    }
+    const reader = createSessionReader(s)
+    const listed = new Map((await reader.list({})).sessions.map((x) => [x.sessionId, x]))
+    for (const bot of bots) {
+      const row = listed.get(bot.sid)!
+      expect([row.triggeredByName, row.channelName]).toEqual(
+        bot.name ? [bot.name, `@${bot.name}`] : [undefined, undefined]
+      )
+      const history = await reader.history({ agentId: AGENT, sessionId: bot.sid, limit: 20 })
+      expect(history.messages.find((m) => m.sender === 'admin')?.senderName).toBe(bot.name)
+    }
+    await s.close()
+  })
+
   it('list joins cached channel/triggeredBy names; unresolved ids omit the fields', async () => {
     const s = await store()
     await s.upsertSession({

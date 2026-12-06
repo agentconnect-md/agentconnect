@@ -409,6 +409,8 @@ export interface PlatformConnection {
   workspaceId?(): string | undefined
 
   // ── 3. read / query port (the MessageGateway surface) ──
+  /** A person's id here is unique only inside the bot's own organization, so a name learned for one is kept for this bot alone; absent ⇒ unique across organizations. */
+  readonly personIdsPerOrganization?: boolean
   getChannelInfo(channel: string): Promise<PlatformChannelInfo>
   listMembers(channel: string): Promise<PlatformMemberRef[]>
   listChannels(options?: PlatformChannelListOptions): Promise<PlatformChannelRef[]>

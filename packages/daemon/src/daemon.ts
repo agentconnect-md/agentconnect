@@ -5537,12 +5537,10 @@ export class Daemon {
     )
     // Same cache-then-emit sink for Discord/Telegram/Feishu channel and user names.
     this.channelNameResolver = new ChannelNameResolver(
-      async (id, name) => {
-        await this.store.setDisplayName(id, name, Date.now())
-        await this.sessionMetadataOutbox.emitSessionMetadataSnapshotsForDisplayName(id)
-        // A freshly-resolved Telegram/Discord/Feishu channel name should also refresh that
-        // integration's observed-channel snapshot (approach-A discovery) so the console
-        // shows the human name rather than the raw chat/channel id.
+      async (id, name, transportScope) => {
+        await this.store.setDisplayName(id, name, Date.now(), transportScope)
+        await this.sessionMetadataOutbox.emitSessionMetadataSnapshotsForDisplayName(id, transportScope)
+        // A new name also refreshes the observed-channel snapshot, so the console shows it instead of the raw id.
         await this.observedChannelsSync.refreshObservedChannels()
       },
       {
@@ -5556,6 +5554,7 @@ export class Daemon {
           const scope = this.transportScopeForIntegrationIds(this.srcIntegrationIds(source))
           if (scope) await this.store.setProfileAvatar(scope, id, avatarUrl, Date.now())
         },
+        transportScope: (source) => this.transportScopeForIntegrationIds(this.srcIntegrationIds(source)),
         log: this.log
       }
     )
@@ -15367,7 +15366,8 @@ export class Daemon {
     if (!integrationId) return undefined
     const slack = this.connByIntegration.get(integrationId)
     if (slack) return await this.nameResolver?.timeZoneOf(slack, user)
-    return this.anyConnForIntegration(integrationId) ? await this.channelNameResolver?.timeZoneOf(user) : undefined
+    const conn = this.anyConnForIntegration(integrationId)
+    return conn ? await this.channelNameResolver?.timeZoneOf(conn, user) : undefined
   }
 
   /** Keeps the zone a turn's sender reported as that person's last known one. */
@@ -20643,7 +20643,7 @@ export class Daemon {
       return await this.initiatorForMessage(live.agentId, live.msg, live.integrationId)
     if (saved) return saved
     const name = session?.triggeredBy
-      ? (await this.store.getDisplayNames([session.triggeredBy])).get(session.triggeredBy)
+      ? (await this.store.getDisplayNames([session.triggeredBy], session.transportScope)).get(session.triggeredBy)
       : undefined
     return name && name !== session?.triggeredBy ? { name: initiatorName(name), commitAuthors: [] } : undefined
   }
@@ -20662,7 +20662,10 @@ export class Daemon {
       if (inherited) return inherited
     }
     if (msg.source === 'user' && !msg.sender.isBot) {
-      const name = (await this.store.getDisplayNames([msg.sender.id])).get(msg.sender.id) ?? msg.sender.name
+      const transportScope =
+        msg.transportScope ?? (integrationId ? this.transportScopeForIntegrationIds([integrationId]) : undefined)
+      const name =
+        (await this.store.getDisplayNames([msg.sender.id], transportScope)).get(msg.sender.id) ?? msg.sender.name
       const cp = this.cpClient
       const asker =
         msg.platform === 'webchat'
@@ -24895,7 +24898,11 @@ export class Daemon {
           launchWorkspaceCwd = await this.prepareAgentWorkspace(currentAgent, undefined, {
             sessionKey: key,
             isolation: 'session',
-            initiatedBy: await sessionInitiatedBy((ids) => this.store.getDisplayNames(ids), persisted?.triggeredBy, msg)
+            initiatedBy: await sessionInitiatedBy(
+              (ids) => this.store.getDisplayNames(ids, persisted?.transportScope ?? msg.transportScope),
+              persisted?.triggeredBy,
+              msg
+            )
           })
         }
         // A host prewarmed for this task while its coordinator decided is joined, never raced (§4.8).

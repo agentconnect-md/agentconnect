@@ -2,7 +2,10 @@ import { describe, expect, it, vi } from 'vitest'
 import { Daemon } from '../src/daemon.js'
 import { executeTool, type OpsDeps, type SessionContext } from '../src/mcp/ops.js'
 import { codeHostEffectGuidance, codeHostEffectToolsFor } from '../src/codehost/effect-tools.js'
-import { sessionKey } from '../src/store/local-store.js'
+import { LocalStore, sessionKey } from '../src/store/local-store.js'
+import { mkdtempSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import type { CodeHostEffectReq } from '../src/mcp/ops/code-host.js'
 import { descriptionInitiator, initiatorFooter, withDescriptionFooter } from '../src/codehost/description-footer.js'
 
@@ -280,6 +283,23 @@ describe('a GitHub workspace and the description footer', () => {
       name: 'Alex',
       commitAuthors: []
     })
+  })
+
+  it("names a turn's sender by the name its own bot learned, where two organizations share the account id", async () => {
+    const inner = new Daemon({ sandboxMechanism: null } as never) as any
+    inner.store = await LocalStore.open(join(mkdtempSync(join(tmpdir(), 'ac-initiator-')), 'local.sqlite'))
+    await inner.store.setDisplayName('admin', 'Org one person', 1, 'wecom:scope-one')
+    await inner.store.setDisplayName('admin', 'Org two person', 1, 'wecom:scope-two')
+    const from = (transportScope: string) => ({
+      source: 'user',
+      platform: 'wecom',
+      transportScope,
+      sender: { id: 'admin', isBot: false }
+    })
+    expect((await inner.initiatorForMessage(AGENT_ID, from('wecom:scope-one'))).name).toBe('Org one person')
+    expect((await inner.initiatorForMessage(AGENT_ID, from('wecom:scope-two'))).name).toBe('Org two person')
+    expect((await inner.initiatorForMessage(AGENT_ID, from('wecom:scope-three'))).name).toBe('Unknown user')
+    await inner.store.close()
   })
 
   it('addresses a GitHub workspace by its path, since the spec carries no numeric id for it', () => {

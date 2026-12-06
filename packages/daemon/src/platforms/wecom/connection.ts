@@ -253,6 +253,8 @@ type HeldMediaRef = WeComMediaRef & { receivedAt: number }
 
 export class WeComConnection implements PlatformConnection, WeComReplyPort, WeComMediaPort, WeComQuestionPort {
   readonly botUserId: string
+  // Each organization chooses its own account ids, so two can use the same one.
+  readonly personIdsPerOrganization = true
   private readonly client: WeComClient
   private readonly budget: WeComSendBudget
   private readonly uploads: WeComSendBudget
@@ -898,7 +900,7 @@ export class WeComConnection implements PlatformConnection, WeComReplyPort, WeCo
     return { ...(name ? { name } : {}), ...(unasked ? { provisional: true as const } : {}) }
   }
 
-  /** A person's name as the archive's organization wrote it, for a label only; undefined without an archive or a name for them. */
+  /** A person's name as the archive's organization wrote it; undefined without an archive or a name for them. */
   private personName(id: string): Promise<string | undefined> {
     const client = this.archive
     if (!client) return Promise.resolve(undefined)
@@ -931,9 +933,10 @@ export class WeComConnection implements PlatformConnection, WeComReplyPort, WeCo
     return [...own, ...archived]
   }
 
-  // No name here: the name cache keys a profile's name on the bare account id, which is unique only inside one organization.
+  /** A person by the archive's name for them, which the name cache keeps for this bot alone; the account id only without an archive. */
   async getUserProfile(user: string): Promise<PlatformUserProfile> {
-    return { id: user }
+    const name = await this.personName(user)
+    return { id: user, ...(name ? { name } : {}) }
   }
 
   /** A received attachment's plaintext by its reference: the bytes fetched at receipt, or a fetch while its URL is valid. */

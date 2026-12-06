@@ -242,33 +242,45 @@ Where the archive is set the daemon asks the server for a group with
   archive gets.
 - **With no readable account the placeholder stays.**
 
-A person is asked for with `GET /v1/users/{id}`, and only for such a label:
-the up to three people it shows. A label built while a name could not be
-asked is provisional.
+A person is asked for with `GET /v1/users/{id}`: for such a label, the up to
+three people it shows, and for a profile read. The daemon reads a profile for
+each person who writes to the bot, is mentioned to it or opens a direct chat
+with it, and the agent's profile tool reads one for an account id it names,
+as it would read any member of a Slack workspace. A label built while a name
+could not be asked is provisional.
 
-**A person's name is kept inside a group's name and nowhere else.** A group's
-id is minted by WeCom, so a name saved under it belongs to that group alone.
-An account id is chosen by each organization and two organizations can use
-the same one, while the daemon's name cache keys a person on the bare id and
-one store can serve several organizations. So a profile read returns no name,
-and a session's sender and a direct chat's title still read as the account
-id. Showing a name there needs the name cache to key on the bot's scope
-first.
+**A person's name is kept for the bot that learned it.** A group's id is
+minted by WeCom, so a group's name is saved under it and read everywhere, as
+any conversation's name is. An account id is chosen by each organization and
+two organizations can use the same one, while one store can serve several
+organizations. So the connection declares its person ids its organization's
+own (`personIdsPerOrganization` on the read port), and the daemon's name
+cache keeps what it learns about such an id, a person's name and a direct
+chat's `@name`, under the bot's transport scope, in a table of its own
+(`scoped_display_names`). It keys its lookups and their retry times the same
+way, so one bot's lookup neither holds back nor releases another's. A name
+kept this way is read only by a reader that passes the same scope: the
+console's session list, transcript and threads, the bot's channel directory,
+a turn's initiator, a session's branch name, and the conversation name a turn
+is told. Every other reader reads the shared names alone and shows the
+account id. Two organizations that both have `admin` therefore each see their
+own person's name and never the other's.
 
 **Setting or changing the archive renames at once.** The connection drops the
 names it worked out before, and the daemon asks again for every conversation
-in that bot's stored sessions, without waiting for a message or for an
-earlier answer to age. Removing it does the same, so a group returns to the
-people known in it.
+and every session's starter in that bot's stored sessions, without waiting for
+a message or for an earlier answer to age. Removing it does the same, so a
+group returns to the people known in it. A person's name already learned
+stays until a new one replaces it, as a name does on any platform.
 
-The name travels as every platform's conversation names do, through the
-daemon's display-name cache to the session and the channel directory, so no
-surface has a WeCom branch. It is therefore outside §4's owner rule, as any
-conversation's name is: whoever sees the bot's conversations in the console
-sees it, and so does the agent on a turn there. For a group with no name that
-shows up to three members, people who never wrote to the bot among them. The
-name alone is kept: the member list is used for the label and dropped, and
-backs no tool.
+The name travels as every platform's conversation and people names do,
+through the daemon's display-name cache to the session and the channel
+directory, so no surface has a WeCom branch. It is therefore outside §4's
+owner rule, as any conversation's or person's name is: whoever sees the bot's
+conversations in the console sees it, and so does the agent on a turn there.
+For a group with no name that shows up to three members, people who never
+wrote to the bot among them. The name alone is kept: the member list is used
+for the label and dropped, and backs no tool.
 
 The connection works a group's or a person's name out at most once in ten
 minutes. The same read sits on a turn's path, so only a group's first lookup
@@ -334,3 +346,8 @@ Media, and the member id mapping of §4.
    WeCom module: `WeComArchiveClient.group` and `person`, the connection's
    `getChannelInfo`, a `provisional` mark the name cache honors, the store's
    `channelSenders`, and the renaming pass a changed archive starts.
+5. **Built.** A person's name for the bot that learned it (§5.1): the read
+   port's `personIdsPerOrganization`, which the WeCom connection sets; the
+   name cache's per-bot table and lookup keys; and the readers that pass a
+   session's transport scope. The connection's profile read returns the
+   archive's name.

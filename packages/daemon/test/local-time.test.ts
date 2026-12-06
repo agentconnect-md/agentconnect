@@ -492,11 +492,11 @@ describe('a person’s profile zone', () => {
     const resolver = new ChannelNameResolver(() => {})
     const named = fakeConn(async (id) => ({ id, timeZone: 'Asia/Shanghai' }))
     resolver.noteMessage(named, { channel: 'oc_team', sender: { id: 'on_alice', isBot: false } })
-    expect(await resolver.timeZoneOf('on_alice')).toBe('Asia/Shanghai')
+    expect(await resolver.timeZoneOf(named, 'on_alice')).toBe('Asia/Shanghai')
     // A sender who carries a name is not looked up, so a platform that keeps no zone costs no call.
     const unnamed = fakeConn(async (id) => ({ id }))
     resolver.noteMessage(unnamed, { channel: '-1001', sender: { id: '1001', isBot: false, name: 'Tom' } })
-    expect(await resolver.timeZoneOf('1001')).toBeUndefined()
+    expect(await resolver.timeZoneOf(unnamed, '1001')).toBeUndefined()
     expect(unnamed.getUserProfile).not.toHaveBeenCalled()
   })
 

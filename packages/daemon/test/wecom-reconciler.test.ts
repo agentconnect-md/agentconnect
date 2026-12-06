@@ -134,17 +134,24 @@ describe('WeCom connection reconciliation', () => {
     }
   })
 
-  it('names the stored groups again when an open connection gets an archive, whatever was asked before', async () => {
+  it('names the stored groups and people again when an open connection gets an archive, whatever was asked before', async () => {
     const group = 'chat-example-group'
     const archive = createServer((req, res) => {
-      const known = req.url === `/v1/groups/${group}`
-      res.writeHead(known ? 200 : 404, { 'content-type': 'application/json' })
-      res.end(JSON.stringify(known ? { id: group, name: 'Release team', members: [{ id: BOT, kind: 'bot' }] } : {}))
+      const body =
+        req.url === `/v1/groups/${group}`
+          ? { id: group, name: 'Release team', members: [{ id: BOT, kind: 'bot' }] }
+          : req.url === '/v1/users/user-alice'
+            ? { id: 'user-alice', name: 'Example member' }
+            : undefined
+      res.writeHead(body ? 200 : 404, { 'content-type': 'application/json' })
+      res.end(JSON.stringify(body ?? {}))
     })
     await new Promise<void>((resolve) => archive.listen(0, '127.0.0.1', resolve))
     const serverUrl = `http://127.0.0.1:${(archive.address() as AddressInfo).port}`
     const saved: [string, string][] = []
-    const resolver = new ChannelNameResolver((id, name) => void saved.push([id, name]))
+    const resolver = new ChannelNameResolver((id, name) => void saved.push([id, name]), {
+      transportScope: () => 'wecom:scope-test'
+    })
     const sessions = [
       { agentId: 'a', platform: 'wecom', channel: group, transportScope: 'scope-int-a', triggeredBy: 'user-alice' }
     ]
@@ -158,7 +165,8 @@ describe('WeCom connection reconciliation', () => {
       await vi.waitFor(() => expect(saved).toEqual([[group, 'user-alice…']]))
       setAgents([agent('a', 'secret-placeholder', { serverUrl, token: 'archive-token-placeholder' })])
       await reconciler.reconcileWeComConnections()
-      await vi.waitFor(() => expect(saved.at(-1)).toEqual([group, 'Release team']))
+      await vi.waitFor(() => expect(saved).toContainEqual([group, 'Release team']))
+      await vi.waitFor(() => expect(saved).toContainEqual(['user-alice', 'Example member']))
     } finally {
       await reconciler.dispose()
       await new Promise((resolve) => archive.close(resolve))
@@ -167,7 +175,9 @@ describe('WeCom connection reconciliation', () => {
 
   it('names the stored groups of an integration when it gets its connection, without waiting for a new message', async () => {
     const saved: [string, string][] = []
-    const resolver = new ChannelNameResolver((id, name) => void saved.push([id, name]))
+    const resolver = new ChannelNameResolver((id, name) => void saved.push([id, name]), {
+      transportScope: () => 'wecom:scope-test'
+    })
     const stored = (agentId: string, channel: string, triggeredBy: string) => ({
       agentId,
       platform: 'wecom',
