@@ -119,22 +119,22 @@ interface EnvironmentState {
 interface OwnedSandbox {
   sandboxName?: string
   sandboxId: string
+  // Hash of the config the 0.7 SDK returned; kept as written so a daemon from before `specHash` still reads its own bindings.
   configHash: string
+  // Hash of the persisted local spec; absent until this release first resumes a VM bound before it.
+  specHash?: string
   dockerVolume?: string
   overlayVolume?: string
 }
 
 interface Binding extends OwnedSandbox {
-  // 2: config hashes cover the persisted local spec; 1 hashed the config shape the 0.7 SDK returned.
-  version: 2
+  version: 1
   spec: string
   environmentId: string
   imageIdentity?: string
   replacement?: string
   retired?: OwnedSandbox[]
 }
-
-type LegacyBinding = Omit<Binding, 'version'> & { version: 1 }
 
 export interface LockHolder {
   pid: number
@@ -984,39 +984,23 @@ export class MicrosandboxManager {
   }
 
   private async readBinding(id: string): Promise<Binding | undefined> {
-    const binding = await this.parseBinding(id)
-    return binding?.version === 1 ? await this.rehashBinding(binding) : binding
-  }
-
-  /** Re-record a version-1 binding's hashes in the current SDK's shape; only a VM whose recorded identity still holds its name is re-hashed. */
-  private async rehashBinding(legacy: Binding | LegacyBinding): Promise<Binding> {
-    const binding = { ...legacy, version: 2 } as Binding
-    for (const owned of [binding, ...(binding.retired ?? [])]) {
-      const handle = await this.find(this.sandboxName(binding.environmentId, owned))
-      if (handle?.id === owned.sandboxId) owned.configHash = await configHash(handle)
-    }
-    await this.writeBinding(binding)
-    this.options.log?.info(`microsandbox: re-recorded the configuration hashes of environment ${binding.environmentId}`)
-    return binding
-  }
-
-  private async parseBinding(id: string): Promise<Binding | LegacyBinding | undefined> {
     try {
       const value: unknown = JSON.parse(await readFile(this.bindingPath(id), 'utf8'))
       if (!value || typeof value !== 'object') throw new Error('invalid binding')
-      const binding = value as Partial<Omit<Binding, 'version'>> & { version?: number }
+      const binding = value as Partial<Binding>
       const validOwned = (owned: OwnedSandbox): boolean => {
         const name = this.sandboxName(id, owned)
         return (
           (name === this.name(id) || new RegExp(`^${this.name(id)}-[a-f0-9]{32}$`).test(name)) &&
           typeof owned.sandboxId === 'string' &&
           typeof owned.configHash === 'string' &&
+          (owned.specHash === undefined || typeof owned.specHash === 'string') &&
           (owned.dockerVolume === undefined || owned.dockerVolume === `${name}-docker`) &&
           (owned.overlayVolume === undefined || owned.overlayVolume === `${name}-overlays`)
         )
       }
       if (
-        (binding.version !== 1 && binding.version !== 2) ||
+        binding.version !== 1 ||
         binding.environmentId !== id ||
         typeof binding.spec !== 'string' ||
         !validOwned(binding as Binding) ||
@@ -1026,7 +1010,7 @@ export class MicrosandboxManager {
       ) {
         throw new Error('invalid binding')
       }
-      return binding as Binding | LegacyBinding
+      return binding as Binding
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined
       throw error
@@ -1053,12 +1037,7 @@ export class MicrosandboxManager {
     const existing = await this.find(name)
     if (binding || existing) {
       const matchingSpec = binding?.spec === spec
-      if (
-        !binding ||
-        !existing ||
-        binding.sandboxId !== existing.id ||
-        binding.configHash !== (await configHash(existing))
-      ) {
+      if (!binding || !existing || binding.sandboxId !== existing.id || !(await specMatches(binding, existing))) {
         throw new Error(
           `microsandbox environment ${environment.id} has missing or changed persisted configuration. Restore its recorded VM identity and configuration before retrying. Existing session data has been retained.`
         )
@@ -1072,11 +1051,12 @@ export class MicrosandboxManager {
         })
         if (!result.applied && (result.changes.length || result.conflicts.length))
           throw new Error('microsandbox could not update its host-side credentials')
-        const modified = await configHash(await this.options.sdk.Sandbox.get(name))
-        if (binding.configHash !== modified) {
-          binding.configHash = modified
-          await this.writeBinding(binding)
-        }
+      }
+      // Records a credential update, and adopts a VM bound before spec hashes once its identity has matched.
+      const recorded = await specHash(await this.options.sdk.Sandbox.get(name))
+      if (binding.specHash !== recorded) {
+        binding.specHash = recorded
+        await this.writeBinding(binding)
       }
       // The VM was stopped above, so a detached start is the only case: the daemon never owns the run.
       const sandbox = await this.startVm(environment.id, () => this.options.sdk.Sandbox.startDetached(name))
@@ -1096,11 +1076,11 @@ export class MicrosandboxManager {
     try {
       const persisted = await this.options.sdk.Sandbox.get(name)
       const binding: Binding = {
-        version: 2,
+        version: 1,
         environmentId: environment.id,
         spec,
         sandboxId: persisted.id,
-        configHash: await configHash(persisted),
+        ...(await recordedHashes(persisted)),
         imageIdentity: targetIdentity,
         dockerVolume: `${name}-docker`,
         ...(overlayMounts(environment.mounts).length ? { overlayVolume: `${name}-overlays` } : {})
@@ -1123,7 +1103,7 @@ export class MicrosandboxManager {
   private async destroyOwned(id: string, owned: OwnedSandbox): Promise<void> {
     const handle = await this.find(this.sandboxName(id, owned))
     if (handle) {
-      if (handle.id !== owned.sandboxId || (await configHash(handle)) !== owned.configHash)
+      if (handle.id !== owned.sandboxId || !(await specMatches(owned, handle)))
         throw new Error('microsandbox retired environment identity changed')
       await handle.destroy({ timeoutMs: STOP_TIMEOUT_MS })
     }
@@ -1187,15 +1167,16 @@ export class MicrosandboxManager {
         sandboxName: binding.sandboxName,
         sandboxId: binding.sandboxId,
         configHash: binding.configHash,
+        ...(binding.specHash === undefined ? {} : { specHash: binding.specHash }),
         dockerVolume: binding.dockerVolume,
         overlayVolume: binding.overlayVolume
       }
       next = {
-        version: 2,
+        version: 1,
         environmentId: environment.id,
         sandboxName: name,
         sandboxId: persisted.id,
-        configHash: await configHash(persisted),
+        ...(await recordedHashes(persisted)),
         spec: this.spec(environment),
         imageIdentity,
         dockerVolume: `${name}-docker`,
@@ -1690,8 +1671,19 @@ function live(status: SandboxStatus): boolean {
 }
 
 /** Hashes the persisted spec alone, so the inspection's redaction and availability lists never move a binding's hash. */
-async function configHash(sandbox: Sandbox): Promise<string> {
+async function specHash(sandbox: Sandbox): Promise<string> {
   return hash(stableJson(await localSpec(sandbox)))
+}
+
+/** A VM bound before spec hashes records none, and is held to its recorded identity alone until its next start records one. */
+async function specMatches(owned: OwnedSandbox, sandbox: Sandbox): Promise<boolean> {
+  return owned.specHash === undefined || owned.specHash === (await specHash(sandbox))
+}
+
+/** A new binding's hashes; `configHash` repeats the spec hash because an earlier daemon requires the field. */
+async function recordedHashes(sandbox: Sandbox): Promise<Pick<OwnedSandbox, 'configHash' | 'specHash'>> {
+  const recorded = await specHash(sandbox)
+  return { configHash: recorded, specHash: recorded }
 }
 
 function hash(value: string): string {

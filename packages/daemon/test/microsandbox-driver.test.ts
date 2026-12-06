@@ -944,36 +944,45 @@ describe('microsandbox process and VM ownership', () => {
     await manager.discard(environment.id)
   })
 
-  it('re-records the hashes of a binding written by the 0.7 SDK and resumes its VM', async () => {
+  it('resumes a VM bound under the 0.7 SDK and leaves its binding readable by the daemon that wrote it', async () => {
     const { manager, options, environment, created } = await fixture()
     await (await occupy(manager, environment)).stop(0)
     await manager.stopAll()
     const directory = join(options.root, 'microsandbox', 'bindings')
     const path = join(directory, (await readdir(directory))[0]!)
-    const current = JSON.parse(await readFile(path, 'utf8'))
-    expect(current.version).toBe(2)
-    await writeFile(path, JSON.stringify({ ...current, version: 1, configHash: 'hash-of-the-0.7-config-shape' }))
+    const { specHash, ...current } = JSON.parse(await readFile(path, 'utf8'))
+    // What an earlier daemon's validator requires of a binding this release writes.
+    expect(current).toMatchObject({ version: 1, configHash: expect.any(String) })
+    const legacy = { ...current, configHash: 'hash-of-the-0.7-config-shape' }
+    await writeFile(path, JSON.stringify(legacy))
 
     const resumed = new MicrosandboxManager(options)
     await (await occupy(resumed, environment)).stop(0)
     expect(created).toHaveLength(1)
-    expect(JSON.parse(await readFile(path, 'utf8'))).toEqual(current)
-    await resumed.discard(environment.id)
+    // The earlier daemon's own hash is untouched, so a rollback finds the binding it wrote.
+    expect(JSON.parse(await readFile(path, 'utf8'))).toEqual({ ...legacy, specHash })
+    await resumed.stopAll()
+
+    created[0]!.spec.image = 'changed-outside-daemon'
+    await expect(occupy(new MicrosandboxManager(options), environment)).rejects.toThrow(
+      'changed persisted configuration'
+    )
   })
 
-  it('keeps refusing a version-1 binding whose VM identity changed', async () => {
+  it('keeps refusing a binding from the 0.7 SDK whose VM identity changed', async () => {
     const { manager, options, environment, created } = await fixture()
     await (await occupy(manager, environment)).stop(0)
     await manager.stopAll()
     const directory = join(options.root, 'microsandbox', 'bindings')
     const path = join(directory, (await readdir(directory))[0]!)
-    const current = JSON.parse(await readFile(path, 'utf8'))
-    await writeFile(path, JSON.stringify({ ...current, version: 1, sandboxId: 'vm-other', configHash: 'stale' }))
+    const { specHash: _specHash, ...current } = JSON.parse(await readFile(path, 'utf8'))
+    const legacy = { ...current, sandboxId: 'vm-other', configHash: 'hash-of-the-0.7-config-shape' }
+    await writeFile(path, JSON.stringify(legacy))
 
     const resumed = new MicrosandboxManager(options)
     await expect(occupy(resumed, environment)).rejects.toThrow('changed persisted configuration')
     expect(created).toHaveLength(1)
-    expect(JSON.parse(await readFile(path, 'utf8'))).toMatchObject({ version: 2, configHash: 'stale' })
+    expect(JSON.parse(await readFile(path, 'utf8'))).toEqual(legacy)
   })
 
   it('fences an earlier daemon’s running VM at startup without pulling or booting anything (session-executors.md §5)', async () => {

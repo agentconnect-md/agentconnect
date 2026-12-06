@@ -347,12 +347,18 @@ scoped credential headers. Keep a consistent backup of stopped VM state and
 bindings before an upgrade that may need rollback.
 
 Upgrading from 0.7 to 0.8 keeps each VM's catalog row, identity and disks, so a
-stopped VM resumes. The SDK's configuration inspection changed shape, so the
-binding records which scheme its hashes use: version 2 hashes the persisted local
-spec. The daemon rewrites a version-1 binding on its first read, re-hashing each
-VM whose recorded identity still holds its name and leaving any other hash as it
-was, so an identity mismatch is still refused. The rewrite is one-way: an earlier
-daemon does not read a version-2 binding.
+stopped VM resumes, and the 0.7 SDK can still open the catalog afterwards. The
+SDK's configuration inspection changed shape, so a binding gains a second hash,
+of the persisted local spec, beside the one the earlier daemon wrote. The earlier
+hash and the binding version stay as they were: a daemon rolled back by
+[daemon-auto-upgrade.md](daemon-auto-upgrade.md) §7.2 reads every binding it
+wrote and resumes those VMs. A VM created, or given new credentials, after the
+upgrade carries no hash the earlier daemon can match; a rolled-back daemon
+refuses to start it and can still discard it.
+
+A VM bound before the upgrade has no spec hash until its next start records one.
+Until then it is held to its recorded identity alone, so that one start adopts
+whatever configuration the VM holds.
 
 This implementation adds no new backend for Linux hosts without usable KVM. They can
 keep SRT, including fail-closed startup with `sandbox.host: false`. The
@@ -1120,9 +1126,10 @@ added for them.
   Only then are the old VM and its owned disks removed. A failed candidate preserves
   the old binding and reports failure rather than silently using obsolete settings.
   Durable candidate and retirement records permit cleanup after an interrupted swap.
-- VM identity and the full persisted configuration hash must still match their
+- VM identity and the persisted spec hash must still match their
   binding before refresh. An externally altered VM is refused, not automatically
-  adopted or erased. Host-mounted files are never copied or deleted by VM replacement.
+  adopted or erased. The one exception is the first start of a VM bound before
+  spec hashes, described under VM availability above. Host-mounted files are never copied or deleted by VM replacement.
 - Retirement uses existing dirty/unpushed-work protection before deleting a
   session's retained storage. VM removal deletes its private disk and binding;
   operator-owned host mount contents are not deleted by VM removal.
