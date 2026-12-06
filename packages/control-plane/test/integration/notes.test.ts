@@ -33,6 +33,9 @@ async function notesRun(agentId: string, notesSource = source()) {
   return sessionId
 }
 
+/** The one Markdown file a notes run publishes. */
+const notesDoc = (body = '# Notes') => manifestOf(['notes.md', body, 'text/markdown'])
+
 const refusal = async (p: Promise<unknown>) => {
   const err = await p.catch((e: unknown) => e)
   expect(err).toBeInstanceOf(ArtifactRefusal)
@@ -56,7 +59,10 @@ describe('the notes publisher (notes.md §5)', () => {
     const h = harness()
     const { agent, agentId } = await agentAndSession()
     const run = await notesRun(agentId)
-    const first = await publish(h, agent, run, { initiator: { kind: 'console', userId: DEFAULT_OWNER_ID } })
+    const first = await publish(h, agent, run, {
+      initiator: { kind: 'console', userId: DEFAULT_OWNER_ID },
+      manifest: notesDoc()
+    })
     expect(first.audience).toEqual({ visibility: 'private', owned: false })
     const row = await new PgArtifactRepo(prisma).get(DEFAULT_ORG_ID, first.artifactId)
     expect(row?.ownerIdentity).toBeNull()
@@ -65,8 +71,10 @@ describe('the notes publisher (notes.md §5)', () => {
 
     // A later run of the same source, naming the artifact or not, adds a revision; no creator check, no fork.
     const later = await notesRun(agentId)
-    expect((await publish(h, agent, later, { artifactId: first.artifactId })).revision).toBe(2)
-    const unnamed = await publish(h, agent, await notesRun(agentId))
+    expect(
+      (await publish(h, agent, later, { artifactId: first.artifactId, manifest: notesDoc('# Two') })).revision
+    ).toBe(2)
+    const unnamed = await publish(h, agent, await notesRun(agentId), { manifest: notesDoc('# Three') })
     expect(unnamed).toMatchObject({ artifactId: first.artifactId, revision: 3 })
     expect(await prisma.artifact.count({ where: { notesAgentId: agentId } })).toBe(1)
   })
@@ -75,13 +83,13 @@ describe('the notes publisher (notes.md §5)', () => {
     const h = harness()
     const { agent, agentId, sessionId } = await agentAndSession()
     const ordinary = await publish(h, agent, sessionId)
-    const notes = await publish(h, agent, await notesRun(agentId))
+    const notes = await publish(h, agent, await notesRun(agentId), { manifest: notesDoc() })
     const begin = (session: string, artifactId: string) =>
       h.service.begin(DEFAULT_ORG_ID, agent, {
         agentId,
         sessionId: session,
         artifactId,
-        manifest: manifestOf(['index.html', 'x']),
+        manifest: notesDoc('# Other'),
         idempotencyKey: `notes-${randomUUID()}`,
         network: 'cluster',
         initiator: { kind: 'console', userId: DEFAULT_OWNER_ID }
@@ -92,6 +100,25 @@ describe('the notes publisher (notes.md §5)', () => {
       (await refusal(begin(await notesRun(agentId, source(undefined, 'group', '2026-12-07')), notes.artifactId))).reason
     ).toBe('not-found')
     expect((await refusal(begin(await notesRun(agentId), ordinary.artifactId))).reason).toBe('not-found')
+    // Notes are one Markdown file: a page, or a second file, is refused before anything uploads.
+    const formatOf = async (manifest: ReturnType<typeof manifestOf>) =>
+      (
+        await refusal(
+          h.service.begin(DEFAULT_ORG_ID, agent, {
+            agentId,
+            sessionId: await notesRun(agentId, source('chat-example-format')),
+            title: 'Notes',
+            manifest,
+            idempotencyKey: `notes-${randomUUID()}`,
+            network: 'cluster'
+          })
+        )
+      ).reason
+    expect(await formatOf(manifestOf(['index.html', '<p>hi</p>']))).toBe('notes-format')
+    expect(await formatOf(manifestOf(['notes.md', '# Notes', 'text/html']))).toBe('notes-format')
+    expect(
+      await formatOf(manifestOf(['notes.md', '# Notes', 'text/markdown'], ['extra.md', 'more', 'text/markdown']))
+    ).toBe('notes-format')
     // An owner's own session reaches the notes but may not revise them.
     const ownersSession = await newSession(agentId, {
       visibility: 'private',
@@ -106,8 +133,19 @@ describe('the notes list (notes.md §7.2)', () => {
     const h = harness()
     const { agent, agentId, sessionId } = await agentAndSession()
     const ordinary = await publish(h, agent, sessionId)
-    const group = await publish(h, agent, await notesRun(agentId))
-    const direct = await publish(h, agent, await notesRun(agentId, source('user-alice', 'direct', '2026-12-07')))
+    const group = await publish(h, agent, await notesRun(agentId), { manifest: notesDoc() })
+    const direct = await publish(h, agent, await notesRun(agentId, source('user-alice', 'direct', '2026-12-07')), {
+      manifest: notesDoc('# Direct')
+    })
+    // Notes whose first revision is still uploading do not open, so they are not listed.
+    await h.service.begin(DEFAULT_ORG_ID, agent, {
+      agentId,
+      sessionId: await notesRun(agentId, source('chat-example-pending')),
+      title: 'Pending notes',
+      manifest: notesDoc('# Pending'),
+      idempotencyKey: `notes-${randomUUID()}`,
+      network: 'cluster'
+    })
 
     const owner = appAs(DEFAULT_OWNER_ID, h.service).app
     const list = async (query = '') => (await owner.inject({ method: 'GET', url: `${ORG}/notes${query}` })).json()
@@ -147,22 +185,28 @@ describe('the notes list (notes.md §7.2)', () => {
 })
 
 describe('a notes run’s session (notes.md §4.5)', () => {
-  it('records its source first-wins and is seen by organization owners only', async () => {
+  it('records its source on its first report only and is seen by organization owners only', async () => {
     const { agentId } = await agentAndSession()
     const sessionId = `s-notes-${randomUUID()}`
-    const record = (notesSource: ReturnType<typeof source>) =>
+    const record = (notesSource: ReturnType<typeof source> | undefined, id = sessionId) =>
       new PgSessionRepo(prisma).recordMilestone({
-        sessionId: SessionId(sessionId),
+        sessionId: SessionId(id),
         agentId: AgentId(agentId),
         phase: 'start',
         at: new Date(),
-        notesSource,
-        classification: classifySession({ platform: 'webchat', notesRun: true })
+        ...(notesSource ? { notesSource } : {}),
+        classification: classifySession({ platform: 'webchat', notesRun: notesSource !== undefined })
       })
     await record(source())
     await record(source('other'))
     const row = await prisma.sessionMeta.findUniqueOrThrow({ where: { id: sessionId } })
     expect(row).toMatchObject({ visibility: 'schedule', cronId: null, ownerIdentity: null, notesSource: source() })
+
+    // A session first reported as an ordinary one never becomes a notes run: its audience was already decided.
+    const late = `s-late-${randomUUID()}`
+    await record(undefined, late)
+    await record(source(), late)
+    expect((await prisma.sessionMeta.findUniqueOrThrow({ where: { id: late } })).notesSource).toBeNull()
 
     const dana = await makeUser(`notes-run-${randomUUID()}`, 'collaborator')
     const read = async (userId: string) =>

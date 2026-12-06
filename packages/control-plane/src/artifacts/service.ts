@@ -57,6 +57,7 @@ import type { ReadAccessResolver } from '../orchestrator/readAccess.js'
 import type { ArtifactShareService } from './shares.js'
 import { revisionExpired, unfinishedRevisionExpired } from './retention.js'
 import { manifestChanges } from './stale-base.js'
+import { isMarkdown } from './kind.js'
 import {
   ArtifactIdempotencyConflictError,
   ArtifactOrgLimitError,
@@ -628,6 +629,11 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
         )
       }
       const session = await agentSession(orgId, agent.id, req.sessionId)
+      // Notes are one Markdown file, so a steered run cannot publish a page in their place (notes.md §5).
+      const [only] = req.manifest.files
+      if (session.notesSource && !(req.manifest.files.length === 1 && only && isMarkdown(only.mediaType, only.path))) {
+        throw new ArtifactRefusal('notes-format', 'BAD_PAYLOAD', 'notes are one Markdown file')
+      }
       // A notes run has no person behind it and publishes as its own kind (notes.md §5).
       const resolved: ResolvedInitiator = session.notesSource
         ? { initiator: { kind: 'notes' }, initiatedBy: null }
