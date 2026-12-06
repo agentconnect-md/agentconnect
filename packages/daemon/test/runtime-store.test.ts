@@ -147,6 +147,24 @@ describe('RuntimeStore', () => {
     expect(installedRuntimeVersions(dir, name)).toEqual(['1.4.2'])
   })
 
+  it('keeps every other version when an install runs beside a live daemon, even one that fails', async () => {
+    const dir = root()
+    const name = '@agentconnect.md/codex-acp'
+    install(runtimePackageTree(dir, name, '1.0.0'), name, { 'codex-acp': 'dist/index.js' })
+    const failing: NpmCommandRunner = async (args) => {
+      if (args[0] === 'view') return '"1.4.2"\n'
+      throw new Error('npm install failed: ETIMEDOUT')
+    }
+    await expect(
+      new RuntimeStore({ root: dir, run: failing, keepOtherVersions: true }).ensure(parseNpxLaunch(CODEX)!)
+    ).rejects.toThrow('ETIMEDOUT')
+    expect(installedRuntimeVersions(dir, name)).toEqual(['1.0.0'])
+
+    const { run } = fakeNpm('1.4.2', name, { 'codex-acp': 'dist/index.js' })
+    await new RuntimeStore({ root: dir, run, keepOtherVersions: true }).ensure(parseNpxLaunch(CODEX)!)
+    expect(installedRuntimeVersions(dir, name)).toEqual(['1.4.2', '1.0.0'])
+  })
+
   it('retries a failed install once its backoff passes, and leaves no staging tree from the failure', async () => {
     const dir = root()
     const clock = new FakeClock()

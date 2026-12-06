@@ -15,7 +15,9 @@ if (config.sandbox.microsandbox !== false && wantsImagePrePull(root)) {
     root,
     config: config.sandbox.microsandbox,
     sockets: { mcp: mcpSocketPath(root), agent: agentChannelSocketPath(root) },
-    log: makeLogger(config.logging.level)
+    log: makeLogger(config.logging.level),
+    // The daemon this upgrade replaces is still running and may fail to be replaced, so its msb stays until the new one starts.
+    keepOtherRuntimeVersions: true
   })
   await manager.prepareImage()
 }
