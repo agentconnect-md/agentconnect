@@ -10,12 +10,20 @@ import {
 import type { DevtoolsEndpoint } from './devtools-endpoint.js'
 
 /** The version the image installs and the contract test checks; an upgrade reruns that test before it lands. */
-export const CHROME_DEVTOOLS_MCP_VERSION = '1.13.0'
+export const CHROME_DEVTOOLS_MCP_VERSION = '1.15.0'
 
 const BIN = join('out', 'Default', 'gen', 'src', 'bin', 'chrome-devtools-mcp.js')
 
 // Arguments that name a file the child would read or write, open a context outside the profile, or run a script.
-export const STRIPPED_CHROME_ARGS = ['filePath', 'sourcePath', 'isolatedContext', 'initScript']
+const UNSAFE_CHROME_ARGS = ['filePath', 'sourcePath', 'isolatedContext', 'initScript']
+
+// Arguments the pinned child added after v1 took its schemas; v1 hides them, and offering one is a v2 (§5.8).
+const NEWER_CHROME_ARGS = ['omitBackground']
+
+export const STRIPPED_CHROME_ARGS = [...UNSAFE_CHROME_ARGS, ...NEWER_CHROME_ARGS]
+
+// Arguments v1 offers that the pinned child takes only with a category the daemon leaves off, by upstream tool.
+export const RETIRED_CHROME_ARGS: Record<string, string[]> = { list_console_messages: ['serviceWorkerId'] }
 
 // Its tools outside the contract that the categories it keeps still serve; never offered, refused on every call.
 export const EXTRA_CHROME_TOOLS = [
@@ -137,6 +145,13 @@ export function contractFromUpstream(
       ...(requiredKept ? { required: requiredKept } : {})
     }
   }
+}
+
+/** A v1 schema as the pinned child can still serve it: the retired arguments left out. */
+export function servedByChild(name: string, schema: ComputerBrowserInputSchema): ComputerBrowserInputSchema {
+  const retired = RETIRED_CHROME_ARGS[upstreamName(name)] ?? []
+  const properties = Object.fromEntries(Object.entries(schema.properties).filter(([key]) => !retired.includes(key)))
+  return { ...schema, properties }
 }
 
 /** The audit's arguments: an address reduced to its origin (§5.8); typed text is reduced later, as for computer_*. */

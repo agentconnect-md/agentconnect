@@ -13,6 +13,8 @@ import {
   chromeDevtoolsMcpBin,
   contractFromUpstream,
   EXTRA_CHROME_TOOLS,
+  RETIRED_CHROME_ARGS,
+  servedByChild,
   upstreamName
 } from './chrome-contract.js'
 
@@ -72,7 +74,20 @@ describe.skipIf(process.platform === 'win32')('the pinned Chrome DevTools MCP ag
           },
           names
         )
-      ).toEqual({ name: tool.name, description: tool.description, inputSchema: tool.inputSchema })
+      ).toEqual({
+        name: tool.name,
+        description: tool.description,
+        inputSchema: servedByChild(tool.name, tool.inputSchema)
+      })
+    }
+    // A retired argument is one v1 still names and the child no longer does; anything else is a stale entry.
+    for (const [name, retired] of Object.entries(RETIRED_CHROME_ARGS)) {
+      const contract = COMPUTER_BROWSER_TOOLS.find((tool) => upstreamName(tool.name) === name)!
+      const served = upstream.get(name)!.inputSchema as { properties?: object }
+      for (const arg of retired) {
+        expect(Object.keys(contract.inputSchema.properties)).toContain(arg)
+        expect(Object.keys(served.properties ?? {})).not.toContain(arg)
+      }
     }
   })
 

@@ -325,6 +325,14 @@ describe.skipIf(process.platform === 'win32')('the Chrome DevTools MCP child (co
     expect(text).toContain('[redacted]')
   })
 
+  it('refuses an argument v1 names that the pinned child no longer takes, and sends the child nothing', async () => {
+    const { call, ids } = start()
+    const [dev] = await ids()
+    const refused = await call('chrome_list_console_messages', { pageId: dev, serviceWorkerId: 'sw-1' })
+    expect(errorOf(refused)).toMatchObject({ error: 'invalid_argument' })
+    expect(logged().some((entry) => entry.name === 'list_console_messages')).toBe(false)
+  })
+
   it('refuses tools outside the contract and the ones that act, before any child starts', async () => {
     const { call, tools } = start()
     for (const tool of ['chrome_lighthouse_audit', 'chrome_get_css_styles', 'chrome_set_logpoints', 'chrome_click'])

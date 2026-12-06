@@ -23,7 +23,7 @@ COPY packages/computer/ packages/computer/
 RUN pnpm --filter @agentconnect.md/computer bundle
 # The pinned Chrome DevTools MCP of the browser tier (§5.8), from the workspace lockfile: one package that bundles its dependencies.
 RUN cp -RL packages/computer/node_modules/chrome-devtools-mcp /app/chrome-devtools-mcp \
-  && test "$(node -p 'require("/app/chrome-devtools-mcp/package.json").version')" = 1.13.0
+  && test "$(node -p 'require("/app/chrome-devtools-mcp/package.json").version')" = 1.15.0
 
 FROM debian:trixie-slim AS computer
 
