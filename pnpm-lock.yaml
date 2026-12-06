@@ -176,8 +176,8 @@ importers:
         specifier: ^8.18.2
         version: 8.18.2
       chrome-devtools-mcp:
-        specifier: 1.13.0
-        version: 1.13.0
+        specifier: 1.15.0
+        version: 1.15.0
       esbuild:
         specifier: 0.28.2
         version: 0.28.2
@@ -303,8 +303,8 @@ importers:
         specifier: ^11.5.4
         version: 11.5.4
       lucide:
-        specifier: ^1.85.0
-        version: 1.86.0
+        specifier: ^1.87.0
+        version: 1.87.0
       sharp:
         specifier: ^0.35.6
         version: 0.35.6(@types/node@26.6.11)
@@ -487,8 +487,8 @@ importers:
         specifier: ^5.33.31
         version: 5.33.31
       tar:
-        specifier: 8.0.4
-        version: 8.0.4
+        specifier: 8.1.0
+        version: 8.1.0
       undici:
         specifier: ^8.14.0
         version: 8.14.0
@@ -867,8 +867,8 @@ importers:
         specifier: ^11.11.1
         version: 11.12.0
       lucide-react:
-        specifier: ^1.85.0
-        version: 1.86.0(@types/react@19.3.3)(react@19.3.1)
+        specifier: ^1.87.0
+        version: 1.87.0(@types/react@19.3.3)(react@19.3.1)
       next:
         specifier: ^16.5.0
         version: 16.5.0(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
@@ -5024,8 +5024,8 @@ packages:
   chownr@1.1.4:
     resolution: {integrity: sha512-jJ0bqzaylmJtVnNgzTeSOs8DPavpbYgEr/b0YL8/2GO3xJEhInFmhKMUnEJQjZumK7KXGFhUy89PrsJWlakBVg==}
 
-  chrome-devtools-mcp@1.13.0:
-    resolution: {integrity: sha512-Yf4qhS0+2oo7c+gOySMDHQt4ZL/yKXG2Mxxzjk0gcArINtcQ3tLiQVzAW6g2nsyQzAGhkcLwWWBAtlx3Bg+Spg==}
+  chrome-devtools-mcp@1.15.0:
+    resolution: {integrity: sha512-aTzn91oqq4e/uHE8NJvXF21yGS4svisILdBisKJ1jx1BZEuxRbuZTokCAYe2cD7KimB3MY/PTJH4gkIPMu67Pw==}
     engines: {node: ^20.19.0 || ^22.12.0 || >=23}
     hasBin: true
     peerDependencies:
@@ -6982,8 +6982,8 @@ packages:
     resolution: {integrity: sha512-DqC6n3QQ77zdFpCMASA1a3Jlb64Hv2N2DciFGkO/4L9+q/IpIAuRlKOvCXabtRW6cQf8usbmM6BE/TOPysCdIA==}
     engines: {bun: '>=1.0.0', deno: '>=1.30.0', node: '>=8.0.0'}
 
-  lucide-react@1.86.0:
-    resolution: {integrity: sha512-sz3CEWXJFforErVZRHQ6mRG0v7DNHt/mW9eFwb+aURJQN963zxloYr+Qeqr2yQJeKopxVPZHQmAb2esyXG05Fw==}
+  lucide-react@1.87.0:
+    resolution: {integrity: sha512-SknCZh7z3kMrElgPqccejETuS8GQwm69UoISu9XyeyXZIXdVUmrBukvbfAsy81JwrrojoiyZmnYRo/uzABIpFw==}
     peerDependencies:
       '@types/react': '*'
       react: ^16.5.1 || ^17.0.0 || ^18.0.0 || ^19.0.0
@@ -6991,8 +6991,8 @@ packages:
       '@types/react':
         optional: true
 
-  lucide@1.86.0:
-    resolution: {integrity: sha512-QW+5u5PhsDCq8ppkxAnmEV9Xaw4XYUSczqT0yvCZ2JBpDYe1ohuPyMFq6i6tdlJBGhKmZD6F27mrdi9NxA2+0g==}
+  lucide@1.87.0:
+    resolution: {integrity: sha512-oHQ4FKk2WvLJIJBPEFCEFl1mDRbCU5PYIEoeoMjCfueq3oIyaDvF0F1uHCvn3AjIGrmydl2XQ5+KJBHyf6x40Q==}
 
   magic-bytes.js@1.13.1:
     resolution: {integrity: sha512-x5sn4UX2k5gCWlcfmoFwG4TPie8+dctESyqOBdhB5p6MsgWXdBKGmt9nXPObj/JI50TTL928lc5Yt1WntMn1bw==}
@@ -8924,6 +8924,10 @@ packages:
 
   tar@8.0.4:
     resolution: {integrity: sha512-efl2GHJOnqAV5jVrxbM8T3KrLyCAdcwtqF7tJOEJAe1S8rUJSkGrPu6nSZLJP6/KE7U2hDpMcktnKLx3iPwcZQ==}
+    engines: {node: '>=22'}
+
+  tar@8.1.0:
+    resolution: {integrity: sha512-0QsCa04wk0hddEWM4hSNMtgewhgvFTW+KzMKJzsSIGO2/snEWyaD9s72p9Is8SXHvbd6sxjInzzT39/yxOWTTw==}
     engines: {node: '>=22'}
 
   teex@1.0.1:
@@ -13906,7 +13910,7 @@ snapshots:
 
   chownr@1.1.4: {}
 
-  chrome-devtools-mcp@1.13.0: {}
+  chrome-devtools-mcp@1.15.0: {}
 
   cjs-module-lexer@2.3.0: {}
 
@@ -15872,13 +15876,13 @@ snapshots:
 
   lru.min@1.1.4: {}
 
-  lucide-react@1.86.0(@types/react@19.3.3)(react@19.3.1):
+  lucide-react@1.87.0(@types/react@19.3.3)(react@19.3.1):
     dependencies:
       react: 19.3.1
     optionalDependencies:
       '@types/react': 19.3.3
 
-  lucide@1.86.0: {}
+  lucide@1.87.0: {}
 
   magic-bytes.js@1.13.1: {}
 
@@ -18295,6 +18299,8 @@ snapshots:
       - react-native-b4a
 
   tar@8.0.4: {}
+
+  tar@8.1.0: {}
 
   teex@1.0.1:
     dependencies:
