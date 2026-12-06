@@ -4,7 +4,7 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client'
 import type { ComputerFormDiscovery, ComputerFormFillResult } from '@agentconnect.md/protocol/computer-form-fill'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { startFixtures, type Fixtures } from './form-fill/fixtures.js'
+import { startFixtures, TITLES, type Fixtures } from './form-fill/fixtures.js'
 import { startStubCp, type StubCp } from './form-fill/stub-cp.js'
 
 // The published image end to end (computer-form-fill-and-vault.md §8, §11 S1): its own Google Chrome, extension and daemon.
@@ -103,6 +103,9 @@ class Agent {
   /** Opens a page in this agent's own desktop browser the way an agent does: address bar, type, Return. */
   async open(path: string, origin = fixtures.origins[0]): Promise<void> {
     const url = `${origin}${path}${path.includes('?') ? '&' : '?'}desk=${this.desk}`
+    const pathname = new URL(url).pathname
+    const title: string | undefined = TITLES[pathname as keyof typeof TITLES]
+    if (!title) throw new Error(`no fixture page at ${pathname}`)
     // The page before may still answer discovery while the new one loads: wait for another document.
     const before = await this.discover().catch(() => undefined)
     const previous = new Set((before?.forms ?? []).map((form) => form.documentId))
@@ -110,11 +113,13 @@ class Agent {
     await this.call('computer_key', { keys: ['ctrl', 'l'] })
     await this.call('computer_type', { text: url })
     await this.call('computer_key', { keys: ['return'] })
-    const title = new URL(url).pathname
-    await until(`${this.desk} to load ${title}`, 30_000, async () => {
+    await until(`${this.desk} to load ${pathname}`, 30_000, async () => {
       const discovery = await this.discover()
       const fresh = discovery.forms.length > 0 && discovery.forms.every((form) => !previous.has(form.documentId))
-      return discovery.status !== 'unsupported' && discovery.tab && (fresh || path.startsWith('/done'))
+      // The title rules out a tab restored after a restart, which can load after `previous` was read.
+      return discovery.status !== 'unsupported' &&
+        discovery.tab?.title === title &&
+        (fresh || pathname.startsWith('/done'))
         ? true
         : undefined
     })

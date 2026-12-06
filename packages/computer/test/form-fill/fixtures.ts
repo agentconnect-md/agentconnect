@@ -22,11 +22,23 @@ window.report = (page, values) => {
 }
 </script>`
 
+/** Each page's title by path, which discovery reports for the active tab. */
+export const TITLES = {
+  '/vanilla.html': 'Create account',
+  '/react.html': 'React sign in',
+  '/vue.html': 'Vue profile',
+  '/framed.html': 'Partner portal',
+  '/login-frame.html': 'Sign in',
+  '/slow.html': 'Slow',
+  '/auto-submit.html': 'Confirm',
+  '/done.html': 'Done'
+} as const
+
 const page = (title: string, body: string) =>
   `<!doctype html><html><head><meta charset="utf-8"><title>${title}</title>${REPORT}</head><body>${body}</body></html>`
 
 const vanilla = page(
-  'Create account',
+  TITLES['/vanilla.html'],
   `<form id="signup" onsubmit="event.preventDefault(); report('vanilla', { submitted: true })">
   <label>Username <input name="username" autocomplete="username"></label>
   <label>Password <input type="password" name="password" autocomplete="current-password" maxlength="64"></label>
@@ -42,7 +54,7 @@ form.addEventListener('change', () => report('vanilla', state()))
 </script>`
 )
 
-const react = page('React sign in', `<div id="root"></div><script src="/react-app.js"></script>`)
+const react = page(TITLES['/react.html'], `<div id="root"></div><script src="/react-app.js"></script>`)
 
 const REACT_APP = `
 import { createElement as h, useEffect, useState } from 'react'
@@ -62,7 +74,7 @@ createRoot(document.getElementById('root')).render(h(App))
 `
 
 const vue = page(
-  'Vue profile',
+  TITLES['/vue.html'],
   `<div id="app"><form @submit.prevent="submitted">
   <label>First name <input name="first_name" autocomplete="given-name" v-model="first"></label>
   <label>Last name <input name="last_name" autocomplete="family-name" v-model="last"></label>
@@ -81,12 +93,12 @@ Vue.createApp({
 // The top page on one origin, its sign-in form in a frame from the other.
 const framed = (frameOrigin: string) =>
   page(
-    'Partner portal',
+    TITLES['/framed.html'],
     `<h1>Partner portal</h1><iframe src="${frameOrigin}/login-frame.html?desk=__DESK__" width="600" height="300"></iframe>`
   )
 
 const loginFrame = page(
-  'Sign in',
+  TITLES['/login-frame.html'],
   `<form id="login"><label>Email <input type="email" name="email" autocomplete="username"></label>
 <label>Password <input type="password" name="password" autocomplete="current-password"></label><button>Sign in</button></form>
 <script>
@@ -97,7 +109,7 @@ form.addEventListener('change', () => report('frame', { email: form.email.value,
 
 // A handler that blocks the page longer than the extension waits: the fill's outcome is unknown when it gives up.
 const slow = page(
-  'Slow',
+  TITLES['/slow.html'],
   `<form><label>Verification code <input name="code" autocomplete="one-time-code"></label></form>
 <script>
 document.querySelector('input').addEventListener('input', (event) => {
@@ -110,7 +122,7 @@ document.querySelector('input').addEventListener('input', (event) => {
 
 // A site that submits by itself once the code is complete.
 const autoSubmit = page(
-  'Confirm',
+  TITLES['/auto-submit.html'],
   `<form action="/done.html" method="get"><label>Code <input name="code" autocomplete="one-time-code"></label></form>
 <script>
 document.querySelector('input').addEventListener('input', (event) => { if (event.target.value.length === 6) event.target.form.submit() })
@@ -163,7 +175,7 @@ export async function startFixtures(host: string): Promise<Fixtures> {
         '/login-frame.html': loginFrame,
         '/slow.html': slow,
         '/auto-submit.html': autoSubmit,
-        '/done.html': page('Done', '<p>Done</p>')
+        '/done.html': page(TITLES['/done.html'], '<p>Done</p>')
       }
       const scripts: Record<string, string> = { '/react-app.js': reactApp, '/vue.js': vueJs }
       if (html[url.pathname])
