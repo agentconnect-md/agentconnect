@@ -449,7 +449,9 @@ export class WeComConnection implements PlatformConnection, WeComReplyPort, WeCo
           msgtype: 'text',
           text: { content: text }
         })
-        await this.deps.onWelcomeSent?.(userId, text)
+        await this.deps.onWelcomeSent?.(userId, text).catch((error: unknown) => {
+          this.deps.log.warn(`wecom: welcome sent but not recorded (${sendErrorLabel(error)})`)
+        })
       })
       .catch((error: unknown) => {
         this.welcomed.delete(userId)
