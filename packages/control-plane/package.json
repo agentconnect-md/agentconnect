@@ -169,7 +169,7 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
-    "@opentelemetry/sdk-trace": "^3.1.1",
+    "@opentelemetry/sdk-trace": "^3.1.2",
     "@testcontainers/postgresql": "^12.2.2",
     "@types/node": "^26.6.11",
     "@types/ws": "^8.18.2",
