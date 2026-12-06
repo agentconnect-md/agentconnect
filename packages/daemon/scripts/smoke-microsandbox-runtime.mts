@@ -21,7 +21,7 @@ import { assembleRuntimeLaunch } from '../src/launch/assemble.js'
 import { makeLogger } from '../src/log.js'
 import { localShimGitRunner } from '../src/execution/local-git.js'
 import { clusterProbeHostFactory } from '../src/acp/probe-host-factory.js'
-import { MICROSANDBOX_NODE } from '../src/microsandbox/exec.js'
+import { localSpec, MICROSANDBOX_NODE } from '../src/microsandbox/exec.js'
 import { installedMicrosandbox, installMicrosandbox } from '../src/microsandbox/install.js'
 import { probeImageModels, VM_PROBE_ENVIRONMENT_ID } from '../src/microsandbox/model-probe.js'
 import { prepareMicrosandboxLaunch } from '../src/microsandbox/launch.js'
@@ -421,8 +421,9 @@ try {
   assert.deepEqual(plane.rootsFor(SESSION_KEY), { runtimeRoot: DEFAULT_SHIM_RUNTIME_ROOT, missingHelpers: [] })
   step('hosted-vm-prepared-and-its-shim-bound-through-the-pipe', { ms: summary.hostedLaunchMs })
 
-  const secrets = (await sdk.Sandbox.list()).sandboxes.flatMap(
-    (sandbox) => (sandbox.config().network as { secrets?: { secrets: SecretEntry[] } }).secrets?.secrets ?? []
+  const specs = await Promise.all((await sdk.Sandbox.list()).sandboxes.map((sandbox) => localSpec(sandbox)))
+  const secrets = specs.flatMap(
+    (spec) => (spec as { network?: { secrets?: { secrets: SecretEntry[] } } }).network?.secrets?.secrets ?? []
   )
   const apiKey = secrets.find((secret) => secret.envVar === 'AC_CLAUDE_API_KEY')
   assert.ok(apiKey, 'the hosted VM has no protected API key')

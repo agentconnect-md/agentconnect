@@ -17,7 +17,7 @@ import {
   SHIM_SEED_ENV,
   SHIM_WORKSPACE_ROOT_ENV
 } from '../shim/protocol.js'
-import { openExecStream, MICROSANDBOX_NODE, type MicrosandboxExecStream } from './exec.js'
+import { localSpec, openExecStream, MICROSANDBOX_NODE, type MicrosandboxExecStream } from './exec.js'
 import { openGuestTcp } from './tcp.js'
 
 const TIMEOUT_MS = 15_000
@@ -126,7 +126,7 @@ async function stageShim(input: {
     if (!stdin) throw new Error('sandbox shim staging has no input')
     const config = z
       .object({ runtime: z.object({ user: z.string().nullable().optional() }) })
-      .parse(await sandbox.config())
+      .parse(await localSpec(sandbox))
     await stdin.write(
       Buffer.from(
         JSON.stringify({

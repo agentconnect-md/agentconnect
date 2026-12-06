@@ -102,7 +102,7 @@ function fakeSdk() {
 
   class FakeSandbox {
     readonly id = `vm-${created.length}`
-    status = 'running'
+    state = 'running'
     readonly processes: FakeExec[] = []
     readonly spec = {
       image: 'test-image',
@@ -112,7 +112,7 @@ function fakeSdk() {
       runtime: { workdir: '/image', user: 'agent' }
     }
     readonly stopWithTimeout = vi.fn(async () => {
-      this.status = 'stopped'
+      this.state = 'stopped'
       for (const process of this.processes) process.push({ kind: 'exited', code: 0 })
     })
     readonly destroy = vi.fn(async () => {
@@ -133,8 +133,11 @@ function fakeSdk() {
     get dockerVolume() {
       return this.volumeNames.find((name) => name.endsWith('-docker'))
     }
-    config() {
-      return this.spec
+    async status() {
+      return this.state
+    }
+    async config() {
+      return { kind: 'local' as const, name: this.name, unavailable: [], redacted: [], spec: this.spec }
     }
     readonly modify = vi.fn(async (options: ModifyOptions) => {
       for (const [name, spec] of Object.entries(options.secrets ?? {})) this.spec.secrets[name]!.value = spec.value!
@@ -146,15 +149,15 @@ function fakeSdk() {
         if (volume.attached) throw new Error('disk is still attached')
         volume.attached = true
       }
-      this.status = 'running'
+      this.state = 'running'
       return this
     }
-    async connectOrStart() {
-      return this.startDetached()
+    async ensureRunning() {
+      if (this.state !== 'running') await this.startDetached()
     }
     async ping() {}
     readonly execWith = vi.fn(async (_command: string, configure: (exec: any) => unknown) => {
-      const exec = { user: vi.fn(() => exec), args: vi.fn(() => exec), timeout: vi.fn(() => exec) }
+      const exec = { user: vi.fn(() => exec), args: vi.fn(() => exec), timeoutMilliseconds: vi.fn(() => exec) }
       configure(exec)
       expect(exec.user).toHaveBeenCalledWith('root')
       return { success: true, code: 0, stderr: (): string => '' }
@@ -253,6 +256,11 @@ function fakeSdk() {
         const sandbox = sandboxes.get(name)
         if (!sandbox) throw new SandboxNotFoundError()
         return sandbox
+      },
+      async startDetached(name: string) {
+        const sandbox = sandboxes.get(name)
+        if (!sandbox) throw new SandboxNotFoundError()
+        return sandbox.startDetached()
       },
       builder(name: string) {
         const volumeNames: string[] = []
@@ -583,7 +591,7 @@ describe('microsandbox process and VM ownership', () => {
       const restarted = new MicrosandboxManager(options)
       await (await occupy(restarted, env)).stop(0)
       expect(created).toHaveLength(1)
-      expect(created[0]!.status).toBe('running')
+      expect(created[0]!.state).toBe('running')
       await restarted.discard(env.id)
     }
   )
@@ -692,7 +700,7 @@ describe('microsandbox process and VM ownership', () => {
     vm.execWith.mockResolvedValueOnce({ success: false, code: 1, stderr: () => 'mount failed' })
     const resumed = new MicrosandboxManager(options)
     await expect(occupy(resumed, env)).rejects.toThrow('overlay setup failed')
-    expect(vm.status).toBe('stopped')
+    expect(vm.state).toBe('stopped')
     expect(volumes.size).toBe(2)
     await (await occupy(resumed, env)).stop(0)
     await resumed.discard(env.id)
@@ -719,7 +727,7 @@ describe('microsandbox process and VM ownership', () => {
       '--quiet'
     ])
     expect(created).toHaveLength(1)
-    expect(created[0]!.status).toBe('running')
+    expect(created[0]!.state).toBe('running')
     expect(created[0]!.stopWithTimeout).not.toHaveBeenCalled()
     await runtime.stop(0)
     await manager.discard(environment.id)
@@ -735,7 +743,7 @@ describe('microsandbox process and VM ownership', () => {
     expect(removeVolume).not.toHaveBeenCalled()
 
     const resumed = new MicrosandboxManager(options)
-    vi.spyOn(created[0]!, 'connectOrStart').mockRejectedValueOnce(
+    vi.spyOn(created[0]!, 'ensureRunning').mockRejectedValueOnce(
       new options.sdk.InvalidConfigError(`volume "${volume}" is already attached with an incompatible disk mode`)
     )
     const restored = await occupy(resumed, environment)
@@ -790,7 +798,7 @@ describe('microsandbox process and VM ownership', () => {
     await expect(manager.suspend(environment.id)).rejects.toThrow('1 active executions')
     await second.stop()
     await manager.suspendIdle(Date.now())
-    expect(created[0]!.status).toBe('stopped')
+    expect(created[0]!.state).toBe('stopped')
     expect(shims[0]!.stop).toHaveBeenCalledOnce()
     expect(manager.guestShim(environment.id)).toBeUndefined()
     expect(await manager.environmentIds()).toEqual([environment.id])
@@ -819,7 +827,7 @@ describe('microsandbox process and VM ownership', () => {
     })
     // Its idle judge is the facet's linger, not this machine's session ttl (§7).
     await manager.suspendIdle(Date.now())
-    expect(created[0]!.status).toBe('running')
+    expect(created[0]!.state).toBe('running')
     await manager.discard(hosted.id)
   })
 
@@ -915,11 +923,11 @@ describe('microsandbox process and VM ownership', () => {
     void execution.catch(() => {})
     await vi.waitFor(() => expect(processes[0]!.close).toHaveBeenCalledOnce())
     await expect(manager.suspendUnlessBusy(environment.id)).resolves.toBe(false)
-    expect(created[0]!.status).not.toBe('stopped')
+    expect(created[0]!.state).not.toBe('stopped')
     releaseClose()
     await expect(execution).rejects.toThrow('guest execution failed')
     await expect(manager.suspendUnlessBusy(environment.id)).resolves.toBe(true)
-    expect(created[0]!.status).toBe('stopped')
+    expect(created[0]!.state).toBe('stopped')
   })
 
   it('fences saved VMs at startup and refuses changed persistent configuration', async () => {
@@ -932,7 +940,7 @@ describe('microsandbox process and VM ownership', () => {
       runtimes: [{ id: 'test' }],
       mcpBridge: { command: '/image/node', args: [SANDBOX_MCP_BRIDGE_ENTRY] }
     })
-    expect(created[0]!.status).toBe('stopped')
+    expect(created[0]!.state).toBe('stopped')
     created[0]!.spec.image = 'changed-outside-daemon'
     await expect(occupy(resumed, environment)).rejects.toThrow('changed persisted configuration')
     await manager.discard(environment.id)
@@ -953,7 +961,7 @@ describe('microsandbox process and VM ownership', () => {
     await restarted.recover()
     await restarted.collectImages()
     expect(created).toHaveLength(1)
-    expect(created[0]!.status).toBe('stopped')
+    expect(created[0]!.state).toBe('stopped')
     await expect(readFile(pulls, 'utf8')).rejects.toThrow()
     expect(imageCache.remove).not.toHaveBeenCalled()
     await runtime.stop(0)
@@ -1067,7 +1075,7 @@ describe('microsandbox process and VM ownership', () => {
     const resumed = new MicrosandboxManager(upgraded)
     await resumed.refreshEnvironment(environment)
     expect(created).toHaveLength(1)
-    expect(created[0]!.status).toBe('stopped')
+    expect(created[0]!.state).toBe('stopped')
     await resumed.prepareEnvironment(environment)
     expect(created).toHaveLength(1)
     await resumed.stopAll()
@@ -1121,7 +1129,7 @@ describe('microsandbox process and VM ownership', () => {
     expect(stopped).not.toHaveBeenCalled()
     release()
     await Promise.all([preparation, stopping])
-    expect(created[0]!.status).toBe('stopped')
+    expect(created[0]!.state).toBe('stopped')
     await manager.discard(environment.id)
   })
 
@@ -1511,10 +1519,10 @@ describe('microsandbox process and VM ownership', () => {
 
     await expect(occupy(manager, environment)).rejects.toThrow('transport failed')
     await manager.suspend(environment.id)
-    expect(vm.status).toBe('stopped')
+    expect(vm.state).toBe('stopped')
     await (await occupy(manager, environment)).stop()
     expect(created).toHaveLength(1)
-    expect(vm.status).toBe('running')
+    expect(vm.state).toBe('running')
     expect(shims).toHaveLength(2)
     await manager.discard(environment.id)
   })
@@ -1523,11 +1531,11 @@ describe('microsandbox process and VM ownership', () => {
     const { manager, environment, created, shims } = await fixture()
     await occupy(manager, environment)
     await expect(manager.suspend(environment.id)).rejects.toThrow('has 1 active executions')
-    expect(created[0]!.status).not.toBe('stopped')
+    expect(created[0]!.state).not.toBe('stopped')
     await manager.suspend(environment.id, { drain: true })
     // A runtime runs through the shim, so stopping the shim ends it.
     expect(shims[0]!.stop).toHaveBeenCalledOnce()
-    expect(created[0]!.status).toBe('stopped')
+    expect(created[0]!.state).toBe('stopped')
     await manager.discard(environment.id)
   })
 
@@ -1535,7 +1543,7 @@ describe('microsandbox process and VM ownership', () => {
     const { manager, environment, created, shims } = await fixture()
     await occupy(manager, environment)
     manager.stopFailedEnvironment(environment.id)
-    await vi.waitFor(() => expect(created[0]!.status).toBe('stopped'))
+    await vi.waitFor(() => expect(created[0]!.state).toBe('stopped'))
     expect(shims[0]!.stop).toHaveBeenCalledOnce()
     await (await occupy(manager, environment)).stop()
     expect(created).toHaveLength(1)
@@ -1593,7 +1601,7 @@ describe('microsandbox process and VM ownership', () => {
     })
     vm.stopWithTimeout.mockImplementationOnce(async () => {
       await stopGate
-      vm.status = 'stopped'
+      vm.state = 'stopped'
     })
     const failed = expect(running).rejects.toThrow('transport disconnected')
     processes[0]!.push(new Error('transport disconnected'))
@@ -1608,9 +1616,9 @@ describe('microsandbox process and VM ownership', () => {
     expect(processes).toHaveLength(2)
     releaseStop()
     await manager.suspend(environment.id)
-    expect(vm.status).toBe('stopped')
+    expect(vm.state).toBe('stopped')
     const recovered = await occupy(manager, environment)
-    expect(vm.status).toBe('running')
+    expect(vm.state).toBe('running')
     expect(created).toHaveLength(1)
     await recovered.stop()
     await manager.discard(environment.id)

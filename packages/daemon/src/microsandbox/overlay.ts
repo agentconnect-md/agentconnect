@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import type { Sandbox } from 'microsandbox'
 import { z } from 'zod'
 import type { SandboxMount } from '../config/config-schema.js'
+import { localSpec } from './exec.js'
 
 export const OVERLAY_BASE_ROOT = '/opt/agentconnect-overlay-base'
 export const OVERLAY_STATE_ROOT = '/var/lib/agentconnect-overlay'
@@ -70,13 +71,13 @@ for mount in config['mounts']:
 export async function prepareOverlayMounts(sandbox: Sandbox, mounts: readonly SandboxMount[]): Promise<void> {
   const overlays = overlayMounts(mounts)
   if (!overlays.length) return
-  const { runtime } = ConfigSchema.parse(await sandbox.config())
+  const { runtime } = ConfigSchema.parse(await localSpec(sandbox))
   const config = { mounts: overlays, user: runtime.user ?? 'root', base: OVERLAY_BASE_ROOT, state: OVERLAY_STATE_ROOT }
   const result = await sandbox.execWith('/usr/bin/python3', (exec) =>
     exec
       .user('root')
       .args(['-I', '-c', MOUNT_SCRIPT, JSON.stringify(config)])
-      .timeout(30_000)
+      .timeoutMilliseconds(30_000)
   )
   if (!result.success) throw new Error(`microsandbox overlay setup failed: ${result.stderr().trim()}`)
 }
