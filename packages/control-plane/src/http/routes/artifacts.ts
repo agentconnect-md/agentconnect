@@ -13,7 +13,9 @@ import {
   type ArtifactViewer
 } from '../../authorization/artifact-policy.js'
 import { canView, canViewSession } from '../../authorization/policy.js'
-import { AgentId, SessionId } from '../../domain/ids.js'
+import { AgentId, DaemonId, SessionId } from '../../domain/ids.js'
+import { NoConnection } from '../../orchestrator/outbound.js'
+import { NOTES_SOURCE_READS_FEATURE } from '@agentconnect.md/protocol'
 import { artifactEditAction, editReopensSession } from '../../artifacts/edit.js'
 import { artifactKind } from '../../artifacts/kind.js'
 import { ArtifactRefusal } from '../../artifacts/service.js'
@@ -34,6 +36,8 @@ import {
   ArtifactListQuery,
   NotesListQuery,
   NotesPageDto,
+  NotesSourcePageDto,
+  NotesSourceQuery,
   OrgArtifactPageDto,
   OrgArtifactShareListQuery,
   OrgArtifactSharePageDto,
@@ -61,6 +65,14 @@ import { Tag } from '../plugins/openapi.js'
 const notFound = { error: 'Not Found', statusCode: 404, message: 'artifact not found' }
 const shareNotFound = { error: 'Not Found', statusCode: 404, message: 'share not found' }
 const revisionNotFound = { error: 'Not Found', statusCode: 404, message: 'revision not found' }
+// The source conversation cannot be read now; `details.reason` says why (notes.md §7.3).
+const sourceUnavailable = (reason: string) => ({
+  error: 'Service Unavailable',
+  statusCode: 503,
+  code: 'NOTES_SOURCE_UNAVAILABLE',
+  message: 'the source conversation is unavailable',
+  details: { reason }
+})
 const invalidCursor = { error: 'Bad Request', statusCode: 400, message: 'invalid cursor' }
 // A type filter applies after the audience query, so a filtered list reads rows in batches, at most this many per request.
 const LIST_SCAN_BATCH = 100
@@ -283,6 +295,7 @@ export function artifactRoutes(deps: HttpDeps) {
       return {
         ...summary,
         edit: await editOf(req, artifact, viewer, latest, newLookups()),
+        notes: artifact.notesSource != null,
         revisions: revisions.map(revisionSummary)
       }
     }
@@ -409,6 +422,51 @@ export function artifactRoutes(deps: HttpDeps) {
         })
         const last = page.at(-1)
         return { notes, nextCursor: rows.length > limit && last ? encodeArtifactCursor(last) : null }
+      }
+    )
+
+    r.get(
+      '/notes/:artifactId/source/messages',
+      {
+        schema: {
+          tags: [Tag.Artifacts],
+          summary: 'Read a page of the notes’ source conversation',
+          description:
+            'Organization owners only: one page of the archived conversation the notes were written from, newest first, read live through the daemon holding the bot’s connection and stored nowhere. Each message has its sender, whether the sender is a member, an outside contact or a bot, and its kind; only a text message carries text. `gap` is a span the archive reports it did not keep. Pass `nextCursor` back as `cursor` for older messages. Anyone else, and an artifact that is not notes, gets 404. 503 with `code: NOTES_SOURCE_UNAVAILABLE` when the conversation cannot be read now; `details.reason` says why.',
+          operationId: 'listNotesSourceMessages',
+          params: ArtifactParams,
+          querystring: NotesSourceQuery,
+          response: { 200: NotesSourcePageDto, 404: ErrorDto, 409: ErrorDto, 503: ErrorDto }
+        }
+      },
+      async (req, reply) => {
+        if (!deps.artifacts) return reply.code(409).send(notEnabled)
+        if (ctxOf(req).role !== 'owner') return reply.code(404).send(notFound)
+        const found = await visible(req, req.params.artifactId)
+        const source = found?.artifact.notesSource
+        if (!source) return reply.code(404).send(notFound)
+        const agent = await deps.repos.agent.get(orgOf(req), AgentId(source.agentId))
+        const daemonId = agent ? await deps.placementResolver.servingDaemon(agent) : null
+        if (!daemonId) return reply.code(503).send(sourceUnavailable('unplaced'))
+        const daemon = await deps.registry.getAvailable(orgOf(req), DaemonId(daemonId))
+        if (!daemon) return reply.code(503).send(sourceUnavailable('daemon_offline'))
+        // An older daemon drops an unknown request, so the frame goes only to one that says it serves it.
+        if (!daemon.capabilities.features.includes(NOTES_SOURCE_READS_FEATURE))
+          return reply.code(503).send(sourceUnavailable('daemon_outdated'))
+        let page
+        try {
+          page = await deps.control.notesSourceMessages(daemonId, orgOf(req), {
+            integrationId: source.integrationId,
+            conversationId: source.conversationId,
+            limit: req.query.limit,
+            ...(req.query.cursor ? { cursor: req.query.cursor } : {})
+          })
+        } catch (err) {
+          if (err instanceof NoConnection) return reply.code(503).send(sourceUnavailable('daemon_offline'))
+          throw err
+        }
+        if ('refused' in page) return reply.code(503).send(sourceUnavailable(page.refused))
+        return page
       }
     )
 

@@ -667,3 +667,37 @@ describe('a fire aimed at an archived conversation', () => {
     await w.store.close()
   })
 })
+
+describe('the gap on an archived page', () => {
+  it('carries the span the last status reported it did not keep', async () => {
+    const gap = { from: '2026-11-20T00:00:00.000Z', to: '2026-11-22T00:00:00.000Z' }
+    const fetchImpl = vi.fn(async (input: string | URL | Request) => {
+      const url = new URL(String(input))
+      const body =
+        url.pathname === '/v1/status'
+          ? { state: 'pulling', lastPulledAt: null, gap, egressAddresses: [] }
+          : { messages: [] }
+      return new Response(JSON.stringify(body), { status: 200 })
+    })
+    const conn = new WeComConnection(
+      {
+        botId: 'aibot-example',
+        secret: 'secret-placeholder',
+        integrations: [{ agentId: 'agent', integrationId: INT }],
+        archive: { serverUrl: 'https://archive.example.test', token: 'archive-token-placeholder' }
+      },
+      {
+        onMessage: () => undefined,
+        log: quietLog,
+        createSocket: new FakeWeComServer().createSocket,
+        archiveClient: { policy: () => ({ allowPrivate: true, allowedHosts: new Set() }), fetchImpl }
+      }
+    )
+    try {
+      await conn.checkArchive()
+      expect(await conn.getChannelHistory!('archive:conversation-key')).toEqual({ messages: [], hasMore: false, gap })
+    } finally {
+      await conn.stop()
+    }
+  })
+})

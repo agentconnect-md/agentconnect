@@ -180,8 +180,9 @@ A daemon is a **self-contained message-processing + agent-execution unit**:
 - The daemon initiates a WebSocket connection to the Control Plane.
 - **Allowed payloads**: registration, heartbeats and health, orchestration
   commands, status and metrics reports, and correlated requests that proxy
-  bounded daemon-local session, tool-body, memory, or workspace data to an
-  authorized Web UI caller without persistence.
+  bounded daemon-local session, tool-body, memory, or workspace data, or a page of
+  a notes artifact's source conversation, to an authorized caller without
+  persistence.
 - **Excluded payloads**: live ACP update streams and platform ingress or reply
   traffic. Those messaging paths stay on the daemon or relay data plane.
 

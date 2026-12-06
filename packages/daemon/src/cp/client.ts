@@ -236,6 +236,7 @@ import type { ExecutorControlDeps } from './control/executor.js'
 import type { MemoryControlDeps } from './control/memory.js'
 import { CONTROL_HANDLERS, type ControlDeps } from './control/registry.js'
 import type { SessionControlDeps } from './control/session.js'
+import type { NotesSourceControlDeps } from './control/notes-source.js'
 import type { SkillsControlDeps } from './control/skills.js'
 import type { TaskControlDeps } from './control/task.js'
 import type { AssistantControlDeps } from './control/assistant.js'
@@ -327,6 +328,7 @@ export interface CpClientDeps
     ExecutorControlDeps,
     MemoryControlDeps,
     SessionControlDeps,
+    NotesSourceControlDeps,
     SkillsControlDeps,
     TaskControlDeps,
     AssistantControlDeps,
@@ -519,6 +521,7 @@ export class CpClient {
       childSessionStatusProbe: deps.childSessionStatusProbe && ((probe) => deps.childSessionStatusProbe!(probe)),
       pullRequestFeedback: deps.pullRequestFeedback && ((req) => deps.pullRequestFeedback!(req)),
       sharedImageResolve: deps.sharedImageResolve && ((req, orgId) => deps.sharedImageResolve!(req, orgId)),
+      connectionForIntegration: deps.connectionForIntegration,
       workspaceRead: deps.workspaceRead,
       workspaceGit: deps.workspaceGit,
       // Every transfer URL is signed by the control plane, over this socket.

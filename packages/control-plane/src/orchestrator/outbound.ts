@@ -74,6 +74,8 @@ import {
   SessionListReq,
   SessionListPage,
   SessionHistoryReq,
+  NotesSourceMessagesReq,
+  NotesSourceMessagesPage,
   SharedImageResolveOk,
   SharedImageResolveReq,
   SessionHistoryPage,
@@ -714,6 +716,22 @@ export class ControlSender {
   async sessionHistory(daemonId: string, orgId: string, req: SessionHistoryReq): Promise<SessionHistoryPage> {
     const c = this.ready(daemonId) ?? (await this.untilReady(daemonId))
     return c.conn.request<SessionHistoryPage>('session/history', req, { epoch: c.sessionEpoch }, undefined, orgId)
+  }
+
+  /** Read one page of a notes artifact's source conversation through the daemon holding its bot (notes.md §7.3); stored nowhere. */
+  async notesSourceMessages(
+    daemonId: string,
+    orgId: string,
+    req: NotesSourceMessagesReq
+  ): Promise<NotesSourceMessagesPage> {
+    const c = this.ready(daemonId) ?? (await this.untilReady(daemonId))
+    return c.conn.request<NotesSourceMessagesPage>(
+      'notes/source/messages',
+      req,
+      { epoch: c.sessionEpoch },
+      undefined,
+      orgId
+    )
   }
 
   /** Pull one page of a thread's record through a session that received its root (REQ → `session/thread/page`); org explicit as for history. */

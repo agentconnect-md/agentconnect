@@ -164,6 +164,7 @@ function conversationRef(row: z.infer<typeof ConversationsBody>['conversations']
 function historyMessage(row: z.infer<typeof MessagesBody>['messages'][number]): PlatformChannelHistoryMessage {
   const text = row.kind === 'text' ? (row.text ?? '') : ''
   return {
+    id: row.id,
     sender: row.sender.id,
     ts: String(Date.parse(row.sentAt)),
     text: text.length > TEXT_MAX_CHARS ? `${text.slice(0, TEXT_MAX_CHARS)}…` : text,

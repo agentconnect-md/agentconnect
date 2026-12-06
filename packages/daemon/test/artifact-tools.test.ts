@@ -11,6 +11,7 @@ import {
   deleteArtifact,
   fetchArtifact,
   listArtifacts,
+  NOTES_IMAGE_REFUSAL,
   publishArtifact,
   PUBLISH_ARTIFACT_TOOL,
   shareArtifact,
@@ -197,6 +198,21 @@ describe('publishArtifact', () => {
       unknown
     >
     expect(quiet).toMatchObject({ shareLinks: [], shareLinksNotice: expect.stringMatching(/No share link is live/) })
+  })
+
+  it('refuses a notes run a document that holds an image, before asking the control plane', async () => {
+    const withImage = harness('# Notes\n\n![x](https://outside.example.test/p.png?q=secret)\n')
+    await expect(
+      publishArtifact(ctx('notes:run-1'), { path: 'notes.md', title: 'Notes' }, withImage.deps)
+    ).rejects.toThrow(NOTES_IMAGE_REFUSAL)
+    expect(withImage.begins).toEqual([])
+    const plain = harness('# Notes\n\nNothing to add.\n')
+    await publishArtifact(ctx('notes:run-1'), { path: 'notes.md', title: 'Notes' }, plain.deps)
+    expect(plain.begins).toHaveLength(1)
+    // Any other session publishes a document with an image as before.
+    const ordinary = harness('# Report\n\n![x](https://outside.example.test/p.png)\n')
+    await publishArtifact(ctx(), { path: 'report.md', title: 'Report' }, ordinary.deps)
+    expect(ordinary.begins).toHaveLength(1)
   })
 
   it('needs a title to create, and keeps the title on a revision', async () => {

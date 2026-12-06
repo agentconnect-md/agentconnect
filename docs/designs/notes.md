@@ -1,7 +1,8 @@
 # Notes
 
-**Status:** Step 1 of the rollout (§10, Control Plane and protocol) is implemented; steps 2
-and 3 are proposed, and the chat of §8 is deferred. Product decisions recorded 2026-12-06 (§3).
+**Status:** Steps 1 (Control Plane and protocol) and 2 (the daemon's watch and run, and the
+console's read of the source conversation) of the rollout (§10) are implemented; step 3 is
+proposed, and the chat of §8 is deferred. Product decisions recorded 2026-12-06 (§3).
 
 **Builds on:** [wecom-conversation-archive.md](wecom-conversation-archive.md) (the archive
 server, its read rule and the names of §5.1), [artifacts.md](artifacts.md) (what notes are
@@ -78,42 +79,54 @@ A due conversation gets one run. Further rules:
   that was last active before then gets no notes until someone writes in it again.
 - **One run at a time per agent,** the conversation that has been quiet longest first. A
   burst of due conversations is worked through in order; none is skipped.
-- **A run that fails is tried again at the next look,** up to three times for the same
-  activity; after that the conversation waits for its next message.
-- **Nothing is watched while Notes are off** for the agent, while the archive server cannot
-  be reached, or on a deployment without artifacts.
+- **A run that fails is tried again at a later look,** up to three times for the same
+  activity; after that the conversation waits for its next message. Notes the Control Plane
+  refuses as not one Markdown file are not tried again.
+- **Nothing is watched while Notes are off** for the agent, while the daemon is draining or
+  does not hold the bot's connection or duty, or on a deployment without artifacts. Turning
+  Notes off forgets the watch, so turning them on again starts afresh.
 
-What the daemon keeps per agent, bot and conversation is small: the week, the artifact's
-id, and the activity time the notes cover. It keeps no message.
+What the daemon keeps per agent, bot and conversation is small: the last activity seen, the
+activity time the notes cover, the week and its artifact's id, and the failed attempts. That
+record keeps no message; the run's session does (§9). A conversation is listed through the platform-neutral read ports (archived
+conversations with their last activity, reaching an hour behind the last look for the
+archive's pull delay), and the week is the UTC Monday of its last activity.
 
-### 4.2 Who it reads as
+### 4.2 Who reads
 
 The archive's read rule lets an agent read archived conversations only for an organization
 owner, and a turn no person is behind reads none
-([wecom-conversation-archive.md](wecom-conversation-archive.md) §4). A notes run has no
-person behind it, so it needs a rule of its own:
+([wecom-conversation-archive.md](wecom-conversation-archive.md) §4). A notes run does not
+change that: **the agent reads nothing in a notes run. The daemon does.** Through the bot's own
+connection, as it reads names, it reads the conversation's messages after what the notes
+cover, up to the activity the run is for: at most 400 messages and 200,000 characters, the
+oldest dropped first and said so. It starts the run with a prompt holding what to do, the
+conversation's name and kind, the week, any span the archive reports it did not keep, and the
+messages as quoted data, one JSON line each (time, sender's name where known, member, outside
+contact or bot, and the text or the kind of a message that is not text) between markers
+carrying a random nonce. Its authority is the archive connection an owner made, and its result
+goes only to the people who could have asked (§5).
 
-- **A notes run may read one conversation: the one it is writing notes for.** Not the
-  listing, not any other conversation, and not that conversation through any other turn.
-- **The permission is the daemon's, not the agent's.** It rides on the message the daemon
-  itself builds to start the run. No tool argument, prompt or setting an agent can write
-  grants it, and a turn started any other way never has it.
-- **Its authority is the archive connection.** An owner connected the archive and confirmed
-  that the agent may read every archived conversation. Notes are that reading done ahead of
-  time, and its result goes only to the people who could have asked (§5).
+Each run is one fresh, headless session on a `notes:` coordinate that no conversation has: it
+posts nothing anywhere and is no schedule's run. Its first report already carries its source
+(§4.5). Its covered time advances only when the run ends without error.
 
 ### 4.3 What it may do
 
-The run reads text written by anyone in the conversation, people outside the organization
-included, and no person watches it happen. So its tools are a closed set:
+The prompt holds text written by anyone in the conversation, people outside the organization
+included, and no person watches the run. So its AgentConnect tools are `fetchArtifact` and
+`publishArtifact`, and only for its own notes (§5). Every other tool is refused both when the
+session's tool list is built and when a call arrives, as is every question the runtime would
+ask a person. It attaches no connector and its turn feeds no memory capture.
 
-- read the messages of its one conversation;
-- publish its one artifact (§5).
-
-It cannot send a message, start or change a schedule, write knowledge or memory, read any
-other place, or call a connector. A run that tries is refused the same way any tool outside
-a turn's set is. What it publishes is visible to owners only, so text that steers the run
-can at worst spoil that conversation's notes.
+The runtime's own tools are narrowed with what a session can be given at its start. A Claude
+runtime runs in `acceptEdits` without its shell, network fetch and search, notebook and
+sub-agent tools: it reads and writes files, nothing else. A Codex runtime runs in
+`workspace-write` with every escalation refused; its shell remains, inside Codex's sandbox, which
+bounds what it may write and its network but not what it may read. Any
+other runtime runs in its read-only mode where it offers one, and then cannot write its notes.
+The Claude runtime's built-in tools are held back by a deny-list, so a built-in a later runtime
+version adds is held back only by the refused ask.
 
 ### 4.4 What it writes
 
@@ -124,9 +137,12 @@ A Markdown document with three parts:
 - **The agent's notes:** what it could not read, such as a span the archive did not keep or
   a file it saw only the name of.
 
-It is written in the language of the conversation. The run is given the week's messages and
-the current document, and publishes the whole document again; the artifact keeps every
-earlier revision. A run that finds nothing worth changing publishes nothing.
+It is written in the language of the conversation, as exactly one `.md` file; the Control
+Plane refuses anything else. The run fetches the current document when the week has one,
+writes the whole document again and publishes it; the artifact keeps every earlier revision.
+A run that finds nothing worth changing publishes nothing. Its title is the conversation's
+name, which the daemon asks the connection for: a group's own name, else its people by name
+with bots left out; with nothing readable, the kind and the key's last four characters.
 
 ### 4.5 The session it leaves
 
@@ -203,9 +219,12 @@ Two parts side by side:
   text; a message that is not text shows its kind. A span the server reports it did not
   keep is marked where it falls.
 
-The Control Plane proxies the two reads, a page of one conversation's messages and that
-conversation's people, to the daemon holding the bot's connection, as it proxies a session's
-transcript. It checks that the viewer is an owner, and it stores nothing.
+The Control Plane proxies one read, a page of the conversation the artifact records with each
+sender's name, to the daemon holding the bot's connection, as it proxies a session's
+transcript. It checks that the caller is an owner, and it stores nothing. Any credential that
+resolves to an owner may call it: the console, an owner's personal API key or OAuth token, and
+an agent's delegated call made for an owner. A daemon without the
+read, or one that cannot reach the archive, leaves the conversation marked unavailable.
 
 ## 8. Chat
 
@@ -220,12 +239,24 @@ its own before it is built.
 
 ## 9. Risks
 
-- **A turn with no person reads an archive.** Bounded by §4.2: one conversation, by a
-  permission only the daemon can attach, with a closed tool set (§4.3) and an owners-only
-  result (§5).
-- **Text from outside the organization reaches a model unattended.** Same bounds. The worst
-  outcome is wrong notes for that conversation, which owners read as an agent's summary and
-  can check against the source beside it.
+- **A turn with no person handles an archive.** Bounded by §4.2 and §4.3: the daemon reads one
+  conversation, the agent reads none, the run has two tools and an owners-only result (§5).
+- **Text from outside the organization reaches a model unattended.** Same bounds, except the
+  runtime's built-in tools: a Codex runtime keeps a sandboxed shell, and a runtime this
+  daemon does not know runs in its own mode, so that text can steer what such a run does; a
+  Codex run may read beyond its workspace, since its sandbox bounds writes and network only. The worst outcome through AgentConnect is wrong notes for that conversation,
+  which owners read as an agent's summary and can check against the source beside it.
+- **Notes hold no image.** The daemon refuses to publish a notes document that holds one,
+  checking the very bytes it publishes, and the console's artifact page shows notes with no
+  remote image. So opening notes, there or through a share link or the mobile viewer, makes
+  no request to an address the notes name. A link in notes still opens what it names when
+  someone clicks it.
+- **A run's session keeps archive text.** Its prompt, up to 400 messages and 200,000
+  characters, is a transcript row in the daemon's store and in the runtime's session files.
+  It falls under the daemon's session retention like any session: the workspace and runtime
+  home go after the workspace window, the row and transcript after the session window. One
+  session per run accumulates in the daemon's store, the Control Plane's session rows and
+  owners' session lists, with no bound of its own beyond that retention.
 - **Cost.** Every active conversation costs a run each time it goes quiet. The interval
   (§6), one run at a time per agent (§4.1) and no backfill bound it; the agent's model
   decides the rest.
@@ -238,8 +269,9 @@ its own before it is built.
 1. **Control Plane and protocol.** The agent's Notes setting and its projection to the
    daemon; the notes publisher kind, the recorded source and the update rule on artifacts;
    the audience of a notes run's session; listing notes.
-2. **Daemon.** The watch, the per-conversation record, the run with its one-conversation
-   read and closed tool set, and the two reads the console asks for.
+2. **Daemon.** The watch, the per-conversation record, the run the daemon feeds one
+   conversation's new messages with its closed tool set, and the read of the source
+   conversation the console asks for.
 3. **Console.** The Notes entry, the list, the notes page with the source conversation, and
    the setting on the agent's page.
 

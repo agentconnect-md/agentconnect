@@ -5,6 +5,13 @@ import { SessionMetadataOutbox, type SessionMetadataHost } from '../src/store/se
 import { LocalStore, sessionKey } from '../src/store/local-store.js'
 import { SqliteAsyncDatabase } from '../src/store/sqlite-async-database.js'
 
+const NOTES = {
+  integrationId: '00000000-0000-4000-8000-0000000000b1',
+  conversationId: 'archive:chat-example-group',
+  kind: 'group' as const,
+  week: '2026-11-30'
+}
+
 const AGENT = 'a0a0a0a0-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
 const DAEMON = 'd1'
 
@@ -53,6 +60,7 @@ async function world() {
   const classify = async () => {
     await store.setSessionClassification(dm.key, { conversationKind: 'dm', directDestination: true })
     await store.setSessionClassification(channel.key, { conversationKind: 'channel', controlPlaneSchedule: true })
+    await store.setSessionClassification(dm.key, { notesSource: NOTES })
   }
   const start = async () => {
     for (const s of [dm, channel]) {
@@ -74,6 +82,21 @@ async function world() {
 }
 
 describe('session metadata names its classification by the logical session', () => {
+  it("a notes run's first report carries its source, sent live and replayed from the outbox alike", async () => {
+    const w = await world()
+    await w.classify()
+    const live: EventSession[] = []
+    Object.assign(w.cp, { supportsServerFeature: () => false, emitEventSession: (e: EventSession) => live.push(e) })
+    await w.start()
+    expect(live.find((e) => e.sessionId === w.dm.outward)).toMatchObject({ phase: 'start', notesSource: NOTES })
+    // The durable row a restart or reconnect replays is the same snapshot.
+    Object.assign(w.cp, { supportsServerFeature: () => true })
+    const seen = await w.events()
+    expect(seen.get(w.dm.outward)).toMatchObject({ phase: 'start', notesSource: NOTES })
+    w.outbox.dispose()
+    await w.store.close()
+  })
+
   it('publishes each session runtime, model, and run settings independently', async () => {
     const w = await world()
     const dmTarget = { runtime: 'runtime-a', model: 'model-a', effort: '', permissionMode: 'auto', fastMode: false }
@@ -120,6 +143,9 @@ describe('session metadata names its classification by the logical session', () 
     // A run of a schedule the Control Plane owns says so on every re-emit (session-visibility.md §4.6).
     expect(seen.get(w.channel.outward)?.controlPlaneSchedule).toBe(true)
     expect(seen.get(w.dm.outward)?.controlPlaneSchedule).toBeUndefined()
+    // A notes run's source rides its first report and every later one (notes.md §4.5).
+    expect(seen.get(w.dm.outward)?.notesSource).toEqual(NOTES)
+    expect(seen.get(w.channel.outward)?.notesSource).toBeUndefined()
     w.outbox.dispose()
     await w.store.close()
   })

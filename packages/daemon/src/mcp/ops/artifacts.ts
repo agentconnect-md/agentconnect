@@ -50,6 +50,7 @@ import {
 import type { ArtifactFilePut } from '../../artifacts/outputs-dir.js'
 import { PutObjectError } from '../../source-cache/put-object.js'
 import { parseArgs, requiredString } from './args.js'
+import { isNotesCoordinate } from '../../notes/coordinate.js'
 import type { SessionContext, ToolHandler } from './context.js'
 
 /** The live turn a call publishes from, as the CP knows it. */
@@ -495,6 +496,8 @@ const REFUSALS: Record<string, Refusal> = {
     'this one was refused and nothing was published. Check listArtifacts for the latest revision: if your change ' +
     'is not in it, fetch that revision, reapply your change and publish again with its number as `baseRevision`.',
   'title-required': (name) => `${name}: a new artifact needs a \`title\`.`,
+  'notes-format': (name) =>
+    `${name}: notes are exactly one Markdown file; nothing was published. Publish a single \`.md\` file, not a directory.`,
   incomplete: (name, err) => {
     const paths = Array.isArray(err.details?.paths) ? (err.details.paths as unknown[]).map(String) : []
     return (
@@ -645,6 +648,10 @@ function firstCard(cards: Set<string>, key: string): boolean {
   return true
 }
 
+/** What a notes run is told when its document holds an image. */
+export const NOTES_IMAGE_REFUSAL =
+  'publishArtifact: notes may contain no image. Remove every image and publish the file again; nothing was published.'
+
 export const publishArtifact: ToolHandler<ArtifactToolDeps> = async (ctx, args, deps) => {
   const a = parseArgs(PUBLISH_ARTIFACT_ARGS, args)
   const port = portFor(ctx, deps, 'publishArtifact')
@@ -689,6 +696,18 @@ export const publishArtifact: ToolHandler<ArtifactToolDeps> = async (ctx, args, 
     throw new Error(
       `publishArtifact: "${label}" could not be read (${err instanceof Error ? err.message : String(err)}).`
     )
+  }
+
+  // A notes document carries no image: every viewer would fetch it from the address it names (notes.md §9).
+  if (isNotesCoordinate(ctx.thread)) {
+    for (const file of built.files) {
+      const read = await source.tree.read(file.rel, port.maxFileBytes())
+      const bytes = read && 'bytes' in read ? read.bytes : undefined
+      // The bytes checked are the bytes published: a file that changed since it was hashed is read again by the agent's next call.
+      if (!bytes || createHash('sha256').update(bytes).digest('hex') !== file.sha256)
+        throw new Error(`publishArtifact: "${file.path}" changed while it was being read; publish it again.`)
+      if (bytes.includes('![')) throw new Error(NOTES_IMAGE_REFUSAL)
+    }
   }
 
   const creating = a.artifactId === undefined

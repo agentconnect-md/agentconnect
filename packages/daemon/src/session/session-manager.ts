@@ -1,3 +1,4 @@
+import { CLAUDE_NOTES_DISALLOWED_TOOLS, isNotesCoordinate } from '../notes/scope.js'
 import { sessionInitiator } from '../codehost/initiator.js'
 import { agentWithRuntime } from '../decisions/model-selection.js'
 import { isAppendCoordinate, isCoordinatorCoordinate } from './append-coordinate.js'
@@ -896,9 +897,11 @@ export class SessionManager {
       // A check (assistant-mode.md §5.12) runs in plan mode, whose exits need an approver nobody is; research (§5.15) has nobody to ask either; a coordinator (auto-session-mode.md §5.4) has no native tool that writes.
       ...(coordinator
         ? { extraDisallowedTools: CLAUDE_COORDINATOR_DISALLOWED_TOOLS }
-        : isCheckCoordinate(thread) || isResearchCoordinate(thread)
-          ? { extraDisallowedTools: CLAUDE_HEADLESS_DISALLOWED_TOOLS }
-          : {}),
+        : isNotesCoordinate(thread)
+          ? { extraDisallowedTools: CLAUDE_NOTES_DISALLOWED_TOOLS }
+          : isCheckCoordinate(thread) || isResearchCoordinate(thread)
+            ? { extraDisallowedTools: CLAUDE_HEADLESS_DISALLOWED_TOOLS }
+            : {}),
       // The sticky per-session effort override rides session `_meta` on new/load so the
       // `ultracode` sentinel (rejected by the `thought_level` select) takes effect. Chat
       // authority is resolved immediately before each request, then the await is fenced:

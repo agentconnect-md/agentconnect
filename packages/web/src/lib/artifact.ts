@@ -56,6 +56,8 @@ export interface ArtifactDto {
   updatedAt: string
   permissions: ArtifactPermissions
   edit: ArtifactEdit
+  /** The notes of an archived conversation (notes.md), shown with no remote image. */
+  notes: boolean
   revisions: ArtifactRevisionSummary[]
 }
 
@@ -66,7 +68,7 @@ export interface ArtifactForkDto extends ArtifactDto {
 }
 
 /** One row of `GET /sessions/:sessionId/artifacts`: the artifact with its latest ready revision. */
-export interface SessionArtifactDto extends Omit<ArtifactDto, 'revisions'> {
+export interface SessionArtifactDto extends Omit<ArtifactDto, 'revisions' | 'notes'> {
   latest: ArtifactRevisionSummary
 }
 

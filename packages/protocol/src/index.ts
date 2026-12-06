@@ -33,6 +33,7 @@ export {
   EMAIL_INGRESS_WINDOW_MS,
   EMAIL_MEMBERS_V1_FEATURE,
   SCHEDULE_AUDIENCE_V1_FEATURE,
+  NOTES_V1_FEATURE,
   EMAIL_V1_FEATURE,
   MATTERMOST_WEBSOCKET_REPLIES_V1_FEATURE,
   GITCRED_GITHUB_V2_FEATURE,
@@ -202,6 +203,7 @@ export * from './frames/artifact.js'
 export * from './frames/task.js'
 export * from './frames/assistant-activity.js'
 export * from './frames/automerge.js'
+export * from './frames/notes-source.js'
 export * from './frames/sandbox-keepalive.js'
 export * from './frames/memory.js'
 export { memoryChannelKey, memoryPersonKey } from './memory-layer-key.js'
