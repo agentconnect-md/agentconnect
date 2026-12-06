@@ -36,7 +36,7 @@ const SHA = '0123456789abcdef0123456789abcdef01234567'
 
 interface TarFixtureEntry {
   path: string
-  type?: '0' | '2' | '5' | 'V' | 'x'
+  type?: '0' | '2' | '5' | 'V' | 'x' | 'g' | 'L'
   body?: string | Buffer
   linkpath?: string
 }
@@ -469,6 +469,28 @@ describe('Git skill source policy boundary', () => {
         ]),
         limits: { maxEntries: 1 },
         error: /too many entries/i
+      },
+      {
+        archive: tarGzip([
+          { path: '././@LongLink', type: 'L', body: `skills-${SHA}/SKILL.md\0` },
+          { path: 'short', body: 'safe' }
+        ]),
+        limits: { maxEntries: 1 },
+        error: /too many entries/i
+      },
+      {
+        archive: tarGzip([
+          { path: `skills-${SHA}/SKILL.md`, body: 'safe' },
+          { path: 'pax_global_header', type: 'g', body: '13 comment=x\n' },
+          { path: 'pax_global_header', type: 'g', body: '13 comment=y\n' }
+        ]),
+        limits: { maxEntries: 2 },
+        error: /too many entries/i
+      },
+      {
+        archive: gzipSync(tarGzip([{ path: `skills-${SHA}/SKILL.md`, body: 'safe' }])),
+        limits: {},
+        error: /not a valid tar stream/i
       },
       {
         archive: tarGzip([
