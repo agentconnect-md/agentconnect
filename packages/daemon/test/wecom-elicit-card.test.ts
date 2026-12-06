@@ -13,6 +13,7 @@ import {
   WECOM_ELICIT_SURFACE,
   weComCardLayout,
   weComCardTap,
+  type WeComQuestionTap,
   weComElicitChoice,
   weComElicitText,
   weComQuestionCard,
@@ -59,6 +60,8 @@ function tapBody(taskId: string, key: string, extra: { selected?: unknown; flat?
       : { eventtype: 'template_card_event', template_card_event: data }
   }
 }
+
+const questionTap = (body: Record<string, unknown>) => weComCardTap(body) as WeComQuestionTap | null
 
 const voted = (id: string) => ({ selected_item: [{ question_key: 'choice', option_ids: { option_id: [id] } }] })
 
@@ -133,16 +136,17 @@ describe('the WeCom question card', () => {
   it('reads a button tap and a vote submit back to the option token, in both event shapes, and nothing it did not send', () => {
     const buttons = `acq-b-${REQ}`
     expect(weComCardTap(tapBody(buttons, 'o1'))).toEqual({
+      kind: 'question',
       taskId: buttons,
       requestId: REQ,
       token: elicitOptionToken(1),
       userId: 'user-alice'
     })
-    expect(weComCardTap(tapBody(buttons, 'o0', { flat: true }))?.token).toBe(elicitOptionToken(0))
+    expect(questionTap(tapBody(buttons, 'o0', { flat: true }))?.token).toBe(elicitOptionToken(0))
     const vote = `acq-v-${REQ}`
-    expect(weComCardTap(tapBody(vote, 'submit', { selected: voted('o5') }))?.token).toBe(elicitOptionToken(5))
-    expect(weComCardTap(tapBody(vote, 'submit'))?.token).toBeNull()
-    expect(weComCardTap(tapBody(buttons, 'something-else'))?.token).toBeNull()
+    expect(questionTap(tapBody(vote, 'submit', { selected: voted('o5') }))?.token).toBe(elicitOptionToken(5))
+    expect(questionTap(tapBody(vote, 'submit'))?.token).toBeNull()
+    expect(questionTap(tapBody(buttons, 'something-else'))?.token).toBeNull()
     expect(weComCardTap(tapBody('task-from-elsewhere', 'o0'))).toBeNull()
     expect(weComCardTap({ ...tapBody(buttons, 'o0'), from: {} })).toBeNull()
   })

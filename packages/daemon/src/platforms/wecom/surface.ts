@@ -3,6 +3,7 @@ import { WECOM_PLATFORM } from '@agentconnect.md/protocol'
 import { turnState, type DaemonRenderAction, type Pending } from '../../daemon/turn-types.js'
 import type { NormalizedMessage } from '../../messages/normalized.js'
 import type { TurnOutputContext, TurnOutputSurface } from '../turn-output.js'
+import { weComApprovalCards } from './approval-card.js'
 import type { WeComReplyPort } from './connection.js'
 import { weComElicitCards } from './elicit-card.js'
 import { weComFileUploader } from './media.js'
@@ -18,8 +19,9 @@ export function createWeComTurnOutput(
 ): TurnOutputSurface<Pending, DaemonRenderAction, WeComConverger, NormalizedMessage> {
   return {
     platform: WECOM_PLATFORM,
-    // Questions are template cards answered by a tap; approvals have no card and stay in the Console, as on DingTalk.
+    // Questions and approvals are template cards answered by a tap.
     elicitCards: weComElicitCards,
+    approvalCards: weComApprovalCards,
     // The answer streams as it is written, so it is never held back for a final regeneration.
     answerDelivery: (ctx) => (ctx.mode !== 'none' && !ctx.message.headless ? 'live' : 'staged'),
     // A shared file goes as its own image or file message beside the streamed answer.
