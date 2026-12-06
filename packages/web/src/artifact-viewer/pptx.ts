@@ -19,7 +19,8 @@ export function countSlides(bytes: Uint8Array): number {
 
 /** One slide's markup as inert nodes: no script, no handler, no link that navigates, no picture fetched from elsewhere. */
 export function slideNodes(html: string): DocumentFragment {
-  const nodes = DOMPurify.sanitize(html, { FORCE_BODY: true, RETURN_DOM_FRAGMENT: true })
+  const nodes =
+    DOMPurify.sanitize(html, { FORCE_BODY: true, RETURN_DOM_FRAGMENT: true }) ?? document.createDocumentFragment()
   disarm(nodes)
   inlineImagesOnly(nodes)
   return nodes
