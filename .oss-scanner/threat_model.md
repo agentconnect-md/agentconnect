@@ -190,10 +190,15 @@ whatever authorized its trigger, and is meant to run in `microsandbox` or a pool
     built-in tools: a Claude runtime starts the run in `acceptEdits` without Bash, WebFetch, WebSearch,
     NotebookEdit or sub-agents, so it can read and write files in its workspace and nothing more; a
     Codex runtime runs in `workspace-write` with every escalation refused, but its shell stays, inside
-    Codex's own sandbox and whatever network that and the daemon's outer sandbox allow; any other
-    runtime runs read-only where it offers that (and then cannot write its notes), else in its own
-    mode. Text from outside the organization can therefore steer what a Codex or unknown runtime does
-    in its workspace, and at worst spoil that conversation's notes.
+    Codex's own sandbox and whatever network that and the daemon's outer sandbox allow (the sandbox
+    bounds writes and network, not reads, so a steered Codex run may read beyond its workspace); any
+    other runtime runs read-only where it offers that (and then cannot write its notes), else in its
+    own mode. Text from outside the organization can therefore steer what a Codex or unknown runtime
+    does, and at worst spoil that conversation's notes. Notes hold no image: the daemon refuses to
+    publish a notes document that holds one, checking the bytes it publishes, and the console's
+    artifact page shows notes with no remote image, so opening notes there, through a share link
+    or in the mobile viewer makes no request to an address the notes name. A link in notes still
+    opens what it names when someone clicks it.
 14. **WeCom's scan-to-create service** (`control-plane/src/platforms/wecom/{scan,routes}.ts`,
     `wecom-integration.md` §3 to §5). The CP asks WeCom for a code and later reads its result,
     which carries a new smart bot's BotID and Secret exactly once. Whoever reads it first holds the

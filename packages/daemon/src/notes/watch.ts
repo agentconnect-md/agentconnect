@@ -1,5 +1,5 @@
 // The Notes watch (notes.md §4.1): which archived conversations have gone quiet with activity their notes do not cover, one run at a time per agent.
-import type { AgentNotesSetting } from '@agentconnect.md/protocol'
+import { NOTES_V1_FEATURE, type AgentNotesSetting } from '@agentconnect.md/protocol'
 import type { PlatformChannelRef, PlatformConnection } from '../platforms/contract.js'
 import type { NotesConversationRow, NotesRecords } from '../store/notes-records.js'
 
@@ -19,6 +19,13 @@ export type NotesConnection = Pick<PlatformConnection, 'listChannels' | 'getChan
 export function servesArchive(conn: unknown): conn is NotesConnection {
   const c = conn as Partial<PlatformConnection> | undefined
   return typeof c?.getChannelHistory === 'function' && typeof c.isArchivedConversation === 'function'
+}
+
+/** Whether the CP serves artifacts and keeps a notes run's session and artifact to owners; an older CP would show them to the organization. */
+export function notesServed(
+  cp: { supportsArtifacts?(): boolean; supportsServerFeature?(feature: string): boolean } | undefined
+): boolean {
+  return cp?.supportsArtifacts?.() === true && cp.supportsServerFeature?.(NOTES_V1_FEATURE) === true
 }
 
 /** The Monday (UTC) of the week `at` falls in, as YYYY-MM-DD. */
@@ -141,7 +148,9 @@ export class NotesWatch {
       const now = this.deps.now()
       const rows = await this.deps.records.uncovered(agentId)
       const held = new Set(agent.integrations.map((i) => i.id))
-      const row = rows.find((r) => held.has(r.integrationId) && notesDue(r, now, agent.notes.quietMinutes))
+      // A bot whose connection is away leaves its conversations pending and does not hold up the agent's other bots.
+      const usable = (id: string) => held.has(id) && servesArchive(this.deps.connection(id))
+      const row = rows.find((r) => usable(r.integrationId) && notesDue(r, now, agent.notes.quietMinutes))
       if (!row) return
       const conn = this.deps.connection(row.integrationId)
       if (!servesArchive(conn)) return

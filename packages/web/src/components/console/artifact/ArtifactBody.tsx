@@ -153,7 +153,8 @@ export function ArtifactBody({
   path,
   onPath,
   fileUrl,
-  formFactor
+  formFactor,
+  notes = false
 }: {
   artifactId: string
   revision: ArtifactBodyRevision
@@ -170,6 +171,8 @@ export function ArtifactBody({
   fileUrl?: ArtifactFileUrl
   /** The layout whose viewers to use, from an embedder that knows it; the console reads its own width. */
   formFactor?: 'phone' | 'desktop'
+  /** Notes (notes.md §9): shown with no remote image. */
+  notes?: boolean
 }) {
   const t = useTranslations('Artifacts.viewer')
   const number = revision.number
@@ -300,7 +303,13 @@ export function ArtifactBody({
       ) : kind === 'pdf' ? (
         <ArtifactPdf blob={loaded.blob} title={title} download={download} />
       ) : kind === 'document' ? (
-        <ArtifactMarkdown fileUrl={files} entry={entry.path} files={revision.manifest.files} blob={loaded.blob} />
+        <ArtifactMarkdown
+          fileUrl={files}
+          entry={entry.path}
+          files={revision.manifest.files}
+          blob={loaded.blob}
+          remoteImages={!notes}
+        />
       ) : (
         <ArtifactSource blob={loaded.blob} name={entry.path} />
       )}
@@ -492,12 +501,14 @@ export function ArtifactMarkdown({
   fileUrl,
   entry,
   files,
-  blob
+  blob,
+  remoteImages = true
 }: {
   fileUrl: ArtifactFileUrl
   entry: string
   files: ArtifactManifestFile[]
   blob: Blob
+  remoteImages?: boolean
 }) {
   const content = useBlobText(blob)
   const images = useMemo(
@@ -541,7 +552,7 @@ export function ArtifactMarkdown({
   if (content === null) return null
   return (
     <div className="min-h-0 flex-1 overflow-auto px-[18px] py-4 desktop:px-8 desktop:py-6">
-      <MarkdownView content={content} resolveImage={resolveImage} />
+      <MarkdownView content={content} resolveImage={resolveImage} remoteImages={remoteImages} />
     </div>
   )
 }

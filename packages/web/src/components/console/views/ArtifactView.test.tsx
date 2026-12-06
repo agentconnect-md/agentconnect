@@ -65,6 +65,7 @@ const summary = (number: number, agent: string) => ({
 const ARTIFACT: ArtifactDto = {
   id: ID,
   title: 'Release notes',
+  notes: false,
   audience: { visibility: 'org', externalProvider: null, editorsAgentId: null },
   owner: null,
   viewerIsOwner: true,

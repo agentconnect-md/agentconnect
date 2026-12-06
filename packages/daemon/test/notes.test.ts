@@ -4,7 +4,7 @@ import type { PlatformChannelHistoryMessage, PlatformChannelRef } from '../src/p
 import { NOTES_RECORD_SCHEMA } from '../src/store/notes-records.js'
 import type { LocalStore } from '../src/store/local-store.js'
 import { canonicalColumns } from '../src/store/postgres-dialect.js'
-import { NotesWatch, notesDue, notesWeek, type NotesJob, type NotesRunResult } from '../src/notes/watch.js'
+import { NotesWatch, notesDue, notesServed, notesWeek, type NotesJob, type NotesRunResult } from '../src/notes/watch.js'
 import { NOTES_MAX_MESSAGES, notesPlaceholderName, notesPrompt, readForNotes } from '../src/notes/prompt.js'
 import { notesRunMessage } from '../src/notes/run.js'
 import { isNotesCoordinate, notesPermissionMode, notesToolRefusal, notesTools } from '../src/notes/scope.js'
@@ -51,7 +51,11 @@ const ref = (id: string, at: number, direct = false): PlatformChannelRef => ({
   lastActivityAt: new Date(at).toISOString()
 })
 
-async function world(refs: () => PlatformChannelRef[], result: (job: NotesJob) => NotesRunResult = () => ({})) {
+async function world(
+  refs: () => PlatformChannelRef[],
+  result: (job: NotesJob) => NotesRunResult = () => ({}),
+  available: () => boolean = () => true
+) {
   store = await openTestStore()
   let now = T0
   let enabled = true
@@ -61,7 +65,7 @@ async function world(refs: () => PlatformChannelRef[], result: (job: NotesJob) =
     now: () => now,
     agents: () => [{ id: AGENT, notes: { enabled, quietMinutes: 30 }, integrations: [{ id: INT }] }],
     mayRun: () => true,
-    available: () => true,
+    available,
     connection: () => conn,
     records: store.notesRecords,
     run: async (job) => (jobs.push(job), result(job)),
@@ -108,6 +112,22 @@ describe('the Notes watch', () => {
     expect(notesDue({ ...row, attempts: 3 }, T0 + 60 * MIN, 30)).toBe(false)
   })
 
+  it('starts no run against a CP that serves artifacts but does not keep notes to owners', async () => {
+    const older = { supportsArtifacts: () => true, supportsServerFeature: (f: string) => f !== 'notes-v1' }
+    expect(notesServed(older)).toBe(false)
+    expect(notesServed({ supportsArtifacts: () => true, supportsServerFeature: () => true })).toBe(true)
+    expect(notesServed({ supportsArtifacts: () => false, supportsServerFeature: () => true })).toBe(false)
+    const w = await world(
+      () => [ref('archive:chat-example-group', T0 + MIN)],
+      undefined,
+      () => notesServed(older)
+    )
+    await w.sweep()
+    w.at(T0 + 40 * MIN)
+    await w.sweep()
+    expect(w.jobs).toEqual([])
+  })
+
   it('starts at the first look with no backfill, and persists that moment', async () => {
     const w = await world(() => [ref('archive:old', T0 - 10 * MIN), ref('archive:chat-example-group', T0 + MIN)])
     await w.sweep()
@@ -129,6 +149,43 @@ describe('the Notes watch', () => {
       ['archive:b', false]
     ])
     expect(await store!.notesRecords.uncovered(AGENT)).toEqual([])
+  })
+
+  it('passes over a bot whose connection is away, so the agent’s other bots still get their notes', async () => {
+    store = await openTestStore()
+    const OTHER = '00000000-0000-4000-8000-0000000000b2'
+    let now = T0
+    let away = false
+    const jobs: NotesJob[] = []
+    const first = fakeConn(() => [ref('archive:a', T0 + 2 * MIN)])
+    const second = fakeConn(() => [ref('archive:b', T0 + 3 * MIN)])
+    const watch = new NotesWatch({
+      now: () => now,
+      agents: () => [
+        { id: AGENT, notes: { enabled: true, quietMinutes: 30 }, integrations: [{ id: INT }, { id: OTHER }] }
+      ],
+      mayRun: () => true,
+      available: () => true,
+      connection: (id) => (id === INT ? (away ? undefined : first) : second),
+      records: store.notesRecords,
+      run: async (job) => (jobs.push(job), {}),
+      log: { warn: () => {} }
+    })
+    const sweep = async () => {
+      await watch.sweep()
+      for (let i = 0; i < 20; i++) await new Promise((r) => setImmediate(r))
+    }
+    await sweep()
+    away = true
+    now = T0 + 40 * MIN
+    await sweep()
+    expect(jobs.map((j) => j.conversationId)).toEqual(['archive:b'])
+    expect((await store.notesRecords.uncovered(AGENT)).map((r) => r.conversationId)).toEqual(['archive:a'])
+    // Its conversation runs once the connection is back.
+    away = false
+    now = T0 + 50 * MIN
+    await sweep()
+    expect(jobs.map((j) => j.conversationId)).toEqual(['archive:b', 'archive:a'])
   })
 
   it('retries a failed run at later looks, at most three times for the same activity', async () => {
@@ -227,6 +284,7 @@ describe('a notes run', () => {
     expect(prompt).toContain('Only the newest 400 new messages')
     expect(prompt).toContain('示例群')
     expect(prompt).toContain('single Markdown file')
+    expect(prompt).toContain('Include no images and no links')
   })
 
   it('titles a conversation with no readable name by its kind, never its raw key', async () => {

@@ -4,18 +4,7 @@ import { FETCH_ARTIFACT_TOOL, PUBLISH_ARTIFACT_TOOL } from '../mcp/ops/artifacts
 import { CLAUDE_HEADLESS_DISALLOWED_TOOLS } from '../runtime-defs/claude-runtime.js'
 import { readOnlyExtractionMode } from '../memory/distill.js'
 
-/** The thread segment of a notes run's session, minted once per run. */
-export const NOTES_COORDINATE_PREFIX = 'notes:'
-
-/** The coordinate of one notes run's session. */
-export function notesCoordinate(runId: string): string {
-  return `${NOTES_COORDINATE_PREFIX}${runId}`
-}
-
-/** Whether a session's thread segment is a notes run's. */
-export function isNotesCoordinate(thread: string | null | undefined): boolean {
-  return typeof thread === 'string' && thread.startsWith(NOTES_COORDINATE_PREFIX)
-}
+export { NOTES_COORDINATE_PREFIX, isNotesCoordinate, notesCoordinate } from './coordinate.js'
 
 /** The only AgentConnect tools a notes run is offered or may call. */
 export const NOTES_TOOL_NAMES: ReadonlySet<string> = new Set([FETCH_ARTIFACT_TOOL.name, PUBLISH_ARTIFACT_TOOL.name])

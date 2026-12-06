@@ -66,6 +66,7 @@ const revision = (number: number, entryMediaType = 'text/html') => ({
 const artifact = (latest: number, kept: number[]): ArtifactDto => ({
   id: ID,
   title: 'Q3 dashboard',
+  notes: false,
   audience: { visibility: 'org', externalProvider: null, editorsAgentId: null },
   owner: null,
   viewerIsOwner: true,
