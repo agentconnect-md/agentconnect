@@ -1,8 +1,8 @@
 # Notes
 
-**Status:** Steps 1 (Control Plane and protocol) and 2 (daemon watch and run; the console's
-two reads are not built yet) of the rollout (§10) are implemented; step 3 is proposed, and the
-chat of §8 is deferred. Product decisions recorded 2026-12-06 (§3).
+**Status:** Steps 1 (Control Plane and protocol) and 2 (the daemon's watch and run, and the
+console's read of the source conversation) of the rollout (§10) are implemented; step 3 is
+proposed, and the chat of §8 is deferred. Product decisions recorded 2026-12-06 (§3).
 
 **Builds on:** [wecom-conversation-archive.md](wecom-conversation-archive.md) (the archive
 server, its read rule and the names of §5.1), [artifacts.md](artifacts.md) (what notes are
@@ -253,8 +253,9 @@ its own before it is built.
 1. **Control Plane and protocol.** The agent's Notes setting and its projection to the
    daemon; the notes publisher kind, the recorded source and the update rule on artifacts;
    the audience of a notes run's session; listing notes.
-2. **Daemon.** The watch, the per-conversation record, the run with its one-conversation
-   read and closed tool set, and the two reads the console asks for.
+2. **Daemon.** The watch, the per-conversation record, the run the daemon feeds one
+   conversation's new messages with its closed tool set, and the read of the source
+   conversation the console asks for.
 3. **Console.** The Notes entry, the list, the notes page with the source conversation, and
    the setting on the agent's page.
 
