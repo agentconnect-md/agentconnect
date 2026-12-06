@@ -1,7 +1,7 @@
 # Notes
 
 **Status:** Step 1 of the rollout (§10, Control Plane and protocol) is implemented; steps 2
-to 4 are proposed. Product decisions recorded 2026-12-06 (§3).
+and 3 are proposed, and the chat of §8 is deferred. Product decisions recorded 2026-12-06 (§3).
 
 **Builds on:** [wecom-conversation-archive.md](wecom-conversation-archive.md) (the archive
 server, its read rule and the names of §5.1), [artifacts.md](artifacts.md) (what notes are
@@ -204,7 +204,7 @@ transcript. It checks that the viewer is an owner, and it stores nothing.
 
 ## 8. Chat
 
-Decided, not built in the first version: a notes page has one chat that everyone who can see
+Decided and deferred: a notes page has one chat that everyone who can see
 the notes shares. People write to each other there, and the agent answers when it is
 mentioned. When an owner mentions it, the agent may read the source conversation to answer.
 For anyone else it answers from the notes alone, since that person may not read the archive.
@@ -237,4 +237,5 @@ its own before it is built.
    read and closed tool set, and the two reads the console asks for.
 3. **Console.** The Notes entry, the list, the notes page with the source conversation, and
    the setting on the agent's page.
-4. **Chat** (§8), after its own design.
+
+The chat of §8 is not scheduled. A notes page ships without one.
