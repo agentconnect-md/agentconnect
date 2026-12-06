@@ -87,8 +87,8 @@ A due conversation gets one run. Further rules:
   Notes off forgets the watch, so turning them on again starts afresh.
 
 What the daemon keeps per agent, bot and conversation is small: the last activity seen, the
-activity time the notes cover, the week and its artifact's id, and the failed attempts. It
-keeps no message. A conversation is listed through the platform-neutral read ports (archived
+activity time the notes cover, the week and its artifact's id, and the failed attempts. That
+record keeps no message; the run's session does (§9). A conversation is listed through the platform-neutral read ports (archived
 conversations with their last activity, reaching an hour behind the last look for the
 archive's pull delay), and the week is the UTC Monday of its last activity.
 
@@ -122,8 +122,11 @@ ask a person. It attaches no connector and its turn feeds no memory capture.
 The runtime's own tools are narrowed with what a session can be given at its start. A Claude
 runtime runs in `acceptEdits` without its shell, network fetch and search, notebook and
 sub-agent tools: it reads and writes files, nothing else. A Codex runtime runs in
-`workspace-write` with every escalation refused; its shell remains, inside Codex's sandbox. Any
+`workspace-write` with every escalation refused; its shell remains, inside Codex's sandbox, which
+bounds what it may write and its network but not what it may read. Any
 other runtime runs in its read-only mode where it offers one, and then cannot write its notes.
+The Claude runtime's built-in tools are held back by a deny-list, so a built-in a later runtime
+version adds is held back only by the refused ask.
 
 ### 4.4 What it writes
 
@@ -218,7 +221,9 @@ Two parts side by side:
 
 The Control Plane proxies one read, a page of the conversation the artifact records with each
 sender's name, to the daemon holding the bot's connection, as it proxies a session's
-transcript. It checks that the viewer is an owner, and it stores nothing. A daemon without the
+transcript. It checks that the caller is an owner, and it stores nothing. Any credential that
+resolves to an owner may call it: the console, an owner's personal API key or OAuth token, and
+an agent's delegated call made for an owner. A daemon without the
 read, or one that cannot reach the archive, leaves the conversation marked unavailable.
 
 ## 8. Chat
@@ -238,9 +243,17 @@ its own before it is built.
   conversation, the agent reads none, the run has two tools and an owners-only result (§5).
 - **Text from outside the organization reaches a model unattended.** Same bounds, except the
   runtime's built-in tools: a Codex runtime keeps a sandboxed shell, and a runtime this
-  daemon does not know runs in its own mode, so that text can steer what such a run does in
-  its workspace. The worst outcome through AgentConnect is wrong notes for that conversation,
+  daemon does not know runs in its own mode, so that text can steer what such a run does; a
+  Codex run may read beyond its workspace, since its sandbox bounds writes and network only. The worst outcome through AgentConnect is wrong notes for that conversation,
   which owners read as an agent's summary and can check against the source beside it.
+- **Notes are shown with no remote image,** so opening them makes no request to an address the
+  notes name. A link in notes still opens what it names when an owner clicks it.
+- **A run's session keeps archive text.** Its prompt, up to 400 messages and 200,000
+  characters, is a transcript row in the daemon's store and in the runtime's session files.
+  It falls under the daemon's session retention like any session: the workspace and runtime
+  home go after the workspace window, the row and transcript after the session window. One
+  session per run accumulates in the daemon's store, the Control Plane's session rows and
+  owners' session lists, with no bound of its own beyond that retention.
 - **Cost.** Every active conversation costs a run each time it goes quiet. The interval
   (§6), one run at a time per agent (§4.1) and no backfill bound it; the agent's model
   decides the rest.
