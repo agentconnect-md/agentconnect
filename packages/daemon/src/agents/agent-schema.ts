@@ -24,7 +24,9 @@ import {
   IntegrationLinearConfig,
   IntegrationSlackConfig,
   IntegrationTelegramConfig,
-  ManagedSkillEntry
+  ManagedSkillEntry,
+  AgentNotesSetting,
+  DEFAULT_AGENT_NOTES
 } from '@agentconnect.md/protocol'
 
 export const BindMatchSchema = z.discriminatedUnion('kind', [
@@ -242,6 +244,8 @@ export const AgentSchema = z.object({
   introduceOnJoin: z.boolean().default(false),
   // An owner lets its knowledge suggestions be published without review (organization-knowledge.md §16.2); read only to tell the agent so.
   autoPublishKnowledge: z.boolean().default(false),
+  // The Notes setting (notes.md §6), replicated from the Control Plane; absent ⇒ on, after thirty quiet minutes.
+  notes: AgentNotesSetting.default(DEFAULT_AGENT_NOTES),
   // The strategy this agent's sessions run in (session-executors.md §5); absent ⇒ `host`, the direct child.
   execution: z
     .string()

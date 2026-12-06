@@ -5,6 +5,7 @@ import type { Artifact, ArtifactDeletion, ArtifactRevision } from '../../generat
 import { Prisma } from '../../generated/prisma/client.js'
 import type {
   ArtifactAudience,
+  ArtifactNotesSource,
   ArtifactReachSession,
   ArtifactViewer,
   ArtifactVisibility
@@ -89,10 +90,28 @@ export function toArtifact(row: Artifact): ArtifactRecord {
     latestRevision: row.latestRevision,
     forkedFromArtifactId: row.forkedFromArtifactId,
     forkedFromRevision: row.forkedFromRevision,
+    notesSource:
+      row.notesAgentId && row.notesIntegrationId && row.notesConversationId && row.notesKind && row.notesWeek
+        ? {
+            agentId: row.notesAgentId,
+            integrationId: row.notesIntegrationId,
+            conversationId: row.notesConversationId,
+            kind: row.notesKind as ArtifactNotesSource['kind'],
+            week: row.notesWeek
+          }
+        : null,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt
   }
 }
+
+/** The columns that name one source's notes (notes.md §5). */
+const notesWhere = (source: ArtifactNotesSource) => ({
+  notesAgentId: source.agentId,
+  notesIntegrationId: source.integrationId,
+  notesConversationId: source.conversationId,
+  notesWeek: source.week
+})
 
 function toRevision(row: ArtifactRevision): ArtifactRevisionRecord {
   return {
@@ -243,6 +262,16 @@ export function artifactFilterWhere(filter: ArtifactListFilter): Prisma.Artifact
     where.push({ revisions: { some: { producedByAgentId: filter.producedByAgentId, state: 'ready' } } })
   }
   if (filter.publiclyShared) where.push({ shares: { some: { audience: 'public', revokedAt: null } } })
+  if (filter.notes === false) where.push({ notesAgentId: null })
+  else if (filter.notes) {
+    where.push({
+      notesAgentId: { not: null },
+      // Notes with no ready revision do not open, so they are not listed.
+      latestRevision: { gt: 0 },
+      ...(filter.notes.kind ? { notesKind: filter.notes.kind } : {}),
+      ...(filter.notes.week ? { notesWeek: filter.notes.week } : {})
+    })
+  }
   return where
 }
 
@@ -251,6 +280,9 @@ export function artifactReachWhere(
   session: ArtifactReachSession,
   sessionOwner: ArtifactViewer | undefined
 ): Prisma.ArtifactWhereInput | null {
+  // A notes run reaches its own notes and nothing else (notes.md §5).
+  if (session.notesSource)
+    return { orgId: session.orgId, ...notesWhere({ agentId: session.agentId, ...session.notesSource }) }
   switch (session.visibility) {
     case 'private':
       return sessionOwner && sessionOwner.orgId === session.orgId ? artifactViewWhere(sessionOwner) : null
@@ -415,7 +447,8 @@ export class PgArtifactRepo implements ArtifactRepo {
         producedByAgentId: revision.producedByAgentId,
         revisionCounter: 1,
         forkedFromArtifactId: artifact.forkedFrom?.artifactId ?? null,
-        forkedFromRevision: artifact.forkedFrom?.revision ?? null
+        forkedFromRevision: artifact.forkedFrom?.revision ?? null,
+        ...(artifact.notesSource ? { ...notesWhere(artifact.notesSource), notesKind: artifact.notesSource.kind } : {})
       }
     })
     const retention = await daemonRetention(tx, revision.publishedByDaemonId)
@@ -782,6 +815,11 @@ export class PgArtifactRepo implements ArtifactRepo {
   ): Promise<ArtifactRecord[]> {
     const where = artifactReachWhere(session, sessionOwner)
     return where ? this.page(where, page) : []
+  }
+
+  async findNotes(orgId: string, source: ArtifactNotesSource): Promise<ArtifactRecord | null> {
+    const row = await this.db.artifact.findFirst({ where: { orgId, ...notesWhere(source) } })
+    return row ? toArtifact(row) : null
   }
 
   async listProducedInSession(orgId: string, sessionId: string, page: ArtifactPageQuery): Promise<ArtifactRecord[]> {

@@ -89,7 +89,10 @@ import {
   HOOK_INSTRUCTIONS_MAX,
   AgentApiProtocol,
   McpCatalogTool,
-  ArtifactTitle
+  ArtifactTitle,
+  AgentNotesSetting,
+  NotesQuietMinutes,
+  NotesSource
 } from '@agentconnect.md/protocol'
 import { HEX_COLOR_RE, AGENT_ICON_GLYPHS } from '../../agents/agent-icon.js'
 import { CP_PLATFORM_IDS } from '../../platforms/ids.js'
@@ -802,6 +805,7 @@ export const CreateAgentBody = z.object({
   introduceOnJoin: z.boolean().optional(), // #536: self-introduce to peers on a genuine channel join
   // Its knowledge suggestions are published without review (organization-knowledge.md §16.2); true is an owner's only.
   autoPublishKnowledge: z.boolean().optional(),
+  notes: AgentNotesSetting.optional(), // the Notes setting (notes.md §6); absent ⇒ on, after thirty quiet minutes
   newConversationMode: NewConversationMode.optional(), // what its new rooms and group DMs start at; absent ⇒ the platform default
   computerUse: AgentComputerSetting.optional(), // the managed computer mode (computer-use.md §4.1); access is set on each Computer
   // The strategy sessions run in (session-executors.md §5), checked against the placement's table; absent ⇒ host where it runs, else the first available sandbox.
@@ -867,6 +871,11 @@ export const UpdateAgentBody = z
     introduceOnJoin: z.boolean().optional(), // #536: self-introduce to peers on a genuine channel join
     // Off→on is an owner's only (403 otherwise); anyone who may edit the agent may save it on or turn it off (§16.2).
     autoPublishKnowledge: z.boolean().optional(),
+    // The Notes setting (notes.md §6); a part left out is kept.
+    notes: z
+      .object({ enabled: z.boolean().optional(), quietMinutes: NotesQuietMinutes.optional() })
+      .strict()
+      .optional(),
     newConversationMode: NewConversationMode.nullable().optional(), // what new rooms start at; null restores the platform default
     computerUse: AgentComputerSetting.nullable().optional(), // the managed computer mode (computer-use.md §4.1); null clears
     execution: ExecutorStrategyName.optional(), // the strategy sessions run in, checked against the placement's table
@@ -1042,6 +1051,7 @@ export const AgentDto = z.object({
   allowedTargetAgentIds: z.array(z.string()), // agent.id set, meaningful when outboundPolicy='selected'
   introduceOnJoin: z.boolean(), // #536: self-introduce to peers on a genuine channel join
   autoPublishKnowledge: z.boolean(), // its knowledge suggestions are published without review (organization-knowledge.md §16.2)
+  notes: AgentNotesSetting, // whether it writes notes of its bots' archived conversations, and after how many quiet minutes (notes.md §6)
   /** What a new room or group DM of its installs starts at; null ⇒ the platform default (Auto where the daemon reads it, else Mention). Existing conversations and DMs keep theirs. */
   newConversationMode: NewConversationMode.nullable(),
   githubAppId: z.string().nullable(), // the agent's dedicated GitHub App; null ⇒ the deployment App
@@ -5668,6 +5678,34 @@ export const OrgArtifactDto = SessionArtifactDto.extend({
 export const OrgArtifactPageDto = z.object({
   artifacts: z.array(OrgArtifactDto),
   /** Pass back as `cursor` for older artifacts; null on the last page. */
+  nextCursor: z.string().nullable()
+})
+// ── Notes (notes.md §7.2): the notes artifacts the caller can view, by source ──
+export const NotesListQuery = z.object({
+  limit: z.coerce.number().int().min(1).max(ARTIFACT_PAGE_MAX).default(25),
+  cursor: z.string().min(1).max(200).optional(),
+  /** Only notes of group conversations, or of direct ones. */
+  kind: z.enum(['group', 'direct']).optional(),
+  /** Only the notes of the week starting on this Monday. */
+  week: NotesSource.shape.week.optional()
+})
+export const NotesEntryDto = z.object({
+  artifactId: z.string().uuid(),
+  /** The source conversation's name, as the agent titled the notes. */
+  title: z.string(),
+  agentId: z.string().uuid(),
+  integrationId: z.string().uuid(),
+  conversationId: z.string(),
+  kind: z.enum(['group', 'direct']),
+  /** The Monday of the week the notes cover. */
+  week: z.string(),
+  latestRevision: z.number().int(),
+  /** When the latest revision was written. */
+  writtenAt: z.string()
+})
+export const NotesPageDto = z.object({
+  notes: z.array(NotesEntryDto),
+  /** Pass back as `cursor` for older notes; null on the last page. */
   nextCursor: z.string().nullable()
 })
 export const UpdateArtifactBody = z

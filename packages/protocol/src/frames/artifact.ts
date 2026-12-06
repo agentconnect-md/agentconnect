@@ -529,7 +529,9 @@ export const ArtifactRefusalReason = z.enum([
   /** A link made before D27, whose address was never stored: it can be turned off, not reset (artifacts.md §8.3). */
   'share-legacy',
   /** The update's person may not change the artifact and gets no fork; `details` are `ArtifactCannotChange` (§7.4). */
-  'cannot-change'
+  'cannot-change',
+  /** A notes run published something other than one Markdown file (notes.md §5). */
+  'notes-format'
 ])
 export type ArtifactRefusalReason = z.infer<typeof ArtifactRefusalReason>
 

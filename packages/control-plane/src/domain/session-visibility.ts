@@ -62,6 +62,8 @@ export interface SessionClassificationInput {
   scheduleCronId?: string | null
   /** The run is delivered into a conversation a provider audience binds, which keeps that conversation's audience (§4.6). */
   externalDestination?: boolean
+  /** The daemon reported a notes run (notes.md §4.5), whose session holds what it read from an archive. */
+  notesRun?: boolean
 }
 
 /** A settled classification, or the marker that the row must inherit (§4.5). */
@@ -117,6 +119,7 @@ function imOwnerIdentity(input: SessionClassificationInput): string | null {
  * | …that child's own conversation| `private` (DM) / `org` | null (the trigger is the agent) |
  * | webchat / Playground          | `private`       | `user:<WebchatConversation.userId>` |
  * | Web API launch (§4.4)         | `private`       | `user:<launch principal>`        |
+ * | notes run (notes.md §4.5)     | `schedule`      | null (no schedule: organization owners) |
  * | schedule, no provider audience| `schedule`      | null (audience read from the schedule) |
  * | cron / hook / dream           | `org`           | null                             |
  * | IM DM, sender bound at install| `private`       | `user:<bound member>`            |
@@ -144,6 +147,9 @@ export function classifySession(input: SessionClassificationInput): SessionClass
     }
     return { inherit: true }
   }
+
+  // A notes run is seen by organization owners only, as a schedule's run with no audience is.
+  if (input.notesRun) return { visibility: 'schedule', ownerIdentity: null, source: 'default', cronId: null }
 
   // A service account's webchat or Web API session is org-visible and unowned, like automation.
   if ((input.platform === 'webchat' || input.launchCorrelationId) && input.ownerIsServiceAccount) {

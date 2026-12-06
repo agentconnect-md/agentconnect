@@ -38,6 +38,7 @@ import {
   AgentDecisionIds,
   AgentModelSelection,
   AgentRepositorySelector,
+  NotesQuietMinutes,
   CodeHostRoutingFamily,
   CodeHostRoutingProvider,
   DecisionDraft,
@@ -987,6 +988,13 @@ export const MCP_TOOLS: McpToolDef[] = [
           .optional()
           .describe(
             'true publishes the agent’s knowledge suggestions without an owner’s review, at once and readable by every member: set it only when the person asks for that, and say in your reply that it skips review. Only an organization owner may turn it on; false returns them to review'
+          ),
+        notes: z
+          .object({ enabled: z.boolean().optional(), quietMinutes: NotesQuietMinutes.optional() })
+          .strict()
+          .optional()
+          .describe(
+            'Notes the agent writes of its bots’ archived conversations: `enabled` turns them on or off, `quietMinutes` (10, 30, 60, 240 or 1440) is how long a conversation is quiet before it is noted'
           ),
         env: z
           .record(EnvVarName, z.string().nullable())

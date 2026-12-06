@@ -891,6 +891,7 @@ describe('agentRecordToSpec runtime overrides', () => {
       allowedTargetAgentIds: [],
       introduceOnJoin: false,
       autoPublishKnowledge: false,
+      notes: { enabled: true, quietMinutes: 30 },
       newConversationMode: null,
       execution: 'host',
       lastModifiedAt: new Date('2026-01-01T00:00:00Z'),
@@ -955,6 +956,7 @@ describe('agentRecordToSpec runtime overrides', () => {
       allowedTargetAgentIds: [],
       introduceOnJoin: false,
       autoPublishKnowledge: false,
+      notes: { enabled: true, quietMinutes: 30 },
       newConversationMode: null,
       execution: 'host',
       lastModifiedAt: new Date('2026-01-01T00:00:00Z'),
@@ -1007,6 +1009,7 @@ describe('agentRecordToSpec runtime overrides', () => {
       allowedTargetAgentIds: [],
       introduceOnJoin: false,
       autoPublishKnowledge: false,
+      notes: { enabled: true, quietMinutes: 30 },
       newConversationMode: null,
       execution: 'host',
       lastModifiedAt: new Date('2026-01-01T00:00:00Z'),
@@ -1022,6 +1025,8 @@ describe('agentRecordToSpec runtime overrides', () => {
     expect(agentRecordToSpec({ ...base, introduceOnJoin: false }, {})).toMatchObject({ introduceOnJoin: false })
     // organization-knowledge.md §16.2: the switch ships so the daemon can tell the agent whether a suggestion waits for review.
     expect(agentRecordToSpec({ ...base, autoPublishKnowledge: true }, {})).toMatchObject({ autoPublishKnowledge: true })
+    const notes = { enabled: false, quietMinutes: 240 } as const
+    expect(agentRecordToSpec({ ...base, notes }, {})).toMatchObject({ notes })
     // Computer use is derived from the granting Computers and the managed mode, or null so losing the last one replicates.
     const C1 = '00000000-0000-4000-8000-000000000001'
     const withComputers = (a: AgentRecord, computers: string[]) =>
@@ -1075,6 +1080,7 @@ describe('agentRecordToSpec runtime overrides', () => {
       allowedTargetAgentIds: [],
       introduceOnJoin: false,
       autoPublishKnowledge: false,
+      notes: { enabled: true, quietMinutes: 30 },
       newConversationMode: null,
       execution: 'host',
       lastModifiedAt: new Date('2026-01-01T00:00:00Z'),
@@ -1129,6 +1135,7 @@ describe('agentRecordToSpec runtime overrides', () => {
       allowedTargetAgentIds: [],
       introduceOnJoin: false,
       autoPublishKnowledge: false,
+      notes: { enabled: true, quietMinutes: 30 },
       newConversationMode: null,
       execution: 'host',
       lastModifiedAt: new Date('2026-01-01T00:00:00Z'),
@@ -1190,6 +1197,7 @@ describe('agentRecordToSpec runtime overrides', () => {
       allowedTargetAgentIds: [],
       introduceOnJoin: false,
       autoPublishKnowledge: false,
+      notes: { enabled: true, quietMinutes: 30 },
       newConversationMode: null,
       execution: 'host',
       lastModifiedAt: new Date('2026-01-01T00:00:00Z'),

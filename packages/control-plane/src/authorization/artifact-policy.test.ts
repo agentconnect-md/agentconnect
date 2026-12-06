@@ -7,6 +7,7 @@ import {
   canRevokeArtifactShare,
   canViewArtifact,
   isArtifactOwner,
+  isNotesOfRun,
   type ArtifactAudience,
   type ArtifactInitiator,
   type ArtifactOriginSession,
@@ -415,5 +416,43 @@ describe('artifactAudienceFromSession (artifacts.md §6.1)', () => {
   it('leaves an artifact with no owner and no copyable audience to organization owners only', () => {
     const derived = artifactAudienceFromSession(origin({}), headless(null))
     expect(VIEWERS.filter((viewer) => canViewArtifact(derived, viewers[viewer]))).toEqual(['olga'])
+  })
+})
+
+describe('notes (notes.md §5)', () => {
+  const INTEGRATION = 'b1b1b1b1-1111-4111-8111-111111111111'
+  const source = {
+    integrationId: INTEGRATION,
+    conversationId: 'chat-example-group',
+    kind: 'group',
+    week: '2026-11-30'
+  } as const
+  const run = (patch: Partial<ArtifactReachSession> = {}): ArtifactOriginSession => ({
+    orgId: ORG,
+    agentId: A1,
+    visibility: 'schedule',
+    ownerIdentity: null,
+    externalProvider: null,
+    externalScopeId: null,
+    externalResolution: null,
+    notesSource: source,
+    ...patch
+  })
+  const notes = audience({ visibility: 'private', notesSource: { agentId: A1, ...source } })
+
+  it('gives a notes run’s artifact no owner, organization owners as its audience, and its source', () => {
+    const derived = artifactAudienceFromSession(run(), { kind: 'notes' })
+    expect(derived).toEqual(notes)
+    expect(VIEWERS.filter((viewer) => canViewArtifact(derived, viewers[viewer]))).toEqual(['olga'])
+  })
+
+  it('lets a notes run reach its own notes and nothing else', () => {
+    expect(agentCanReachArtifact(notes, run())).toBe(true)
+    expect(isNotesOfRun(notes, run())).toBe(true)
+    expect(agentCanReachArtifact(notes, run({ agentId: A2 }))).toBe(false)
+    expect(agentCanReachArtifact(notes, run({ notesSource: { ...source, week: '2026-12-07' } }))).toBe(false)
+    expect(agentCanReachArtifact(notes, run({ notesSource: { ...source, conversationId: 'other' } }))).toBe(false)
+    expect(agentCanReachArtifact(audience({}), run())).toBe(false)
+    expect(isNotesOfRun(notes, run({ notesSource: null }))).toBe(false)
   })
 })

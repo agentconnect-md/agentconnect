@@ -1,9 +1,15 @@
 // Artifact audience and authority (docs/designs/artifacts.md §6, §7.2, §7.3); pure, the caller reads identities and provider decisions.
+import type { NotesSource } from '@agentconnect.md/protocol'
 import type { SessionExternalAccessSnapshot, SessionVisibility, ViewCtx } from '../persistence/ports.js'
 import { externalScopeIsAllowed } from './policy.js'
 
 /** An artifact's tier: a `schedule` session's live audience cannot be copied at creation, so no artifact carries it. */
 export type ArtifactVisibility = Exclude<SessionVisibility, 'schedule'>
+
+/** A notes artifact's source (notes.md §5): the agent that writes it and the conversation and week it covers. */
+export interface ArtifactNotesSource extends NotesSource {
+  agentId: string
+}
 
 /** The audience-bearing fields of an artifact; `private` with no owner is organization owners only. */
 export interface ArtifactAudience {
@@ -13,6 +19,8 @@ export interface ArtifactAudience {
   externalProvider: string | null
   externalScopeId: string | null
   editorsAgentId: string | null
+  /** Set on notes only; absent or null on every other artifact. */
+  notesSource?: ArtifactNotesSource | null
 }
 
 /** A signed-in member of `orgId` asking about an artifact, with the inputs that need I/O already read. */
@@ -117,6 +125,22 @@ export interface ArtifactReachSession {
   externalProvider: string | null
   externalScopeId: string | null
   externalResolution: 'pending' | 'settled' | 'invalid' | null
+  /** Set when the session is a notes run (notes.md §5). */
+  notesSource?: NotesSource | null
+}
+
+/** Whether `artifact` is the notes of the notes run `session`: the same agent, integration, conversation and week. */
+export function isNotesOfRun(artifact: Pick<ArtifactAudience, 'notesSource'>, session: ArtifactReachSession): boolean {
+  const notes = artifact.notesSource
+  const run = session.notesSource
+  return (
+    !!notes &&
+    !!run &&
+    notes.agentId === session.agentId &&
+    notes.integrationId === run.integrationId &&
+    notes.conversationId === run.conversationId &&
+    notes.week === run.week
+  )
 }
 
 /** §7.2: an agent sees only what the session's whole audience may see; `sessionOwner` is a private session's owner as a member. */
@@ -126,6 +150,8 @@ export function agentCanReachArtifact(
   sessionOwner?: ArtifactViewer
 ): boolean {
   if (artifact.orgId !== session.orgId) return false
+  // A notes run reaches its own notes and nothing else (notes.md §5).
+  if (session.notesSource) return isNotesOfRun(artifact, session)
   switch (session.visibility) {
     case 'private':
       return (
@@ -167,6 +193,8 @@ export type ArtifactInitiator =
   | { kind: 'nonMember' }
   /** A cron or hook run; `headless` when it has no target conversation. */
   | { kind: 'trigger'; createdByUserId: string | null; headless: boolean }
+  /** A notes run, which no person starts (notes.md §5). */
+  | { kind: 'notes' }
 
 /** §6.1: the owner and the audience copied from the session at creation; it never follows the session afterwards (§6.2). */
 export function artifactAudienceFromSession(
@@ -174,6 +202,11 @@ export function artifactAudienceFromSession(
   initiator: ArtifactInitiator
 ): ArtifactAudience {
   const base = { orgId: session.orgId, externalProvider: null, externalScopeId: null, editorsAgentId: null }
+  // Notes have no owner and are organization owners' only, recording their source (notes.md §5).
+  if (initiator.kind === 'notes' && session.notesSource) {
+    const notesSource = { agentId: session.agentId, ...session.notesSource }
+    return { ...base, visibility: 'private', ownerIdentity: null, notesSource }
+  }
   if (initiator.kind === 'trigger' && initiator.headless) {
     // No conversation to copy: private to the creator, or organization owners only when the creator is unknown.
     const ownerIdentity = initiator.createdByUserId === null ? null : `user:${initiator.createdByUserId}`

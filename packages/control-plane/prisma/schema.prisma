@@ -1179,6 +1179,8 @@ model Agent {
   allowedTargetAgentIds String[]           @default([]) // agent.id set used when outboundPolicy='selected'
   introduceOnJoin       Boolean            @default(false) // #536: self-introduce to peers on a genuine channel join
   autoPublishKnowledge  Boolean            @default(false) // its knowledge suggestions are published without review; only an owner turns it on (organization-knowledge.md §16.2)
+  notesEnabled          Boolean            @default(true) // it writes notes for its bots' archived conversations (notes.md §6)
+  notesQuietMinutes     Int                @default(30) // how long a conversation is quiet before it is noted: 10, 30, 60, 240 or 1440
   // What a new room or group DM of its installs starts at; null ⇒ the platform default (Auto where the daemon reads it, else Mention).
   newConversationMode   NewConversationMode?
   // The strategy slug sessions run in (session-executors.md §5).
@@ -1673,6 +1675,8 @@ model SessionMeta {
   legacyUnresolved    Boolean             @default(false)
   // The schedule a `schedule` row takes its audience from (session-visibility.md §4.6); null once it is deleted. No FK: a delete settles its rows first.
   cronId              String?             @db.Uuid
+  // A notes run's source conversation (notes.md §5): integrationId, conversationId, kind and week; null for every other session.
+  notesSource         Json?
   // Cursor tokens pass through JavaScript Date (millisecond precision), so the
   // complete keyset tuple must use the same precision in Postgres.
   // ── retention GC receipt (#485, `event/session-purged`) ──
@@ -5531,11 +5535,19 @@ model Artifact {
   // The artifact this one was forked from and the revision the fork was built on (artifacts.md §7.4); no foreign key, so it may dangle.
   forkedFromArtifactId String?           @db.Uuid
   forkedFromRevision   Int?
+  // Notes (notes.md §5): the agent, the bot's integration, the conversation, its kind and the Monday of its week; all null otherwise.
+  notesAgentId         String?           @db.Uuid
+  notesIntegrationId   String?           @db.Uuid
+  notesConversationId  String?
+  notesKind            String?
+  notesWeek            String?
   createdAt            DateTime          @default(now()) @db.Timestamptz(3)
   updatedAt            DateTime          @default(now()) @db.Timestamptz(3)
 
   revisions ArtifactRevision[]
   shares    ArtifactShare[]
+
+  @@unique([orgId, notesAgentId, notesIntegrationId, notesConversationId, notesWeek], map: "artifact_notes_source_key")
 
   @@index([orgId, updatedAt(sort: Desc), id(sort: Desc)])
   @@index([orgId, externalProvider, externalScopeId])

@@ -71,7 +71,9 @@ import type {
   CapabilityAskers,
   CapabilityDecider,
   CapabilityKind,
-  CapabilityRequestStatus
+  CapabilityRequestStatus,
+  AgentNotesSetting,
+  NotesSource
 } from '@agentconnect.md/protocol'
 import type {
   CodeHostReviewLockReason,
@@ -108,7 +110,12 @@ import type { ControlLease, LeaseComputer, LeaseStep } from '../domain/computerL
 import type { LeaseWaiter } from '../domain/computerLeaseQueue.js'
 import type { ComputerAllocation, ComputerPoolPhase } from '../domain/computerPool.js'
 import type { SessionKey } from '../domain/sessionKey.js'
-import type { ArtifactAudience, ArtifactReachSession, ArtifactViewer } from '../authorization/artifact-policy.js'
+import type {
+  ArtifactAudience,
+  ArtifactNotesSource,
+  ArtifactReachSession,
+  ArtifactViewer
+} from '../authorization/artifact-policy.js'
 import type { RevisionRetentionFacts, UnfinishedRevisionFacts } from '../artifacts/retention.js'
 import type { ApiKeyPermission } from '../domain/api-key-permission.js'
 import type { DutyMemberKey, DutyReconcilePlan, DutyEdge, AgentSeed } from '../domain/duty.js'
@@ -1156,6 +1163,8 @@ export interface ArtifactListFilter {
   producedByAgentId?: string
   /** Only artifacts with an active `public` share. */
   publiclyShared?: boolean
+  /** `false` leaves notes out; an object keeps notes only, of one kind or week when given (notes.md §7.2). */
+  notes?: false | { kind?: 'group' | 'direct'; week?: string }
 }
 
 /** The copied audiences an organization's artifacts name, so a viewer can be resolved for all of them at once. */
@@ -1265,6 +1274,8 @@ export interface ArtifactRepo {
     sessionOwner: ArtifactViewer | undefined,
     page: ArtifactPageQuery
   ): Promise<ArtifactRecord[]>
+  /** The notes of one source, with or without a ready revision (notes.md §5). */
+  findNotes(orgId: string, source: ArtifactNotesSource): Promise<ArtifactRecord | null>
   /** Artifacts with a ready revision published in `sessionId`, unfiltered by audience; the caller checks each. */
   listProducedInSession(orgId: string, sessionId: string, page: ArtifactPageQuery): Promise<ArtifactRecord[]>
 }
@@ -1820,6 +1831,7 @@ export interface CreateAgentInput {
   pause?: boolean // operational message-processing toggle (#288); true ⇒ daemon skips all turns
   introduceOnJoin?: boolean // #536: self-introduce to peers on a genuine channel join (absent ⇒ DB default false)
   autoPublishKnowledge?: boolean // its knowledge suggestions are published without review (organization-knowledge.md §16.2); absent ⇒ off
+  notes?: AgentNotesSetting // the Notes setting (notes.md §6); absent ⇒ on, thirty minutes
   newConversationMode?: NewConversationMode // what its new rooms and group DMs start at; absent ⇒ the platform default
   computerUse?: AgentComputerSetting // the managed computer mode (computer-use.md §4.1); absent ⇒ none
   execution?: string // the strategy slug sessions run in (session-executors.md §5); absent ⇒ DB default host
@@ -1880,6 +1892,7 @@ export interface UpdateAgentInput {
   pause?: boolean | null // operational message-processing toggle (#288); null clears
   introduceOnJoin?: boolean // #536: self-introduce to peers on a genuine channel join
   autoPublishKnowledge?: boolean // turning it on takes `opts.mayTurnOnAutoPublishKnowledge` (§16.2)
+  notes?: Partial<AgentNotesSetting> // the Notes setting (notes.md §6); an absent part is kept
   newConversationMode?: NewConversationMode | null // what its new rooms and group DMs start at; null restores the platform default
   computerUse?: AgentComputerSetting | null // the managed computer mode (computer-use.md §4.1); replaced wholesale, null clears
   execution?: string // the strategy slug, resolved by the route against the placement's table
@@ -1986,6 +1999,7 @@ export interface AgentRecord {
   allowedTargetAgentIds: string[] // agent.id set; meaningful only when outboundPolicy='selected'
   introduceOnJoin: boolean // #536: self-introduce to peers on a genuine channel join (default false)
   autoPublishKnowledge: boolean // its knowledge suggestions are published without review (organization-knowledge.md §16.2)
+  notes: AgentNotesSetting // the Notes setting (notes.md §6)
   newConversationMode: NewConversationMode | null // what its new rooms and group DMs start at; null ⇒ the platform default (Auto where the daemon reads it, else Mention)
   computerUse?: AgentComputerSetting // from runtimeOverrides.computerUse: the managed mode only, access lives on each Computer
   execution: string // the strategy slug sessions run in (session-executors.md §5)
@@ -2332,6 +2346,8 @@ export interface EventSessionInput {
    *  already resolved). Absent ⇒ the row is classified `org` with no owner —
    *  the pre-visibility behavior, kept for internal callers and fixtures. */
   classification?: SessionClassification
+  /** A notes run's validated source conversation (notes.md §5); recorded when the row is first inserted, never after. */
+  notesSource?: NotesSource
   at: Date
 }
 
@@ -2476,6 +2492,8 @@ export interface SessionMetaRecord {
   classifiedPolicyRev: bigint | null
   /** The schedule a `schedule` row takes its audience from (§4.6); null once it is gone, and on every other tier. */
   cronId: string | null
+  /** The source conversation of a notes run (notes.md §5); null or absent for every other session. */
+  notesSource?: NotesSource | null
   /** Retention GC (#485): when the owning daemon deleted this session's local
    *  content. Non-null ⇒ the transcript is gone for good and `/messages` has
    *  nothing left to proxy; the metadata here is the whole remaining record. */
