@@ -2,3 +2,8 @@
 export function isMintedChannel(channel: string): boolean {
   return channel.startsWith('cron:') || channel.startsWith('a2a:')
 }
+
+/** The schedule whose own run a channel is, undefined for any other channel. */
+export function scheduleOfChannel(channel: string): string | undefined {
+  return channel.startsWith('cron:') ? channel.slice('cron:'.length) : undefined
+}
