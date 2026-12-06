@@ -1657,6 +1657,8 @@ export default function AddIntegrationModal({
                 hidden: footerView?.hidden === true,
                 done: footerView?.done === true
               }
+  // A module's pane that has finished its own work: the footer closes the dialog and offers no Cancel.
+  const footerDone = 'done' in footer && footer.done
 
   // Rendered inside a regional platform's tile on desktop and below the grid on mobile, where tiles are icon-only.
   const regionSwitcher = (candidate: Platform) => {
@@ -2977,7 +2979,7 @@ export default function AddIntegrationModal({
       </div>
       <div className="modalfoot">
         <div className="flex-1" />
-        {!('done' in footer && footer.done) && (
+        {!footerDone && (
           <Button variant="ghost" onClick={onClose}>
             {t('cancel')}
           </Button>
@@ -2988,11 +2990,7 @@ export default function AddIntegrationModal({
           <Button onClick={footer.act} className={footer.enabled && !saving ? undefined : 'cursor-default opacity-50'}>
             <Icon
               name={
-                (platform === 'webhook' && createdHook) || ('done' in footer && footer.done)
-                  ? 'check'
-                  : platform === 'api'
-                    ? 'plus'
-                    : 'plug'
+                (platform === 'webhook' && createdHook) || footerDone ? 'check' : platform === 'api' ? 'plus' : 'plug'
               }
               size={15}
             />
