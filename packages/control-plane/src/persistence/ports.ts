@@ -4046,11 +4046,29 @@ export interface HookRecord {
   targetChannel: string | null
   targetIntegrationId: IntegrationId | null
   lastFiredAt: Date | null // advisory; bumped on rc/run-report
+  /** Set while a failure streak has stopped the hook; the rule stays matched but nothing is dispatched. */
+  paused?: HookPauseState | null
   createdBy: { userId: string; displayName: string | null; email: string } | null
   createdByUserId: string | null
   createdAt: Date
   lastModifiedAt: Date
   lastModifiedBy: { userId: string; displayName: string | null; email: string } | null
+}
+
+/** Why and since when a hook is automatically paused, and how many deliveries were withheld since. */
+export interface HookPauseState {
+  at: Date
+  reason: string
+  streak: number
+  deliveries: number
+}
+
+/** The streak rule one failed run is judged by before it may pause its hook. */
+export interface HookFailureStreakInput {
+  reason: string
+  threshold: number
+  minSpanMs: number
+  at: Date
 }
 
 /** One delivery's run row (console run history; metadata only, never payloads). */
@@ -4402,6 +4420,12 @@ export interface HookRepo {
   /** Compact classifier input for historical session filtering. */
   /** Empty for a wire kind no row can store. */
   listIdsForOrgKind(orgId: OrgId, kind: WireHookKind): Promise<HookId[]>
+  /** Pause an enabled hook whose latest `threshold` runs since its last resume all failed with `reason` across at least `minSpanMs`; null when the rule does not hold. */
+  pauseAfterFailureStreak(hookId: HookId, input: HookFailureStreakInput): Promise<HookRecord | null>
+  /** Count one delivery the relay withheld from a paused hook; a hook that is no longer paused ignores it. */
+  countPausedDelivery(hookId: HookId): Promise<void>
+  /** Clear an automatic pause and start a fresh streak at `at`; the current record, or null for an unknown hook. */
+  resume(orgId: OrgId, hookId: HookId, at: Date): Promise<HookRecord | null>
   /** Apply a relay `rc/run-report`. Upsert on (hookId, deliveryKey): a duplicate
    *  report (redelivery, reconcile re-post) lands on the existing row and never
    *  resets it. Bumps `lastFiredAt` latest-wins. Unknown hookId ⇒ false (drop). */

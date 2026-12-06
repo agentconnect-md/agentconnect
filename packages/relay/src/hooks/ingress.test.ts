@@ -4,6 +4,7 @@ import { createHmac } from 'node:crypto'
 import { FakeClock } from '@agentconnect.md/connection'
 import {
   HOOK_DELIVERY_REASON_DAEMON_OFFLINE,
+  HOOK_DELIVERY_REASON_PAUSED,
   type RcHookAssign,
   type RcRunReport,
   type RcHookRunLookupOk,
@@ -472,6 +473,19 @@ describe('hook ingress', () => {
       payload: JSON.stringify({ pad: 'x'.repeat(150 * 1024) })
     })
     expect(res.statusCode).toBe(413)
+  })
+
+  it('withholds a delivery from a paused rule and reports it as paused, without looking for the daemon', async () => {
+    h.table.upsert(rule({ paused: true }))
+    const res = await post('wh_tok1', { headers: { 'x-ac-delivery-key': 'paused-1' } })
+    expect(res.statusCode).toBe(202)
+    await flush()
+
+    expect(h.sent).toHaveLength(0)
+    expect(h.lookups).toHaveLength(0)
+    expect(h.reports).toEqual([
+      expect.objectContaining({ status: 'failed', reason: HOOK_DELIVERY_REASON_PAUSED, deliveryKey: 'paused-1' })
+    ])
   })
 
   it('retries an offline daemon at exactly t=0/1/4/12s, reports once after exhaustion, and still answers 202 immediately', async () => {

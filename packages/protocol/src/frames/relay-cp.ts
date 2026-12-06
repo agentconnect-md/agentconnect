@@ -539,6 +539,9 @@ export const HOOK_GITHUB_INSTALLATION_V1_FEATURE = 'hook-github-installation-v1'
 /** A relay that forwards a generic rule's `webhook.instructions` on each delivery, so the CP may send it one. */
 export const HOOK_INSTRUCTIONS_V1_FEATURE = 'hook-instructions-v1'
 
+/** A relay that holds a paused rule without dispatching it, and reports each delivery it withheld (webhook-triggers-and-github-events.md, Automatic Pause). */
+export const HOOK_PAUSE_V1_FEATURE = 'hook-pause-v1'
+
 /** An installation-wide github rule: every repository of one App installation, the event naming the repository; its session prefix is `github:<repoId>`. */
 export const RcGithubInstallationHookRule = RcGithubHookRule.omit({
   repoId: true,
@@ -675,6 +678,8 @@ export const RcHookAssign = z
     ...OptionalHookConfigSnapshot.shape,
     sessionMode: z.enum(['perDelivery', 'perThread', 'perSubject', 'shared']),
     target: CronTarget.optional(), // output anchoring; absent ⇒ headless
+    // Only to relays advertising HOOK_PAUSE_V1_FEATURE: the rule matches but is not dispatched; each delivery reports HOOK_DELIVERY_REASON_PAUSED.
+    paused: z.literal(true).optional(),
     // The repository scope's Decision routing this rule belongs to; its events go once to the evaluation host (code-host-decisions.md §4).
     routing: RcHookRouting.optional(),
     // kind=webhook — required for that kind (enforced at the CP compile site)
@@ -774,6 +779,9 @@ export const HOOK_DELIVERY_REASON_DISPATCH_TIMEOUT = 'dispatch_timeout' as const
  * delivery-stage row is a metadata-only durable anchor for the actionable
  * informational Check; it does not represent an attempted agent turn. */
 export const HOOK_DELIVERY_REASON_REVIEW_REQUEST_REQUIRED = 'review_request_required' as const
+
+/** The relay withheld the delivery because its rule is paused; the CP counts it on the hook and writes no run. */
+export const HOOK_DELIVERY_REASON_PAUSED = 'hook_paused' as const
 
 /** Identifier returned by GitHub when a maintainer clicks the Check action that
  * opens the first review generation for an external PR. */

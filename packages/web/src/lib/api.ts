@@ -5556,6 +5556,8 @@ export interface HookDto {
   reportingMode: HookReportingMode
   gateMode: HookGateMode
   lastFiredAt: string | null
+  /** Set while a streak of failed session starts has paused the hook; absent from a control plane that predates the pause. */
+  paused?: { at: string; reason: string; streak: number; deliveries: number } | null
   createdBy: string | null
   createdAt: string
 }
@@ -5871,6 +5873,11 @@ export async function updateAzureDevOpsHook(
 export async function deleteHook(id: string): Promise<void> {
   await apiDelete<void>(`${orgBase()}/hooks/${encodeURIComponent(id)}`)
   track('hook_deleted', { org_id: apiOrgId, hook_id: id })
+}
+
+// Clear a hook's automatic pause; a hook that is not paused comes back unchanged.
+export async function resumeHook(id: string, orgId?: string): Promise<HookDto> {
+  return apiPost<HookDto>(`${orgBase(orgId)}/hooks/${encodeURIComponent(id)}/resume`, {})
 }
 
 export async function fetchHookRuns(id: string, orgId?: string): Promise<HookRunDto[]> {

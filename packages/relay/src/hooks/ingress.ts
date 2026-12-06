@@ -33,6 +33,7 @@ import {
   isSelfManagedGitlabHost,
   HOOK_DELIVERY_REASON_DISPATCH_TIMEOUT,
   HOOK_DELIVERY_REASON_DAEMON_OFFLINE,
+  HOOK_DELIVERY_REASON_PAUSED,
   hookSubjectSessionKey,
   pickCodeHostHookMembers,
   RD_GITHUB_THREAD_WORKTREE_CLEANUP_V2,
@@ -309,6 +310,12 @@ export async function dispatchHookFire(
 
       const dispatchMsg = messageForRetry(rule, msg)
       const base = reportBase(rule, dispatchMsg)
+      // A paused rule still matches its deliveries; each is reported as withheld instead of dispatched.
+      if (rule.paused) {
+        deps.report({ ...base, status: 'failed', reason: HOOK_DELIVERY_REASON_PAUSED })
+        resolve()
+        return
+      }
       const conn = deps.daemons()?.get(rule.daemonId)
       if (!conn) {
         if (attemptIndex === HOOK_DISPATCH_RETRY_DELAYS_MS.length - 1) {

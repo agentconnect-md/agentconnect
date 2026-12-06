@@ -292,6 +292,17 @@ describe('HookService.compile', () => {
     expect(await make().svc.compile(hook({ urlToken: null }))).toBeNull()
   })
 
+  it('keeps an automatically paused hook in the pool, marked so the relay withholds its deliveries', async () => {
+    const { svc, assigns, removes } = make()
+    const paused = hook({ paused: { at: new Date(0), reason: 'session_start_failed', streak: 20, deliveries: 0 } })
+
+    expect(await svc.compile(paused)).toMatchObject({ hookId: HOOK, paused: true })
+    expect(await svc.compile(hook())).not.toHaveProperty('paused')
+    await svc.broadcast(paused)
+    expect(assigns).toHaveLength(1)
+    expect(removes).toEqual([])
+  })
+
   it('keeps a paused agent out of the pool, and converges the rule to a removal', async () => {
     const { svc, assigns, removes } = make({ pause: true })
 

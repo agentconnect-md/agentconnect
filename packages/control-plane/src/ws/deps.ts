@@ -69,6 +69,7 @@ import type { AzureDevOpsStatusCoordinator } from '../azure-devops/status-projec
 import type { ReconcileService } from '../orchestrator/placement.js'
 import type { ConnectionRegistry } from './registry.js'
 import type { Clock } from '../domain/clock.js'
+import type { HookAutoPause } from '../hooks/hook-auto-pause.js'
 import type { SessionEventSink } from '../events/sink.js'
 import type { AgentMutationGate } from '../orchestrator/agentMutationGate.js'
 import type { PlacementResolver } from '../orchestrator/placementResolver.js'
@@ -251,6 +252,8 @@ export interface DaemonWsDeps {
   agentCrons?: Pick<AgentCronService, 'list' | 'save' | 'remove' | 'retireOneShot'>
   /** Closes `HookRun` rows from the correlated `hook/report` completion request. */
   hook: HookRepo
+  /** Pauses a hook after a streak of session-start failures; absent ⇒ hooks never pause themselves. */
+  hookAutoPause?: Pick<HookAutoPause, 'afterFailedRun'>
   /** Viewer-free agent reads for the `gitcred/request` placement check — a DATA-PLANE
    *  path (resource-visibility §9): restricted-but-active agents must keep minting. */
   agent: AgentRepo

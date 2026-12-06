@@ -54,6 +54,7 @@ import {
   fetchGiteaConnections,
   fetchGitlabConnections,
   fetchHookRuns,
+  resumeHook,
   fetchSessionDetail,
   sessionFromDetailDto,
   updateAzureDevOpsHook,
@@ -75,6 +76,7 @@ import { useProfile } from '@/lib/profile'
 import { usePlayground } from '@/components/console/PlaygroundProvider'
 import { useModal } from '@/components/console/ModalProvider'
 import { AgentEnvCard } from '@/components/console/AgentEnvCard'
+import PausedHooksNotice from '@/components/console/PausedHooksNotice'
 import { IntegrationMarks } from '@/components/console/IntegrationMarks'
 import { AgentSecretsCard } from '@/components/console/AgentSecretsCard'
 import { AgentToolsCard } from '@/components/console/AgentToolsCard'
@@ -2065,6 +2067,13 @@ function AgentDetail() {
                 {t('integrations.addIntegration')}
               </Button>
             </div>
+            <PausedHooksNotice
+              hooks={agentHooks}
+              onResume={async (h) => {
+                const updated = await resumeHook(h.id, activeOrg?.id)
+                void mutateHooks((rows) => rows?.map((r) => (r.id === h.id ? updated : r)), { revalidate: false })
+              }}
+            />
             {/* A connect still waiting on someone outside the console leads the list, drawn as the integration it becomes. */}
             {agentPending.length > 0 && (
               <div className="flex flex-col gap-3 px-4 pt-[14px]">

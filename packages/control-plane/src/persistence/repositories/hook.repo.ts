@@ -37,6 +37,7 @@ import type {
   HookRecord,
   HookRunRecord,
   HookDeliveryInput,
+  HookFailureStreakInput,
   HookDeliveryRecordResult,
   GithubRepoFullNameRefreshResult,
   GithubCommentFamily,
@@ -122,6 +123,14 @@ function toRecord(h: HookWithUsers): HookRecord {
     targetChannel: h.targetChannel,
     targetIntegrationId: h.targetIntegrationId ? IntegrationId(h.targetIntegrationId) : null,
     lastFiredAt: h.lastFiredAt,
+    paused: h.pausedAt
+      ? {
+          at: h.pausedAt,
+          reason: h.pausedReason ?? 'unknown',
+          streak: h.pausedStreak ?? 0,
+          deliveries: h.pausedDeliveries
+        }
+      : null,
     createdBy: h.createdBy
       ? { userId: h.createdBy.id, displayName: h.createdBy.displayName, email: h.createdBy.email }
       : null,
@@ -834,6 +843,50 @@ export class PgHookRepo implements HookRepo {
     if (!isStoredHookKind(kind)) return []
     const rows = await this.db.hookDef.findMany({ where: { orgId, kind: toDbHookKind(kind) }, select: { id: true } })
     return rows.map((row) => HookId(row.id))
+  }
+
+  async pauseAfterFailureStreak(hookId: HookId, input: HookFailureStreakInput): Promise<HookRecord | null> {
+    return this.transaction(async (tx) => {
+      // The hook lifecycle lock serializes two reports closing the same streak, and a concurrent edit or delete.
+      await lockHookReviewLifecycleScope(tx, hookId)
+      const hook = await tx.hookDef.findUnique({
+        where: { id: hookId },
+        select: { enabled: true, pausedAt: true, resumedAt: true }
+      })
+      if (!hook || !hook.enabled || hook.pausedAt) return null
+      const latest = await tx.hookRun.findMany({
+        where: { hookId, ...(hook.resumedAt ? { startedAt: { gt: hook.resumedAt } } : {}) },
+        orderBy: { startedAt: 'desc' },
+        take: input.threshold,
+        select: { status: true, reason: true, startedAt: true }
+      })
+      // A running or succeeded run among them breaks the streak, as does any other failure.
+      if (latest.length < input.threshold) return null
+      if (latest.some((run) => run.status !== 'failed' || run.reason !== input.reason)) return null
+      const span = latest[0]!.startedAt.getTime() - latest[latest.length - 1]!.startedAt.getTime()
+      if (span < input.minSpanMs) return null
+      const paused = await tx.hookDef.update({
+        where: { id: hookId },
+        data: { pausedAt: input.at, pausedReason: input.reason, pausedStreak: latest.length, pausedDeliveries: 0 },
+        include: withUsers
+      })
+      return toRecord(paused)
+    })
+  }
+
+  async countPausedDelivery(hookId: HookId): Promise<void> {
+    await this.db.hookDef.updateMany({
+      where: { id: hookId, pausedAt: { not: null } },
+      data: { pausedDeliveries: { increment: 1 } }
+    })
+  }
+
+  async resume(orgId: OrgId, hookId: HookId, at: Date): Promise<HookRecord | null> {
+    await this.db.hookDef.updateMany({
+      where: { id: hookId, orgId, pausedAt: { not: null } },
+      data: { pausedAt: null, pausedReason: null, pausedStreak: null, pausedDeliveries: 0, resumedAt: at }
+    })
+    return this.get(orgId, hookId)
   }
 
   async recordDelivery(hookId: HookId, r: HookDeliveryInput): Promise<boolean> {

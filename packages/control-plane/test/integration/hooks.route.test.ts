@@ -216,6 +216,41 @@ describe('hooks REST — CRUD, ingress gating, secret echo, runs, audit', () => 
     expect((await a.app.inject({ method: 'DELETE', url: `${ORG}/hooks/${id}` })).statusCode).toBe(404)
   })
 
+  it('POST /hooks/:id/resume clears an automatic pause and its counters; an unpaused hook is unchanged; unknown → 404', async () => {
+    const agentId = await placedAgent()
+    await seedRelay()
+    const a = app()
+    const { id } = (await a.app.inject({ method: 'POST', url: `${ORG}/hooks`, payload: body(agentId) })).json() as {
+      id: string
+    }
+    expect((await a.app.inject({ method: 'GET', url: `${ORG}/hooks/${id}` })).json()).toMatchObject({ paused: null })
+    await prisma.hookDef.update({
+      where: { id },
+      data: {
+        pausedAt: new Date('2026-07-02T09:00:00Z'),
+        pausedReason: 'session_start_failed',
+        pausedStreak: 20,
+        pausedDeliveries: 7
+      }
+    })
+    expect((await a.app.inject({ method: 'GET', url: `${ORG}/hooks/${id}` })).json()).toMatchObject({
+      enabled: true,
+      paused: { at: '2026-07-02T09:00:00.000Z', reason: 'session_start_failed', streak: 20, deliveries: 7 }
+    })
+
+    const resumed = await a.app.inject({ method: 'POST', url: `${ORG}/hooks/${id}/resume` })
+    expect(resumed.statusCode).toBe(200)
+    expect(resumed.json()).toMatchObject({ id, paused: null })
+    const row = await prisma.hookDef.findUniqueOrThrow({ where: { id } })
+    expect(row).toMatchObject({ pausedAt: null, pausedReason: null, pausedStreak: null, pausedDeliveries: 0 })
+    expect(row.resumedAt).not.toBeNull()
+
+    const again = await a.app.inject({ method: 'POST', url: `${ORG}/hooks/${id}/resume` })
+    expect(again.statusCode).toBe(200)
+    expect((await prisma.hookDef.findUniqueOrThrow({ where: { id } })).resumedAt).toEqual(row.resumedAt)
+    expect((await a.app.inject({ method: 'POST', url: `${ORG}/hooks/${randomUUID()}/resume` })).statusCode).toBe(404)
+  })
+
   it('GET /hooks/:id/runs returns bookkeeping history, newest first; unknown → 404', async () => {
     const agentId = await placedAgent()
     await seedRelay()

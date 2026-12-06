@@ -76,6 +76,20 @@ describe('RelayControlSender.hookAssign — Decision routing (code-host-decision
     expect(olderRelay).toHaveBeenCalledWith('rc/hook-remove', { hookId: rule.hookId })
   })
 
+  it('sends a paused rule only to a relay that withholds it, and removes it from one that would dispatch it', () => {
+    const reg = new RelayRegistry()
+    const pausingRelay = vi.fn()
+    const olderRelay = vi.fn()
+    reg.add({ relayId: 'new', features: ['hook-pause-v1'], send: pausingRelay, close: vi.fn() })
+    reg.add({ relayId: 'old', features: [], send: olderRelay, close: vi.fn() })
+    const paused = { ...rule, paused: true }
+
+    new RelayControlSender(reg).hookAssign(paused as never)
+
+    expect(pausingRelay).toHaveBeenCalledWith('rc/hook-assign', paused)
+    expect(olderRelay).toHaveBeenCalledWith('rc/hook-remove', { hookId: rule.hookId })
+  })
+
   it('sends an installation rule only to a relay that fills its repository in, and removes it elsewhere', () => {
     const reg = new RelayRegistry()
     const filling = vi.fn()

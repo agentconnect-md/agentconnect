@@ -975,6 +975,8 @@ deployment. A release row likewise has two cadences — `published`
 gate; stable-only selection (`release:released`) is API-only.
 Finer state selection (`deployment_status:failure`) is API-only.
 Recent runs show status, delivery key, duration, and a session deep link.
+A hook that paused itself is named on the card with a Resume button; see
+[Automatic Pause](#automatic-pause).
 
 ## Redelivery and Failure Semantics
 
@@ -991,6 +993,7 @@ completed the turn.
 | Daemon drains or no duty holder accepts | Durable receipt replays first; the relay re-sends a refusal for now for about 8 min, then records it | Same, then one safe retry; prior admission always wins over the lifecycle gate |
 | Dispatch acknowledgement ambiguous      | Records terminal `dispatch_timeout`; no automatic replay                                             | Same, because the daemon may already have admitted the turn                    |
 | Agent stops being served mid-turn       | Turn reports terminal `agent_handover`; no automatic replay                                          | Same; a GitHub hook additionally offers the maintainer Check retry             |
+| Runs keep failing to start a session    | The hook pauses itself after a streak; later deliveries are counted, not dispatched                  | Same; a paused hook is also left out of delivery reconciliation                |
 | GitHub unavailable                      | No effect                                                                                            | Source reads, permission checks, posting, and projection may fail closed       |
 
 `HookRedeliveryReconciler` compares recent GitHub App deliveries with stored
@@ -1065,6 +1068,48 @@ weaken the exactly-once guarantee that predicate exists to provide. Until then
 the recovery for a handover is an explicit request: the Check's `Request review`
 action or a fresh mention, each of which is a new delivery under live
 maintainer authorization.
+
+### Automatic Pause
+
+`daemon_offline` is retried because the delivery may succeed a moment later. A
+run that ends in `session_start_failed` is the opposite case: the daemon
+admitted the delivery and could not start a session for it, and the next
+delivery will meet the same fault. A hook therefore pauses itself when its 20
+most recent runs all failed with `session_start_failed` and the first and last
+of them started at least one hour apart. The time floor keeps a burst of
+deliveries during one short outage from pausing anything. A run that succeeds,
+is still running, or failed for any other reason breaks the streak.
+
+The Control Plane judges the streak right after it stores the daemon's
+`hook/report`, in one transaction under the hook lifecycle lock, and stores `pausedAt`,
+`pausedReason` and `pausedStreak` on the `HookDef`. `enabled` is untouched: it
+stays the owner's switch, and a disabled hook is never paused. The pause is
+written to the audit log as a `hook_change`.
+
+A paused hook keeps its rule in the relay pool with `paused: true`. The relay
+still verifies and answers each delivery as before, then reports it with reason
+`hook_paused` instead of dispatching it. The Control Plane counts that report in
+`pausedDeliveries` and writes no `HookRun`, so a paused hook's history stops
+growing. Only a relay that advertises `hook-pause-v1` receives a paused rule; an
+older relay would dispatch it, so it gets `rc/hook-remove` and the deliveries it
+drops are not counted. `HookRedeliveryReconciler` skips a paused hook, because a
+delivery with no run is expected there and is not a lost delivery.
+
+`POST /hooks/:id/resume` clears the pause and the count, re-sends the rule, and
+stores `resumedAt`. Runs that started before `resumedAt` never count again, so a
+resumed hook pauses only after 20 new failures. The console shows each paused
+hook on the agent's Integrations card with its reason, the number of skipped
+deliveries, and a Resume button.
+
+Only `session_start_failed` pauses a hook today, because nothing resumes one
+automatically yet. Reasons that clear by themselves, such as an offline daemon
+or a session limit that resets, would leave a healthy hook paused until someone
+noticed.
+
+This is separate from the loop breaker in
+[loop-breaker-design.md](loop-breaker-design.md), which stops chains of
+interactions. Here each delivery is legitimate and independent, and none of them
+can succeed.
 
 Cron has a different availability boundary: a daemon-local schedule can fire
 without the relay, while a webhook always requires a public ingress process.

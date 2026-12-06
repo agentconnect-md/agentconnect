@@ -189,6 +189,8 @@ export class HookService {
       agentId: hook.agentId,
       daemonId: agentDaemonId,
       ...snapshot,
+      // An automatically paused hook keeps its rule so the relay can count what it withholds.
+      ...(hook.paused ? { paused: true as const } : {}),
       sessionMode: hook.sessionMode,
       // Anchoring target only when a channel is set (null channel ⇒ headless);
       // platform narrowed the same way the cron wire mapping does.

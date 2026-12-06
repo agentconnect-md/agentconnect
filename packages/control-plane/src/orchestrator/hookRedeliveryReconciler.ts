@@ -183,7 +183,8 @@ export class HookRedeliveryReconciler {
     const byRepo = new Map<string, HookRecord[]>()
     const byInstallation = new Map<string, HookRecord[]>()
     for (const hook of await this.hooks.listEnabled()) {
-      if (hook.kind !== 'github' || !hook.agentId) continue
+      // A paused hook writes no run for a withheld delivery, so its absence is not a lost delivery.
+      if (hook.kind !== 'github' || !hook.agentId || hook.paused) continue
       const [index, key] =
         hook.installationId != null
           ? [byInstallation, hook.installationId.toString()]

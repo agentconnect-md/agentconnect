@@ -3888,6 +3888,10 @@ export const HookDto = z.object({
   targetChannel: z.string().nullable(),
   targetIntegrationId: z.string().nullable(),
   lastFiredAt: z.string().nullable(),
+  // Set while a streak of failed session starts has paused the hook; `deliveries` counts what was withheld since.
+  paused: z
+    .object({ at: z.string(), reason: z.string(), streak: z.number().int(), deliveries: z.number().int() })
+    .nullable(),
   createdBy: z.string().nullable(), // creator's userId (web resolves to a name / "You")
   createdAt: z.string(),
   lastModifiedBy: z.string().nullable(),

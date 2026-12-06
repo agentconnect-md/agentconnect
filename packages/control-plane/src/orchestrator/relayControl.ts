@@ -30,6 +30,7 @@ import {
   HOOK_DECISION_ROUTING_V1_FEATURE,
   HOOK_GITHUB_INSTALLATION_V1_FEATURE,
   HOOK_INSTRUCTIONS_V1_FEATURE,
+  HOOK_PAUSE_V1_FEATURE,
   codeHostHookRuleOf
 } from '@agentconnect.md/protocol'
 import { advertises } from '../domain/daemon-features.js'
@@ -41,7 +42,7 @@ import type { RelayChannel, RelayRegistry } from '../ws/relay-registry.js'
 export function hookRuleSupported(
   rule: Pick<
     RcHookAssign,
-    'routing' | 'kind' | 'github' | 'githubInstallation' | 'gitlab' | 'gitea' | 'azureDevOps' | 'webhook'
+    'routing' | 'kind' | 'github' | 'githubInstallation' | 'gitlab' | 'gitea' | 'azureDevOps' | 'webhook' | 'paused'
   >,
   features: readonly string[] | undefined
 ) {
@@ -49,6 +50,8 @@ export function hookRuleSupported(
   if (rule.githubInstallation && !advertises(features, [HOOK_GITHUB_INSTALLATION_V1_FEATURE])) return false
   // One that would drop a generic rule's instructions and run the payload as the instruction never holds it either.
   if (rule.webhook?.instructions !== undefined && !advertises(features, [HOOK_INSTRUCTIONS_V1_FEATURE])) return false
+  // A relay that would dispatch a paused rule never holds it; there the pause is the rule's absence.
+  if (rule.paused && !advertises(features, [HOOK_PAUSE_V1_FEATURE])) return false
   // An Azure DevOps rule only reaches a relay that serves its endpoint (azure-devops-integration.md §11.9).
   if (rule.azureDevOps !== undefined && !advertises(features, [AZURE_DEVOPS_HOOKS_V1_FEATURE])) return false
   if (rule.routing === undefined) return true

@@ -2589,6 +2589,12 @@ model HookDef {
   targetChannel                      String?
   targetIntegrationId                String?           @db.Uuid
   lastFiredAt                        DateTime?         @db.Timestamptz(6) // advisory; bumped on rc/run-report
+  // Automatic pause (#4197): set when a streak of session-start failures stops the hook; `enabled` stays the owner's switch.
+  pausedAt                           DateTime?         @db.Timestamptz(6)
+  pausedReason                       String? // the run reason every failure of the streak carried
+  pausedStreak                       Int? // the streak's length when it paused the hook
+  pausedDeliveries                   Int               @default(0) // deliveries withheld since pausedAt; no run row is written for them
+  resumedAt                          DateTime?         @db.Timestamptz(6) // streak floor: runs started before a resume never count again
   // A hook is subordinate to ONE agent (like an Integration, unlike a CronDef):
   // it is only ever listed under that agent, so it carries NO visibility of its
   // own — access is gated by the owning agent's visibility. createdBy is audit.

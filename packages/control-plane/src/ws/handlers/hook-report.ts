@@ -86,6 +86,7 @@ export const handleHookReport: Handler = async (frame, conn, deps) => {
       return
     }
     await deps.githubRunCoordinator?.afterReport(HookId(p.hookId), p.deliveryKey)
+    if (p.status === 'failed') await deps.hookAutoPause?.afterFailedRun(HookId(p.hookId), p.reason)
     // The run projection's terminal edge (§16, gitea §10.4) is recorded before the ACK so a retried report cannot outrun the ledger.
     if (host && hook.kind === host.provider) {
       if (p.publishedOutput?.provider === host.provider) {

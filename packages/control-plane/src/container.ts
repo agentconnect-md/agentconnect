@@ -27,6 +27,7 @@ import type { PrismaClient } from './generated/prisma/client.js'
 import type { WebSocketServer } from 'ws'
 import {
   DUTY_GRANT_MEMBERS_MAX,
+  HOOK_DELIVERY_REASON_PAUSED,
   HOOK_DELIVERY_REASON_REVIEW_REQUEST_REQUIRED,
   codeHostHookMetadataOf,
   WORKSPACE_SESSION_READ_FEATURE,
@@ -329,6 +330,7 @@ import { systemTxtLookup, type TxtLookup } from './org-sso/txt-lookup.js'
 import { WaitlistService } from './registry/waitlistService.js'
 import { AgentId, BotId, DaemonId, HookId, OrgId } from './domain/ids.js'
 import { HookService } from './hooks/hook.service.js'
+import { HookAutoPause } from './hooks/hook-auto-pause.js'
 import { RelayAuthService } from './registry/relayAuthService.js'
 import { DaemonRegistryService } from './registry/registryService.js'
 import { DaemonReleaseResolver } from './registry/daemonRelease.js'
@@ -1400,6 +1402,13 @@ export function buildContainer(
     log: { warn: (obj, msg) => http.log.warn(obj, msg) }
   })
   hookService.attachRouting(hookRouting)
+  const hookAutoPause = new HookAutoPause({
+    hooks: repos.hook,
+    broadcast: (hook) => hookService.broadcast(hook),
+    audit: repos.audit,
+    clock,
+    log: { warn: (obj, msg) => http.log.warn(obj, msg) }
+  })
 
   // The projections that BAKE IN the serving daemon — hook rules, HTTP-bot assignment, the
   // collaboration snapshot. A duty grant or release moves who serves an agent exactly as a
@@ -4134,6 +4143,7 @@ export function buildContainer(
     ...(githubReviewBroker ? { githubReviewBroker } : {}),
     codeHostReviewBroker,
     ...(githubRunCoordinator ? { githubRunCoordinator } : {}),
+    hookAutoPause,
     ...(codeHostNoteProjection ? { codeHostNoteProjection } : {}),
     giteaStatusProjection,
     azureDevOpsStatusProjection,
@@ -4396,6 +4406,8 @@ export function buildContainer(
     onRunReport: async (report) => {
       const firedAt = new Date(report.firedAt)
       if (Number.isNaN(firedAt.getTime())) return
+      // A delivery withheld from a paused hook is counted on the hook and opens no run.
+      if (report.reason === HOOK_DELIVERY_REASON_PAUSED) return repos.hook.countPausedDelivery(HookId(report.hookId))
       const host = codeHostHookMetadataOf(report)
       const github = host?.provider === 'github' ? host.metadata : undefined
       const projectionIntent = githubProjectionIntent(report.event, github, report.reviewPolicy)
