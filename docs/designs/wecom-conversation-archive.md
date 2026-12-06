@@ -181,6 +181,10 @@ configured address with the access token as a bearer:
 | `GET /v1/status`                                                      | State, last successful pull, a bounded error code, a possible gap, and the egress addresses to list.             |
 | `GET /v1/conversations?activeSince=&participant=&cursor=`             | Conversations, latest activity first: key, direct or group, participants and their kind, last activity.          |
 | `GET /v1/conversations/{key}/messages?oldest=&latest=&cursor=&limit=` | Messages, newest first, at most 200: id, time, sender and their kind (member, outside contact, bot), kind, text. |
+| `GET /v1/groups/{id}`                                                 | A group by its WeCom id, archived or not: its name, empty when it has none, and its members with their kind.     |
+
+A group's members include each bot in it under the id WeCom gives that bot,
+the one it connects with: §5.1 depends on finding the asking bot there.
 
 The status's error code is bounded; the console names `secret_rejected`,
 `ip_not_allowed`, `key_version_missing`, `sdk_unavailable` and `pull_failed`,
@@ -194,8 +198,9 @@ as a gap.
 
 This repository ships no server: the table above is the whole interface, and
 whoever operates the archive supplies one. The contract is versioned by its
-path prefix. A field may be added under `/v1`; a change an existing server
-could not answer goes under `/v2`.
+path prefix. A field or a request may be added under `/v1`; a server that
+predates a request answers `not_found`, which the daemon reads as no answer. A
+change an existing server could not answer goes under `/v2`.
 
 Two risks come with it. The daemon makes credentialed requests to an address
 an administrator typed, which is why the address is guarded and the token is
@@ -204,6 +209,46 @@ the organization reaches a model: it arrives as untrusted data with its
 private-source note, and what the agent may then write is bounded by the
 rules of the turn it runs in, including
 [organization-knowledge.md](organization-knowledge.md) §16.1 for knowledge.
+
+### 5.1 Naming the bot's own groups
+
+WeCom gives a smart bot a group's id with each message and never its name, so
+a group would read as a placeholder. The archive's organization knows the same
+group by the same id, so where the archive is set the daemon asks the server
+for it with `GET /v1/groups/{id}`:
+
+- **Only for a group the bot is in.** The answer counts only when its members
+  include the bot itself. A group id can reach the daemon as a tool argument,
+  and without this the request could read out the name or people of a group
+  the bot was never added to. `not_found` covers an id the organization does
+  not have.
+- **A named group takes its name.** A group with none reads as its members,
+  every bot left out: up to three account ids joined, with an ellipsis when
+  anyone is left out. Only an account id short and plain enough to read is
+  shown; an opaque one counts among those left out.
+- **Without an answer the group reads as the people known in it**: those who
+  wrote to this bot there since the daemon started and those who started a
+  session there with this bot. Sessions another bot or another agent holds
+  under the same group id are not read, so a group this bot was never in gets
+  no name this way either. The list is partial, so it always ends in the
+  ellipsis, and the name is provisional: it is asked again after ten minutes
+  where a settled name is kept six hours. This is also what a bot with no
+  archive gets.
+- **With no readable account the placeholder stays.**
+
+The name travels as every platform's conversation names do, through the
+daemon's display-name cache to the session and the channel directory, so no
+surface has a WeCom branch. It is therefore outside §4's owner rule, as any
+conversation's name is: whoever sees the bot's conversations in the console
+sees it, and so does the agent on a turn there. For a group with no name that
+shows up to three members' account ids, people who never wrote to the bot
+among them. The name alone is kept: the member list is used for the label and
+dropped, and backs no tool.
+
+The connection works a group's name out at most once in ten minutes. The same
+read sits on a turn's path, so only a group's first lookup is waited on, two
+seconds at most; after that the last name stands in, marked provisional,
+while a new one is worked out.
 
 ## 6. Working from a schedule
 
@@ -260,3 +305,7 @@ Media, and the member id mapping of §4.
    first set, and enters the token again for a new address; anyone else sees
    the address and the status once they are set. The status is the last
    successful pull or the error, any gap, and the egress addresses to list.
+4. **Built.** The group request and the names of §5.1, in the WeCom module:
+   `WeComArchiveClient.group`, the connection's `getChannelInfo`, a
+   `provisional` mark the name cache honors, and the store's
+   `channelSenders`.

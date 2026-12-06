@@ -149,6 +149,7 @@ import {
   type ControlCommand
 } from '@/components/console/composer-control-commands'
 import type { DecisionRuntimeTarget } from '@agentconnect.md/protocol/decision'
+import { scheduleOfChannel } from '@agentconnect.md/protocol/minted-channel'
 import { useCommandAutocomplete } from '@/components/console/useCommandAutocomplete'
 import { useRuntimeCommands } from '@/components/console/useRuntimeCommands'
 import type { AgentIcon } from '@/lib/agent-icon'
@@ -2692,7 +2693,7 @@ export default function SessionDetailView() {
     { integrations, bots }
   )
   // A schedule's own run has no conversation; its chip opens the schedule.
-  const placeCronId = session.channel.startsWith('cron:') ? session.channel.slice('cron:'.length) : undefined
+  const placeCronId = scheduleOfChannel(session.channel)
   const placeChip = (
     <>
       <span className="imark h-[14px] w-[14px] flex-none rounded-xs">

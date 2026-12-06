@@ -116,6 +116,11 @@ const ConversationsBody = z.object({
   nextCursor: z.string().min(1).nullish()
 })
 
+const GroupBody = z.object({ name: z.string().max(KEY_MAX_CHARS), members: z.array(Participant) })
+
+/** A group as the archive's organization knows it: its name, empty when it has none, and each member with their kind. */
+export type ArchivedGroup = z.infer<typeof GroupBody>
+
 const MessagesBody = z.object({
   messages: z.array(
     z.object({
@@ -300,6 +305,16 @@ export class WeComArchiveClient {
       messages: body.messages.slice(0, limit).map(historyMessage),
       hasMore: nextCursor !== undefined,
       ...(nextCursor ? { nextCursor } : {})
+    }
+  }
+
+  /** A group by its WeCom id, archived or not; undefined when the server knows no such group or predates the request. */
+  async group(id: string): Promise<ArchivedGroup | undefined> {
+    try {
+      return this.parse(GroupBody, await this.get(`/v1/groups/${encodeURIComponent(id)}`, {}))
+    } catch (error) {
+      if (error instanceof ArchiveError && error.code === 'not_found') return undefined
+      throw error
     }
   }
 

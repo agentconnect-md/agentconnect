@@ -34,8 +34,10 @@ const runFile = promisify(execFile)
 const STOP_TIMEOUT_MS = 10_000
 const SECRET_HEADER_FIELDS = ['authorization', 'x-api-key', 'api-key', 'x-goog-api-key']
 const IMAGE_LOCK_POLL_MS = 250
-// Twice the pull timeout; a reused pid reads as a live holder, so a waiter fails at this cap instead of racing it.
-const IMAGE_LOCK_WAIT_MS = 10 * 60_000
+// msb 0.8.4's wording for a registry refusal; re-check it when MICROSANDBOX_VERSION moves, since a new wording only drops the retry.
+const REGISTRY_REFUSED_RE = /registry error: (Not authorized|unauthorized|denied)/i
+// Above a pull and its anonymous retry (two five-minute pulls); a reused pid reads as a live holder, so a waiter fails at this cap instead of racing it.
+const IMAGE_LOCK_WAIT_MS = 15 * 60_000
 // Image-cache lock files this process holds, whichever manager took them.
 const heldImageLocks = new Set<string>()
 const REPLACEMENT_LABEL = 'io.agentconnect.vm-replacement'
@@ -274,11 +276,27 @@ export class MicrosandboxManager {
     const started = performance.now()
     const { command, args } = this.options.msbCommand
     this.options.log?.info(`microsandbox: preparing image ${this.options.config.image}`)
-    await runFile(command, [...args, 'pull', this.options.config.image, '--materialize', 'layered', '--quiet'], {
-      env: { ...process.env, MSB_HOME: join(this.options.root, 'microsandbox'), MSB_BACKEND: 'local' },
-      timeout: 5 * 60_000,
-      maxBuffer: 1024 * 1024
-    })
+    const pull = (env: NodeJS.ProcessEnv) =>
+      runFile(command, [...args, 'pull', this.options.config.image, '--materialize', 'layered', '--quiet'], {
+        env: { ...env, MSB_HOME: join(this.options.root, 'microsandbox'), MSB_BACKEND: 'local' },
+        timeout: 5 * 60_000,
+        maxBuffer: 1024 * 1024
+      })
+    try {
+      await pull(process.env)
+    } catch (error) {
+      if (!REGISTRY_REFUSED_RE.test(String((error as { stderr?: unknown }).stderr ?? ''))) throw error
+      // A stale stored login is refused even for a public image, so the pull is retried without the host's Docker login.
+      this.options.log?.warn(
+        `microsandbox: the registry refused the pull of ${this.options.config.image}; retrying without the host's Docker login`
+      )
+      const anonymous = join(this.options.root, 'microsandbox', 'anonymous-docker-config')
+      await mkdir(anonymous, { recursive: true })
+      await writeFile(join(anonymous, 'config.json'), '{}\n')
+      await pull({ ...process.env, DOCKER_CONFIG: anonymous }).catch((retry: unknown) => {
+        throw new Error(`${formatErr(error)}; the anonymous retry failed too: ${formatErr(retry)}`, { cause: retry })
+      })
+    }
     // No cache timestamp marks a pull: a same-digest re-pull keeps the tag's creation time, and every create refreshes its update time.
     await writeFileAtomic(this.pulledImagePath(), this.options.config.image)
     this.options.log?.info(`microsandbox: image prepared in ${((performance.now() - started) / 1000).toFixed(1)}s`)
