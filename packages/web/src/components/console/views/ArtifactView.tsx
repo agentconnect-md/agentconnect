@@ -19,7 +19,8 @@ import { ArtifactEditHeaderButton } from '@/components/console/artifact/Artifact
 import { useFollowLatest } from '@/components/console/artifact/useFollowLatest'
 import { readViewerPath, VIEWER_PATH_PARAM } from '@/lib/artifact-content/viewer-path'
 
-export default function ArtifactView() {
+/** `embedded` fills the box a containing page gives it; alone it sizes itself to the viewport. */
+export default function ArtifactView({ embedded = false }: { embedded?: boolean }) {
   const t = useTranslations('Artifacts.page')
   const { id } = useParams<{ id: string }>()
   const search = useSearchParams()
@@ -119,7 +120,13 @@ export default function ArtifactView() {
   const { shown, missing } = shownRevision(artifact, requested)
 
   return (
-    <div className="mx-auto flex h-[calc(100dvh-60px)] max-w-[1180px] flex-col max-desktop:h-[calc(100dvh-80px-env(safe-area-inset-bottom,0px))]">
+    <div
+      className={
+        embedded
+          ? 'flex h-full w-full flex-col'
+          : 'mx-auto flex h-[calc(100dvh-60px)] max-w-[1180px] flex-col max-desktop:h-[calc(100dvh-80px-env(safe-area-inset-bottom,0px))]'
+      }
+    >
       <ArtifactViewer
         artifact={artifact}
         revision={shown}

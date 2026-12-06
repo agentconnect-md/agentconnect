@@ -42,6 +42,7 @@ import type {
   McpAppOutcome
 } from '@agentconnect.md/protocol'
 import type {
+  AgentNotesSetting,
   ChannelDecisionView,
   DaemonSessionRetention,
   ManagedMemoryHome,
@@ -710,6 +711,8 @@ export interface Agent {
   introduceOnJoin: boolean
   /** Its knowledge suggestions are published without an owner's review (organization-knowledge.md §16.2). */
   autoPublishKnowledge: boolean
+  /** Notes on its bots' archived conversations (notes.md §6); absent on an older CP. */
+  notes?: AgentNotesSetting
   /** What its new rooms and group DMs start at; null or absent ⇒ the platform default, Auto. */
   newConversationMode?: NewConversationMode | null
   githubAppId?: string | null // the organization GitHub App the agent works through; null ⇒ the built-in App

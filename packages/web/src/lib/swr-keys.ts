@@ -43,6 +43,14 @@ export const consoleKeys = {
   /** One page of the Artifacts page's list under `filters` (`artifactFilterKey`); an empty cursor is the first page. */
   orgArtifacts: (orgId: string | null | undefined, filters: string, cursor: string) =>
     consoleKey(orgId, 'org-artifacts', filters, cursor),
+  /** One page of the organization's notes, by filter and cursor. */
+  orgNotes: (orgId: string | null | undefined, kind: string, week: string, cursor: string) =>
+    consoleKey(orgId, 'org-notes', kind, week, cursor),
+  /** Whether the viewer can see any notes at all, for the navigation. */
+  orgNotesAny: (orgId: string | null | undefined) => consoleKey(orgId, 'org-notes-any'),
+  /** One page of a notes' source conversation, newest first. */
+  notesSource: (orgId: string | null | undefined, artifactId: string, cursor: string) =>
+    consoleKey(orgId, 'notes-source', artifactId, cursor),
   /** One page of the organization's active public shares, for its owners. */
   orgArtifactShares: (orgId: string | null | undefined, cursor: string) =>
     consoleKey(orgId, 'org-artifact-shares', cursor),

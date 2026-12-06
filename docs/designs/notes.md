@@ -1,8 +1,8 @@
 # Notes
 
-**Status:** Steps 1 (Control Plane and protocol) and 2 (the daemon's watch and run, and the
-console's read of the source conversation) of the rollout (§10) are implemented; step 3 is
-proposed, and the chat of §8 is deferred. Product decisions recorded 2026-12-06 (§3).
+**Status:** The three steps of the rollout (§10) are implemented: the Control Plane and
+protocol, the daemon's watch and run with the console's read of the source conversation, and
+the console. The chat of §8 is deferred. Product decisions recorded 2026-12-06 (§3).
 
 **Builds on:** [wecom-conversation-archive.md](wecom-conversation-archive.md) (the archive
 server, its read rule and the names of §5.1), [artifacts.md](artifacts.md) (what notes are
@@ -200,7 +200,10 @@ change the setting.
 ### 7.1 Navigation
 
 A **Notes** entry sits beside Sessions. It is shown where artifacts are available and the
-viewer can see at least one set of notes or is an owner of an organization with an archive.
+viewer can see at least one set of notes, which one row of the notes list answers. An
+organization that never connects an archive never sees the entry. One that has just connected
+one sees it with its first notes: until then the list has nothing to show, and the agent's
+page already carries the setting (§6) that says notes will be written.
 
 ### 7.2 The list
 

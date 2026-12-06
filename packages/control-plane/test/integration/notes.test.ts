@@ -300,13 +300,14 @@ describe('the notes’ source conversation (notes.md §7.3)', () => {
   const url = (artifactId: string, query = '', org = DEFAULT_ORG_ID) =>
     `/api/v1/orgs/${org}/notes/${artifactId}/source/messages${query}`
 
-  it('marks notes as notes in the artifact read, and no other artifact', async () => {
+  it('marks notes as notes in the artifact read and offers an owner Fork on them, and no other artifact', async () => {
     const { h, notes, ordinary } = await seedNotes()
     const owner = appWith(DEFAULT_OWNER_ID, new SpyControl(), h.service)
     const read = async (id: string) =>
       (await owner.inject({ method: 'GET', url: `/api/v1/orgs/${DEFAULT_ORG_ID}/artifacts/${id}` })).json()
-    expect(await read(notes.artifactId)).toMatchObject({ notes: true })
-    expect(await read(ordinary.artifactId)).toMatchObject({ notes: false })
+    // An owner may update any artifact, but only a notes run replaces notes.
+    expect(await read(notes.artifactId)).toMatchObject({ notes: true, edit: { action: 'fork', reason: null } })
+    expect(await read(ordinary.artifactId)).toMatchObject({ notes: false, edit: { action: 'edit' } })
   })
 
   it('gives an owner a page of the conversation the artifact records, through the daemon serving its agent', async () => {

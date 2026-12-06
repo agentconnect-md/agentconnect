@@ -12,24 +12,25 @@ const setFlags = (value?: string) => {
     value === undefined ? {} : { FEATURE_FLAGS: value }
 }
 
-const offered = (items: { href: string; requires?: string; capability?: string }[]) =>
-  items.filter((i) => navVisible(i as Parameters<typeof navVisible>[0])).map((i) => i.href)
+const NONE = { notes: false }
+const offered = (items: { href: string; requires?: string; capability?: string }[], holds = NONE) =>
+  items.filter((i) => navVisible(i as Parameters<typeof navVisible>[0], holds)).map((i) => i.href)
 
 afterEach(() => setFlags())
 
 describe('navVisible', () => {
   it('shows an unflagged destination regardless of what the deployment set', () => {
     setFlags()
-    expect(navVisible({})).toBe(true)
+    expect(navVisible({}, NONE)).toBe(true)
     setFlags('billing')
-    expect(navVisible({})).toBe(true)
+    expect(navVisible({}, NONE)).toBe(true)
   })
 
   it('hides a flagged destination until its flag is on', () => {
     setFlags()
-    expect(navVisible({ requires: 'billing' })).toBe(false)
+    expect(navVisible({ requires: 'billing' }, NONE)).toBe(false)
     setFlags('billing')
-    expect(navVisible({ requires: 'billing' })).toBe(true)
+    expect(navVisible({ requires: 'billing' }, NONE)).toBe(true)
   })
 
   it('reaches the same verdict in every table, so no surface can offer what the rail hides', () => {
@@ -54,6 +55,19 @@ describe('navVisible', () => {
       ARTIFACTS_CONTENT_DOMAIN: 'content.example.test'
     }
     for (const hrefs of [offered(NAV_GROUPS.flat()), offered(SEARCH_PAGES)]) expect(hrefs).toContain('/artifacts')
+  })
+
+  it('offers Notes only once the viewer can see a set of notes', () => {
+    ;(window as unknown as { __AC_ENV?: Record<string, string> }).__AC_ENV = {
+      ARTIFACTS_CONTENT_DOMAIN: 'content.example.test'
+    }
+    for (const table of [NAV_GROUPS.flat(), SEARCH_PAGES]) {
+      expect(offered(table)).not.toContain('/notes')
+      expect(offered(table)).toContain('/artifacts')
+      expect(offered(table, { notes: true })).toContain('/notes')
+    }
+    setFlags()
+    expect(offered(NAV_GROUPS.flat(), { notes: true })).not.toContain('/notes')
   })
 
   it('leaves the rest of the rail alone when a flag is off', () => {

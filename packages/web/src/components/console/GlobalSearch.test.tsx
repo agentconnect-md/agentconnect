@@ -41,6 +41,9 @@ vi.mock('@/components/console/platforms/unnamed-label', () => ({ useUnnamedLabel
 vi.mock('@/lib/data-context', () => ({
   useConsoleData: () => consoleData
 }))
+// What the navigation holds for this viewer; a test swaps the object as the read behind it would.
+const navHolds = vi.hoisted(() => ({ current: { notes: false } }))
+vi.mock('./useNavHolds', () => ({ useNavHolds: () => navHolds.current }))
 vi.mock('@/lib/decisions/provider', () => ({
   useOptionalDecisionsPrototype: () => ({ decisions: consoleData.decisions })
 }))
@@ -70,6 +73,7 @@ beforeEach(() => {
   consoleData.crons = []
   consoleData.decisions = []
   consoleData.allSessions = []
+  navHolds.current = { notes: false }
   setFlags('')
   authConfigured.mockReturnValue(true)
   myRole.mockReturnValue('owner')
@@ -155,6 +159,19 @@ describe('SEARCH_PAGES index', () => {
 })
 
 describe('GlobalSearch pages & settings', () => {
+  it('offers Notes only once the viewer can see notes', () => {
+    ;(window as unknown as { __AC_ENV?: Record<string, string> }).__AC_ENV = {
+      ARTIFACTS_CONTENT_DOMAIN: 'content.example.test'
+    }
+    render()
+    type('notes')
+    expect(host.textContent).not.toContain('/notes')
+    navHolds.current = { notes: true }
+    render()
+    act(() => resultButton('/notes').click())
+    expect(push).toHaveBeenCalledWith('/org-test/notes')
+  })
+
   it('finds a feature page by label and navigates to it', () => {
     render()
     type('knowledge')
