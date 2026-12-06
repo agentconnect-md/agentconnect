@@ -550,7 +550,7 @@ looked up exactly, so webchat, hook and dream turns inherit neither:
 - `approvalCards` (`platforms/approval-card.ts`) draws a permission request
   (`session/request_permission`) as a card of the runtime's own choices. It replaced
   turn-chrome's `chatInputCards` flag and the coordinator's `instanceof SlackConnection`
-  arm; Slack, Telegram, Discord, Feishu/Lark and Google Chat implement it, and its
+  arm; Slack, Telegram, Discord, Feishu/Lark, Google Chat and WeCom implement it, and its
   presence is what tells core a surface takes approvals in chat at all. QQ does not: its
   message buttons need a provider grant a bot cannot count on. A card is built for the
   connection it is posted on, the turn's reply connection or, for a surface that posts

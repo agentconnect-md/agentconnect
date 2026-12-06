@@ -141,7 +141,8 @@ Who counts as "people" depends on whether the product can tell who someone is:
   methods in their console Profile: their Slack account in the app's workspace, or their
   Feishu/Lark account in the app's region, or their Telegram, Discord, Google, Microsoft or
   Mattermost account. Anyone else, a guest or an editor who has not linked
-  included, is refused privately, and the card stays as it is. A refused approval says only an
+  included, is refused privately where the platform can say so (WeCom cannot: it says the refusal
+  once per card in the card's conversation), and the card stays as it is. A refused approval says only an
   Agent editor can answer it, and someone linked to no console account is told how to link one;
   it gives no console link, since the console shows that conversation only to the same people. A
   refused settings change also says where in the console an editor changes them, and tells

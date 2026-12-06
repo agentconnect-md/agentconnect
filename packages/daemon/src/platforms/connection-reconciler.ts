@@ -509,6 +509,7 @@ export class ConnectionReconciler {
                 text
               )
           },
+          onPermissionChoice: (a) => this.host.handlePermissionPick(a),
           onArchiveStatus: (report) => {
             const ids = conn ? this.host.srcIntegrationIds(conn) : []
             const integrationIds = ids.filter((id) => this.host.integrationConfigById(id)?.origin === 'cp')

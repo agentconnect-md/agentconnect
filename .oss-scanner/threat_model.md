@@ -412,6 +412,14 @@ whatever authorized its trigger, and is meant to run in `microsandbox` or a pool
   console upload only from the URL the Control Plane signed for it in `transfer/get`, capped at
   `limits.maxAttachmentBytes`.
 
+- **Chat approval card on WeCom** (`slack-approval-dm.md` §5.5): the answerer of a tap is identified
+  only by the `userid` in WeCom's `template_card_event` callback on the bot's own long connection, which
+  the daemon authenticated with the bot's Secret; WeCom has no account linking, so that userid is never
+  an editor. Before honoring a tap core checks that the card's task id names a pending request of this
+  daemon and the card it posted, that the actor is not a bot, and the conversation's chat level and
+  admission (`handlePermissionChoice`); anything else is refused and changes nothing. A tap on a
+  settled or unknown card only replaces the card, without asking core.
+
 - **Mobile push** (`mobile-push.md`): the Control Plane calls Google's fixed token and FCM hosts with
   the deployment's Firebase service-account key, and Apple's two fixed APNs hosts with an ES256 token
   signed by the deployment's APNs `.p8` key (`push.apns.p8`); both keys are write-only deployment

@@ -1,6 +1,11 @@
 // One WeCom smart bot's daemon connection: the long connection, inbound hand-off, stream replies and proactive sends.
 import { createHash, randomUUID } from 'node:crypto'
-import { normalizeWeComMessage, type WeComInboundMessage, type WeComMediaRef } from '@agentconnect.md/message'
+import {
+  normalizeWeComMessage,
+  weComDmChannel,
+  type WeComInboundMessage,
+  type WeComMediaRef
+} from '@agentconnect.md/message'
 import type { IntegrationArchiveStatus, IntegrationWeComArchive } from '@agentconnect.md/protocol'
 import type { LoadedAgent } from '../../agents/load-agents.js'
 import type { Logger } from '../../log.js'
@@ -42,7 +47,8 @@ import {
   type WeComDownloaded,
   type WeComMediaPort
 } from './media.js'
-import { weComCardTap } from './elicit-card.js'
+import { weComApprovalRequest, weComApprovalStaleCard } from './approval-card.js'
+import { weComCardTap, type WeComApprovalTap } from './elicit-card.js'
 import { WECOM_DM_THREAD, WECOM_GROUP_THREAD } from './module.js'
 import { WeComRateLimited, WeComSendBudget } from './rate-limit.js'
 
@@ -204,6 +210,13 @@ export interface WeComConnectionDeps {
   onEnterChat?(userId: string): Promise<string | undefined>
   /** The welcome went out, so core records it as the chat's first message. */
   onWelcomeSent?(userId: string, text: string): Promise<void>
+  /** A tap on an approval card, by option position; a refusal for the tapper comes back, which the connection posts in the card's conversation. */
+  onPermissionChoice?(a: {
+    requestId: string
+    option: number
+    ts?: string
+    actor?: InteractionActor
+  }): Promise<string | undefined>
   /** The archive server's status, asked when the fields arrive or change and then at an interval; false when it could not be forwarded. */
   onArchiveStatus?(report: WeComArchiveStatusReport): boolean
   /** A test seam for the archive client's requests and egress policy. */
@@ -252,7 +265,7 @@ export class WeComConnection implements PlatformConnection, WeComReplyPort, WeCo
     { at: number; name: Promise<GroupName>; settled?: GroupName; last?: GroupName }
   >()
   private readonly sendChains = new Map<string, Promise<unknown>>()
-  // A question card's latest tap, whose req_id an update must go out under.
+  // A question or approval card's latest tap, whose req_id an update must go out under.
   private readonly taps = new Map<string, CardTap>()
   // A settled card's replacement, sent under any later tap so a card that could not be closed in time closes then.
   private readonly closedCards = new Map<string, { channel: string; card: Record<string, unknown> }>()
@@ -260,6 +273,10 @@ export class WeComConnection implements PlatformConnection, WeComReplyPort, WeCo
   private readonly questionTags = new Map<string, string>()
   // Members asked about on this connection, so a redelivered or repeated enter_chat is not asked again before core records it.
   private readonly welcomed = new Set<string>()
+  // Approval cards this connection sent, by task id, with their conversation.
+  private readonly approvalChannels = new Map<string, string>()
+  // Approval cards whose refusal was already said, since it is public here.
+  private readonly refusedCards = new Set<string>()
   private archive?: WeComArchiveClient
   private archiveTimer?: ReturnType<typeof setTimeout>
   // Archived conversations a listing named, so a later lookup can say whether one is direct.
@@ -452,8 +469,9 @@ export class WeComConnection implements PlatformConnection, WeComReplyPort, WeCo
       void this.closeQuestionCard(tap.taskId, closed.channel, closed.card)
       return
     }
-    if (!this.deps.onElicitChoice) return
     const actor: InteractionActor = { userId: tap.userId }
+    if (tap.kind === 'approval') return this.onApprovalTap(tap, callback.body, actor)
+    if (!this.deps.onElicitChoice) return
     void this.deps
       .onElicitChoice({ requestId: tap.requestId, token: tap.token, ts: tap.taskId, actor })
       .catch((error: unknown) => this.deps.log.warn(`wecom: card tap failed (${sendErrorLabel(error)})`))
@@ -481,6 +499,31 @@ export class WeComConnection implements PlatformConnection, WeComReplyPort, WeCo
         this.welcomed.delete(userId)
         this.deps.log.warn(`wecom: welcome not sent (${sendErrorLabel(error)})`)
       })
+  }
+
+  private onApprovalTap(tap: WeComApprovalTap, body: Record<string, unknown>, actor: InteractionActor): void {
+    if (!this.deps.onPermissionChoice || tap.option === undefined) return
+    const channel =
+      this.approvalChannels.get(tap.taskId) ??
+      (body.chattype === 'single' ? weComDmChannel(tap.userId) : String(body.chatid))
+    void this.deps
+      .onPermissionChoice({ requestId: tap.requestId, option: tap.option, ts: tap.taskId, actor })
+      .then(async (refusal) => {
+        if (this.stopped) return
+        // WeCom has nowhere private to tell one member, so a refusal goes to the card's conversation, once per card.
+        if (refusal) {
+          if (this.refusedCards.has(tap.taskId)) return
+          this.refusedCards.add(tap.taskId)
+          while (this.refusedCards.size > CLOSED_CARD_LIMIT)
+            this.refusedCards.delete(this.refusedCards.values().next().value!)
+          await this.sendText(channel, refusal)
+          return
+        }
+        // A card neither sent nor settled through this connection names a request nothing here knows; it is closed as stale.
+        if (!this.approvalChannels.has(tap.taskId) && !this.closedCards.has(tap.taskId))
+          await this.closeQuestionCard(tap.taskId, channel, weComApprovalStaleCard(tap.taskId))
+      })
+      .catch((error: unknown) => this.deps.log.warn(`wecom: approval tap failed (${sendErrorLabel(error)})`))
   }
 
   // WeCom's quote names no message, so a quote reads as a reply to a numbered text card only when it carries that card's live tag.
@@ -706,6 +749,12 @@ export class WeComConnection implements PlatformConnection, WeComReplyPort, WeCo
       try {
         await this.budget.take(channel)
         await this.client.send({ ...weComSendTarget(channel), msgtype: 'template_card', template_card: card })
+        const taskId = card.task_id
+        if (typeof taskId === 'string' && weComApprovalRequest(taskId) !== undefined) {
+          this.approvalChannels.set(taskId, channel)
+          while (this.approvalChannels.size > CLOSED_CARD_LIMIT)
+            this.approvalChannels.delete(this.approvalChannels.keys().next().value!)
+        }
         return true
       } catch (error) {
         this.deps.log.warn(`wecom: question card not sent (${sendErrorLabel(error)}); sending the text card instead`)
