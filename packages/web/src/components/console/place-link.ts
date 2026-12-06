@@ -136,11 +136,12 @@ const isSyntheticCoordinate = (thread: string): boolean => isAppendCoordinate(th
 
 /** Where a session's place opens: the link its daemon reported, else its thread's page, else its conversation's. */
 export function sessionPlaceLink(session: SessionPlaceRef, directory: PlaceDirectory): PlaceLink | undefined {
+  const { channelId, thread } = session
+  // A schedule's or an agent call's own channel is no conversation on its session key's platform, whatever link a daemon reported for it.
+  if (channelId && isMintedChannel(channelId)) return undefined
   const reportedThreadUrl = safeExternalHttpUrl(session.threadUrl)
   if (reportedThreadUrl) return { url: reportedThreadUrl, opens: 'thread' }
-  const { channelId, thread } = session
-  // A schedule's or an agent call's own channel is no conversation on the platform its session key names.
-  if (!channelId || isMintedChannel(channelId)) return undefined
+  if (!channelId) return undefined
   // A session on a synthetic coordinate (a whole conversation's, a coordinator's, a task's) runs in no platform thread.
   const shape = platformThreadShape(session.platform)
   const root = thread && thread !== channelId && !isSyntheticCoordinate(thread) ? thread : undefined

@@ -191,12 +191,16 @@ describe('sessionPlaceLink', () => {
     expect(sessionPlaceLink({ platform: 'slack', channelId: 'cron:sched-1' }, directory)).toBeUndefined()
   })
 
-  it('links nothing for a schedule’s or an agent call’s own channel, whatever its thread', () => {
+  it('links nothing for a schedule’s or an agent call’s own channel, whatever its thread or reported link', () => {
     for (const [channelId, thread] of [
       ['cron:sched-1', 'cron:sched-1:run-1'],
       ['a2a:agent-1', '1700000000.000100']
-    ])
+    ]) {
       expect(sessionPlaceLink({ ...slack, channelId, thread }, directory)).toBeUndefined()
+      // A daemon that predates the rule reports a workspace link built from the minted ids, and stored rows keep it.
+      const threadUrl = `https://workspace.example.test/archives/${channelId}/p${thread}`
+      expect(sessionPlaceLink({ ...slack, channelId, thread, threadUrl }, directory)).toBeUndefined()
+    }
   })
 
   it('resolves Mattermost thread links from bot platformConfig.serverUrl when threadUrl is absent', () => {

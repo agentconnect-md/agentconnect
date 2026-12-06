@@ -80,6 +80,19 @@ describe('outbound thread keys (threadKeyForPost)', () => {
     ).toBeUndefined()
   })
 
+  it('builds no link for a schedule’s or an agent call’s own channel, which is no conversation on its platform', () => {
+    const workspace = { workspaceUrl: 'https://workspace.example.test/' }
+    expect(
+      sessionThreadUrlFor({ platform: 'slack', channel: 'C0EXAMPLE', thread: '1700000000.000100' }, workspace)
+    ).toBe('https://workspace.example.test/archives/C0EXAMPLE/p1700000000000100')
+    for (const session of [
+      { platform: 'slack', channel: 'cron:sched-1', thread: 'cron:sched-1:run-1' },
+      { platform: 'slack', channel: 'a2a:agent-1', thread: '1700000000.000100' },
+      { platform: 'mattermost', channel: 'cron:sched-1', thread: 'cron:sched-1:run-1' }
+    ])
+      expect(sessionThreadUrlFor(session, workspace)).toBeUndefined()
+  })
+
   it('keys a WeCom group message and post on the root its manifest declares (auto-session-mode.md §6.10)', async () => {
     // A drift here puts every group message "in a thread" and hides the room's root from its coordinator.
     const root = manifestFor('wecom').threadlessRoomRoot

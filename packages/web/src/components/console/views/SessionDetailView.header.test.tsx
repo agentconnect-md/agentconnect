@@ -358,14 +358,17 @@ describe('the one-line session header', () => {
 
   it('opens the schedule from the chip of a schedule\u2019s own run', async () => {
     const webchat = { platform: listRow.platform, channel: listRow.channel, channelId: listRow.channelId }
-    Object.assign(listRow, { platform: 'slack', channel: 'cron:sched-1', channelId: undefined })
+    // What a daemon with a connected workspace reported for a run before it stopped building one.
+    const threadUrl = 'https://workspace.example.test/archives/cron:sched-1/pcron:sched-1:run-1'
+    Object.assign(listRow, { platform: 'slack', channel: 'cron:sched-1', channelId: undefined, threadUrl })
     wire.detail = {
       ...detail(true),
       platform: 'slack',
       channel: 'cron:sched-1',
       channelName: null,
       thread: 'cron:sched-1:run-1',
-      tenantScope: 'T0EXAMPLE'
+      tenantScope: 'T0EXAMPLE',
+      threadUrl
     }
     try {
       await render()
@@ -374,6 +377,7 @@ describe('the one-line session header', () => {
       expect(chip.getAttribute('href')).toBe('/acme/crons/sched-1')
     } finally {
       Object.assign(listRow, webchat)
+      delete listRow.threadUrl
     }
   })
 
