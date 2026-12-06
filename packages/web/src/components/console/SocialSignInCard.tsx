@@ -103,7 +103,7 @@ function UnlinkDialog({
       <div className="modal max-w-[480px]" role="dialog" aria-modal="true" aria-labelledby={titleId}>
         <div className="modalhead">
           <span className="flex h-[30px] w-[30px] flex-none items-center justify-center rounded-[7px] bg-(--brand-soft)">
-            <Icon name="unlink" size={16} color="var(--brand)" />
+            <Icon name="link-broken" size={16} color="var(--brand)" />
           </span>
           <span id={titleId} className="flex-1 font-sans text-[16px] font-semibold leading-normal">
             {t('unlinkTitle', { provider: provider.name })}

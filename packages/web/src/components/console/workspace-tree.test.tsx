@@ -96,7 +96,7 @@ describe('workspaceEntryIcon', () => {
 
   it('separates the four listing types', () => {
     expect(workspaceEntryIcon(entry('src', 'dir'))).toBe('folder')
-    expect(workspaceEntryIcon(entry('link', 'symlink'))).toBe('link-2')
+    expect(workspaceEntryIcon(entry('link', 'symlink'))).toBe('link-horizontal')
     expect(workspaceEntryIcon(entry('sock', 'other'))).toBe('file-question-mark')
   })
 

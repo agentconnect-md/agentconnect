@@ -861,7 +861,7 @@ function PublicShares() {
       {
         key: 'revoke',
         label: t('public.revoke'),
-        icon: 'link-2-off',
+        icon: 'link-horizontal-off',
         onSelect: () => setDialog({ kind: 'revoke', share })
       },
       ...(can.reset

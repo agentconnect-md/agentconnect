@@ -367,7 +367,7 @@ export function workspaceDirtyMap(git: WorkspaceGitStatusDto | null): Map<string
 /** The row glyph for one listing entry. */
 export function workspaceEntryIcon(entry: WorkspaceEntryDto): string {
   if (entry.type === 'dir') return 'folder'
-  if (entry.type === 'symlink') return 'link-2'
+  if (entry.type === 'symlink') return 'link-horizontal'
   if (entry.type === 'other') return 'file-question-mark'
   return fileBrowserGlyph(entry.name)
 }

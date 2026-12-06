@@ -547,7 +547,7 @@ function RefusalView({
     <div data-azure-devops-refusal={refusal.code} className="flex flex-col gap-4">
       <div className="flex items-start gap-3">
         <span className="flex h-10 w-10 flex-none items-center justify-center rounded-full bg-(--status-paused-soft)">
-          <Icon name={manual ? 'list-checks' : 'link-2-off'} size={19} color="var(--amber-500)" />
+          <Icon name={manual ? 'list-checks' : 'link-horizontal-off'} size={19} color="var(--amber-500)" />
         </span>
         <div className="min-w-0">
           <h1 className="text-[18px] font-semibold leading-normal text-(--text-primary)">{title}</h1>
