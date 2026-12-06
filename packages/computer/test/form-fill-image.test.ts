@@ -27,6 +27,17 @@ const CANARY = {
   slow: 'canary-slow-77e1'
 }
 
+// Each fixture page's title, as discovery reports it for the active tab.
+const TITLES: Record<string, string> = {
+  '/vanilla.html': 'Create account',
+  '/react.html': 'React sign in',
+  '/vue.html': 'Vue profile',
+  '/framed.html': 'Partner portal',
+  '/slow.html': 'Slow',
+  '/auto-submit.html': 'Confirm',
+  '/done.html': 'Done'
+}
+
 let cp: StubCp
 let fixtures: Fixtures
 let base: string
@@ -110,11 +121,14 @@ class Agent {
     await this.call('computer_key', { keys: ['ctrl', 'l'] })
     await this.call('computer_type', { text: url })
     await this.call('computer_key', { keys: ['return'] })
-    const title = new URL(url).pathname
-    await until(`${this.desk} to load ${title}`, 30_000, async () => {
+    const pathname = new URL(url).pathname
+    await until(`${this.desk} to load ${pathname}`, 30_000, async () => {
       const discovery = await this.discover()
       const fresh = discovery.forms.length > 0 && discovery.forms.every((form) => !previous.has(form.documentId))
-      return discovery.status !== 'unsupported' && discovery.tab && (fresh || path.startsWith('/done'))
+      // The title rules out a tab restored after a restart, which can load after `previous` was read.
+      return discovery.status !== 'unsupported' &&
+        discovery.tab?.title === TITLES[pathname] &&
+        (fresh || pathname.startsWith('/done'))
         ? true
         : undefined
     })

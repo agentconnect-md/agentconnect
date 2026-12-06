@@ -1,6 +1,6 @@
 /** WeCom's scan-to-create connect against real Postgres: start, claim, the single-read result, and the manual name. */
 import { randomUUID } from 'node:crypto'
-import { describe, it, expect, afterEach } from 'vitest'
+import { describe, it, expect, afterEach, vi } from 'vitest'
 import { prisma } from '../setup.db.js'
 import { seedAgent, seedDaemon } from '../fixtures/seed.js'
 import { buildHttpApp, type HttpApp } from '../fakes/build-http.js'
@@ -254,7 +254,8 @@ describe('POST /integrations/wecom/scan/claim', () => {
     let open!: () => void
     scan.gate = new Promise((resolve) => (open = resolve))
     const first = claim(app, agentId)
-    await new Promise((resolve) => setTimeout(resolve, 50))
+    // The first claim holds the code only once it is inside its query; a fixed delay cannot promise that on a loaded runner.
+    await vi.waitFor(() => expect(scan.queries).toBe(1), { timeout: 10_000 })
     const second = await claim(app, agentId)
     open()
     expect(second.json()).toEqual({ status: 'waiting' })
