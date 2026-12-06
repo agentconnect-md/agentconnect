@@ -34,10 +34,10 @@ const runFile = promisify(execFile)
 const STOP_TIMEOUT_MS = 10_000
 const SECRET_HEADER_FIELDS = ['authorization', 'x-api-key', 'api-key', 'x-goog-api-key']
 const IMAGE_LOCK_POLL_MS = 250
-// What msb prints when a registry rejects the credentials it sent.
+// msb 0.8.4's wording for a registry refusal; re-check it when MICROSANDBOX_VERSION moves, since a new wording only drops the retry.
 const REGISTRY_REFUSED_RE = /registry error: (Not authorized|unauthorized|denied)/i
-// Twice the pull timeout; a reused pid reads as a live holder, so a waiter fails at this cap instead of racing it.
-const IMAGE_LOCK_WAIT_MS = 10 * 60_000
+// Above a pull and its anonymous retry (two five-minute pulls); a reused pid reads as a live holder, so a waiter fails at this cap instead of racing it.
+const IMAGE_LOCK_WAIT_MS = 15 * 60_000
 // Image-cache lock files this process holds, whichever manager took them.
 const heldImageLocks = new Set<string>()
 const REPLACEMENT_LABEL = 'io.agentconnect.vm-replacement'
@@ -286,9 +286,9 @@ export class MicrosandboxManager {
       await pull(process.env)
     } catch (error) {
       if (!REGISTRY_REFUSED_RE.test(String((error as { stderr?: unknown }).stderr ?? ''))) throw error
-      // A stale stored login is refused even for a public image, so the pull is retried without the host's Docker credentials.
+      // A stale stored login is refused even for a public image, so the pull is retried without the host's Docker login.
       this.options.log?.warn(
-        `microsandbox: the registry refused the stored credentials for ${this.options.config.image}; pulling anonymously`
+        `microsandbox: the registry refused the pull of ${this.options.config.image}; retrying without the host's Docker login`
       )
       const anonymous = join(this.options.root, 'microsandbox', 'anonymous-docker-config')
       await mkdir(anonymous, { recursive: true })
