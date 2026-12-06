@@ -223,6 +223,7 @@ export function ArtifactViewer({
       path={path ?? null}
       onPath={onPath}
       fileUrl={fileUrl}
+      notes={artifact.notes}
     />
   ) : read.error ? (
     <ArtifactBodyNotice icon="triangle-exclamation-point" tone="error">

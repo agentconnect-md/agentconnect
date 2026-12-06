@@ -12,21 +12,26 @@ export type MarkdownLinkResolution = { kind: 'action'; onActivate: () => void } 
 export default function MarkdownView({
   content,
   resolveLink,
-  resolveImage
+  resolveImage,
+  remoteImages = true
 }: {
   content: string
   resolveLink?: (href: string) => MarkdownLinkResolution | undefined
   /** A caller-made `blob:` URL for an image source, used instead of the source; anything else keeps the default sanitizing. */
   resolveImage?: (src: string) => string | undefined
+  /** False drops an image source `resolveImage` does not resolve, so nothing outside is fetched. */
+  remoteImages?: boolean
 }) {
   return (
     <div className="md-body">
       <ReactMarkdown
         remarkPlugins={[remarkGfm, remarkFrontmatter]}
-        urlTransform={(url, key, node) =>
-          (resolveImage && key === 'src' && node.tagName === 'img' ? resolveImage(url) : undefined) ??
-          defaultUrlTransform(url)
-        }
+        urlTransform={(url, key, node) => {
+          const image = key === 'src' && node.tagName === 'img'
+          const resolved = image && resolveImage ? resolveImage(url) : undefined
+          if (resolved !== undefined) return resolved
+          return image && !remoteImages ? null : defaultUrlTransform(url)
+        }}
         remarkRehypeOptions={{ handlers: { yaml: frontmatterTableHandler } }}
         components={{
           a: ({ children, node: _node, href, title, ...props }) => {

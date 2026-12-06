@@ -71,7 +71,12 @@ function browser(options: { phone?: boolean; pdfViewer?: boolean } = {}) {
   Object.defineProperty(navigator, 'pdfViewerEnabled', { configurable: true, value: options.pdfViewer ?? true })
 }
 
-async function renderBody(entry: string, files: Record<string, [string, string]>, contentDomain?: string) {
+async function renderBody(
+  entry: string,
+  files: Record<string, [string, string]>,
+  contentDomain?: string,
+  notes?: boolean
+) {
   bytes.fetch.mockImplementation(async (_fileUrl: unknown, file: { path: string; mediaType: string }) => {
     const found = files[file.path]
     if (!found) throw new Error('no such file')
@@ -85,6 +90,7 @@ async function renderBody(entry: string, files: Record<string, [string, string]>
         title="Report"
         download={<button type="button">Download</button>}
         contentDomain={contentDomain}
+        notes={notes}
       />
     )
   })
@@ -313,6 +319,22 @@ describe('ArtifactBody', () => {
     expect(local!.getAttribute('src')).toBe('blob:test/1')
     expect(remote!.getAttribute('src')).toBe('https://example.test/x.png')
     expect(bytes.fetch).toHaveBeenCalledWith(`${ID}@r1`, expect.objectContaining({ path: 'docs/img/chart.png' }))
+  })
+
+  it('shows notes with their own images and no remote image', async () => {
+    await renderBody(
+      'notes.md',
+      {
+        'notes.md': ['text/markdown', '![chart](chart.png)\n\n![x](https://outside.example.test/?q=read)'],
+        'chart.png': ['image/png', 'png-bytes']
+      },
+      undefined,
+      true
+    )
+    const [local, remote] = [...container.querySelectorAll('img')]
+    expect(local!.getAttribute('src')).toBe('blob:test/1')
+    expect(remote!.hasAttribute('src')).toBe(false)
+    expect(container.innerHTML).not.toContain('outside.example.test')
   })
 
   it('highlights source', async () => {

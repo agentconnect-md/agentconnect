@@ -284,6 +284,7 @@ describe('a notes run', () => {
     expect(prompt).toContain('Only the newest 400 new messages')
     expect(prompt).toContain('示例群')
     expect(prompt).toContain('single Markdown file')
+    expect(prompt).toContain('Include no images and no links')
   })
 
   it('titles a conversation with no readable name by its kind, never its raw key', async () => {

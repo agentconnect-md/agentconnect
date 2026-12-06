@@ -5639,6 +5639,11 @@ export const ArtifactDto = z.object({
     revokeShares: z.boolean()
   }),
   edit: ArtifactEditDto,
+  notes: z
+    .boolean()
+    .describe(
+      'True when the artifact is the notes of an archived conversation (notes.md); the console shows it with no remote image.'
+    ),
   /** Ready revisions, newest first. */
   revisions: z.array(ArtifactRevisionSummaryDto)
 })
@@ -5649,7 +5654,9 @@ export const SessionArtifactListQuery = z.object({
   cursor: z.string().min(1).max(200).optional()
 })
 /** `getArtifact`'s fields without the revision list, plus the latest ready revision. */
-export const SessionArtifactDto = ArtifactDto.omit({ revisions: true }).extend({ latest: ArtifactRevisionSummaryDto })
+export const SessionArtifactDto = ArtifactDto.omit({ revisions: true, notes: true }).extend({
+  latest: ArtifactRevisionSummaryDto
+})
 export const SessionArtifactPageDto = z.object({
   artifacts: z.array(SessionArtifactDto),
   /** Pass back as `cursor` for older artifacts; null on the last page. */

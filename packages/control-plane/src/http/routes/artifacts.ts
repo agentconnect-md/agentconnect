@@ -295,6 +295,7 @@ export function artifactRoutes(deps: HttpDeps) {
       return {
         ...summary,
         edit: await editOf(req, artifact, viewer, latest, newLookups()),
+        notes: artifact.notesSource != null,
         revisions: revisions.map(revisionSummary)
       }
     }
