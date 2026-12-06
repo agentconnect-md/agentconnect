@@ -18,6 +18,7 @@ import {
   chromeChildArgs,
   chromeChildEnv,
   chromeDevtoolsMcpBin,
+  RETIRED_CHROME_ARGS,
   upstreamArgs,
   upstreamName
 } from './chrome-contract.js'
@@ -295,6 +296,10 @@ export class ChromeTools {
     const { desktop } = request
     const name = upstreamName(request.tool)
     const args = upstreamArgs(request.args)
+    // The child would drop the argument and answer for the page instead; v1 never listed a value for it.
+    for (const retired of RETIRED_CHROME_ARGS[name] ?? [])
+      if (args[retired] !== undefined)
+        throw new ComputerError('invalid_argument', `${request.tool} has nothing to match ${retired} against`)
     const pages = this.pageIds(desktop)
     let target: string | undefined
     let confirmUploadRoots: (() => void) | undefined

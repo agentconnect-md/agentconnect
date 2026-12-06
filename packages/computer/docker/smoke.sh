@@ -132,8 +132,8 @@ cdm=$(docker exec "$name" sh -c 'home=$(mktemp -d) && CHROME_DEVTOOLS_MCP_NO_UPD
   echo "Chrome DevTools MCP is missing, or checked for updates" >&2
   exit 1
 }
-[ "$cdm" = 1.13.0 ] || {
-  echo "expected Chrome DevTools MCP 1.13.0, found $cdm" >&2
+[ "$cdm" = 1.15.0 ] || {
+  echo "expected Chrome DevTools MCP 1.15.0, found $cdm" >&2
   exit 1
 }
 echo "chrome devtools mcp: $cdm, no update check"

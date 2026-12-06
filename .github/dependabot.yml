@@ -19,6 +19,8 @@ updates:
           - version-update:semver-major
       # The daemon mirrors this CLI's discovery internals and asserts the exact version at build time; upgrade it manually with that audit.
       - dependency-name: skills
+      # The computer daemon adapts a versioned tool contract to this child and pins its exact version in the image; upgrade it manually with the contract test.
+      - dependency-name: chrome-devtools-mcp
     groups:
       # Stable and experimental SDK releases must move together, including major updates.
       opentelemetry:
