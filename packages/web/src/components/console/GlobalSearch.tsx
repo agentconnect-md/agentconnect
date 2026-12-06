@@ -371,6 +371,7 @@ export function GlobalSearch({
     authed,
     myRole,
     sessionAccessRenders,
+    navHolds,
     t,
     decisionT,
     locale,
