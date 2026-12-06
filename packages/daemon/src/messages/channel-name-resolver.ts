@@ -130,6 +130,11 @@ export class ChannelNameResolver {
     for (const id of msg.mentionedUserIds ?? []) void this.resolveUser(src, id)
   }
 
+  /** Lets the next note ask about an id at once, for a source whose answers changed. */
+  forget(id: string): void {
+    this.nextAttemptAt.delete(id)
+  }
+
   /** The zone a person's profile named, waiting at most `waitMs` for the lookup their message started; never starts one. */
   async timeZoneOf(user: string, waitMs = TIME_ZONE_LOOKUP_WAIT_MS): Promise<string | undefined> {
     const lookup = this.userLookups.get(user)

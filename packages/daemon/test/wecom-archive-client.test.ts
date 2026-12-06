@@ -274,6 +274,29 @@ describe('a group asked of the archive', () => {
   })
 })
 
+describe('a person asked of the archive', () => {
+  const client = () => new WeComArchiveClient({ serverUrl: fake.url, token: TOKEN }, { policy: () => OPEN })
+
+  it('returns the name the organization wrote, by their account', async () => {
+    fake.routes.set('/v1/users/alice', () => ({ body: { id: 'alice', name: ' 示例成员 ', extra: 1 } }))
+    expect(await client().person('alice')).toBe('示例成员')
+    expect(fake.seen.at(-1)).toMatchObject({ path: '/v1/users/alice', auth: `Bearer ${TOKEN}` })
+  })
+
+  it('reads a server that knows no such member, has no such request, or gives an empty name, as no name', async () => {
+    expect(await client().person('nobody')).toBeUndefined()
+    fake.routes.set('/v1/users/alice', () => ({ body: { id: 'alice', name: '' } }))
+    expect(await client().person('alice')).toBeUndefined()
+  })
+
+  it('refuses an answer outside the contract and reports a failing server', async () => {
+    fake.routes.set('/v1/users/alice', () => ({ body: { id: 'alice' } }))
+    await expect(client().person('alice')).rejects.toMatchObject({ code: 'invalid_response' })
+    fake.routes.set('/v1/users/alice', () => ({ status: 503, body: { error: { code: 'unavailable' } } }))
+    await expect(client().person('alice')).rejects.toMatchObject({ code: 'server_error' })
+  })
+})
+
 describe('the archive server address where it is dialed', () => {
   it('normalizes the address and refuses credentials, query strings and link-local or metadata literals', () => {
     expect(checkArchiveServerUrl('https://archive.example.test/base//', OPEN)).toBe('https://archive.example.test/base')
@@ -425,6 +448,65 @@ describe('the WeCom connection with an archive', () => {
     fake.routes.set('/v1/groups/chat-failing-group', () => ({ status: 503, body: {} }))
     expect(await conn.getChannelInfo('chat-failing-group')).toMatchObject({ provisional: true })
     expect((await conn.getChannelInfo('chat-failing-group')).name).toBeUndefined()
+  })
+
+  const person = (id: string, name: string) => fake.routes.set(`/v1/users/${id}`, () => ({ body: { id, name } }))
+  const personAsked = (id: string) => fake.seen.filter((s) => s.path === `/v1/users/${id}`).length
+
+  it('names the people of a nameless group as the archive does, and by account where it has no name', async () => {
+    fake.routes.set(`/v1/groups/${GROUP}`, () => ({
+      body: { id: GROUP, name: '', members: [member('alice'), member('bob'), member('aibot-example', 'bot')] }
+    }))
+    person('alice', '示例成员')
+    const { conn } = connect({ serverUrl: fake.url, token: TOKEN })
+    expect(await conn.getChannelInfo(GROUP)).toEqual({ id: GROUP, isIm: false, isPrivate: true, name: '示例成员、bob' })
+  })
+
+  it('keeps a people label provisional while a name could not be asked', async () => {
+    fake.routes.set(`/v1/groups/${GROUP}`, () => ({
+      body: { id: GROUP, name: '', members: [member('alice'), member('aibot-example', 'bot')] }
+    }))
+    fake.routes.set('/v1/users/alice', () => ({ status: 503, body: {} }))
+    const { conn } = connect({ serverUrl: fake.url, token: TOKEN })
+    expect(await conn.getChannelInfo(GROUP)).toMatchObject({ name: 'alice', provisional: true })
+  })
+
+  it('asks a person once for every label they are in, and again after an ask that failed', async () => {
+    const other = 'chat-example-other'
+    for (const id of [GROUP, other])
+      fake.routes.set(`/v1/groups/${id}`, () => ({
+        body: { id, name: '', members: [member('alice'), member('aibot-example', 'bot')] }
+      }))
+    fake.routes.set('/v1/users/alice', () => ({ status: 503, body: {} }))
+    const { conn } = connect({ serverUrl: fake.url, token: TOKEN })
+    expect(await conn.getChannelInfo(GROUP)).toMatchObject({ name: 'alice', provisional: true })
+    person('alice', '示例成员')
+    expect((await conn.getChannelInfo(other)).name).toBe('示例成员')
+    expect(personAsked('alice')).toBe(2)
+    fake.routes.set('/v1/groups/chat-example-third', () => ({
+      body: { id: 'chat-example-third', name: '', members: [member('alice'), member('aibot-example', 'bot')] }
+    }))
+    expect((await conn.getChannelInfo('chat-example-third')).name).toBe('示例成员')
+    expect(personAsked('alice')).toBe(2)
+  })
+
+  it('gives a profile no name, so none is saved under an account id that another organization may also use', async () => {
+    person('alice', '示例成员')
+    const { conn } = connect({ serverUrl: fake.url, token: TOKEN })
+    expect(await conn.getUserProfile('alice')).toEqual({ id: 'alice' })
+    expect(personAsked('alice')).toBe(0)
+  })
+
+  it('drops the names worked out before an archive arrives, so the next ask reads the new one', async () => {
+    const { conn } = connect()
+    expect(conn.setArchive(undefined)).toBe(false)
+    expect(await conn.getChannelInfo(GROUP)).toEqual({ id: GROUP, isIm: false, isPrivate: true, provisional: true })
+    fake.routes.set(`/v1/groups/${GROUP}`, () => ({
+      body: { id: GROUP, name: 'Release team', members: [member('aibot-example', 'bot')] }
+    }))
+    expect(conn.setArchive({ serverUrl: fake.url, token: TOKEN })).toBe(true)
+    expect(conn.setArchive({ serverUrl: fake.url, token: TOKEN })).toBe(false)
+    expect(await conn.getChannelInfo(GROUP)).toEqual({ id: GROUP, isIm: false, isPrivate: true, name: 'Release team' })
   })
 
   it('reads history of archived conversations only', async () => {

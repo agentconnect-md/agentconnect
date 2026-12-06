@@ -474,6 +474,8 @@ export class ConnectionReconciler {
       this.weComRedialTimers.delete(key)
     }
     let bound = false
+    // Connections whose archive changed in this pass: every name they gave may now read differently.
+    const renamed = new Set<WeComConnection>()
     for (const [key, group] of groups) {
       let conn = this.weComPool.find(key)
       if (!conn) {
@@ -533,7 +535,7 @@ export class ConnectionReconciler {
           this.weComPool.endConnect(key)
         }
       } else if (!this.host.draining()) {
-        conn.setArchive(group.archive)
+        if (conn.setArchive(group.archive)) renamed.add(conn)
         await conn.redial()
       }
       for (const { integrationId } of group.integrations) {
@@ -541,8 +543,8 @@ export class ConnectionReconciler {
         this.host.bindWeCom?.(integrationId, conn, conn.botUserId)
       }
     }
-    // An integration that just got its bot's connection has its stored groups named now, not at each one's next message.
-    if (bound) await this.backfillChannelNames()
+    // An integration that just got its bot's connection, or whose archive changed, has its stored conversations named now, not at each one's next message.
+    if (bound || renamed.size > 0) await this.backfillChannelNames(renamed)
   }
 
   private armWeComRedial(key: string, at: number): void {
@@ -1682,10 +1684,11 @@ export class ConnectionReconciler {
     }
   }
 
-  /** Names the conversations and people of stored sessions through each one's own bot, since a per-message lookup waits for new traffic; the resolver's TTL makes every reconcile's call cheap. */
-  async backfillChannelNames(): Promise<void> {
+  /** Names the conversations and people of stored sessions through each one's own bot, since a per-message lookup waits for new traffic; the resolver's TTL makes every reconcile's call cheap, except for a connection in `renamed`, whose conversations are asked afresh. */
+  async backfillChannelNames(renamed?: ReadonlySet<unknown>): Promise<void> {
     const resolver = this.host.channelNameResolver()
     if (!resolver) return
+    const forgotten = new Set<string>()
     for (const row of await this.host.store().listSessions()) {
       // Only chat platforms without a bulk membership snapshot need per-session
       // channel resolution; Slack's analog is refreshChannels' bulk snapshot.
@@ -1700,6 +1703,10 @@ export class ConnectionReconciler {
       // a map by platform (§7.5 read side).
       const conn = this.host.connForIntegration(integrationId)
       if (!conn) continue
+      if (renamed?.has(conn) && !forgotten.has(row.channel)) {
+        forgotten.add(row.channel)
+        resolver.forget(row.channel)
+      }
       if (row.triggeredBy) {
         resolver.noteMessage(conn, {
           channel: row.channel,

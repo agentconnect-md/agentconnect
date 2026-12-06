@@ -118,6 +118,8 @@ const ConversationsBody = z.object({
 
 const GroupBody = z.object({ name: z.string().max(KEY_MAX_CHARS), members: z.array(Participant) })
 
+const PersonBody = z.object({ name: z.string().max(ID_MAX_CHARS) })
+
 /** A group as the archive's organization knows it: its name, empty when it has none, and each member with their kind. */
 export type ArchivedGroup = z.infer<typeof GroupBody>
 
@@ -312,6 +314,16 @@ export class WeComArchiveClient {
   async group(id: string): Promise<ArchivedGroup | undefined> {
     try {
       return this.parse(GroupBody, await this.get(`/v1/groups/${encodeURIComponent(id)}`, {}))
+    } catch (error) {
+      if (error instanceof ArchiveError && error.code === 'not_found') return undefined
+      throw error
+    }
+  }
+
+  /** A member's name as the organization wrote it; undefined when the server knows no such member or predates the request. */
+  async person(id: string): Promise<string | undefined> {
+    try {
+      return this.parse(PersonBody, await this.get(`/v1/users/${encodeURIComponent(id)}`, {})).name.trim() || undefined
     } catch (error) {
       if (error instanceof ArchiveError && error.code === 'not_found') return undefined
       throw error

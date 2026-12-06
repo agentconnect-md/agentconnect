@@ -1,3 +1,5 @@
+import { createServer } from 'node:http'
+import type { AddressInfo } from 'node:net'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { FakeClock } from '@agentconnect.md/connection'
 import type { LoadedAgent } from '../src/agents/load-agents.js'
@@ -22,10 +24,11 @@ afterEach(() => {
 
 const BOT = 'aibot-example'
 
-function agent(id: string, secret: string): LoadedAgent {
+function agent(id: string, secret: string, archive?: { serverUrl: string; token: string }): LoadedAgent {
+  const config = { botId: BOT, secret, ...(archive ? { archive } : {}) }
   return {
     id,
-    integrations: [{ id: `int-${id}`, platform: 'wecom', core: { bindRules: [] }, config: { botId: BOT, secret } }]
+    integrations: [{ id: `int-${id}`, platform: 'wecom', core: { bindRules: [] }, config }]
   } as unknown as LoadedAgent
 }
 
@@ -69,6 +72,7 @@ function setup(
     integrationIdForTransportScope: (agentId: string, _platform: string, scope: string) =>
       [...bound.keys()].find((id) => id === `int-${agentId}` && senders?.scopeOf(id) === scope),
     connForIntegration: (id: string) => bound.get(id),
+    integrationConfigById: () => undefined,
     refreshObservedChannels: async () => {},
     onInbound: (msg: NormalizedMessage, ids: string[]) => void inbound.push([msg.msgId, ids]),
     waitForConnectionUses: async () => {},
@@ -127,6 +131,37 @@ describe('WeCom connection reconciliation', () => {
       ])
     } finally {
       await reconciler.dispose()
+    }
+  })
+
+  it('names the stored groups again when an open connection gets an archive, whatever was asked before', async () => {
+    const group = 'chat-example-group'
+    const archive = createServer((req, res) => {
+      const known = req.url === `/v1/groups/${group}`
+      res.writeHead(known ? 200 : 404, { 'content-type': 'application/json' })
+      res.end(JSON.stringify(known ? { id: group, name: 'Release team', members: [{ id: BOT, kind: 'bot' }] } : {}))
+    })
+    await new Promise<void>((resolve) => archive.listen(0, '127.0.0.1', resolve))
+    const serverUrl = `http://127.0.0.1:${(archive.address() as AddressInfo).port}`
+    const saved: [string, string][] = []
+    const resolver = new ChannelNameResolver((id, name) => void saved.push([id, name]))
+    const sessions = [
+      { agentId: 'a', platform: 'wecom', channel: group, transportScope: 'scope-int-a', triggeredBy: 'user-alice' }
+    ]
+    const { reconciler, setAgents } = setup(
+      [agent('a', 'secret-placeholder')],
+      { read: async () => ['user-alice'], scopeOf: (integrationId) => `scope-${integrationId}` },
+      { resolver, sessions }
+    )
+    try {
+      await reconciler.reconcileWeComConnections()
+      await vi.waitFor(() => expect(saved).toEqual([[group, 'user-alice…']]))
+      setAgents([agent('a', 'secret-placeholder', { serverUrl, token: 'archive-token-placeholder' })])
+      await reconciler.reconcileWeComConnections()
+      await vi.waitFor(() => expect(saved.at(-1)).toEqual([group, 'Release team']))
+    } finally {
+      await reconciler.dispose()
+      await new Promise((resolve) => archive.close(resolve))
     }
   })
 

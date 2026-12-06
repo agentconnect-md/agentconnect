@@ -97,6 +97,7 @@ describe('a WeCom group with no name', () => {
     expect(weComPeopleLabel(['alice', opaque], true)).toBe('alice…')
     expect(weComPeopleLabel([opaque, 'cron:schedule-1'], false)).toBeUndefined()
     expect(weComPeopleLabel([], true)).toBeUndefined()
+    expect(weComPeopleLabel(['alice', 'bob'], true, new Map([['alice', '示例成员']]))).toBe('示例成员、bob')
   })
 
   it('is named provisionally by the people seen and recorded in it, and again once the name is due', async () => {
