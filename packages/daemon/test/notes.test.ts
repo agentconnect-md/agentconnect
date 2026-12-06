@@ -5,7 +5,7 @@ import { NOTES_RECORD_SCHEMA } from '../src/store/notes-records.js'
 import type { LocalStore } from '../src/store/local-store.js'
 import { canonicalColumns } from '../src/store/postgres-dialect.js'
 import { NotesWatch, notesDue, notesWeek, type NotesJob, type NotesRunResult } from '../src/notes/watch.js'
-import { NOTES_MAX_MESSAGES, notesPrompt, readForNotes } from '../src/notes/prompt.js'
+import { NOTES_MAX_MESSAGES, notesPlaceholderName, notesPrompt, readForNotes } from '../src/notes/prompt.js'
 import { notesRunMessage } from '../src/notes/run.js'
 import { isNotesCoordinate, notesPermissionMode, notesToolRefusal, notesTools } from '../src/notes/scope.js'
 import { executeTool, type OpsDeps, type SessionContext } from '../src/mcp/ops.js'
@@ -27,7 +27,8 @@ function fakeConn(refs: () => PlatformChannelRef[], history: PlatformChannelHist
   return {
     asked,
     listChannels: async (o?: { activeSince?: string }) => (asked.push({ ...o }), refs()),
-    getChannelInfo: async (id: string) => ({ id, name: '示例群' }),
+    getChannelInfo: async (id: string) => ({ id }),
+    nameArchivedConversation: async () => '示例群',
     getUserProfile: async (id: string) => ({ id, name: id === 'user-alice' ? 'Alice' : '示例成员' }),
     isArchivedConversation: () => true,
     getChannelHistory: async (_c: string, o?: { cursor?: string; limit?: number }) => {
@@ -198,7 +199,8 @@ describe('a notes run', () => {
     direct: false,
     since: T0,
     activityAt: T0 + 500 * MIN,
-    week: '2026-11-30'
+    week: '2026-11-30',
+    ref: { id: 'archive:chat-example-group', direct: false }
   }
   const msg = (i: number, over: Partial<PlatformChannelHistoryMessage> = {}): PlatformChannelHistoryMessage => ({
     sender: i % 2 ? 'user-alice' : 'user-bob',
@@ -225,6 +227,12 @@ describe('a notes run', () => {
     expect(prompt).toContain('Only the newest 400 new messages')
     expect(prompt).toContain('示例群')
     expect(prompt).toContain('single Markdown file')
+  })
+
+  it('titles a conversation with no readable name by its kind, never its raw key', async () => {
+    const conn = { ...fakeConn(() => []), nameArchivedConversation: async () => undefined }
+    expect((await readForNotes(conn as never, job)).name).toBe('Group · roup')
+    expect(notesPlaceholderName({ direct: true, conversationId: 'archive:k-ab12' })).toBe('Direct chat · ab12')
   })
 
   it('starts headless on a notes coordinate and carries its source', () => {

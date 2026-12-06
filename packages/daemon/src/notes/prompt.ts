@@ -62,7 +62,7 @@ export async function readForNotes(conn: NotesConnection, job: NotesJob): Promis
       )
     )
   }
-  const info = await conn.getChannelInfo(job.conversationId).catch(() => undefined)
+  const named = await conn.nameArchivedConversation?.(job.ref).catch(() => undefined)
   const gap = conn.archiveGap?.()
   const overlaps = gap && Date.parse(gap.to) > job.since && Date.parse(gap.from) <= job.activityAt
   const messages = kept.map((m): NotesMessage => {
@@ -76,7 +76,12 @@ export async function readForNotes(conn: NotesConnection, job: NotesJob): Promis
       ...(m.kind ? { kind: m.kind } : {})
     }
   })
-  return { name: info?.name?.trim() || job.conversationId, messages, dropped, ...(overlaps ? { gap } : {}) }
+  return { name: named?.trim() || notesPlaceholderName(job), messages, dropped, ...(overlaps ? { gap } : {}) }
+}
+
+/** A title for a conversation with no readable name: its kind and the key's last four characters, never the raw key. */
+export function notesPlaceholderName(job: Pick<NotesJob, 'direct' | 'conversationId'>): string {
+  return `${job.direct ? 'Direct chat' : 'Group'} · ${job.conversationId.slice(-4)}`
 }
 
 /** The run's whole prompt: what to do, the conversation, and its new messages between markers no message can forge. */

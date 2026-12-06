@@ -1,6 +1,6 @@
 // The Notes watch (notes.md §4.1): which archived conversations have gone quiet with activity their notes do not cover, one run at a time per agent.
 import type { AgentNotesSetting } from '@agentconnect.md/protocol'
-import type { PlatformConnection } from '../platforms/contract.js'
+import type { PlatformChannelRef, PlatformConnection } from '../platforms/contract.js'
 import type { NotesConversationRow, NotesRecords } from '../store/notes-records.js'
 
 /** How often a bot's archive is looked at. */
@@ -13,7 +13,7 @@ const ARCHIVE_LAG_MS = 60 * 60_000
 /** The part of a connection the watch and the run use: the listing and history ports of an archive. */
 export type NotesConnection = Pick<PlatformConnection, 'listChannels' | 'getChannelInfo' | 'getUserProfile'> &
   Required<Pick<PlatformConnection, 'getChannelHistory'>> &
-  Pick<PlatformConnection, 'archiveGap' | 'isArchivedConversation'>
+  Pick<PlatformConnection, 'archiveGap' | 'isArchivedConversation' | 'nameArchivedConversation'>
 
 /** Whether a live connection serves archived conversations through the read ports. */
 export function servesArchive(conn: unknown): conn is NotesConnection {
@@ -46,6 +46,8 @@ export interface NotesJob {
   week: string
   /** The week's notes, where a run already published them. */
   artifactId?: string
+  /** The conversation as the listing last named it, with its people. */
+  ref: PlatformChannelRef
 }
 
 /** How a run ended: false on an error, `refused` when its notes were not one Markdown file, else the notes it published, if any. */
@@ -68,6 +70,8 @@ export interface NotesWatchDeps {
 
 export class NotesWatch {
   private readonly running = new Set<string>()
+  // The latest listing ref of each conversation, by agent, bot and id; a restart falls back to the id and kind.
+  private readonly refs = new Map<string, PlatformChannelRef>()
   private sweeping = false
 
   constructor(private readonly deps: NotesWatchDeps) {}
@@ -105,6 +109,7 @@ export class NotesWatch {
       for (const ref of refs) {
         const at = ref.lastActivityAt ? Date.parse(ref.lastActivityAt) : NaN
         if (!ref.readOnly || !Number.isFinite(at) || at < watch.startedAt) continue
+        this.refs.set(`${agentId}\0${integrationId}\0${ref.id}`, ref)
         await this.deps.records.saw(
           { agentId, integrationId, conversationId: ref.id },
           ref.direct === true,
@@ -148,7 +153,11 @@ export class NotesWatch {
         direct: row.direct,
         since: Math.max(row.coveredAt, watch.startedAt),
         activityAt: row.activityAt,
-        week: notesWeek(row.activityAt)
+        week: notesWeek(row.activityAt),
+        ref: this.refs.get(`${agentId}\0${row.integrationId}\0${row.conversationId}`) ?? {
+          id: row.conversationId,
+          direct: row.direct
+        }
       }
       if (row.artifactId && row.week === job.week) job.artifactId = row.artifactId
       const ok = await this.deps.run(job, conn).catch((err: unknown): NotesRunResult => {

@@ -387,6 +387,19 @@ export class WeComConnection implements PlatformConnection, WeComReplyPort, WeCo
     return isArchiveChannel(channel)
   }
 
+  /** A group by its key, which is its WeCom id, else the people in the conversation, bots left out; no membership check, as no tool reaches it. */
+  async nameArchivedConversation(ref: PlatformChannelRef): Promise<string | undefined> {
+    if (!isArchiveChannel(ref.id) || !this.archive) return undefined
+    if (ref.direct !== true) {
+      const group = await this.archive.group(ref.id.slice(ref.id.indexOf(':') + 1)).catch(() => undefined)
+      if (group?.name.trim()) return group.name.trim()
+      const members = group?.members.filter((m) => m.kind !== 'bot').map((m) => m.id)
+      if (members?.length) return (await this.peopleLabel(members, true)).name
+    }
+    const people = (ref.participants ?? []).filter((p) => !p.isBot).map((p) => p.id)
+    return people.length ? (await this.peopleLabel(people, true)).name : undefined
+  }
+
   archiveGap(): { from: string; to: string } | undefined {
     return this.archive ? this.gap : undefined
   }

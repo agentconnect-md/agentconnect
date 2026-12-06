@@ -137,7 +137,9 @@ A Markdown document with three parts:
 It is written in the language of the conversation, as exactly one `.md` file; the Control
 Plane refuses anything else. The run fetches the current document when the week has one,
 writes the whole document again and publishes it; the artifact keeps every earlier revision.
-A run that finds nothing worth changing publishes nothing.
+A run that finds nothing worth changing publishes nothing. Its title is the conversation's
+name, which the daemon asks the connection for: a group's own name, else its people by name
+with bots left out; with nothing readable, the kind and the key's last four characters.
 
 ### 4.5 The session it leaves
 
