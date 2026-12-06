@@ -10,7 +10,7 @@ bundle=${2:-$(cd "$(dirname "$0")/.." && pwd)/bundle/agentconnect-computer.mjs}
   echo "build the bundle first: $bundle" >&2
   exit 2
 }
-node_version=26.13.0
+node_version=26.14.0
 
 case "$case_name" in
   debian-chromium)

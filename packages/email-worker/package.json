@@ -14,9 +14,9 @@
   },
   "devDependencies": {
     "@agentconnect.md/protocol": "workspace:*",
-    "@types/node": "^26.6.7",
+    "@types/node": "^26.6.11",
     "typescript": "^6.0.3",
-    "vitest": "^5.1.1"
+    "vitest": "^5.1.2"
   },
   "engines": {
     "node": ">=24.12.0"

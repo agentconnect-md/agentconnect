@@ -158,7 +158,7 @@ export function WorkspaceCard({
             {isCodeHostProvider(source) ? (
               <CodeHostMark provider={source} color="var(--text-secondary)" />
             ) : (
-              <Icon name="link-2" size={16} color="var(--text-secondary)" />
+              <Icon name="link-horizontal" size={16} color="var(--text-secondary)" />
             )}
           </span>
         ) : (

@@ -48,7 +48,7 @@ export default function JoinOrganization({ token }: { token: string }) {
         {error ? (
           <>
             <span className="flex h-12 w-12 items-center justify-center rounded-full bg-(--status-error-soft)">
-              <Icon name="link-2-off" size={22} color="var(--status-error)" />
+              <Icon name="link-horizontal-off" size={22} color="var(--status-error)" />
             </span>
             <div>
               <h1 className="text-[18px] font-semibold leading-normal text-(--text-primary)">{t('unavailable')}</h1>

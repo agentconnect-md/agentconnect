@@ -95,7 +95,7 @@ function ShareProblem({ problem }: { problem: SharePageProblem }) {
 
   const copy: Record<SharePageProblem, { icon: string; title: string; body: ReactNode }> = {
     notEnabled: { icon: 'info', title: t('notEnabledTitle'), body: t('notEnabledBody') },
-    revoked: { icon: 'link-2-off', title: t('revokedTitle'), body: t('revokedBody') },
+    revoked: { icon: 'link-horizontal-off', title: t('revokedTitle'), body: t('revokedBody') },
     notFound: { icon: 'file-x', title: t('notFoundTitle'), body: t('notFoundBody') },
     membersOnly: {
       icon: 'lock',

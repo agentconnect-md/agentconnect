@@ -367,7 +367,9 @@ export function WorkspaceModeField<M extends WorkspaceMode = WorkspaceMode>({
       label: t('gitUrl'),
       hint: t('gitUrlHint'),
       mark: (selected: boolean) =>
-        workspaceModeMark(<Icon name="link-2" size={16} color={selected ? 'var(--brand)' : 'var(--text-tertiary)'} />)
+        workspaceModeMark(
+          <Icon name="link-horizontal" size={16} color={selected ? 'var(--brand)' : 'var(--text-tertiary)'} />
+        )
     }
   ].filter(
     (option): option is typeof option & { value: M } =>
