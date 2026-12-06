@@ -1597,7 +1597,7 @@ profile, merge and egress flags; with a dead endpoint it returned errors and sta
 - `--screenshotFormat jpeg` with a maximum width and height, `--filesystemRoot` for each `fileRoots` entry (never
   `--allowUnrestrictedPaths`), and an empty `TMPDIR` of its own (Arguments, below).
 
-**[implemented]** The child is `chrome-devtools-mcp` 1.13.0, a dev dependency of `packages/computer` pinned with its
+**[implemented]** The child is `chrome-devtools-mcp` 1.15.0, a dev dependency of `packages/computer` pinned with its
 integrity hash by the workspace lockfile. The package bundles its dependencies and declares none, so that one entry
 pins the whole tree. The image's build copies it to `/opt/agentconnect/chrome-devtools-mcp`, beside the daemon, and
 nothing fetches it at run time. The daemon runs it with the image's Node and the flags above. It disables script
@@ -1607,7 +1607,7 @@ policy allows uploads, otherwise its own empty directory. Each call still checks
 The directory doubles as its `HOME`, `TMPDIR` and working
 directory and is removed with it. Its
 environment is its own too: the update-check and usage-statistics variables, and
-`CHROME_DEVTOOLS_MCP_NO_CONFIG_DISCOVERY=1`, since 1.13.0 otherwise reads its options from `~/.config/cd4a/config.json`,
+`CHROME_DEVTOOLS_MCP_NO_CONFIG_DISCOVERY=1`, since the child otherwise reads its options from `~/.config/cd4a/config.json`,
 a file the desktop's user, and an agent with `shell`, can write. A desktop's first `chrome_*` call starts its child.
 The child is closed after `leaseIdleSeconds` without a call; it is killed when its desktop's checked endpoint changes or
 goes (the daemon looks every second), when a call passes its 60 s deadline, and when the desktop stops. Each call races
@@ -1746,7 +1746,12 @@ takes the lease (the table above), the `files` or `shell` the upload and script 
 upstream tool names in descriptions prefixed as well. `chrome-contract.test.ts` starts the pinned child with the
 daemon's flags (scripts on, so all twenty appear), requires exactly the twenty and the five extra `debugging` tools,
 and compares each with the contract through the adapter's own reshaping; it also runs `--version` with the update
-check off and finds no update-check cache written. The flags shape the schemas: under `--screenshotFormat jpeg` the
+check off and finds no update-check cache written. v1 took its schemas from 1.13.0 and the pinned child has moved
+twice since, both adapted on the desktop so that v1 is unchanged: the screenshot's newer `omitBackground` is hidden
+with the file and script arguments (it is ignored for JPEG, the only format the flags leave), and
+`serviceWorkerId` on `chrome_list_console_messages`, which the child now takes only with a category the daemon leaves
+off, is refused as `invalid_argument` before the child is called, since no v1 tool ever listed a value for it. The
+test fails on a retired argument the child serves again. The flags shape the schemas: under `--screenshotFormat jpeg` the
 screenshot's `format` defaults to `jpeg`. The Control Plane resolves the browser policy for auth and policy pushes,
 and sets `br: true` only for a control grant on an isolated Computer whose policy enables the tier. A current agent
 daemon offers the tools and guidance to eligible sessions when the Control Plane advertises the feature.
@@ -2266,7 +2271,7 @@ and every `computer/policy`.
 | GStreamer, PipeWire, python3-gi                           | LGPL and others                  | GNOME Wayland capture helper                                   | System packages                                                                                                                                                                                                                                                                |
 | libei                                                     | MIT                              | GNOME Wayland input (through Cua)                              | System component                                                                                                                                                                                                                                                               |
 | Xvfb, Xfce, LibreOffice, toolchains, Debian base          | MIT / GPL / MPL / BSD and others | Container image                                                | Distribution packages in the image; source obligations when the image is published [legal]                                                                                                                                                                                     |
-| Chrome DevTools MCP (`chrome-devtools-mcp`) [implemented] | Apache-2.0                       | Browser tools (§5.8)                                           | 1.13.0, pinned by the workspace lockfile and copied into the image beside the daemon. `license-scan` checks its own license, every package its `THIRD_PARTY_NOTICES` lists and its files; axe-core (MPL-2.0, inside its Lighthouse bundle, unmodified) is a reviewed exception |
+| Chrome DevTools MCP (`chrome-devtools-mcp`) [implemented] | Apache-2.0                       | Browser tools (§5.8)                                           | 1.15.0, pinned by the workspace lockfile and copied into the image beside the daemon. `license-scan` checks its own license, every package its `THIRD_PARTY_NOTICES` lists and its files; axe-core (MPL-2.0, inside its Lighthouse bundle, unmodified) is a reviewed exception |
 | Google Chrome                                             | Proprietary (Google's terms)     | The image's browser (§3.8)                                     | Google's apt package installed at build time, replacing Chromium (the maintainers' choice, 2026-11-18); whose acceptance of Google's terms covers a Computer is for counsel [legal]                                                                                            |
 
 xdotool and wayvnc are no longer needed. Never used: `cua-spacesd`, the Cua HTML5 viewer and streaming crates
