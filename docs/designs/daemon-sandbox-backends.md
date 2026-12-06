@@ -914,7 +914,10 @@ OCI image's VMDK cache. The manager runs the official
 the shared layers and VMDK without generating an unused flat base disk. Retained
 flat VMs continue to use their original disk. The same image preparation runs
 before version activation during CLI upgrades; startup still verifies VM
-boot and stop/start, reusing the prepared image cache.
+boot and stop/start, reusing the prepared image cache. msb sends whatever
+registry login the host's Docker configuration holds. When the registry refuses
+it, the manager retries the pull once with an empty Docker configuration, so a
+stale login cannot block a public image; a private image still needs a valid one.
 
 ### Release image selection and Docker
 

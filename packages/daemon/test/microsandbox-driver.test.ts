@@ -731,6 +731,57 @@ describe('microsandbox process and VM ownership', () => {
     await manager.discard(environment.id)
   })
 
+  it('pulls anonymously when the registry refuses the stored credentials', async () => {
+    const { manager, options } = await fixture()
+    const calls = join(options.root, 'pull-calls.log')
+    const script = `
+      const fs = require('node:fs');
+      const config = process.env.DOCKER_CONFIG;
+      fs.appendFileSync(${JSON.stringify(calls)}, (config ?? 'ambient') + '\\n');
+      if (!config) {
+        process.stderr.write('error: registry error: Not authorized: url https://registry.example.test/v2/runtime/manifests/test\\n');
+        process.exit(1);
+      }
+    `
+    options.msbCommand = { command: process.execPath, args: ['-e', script] }
+    const saved = process.env.DOCKER_CONFIG
+    delete process.env.DOCKER_CONFIG
+    try {
+      await manager.prepareImage()
+    } finally {
+      if (saved !== undefined) process.env.DOCKER_CONFIG = saved
+    }
+    const anonymous = join(options.root, 'microsandbox', 'anonymous-docker-config')
+    expect((await readFile(calls, 'utf8')).trim().split('\n')).toEqual(['ambient', anonymous])
+    expect(JSON.parse(await readFile(join(anonymous, 'config.json'), 'utf8'))).toEqual({})
+    expect(await readFile(join(options.root, 'microsandbox', 'pulled-image'), 'utf8')).toBe('test-image')
+  })
+
+  it('retries no pull that failed for a reason other than refused credentials', async () => {
+    const { manager, options } = await fixture()
+    const calls = join(options.root, 'pull-calls.log')
+    const script = `
+      require('node:fs').appendFileSync(${JSON.stringify(calls)}, 'pull\\n');
+      process.stderr.write('error: registry error: manifest unknown\\n');
+      process.exit(1);
+    `
+    options.msbCommand = { command: process.execPath, args: ['-e', script] }
+    await expect(manager.prepareImage()).rejects.toThrow('manifest unknown')
+    expect((await readFile(calls, 'utf8')).trim().split('\n')).toEqual(['pull'])
+  })
+
+  it('names both failures when the anonymous retry is refused as well', async () => {
+    const { manager, options } = await fixture()
+    const script = `
+      process.stderr.write('error: registry error: Not authorized: url https://registry.example.test/v2/private/manifests/test\\n');
+      process.exit(1);
+    `
+    options.msbCommand = { command: process.execPath, args: ['-e', script] }
+    await expect(manager.prepareImage()).rejects.toThrow(
+      /Not authorized.*the anonymous retry failed too: .*Not authorized/s
+    )
+  })
+
   it('retains Docker data across manager restarts and retries failed volume cleanup without losing ownership', async () => {
     const { manager, options, environment, created, volumes, removeVolume } = await fixture()
     const runtime = await occupy(manager, environment)
