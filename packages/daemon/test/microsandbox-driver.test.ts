@@ -1454,7 +1454,7 @@ describe('microsandbox process and VM ownership', () => {
     await writeFile(lock, `${process.ppid}\n`)
     vi.useFakeTimers({ toFake: ['Date'] })
     // Jump the clock past the wait cap on every real tick, whenever the waiter took its deadline.
-    const advancing = setInterval(() => vi.setSystemTime(Date.now() + 11 * 60_000), 50)
+    const advancing = setInterval(() => vi.setSystemTime(Date.now() + 16 * 60_000), 50)
     try {
       await expect(manager.prepareImage()).rejects.toThrow(`still held by pid ${process.ppid}`)
     } finally {
