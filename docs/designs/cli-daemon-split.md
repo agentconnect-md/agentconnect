@@ -215,8 +215,13 @@ When the target includes `dist/prepare-upgrade.js`, the CLI runs that entry with
 the selected root and optional config path before switching versions or stopping
 the running daemon. The target owns config validation and image selection. For
 microsandbox it installs its pinned SDK and prepares the target image's layered
-artifacts without creating, stopping, or resuming VMs. A preparation failure
-leaves `current`, rollback metadata, and the running daemon unchanged. Older
+artifacts without creating, stopping, or resuming VMs. Preparation adds to the
+runtime store and removes nothing from it, because the running daemon still
+launches the msb version it holds; the daemon that starts on the target removes
+the superseded version once it has opened its own, so a rollback after that start
+reinstalls its msb from the registry. A preparation failure
+leaves `current`, rollback metadata, the runtime store's existing versions, and
+the running daemon unchanged. Older
 bundles without the entry keep their existing upgrade behavior. This preparation
 step requires an updated CLI; an older CLI leaves the image to the new daemon, which prepares it once an agent uses microsandbox. The target prepares no image when the daemon running the upgrade reports that none of its agents uses microsandbox.
 

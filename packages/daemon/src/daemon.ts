@@ -291,7 +291,8 @@ import {
   installMicrosandbox,
   installedMicrosandbox,
   microsandboxHostUnavailable,
-  openMicrosandbox
+  openMicrosandbox,
+  pruneSupersededMicrosandbox
 } from './microsandbox/install.js'
 import { resolveMicrosandboxImage } from './release-image.js'
 import { prepareMicrosandboxLaunch } from './microsandbox/launch.js'
@@ -4482,6 +4483,7 @@ export class Daemon {
       // Nothing installed means this machine never ran a VM; the model probe or the first session installs msb and prepares the image.
       if (tree) {
         this.microsandbox = await openMicrosandbox(tree, this.microsandboxInstallOptions(cfg, root))
+        pruneSupersededMicrosandbox(root, this.log)
         // State collection runs whenever the strategy is on, not only once a session used it this run.
         await this.microsandbox.recover()
         await this.microsandbox.collectImages()

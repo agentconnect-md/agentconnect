@@ -232,11 +232,7 @@ export class RuntimeStore {
     }
     const tree = runtimePackageTree(this.opts.root, launch.name, version)
     const present = installedRuntimeBin(tree, launch)
-    if (present) {
-      // A version upgrade preparation installed is already here when the new daemon starts, so that start is where the old ones go.
-      if (resolved) this.prune(launch.name, version)
-      return { tree, version, bin: present }
-    }
+    if (present) return { tree, version, bin: present }
     // No resolution means an unreachable registry, and the store never installs a version it did not resolve.
     if (!resolved) throw new Error(`${launch.name}@${version} is not installed at ${tree}`)
     await this.installInto(tree, `${launch.name}@${version}`)
@@ -292,14 +288,23 @@ export class RuntimeStore {
 
   /** Drop versions this daemon no longer launches; the store resolves before any host is running. */
   private prune(name: string, keep: string): void {
-    if (this.opts.keepOtherVersions) return
-    for (const version of installedRuntimeVersions(this.opts.root, name)) {
-      if (version === keep) continue
-      try {
-        rmSync(runtimePackageTree(this.opts.root, name, version), { recursive: true, force: true })
-      } catch (err) {
-        this.opts.log?.warn(`runtimes: could not remove ${name}@${version} — ${(err as Error).message}`)
-      }
+    if (!this.opts.keepOtherVersions) pruneRuntimeVersions(this.opts.root, name, keep, this.opts.log)
+  }
+}
+
+/** Remove every stored version of `name` except `keep`; a failure to remove one is logged and left for the next start. */
+export function pruneRuntimeVersions(
+  root: string,
+  name: string,
+  keep: string,
+  log?: { warn(message: string): void }
+): void {
+  for (const version of installedRuntimeVersions(root, name)) {
+    if (version === keep) continue
+    try {
+      rmSync(runtimePackageTree(root, name, version), { recursive: true, force: true })
+    } catch (err) {
+      log?.warn(`runtimes: could not remove ${name}@${version} — ${(err as Error).message}`)
     }
   }
 }

@@ -2,7 +2,12 @@ import { existsSync, mkdirSync, readdirSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { RuntimeStore, installedRuntimeBin, runtimePackageTree } from '../runtimes/runtime-store.js'
+import {
+  RuntimeStore,
+  installedRuntimeBin,
+  pruneRuntimeVersions,
+  runtimePackageTree
+} from '../runtimes/runtime-store.js'
 import { MicrosandboxManager } from './driver.js'
 import { MicrosandboxConfigSchema, type MicrosandboxConfig } from '../config/config-schema.js'
 import type { Logger } from '../log.js'
@@ -39,6 +44,11 @@ export function installedMicrosandbox(root: string): string | undefined {
     throw new Error(`microsandbox ${MICROSANDBOX_VERSION} at ${tree} is incomplete`)
   nativeRuntime(tree)
   return tree
+}
+
+/** Drop the msb versions upgrade preparation kept for the daemon it replaced; called once this daemon has opened its pinned one. */
+export function pruneSupersededMicrosandbox(root: string, log?: { warn(message: string): void }): void {
+  pruneRuntimeVersions(root, MSB_PACKAGE.name, MICROSANDBOX_VERSION, log)
 }
 
 /** Install the pinned msb if needed and build the manager; it pulls no image and boots no VM (session-executors.md §5). */
