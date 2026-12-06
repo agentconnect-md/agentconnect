@@ -175,8 +175,8 @@ importers:
         specifier: ^8.18.2
         version: 8.18.2
       chrome-devtools-mcp:
-        specifier: 1.13.0
-        version: 1.13.0
+        specifier: 1.15.0
+        version: 1.15.0
       esbuild:
         specifier: 0.28.2
         version: 0.28.2
@@ -526,8 +526,8 @@ importers:
         specifier: ^11.0.0
         version: 11.0.0
       microsandbox:
-        specifier: 0.7.15
-        version: 0.7.15
+        specifier: 0.8.4
+        version: 0.8.4
       testcontainers:
         specifier: ^12.2.2
         version: 12.2.2(bare-buffer@3.7.3)(supports-color@7.2.0)
@@ -2171,8 +2171,12 @@ packages:
     resolution: {integrity: sha512-9I2Zn6+NJLfaGoz9jN3lpwDgAYvfGeNYdbAIjJOqzs4Tpc+VU3Jqq4IofSUBKajiDS8k9fZIg18/z13mpk1bsA==}
     engines: {node: '>=8'}
 
-  '@microsandbox/types@0.7.15':
-    resolution: {integrity: sha512-PMwbMb3s4eiuYrbFmiUCPdLFt+SOq6566ViDvv6t9oTky4yOUg7U/oLSn2SybPlLjmHNwPTrm8nwFj9YoS1aig==}
+  '@microsandbox/core@0.8.4':
+    resolution: {integrity: sha512-xyj/l+i3JlJfiX5bDqmuXtu0AJErJqCgO7uWeWcQI8imsBwsY4SBMW2UiXHSzFZN7Ba36FeHqFFfmmcEe70g+w==}
+    engines: {node: '>= 22'}
+
+  '@microsandbox/types@0.8.4':
+    resolution: {integrity: sha512-epTVOr+ncMeQjk3nvwZZ6G5BOJLLWY3a0PcRIaYt6dhD0ElR5T0jUtGUuR9oMeamRzlyxpjTq2qG6owXvJRIVA==}
 
   '@microsoft/agent-host-protocol@1.1.0':
     resolution: {integrity: sha512-6LXOqqXWGwMtrGxhIquNW9ECDPSHuW4yOpnIrOperBQuVZeRqbbmIGYn6ZZK3Q41/8heOi2LUlP9x9Wrsru3Eg==}
@@ -3798,34 +3802,34 @@ packages:
   '@standard-schema/utils@0.3.0':
     resolution: {integrity: sha512-e7Mew686owMaPJVNNLs55PUvgz371nKgwsc4vxE49zsODpJEnxgxRo2y/OKrqueavXgZNMDVj3DdHFlaSAeU8g==}
 
-  '@superradcompany/microsandbox-darwin-arm64@0.7.15':
-    resolution: {integrity: sha512-dmg7UvPhk1Nr4CIrSvNRVhSrNMkTPEaAZ70v4JND/KTDZ4YHxsIXrrnh6OJ8DeV2Bq30UWWBuGCnWwxB4h/u9g==}
+  '@superradcompany/microsandbox-darwin-arm64@0.8.4':
+    resolution: {integrity: sha512-2fIhIyfgK/x5YEYnXKk7TCrpDAxsBczLFS0x5wAH5ah973AwD4YR/X9iT+PwJ9ehLZP7bX4VdIw3wXAvkI6f3w==}
     engines: {node: '>= 22'}
     cpu: [arm64]
     os: [darwin]
 
-  '@superradcompany/microsandbox-linux-arm64-gnu@0.7.15':
-    resolution: {integrity: sha512-Njrd5O9Bbasr90jx5TGVmNxMIsbi+/Ucl48l6btcHV4NwP6dDIlZIYaSinRrlsM6XaN5gls4y29Z8HI1Gq/1jQ==}
+  '@superradcompany/microsandbox-linux-arm64-gnu@0.8.4':
+    resolution: {integrity: sha512-IJete7iRvFIT3B4k3dwh74YAbwOC32rbTbl5C531nFooAm9n7kT9vd+IzdiCbDtjt+07rn57QxAq+84rAmdiyQ==}
     engines: {node: '>= 22'}
     cpu: [arm64]
     os: [linux]
     libc: [glibc]
 
-  '@superradcompany/microsandbox-linux-x64-gnu@0.7.15':
-    resolution: {integrity: sha512-4fLrUbZWVQTp29yTGH+8iTEJmFdG+lYyZ2iHyDT3COHUi0SDtM8JRcLVdK7Vf5EpjRh6PU5ooa2z9MHlO3bUag==}
+  '@superradcompany/microsandbox-linux-x64-gnu@0.8.4':
+    resolution: {integrity: sha512-tscvcKV7eAklJ3AVE4Kw19Fj84NEaSud6j+LcJ4xXTXAIG5y8YuM+cMM6vz7IYPxUO1AspUniJvN4Yk4eM2Htg==}
     engines: {node: '>= 22'}
     cpu: [x64]
     os: [linux]
     libc: [glibc]
 
-  '@superradcompany/microsandbox-win32-arm64-msvc@0.7.15':
-    resolution: {integrity: sha512-/yo8hr28oO5ABCSwFz5X3zu5mrkPr1m+Bn7M4DAGHI6N+ggl3T2XDCX//RXgy1sYWBNaxOqVGAo8Ub+9M6tWXg==}
+  '@superradcompany/microsandbox-win32-arm64-msvc@0.8.4':
+    resolution: {integrity: sha512-wtfXxMOLSVdUrpLlJfo8Tc+sSZyvXGzz4l3H+7gSmkhsLZinkQ/NiBtcXJwOL/VSHxRAMtBKpkp9Lk9TJ+tPPQ==}
     engines: {node: '>= 22'}
     cpu: [arm64]
     os: [win32]
 
-  '@superradcompany/microsandbox-win32-x64-msvc@0.7.15':
-    resolution: {integrity: sha512-jo1SCDkt2VLO2GJmWue/XfIihXfu7RFMa3Fe+1owqy3I3dn13YHG7tIbqfLzHFII16X51R02l6WQChfcHI1e1A==}
+  '@superradcompany/microsandbox-win32-x64-msvc@0.8.4':
+    resolution: {integrity: sha512-7oKTcHtCGmUDvoyB08Ve99Z9xe0KZBFx2iVaXxMMb2Bi+WQdQBwOzg7NiDJpKj7GPtL83gImGPHgT1ugI5nRew==}
     engines: {node: '>= 22'}
     cpu: [x64]
     os: [win32]
@@ -5027,8 +5031,8 @@ packages:
     resolution: {integrity: sha512-+IxzY9BZOQd/XuYPRmrvEVjF/nqj5kgT4kEq7VofrDoM1MxoRjEWkrCC3EtLi59TVawxTAn+orJwFQcrqEN1+g==}
     engines: {node: '>=18'}
 
-  chrome-devtools-mcp@1.13.0:
-    resolution: {integrity: sha512-Yf4qhS0+2oo7c+gOySMDHQt4ZL/yKXG2Mxxzjk0gcArINtcQ3tLiQVzAW6g2nsyQzAGhkcLwWWBAtlx3Bg+Spg==}
+  chrome-devtools-mcp@1.15.0:
+    resolution: {integrity: sha512-aTzn91oqq4e/uHE8NJvXF21yGS4svisILdBisKJ1jx1BZEuxRbuZTokCAYe2cD7KimB3MY/PTJH4gkIPMu67Pw==}
     engines: {node: ^20.19.0 || ^22.12.0 || >=23}
     hasBin: true
     peerDependencies:
@@ -7205,8 +7209,8 @@ packages:
     resolution: {integrity: sha512-PXwfBhYu0hBCPw8Dn0E+WDYb7af3dSLVWKi3HGv84IdF4TyFoC0ysxFd0Goxw7nSv4T/PzEJQxsYsEiFCKo2BA==}
     engines: {node: '>=8.6'}
 
-  microsandbox@0.7.15:
-    resolution: {integrity: sha512-HbDR0Ps0I5ZmdC+tztarXzpLrrfhiQL9UjFxJt7Sutsld+BRcuBhSK/+F2RnTGKyeDVgQY+vwGUWu7bhqwgY9Q==}
+  microsandbox@0.8.4:
+    resolution: {integrity: sha512-ZpEooGR5KTZ+JbvtP1mOW91jlTeoHtQYVEyfjAbDCFhKcqB6yJMCmNddB9mr/pvSHkn/gHYA/+ko3rgZyna8gw==}
     engines: {node: '>= 22'}
     hasBin: true
 
@@ -11092,7 +11096,11 @@ snapshots:
 
   '@lukeed/ms@2.0.2': {}
 
-  '@microsandbox/types@0.7.15': {}
+  '@microsandbox/core@0.8.4':
+    dependencies:
+      '@microsandbox/types': 0.8.4
+
+  '@microsandbox/types@0.8.4': {}
 
   '@microsoft/agent-host-protocol@1.1.0(patch_hash=03e3eb825265dfc355f8037f1d4c9c99a97c3b41033364a67a57bce54fc9d510)': {}
 
@@ -12713,19 +12721,19 @@ snapshots:
 
   '@standard-schema/utils@0.3.0': {}
 
-  '@superradcompany/microsandbox-darwin-arm64@0.7.15':
+  '@superradcompany/microsandbox-darwin-arm64@0.8.4':
     optional: true
 
-  '@superradcompany/microsandbox-linux-arm64-gnu@0.7.15':
+  '@superradcompany/microsandbox-linux-arm64-gnu@0.8.4':
     optional: true
 
-  '@superradcompany/microsandbox-linux-x64-gnu@0.7.15':
+  '@superradcompany/microsandbox-linux-x64-gnu@0.8.4':
     optional: true
 
-  '@superradcompany/microsandbox-win32-arm64-msvc@0.7.15':
+  '@superradcompany/microsandbox-win32-arm64-msvc@0.8.4':
     optional: true
 
-  '@superradcompany/microsandbox-win32-x64-msvc@0.7.15':
+  '@superradcompany/microsandbox-win32-x64-msvc@0.8.4':
     optional: true
 
   '@swc/core-darwin-arm64@1.16.22':
@@ -13919,7 +13927,7 @@ snapshots:
 
   chownr@3.0.0: {}
 
-  chrome-devtools-mcp@1.13.0: {}
+  chrome-devtools-mcp@1.15.0: {}
 
   cjs-module-lexer@2.3.0: {}
 
@@ -16353,15 +16361,15 @@ snapshots:
       braces: 3.0.3
       picomatch: 2.3.2
 
-  microsandbox@0.7.15:
+  microsandbox@0.8.4:
     dependencies:
-      '@microsandbox/types': 0.7.15
+      '@microsandbox/core': 0.8.4
     optionalDependencies:
-      '@superradcompany/microsandbox-darwin-arm64': 0.7.15
-      '@superradcompany/microsandbox-linux-arm64-gnu': 0.7.15
-      '@superradcompany/microsandbox-linux-x64-gnu': 0.7.15
-      '@superradcompany/microsandbox-win32-arm64-msvc': 0.7.15
-      '@superradcompany/microsandbox-win32-x64-msvc': 0.7.15
+      '@superradcompany/microsandbox-darwin-arm64': 0.8.4
+      '@superradcompany/microsandbox-linux-arm64-gnu': 0.8.4
+      '@superradcompany/microsandbox-linux-x64-gnu': 0.8.4
+      '@superradcompany/microsandbox-win32-arm64-msvc': 0.8.4
+      '@superradcompany/microsandbox-win32-x64-msvc': 0.8.4
 
   mime-db@1.52.0: {}
 
