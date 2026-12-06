@@ -11,13 +11,18 @@ import type { CpConfigRefusal, CpPlatformProvider, CpValidatedIdentity } from '.
 export const WECOM_LONG_CONNECTION_URL = 'wss://openws.work.weixin.qq.com'
 export const WECOM_CHECK_TIMEOUT_MS = 10_000
 
+/** The display name a connect may give a WeCom bot. */
+export const WeComBotName = z.string().trim().min(1).max(64)
+
 // BotID's format is undocumented, so any non-blank token up to 128 characters is accepted.
 export const WeComCreateCredentials = z.object({
   botId: z
     .string()
     .trim()
     .regex(/^\S{1,128}$/),
-  secret: z.string().trim().min(1).max(512)
+  secret: z.string().trim().min(1).max(512),
+  /** Our display name for the bot; WeCom tells nobody the name it shows. */
+  name: WeComBotName.optional()
 })
 export type WeComCreateCredentials = z.infer<typeof WeComCreateCredentials>
 
@@ -55,6 +60,11 @@ function rawText(data: WebSocket.RawData): string {
 /** The integration name a connect gives; v1 learns no organization name. */
 export function weComPlaceholderName(botId: string): string {
   return `WeCom · ${botId}`
+}
+
+/** The bot's stored name: the one given at connect, else the BotID placeholder. */
+export function weComBotName(botId: string, name?: string): string {
+  return name || weComPlaceholderName(botId)
 }
 
 /** The check refuses with 400, 409 or 503 only, as the create route relays them. */
@@ -206,10 +216,13 @@ export function createWeComCpProvider(deps: WeComCpProviderDeps = {}): CpPlatfor
       // The create route fences duplicates only after this check, and a subscribe here would evict the installed bot's daemon.
       if (await deps.isInstalled?.(credentials.botId))
         return { ok: false, status: 409, code: 'WECOM_BOT_ALREADY_INSTALLED', message: CONFLICT_MESSAGE }
-      return verifyWeComBot(credentials, {
+      const checked = await verifyWeComBot(credentials, {
         ...(deps.dial ? { dial: deps.dial } : {}),
         ...(deps.url ? { url: deps.url } : {})
       })
+      if (!checked.ok) return checked
+      const name = weComBotName(credentials.botId, credentials.name)
+      return { ok: true, identity: { ...checked.identity, name, botName: name } }
     },
     buildNewBotInstall: ({ credentials }) => ({
       bot: { externalAppId: credentials.botId },

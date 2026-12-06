@@ -9,7 +9,11 @@ import type { WizardFooterState, WizardHost } from '../contract'
 import { channelListSemantics, platformRegistry } from '../registry'
 import { WeComWizardBody } from './Body'
 
-const agent = { id: 'agent-a', name: 'deploy-bot' } as unknown as Agent
+const mocks = vi.hoisted(() => ({ start: vi.fn(), claim: vi.fn() }))
+vi.mock('./api', () => ({ weComScanApi: { start: mocks.start, claim: mocks.claim } }))
+
+const agent = { id: 'agent-a', name: 'deploy-bot', displayName: 'Deploy Bot' } as unknown as Agent
+const QR_URL = 'https://work.weixin.qq.com/ai/qc/c?s=scodeExample0001'
 
 let host: HTMLDivElement
 let root: Root
@@ -43,6 +47,18 @@ async function render(over: Partial<WizardHost> = {}): Promise<WizardHost> {
   return state
 }
 
+/** The button whose text is `label`. */
+function button(label: string): HTMLButtonElement {
+  return [...host.querySelectorAll('button')].find((el) => el.textContent?.includes(label))!
+}
+
+/** Renders the wizard and switches to the paste pane. */
+async function renderManual(over: Partial<WizardHost> = {}): Promise<WizardHost> {
+  const state = await render(over)
+  await act(async () => button('I already have a bot').click())
+  return state
+}
+
 /** The input under the field label that reads `label`. */
 function field(label: string): HTMLInputElement {
   const fld = [...host.querySelectorAll('.fld')].find((el) => el.querySelector('.fldlbl')?.textContent === label)
@@ -58,7 +74,7 @@ async function type(input: HTMLInputElement, value: string): Promise<void> {
 
 /** Fills both credentials and submits a create whose answer is `refusal`. */
 async function submitRefused(refusal: unknown): Promise<WizardHost> {
-  const state = await render({ createIntegration: vi.fn(async () => Promise.reject(refusal)) })
+  const state = await renderManual({ createIntegration: vi.fn(async () => Promise.reject(refusal)) })
   await type(field('BotID'), 'aibot-example')
   await type(field('Secret'), 'secret-placeholder')
   await act(async () => footer?.onSubmit())
@@ -66,6 +82,14 @@ async function submitRefused(refusal: unknown): Promise<WizardHost> {
 }
 
 beforeEach(() => {
+  mocks.start.mockReset()
+  mocks.claim.mockReset()
+  mocks.start.mockResolvedValue({
+    scode: 'scodeExample0001',
+    qrUrl: QR_URL,
+    expiresAt: new Date(Date.now() + 5 * 60_000).toISOString()
+  })
+  mocks.claim.mockResolvedValue({ status: 'waiting' })
   ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
   footer = null
   host = document.createElement('div')
@@ -74,13 +98,14 @@ beforeEach(() => {
 })
 
 afterEach(async () => {
+  vi.useRealTimers()
   await act(async () => root.unmount())
   host.remove()
 })
 
 describe('WeComWizardBody', () => {
   it('links the smart bot creation page, states the long-connection step, and asks for both credentials', async () => {
-    await render()
+    await renderManual()
     const portal = host.querySelector<HTMLAnchorElement>(
       'a[href="https://work.weixin.qq.com/wework_admin/frame#/aiHelper/create"]'
     )
@@ -88,13 +113,13 @@ describe('WeComWizardBody', () => {
     expect(host.textContent).toContain('set its API mode to long connection')
     // No walkthrough of WeCom's admin screens: its menus are not verified.
     expect(host.querySelector('[role="group"], [aria-expanded]')).toBeNull()
-    expect([...host.querySelectorAll('.fldlbl')].map((el) => el.textContent)).toEqual(['BotID', 'Secret'])
+    expect([...host.querySelectorAll('.fldlbl')].map((el) => el.textContent)).toEqual(['Bot name', 'BotID', 'Secret'])
     expect(field('Secret').type).toBe('password')
     expect(footer?.enabled).toBe(false)
   })
 
-  it('connects with the trimmed credentials once the BotID is well formed', async () => {
-    const state = await render()
+  it('connects with the trimmed credentials and the name once the BotID is well formed', async () => {
+    const state = await renderManual()
     await type(field('BotID'), 'aibot example')
     await type(field('Secret'), ' secret-placeholder ')
     expect(field('BotID').className).toContain('border-(--status-error)')
@@ -107,9 +132,24 @@ describe('WeComWizardBody', () => {
     expect(state.createIntegration).toHaveBeenCalledWith({
       platform: 'wecom',
       agentId: 'agent-a',
-      wecom: { botId: 'aibot-example', secret: 'secret-placeholder' }
+      wecom: { botId: 'aibot-example', secret: 'secret-placeholder', name: 'Deploy Bot' }
     })
     expect(state.close).toHaveBeenCalled()
+  })
+
+  it('sends no name from the paste pane when the field is cleared, and goes back to scanning', async () => {
+    const state = await renderManual()
+    await type(field('Bot name'), '  ')
+    await type(field('BotID'), 'aibot-example')
+    await type(field('Secret'), 'secret-placeholder')
+    await act(async () => footer?.onSubmit())
+    expect(state.createIntegration).toHaveBeenCalledWith({
+      platform: 'wecom',
+      agentId: 'agent-a',
+      wecom: { botId: 'aibot-example', secret: 'secret-placeholder' }
+    })
+    await act(async () => button('Create a bot by scanning instead').click())
+    expect(host.querySelector('[role="img"]')).not.toBeNull()
   })
 
   it.each([
@@ -155,6 +195,66 @@ describe('WeComWizardBody', () => {
     const message = 'agent move is in progress; retry the integration change'
     const state = await submitRefused(new ApiError(message, 409))
     expect(state.setError).toHaveBeenLastCalledWith(message)
+  })
+
+  it('scans by default: the name prefilled, the QR shown, waiting until completed, then the rename hint', async () => {
+    vi.useFakeTimers()
+    const state = await render()
+    expect(field('Bot name').value).toBe('Deploy Bot')
+    expect(footer?.hidden).toBe(true)
+    expect(host.querySelector('[role="img"]')?.getAttribute('aria-label')).toBe('WeCom QR code')
+    await type(field('Bot name'), 'Release helper')
+
+    await act(async () => vi.advanceTimersByTime(3000))
+    expect(mocks.claim).toHaveBeenLastCalledWith({
+      agentId: 'agent-a',
+      scode: 'scodeExample0001',
+      name: 'Release helper'
+    })
+    expect(host.querySelector('[role="status"]')).toBeNull()
+
+    mocks.claim.mockResolvedValue({ status: 'completed', integrationId: 'int-1', botId: 'bot-1' })
+    await act(async () => vi.advanceTimersByTime(3000))
+    expect(mocks.claim).toHaveBeenCalledTimes(2)
+    const status = host.querySelector('[role="status"]')!
+    expect(status.textContent).toContain('“Release helper” is connected.')
+    expect(status.textContent).toContain('rename it to “Release helper”')
+    expect(state.invalidate).toHaveBeenCalled()
+    await act(async () => vi.advanceTimersByTime(9000))
+    expect(mocks.claim).toHaveBeenCalledTimes(2)
+    await act(async () => button('Done').click())
+    expect(state.close).toHaveBeenCalled()
+  })
+
+  it('stops at an expired code and starts a new one on refresh', async () => {
+    vi.useFakeTimers()
+    mocks.start.mockResolvedValueOnce({
+      scode: 'scodeExample0001',
+      qrUrl: QR_URL,
+      expiresAt: new Date(Date.now() + 4000).toISOString()
+    })
+    await render()
+    await act(async () => vi.advanceTimersByTime(5000))
+    expect(host.textContent).toContain('Code expired')
+    const claims = mocks.claim.mock.calls.length
+    await act(async () => vi.advanceTimersByTime(9000))
+    expect(mocks.claim).toHaveBeenCalledTimes(claims)
+    await act(async () => button('New code').click())
+    expect(mocks.start).toHaveBeenCalledTimes(2)
+    expect(host.textContent).not.toContain('Code expired')
+    expect(host.querySelector('[role="img"]')).not.toBeNull()
+  })
+
+  it('offers the paste pane with the BotID when a created bot could not be connected', async () => {
+    vi.useFakeTimers()
+    mocks.claim.mockRejectedValue(
+      new ApiError('Control Plane wording', 502, 'WECOM_SCAN_INSTALL_FAILED', { botId: 'aibot-example' })
+    )
+    await render()
+    await act(async () => vi.advanceTimersByTime(3000))
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain('BotID (aibot-example)')
+    await act(async () => button('Paste BotID and Secret').click())
+    expect(field('BotID').value).toBe('aibot-example')
   })
 
   it('renders nothing when reusing an existing bot', async () => {

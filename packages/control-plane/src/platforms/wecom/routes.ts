@@ -1,4 +1,4 @@
-// A WeCom smart bot's Secret replacement, and its conversation archive's two fields and status (wecom-conversation-archive.md §3).
+// A WeCom smart bot's scan-to-create connect (wecom-integration.md), Secret replacement, and archive (wecom-conversation-archive.md §3).
 import type { FastifyBaseLogger, FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import { z } from 'zod'
 import { ArchiveCheckFailure, ArchiveServerStatus, WECOM_PLATFORM } from '@agentconnect.md/protocol'
@@ -6,14 +6,18 @@ import type { HttpDeps } from '../../http/deps.js'
 import type { ZodTypeProvider } from '../../http/plugins/zod.js'
 import { Tag } from '../../http/plugins/openapi.js'
 import { BotDto, ErrorDto, IdParam } from '../../http/dto/index.js'
-import { denyNonOwner, denyViewerWrite, orgOf } from '../../http/rbac.js'
+import { ctxOf, denyNonOwner, denyViewerWrite, orgOf } from '../../http/rbac.js'
+import { canEdit, canView } from '../../authorization/policy.js'
+import { integrationPlatformAvailability, noInstallDaemonMessage } from '../../http/daemon-platform-capability.js'
+import { installNewBot } from '../../http/install-bot.js'
 import { toBotDto } from '../../http/routes/bots.js'
 import { pushBotConfig } from '../../http/bot-config-push.js'
-import { BotId } from '../../domain/ids.js'
-import type { BotRecord } from '../../persistence/ports.js'
+import { AgentId, BotId } from '../../domain/ids.js'
+import type { AgentRecord, BotRecord } from '../../persistence/ports.js'
 import { ARCHIVE_STATUS_KEY } from '../../orchestrator/archiveStatus.js'
 import { archiveStatusView, normalizeArchiveServerUrl } from './archive.js'
-import { WeComCreateCredentials } from './provider.js'
+import { WeComBotName, WeComCreateCredentials, weComBotName } from './provider.js'
+import { WECOM_SCAN_CODE_TTL_MS, WeComScanError, isWeComScanCode, type WeComScanClient } from './scan.js'
 
 const ReplaceWeComSecretBody = WeComCreateCredentials.pick({ secret: true })
 
@@ -193,6 +197,216 @@ export function weComArchiveRoutes(deps: HttpDeps) {
         if (!bot) return notFound(reply)
         await applyArchive(deps, req.log, bot, null)
         return { serverUrl: null, tokenSet: false, status: null }
+      }
+    )
+  }
+}
+
+export const WeComScanStartBody = z.object({ agentId: z.string().uuid() })
+
+export const WeComScanStartDto = z.object({
+  /** The code WeCom issued; whoever reads its result first gets the bot's credentials. */
+  scode: z.string(),
+  /** The WeCom link to render as the QR code. */
+  qrUrl: z.string(),
+  expiresAt: z.string()
+})
+
+export const WeComScanClaimBody = z.object({
+  agentId: z.string().uuid(),
+  scode: z.string().refine(isWeComScanCode, 'invalid scan code'),
+  name: WeComBotName.optional()
+})
+
+export const WeComScanClaimDto = z.discriminatedUnion('status', [
+  z.object({ status: z.literal('waiting') }),
+  z.object({ status: z.literal('completed'), integrationId: z.string(), botId: z.string() })
+])
+
+/** A bot WeCom created whose install failed after its single-read result was taken; carries the BotID, never the Secret. */
+export const WeComScanInstallFailedDto = ErrorDto.extend({
+  code: z.literal('WECOM_SCAN_INSTALL_FAILED'),
+  botId: z.string()
+})
+
+const SCAN_UNAVAILABLE = {
+  error: 'Service Unavailable',
+  statusCode: 503,
+  code: 'WECOM_SCAN_UNAVAILABLE',
+  message: 'AgentConnect could not reach WeCom to create the bot. Try again in a moment.'
+}
+
+interface Refusal {
+  status: 403 | 404 | 409
+  body: { error: string; statusCode: number; message: string }
+}
+
+const refusal = (status: 403 | 404 | 409, message: string): Refusal => ({
+  status,
+  body: { error: { 403: 'Forbidden', 404: 'Not Found', 409: 'Conflict' }[status], statusCode: status, message }
+})
+
+/** Every check that can refuse a WeCom install for this caller and agent, run before WeCom is asked anything. */
+async function scanInstallable(
+  deps: HttpDeps,
+  req: FastifyRequest,
+  agentId: string
+): Promise<{ ok: true; agent: AgentRecord } | { ok: false; refusal: Refusal }> {
+  const agent = await deps.repos.agent.get(orgOf(req), AgentId(agentId))
+  if (!agent || !canView(agent, ctxOf(req))) return { ok: false, refusal: refusal(404, 'agent not found') }
+  if (!canEdit(agent, ctxOf(req))) return { ok: false, refusal: refusal(403, 'cannot edit this agent') }
+  const daemonId = await deps.placementResolver.installDaemon(agent)
+  if (!daemonId) return { ok: false, refusal: refusal(409, noInstallDaemonMessage(agent)) }
+  const availability = await integrationPlatformAvailability(deps, {
+    daemonId,
+    orgId: orgOf(req),
+    viewer: ctxOf(req),
+    platform: WECOM_PLATFORM
+  })
+  if (availability === 'not_found') return { ok: false, refusal: refusal(404, 'daemon not found') }
+  if (availability === 'unsupported')
+    return { ok: false, refusal: refusal(409, `daemon does not support ${WECOM_PLATFORM} integrations`) }
+  return { ok: true, agent }
+}
+
+function scanErrorCode(error: unknown): string {
+  return error instanceof WeComScanError ? error.code : 'unexpected'
+}
+
+export function weComScanRoutes(deps: HttpDeps, scan: WeComScanClient) {
+  // Codes this process is claiming now, so a concurrent claim of one code never reads or installs it twice.
+  const claiming = new Set<string>()
+  return async function weComScanRoutesPlugin(app: FastifyInstance): Promise<void> {
+    const r = app.withTypeProvider<ZodTypeProvider>()
+
+    r.post(
+      '/integrations/wecom/scan',
+      {
+        // A scan hands this server a bot credential, so only a signed-in member may run it.
+        config: { interactiveOnly: true },
+        schema: {
+          tags: [Tag.Integrations],
+          summary: 'Start creating a WeCom smart bot by QR scan',
+          description:
+            'Ask WeCom for a code that creates a smart bot when scanned with the WeCom app, and return the link to show as a QR code. The code is valid for about five minutes. Claim it to install the new bot on the agent.',
+          operationId: 'startWeComScan',
+          body: WeComScanStartBody,
+          response: {
+            201: WeComScanStartDto,
+            401: ErrorDto,
+            403: ErrorDto,
+            404: ErrorDto,
+            409: ErrorDto,
+            503: ErrorDto
+          }
+        }
+      },
+      async (req, reply) => {
+        if (denyViewerWrite(req, reply)) return
+        if (!req.principal) {
+          return reply.code(401).send({ error: 'Unauthorized', statusCode: 401, message: 'authentication required' })
+        }
+        const checked = await scanInstallable(deps, req, req.body.agentId)
+        if (!checked.ok) return reply.code(checked.refusal.status).send(checked.refusal.body)
+        try {
+          const code = await scan.generate()
+          const expiresAt = new Date(deps.clock.now() + WECOM_SCAN_CODE_TTL_MS).toISOString()
+          return reply.code(201).send({ scode: code.scode, qrUrl: code.qrUrl, expiresAt })
+        } catch (error) {
+          req.log.warn(
+            { provider: WECOM_PLATFORM, stage: 'scan_generate', reason: scanErrorCode(error) },
+            'wecom scan unavailable'
+          )
+          return reply.code(503).send(SCAN_UNAVAILABLE)
+        }
+      }
+    )
+
+    r.post(
+      '/integrations/wecom/scan/claim',
+      {
+        config: { interactiveOnly: true },
+        schema: {
+          tags: [Tag.Integrations],
+          summary: 'Claim a scanned WeCom smart bot',
+          description:
+            'Check once whether the code was scanned; until then the answer is `waiting`, so poll every few seconds. Once WeCom has created the bot, the Control Plane installs it on the agent in this same request under the given name and answers `completed`. WeCom gives a code’s result only once, so if the install then fails the answer is `WECOM_SCAN_INSTALL_FAILED` with the BotID, and the bot can still be connected by pasting its BotID and Secret. The Secret is never returned.',
+          operationId: 'claimWeComScan',
+          body: WeComScanClaimBody,
+          response: {
+            200: WeComScanClaimDto,
+            401: ErrorDto,
+            403: ErrorDto,
+            404: ErrorDto,
+            409: ErrorDto,
+            502: WeComScanInstallFailedDto,
+            503: ErrorDto
+          }
+        }
+      },
+      async (req, reply) => {
+        if (denyViewerWrite(req, reply)) return
+        const principal = req.principal
+        if (!principal) {
+          return reply.code(401).send({ error: 'Unauthorized', statusCode: 401, message: 'authentication required' })
+        }
+        const checked = await scanInstallable(deps, req, req.body.agentId)
+        if (!checked.ok) return reply.code(checked.refusal.status).send(checked.refusal.body)
+        const { scode } = req.body
+        if (claiming.has(scode)) return { status: 'waiting' as const }
+        claiming.add(scode)
+        let release: (() => void) | null = null
+        try {
+          release = deps.agentMutations.tryBeginMutation(checked.agent.id)
+          if (!release) return reply.code(409).send(refusal(409, 'agent move is in progress; try again').body)
+          // Re-read under the move gate, so the install lands on the agent's current placement.
+          const current = await scanInstallable(deps, req, checked.agent.id)
+          if (!current.ok) return reply.code(current.refusal.status).send(current.refusal.body)
+          let result
+          try {
+            result = await scan.queryResult(scode)
+          } catch (error) {
+            req.log.warn(
+              { provider: WECOM_PLATFORM, stage: 'scan_query', reason: scanErrorCode(error) },
+              'wecom scan unavailable'
+            )
+            return reply.code(503).send(SCAN_UNAVAILABLE)
+          }
+          if (result.status !== 'success') return { status: 'waiting' as const }
+          const name = weComBotName(result.botId, req.body.name)
+          try {
+            // WeCom just issued these credentials, so they skip the long-connection check a pasted pair gets.
+            const install = deps.platforms.get(WECOM_PLATFORM)!.buildNewBotInstall({
+              credentials: { botId: result.botId, secret: result.secret },
+              identity: { name, botName: name, externalAppId: result.botId },
+              transport: 'socket',
+              shareable: false
+            })
+            const { integration, bot } = await installNewBot(deps, req.log, {
+              ...install,
+              orgId: orgOf(req),
+              agent: current.agent,
+              platform: WECOM_PLATFORM,
+              name,
+              botName: name,
+              transport: 'socket',
+              createdByUserId: principal.userId
+            })
+            return { status: 'completed' as const, integrationId: integration.id, botId: bot.id }
+          } catch {
+            req.log.warn({ provider: WECOM_PLATFORM, stage: 'scan_install' }, 'wecom scanned bot install failed')
+            return reply.code(502).send({
+              error: 'Bad Gateway',
+              statusCode: 502,
+              code: 'WECOM_SCAN_INSTALL_FAILED' as const,
+              botId: result.botId,
+              message: `The bot was created in WeCom but could not be connected. Connect it by pasting its BotID (${result.botId}) and Secret from the WeCom admin console.`
+            })
+          }
+        } finally {
+          release?.()
+          claiming.delete(scode)
+        }
       }
     )
   }

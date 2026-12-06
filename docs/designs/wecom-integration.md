@@ -1,0 +1,78 @@
+# WeCom smart bot connect
+
+A WeCom (企业微信) smart bot (智能机器人) serves one agent over WeCom's long connection, which
+the daemon owns. This document covers how a bot is connected from the Console. Reading the
+conversation archive is in [wecom-conversation-archive.md](wecom-conversation-archive.md).
+
+## 1. Two ways to connect
+
+- **Scan (default).** The Console shows a QR code. A member scans it with the WeCom app, WeCom
+  creates a smart bot, and the Control Plane receives its BotID and Secret and installs it on the
+  agent. Nothing is copied by hand.
+- **Paste.** A member who already has a smart bot (created in the WeCom admin console, in
+  long-connection mode) pastes its BotID and Secret. The Control Plane checks them with one
+  subscribe on the long connection before it stores them.
+
+Both ways take an optional bot name and end in the same create tail
+(`buildNewBotInstall` plus `installNewBot`), so a scanned bot and a pasted one are the same rows.
+
+## 2. The name
+
+WeCom tells a bot's name to nobody: neither the long connection nor the scan result carries it.
+The name the Console shows is therefore our own label for the bot, stored as the bot's and the
+integration's name. The wizard prefills it with the agent's display name; it is trimmed and 1 to
+64 characters, and without one the bot is named `WeCom · <BotID>`.
+
+WeCom names a scanned bot after the member who created it and offers no way to set the name in
+the scan. Once the bot is connected, the wizard asks the member to rename it in the WeCom app (the
+pencil beside the bot's name) to the same name, so people in WeCom and in the Console see one
+name. That step is the member's; nothing on our side can do it.
+
+## 3. WeCom's scan service
+
+- `GET https://work.weixin.qq.com/ai/qc/generate?source=agentconnect&plat=3` answers a code
+  (`scode`) and an `auth_url` on `work.weixin.qq.com`. The QR code encodes the `auth_url`; it is
+  valid for five minutes. `source` is attribution; `plat` is the caller's OS (3 is Linux).
+- `GET https://work.weixin.qq.com/ai/qc/query_result?scode=<scode>` answers `init` until the
+  scan, then `success` with `bot_info.botid` and `bot_info.secret`.
+- **The result is readable once.** The read after a success answers `pending` with no
+  credentials.
+
+WeCom does not document this service. The paste path stays as the fallback if it changes or
+disappears.
+
+## 4. The two routes
+
+Both are interactive only and need the same rights as creating an integration on the agent.
+Nothing is stored between them: the browser holds the code, which the QR encodes anyway.
+
+- `POST /integrations/wecom/scan` checks the agent can take a WeCom bot, asks WeCom for a code
+  and returns `{ scode, qrUrl, expiresAt }`. The Control Plane accepts only a `qrUrl` on
+  `https://work.weixin.qq.com`, so the QR never sends a phone elsewhere.
+- `POST /integrations/wecom/scan/claim` with `{ scode, name? }`, polled every three seconds
+  while the pane is open. It first runs every check that could refuse the install (the agent
+  exists and the caller may edit it, its daemon takes WeCom, the name is valid, no move holds the
+  agent), and only then reads the result once. Not yet scanned answers `waiting`. On success it
+  installs the bot in the same request and answers `completed` with the integration and bot ids.
+
+Because the result is single-read, a failure after the read would lose the Secret:
+
+- Credentials WeCom has just issued are not re-checked on the long connection, so a transient
+  failure of that check cannot drop them.
+- If the install still fails, the answer is `WECOM_SCAN_INSTALL_FAILED` with the BotID (never the
+  Secret) and a message that the bot exists in WeCom and can be connected by pasting its BotID
+  and Secret from the WeCom admin console. The Console then opens the paste pane with the BotID
+  filled in.
+- A second claim of a code this process is already claiming answers `waiting` without reading,
+  and the one-bot-per-BotID fence stops a second install of the same bot.
+
+## 5. Security
+
+- Whoever reads a code's result first gets the bot's credentials, so the code is as sensitive as
+  the QR on screen. It is never logged, and neither is the URL that carries it.
+- The Control Plane reads the result once and never returns the Secret; it reaches only the
+  stored credential and the serving daemon, as a pasted Secret does.
+- The routes are interactive only: API keys, OAuth tokens and agents' delegated calls cannot
+  start or claim a scan.
+- Calls to WeCom have timeouts and a bounded response size, and failures are a closed set of
+  codes; WeCom's own text is not passed on.

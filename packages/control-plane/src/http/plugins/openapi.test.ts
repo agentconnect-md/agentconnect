@@ -19,12 +19,13 @@ import { weChatLoginRoutes } from '../../platforms/wechat/routes.js'
 import type { WeChatLoginService } from '../../platforms/wechat/login.js'
 import { createFeishuCpProvider } from '../../platforms/feishu/provider.js'
 import { createWeComCpProvider } from '../../platforms/wecom/provider.js'
+import { createWeComScanClient } from '../../platforms/wecom/scan.js'
 import { createGoogleChatCpProvider } from '../../platforms/googlechat/provider.js'
 import { googleChatRecoveryRoutes } from '../../platforms/googlechat/recovery-routes.js'
 import { createMsTeamsCpProvider } from '../../platforms/msteams/provider.js'
 import { msTeamsRecoveryRoutes } from '../../platforms/msteams/recovery-routes.js'
 import type { MsTeamsConnectSeams } from '../../platforms/msteams/connect-routes.js'
-import { weComArchiveRoutes, weComCredentialRoutes } from '../../platforms/wecom/routes.js'
+import { weComArchiveRoutes, weComCredentialRoutes, weComScanRoutes } from '../../platforms/wecom/routes.js'
 import { createEmailCpProvider } from '../../platforms/email/provider.js'
 import { emailAddressRoutes } from '../../platforms/email/routes.js'
 import { createMattermostCpProvider } from '../../platforms/mattermost/provider.js'
@@ -60,7 +61,11 @@ function stubDeps(): HttpDeps {
       createMsTeamsCpProvider({ installRoutes: [msTeamsRecoveryRoutes({} as HttpDeps, {} as MsTeamsConnectSeams)] }),
       createWeChatCpProvider({ routes: [weChatLoginRoutes({} as HttpDeps, {} as WeChatLoginService)] }),
       createWeComCpProvider({
-        installRoutes: [weComCredentialRoutes({} as HttpDeps), weComArchiveRoutes({} as HttpDeps)]
+        installRoutes: [
+          weComCredentialRoutes({} as HttpDeps),
+          weComArchiveRoutes({} as HttpDeps),
+          weComScanRoutes({} as HttpDeps, createWeComScanClient())
+        ]
       }),
       createEmailCpProvider({ installRoutes: [emailAddressRoutes({ addresses: { taken: async () => false } })] }),
       createMattermostCpProvider({ installRoutes: [mattermostCredentialRoutes({} as HttpDeps)] })
@@ -378,6 +383,8 @@ describe('openapi plane', () => {
           'GET /api/v1/orgs/:orgId/integrations/wechat/login/:id',
           'POST /api/v1/orgs/:orgId/integrations/wechat/login',
           'PUT /api/v1/orgs/:orgId/bots/:id/wecom/credentials',
+          'POST /api/v1/orgs/:orgId/integrations/wecom/scan',
+          'POST /api/v1/orgs/:orgId/integrations/wecom/scan/claim',
           'PUT /api/v1/orgs/:orgId/bots/:id/wecom/archive',
           'DELETE /api/v1/orgs/:orgId/bots/:id/wecom/archive',
           'PUT /api/v1/orgs/:orgId/bots/:id/mattermost/credentials',

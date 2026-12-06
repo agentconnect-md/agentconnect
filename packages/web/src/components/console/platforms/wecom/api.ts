@@ -1,5 +1,10 @@
 import type { ArchiveCheckFailure } from '@agentconnect.md/protocol'
-import { apiDelete, apiGet, apiPut, orgBase } from '@/lib/api'
+import { apiDelete, apiGet, apiPut, claimWeComScan, orgBase, startWeComScan } from '@/lib/api'
+
+export type { WeComScanClaimDto, WeComScanStartDto } from '@/lib/api'
+
+/** Creating a smart bot by a WeCom QR scan; the Secret stays on the Control Plane. */
+export const weComScanApi = { start: startWeComScan, claim: claimWeComScan }
 
 /** Replaces the smart bot's Secret; the Control Plane stores it untested, since a check would evict the running connection. */
 export async function replaceWeComBotSecret(botId: string, secret: string): Promise<void> {
