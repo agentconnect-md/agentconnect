@@ -73,12 +73,23 @@ function requestText(ask: Pick<ApprovalCardAsk, 'params' | 'subsession' | 'conte
   return clampTo(parts.filter(Boolean).join('\n'), TEXT_CAP)
 }
 
-/** The live card: the request, then one button per option whose key is its position; null when the options do not fit. */
+/** Button labels: an empty name reads as its position, and names alike once clipped are told apart by a number, since keys are positions. */
+export function weComApprovalLabels(names: readonly string[]): string[] {
+  const clipped = names.map((name, i) => clampTo(name, OPTION_CAP) || `Option ${i + 1}`)
+  if (new Set(clipped).size === clipped.length) return clipped
+  return names.map((name, i) => clampTo(`${i + 1}. ${name.trim() || `Option ${i + 1}`}`, OPTION_CAP))
+}
+
+/** The card a stale tap replaces, once nothing on this daemon knows its request. */
+export function weComApprovalStaleCard(taskId: string): Record<string, unknown> {
+  return { card_type: 'text_notice', main_title: { title: '⏳ No longer pending' }, task_id: taskId }
+}
+
+/** The live card: the request, then one button per option whose key is its position; null only past the button cap core already gates on. */
 export function weComApprovalCard(ask: ApprovalCardAsk): WeComApprovalDraft | null {
   const options = ask.params.options
   if (!options.length || options.length > MAX_BUTTONS || !/^[\w-]{1,64}$/.test(ask.requestId)) return null
-  const labels = options.map((o) => clampTo(o.name, OPTION_CAP))
-  if (labels.some((label) => !label) || new Set(labels).size !== labels.length) return null
+  const labels = weComApprovalLabels(options.map((o) => o.name))
   const taskId = weComApprovalTaskId(ask.requestId)
   return {
     kind: 'card',

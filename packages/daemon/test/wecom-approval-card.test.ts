@@ -8,7 +8,7 @@ import { TerminalOutputFolder } from '../src/session/terminal-output-folder.js'
 import { LocalStore } from '../src/store/local-store.js'
 import { SqliteAsyncDatabase } from '../src/store/sqlite-async-database.js'
 import { WECOM_CARD_UPDATE_WINDOW_MS, WeComConnection } from '../src/platforms/wecom/connection.js'
-import { weComApprovalCard } from '../src/platforms/wecom/approval-card.js'
+import { weComApprovalCard, weComApprovalLabels } from '../src/platforms/wecom/approval-card.js'
 import { weComCardTap } from '../src/platforms/wecom/elicit-card.js'
 import { fakeSlackAppFactory } from './fakes/slack-app.js'
 import { FakeWeComServer, quietLog, type SentFrame } from './fakes/wecom-server.js'
@@ -155,13 +155,12 @@ describe('the WeCom approval card', () => {
     expect(weComCardTap(body('acq-b-req-1', 'o2'))).toMatchObject({ kind: 'question', requestId: 'req-1' })
   })
 
-  it('offers up to six options as buttons, and leaves a longer list or clashing labels to the Console', () => {
+  it('offers up to six options as buttons, numbering names alike once clipped and naming an empty one by position', () => {
     const ask = (params: RequestPermissionRequest) => weComApprovalCard({ requestId: 'req-1', params })
     expect(ask(permission(6))).not.toBeNull()
     expect(ask(permission(7))).toBeNull()
-    const clash = permission(2)
-    ;(clash.options[1] as { name: string }).name = 'Always allow'
-    expect(ask(clash)).toBeNull()
+    expect(weComApprovalLabels(['Allow', ''])).toEqual(['Allow', 'Option 2'])
+    expect(weComApprovalLabels(['Always allow', 'Always allow'])).toEqual(['1. Always allow', '2. Always allow'])
   })
 
   it('sends the card for a pending approval', async () => {
@@ -211,21 +210,48 @@ describe('the WeCom approval card', () => {
     expect(w.markdown()).toEqual([])
   })
 
-  it('changes nothing for a tapper core refuses, and tells them in the conversation', async () => {
+  it('asks with a card, and takes an answer, when option names clash once clipped', async () => {
+    const w = await world()
+    const clash = permission(2)
+    ;(clash.options[0] as { name: string }).name = 'Allow this command for the session'
+    ;(clash.options[1] as { name: string }).name = 'Allow this command for the project'
+    const decided = w.permissions.onAcpPermission(AGENT, 's1', clash)
+    await vi.waitFor(() => expect(w.cards()).toHaveLength(1))
+    const card = w.cards()[0]!.body!.template_card as { button_list: { text: string; key: string }[] }
+    expect(card.button_list.map((b) => b.key)).toEqual(['o0', 'o1'])
+    expect(new Set(card.button_list.map((b) => b.text)).size).toBe(2)
+    w.server.last.cardTap('tap-req-1', { taskId: `aca-${w.onlyRequest()}`, key: 'o1', chatid: CHAT })
+    await expect(decided).resolves.toEqual({ outcome: { outcome: 'selected', optionId: 'allow' } })
+  })
+
+  it('changes nothing for a tapper core refuses, and says so in the card’s conversation once per card', async () => {
     const w = await world()
     void w.permissions.onAcpPermission(AGENT, 's1', permission())
     await vi.waitFor(() => expect(w.cards()).toHaveLength(1))
     w.agent.chatActions = 'talk'
-    w.server.last.cardTap('tap-req-1', {
-      taskId: `aca-${w.onlyRequest()}`,
-      key: 'o1',
-      chatid: CHAT,
-      userid: 'user-bob'
-    })
+    const taskId = `aca-${w.onlyRequest()}`
+    w.server.last.cardTap('tap-req-1', { taskId, key: 'o1', chatid: CHAT, userid: 'user-bob' })
     await vi.waitFor(() => expect(w.markdown()).toHaveLength(1))
     expect(w.markdown()[0]).toContain('Only an Agent editor can answer this request')
+    expect(w.server.last.frames('aibot_send_msg').at(-1)!.body).toMatchObject({ chatid: CHAT, chat_type: 2 })
+    w.server.last.cardTap('tap-req-2', { taskId, key: 'o1', chatid: CHAT, userid: 'user-carol' })
+    await vi.waitFor(() => expect(w.picks).toHaveLength(2))
+    await flush()
+    expect(w.markdown()).toHaveLength(1)
     expect(w.permissions.pendingApprovals.size).toBe(1)
     expect(w.updates()).toEqual([])
+  })
+
+  it('closes a card nothing here knows as no longer pending, under the tap', async () => {
+    const w = await world()
+    w.server.last.cardTap('tap-req-stale', { taskId: 'aca-req-from-before', key: 'o0', chatid: CHAT })
+    await vi.waitFor(() => expect(w.updates()).toHaveLength(1))
+    expect(w.updates()[0]!.headers.req_id).toBe('tap-req-stale')
+    expect(w.updates()[0]!.body!.template_card).toEqual({
+      card_type: 'text_notice',
+      main_title: { title: '⏳ No longer pending' },
+      task_id: 'aca-req-from-before'
+    })
   })
 
   it('leaves a card settled in the Console as it is, then closes it at its next tap without asking core', async () => {

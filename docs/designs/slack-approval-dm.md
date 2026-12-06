@@ -354,8 +354,10 @@ a question card's; a tap reaches core by option position with the tapper's
 userid as the actor, and the decision replaces the card under that tap. A card
 settled any other way (in the console, by expiry, by a cancelled turn) stays as
 it is until someone taps it, and that tap replaces it with the settled card
-without asking core. WeCom has nowhere to tell one member something privately,
-so a refused tap is answered in the card's conversation. A longer option list,
+without asking core. A tap on an approval card nothing on the daemon knows (its
+record went with a restarted connection) replaces it with "No longer pending".
+WeCom has nowhere to tell one member something privately, so a refused tap is
+answered in the card's conversation, at most once per card. A longer option list,
 and the editor path's notice, stay as on DingTalk: the notice is posted once and
 never rewritten.
 
