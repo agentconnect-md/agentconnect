@@ -222,7 +222,9 @@ describe('WeComWizardBody', () => {
     expect(state.invalidate).toHaveBeenCalled()
     await act(async () => vi.advanceTimersByTime(9000))
     expect(mocks.claim).toHaveBeenCalledTimes(2)
-    await act(async () => button('Done').click())
+    expect(footer).toMatchObject({ label: 'Done', enabled: true, done: true })
+    expect(footer?.hidden).toBeFalsy()
+    await act(async () => footer?.onSubmit())
     expect(state.close).toHaveBeenCalled()
   })
 
@@ -236,12 +238,40 @@ describe('WeComWizardBody', () => {
     await render()
     await act(async () => vi.advanceTimersByTime(5000))
     expect(host.textContent).toContain('Code expired')
+    // Claims continue through the grace period past the shown expiry, then stop.
+    for (let i = 0; i < 14; i++) await act(async () => vi.advanceTimersByTime(3000))
     const claims = mocks.claim.mock.calls.length
+    expect(claims).toBeGreaterThan(5)
     await act(async () => vi.advanceTimersByTime(9000))
     expect(mocks.claim).toHaveBeenCalledTimes(claims)
     await act(async () => button('New code').click())
     expect(mocks.start).toHaveBeenCalledTimes(2)
     expect(host.textContent).not.toContain('Code expired')
+    expect(host.querySelector('[role="img"]')).not.toBeNull()
+  })
+
+  it('completes a scan confirmed during the grace period after the shown expiry', async () => {
+    vi.useFakeTimers()
+    mocks.start.mockResolvedValueOnce({
+      scode: 'scodeExample0001',
+      qrUrl: QR_URL,
+      expiresAt: new Date(Date.now() + 4000).toISOString()
+    })
+    await render()
+    await act(async () => vi.advanceTimersByTime(7000))
+    expect(host.textContent).toContain('Code expired')
+    mocks.claim.mockResolvedValue({ status: 'completed', integrationId: 'int-1', botId: 'bot-1' })
+    await act(async () => vi.advanceTimersByTime(3000))
+    expect(host.querySelector('[role="status"]')?.textContent).toContain('is connected')
+  })
+
+  it('opens the paste pane with a note when a scan cannot start, and scanning again retries', async () => {
+    mocks.start.mockRejectedValueOnce(new ApiError('unreachable', 503, 'WECOM_SCAN_UNAVAILABLE'))
+    await render()
+    expect(host.textContent).toContain('Scanning isn’t available right now')
+    expect(field('BotID')).toBeTruthy()
+    await act(async () => button('Create a bot by scanning instead').click())
+    expect(mocks.start).toHaveBeenCalledTimes(2)
     expect(host.querySelector('[role="img"]')).not.toBeNull()
   })
 

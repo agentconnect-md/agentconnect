@@ -122,6 +122,8 @@ export interface WizardFooterState {
    *  their own: the Slack built-in "Add to Slack" pane and the Feishu deeplink
    *  flow (`!hideIdentitySection && !isFeishuDeeplink`, :3765-3770). */
   hidden?: boolean
+  /** The flow already finished: the primary closes as done and the host shows no Cancel. */
+  done?: boolean
 }
 
 /**

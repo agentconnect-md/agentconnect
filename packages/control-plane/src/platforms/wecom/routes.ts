@@ -12,7 +12,8 @@ import { integrationPlatformAvailability, noInstallDaemonMessage } from '../../h
 import { installNewBot } from '../../http/install-bot.js'
 import { toBotDto } from '../../http/routes/bots.js'
 import { pushBotConfig } from '../../http/bot-config-push.js'
-import { AgentId, BotId } from '../../domain/ids.js'
+import { randomUUID } from 'node:crypto'
+import { AgentId, BotId, IntegrationId } from '../../domain/ids.js'
 import type { AgentRecord, BotRecord } from '../../persistence/ports.js'
 import { ARCHIVE_STATUS_KEY } from '../../orchestrator/archiveStatus.js'
 import { archiveStatusView, normalizeArchiveServerUrl } from './archive.js'
@@ -269,6 +270,55 @@ async function scanInstallable(
   return { ok: true, agent }
 }
 
+/** Install attempts within one claim; reserved ids make each retry resume the rows an earlier one wrote. */
+export const WECOM_SCAN_INSTALL_ATTEMPTS = 3
+
+/** Installs a scanned bot: done once the integration row exists; on a final failure no bot row is left, so pasting works. */
+async function installScanned(
+  deps: HttpDeps,
+  req: FastifyRequest,
+  input: { agent: AgentRecord; botId: string; secret: string; name: string; createdByUserId: string }
+): Promise<{ integrationId: string; botId: string } | null> {
+  const orgId = orgOf(req)
+  const reservedIds = { botId: BotId(randomUUID()), integrationId: IntegrationId(randomUUID()) }
+  // WeCom just issued these credentials, so they skip the long-connection check a pasted pair gets.
+  const install = deps.platforms.get(WECOM_PLATFORM)!.buildNewBotInstall({
+    credentials: { botId: input.botId, secret: input.secret },
+    identity: { name: input.name, botName: input.name, externalAppId: input.botId },
+    transport: 'socket',
+    shareable: false
+  })
+  const connected = async () =>
+    (await deps.repos.integration.get(orgId, reservedIds.integrationId).catch(() => null)) !== null
+  for (let attempt = 1; attempt <= WECOM_SCAN_INSTALL_ATTEMPTS; attempt++) {
+    try {
+      await installNewBot(deps, req.log, {
+        ...install,
+        orgId,
+        reservedIds,
+        agent: input.agent,
+        platform: WECOM_PLATFORM,
+        name: input.name,
+        botName: input.name,
+        transport: 'socket',
+        createdByUserId: input.createdByUserId
+      })
+      return { integrationId: reservedIds.integrationId, botId: reservedIds.botId }
+    } catch {
+      req.log.warn({ provider: WECOM_PLATFORM, stage: 'scan_install', attempt }, 'wecom scanned bot install failed')
+      // The integration row is the install; a later step (the daemon push) is reconciled like any install's.
+      if (await connected()) return { integrationId: reservedIds.integrationId, botId: reservedIds.botId }
+    }
+  }
+  try {
+    await deps.repos.botSecret.delete(orgId, reservedIds.botId).catch(() => undefined)
+    if (await deps.repos.bot.get(orgId, reservedIds.botId)) await deps.repos.bot.delete(orgId, reservedIds.botId)
+  } catch {
+    req.log.warn({ provider: WECOM_PLATFORM, stage: 'scan_cleanup' }, 'wecom scanned bot cleanup failed')
+  }
+  return null
+}
+
 function scanErrorCode(error: unknown): string {
   return error instanceof WeComScanError ? error.code : 'unexpected'
 }
@@ -374,35 +424,21 @@ export function weComScanRoutes(deps: HttpDeps, scan: WeComScanClient) {
           }
           if (result.status !== 'success') return { status: 'waiting' as const }
           const name = weComBotName(result.botId, req.body.name)
-          try {
-            // WeCom just issued these credentials, so they skip the long-connection check a pasted pair gets.
-            const install = deps.platforms.get(WECOM_PLATFORM)!.buildNewBotInstall({
-              credentials: { botId: result.botId, secret: result.secret },
-              identity: { name, botName: name, externalAppId: result.botId },
-              transport: 'socket',
-              shareable: false
-            })
-            const { integration, bot } = await installNewBot(deps, req.log, {
-              ...install,
-              orgId: orgOf(req),
-              agent: current.agent,
-              platform: WECOM_PLATFORM,
-              name,
-              botName: name,
-              transport: 'socket',
-              createdByUserId: principal.userId
-            })
-            return { status: 'completed' as const, integrationId: integration.id, botId: bot.id }
-          } catch {
-            req.log.warn({ provider: WECOM_PLATFORM, stage: 'scan_install' }, 'wecom scanned bot install failed')
-            return reply.code(502).send({
-              error: 'Bad Gateway',
-              statusCode: 502,
-              code: 'WECOM_SCAN_INSTALL_FAILED' as const,
-              botId: result.botId,
-              message: `The bot was created in WeCom but could not be connected. Connect it by pasting its BotID (${result.botId}) and Secret from the WeCom admin console.`
-            })
-          }
+          const installed = await installScanned(deps, req, {
+            agent: current.agent,
+            botId: result.botId,
+            secret: result.secret,
+            name,
+            createdByUserId: principal.userId
+          })
+          if (installed) return { status: 'completed' as const, ...installed }
+          return reply.code(502).send({
+            error: 'Bad Gateway',
+            statusCode: 502,
+            code: 'WECOM_SCAN_INSTALL_FAILED' as const,
+            botId: result.botId,
+            message: `The bot was created in WeCom but could not be connected. Connect it by pasting its BotID (${result.botId}) and Secret from the WeCom admin console.`
+          })
         } finally {
           release?.()
           claiming.delete(scode)

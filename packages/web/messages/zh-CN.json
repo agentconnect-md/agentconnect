@@ -8052,7 +8052,8 @@
         "completed": {
           "title": "“{name}”已连接。",
           "rename": "企业微信会以创建者的名字命名新的智能机器人。请在企业微信 App 中打开该机器人，点击名称旁的铅笔图标，将其改名为“{name}”。"
-        }
+        },
+        "unavailable": "暂时无法扫码创建，请改为粘贴智能机器人的 BotID 和 Secret。"
       }
     },
     "mattermost": {

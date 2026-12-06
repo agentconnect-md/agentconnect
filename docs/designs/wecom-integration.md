@@ -23,6 +23,11 @@ The name the Console shows is therefore our own label for the bot, stored as the
 integration's name. The wizard prefills it with the agent's display name; it is trimmed and 1 to
 64 characters, and without one the bot is named `WeCom · <BotID>`.
 
+The create body carries the name as `wecom.name`, which names the bot row and, unless the body's
+top-level `name` is also given, the integration row. A top-level `name` keeps its general meaning
+of naming the integration alone. The wizard sends only `wecom.name`, so both rows get one name;
+the claim takes the same `name` for both.
+
 WeCom names a scanned bot after the member who created it and offers no way to set the name in
 the scan. Once the bot is connected, the wizard asks the member to rename it in the WeCom app (the
 pencil beside the bot's name) to the same name, so people in WeCom and in the Console see one
@@ -32,14 +37,18 @@ name. That step is the member's; nothing on our side can do it.
 
 - `GET https://work.weixin.qq.com/ai/qc/generate?source=agentconnect&plat=3` answers a code
   (`scode`) and an `auth_url` on `work.weixin.qq.com`. The QR code encodes the `auth_url`; it is
-  valid for five minutes. `source` is attribution; `plat` is the caller's OS (3 is Linux).
+  valid for five minutes. `source` is free-form attribution that WeCom records for the code;
+  `plat` is the caller's operating system (1 macOS, 2 Windows, 3 Linux), and the Control Plane
+  sends 3.
 - `GET https://work.weixin.qq.com/ai/qc/query_result?scode=<scode>` answers `init` until the
   scan, then `success` with `bot_info.botid` and `bot_info.secret`.
 - **The result is readable once.** The read after a success answers `pending` with no
   credentials.
 
-WeCom does not document this service. The paste path stays as the fallback if it changes or
-disappears.
+WeCom does not document this service; these facts were observed by calling it. The paste path
+stays as the fallback: scan is the default pane, but when starting a scan fails (no egress to
+`work.weixin.qq.com`, or the service changed) the wizard opens the paste pane with one line
+saying scanning is unavailable, so it never opens on a dead end.
 
 ## 4. The two routes
 
@@ -54,17 +63,35 @@ Nothing is stored between them: the browser holds the code, which the QR encodes
   exists and the caller may edit it, its daemon takes WeCom, the name is valid, no move holds the
   agent), and only then reads the result once. Not yet scanned answers `waiting`. On success it
   installs the bot in the same request and answers `completed` with the integration and bot ids.
+  The agent's move gate is held from before the read until the install ends, so the read has a
+  shorter bound (5 s) than other calls to WeCom; a move of that agent is refused meanwhile.
+- The Console keeps claiming for 30 seconds past the expiry it shows, so a scan confirmed at the
+  last moment is still installed.
 
 Because the result is single-read, a failure after the read would lose the Secret:
 
 - Credentials WeCom has just issued are not re-checked on the long connection, so a transient
   failure of that check cannot drop them.
-- If the install still fails, the answer is `WECOM_SCAN_INSTALL_FAILED` with the BotID (never the
-  Secret) and a message that the bot exists in WeCom and can be connected by pasting its BotID
-  and Secret from the WeCom admin console. The Console then opens the paste pane with the BotID
-  filled in.
+- The install writes the bot row, the Secret and the integration row, then pushes to the daemon,
+  as separate steps. The claim reserves the bot and integration ids before the first attempt and
+  retries the install up to three times within the request; each retry resumes the rows an
+  earlier attempt wrote.
+- The integration row is the install: once it exists the answer is `completed`, whatever failed
+  after it, and the daemon gets the bot through the usual reconciliation.
+- If no attempt writes the integration row, the claim removes the bot row and Secret it wrote and
+  answers `WECOM_SCAN_INSTALL_FAILED` with the BotID (never the Secret) and a message that the
+  bot exists in WeCom and can be connected by pasting its BotID and Secret from the WeCom admin
+  console. With no bot row left, that paste is not refused as already installed. The Console
+  opens the paste pane with the BotID filled in.
 - A second claim of a code this process is already claiming answers `waiting` without reading,
   and the one-bot-per-BotID fence stops a second install of the same bot.
+
+Some results are still read by nobody, and the member recovers each by pasting the bot's BotID
+and Secret from the WeCom admin console:
+
+- the pane was closed, or switched to paste, before the scan was confirmed, or the scan was
+  confirmed after the grace period: WeCom created the bot but nothing claimed it;
+- the Control Plane restarted between the read and the first write: the Secret was in memory only.
 
 ## 5. Security
 

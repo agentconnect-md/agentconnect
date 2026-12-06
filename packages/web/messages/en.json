@@ -8052,7 +8052,8 @@
         "completed": {
           "title": "“{name}” is connected.",
           "rename": "WeCom names a new bot after the person who created it. In the WeCom app, open the bot, tap the pencil beside its name, and rename it to “{name}”."
-        }
+        },
+        "unavailable": "Scanning isn’t available right now, so paste the BotID and Secret of a smart bot instead."
       }
     },
     "mattermost": {

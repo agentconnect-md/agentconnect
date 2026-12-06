@@ -3,6 +3,8 @@
 /** WeCom's scan service origin; the only host a returned QR URL may name. */
 export const WECOM_SCAN_ORIGIN = 'https://work.weixin.qq.com'
 export const WECOM_SCAN_TIMEOUT_MS = 10_000
+/** The single read runs under the agent's move gate, so it gets a shorter bound. */
+export const WECOM_SCAN_QUERY_TIMEOUT_MS = 5_000
 /** How long WeCom honours an unscanned code. */
 export const WECOM_SCAN_CODE_TTL_MS = 5 * 60_000
 // Attribution WeCom records for the code, and the caller OS it asks for (3 = Linux).
@@ -37,6 +39,7 @@ export interface WeComScanClientOptions {
   fetch?: typeof fetch
   origin?: string
   timeoutMs?: number
+  queryTimeoutMs?: number
 }
 
 const SCODE = /^[A-Za-z0-9_-]{1,64}$/
@@ -60,10 +63,11 @@ export function createWeComScanClient(options: WeComScanClientOptions = {}): WeC
   const doFetch = options.fetch ?? fetch
   const origin = options.origin ?? WECOM_SCAN_ORIGIN
   const timeoutMs = options.timeoutMs ?? WECOM_SCAN_TIMEOUT_MS
+  const queryTimeoutMs = options.queryTimeoutMs ?? WECOM_SCAN_QUERY_TIMEOUT_MS
 
-  async function getData(path: string): Promise<Record<string, unknown>> {
+  async function getData(path: string, limitMs: number): Promise<Record<string, unknown>> {
     const ctrl = new AbortController()
-    const timer = setTimeout(() => ctrl.abort(), timeoutMs)
+    const timer = setTimeout(() => ctrl.abort(), limitMs)
     try {
       let res: Response
       try {
@@ -89,7 +93,7 @@ export function createWeComScanClient(options: WeComScanClientOptions = {}): WeC
 
   return {
     async generate() {
-      const data = await getData(`/ai/qc/generate?source=${SOURCE}&plat=${PLAT}`)
+      const data = await getData(`/ai/qc/generate?source=${SOURCE}&plat=${PLAT}`, timeoutMs)
       const { scode, auth_url: authUrl } = data
       if (typeof scode !== 'string' || !isWeComScanCode(scode)) throw new WeComScanError('invalid_response')
       if (typeof authUrl !== 'string' || !isWeComScanUrl(authUrl)) throw new WeComScanError('invalid_response')
@@ -97,7 +101,7 @@ export function createWeComScanClient(options: WeComScanClientOptions = {}): WeC
     },
     async queryResult(scode) {
       if (!isWeComScanCode(scode)) throw new WeComScanError('invalid_response')
-      const data = await getData(`/ai/qc/query_result?scode=${encodeURIComponent(scode)}`)
+      const data = await getData(`/ai/qc/query_result?scode=${encodeURIComponent(scode)}`, queryTimeoutMs)
       if (data.status !== 'success') return { status: 'waiting' }
       const info = data.bot_info as { botid?: unknown; secret?: unknown } | undefined
       const botId = typeof info?.botid === 'string' ? info.botid.trim() : ''

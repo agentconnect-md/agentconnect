@@ -23,14 +23,16 @@ import type { WizardFooterState, WizardHost, WizardIdentityChromeState } from '.
 // picked platform changes, which is the only moment a Body goes away.
 
 /** What the footer bar actually renders; the callbacks stay in the host's ref. */
-export type FooterView = { label: string; enabled: boolean; hidden: boolean }
+export type FooterView = { label: string; enabled: boolean; hidden: boolean; done: boolean }
 /** What the identity chassis actually renders. */
 export type IdentityChromeView = { hidden: boolean; actionLabel: string | null }
 
 export function footerView(state: WizardFooterState | null): FooterView | null {
   // `hidden` is optional on the wire and false by default — normalise here so
   // the comparison never sees `undefined` vs `false` as a change.
-  return state ? { label: state.label, enabled: state.enabled, hidden: state.hidden === true } : null
+  return state
+    ? { label: state.label, enabled: state.enabled, hidden: state.hidden === true, done: state.done === true }
+    : null
 }
 
 export function identityChromeView(state: WizardIdentityChromeState | null): IdentityChromeView | null {
@@ -39,7 +41,7 @@ export function identityChromeView(state: WizardIdentityChromeState | null): Ide
 
 export function sameFooterView(a: FooterView | null, b: FooterView | null): boolean {
   if (a === null || b === null) return a === b
-  return a.label === b.label && a.enabled === b.enabled && a.hidden === b.hidden
+  return a.label === b.label && a.enabled === b.enabled && a.hidden === b.hidden && a.done === b.done
 }
 
 export function sameIdentityChromeView(a: IdentityChromeView | null, b: IdentityChromeView | null): boolean {

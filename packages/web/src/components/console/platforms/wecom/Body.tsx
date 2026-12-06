@@ -1,6 +1,6 @@
 // No 'use client' here: rendered only inside ModalProvider's tree (the client boundary).
 
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useTranslations } from 'next-intl'
 import { PlatformMark } from '@/components/marks'
 import { ApiError } from '@/lib/api'
@@ -43,6 +43,7 @@ export function WeComWizardBody({ agent, host }: { agent: Agent; host: WizardHos
   const [botId, setBotId] = useState('')
   const [secret, setSecret] = useState('')
   const [saving, setSaving] = useState(false)
+  const [scanUnavailable, setScanUnavailable] = useState(false)
   const busy = useRef(false)
   const nameTrim = name.trim()
   // A scanned bot always gets a name, so the rename hint has one to show.
@@ -59,6 +60,19 @@ export function WeComWizardBody({ agent, host }: { agent: Agent; host: WizardHos
     name: () => nameRef.current,
     onCompleted: () => invalidate()
   })
+
+  // A scan that cannot start opens the paste pane instead of a dead end.
+  useEffect(() => {
+    if (!scan.startFailed) return
+    setScanUnavailable(true)
+    setPane('manual')
+  }, [scan.startFailed])
+
+  function showScan() {
+    setScanUnavailable(false)
+    setPane('scan')
+    if (scan.startFailed) void scan.start()
+  }
 
   async function submit() {
     if (!valid || busy.current) return
@@ -86,12 +100,14 @@ export function WeComWizardBody({ agent, host }: { agent: Agent; host: WizardHos
     setPane('manual')
   }
 
-  // The scan installs inside its own claim, so its pane has no footer primary and closes with an inline Done.
+  // The scan installs inside its own claim: no primary while it runs, then a Done with no Cancel once connected.
   usePublishedFooter(
     host,
     pane === 'manual'
       ? { label: saving ? t('checking') : t('connect'), enabled: valid && !saving, onSubmit: () => void submit() }
-      : { label: t('scan.done'), enabled: false, onSubmit: () => {}, hidden: true }
+      : scan.phase === 'completed'
+        ? { label: t('scan.done'), enabled: true, onSubmit: () => host.close(), done: true }
+        : { label: t('scan.done'), enabled: false, onSubmit: () => {}, hidden: true }
   )
   if (host.mode !== 'create') return null
 
@@ -113,6 +129,11 @@ export function WeComWizardBody({ agent, host }: { agent: Agent; host: WizardHos
   if (pane === 'manual') {
     return (
       <div>
+        {scanUnavailable && (
+          <p role="status" className="m-0 mb-3 font-sans text-[12px] font-normal leading-[1.5] text-(--text-tertiary)">
+            {t('scan.unavailable')}
+          </p>
+        )}
         {nameField}
         <TokenGuidePane
           mark={<PlatformMark platform="wecom" />}
@@ -138,7 +159,7 @@ export function WeComWizardBody({ agent, host }: { agent: Agent; host: WizardHos
             }
           ]}
         >
-          <button type="button" className="lnk mt-3 text-[12px]" onClick={() => setPane('scan')}>
+          <button type="button" className="lnk mt-3 text-[12px]" onClick={showScan}>
             {t('scan.backToScan')}
           </button>
         </TokenGuidePane>
@@ -165,7 +186,6 @@ export function WeComWizardBody({ agent, host }: { agent: Agent; host: WizardHos
         <WeComScanView
           scan={scan}
           name={scanName}
-          onDone={() => host.close()}
           onPasteInstead={() => showManual(scan.unconnectedBotId ?? undefined)}
         />
         {scan.phase !== 'completed' && (

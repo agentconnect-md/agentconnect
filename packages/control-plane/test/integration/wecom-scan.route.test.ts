@@ -162,22 +162,65 @@ describe('POST /integrations/wecom/scan/claim', () => {
     expect(scan.queries).toBe(0)
   })
 
-  it('answers the distinct error with the BotID when the install fails after the read', async () => {
+  it('leaves no bot row when the install keeps failing after the bot row is written, so pasting works', async () => {
     const agentId = await placedAgent()
     const { app, scan } = harness()
-    // A bot already holding this BotID makes the insert fail after WeCom's result was taken.
-    const manual = await app.app.inject({
-      method: 'POST',
-      url: `${ORG}/integrations`,
-      payload: { platform: 'wecom', agentId, wecom: { botId: BOT_ID, secret: 'secret-placeholder-manual' } }
-    })
-    expect(manual.statusCode).toBe(201)
+    const secrets = app.deps.repos.botSecret
+    const put = secrets.put.bind(secrets)
+    let fails = 0
+    secrets.put = async () => {
+      fails++
+      throw new Error('secret store down')
+    }
     scan.scanned = true
     const res = await claim(app, agentId)
     expect(res.statusCode).toBe(502)
     expect(res.body).not.toContain(SECRET)
     expect(res.json()).toMatchObject({ code: 'WECOM_SCAN_INSTALL_FAILED', botId: BOT_ID })
     expect(res.json().message).toContain(BOT_ID)
+    expect(fails).toBe(3)
+    expect(await prisma.bot.count()).toBe(0)
+    expect(await prisma.integration.count()).toBe(0)
+
+    secrets.put = put
+    const pasted = await app.app.inject({
+      method: 'POST',
+      url: `${ORG}/integrations`,
+      payload: { platform: 'wecom', agentId, wecom: { botId: BOT_ID, secret: SECRET } }
+    })
+    expect(pasted.statusCode).toBe(201)
+  })
+
+  it('resumes a failed attempt with the same rows and completes', async () => {
+    const agentId = await placedAgent()
+    const { app, scan } = harness()
+    const secrets = app.deps.repos.botSecret
+    const put = secrets.put.bind(secrets)
+    let calls = 0
+    secrets.put = async (...args) => {
+      if (++calls === 1) throw new Error('transient')
+      return put(...args)
+    }
+    scan.scanned = true
+    const res = await claim(app, agentId, 'Ops bot')
+    expect(res.json()).toMatchObject({ status: 'completed' })
+    expect(await prisma.bot.count()).toBe(1)
+    expect(await prisma.integration.count()).toBe(1)
+  })
+
+  it('answers completed when a step after the integration row fails', async () => {
+    const agentId = await placedAgent()
+    const { app, scan } = harness()
+    app.deps.agentDelivery.integrationUpsert = async () => {
+      throw new Error('push failed')
+    }
+    scan.scanned = true
+    const res = await claim(app, agentId)
+    expect(res.statusCode).toBe(200)
+    const body = res.json() as { status: string; integrationId: string; botId: string }
+    expect(body.status).toBe('completed')
+    expect(await prisma.integration.findUnique({ where: { id: body.integrationId } })).toMatchObject({ agentId })
+    expect(await prisma.bot.count()).toBe(1)
   })
 
   it('installs once when two claims of one code race', async () => {

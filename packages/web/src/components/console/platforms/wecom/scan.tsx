@@ -10,6 +10,9 @@ import { weComScanApi, type WeComScanStartDto } from './api'
 // How often the open pane asks the Control Plane whether the code was scanned.
 export const WECOM_SCAN_POLL_MS = 3000
 
+// Claims continue this long past the shown expiry, so a scan confirmed at the last moment is not lost.
+export const WECOM_SCAN_GRACE_MS = 30_000
+
 export type WeComScanPhase = 'idle' | 'active' | 'expired' | 'completed' | 'failed'
 
 export interface WeComScan {
@@ -20,6 +23,8 @@ export interface WeComScan {
   // Why the scan stopped: a refusal's text, or the BotID of a bot WeCom created that could not be connected.
   error: string | null
   unconnectedBotId: string | null
+  // Starting a code failed: WeCom unreachable or its service changed.
+  startFailed: boolean
   start(): Promise<void>
 }
 
@@ -38,12 +43,14 @@ export function useWeComScan(input: {
   const [unconnectedBotId, setUnconnectedBotId] = useState<string | null>(null)
   const [now, setNow] = useState(() => Date.now())
   const [tick, setTick] = useState(0)
+  const [startFailed, setStartFailed] = useState(false)
   const busy = useRef(false)
   const latest = useRef(input)
   latest.current = input
   const remainingMs = code && !completed ? Math.max(0, Date.parse(code.expiresAt) - now) : null
   const expired = remainingMs === 0
   const stopped = completed || error !== null || unconnectedBotId !== null
+  const claimOpen = !!code && now < Date.parse(code.expiresAt) + WECOM_SCAN_GRACE_MS
 
   async function start(): Promise<void> {
     if (busy.current) return
@@ -51,11 +58,13 @@ export function useWeComScan(input: {
     setStarting(true)
     setError(null)
     setUnconnectedBotId(null)
+    setStartFailed(false)
     try {
       const next = await weComScanApi.start({ agentId })
       setNow(Date.now())
       setCode(next)
     } catch (failure) {
+      setStartFailed(true)
       setError(failure instanceof Error ? failure.message : String(failure))
     } finally {
       busy.current = false
@@ -70,15 +79,15 @@ export function useWeComScan(input: {
     if (enabled && !code && error === null) void startRef.current()
   }, [enabled, code, error])
 
-  // The countdown ticks only while an unscanned code is on screen.
+  // The clock ticks while the code may still be claimed, which runs past the shown expiry.
   useEffect(() => {
-    if (!code || stopped || expired) return
+    if (!code || stopped || !claimOpen) return
     const timer = setInterval(() => setNow(Date.now()), 1000)
     return () => clearInterval(timer)
-  }, [code, stopped, expired])
+  }, [code, stopped, claimOpen])
 
   useEffect(() => {
-    if (!enabled || !code || stopped || expired) return
+    if (!enabled || !code || stopped || !claimOpen) return
     let cancelled = false
     const timer = setTimeout(() => {
       weComScanApi.claim({ agentId, scode: code.scode, name: latest.current.name() }).then(
@@ -104,7 +113,7 @@ export function useWeComScan(input: {
       cancelled = true
       clearTimeout(timer)
     }
-  }, [enabled, code, stopped, expired, tick, agentId])
+  }, [enabled, code, stopped, claimOpen, tick, agentId])
 
   const phase: WeComScanPhase = completed
     ? 'completed'
@@ -115,19 +124,17 @@ export function useWeComScan(input: {
         : code
           ? 'active'
           : 'idle'
-  return { phase, code, starting, remainingMs, error, unconnectedBotId, start }
+  return { phase, code, starting, remainingMs, error, unconnectedBotId, startFailed, start }
 }
 
 /** The scan's live state: the QR code, its expiry with a refresh, the rename hint once connected, or the failure. */
 export function WeComScanView({
   scan,
   name,
-  onDone,
   onPasteInstead
 }: {
   scan: WeComScan
   name: string
-  onDone(): void
   onPasteInstead(): void
 }) {
   const t = useTranslations('Platforms.wecom.scan')
@@ -142,11 +149,6 @@ export function WeComScanView({
         <p className="m-0 pl-[22px] font-sans text-[12px] font-normal leading-[1.5] text-(--text-tertiary)">
           {t('completed.rename', { name })}
         </p>
-        <div className="pl-[22px] pt-1">
-          <Button size="sm" onClick={onDone}>
-            {t('done')}
-          </Button>
-        </div>
       </div>
     )
   }

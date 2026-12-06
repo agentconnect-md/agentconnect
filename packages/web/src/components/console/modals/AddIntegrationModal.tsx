@@ -1654,7 +1654,8 @@ export default function AddIntegrationModal({
                 label: footerView?.label ?? 'Connect & authorize',
                 act: () => footerRef.current?.onSubmit(),
                 enabled: footerView?.enabled === true,
-                hidden: footerView?.hidden === true
+                hidden: footerView?.hidden === true,
+                done: footerView?.done === true
               }
 
   // Rendered inside a regional platform's tile on desktop and below the grid on mobile, where tiles are icon-only.
@@ -2976,15 +2977,23 @@ export default function AddIntegrationModal({
       </div>
       <div className="modalfoot">
         <div className="flex-1" />
-        <Button variant="ghost" onClick={onClose}>
-          {t('cancel')}
-        </Button>
+        {!('done' in footer && footer.done) && (
+          <Button variant="ghost" onClick={onClose}>
+            {t('cancel')}
+          </Button>
+        )}
         {/* A fragment whose commit is an inline button of its own (Slack's
             built-in pane, the Feishu deeplink) publishes the primary away. */}
         {!identityHidden && !footer.hidden && (
           <Button onClick={footer.act} className={footer.enabled && !saving ? undefined : 'cursor-default opacity-50'}>
             <Icon
-              name={platform === 'webhook' && createdHook ? 'check' : platform === 'api' ? 'plus' : 'plug'}
+              name={
+                (platform === 'webhook' && createdHook) || ('done' in footer && footer.done)
+                  ? 'check'
+                  : platform === 'api'
+                    ? 'plus'
+                    : 'plug'
+              }
               size={15}
             />
             {saving ? (platform === 'api' ? t('api.adding') : 'Connecting…') : footer.label}
