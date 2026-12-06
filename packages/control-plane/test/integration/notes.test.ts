@@ -292,7 +292,7 @@ describe('the notes’ source conversation (notes.md §7.3)', () => {
       where: { id: daemonId },
       data: { capabilities: { ...DEFAULT_DAEMON_CAPABILITIES, features } }
     })
-    const notes = await publish(h, agent, await notesRun(agentId))
+    const notes = await publish(h, agent, await notesRun(agentId), { manifest: notesDoc() })
     const ordinary = await publish(h, agent, sessionId)
     return { h, daemonId, notes, ordinary }
   }
