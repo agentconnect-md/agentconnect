@@ -232,6 +232,17 @@ and `senderUnionId` is stable across organizations for the same developer.
 `senderNick` is display-only; the adapter never merges people by name. Profiles
 (`qyapi_get_member`) are optional enrichment.
 
+Two organizations can use the same staff ID, and a DM key is built from it, so
+the connection declares its person IDs its organization's own
+(`personIdsPerOrganization`), as WeCom's does
+([wecom-conversation-archive.md](wecom-conversation-archive.md) §5.1): a
+member's nickname and a DM's `@nickname` are kept for the bot that learned
+them, and a reader without that bot's scope shows the staff ID. A group's title
+stays under its conversation ID, which DingTalk mints. Store step v91 removes
+the nicknames older daemons saved under the bare staff ID, found through each
+session's starter and DM; one written by an older daemon during a rolling
+upgrade, or for a member who only replied in someone else's session, stays.
+
 Only DMs and ordinary groups reach the robot. A topic circle admits DingTalk's
 own assistants and webhook custom robots only, so an internal app's robot cannot
 be added to one (**measured**). A group that includes members of another

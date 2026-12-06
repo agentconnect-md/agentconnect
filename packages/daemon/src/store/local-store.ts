@@ -1441,7 +1441,7 @@ export const SOURCE_CACHE_SCHEMA = `
       );
 `
 
-export const SCHEMA_VERSION = 90
+export const SCHEMA_VERSION = 91
 
 /**
  * Ordered in-place upgrades for a store created by an EARLIER daemon.
@@ -2269,7 +2269,15 @@ const SCHEMA_MIGRATIONS: ((db: StoreTx, store: { shared: boolean; postgres: bool
   // v89 marks a run of a schedule the Control Plane owns, which it classifies by that schedule (session-visibility.md §4.6).
   async (db, store) => await addColumn(db, store.postgres, 'sessions', 'controlPlaneSchedule', 'INTEGER'),
   // v90 keeps a notes run's source on its session (notes.md §4.5); the watch's own tables come with the base schema.
-  async (db, store) => await addColumn(db, store.postgres, 'sessions', 'notesSourceJson', 'TEXT')
+  async (db, store) => await addColumn(db, store.postgres, 'sessions', 'notesSourceJson', 'TEXT'),
+  // v91 drops the shared names DingTalk saved for its people, whose staff IDs are each organization's own; they return per bot.
+  async (db, store) => {
+    if (!(await tableExists(db, store.postgres, 'sessions'))) return
+    if (!(await tableExists(db, store.postgres, 'display_names'))) return
+    await db.exec(`DELETE FROM display_names WHERE id IN (
+      SELECT triggeredBy FROM sessions WHERE platform = 'dingtalk' AND triggeredBy IS NOT NULL
+      UNION SELECT channel FROM sessions WHERE platform = 'dingtalk' AND channel LIKE 'dm:%')`)
+  }
 ]
 
 /** Pending reminders of the table that held them become follow-up rows of the session that set each, and the table goes. */

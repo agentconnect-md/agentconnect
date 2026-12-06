@@ -107,6 +107,8 @@ function fromOutside(payload: DingTalkRobotMessage): boolean {
 
 export class DingTalkConnection implements PlatformConnection, DingTalkReplyPort, DingTalkMediaPort {
   readonly botUserId: string
+  // A staff ID is its organization's own (§4.1), so two organizations can use the same one.
+  readonly personIdsPerOrganization = true
   private readonly abort = new AbortController()
   private readonly api: DingTalkApi
   private readonly stream: DingTalkStream

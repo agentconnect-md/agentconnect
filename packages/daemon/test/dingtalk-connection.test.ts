@@ -7,6 +7,8 @@ import { fakeSocketFactory } from './fakes/dingtalk-socket.js'
 import { elicitOptionToken } from '../src/slack/render.js'
 import { Daemon } from '../src/daemon.js'
 import { fakeSlackAppFactory } from './fakes/slack-app.js'
+import { ChannelNameResolver, type ChannelInfoSource } from '../src/messages/channel-name-resolver.js'
+import { openTestStore } from './store-support.js'
 
 const log = { trace: () => {}, debug: () => {}, info: () => {}, warn: () => {}, error: () => {} }
 const ORIGIN = 'https://api.example.test'
@@ -440,6 +442,51 @@ describe('DingTalk question cards', () => {
       'cb-2',
       'cb-3'
     ])
+  })
+})
+
+describe('DingTalk member names', () => {
+  it("keeps each organization's members for its own bot, so a shared staff ID never shows the other's person", async () => {
+    const store = await openTestStore()
+    try {
+      const apps = ['client-org-one', 'client-org-two'].map((clientId) => {
+        const conn = new DingTalkConnection(
+          { clientId, clientSecret: `${clientId}-secret`, edition: 'mainland', integrations: [] },
+          { log, onMessage: () => {}, fetchImpl: fakeFetch().fetchImpl, origin: ORIGIN }
+        )
+        connections.push(conn)
+        return conn
+      })
+      const scopes = new Map<ChannelInfoSource, string>(apps.map((conn, i) => [conn, `dingtalk:scope-${i + 1}`]))
+      const resolver = new ChannelNameResolver((id, name, scope) => store.setDisplayName(id, name, 1, scope), {
+        transportScope: (src) => scopes.get(src)
+      })
+      // Both organizations have a member whose staff ID is admin, each writing in their own group and DM.
+      for (const [i, conn] of apps.entries()) {
+        const from = { robotCode: conn.botUserId, senderStaffId: 'admin', senderNick: `Org ${i + 1} admin` }
+        const group = { conversationId: `cid-org-${i + 1}`, conversationTitle: `Org ${i + 1} group` }
+        const dm = { conversationType: '1', conversationId: `cid-dm-${i + 1}` }
+        for (const payload of [
+          { ...groupMention, ...from, ...group, msgId: `group-${i + 1}` },
+          { ...groupMention, ...from, ...dm, msgId: `dm-${i + 1}` }
+        ])
+          resolver.noteMessage(conn, conn.normalize(payload)!)
+      }
+      const ids = ['admin', 'dm:admin', 'cid-org-1', 'cid-org-2']
+      const groups = { 'cid-org-1': 'Org 1 group', 'cid-org-2': 'Org 2 group' }
+      for (const n of [1, 2])
+        await vi.waitFor(async () =>
+          expect(Object.fromEntries(await store.getDisplayNames(ids, `dingtalk:scope-${n}`))).toEqual({
+            admin: `Org ${n} admin`,
+            'dm:admin': `@Org ${n} admin`,
+            ...groups
+          })
+        )
+      // A group's title stays under the ID DingTalk minted; nothing about either person is where every bot reads.
+      expect(Object.fromEntries(await store.getDisplayNames(ids))).toEqual(groups)
+    } finally {
+      await store.close()
+    }
   })
 })
 
