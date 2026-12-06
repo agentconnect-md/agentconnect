@@ -3,6 +3,7 @@ import { FakeClock } from '@agentconnect.md/connection'
 import type { LoadedAgent } from '../src/agents/load-agents.js'
 import { ConnectionReconciler, type ConnectionReconcilerHost } from '../src/platforms/connection-reconciler.js'
 import { WECOM_KICK_COOLDOWN_BASE_MS, type WeComConnection } from '../src/platforms/wecom/connection.js'
+import { ChannelNameResolver } from '../src/messages/channel-name-resolver.js'
 import type { NormalizedMessage } from '../src/messages/normalized.js'
 import { FakeWeComServer, quietLog } from './fakes/wecom-server.js'
 
@@ -30,9 +31,12 @@ function agent(id: string, secret: string): LoadedAgent {
 
 type SenderRead = (agentId: string, platform: string, transportScope: string, channel: string) => Promise<string[]>
 
+type StoredSession = { agentId: string; platform: string; channel: string; transportScope: string; triggeredBy: string }
+
 function setup(
   initial: LoadedAgent[],
-  senders?: { read: SenderRead; scopeOf: (integrationId: string) => string | undefined }
+  senders?: { read: SenderRead; scopeOf: (integrationId: string) => string | undefined },
+  stored?: { resolver: ChannelNameResolver; sessions: StoredSession[] }
 ) {
   const server = new FakeWeComServer()
   fake.server = server
@@ -40,6 +44,7 @@ function setup(
   let agents = initial
   const bound = new Map<string, WeComConnection>()
   const inbound: [string, string[]][] = []
+  const listSessions = vi.fn(async () => stored?.sessions ?? [])
   const host = {
     log: () => quietLog,
     clock: () => clock,
@@ -60,14 +65,24 @@ function setup(
     bindWeCom: (id: string, conn: WeComConnection) => void bound.set(id, conn),
     unbindIntegration: (id: string) => void bound.delete(id),
     srcIntegrationIds: (conn: unknown) => [...bound].filter(([, c]) => c === conn).map(([id]) => id),
-    channelNameResolver: () => undefined,
+    channelNameResolver: () => stored?.resolver,
+    integrationIdForTransportScope: (agentId: string, _platform: string, scope: string) =>
+      [...bound.keys()].find((id) => id === `int-${agentId}` && senders?.scopeOf(id) === scope),
+    connForIntegration: (id: string) => bound.get(id),
+    refreshObservedChannels: async () => {},
     onInbound: (msg: NormalizedMessage, ids: string[]) => void inbound.push([msg.msgId, ids]),
     waitForConnectionUses: async () => {},
     cpClient: () => undefined,
-    ...(senders ? { store: () => ({ channelSenders: senders.read }), transportScopeOf: senders.scopeOf } : {})
+    ...(senders
+      ? {
+          store: () => ({ channelSenders: senders.read, listSessions }),
+          transportScopeOf: senders.scopeOf
+        }
+      : {})
   } as unknown as ConnectionReconcilerHost
   const reconciler = new ConnectionReconciler(host)
-  return { server, clock, reconciler, bound, inbound, setAgents: (next: LoadedAgent[]) => void (agents = next) }
+  const setAgents = (next: LoadedAgent[]) => void (agents = next)
+  return { server, clock, reconciler, bound, inbound, listSessions, setAgents }
 }
 
 describe('WeCom connection reconciliation', () => {
@@ -110,6 +125,40 @@ describe('WeCom connection reconciliation', () => {
         ['a', 'wecom', 'scope-int-a', 'chat-example-group'],
         ['b', 'wecom', 'scope-int-b', 'chat-example-group']
       ])
+    } finally {
+      await reconciler.dispose()
+    }
+  })
+
+  it('names the stored groups of an integration when it gets its connection, without waiting for a new message', async () => {
+    const saved: [string, string][] = []
+    const resolver = new ChannelNameResolver((id, name) => void saved.push([id, name]))
+    const stored = (agentId: string, channel: string, triggeredBy: string) => ({
+      agentId,
+      platform: 'wecom',
+      channel,
+      transportScope: `scope-int-${agentId}`,
+      triggeredBy
+    })
+    const sessions = [stored('a', 'chat-example-group', 'user-alice'), stored('b', 'chat-example-other', 'user-bob')]
+    const read: SenderRead = async (agentId, _platform, _scope, channel) =>
+      sessions.filter((row) => row.agentId === agentId && row.channel === channel).map((row) => row.triggeredBy)
+    const { reconciler, listSessions, setAgents } = setup(
+      [agent('a', 'secret-placeholder')],
+      { read, scopeOf: (integrationId) => `scope-${integrationId}` },
+      { resolver, sessions }
+    )
+    try {
+      await reconciler.reconcileWeComConnections()
+      await vi.waitFor(() => expect(saved).toEqual([['chat-example-group', 'user-alice…']]))
+      // A second integration of the same bot joins the connection that is already open, and its group is named too.
+      setAgents([agent('a', 'secret-placeholder'), agent('b', 'secret-placeholder')])
+      await reconciler.reconcileWeComConnections()
+      await vi.waitFor(() => expect(saved.at(-1)).toEqual(['chat-example-other', 'user-bob…']))
+      expect(saved).toHaveLength(2)
+      // A pass that binds nothing new reads the stored sessions no further time.
+      await reconciler.reconcileWeComConnections()
+      expect(listSessions).toHaveBeenCalledTimes(2)
     } finally {
       await reconciler.dispose()
     }

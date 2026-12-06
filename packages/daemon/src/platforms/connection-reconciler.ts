@@ -473,6 +473,7 @@ export class ConnectionReconciler {
       this.host.clock().clearTimeout(timer)
       this.weComRedialTimers.delete(key)
     }
+    let bound = false
     for (const [key, group] of groups) {
       let conn = this.weComPool.find(key)
       if (!conn) {
@@ -535,8 +536,13 @@ export class ConnectionReconciler {
         conn.setArchive(group.archive)
         await conn.redial()
       }
-      for (const { integrationId } of group.integrations) this.host.bindWeCom?.(integrationId, conn, conn.botUserId)
+      for (const { integrationId } of group.integrations) {
+        if (this.host.bindings().wecom?.get(integrationId) !== conn) bound = true
+        this.host.bindWeCom?.(integrationId, conn, conn.botUserId)
+      }
     }
+    // An integration that just got its bot's connection has its stored groups named now, not at each one's next message.
+    if (bound) await this.backfillChannelNames()
   }
 
   private armWeComRedial(key: string, at: number): void {
@@ -1676,15 +1682,7 @@ export class ConnectionReconciler {
     }
   }
 
-  /**
-   * Resolve display names for the channels and triggering users of already-stored
-   * Discord/Telegram/Feishu sessions so the console labels them without waiting
-   * for a new inbound message (the per-message ChannelNameResolver only fires on
-   * fresh traffic). The Slack analog is refreshChannels' bulk membership snapshot;
-   * these platforms have no cheap channel enumeration, so we resolve each live
-   * session's channel individually via its bot connection. Best-effort +
-   * TTL-guarded by the resolver, so calling it on every reconcile is cheap.
-   */
+  /** Names the conversations and people of stored sessions through each one's own bot, since a per-message lookup waits for new traffic; the resolver's TTL makes every reconcile's call cheap. */
   async backfillChannelNames(): Promise<void> {
     const resolver = this.host.channelNameResolver()
     if (!resolver) return
