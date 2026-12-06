@@ -206,6 +206,10 @@ export interface WeComConnectionDeps {
     ts?: string
     actor?: InteractionActor
   }): Promise<string | undefined>
+  /** A member opened the bot's direct chat; the welcome text comes back, or nothing when none is due. */
+  onEnterChat?(userId: string): Promise<string | undefined>
+  /** The welcome went out, so core records it as the chat's first message. */
+  onWelcomeSent?(userId: string, text: string): Promise<void>
   /** A tap on an approval card, by option position; a refusal for the tapper comes back, which the connection posts in the card's conversation. */
   onPermissionChoice?(a: {
     requestId: string
@@ -267,6 +271,8 @@ export class WeComConnection implements PlatformConnection, WeComReplyPort, WeCo
   private readonly closedCards = new Map<string, { channel: string; card: Record<string, unknown> }>()
   // Live numbered text cards by tag, with the conversation each was asked in.
   private readonly questionTags = new Map<string, string>()
+  // Members asked about on this connection, so a redelivered or repeated enter_chat is not asked again before core records it.
+  private readonly welcomed = new Set<string>()
   // Approval cards this connection sent, by task id, with their conversation.
   private readonly approvalChannels = new Map<string, string>()
   // Approval cards whose refusal was already said, since it is public here.
@@ -419,7 +425,7 @@ export class WeComConnection implements PlatformConnection, WeComReplyPort, WeCo
 
   private onCallback(callback: WeComCallback): void {
     if (this.stopped) return
-    // Of the events, only a card tap is served; enter_chat, feedback_event and any new one are left to later changes.
+    // Of the events, a card tap and enter_chat are served; feedback_event and any new one are left to later changes.
     if (callback.cmd === WECOM_EVENT_CALLBACK) return this.onEvent(callback)
     if (callback.cmd !== WECOM_MSG_CALLBACK) return
     const payload = callback.body as WeComInboundMessage
@@ -448,6 +454,8 @@ export class WeComConnection implements PlatformConnection, WeComReplyPort, WeCo
 
   private onEvent(callback: WeComCallback): void {
     const event = callback.body.event as { eventtype?: unknown } | undefined
+    if (event?.eventtype === 'enter_chat' && callback.body.aibotid === this.group.botId)
+      return this.onEnterChat(callback)
     if (event?.eventtype !== 'template_card_event' || callback.body.aibotid !== this.group.botId) return
     if (!this.firstSeen(callback.body.msgid)) return
     const tap = weComCardTap(callback.body)
@@ -467,6 +475,30 @@ export class WeComConnection implements PlatformConnection, WeComReplyPort, WeCo
     void this.deps
       .onElicitChoice({ requestId: tap.requestId, token: tap.token, ts: tap.taskId, actor })
       .catch((error: unknown) => this.deps.log.warn(`wecom: card tap failed (${sendErrorLabel(error)})`))
+  }
+
+  private onEnterChat(callback: WeComCallback): void {
+    const userId = (callback.body.from as { userid?: unknown } | undefined)?.userid
+    if (typeof userId !== 'string' || !userId || this.welcomed.has(userId) || !this.deps.onEnterChat) return
+    if (!this.firstSeen(callback.body.msgid)) return
+    this.welcomed.add(userId)
+    while (this.welcomed.size > SEEN_LIMIT) this.welcomed.delete(this.welcomed.values().next().value!)
+    void this.deps
+      .onEnterChat(userId)
+      .then(async (text) => {
+        if (!text || this.stopped) return
+        await this.client.respondWelcome(callback.reqId, callback.generation, {
+          msgtype: 'text',
+          text: { content: text }
+        })
+        await this.deps.onWelcomeSent?.(userId, text).catch((error: unknown) => {
+          this.deps.log.warn(`wecom: welcome sent but not recorded (${sendErrorLabel(error)})`)
+        })
+      })
+      .catch((error: unknown) => {
+        this.welcomed.delete(userId)
+        this.deps.log.warn(`wecom: welcome not sent (${sendErrorLabel(error)})`)
+      })
   }
 
   private onApprovalTap(tap: WeComApprovalTap, body: Record<string, unknown>, actor: InteractionActor): void {

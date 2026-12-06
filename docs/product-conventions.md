@@ -1356,11 +1356,13 @@ the normal manifest refresh, after the serving component is upgraded.
 
 ## Direct messages
 
-Opening Slack's Messages tab shows a short welcome in an empty DM and two suggested
-prompts only when its current agent is the built-in preset. This is application UI:
-it never starts a model turn or spends credits. Existing conversations receive no
-new greeting, including after a daemon restart. Custom agents and conversations
-whose replies are Off or restricted without a grant receive no built-in onboarding.
+A member opening a bot's direct chat (Slack's Messages tab, or a WeCom bot's chat)
+sees a short welcome in an empty DM only when its current agent is the built-in
+preset, active and not paused; Slack adds two suggested prompts. This is application
+UI: it never starts a model turn or spends credits. Existing conversations receive no
+new greeting, including after a daemon restart. Custom agents, paused agents, a bot
+shared by several agents, and conversations whose replies are Off or restricted
+without a grant receive no built-in onboarding.
 
 Every observed direct conversation appears under **Direct messages** on the Agent's
 integration card, for both Everyone and Restricted visibility. A 1:1 DM has one binary

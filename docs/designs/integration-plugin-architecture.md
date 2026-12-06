@@ -607,6 +607,27 @@ redelivery is answered. A surface without the member posts nothing.
 conversation; core composes the platform-neutral welcome (`platforms/welcome.ts`)
 and the module posts it in its own form, as Teams does with a card.
 
+A member opening a bot's direct chat gets the direct-message welcome of
+`product-conventions.md` ("Direct messages"), not the install welcome. Core owns
+the rule and the text (`dmWelcomeAllowed`, `DM_WELCOME_TEXT` in
+`platforms/welcome.ts`), which Slack's Messages tab and WeCom share. On WeCom the
+long connection sends `enter_chat`; the reconciler asks core
+(`firstVisitWelcome`), which answers only when exactly one agent serves the bot,
+that agent may welcome there, and the chat holds no message, welcome or session
+of the agent yet. The connection replies under the event's `req_id` with
+`aibot_respond_welcome_msg`, as text, and core then records the welcome in the
+chat's transcript, which is what keeps it from being sent again after a restart.
+It is recorded as an ordinary agent message, so a first turn reads it back as the
+agent's own earlier words. Slack's welcome is marked as chrome on the platform
+message and read from the platform's own history; WeCom has no history the daemon
+reads, the transcript is its only durable record, and the transcript has no kind
+that is kept but never read back. A record that fails after the send is logged as
+sent but not recorded, and the member may be welcomed again on a later day.
+Two upstream limits shape this: WeCom sends `enter_chat` on a member's first
+entry of each day rather than once, so "already welcomed" must be durable; and
+the reply is accepted only within 5 seconds of the event, so the decision reads
+only the local store.
+
 `DaemonPlatformModule.registrationFeatures?` lists the features the module adds
 to the daemon's registration; core appends every module's list, so a platform's
 capability bit is declared by its module rather than named in core.

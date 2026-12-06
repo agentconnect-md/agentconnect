@@ -825,7 +825,7 @@ import type {
   Welcome
 } from './platforms/contract.js'
 import { compoundMentionAddressesFor } from './platforms/mention-address.js'
-import { buildWelcome } from './platforms/welcome.js'
+import { buildWelcome, firstVisitWelcome } from './platforms/welcome.js'
 import {
   rootPostNeedsThreadMaterialization,
   rootPostThreadName,
@@ -3622,6 +3622,18 @@ export class Daemon {
       bindMsTeams: (id, conn, botUserId) => this.bind(this.msTeamsConnByIntegration, id, conn, botUserId),
       bindWeChat: (id, conn, botId) => this.bind(this.weChatConnByIntegration, id, conn, botId),
       bindWeCom: (id, conn, botId) => this.bind(this.weComConnByIntegration, id, conn, botId),
+      welcomeOnFirstVisit: async (platform, at, integrationIds) =>
+        (
+          await firstVisitWelcome({
+            agents: this.transportAgents(),
+            platform,
+            channel: at.channel,
+            integrationIds,
+            hasHistory: async (agentId, integrationId) => await this.dmHasHistory(agentId, integrationId, platform, at)
+          })
+        )?.text,
+      recordDmWelcome: async (platform, at, integrationIds, text) =>
+        await this.recordDmWelcome(platform, at, integrationIds, text),
       bindMattermost: (id, conn, botUserId) => this.bind(this.mattermostConnByIntegration, id, conn, botUserId),
       bindEmail: (id, conn, address) => this.bind(this.emailConnByIntegration, id, conn, address),
       emailMembers: () => this.emailMembers,
@@ -19786,6 +19798,40 @@ export class Daemon {
         this.log.warn(`relay: ${msg.platformId} welcome root not seeded in ch=${added.channel}: ${formatErr(err)}`)
       )
     return { msgId: msg.msgId, accepted: true }
+  }
+
+  /** Whether a direct chat already holds anything of the agent's: a recorded message or welcome, or a session. */
+  private async dmHasHistory(
+    agentId: string,
+    integrationId: string,
+    platform: string,
+    at: { channel: string; thread: string }
+  ): Promise<boolean> {
+    if (await this.store.hasConversationSession(agentId, platform, at.channel)) return true
+    const channel = transcriptChannelKey(at.channel, this.transportScopeForIntegrationIds([integrationId]))
+    return (await this.store.transcriptPage(channel, at.thread, null, 1, agentId)).rows.length > 0
+  }
+
+  /** Record a sent direct-chat welcome as the chat's first message, which is what keeps it from being sent again. */
+  private async recordDmWelcome(
+    platform: string,
+    at: { channel: string; thread: string },
+    integrationIds: readonly string[],
+    text: string
+  ): Promise<void> {
+    for (const agent of this.transportAgents())
+      for (const int of agent.integrations) {
+        if (int.platform !== platform || !integrationIds.includes(int.id)) continue
+        const ts = String(this.clock.now())
+        await this.store.appendTranscript({
+          channel: transcriptChannelKey(at.channel, this.transportScopeForIntegrationIds([int.id])),
+          thread: at.thread,
+          ts,
+          sender: agent.id,
+          kind: 'text',
+          text
+        })
+      }
   }
 
   /** Record a posted welcome as its thread's root and initialize the agent's idle session there, with no model turn. */

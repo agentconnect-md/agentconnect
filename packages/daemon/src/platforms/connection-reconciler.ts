@@ -71,6 +71,7 @@ import {
 import { consolidateWeChat, WeChatConnection, weChatConnKey, weChatEndpointOverrides } from './wechat/connection.js'
 import { weChatStateStore } from './wechat/state.js'
 import { consolidateWeCom, WeComConnection, weComConnKey } from './wecom/connection.js'
+import { WECOM_DM_THREAD } from './wecom/module.js'
 import {
   consolidateMattermost,
   MattermostConnection,
@@ -79,6 +80,7 @@ import {
 } from './mattermost/connection.js'
 import type { MattermostActionCallbackConfig } from './mattermost/action-button.js'
 import type { ChatCardClick, InteractionActor, PlatformChannelRef } from './contract.js'
+import { weComDmChannel } from '@agentconnect.md/message'
 import { consolidateEmail, EmailConnection } from './email/connection.js'
 import type { EmailMembers } from './email/members.js'
 import { transcriptChannelKey } from '../store/local-store.js'
@@ -245,6 +247,19 @@ export interface ConnectionReconcilerHost extends PlatformActionSink {
   bindMsTeams?(integrationId: string, conn: MsTeamsConnection, botUserId: string): void
   /** The bot's `ilink_bot_id`. */
   bindWeChat?(integrationId: string, conn: WeChatConnection, botId: string): void
+  /** The direct-chat welcome for a member opening a bot's empty direct chat; undefined when none is due. */
+  welcomeOnFirstVisit?(
+    platform: string,
+    at: { channel: string; thread: string },
+    integrationIds: readonly string[]
+  ): Promise<string | undefined>
+  /** Record a sent direct-chat welcome as the chat's first message, so it is never sent again. */
+  recordDmWelcome?(
+    platform: string,
+    at: { channel: string; thread: string },
+    integrationIds: readonly string[],
+    text: string
+  ): Promise<void>
   /** The BotID a group mention names, which WeCom sends as `aibotid`. */
   bindWeCom?(integrationId: string, conn: WeComConnection, botId: string): void
   /** The bot's Mattermost `user_id`, resolved via `GET /api/v4/users/me`. */
@@ -477,6 +492,23 @@ export class ConnectionReconciler {
               channel
             ),
           onElicitChoice: (a) => this.host.handleElicitCardTap(a),
+          onEnterChat: async (userId) =>
+            conn
+              ? await this.host.welcomeOnFirstVisit?.(
+                  WECOM_PLATFORM,
+                  { channel: weComDmChannel(userId), thread: WECOM_DM_THREAD },
+                  this.host.srcIntegrationIds(conn)
+                )
+              : undefined,
+          onWelcomeSent: async (userId, text) => {
+            if (conn)
+              await this.host.recordDmWelcome?.(
+                WECOM_PLATFORM,
+                { channel: weComDmChannel(userId), thread: WECOM_DM_THREAD },
+                this.host.srcIntegrationIds(conn),
+                text
+              )
+          },
           onPermissionChoice: (a) => this.host.handlePermissionPick(a),
           onArchiveStatus: (report) => {
             const ids = conn ? this.host.srcIntegrationIds(conn) : []

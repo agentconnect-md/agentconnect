@@ -1,4 +1,7 @@
 // Core's first-run welcome for a bot added to a conversation (§7.4 `botAdds`): what it does, how to use it here, whether it is enabled here, and where to go next.
+import type { Integration } from '../agents/agent-schema.js'
+import type { LoadedAgent } from '../agents/load-agents.js'
+import { conversationAdmitted, integrationRouting } from '../router/routing-rule.js'
 import type { Welcome } from './contract.js'
 
 /** The public guide a welcome and a help reply point to. */
@@ -29,4 +32,43 @@ export function buildWelcome(opts: { isDm: boolean; enabled: boolean; consoleUrl
       { title: 'Contact us', url: `mailto:${SUPPORT_EMAIL}` }
     ]
   }
+}
+
+/** The short welcome an empty direct chat gets when a member opens it (product-conventions.md, Direct messages). */
+export const DM_WELCOME_TEXT =
+  "Hi! I'm your AgentConnect agent. Send me a task here, or invite me to a channel and @mention me to get started.\n\nI can help with research, code, and documents. For setup and support, open Help in your AgentConnect console."
+
+/** Whether a member opening this direct chat may be welcomed: the built-in preset, active, not paused, and the chat On. */
+export function dmWelcomeAllowed(
+  agent: Pick<LoadedAgent, 'builtin' | 'status' | 'pause'>,
+  integration: Integration,
+  channel: string
+): boolean {
+  return (
+    agent.builtin === true &&
+    agent.status === 'active' &&
+    agent.pause !== true &&
+    conversationAdmitted(integrationRouting(integration), channel)
+  )
+}
+
+/** The direct-chat welcome for a member opening a bot's chat: due only when one agent serves the bot, may welcome, and the chat is empty. */
+export async function firstVisitWelcome(opts: {
+  agents: readonly LoadedAgent[]
+  platform: string
+  channel: string
+  integrationIds: readonly string[]
+  /** Whether this chat already holds anything of the agent's: a message, a welcome, or a session. */
+  hasHistory(agentId: string, integrationId: string): Promise<boolean>
+}): Promise<{ agentId: string; integrationId: string; text: string } | undefined> {
+  const bindings = opts.agents.flatMap((agent) =>
+    agent.integrations
+      .filter((int) => int.platform === opts.platform && opts.integrationIds.includes(int.id))
+      .map((int) => ({ agent, int }))
+  )
+  if (bindings.length !== 1) return undefined
+  const { agent, int } = bindings[0]!
+  if (!dmWelcomeAllowed(agent, int, opts.channel)) return undefined
+  if (await opts.hasHistory(agent.id, int.id)) return undefined
+  return { agentId: agent.id, integrationId: int.id, text: DM_WELCOME_TEXT }
 }

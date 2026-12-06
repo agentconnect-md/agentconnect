@@ -13,6 +13,7 @@ const SUBSCRIBE = 'aibot_subscribe'
 const PING = 'ping'
 const RESPOND = 'aibot_respond_msg'
 const RESPOND_UPDATE = 'aibot_respond_update_msg'
+const RESPOND_WELCOME = 'aibot_respond_welcome_msg'
 const SEND = 'aibot_send_msg'
 
 /** The slice of the WHATWG WebSocket the client uses, so tests can drive a fake. */
@@ -178,6 +179,11 @@ export class WeComClient {
   /** Replace a template card under the `req_id` of the tap that names it; WeCom takes it only within 5 s of the tap. */
   respondUpdate(reqId: string, generation: number, body: Record<string, unknown>): Promise<WeComFrame> {
     return this.respondAs(RESPOND_UPDATE, reqId, generation, body)
+  }
+
+  /** Answer an `enter_chat` event with a welcome under that event's `req_id`. */
+  respondWelcome(reqId: string, generation: number, body: Record<string, unknown>): Promise<WeComFrame> {
+    return this.respondAs(RESPOND_WELCOME, reqId, generation, body)
   }
 
   private respondAs(
