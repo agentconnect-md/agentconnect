@@ -413,7 +413,12 @@ async function workspaceMember(
   return !tellsWorkspaceMembers(platform) || (await lookups.fullMember(bot, userId).catch(() => false))
 }
 
-/** Directory facts about people (title, status, deactivation): only when a person is asking, every asker is a full member of that bot's workspace, and the current conversation is not shared outside; fails closed. */
+/** Why directory facts about people were not shared: the turn was not confirmed as full members' in an internal conversation. */
+export const DIRECTORY_CLOSED =
+  'facts about people from the workspace directory are shared only on a turn full members of this workspace ' +
+  'started, in a conversation not shared with another organization, and this turn could not be confirmed as one.'
+
+/** Directory facts about people (title, status, deactivation, an email lookup): only when a person is asking, every asker is a full member of that bot's workspace, and the current conversation is not shared outside; fails closed. */
 export async function directoryReadAllowed(
   ctx: SessionContext,
   platform: string,

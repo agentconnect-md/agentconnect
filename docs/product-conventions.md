@@ -1674,7 +1674,8 @@ only where the agent was invoked).
 
 An agent's platform profile read (`getUserProfile`) gives anyone a person's name, avatar, time zone
 and bot flag, as it always has. Facts from the workspace directory beyond that, a person's title,
-status and whether their account is deactivated, are shared only when all of these hold:
+status and whether their account is deactivated, and finding a member by work email
+(`lookupUserByEmail`), are shared only when all of these hold:
 
 - a person is asking (see "Who is asking" in "Reading other conversations"). A hook run, a
   scheduled run that records no person, a task's report and another agent's message get none;
@@ -1683,11 +1684,17 @@ status and whether their account is deactivated, are shared only when all of the
 - the conversation the agent answers in is not shared with another organization, as the platform
   confirms it. A share that cannot be confirmed counts as shared.
 
-A profile read that fails this keeps the name-level fields and says the rest was left out. A
-profile read never carries a person's work email, even where the workspace shows emails on profiles.
+A profile read that fails this keeps the name-level fields and says the rest was left out. An email
+lookup that fails it is refused before the platform is asked, so it never tells whether the address
+belongs to a member.
+
+A person's work email is never handed to the agent: the lookup takes an email and answers with the
+member it belongs to, and a profile read never carries one, even where the workspace shows emails on
+profiles. A lookup that finds no one does not prove the address never belonged to a member: Slack
+answers the same for a deactivated account.
 
 Directory facts are not facts a person states, so the people directory (see "Assistant-mode people
-directory") never records a title or a status read this way.
+directory") never records a title, a status or an email read this way.
 
 ## Joining a public channel
 

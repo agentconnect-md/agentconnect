@@ -432,6 +432,8 @@ export interface PlatformConnection {
   listMembers(channel: string): Promise<PlatformMemberRef[]>
   listChannels(options?: PlatformChannelListOptions): Promise<PlatformChannelRef[]>
   getUserProfile(user: string): Promise<PlatformUserProfile>
+  /** The person with this work email, or undefined when none; offered where the platform declares `userEmailLookup`. */
+  lookupUserByEmail?(email: string): Promise<PlatformUserProfile | undefined>
   /** Fetch an attachment with the connection's own credential, bounded by
    *  `maxBytes`. `null` = unavailable/oversized, never a throw. */
   downloadFile(ref: string, maxBytes?: number): Promise<Buffer | null>
