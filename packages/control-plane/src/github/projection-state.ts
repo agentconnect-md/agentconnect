@@ -116,7 +116,8 @@ export function hookIncompleteCheckGuidance(reason?: string | null, appSlug?: st
         'configuration is missing or unusable on its host, so no agent ran and nothing in this pull request ' +
         'has been judged. Every sandboxed session on that daemon fails the same way until it is fixed. ' +
         "The daemon's operator should find the `sandbox.mounts` error in the daemon log, restore the path or " +
-        `correct the configuration, then ${mention}use the **Request review** button above.`
+        'correct the configuration, and restart the daemon, which checks its mounts once at startup. ' +
+        `Then ${mention}use the **Request review** button above.`
     ].join('\n\n')
   }
   if (reason !== HOOK_DELIVERY_REASON_REVIEW_REQUEST_REQUIRED) return null
