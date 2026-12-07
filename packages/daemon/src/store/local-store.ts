@@ -9147,17 +9147,15 @@ export class LocalStore {
       )) as unknown as TranscriptRow[]
   }
 
-  /** The earliest inbound (non-agent) `text` message in a thread — the triggering user
-   *  message. Used as a session-title fallback when neither ACP nor the title tool
-   *  supplied one. Before the first meaningful request, this avoids showing only
-   *  "Session <id>". Returns undefined when the thread holds no non-agent text row
-   *  yet. Indexed by (channel, thread, seq). */
-  /** When the session's own agent last posted a text row in it, in epoch microseconds; undefined for never (mobile-push.md §2.1). */
+  /** When the session's own agent last posted a text row in it, in epoch microseconds; undefined when the newest 500 rows hold none (mobile-push.md §2.3). */
   async lastReplyEventTimeUs(scope: TranscriptSessionScope): Promise<number | undefined> {
+    // The window bounds a silent member's read; the CP keeps the newest reply it was told, so an older one is not lost.
     const row = (await this.db
       .prepare(
-        `SELECT ts, eventTimeUs FROM transcript WHERE orgId = ? AND channel = ? AND kind = 'text'
-           AND sender = ? AND ${SESSION_ROW_SCOPE_SQL} ORDER BY seq DESC LIMIT 1`
+        `SELECT ts, eventTimeUs FROM (
+           SELECT * FROM transcript WHERE orgId = ? AND channel = ? ORDER BY seq DESC LIMIT 500
+         ) transcript
+         WHERE kind = 'text' AND sender = ? AND ${SESSION_ROW_SCOPE_SQL} ORDER BY seq DESC LIMIT 1`
       )
       .get(
         this.orgForRead(scope.agentId, scope.orgId),
@@ -9172,6 +9170,11 @@ export class LocalStore {
     return Number.isFinite(ms) && ms > 0 ? ms * 1000 : undefined
   }
 
+  /** The earliest inbound (non-agent) `text` message in a thread — the triggering user
+   *  message. Used as a session-title fallback when neither ACP nor the title tool
+   *  supplied one. Before the first meaningful request, this avoids showing only
+   *  "Session <id>". Returns undefined when the thread holds no non-agent text row
+   *  yet. Indexed by (channel, thread, seq). */
   async firstMessageText(scope: TranscriptSessionScope): Promise<string | undefined> {
     // A small window rather than LIMIT 1: controls are recorded now (message-intake.md §5 step 2)
     // and a thread opened with `!status` must not be titled by it.

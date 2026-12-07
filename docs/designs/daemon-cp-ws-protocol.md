@@ -537,7 +537,10 @@ model the session's last turn observed while its next turn stays on that
 runtime, otherwise the next turn's runtime with its configured model, or
 `observedModel: null` (that runtime's default) when none is configured. The
 reporting daemon is not echoed; CP stamps `daemonId` from
-the authenticated WebSocket connection. CP accepts `event/session` and
+the authenticated WebSocket connection. A webchat session's snapshot also
+carries `lastReplyAt`, when the session's own agent last posted a text row in
+it (`null` before its first); the CP keeps the newest and reads unread from it
+([mobile-push.md](mobile-push.md) §2.3). CP accepts `event/session` and
 `usage/report` only when the reported agent is currently placed on that daemon,
 with placement moves excluded while the write runs. A `sessionId` is bound to
 the first accepted `agentId` and can never be reassigned by a later report.

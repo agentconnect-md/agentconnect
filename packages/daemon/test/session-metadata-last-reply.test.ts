@@ -1,11 +1,10 @@
 // mobile-push.md §2.1: a webchat session's snapshot says when its own agent last posted, so a silent turn never reads unread.
-import { DatabaseSync } from 'node:sqlite'
 import { describe, expect, it, vi } from 'vitest'
 import type { EventSession } from '@agentconnect.md/protocol'
 import { SessionMetadataOutbox, type SessionMetadataHost } from '../src/store/session-metadata-outbox.js'
-import { LocalStore, sessionKey } from '../src/store/local-store.js'
-import { SqliteAsyncDatabase } from '../src/store/sqlite-async-database.js'
+import { sessionKey } from '../src/store/local-store.js'
 import { appendChatTextRow } from '../src/session/chat-transcript.js'
+import { openTestStore } from './store-support.js'
 
 const A = 'a0a0a0a0-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
 const B = 'b0b0b0b0-bbbb-4bbb-8bbb-bbbbbbbbbbbb'
@@ -14,7 +13,7 @@ const THREAD = `webchat:${CHAT}`
 const NOW = Date.parse('2026-12-07T11:41:50.000Z')
 
 async function world() {
-  const store = await LocalStore.open({ database: SqliteAsyncDatabase.adopt(new DatabaseSync(':memory:')) })
+  const store = await openTestStore()
   const sent: EventSession[] = []
   const cp = { state: 'READY', supportsServerFeature: () => false, emitEventSession: (e: EventSession) => sent.push(e) }
   const host: SessionMetadataHost = {

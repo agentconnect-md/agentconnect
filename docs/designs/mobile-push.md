@@ -135,7 +135,11 @@ start and for a turn that posts nothing: in a multi-agent conversation a peer's 
 other member (webchat-multi-agents.md §5.2a), and a member left out of the person's @mention stays
 silent but still runs a turn. Unread therefore compares `readAt` with the session's `lastReplyAt`:
 the daemon reports, on each webchat snapshot, when the session's own agent last posted a text row
-in it (`null` before its first), and the CP keeps the newest. A row from a daemon that does not
+in it (`null` before its first), and the CP keeps the newest. Only `text` rows count: a reply, a
+committed post such as a reminder or a task's root post, and the agent's own notices (turn failed,
+cancelled, loop guard); a turn whose only output is another kind of row, an `app` card for example,
+does not read unread. The daemon reads the newest 500 rows of the conversation for it, so a member
+that never posts costs a bounded read; an older reply it no longer sees is already kept by the CP. A row from a daemon that does not
 report it (`lastReplyAt` null in `session_meta`) falls back to `lastActivityAt`. One rule
 (`persistence/unread.ts`) serves the `reply` push, the badge, and the session list's `unread` on
 web and in the app, so they agree; a coordinator's tasks count as before.
