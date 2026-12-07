@@ -691,9 +691,16 @@ The credentials, for any deployment:
    `[md.agentconnect.app]`). Deploy; the Control Plane restarts with them.
 3. The boot log says `push: direct delivery enabled` with the providers it built, or
    `push: configuration unusable` with the reason for one it could not.
-4. One time, for a deployment that saved push in the Setup Server earlier: **Turn off and clear** that
-   section there (and restart), or its `push` section keeps replacing the chart's values. The boot log
-   warns `push: the deployment document's push section replaces these startup values` while it does.
+4. One time, for a deployment that saved push in the Setup Server earlier: in **Mobile push**, press
+   **Turn off and clear** under Android and again under iOS (APNs), then restart. Each button clears its
+   own provider only, and the document's `push` section, which keeps replacing the chart's values, is
+   gone only once both are. The boot log warns
+   `push: the deployment document's push section replaces these startup values` while it is there.
+   Without that section, the Setup Server shows the chart's values read-only, marked
+   **Configured by the deployment (chart)**; the chart also hands its pod the plain `PUSH_*` values,
+   never the keys, so the page cannot tell whether a key is in the Secret. Read-only is a page rule:
+   `POST /api/v1/configure/push` and `/push/apns` still accept a save, which then replaces the chart's
+   values, and the page says so under a saved section.
 
 To turn push off, set `push.mode: 'off'` and deploy.
 
@@ -707,8 +714,9 @@ To turn push off, set `push.mode: 'off'` and deploy.
    Firebase project.
 3. Restart every Control Plane replica; registrations now answer `delivery: on`, and each iOS device is
    sent to on the APNs host its build reported.
-4. **Turn off and clear** in the same section, and a restart, turns it off, unless `PUSH_*` variables
-   are also in the Control Plane's container environment: without a `push` section those apply.
+4. **Turn off and clear** under Android and under iOS (each clears only its own provider), and a
+   restart, turns it off, unless `PUSH_*` variables are also in the Control Plane's container
+   environment: without a `push` section those apply.
 
 A deployment whose document is managed outside the Setup UI writes the same values through the Setup
 Server's `PUT /api/v1/deployment-config` (`values.push` and `secrets["push.fcm.serviceAccount"]` /

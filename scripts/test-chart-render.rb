@@ -1366,6 +1366,15 @@ abort('push must render its plain values') unless
   abort("#{name} must be an optional reference into push.existingSecret") unless
     push_env.dig(name, 'valueFrom', 'secretKeyRef') == { 'name' => 'example-push', 'key' => name, 'optional' => true }
 end
+# Setup Server shows push the chart owns, so it gets the same plain values and never a provider key.
+abort('setup server must get no push values by default') if setup_env.keys.any? { |name| name.start_with?('PUSH_') }
+push_setup = YAML.load_stream(push_rendered).compact.find do |doc|
+  doc['kind'] == 'Deployment' && doc.dig('metadata', 'name') == 'example-agentconnect-setup-server'
+end || abort('missing setup-server Deployment in the push render')
+push_setup_env = push_setup.dig('spec', 'template', 'spec', 'containers').first.fetch('env')
+  .select { |item| item['name'].start_with?('PUSH_') }.to_h { |item| [item['name'], item['value']] }
+abort("setup server must get the plain push values only: #{push_setup_env.keys}") unless
+  push_setup_env == push_env.slice(*push_names.grep_v(/PRIVATE_KEY|SERVICE_ACCOUNT/)).transform_values { |item| item['value'] }
 apns_only, apns_only_error, apns_only_status = Open3.capture3(*push_base, '--set', 'push.fcm.projectId=')
 abort("helm template (push, APNs only) failed:\n#{apns_only_error}") unless apns_only_status.success?
 abort('an unconfigured FCM must render no FCM variable') if control_plane_of.call(YAML.load_stream(apns_only).compact)[1]
