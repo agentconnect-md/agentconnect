@@ -211,8 +211,8 @@ backfill. Setup Server controls the deployment default for self-hosted fleets.
 ### 3.3 Reserved slugs and collisions
 
 Add `RESERVED_AGENT_SLUGS = {'agentconnect'}` validated on
-`CreateAgentBody`/`UpdateAgentBody`. The existing `RESERVED_SLUGS`
-(`http/dto/index.ts`) covers **org** slugs only; agent names have no protection
+`CreateAgentBody`/`UpdateAgentBody`. The existing `RESERVED_ORG_SLUGS`
+(`protocol/src/org-slug.ts`) covers **org** slugs only; agent names have no protection
 today, and presets must not be impersonable. This lands **before** any preset ships.
 
 Only the shipped preset's own slug is reserved (2026-07-29; the launch set also
