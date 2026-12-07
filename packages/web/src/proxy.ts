@@ -8,7 +8,7 @@ import {
 import { MOBILE_HOST_PATH } from './lib/artifact-content/mobile-host-protocol'
 
 // Console URLs carry an org segment (`-` is the local default org); bare entries rewrite to `/-/…`, then OrgProvider moves to the user's server-stored org, never a cookie's.
-const CONSOLE_ROOTS = [
+export const CONSOLE_ROOTS = [
   'home',
   'agents',
   'sessions',

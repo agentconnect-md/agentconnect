@@ -253,6 +253,25 @@ describe('POST /orgs', () => {
 })
 
 describe('PATCH /orgs/:id', () => {
+  it('refuses a rename to a reserved slug but lets an organization already holding one save (#4636)', async () => {
+    const { app, close } = buildHttpApp(prisma)
+    try {
+      const url = `/api/v1/orgs/${DEFAULT_ORG_ID}`
+      const refused = await app.inject({ method: 'PATCH', url, payload: { slug: 'slack' } })
+      expect(refused.statusCode).toBe(400)
+      expect(refused.json()).toMatchObject({ message: 'this name is reserved' })
+      // An organization created before its slug was reserved keeps it while editing its name.
+      await prisma.org.update({ where: { id: DEFAULT_ORG_ID }, data: { slug: 'slack' } })
+      const kept = await app.inject({ method: 'PATCH', url, payload: { name: 'Acme', slug: 'slack' } })
+      expect(kept.statusCode).toBe(200)
+      expect((kept.json() as OrgBody).name).toBe('Acme')
+      const renamed = await app.inject({ method: 'PATCH', url, payload: { slug: 'acme' } })
+      expect(renamed.statusCode).toBe(200)
+    } finally {
+      await close()
+    }
+  })
+
   it('renames name + slug for an owner', async () => {
     const { app, close } = buildHttpApp(prisma)
     try {

@@ -95,6 +95,12 @@
       "import": "./dist/mobile-artifact-host.js",
       "default": "./dist/mobile-artifact-host.js"
     },
+    "./org-slug": {
+      "development": "./src/org-slug.ts",
+      "types": "./dist/org-slug.d.ts",
+      "import": "./dist/org-slug.js",
+      "default": "./dist/org-slug.js"
+    },
     "./provider-key": {
       "development": "./src/provider-key.ts",
       "types": "./dist/provider-key.d.ts",
