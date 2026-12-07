@@ -113,6 +113,21 @@ describe('NewDeviceMailer', () => {
     expect(log.warn).toHaveBeenCalledWith({ userId: 'u1' }, 'new-device email: too many in flight; dropped')
   })
 
+  it('takes no slot for a member over their cap or without a verified address', async () => {
+    let release: () => void = () => {}
+    const gate = new Promise<void>((r) => (release = r))
+    const busy = mailer({ cap: false, send: () => gate.then(() => ({ ok: true, status: 200 })) as Promise<never> })
+    await Promise.all(Array.from({ length: DEVICE_NOTICE_IN_FLIGHT + 2 }, () => busy.m.newDevice(NOTICE)))
+    expect(busy.send).not.toHaveBeenCalled()
+    expect(busy.log.warn).not.toHaveBeenCalled()
+    // The same mailer still sends once the member is under the cap again.
+    busy.reserve.mockResolvedValue(true)
+    const sent = busy.m.newDevice(NOTICE)
+    release()
+    await sent
+    expect(busy.send).toHaveBeenCalledTimes(1)
+  })
+
   it('logs a refused send without throwing', async () => {
     const { m, log } = mailer({ status: 403 })
     await expect(m.newDevice(NOTICE)).resolves.toBeUndefined()

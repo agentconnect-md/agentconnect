@@ -93,9 +93,7 @@ export class NewDeviceMailer implements NewDeviceNotifier {
   async newDevice(notice: NewDeviceNotice): Promise<void> {
     const send = this.deps.send
     if (!send) return
-    if (this.inFlight >= DEVICE_NOTICE_IN_FLIGHT)
-      return this.deps.log?.warn({ userId: notice.userId }, 'new-device email: too many in flight; dropped')
-    this.inFlight++
+    let holding = false
     try {
       const to = await this.deps.users.verifiedEmail(notice.userId)
       if (!to) return this.deps.log?.info({ userId: notice.userId }, 'new-device email: no verified address; skipped')
@@ -108,6 +106,11 @@ export class NewDeviceMailer implements NewDeviceNotifier {
         ))
       )
         return this.deps.log?.info({ userId: notice.userId }, 'new-device email: daily cap reached; skipped')
+      // A slot only for a notice the member's own cap admitted, so one account cannot crowd out another's.
+      if (this.inFlight >= DEVICE_NOTICE_IN_FLIGHT)
+        return this.deps.log?.warn({ userId: notice.userId }, 'new-device email: too many in flight; dropped')
+      this.inFlight++
+      holding = true
       const [orgName, slug] = await Promise.all([
         this.deps.orgs.displayNameById(notice.orgId),
         this.deps.orgs.slugById(notice.orgId)
@@ -127,7 +130,7 @@ export class NewDeviceMailer implements NewDeviceNotifier {
     } catch (err) {
       this.deps.log?.warn({ err, userId: notice.userId }, 'new-device email: send failed')
     } finally {
-      this.inFlight--
+      if (holding) this.inFlight--
     }
   }
 }
