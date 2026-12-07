@@ -927,6 +927,7 @@
       "stepDone": "Done",
       "stepFailed": "Failed",
       "approvalNeeded": "Approval needed:",
+      "approvalNeededBy": "{agent} needs approval:",
       "approvalAsked": "Asked:",
       "approvalAllowed": "Allowed",
       "approvalDenied": "Denied",
