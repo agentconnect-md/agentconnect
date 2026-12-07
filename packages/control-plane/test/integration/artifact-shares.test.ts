@@ -26,6 +26,7 @@ import { DEFAULT_ORG_ID, DEFAULT_OWNER_ID } from '../../prisma/seed.js'
 const ORG = `/api/v1/orgs/${DEFAULT_ORG_ID}`
 const READ = '/api/v1/artifact-shares/read'
 const FILE = '/api/v1/artifact-shares/file'
+const FILES = '/api/v1/artifact-shares/files'
 const OIDC_AUDIENCE = 'artifact-share-test'
 
 const opened: HttpApp[] = []
@@ -612,6 +613,30 @@ describe('artifact share reads', () => {
     const outside = await app.inject({ method: 'POST', url: FILE, payload: { token, path: 'other.html' } })
     expect(outside.statusCode).toBe(404)
 
+    // The batch form needs no credentials either and signs the same URLs, in request order.
+    const batch = await app.inject({
+      method: 'POST',
+      url: FILES,
+      payload: { token, paths: ['img/chart.png', 'index.html'] }
+    })
+    expect(batch.statusCode, batch.body).toBe(200)
+    expect(batch.headers['x-robots-tag']).toBe('noindex')
+    expect(batch.headers['cache-control']).toBe('no-store')
+    const signed = batch.json().files as Array<{ path: string; url: string; mediaType: string }>
+    expect(signed.map((f) => [f.path, f.mediaType])).toEqual([
+      ['img/chart.png', 'image/png'],
+      ['index.html', 'text/html']
+    ])
+    expect(new URL(signed[0]!.url).pathname).toBe(url.pathname)
+    const batchOutside = await app.inject({
+      method: 'POST',
+      url: FILES,
+      payload: { token, paths: ['index.html', 'other.html'] }
+    })
+    expect(batchOutside.statusCode).toBe(404)
+    expect(batchOutside.json()).toMatchObject({ code: 'ARTIFACT_SHARE_NOT_FOUND' })
+    expect((await app.inject({ method: 'POST', url: FILES, payload: { token, paths: [] } })).statusCode).toBe(400)
+
     for (const unknown of ['A'.repeat(43), 'short']) {
       const res = await app.inject({ method: 'POST', url: READ, payload: { token: unknown } })
       expect(res.statusCode).toBe(404)
@@ -657,6 +682,25 @@ describe('artifact share reads', () => {
       headers: await bearer(outsider)
     })
     expect(strangerFile.statusCode).toBe(404)
+    const strangerFiles = await app.inject({
+      method: 'POST',
+      url: FILES,
+      payload: { token, paths: ['index.html'] },
+      headers: await bearer(outsider)
+    })
+    expect(strangerFiles.statusCode).toBe(404)
+    expect(strangerFiles.json()).toMatchObject({ code: 'ARTIFACT_SHARE_MEMBERS_ONLY' })
+    expect(
+      (await app.inject({ method: 'POST', url: FILES, payload: { token, paths: ['index.html'] } })).statusCode
+    ).toBe(401)
+    const memberFiles = await app.inject({
+      method: 'POST',
+      url: FILES,
+      payload: { token, paths: ['index.html', 'img/chart.png'] },
+      headers: await bearer(erin.sub)
+    })
+    expect(memberFiles.statusCode).toBe(200)
+    expect(memberFiles.json().files).toHaveLength(2)
     const read = await app.inject({ method: 'POST', url: READ, payload: { token }, headers: await bearer(erin.sub) })
     expect(read.statusCode).toBe(200)
     expect(read.json()).toMatchObject({ audience: 'org', revision: { number: 1 } })
@@ -712,6 +756,12 @@ describe('artifact share reads', () => {
     const moved = await fileOf(latest.token, 'index.html', 1)
     expect(moved.statusCode).toBe(409)
     expect(moved.json()).toMatchObject({ code: 'ARTIFACT_SHARE_REVISION_CHANGED' })
+    const filesOf = async (token: string, paths: string[], revision?: number) =>
+      await app.inject({ method: 'POST', url: FILES, payload: { token, paths, ...(revision ? { revision } : {}) } })
+    expect((await filesOf(latest.token, ['report.md'], 2)).statusCode).toBe(200)
+    const movedBatch = await filesOf(latest.token, ['index.html'], 1)
+    expect(movedBatch.statusCode).toBe(409)
+    expect(movedBatch.json()).toMatchObject({ code: 'ARTIFACT_SHARE_REVISION_CHANGED' })
 
     expect(await readOf(pinned.token)).toMatchObject({ kind: 'revision', revision: { number: 1, entry: 'index.html' } })
     expect((await fileOf(pinned.token, 'report.md')).statusCode).toBe(404)
@@ -721,7 +771,8 @@ describe('artifact share reads', () => {
     ).toBe(204)
     for (const [url, payload] of [
       [READ, { token: pinned.token }],
-      [FILE, { token: pinned.token, path: 'index.html' }]
+      [FILE, { token: pinned.token, path: 'index.html' }],
+      [FILES, { token: pinned.token, paths: ['index.html'] }]
     ] as const) {
       const res = await app.inject({ method: 'POST', url, payload })
       expect(res.statusCode).toBe(410)
@@ -743,6 +794,7 @@ describe('artifact share reads', () => {
     for (const request of [
       { method: 'POST' as const, url: READ, payload: { token } },
       { method: 'POST' as const, url: FILE, payload: { token, path: 'index.html' } },
+      { method: 'POST' as const, url: FILES, payload: { token, paths: ['index.html'] } },
       { method: 'POST' as const, url: shares(orgArtifact.artifactId), payload: { revision: 1, audience: 'org' } },
       { method: 'GET' as const, url: shares(orgArtifact.artifactId) },
       { method: 'PATCH' as const, url: `${shares(orgArtifact.artifactId)}/${id}`, payload: { audience: 'org' } },

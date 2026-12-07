@@ -491,7 +491,8 @@ whatever authorized its trigger, and is meant to run in `microsandbox` or a pool
   copy of the token for at most 24 hours in `push_farewell`, only to send one signed-out background push
   that names the organization and notice keys; it is dropped unsent if the same member registers the
   same token in that organization again. The `ownStateWrite` route flag lifts the read-only
-  OAuth scope on the pinned device routes alone.
+  OAuth scope on the pinned device routes. A `permission: 'read'` declaration lifts it too, under the org
+  subtree only on batch artifact signing, which must never write; `openapi.test.ts` pins both lists.
 
 - **A caller borrowing the agent's GitHub write** (`webchat-side-panels.md`, `mobile-pr-panel.md` §5.3): the
   session pull request's Merge and Merge-when-ready write GitHub with a token minted under the owning agent's

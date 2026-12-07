@@ -363,7 +363,11 @@ only in whose identity it carries.
   exception is a route that declares `read` through its Fastify route config,
   which says it gates its own writes: the MCP endpoint, a `POST`, declares it,
   admits a `read` key, and hides and refuses its write tools for that key
-  exactly as it does for an `mcp:read` token. An agent-level permission is
+  exactly as it does for an `mcp:read` token. Under `/orgs/:orgId` the same
+  mark also lifts the org-scope guard's `mcp:write` backstop for an OAuth token,
+  so an org route declares it only when it never writes: batch artifact signing
+  ([mobile-artifacts.md](mobile-artifacts.md) S2) is the one today, pinned in
+  `openapi.test.ts`. An agent-level permission is
   admitted only by a route that declares it through the same route config, so
   every undeclared route, including `/me/*`, the MCP endpoint, and any route
   added later, refuses it. When the declaring route carries an `:agentId`

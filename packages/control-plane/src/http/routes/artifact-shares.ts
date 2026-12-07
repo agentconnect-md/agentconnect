@@ -5,12 +5,15 @@ import type { HttpDeps } from '../deps.js'
 import { Tag } from '../plugins/openapi.js'
 import { refuseWithoutOrgSso } from '../org-scope.js'
 import type { ArtifactRevisionRecord, ArtifactShareRecord } from '../../persistence/ports.js'
+import { signFiles } from '../../artifacts/sign-files.js'
 import {
   ArtifactFileUrlDto,
+  ArtifactFileUrlListDto,
   ErrorDto,
   SharedArtifactBody,
   SharedArtifactDto,
-  SharedArtifactFileBody
+  SharedArtifactFileBody,
+  SharedArtifactFilesBody
 } from '../dto/index.js'
 
 const notEnabled = {
@@ -38,6 +41,14 @@ const membersOnly = {
   statusCode: 404,
   code: 'ARTIFACT_SHARE_MEMBERS_ONLY',
   message: 'this link is open to members of its organization only'
+}
+
+// A `latest` link moved on since the page read its revision; the page reloads rather than mix revisions.
+const revisionChanged = {
+  error: 'Conflict',
+  statusCode: 409,
+  code: 'ARTIFACT_SHARE_REVISION_CHANGED',
+  message: 'this link now shows a newer revision; open it again'
 }
 
 const READ_ROUTE_RESPONSES = { 401: ErrorDto, 403: ErrorDto, 404: ErrorDto, 409: ErrorDto, 410: ErrorDto }
@@ -167,17 +178,37 @@ export function artifactShareReadRoutes(deps: HttpDeps) {
         const opened = await open(req, reply, req.body.token)
         if (!opened) return reply
         if (req.body.revision !== undefined && req.body.revision !== opened.revision.number) {
-          return reply.code(409).send({
-            error: 'Conflict',
-            statusCode: 409,
-            code: 'ARTIFACT_SHARE_REVISION_CHANGED',
-            message: 'this link now shows a newer revision; open it again'
-          })
+          return reply.code(409).send(revisionChanged)
         }
         const file = opened.revision.manifest.files.find((f) => f.path === req.body.path)
         const get = file ? await deps.artifacts!.fileDownload(opened.revision, file.path) : null
         if (!file || !get) return reply.code(404).send(notFound)
         return { ...file, url: get.url, expiresAt: new Date(get.expiresAt).toISOString() }
+      }
+    )
+
+    r.post(
+      '/artifact-shares/files',
+      {
+        config: { permission: 'read' },
+        schema: {
+          tags: [Tag.Artifacts],
+          summary: 'Get signed downloads for several shared artifact files',
+          description:
+            'The batch form of `getSharedArtifactFileUrl`: one signed URL for each of 1 to 200 distinct manifest paths of the revision the link shows, in request order, each signed exactly as the single route signs it. Admission, `revision` and status codes are those of `getSharedArtifactFileUrl`; 404 `ARTIFACT_SHARE_NOT_FOUND` for the whole request when any path is not in the manifest, and 400 for an empty, oversized or repeated path list.',
+          operationId: 'signSharedArtifactFileUrls',
+          body: SharedArtifactFilesBody,
+          response: { 200: ArtifactFileUrlListDto, 400: ErrorDto, ...READ_ROUTE_RESPONSES }
+        }
+      },
+      async (req, reply) => {
+        const opened = await open(req, reply, req.body.token)
+        if (!opened) return reply
+        if (req.body.revision !== undefined && req.body.revision !== opened.revision.number) {
+          return reply.code(409).send(revisionChanged)
+        }
+        const files = await signFiles(deps.artifacts!, opened.revision, req.body.paths)
+        return files ? { files } : reply.code(404).send(notFound)
       }
     )
   }

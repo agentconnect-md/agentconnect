@@ -674,6 +674,12 @@ by the console itself, after the access check.
 - Each publication leaves a card in the conversation; opening it opens the viewer (§11).
 - Every open asks the CP to check the artifact's audience, then hands out byte addresses.
   The bytes are in the bucket, so an artifact opens while the daemon is offline.
+- A multi-file revision's addresses are signed in one request for up to 200 manifest paths,
+  member or share link alike, and reused until shortly before they expire; one file whose
+  address expired or was refused is signed again alone
+  ([mobile-artifacts.md](mobile-artifacts.md) S2). So a page already open keeps loading the
+  revision's files for up to a signed URL's lifetime (30 minutes by default) after its link
+  is turned off or its audience narrowed; the next open is refused at once.
 - A single file downloads as itself; a multi-file revision is fetched by manifest and
   zipped in the browser.
 
@@ -704,7 +710,8 @@ newer one exists the viewer offers to switch.
 - The share page shows the artifact: title, content, download, and "Latest revision" or
   "Revision N". It shows no session, conversation or workspace.
 - Switching a link's audience keeps the link.
-- **Off and on.** Turning a link off stops it at once (410). Sharing the same artifact or
+- **Off and on.** Turning a link off stops it at once (410) for every new read; a page already
+  open keeps the addresses it was given until they expire (§8.1). Sharing the same artifact or
   revision again turns that link back on, with the same address, as the owner chose. Turning
   on takes the artifact's row lock, as creation does; an off revision link no longer protects
   its revision (§10.1), so turning it on after that revision aged out is refused.

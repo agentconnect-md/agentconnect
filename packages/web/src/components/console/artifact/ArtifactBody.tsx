@@ -176,7 +176,17 @@ export function ArtifactBody({
 }) {
   const t = useTranslations('Artifacts.viewer')
   const number = revision.number
-  const files = useMemo(() => fileUrl ?? memberFileUrl(artifactId, number), [fileUrl, artifactId, number])
+  const manifestFiles = revision.manifest.files
+  const files = useMemo(
+    () =>
+      fileUrl ??
+      memberFileUrl(
+        artifactId,
+        number,
+        manifestFiles.map((f) => f.path)
+      ),
+    [fileUrl, artifactId, number, manifestFiles]
+  )
   const entry = revision.manifest.files.find((file) => file.path === revision.manifest.entry)
   const kind = entry ? artifactKind(entry.mediaType, entry.path) : 'other'
   const site = kind === 'page' && contentDomain !== undefined
