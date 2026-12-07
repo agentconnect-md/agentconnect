@@ -1410,6 +1410,17 @@ export default function SessionDetailView() {
           daemon: sessionBase.daemon ?? owner?.daemon
         }
       : sessionBase
+  // A live multi-agent Playground's member sessions, read as a refresh of its merged page would (channelId is the conversation id).
+  const liveConversationKey =
+    !conversationKey && session?.platform === 'playground' && (session.participants?.length ?? 0) > 1
+      ? session.channelId
+      : undefined
+  const { data: liveConversation } = useSWR(
+    liveConversationKey && activeOrg?.id ? (['conversation-by-key', activeOrg.id, liveConversationKey] as const) : null,
+    ([, orgId, key]) => fetchConversationByKey(key, orgId),
+    // A member's session exists only once it reports its first turn.
+    { refreshInterval: 10_000, revalidateOnFocus: false }
+  )
   // An unsent playground id lives only in this page's memory, so a reload reopens that agent's Playground instead of a not-found.
   const reopenAgentId =
     !session && !localSession && !sessionsLoading && !sessionDetailLoading ? playgroundAgentId(id) : undefined
@@ -3857,7 +3868,10 @@ export default function SessionDetailView() {
       : undefined
   // A multi-agent conversation's other member sessions, each read and answered under its own agent's rules (mobile-multi-agent.md §5.7).
   const representativeSessionId = session.realSessionId ?? session.id
-  const memberRoster = (conversationKey ? conversationMembers : selfConversation?.sessions) ?? []
+  const memberRoster =
+    (conversationKey
+      ? conversationMembers
+      : (selfConversation?.sessions ?? liveConversation?.conversation?.sessions)) ?? []
   const multiAgentApprovals = new Set(memberRoster.map((member) => member.agentId)).size > 1
   const approvalMembers: ApprovalMember[] = multiAgentApprovals
     ? memberRoster.flatMap((member) => {
