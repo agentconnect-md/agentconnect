@@ -28,9 +28,10 @@
 5. **Browser view (decided, view only)**: tabs and the address bar are shown read-only; `GET …/view/api/browser` and
    `GET …/view/api/browser/frame` are both open to a `view` token (read), so the existing GET frame path is enough and
    neither the desktop nor the CP changes (§6.4).
-6. Two problems found while reading code (operators shown as raw ids; watching from a phone keeps the same member's
-   web takeover from expiring) and a JPEG screenshot parameter are **deferred** by owner decision (§7.2), not in
-   phase 1.
+6. Problems found while reading code (operators shown as raw ids; a phone's `view` token shares the desktop identity of
+   the same member's web viewer, so watching keeps that member's web takeover from expiring and the token can release
+   it) and a JPEG screenshot parameter are **deferred** by owner decision (§7.2), not in phase 1; the takeover effects
+   are documented in §2.4 and §5.
 
 ## 1. Current state
 
@@ -165,8 +166,12 @@ Changes:
   not read the query: the route owns the mode. Anything else still gets 403 `interactive sign-in required`. A delegated
   invocation stays refused in `withInternalInvocationAuth` for either form. The device lookup happens on this one
   route only, adding no cost to other requests. `VerifyApiKey` does not change.
-- `org-scope.ts`: when `req.appDeviceId` is set and the route has this config, `mcp:write` is not required (minting a
-  view token changes no organization resource); `ownStateWrite` is not reused.
+- `org-scope.ts`: when `req.appDeviceId` is set and the route has this config, `mcp:write` is not required;
+  `ownStateWrite` is not reused. Justification: minting a view token changes no organization resource, and the token
+  cannot take control, send input or touch the browser bar (read). The one state it can change on the desktop is the
+  calling member's own takeover (§2.4: it keeps it alive and can release it), because the desktop knows the token only
+  as that member. That is the member's own session state on one Computer, the same class `ownStateWrite` exists for,
+  not an organization resource; a `mcp:read` grant was approved by that same member.
 - Route handler: with `req.appDeviceId`, a request without `mode=view` gets 403, and `mode` is always `view`
   (regardless of `OrganizationWrite`); a signed-in person asking for `mode=view` gets `view` too. Permissions and
   409/429/402/503 are exactly as today. The grant's TURN username stays `viewer-<userId>`.
@@ -292,9 +297,21 @@ list or `ComputerDto.lease.agentName`; the member name from `GET /members`, fall
 (`ComputerDto.stoppedAt`) shows "Stopped by <member>". Extracting a shared protocol function and changing web with it
 is for later (§7.2).
 
-Known limitation (not fixed in phase 1, §7.2): while the same member has taken over on web, the phone shows "you are
-in control" because of the shared `console:<userId>`, and keeps that takeover from being handed back after 15 s
-without a heartbeat. The app shows `inControl: true` as "You have taken over (on another device)".
+Known limitations (owner decision B2, 2026-12-07: not fixed in phase 1, §7.2). The desktop keys every viewer by
+`console:<userId>` (read, `mcp-access.ts`), so a phone's `view` token and the same member's web `control` viewer are
+one client to it. While that member has taken over on web:
+
+- **The phone keeps the takeover alive.** Every viewer request refreshes `lastSeen` for the shared client (read,
+  `viewer.ts`), so the 15 s hand-back never fires while the phone watches. Common case: take over on web, walk away,
+  check the agent from the phone; the agent stays blocked for as long as the phone watches.
+- **A view token can end the takeover.** `POST /view/api/control` with `release` is not gated on `principal.control`
+  and calls `handBack(principal.client)` (read), so agent input resumes while the member at the browser believes they
+  hold the desktop. Our app never sends `release`; any other client holding a device-minted token could.
+- Both hold on every desktop, already deployed or new, until the §7.2 fix ships on the desktop.
+
+The phone also shows "you are in control" because of the shared client. The app shows `inControl: true` as "You have
+taken over on another device. The agent stays paused while you watch here.", so the member knows why the agent is not
+moving and can hand back on web.
 
 ## 3. Transport
 
@@ -414,8 +431,10 @@ Estimated 500–700 lines of Dart, excluding UI (inferred).
 - **Who may watch**: the same rules as web — `allowedMembers` (always including the owner) or policy editors; a member
   who can see the session but is not allowed sees "You don't have permission to watch this computer" in the Computer
   tab, and no picture.
-- **View only**: the token's `mode` is always `view`, and the desktop refuses `control`/`input` (read). The app sends no
-  input.
+- **View only**: the token's `mode` is always `view`; the desktop refuses `take`, `input` and the browser bar's control
+  calls for it (read). It does not refuse `release`, and it shares the member's desktop identity, so the token can end
+  or keep alive that member's own web takeover (§2.4, deferred by B2). The app sends no input and never calls
+  `control`.
 - **Credential isolation**: the OAuth token goes only to the CP; the view token goes only to a relay, is kept in memory,
   never in `flutter_secure_storage`, never logged.
 - **Nothing on disk**:
@@ -535,9 +554,10 @@ when it is off or absent the app stays on screenshots.
 - **Operators shown as raw ids (former Q8, part one).** Add a pure protocol function `viewerOperator(status)`
   (`agent` / `member` / `owner` / `local` / idle) with an `operator.json` test vector, have web's status line show
   names, and switch the app to the shared function. ≈1–1.5 person-days.
-- **A phone watching keeps the same member's web takeover from expiring (former Q8, part two).** The desktop's
-  `viewer.ts` does `lastSeen.set(principal.client)` on every request, and the client is `console:<userId>` (read).
-  Refresh only when `principal.control`, or put a viewer instance id in the token so the client becomes
+- **A phone watching keeps the same member's web takeover from expiring, and can release it (former Q8, part two;
+  B2).** The desktop's `viewer.ts` does `lastSeen.set(principal.client)` on every request, the client is
+  `console:<userId>`, and `release` is not gated on control (read). Refresh only when `principal.control` and require
+  control for `release`, or put a viewer instance id in the token so the client becomes
   `console:<userId>#<instance>`. The former ≈0.5 person-day. The token could also carry its source (device / browser)
   so the desktop audit can tell them apart.
 - **JPEG screenshot parameter (former Q9).** `GET /view/api/frame?format=jpeg&maxWidth=…&quality=…`; older desktops
@@ -549,7 +569,7 @@ when it is off or absent the app stays on screenshots.
 - **A low-bitrate video for one viewer** (§3.3): a second encode on the desktop, 2–4 person-days, depending on phase 2
   data.
 
-## 8. Decisions (2026-12-04, A2 2026-12-07)
+## 8. Decisions (2026-12-04; A2 and B2 2026-12-07)
 
 The owner's answers:
 
@@ -569,6 +589,8 @@ The owner's answers:
 - **Q7 Browser view**: built, view only; phase 1 HTTP polling, phase 2 DataChannel pushed frames (§6.4).
 - **Q8 Operators as raw ids, and a phone keeping a web takeover alive**: later, not in phase 1 (§7.2); phase 1 resolves
   names locally in the app (§2.4).
+- **B2 A view token and the member's takeover** (2026-12-07, after review): the keep-alive and the ungated `release`
+  stay deferred to §7.2; §2.4 and §5 state both effects, and §2.2 gives the `mcp:write` waiver's justification.
 - **Q9 JPEG screenshot parameter**: later, not in phase 1 (§7.2).
 - **Stored-screenshot fallback** (left to me by the owner): not built; the Computer tab only explains why it cannot
   watch (end of §2.2).
