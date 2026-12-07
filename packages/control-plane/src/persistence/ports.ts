@@ -1676,7 +1676,7 @@ export interface OAuthRepo {
   /** Upsert the device, replace its live grant in the organization (tokens and push rows too) and create the new grant, in one transaction (§5.3). */
   createDeviceGrant(
     input: CreateDeviceGrantInput
-  ): Promise<{ grant: OAuthGrantRecord; device: AppDeviceRecord; replacedGrantIds: string[] }>
+  ): Promise<{ grant: OAuthGrantRecord; device: AppDeviceRecord; replacedGrantIds: string[]; created: boolean }>
   /** The grant an access token (by its peppered hash) was minted under, if it is an OAuth token. */
   grantIdForAccessHash(hash: string): Promise<string | null>
   /** The grant an `api_key` row was minted under, if it is an OAuth token. */
@@ -8335,6 +8335,8 @@ export interface UserRepo {
 
   /** The caller's own profile (`GET /me`); null when the row is gone. */
   getProfile(userId: string): Promise<UserProfileRecord | null>
+  /** The stored address when a sign-in method verified it as the account's own; null otherwise (security notices go only there). */
+  verifiedEmail(userId: string): Promise<string | null>
 
   /** Self-service display-name edit (`PATCH /me`). Email remains immutable here;
    * profile-photo bytes have their own validated upload route. Throws P2025 (→ 404)

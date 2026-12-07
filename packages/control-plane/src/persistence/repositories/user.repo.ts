@@ -1117,6 +1117,14 @@ export class PgUserRepo implements UserRepo {
     return user ? toProfileRecord(user) : null
   }
 
+  async verifiedEmail(userId: string): Promise<string | null> {
+    const user = await this.db.user.findUnique({
+      where: { id: userId },
+      select: { email: true, emailVerifiedAt: true }
+    })
+    return user && user.emailVerifiedAt && !isSyntheticEmail(user.email) ? user.email : null
+  }
+
   async updateProfile(userId: string, patch: { displayName: string }): Promise<UserProfileRecord> {
     // Only the display name — email is immutable through this path (the OIDC
     // provider owns it; see the port contract).

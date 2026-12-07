@@ -453,6 +453,7 @@ import { createEmailCpProvider } from './platforms/email/provider.js'
 import { emailAddressRoutes } from './platforms/email/routes.js'
 import { emailSettingsRoutes } from './platforms/email/settings-routes.js'
 import { emailRelayDeployment, resolveEmailDeployment } from './platforms/email/deployment.js'
+import { NewDeviceMailer } from './registry/newDeviceEmail.js'
 import { weChatLoginRoutes } from './platforms/wechat/routes.js'
 import { WeChatLoginService } from './platforms/wechat/login.js'
 import { createWeChatLoginClient, WECHAT_DEFAULT_API_URL, type WeChatLoginClient } from './platforms/wechat/ilink.js'
@@ -927,7 +928,15 @@ export function buildContainer(
       log: { debug: (o, m) => http.log.debug(o, m), warn: (o, m) => http.log.warn(o, m) }
     })
   })
-  const oauth = new OAuthService(repos.oauth, apiKeys, codec, clock, repos.org, repos.audit)
+  // A device's first sign-in emails the member's verified address through the deployment's Email sender (mobile-devices-qr-login.md §4.5).
+  const newDeviceMailer = new NewDeviceMailer({
+    email: resolveEmailDeployment(config),
+    users: repos.user,
+    orgs: repos.org,
+    consoleOrigin: config.PUBLIC_WEB_URL ?? null,
+    log: { info: (o, m) => http.log.info(o, m), warn: (o, m) => http.log.warn(o, m) }
+  })
+  const oauth = new OAuthService(repos.oauth, apiKeys, codec, clock, repos.org, repos.audit, newDeviceMailer)
   const inviteLinks = new OrgInviteLinkService(
     new OrgInviteLinkCodec(config.API_KEY_PEPPER),
     repos.orgInviteLink,
