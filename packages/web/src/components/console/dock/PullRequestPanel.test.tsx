@@ -19,6 +19,7 @@ const wire = vi.hoisted(() => ({
   mergeAnswers: [] as Array<Error | null>,
   // The direct merge seam: every call recorded, failing with `mergeNowFailure` when set.
   mergeNowCalls: [] as string[],
+  mergeNowHeads: [] as Array<string | null | undefined>,
   mergeNowFailure: null as null | Error
 }))
 
@@ -47,8 +48,9 @@ vi.mock('@/lib/api', () => {
       if (answer) return Promise.reject(answer)
       return Promise.resolve({ armed: enabled, placement: enabled ? 'daemon' : null, waitingOn: null, error: null })
     }),
-    mergeSessionPullRequest: vi.fn((sessionId: string) => {
+    mergeSessionPullRequest: vi.fn((sessionId: string, expectedHeadOid?: string | null) => {
       wire.mergeNowCalls.push(sessionId)
+      wire.mergeNowHeads.push(expectedHeadOid)
       if (wire.mergeNowFailure) return Promise.reject(wire.mergeNowFailure)
       return Promise.resolve({ merged: true })
     })
@@ -86,6 +88,7 @@ function pr(overrides: Partial<SessionPullRequestDto> = {}): SessionPullRequestD
     isDraft: false,
     url: 'https://github.com/acme/api/pull/57',
     headRef: 'feat/dock',
+    headOid: 'sha_SHOWN',
     baseRef: 'main',
     additions: 120,
     deletions: 30,
@@ -189,6 +192,7 @@ beforeEach(() => {
   wire.mergeFailure = null
   wire.mergeAnswers = []
   wire.mergeNowCalls = []
+  wire.mergeNowHeads = []
   wire.mergeNowFailure = null
   verdicts = []
 })
@@ -701,6 +705,8 @@ describe('PullRequestPanel body', () => {
     await press('[data-pr-merge-now]')
 
     expect(wire.mergeNowCalls).toEqual(['session-1'])
+    // The confirm merges the head that was on screen when Merge was armed.
+    expect(wire.mergeNowHeads).toEqual(['sha_SHOWN'])
     expect(wire.calls).toHaveLength(2) // the post-write re-read, riding the CP's own invalidation
   })
 

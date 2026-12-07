@@ -91,6 +91,7 @@ import {
   SessionPullRequestQueryDto,
   SessionPullRequestAutoMergeBodyDto,
   SessionPullRequestAutoMergeDto,
+  SessionPullRequestMergeBodyDto,
   SessionPullRequestMergeDto,
   SessionSandboxKeepAliveDto,
   type SessionPullRequestDtoT,
@@ -656,6 +657,8 @@ function toSessionPullRequestDto(
 ): SessionPullRequestDtoT {
   return {
     ...link,
+    provider: 'github',
+    headOid: view.headOid,
     canArmAutoMerge,
     canMerge,
     autoMergeArmed: autoMerge ? autoMerge.armed : null,
@@ -1849,7 +1852,7 @@ export function sessionRoutes(deps: HttpDeps) {
           tags: [Tag.Sessions],
           summary: 'Get the session’s pull request',
           description:
-            'This session’s pull request: identity (repo, number, url, head/base) plus live state (checks, current reviews, unresolved review threads) proxied from GitHub in one GraphQL read. Identity comes from the owning hook run where one exists (`linkedBy: run`, which also carries the review facts a rate-limited answer falls back on); otherwise from the head branch of the checkout this session works in (`linkedBy: head-branch`, `linkBranch`, `linkScope`), so a pull request the agent opened mid-conversation is linked too — `linkScope: shared` means the branch came from the agent’s primary checkout, which every session on a shared-workspace agent works in, so the pull request is real but not exclusively this session’s; `linkAmbiguous` says the branch has more than one open pull request and this is the first of them. `canMerge` says whether the caller may merge or arm merge-when-ready here — anyone who may send messages in this session, never an organization viewer — apart from `canArmAutoMerge`, which says whether the owning agent’s repository access allows it. `autoMergeSessionPlaced` says whether an arm from this session names it — the pull request’s agent is this session’s and the serving daemon places arms by session — which is the one case in which this session’s own wake starts the pod a sleeping arm is refused for. GitHub being rate limited, denying the installation, or unreachable is data — `degraded` names which, identity survives, and the live lists are empty — because a panel that still names its PR beats an empty one. 404 when neither source names a pull request (no run and no pull request for that branch, a purged session, a workspace that is not a checkout, no daemon serving the agent) or when the deployment has no GitHub App configured; the console then draws its branch state and a create action instead. Review thread bodies are user content: proxied, never stored.',
+            'This session’s pull request: identity (code host `provider`, repo, number, url, head/base) plus live state (checks, current reviews, unresolved review threads) proxied from GitHub in one GraphQL read. Identity comes from the owning hook run where one exists (`linkedBy: run`, which also carries the review facts a rate-limited answer falls back on); otherwise from the head branch of the checkout this session works in (`linkedBy: head-branch`, `linkBranch`, `linkScope`), so a pull request the agent opened mid-conversation is linked too — `linkScope: shared` means the branch came from the agent’s primary checkout, which every session on a shared-workspace agent works in, so the pull request is real but not exclusively this session’s; `linkAmbiguous` says the branch has more than one open pull request and this is the first of them. `canMerge` says whether the caller may merge or arm merge-when-ready here — anyone who may send messages in this session, never an organization viewer — apart from `canArmAutoMerge`, which says whether the owning agent’s repository access allows it. `autoMergeSessionPlaced` says whether an arm from this session names it — the pull request’s agent is this session’s and the serving daemon places arms by session — which is the one case in which this session’s own wake starts the pod a sleeping arm is refused for. GitHub being rate limited, denying the installation, or unreachable is data — `degraded` names which, identity survives, and the live lists are empty — because a panel that still names its PR beats an empty one. 404 when neither source names a pull request (no run and no pull request for that branch, a purged session, a workspace that is not a checkout, no daemon serving the agent) or when the deployment has no GitHub App configured; the console then draws its branch state and a create action instead. Review thread bodies are user content: proxied, never stored.',
           operationId: 'getSessionPullRequest',
           params: IdParam,
           querystring: SessionPullRequestQueryDto,
@@ -2037,9 +2040,10 @@ export function sessionRoutes(deps: HttpDeps) {
           tags: [Tag.Sessions],
           summary: 'Merge the session’s pull request',
           description:
-            'Merges this session’s pull request (squash) — the same identity the GET resolves, from the owning run or the session branch — using an installation token clamped to the owning agent’s repository tier (the write requires `pull_requests: write`, so a read- or comment-tier agent is refused 403). The caller must be someone who may send messages in this session and not an organization viewer, else 403 (`PULL_REQUEST_MERGE_FORBIDDEN` when the session is the reason); each merge is audited with the caller and credential kind. Idempotent: an already-merged pull request succeeds without a mutation. 404 mirrors the GET; 409 relays GitHub declining the merge (not mergeable, checks failing); 429 is GitHub rate limiting; 502 is GitHub unreachable.',
+            'Merges this session’s pull request (squash) — the same identity the GET resolves, from the owning run or the session branch — using an installation token clamped to the owning agent’s repository tier (the write requires `pull_requests: write`, so a read- or comment-tier agent is refused 403). The caller must be someone who may send messages in this session and not an organization viewer, else 403 (`PULL_REQUEST_MERGE_FORBIDDEN` when the session is the reason); each merge is audited with the caller and credential kind. Idempotent: an already-merged pull request succeeds without a mutation. `expectedHeadOid` (the GET’s `headOid` the caller was shown) pins the merge to that head: 409 `PULL_REQUEST_HEAD_MOVED` when the pull request’s head is another commit now; without it the merge pins the head of the CP’s current projection, which may be up to 20 s old or newer than what the caller saw. 404 mirrors the GET; 409 relays GitHub declining the merge (not mergeable, checks failing); 429 is GitHub rate limiting; 502 is GitHub unreachable.',
           operationId: 'mergeSessionPullRequest',
           params: IdParam,
+          body: SessionPullRequestMergeBodyDto,
           response: {
             200: SessionPullRequestMergeDto,
             403: ErrorDto,
@@ -2072,16 +2076,30 @@ export function sessionRoutes(deps: HttpDeps) {
         if (!canView(agent, ctxOf(req))) return reply.code(403).send(PULL_REQUEST_WRITE_FORBIDDEN)
         try {
           const cred = await github.mintAutoMergeForAgent(agent, linked.repoId, linked.repoFullName)
-          // Pin the head the operator was shown: the projection is the same cached one the panel renders,
-          // and a commit pushed after it lands makes GitHub refuse rather than merge an unreviewed revision.
-          const projection = await view.view({
+          const key = {
             orgId: orgOf(req),
             installationId: linked.installationId,
             repoId: linked.repoId,
             repoFullName: linked.repoFullName,
             pullNumber: linked.pullNumber
-          })
-          if (!projection.headOid) {
+          }
+          const expected = req.body?.expectedHeadOid
+          // Pin the head the caller was shown when they name it, else the cached projection's; GitHub refuses a later push either way.
+          let projection = await view.view(key)
+          // A cached head that differs may only be stale, so one fresh read decides before refusing.
+          if (expected && projection.state !== 'merged' && projection.headOid !== expected) {
+            projection = await view.view(key, true)
+          }
+          if (expected && projection.state !== 'merged' && projection.headOid !== expected) {
+            return reply.code(409).send({
+              error: 'Conflict',
+              statusCode: 409,
+              message: 'new commits were pushed since this pull request was shown — review it again',
+              code: 'PULL_REQUEST_HEAD_MOVED'
+            })
+          }
+          const pin = expected ?? projection.headOid
+          if (!pin) {
             return reply.code(409).send({
               error: 'Conflict',
               statusCode: 409,
@@ -2091,14 +2109,14 @@ export function sessionRoutes(deps: HttpDeps) {
           const merged = await view.merge(
             { repoId: linked.repoId, repoFullName: linked.repoFullName, pullNumber: linked.pullNumber },
             cred.token,
-            projection.headOid
+            pin
           )
           await auditPullRequestWrite(
             req,
             owned.session,
             'pull_request_merge',
             { repoFullName: linked.repoFullName, pullNumber: linked.pullNumber, agentId: agent.id },
-            { headOid: projection.headOid, method: 'squash' }
+            { headOid: pin, method: 'squash' }
           )
           return merged
         } catch (err) {

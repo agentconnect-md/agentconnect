@@ -52,6 +52,7 @@ export function pullRequestTabStatus(answer: PullRequestPanelAnswer): DockTabSta
 }
 
 /** §5.2's one structured instruction: every unresolved thread (location + body), one turn, the agent resolves what it fixes. Exported so the post's exact content is pinned, not approximated. */
+// The mobile app keeps a copy of this text (mobile-pr-panel.md decision 13): change both.
 export function autoFixInstruction(view: SessionPullRequestDto): string {
   const threads = view.threads
     .map((thread, index) => `${index + 1}. ${thread.location} — ${thread.author}: ${thread.body}`)
@@ -66,6 +67,7 @@ export function autoFixInstruction(view: SessionPullRequestDto): string {
 }
 
 /** The turn the Create-pull-request action posts. One instruction covering both halves, because a branch with no upstream cannot be reviewed: publish it, then open the PR. Exported so the post's exact content is pinned, not approximated. */
+// The mobile app keeps a copy of this text (mobile-pr-panel.md decision 13): change both.
 export function createPullRequestInstruction(
   branch: string | null,
   tracking: string | null,
@@ -381,13 +383,15 @@ export function PullRequestPanel({
   // and the box's most prominent control must not spend it.
   const [mergeNow, setMergeNow] = useState<{ busy: boolean; err: string | null }>({ busy: false, err: null })
   const [mergeArmed, setMergeArmed] = useState(false)
+  // The head shown when Merge was armed: the confirm merges that commit or is refused, never a later push.
+  const mergeHead = useRef<string | null>(null)
   useEffect(() => {
     setMergeNow({ busy: false, err: null })
     setMergeArmed(false)
   }, [sessionId])
   const doMerge = () => {
     setMergeNow({ busy: true, err: null })
-    mergeSessionPullRequest(sessionId).then(
+    mergeSessionPullRequest(sessionId, mergeHead.current).then(
       () => {
         setMergeNow({ busy: false, err: null })
         setMergeArmed(false)
@@ -892,7 +896,10 @@ export function PullRequestPanel({
                       ? 'Draft pull requests can’t be merged'
                       : 'Merge this pull request now (squash)'
                 }
-                onClick={() => setMergeArmed(true)}
+                onClick={() => {
+                  mergeHead.current = view.headOid ?? null
+                  setMergeArmed(true)
+                }}
               >
                 <Icon name="git-merge" size={13} />
                 {t('merge')}

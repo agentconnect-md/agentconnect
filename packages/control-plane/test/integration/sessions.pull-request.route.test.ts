@@ -271,6 +271,7 @@ describe('GET /sessions/:id/pull-request', () => {
     const res = await running.app.inject({ method: 'GET', url: `${ORG}/sessions/${session}/pull-request` })
     expect(res.statusCode).toBe(200)
     expect(res.json()).toEqual({
+      provider: 'github',
       repoFullName: REPO,
       pullNumber: PULL,
       title: 'Ship the panel',
@@ -279,6 +280,7 @@ describe('GET /sessions/:id/pull-request', () => {
       isDraft: false,
       url: `https://github.com/${REPO}/pull/${PULL}`,
       headRef: 'feat/panel',
+      headOid: 'sha_HEAD',
       baseRef: 'main',
       additions: 120,
       deletions: 8,
@@ -931,6 +933,43 @@ describe('POST /sessions/:id/pull-request/merge', () => {
     expect(mutation.body.query).toContain('mergePullRequest')
     expect(mutation.body.query).toContain('expectedHeadOid')
     expect(mutation.body.variables).toMatchObject({ expectedHeadOid: 'sha_HEAD' })
+  })
+
+  it('merges the head the caller names when it is still the head', async () => {
+    const session = await seedAgentAndSession()
+    await seedPullRequestRun(session)
+    const github = githubStub([
+      graphqlOk(fullAnswer()),
+      mergeNode(false),
+      graphqlOk({ data: { mergePullRequest: { clientMutationId: null } } })
+    ])
+    const running = app(github.view, undefined, fakeGithub())
+
+    const res = await running.app.inject({
+      method: 'POST',
+      url: `${ORG}/sessions/${session}/pull-request/merge`,
+      payload: { expectedHeadOid: 'sha_HEAD' }
+    })
+    expect(res.statusCode).toBe(200)
+    const mutation = github.calls[2] as { body: { variables: Record<string, unknown> } }
+    expect(mutation.body.variables).toMatchObject({ expectedHeadOid: 'sha_HEAD' })
+  })
+
+  it('refuses 409 PULL_REQUEST_HEAD_MOVED when the head moved past the one the caller saw, after one fresh read', async () => {
+    const session = await seedAgentAndSession()
+    await seedPullRequestRun(session)
+    // The cached read, then the forced re-read: both name a newer head than the one shown.
+    const github = githubStub([graphqlOk(fullAnswer()), graphqlOk(fullAnswer())])
+    const running = app(github.view, undefined, fakeGithub())
+
+    const res = await running.app.inject({
+      method: 'POST',
+      url: `${ORG}/sessions/${session}/pull-request/merge`,
+      payload: { expectedHeadOid: 'sha_SHOWN_EARLIER' }
+    })
+    expect(res.statusCode).toBe(409)
+    expect(res.json()).toMatchObject({ code: 'PULL_REQUEST_HEAD_MOVED' })
+    expect(github.calls).toHaveLength(2) // two projection reads, no mutation
   })
 
   it('refuses a read-tier agent with 403 before any GitHub call', async () => {
