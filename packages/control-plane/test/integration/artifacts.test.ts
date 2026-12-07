@@ -365,6 +365,82 @@ describe('artifact read routes', () => {
     }
   })
 
+  it('signs several files in one request, in order, exactly as the single route, and refuses the whole batch for an unknown path', async () => {
+    const h = harness()
+    const dana = await makeUser(`batch-dana-${randomUUID()}`, 'collaborator')
+    const erin = await makeUser(`batch-erin-${randomUUID()}`, 'collaborator')
+    const priv = await agentAndSession({ visibility: 'private', ownerIdentity: `user:${dana}` })
+    const done = await publish(h, priv.agent, priv.sessionId, {
+      manifest: manifestOf(
+        ['index.html', '<p>x</p>'],
+        ['app.js', 'js', 'text/javascript'],
+        ['img/chart.png', 'png', 'image/png']
+      )
+    })
+    const sign = (userId: string, payload: { paths: string[] }, revision = 1) =>
+      appAs(userId, h.service).app.inject({
+        method: 'POST',
+        url: `${ORG}/artifacts/${done.artifactId}/revisions/${revision}/files/sign`,
+        payload
+      })
+
+    const batch = await sign(dana, { paths: ['img/chart.png', 'index.html'] })
+    expect(batch.statusCode, batch.body).toBe(200)
+    const files = batch.json().files as Array<{ path: string; url: string; expiresAt: string; mediaType: string }>
+    expect(files.map((f) => [f.path, f.mediaType])).toEqual([
+      ['img/chart.png', 'image/png'],
+      ['index.html', 'text/html']
+    ])
+    const single = (
+      await appAs(dana, h.service).app.inject({
+        method: 'GET',
+        url: `${ORG}/artifacts/${done.artifactId}/revisions/1/file?path=${encodeURIComponent('img/chart.png')}`
+      })
+    ).json()
+    expect(Object.keys(files[0]!).sort()).toEqual(Object.keys(single).sort())
+    const url = new URL(files[0]!.url)
+    expect(url.pathname).toBe(`/ac-cache/src/${DEFAULT_ORG_ID}/artifact/${done.artifactId}/1/img/chart.png`)
+    expect(url.searchParams.get('response-content-disposition')).toBe(attachmentDisposition('chart.png'))
+    expect(url.searchParams.get('response-content-type')).toBe('application/octet-stream')
+    expect(files[0]!.expiresAt).toBe(single.expiresAt)
+
+    // One path outside the manifest refuses the whole batch, like the single route; so does anyone outside the audience.
+    expect((await sign(dana, { paths: ['index.html', 'other.html'] })).statusCode).toBe(404)
+    expect((await sign(dana, { paths: ['index.html'] }, 2)).statusCode).toBe(404)
+    expect((await sign(erin, { paths: ['index.html'] })).statusCode).toBe(404)
+    for (const paths of [[], ['index.html', 'index.html'], Array.from({ length: 201 }, (_, i) => `f${i}`)]) {
+      expect((await sign(dana, { paths })).statusCode, JSON.stringify(paths.slice(0, 2))).toBe(400)
+    }
+  })
+
+  it('lets a read-only (mcp:read) token batch-sign, while it still cannot write', async () => {
+    const h = harness()
+    const { agent, sessionId } = await agentAndSession()
+    const done = await publish(h, agent, sessionId)
+    const minter = appAs(DEFAULT_OWNER_ID, h.service).app
+    const minted = await minter.inject({ method: 'POST', url: '/api/v1/me/keys', payload: { orgId: DEFAULT_ORG_ID } })
+    expect(minted.statusCode).toBe(201)
+    const { apiKey, apiKeyId } = minted.json() as { apiKey: string; apiKeyId: string }
+    await prisma.apiKey.update({ where: { id: apiKeyId }, data: { scopes: ['mcp:read'] } })
+    const headers = { authorization: `Bearer ${apiKey}` }
+
+    const signed = await minter.inject({
+      method: 'POST',
+      url: `${ORG}/artifacts/${done.artifactId}/revisions/1/files/sign`,
+      headers,
+      payload: { paths: ['index.html'] }
+    })
+    expect(signed.statusCode, signed.body).toBe(200)
+    expect(signed.json().files).toHaveLength(1)
+    const fork = await minter.inject({
+      method: 'POST',
+      url: `${ORG}/artifacts/${done.artifactId}/forks`,
+      headers,
+      payload: { revision: 1, idempotencyKey: 'read-only-fork-0001' }
+    })
+    expect(fork.statusCode).toBe(403)
+  })
+
   it('answers 404 to everyone outside the audience, and while no revision is ready', async () => {
     const h = harness()
     const dana = await makeUser(`route-dana-${randomUUID()}`, 'collaborator')
@@ -540,5 +616,12 @@ describe('artifact read routes', () => {
       expect(res.statusCode).toBe(409)
       expect(res.json()).toMatchObject({ code: 'ARTIFACTS_NOT_ENABLED' })
     }
+    const batch = await off.app.inject({
+      method: 'POST',
+      url: `${ORG}/artifacts/${done.artifactId}/revisions/1/files/sign`,
+      payload: { paths: ['index.html'] }
+    })
+    expect(batch.statusCode).toBe(409)
+    expect(batch.json()).toMatchObject({ code: 'ARTIFACTS_NOT_ENABLED' })
   })
 })

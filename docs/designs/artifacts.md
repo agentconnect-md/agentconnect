@@ -674,6 +674,10 @@ by the console itself, after the access check.
 - Each publication leaves a card in the conversation; opening it opens the viewer (§11).
 - Every open asks the CP to check the artifact's audience, then hands out byte addresses.
   The bytes are in the bucket, so an artifact opens while the daemon is offline.
+- A multi-file revision's addresses are signed in one request for up to 200 manifest paths,
+  member or share link alike, and reused until shortly before they expire; one file whose
+  address expired or was refused is signed again alone
+  ([mobile-artifacts.md](mobile-artifacts.md) S2).
 - A single file downloads as itself; a multi-file revision is fetched by manifest and
   zipped in the browser.
 

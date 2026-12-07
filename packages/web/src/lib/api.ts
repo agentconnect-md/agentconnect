@@ -3687,6 +3687,20 @@ export function getArtifactFileUrl(artifactId: string, revision: number, path: s
   )
 }
 
+/** Signed GETs for up to 200 manifest files in one request, in order; 404 for the whole batch, or from a CP without the route. */
+export async function signArtifactFileUrls(
+  artifactId: string,
+  revision: number,
+  paths: readonly string[]
+): Promise<ArtifactFileUrlDto[]> {
+  return (
+    await apiPost<{ files: ArtifactFileUrlDto[] }>(
+      `${orgBase()}/artifacts/${encodeURIComponent(artifactId)}/revisions/${revision}/files/sign`,
+      { paths }
+    )
+  ).files
+}
+
 /** The artifact's links, live or off, then its live legacy ones (artifacts.md §8.3). */
 export async function listArtifactShares(artifactId: string): Promise<ArtifactShareDto[]> {
   return (
@@ -3753,6 +3767,21 @@ export function getSharedArtifactFileUrl(token: string, path: string, revision?:
     path,
     ...(revision === undefined ? {} : { revision })
   })
+}
+
+/** `getSharedArtifactFileUrl` for up to 200 paths in one request, in order. */
+export async function signSharedArtifactFileUrls(
+  token: string,
+  paths: readonly string[],
+  revision?: number
+): Promise<ArtifactFileUrlDto[]> {
+  return (
+    await sharePost<{ files: ArtifactFileUrlDto[] }>('/artifact-shares/files', {
+      token,
+      paths,
+      ...(revision === undefined ? {} : { revision })
+    })
+  ).files
 }
 
 /** Resolve a shared image's cached original for this viewer: its current state and, when ready, a fresh temporary GET. */

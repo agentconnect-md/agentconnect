@@ -1,5 +1,12 @@
 // Artifact bytes in the browser (artifacts.md §5.5, §8.1): fetched through a signed GET, typed by the manifest, saved or zipped here.
-import { getArtifactFileUrl, getArtifactRevision, getSharedArtifactFileUrl } from '@/lib/api'
+import {
+  ApiError,
+  getArtifactFileUrl,
+  getArtifactRevision,
+  getSharedArtifactFileUrl,
+  signArtifactFileUrls,
+  signSharedArtifactFileUrls
+} from '@/lib/api'
 import { artifactFileName, artifactZipName, type ArtifactManifestFile } from '@/lib/artifact'
 import { saveBlob } from '@/lib/shared-file'
 
@@ -14,17 +21,83 @@ export class ArtifactFetchError extends Error {
   }
 }
 
-/** Where one revision's files are read: a signed GET for a manifest path, after whatever access check the route makes. */
-export type ArtifactFileUrl = (path: string) => Promise<{ url: string }>
+/** A signed GET for a manifest path; `cached` marks one reused from a batch, which `fresh` skips. */
+export type ArtifactFileUrl = (
+  path: string,
+  opts?: { fresh?: boolean }
+) => Promise<{ url: string; expiresAt?: string; cached?: boolean }>
 
-/** A member's reads through the organization's artifact routes. */
-export function memberFileUrl(artifactId: string, revision: number): ArtifactFileUrl {
-  return (path) => getArtifactFileUrl(artifactId, revision, path)
+type SignBatch = (paths: readonly string[]) => Promise<readonly { path: string; url: string; expiresAt: string }[]>
+
+/** The CP's batch signing limit (mobile-artifacts.md S2). */
+export const SIGN_BATCH_MAX = 200
+/** A cached URL is not handed out this close to its expiry. */
+const EXPIRY_MARGIN_MS = 60_000
+
+/** Signs the manifest in batches of 200 on first use and reuses each URL until shortly before expiry; expired, `fresh` or batch-less reads sign singly. */
+export function batchSignedFileUrl(
+  single: ArtifactFileUrl,
+  batch: SignBatch,
+  paths: readonly string[],
+  now: () => number = Date.now
+): ArtifactFileUrl {
+  const chunkOf = new Map(paths.map((path, i) => [path, Math.floor(i / SIGN_BATCH_MAX)]))
+  const signed = new Map<string, { url: string; expiresAt: number }>()
+  const chunks = new Map<number, Promise<void>>()
+  // An older CP has no batch route, so every read signs singly from then on.
+  let batching = paths.length > 0
+  const remember = (path: string, url: string, expiresAt: string | undefined) => {
+    const at = expiresAt === undefined ? NaN : Date.parse(expiresAt)
+    if (Number.isFinite(at)) signed.set(path, { url, expiresAt: at })
+  }
+  const usable = (path: string) => {
+    const hit = signed.get(path)
+    return hit && hit.expiresAt - EXPIRY_MARGIN_MS > now() ? hit : undefined
+  }
+  const signChunk = (index: number): Promise<void> => {
+    let pending = chunks.get(index)
+    if (!pending) {
+      const chunk = paths.slice(index * SIGN_BATCH_MAX, (index + 1) * SIGN_BATCH_MAX)
+      pending = Promise.resolve()
+        .then(() => batch(chunk))
+        .then(
+          (files) => {
+            for (const file of files) remember(file.path, file.url, file.expiresAt)
+          },
+          (error: unknown) => {
+            if (error instanceof ApiError && (error.status === 404 || error.status === 405)) batching = false
+          }
+        )
+      chunks.set(index, pending)
+    }
+    return pending
+  }
+  return async (path, opts) => {
+    if (!opts?.fresh) {
+      const index = chunkOf.get(path)
+      // Each chunk is batch-signed once; a URL that expires after that re-signs singly below.
+      if (index !== undefined) await (batching ? signChunk(index) : chunks.get(index))
+      const hit = usable(path)
+      if (hit) return { url: hit.url, expiresAt: new Date(hit.expiresAt).toISOString(), cached: true }
+    }
+    const fresh = await single(path)
+    remember(path, fresh.url, fresh.expiresAt)
+    return fresh
+  }
 }
 
-/** A share link's reads of the revision the page read, admitted by the link instead of membership (artifacts.md §8.3). */
-export function sharedFileUrl(token: string, revision?: number): ArtifactFileUrl {
-  return (path) => getSharedArtifactFileUrl(token, path, revision)
+/** A member's reads through the organization's artifact routes, batch-signed over the manifest's `paths` when it has several. */
+export function memberFileUrl(artifactId: string, revision: number, paths?: readonly string[]): ArtifactFileUrl {
+  const single: ArtifactFileUrl = (path) => getArtifactFileUrl(artifactId, revision, path)
+  if (!paths || paths.length < 2) return single
+  return batchSignedFileUrl(single, (chunk) => signArtifactFileUrls(artifactId, revision, chunk), paths)
+}
+
+/** A share link's reads of the revision the page read, admitted by the link instead of membership (artifacts.md §8.3); batched as above. */
+export function sharedFileUrl(token: string, revision?: number, paths?: readonly string[]): ArtifactFileUrl {
+  const single: ArtifactFileUrl = (path) => getSharedArtifactFileUrl(token, path, revision)
+  if (!paths || paths.length < 2) return single
+  return batchSignedFileUrl(single, (chunk) => signSharedArtifactFileUrls(token, chunk, revision), paths)
 }
 
 /** One manifest file's bytes as a blob typed by its manifest media type, never by the store's attachment headers. */
@@ -33,8 +106,11 @@ export async function fetchArtifactFile(
   file: Pick<ArtifactManifestFile, 'path' | 'mediaType'>,
   signal?: AbortSignal
 ): Promise<Blob> {
+  const read = (url: string) => fetch(url, { credentials: 'omit', cache: 'no-store', ...(signal ? { signal } : {}) })
   const signed = await fileUrl(file.path)
-  const response = await fetch(signed.url, { credentials: 'omit', cache: 'no-store', ...(signal ? { signal } : {}) })
+  let response = await read(signed.url)
+  // A reused URL the store refuses (expired, or a skewed clock) is signed again once.
+  if (response.status === 403 && signed.cached) response = await read((await fileUrl(file.path, { fresh: true })).url)
   if (!response.ok) throw new ArtifactFetchError(file.path, response.status)
   return new Blob([await response.arrayBuffer()], { type: file.mediaType })
 }
@@ -67,7 +143,15 @@ export async function downloadArtifactRevision(
   files?: ArtifactManifestFile[]
 ): Promise<void> {
   const manifest = files ?? (await getArtifactRevision(artifactId, revision)).manifest.files
-  await downloadArtifactFiles(memberFileUrl(artifactId, revision), title, manifest)
+  await downloadArtifactFiles(
+    memberFileUrl(
+      artifactId,
+      revision,
+      manifest.map((f) => f.path)
+    ),
+    title,
+    manifest
+  )
 }
 
 /** A single file downloads as itself under its manifest name, several as one zip named after the title. */

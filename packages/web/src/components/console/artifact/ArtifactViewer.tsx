@@ -150,7 +150,15 @@ export function ArtifactViewer({
     { revalidateOnFocus: false, revalidateIfStale: false }
   )
   const files = read.data?.manifest.files
-  const fileUrl = useMemo(() => memberFileUrl(artifact.id, revision), [artifact.id, revision])
+  const fileUrl = useMemo(
+    () =>
+      memberFileUrl(
+        artifact.id,
+        revision,
+        files?.map((f) => f.path)
+      ),
+    [artifact.id, revision, files]
+  )
   const download = useArtifactDownload(
     files ? { fileUrl, files } : { artifactId: artifact.id, revision },
     artifact.title
