@@ -214,7 +214,12 @@ a finding must show more than that.
     read rule; the run's session (`notes:` coordinate, headless, no platform output) is offered only
     `fetchArtifact` and `publishArtifact`, and every other AgentConnect tool is refused at the
     operation too, along with every runtime ask; it attaches no connector and feeds no memory
-    capture. Its session and its notes are organization owners' only. Residual risk in the runtime's
+    capture. Its session is organization owners' only, and so are its notes until an owner shares
+    them. The console's read of a notes artifact's source conversation (`listNotesSourceMessages`)
+    answers whoever the artifact read lets view the notes while signed in to the organization, and
+    404 otherwise: sharing is an owner's act and the conversation is the notes' source. It reads
+    only the one conversation the artifact records, a public share link serves the artifact only
+    and never reaches it, and it grants no agent an archive read. Residual risk in the runtime's
     built-in tools: a Claude runtime starts the run in `acceptEdits` without Bash, WebFetch, WebSearch,
     NotebookEdit or sub-agents, so it can read and write files in its workspace and nothing more; a
     Codex runtime runs in `workspace-write` with every escalation refused, but its shell stays, inside
@@ -225,7 +230,10 @@ a finding must show more than that.
     does, and at worst spoil that conversation's notes. Notes hold no image: the daemon refuses to
     publish a notes document that holds one, checking the bytes it publishes, and the console's
     artifact page shows notes with no remote image, so opening notes there, through a share link
-    or in the mobile viewer makes no request to an address the notes name. A link in notes still
+    or in the mobile viewer makes no request to an address the notes name. A person may edit notes
+    through an ordinary session of the producing agent when they may update the artifact (never a
+    fork, still one Markdown file); the daemon checks images only in a notes run and the Control
+    Plane sees no bytes, so for an edited revision the viewer's no-remote-image rule is the guard. A link in notes still
     opens what it names when someone clicks it.
 14. **WeCom's scan-to-create service** (`control-plane/src/platforms/wecom/{scan,routes}.ts`,
     `wecom-integration.md` §3 to §5). The CP asks WeCom for a code and later reads its result,

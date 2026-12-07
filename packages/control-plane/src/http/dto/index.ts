@@ -5632,6 +5632,10 @@ export const ArtifactDto = z.object({
     .describe(
       'True when the artifact is the notes of an archived conversation (notes.md); the console shows it with no remote image.'
     ),
+  /** Notes only: the agent that writes them, the integration whose archive holds the conversation, and its kind. */
+  notesSource: z
+    .object({ agentId: z.string(), integrationId: z.string(), kind: z.enum(['group', 'direct']) })
+    .nullable(),
   /** Ready revisions, newest first. */
   revisions: z.array(ArtifactRevisionSummaryDto)
 })
@@ -5642,7 +5646,7 @@ export const SessionArtifactListQuery = z.object({
   cursor: z.string().min(1).max(200).optional()
 })
 /** `getArtifact`'s fields without the revision list, plus the latest ready revision. */
-export const SessionArtifactDto = ArtifactDto.omit({ revisions: true, notes: true }).extend({
+export const SessionArtifactDto = ArtifactDto.omit({ revisions: true, notes: true, notesSource: true }).extend({
   latest: ArtifactRevisionSummaryDto
 })
 export const SessionArtifactPageDto = z.object({

@@ -3623,7 +3623,7 @@ export function listNotes(
   return apiGet<NotesPageDto>(`${orgBase(opts.orgId)}/notes${query ? `?${query}` : ''}`)
 }
 
-/** A page of the notes' source conversation, newest first; owners only (404 otherwise), 503 when unreadable now. */
+/** A page of the notes' source conversation, newest first, for whoever can view the notes (404 otherwise); 503 when unreadable now. */
 export function listNotesSourceMessages(
   artifactId: string,
   opts: { cursor?: string; limit?: number; orgId?: string } = {}

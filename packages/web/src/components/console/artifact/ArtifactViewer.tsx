@@ -106,6 +106,17 @@ function RevisionMenu({
 /** Where the viewer sits: the standalone page, or in place on a session page, the dock's Artifacts tab or the left pane (artifacts.md §11.2). */
 export type ArtifactViewerVariant = 'page' | 'dock' | 'pane'
 
+/** The viewer's pieces for a page that draws its own header around them (the notes page). */
+export interface ArtifactViewerParts {
+  /** The Edit button, the revision menu, Share and Download. */
+  actions: ReactNode
+  /** A failed download, a missing revision, or a newer one. */
+  notices: ReactNode
+  body: ReactNode
+  /** The share dialog while open. */
+  dialog: ReactNode
+}
+
 /** One artifact at one revision; `missing` is a requested revision that is no longer kept, so the latest is shown instead. */
 export function ArtifactViewer({
   artifact,
@@ -119,7 +130,8 @@ export function ArtifactViewer({
   fullScreenHref,
   updatedTo,
   onDismissUpdated,
-  edit
+  edit,
+  frame
 }: {
   artifact: ArtifactDto
   revision: number
@@ -138,6 +150,8 @@ export function ArtifactViewer({
   onDismissUpdated?: () => void
   /** The standalone page's Edit with agent or Fork button (§11.7); the in-session viewer has none. */
   edit?: ReactNode
+  /** Replaces the page header and layout with the caller's own, given the viewer's pieces. */
+  frame?: (parts: ArtifactViewerParts) => ReactNode
 }) {
   const t = useTranslations('Artifacts.viewer')
   const format = useFormatter()
@@ -283,6 +297,35 @@ export function ArtifactViewer({
     </>
   )
   const notice = gone || newer || followed
+
+  if (frame) {
+    const notices = [failed, gone, newer || followed].filter(Boolean)
+    return frame({
+      actions: (
+        <>
+          {edit}
+          <RevisionMenu revisions={artifact.revisions} shown={revision} onSelect={onRevision} />
+          {shareButton}
+          {downloadButton}
+        </>
+      ),
+      notices: notices.length ? (
+        <div
+          role="status"
+          data-artifact-notice=""
+          className="flex flex-none flex-wrap items-center gap-x-3 gap-y-1 border-b border-(--border-subtle) bg-(--surface-sunken) px-4 py-2 font-sans text-[12.5px] font-normal leading-normal text-(--text-secondary)"
+        >
+          {notices.map((n, i) => (
+            <span key={i} className="inline-flex flex-wrap items-center gap-x-3 gap-y-1">
+              {n}
+            </span>
+          ))}
+        </div>
+      ) : null,
+      body,
+      dialog: shareDialog
+    })
+  }
 
   if (inPlace) {
     const kind = summary ? artifactKind(summary.entryMediaType, summary.entry) : null

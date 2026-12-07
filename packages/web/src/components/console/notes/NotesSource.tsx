@@ -1,6 +1,6 @@
 'use client'
 
-// The notes' source conversation (notes.md §7.3), for organization owners: read live a page at a time, newest first.
+// The notes' source conversation (notes.md §7.3), for whoever can view the notes: read live a page at a time, newest first.
 import { useLayoutEffect, useRef } from 'react'
 import useSWRInfinite from 'swr/infinite'
 import { useFormatter, useTranslations } from 'next-intl'

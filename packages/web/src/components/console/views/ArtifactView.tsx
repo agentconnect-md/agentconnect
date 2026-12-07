@@ -1,26 +1,36 @@
 'use client'
 
 // The standalone artifact page (artifacts.md §8.2, §11.2): `?revision=` pins what is shown and `?path=` the site page, so a reload keeps both.
-import { useCallback, useEffect } from 'react'
+import { useCallback, useEffect, type ReactNode } from 'react'
 import useSWR from 'swr'
 import { useParams, usePathname, useRouter, useSearchParams } from 'next/navigation'
 import { useTranslations } from 'next-intl'
 import Link from 'next/link'
 import { ApiError, getArtifact } from '@/lib/api'
-import { ARTIFACTS_NOT_ENABLED, artifactsContentDomain, requestedRevision, shownRevision } from '@/lib/artifact'
+import {
+  type ArtifactDto,
+  ARTIFACTS_NOT_ENABLED,
+  artifactsContentDomain,
+  requestedRevision,
+  shownRevision
+} from '@/lib/artifact'
 import { useOrgs } from '@/lib/org-context'
 import { consoleKeys } from '@/lib/swr-keys'
 import { useCrumbSlot } from '@/components/console/Shell'
 import { NotFound } from '@/components/console/NotFound'
 import { LoadingState } from '@/components/marks'
 import { Icon } from '@/components/ui'
-import { ArtifactViewer } from '@/components/console/artifact/ArtifactViewer'
+import { ArtifactViewer, type ArtifactViewerParts } from '@/components/console/artifact/ArtifactViewer'
 import { ArtifactEditHeaderButton } from '@/components/console/artifact/ArtifactEdit'
 import { useFollowLatest } from '@/components/console/artifact/useFollowLatest'
 import { readViewerPath, VIEWER_PATH_PARAM } from '@/lib/artifact-content/viewer-path'
 
-/** `embedded` fills the box a containing page gives it; alone it sizes itself to the viewport. */
-export default function ArtifactView({ embedded = false }: { embedded?: boolean }) {
+/** `frame` fills the box a containing page gives it and draws its own header; alone it sizes itself to the viewport. */
+export default function ArtifactView({
+  frame
+}: {
+  frame?: (artifact: ArtifactDto, parts: ArtifactViewerParts) => ReactNode
+} = {}) {
   const t = useTranslations('Artifacts.page')
   const { id } = useParams<{ id: string }>()
   const search = useSearchParams()
@@ -122,7 +132,7 @@ export default function ArtifactView({ embedded = false }: { embedded?: boolean 
   return (
     <div
       className={
-        embedded
+        frame
           ? 'flex h-full w-full flex-col'
           : 'mx-auto flex h-[calc(100dvh-60px)] max-w-[1180px] flex-col max-desktop:h-[calc(100dvh-80px-env(safe-area-inset-bottom,0px))]'
       }
@@ -140,6 +150,7 @@ export default function ArtifactView({ embedded = false }: { embedded?: boolean 
         updatedTo={follow.updatedTo}
         onDismissUpdated={follow.dismiss}
         edit={<ArtifactEditHeaderButton artifact={artifact} revision={shown} />}
+        {...(frame ? { frame: (parts: ArtifactViewerParts) => frame(artifact, parts) } : {})}
       />
     </div>
   )

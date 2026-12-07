@@ -268,13 +268,14 @@ export function artifactRoutes(deps: HttpDeps) {
       const agent = producerId
         ? await memo(lookups.agents, producerId, () => deps.repos.agent.get(orgOf(req), AgentId(producerId)))
         : null
-      // Notes are kept by their notes run alone, so a person is offered neither Edit nor Fork (notes.md §5).
-      if (artifact.notesSource != null) return { action: 'none' as const, reason: null, agentId: null, session: null }
-      const { action, reason } = artifactEditAction({
+      const ordinary = artifactEditAction({
         canView: canViewArtifact(artifact, viewer),
         mayChange: canActOnArtifact(ArtifactAction.Update, artifact, viewer),
         agent: !agent ? 'deleted' : canView(agent, ctxOf(req)) ? 'usable' : 'unavailable'
       })
+      // Notes are edited like any artifact but never forked (notes.md §5).
+      const { action, reason } =
+        artifact.notesSource && ordinary.action === 'fork' ? { action: 'none' as const, reason: null } : ordinary
       const agentId = action === 'none' || reason !== null ? null : (producerId as string)
       if (action !== 'edit') return { action, reason, agentId, session: null }
       const sessionId = latest?.producedInSessionId
@@ -301,6 +302,13 @@ export function artifactRoutes(deps: HttpDeps) {
         ...summary,
         edit: await editOf(req, artifact, viewer, latest, newLookups()),
         notes: artifact.notesSource != null,
+        notesSource: artifact.notesSource
+          ? {
+              agentId: artifact.notesSource.agentId,
+              integrationId: artifact.notesSource.integrationId,
+              kind: artifact.notesSource.kind
+            }
+          : null,
         revisions: revisions.map(revisionSummary)
       }
     }
@@ -437,7 +445,7 @@ export function artifactRoutes(deps: HttpDeps) {
           tags: [Tag.Artifacts],
           summary: 'Read a page of the notes’ source conversation',
           description:
-            'Organization owners only: one page of the archived conversation the notes were written from, newest first, read live through the daemon holding the bot’s connection and stored nowhere. Each message has its sender, whether the sender is a member, an outside contact or a bot, and its kind; only a text message carries text. `gap` is a span the archive reports it did not keep. Pass `nextCursor` back as `cursor` for older messages. Anyone else, and an artifact that is not notes, gets 404. 503 with `code: NOTES_SOURCE_UNAVAILABLE` when the conversation cannot be read now; `details.reason` says why.',
+            'Whoever can view the notes, as `getArtifact` answers them: one page of the archived conversation the notes were written from, newest first, read live through the daemon holding the bot’s connection and stored nowhere. Each message has its sender, whether the sender is a member, an outside contact or a bot, and its kind; only a text message carries text. `gap` is a span the archive reports it did not keep. Pass `nextCursor` back as `cursor` for older messages. Anyone else, and an artifact that is not notes, gets 404. 503 with `code: NOTES_SOURCE_UNAVAILABLE` when the conversation cannot be read now; `details.reason` says why.',
           operationId: 'listNotesSourceMessages',
           params: ArtifactParams,
           querystring: NotesSourceQuery,
@@ -446,7 +454,7 @@ export function artifactRoutes(deps: HttpDeps) {
       },
       async (req, reply) => {
         if (!deps.artifacts) return reply.code(409).send(notEnabled)
-        if (ctxOf(req).role !== 'owner') return reply.code(404).send(notFound)
+        // Sharing notes inside the organization shares their source conversation too (notes.md §7.3).
         const found = await visible(req, req.params.artifactId)
         const source = found?.artifact.notesSource
         if (!source) return reply.code(404).send(notFound)
