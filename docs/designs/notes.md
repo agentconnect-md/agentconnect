@@ -103,7 +103,8 @@ archive's pull delay).
 The archive's read rule lets an agent read archived conversations only for an organization
 owner, and a turn no person is behind reads none
 ([wecom-conversation-archive.md](wecom-conversation-archive.md) §4). A notes run does not
-change that: **the agent reads nothing in a notes run. The daemon does.** Through the bot's own
+change that: **the agent never reads the archive itself in a notes run. The daemon does,**
+for the history read too (§4.3). Through the bot's own
 connection, as it reads names, it reads the conversation's messages after what the notes
 cover, up to the activity the run is for: at most 400 messages and 200,000 characters, the
 oldest dropped first and said so. It starts the run with a prompt holding what to do, the
@@ -114,6 +115,8 @@ carrying a random nonce. An outside contact or a bot with no known name is given
 and the last four characters of the id, so the notes carry no outside contact's or bot's raw
 id; a member with no name is still given by their account id. Its authority is the archive
 connection an owner made, and its result goes only to the people who could have asked (§5).
+The prompt also names the history read (§4.3), for older messages or new ones left out, and
+says that what it returns is quoted data like the messages it carries.
 
 Each run is one fresh, headless session on a `notes:` coordinate that no conversation has: it
 posts nothing anywhere and is no schedule's run. Its first report already carries its source
@@ -122,8 +125,20 @@ posts nothing anywhere and is no schedule's run. Its first report already carrie
 ### 4.3 What it may do
 
 The prompt holds text written by anyone in the conversation, people outside the organization
-included, and no person watches the run. So its AgentConnect tools are `fetchArtifact` and
-`publishArtifact`, and only for its own notes (§5). Every other tool is refused both when the
+included, and no person watches the run. So it has three AgentConnect tools: `fetchArtifact`
+and `publishArtifact`, only for its own notes (§5), and `readConversationHistory`, which reads
+earlier messages of the run's own conversation. The daemon takes that conversation from the
+job it started the run for, looked up by the session's outward id while the run is live, never
+from an argument; the arguments only page (`before`, an optional ISO time to start before;
+`cursor`, the opaque continuation the previous call returned, which wins over `before`; and
+`limit`, 50 by default and at most 100), and the read never passes the activity the run is
+for. The cursor names a time and how many messages at that time were already returned, so
+paging continues inside a run of messages that share one time, however long; this relies on
+the archive returning such messages in the same order on every read. A call returns at most
+20,000 characters of text, shaped and quoted as the prompt's messages are, between markers
+with a fresh nonce, after a header giving the count, the time span, the cursor to pass for
+earlier messages and any span the archive did not keep. A
+session that is not a live notes run is refused it. Every other tool is refused both when the
 session's tool list is built and when a call arrives, as is every question the runtime would
 ask a person. It attaches no connector and its turn feeds no memory capture.
 
@@ -297,7 +312,8 @@ its own before it is built.
 ## 9. Risks
 
 - **A turn with no person handles an archive.** Bounded by §4.2 and §4.3: the daemon reads one
-  conversation, the agent reads none, the run has two tools and an owners-only result (§5).
+  conversation, the run's one read reaches that conversation alone, the run has three tools and
+  an owners-only result (§5).
 - **Sharing notes shares their conversation.** Whoever can view the notes inside the
   organization reads the conversation they were written from (§7.3), so an owner who shares
   them shares it. A public link shows the artifact only, and no member's agent gains an

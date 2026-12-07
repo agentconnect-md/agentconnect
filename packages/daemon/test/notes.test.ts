@@ -10,6 +10,7 @@ import { NOTES_MAX_MESSAGES, notesPlaceholderName, notesPrompt, readForNotes } f
 import { NotesRuns, notesRunMessage } from '../src/notes/run.js'
 import { isNotesCoordinate, notesPermissionMode, notesToolRefusal, notesTools } from '../src/notes/scope.js'
 import { executeTool, type OpsDeps, type SessionContext } from '../src/mcp/ops.js'
+import { readNotesHistory } from '../src/notes/history.js'
 import { openTestStore } from './store-support.js'
 
 const AGENT = '00000000-0000-4000-8000-0000000000a1'
@@ -350,6 +351,7 @@ describe('a notes run', () => {
     expect(prompt).toContain('示例群')
     expect(prompt).toContain('single Markdown file')
     expect(prompt).toContain('Include no images and no links')
+    expect(prompt).toContain('call `readConversationHistory`')
   })
 
   it('ends as gone only when the notes it was given are not found, not for any other id it asks about', async () => {
@@ -404,9 +406,10 @@ describe('a notes run', () => {
     })
   })
 
-  it('offers and runs only fetchArtifact and publishArtifact', async () => {
-    expect(notesTools().map((t) => t.name)).toEqual(['fetchArtifact', 'publishArtifact'])
+  it('offers and runs only fetchArtifact, publishArtifact and readConversationHistory', async () => {
+    expect(notesTools().map((t) => t.name)).toEqual(['fetchArtifact', 'publishArtifact', 'readConversationHistory'])
     expect(notesToolRefusal('publishArtifact')).toBeUndefined()
+    expect(notesToolRefusal('readConversationHistory')).toBeUndefined()
     const ctx = {
       agentId: AGENT,
       platform: 'wecom',
@@ -422,5 +425,195 @@ describe('a notes run', () => {
     expect(notesPermissionMode('claude-acp', ['default', 'acceptEdits', 'plan'])).toBe('acceptEdits')
     expect(notesPermissionMode('codex-acp', ['read-only', 'workspace-write', 'agent'])).toBe('workspace-write')
     expect(notesPermissionMode('other', ['plan', 'yolo'])).toBe('plan')
+  })
+
+  describe('its history read', () => {
+    // A conversation's archive by id, newest first, honouring `latest`, `limit` and its own cursor, at most 200 a page.
+    function archive(byId: Record<string, PlatformChannelHistoryMessage[]>, gap?: { from: string; to: string }) {
+      const asked: { channel: string; latest?: string; limit?: number; cursor?: string }[] = []
+      const conn = {
+        ...fakeConn(() => []),
+        ...(gap ? { archiveGap: () => gap } : {}),
+        getChannelHistory: async (channel: string, o?: { latest?: string; limit?: number; cursor?: string }) => {
+          asked.push({ channel, ...o })
+          const all = (byId[channel] ?? []).filter((m) => o?.latest === undefined || Number(m.ts) <= Number(o.latest))
+          const start = Number(o?.cursor ?? 0)
+          const page = all.slice(start, start + Math.min(200, o?.limit ?? 200))
+          const next = start + page.length
+          return {
+            messages: page,
+            hasMore: next < all.length,
+            ...(next < all.length ? { nextCursor: String(next) } : {})
+          }
+        }
+      }
+      return { conn, asked }
+    }
+    const own = Array.from({ length: 600 }, (_, i) => msg(599 - i))
+    const body = (out: string) =>
+      out.split('<<<ARCHIVED-MESSAGES n0nce\n')[1]!.split('\nARCHIVED-MESSAGES n0nce>>>')[0]!
+    const lines = (out: string) =>
+      body(out)
+        .split('\n')
+        .filter(Boolean)
+        .map((l) => JSON.parse(l) as { time: string; text?: string })
+    const cursorOf = (out: string) => out.split('pass cursor "')[1]?.split('"')[0]
+    // Every message a run reaches by following the cursors from a first call, oldest last.
+    async function readAll(conn: unknown, limit: number, first: { before?: string; cursor?: string } = {}) {
+      const texts: string[] = []
+      let args: { before?: string; cursor?: string; limit: number } = { ...first, limit }
+      for (let calls = 0; calls < 50; calls++) {
+        const out = await readNotesHistory(conn as never, job, args, 'n0nce')
+        texts.push(
+          ...lines(out)
+            .map((m) => m.text!)
+            .reverse()
+        )
+        const cursor = cursorOf(out)
+        if (!cursor) return { texts, calls: calls + 1 }
+        args = { cursor, limit }
+      }
+      throw new Error('never ended')
+    }
+
+    it('reads the newest page up to the run’s activity, oldest first, between nonce markers', async () => {
+      const { conn, asked } = archive({ [job.conversationId]: own })
+      const out = await readNotesHistory(conn as never, job, {}, 'n0nce')
+      expect(asked).toEqual([{ channel: job.conversationId, latest: String(job.activityAt), limit: 51 }])
+      const read = lines(out)
+      expect(read).toHaveLength(50)
+      expect(read[49]!.text).toBe('message 499')
+      expect(read[0]!.text).toBe('message 450')
+      expect(out).toContain('Messages: 50')
+      expect(cursorOf(out)).toBe(`${T0 + 451 * MIN}.1`)
+      expect(out).not.toContain('message 500')
+    })
+
+    it('pages back with the cursor, and says when the archive holds nothing earlier', async () => {
+      const { conn } = archive({ [job.conversationId]: own.slice(-60) })
+      const { texts, calls } = await readAll(conn, 40)
+      expect(texts).toEqual(Array.from({ length: 60 }, (_, i) => `message ${59 - i}`))
+      expect(calls).toBe(2)
+    })
+
+    it('reaches both of two messages at one time with a limit of one', async () => {
+      const at = String(T0 + 10 * MIN)
+      const { conn } = archive({ [job.conversationId]: [msg(18, { ts: at }), msg(17, { ts: at }), msg(5)] })
+      const { texts } = await readAll(conn, 1)
+      expect(texts).toEqual(['message 18', 'message 17', 'message 5'])
+    })
+
+    it('reaches every message of a tied group larger than one archive page, once each', async () => {
+      const at = String(T0 + 10 * MIN)
+      const tied = Array.from({ length: 250 }, (_, i) => msg(300 - i, { ts: at, text: `tied ${i}` }))
+      const { conn, asked } = archive({ [job.conversationId]: [msg(20), ...tied, msg(5)] })
+      const { texts } = await readAll(conn, 100)
+      expect(texts).toHaveLength(252)
+      expect([...texts].sort()).toEqual(['message 20', ...tied.map((m) => m.text), 'message 5'].sort())
+      expect(asked.some((a) => a.cursor !== undefined)).toBe(true)
+    })
+
+    it('resumes a tied group the text budget split', async () => {
+      const at = String(T0 + 10 * MIN)
+      const big = (n: number) => msg(n, { ts: at, text: `${n}`.padEnd(9_000, 'x') })
+      const { conn } = archive({ [job.conversationId]: [big(3), big(2), big(1)] })
+      const first = await readNotesHistory(conn as never, job, {}, 'n0nce')
+      expect(lines(first)).toHaveLength(2)
+      expect(cursorOf(first)).toBe(`${at}.2`)
+      const { texts } = await readAll(conn, 50)
+      expect(texts.map((t) => t[0]).sort()).toEqual(['1', '2', '3'])
+    })
+
+    it('takes the cursor over before', async () => {
+      const { conn } = archive({ [job.conversationId]: own })
+      const out = await readNotesHistory(
+        conn as never,
+        job,
+        { before: new Date(T0 + 100 * MIN).toISOString(), cursor: `${T0 + 301 * MIN}.1`, limit: 2 },
+        'n0nce'
+      )
+      expect(lines(out).map((m) => m.text)).toEqual(['message 298', 'message 299'])
+    })
+
+    it('refuses a cursor it did not make', async () => {
+      const { conn } = archive({ [job.conversationId]: own })
+      const deps = { notesRun: async () => ({ job, conn }) } as unknown as OpsDeps
+      const ctx = { agentId: AGENT, platform: 'wecom', channel: 'notes:x', thread: 'notes:run-1', tools: [] }
+      for (const cursor of ['abc', '123', '1.2.3', `${T0}.-1`, `${'9'.repeat(17)}.0`])
+        await expect(
+          executeTool(ctx as unknown as SessionContext, 'readConversationHistory', { cursor }, deps)
+        ).rejects.toThrow(/cursor/)
+    })
+
+    it('never reads past the run’s activity, even with a later before or cursor', async () => {
+      const { conn, asked } = archive({ [job.conversationId]: own })
+      await readNotesHistory(conn as never, job, { before: new Date(job.activityAt + 99 * MIN).toISOString() }, 'n0nce')
+      const out = await readNotesHistory(conn as never, job, { cursor: `${job.activityAt + 99 * MIN}.0` }, 'n0nce')
+      expect(asked.map((a) => Number(a.latest))).toEqual([job.activityAt, job.activityAt])
+      expect(out).not.toContain('message 500')
+    })
+
+    it('reads only the run’s own conversation, whatever the arguments name', async () => {
+      const { conn, asked } = archive({
+        [job.conversationId]: own,
+        'archive:chat-other': [msg(1, { text: 'elsewhere' })]
+      })
+      const deps = { notesRun: async () => ({ job, conn }) } as unknown as OpsDeps
+      const ctx = { agentId: AGENT, platform: 'wecom', channel: 'notes:x', thread: 'notes:run-1', tools: [] }
+      const out = (await executeTool(
+        ctx as unknown as SessionContext,
+        'readConversationHistory',
+        { conversationId: 'archive:chat-other', channel: 'archive:chat-other', limit: 5 },
+        deps
+      )) as string
+      expect(asked.map((a) => a.channel)).toEqual([job.conversationId])
+      expect(out).not.toContain('elsewhere')
+      expect(out).toMatch(/^Messages: 5/)
+      expect(out).toMatch(/<<<ARCHIVED-MESSAGES [0-9a-f]{18}\n/)
+    })
+
+    it('names a gap the archive did not keep where it overlaps the page', async () => {
+      const gap = { from: new Date(T0 + 455 * MIN).toISOString(), to: new Date(T0 + 470 * MIN).toISOString() }
+      const { conn } = archive({ [job.conversationId]: own }, gap)
+      expect(await readNotesHistory(conn as never, job, {}, 'n0nce')).toContain('did not keep messages')
+      const older = await readNotesHistory(
+        conn as never,
+        job,
+        { before: new Date(T0 + 100 * MIN).toISOString() },
+        'n0nce'
+      )
+      expect(older).not.toContain('did not keep messages')
+    })
+
+    it('refuses outside a live notes run, and elsewhere than a notes coordinate', async () => {
+      const notes = { agentId: AGENT, platform: 'wecom', channel: 'notes:x', thread: 'notes:run-1', tools: [] }
+      const gone = { notesRun: async () => undefined } as unknown as OpsDeps
+      await expect(executeTool(notes as never, 'readConversationHistory', {}, gone)).rejects.toThrow(
+        /not a live notes run/
+      )
+      const { conn } = archive({ [job.conversationId]: own })
+      const live = { notesRun: async () => ({ job, conn }) } as unknown as OpsDeps
+      const chat = { ...notes, channel: 'C0001', thread: '1700000000.000100' }
+      await expect(executeTool(chat as never, 'readConversationHistory', {}, live)).rejects.toThrow(
+        /not a live notes run/
+      )
+    })
+
+    it('knows a run’s job only while its session is live', async () => {
+      let during: unknown
+      const runs = new NotesRuns({
+        platformOf: () => 'wecom',
+        dispatch: async (_agentId, _msg, onSessionReady) => {
+          onSessionReady('session-1')
+          during = runs.runOf('session-1')?.job
+          return 'session-1'
+        },
+        newId: () => 'run-1'
+      })
+      await runs.run(job, fakeConn(() => []) as never)
+      expect(during).toBe(job)
+      expect(runs.runOf('session-1')).toBeUndefined()
+      expect(runs.runOf('session-2')).toBeUndefined()
+    })
   })
 })

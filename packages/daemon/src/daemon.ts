@@ -6253,6 +6253,11 @@ export class Daemon {
       saveAttachment: (ctx, name, bytes) => this.saveSessionUpload(ctx, name, bytes),
       // The artifact tools (artifacts.md §7), toward a CP that advertises artifacts-v1 (artifact-shares-v1 to share, artifact-delete-v1 to delete).
       artifacts: this.artifactPort(),
+      // notes.md §4.3: a notes run's history read reaches only the conversation its run was started for.
+      notesRun: async (ctx) => {
+        const sessionId = await this.outwardSessionIdOf(ctx)
+        return sessionId ? this.notesRuns.runOf(sessionId) : undefined
+      },
       chargeShareBudget: (ctx, bytes) => {
         const key = sessionKey(ctx.platform, ctx.channel, ctx.thread, ctx.agentId, ctx.transportScope)
         const perFile = cfg.limits.maxOutboundFileBytes ?? cfg.limits.maxAttachmentBytes
@@ -6466,7 +6471,7 @@ export class Daemon {
         const research = isResearchCoordinate(thread)
         // auto-session-mode.md §5.4: a coordinator gets its decision tools and memory, nothing that reads or works elsewhere.
         const coordinator = isCoordinatorCoordinate(thread)
-        // notes.md §4.3: a notes run gets its two artifact tools and nothing else.
+        // notes.md §4.3: a notes run gets its two artifact tools and its own history read, nothing else.
         const notes = isNotesCoordinate(thread)
         const narrowed = check || research || coordinator || notes
         // A getting-to-know task (§5.13) gets only its own place's reads, memory reads and writes (§5.15), and recordCheck.
@@ -16231,12 +16236,18 @@ export class Daemon {
     }
   }
 
-  /** The session a tool call publishes from, its live turn's identity, and who started that turn (artifacts.md §6.1). */
-  private async artifactTurn(ctx: SessionContext): Promise<ArtifactTurn | undefined> {
+  /** A tool call's session by its outward id: the live turn's, else the stored row's. */
+  private async outwardSessionIdOf(ctx: SessionContext): Promise<string | undefined> {
     const key = sessionKey(ctx.platform, ctx.channel, ctx.thread, ctx.agentId, ctx.transportScope)
     const live = [...this.pending.values()].find((turn) => turn.plan.sessionKey === key)?.outwardSessionId
-    const sessionId = live ?? (await this.store.getSession(key).catch(() => undefined))?.sessionId ?? undefined
+    return live ?? (await this.store.getSession(key).catch(() => undefined))?.sessionId ?? undefined
+  }
+
+  /** The session a tool call publishes from, its live turn's identity, and who started that turn (artifacts.md §6.1). */
+  private async artifactTurn(ctx: SessionContext): Promise<ArtifactTurn | undefined> {
+    const sessionId = await this.outwardSessionIdOf(ctx)
     if (!sessionId) return undefined
+    const key = sessionKey(ctx.platform, ctx.channel, ctx.thread, ctx.agentId, ctx.transportScope)
     const entry = this.activeGateEntries.get(key)
     const initiator = entry ? await this.artifactInitiator(ctx, entry.msg) : undefined
     return { sessionId, turn: entry?.msg.msgId ?? 'idle', ...(initiator ? { initiator } : {}) }

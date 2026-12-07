@@ -13,6 +13,7 @@ import { CAPABILITY_REQUEST_TOOLS } from '../src/mcp/ops/capability-requests.js'
 import { AGENT_CRON_TOOLS } from '../src/mcp/ops/agent-crons.js'
 import { ARTIFACT_DELETE_TOOLS, ARTIFACT_SHARE_TOOLS, ARTIFACT_TOOLS } from '../src/mcp/ops/artifacts.js'
 import { buildReadSkillTool } from '../src/mcp/ops/skill-guide.js'
+import { NOTES_HISTORY_TOOL } from '../src/notes/history.js'
 import { allPortPlatforms, readPortsFor, sessionToolsFor } from '../src/platforms/read-ports.js'
 import type { ToolDescriptor } from '../src/tool-schema/descriptor.js'
 import type { Integration } from '../src/agents/agent-schema.js'
@@ -179,6 +180,7 @@ const advertised: ToolDescriptor[] = [
   ...ARTIFACT_TOOLS,
   ...ARTIFACT_SHARE_TOOLS,
   ...ARTIFACT_DELETE_TOOLS,
+  NOTES_HISTORY_TOOL,
   // Built per session from its system skills; the widest form carries every name.
   buildReadSkillTool()
 ]
