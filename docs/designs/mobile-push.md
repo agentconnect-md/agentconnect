@@ -697,7 +697,9 @@ The credentials, for any deployment:
    `push: the deployment document's push section replaces these startup values` while it is there.
    Without that section, the Setup Server shows the chart's values read-only, marked
    **Configured by the deployment (chart)**; the chart also hands its pod the plain `PUSH_*` values,
-   never the keys.
+   never the keys, so the page cannot tell whether a key is in the Secret. Read-only is a page rule:
+   `POST /api/v1/configure/push` and `/push/apns` still accept a save, which then replaces the chart's
+   values, and the page says so under a saved section.
 
 To turn push off, set `push.mode: 'off'` and deploy.
 

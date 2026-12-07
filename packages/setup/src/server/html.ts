@@ -1205,13 +1205,14 @@ export const SETUP_HTML = String.raw`<!doctype html>
       // Without a document push section the Control Plane runs the chart's PUSH_* values, which this page shows read-only.
       const chartPush = !values.push && status.startupPush ? status.startupPush : null;
       const CHART = 'Configured by the deployment (chart)';
+      const CHART_KEY = 'In the chart\u2019s Secret (not visible here)';
       const pushFcm = values.push && values.push.mode === 'direct' ? values.push.fcm : null;
       const chartFcm = chartPush && chartPush.fcm;
       const shownFcm = pushFcm || chartFcm;
       const pushKey = configured(byKey, 'push.fcm.serviceAccount');
       text('push-project-id', shownFcm && shownFcm.projectId);
       text('push-app-ids', shownFcm && shownFcm.appIds.join(', '));
-      el('push-key-display').textContent = pushKey ? '***' : chartFcm ? CHART : 'Not configured';
+      el('push-key-display').textContent = pushKey ? '***' : chartFcm ? CHART_KEY : 'Not configured';
       el('push-key-display').className = pushKey ? 'redacted' : 'muted';
       showIdentityEditors('push', Boolean(pushFcm));
       el('push-project-id-input').value = pushFcm ? pushFcm.projectId : '';
@@ -1219,8 +1220,9 @@ export const SETUP_HTML = String.raw`<!doctype html>
       el('push-key').value = '';
       el('push-status').textContent = chartPush
         ? CHART + ': the Control Plane takes push from the chart\u2019s push values and its Secret. Change it there; a push section saved here would replace all of them.'
-        : pushFcm ? 'Android push is on through ' + pushFcm.projectId + '.' : 'Android push is off.';
-      match('push-match', (pushFcm && pushKey) || chartFcm ? 'pass' : pushFcm ? 'warn' : '', chartFcm ? 'Chart' : !pushFcm ? 'Off' : !pushKey ? 'Missing key' : 'On');
+        : (pushFcm ? 'Android push is on through ' + pushFcm.projectId + '.' : 'Android push is off.') +
+          (values.push && status.startupPush ? ' This section replaces the chart\u2019s push values.' : '');
+      match('push-match', pushFcm && pushKey ? 'pass' : pushFcm ? 'warn' : '', chartFcm ? 'Chart' : !pushFcm ? 'Off' : !pushKey ? 'Missing key' : 'On');
       el('push-edit-heading').hidden = true;
       el('push-config-controls').hidden = Boolean(pushFcm || chartPush);
       el('save-push').hidden = Boolean(pushFcm || chartPush);
@@ -1234,14 +1236,14 @@ export const SETUP_HTML = String.raw`<!doctype html>
       text('apns-team-id', shownApns && shownApns.teamId);
       text('apns-key-id', shownApns && shownApns.keyId);
       text('apns-topics', shownApns && shownApns.topics.join(', '));
-      el('apns-key-display').textContent = apnsKey ? '***' : chartApns ? CHART : 'Not configured';
+      el('apns-key-display').textContent = apnsKey ? '***' : chartApns ? CHART_KEY : 'Not configured';
       el('apns-key-display').className = apnsKey ? 'redacted' : 'muted';
       showIdentityEditors('apns', Boolean(pushApns));
       el('apns-team-id-input').value = pushApns ? pushApns.teamId : '';
       el('apns-key-id-input').value = pushApns ? pushApns.keyId : '';
       el('apns-topics-input').value = pushApns ? pushApns.topics.join(', ') : '';
       el('apns-key').value = '';
-      match('apns-match', (pushApns && apnsKey) || chartApns ? 'pass' : pushApns ? 'warn' : '', chartApns ? 'Chart' : !pushApns ? 'Off' : !apnsKey ? 'Missing key' : 'On');
+      match('apns-match', pushApns && apnsKey ? 'pass' : pushApns ? 'warn' : '', chartApns ? 'Chart' : !pushApns ? 'Off' : !apnsKey ? 'Missing key' : 'On');
       el('apns-edit-heading').hidden = true;
       el('apns-config-controls').hidden = Boolean(pushApns || chartPush);
       el('save-apns').hidden = Boolean(pushApns || chartPush);

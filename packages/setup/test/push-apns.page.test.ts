@@ -151,18 +151,21 @@ describe('Setup page: push configured by the chart', () => {
     apns: { teamId: 'EXAMPLE123', keyId: 'KEYEXAMPLE', topics: ['com.example.app'] }
   }
   const CHART = 'Configured by the deployment (chart)'
+  // Setup cannot see the chart's Secret, so it never claims the key is there.
+  const CHART_KEY = 'In the chart\u2019s Secret (not visible here)'
 
   it("shows the chart's push read-only while the document has no push section", async () => {
     const { app } = server({ ...DEFAULT_DEPLOYMENT_CONFIG_VALUES_V1 }, {}, CHART_PUSH)
     await openPage(app)
     expect(byId('push-match').textContent).toBe('Chart')
+    expect(byId('push-match').className).toBe('badge')
     expect(byId('apns-match').textContent).toBe('Chart')
     expect(byId('push-project-id').textContent).toBe('example-push-project')
     expect(byId('push-app-ids').textContent).toBe('com.example.app')
-    expect(byId('push-key-display').textContent).toBe(CHART)
+    expect(byId('push-key-display').textContent).toBe(CHART_KEY)
     expect(byId('apns-team-id').textContent).toBe('EXAMPLE123')
     expect(byId('apns-topics').textContent).toBe('com.example.app')
-    expect(byId('apns-key-display').textContent).toBe(CHART)
+    expect(byId('apns-key-display').textContent).toBe(CHART_KEY)
     expect(byId('push-status').textContent).toContain(CHART)
     for (const id of [
       'save-push',
@@ -194,7 +197,9 @@ describe('Setup page: push configured by the chart', () => {
     expect(byId('push-match').textContent).toBe('On')
     expect(byId('apns-match').textContent).toBe('Off')
     expect(byId('apns-team-id').textContent).toBe('Not configured')
-    expect(byId('push-status').textContent).toBe('Android push is on through example-push-project.')
+    expect(byId('push-status').textContent).toBe(
+      'Android push is on through example-push-project. This section replaces the chart\u2019s push values.'
+    )
     expect(byId('save-apns').hidden).toBe(false)
   })
 })
