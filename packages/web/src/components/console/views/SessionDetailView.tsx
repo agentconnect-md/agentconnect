@@ -81,7 +81,8 @@ import { FollowUpTaskSummary } from '@/components/console/follow-up'
 import { modelEvaluationsTarget } from '@/components/console/decisions/ModelSelectionEvaluations'
 import { SessionModelSelectionResult } from '@/components/console/decisions/SessionModelSelectionResult'
 import { HeaderPeople, personSub } from '@/components/console/HeaderPeople'
-import { TranscriptApprovalsProvider, UnplacedApprovals, type ApprovalMember } from '@/components/console/TurnApprovals'
+import { TranscriptApprovalsProvider, UnplacedApprovals } from '@/components/console/TurnApprovals'
+import { approvalMembersOf, isMultiAgent } from '@/components/console/approval-members'
 import { approvalTurnStart, type ApprovalTurnAnchor } from '@/components/console/approval-placement'
 import { useProfile } from '@/lib/profile'
 import { usePgDraft, usePgDraftHasText, usePlayground } from '@/components/console/PlaygroundProvider'
@@ -3868,22 +3869,17 @@ export default function SessionDetailView() {
       : undefined
   // A multi-agent conversation's other member sessions, each read and answered under its own agent's rules (mobile-multi-agent.md §5.7).
   const representativeSessionId = session.realSessionId ?? session.id
+  // The live Playground's own roster first: a probe taken while it had one member never sees the agents it gains.
   const memberRoster =
     (conversationKey
       ? conversationMembers
-      : (selfConversation?.sessions ?? liveConversation?.conversation?.sessions)) ?? []
-  const multiAgentApprovals = new Set(memberRoster.map((member) => member.agentId)).size > 1
-  const approvalMembers: ApprovalMember[] = multiAgentApprovals
-    ? memberRoster.flatMap((member) => {
-        const agent = member.agentId ? agentById.get(member.agentId) : undefined
-        if (!agent || member.sessionId === representativeSessionId || agent.name.startsWith(MOCK_PREFIX)) return []
-        const canEdit = agent.canEdit === true
-        // The conversation's owner answers through it where that agent lets people in chat approve; the CP narrows the list.
-        const conversation = !canEdit && ownerApprovalsAllowed
-        if (!canEdit && !conversation) return []
-        return [{ agentId: agent.id, sessionId: member.sessionId, name: agentLabel(agent), conversation }]
-      })
-    : []
+      : (liveConversation?.conversation?.sessions ?? selfConversation?.sessions)) ?? []
+  const multiAgentApprovals = isMultiAgent(memberRoster)
+  const approvalMembers = approvalMembersOf(memberRoster, {
+    representativeSessionId,
+    agentById,
+    ownerApprovals: ownerApprovalsAllowed
+  })
   const approvalCard = (className: string) => (
     <>
       {(canReviewApprovals || ownerApprovals || conversationProposals) && session.agentId ? (
