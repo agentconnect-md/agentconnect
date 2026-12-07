@@ -16236,7 +16236,6 @@ export class Daemon {
     }
   }
 
-  /** The session a tool call publishes from, its live turn's identity, and who started that turn (artifacts.md §6.1). */
   /** A tool call's session by its outward id: the live turn's, else the stored row's. */
   private async outwardSessionIdOf(ctx: SessionContext): Promise<string | undefined> {
     const key = sessionKey(ctx.platform, ctx.channel, ctx.thread, ctx.agentId, ctx.transportScope)
@@ -16244,6 +16243,7 @@ export class Daemon {
     return live ?? (await this.store.getSession(key).catch(() => undefined))?.sessionId ?? undefined
   }
 
+  /** The session a tool call publishes from, its live turn's identity, and who started that turn (artifacts.md §6.1). */
   private async artifactTurn(ctx: SessionContext): Promise<ArtifactTurn | undefined> {
     const sessionId = await this.outwardSessionIdOf(ctx)
     if (!sessionId) return undefined
