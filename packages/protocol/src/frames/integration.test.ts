@@ -252,8 +252,14 @@ describe('the WeCom conversation archive on the wire', () => {
   it('carries the archive beside the bot credentials, and an older config without it still parses', () => {
     const base = { botId: 'aibot-example', secret: 'secret-placeholder' }
     expect(IntegrationWeComConfig.parse(base)).toEqual(base)
-    const archive = { serverUrl: 'https://archive.example.test', token: 'archive-token-placeholder' }
+    const archive = {
+      serverUrl: 'https://archive.example.test',
+      token: 'archive-token-placeholder',
+      notes: { enabled: true, quietMinutes: 30 }
+    }
     expect(IntegrationWeComConfig.parse({ ...base, archive }).archive).toEqual(archive)
+    // The archive names its own notes setting: one without it is not an archive config.
+    expect(IntegrationWeComConfig.safeParse({ ...base, archive: { ...archive, notes: undefined } }).success).toBe(false)
     expect(
       IntegrationWeComConfig.safeParse({ ...base, archive: { ...archive, serverUrl: 'ftp://x.example.test' } }).success
     ).toBe(false)
