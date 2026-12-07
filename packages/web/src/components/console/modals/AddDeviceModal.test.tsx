@@ -159,7 +159,9 @@ describe('AddDeviceModal', () => {
     mocks.view.l1 = { status: 'claimed', device: PIXEL, matchChoices: [23, 47, 81] }
     await advance(DEVICE_LINK_POLL_MS)
     expect(host.textContent).toContain('Allow Pixel 8 (Android · App 0.6.0) to sign in?')
-    expect(host.textContent).toContain('It will sign in to Acme and can make changes there.')
+    expect(host.textContent).toContain(
+      'It will sign in to Acme, can make changes there, and can watch the Computers you are allowed to watch.'
+    )
     expect(host.textContent).toContain('Only approve if this phone is in your hand right now.')
     expect(host.textContent).toContain('Pick the number shown on your phone.')
     expect(host.querySelector('svg[role="img"]')).toBeNull()

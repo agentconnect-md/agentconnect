@@ -112,6 +112,12 @@ export type VerifyApiKey = (token: string) => Promise<{
   selection: AgentSelection
 } | null>
 
+/** The app device behind an OAuth access token's grant, or null for any other key (mobile-devices-qr-login.md §5.4). */
+export type AppDeviceOf = (apiKeyId: string) => Promise<string | null>
+
+/** `true`, or the one closed exception: an app device grant may call the route, which then grants only this mode (mobile-computer-viewer.md §2.2). */
+export type InteractiveOnly = boolean | { appDevice: 'view' }
+
 /**
  * Does the resolved local user row still exist? An admin can delete an account
  * while a browser still holds a valid OIDC session — and while this plane's
@@ -187,6 +193,8 @@ export type HumanAuthOptions = HumanAuthConfig & {
   principalExists?: PrincipalExists
   deletedIdentities?: DeletedIdentityStore
   ensureIdentityFresh?: EnsureIdentityFresh
+  /** Finds an OAuth token's app device, for a route whose `interactiveOnly` admits one. */
+  appDeviceOf?: AppDeviceOf
   /** In-process one-time nonce verifier for nested delegated MCP REST calls. */
   internalInvocationAuth?: Pick<InternalInvocationAuth, 'authorizeInjectedRequest'>
 }
@@ -220,12 +228,14 @@ declare module 'fastify' {
     /** The authenticating key's permission and agent selection (daemon-api-key-auth.md §6); `full` for an OAuth token. */
     apiKeyPermission?: ApiKeyPermission
     apiKeyAgentSelection?: AgentSelection
+    /** Set only when an app device grant's token reached a route through `interactiveOnly`'s device form. */
+    appDeviceId?: string
   }
   interface FastifyContextConfig {
     /** What this route admits beyond its method: `read` for a non-read route that only reads or gates writes itself (MCP, batch signing), also lifting the read-only OAuth scope; or the agent-level permission it serves. */
     permission?: RoutePermission
-    /** Only an interactive sign-in may call this route: API keys, OAuth tokens and delegated invocations get 403, and the route is left out of the OpenAPI document. */
-    interactiveOnly?: boolean
+    /** Only an interactive sign-in may call this route: API keys, OAuth tokens and delegated invocations get 403, and the route is left out of the OpenAPI document; the object form also admits an app device grant in that mode. */
+    interactiveOnly?: InteractiveOnly
     /** The route changes only the caller's own state (a push device, mobile-push.md §4.1), so a read-only OAuth scope may call it. */
     ownStateWrite?: boolean
   }
@@ -590,7 +600,8 @@ function bearerApiKey(header: string | undefined): string | null {
 function withApiKeyAuth(
   verify: VerifyApiKey,
   base: preHandlerHookHandler,
-  ensureIdentityFresh?: EnsureIdentityFresh
+  ensureIdentityFresh?: EnsureIdentityFresh,
+  appDeviceOf?: AppDeviceOf
 ): preHandlerHookHandler {
   // Our dev/oidc handlers are async 2-arg preHandlers (Fastify awaits them, never
   // passing `done`); call `base` through that shape rather than the 3-arg hook type.
@@ -624,7 +635,20 @@ function withApiKeyAuth(
       return reply.code(403).send({ error: 'Forbidden', statusCode: 403, message })
     }
     // A derived credential must not manage credentials, grants or tenants; only a signed-in person may.
-    if (req.routeOptions.config.interactiveOnly) return interactiveSignInRequired(reply)
+    const interactiveOnly = req.routeOptions.config.interactiveOnly
+    if (interactiveOnly) {
+      let deviceId: string | null
+      try {
+        deviceId = await admittedAppDevice(interactiveOnly, resolved, appDeviceOf)
+      } catch (err) {
+        req.log.error({ err }, 'humanAuth: app device lookup errored')
+        return reply
+          .code(503)
+          .send({ error: 'Service Unavailable', statusCode: 503, message: 'temporarily unavailable' })
+      }
+      if (!deviceId) return interactiveSignInRequired(reply)
+      req.appDeviceId = deviceId
+    }
     // A declaring route with an `:agentId` param also fences the key's selection; an agent outside it reads as absent.
     const agentId = (req.params as { agentId?: string } | undefined)?.agentId
     if (isAgentLevelPermission(resolved.permission) && agentId && !selectionCovers(resolved.selection, agentId)) {
@@ -647,6 +671,16 @@ function withApiKeyAuth(
       req.log.debug({ err: warmErr }, 'humanAuth: identity warm trigger failed')
     }
   }
+}
+
+/** The app device an `interactiveOnly` device form admits: an OAuth token of a device grant; the route enforces the mode. */
+async function admittedAppDevice(
+  interactiveOnly: InteractiveOnly,
+  resolved: { apiKeyId: string; scopes: string[] },
+  appDeviceOf: AppDeviceOf | undefined
+): Promise<string | null> {
+  if (typeof interactiveOnly !== 'object' || !appDeviceOf || resolved.scopes.length === 0) return null
+  return appDeviceOf(resolved.apiKeyId)
 }
 
 function withInternalInvocationAuth(
@@ -673,7 +707,9 @@ export const humanAuthPlugin = fp(
   function humanAuthPlugin(app: FastifyInstance, cfg: HumanAuthOptions, done: (err?: Error) => void) {
     const realOidc = cfg.OIDC_ISSUER ? oidcAuth({ ...cfg, OIDC_ISSUER: cfg.OIDC_ISSUER }) : undefined
     const base = realOidc ?? devAuth(cfg, app.log)
-    const externalHandler = cfg.verifyApiKey ? withApiKeyAuth(cfg.verifyApiKey, base, cfg.ensureIdentityFresh) : base
+    const externalHandler = cfg.verifyApiKey
+      ? withApiKeyAuth(cfg.verifyApiKey, base, cfg.ensureIdentityFresh, cfg.appDeviceOf)
+      : base
     const handler = cfg.internalInvocationAuth
       ? withInternalInvocationAuth(cfg.internalInvocationAuth, externalHandler)
       : externalHandler
@@ -689,6 +725,7 @@ export const humanAuthPlugin = fp(
     app.decorateRequest('apiKeyPermission', undefined)
     app.decorateRequest('apiKeyAgentSelection', undefined)
     app.decorateRequest('delegatedInvocation', undefined)
+    app.decorateRequest('appDeviceId', undefined)
     done()
   },
   { name: 'human-auth', fastify: '5.x' }
