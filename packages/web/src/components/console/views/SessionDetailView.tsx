@@ -82,6 +82,7 @@ import { modelEvaluationsTarget } from '@/components/console/decisions/ModelSele
 import { SessionModelSelectionResult } from '@/components/console/decisions/SessionModelSelectionResult'
 import { HeaderPeople, personSub } from '@/components/console/HeaderPeople'
 import { TranscriptApprovalsProvider, UnplacedApprovals } from '@/components/console/TurnApprovals'
+import { approvalMembersOf, isMultiAgent } from '@/components/console/approval-members'
 import { approvalTurnStart, type ApprovalTurnAnchor } from '@/components/console/approval-placement'
 import { useProfile } from '@/lib/profile'
 import { usePgDraft, usePgDraftHasText, usePlayground } from '@/components/console/PlaygroundProvider'
@@ -1410,6 +1411,17 @@ export default function SessionDetailView() {
           daemon: sessionBase.daemon ?? owner?.daemon
         }
       : sessionBase
+  // A live multi-agent Playground's member sessions, read as a refresh of its merged page would (channelId is the conversation id).
+  const liveConversationKey =
+    !conversationKey && session?.platform === 'playground' && (session.participants?.length ?? 0) > 1
+      ? session.channelId
+      : undefined
+  const { data: liveConversation } = useSWR(
+    liveConversationKey && activeOrg?.id ? (['conversation-by-key', activeOrg.id, liveConversationKey] as const) : null,
+    ([, orgId, key]) => fetchConversationByKey(key, orgId),
+    // A member's session exists only once it reports its first turn.
+    { refreshInterval: 10_000, revalidateOnFocus: false }
+  )
   // An unsent playground id lives only in this page's memory, so a reload reopens that agent's Playground instead of a not-found.
   const reopenAgentId =
     !session && !localSession && !sessionsLoading && !sessionDetailLoading ? playgroundAgentId(id) : undefined
@@ -3769,13 +3781,11 @@ export default function SessionDetailView() {
   // The approval strip rides the sticky composer footer on a live session (the top slot otherwise) while something the transcript does not place waits; the Requests popover keeps the history.
   const canReviewApprovals = Boolean(owner?.canEdit && !owner.name.startsWith(MOCK_PREFIX) && session.agentId)
   // A webchat conversation's owner answers its requests here through the conversation: all of them where people in chat may approve, else the join confirmations that ask them, as the CP narrows the list.
+  const ownerApprovalsAllowed = Boolean(
+    (isWebchat || (isPg && session.realSessionId)) && !taskPage && ownsThisConversation === true
+  )
   const ownerApprovals = Boolean(
-    !canReviewApprovals &&
-    (isWebchat || (isPg && session.realSessionId)) &&
-    !taskPage &&
-    ownsThisConversation === true &&
-    owner &&
-    !owner.name.startsWith(MOCK_PREFIX)
+    !canReviewApprovals && ownerApprovalsAllowed && owner && !owner.name.startsWith(MOCK_PREFIX)
   )
   // On a task's own page that owner answers the task's requests through the owning conversation, since the task's own coordinate is refused there.
   const taskOwnerApprovals = Boolean(
@@ -3857,21 +3867,51 @@ export default function SessionDetailView() {
           conversationPermissions: ownerApprovals
         }
       : undefined
-  const approvalCard = (className: string) =>
-    (canReviewApprovals || ownerApprovals || conversationProposals) && session.agentId ? (
-      <ApprovalRequestsCard
-        key={session.id}
-        agentId={session.agentId}
-        sessionId={session.realSessionId ?? session.id}
-        pendingOnly
-        permissions={canReviewApprovals || ownerApprovals}
-        conversationPermissions={ownerApprovals}
-        proposals={conversationProposals}
-        transcriptTurns={approvalTurns}
-        openTaskSessionId={taskThreadOnScreen}
-        className={className}
-      />
-    ) : null
+  // A multi-agent conversation's other member sessions, each read and answered under its own agent's rules (mobile-multi-agent.md §5.7).
+  const representativeSessionId = session.realSessionId ?? session.id
+  // The live Playground's own roster first: a probe taken while it had one member never sees the agents it gains.
+  const memberRoster =
+    (conversationKey
+      ? conversationMembers
+      : (liveConversation?.conversation?.sessions ?? selfConversation?.sessions)) ?? []
+  const multiAgentApprovals = isMultiAgent(memberRoster)
+  const approvalMembers = approvalMembersOf(memberRoster, {
+    representativeSessionId,
+    agentById,
+    ownerApprovals: ownerApprovalsAllowed
+  })
+  const approvalCard = (className: string) => (
+    <>
+      {(canReviewApprovals || ownerApprovals || conversationProposals) && session.agentId ? (
+        <ApprovalRequestsCard
+          key={session.id}
+          agentId={session.agentId}
+          sessionId={representativeSessionId}
+          pendingOnly
+          permissions={canReviewApprovals || ownerApprovals}
+          conversationPermissions={ownerApprovals}
+          proposals={conversationProposals}
+          transcriptTurns={approvalTurns}
+          openTaskSessionId={taskThreadOnScreen}
+          agentName={multiAgentApprovals ? session.agentName : undefined}
+          className={className}
+        />
+      ) : null}
+      {approvalMembers.map((member) => (
+        <ApprovalRequestsCard
+          key={member.sessionId}
+          agentId={member.agentId}
+          sessionId={member.sessionId}
+          pendingOnly
+          conversationPermissions={member.conversation}
+          transcriptTurns={approvalTurns}
+          openTaskSessionId={taskThreadOnScreen}
+          agentName={member.name}
+          className={className}
+        />
+      ))}
+    </>
+  )
   // The Requests popover keeps an editor's history, this conversation's proposals included.
   const requestsPanel =
     canReviewApprovals && session.agentId ? (
@@ -4427,6 +4467,8 @@ export default function SessionDetailView() {
                     enabled={(canReviewApprovals || ownerApprovals || taskOwnerApprovals) && Boolean(session.agentId)}
                     conversationPermissions={ownerApprovals || taskOwnerApprovals}
                     turns={approvalTurns}
+                    agentName={multiAgentApprovals ? session.agentName : undefined}
+                    members={approvalMembers}
                   >
                     {/* Where the pane leaves no gutter beside the 880px column, the turns make room for the turn map at its right. */}
                     <div

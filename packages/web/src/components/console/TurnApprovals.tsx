@@ -1,6 +1,6 @@
 'use client'
 
-import { createContext, useContext, type ReactNode } from 'react'
+import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
 import { useFormatter, useTranslations } from 'next-intl'
 import type { AgentPermissionRequestDto } from '@/lib/api'
 import { Button, Icon } from '@/components/ui'
@@ -19,9 +19,12 @@ interface TranscriptApprovalsValue extends Decide {
   byTurn: Map<string, AgentPermissionRequestDto[]>
   /** Waiting requests of this session no turn can hold yet; drawn at the end so none is lost. */
   unplaced: AgentPermissionRequestDto[]
+  /** The asking agent, named on a waiting card where a conversation has several. */
+  agentName?: string
 }
 
-const TranscriptApprovalsContext = createContext<TranscriptApprovalsValue | null>(null)
+/** One value per session whose requests the transcript places: the conversation's own, then a multi-agent conversation's other members. */
+const TranscriptApprovalsContext = createContext<readonly TranscriptApprovalsValue[]>([])
 
 /** Reads the conversation's permission requests once for its transcript, on the strip's own poll, and places each at the turn that asked it. */
 export function TranscriptApprovalsProvider({
@@ -31,6 +34,8 @@ export function TranscriptApprovalsProvider({
   enabled,
   conversationPermissions,
   turns,
+  agentName,
+  members = NO_MEMBERS,
   children
 }: {
   agentId: string
@@ -42,6 +47,10 @@ export function TranscriptApprovalsProvider({
   enabled: boolean
   conversationPermissions: boolean
   turns: readonly ApprovalTurnAnchor[]
+  /** Names the asking agent on its waiting cards, in a conversation with several. */
+  agentName?: string | undefined
+  /** A multi-agent conversation's other member sessions, placed in the same transcript. */
+  members?: readonly ApprovalMember[]
   children: ReactNode
 }) {
   const { data, mutate, conversation } = usePermissionRequests({
@@ -57,20 +66,107 @@ export function TranscriptApprovalsProvider({
     data?.filter(
       (request) => isTranscriptApproval(request, sessionId) && request.status === 'pending' && !placed.has(request.id)
     ) ?? []
-  const value = byTurn ? { byTurn, unplaced, ...decision } : null
-  return <TranscriptApprovalsContext.Provider value={value}>{children}</TranscriptApprovalsContext.Provider>
+  const value = byTurn ? [{ byTurn, unplaced, ...decision, ...(agentName ? { agentName } : {}) }] : []
+  // Always wrapped, so members coming and going never remount the transcript.
+  return (
+    <TranscriptApprovalsContext.Provider value={value}>
+      <MemberTranscriptApprovals members={members} turns={turns}>
+        {children}
+      </MemberTranscriptApprovals>
+    </TranscriptApprovalsContext.Provider>
+  )
+}
+
+const NO_MEMBERS: readonly ApprovalMember[] = []
+
+/** A multi-agent conversation's other member session, read and answered under its own agent's rules. */
+export interface ApprovalMember {
+  agentId: string
+  sessionId: string
+  /** The agent's name, shown on its waiting cards. */
+  name: string
+  /** Read and decide through the conversation, as its owner may; else the agent's queue, as its editor. */
+  conversation: boolean
+}
+
+type MemberRequests = Pick<Decide, 'busy' | 'decisionError'> & {
+  data: AgentPermissionRequestDto[]
+  decide: Decide['decide']
+}
+
+/** Adds the other members' requests to the enclosing transcript's, each read by a sibling that renders nothing. */
+function MemberTranscriptApprovals({
+  members,
+  turns,
+  children
+}: {
+  members: readonly ApprovalMember[]
+  turns: readonly ApprovalTurnAnchor[]
+  children: ReactNode
+}) {
+  const enclosing = useContext(TranscriptApprovalsContext)
+  const [read, setRead] = useState<Record<string, MemberRequests>>({})
+  const publish = useCallback((sessionId: string, value: MemberRequests | null) => {
+    setRead(({ [sessionId]: _old, ...rest }) => (value ? { ...rest, [sessionId]: value } : rest))
+  }, [])
+  const values = members.flatMap((member) => {
+    const got = read[member.sessionId]
+    if (!got) return []
+    const byTurn = placeTranscriptApprovals(turns, got.data, member.sessionId)
+    const placed = new Set([...byTurn.values()].flat().map((request) => request.id))
+    const unplaced = got.data.filter(
+      (request) =>
+        isTranscriptApproval(request, member.sessionId) && request.status === 'pending' && !placed.has(request.id)
+    )
+    return [{ byTurn, unplaced, ...got, agentName: member.name }]
+  })
+  return (
+    <TranscriptApprovalsContext.Provider value={values.length ? [...enclosing, ...values] : enclosing}>
+      {members.map((member) => (
+        <MemberApprovalsSource key={member.sessionId} member={member} publish={publish} />
+      ))}
+      {children}
+    </TranscriptApprovalsContext.Provider>
+  )
+}
+
+/** Reads one member session's requests on the strip's own poll and hands them to the transcript. */
+function MemberApprovalsSource({
+  member,
+  publish
+}: {
+  member: ApprovalMember
+  publish: (sessionId: string, value: MemberRequests | null) => void
+}) {
+  const { data, mutate, conversation } = usePermissionRequests({
+    agentId: member.agentId,
+    sessionId: member.sessionId,
+    permissions: true,
+    conversationPermissions: member.conversation
+  })
+  const { decide, busy, decisionError } = usePermissionDecision(member.agentId, conversation, mutate)
+  const latestDecide = useRef(decide)
+  latestDecide.current = decide
+  const stableDecide = useCallback<Decide['decide']>((...args) => latestDecide.current(...args), [])
+  useEffect(() => {
+    publish(member.sessionId, data ? { data, busy, decisionError, decide: stableDecide } : null)
+  }, [publish, member.sessionId, data, busy, decisionError, stableDecide])
+  useEffect(() => () => publish(member.sessionId, null), [publish, member.sessionId])
+  return null
 }
 
 /** Waiting requests no turn on screen holds yet, answered at the end of the stream rather than lost. */
 export function UnplacedApprovals() {
-  const ctx = useContext(TranscriptApprovalsContext)
-  if (!ctx || ctx.unplaced.length === 0) return null
+  const members = useContext(TranscriptApprovalsContext)
+  const waiting = members.flatMap((ctx) => ctx.unplaced.map((request) => ({ ctx, request })))
+  if (waiting.length === 0) return null
   return (
     <div data-unplaced-approvals="" className="flex min-w-0 flex-col gap-2">
-      {ctx.unplaced.map((request) => (
+      {waiting.map(({ ctx, request }) => (
         <PendingApproval
           key={request.id}
           request={request}
+          agentName={ctx.agentName}
           busy={ctx.busy}
           error={ctx.decisionError?.requestId === request.id ? ctx.decisionError.message : null}
           onDecide={(decision, optionId) => void ctx.decide(request, decision, optionId)}
@@ -82,19 +178,22 @@ export function UnplacedApprovals() {
 
 /** The tool-call approvals one agent turn asked: a waiting one as a card to answer, a settled one as a quiet line. */
 export function TurnApprovals({ turnKey, asked }: { turnKey: string; asked?: ReadonlySet<string> }) {
-  const ctx = useContext(TranscriptApprovalsContext)
+  const members = useContext(TranscriptApprovalsContext)
   // A waiting request the turn already draws as its own confirmation card is answered there.
-  const requests = ctx?.byTurn
-    .get(turnKey)
-    ?.filter((request) => request.status !== 'pending' || !asked?.has(request.id))
-  if (!ctx || !requests?.length) return null
+  const requests = members.flatMap((ctx) =>
+    (ctx.byTurn.get(turnKey) ?? [])
+      .filter((request) => request.status !== 'pending' || !asked?.has(request.id))
+      .map((request) => ({ ctx, request }))
+  )
+  if (requests.length === 0) return null
   return (
     <div className="flex min-w-0 flex-col gap-2">
-      {requests.map((request) =>
+      {requests.map(({ ctx, request }) =>
         request.status === 'pending' ? (
           <PendingApproval
             key={request.id}
             request={request}
+            agentName={ctx.agentName}
             busy={ctx.busy}
             error={ctx.decisionError?.requestId === request.id ? ctx.decisionError.message : null}
             onDecide={(decision, optionId) => void ctx.decide(request, decision, optionId)}
@@ -109,11 +208,13 @@ export function TurnApprovals({ turnKey, asked }: { turnKey: string; asked?: Rea
 
 function PendingApproval({
   request,
+  agentName,
   busy,
   error,
   onDecide
 }: {
   request: AgentPermissionRequestDto
+  agentName?: string | undefined
   busy: string | null
   error: string | null
   onDecide: (decision: 'allow' | 'deny', optionId?: string) => void
@@ -128,7 +229,9 @@ function PendingApproval({
       <div className="flex min-w-0 items-start gap-2 font-sans text-[14px] font-normal leading-[1.5] text-(--text-secondary)">
         <Icon name="shield-exclamation-point" size={16} color="var(--amber-500)" className="mt-[2px] flex-none" />
         <span className="min-w-0 break-words">
-          <span className="font-medium text-(--text-primary)">{t('approvalNeeded')}</span>{' '}
+          <span className="font-medium text-(--text-primary)">
+            {agentName ? t('approvalNeededBy', { agent: agentName }) : t('approvalNeeded')}
+          </span>{' '}
           <code className="break-all rounded-xs bg-(--surface-sunken) px-1 font-mono text-[12.5px]">
             {approvalCommandText(request.command)}
           </code>

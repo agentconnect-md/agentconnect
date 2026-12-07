@@ -13,7 +13,8 @@ import { canContinueSession, canEdit, canView, identitySetOf, type SessionViewab
 import { chatCallerRole } from '../domain/chat-actions.js'
 import { AgentId, OrgId, SessionId } from '../domain/ids.js'
 import { servesSessionContent } from '../domain/session-content.js'
-import { continuationAudience, continuationParentId, taskContinuationFeature } from '../domain/continuation-audience.js'
+import { taskContinuationFeature } from '../domain/continuation-audience.js'
+import { loadContinuationAudience } from '../authorization/session-send.js'
 import type {
   MemberSetRepo,
   OrgMemberRole,
@@ -171,11 +172,7 @@ export function webchatBinding(
       if (!continuableSession(session)) return { ok: false, reason: 'continuation unavailable' }
       if (opts.viewer.role === 'viewer') return { ok: false, reason: 'continuation unavailable' }
       // A task is continued by whoever may continue its owning session (auto-session-mode.md §10).
-      const parentId = continuationParentId(session)
-      const audience = continuationAudience(
-        session,
-        parentId ? await deps.sessions.getUnscoped(SessionId(parentId)) : null
-      )
+      const audience = await loadContinuationAudience(session, (id) => deps.sessions.getUnscoped(SessionId(id)))
       if (!audience) return { ok: false, reason: 'continuation unavailable' }
       // Fence the exact owner proved by mint-time provider-identity expansion against the live row.
       if (

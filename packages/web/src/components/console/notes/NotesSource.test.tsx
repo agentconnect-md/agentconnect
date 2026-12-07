@@ -41,6 +41,14 @@ const page: NotesSourcePageDto & { cursor: string } = {
       senderKind: 'member',
       kind: 'text',
       text: 'first'
+    },
+    {
+      id: 'm0',
+      ts: '2026-12-01T11:00:00Z',
+      senderId: 'contact-carol',
+      senderName: 'Carol Example',
+      senderKind: 'outside',
+      kind: 'sticker'
     }
   ]
 }
@@ -81,24 +89,37 @@ afterEach(async () => {
 describe('the source conversation (notes.md §7.3)', () => {
   it('shows messages oldest first under day separators, with sender chips and the gap where it falls', async () => {
     await render(read({ data: [page] }))
-    expect(messageIds()).toEqual(['m1', 'm2', 'm3'])
+    expect(messageIds()).toEqual(['m0', 'm1', 'm2', 'm3'])
     expect(host.querySelectorAll('[data-notes-day]')).toHaveLength(2)
     const text = host.textContent ?? ''
     expect(text).toContain('示例成员')
-    expect(text).toContain('user-bob')
-    expect(text).toContain('Outside contact')
     expect(text).toContain('Bot')
+    // A named outside contact keeps the chip beside their name.
+    expect(host.querySelector('[data-notes-message="m0"]')?.textContent).toContain('Carol ExampleOutside contact')
     expect(text).toContain('Load earlier')
     const late = host.querySelectorAll('[data-notes-day]')[1]!
     expect(late.querySelector('[data-notes-gap]')?.textContent).toContain('Not archived')
     expect(late.querySelector('[data-notes-gap] + [data-notes-message]')?.getAttribute('data-notes-message')).toBe('m3')
   })
 
-  it('shows a message that is not text as its kind, with no body', async () => {
+  it('names an outside contact the archive has no name for as one, by the end of their id and never the whole id', async () => {
+    await render(read({ data: [page] }))
+    const unnamed = host.querySelector('[data-notes-message="m2"]')!
+    expect(unnamed.textContent).toContain('Outside contact · -bob')
+    expect(unnamed.textContent).not.toContain('user-bob')
+    expect(unnamed.querySelector('.badge')).toBeNull()
+    expect(unnamed.querySelector('[title="user-bob"]')).not.toBeNull()
+  })
+
+  it('shows a message that is not text as its kind in words, with no body', async () => {
     await render(read({ data: [page] }))
     const file = host.querySelector('[data-notes-message="m3"]')!
     expect(file.querySelector('p')).toBeNull()
-    expect(file.textContent).toContain('file')
+    expect(file.textContent).toContain('File')
+    // A kind the console has no word for reads as another message, not as the archive's own word.
+    const sticker = host.querySelector('[data-notes-message="m0"]')!
+    expect(sticker.textContent).toContain('Other message')
+    expect(sticker.textContent).not.toContain('sticker')
   })
 
   it('asks for the next page when loading earlier', async () => {

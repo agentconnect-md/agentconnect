@@ -5024,6 +5024,8 @@ export const SessionPullRequestQueryDto = z.object({
 // `GET /sessions/:id/pull-request` — identity from Postgres survives a GitHub failure (`degraded`
 // says why, the live lists empty, the nullable fields below fall back to what Postgres knows).
 export const SessionPullRequestDto = z.object({
+  // The code host this pull request lives on, so a client names it ("View on GitHub") without assuming; GitHub only today.
+  provider: z.enum(['github']),
   repoFullName: z.string(),
   pullNumber: z.number().int(),
   title: z.string(),
@@ -5032,6 +5034,8 @@ export const SessionPullRequestDto = z.object({
   isDraft: z.boolean().nullable(),
   url: z.string(),
   headRef: z.string(),
+  // The head commit this answer describes; a merge sends it back as `expectedHeadOid` to merge only what was shown. Null when degraded.
+  headOid: z.string().nullable(),
   baseRef: z.string(),
   additions: z.number().int().nullable(), // null while degraded — no stored line counts to fall back on
   deletions: z.number().int().nullable(),
@@ -5100,6 +5104,10 @@ export const SessionSandboxKeepAliveDto = z.object({
 
 /** `POST /sessions/:id/pull-request/merge` — the merged outcome after the call (idempotent on an already-merged PR). */
 export const SessionPullRequestMergeDto = z.object({ merged: z.boolean() })
+/** `POST /sessions/:id/pull-request/merge` body — the head the caller was shown (the GET's `headOid`); omitted pins the CP's current projection. */
+export const SessionPullRequestMergeBodyDto = z
+  .object({ expectedHeadOid: z.string().min(1).max(64).optional() })
+  .nullish()
 
 /** `GET /agents/:id/tasks` — live tasks first, then the daemon's bounded settled history.
  *  `tracked:false` means the owning daemon holds no lease for this session (a non-Claude

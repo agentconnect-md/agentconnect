@@ -927,6 +927,7 @@
       "stepDone": "已完成",
       "stepFailed": "失败",
       "approvalNeeded": "需要审批：",
+      "approvalNeededBy": "{agent} 需要审批：",
       "approvalAsked": "曾请求：",
       "approvalAllowed": "已允许",
       "approvalDenied": "已拒绝",
@@ -9125,6 +9126,7 @@
         "title": "会话",
         "kind": "类型",
         "week": "周",
+        "agent": "Agent",
         "written": "写于"
       },
       "empty": "存档会话的纪要显示在这里",
@@ -9153,6 +9155,13 @@
       "loadEarlier": "加载更早的消息",
       "loadingEarlier": "加载中…",
       "outside": "外部联系人",
+      "outsideUnnamed": "外部联系人 · {tag}",
+      "kinds": {
+        "image": "图片",
+        "file": "文件",
+        "voice": "语音",
+        "other": "其他消息"
+      },
       "bot": "机器人",
       "notArchived": "未存档 · {range}",
       "unavailable": "会话暂不可读",

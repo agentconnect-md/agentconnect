@@ -48,7 +48,8 @@ export function ApprovalRequestsCard({
   conversationPermissions = false,
   proposals = false,
   transcriptTurns,
-  openTaskSessionId
+  openTaskSessionId,
+  agentName
 }: {
   agentId: string
   sessionId?: string
@@ -67,6 +68,8 @@ export function ApprovalRequestsCard({
   transcriptTurns?: readonly ApprovalTurnAnchor[]
   /** The task whose thread is open: its requests are answered in that thread instead. */
   openTaskSessionId?: string | null
+  /** The agent whose requests these are, named in the header where a conversation has several. */
+  agentName?: string | undefined
 }) {
   const t = useTranslations('Agents.detail.integrations')
   const ta = useTranslations('Agents.detail.activity')
@@ -340,6 +343,14 @@ export function ApprovalRequestsCard({
           <span className="font-sans text-[12.5px] font-semibold leading-normal">
             {pendingOnly ? t('pendingRequests') : t('approvalRequests')}
           </span>
+          {agentName ? (
+            <span
+              data-approval-agent=""
+              className="min-w-0 truncate font-sans text-[12.5px] font-normal leading-normal text-(--text-secondary)"
+            >
+              · {agentName}
+            </span>
+          ) : null}
         </button>
         {pendingCount > 0 && (
           <span className="badge bg-(--amber-50) text-(--amber-600)">{t('pendingCount', { count: pendingCount })}</span>

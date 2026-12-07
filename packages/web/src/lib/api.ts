@@ -4644,6 +4644,8 @@ export interface SessionPullRequestThreadDto {
 // failure DATA: identity survives, the live lists come back empty, and the nullable fields fall back
 // to what the CP already knows (or null). A session with NO linked run 404s, which hides the tab.
 export interface SessionPullRequestDto {
+  /** The code host the pull request lives on; absent from a CP that predates it, which reads as GitHub. */
+  provider?: 'github'
   repoFullName: string
   pullNumber: number
   title: string
@@ -4652,6 +4654,8 @@ export interface SessionPullRequestDto {
   isDraft: boolean | null
   url: string
   headRef: string
+  /** The head commit this answer describes, sent back on merge; null when degraded, absent from an older CP. */
+  headOid?: string | null
   baseRef: string
   additions: number | null // null while degraded — no stored line counts to fall back on
   deletions: number | null
@@ -4747,8 +4751,15 @@ export async function keepSessionSandboxAlive(sessionId: string): Promise<Sessio
 
 // Merge the session's PR (squash) now, under the owning agent's clamped grant. A 409 relays GitHub
 // declining the merge (not mergeable, checks failing); an already-merged PR succeeds idempotently.
-export async function mergeSessionPullRequest(sessionId: string): Promise<{ merged: boolean }> {
-  return apiPost<{ merged: boolean }>(`${orgBase()}/sessions/${encodeURIComponent(sessionId)}/pull-request/merge`, {})
+// `expectedHeadOid` is the `headOid` the operator was shown: a head that moved since is refused 409 `PULL_REQUEST_HEAD_MOVED`.
+export async function mergeSessionPullRequest(
+  sessionId: string,
+  expectedHeadOid?: string | null
+): Promise<{ merged: boolean }> {
+  return apiPost<{ merged: boolean }>(
+    `${orgBase()}/sessions/${encodeURIComponent(sessionId)}/pull-request/merge`,
+    expectedHeadOid ? { expectedHeadOid } : {}
+  )
 }
 
 // ── usage dashboard (GET /usage) — real historical aggregates from the CP's

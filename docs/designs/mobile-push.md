@@ -206,7 +206,7 @@ model PushNotice {
   orgId      String                               // FK org, cascade
   userId     String                               // FK app_user, cascade
   key        String                               // `conv:<sessionId>` (§5.2)
-  kind       String                               // reply | approval (confirm, request later)
+  kind       String                               // reply | confirm | approval (request later)
   sessionId  String                               // the conversation's root session
   notifiedAt DateTime @db.Timestamptz(6)
 
@@ -256,14 +256,14 @@ organization has no device, or while push is off. Only cheap filters run on the 
 are found by the worker. As built, every hook lives in `SessionRepo` rather than in the WS handlers and
 the route, so each shares the transaction of the state change it reports.
 
-| Signal                                          | Hook (where the CP learns it)                                                                                                    | Filter before inserting                                                                               |
-| ----------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
-| Session activity moved                          | `SessionRepo.upsertMilestone`, in its transaction (`event/session`)                                                              | `platform = webchat`, or `taskParentSessionId` set (then the subject is the parent)                   |
-| Wait state changed                              | `SessionRepo.setActivityState` when the state moves (`agent/activity`); `clearAwaitingPermissionForDaemon` (close clear)         | none (every awaiting session can have a recipient); a task's subject is its parent                    |
-| Read on some device                             | `SessionRepo.markRead` (`PUT /sessions/read-state`), due at once rather than after the grace period                              | only ids with a `push_notice` row for this user (one indexed read), so ordinary marking costs nothing |
-| MCP write waits / settles                       | `http/mcp/routes.ts` `createOrReplay` (kind `created`) **(read)**; the decision route and `webchatMcpOperationReaper` **(read)** | none                                                                                                  |
-| Capability request forwarded / settled          | `capability-requests` service `forward` and settlement **(read: route; inferred: service internals)**                            | none                                                                                                  |
-| Membership ended, grant revoked, device removed | §4.3                                                                                                                             | deletes devices and notices directly, no trigger                                                      |
+| Signal                                          | Hook (where the CP learns it)                                                                                            | Filter before inserting                                                                               |
+| ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------- |
+| Session activity moved                          | `SessionRepo.upsertMilestone`, in its transaction (`event/session`)                                                      | `platform = webchat`, or `taskParentSessionId` set (then the subject is the parent)                   |
+| Wait state changed                              | `SessionRepo.setActivityState` when the state moves (`agent/activity`); `clearAwaitingPermissionForDaemon` (close clear) | none (every awaiting session can have a recipient); a task's subject is its parent                    |
+| Read on some device                             | `SessionRepo.markRead` (`PUT /sessions/read-state`), due at once rather than after the grace period                      | only ids with a `push_notice` row for this user (one indexed read), so ordinary marking costs nothing |
+| MCP write waits / settles                       | `PgWebchatMcpOperationRepo`: `createOrReplay` (kind `created`), `claimForApproval`, `deny`, and `reap` (expiry)          | none                                                                                                  |
+| Capability request forwarded / settled          | `capability-requests` service `forward` and settlement **(read: route; inferred: service internals)**                    | none                                                                                                  |
+| Membership ended, grant revoked, device removed | §4.3                                                                                                                     | deletes devices and notices directly, no trigger                                                      |
 
 The milestone trigger is written **inside** the `upsertMilestone` transaction (`session.repo.ts`),
 not after it. The daemon's session-metadata outbox replays an unacknowledged milestone, but a replay
@@ -412,18 +412,20 @@ learn about each other.
 
 ### 4.3 Lifecycle
 
-| Event                                                                      | What happens                                                                                                                                               |
-| -------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| App launch, token refresh (APNs new token, FCM `onNewToken`)               | App PUTs again for every account with push on                                                                                                              |
-| Notifications turned off in the app                                        | App DELETEs for every account (no row kept while off)                                                                                                      |
-| Sign-out of one account                                                    | App DELETEs before discarding the token; if that fails, grant revocation below covers it                                                                   |
-| OAuth grant revoked (console "disconnect", refresh after membership ended) | `OAuthService.revokeGrant` and the refresh path's membership check (`registry/oauthService.ts`) **(read)** delete devices with that `oauthGrantId`         |
-| Member removed / leaves the org                                            | `UserRepo.removeMember` (`persistence/repositories/user.repo.ts`) **(read)** deletes the member's devices and notices for that org in the same transaction |
-| Organization deleted                                                       | FK cascade on `orgId`                                                                                                                                      |
-| Provider says the token is invalid                                         | Device deleted (§3.3)                                                                                                                                      |
-| App uninstalled without sign-out                                           | The next send gets `Unregistered`; device deleted                                                                                                          |
-| Not seen for 60 days                                                       | A reaper deletes the row (FCM recommends refreshing tokens monthly; the app PUTs on every launch)                                                          |
-| App opened after a silent period                                           | The app reconciles delivered notifications against `GET /me/attention` and the lists, as mobile-app#46 already does                                        |
+| Event                                                                      | What happens                                                                                                                                                                                                                        |
+| -------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| App launch, token refresh (APNs new token, FCM `onNewToken`)               | App PUTs again for every account with push on                                                                                                                                                                                       |
+| Notifications turned off in the app                                        | App DELETEs for every account (no row kept while off)                                                                                                                                                                               |
+| Sign-out of one account                                                    | App DELETEs before discarding the token; if that fails, grant revocation below covers it                                                                                                                                            |
+| OAuth grant revoked (console "disconnect", refresh after membership ended) | `OAuthService.revokeGrant` and the refresh path's membership check (`registry/oauthService.ts`) **(read)** delete devices with that `oauthGrantId`; a revocation the app did not ask for first queues a signed-out farewell (below) |
+| Member removed / leaves the org                                            | `UserRepo.removeMember` (`persistence/repositories/user.repo.ts`) **(read)** queues a farewell to each, then deletes the member's devices and notices for that org in the same transaction                                          |
+| Organization deleted                                                       | FK cascade on `orgId`                                                                                                                                                                                                               |
+| Provider says the token is invalid                                         | Device deleted (§3.3)                                                                                                                                                                                                               |
+| App uninstalled without sign-out                                           | The next send gets `Unregistered`; device deleted                                                                                                                                                                                   |
+| Not seen for 60 days                                                       | A reaper deletes the row (FCM recommends refreshing tokens monthly; the app PUTs on every launch)                                                                                                                                   |
+| App opened after a silent period                                           | The app reconciles delivered notifications against `GET /me/attention` and the lists, as mobile-app#46 already does                                                                                                                 |
+
+**Signed-out farewell** (mobile-devices-qr-login.md §7.3): a revocation from the console or the end of a membership copies each affected registration's address and sealed token into `push_farewell` in the same transaction, with a background message `{clear: <the member's newest 50 notice keys in that organization>, badge: 0, signedOut: true}` (APNs `ac.signedOut: true`, FCM data `signedOut: "1"`). The worker sends it once like any clear (retries, credential pauses, 24 h expiry) and deletes the row on any final answer; there is no device row to delete. A farewell is dropped unsent once the same member registered the same token in that organization after it was queued (a sign-in again on the same phone), and it carries `at`, the revocation time (APNs `ac.at`, FCM data `at`), so an app that signed in to the organization after that time ignores a late one the provider already held. The app's own sign-out (`/oauth/revoke`, `DELETE /me/devices/current`) and a sign-in that replaces a grant queue none. Apps that predate the flag still apply `clear` and the zero badge.
 
 ## 5. Payload and privacy
 
@@ -518,7 +520,7 @@ Exactly as sent (`push/fcm-transport.ts`; every `data` value is a string):
 }
 ```
 
-`kind` is `reply` or `approval` in Phase 1, and `channel_id` is `replies` for `reply`. With titles
+`kind` is `reply`, `approval` or `confirm`, and `channel_id` is `replies` for `reply` and `approvals` for the other two. With titles
 hidden the `body_loc_*` pair is absent. A clear, and the badge-only form the caps of §3.4 send, is data
 only:
 
@@ -587,12 +589,13 @@ type PushEvents = {
 }
 ```
 
-Mapping from the app: the existing Settings switch "Notify me when agents need me" (stored as
-`approvalAlerts` in `lib/core/auth/account_store.dart`, off by default, device-wide) **(read)**
-becomes the master switch. On: ask for permission, register for remote notifications, PUT every
-account with defaults. Off: DELETE every account. Phase 2 adds the per-kind toggles under it, applied
-to every account on the device (per-account toggles are not worth the UI). "Agent offline" stays a
-local-only notice behind the same master switch.
+Mapping from the app: there is no master switch in the app (mobile-app#55 removed "Notify me when
+agents need me"). The system's notification permission is the master: allowed, the app registers
+every account; blocked, it DELETEs them. Phase 2 puts the per-kind toggles under Settings →
+Notifications, device-wide and applied to every account on the device (per-account toggles are not
+worth the UI); the app sends them as `events` on every PUT and PUTs every registered account again
+when one changes. The same toggles gate the app's own local notices for accounts the server does not
+push to. "Agent offline" stays a local-only notice.
 
 Quiet hours are not built: iOS Focus and Android Do Not Disturb do this per device and per app.
 Approvals are time-sensitive (§5.1), so they break through a Focus only where the member allows
@@ -690,9 +693,16 @@ The credentials, for any deployment:
    `[md.agentconnect.app]`). Deploy; the Control Plane restarts with them.
 3. The boot log says `push: direct delivery enabled` with the providers it built, or
    `push: configuration unusable` with the reason for one it could not.
-4. One time, for a deployment that saved push in the Setup Server earlier: **Turn off and clear** that
-   section there (and restart), or its `push` section keeps replacing the chart's values. The boot log
-   warns `push: the deployment document's push section replaces these startup values` while it does.
+4. One time, for a deployment that saved push in the Setup Server earlier: in **Mobile push**, press
+   **Turn off and clear** under Android and again under iOS (APNs), then restart. Each button clears its
+   own provider only, and the document's `push` section, which keeps replacing the chart's values, is
+   gone only once both are. The boot log warns
+   `push: the deployment document's push section replaces these startup values` while it is there.
+   Without that section, the Setup Server shows the chart's values read-only, marked
+   **Configured by the deployment (chart)**; the chart also hands its pod the plain `PUSH_*` values,
+   never the keys, so the page cannot tell whether a key is in the Secret. Read-only is a page rule:
+   `POST /api/v1/configure/push` and `/push/apns` still accept a save, which then replaces the chart's
+   values, and the page says so under a saved section.
 
 To turn push off, set `push.mode: 'off'` and deploy.
 
@@ -706,8 +716,9 @@ To turn push off, set `push.mode: 'off'` and deploy.
    Firebase project.
 3. Restart every Control Plane replica; registrations now answer `delivery: on`, and each iOS device is
    sent to on the APNs host its build reported.
-4. **Turn off and clear** in the same section, and a restart, turns it off, unless `PUSH_*` variables
-   are also in the Control Plane's container environment: without a `push` section those apply.
+4. **Turn off and clear** under Android and under iOS (each clears only its own provider), and a
+   restart, turns it off, unless `PUSH_*` variables are also in the Control Plane's container
+   environment: without a `push` section those apply.
 
 A deployment whose document is managed outside the Setup UI writes the same values through the Setup
 Server's `PUT /api/v1/deployment-config` (`values.push` and `secrets["push.fcm.serviceAccount"]` /
@@ -804,3 +815,18 @@ from a TestFlight / internal-track build on the test environment.
   Phase 2.
 - **A member's options fall back**: when no device of a member admits the best kind (an approval, with
   approvals turned off), the next kind it admits (`reply`) is shown instead.
+
+## 13. What building Phase 2 changed
+
+- **`confirm` keys on the conversation's current session.** An operation belongs to a webchat
+  conversation, not a session; the worker shows it under the root of
+  `webchat_conversation.currentSessionId`, to the conversation's owner while they may open that
+  session. A settled confirmation also re-evaluates any older session of the same conversation that
+  still shows a `confirm`, so a replaced session cannot keep a stale notice.
+- **Two confirmation triggers are written after commit.** `createOrReplay` and `claimForApproval` run
+  serializable transactions; a trigger row that the worker or a milestone updates concurrently would
+  abort them with a serialization failure, so their trigger is written right after the commit, best
+  effort. `deny` and the reaper's expiry write theirs inside their own transaction (§3.2).
+- **A `confirm` alert expires with the confirmation**: its delivery's `expiresAt` is the earlier of an
+  hour and the confirmation's `confirmationExpiresAt`.
+- **No master switch** (§6): the system permission replaced it in the app before Phase 2.

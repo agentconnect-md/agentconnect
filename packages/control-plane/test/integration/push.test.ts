@@ -10,13 +10,15 @@ import { PgAgentRepo, PgSessionRepo } from '../../src/persistence/index.js'
 import { PgOAuthRepo } from '../../src/persistence/repositories/oauth.repo.js'
 import { PgUserRepo } from '../../src/persistence/repositories/user.repo.js'
 import { PgPushRepo, PushRegistrationRefused } from '../../src/persistence/repositories/push.repo.js'
+import { PgWebchatMcpDelegationRepo } from '../../src/persistence/repositories/webchat-mcp-delegation.repo.js'
+import { PgWebchatMcpOperationRepo } from '../../src/persistence/repositories/webchat-mcp-operation.repo.js'
 import type { PushTriggerPolicy } from '../../src/persistence/push-trigger.js'
 import { PlaintextSecretCipher } from '../../src/secrets/cipher.js'
 import { PushService } from '../../src/push/service.js'
 import { PushWorker, DEVICE_ALERT_CAP } from '../../src/push/worker.js'
 import type { PushMessage, PushProvider } from '../../src/push/model.js'
 import type { PushDeviceAddress, PushSendResult, PushTransport } from '../../src/push/transport.js'
-import { AgentId, DaemonId, SessionId } from '../../src/domain/ids.js'
+import { AgentId, DaemonId, OrgId, SessionId } from '../../src/domain/ids.js'
 
 const ORG = `/api/v1/orgs/${DEFAULT_ORG_ID}`
 const APP_ID = 'com.example.app'
@@ -70,7 +72,66 @@ function harness(opts: { apns?: boolean } = {}) {
     clock.advance(ms)
     await worker.tick()
   }
-  return { clock, transport, apns, repo, session, service, worker, register, after }
+  const operations = new PgWebchatMcpOperationRepo(prisma, policy)
+  return { clock, transport, apns, repo, session, operations, service, worker, register, after }
+}
+
+/** A webchat conversation with a live MCP grant whose current session is a fresh webchat session of `agentId`. */
+async function mcpConversation(h: ReturnType<typeof harness>, agentId: string, daemonId: string, ownerId: string) {
+  const conversationId = randomUUID()
+  await prisma.webchatConversation.create({
+    data: { id: conversationId, orgId: DEFAULT_ORG_ID, agentId, userId: ownerId }
+  })
+  const now = new Date(h.clock.now())
+  const authority = (await new PgWebchatMcpDelegationRepo(prisma).establish({
+    conversationId,
+    userId: ownerId,
+    orgId: OrgId(DEFAULT_ORG_ID),
+    agentId: AgentId(agentId),
+    expectedPlacement: { placementKind: 'daemon', daemonId, setId: null },
+    now,
+    expiresAt: new Date(now.getTime() + 3_600_000)
+  }))!
+  const grant = await prisma.webchatMcpAccessGrant.create({
+    data: {
+      authorityId: authority.id,
+      descriptorInstanceId: randomUUID(),
+      grantRevision: 1,
+      tokenHash: `peppered:${conversationId}`,
+      status: 'active',
+      pendingExpiresAt: new Date(now.getTime() + 3_600_000),
+      expiresAt: new Date(now.getTime() + 3_600_000),
+      activatedAt: now
+    }
+  })
+  const sessionId = await webchatSession(agentId, ownerId)
+  await prisma.sessionMeta.update({ where: { id: sessionId }, data: { channel: conversationId } })
+  await prisma.webchatConversation.update({
+    where: { id: conversationId },
+    data: { currentSessionId: sessionId, currentSessionRev: 1 }
+  })
+  let n = 0
+  /** Ask for one MCP write confirmation, as the remote MCP route does. */
+  const ask = async (ttlMs = 10 * 60_000) => {
+    n += 1
+    const at = new Date(h.clock.now())
+    const created = await h.operations.createOrReplay({
+      conversationId,
+      grantId: grant.id,
+      authorityGeneration: authority.generation,
+      userId: ownerId,
+      jsonRpcRequestId: `r:${n}`,
+      requestHash: `request-${n}`,
+      toolName: 'updateAgent',
+      canonicalArguments: { id: agentId, displayName: `Name ${n}` },
+      intentHash: `intent-${n}`,
+      confirmationExpiresAt: new Date(at.getTime() + ttlMs),
+      now: at
+    })
+    if (created.kind !== 'created') throw new Error(`expected a created operation, got ${created.kind}`)
+    return created.operation.id
+  }
+  return { conversationId, sessionId, ask }
 }
 
 async function member(role: 'owner' | 'collaborator' | 'viewer' = 'collaborator'): Promise<string> {
@@ -132,6 +193,12 @@ async function seedPushAgent(opts: Parameters<typeof seedAgent>[2] = {}): Promis
   await prisma.agent.update({ where: { id }, data: { displayName: 'Release bot' } })
   return id
 }
+
+/** Membership removal dates its farewells by the wall clock; move them onto the harness clock. */
+const farewellsAtT0 = () =>
+  prisma.pushFarewell.updateMany({
+    data: { nextAttemptAt: new Date(T0), expiresAt: new Date(T0 + 24 * 60 * 60_000) }
+  })
 
 let running: HttpApp | undefined
 afterEach(async () => {
@@ -546,6 +613,103 @@ describe('push triggers and worker', () => {
   })
 })
 
+describe('push: MCP write confirmations', () => {
+  async function setup(h: ReturnType<typeof harness>) {
+    const daemonId = randomUUID()
+    await seedDaemon(prisma, daemonId)
+    const agentId = randomUUID()
+    await seedAgent(prisma, agentId, { daemonId, name: `push-${agentId.slice(0, 8)}` })
+    await prisma.agent.update({ where: { id: agentId }, data: { displayName: 'Release bot' } })
+    return { agentId, ...(await mcpConversation(h, agentId, daemonId, DEFAULT_OWNER_ID)) }
+  }
+
+  it('pushes "wants to make a change" to the conversation owner and clears it when denied', async () => {
+    const h = harness()
+    await h.register(DEFAULT_OWNER_ID)
+    const { conversationId, sessionId, ask } = await setup(h)
+    const operationId = await ask()
+    await h.after(GRACE)
+    expect(h.transport.sent).toHaveLength(1)
+    expect(h.transport.sent[0]!.message).toEqual({
+      type: 'alert',
+      kind: 'confirm',
+      orgId: DEFAULT_ORG_ID,
+      key: `conv:${sessionId}`,
+      target: { kind: 'conversation', id: sessionId },
+      agent: 'Release bot',
+      title: 'Ship the 1.4 notes',
+      badge: 1
+    })
+    // The tool's name and arguments never leave the Control Plane.
+    expect(JSON.stringify(h.transport.sent[0]!.message)).not.toContain('updateAgent')
+    // The alert lives no longer than the confirmation can still be answered.
+    expect(await prisma.pushNotice.findMany({ select: { kind: true, userId: true } })).toEqual([
+      { kind: 'confirm', userId: DEFAULT_OWNER_ID }
+    ])
+
+    expect(await h.operations.deny(operationId, conversationId, DEFAULT_OWNER_ID, new Date(h.clock.now()))).toBe(true)
+    await h.after(0)
+    expect(h.transport.sent[1]!.message).toMatchObject({ type: 'background', clear: [`conv:${sessionId}`], badge: 0 })
+    expect(await prisma.pushNotice.count()).toBe(0)
+  })
+
+  it('clears the push once the confirmation is approved', async () => {
+    const h = harness()
+    await h.register(DEFAULT_OWNER_ID)
+    const { conversationId, ask } = await setup(h)
+    const operationId = await ask()
+    await h.after(GRACE)
+    const claimedAt = new Date(h.clock.now())
+    const claimed = await h.operations.claimForApproval({
+      operationId,
+      conversationId,
+      userId: DEFAULT_OWNER_ID,
+      executionAttemptId: randomUUID(),
+      claimedAt,
+      recoveryDeadline: new Date(claimedAt.getTime() + 60_000)
+    })
+    expect(claimed?.status).toBe('executing')
+    await h.after(0)
+    expect(h.transport.sent.map((s) => s.message.type)).toEqual(['alert', 'background'])
+    expect(await prisma.pushNotice.count()).toBe(0)
+  })
+
+  it('clears the push when the reaper expires the confirmation, and caps the alert at its expiry', async () => {
+    const h = harness()
+    await h.register(DEFAULT_OWNER_ID)
+    const { sessionId, ask } = await setup(h)
+    await ask(60_000)
+    h.clock.advance(GRACE)
+    await h.worker.evaluate(sessionId)
+    const delivery = await prisma.pushDelivery.findFirst({ where: { pushType: 'alert' } })
+    expect(delivery!.expiresAt.getTime()).toBe(T0 + 60_000)
+    await h.after(0)
+    h.clock.advance(60_000)
+    expect((await h.operations.reap(new Date(h.clock.now()))).markedStale).toBe(1)
+    await h.after(0)
+    expect(h.transport.sent.map((s) => s.message.type)).toEqual(['alert', 'background'])
+    expect(await prisma.pushNotice.count()).toBe(0)
+  })
+
+  it('lets an approval in the same conversation outrank the confirmation, and honours approvals turned off', async () => {
+    const h = harness()
+    await h.register(DEFAULT_OWNER_ID)
+    const { agentId, sessionId, ask } = await setup(h)
+    await ask()
+    await h.session.setActivityState(SessionId(sessionId), AgentId(agentId), 'awaiting_permission')
+    await h.after(GRACE)
+    expect(h.transport.sent).toMatchObject([{ message: { type: 'alert', kind: 'approval', badge: 2 } }])
+
+    const quiet = harness()
+    await prisma.pushDevice.deleteMany()
+    await quiet.register(DEFAULT_OWNER_ID, randomUUID(), { approvals: false, replies: false })
+    const other = await setup(quiet)
+    await other.ask()
+    await quiet.after(GRACE)
+    expect(quiet.transport.sent).toHaveLength(0)
+  })
+})
+
 describe('push outbox', () => {
   it('drops an alert waiting to be retried once the approval is answered, and sends only the clear', async () => {
     const h = harness()
@@ -661,6 +825,50 @@ describe('push lifecycle', () => {
     await new PgUserRepo(prisma).removeMember(DEFAULT_ORG_ID, leaving, DEFAULT_OWNER_ID)
     expect(await prisma.pushDevice.count()).toBe(0)
     expect(await prisma.pushNotice.count()).toBe(0)
+    // The phone still gets one signed-out push that clears what it shows (mobile-devices-qr-login.md §7.3).
+    await farewellsAtT0()
+    await h.after(0)
+    expect(h.transport.sent).toHaveLength(1)
+    expect(h.transport.sent[0]!.device.token).toMatch(/^token-/)
+    expect(h.transport.sent[0]!.message).toEqual({
+      type: 'background',
+      orgId: DEFAULT_ORG_ID,
+      clear: ['conv:x'],
+      badge: 0,
+      signedOut: true,
+      at: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T/)
+    })
+    expect(await prisma.pushFarewell.count()).toBe(0)
+  })
+
+  it('retries a farewell the provider throttles, and drops one for an app no longer configured', async () => {
+    const h = harness()
+    const leaving = await member()
+    await h.register(leaving)
+    await prisma.pushDevice.create({
+      data: {
+        orgId: DEFAULT_ORG_ID,
+        userId: leaving,
+        installationId: randomUUID(),
+        provider: 'fcm',
+        platform: 'android',
+        appId: 'com.example.retired',
+        token: 'old-token',
+        events: {},
+        lastSeenAt: new Date(T0)
+      }
+    })
+    h.transport.answers = [{ status: 'retry', retryAfterMs: 5_000 }]
+    await new PgUserRepo(prisma).removeMember(DEFAULT_ORG_ID, leaving, DEFAULT_OWNER_ID)
+    expect(await prisma.pushFarewell.count()).toBe(2)
+    await farewellsAtT0()
+    await h.after(0)
+    const left = await prisma.pushFarewell.findFirstOrThrow()
+    expect(left).toMatchObject({ appId: APP_ID, attempts: 1 })
+    expect(left.nextAttemptAt.getTime()).toBe(h.clock.now() + 5_000)
+    await h.after(5_000)
+    expect(h.transport.sent.map((m) => m.message)).toMatchObject([{ signedOut: true }])
+    expect(await prisma.pushFarewell.count()).toBe(0)
   })
 
   it('refuses a registration made with a personal API key, whose revocation would not reach the device', async () => {
@@ -715,5 +923,66 @@ describe('push lifecycle', () => {
     )
     await new PgOAuthRepo(prisma).revokeGrant(grant.id, new Date(T0))
     expect((await prisma.pushDevice.findMany()).map((d) => d.installationId)).toEqual([viaConsole])
+    // The app's own sign-out asks for no farewell; it clears its notifications itself.
+    expect(await prisma.pushFarewell.count()).toBe(0)
+  })
+
+  it('queues a farewell to the registrations of a grant revoked from the console', async () => {
+    const h = harness()
+    const grant = await prisma.oAuthGrant.create({
+      data: { userId: DEFAULT_OWNER_ID, orgId: DEFAULT_ORG_ID, clientId: 'client-1', scopes: ['mcp:read'] }
+    })
+    const key = await prisma.apiKey.create({
+      data: {
+        principalType: 'oauth',
+        orgId: DEFAULT_ORG_ID,
+        userId: DEFAULT_OWNER_ID,
+        oauthGrantId: grant.id,
+        hash: randomUUID(),
+        displayTail: '…test',
+        scopes: ['mcp:read']
+      }
+    })
+    await h.service.register({ orgId: DEFAULT_ORG_ID, userId: DEFAULT_OWNER_ID, apiKeyId: key.id }, randomUUID(), {
+      provider: 'fcm',
+      platform: 'android',
+      appId: APP_ID,
+      token: 'grant-token'
+    })
+    await h.register(DEFAULT_OWNER_ID)
+    await new PgOAuthRepo(prisma).revokeGrant(grant.id, new Date(T0), { farewell: true })
+    const farewells = await prisma.pushFarewell.findMany()
+    expect(farewells.map((f) => f.token)).toEqual(['grant-token'])
+    await h.after(0)
+    expect(h.transport.sent).toMatchObject([
+      {
+        device: { token: 'grant-token' },
+        message: { type: 'background', clear: [], badge: 0, signedOut: true, at: new Date(T0).toISOString() }
+      }
+    ])
+  })
+
+  it('drops a farewell once the member signed the same phone in to the organization again', async () => {
+    const h = harness()
+    const leaving = await member()
+    const first = randomUUID()
+    await h.register(leaving, first)
+    h.transport.answers = [{ status: 'retry', retryAfterMs: 5_000 }]
+    await new PgUserRepo(prisma).removeMember(DEFAULT_ORG_ID, leaving, DEFAULT_OWNER_ID)
+    await farewellsAtT0()
+    await prisma.pushFarewell.updateMany({ data: { createdAt: new Date(T0) } })
+    await h.after(0)
+    expect(await prisma.pushFarewell.count()).toBe(1)
+    // Back in the organization, the same phone token registers under a new account.
+    await prisma.membership.create({ data: { orgId: DEFAULT_ORG_ID, userId: leaving, role: 'collaborator' } })
+    await h.service.register({ orgId: DEFAULT_ORG_ID, userId: leaving }, randomUUID(), {
+      provider: 'fcm',
+      platform: 'android',
+      appId: APP_ID,
+      token: `token-${first}`
+    })
+    await h.after(5_000)
+    expect(h.transport.sent).toHaveLength(0)
+    expect(await prisma.pushFarewell.count()).toBe(0)
   })
 })

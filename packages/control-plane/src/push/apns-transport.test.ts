@@ -172,6 +172,15 @@ describe('ApnsTransport', () => {
     expect(body.aps['interruption-level']).toBe('active')
   })
 
+  it('sends an MCP write confirmation as time-sensitive', async () => {
+    const { apns } = transport()
+    await apns.send(device(), { ...approval, kind: 'confirm' }, expiresAt)
+    const body = JSON.parse(seen[0]!.body)
+    expect(body.aps.alert['title-loc-key']).toBe('PUSH_CONFIRM')
+    expect(body.aps['interruption-level']).toBe('time-sensitive')
+    expect(body.ac.kind).toBe('confirm')
+  })
+
   it('sends a clear as a background push to the sandbox host of a debug build', async () => {
     const { apns } = transport()
     const clear: PushMessage = { type: 'background', orgId: 'org-1', clear: ['conv:s-1'], badge: 2 }
@@ -187,6 +196,14 @@ describe('ApnsTransport', () => {
       aps: { 'content-available': 1 },
       ac: { v: 1, clear: ['conv:s-1'], orgId: 'org-1', badge: 2 }
     })
+  })
+
+  it('marks the farewell to a revoked registration as signed out', async () => {
+    const { apns } = transport()
+    const at = '2026-12-07T10:00:00.000Z'
+    const farewell: PushMessage = { type: 'background', orgId: 'org-1', clear: [], badge: 0, signedOut: true, at }
+    expect(await apns.send(device('sandbox'), farewell, expiresAt)).toEqual({ status: 'sent' })
+    expect(JSON.parse(seen[0]!.body).ac).toEqual({ v: 1, clear: [], orgId: 'org-1', badge: 0, signedOut: true, at })
   })
 
   it('reuses one connection and one provider token, and renews the token before it ages out', async () => {

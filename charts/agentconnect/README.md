@@ -611,7 +611,8 @@ kubectl -n "$NAMESPACE" create secret generic agentconnect-push \
 Each key is optional: a missing one leaves that provider off and the Control Plane logs why at
 boot. A self-hosted deployment usually configures push in the Setup Server instead; a deployment
 document with a `push` section replaces these values, and the Control Plane warns at boot when it
-does. Quote an Apple ID that is all digits so YAML keeps it a string.
+does. The Setup Server gets the same plain values (never the keys) and shows them read-only under
+Mobile push as configured by the chart. Quote an Apple ID that is all digits so YAML keeps it a string.
 
 | Value                              | Default                    | Meaning                                                     |
 | ---------------------------------- | -------------------------- | ----------------------------------------------------------- |

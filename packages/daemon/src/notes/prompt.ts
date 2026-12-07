@@ -84,6 +84,11 @@ export function notesPlaceholderName(job: Pick<NotesJob, 'direct' | 'conversatio
   return `${job.direct ? 'Direct chat' : 'Group'} · ${job.conversationId.slice(-4)}`
 }
 
+/** A sender the archive has no name for: an outside contact or a bot by its kind and the end of its id, a member by their account id. */
+function unnamedSender(m: Pick<NotesMessage, 'sender' | 'senderKind'>): string {
+  return m.senderKind === 'member' ? m.sender : `${m.senderKind} ${m.sender.slice(-4)}`
+}
+
 /** The run's whole prompt: what to do, the conversation, and its new messages between markers no message can forge. */
 export function notesPrompt(job: NotesJob, reading: NotesReading, nonce = randomBytes(9).toString('hex')): string {
   const open = `<<<ARCHIVED-MESSAGES ${nonce}`
@@ -91,7 +96,7 @@ export function notesPrompt(job: NotesJob, reading: NotesReading, nonce = random
   const lines = reading.messages.map((m) =>
     JSON.stringify({
       time: new Date(m.at).toISOString(),
-      sender: m.senderName ?? m.sender,
+      sender: m.senderName ?? unnamedSender(m),
       senderKind: m.senderKind,
       ...(m.kind ? { kind: m.kind } : { text: m.text })
     })
@@ -117,7 +122,7 @@ export function notesPrompt(job: NotesJob, reading: NotesReading, nonce = random
       ? `1. Fetch the current notes with \`fetchArtifact\` (artifactId ${JSON.stringify(job.artifactId)}) and read them.`
       : '1. There are no notes for this conversation and week yet.',
     '2. Write the whole updated notes as a single Markdown file (`.md`) in your outputs, with three parts:',
-    '   - Action items: who owes what, each person by name.',
+    '   - Action items: who owes what, each person by name, or as their sender line gives them where no name is known.',
     '   - Summary: what was discussed and decided this week so far.',
     '   - Notes: what you could not read, such as missing spans, or files and images you saw only the kind of.',
     '   Write in the language the conversation is written in, and keep what still holds from the current notes.',

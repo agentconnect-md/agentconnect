@@ -35,13 +35,17 @@ export function pushEvents(value: unknown, base: PushEvents = DEFAULT_PUSH_EVENT
   }
 }
 
-/** What a member is shown for one conversation; `approval` outranks `reply` (§2.1). */
-export type NoticeKind = 'reply' | 'approval'
-export const NOTICE_RANK: Record<NoticeKind, number> = { reply: 1, approval: 2 }
+/** What a member is shown for one conversation; `approval` outranks `confirm`, which outranks `reply` (§2.1). */
+export type NoticeKind = 'reply' | 'confirm' | 'approval'
+export const NOTICE_RANK: Record<NoticeKind, number> = { reply: 1, confirm: 2, approval: 3 }
+
+/** Kinds that wait on the member's answer: time-sensitive on iOS, the approvals channel on Android (§5.1). */
+export const isUrgent = (kind: NoticeKind): boolean => kind === 'approval' || kind === 'confirm'
 
 /** Whether a device's preferences admit a kind; `routed` is false for an approval reached only through `allApprovals`. */
 export function deviceAllows(events: PushEvents, kind: NoticeKind, routed: boolean): boolean {
   if (kind === 'reply') return events.replies
+  if (kind === 'confirm') return events.approvals
   return events.approvals && (routed || events.allApprovals)
 }
 
@@ -50,7 +54,12 @@ export const MAX_AGENT_NAME = 100
 export const MAX_TITLE = 120
 
 /** The localization keys the app renders (§5.1). */
-export const PUSH_LOC_KEYS = { reply: 'PUSH_REPLY', approval: 'PUSH_APPROVAL', subtitle: 'PUSH_SUBTITLE' } as const
+export const PUSH_LOC_KEYS = {
+  reply: 'PUSH_REPLY',
+  approval: 'PUSH_APPROVAL',
+  confirm: 'PUSH_CONFIRM',
+  subtitle: 'PUSH_SUBTITLE'
+} as const
 
 /** A conversation's notification identifier: `conv:<id>`, or a hash form when APNs' 64-byte collapse id would overflow (§5.2). */
 export function conversationKey(sessionId: string): string {
@@ -83,6 +92,10 @@ export type PushMessage =
       orgId: string
       clear: string[]
       badge: number
+      /** The farewell to a registration a revocation removed: the app clears all of that organization (mobile-devices-qr-login.md §7.3). */
+      signedOut?: true
+      /** With `signedOut`: when the revocation happened; an app signed in to the organization since then ignores it. */
+      at?: string
     }
 
 export function cut(value: string, max: number): string {

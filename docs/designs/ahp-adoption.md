@@ -315,6 +315,9 @@ Keep the legacy service deployable throughout rollout and the agreed rollback
 window. A later cleanup PR may remove it only after the acceptance gates and
 deprecation decision; introducing the switch is not authorization to delete the
 fallback path.
+Released mobile app builds are legacy consumers too ([mobile-multi-agent.md](mobile-multi-agent.md) §6): they cannot
+be upgraded in lockstep with a server, so the deprecation decision must wait for an app release on AHP or accept
+ending live chat in older builds.
 
 ## 4. Resource and action mapping
 

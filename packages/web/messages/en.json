@@ -927,6 +927,7 @@
       "stepDone": "Done",
       "stepFailed": "Failed",
       "approvalNeeded": "Approval needed:",
+      "approvalNeededBy": "{agent} needs approval:",
       "approvalAsked": "Asked:",
       "approvalAllowed": "Allowed",
       "approvalDenied": "Denied",
@@ -9125,6 +9126,7 @@
         "title": "Conversation",
         "kind": "Chat",
         "week": "Week",
+        "agent": "Agent",
         "written": "Written"
       },
       "empty": "Notes on archived conversations appear here",
@@ -9153,6 +9155,13 @@
       "loadEarlier": "Load earlier",
       "loadingEarlier": "Loading…",
       "outside": "Outside contact",
+      "outsideUnnamed": "Outside contact · {tag}",
+      "kinds": {
+        "image": "Image",
+        "file": "File",
+        "voice": "Voice message",
+        "other": "Other message"
+      },
       "bot": "Bot",
       "notArchived": "Not archived · {range}",
       "unavailable": "Conversation unavailable",

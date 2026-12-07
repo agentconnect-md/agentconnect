@@ -18,11 +18,12 @@ import {
   recentWeeks,
   type NotesFilters
 } from '@/lib/notes'
+import { agentLabel } from '@/lib/data'
 import { useConsoleData } from '@/lib/data-context'
 import { useOrgs } from '@/lib/org-context'
 import { consoleKeys } from '@/lib/swr-keys'
 
-const GRID = 'grid-cols-[minmax(0,2.4fr)_1fr_.9fr_.9fr] gap-3'
+const GRID = 'grid-cols-[minmax(0,2.4fr)_1fr_1fr_.9fr_.9fr] gap-3'
 
 export default function NotesView() {
   const params = useSearchParams()
@@ -193,6 +194,7 @@ function NotesList({ filters, onClear }: { filters: NotesFilters; onClear: () =>
         <div className={`row h ${GRID} hidden desktop:grid`}>
           <span>{t('columns.title')}</span>
           <span>{t('columns.kind')}</span>
+          <span>{t('columns.agent')}</span>
           <span>{t('columns.week')}</span>
           <span>{t('columns.written')}</span>
         </div>
@@ -235,9 +237,12 @@ function NotesRow({ row, first }: { row: NotesDto; first: boolean }) {
   const t = useTranslations('Notes')
   const locale = useLocale()
   const { orgPath } = useOrgs()
-  const { integrations } = useConsoleData()
+  const { integrations, agents } = useConsoleData()
   const written = useWrittenLabel()
   const platform = integrations.find((i) => i.id === row.integrationId)?.platform
+  // Two agents reading one archive each keep their own notes of a conversation, so a row says whose it is.
+  const writer = agents.find((a) => a.id === row.agentId)
+  const agent = writer ? agentLabel(writer) : ''
   const kind = t(`kind.${row.kind}`)
   const week = formatWeekRange(row.week, locale)
   return (
@@ -261,11 +266,12 @@ function NotesRow({ row, first }: { row: NotesDto; first: boolean }) {
             {row.title}
           </span>
           <span className="block truncate font-sans text-[11.5px] font-normal leading-normal text-(--text-tertiary) desktop:hidden">
-            {[kind, week, written(row.writtenAt)].join(' · ')}
+            {[kind, agent, week, written(row.writtenAt)].filter(Boolean).join(' · ')}
           </span>
         </span>
       </span>
       <span className="hidden truncate font-sans text-[12px] text-(--text-secondary) desktop:block">{kind}</span>
+      <span className="hidden truncate font-sans text-[12px] text-(--text-secondary) desktop:block">{agent}</span>
       <span className="hidden truncate font-sans text-[12px] text-(--text-secondary) desktop:block">{week}</span>
       <span
         title={new Date(row.writtenAt).toLocaleString()}

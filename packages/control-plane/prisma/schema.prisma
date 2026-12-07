@@ -156,6 +156,7 @@ model Org {
   pushDevices               PushDevice[]
   deviceLinks               DeviceLink[]
   pushNotices               PushNotice[]
+  pushFarewells             PushFarewell[]
 
   @@index([createdByUserId])
   @@map("org")
@@ -222,6 +223,7 @@ model User {
   sessionReadStates                SessionReadState[]
   pushDevices                      PushDevice[]
   pushNotices                      PushNotice[]
+  pushFarewells                    PushFarewell[]
   appDevices                       AppDevice[]
   deviceLinks                      DeviceLink[]
   createdAgents                    Agent[]                    @relation("AgentCreatedBy")
@@ -1827,6 +1829,31 @@ model PushDelivery {
   @@index([nextAttemptAt])
   @@index([deviceId, collapseId])
   @@map("push_delivery")
+}
+
+// A final "signed out" background push to a registration a revocation removed (mobile-devices-qr-login.md §7.3). Holds the sealed token, never content.
+model PushFarewell {
+  id              String    @id @default(uuid()) @db.Uuid
+  orgId           String
+  userId          String // the signed-out member: their later registration of the same token supersedes this
+  provider        String // apns | fcm
+  platform        String // ios | android | macos
+  appId           String
+  apnsEnvironment String?
+  token           String // copied sealed from the removed push_device row; never logged
+  payload         Json      @db.JsonB // background PushMessage with signedOut
+  expiresAt       DateTime  @db.Timestamptz(6)
+  attempts        Int       @default(0)
+  nextAttemptAt   DateTime  @db.Timestamptz(6)
+  claimOwner      String?   @db.Uuid
+  claimUntil      DateTime? @db.Timestamptz(6)
+  createdAt       DateTime  @default(now()) @db.Timestamptz(6)
+
+  org  Org  @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([nextAttemptAt])
+  @@map("push_farewell")
 }
 
 // Where one agent's session key last ran (session-executors.md §7): the newer of a relayed ready `prepare` and a reported verdict. Ids and a stamp only.
