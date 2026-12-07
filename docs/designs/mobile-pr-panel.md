@@ -401,8 +401,8 @@ What #4630 shipped (read):
 1. **A shared helper**, `http/session-send-access.ts`: `maySendInSession(deps, req, session, known?)`, built on
    `mayContinueSessionAudience` (steps 1–3 above). Session detail's composer gate (`canContinue` /
    `continuationUnavailableReason: 'unauthorized'`) and both PR write routes call it, so "may message" and
-   "may merge" stay one answer. `mintWebchatSessionToken` still runs its own copy of the same three checks
-   (it also judges every participant of a multi-agent session).
+   "may merge" stay one answer. Since #4696 the webchat mint, the AHP checks and the webchat verify call the
+   same request-free core (`authorization/session-send.ts`) instead of their own copies.
 2. **Both write routes** (`/pull-request/merge`, `/pull-request/auto-merge`; arm and disarm alike), after
    `getOrgViewableSession`: `denyViewerWrite(req, reply)` (403 "viewers are read-only"; redundant with
    `session.continue`'s viewer refusal, but explicit) → 403
