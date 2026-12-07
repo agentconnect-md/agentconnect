@@ -181,6 +181,21 @@ describe('ApnsTransport', () => {
     expect(body.ac.kind).toBe('confirm')
   })
 
+  it('keeps a capability request at the default interruption level', async () => {
+    const { apns } = transport()
+    const { title: _title, ...untitled } = approval as Extract<PushMessage, { type: 'alert' }>
+    await apns.send(
+      device(),
+      { ...untitled, kind: 'request', key: 'req:r-1', target: { kind: 'capabilityRequest', id: 'r-1' } },
+      expiresAt
+    )
+    const body = JSON.parse(seen[0]!.body)
+    expect(body.aps.alert).toEqual({ 'title-loc-key': 'PUSH_REQUEST', 'title-loc-args': ['Release bot'] })
+    expect(body.aps['interruption-level']).toBe('active')
+    expect(body.aps['thread-id']).toBe('req:r-1')
+    expect(body.ac.target).toEqual({ kind: 'capabilityRequest', id: 'r-1' })
+  })
+
   it('sends a clear as a background push to the sandbox host of a debug build', async () => {
     const { apns } = transport()
     const clear: PushMessage = { type: 'background', orgId: 'org-1', clear: ['conv:s-1'], badge: 2 }

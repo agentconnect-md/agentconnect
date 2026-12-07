@@ -232,6 +232,22 @@ describe('fcmMessage', () => {
     expect(confirm.data.kind).toBe('confirm')
   })
 
+  it('sends a capability request on its own channel, without a body', () => {
+    const { title: _title, ...untitled } = alert as Extract<PushMessage, { type: 'alert' }>
+    const request = fcmMessage(
+      't',
+      { ...untitled, kind: 'request', key: 'req:r-1', target: { kind: 'capabilityRequest', id: 'r-1' } },
+      60
+    ) as { data: Record<string, string>; android: { notification: Record<string, unknown> } }
+    expect(request.android.notification).toMatchObject({
+      title_loc_key: 'PUSH_REQUEST',
+      channel_id: 'requests',
+      tag: 'req:r-1'
+    })
+    expect(request.android.notification).not.toHaveProperty('body_loc_key')
+    expect(JSON.parse(request.data.target!)).toEqual({ kind: 'capabilityRequest', id: 'r-1' })
+  })
+
   it('cuts long agent names and titles', () => {
     const long = fcmMessage('t', { ...alert, agent: 'a'.repeat(300), title: 'b'.repeat(300) }, 60) as {
       android: { notification: { title_loc_args: string[]; body_loc_args: string[] } }

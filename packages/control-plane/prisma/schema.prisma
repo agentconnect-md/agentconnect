@@ -1989,12 +1989,26 @@ model CapabilityRequest {
   createdAt       DateTime  @default(now()) @db.Timestamptz(6)
   expiresAt       DateTime  @db.Timestamptz(6)
 
-  agent   Agent                     @relation(fields: [agentId], references: [id], onDelete: Cascade)
-  origins CapabilityRequestOrigin[]
+  agent    Agent                      @relation(fields: [agentId], references: [id], onDelete: Cascade)
+  origins  CapabilityRequestOrigin[]
+  forwards CapabilityRequestForward[]
 
   @@index([agentId, kind, target, status], map: "capability_request_key_idx")
   @@index([status, expiresAt], map: "capability_request_expiry_idx")
   @@map("capability_request")
+}
+
+// A member a request was forwarded to, per generation: the recipients of its `request` push (mobile-push.md §2.1).
+model CapabilityRequestForward {
+  requestId   String   @db.Uuid
+  generation  Int
+  userId      String
+  forwardedAt DateTime @db.Timestamptz(6)
+
+  request CapabilityRequest @relation(fields: [requestId], references: [id], onDelete: Cascade)
+
+  @@id([requestId, generation, userId])
+  @@map("capability_request_forward")
 }
 
 // One conversation waiting for a request, with its own asker context and its wake.

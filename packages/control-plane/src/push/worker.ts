@@ -10,8 +10,10 @@ import type {
   PushDeviceRecord,
   PushFarewellClaim,
   PushNoticeChange,
+  PushNoticeRow,
   PushTriggerClaim
 } from '../persistence/repositories/push.repo.js'
+import { requestPushSubject } from '../persistence/push-trigger.js'
 import {
   NOTICE_RANK,
   conversationKey,
@@ -20,8 +22,10 @@ import {
   MAX_AGENT_NAME,
   MAX_TITLE,
   type NoticeKind,
+  requestKey,
   type PushMessage,
-  type PushProvider
+  type PushProvider,
+  type PushTarget
 } from './model.js'
 import { attentionFor, mayAnswer, mayView, ownerUserId, routedApprovalRecipient, type PushAgent } from './recipients.js'
 import type { PushTransport } from './transport.js'
@@ -65,9 +69,18 @@ export interface PushWorkerDeps {
   log?: PushLog
   /** Randomness for backoff jitter; tests pin it. */
   random?: () => number
+  /** Who a capability request's push goes to; absent, request triggers clear what was shown (§2.1 `request`). */
+  requests?: { audience(requestId: string, now: Date): Promise<RequestPushAudience | null> }
   /** Where credential refusals and recoveries are reported for the Setup Server (§7.3). */
   status?: Pick<PgPushStatusRepo, 'refused' | 'sent'>
   metrics?: PushMetrics
+}
+
+/** An open capability request's organization, agent and the members to tell; null once it is no longer open. */
+export interface RequestPushAudience {
+  orgId: string
+  agentId: string
+  recipients: string[]
 }
 
 /** `until` caps an alert's lifetime at the moment it stops being answerable (a confirmation's expiry). */
@@ -151,6 +164,8 @@ export class PushWorker {
       this.metrics.triggerLag(now.getTime() - claim.dueAt.getTime())
       try {
         if (claim.subject.startsWith('session:')) await this.evaluate(claim.subject.slice('session:'.length))
+        else if (claim.subject.startsWith('request:'))
+          await this.evaluateRequest(claim.subject.slice('request:'.length))
         await this.deps.repo.completeTrigger(claim, this.owner)
       } catch (err) {
         this.deps.log?.warn({ err, attempts: claim.attempts }, 'push: trigger evaluation failed')
@@ -217,6 +232,77 @@ export class PushWorker {
       }
     }
 
+    let hideTitles: Promise<boolean> | undefined
+    await this.reconcile({
+      orgId,
+      key,
+      subject: rootId,
+      target: { kind: 'conversation', id: rootId },
+      options,
+      delivered,
+      agentOf,
+      now,
+      // The title goes only to a member who may open the conversation; anyone else gets the title-less form (§5.3).
+      titleFor: async (userId) => {
+        const member = candidates.get(userId)
+        const rootAgent = root ? await agentOf(root.agentId) : null
+        if (!root?.title || !rootAgent || !member || !mayView(root, rootAgent, member)) return undefined
+        if (await (hideTitles ??= repo.hideTitles(orgId))) return undefined
+        return cut(root.title, MAX_TITLE)
+      }
+    })
+  }
+
+  /** A capability request's push (§2.1 `request`): its forward targets and, when nobody was there to see it, its responsible member. */
+  async evaluateRequest(requestId: string): Promise<void> {
+    const repo = this.deps.repo
+    const now = this.now()
+    const subject = requestPushSubject(requestId)
+    const [audience, delivered] = await Promise.all([
+      this.deps.requests?.audience(requestId, now) ?? Promise.resolve(null),
+      repo.notices(subject)
+    ])
+    const orgId = audience?.orgId ?? delivered[0]?.orgId
+    if (!orgId) return
+    const agents = new Map<string, Agent | null>()
+    const agentOf = async (id: string): Promise<Agent | null> => {
+      if (!agents.has(id)) agents.set(id, await this.deps.agents.getUnscoped(id as never))
+      return agents.get(id) ?? null
+    }
+    const options = new Map<string, Desired[]>()
+    const agent = audience ? await agentOf(audience.agentId) : null
+    if (audience && agent) {
+      const label = cut(agent.displayName ?? agent.name, MAX_AGENT_NAME)
+      for (const userId of audience.recipients) options.set(userId, [{ kind: 'request', routed: true, agent: label }])
+    }
+    await this.reconcile({
+      orgId,
+      key: requestKey(requestId),
+      subject,
+      target: { kind: 'capabilityRequest', id: requestId },
+      options,
+      delivered,
+      agentOf,
+      now,
+      titleFor: async () => undefined
+    })
+  }
+
+  /** Send the difference between what each member should be shown under one key and what was delivered. */
+  private async reconcile(input: {
+    orgId: string
+    key: string
+    /** What `push_notice.sessionId` holds for this key: a conversation's root, or `request:<id>`. */
+    subject: string
+    target: PushTarget
+    options: Map<string, Desired[]>
+    delivered: PushNoticeRow[]
+    agentOf(id: string): Promise<Agent | null>
+    titleFor(userId: string): Promise<string | undefined>
+    now: Date
+  }): Promise<void> {
+    const { orgId, key, options, delivered, now } = input
+    const repo = this.deps.repo
     const current = new Map(delivered.map((n) => [n.userId, n]))
     const users = [...new Set([...options.keys(), ...current.keys()])]
     if (users.length === 0) return
@@ -235,15 +321,7 @@ export class PushWorker {
     const changed = users.filter((u) => desired.get(u)?.kind !== current.get(u)?.kind)
     if (changed.length === 0) return
 
-    const hideTitles = await repo.hideTitles(orgId)
-    const rootAgent = root ? await agentOf(root.agentId) : null
-    // The title goes only to a member who may open the conversation; anyone else gets the title-less form (§5.3).
-    const titleFor = (userId: string): string | undefined => {
-      const member = candidates.get(userId)
-      if (hideTitles || !root?.title || !rootAgent || !member || !mayView(root, rootAgent, member)) return undefined
-      return cut(root.title, MAX_TITLE)
-    }
-    const badges = await attentionFor({ repo, agent: (id) => agentOf(id) }, orgId, changed, now)
+    const badges = await attentionFor({ repo, agent: (id) => input.agentOf(id) }, orgId, changed, now)
     const changes: PushNoticeChange[] = []
     const deliveries: PushDeliveryInsert[] = []
     const windows: Array<{ deviceId: string; at: Date; count: number }> = []
@@ -260,10 +338,11 @@ export class PushWorker {
         }
         continue
       }
-      changes.push({ op: 'upsert', userId, key, kind: want.kind, sessionId: rootId })
+      changes.push({ op: 'upsert', userId, key, kind: want.kind, sessionId: input.subject })
       // A downgrade (approval answered, chat still unread) re-alerts only after the cooldown, like any repeat.
       const coolingDown = had !== undefined && now.getTime() - had.notifiedAt.getTime() < CONVERSATION_ALERT_COOLDOWN_MS
       const quietDowngrade = had !== undefined && NOTICE_RANK[want.kind] < NOTICE_RANK[had.kind] && coolingDown
+      const title = await input.titleFor(userId)
       for (const device of devicesOf(userId)) {
         if (!deviceAllows(device.events, want.kind, want.routed)) continue
         const window = this.alertWindow(device, now)
@@ -277,9 +356,9 @@ export class PushWorker {
           kind: want.kind,
           orgId,
           key,
-          target: { kind: 'conversation', id: rootId },
+          target: input.target,
           agent: want.agent,
-          ...(titleFor(userId) !== undefined ? { title: titleFor(userId)! } : {}),
+          ...(title !== undefined ? { title } : {}),
           badge
         }
         const ttl = want.until ? Math.min(ALERT_TTL_MS, want.until.getTime() - now.getTime()) : ALERT_TTL_MS

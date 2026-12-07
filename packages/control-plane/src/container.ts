@@ -259,6 +259,7 @@ import { WebchatMcpOperationReaper } from './orchestrator/webchatMcpOperationRea
 import { PgPushRepo } from './persistence/repositories/push.repo.js'
 import { PgPushStatusRepo } from './persistence/repositories/push-status.repo.js'
 import { registerPushDeviceMetrics } from './observability/push-metrics.js'
+import { requestPushAudience } from './capability/push-audience.js'
 import type { PushTriggerPolicy } from './persistence/push-trigger.js'
 import { PushService, buildPushTransports, resolvePushConfig } from './push/service.js'
 import { PushWorker } from './push/worker.js'
@@ -692,7 +693,7 @@ export function buildContainer(
     session: new PgSessionRepo(prisma, sessionPolicyOptions, pushTriggers),
     sessionPullRequestFeedback: new PgSessionPullRequestFeedbackRepo(prisma),
     followUpWatch: new PgFollowUpWatchRepo(prisma),
-    capabilityRequest: new PgCapabilityRequestRepo(prisma),
+    capabilityRequest: new PgCapabilityRequestRepo(prisma, pushTriggers),
     sessionUsage: new PgSessionUsageRepo(prisma),
     orgSessionPolicy: new PgOrgSessionPolicyRepo(prisma, sessionPolicyOptions),
     agentApiEntry: new PgAgentApiEntryRepo(prisma),
@@ -3326,7 +3327,21 @@ export function buildContainer(
           cipher: secretCipher,
           clock,
           log: http.log,
-          status: pushStatus
+          status: pushStatus,
+          requests: {
+            audience: (id, now) =>
+              requestPushAudience(
+                {
+                  requests: repos.capabilityRequest,
+                  agents: repos.agent,
+                  members: repos.user,
+                  mcpProviders: repos.mcpProvider,
+                  crons: repos.cron
+                },
+                id,
+                now
+              )
+          }
         })
       : undefined
 
