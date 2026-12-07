@@ -7,7 +7,7 @@ import type { LocalStore } from '../src/store/local-store.js'
 import { canonicalColumns } from '../src/store/postgres-dialect.js'
 import { NotesWatch, notesDue, notesServed, type NotesJob, type NotesRunResult } from '../src/notes/watch.js'
 import { NOTES_MAX_MESSAGES, notesPlaceholderName, notesPrompt, readForNotes } from '../src/notes/prompt.js'
-import { notesRunMessage } from '../src/notes/run.js'
+import { NotesRuns, notesRunMessage } from '../src/notes/run.js'
 import { isNotesCoordinate, notesPermissionMode, notesToolRefusal, notesTools } from '../src/notes/scope.js'
 import { executeTool, type OpsDeps, type SessionContext } from '../src/mcp/ops.js'
 import { openTestStore } from './store-support.js'
@@ -350,6 +350,25 @@ describe('a notes run', () => {
     expect(prompt).toContain('示例群')
     expect(prompt).toContain('single Markdown file')
     expect(prompt).toContain('Include no images and no links')
+  })
+
+  it('ends as gone only when the notes it was given are not found, not for any other id it asks about', async () => {
+    const given = { ...job, artifactId: 'art-given' }
+    const ending = async (asked: string | undefined) => {
+      const runs = new NotesRuns({
+        platformOf: () => 'wecom',
+        dispatch: async (_agentId, _msg, onSessionReady) => {
+          onSessionReady('session-1')
+          runs.noteGone('session-1', asked)
+          return 'session-1'
+        },
+        newId: () => 'run-1'
+      })
+      return await runs.run(given, fakeConn(() => []) as never)
+    }
+    expect(await ending('art-given')).toBe('gone')
+    expect(await ending('art-other')).toEqual({})
+    expect(await ending(undefined)).toEqual({})
   })
 
   it('gives a sender the archive has no name for by kind and the end of the id, and a member by their account id', () => {

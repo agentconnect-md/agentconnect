@@ -47,6 +47,8 @@ export class NotesRuns {
   private readonly refused = new Set<string>()
   // Live runs' sessions told their notes no longer exist, as after an owner deleted them.
   private readonly gone = new Set<string>()
+  // The notes each live run was told to fetch, by its session's outward id.
+  private readonly given = new Map<string, string>()
 
   constructor(private readonly deps: NotesRunDeps) {}
 
@@ -61,6 +63,7 @@ export class NotesRuns {
       const done = await this.deps.dispatch(job.agentId, msg, (id) => {
         sessionId = id
         this.published.set(id, undefined)
+        if (job.artifactId) this.given.set(id, job.artifactId)
       })
       if (sessionId && this.refused.has(sessionId)) return 'refused'
       const artifactId = sessionId ? this.published.get(sessionId) : undefined
@@ -70,6 +73,7 @@ export class NotesRuns {
       if (sessionId) this.published.delete(sessionId)
       if (sessionId) this.refused.delete(sessionId)
       if (sessionId) this.gone.delete(sessionId)
+      if (sessionId) this.given.delete(sessionId)
     }
   }
 
@@ -79,8 +83,9 @@ export class NotesRuns {
   }
 
   /** A `not-found` answer for the notes a live run was given: they were deleted, so the next run starts new ones. */
-  noteGone(sessionId: string): void {
-    if (this.published.has(sessionId)) this.gone.add(sessionId)
+  noteGone(sessionId: string, artifactId: string | undefined): void {
+    // Only the id the run was given: any other id a run asks for is not found too, and says nothing about its notes.
+    if (artifactId !== undefined && this.given.get(sessionId) === artifactId) this.gone.add(sessionId)
   }
 
   /** An artifact a session published; kept only for a live notes run's session. */
