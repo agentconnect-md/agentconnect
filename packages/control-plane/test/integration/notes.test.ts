@@ -89,7 +89,7 @@ describe('the notes publisher (notes.md §5)', () => {
     expect(await prisma.artifact.count({ where: { notesAgentId: agentId } })).toBe(1)
   })
 
-  it('lets a notes run reach only its own notes, and keeps notes one Markdown file', async () => {
+  it('lets a notes run reach only its own notes, and nothing else revise them', async () => {
     const h = harness()
     const { agent, agentId, sessionId } = await agentAndSession()
     const ordinary = await publish(h, agent, sessionId)
@@ -126,65 +126,12 @@ describe('the notes publisher (notes.md §5)', () => {
     expect(
       await formatOf(manifestOf(['notes.md', '# Notes', 'text/markdown'], ['extra.md', 'more', 'text/markdown']))
     ).toBe('notes-format')
-  })
-
-  it('lets someone who may change the notes edit them in place through the agent, never forking them', async () => {
-    const h = harness()
-    const { agent, agentId } = await agentAndSession()
-    const notes = await publish(h, agent, await notesRun(agentId), { manifest: notesDoc() })
-    const edit = (session: string, userId: string, manifest = notesDoc('# Edited')) =>
-      h.service.begin(DEFAULT_ORG_ID, agent, {
-        agentId,
-        sessionId: session,
-        artifactId: notes.artifactId,
-        manifest,
-        idempotencyKey: `notes-${randomUUID()}`,
-        network: 'cluster',
-        initiator: { kind: 'console', userId }
-      })
-    // An owner's ordinary session appends a revision to the same notes.
+    // An owner's own session reaches the notes but may not revise them.
     const ownersSession = await newSession(agentId, {
       visibility: 'private',
       ownerIdentity: `user:${DEFAULT_OWNER_ID}`
     })
-    expect(
-      (await publish(h, agent, ownersSession, { artifactId: notes.artifactId, manifest: notesDoc('# Edited') }))
-        .revision
-    ).toBe(2)
-    // An edit is still one Markdown file.
-    expect((await refusal(edit(ownersSession, DEFAULT_OWNER_ID, manifestOf(['index.html', '<p>hi</p>'])))).reason).toBe(
-      'notes-format'
-    )
-    expect(
-      (
-        await refusal(
-          edit(
-            ownersSession,
-            DEFAULT_OWNER_ID,
-            manifestOf(['notes.md', '# Notes', 'text/markdown'], ['extra.md', 'more', 'text/markdown'])
-          )
-        )
-      ).reason
-    ).toBe('notes-format')
-    // A member who cannot view the notes is refused, and no copy is made.
-    const member = await makeUser(`notes-editor-${randomUUID()}`, 'collaborator')
-    const membersSession = await newSession(agentId, { visibility: 'org', ownerIdentity: `user:${member}` })
-    expect(['cannot-change', 'not-found']).toContain((await refusal(edit(membersSession, member))).reason)
-    expect(await prisma.artifact.count({ where: { producedByAgentId: agentId } })).toBe(1)
-    // Once the notes are shared with the organization, that member's edit appends to them.
-    await prisma.artifact.update({ where: { id: notes.artifactId }, data: { visibility: 'org' } })
-    expect(
-      (
-        await publish(h, agent, membersSession, {
-          artifactId: notes.artifactId,
-          initiator: { kind: 'console', userId: member },
-          manifest: notesDoc('# Member')
-        })
-      ).revision
-    ).toBe(3)
-    expect(await prisma.artifact.count({ where: { producedByAgentId: agentId } })).toBe(1)
-    // The notes run still appends, on top of the edit.
-    expect((await publish(h, agent, await notesRun(agentId), { manifest: notesDoc('# Run') })).revision).toBe(4)
+    expect((await refusal(begin(ownersSession, notes.artifactId))).reason).toBe('not-producer')
   })
 })
 
@@ -343,32 +290,14 @@ describe('the notes’ source conversation (notes.md §7.3)', () => {
   const url = (artifactId: string, query = '', org = DEFAULT_ORG_ID) =>
     `/api/v1/orgs/${org}/notes/${artifactId}/source/messages${query}`
 
-  it('marks notes as notes in the artifact read and offers Edit on them as on any artifact, but never Fork', async () => {
+  it('marks notes as notes in the artifact read and offers no edit or fork on them, unlike any other artifact', async () => {
     const { h, notes, ordinary } = await seedNotes()
     const owner = appWith(DEFAULT_OWNER_ID, new SpyControl(), h.service)
     const read = async (id: string) =>
       (await owner.inject({ method: 'GET', url: `/api/v1/orgs/${DEFAULT_ORG_ID}/artifacts/${id}` })).json()
-    // An owner may edit notes as any artifact.
-    expect(await read(notes.artifactId)).toMatchObject({ notes: true, edit: { action: 'edit' } })
+    // An owner may update any artifact, but notes are kept by their notes run alone.
+    expect(await read(notes.artifactId)).toMatchObject({ notes: true, edit: { action: 'none', reason: null } })
     expect(await read(ordinary.artifactId)).toMatchObject({ notes: false, edit: { action: 'edit' } })
-    // A member the notes are shared with gets what an ordinary artifact gives, except that notes never fork.
-    await prisma.artifact.updateMany({
-      where: { id: { in: [notes.artifactId, ordinary.artifactId] } },
-      data: { visibility: 'org', ownerIdentity: null }
-    })
-    const member = appWith(await makeUser(`notes-viewer-${randomUUID()}`, 'collaborator'), new SpyControl(), h.service)
-    const asMember = async (id: string) =>
-      (await member.inject({ method: 'GET', url: `/api/v1/orgs/${DEFAULT_ORG_ID}/artifacts/${id}` })).json()
-    expect(await asMember(ordinary.artifactId)).toMatchObject({ edit: { action: 'edit' } })
-    expect(await asMember(notes.artifactId)).toMatchObject({ edit: { action: 'edit' } })
-    // An agent the member cannot use forks an ordinary artifact and offers nothing on notes.
-    const agentId = (await prisma.artifact.findFirstOrThrow({ where: { id: notes.artifactId } })).producedByAgentId!
-    await prisma.agent.update({
-      where: { id: agentId },
-      data: { visibility: 'restricted', sharedWith: [DEFAULT_OWNER_ID] }
-    })
-    expect(await asMember(ordinary.artifactId)).toMatchObject({ edit: { action: 'fork', reason: 'agent-unavailable' } })
-    expect(await asMember(notes.artifactId)).toMatchObject({ edit: { action: 'none', reason: null } })
   })
 
   it('gives an owner a page of the conversation the artifact records, through the daemon serving its agent', async () => {

@@ -12,15 +12,9 @@ export type ArtifactEditButton =
   /** `agentId` null means the person picks the fork's agent. */
   | { kind: 'fork'; reason: ArtifactForkReason; agentId: string | null }
 
-/** The button for `shown`: the CP's verdict on the latest revision, made Fork for an older one, for everyone; notes never fork, so theirs shows nothing there. */
-export function artifactEditButton(
-  edit: ArtifactEdit,
-  latestRevision: number,
-  shown: number,
-  notes = false
-): ArtifactEditButton {
+/** The button for `shown`: the CP's verdict on the latest revision, made Fork for an older one, for everyone. */
+export function artifactEditButton(edit: ArtifactEdit, latestRevision: number, shown: number): ArtifactEditButton {
   if (edit.action === 'none') return { kind: 'none' }
-  if (notes && (shown < latestRevision || edit.action === 'fork' || !edit.agentId)) return { kind: 'none' }
   if (shown < latestRevision) return { kind: 'fork', reason: 'older', agentId: edit.agentId }
   if (edit.action === 'fork') return { kind: 'fork', reason: edit.reason ?? 'no-change', agentId: edit.agentId }
   // An Edit verdict always names its agent; without one the person picks, as for a deleted agent.
