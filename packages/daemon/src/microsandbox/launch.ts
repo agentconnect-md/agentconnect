@@ -18,6 +18,7 @@ import {
   compactReadRoots,
   contains,
   normalizeSandboxMounts,
+  SandboxMountError,
   protectedSandboxRoots
 } from '../runtimes/read-roots.js'
 import { sharedCredentialProfile } from '../runtimes/runtime-credentials.js'
@@ -163,7 +164,7 @@ export function prepareMicrosandboxLaunch(opts: PrepareMicrosandboxLaunchOptions
     canonicalPath(path, hostEnv)
   )
   if (configured.some(({ source }) => protectedSources.some((path) => contains(source, path)))) {
-    throw new Error('sandbox.mounts source would reopen a protected host path')
+    throw new SandboxMountError('sandbox.mounts source would reopen a protected host path')
   }
   const ownedTargets = [
     '/run',

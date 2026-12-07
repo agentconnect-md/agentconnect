@@ -89,6 +89,7 @@ import {
   McpAppBody,
   HOOK_REPORT_REASON_AGENT_HANDOVER,
   HOOK_REPORT_REASON_PROVIDER_AUTH_REQUIRED,
+  HOOK_REPORT_REASON_SANDBOX_MOUNT_UNAVAILABLE,
   HOOK_REPORT_REASON_SESSION_SOURCE_MISMATCH,
   HOOK_TARGET_THREAD_NOT_FOUND,
   HOOK_TARGET_THREAD_UNCONFIRMED,
@@ -1182,8 +1183,10 @@ import { RuntimeFactsRegistry, PROBE_TTL_MS, type RuntimeFactsHost } from './run
 import { assembleRuntimeLaunch } from './launch/assemble.js'
 import {
   contains,
+  isSandboxMountError,
   resolveTrustedExecutable,
   normalizeSandboxMounts,
+  restoreWritableMountSources,
   trustedRuntimeReadRoots
 } from './runtimes/read-roots.js'
 import { nodeExecArgvModuleEntries } from './runtimes/node-exec-argv.js'
@@ -4422,6 +4425,7 @@ export class Daemon {
   private normalizeStrategyMounts(cfg: Config): Config['sandbox']['mounts'] {
     const normalized: Partial<Record<'srt' | 'microsandbox', Config['sandbox']['mounts']>> = {}
     this.mountFailures = {}
+    this.restoreWritableMounts(cfg.sandbox.mounts)
     for (const strategy of ['srt', 'microsandbox'] as const) {
       if (cfg.sandbox[strategy] === false) continue
       try {
@@ -4432,6 +4436,17 @@ export class Daemon {
       }
     }
     return normalized.microsandbox ?? normalized.srt ?? []
+  }
+
+  /** Recreate missing writable mount sources (a wiped cache) so one deleted directory cannot fail every sandboxed launch; anything else is left to normalization to refuse. */
+  private restoreWritableMounts(mounts: Config['sandbox']['mounts']): void {
+    try {
+      for (const path of restoreWritableMountSources(mounts, process.env)) {
+        this.log.warn(`sandbox: recreated missing writable sandbox.mounts source ${path} as an empty directory`)
+      }
+    } catch (error) {
+      this.log.error(`sandbox: ${formatErr(error)}`)
+    }
   }
 
   /** Phase 3 — probe every strategy the table offers (session-executors.md §5) and refuse a boot with none available. */
@@ -10257,6 +10272,7 @@ export class Daemon {
     const baseEnv: Record<string, string> = { ...agentChildEnv(agent), ...cpRuntimeEnv(agent) }
     // This machine wraps nothing around a placed session: the executor's strategy is its boundary.
     const runInSandbox = !this.k8s && opts.strategy !== 'host' && !remoteSession
+    if (runInSandbox) this.restoreWritableMounts(cfg.sandbox.mounts)
     // An srt host runs in its environment's SRT-wrapped shim, never a runtime wrapped alone (§11).
     const srtShim = runInSandbox ? this.localSrtEnvironment(agent, opts.hostKey, opts.strategy) : undefined
     if (runInSandbox && !micro && !srtShim)
@@ -25139,7 +25155,12 @@ export class Daemon {
       }
       evaluation.failEvaluation(err)
       if (hookContext && this.reportsHookOutcome(entry)) {
-        const reason = err instanceof SessionAdmissionRefusedError ? err.reason : 'session_start_failed'
+        const reason =
+          err instanceof SessionAdmissionRefusedError
+            ? err.reason
+            : isSandboxMountError(err)
+              ? HOOK_REPORT_REASON_SANDBOX_MOUNT_UNAVAILABLE
+              : 'session_start_failed'
         await this.emitHookCompletion(hookContext, 'failed', { reason }, entry)
       }
       // After the terminal report, as on the prompt-failure path, so no report names the notice as the agent's result.

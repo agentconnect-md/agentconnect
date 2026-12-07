@@ -1,4 +1,4 @@
-import { closeSync, existsSync, openSync, readFileSync, readSync, realpathSync, statSync } from 'node:fs'
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, realpathSync, statSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { homedir } from 'node:os'
 import { basename, dirname, isAbsolute, join, parse, posix, relative, resolve, sep } from 'node:path'
@@ -62,16 +62,61 @@ function hostHome(env: NodeJS.ProcessEnv): string {
   return env.HOME || homedir()
 }
 
+/** A `sandbox.mounts` entry this host cannot honor: the daemon operator's configuration, not a session fault. */
+export class SandboxMountError extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = 'SandboxMountError'
+  }
+}
+
+/** Whether `err`, or an error it wraps as its `cause`, is a `sandbox.mounts` configuration failure. */
+export function isSandboxMountError(err: unknown): boolean {
+  let current = err
+  for (let depth = 0; current instanceof Error && depth < 8; depth++, current = current.cause) {
+    if (current instanceof SandboxMountError) return true
+  }
+  return false
+}
+
+function pathError(label: string, message: string): Error {
+  return label.startsWith('sandbox.mounts') ? new SandboxMountError(message) : new Error(message)
+}
+
 function expandedAbsolute(path: string, env: NodeJS.ProcessEnv, label: string): string {
   const expanded = path === '~' ? hostHome(env) : path.startsWith('~/') ? join(hostHome(env), path.slice(2)) : path
-  if (!isAbsolute(expanded)) throw new Error(`${label} must be absolute: ${path}`)
+  if (!isAbsolute(expanded)) throw pathError(label, `${label} must be absolute: ${path}`)
   return resolve(expanded)
 }
 
 function existingRoot(path: string, env: NodeJS.ProcessEnv, label = 'trusted runtime read root'): string {
   const expanded = expandedAbsolute(path, env, label)
-  if (!existsSync(expanded)) throw new Error(`${label} does not exist: ${expanded}`)
+  if (!existsSync(expanded)) throw pathError(label, `${label} does not exist: ${expanded}`)
   return realpathSync(expanded)
+}
+
+/** Recreate each missing `writable` mount source as an empty daemon-owned directory and return the paths it created. */
+export function restoreWritableMountSources(
+  mounts: readonly SandboxMount[],
+  env: NodeJS.ProcessEnv = process.env
+): string[] {
+  const created: string[] = []
+  // A readonly or overlay base is content the operator expects sessions to read, so an empty stand-in would hide its loss.
+  for (const mount of mounts) {
+    if (mount.mode !== 'writable') continue
+    const path = expandedAbsolute(mount.source, env, 'sandbox.mounts source')
+    if (existsSync(path)) continue
+    try {
+      mkdirSync(path, { recursive: true })
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code ?? String(error)
+      throw new SandboxMountError(
+        `sandbox.mounts writable source does not exist and cannot be created (${code}): ${path}`
+      )
+    }
+    created.push(path)
+  }
+  return created
 }
 
 function guestMountTarget(path: string, home?: string): string {
@@ -81,10 +126,10 @@ function guestMountTarget(path: string, home?: string): string {
     path.includes('\0') ||
     (relativeHome ? normalized !== '~' && !normalized.startsWith('~/') : !posix.isAbsolute(path))
   ) {
-    throw new Error(`sandbox.mounts target must be an absolute POSIX guest path or stay within ~/: ${path}`)
+    throw new SandboxMountError(`sandbox.mounts target must be an absolute POSIX guest path or stay within ~/: ${path}`)
   }
   const target = (relativeHome && home ? posix.join(home, normalized.slice(2)) : normalized).replace(/\/$/, '')
-  if (!target) throw new Error('sandbox.mounts target must not be the guest root')
+  if (!target) throw new SandboxMountError('sandbox.mounts target must not be the guest root')
   return target
 }
 
@@ -98,6 +143,7 @@ export function normalizeSandboxMounts(
   const normalized = new Map<string, SandboxMount>()
   // The operator's modes per target, before SRT degrades an overlay, so a conflict is caught for every strategy alike.
   const requestedModes = new Map<string, SandboxMount['mode']>()
+  restoreWritableMountSources(mounts, env)
   for (const mount of mounts) {
     const source = existingRoot(mount.source, env, 'sandbox.mounts source')
     const target =
@@ -107,24 +153,24 @@ export function normalizeSandboxMounts(
     // SRT has no copy-on-write layer, so an overlay base is mounted read-only there.
     const requested = backend !== 'microsandbox' && mount.mode === 'overlay' ? 'readonly' : mount.mode
     if (backend === 'srt' && source !== target) {
-      throw new Error('sandbox.mounts requires source and target to be the same path for srt')
+      throw new SandboxMountError('sandbox.mounts requires source and target to be the same path for srt')
     }
     if (backend === 'microsandbox') {
       const stat = statSync(source)
       if (!stat.isFile() && !stat.isDirectory()) {
-        throw new Error(`sandbox.mounts source must be a file or directory for microsandbox: ${source}`)
+        throw new SandboxMountError(`sandbox.mounts source must be a file or directory for microsandbox: ${source}`)
       }
       if (mount.mode === 'overlay' && !stat.isDirectory()) {
-        throw new Error(`sandbox.mounts overlay source must be a directory: ${source}`)
+        throw new SandboxMountError(`sandbox.mounts overlay source must be a directory: ${source}`)
       }
     }
     const previous = normalized.get(target)
     if (previous && previous.source !== source) {
-      throw new Error(`sandbox.mounts cannot map different sources to the same target: ${target}`)
+      throw new SandboxMountError(`sandbox.mounts cannot map different sources to the same target: ${target}`)
     }
     const previousRequested = requestedModes.get(target)
     if (previousRequested && previousRequested !== mount.mode && [previousRequested, mount.mode].includes('overlay')) {
-      throw new Error(`sandbox.mounts cannot combine overlay and bind modes at the same target: ${target}`)
+      throw new SandboxMountError(`sandbox.mounts cannot combine overlay and bind modes at the same target: ${target}`)
     }
     requestedModes.set(target, mount.mode)
     const mode = previous?.mode === 'writable' ? previous.mode : requested
@@ -139,7 +185,9 @@ export function normalizeSandboxMounts(
           (other.target.startsWith(`${mount.target}/`) || mount.target.startsWith(`${other.target}/`))
       )
     ) {
-      throw new Error(`sandbox.mounts overlay targets must not overlap other configured mounts: ${mount.target}`)
+      throw new SandboxMountError(
+        `sandbox.mounts overlay targets must not overlap other configured mounts: ${mount.target}`
+      )
     }
   }
   return result

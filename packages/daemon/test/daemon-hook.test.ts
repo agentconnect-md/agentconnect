@@ -19,6 +19,7 @@ import {
   HOOK_REPORT_REASON_HOOK_CHANGED,
   HOOK_REPORT_REASON_PROVIDER_AUTH_REQUIRED,
   HOOK_REPORT_REASON_PROVIDER_QUOTA_EXHAUSTED,
+  HOOK_REPORT_REASON_SANDBOX_MOUNT_UNAVAILABLE,
   HOOK_REPORT_REASON_SESSION_SOURCE_MISMATCH,
   hookSubjectSessionKey,
   type EventSession,
@@ -50,6 +51,7 @@ import { FakeClock, WireError } from '@agentconnect.md/connection'
 import { fakeSlackAppFactory } from './fakes/slack-app.js'
 import { WAIT } from './wait-support.js'
 import { RuntimeSessionFailure } from '../src/acp/session-failure.js'
+import { SandboxMountError } from '../src/runtimes/read-roots.js'
 
 // One plane per test file — the isolation Vitest's per-file module registry used to give.
 const workspaces = new WorkspaceManager()
@@ -902,6 +904,37 @@ describe('Daemon rd/msg hook fires', () => {
         sessionId: (await (daemon as any).store.getSessionByAcpId('acp-hook-1'))!.sessionId,
         reason
       })
+      await daemon.stop()
+    },
+    15_000
+  )
+
+  it.each([
+    {
+      name: 'a missing sandbox mount',
+      error: new Error('runtime launch failed', {
+        cause: new SandboxMountError('sandbox.mounts source does not exist: /home/agent/.cache/example')
+      }),
+      reason: HOOK_REPORT_REASON_SANDBOX_MOUNT_UNAVAILABLE
+    },
+    { name: 'any other start failure', error: new Error('runtime failed to start'), reason: 'session_start_failed' }
+  ])(
+    'reports $name as its own session-start reason',
+    async ({ error, reason }) => {
+      const { factory, host } = streamingHost()
+      host.newSession.mockRejectedValue(error)
+      const daemon = new Daemon({ slackAppFactory: fakeSlackAppFactory(), root: scaffold(), hostFactory: factory })
+      await daemon.start()
+      const cp = fakeCpClient()
+      ;(daemon as never as { cpClient: unknown }).cpClient = cp
+
+      await expect((daemon as any).handleRelayMsg(fire(), () => {})).resolves.toEqual({
+        msgId: `${HOOK_ID}:d-1`,
+        accepted: true
+      })
+
+      await vi.waitFor(() => expect(cp.hookReports).toHaveLength(1), WAIT)
+      expect(cp.hookReports[0]).toMatchObject({ hookId: HOOK_ID, deliveryKey: 'd-1', status: 'failed', reason })
       await daemon.stop()
     },
     15_000

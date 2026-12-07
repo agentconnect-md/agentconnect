@@ -7,6 +7,7 @@ import {
   HOOK_REPORT_REASON_HOOK_CHANGED,
   HOOK_REPORT_REASON_PROVIDER_AUTH_REQUIRED,
   HOOK_REPORT_REASON_PROVIDER_QUOTA_EXHAUSTED,
+  HOOK_REPORT_REASON_SANDBOX_MOUNT_UNAVAILABLE,
   HOOK_REPORT_REASON_SESSION_SOURCE_MISMATCH
 } from '@agentconnect.md/protocol'
 import { describe, expect, it } from 'vitest'
@@ -60,6 +61,21 @@ describe('hookRuntimeProjectionState', () => {
     expect(hookIncompleteCheckGuidance(HOOK_REPORT_REASON_SESSION_SOURCE_MISMATCH)).toBeNull()
     expect(hookRuntimeProjectionState({ status: 'failed', reason: 'dispatch_timeout' })).toBe('failure')
     expect(hookRuntimeProjectionState({ status: 'failed', reason: 'rejected:paused' })).toBe('failure')
+  })
+
+  it('names a broken daemon mount configuration without exposing the host path', () => {
+    expect(hookRuntimeProjectionState({ status: 'failed', reason: HOOK_REPORT_REASON_SANDBOX_MOUNT_UNAVAILABLE })).toBe(
+      'failure'
+    )
+    expect(hookIncompleteCheckLabel(HOOK_REPORT_REASON_SANDBOX_MOUNT_UNAVAILABLE, 'example-app')).toBe(
+      "Review could not start: the agent's daemon sandbox mount configuration is broken"
+    )
+    const guidance = hookIncompleteCheckGuidance(HOOK_REPORT_REASON_SANDBOX_MOUNT_UNAVAILABLE, 'example-app')
+    expect(guidance).toContain('`sandbox.mounts`')
+    expect(guidance).toContain('daemon log')
+    expect(guidance).toContain('comment `@example-app`')
+    expect(guidance).not.toMatch(/\/home|\/srv|\/var/)
+    expect(hookIncompleteCheckGuidance('session_start_failed')).toBeNull()
   })
 
   it('tells an interrupted review apart from a stop, and says how to run it again', () => {

@@ -175,7 +175,17 @@ Ordinary mount identities in retained VM bindings remain unchanged by this renam
 Keep a previously writable path writable when converting duplicate legacy
 entries. Launch preparation consumes only `sandbox.mounts`. Normalization expands
 host `~`, requires existing absolute sources, and resolves symlinks using the
-current root normalization. Existing protected-path checks remain in effect.
+current root normalization. The one exception is a missing `writable` source:
+at startup and again before each sandboxed launch, the daemon recreates it as an
+empty directory owned by the daemon user and logs the path. A writable mount is
+operator-owned scratch the sessions already write directly, such as a package
+cache, so an empty one is what a wiped cache looks like and one deleted directory
+must not fail every sandboxed session on the machine. A missing `readonly` or
+`overlay` source still fails: an empty stand-in would silently replace content
+the operator expected sessions to read. A launch that fails on `sandbox.mounts`
+reports the hook reason `sandbox_mount_unavailable` instead of
+`session_start_failed`, and the review Check names the daemon's mount
+configuration without the host path, which stays in the daemon log. Existing protected-path checks remain in effect.
 After normalization, reject different sources mapped to the same target; merge
 permissions only for entries with the same source and target.
 

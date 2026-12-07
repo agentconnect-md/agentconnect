@@ -1,11 +1,24 @@
 import { afterEach, describe, expect, it } from 'vitest'
-import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import type { SandboxMount } from '../src/config/config-schema.js'
 import {
+  isSandboxMountError,
   resolveTrustedExecutable,
   normalizeSandboxMounts,
+  restoreWritableMountSources,
+  SandboxMountError,
   trustedRuntimeReadRoots
 } from '../src/runtimes/read-roots.js'
 
@@ -79,7 +92,49 @@ describe('trusted runtime read roots', () => {
         hostEnv: { PATH: dirname(process.execPath) },
         readRoots: [join(tmpdir(), 'ac-missing-daemon-root-does-not-exist')]
       })
-    ).toThrow(/sandbox\.mounts source does not exist/)
+    ).toThrow(SandboxMountError)
+  })
+
+  it('recreates a missing writable mount source and keeps refusing a missing readonly or overlay one', () => {
+    const root = mkdtempSync(join(tmpdir(), 'ac-daemon-mount-restore-'))
+    temporaryRoots.push(root)
+    const cache = join(root, 'home', 'agent', '.cache', 'example')
+    const base = join(root, 'srv', 'example-base')
+    expect(restoreWritableMountSources([{ source: cache, target: cache, mode: 'writable' }])).toEqual([cache])
+    expect(statSync(cache).isDirectory()).toBe(true)
+    // A second pass finds it in place and creates nothing.
+    expect(restoreWritableMountSources([{ source: cache, target: cache, mode: 'writable' }])).toEqual([])
+
+    rmSync(cache, { recursive: true })
+    expect(normalizeSandboxMounts([{ source: cache, target: cache, mode: 'writable' }])).toEqual([
+      { source: realpathSync(cache), target: realpathSync(cache), mode: 'writable' }
+    ])
+    for (const mode of ['readonly', 'overlay'] as const) {
+      expect(restoreWritableMountSources([{ source: base, target: '/cache/base', mode }])).toEqual([])
+      expect(() => normalizeSandboxMounts([{ source: base, target: '/cache/base', mode }], {}, 'microsandbox')).toThrow(
+        SandboxMountError
+      )
+    }
+    expect(existsSync(base)).toBe(false)
+  })
+
+  it.skipIf(process.platform === 'win32')('reports a writable source it cannot create as a mount error', () => {
+    const root = mkdtempSync(join(tmpdir(), 'ac-daemon-mount-blocked-'))
+    temporaryRoots.push(root)
+    const blocker = join(root, 'not-a-directory')
+    writeFileSync(blocker, 'file')
+    const source = join(blocker, 'cache')
+    expect(() => restoreWritableMountSources([{ source, target: source, mode: 'writable' }])).toThrow(
+      /writable source does not exist and cannot be created/
+    )
+  })
+
+  it('recognizes a mount error wrapped as the cause of a launch failure', () => {
+    const mount = new SandboxMountError('sandbox.mounts source does not exist: /home/agent/.cache/example')
+    expect(isSandboxMountError(mount)).toBe(true)
+    expect(isSandboxMountError(new Error('launch failed', { cause: mount }))).toBe(true)
+    expect(isSandboxMountError(new Error('trusted runtime executable is not available: example'))).toBe(false)
+    expect(isSandboxMountError('sandbox.mounts source does not exist')).toBe(false)
   })
 
   it('coalesces canonical mounts with write access winning while preserving nested paths', () => {

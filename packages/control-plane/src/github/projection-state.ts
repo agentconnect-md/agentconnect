@@ -4,6 +4,7 @@ import {
   HOOK_REPORT_REASON_HOOK_CHANGED,
   HOOK_REPORT_REASON_PROVIDER_AUTH_REQUIRED,
   HOOK_REPORT_REASON_PROVIDER_QUOTA_EXHAUSTED,
+  HOOK_REPORT_REASON_SANDBOX_MOUNT_UNAVAILABLE,
   HOOK_REPORT_REASON_SESSION_SOURCE_MISMATCH,
   isRetryableHookDeliveryReason
 } from '@agentconnect.md/protocol'
@@ -81,6 +82,8 @@ export function hookIncompleteCheckLabel(reason?: string | null, appSlug?: strin
   if (reason === HOOK_REPORT_REASON_SESSION_SOURCE_MISMATCH)
     return 'Review could not start: its session belongs to another source'
   if (reason === HOOK_REPORT_REASON_HOOK_CHANGED) return 'Review did not run: the review settings changed'
+  if (reason === HOOK_REPORT_REASON_SANDBOX_MOUNT_UNAVAILABLE)
+    return "Review could not start: the agent's daemon sandbox mount configuration is broken"
   if (!reason || reason === HOOK_REPORT_REASON_PROVIDER_AUTH_REQUIRED) return null
   return 'Review could not be completed'
 }
@@ -103,6 +106,17 @@ export function hookIncompleteCheckGuidance(reason?: string | null, appSlug?: st
       "This agent's review settings were changed after the review was requested and before it started, " +
         'so the agent did not run and nothing in this pull request has been judged. ' +
         `To review it under the current settings, ${mention}use the **Request review** button above.`
+    ].join('\n\n')
+  }
+  if (reason === HOOK_REPORT_REASON_SANDBOX_MOUNT_UNAVAILABLE) {
+    // The daemon's journal names the path; a public Check must not.
+    return [
+      '### How to fix this',
+      "The agent's daemon could not start a sandboxed session because a path in its `sandbox.mounts` " +
+        'configuration is missing or unusable on its host, so no agent ran and nothing in this pull request ' +
+        'has been judged. Every sandboxed session on that daemon fails the same way until it is fixed. ' +
+        "The daemon's operator should find the `sandbox.mounts` error in the daemon log, restore the path or " +
+        `correct the configuration, then ${mention}use the **Request review** button above.`
     ].join('\n\n')
   }
   if (reason !== HOOK_DELIVERY_REASON_REVIEW_REQUEST_REQUIRED) return null
