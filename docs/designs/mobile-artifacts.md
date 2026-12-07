@@ -176,6 +176,9 @@ manifest}, formFactor, lang, theme, path}` from the bridge, renders `ArtifactBod
   the bridge for a signed URL". It reports `path` changes (in-site navigation in a multi-page site), `viewer
 ready/failed`, a `fallback` with its reason, `rendered` and load failures back to native. The share-link variant works the same way, in the shape of `sharedFileUrl` (native calls
   `/artifact-shares/file`).
+- **The app owns the site-fallback notice.** When a multi-file site falls back to its entry page as `srcdoc`, the host
+  page shows no notice of its own (`siteNotice={false}`): the app must say, on that `fallback` report, that only the first
+  page can show and offer Download / Open in browser. A single-file page loses nothing and needs none.
 - **Native supplies `formFactor`; the page does not decide by width.** Web today uses `matchMedia('(max-width: 768px)')`
   (`onPhoneLayout`) to send PDF to pdf.js, and later to choose the lightweight Office previews or BetterOffice. In the
   host page an iPad or Mac window can be wide, so native passes `phone` / `desktop` explicitly. Per the owner's
