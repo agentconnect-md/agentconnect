@@ -9147,15 +9147,12 @@ export class LocalStore {
       )) as unknown as TranscriptRow[]
   }
 
-  /** When the session's own agent last posted a text row in it, in epoch microseconds; undefined when the newest 500 rows hold none (mobile-push.md §2.3). */
+  /** When the session's own agent last posted a text row in it, in epoch microseconds; undefined for never (mobile-push.md §2.3). */
   async lastReplyEventTimeUs(scope: TranscriptSessionScope): Promise<number | undefined> {
-    // The window bounds a silent member's read; the CP keeps the newest reply it was told, so an older one is not lost.
     const row = (await this.db
       .prepare(
-        `SELECT ts, eventTimeUs FROM (
-           SELECT * FROM transcript WHERE orgId = ? AND channel = ? ORDER BY seq DESC LIMIT 500
-         ) transcript
-         WHERE kind = 'text' AND sender = ? AND ${SESSION_ROW_SCOPE_SQL} ORDER BY seq DESC LIMIT 1`
+        `SELECT ts, eventTimeUs FROM transcript WHERE orgId = ? AND channel = ? AND kind = 'text'
+           AND sender = ? AND ${SESSION_ROW_SCOPE_SQL} ORDER BY seq DESC LIMIT 1`
       )
       .get(
         this.orgForRead(scope.agentId, scope.orgId),

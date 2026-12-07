@@ -88,6 +88,17 @@ describe('a webchat snapshot reports its agent’s last reply', () => {
     await w.store.close()
   })
 
+  it('still names a reply after more than 500 later rows from others', async () => {
+    const w = await world()
+    const a = await w.member(A)
+    const replied = Date.parse('2026-12-07T11:41:49.010Z')
+    await w.post(A, replied, [a])
+    for (let i = 1; i <= 501; i++) await w.post('user-1', replied + i, [a])
+    expect((await w.report(a)).lastReplyAt).toBe(new Date(replied).toISOString())
+    w.outbox.dispose()
+    await w.store.close()
+  })
+
   it('reports nothing for another platform', async () => {
     const w = await world()
     const slack = await w.member(A, 'slack', 'C1', 'T1')
