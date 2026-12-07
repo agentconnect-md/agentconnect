@@ -1,5 +1,6 @@
 import { Prisma, type WebchatMcpOperation } from '../../generated/prisma/client.js'
-import type { PrismaLike } from '../prisma.js'
+import { withAmbientTx, type PrismaLike } from '../prisma.js'
+import { enqueueConfirmPushTriggers, PUSH_TRIGGERS_OFF, type PushTriggerPolicy } from '../push-trigger.js'
 import {
   WEBCHAT_MCP_OPERATION_MAX_RESPONSE_BYTES,
   type CompleteWebchatMcpOperationInput,
@@ -19,9 +20,41 @@ const toRecord = (row: WebchatMcpOperation): WebchatMcpOperationRecord => ({
 })
 
 export class PgWebchatMcpOperationRepo implements WebchatMcpOperationRepo {
-  constructor(private readonly db: PrismaLike) {}
+  constructor(
+    private readonly db: PrismaLike,
+    private readonly pushTriggers: PushTriggerPolicy = PUSH_TRIGGERS_OFF,
+    /** Told when a post-commit push trigger could not be written; the write itself stands. */
+    private readonly onPushTriggerError: (err: unknown) => void = () => {}
+  ) {}
+
+  /** A settled confirmation clears its push at once, in the settling transaction when push is on (mobile-push.md §3.2). */
+  private async settling<T>(
+    write: (tx: PrismaLike) => Promise<T>,
+    conversationsOf: (result: T) => string[]
+  ): Promise<T> {
+    if (!this.pushTriggers.enabled) return write(this.db)
+    return withAmbientTx(this.db, async (tx) => {
+      const result = await write(tx)
+      await enqueueConfirmPushTriggers(tx, this.pushTriggers, conversationsOf(result), 0)
+      return result
+    })
+  }
+
+  /** After a serializable write commits: a trigger row other writers update would abort it with 40001; push is best effort. */
+  private async afterCommit(conversationId: string, delayMs?: number): Promise<void> {
+    await enqueueConfirmPushTriggers(this.db, this.pushTriggers, [conversationId], delayMs).catch(
+      this.onPushTriggerError
+    )
+  }
 
   async createOrReplay(input: CreateWebchatMcpOperationInput): Promise<CreateWebchatMcpOperationResult> {
+    const result = await this.createOrReplayTx(input)
+    // A new confirmation waits on its owner: push after the grace period (mobile-push.md §2.1).
+    if (result.kind === 'created') await this.afterCommit(input.conversationId)
+    return result
+  }
+
+  private async createOrReplayTx(input: CreateWebchatMcpOperationInput): Promise<CreateWebchatMcpOperationResult> {
     return this.db.$transaction(
       async (tx) => {
         const [liveGrant] = await tx.$queryRaw<{ id: string }[]>(Prisma.sql`
@@ -165,6 +198,20 @@ export class PgWebchatMcpOperationRepo implements WebchatMcpOperationRepo {
     claimedAt: Date
     recoveryDeadline: Date
   }): Promise<WebchatMcpOperationRecord | null> {
+    const claimed = await this.claimForApprovalTx(input)
+    // Approved or gone stale, it no longer waits: the push clears at once.
+    await this.afterCommit(input.conversationId, 0)
+    return claimed
+  }
+
+  private async claimForApprovalTx(input: {
+    operationId: string
+    conversationId: string
+    userId: string
+    executionAttemptId: string
+    claimedAt: Date
+    recoveryDeadline: Date
+  }): Promise<WebchatMcpOperationRecord | null> {
     return this.db.$transaction(
       async (tx) => {
         // This is the approval ordering point. Authority rotation/revocation and
@@ -269,11 +316,16 @@ export class PgWebchatMcpOperationRepo implements WebchatMcpOperationRepo {
   }
 
   async deny(operationId: string, conversationId: string, userId: string, completedAt: Date): Promise<boolean> {
-    const result = await this.db.webchatMcpOperation.updateMany({
-      where: { id: operationId, conversationId, userId, status: 'awaiting_confirmation' },
-      data: { status: 'failed', completedAt }
-    })
-    return result.count === 1
+    return this.settling(
+      async (tx) => {
+        const result = await tx.webchatMcpOperation.updateMany({
+          where: { id: operationId, conversationId, userId, status: 'awaiting_confirmation' },
+          data: { status: 'failed', completedAt }
+        })
+        return result.count === 1
+      },
+      (denied) => (denied ? [conversationId] : [])
+    )
   }
 
   async reap(now: Date): Promise<ReapWebchatMcpOperationsResult> {
@@ -281,10 +333,14 @@ export class PgWebchatMcpOperationRepo implements WebchatMcpOperationRepo {
       where: { status: 'executing', recoveryDeadline: { lte: now } },
       data: { status: 'ambiguous', completedAt: now }
     })
-    const stale = await this.db.webchatMcpOperation.updateMany({
-      where: { status: 'awaiting_confirmation', confirmationExpiresAt: { lte: now } },
-      data: { status: 'stale', completedAt: now }
-    })
+    const stale = await this.settling(
+      (tx) =>
+        tx.$queryRaw<{ conversationId: string }[]>(Prisma.sql`
+          UPDATE "webchat_mcp_operation" SET "status" = 'stale', "completedAt" = ${now}
+          WHERE "status" = 'awaiting_confirmation' AND "confirmationExpiresAt" <= ${now}
+          RETURNING "conversationId"::text AS "conversationId"`),
+      (rows) => rows.map((row) => row.conversationId)
+    )
     const evicted = await this.db.webchatMcpOperation.updateMany({
       where: {
         status: { in: [...TERMINAL] },
@@ -293,6 +349,6 @@ export class PgWebchatMcpOperationRepo implements WebchatMcpOperationRepo {
       },
       data: { boundedResponse: null }
     })
-    return { markedAmbiguous: ambiguous.count, markedStale: stale.count, evictedResponses: evicted.count }
+    return { markedAmbiguous: ambiguous.count, markedStale: stale.length, evictedResponses: evicted.count }
   }
 }

@@ -220,6 +220,15 @@ describe('fcmMessage', () => {
     })
   })
 
+  it('sends an MCP write confirmation on the approvals channel', () => {
+    const confirm = fcmMessage('t', { ...alert, kind: 'confirm' }, 60) as {
+      data: Record<string, string>
+      android: { notification: Record<string, unknown> }
+    }
+    expect(confirm.android.notification).toMatchObject({ title_loc_key: 'PUSH_CONFIRM', channel_id: 'approvals' })
+    expect(confirm.data.kind).toBe('confirm')
+  })
+
   it('cuts long agent names and titles', () => {
     const long = fcmMessage('t', { ...alert, agent: 'a'.repeat(300), title: 'b'.repeat(300) }, 60) as {
       android: { notification: { title_loc_args: string[]; body_loc_args: string[] } }

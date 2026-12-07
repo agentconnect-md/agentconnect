@@ -1,7 +1,7 @@
 // APNs over HTTP/2 with token auth (mobile-push.md §3.3, §5.1): one connection per host, one cached provider token.
 import { connect, constants, type ClientHttp2Session, type IncomingHttpHeaders } from 'node:http2'
 import type { Clock } from '../domain/clock.js'
-import { MAX_AGENT_NAME, MAX_TITLE, PUSH_LOC_KEYS, cut, type PushMessage } from './model.js'
+import { MAX_AGENT_NAME, MAX_TITLE, PUSH_LOC_KEYS, cut, isUrgent, type PushMessage } from './model.js'
 import { signApnsProviderToken, type ApnsSigningKey } from './apns-credential.js'
 import { retryAfterMs } from './fcm-transport.js'
 import type { PushDeviceAddress, PushSendResult, PushTransport } from './transport.js'
@@ -177,7 +177,7 @@ export function apnsPayload(message: PushMessage): Record<string, unknown> {
         'thread-id': message.key,
         badge: message.badge,
         sound: 'default',
-        'interruption-level': message.kind === 'approval' ? 'time-sensitive' : 'active'
+        'interruption-level': isUrgent(message.kind) ? 'time-sensitive' : 'active'
       },
       ac: { v: 1, kind: message.kind, orgId: message.orgId, target: message.target }
     }

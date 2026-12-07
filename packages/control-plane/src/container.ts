@@ -637,6 +637,8 @@ export function buildContainer(
     clock,
     opts.pushFetch
   )
+  // Bound once the HTTP edge (and its logger) exists, far below.
+  const pushTriggerLog: { current?: { warn(obj: unknown, msg?: string): void } } = {}
   const pushTriggers: PushTriggerPolicy = {
     enabled: pushTransports.size > 0,
     graceMs: pushConfig.graceMs,
@@ -699,7 +701,9 @@ export function buildContainer(
     ahpSessionBinding: new PgAhpSessionBindingRepo(prisma),
     webchatMcpDelegation: new PgWebchatMcpDelegationRepo(prisma, defaultWebchatMcpMetrics),
     webchatMcpAccessGrant: new PgWebchatMcpAccessGrantRepo(prisma),
-    webchatMcpOperation: new PgWebchatMcpOperationRepo(prisma),
+    webchatMcpOperation: new PgWebchatMcpOperationRepo(prisma, pushTriggers, (err) =>
+      pushTriggerLog.current?.warn({ err }, 'push: a confirmation trigger could not be written; that push is skipped')
+    ),
     launch: new PgLaunchRepo(prisma),
     lease: new PgSecretLeaseRepo(prisma),
     uploadTicket: new PgUploadTicketRepo(prisma),
@@ -3204,6 +3208,7 @@ export function buildContainer(
   }
 
   const http = buildHttpServer(httpDeps, opts.fastify)
+  pushTriggerLog.current = http.log
 
   // Reconciler for orphaned schedule runs: fails `running` cron_run rows whose
   // completion report was lost so the console self-heals (design §3.14). Built

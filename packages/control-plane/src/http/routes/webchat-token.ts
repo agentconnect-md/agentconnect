@@ -29,7 +29,8 @@ import { AgentId, SessionId, type OrgId } from '../../domain/ids.js'
 import type { ResolvableAgent } from '../../orchestrator/placementResolver.js'
 import { canContinueSession, canView } from '../../authorization/policy.js'
 import { makeSessionAccessResolver } from '../session-access.js'
-import { continuationAudience, continuationParentId } from '../../domain/continuation-audience.js'
+import { maySendToSessionAgent } from '../../authorization/session-send.js'
+import { continuableSessionAudience } from '../session-send-access.js'
 import { resolveContinuationHost } from '../session-continuation.js'
 import { ctxOf, orgOf } from '../rbac.js'
 import { autoSessionModeRefusal } from '../decision-access.js'
@@ -359,21 +360,14 @@ export function webchatTokenRoutes(deps: HttpDeps) {
           })
         const s = await deps.repos.session.get(orgOf(req), SessionId(req.params.sessionId))
         if (!s) return refuse(404, 'session not found')
-        const ctx = ctxOf(req)
-        // A task is continued by whoever may continue its owning session (auto-session-mode.md §10).
-        const parentId = continuationParentId(s)
-        const audience = continuationAudience(
-          s,
-          parentId ? await deps.repos.session.get(orgOf(req), SessionId(parentId)) : null
-        )
-        const access = await sessionAccess.forSessions(req, [audience ?? s])
-        if (!audience || !canContinueSession(audience, ctx, access.identitySet, access.externalAccess, access)) {
-          return refuse(403, 'not authorized to continue this session')
-        }
+        // The send rule maySendInSession applies, split so each half keeps its own refusal (auto-session-mode.md §10).
+        const continuable = await continuableSessionAudience(deps, req, s)
+        if (!continuable) return refuse(403, 'not authorized to continue this session')
+        const { audience, access } = continuable
         if (s.contentPurgedAt) return refuse(409, 'session content was purged')
         if (!continuableSession(s)) return refuse(409, 'this session cannot be continued')
         const agent = await deps.repos.agent.get(orgOf(req), s.agentId)
-        if (!agent || !canView(agent, ctx)) return refuse(404, 'session not found')
+        if (!agent || !maySendToSessionAgent(agent, s, ctxOf(req))) return refuse(404, 'session not found')
         const host = await resolveContinuationHost(deps, s, agent)
         if (!host.ok) {
           return refuse(
