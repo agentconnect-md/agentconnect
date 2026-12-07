@@ -503,6 +503,8 @@
         "approveTitle": "允许 {name}（{details}）登录？",
         "approveOrg": "它将登录 {org}，并可以在其中进行修改。",
         "approveWarning": "仅当这部手机此刻就在你手中时才批准。",
+        "matchPrompt": "选择手机上显示的数字。",
+        "matchChoice": "使用数字 {number} 登录",
         "signIn": "登录",
         "approving": "正在批准…",
         "signingIn": "正在登录…",
@@ -519,7 +521,8 @@
           "expired": "登录耗时过长，已停止。显示新二维码以重试。",
           "rateLimited": "打开的登录二维码过多。请关闭其他“添加设备”窗口，稍后再试。",
           "sso": "{org} 要求单点登录。请先使用 SSO 登录，再添加设备。",
-          "notWaiting": "这部手机已不在等待批准。"
+          "notWaiting": "这部手机已不在等待批准。",
+          "mismatch": "这个数字与手机上的不一致，登录已被拒绝。显示新二维码以重试。"
         }
       }
     },

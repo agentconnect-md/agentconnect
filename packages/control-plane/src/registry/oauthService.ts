@@ -9,7 +9,7 @@
  * this module never sees a password. Pure logic + repos — no Fastify, so it is unit-
  * and integration-testable in isolation.
  */
-import { randomBytes, randomUUID, createHash } from 'node:crypto'
+import { randomBytes, randomInt, randomUUID, createHash } from 'node:crypto'
 import { OrgId } from '../domain/ids.js'
 import type { Clock } from '../domain/clock.js'
 import type { ApiKeyAdmin } from '../ports.js'
@@ -163,14 +163,31 @@ const LINK_MAX_PER_HOUR = 30
 const LINK_CODE_RE = /^[A-Za-z0-9_-]{22}$/
 const OPEN_LINK: DeviceLinkStatus[] = ['waiting', 'claimed', 'approved']
 
-/** What the console's dialog sees of a link (§3.4). */
+/** What the console's dialog sees of a link (§3.4); never the matching number itself. */
 export interface DeviceLinkView {
   status: DeviceLinkStatus
   expiresAt: Date
   device: DeviceInfoInput | null
   deviceId: string | null
   orgId: string
+  /** The three numbers the member picks the phone's from, while the link waits for approval (§4.1). */
+  matchChoices: number[]
 }
+
+/** A two-digit number for the phone and three distinct shuffled choices that include it (§4.1). */
+export function matchingNumbers(pick: (min: number, max: number) => number = randomInt): {
+  number: number
+  choices: number[]
+} {
+  const choices: number[] = []
+  while (choices.length < 3) {
+    const n = pick(10, 100)
+    if (!choices.includes(n)) choices.push(n)
+  }
+  return { number: choices[pick(0, 3)]!, choices }
+}
+
+export type DeviceLinkApproval = 'approved' | 'mismatch' | 'conflict'
 
 const DEVICE_PLATFORMS = ['ios', 'android', 'macos'] as const
 const PLATFORM_NAMES: Record<(typeof DEVICE_PLATFORMS)[number], string> = {
@@ -616,24 +633,32 @@ export class OAuthService {
       expiresAt: link.expiresAt,
       device: link.device,
       deviceId: link.deviceId,
-      orgId: link.orgId
+      orgId: link.orgId,
+      matchChoices: link.status === 'claimed' ? link.matchChoices : []
     }
   }
 
-  /** The member approves the claimed device in the open dialog (§3.3); false when it is no longer claimed and alive. */
+  /** The member picks the phone's number in the open dialog (§3.3, §4.1); a wrong pick refuses the phone. */
   async approveDeviceLink(
     userId: string,
     id: string,
+    number: number,
     signIn: { signInSubject: string | null; signInSsoConnector: string | null }
-  ): Promise<boolean> {
+  ): Promise<DeviceLinkApproval> {
     const now = this.now()
     const link = await this.oauth.getDeviceLink(id)
-    if (!link || link.userId !== userId) return false
-    return this.oauth.transitionDeviceLink(
+    if (!link || link.userId !== userId || link.status !== 'claimed') return 'conflict'
+    if (link.matchNumber !== null && link.matchNumber !== number) {
+      // One guess only: whoever claimed would otherwise get to try the other choices.
+      const refused = await this.oauth.transitionDeviceLink(id, { from: ['claimed'], userId }, { status: 'denied' })
+      return refused ? 'mismatch' : 'conflict'
+    }
+    const ok = await this.oauth.transitionDeviceLink(
       id,
       { from: ['claimed'], userId, alive: this.linkAlive(now, link) },
       { status: 'approved', expiresAt: new Date(now + LINK_STEP_MS), ...signIn }
     )
+    return ok ? 'approved' : 'conflict'
   }
 
   async denyDeviceLink(userId: string, id: string): Promise<boolean> {
@@ -657,7 +682,7 @@ export class OAuthService {
     clientId: string
     codeChallenge: string
     device: DeviceInfoInput
-  }): Promise<OAuthResult<{ interval: number; expires_in: number }>> {
+  }): Promise<OAuthResult<{ interval: number; expires_in: number; match_number: number }>> {
     const hash = this.linkHash(input.code)
     const link = hash ? await this.oauth.getDeviceLinkByCode(hash) : null
     if (!link) return fail('invalid_grant', 'unknown code')
@@ -669,6 +694,7 @@ export class OAuthService {
         : fail('invalid_grant', 'the code was already used')
     }
     const expiresAt = new Date(now + LINK_STEP_MS)
+    const match = matchingNumbers()
     const claimed = await this.oauth.transitionDeviceLink(
       link.id,
       { from: ['waiting'], alive: this.linkAlive(now, link) },
@@ -677,10 +703,16 @@ export class OAuthService {
         expiresAt,
         clientId: input.clientId,
         codeChallenge: input.codeChallenge,
-        device: input.device
+        device: input.device,
+        matchNumber: match.number,
+        matchChoices: match.choices
       }
     )
-    if (claimed) return { ok: true, value: { interval: LINK_POLL_SEC, expires_in: LINK_STEP_MS / 1000 } }
+    if (claimed)
+      return {
+        ok: true,
+        value: { interval: LINK_POLL_SEC, expires_in: LINK_STEP_MS / 1000, match_number: match.number }
+      }
     const again = await this.oauth.getDeviceLink(link.id)
     return again && again.status !== 'waiting'
       ? fail('invalid_grant', 'the code was already used')

@@ -976,6 +976,9 @@ model DeviceLink {
   installationId     String?   @db.Uuid
   device             Json?     @db.JsonB // DeviceInfo reported at claim
   deviceId           String?   @db.Uuid // written at redemption
+  // Number matching (§4.1): the phone shows matchNumber, the console offers matchChoices; both set at claim.
+  matchNumber        Int?
+  matchChoices       Int[]     @default([])
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
   org  Org  @relation(fields: [orgId], references: [id], onDelete: Cascade)

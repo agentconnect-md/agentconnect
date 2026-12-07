@@ -6841,6 +6841,8 @@ export interface DeviceLinkViewDto {
   deviceId?: string
   orgId: string
   orgName: string | null
+  /** While claimed: three numbers, one of them shown on the phone (number matching). */
+  matchChoices?: number[]
 }
 
 /** `sameDevice`: the link opens on the phone showing this console, so the CP does not hold it to the dialog's heartbeat. */
@@ -6856,8 +6858,9 @@ export function fetchDeviceLink(id: string): Promise<DeviceLinkViewDto> {
   return apiGet<DeviceLinkViewDto>(`/me/device-links/${encodeURIComponent(id)}`)
 }
 
-export async function approveDeviceLink(id: string): Promise<void> {
-  await apiPost<void>(`/me/device-links/${encodeURIComponent(id)}/approve`, {})
+/** 422: the number is not the phone's, and the CP refused the phone. */
+export async function approveDeviceLink(id: string, number: number): Promise<void> {
+  await apiPost<void>(`/me/device-links/${encodeURIComponent(id)}/approve`, { number })
 }
 
 export async function denyDeviceLink(id: string): Promise<void> {

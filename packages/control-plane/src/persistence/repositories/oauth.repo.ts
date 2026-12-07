@@ -118,7 +118,9 @@ function toLink(l: DeviceLink): DeviceLinkRecord {
     clientId: l.clientId,
     codeChallenge: l.codeChallenge,
     device: (l.device as DeviceInfoInput | null) ?? null,
-    deviceId: l.deviceId
+    deviceId: l.deviceId,
+    matchNumber: l.matchNumber,
+    matchChoices: l.matchChoices
   }
 }
 
