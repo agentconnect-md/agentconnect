@@ -1202,40 +1202,49 @@ export const SETUP_HTML = String.raw`<!doctype html>
       el('cancel-googlechat-configuration').hidden = true;
       el('clear-googlechat').hidden = !googleChat;
 
+      // Without a document push section the Control Plane runs the chart's PUSH_* values, which this page shows read-only.
+      const chartPush = !values.push && status.startupPush ? status.startupPush : null;
+      const CHART = 'Configured by the deployment (chart)';
       const pushFcm = values.push && values.push.mode === 'direct' ? values.push.fcm : null;
+      const chartFcm = chartPush && chartPush.fcm;
+      const shownFcm = pushFcm || chartFcm;
       const pushKey = configured(byKey, 'push.fcm.serviceAccount');
-      text('push-project-id', pushFcm && pushFcm.projectId);
-      text('push-app-ids', pushFcm && pushFcm.appIds.join(', '));
-      el('push-key-display').textContent = pushKey ? '***' : 'Not configured';
+      text('push-project-id', shownFcm && shownFcm.projectId);
+      text('push-app-ids', shownFcm && shownFcm.appIds.join(', '));
+      el('push-key-display').textContent = pushKey ? '***' : chartFcm ? CHART : 'Not configured';
       el('push-key-display').className = pushKey ? 'redacted' : 'muted';
       showIdentityEditors('push', Boolean(pushFcm));
       el('push-project-id-input').value = pushFcm ? pushFcm.projectId : '';
       el('push-app-ids-input').value = pushFcm ? pushFcm.appIds.join(', ') : '';
       el('push-key').value = '';
-      el('push-status').textContent = pushFcm ? 'Android push is on through ' + pushFcm.projectId + '.' : 'Android push is off.';
-      match('push-match', pushFcm && pushKey ? 'pass' : pushFcm ? 'warn' : '', !pushFcm ? 'Off' : !pushKey ? 'Missing key' : 'On');
+      el('push-status').textContent = chartPush
+        ? CHART + ': the Control Plane takes push from the chart\u2019s push values and its Secret. Change it there; a push section saved here would replace all of them.'
+        : pushFcm ? 'Android push is on through ' + pushFcm.projectId + '.' : 'Android push is off.';
+      match('push-match', (pushFcm && pushKey) || chartFcm ? 'pass' : pushFcm ? 'warn' : '', chartFcm ? 'Chart' : !pushFcm ? 'Off' : !pushKey ? 'Missing key' : 'On');
       el('push-edit-heading').hidden = true;
-      el('push-config-controls').hidden = Boolean(pushFcm);
-      el('save-push').hidden = Boolean(pushFcm);
+      el('push-config-controls').hidden = Boolean(pushFcm || chartPush);
+      el('save-push').hidden = Boolean(pushFcm || chartPush);
       el('cancel-push-configuration').hidden = true;
       el('clear-push').hidden = !pushFcm;
 
       const pushApns = values.push && values.push.mode === 'direct' ? values.push.apns : null;
+      const chartApns = chartPush && chartPush.apns;
+      const shownApns = pushApns || chartApns;
       const apnsKey = configured(byKey, 'push.apns.p8');
-      text('apns-team-id', pushApns && pushApns.teamId);
-      text('apns-key-id', pushApns && pushApns.keyId);
-      text('apns-topics', pushApns && pushApns.topics.join(', '));
-      el('apns-key-display').textContent = apnsKey ? '***' : 'Not configured';
+      text('apns-team-id', shownApns && shownApns.teamId);
+      text('apns-key-id', shownApns && shownApns.keyId);
+      text('apns-topics', shownApns && shownApns.topics.join(', '));
+      el('apns-key-display').textContent = apnsKey ? '***' : chartApns ? CHART : 'Not configured';
       el('apns-key-display').className = apnsKey ? 'redacted' : 'muted';
       showIdentityEditors('apns', Boolean(pushApns));
       el('apns-team-id-input').value = pushApns ? pushApns.teamId : '';
       el('apns-key-id-input').value = pushApns ? pushApns.keyId : '';
       el('apns-topics-input').value = pushApns ? pushApns.topics.join(', ') : '';
       el('apns-key').value = '';
-      match('apns-match', pushApns && apnsKey ? 'pass' : pushApns ? 'warn' : '', !pushApns ? 'Off' : !apnsKey ? 'Missing key' : 'On');
+      match('apns-match', (pushApns && apnsKey) || chartApns ? 'pass' : pushApns ? 'warn' : '', chartApns ? 'Chart' : !pushApns ? 'Off' : !apnsKey ? 'Missing key' : 'On');
       el('apns-edit-heading').hidden = true;
-      el('apns-config-controls').hidden = Boolean(pushApns);
-      el('save-apns').hidden = Boolean(pushApns);
+      el('apns-config-controls').hidden = Boolean(pushApns || chartPush);
+      el('save-apns').hidden = Boolean(pushApns || chartPush);
       el('cancel-apns-configuration').hidden = true;
       el('clear-apns').hidden = !pushApns;
 

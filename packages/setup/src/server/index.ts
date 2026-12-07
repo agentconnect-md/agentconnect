@@ -109,6 +109,7 @@ import {
 } from './auth.js'
 import { loadSetupServerProcessConfig } from './config.js'
 import { SETUP_HTML } from './html.js'
+import { startupPushOf, type StartupPush } from '../startup-push.js'
 import {
   LogtoAdminClaimClient,
   LogtoManagementError,
@@ -403,6 +404,8 @@ export interface SetupServerDeps {
   now?: () => Date
   /** Container-only: the browser origin is loopback and no public route reaches this process. */
   allowContainerLoopbackProxy?: boolean
+  /** The push the chart hands the Control Plane as PUSH_* variables, in force while the document has no `push` section. */
+  startupPush?: StartupPush | null
 }
 
 export type SetupServerOptions = FastifyServerOptions
@@ -924,7 +927,12 @@ export function buildSetupServer(deps: SetupServerDeps, options: SetupServerOpti
     }
     // The organizations the SSO connector's new members may join, for its Organization control.
     const organizations = (await deps.organizations?.list()) ?? []
-    return { ...status, providerExpectations: providerExpectations(status.values, connectorIds), organizations }
+    return {
+      ...status,
+      providerExpectations: providerExpectations(status.values, connectorIds),
+      organizations,
+      startupPush: deps.startupPush ?? null
+    }
   }
 
   app.addHook('onClose', async () => {
@@ -2743,6 +2751,7 @@ export async function serveSetupServer(env: NodeJS.ProcessEnv = process.env): Pr
       organizations: handle.organizations,
       publicUrl,
       allowContainerLoopbackProxy: config.SETUP_SERVER_ALLOW_CONTAINER_PROXY,
+      startupPush: startupPushOf(env),
       localAuthBootstrap: {
         issuer: deploymentEnvironment.issuer,
         managementEndpoint: deploymentEnvironment.managementEndpoint,
