@@ -267,6 +267,28 @@ describe('Profile → Devices (§5.4)', () => {
     expect((await listDevices(base))[0]!.orgs[0]!.push).toBe('on')
     expect((await req(base, 'DELETE', `/api/v1/me/devices/${device.id}`)).status).toBe(204)
     expect(await prisma.pushDevice.count()).toBe(0)
+    // Signed out from the console: the phone is sent one signed-out push (mobile-devices-qr-login.md §7.3).
+    expect((await prisma.pushFarewell.findFirstOrThrow()).token).toBe('registration-token')
+  })
+
+  it('sends no farewell when the app signs itself out', async () => {
+    const push = new PushService({
+      mode: 'direct',
+      transports: new Map([['fcm', { provider: 'fcm', accepts: () => true, send: async () => ({ status: 'sent' }) }]]),
+      repo: new PgPushRepo(prisma),
+      cipher: new PlaintextSecretCipher(),
+      clock: systemClock,
+      agents: new PgAgentRepo(prisma)
+    })
+    const base = await start({ push })
+    const { tokens } = await signIn(base)
+    await req(base, 'PUT', `/api/v1/orgs/${DEFAULT_ORG_ID}/me/push-devices/${randomUUID()}`, {
+      bearer: tokens.access_token,
+      json: { provider: 'fcm', platform: 'android', appId: 'com.example.app', token: 'registration-token' }
+    })
+    expect((await req(base, 'DELETE', '/api/v1/me/devices/current', { bearer: tokens.access_token })).status).toBe(204)
+    expect(await prisma.pushDevice.count()).toBe(0)
+    expect(await prisma.pushFarewell.count()).toBe(0)
   })
 })
 

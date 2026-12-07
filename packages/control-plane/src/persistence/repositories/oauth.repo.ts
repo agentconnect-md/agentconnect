@@ -6,15 +6,9 @@
  * (rotated via compare-and-swap on the current hash). Access tokens live in `api_key`
  * (principalType='oauth'), NOT here.
  */
-import type {
-  AppDevice,
-  DeviceLink,
-  OAuthClient,
-  OAuthCode,
-  OAuthGrant,
-  Prisma
-} from '../../generated/prisma/client.js'
-import { withAmbientTx, type PrismaLike } from '../prisma.js'
+import type { AppDevice, DeviceLink, OAuthClient, OAuthCode, OAuthGrant } from '../../generated/prisma/client.js'
+import { Prisma, withAmbientTx, type PrismaLike } from '../prisma.js'
+import { queueFarewellsTx } from './push.repo.js'
 import type {
   OAuthRepo,
   OAuthClientRecord,
@@ -135,9 +129,16 @@ const liveGrant = (at: Date): Prisma.OAuthGrantWhereInput => ({
 })
 
 /** Revoke one grant inside `tx`: the row, its push devices and orphaned notices, and its device once nothing else is live. */
-async function revokeGrantTx(tx: Prisma.TransactionClient, id: string, at: Date): Promise<OAuthGrant | null> {
+async function revokeGrantTx(
+  tx: Prisma.TransactionClient,
+  id: string,
+  at: Date,
+  farewell: boolean
+): Promise<OAuthGrant | null> {
   const res = await tx.oAuthGrant.updateMany({ where: { id }, data: { revokedAt: at } })
   if (res.count !== 1) return null
+  // A revocation the app did not ask for tells its registrations to clear what they show (mobile-devices-qr-login.md §7.3).
+  if (farewell) await queueFarewellsTx(tx, Prisma.sql`d."oauthGrantId" = ${id}`, at)
   // Devices that registered through this grant go with it (mobile-push.md §4.3); a member left with none keeps no notices.
   await tx.$executeRaw`
     WITH gone AS (DELETE FROM "push_device" WHERE "oauthGrantId" = ${id} RETURNING "orgId", "userId")
@@ -268,8 +269,8 @@ export class PgOAuthRepo implements OAuthRepo {
     return rows.map(toGrant)
   }
 
-  async revokeGrant(id: string, at: Date): Promise<OAuthGrantRecord | null> {
-    const row = await withAmbientTx(this.db, (tx) => revokeGrantTx(tx, id, at))
+  async revokeGrant(id: string, at: Date, opts: { farewell?: boolean } = {}): Promise<OAuthGrantRecord | null> {
+    const row = await withAmbientTx(this.db, (tx) => revokeGrantTx(tx, id, at, opts.farewell ?? false))
     return row ? toGrant(row) : null
   }
 

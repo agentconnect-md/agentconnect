@@ -133,6 +133,12 @@ async function seedPushAgent(opts: Parameters<typeof seedAgent>[2] = {}): Promis
   return id
 }
 
+/** Membership removal dates its farewells by the wall clock; move them onto the harness clock. */
+const farewellsAtT0 = () =>
+  prisma.pushFarewell.updateMany({
+    data: { nextAttemptAt: new Date(T0), expiresAt: new Date(T0 + 24 * 60 * 60_000) }
+  })
+
 let running: HttpApp | undefined
 afterEach(async () => {
   await running?.close()
@@ -661,6 +667,49 @@ describe('push lifecycle', () => {
     await new PgUserRepo(prisma).removeMember(DEFAULT_ORG_ID, leaving, DEFAULT_OWNER_ID)
     expect(await prisma.pushDevice.count()).toBe(0)
     expect(await prisma.pushNotice.count()).toBe(0)
+    // The phone still gets one signed-out push that clears what it shows (mobile-devices-qr-login.md §7.3).
+    await farewellsAtT0()
+    await h.after(0)
+    expect(h.transport.sent).toHaveLength(1)
+    expect(h.transport.sent[0]!.device.token).toMatch(/^token-/)
+    expect(h.transport.sent[0]!.message).toEqual({
+      type: 'background',
+      orgId: DEFAULT_ORG_ID,
+      clear: ['conv:x'],
+      badge: 0,
+      signedOut: true
+    })
+    expect(await prisma.pushFarewell.count()).toBe(0)
+  })
+
+  it('retries a farewell the provider throttles, and drops one for an app no longer configured', async () => {
+    const h = harness()
+    const leaving = await member()
+    await h.register(leaving)
+    await prisma.pushDevice.create({
+      data: {
+        orgId: DEFAULT_ORG_ID,
+        userId: leaving,
+        installationId: randomUUID(),
+        provider: 'fcm',
+        platform: 'android',
+        appId: 'com.example.retired',
+        token: 'old-token',
+        events: {},
+        lastSeenAt: new Date(T0)
+      }
+    })
+    h.transport.answers = [{ status: 'retry', retryAfterMs: 5_000 }]
+    await new PgUserRepo(prisma).removeMember(DEFAULT_ORG_ID, leaving, DEFAULT_OWNER_ID)
+    expect(await prisma.pushFarewell.count()).toBe(2)
+    await farewellsAtT0()
+    await h.after(0)
+    const left = await prisma.pushFarewell.findFirstOrThrow()
+    expect(left).toMatchObject({ appId: APP_ID, attempts: 1 })
+    expect(left.nextAttemptAt.getTime()).toBe(h.clock.now() + 5_000)
+    await h.after(5_000)
+    expect(h.transport.sent.map((m) => m.message)).toMatchObject([{ signedOut: true }])
+    expect(await prisma.pushFarewell.count()).toBe(0)
   })
 
   it('refuses a registration made with a personal API key, whose revocation would not reach the device', async () => {
@@ -715,5 +764,39 @@ describe('push lifecycle', () => {
     )
     await new PgOAuthRepo(prisma).revokeGrant(grant.id, new Date(T0))
     expect((await prisma.pushDevice.findMany()).map((d) => d.installationId)).toEqual([viaConsole])
+    // The app's own sign-out asks for no farewell; it clears its notifications itself.
+    expect(await prisma.pushFarewell.count()).toBe(0)
+  })
+
+  it('queues a farewell to the registrations of a grant revoked from the console', async () => {
+    const h = harness()
+    const grant = await prisma.oAuthGrant.create({
+      data: { userId: DEFAULT_OWNER_ID, orgId: DEFAULT_ORG_ID, clientId: 'client-1', scopes: ['mcp:read'] }
+    })
+    const key = await prisma.apiKey.create({
+      data: {
+        principalType: 'oauth',
+        orgId: DEFAULT_ORG_ID,
+        userId: DEFAULT_OWNER_ID,
+        oauthGrantId: grant.id,
+        hash: randomUUID(),
+        displayTail: '…test',
+        scopes: ['mcp:read']
+      }
+    })
+    await h.service.register({ orgId: DEFAULT_ORG_ID, userId: DEFAULT_OWNER_ID, apiKeyId: key.id }, randomUUID(), {
+      provider: 'fcm',
+      platform: 'android',
+      appId: APP_ID,
+      token: 'grant-token'
+    })
+    await h.register(DEFAULT_OWNER_ID)
+    await new PgOAuthRepo(prisma).revokeGrant(grant.id, new Date(T0), { farewell: true })
+    const farewells = await prisma.pushFarewell.findMany()
+    expect(farewells.map((f) => f.token)).toEqual(['grant-token'])
+    await h.after(0)
+    expect(h.transport.sent).toMatchObject([
+      { device: { token: 'grant-token' }, message: { type: 'background', clear: [], badge: 0, signedOut: true } }
+    ])
   })
 })
