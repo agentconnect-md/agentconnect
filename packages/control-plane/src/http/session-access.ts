@@ -26,6 +26,8 @@ export interface ResolvedSessionAccess {
   accessIssues: SessionAccessIssue[]
   /** Set when this snapshot's last refresh-behind failed; cleared by the next one that lands. Observability only (#775). */
   refreshFailedAt?: Date
+  /** A provider check was still running when this sweep stopped waiting: the next read refreshes behind it (§2.3). */
+  pending?: boolean
   /** The `editors` sessions' agents the viewer can edit, read live for this call and never cached; empty for a query, whose SQL decides. */
   editableAgentIds: ReadonlySet<string>
   /** The `schedule` sessions' schedules the viewer can see, read the same way (session-visibility.md §4.6). */
@@ -219,7 +221,8 @@ function buildSessionAccessResolver(deps: HttpDeps): SessionAccessResolver {
   const forScopes = async (
     scopes: readonly ExternalScopeRecord[],
     viewer: SessionAccessViewer,
-    initialPolicies: PolicySnapshot
+    initialPolicies: PolicySnapshot,
+    background = false
   ): Promise<ScopedAccess> => {
     const { orgId, identitySet } = viewer
     // A provider whose sync is off has no say in what anyone can see: the SQL
@@ -233,7 +236,8 @@ function buildSessionAccessResolver(deps: HttpDeps): SessionAccessResolver {
         syncing.has(plugin.provider)
           ? plugin.resolve(
               scopes.filter((scope) => scope.provider === plugin.provider && scope.orgId === orgId),
-              viewer
+              viewer,
+              { background }
             )
           : Promise.resolve<SessionAccessResult>({ allowedScopes: [], degraded: false, accessIssues: [] })
       )
@@ -282,6 +286,7 @@ function buildSessionAccessResolver(deps: HttpDeps): SessionAccessResolver {
       // switch went off mid-sweep is the setting being obeyed, not a provider
       // failing to answer, and must not raise "scopes stopped resolving".
       degraded: results.some((result) => result.degraded) || revisionHeld.length !== resolvedScopes.length,
+      ...(results.some((result) => result.pending) ? { pending: true } : {}),
       accessIssues: results.flatMap((result) => result.accessIssues ?? [])
     }
   }
@@ -296,7 +301,7 @@ function buildSessionAccessResolver(deps: HttpDeps): SessionAccessResolver {
     // refresh runs. `SNAPSHOT_FRESH_MS` is applied by the reader below.
     ttl: SNAPSHOT_MAX_STALE_MS,
     fetchMethod: (_key, stale, { context }) =>
-      forScopes(context.scopes, context.viewer, context.policies).catch((err: unknown) => {
+      forScopes(context.scopes, context.viewer, context.policies, context.background).catch((err: unknown) => {
         // A refresh-behind rejection reaches no caller: stamp the surviving entry and log the one countable warn.
         if (context.background) {
           if (stale) stale.refreshFailedAt = new Date(deps.clock.now())
@@ -324,7 +329,9 @@ function buildSessionAccessResolver(deps: HttpDeps): SessionAccessResolver {
     // A missing or expired key reports 0 and takes the blocking path, which is
     // also what a cold start and anything past the ceiling should do.
     const remaining = snapshots.getRemainingTTL(key)
-    const refreshBehind = remaining > 0 && remaining <= SNAPSHOT_MAX_STALE_MS - SNAPSHOT_FRESH_MS
+    // A sweep a reader cut short keeps its lease but is retried behind the next read, which collects the late answers.
+    const refreshBehind =
+      remaining > 0 && (remaining <= SNAPSHOT_MAX_STALE_MS - SNAPSHOT_FRESH_MS || snapshots.peek(key)?.pending === true)
     // `fetch` resolves undefined only if the entry is dropped mid-flight. Sweep
     // directly rather than reporting no external access, which would hide rows.
     const access =

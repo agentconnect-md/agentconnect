@@ -5,7 +5,7 @@ import { OrgId } from '../domain/ids.js'
 import { canViewSession } from '../authorization/policy.js'
 import type { ExternalScopeRecord, SessionFilterQuery } from '../persistence/ports.js'
 import type { HttpDeps } from './deps.js'
-import type { SessionAccessPlugin } from './session-access-plugin.js'
+import type { SessionAccessIssue, SessionAccessPlugin } from './session-access-plugin.js'
 import { makeSessionAccessResolver } from './session-access.js'
 
 const scope: ExternalScopeRecord = {
@@ -190,12 +190,12 @@ describe('makeSessionAccessResolver snapshot', () => {
     const setSync = (state: 'enabled' | 'disabled') => {
       policy = { ...policy, state, currentRev: policy.currentRev + 1n }
     }
-    const resolve = vi.fn(async (given: readonly ExternalScopeRecord[]) => ({
+    const resolve = vi.fn(async (given: readonly ExternalScopeRecord[], _viewer?: unknown, _opts?: unknown) => ({
       allowedScopes: given.map(({ id, aclRevision }) => ({ id, aclRevision })),
       // Marks WHICH sweep an answer came from, so a test can tell a served
       // snapshot from the refresh that replaced it.
       degraded: ++sweeps > 1,
-      accessIssues: []
+      accessIssues: [] as SessionAccessIssue[]
     })) satisfies SessionAccessPlugin['resolve']
     const deps = {
       repos: {
@@ -323,6 +323,53 @@ describe('makeSessionAccessResolver snapshot', () => {
     await settle()
     expect(resolve).toHaveBeenCalledTimes(2)
     expect((await resolver.forQuery(request(), query)).degraded).toBe(true)
+  })
+
+  it('retries a sweep a reader cut short behind the next read, never by blocking it', async () => {
+    const { deps, clock, resolve } = harness()
+    let first = true
+    resolve.mockImplementation(async (given) => {
+      const cut = first
+      first = false
+      return {
+        allowedScopes: cut ? [] : given.map(({ id, aclRevision }) => ({ id, aclRevision })),
+        degraded: cut,
+        accessIssues: cut ? [{ provider: 'feishu', reason: 'unavailable' as const }] : [],
+        ...(cut ? { pending: true } : {})
+      }
+    })
+    const resolver = makeSessionAccessResolver(deps)
+
+    expect((await resolver.forQuery(request(), query)).degraded).toBe(true)
+    expect(resolve.mock.calls[0]![2]).toEqual({ background: false })
+    // Inside the fresh window the read is still served at once, and the retry runs behind it with no deadline.
+    clock.advance(1_000)
+    expect((await resolver.forQuery(request(), query)).degraded).toBe(true)
+    await settle()
+    expect(resolve.mock.calls[1]![2]).toEqual({ background: true })
+    expect((await resolver.forQuery(request(), query)).degraded).toBe(false)
+    // A complete answer keeps the ordinary lease.
+    clock.advance(28_000)
+    await resolver.forQuery(request(), query)
+    expect(resolve).toHaveBeenCalledTimes(2)
+  })
+
+  it('keeps the ordinary lease for a provider that keeps failing, so reads apart never block on it', async () => {
+    const { deps, clock, resolve } = harness()
+    resolve.mockImplementation(async () => ({
+      allowedScopes: [],
+      degraded: true,
+      accessIssues: [{ provider: 'feishu', reason: 'unavailable' as const }]
+    }))
+    const resolver = makeSessionAccessResolver(deps)
+
+    await resolver.forQuery(request(), query)
+    for (const step of [6_000, 6_000, 6_000, 6_000]) {
+      clock.advance(step)
+      expect((await resolver.forQuery(request(), query)).degraded).toBe(true)
+    }
+    // 24 s on: still the first sweep, no retry storm against the failing provider.
+    expect(resolve).toHaveBeenCalledTimes(1)
   })
 
   it('blocks on a real sweep once the ceiling passes', async () => {

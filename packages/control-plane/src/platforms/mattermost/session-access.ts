@@ -8,6 +8,7 @@ import type { LogtoIdentityService } from '../../github/logto-identity.js'
 import type {
   SessionAccessIssue,
   SessionAccessPlugin,
+  SessionAccessResolveOptions,
   SessionAccessResult,
   SessionAccessViewer
 } from '../../http/session-access-plugin.js'
@@ -247,8 +248,9 @@ export class MattermostSessionAccessService implements SessionAccessPlugin {
   async resolve(
     scopes: readonly ExternalScopeRecord[],
     viewer: SessionAccessViewer,
-    callerSignal?: AbortSignal
+    opts: SessionAccessResolveOptions & { signal?: AbortSignal } = {}
   ): Promise<SessionAccessResult> {
+    const callerSignal = opts.signal
     const allowedScopes: SessionAccessResult['allowedScopes'] = []
     const issues = new Map<string, SessionAccessIssue>()
     const causes = new Map<string, string>()
