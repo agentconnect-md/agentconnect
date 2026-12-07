@@ -87,7 +87,12 @@ export function artifactShareReadRoutes(deps: HttpDeps) {
       req: FastifyRequest,
       reply: FastifyReply,
       token: string
-    ): Promise<{ share: ArtifactShareRecord; title: string; revision: ArtifactRevisionRecord } | null> => {
+    ): Promise<{
+      share: ArtifactShareRecord
+      title: string
+      notes: boolean
+      revision: ArtifactRevisionRecord
+    } | null> => {
       if (!deps.artifacts) {
         void reply.code(409).send(notEnabled)
         return null
@@ -115,7 +120,7 @@ export function artifactShareReadRoutes(deps: HttpDeps) {
         void reply.code(404).send(notFound)
         return null
       }
-      return { share, title: artifact.title, revision }
+      return { share, title: artifact.title, notes: artifact.notesSource != null, revision }
     }
 
     r.post(
@@ -136,7 +141,7 @@ export function artifactShareReadRoutes(deps: HttpDeps) {
       async (req, reply) => {
         const opened = await open(req, reply, req.body.token)
         if (!opened) return reply
-        const { share, title, revision } = opened
+        const { share, title, notes, revision } = opened
         const organization = await deps.repos.org.displayNameById(share.orgId)
         if (organization === null) return reply.code(404).send(notFound)
         const entry = revision.manifest.files.find((f) => f.path === revision.manifest.entry)
@@ -147,6 +152,7 @@ export function artifactShareReadRoutes(deps: HttpDeps) {
           audience: share.audience,
           organization: { name: organization },
           sharedAt: share.createdAt.toISOString(),
+          notes,
           revision: {
             number: revision.number,
             entry: revision.manifest.entry,

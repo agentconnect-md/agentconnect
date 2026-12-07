@@ -48,19 +48,19 @@ Not goals of this design:
 
 ## 3. Decisions
 
-| #   | Decision                                                                                                                                                                                                                                                                                                                                                                                                                   |
-| --- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| D1  | The surface is called Notes, after what a person gets. It is not named after the archive: a source is where notes come from, and there will be more than one kind.                                                                                                                                                                                                                                                         |
-| D2  | Notes are a page of their own, not rows among sessions. A source conversation is not a session: the agent is not in it and its people are mostly not console users.                                                                                                                                                                                                                                                        |
-| D3  | The source conversation is read from the archive server each time it is shown. Nothing of it is stored.                                                                                                                                                                                                                                                                                                                    |
-| D4  | Notes are artifacts. They get revisions, a viewer and sharing from [artifacts.md](artifacts.md) and add none of their own.                                                                                                                                                                                                                                                                                                 |
-| D5  | Notes are seen by organization owners, the people who may read the archive. An owner shares them as any artifact is shared.                                                                                                                                                                                                                                                                                                |
-| D6  | Every archived conversation gets notes, direct chats included, with no step where a person creates them.                                                                                                                                                                                                                                                                                                                   |
-| D7  | A conversation is noted once it has had no new message for its source's interval, thirty minutes unless changed. No new message, no new revision.                                                                                                                                                                                                                                                                          |
-| D8  | One running document per conversation. A conversation is what a person looks for, and a week is not a boundary anyone in it recognizes. Each run rewrites it. The document is the current record: what a run condenses or drops stays only in earlier revisions, for the artifact store's ordinary retention of older revisions ([artifacts.md](artifacts.md) D12), and is then gone. Notes add no retention of their own. |
-| D9  | Connecting the archive is the choice: Notes are on once it is set. The setting is the source's, not the agent's, since sources differ in what they need (§6).                                                                                                                                                                                                                                                              |
-| D10 | A notes page has one chat, shared by everyone who can see the notes, in which the agent answers when it is mentioned (§8). It is not part of the first version.                                                                                                                                                                                                                                                            |
-| D11 | Notes need artifacts. A deployment without the artifact store has no Notes: no runs, no page, no setting.                                                                                                                                                                                                                                                                                                                  |
+| #   | Decision                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| --- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| D1  | The surface is called Notes, after what a person gets. It is not named after the archive: a source is where notes come from, and there will be more than one kind.                                                                                                                                                                                                                                                                                                                                    |
+| D2  | Notes are a page of their own, not rows among sessions. A source conversation is not a session: the agent is not in it and its people are mostly not console users.                                                                                                                                                                                                                                                                                                                                   |
+| D3  | The source conversation is read from the archive server each time it is shown. Nothing of it is stored.                                                                                                                                                                                                                                                                                                                                                                                               |
+| D4  | Notes are artifacts. They get revisions, a viewer and sharing from [artifacts.md](artifacts.md) and add none of their own.                                                                                                                                                                                                                                                                                                                                                                            |
+| D5  | Notes are seen by organization owners, the people who may read the archive. An owner shares them as any artifact is shared, and the source conversation is shown to whoever can view the notes inside the organization: sharing is an owner's act, and the conversation is the notes' source. A public link shows the artifact only. Notes are kept by their run and may be edited by the people who may edit the artifact; a later run builds on the edit and may change it. Notes are never forked. |
+| D6  | Every archived conversation gets notes, direct chats included, with no step where a person creates them.                                                                                                                                                                                                                                                                                                                                                                                              |
+| D7  | A conversation is noted once it has had no new message for its source's interval, thirty minutes unless changed. No new message, no new revision.                                                                                                                                                                                                                                                                                                                                                     |
+| D8  | One running document per conversation. A conversation is what a person looks for, and a week is not a boundary anyone in it recognizes. Each run rewrites it. The document is the current record: what a run condenses or drops stays only in earlier revisions, for the artifact store's ordinary retention of older revisions ([artifacts.md](artifacts.md) D12), and is then gone. Notes add no retention of their own.                                                                            |
+| D9  | Connecting the archive is the choice: Notes are on once it is set. The setting is the source's, not the agent's, since sources differ in what they need (§6).                                                                                                                                                                                                                                                                                                                                         |
+| D10 | A notes page has one chat, shared by everyone who can see the notes, in which the agent answers when it is mentioned (§8). It is not part of the first version.                                                                                                                                                                                                                                                                                                                                       |
+| D11 | Notes need artifacts. A deployment without the artifact store has no Notes: no runs, no page, no setting.                                                                                                                                                                                                                                                                                                                                                                                             |
 
 ## 4. The notes run
 
@@ -178,12 +178,19 @@ Notes use the artifact store with four additions.
 - **The artifact records its source:** the bot, the conversation's id, its kind (group or
   direct). These are ids. The conversation's name is the artifact's
   title, as any artifact has one.
-- **Only that conversation's notes run may add a revision,** and it may always do so: the
-  same agent, the same source. A person shares notes as any artifact but does not edit them:
-  the notes page offers neither Edit nor Fork, since a copy would be a second record of the
-  conversation that no run keeps current.
-- **A notes revision is one Markdown file.** The Control Plane refuses anything else, so a
-  run that was steered cannot publish a page in the notes' place.
+- **Notes are kept by their run and may be edited by the people who may edit the
+  artifact.** That conversation's notes run may always add a revision: the same agent, the
+  same source. A person edits notes as any artifact, through Edit with the producing agent:
+  an ordinary session of that agent whose initiator may update the artifact appends a
+  revision to the same notes. Anyone else is refused, and notes are never forked, since a
+  copy would be a second record of the conversation that no run keeps current; the notes
+  page offers Edit and never Fork. A later run fetches the current notes, edit included, keeps
+  what still holds and may change it.
+- **A notes revision is one Markdown file,** whoever publishes it. The Control Plane refuses
+  anything else, so a run that was steered cannot publish a page in the notes' place. The
+  daemon refuses an image only in a notes run, and the Control Plane sees a revision's
+  manifest and not its bytes, so an edited revision may hold an image reference; every viewer
+  of notes drops it (§9).
 
 A notes run reaches only its own notes; one agent, integration and conversation have at most
 one. A run that publishes without naming the artifact while its notes exist adds a replacing
@@ -191,8 +198,9 @@ revision to them, so a daemon that lost the id still keeps one document per conv
 Notes stay out of the Artifacts list and are listed by `GET /notes` (§7.2), once their
 first revision is ready.
 
-Everything else is unchanged: revisions, the viewer, deletion and share links. Someone the
-notes are shared with sees the notes and not the source conversation.
+Everything else is unchanged: revisions, the viewer, deletion and share links. Notes add no
+audience of their own: the source conversation is shown to whoever can view the notes inside
+the organization (§7.3), and a public link shows the artifact only.
 
 ## 6. Settings
 
@@ -233,13 +241,18 @@ the Artifacts list shows its own.
 
 ### 7.3 The notes page
 
-The page follows a session's: no back link of its own. The Shell draws no crumb on the
-desktop; on the phone the app bar shows the notes' title with a back button. Two parts side by
-side:
+The page is laid out like a session's. One header bar carries, on the left, the notes' title,
+which is the conversation's name, and a chip with the platform's mark and the kind the list
+shows (DM or Group); on the right, the agent that writes the notes with its own icon, the
+revision menu, Share and Download. It shows no audience and no update time, which the Share
+dialog and the revision menu carry. Edit appears when the Control Plane answers it; Fork
+never does (§5). No back link: on the phone the
+app bar shows the title with a back button. Below the bar, with no card around them:
 
-- **The notes,** in the artifact viewer.
-- **The source conversation,** for an organization owner only: messages newest first, read
-  through the daemon from the archive server a page at a time. Each message shows its
+- **The notes,** the main column, in the artifact viewer's body with no remote image.
+- **The source conversation,** in the right dock under one tab, Conversation, as a session's
+  dock holds its panels: messages newest first, read through the daemon from the archive
+  server a page at a time, with earlier pages on request. Each message shows its
   sender by name, whether the sender is a member, an outside contact or a bot, and its
   text. An archive names an organization's own members only, so an outside contact it has
   no name for reads as an outside contact with the last four characters of their id, never
@@ -249,12 +262,21 @@ side:
   ([wecom-conversation-archive.md](wecom-conversation-archive.md) §5). A span the server
   reports it did not keep is marked where it falls.
 
+The page asks for the conversation; when the answer is not found the dock is not drawn and the
+notes take the full width. On the phone a switch shows one part or the other.
+
 The Control Plane proxies one read, a page of the conversation the artifact records with each
 sender's name, to the daemon holding the bot's connection, as it proxies a session's
-transcript. It checks that the caller is an owner, and it stores nothing. Any credential that
-resolves to an owner may call it: the console, an owner's personal API key or OAuth token, and
-an agent's delegated call made for an owner. A daemon without the
-read, or one that cannot reach the archive, leaves the conversation marked unavailable.
+transcript, and it stores nothing. It answers whoever the artifact read answers, signed in to
+the organization: an organization owner, and a member the notes were shared with inside the
+organization. Sharing is an owner's act and the conversation is the notes' source, so sharing
+the notes shares the conversation they were written from. It answers anyone else as not
+found. A public link serves the artifact only and never reaches this read. The read is that
+one conversation: it gives a member's agents no archive read, and the archive read rule for
+agents is unchanged
+([wecom-conversation-archive.md](wecom-conversation-archive.md) §4). A daemon without the
+read, or one that cannot reach the archive, leaves the conversation marked unavailable with
+a retry.
 
 ## 8. Chat
 
@@ -271,16 +293,22 @@ its own before it is built.
 
 - **A turn with no person handles an archive.** Bounded by §4.2 and §4.3: the daemon reads one
   conversation, the agent reads none, the run has two tools and an owners-only result (§5).
+- **Sharing notes shares their conversation.** Whoever can view the notes inside the
+  organization reads the conversation they were written from (§7.3), so an owner who shares
+  them shares it. A public link shows the artifact only, and no member's agent gains an
+  archive read.
 - **Text from outside the organization reaches a model unattended.** Same bounds, except the
   runtime's built-in tools: a Codex runtime keeps a sandboxed shell, and a runtime this
   daemon does not know runs in its own mode, so that text can steer what such a run does; a
   Codex run may read beyond its workspace, since its sandbox bounds writes and network only. The worst outcome through AgentConnect is wrong notes for that conversation,
   which owners read as an agent's summary and can check against the source beside it.
-- **Notes hold no image.** The daemon refuses to publish a notes document that holds one,
-  checking the very bytes it publishes, and the console's artifact page shows notes with no
-  remote image. So opening notes, there or through a share link or the mobile viewer, makes
-  no request to an address the notes name. A link in notes still opens what it names when
-  someone clicks it.
+- **Notes hold no image.** The daemon refuses to publish a notes document that holds one in a
+  notes run, checking the very bytes it publishes. A person's edit goes through an ordinary
+  session, which the daemon does not check, so every viewer of notes drops an image that is not
+  one of the revision's files: the artifact page, a session's dock, a share link (whose read
+  says the artifact is notes) and the mobile viewer (which native tells the same). That holds
+  for a run's revision and a person's edit alike, so opening notes makes no request to an
+  address they name. A link in notes still opens what it names when someone clicks it.
 - **A run's session keeps archive text.** Its prompt, up to 400 messages and 200,000
   characters, is a transcript row in the daemon's store and in the runtime's session files.
   It falls under the daemon's session retention like any session: the workspace and runtime

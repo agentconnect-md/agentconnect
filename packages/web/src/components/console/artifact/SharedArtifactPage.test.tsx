@@ -26,6 +26,11 @@ vi.mock('@/lib/artifact-download', () => ({
   downloadArtifactFiles: vi.fn()
 }))
 
+vi.mock('next/dynamic', async () => {
+  const { default: MarkdownView } = await import('@/components/console/MarkdownView')
+  return { default: () => MarkdownView }
+})
+
 import { ApiError } from '@/lib/api'
 import { SharedArtifactPage } from './SharedArtifactPage'
 
@@ -49,6 +54,7 @@ function shared(
     audience,
     organization: { name: 'Example Org' },
     sharedAt: '2026-11-20T10:00:00.000Z',
+    notes: false,
     revision: {
       number,
       entry,
@@ -129,6 +135,22 @@ describe('the share page', () => {
     // Nothing of a session, conversation or workspace.
     expect(container.querySelector('nav')).toBeNull()
     expect(container.textContent).not.toMatch(/session|conversation|workspace/i)
+  })
+
+  it('gives a notes image that is not a revision file no source, and an ordinary artifact its images', async () => {
+    const remote = () => container.querySelector('img[src^="https://outside.example.test"]') !== null
+    bytes.fetch.mockImplementation(async (_url: unknown, file: { mediaType: string }) => {
+      return new Blob(['# Plan\n\n![x](https://outside.example.test/a.png)'], { type: file.mediaType })
+    })
+    api.read.mockResolvedValue({ ...shared('plan.md', 'text/markdown'), notes: true })
+    await render()
+    expect(container.textContent).toContain('Plan')
+    expect(remote()).toBe(false)
+    act(() => root.unmount())
+    root = createRoot(container)
+    api.read.mockResolvedValue(shared('plan.md', 'text/markdown'))
+    await render()
+    expect(remote()).toBe(true)
   })
 
   it('names a latest link’s revision as the latest one', async () => {

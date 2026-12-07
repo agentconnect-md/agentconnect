@@ -205,6 +205,8 @@ other message; only a `text` message carries text. These five are the kinds the
 contract names. A server may send another lowercase word for a kind it tells
 apart, and a reader that does not know the word treats it as `other`, which is
 what the console's source conversation shows it as ([notes.md](notes.md) §7.3).
+That view shows one archived conversation to whoever can view its notes inside the
+organization; a public link shows the notes only, and the agents' read rule (§4) is unchanged.
 
 The status's error code is bounded; the console names `secret_rejected`,
 `ip_not_allowed`, `key_version_missing`, `sdk_unavailable` and `pull_failed`,

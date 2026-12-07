@@ -58,6 +58,8 @@ export interface ArtifactDto {
   edit: ArtifactEdit
   /** The notes of an archived conversation (notes.md), shown with no remote image. */
   notes: boolean
+  /** Notes only: the agent that writes them, the integration whose archive holds the conversation, and its kind. */
+  notesSource?: { agentId: string; integrationId: string; kind: 'group' | 'direct' } | null
   revisions: ArtifactRevisionSummary[]
 }
 
@@ -68,7 +70,7 @@ export interface ArtifactForkDto extends ArtifactDto {
 }
 
 /** One row of `GET /sessions/:sessionId/artifacts`: the artifact with its latest ready revision. */
-export interface SessionArtifactDto extends Omit<ArtifactDto, 'revisions' | 'notes'> {
+export interface SessionArtifactDto extends Omit<ArtifactDto, 'revisions' | 'notes' | 'notesSource'> {
   latest: ArtifactRevisionSummary
 }
 
@@ -177,6 +179,8 @@ export interface SharedArtifactDto {
   audience: ArtifactShareAudience
   organization: { name: string }
   sharedAt: string
+  /** The artifact is notes, shown with no remote image. */
+  notes: boolean
   revision: Pick<
     ArtifactRevisionDto,
     'number' | 'entry' | 'entryMediaType' | 'fileCount' | 'totalBytes' | 'createdAt' | 'manifest'

@@ -631,9 +631,11 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
       const session = await agentSession(orgId, agent.id, req.sessionId)
       // Notes are one Markdown file, so a steered run cannot publish a page in their place (notes.md §5).
       const [only] = req.manifest.files
-      if (session.notesSource && !(req.manifest.files.length === 1 && only && isMarkdown(only.mediaType, only.path))) {
-        throw new ArtifactRefusal('notes-format', 'BAD_PAYLOAD', 'notes are one Markdown file')
+      const notesFormat = () => {
+        if (!(req.manifest.files.length === 1 && only && isMarkdown(only.mediaType, only.path)))
+          throw new ArtifactRefusal('notes-format', 'BAD_PAYLOAD', 'notes are one Markdown file')
       }
+      if (session.notesSource) notesFormat()
       // A notes run has no person behind it and publishes as its own kind (notes.md §5).
       const resolved: ResolvedInitiator = session.notesSource
         ? { initiator: { kind: 'notes' }, initiatedBy: null }
@@ -696,8 +698,11 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
           if (artifact.producedByAgentId !== agent.id) {
             throw new ArtifactRefusal('not-producer', 'SCOPE_DENIED', 'an agent revises only the artifacts it produced')
           }
-          // Notes change only through their own conversation's notes run, which always may (notes.md §5).
-          if (artifact.notesSource && !isNotesOfRun(artifact, reachSessionOf(session))) {
+          // Notes are one Markdown file whoever revises them (notes.md §5).
+          if (artifact.notesSource) notesFormat()
+          const ownRun = artifact.notesSource !== null && isNotesOfRun(artifact, reachSessionOf(session))
+          // Another conversation's notes run never revises these notes (notes.md §5).
+          if (artifact.notesSource && session.notesSource && !ownRun) {
             throw new ArtifactRefusal(
               'not-producer',
               'SCOPE_DENIED',
@@ -706,7 +711,7 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
           }
           // A replayed key keeps what was decided when it began, a fork included; completion does not decide again.
           result = await artifacts.recorded(agent.id, req.idempotencyKey)
-          if (!result && artifact.notesSource) {
+          if (!result && ownRun) {
             result = await artifacts.appendRevision(orgId, artifact.id, revision, limits)
             if (!result) throw notFound()
           } else if (!result) {
@@ -714,6 +719,13 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
             if (authority === 'direct') {
               result = await artifacts.appendRevision(orgId, artifact.id, revision, limits)
               if (!result) throw notFound()
+            } else if (authority === 'fork' && artifact.notesSource) {
+              // Notes are never forked: one document per conversation (notes.md §5).
+              throw new ArtifactRefusal(
+                'cannot-change',
+                'SCOPE_DENIED',
+                'only someone who may change these notes may revise them, and notes are never copied; nothing was published'
+              )
             } else if (authority === 'fork') {
               // The base rule does not apply to a fork: its base is recorded as its source, never compared.
               const base = req.baseRevision ?? artifact.latestRevision
