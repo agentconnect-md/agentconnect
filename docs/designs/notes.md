@@ -220,14 +220,16 @@ form already carries the setting (§6) that says notes will be written.
 ### 7.2 The list
 
 One row is one set of notes the viewer can see: the conversation's name, whether it is a
-group or a direct chat and on which platform, the agent that wrote them, the week, and when
-the notes were last written. Two agents whose bots read one archive each keep their own notes
-of a conversation, so the agent is what tells their rows apart. It is filtered by kind and by
-week, and ordered by last written.
+group or a DM and on which platform, the agent that wrote them, and when the notes were last
+updated. Two agents whose bots read one archive each keep their own notes of a conversation,
+so the agent is what tells their rows apart. It follows the Sessions list: filtered by kind,
+ordered by last updated, with the time shown as the Artifacts list shows its own. The list API
+still accepts a week; the console does not send one.
 
 ### 7.3 The notes page
 
-Two parts side by side:
+The page follows a session's: no back link of its own, the shell's crumb reads Notes and the
+notes' title. Two parts side by side:
 
 - **The notes,** in the artifact viewer.
 - **The source conversation,** for an organization owner only: messages newest first, read

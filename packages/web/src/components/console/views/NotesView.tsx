@@ -1,29 +1,22 @@
 'use client'
 
-// The Notes list (`/notes`, notes.md §7.2): one row per set of notes the viewer can see, filtered by kind and week.
-import { useCallback, useMemo, type ReactNode } from 'react'
+// The Notes list (`/notes`, notes.md §7.2): one row per set of notes the viewer can see, filtered by kind.
+import { useCallback, type ReactNode } from 'react'
 import Link from 'next/link'
 import { useRouter, useSearchParams } from 'next/navigation'
 import useSWRInfinite from 'swr/infinite'
-import { useFormatter, useLocale, useTranslations } from 'next-intl'
+import { useFormatter, useTranslations } from 'next-intl'
 import { Button, Icon } from '@/components/ui'
 import { LoadingState, PlatformMark } from '@/components/marks'
 import { ApiError, listNotes, type NotesDto, type NotesPageDto } from '@/lib/api'
 import { ARTIFACTS_NOT_ENABLED, artifactsContentDomain } from '@/lib/artifact'
-import {
-  formatWeekRange,
-  NOTES_PAGE_SIZE,
-  notesFiltersQuery,
-  readNotesFilters,
-  recentWeeks,
-  type NotesFilters
-} from '@/lib/notes'
+import { NOTES_PAGE_SIZE, notesFiltersQuery, readNotesFilters, type NotesFilters } from '@/lib/notes'
 import { agentLabel } from '@/lib/data'
 import { useConsoleData } from '@/lib/data-context'
 import { useOrgs } from '@/lib/org-context'
 import { consoleKeys } from '@/lib/swr-keys'
 
-const GRID = 'grid-cols-[minmax(0,2.4fr)_1fr_1fr_.9fr_.9fr] gap-3'
+const GRID = 'grid-cols-[minmax(0,2.4fr)_1fr_1fr_.9fr] gap-3'
 
 export default function NotesView() {
   const params = useSearchParams()
@@ -44,7 +37,7 @@ export default function NotesView() {
     <div className="wrap max-desktop:pt-3 max-desktop:pb-24">
       <NotesFiltersBar filters={filters} onFilters={navigate} />
       {/* A new filter set starts over at one page. */}
-      <NotesList key={key} filters={filters} onClear={() => navigate({ kind: null, week: null })} />
+      <NotesList key={key} filters={filters} onClear={() => navigate({ kind: null })} />
     </div>
   )
 }
@@ -88,12 +81,6 @@ function StateCard({
 
 function NotesFiltersBar({ filters, onFilters }: { filters: NotesFilters; onFilters: (next: NotesFilters) => void }) {
   const t = useTranslations('Notes.list')
-  const locale = useLocale()
-  const weeks = useMemo(() => {
-    const recent = recentWeeks(new Date())
-    // A week picked from a link outside the recent ones still shows as chosen.
-    return filters.week && !recent.includes(filters.week) ? [filters.week, ...recent] : recent
-  }, [filters.week])
   const kinds = [
     { v: null, label: t('kind.all') },
     { v: 'group' as const, label: t('kind.group') },
@@ -115,20 +102,6 @@ function NotesFiltersBar({ filters, onFilters }: { filters: NotesFilters; onFilt
           </button>
         ))}
       </div>
-      <select
-        className="inp w-auto"
-        aria-label={t('week.label')}
-        data-filter="week"
-        value={filters.week ?? ''}
-        onChange={(e) => onFilters({ ...filters, week: e.target.value || null })}
-      >
-        <option value="">{t('week.all')}</option>
-        {weeks.map((week) => (
-          <option key={week} value={week}>
-            {formatWeekRange(week, locale)}
-          </option>
-        ))}
-      </select>
     </div>
   )
 }
@@ -139,16 +112,15 @@ function NotesList({ filters, onClear }: { filters: NotesFilters; onClear: () =>
   const t = useTranslations('Notes.list')
   const { activeOrg } = useOrgs()
   const kind = filters.kind ?? ''
-  const week = filters.week ?? ''
   const { data, error, isLoading, size, setSize, mutate } = useSWRInfinite<Page>(
     // A cursor that names its own page again ends the list rather than looping on one key.
     (_index, previous: Page | null) =>
       previous && (!previous.nextCursor || previous.nextCursor === previous.cursor)
         ? null
-        : consoleKeys.orgNotes(activeOrg?.id, kind, week, previous?.nextCursor ?? ''),
-    async ([, orgId, , k, w, cursor]: readonly [string, string, string, string, string, string]) => ({
+        : consoleKeys.orgNotes(activeOrg?.id, kind, previous?.nextCursor ?? ''),
+    async ([, orgId, , k, cursor]: readonly [string, string, string, string, string]) => ({
       ...(await listNotes(
-        { kind: (k || null) as NotesFilters['kind'], week: w || null },
+        { kind: (k || null) as NotesFilters['kind'] },
         { orgId, limit: NOTES_PAGE_SIZE, ...(cursor ? { cursor } : {}) }
       )),
       cursor
@@ -178,7 +150,7 @@ function NotesList({ filters, onClear }: { filters: NotesFilters; onClear: () =>
       </StateCard>
     )
   if (rows.length === 0)
-    return filters.kind || filters.week ? (
+    return filters.kind ? (
       <StateCard icon="funnel-x" title={t('noMatches')} state="no-matches">
         <Button variant="secondary" size="sm" onClick={onClear}>
           {t('clearFilters')}
@@ -195,8 +167,7 @@ function NotesList({ filters, onClear }: { filters: NotesFilters; onClear: () =>
           <span>{t('columns.title')}</span>
           <span>{t('columns.kind')}</span>
           <span>{t('columns.agent')}</span>
-          <span>{t('columns.week')}</span>
-          <span>{t('columns.written')}</span>
+          <span>{t('columns.updated')}</span>
         </div>
         {rows.map((row, index) => (
           <NotesRow key={row.artifactId} row={row} first={index === 0} />
@@ -223,7 +194,7 @@ function NotesList({ filters, onClear }: { filters: NotesFilters; onClear: () =>
   )
 }
 
-function useWrittenLabel(): (iso: string) => string {
+function useUpdatedLabel(): (iso: string) => string {
   const format = useFormatter()
   return (iso) => {
     const date = new Date(iso)
@@ -235,16 +206,14 @@ function useWrittenLabel(): (iso: string) => string {
 
 function NotesRow({ row, first }: { row: NotesDto; first: boolean }) {
   const t = useTranslations('Notes')
-  const locale = useLocale()
   const { orgPath } = useOrgs()
   const { integrations, agents } = useConsoleData()
-  const written = useWrittenLabel()
+  const updated = useUpdatedLabel()
   const platform = integrations.find((i) => i.id === row.integrationId)?.platform
   // Two agents reading one archive each keep their own notes of a conversation, so a row says whose it is.
   const writer = agents.find((a) => a.id === row.agentId)
   const agent = writer ? agentLabel(writer) : ''
   const kind = t(`kind.${row.kind}`)
-  const week = formatWeekRange(row.week, locale)
   return (
     <Link
       href={orgPath(`/notes/${encodeURIComponent(row.artifactId)}`)}
@@ -266,18 +235,17 @@ function NotesRow({ row, first }: { row: NotesDto; first: boolean }) {
             {row.title}
           </span>
           <span className="block truncate font-sans text-[11.5px] font-normal leading-normal text-(--text-tertiary) desktop:hidden">
-            {[kind, agent, week, written(row.writtenAt)].filter(Boolean).join(' · ')}
+            {[kind, agent, updated(row.writtenAt)].filter(Boolean).join(' · ')}
           </span>
         </span>
       </span>
       <span className="hidden truncate font-sans text-[12px] text-(--text-secondary) desktop:block">{kind}</span>
       <span className="hidden truncate font-sans text-[12px] text-(--text-secondary) desktop:block">{agent}</span>
-      <span className="hidden truncate font-sans text-[12px] text-(--text-secondary) desktop:block">{week}</span>
       <span
         title={new Date(row.writtenAt).toLocaleString()}
         className="hidden truncate font-sans text-[12px] text-(--text-secondary) desktop:block"
       >
-        {written(row.writtenAt)}
+        {updated(row.writtenAt)}
       </span>
     </Link>
   )

@@ -9157,19 +9157,14 @@
       "kind": {
         "label": "Chat",
         "all": "All",
-        "group": "Group chats",
-        "direct": "Direct chats"
-      },
-      "week": {
-        "label": "Week",
-        "all": "All weeks"
+        "group": "Groups",
+        "direct": "DMs"
       },
       "columns": {
         "title": "Conversation",
         "kind": "Chat",
-        "week": "Week",
         "agent": "Agent",
-        "written": "Written"
+        "updated": "Updated"
       },
       "empty": "Notes on archived conversations appear here",
       "noMatches": "No notes match these filters",
@@ -9181,11 +9176,10 @@
       "notEnabled": "Notes are not available on this deployment"
     },
     "kind": {
-      "group": "Group chat",
-      "direct": "Direct chat"
+      "group": "Group",
+      "direct": "DM"
     },
     "page": {
-      "back": "Notes",
       "view": {
         "label": "Show",
         "notes": "Notes",
