@@ -534,6 +534,14 @@ viewers whose Computer's policy allows peer-to-peer media.
 | -------------------------- | ------- | -------------------------------------------------------- |
 | `computerViewer.stun.urls` | `[]`    | Up to two `stun:` URLs, used in place of the relays' own |
 
+The mobile app watches a Computer with screenshots, and with video once its video release
+ships. `computerViewer.appVideo: false` keeps every app on screenshots, the switch back if
+video misbehaves; the app reads it from the Control Plane's `GET /runtime-config`.
+
+| Value                     | Default | Meaning                                     |
+| ------------------------- | ------- | ------------------------------------------- |
+| `computerViewer.appVideo` | `true`  | `false` keeps the mobile app on screenshots |
+
 A Computer's policy can set `screenshotRetentionDays`; 0 means its screenshots are never
 written. The Control Plane deletes expired screenshots itself, so the bucket needs no
 extra lifecycle rule. Its credentials need `s3:PutObject`, `s3:GetObject` and

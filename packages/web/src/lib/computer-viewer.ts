@@ -1,11 +1,11 @@
 // The console's Computer viewer (computer-use.md §7, §10): signaling via the relay; media direct or hole-punched, then TURN, then screenshots.
 import {
-  COMPUTER_BROWSER_FRAME_CHUNK_BYTES,
-  COMPUTER_BROWSER_FRAME_HEADER_BYTES,
+  BrowserFrameAssembler,
   computerViewerBase,
   COMPUTER_VIEWER_RENEW_RETRY_MS,
   viewerRenewalDelayMs,
   viewerRenewalFailure,
+  viewerLadder,
   type BrowserBarAction,
   type BrowserViewerStatus,
   type ComputerViewerOfferRequest
@@ -378,23 +378,14 @@ export class ComputerViewerSession {
 
   private async connectMedia(): Promise<void> {
     const notes: string[] = []
-    const unavailable =
-      this.deps.browser && this.state.status?.webrtc.unavailable !== 'disabled'
-        ? null
-        : this.state.status?.webrtc.unavailable
+    const { unavailable, transports, turnMissing } = viewerLadder({
+      grant: this.grant!,
+      webrtc: this.state.status?.webrtc,
+      browser: this.deps.browser !== undefined
+    })
     if (unavailable) notes.push(`WebRTC: ${unavailable}`)
     else {
-      // With relay STUN, one full-ICE attempt covers both: ICE checks host pairs first, then punched ones.
-      const punch = (this.grant!.stunUrls?.length ?? 0) > 0 && this.state.status?.webrtc.stun === true
-      const turn = this.grant!.iceServers.length > 0 && this.state.status?.webrtc.turn === true
-      // A desktop without reachable UDP (a managed computer's pod) skips the direct attempt when TURN can carry it.
-      const first: Transport | null = punch ? 'stun' : this.grant!.directMedia === false && turn ? null : 'direct'
-      const ladder: Transport[] = first ? [first, 'turn'] : ['turn']
-      for (const transport of ladder) {
-        if (transport === 'turn' && !turn) {
-          notes.push('TURN: not configured')
-          break
-        }
+      for (const transport of transports) {
         try {
           await this.connectPeer(transport, TIMEOUTS[transport])
           // Stopped mid-ladder: stop() ran before this peer existed, so close it here.
@@ -410,6 +401,7 @@ export class ComputerViewerSession {
         }
         if (this.stopped) return
       }
+      if (turnMissing) notes.push('TURN: not configured')
     }
     this.update({ phase: 'live', path: 'screenshots', notes })
     void this.pollFrames()
@@ -529,7 +521,7 @@ export class ComputerViewerSession {
     if (this.stopped) return channel.close()
     this.channel = channel
     channel.binaryType = 'arraybuffer'
-    let frame: { id: number; count: number; chunks: ArrayBuffer[] } | undefined
+    const frames = new BrowserFrameAssembler()
     let pingAt = 0
     const ping = setInterval(() => {
       if (channel.readyState === 'open') {
@@ -542,25 +534,8 @@ export class ComputerViewerSession {
       if (this.channel !== channel || this.stopped) return
       if (event.data instanceof ArrayBuffer) {
         if (!this.deps.browser) return
-        const packet = event.data
-        if (
-          packet.byteLength <= COMPUTER_BROWSER_FRAME_HEADER_BYTES ||
-          packet.byteLength > COMPUTER_BROWSER_FRAME_CHUNK_BYTES
-        )
-          return
-        const header = new DataView(packet)
-        if (header.getUint32(0) !== 0x41434246) return
-        const id = header.getUint32(4)
-        const index = header.getUint16(8)
-        const count = header.getUint16(10)
-        if (count === 0 || count > 1024) return
-        if (index === 0) frame = { id, count, chunks: [] }
-        if (!frame || frame.id !== id || frame.count !== count || index !== frame.chunks.length) return
-        frame.chunks.push(packet.slice(COMPUTER_BROWSER_FRAME_HEADER_BYTES))
-        if (frame.chunks.length === count) {
-          this.showFrame(new Blob(frame.chunks, { type: 'image/jpeg' }))
-          frame = undefined
-        }
+        const chunks = frames.push(new Uint8Array(event.data))
+        if (chunks) this.showFrame(new Blob(chunks as BlobPart[], { type: 'image/jpeg' }))
         return
       }
       if (event.data === 'pong') {

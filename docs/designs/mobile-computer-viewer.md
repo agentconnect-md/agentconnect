@@ -547,8 +547,9 @@ Rollout order: the CP change reaches the test environment first (web and older a
 verified on test (one each of a self-hosted Linux desktop, per-agent desktops, and a managed computer) → release.
 Phase 2 ships in its own release and can fall back to screenshots through a remote switch: a
 `computerViewer: { appVideo: boolean }` field in the Control Plane's public `GET /runtime-config` snapshot (the
-precedent is `artifacts.enabled`, which the app already reads), on by default and turned off by a deployment setting;
-when it is off or absent the app stays on screenshots.
+precedent is `artifacts.enabled`, which the app already reads), on by default and turned off by a deployment setting
+(`COMPUTER_VIEWER_APP_VIDEO=false`, chart `computerViewer.appVideo: false`); when it is off or absent the app stays on
+screenshots.
 
 ### 7.2 Later (owner decided not in phase 1)
 

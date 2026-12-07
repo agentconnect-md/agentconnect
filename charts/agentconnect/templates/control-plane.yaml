@@ -405,6 +405,11 @@ spec:
             - name: COMPUTER_STUN_URLS
               value: {{ join "," . | quote }}
             {{- end }}
+            {{- if eq (toString .Values.computerViewer.appVideo) "false" }}
+            # The mobile app's Computer viewer stays on screenshots.
+            - name: COMPUTER_VIEWER_APP_VIDEO
+              value: 'false'
+            {{- end }}
           # /readyz: DB ping, 503 from SIGTERM. A 2s period lists a new pod seconds after it listens; 10 misses (~20s) ride out a DB blip.
           readinessProbe:
             httpGet:

@@ -62,7 +62,9 @@ export const RuntimeConfigDto = z
       .nullable()
       .optional(),
     // Artifacts (artifacts.md §12): on only with a transfer bucket and a content domain, whose wildcard serves revisions.
-    artifacts: PublicArtifacts.optional()
+    artifacts: PublicArtifacts.optional(),
+    // The mobile app's Computer viewer (mobile-computer-viewer.md §7.1): false keeps the app on screenshots.
+    computerViewer: z.object({ appVideo: z.boolean() }).strict().optional()
   })
   .strict()
 
@@ -78,6 +80,8 @@ export interface RuntimeConfigRouteDeps {
   fileTransfer?: () => { maxBytes: number; partBytes?: number }
   /** Set only when artifacts are offered: the content domain revisions render under. */
   artifactsContentDomain?: string
+  /** Whether the mobile app may play a Computer's video; false is the deployment's switch back to screenshots. */
+  computerViewerAppVideo?: boolean
 }
 
 /** Public, secret-free auth config consumed by the prebuilt Web image at startup. */
@@ -91,7 +95,7 @@ export function runtimeConfigRoutes(deps: RuntimeConfigRouteDeps) {
           tags: [Tag.Deployment],
           summary: 'Get public runtime configuration',
           description:
-            'Returns the secret-free browser configuration loaded for this process: authentication, the GitLab instance the deployment talks to, whether console file transfer is available with its per-file cap and, when uploads may go in parts, the largest part, and whether artifacts are enabled with the content domain their revisions render under and, while they are, the console page and bridge contract version the artifact viewer of the mobile app loads. A deployment change takes effect after restart.',
+            'Returns the secret-free browser configuration loaded for this process: authentication, the GitLab instance the deployment talks to, whether console file transfer is available with its per-file cap and, when uploads may go in parts, the largest part, whether artifacts are enabled with the content domain their revisions render under and, while they are, the console page and bridge contract version the artifact viewer of the mobile app loads, and whether the mobile app may play a Computer’s video (`computerViewer.appVideo`; when false it stays on screenshots). A deployment change takes effect after restart.',
           operationId: 'getRuntimeConfig',
           response: { 200: RuntimeConfigDto }
         }
@@ -106,7 +110,8 @@ export function runtimeConfigRoutes(deps: RuntimeConfigRouteDeps) {
         artifacts:
           deps.artifactsContentDomain === undefined
             ? { enabled: false, contentDomain: null }
-            : { enabled: true, contentDomain: deps.artifactsContentDomain, mobileHost: { ...MOBILE_ARTIFACT_HOST } }
+            : { enabled: true, contentDomain: deps.artifactsContentDomain, mobileHost: { ...MOBILE_ARTIFACT_HOST } },
+        computerViewer: { appVideo: deps.computerViewerAppVideo ?? true }
       })
     )
   }

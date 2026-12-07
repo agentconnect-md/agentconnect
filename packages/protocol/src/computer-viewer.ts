@@ -163,3 +163,61 @@ export function viewerRenewalDelayMs(expiresInMs: number): number {
 export function viewerRenewalFailure(status: number | undefined): 'terminate' | 'retry' {
   return status === 403 || status === 404 || status === 409 ? 'terminate' : 'retry'
 }
+
+/** What decides a viewer's WebRTC ladder: the grant's media and the desktop's `status.webrtc`. */
+export interface ViewerLadderInput {
+  grant: { stunUrls?: readonly string[]; iceServers: readonly unknown[]; directMedia?: boolean }
+  webrtc: { unavailable?: string | null; stun?: boolean; turn?: boolean } | null | undefined
+  /** The Browser view, which a desktop's own capture being unavailable does not stop (only `disabled` does). */
+  browser?: boolean
+}
+
+/** The transports to try in order, or why there is no WebRTC; `turnMissing` notes a ladder cut short for want of TURN. */
+export interface ViewerLadder {
+  unavailable: string | null
+  transports: ComputerViewerTransport[]
+  turnMissing: boolean
+}
+
+/** The media ladder (mobile-computer-viewer.md §4.2): hole punching or direct first, then TURN, then the caller's screenshots. */
+export function viewerLadder({ grant, webrtc, browser = false }: ViewerLadderInput): ViewerLadder {
+  const unavailable = browser && webrtc?.unavailable !== 'disabled' ? null : (webrtc?.unavailable ?? null)
+  if (unavailable) return { unavailable, transports: [], turnMissing: false }
+  // With relay STUN, one full-ICE attempt covers both: ICE checks host pairs first, then punched ones.
+  const punch = (grant.stunUrls?.length ?? 0) > 0 && webrtc?.stun === true
+  const turn = grant.iceServers.length > 0 && webrtc?.turn === true
+  // A desktop without reachable UDP (a managed computer's pod) skips the direct attempt when TURN can carry it.
+  const first: ComputerViewerTransport | null = punch ? 'stun' : grant.directMedia === false && turn ? null : 'direct'
+  const transports: ComputerViewerTransport[] = [...(first ? [first] : []), ...(turn ? (['turn'] as const) : [])]
+  return { unavailable: null, transports, turnMissing: !turn }
+}
+
+const BROWSER_FRAME_MAGIC = 0x41434246
+const BROWSER_FRAME_MAX_CHUNKS = 1024
+
+/** Reassembles Browser view frames from DataChannel packets: an `ACBF` header (frame id, chunk index, chunk count) and a JPEG slice. */
+export class BrowserFrameAssembler {
+  private frame: { id: number; count: number; chunks: Uint8Array[] } | undefined
+
+  /** One binary packet; the frame's chunks once its last one arrives, else null. Out-of-order or malformed packets are dropped. */
+  push(packet: Uint8Array): Uint8Array[] | null {
+    if (
+      packet.byteLength <= COMPUTER_BROWSER_FRAME_HEADER_BYTES ||
+      packet.byteLength > COMPUTER_BROWSER_FRAME_CHUNK_BYTES
+    )
+      return null
+    const header = new DataView(packet.buffer, packet.byteOffset, packet.byteLength)
+    if (header.getUint32(0) !== BROWSER_FRAME_MAGIC) return null
+    const id = header.getUint32(4)
+    const index = header.getUint16(8)
+    const count = header.getUint16(10)
+    if (count === 0 || count > BROWSER_FRAME_MAX_CHUNKS) return null
+    if (index === 0) this.frame = { id, count, chunks: [] }
+    const frame = this.frame
+    if (!frame || frame.id !== id || frame.count !== count || index !== frame.chunks.length) return null
+    frame.chunks.push(packet.slice(COMPUTER_BROWSER_FRAME_HEADER_BYTES))
+    if (frame.chunks.length < count) return null
+    this.frame = undefined
+    return frame.chunks
+  }
+}

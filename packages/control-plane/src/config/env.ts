@@ -117,6 +117,11 @@ const CoreConfigShape = {
   COMPUTER_TURN_TTL_SEC: z.coerce.number().int().min(300).max(86_400).default(21_600),
   // STUN for viewer hole punching in place of the relays' own (computer-use.md §7.2): comma-separated stun: URLs, at most 2.
   COMPUTER_STUN_URLS: z.string().optional(),
+  // 'false' keeps the mobile app's Computer viewer on screenshots (mobile-computer-viewer.md §7.1), the switch back from video.
+  COMPUTER_VIEWER_APP_VIDEO: z
+    .enum(['true', 'false'])
+    .default('true')
+    .transform((v) => v === 'true'),
   // Managed computers in the Kubernetes pool (computer-use.md §15.1); 'true' needs pool members that serve desktop claims.
   COMPUTER_POOL_ENABLED: z
     .enum(['true', 'false'])
