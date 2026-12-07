@@ -40,7 +40,7 @@ export type NoticeKind = 'reply' | 'confirm' | 'approval'
 export const NOTICE_RANK: Record<NoticeKind, number> = { reply: 1, confirm: 2, approval: 3 }
 
 /** Kinds that wait on the member's answer: time-sensitive on iOS, the approvals channel on Android (§5.1). */
-export const isUrgent = (kind: NoticeKind): boolean => kind !== 'reply'
+export const isUrgent = (kind: NoticeKind): boolean => kind === 'approval' || kind === 'confirm'
 
 /** Whether a device's preferences admit a kind; `routed` is false for an approval reached only through `allApprovals`. */
 export function deviceAllows(events: PushEvents, kind: NoticeKind, routed: boolean): boolean {

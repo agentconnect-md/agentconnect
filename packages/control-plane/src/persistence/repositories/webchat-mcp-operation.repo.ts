@@ -22,7 +22,9 @@ const toRecord = (row: WebchatMcpOperation): WebchatMcpOperationRecord => ({
 export class PgWebchatMcpOperationRepo implements WebchatMcpOperationRepo {
   constructor(
     private readonly db: PrismaLike,
-    private readonly pushTriggers: PushTriggerPolicy = PUSH_TRIGGERS_OFF
+    private readonly pushTriggers: PushTriggerPolicy = PUSH_TRIGGERS_OFF,
+    /** Told when a post-commit push trigger could not be written; the write itself stands. */
+    private readonly onPushTriggerError: (err: unknown) => void = () => {}
   ) {}
 
   /** A settled confirmation clears its push at once, in the settling transaction when push is on (mobile-push.md §3.2). */
@@ -40,7 +42,9 @@ export class PgWebchatMcpOperationRepo implements WebchatMcpOperationRepo {
 
   /** After a serializable write commits: a trigger row other writers update would abort it with 40001; push is best effort. */
   private async afterCommit(conversationId: string, delayMs?: number): Promise<void> {
-    await enqueueConfirmPushTriggers(this.db, this.pushTriggers, [conversationId], delayMs).catch(() => {})
+    await enqueueConfirmPushTriggers(this.db, this.pushTriggers, [conversationId], delayMs).catch(
+      this.onPushTriggerError
+    )
   }
 
   async createOrReplay(input: CreateWebchatMcpOperationInput): Promise<CreateWebchatMcpOperationResult> {
