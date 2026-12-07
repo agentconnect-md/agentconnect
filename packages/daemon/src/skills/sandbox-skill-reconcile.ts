@@ -143,6 +143,9 @@ export async function reconcileSandboxSkillSources(
   return await reconcileOnce(deps, input, configured, undefined, undefined, journaled)
 }
 
+// A reconcile faster than this is not worth a line.
+const SLOW_RECONCILE_LOG_FLOOR_MS = 500
+
 interface PodPlan {
   plans: Map<number, GitSkillPlan>
   /** Resolved commits the plans install, by definition digest. */
@@ -165,6 +168,7 @@ async function reconcileOnce(
 ): Promise<SandboxSkillReconcileResult> {
   const { client } = input.target
   const scratch = await mkdtemp(join(tmpdir(), 'agentconnect-cluster-skills-'))
+  const started = performance.now()
   try {
     const pod = inPod ? await planInPod(deps, input, configured, inPod) : undefined
     const daemonRouted = configured.filter(
@@ -301,6 +305,7 @@ async function reconcileOnce(
     )
     const writeBacks = pod?.writeBacks
     const stager = client.writeBack
+    const planned = performance.now()
     const reconciled = await new ClusterSkillCoordinator(deps.store).reconcile({
       ...input.target,
       sources,
@@ -312,6 +317,13 @@ async function reconcileOnce(
       ...(onJournaled ? { onJournaled } : {}),
       ...(journalAs ? { journalAs } : {})
     })
+    // `plan` is this daemon resolving and routing the Sources; `apply` is the pod installing them and the ledger commit.
+    const done = performance.now()
+    if (done - started >= SLOW_RECONCILE_LOG_FLOOR_MS) {
+      deps.log.info(
+        `skills: agent "${input.agentId}" reconciled in ${Math.round(done - started)}ms — plan ${Math.round(planned - started)}ms, apply ${Math.round(done - planned)}ms`
+      )
+    }
     logSkipped(deps, input, configured, sources, reconciled.skipped ?? [])
     failures.push(...skippedGitFailures(configured, sources, reconciled.skipped ?? []))
     if (configured.length > 0) deps.reportSourceFailures?.(uniqueSkillSourceFailures(failures))

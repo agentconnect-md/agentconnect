@@ -127,6 +127,7 @@ export function createExecHandler(
     workspaceRoot: deps.workspaceRoot,
     stateRoot: join(deps.workspaceRoot, '.agentconnect', 'cluster-skill-state'),
     git,
+    ...(deps.log ? { log: deps.log } : {}),
     ...(deps.skillWriteBack ? { writeBack: deps.skillWriteBack } : {})
   })
   const workspaceSkills = new Map<string, ClusterSkillHandler>()
@@ -153,6 +154,7 @@ export function createExecHandler(
           workspaceRoot: cwd,
           stateRoot: join(cwd, '.agentconnect', 'cluster-skill-state'),
           git,
+          ...(deps.log ? { log: deps.log } : {}),
           ...(deps.skillWriteBack ? { writeBack: deps.skillWriteBack } : {})
         })
         workspaceSkills.set(cwd, handler)
