@@ -209,6 +209,7 @@ export function buildHttpServer(deps: HttpDeps, opts: FastifyServerOptions = {})
       return user
     },
     verifyApiKey: (token) => deps.apiKeys.authenticateUser(token),
+    appDeviceOf: async (apiKeyId) => (await deps.oauth.currentDevice(apiKeyId))?.device.id ?? null,
     internalInvocationAuth: deps.internalInvocationAuth,
     // Identity warm-at-touch (session-access-cold-visit.md §3): every authenticated
     // request pre-warms the caller's Logto projection so a cold `/sessions` finds it

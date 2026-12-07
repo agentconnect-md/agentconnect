@@ -1875,7 +1875,10 @@ Control Plane, which only issues credentials:
   watches but cannot take over. It lives 120 s (never past its key), so the browser asks again at half-life and hands
   the new token to the desktop over the DataChannel (`{ type: 'auth', token }`); the desktop re-checks every session's
   token every 2 s and closes the stream once it lapses, so a removed member or a lost CP ends a viewing within one
-  lifetime. 409 for a revoked or offline Computer, 503 without a relay.
+  lifetime. 409 for a revoked or offline Computer, 503 without a relay. A device grant (an OAuth client a member
+  approved as a device, normally the mobile app) is the one non-interactive credential the route admits, only with
+  `mode=view`, which always mints `view` and leaves an entry in the Computer's audit
+  (`interactiveOnly: { appDevice: 'view' }`, mobile-computer-viewer.md §2.2).
 - **Signaling.** The grant names the relays: `PUBLIC_RELAY_URL` first, then each relay in the roster, all of which
   the desktop dialed. The browser calls `<relay>/cr/computers/<id>/view/api/{status,frame,rtc/offer,rtc/answer,control,input}`
   with the token as a bearer; the relay answers CORS preflights, forwards only the bearer and content type as one

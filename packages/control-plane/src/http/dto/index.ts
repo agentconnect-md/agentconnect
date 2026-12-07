@@ -5533,7 +5533,11 @@ export const ComputerViewerQuery = z.object({
   desktop: z
     .string()
     .regex(/^[A-Za-z0-9_-]{1,32}$/)
+    .optional(),
+  mode: z
+    .literal('view')
     .optional()
+    .describe('Ask for a watch-only token even when the caller could take control; the mobile app always sends it.')
 })
 
 export const ComputerAuditQuery = z.object({

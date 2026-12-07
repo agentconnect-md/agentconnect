@@ -83,7 +83,11 @@ whatever authorized its trigger, and is meant to run in `microsandbox` or a pool
    One deliberate exception: `DELETE /api/v1/me/devices/current` lets the app's own device-grant
    access token revoke every grant of that device (`mobile-devices-qr-login.md` §5.4); it only ever
    reduces access, and no other credential (personal key, service account, delegated call, another
-   client's token) reaches it. `POST /oauth/revoke` (RFC 7009) revokes a grant only for its own
+   client's token) reaches it. A second, granting exception:
+   `POST /api/v1/orgs/:orgId/computers/:id/viewer?mode=view` admits a device-grant token (any OAuth client a member approved as a device, grants approved before the
+   change included) and mints only a 120 s watch-only viewer token, still bound by the Computer's
+   allowed members and recorded in the Computer's audit (`mobile-computer-viewer.md` §2.2); every
+   other credential stays refused. `POST /oauth/revoke` (RFC 7009) revokes a grant only for its own
    `client_id` and answers 200 whatever matched. QR sign-in adds two unauthenticated entries:
    `POST /oauth/device-link` (claim a 128-bit, two-minute, single-use code shown in a console
    dialog; rate-limited per address) and the `urn:agentconnect:params:oauth:grant-type:device-link`

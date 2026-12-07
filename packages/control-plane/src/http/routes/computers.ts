@@ -4,6 +4,7 @@ import { z } from 'zod'
 import type { ZodTypeProvider } from '../plugins/zod.js'
 import type { HttpDeps } from '../deps.js'
 import type { ComputerAuditRecord, ComputerRecord } from '../../persistence/ports.js'
+import { randomUUID } from 'node:crypto'
 import { ComputerId } from '../../domain/ids.js'
 import { poolActions } from '../../domain/computerPool.js'
 import type { LeaseOccupancy } from '../../domain/computerLease.js'
@@ -57,6 +58,8 @@ import { refuseUnfundedCloud, standingRefusalBody } from '../org-standing.js'
 /** The registration exchange's path under the versioned API; the public form is `/v1` + this. */
 export const COMPUTER_REGISTER_PATH = '/computers/register'
 
+/** How often one device's watching of one desktop is written to the Computer's audit. */
+const DEVICE_WATCH_AUDIT_EVERY_MS = 10 * 60_000
 const notFound = { error: 'Not Found', statusCode: 404, message: 'computer not found' }
 const revokedConflict = { error: 'Conflict', statusCode: 409, message: 'computer is revoked' }
 /** An organization's managed computer quota refused the request (computer-use.md §15.5). */
@@ -204,6 +207,8 @@ const unknownAgents = (ids: string[]) => ({
 export function computerRoutes(deps: HttpDeps) {
   return async function computerRoutesPlugin(app: FastifyInstance): Promise<void> {
     const r = app.withTypeProvider<ZodTypeProvider>()
+    // When each app device last left a watching entry in a Computer's audit, so renewals do not flood it.
+    const deviceWatchAudited = new Map<string, number>()
     // Without a bucket nothing is stored, whatever the policy says.
     const retentionDays = (policy: ComputerRecord['policy']): number =>
       deps.computerScreenshots?.retentionDays(policy) ?? 0
@@ -598,16 +603,16 @@ export function computerRoutes(deps: HttpDeps) {
       }
     )
 
-    // Watching someone's desktop is the policy's allowed members' right; minting the credential takes an interactive sign-in.
+    // Watching is the policy's allowed members' right; minting takes an interactive sign-in, or the app's device grant for `view`.
     r.post(
       '/computers/:id/viewer',
       {
-        config: { interactiveOnly: true },
+        config: { interactiveOnly: { appDevice: 'view' } },
         schema: {
           tags: [Tag.Computers],
           summary: 'Open a computer viewer',
           description:
-            'Mints a short-lived viewer token for the console’s embedded viewer, the relays to reach the desktop through, the relays’ STUN addresses when the Computer’s policy allows peer-to-peer media, and TURN credentials when the deployment configures TURN. Signaling and screenshots go browser → relay → desktop and media goes directly, hole-punched peer to peer, or through TURN; nothing passes through the Control Plane. Only the policy’s allowed members (always including the owner) may watch; an organization viewer gets `view` mode, anyone else `control`, which may take over input. With `desktop`, the token watches that agent desktop of a Computer with per-agent desktops (computer-use.md §3.9) instead of the main one. Call again before `expiresAt` to renew. 409 when the Computer is revoked or offline; 429 at a viewer quota (concurrent viewers, or this month’s relayed media); 402 (`ORG_SUSPENDED`) for a pool computer when the organization may not run Cloud compute; 503 when no relay is configured, or a pool computer’s organization standing cannot be confirmed (`ORG_STANDING_UNAVAILABLE`).',
+            'Mints a short-lived viewer token for the console’s embedded viewer, the relays to reach the desktop through, the relays’ STUN addresses when the Computer’s policy allows peer-to-peer media, and TURN credentials when the deployment configures TURN. Signaling and screenshots go browser → relay → desktop and media goes directly, hole-punched peer to peer, or through TURN; nothing passes through the Control Plane. Only the policy’s allowed members (always including the owner) may watch; an organization viewer gets `view` mode, anyone else `control`, which may take over input; `mode=view` asks for `view`, and is how the mobile app’s device sign-in, the one non-interactive credential admitted here, must call it. With `desktop`, the token watches that agent desktop of a Computer with per-agent desktops (computer-use.md §3.9) instead of the main one. Call again before `expiresAt` to renew. 409 when the Computer is revoked or offline; 429 at a viewer quota (concurrent viewers, or this month’s relayed media); 402 (`ORG_SUSPENDED`) for a pool computer when the organization may not run Cloud compute; 503 when no relay is configured, or a pool computer’s organization standing cannot be confirmed (`ORG_STANDING_UNAVAILABLE`).',
           operationId: 'createComputerViewer',
           params: IdParam,
           querystring: ComputerViewerQuery,
@@ -623,6 +628,11 @@ export function computerRoutes(deps: HttpDeps) {
         }
       },
       async (req, reply) => {
+        if (req.appDeviceId !== undefined && req.query.mode !== 'view') {
+          return reply
+            .code(403)
+            .send({ error: 'Forbidden', statusCode: 403, message: 'a device may only watch: ask for mode=view' })
+        }
         const c = await getOrgComputer(req, req.params.id)
         if (!c) return reply.code(404).send(notFound)
         const ctx = ctxOf(req)
@@ -635,7 +645,8 @@ export function computerRoutes(deps: HttpDeps) {
         // A pool desktop and the relayed media to it are Cloud compute; a self-hosted Computer is not gated.
         if (c.kind === 'managed' && c.poolPhase && (await refuseUnfundedCloud(deps.orgStanding, orgOf(req), reply)))
           return
-        const mode = can(ctx, { action: AuthorizationAction.OrganizationWrite }) ? 'control' : 'view'
+        const mode =
+          req.query.mode !== 'view' && can(ctx, { action: AuthorizationAction.OrganizationWrite }) ? 'control' : 'view'
         const desktop = req.query.desktop
         const grant = await deps.computerViewer.grantViewer(orgOf(req), c.id, {
           userId: ctx.userId,
@@ -651,10 +662,41 @@ export function computerRoutes(deps: HttpDeps) {
             message: grant.message
           })
         }
+        if (req.appDeviceId !== undefined) await auditDeviceWatch(req, c.id, req.appDeviceId, ctx.userId, desktop)
         const { granted: _granted, ...dto } = grant
         return dto
       }
     )
+
+    // A device-minted grant leaves one entry in the Computer's audit per device per 10 minutes (mobile-computer-viewer.md §2.2).
+    const auditDeviceWatch = async (
+      req: FastifyRequest,
+      computerId: string,
+      deviceId: string,
+      userId: string,
+      desktop: string | undefined
+    ): Promise<void> => {
+      const key = `${computerId}:${desktop ?? 'main'}:${deviceId}`
+      const now = deps.clock.now()
+      if (now - (deviceWatchAudited.get(key) ?? -Infinity) < DEVICE_WATCH_AUDIT_EVERY_MS) return
+      deviceWatchAudited.set(key, now)
+      for (const [k, at] of deviceWatchAudited)
+        if (now - at >= DEVICE_WATCH_AUDIT_EVERY_MS) deviceWatchAudited.delete(k)
+      await deps.computerAudit
+        .record(orgOf(req), computerId, [
+          {
+            id: randomUUID(),
+            at: new Date(now).toISOString(),
+            tool: 'viewer.watch',
+            client: `app-device:${deviceId}`,
+            outcome: 'ok',
+            args: { userId },
+            ms: 0,
+            ...(desktop && desktop !== 'main' ? { desktop } : {})
+          }
+        ])
+        .catch((err: unknown) => req.log.warn({ err }, 'computer viewer: device watch audit failed'))
+    }
 
     // Resume loosens the human emergency brake, so API keys and agents' delegated calls cannot reach it.
     r.post(

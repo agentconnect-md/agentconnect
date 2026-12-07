@@ -1,5 +1,5 @@
 // Computers (computer-use.md §2.2, §3.6, §4.1): registration exchange, revocation, visibility and the `computer` principal.
-import { randomUUID } from 'node:crypto'
+import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { describe, it, expect, afterEach, vi } from 'vitest'
 import { prisma } from '../setup.db.js'
 import { buildHttpApp, type HttpApp, TEST_API_KEY_PEPPER } from '../fakes/build-http.js'
@@ -582,6 +582,123 @@ describe('console viewer', () => {
     expect((await app.app.inject({ method: 'POST', url: `${ORG}/computers/${computerId}/viewer` })).statusCode).toBe(
       503
     )
+  })
+})
+
+describe('app device viewer (mobile-computer-viewer.md §2.2)', () => {
+  const REDIRECT = 'https://console.example.test/mobile/oauth/callback'
+
+  /** The app's sign-in through inject: register, authorize, consent as the signed-in owner, exchange with device fields. */
+  async function appToken(app: HttpApp, opts: { scope: string; device: boolean }): Promise<string> {
+    const registered = await app.app.inject({
+      method: 'POST',
+      url: '/oauth/register',
+      payload: { client_name: 'AgentConnect app', redirect_uris: [REDIRECT], token_endpoint_auth_method: 'none' }
+    })
+    const clientId = (registered.json() as { client_id: string }).client_id
+    const verifier = randomBytes(32).toString('base64url')
+    const challenge = createHash('sha256').update(verifier).digest('base64url')
+    const consent = await app.app.inject({
+      method: 'POST',
+      url: '/api/v1/oauth/consent',
+      payload: {
+        clientId,
+        redirectUri: REDIRECT,
+        codeChallenge: challenge,
+        codeChallengeMethod: 'S256',
+        scope: opts.scope,
+        orgId: DEFAULT_ORG_ID,
+        decision: 'allow',
+        ...(opts.device ? { device: true } : {})
+      }
+    })
+    expect(consent.statusCode).toBe(200)
+    const code = new URL((consent.json() as { redirectUrl: string }).redirectUrl).searchParams.get('code')!
+    const form: Record<string, string> = {
+      grant_type: 'authorization_code',
+      code,
+      redirect_uri: REDIRECT,
+      client_id: clientId,
+      code_verifier: verifier,
+      ...(opts.device
+        ? {
+            installation_id: randomUUID(),
+            device_name: 'Pixel 8',
+            device_platform: 'android',
+            device_model: 'Pixel 8',
+            os_version: '15',
+            app_id: 'com.example.app',
+            app_version: '0.6.0'
+          }
+        : {})
+    }
+    const token = await app.app.inject({
+      method: 'POST',
+      url: '/oauth/token',
+      headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      payload: new URLSearchParams(form).toString()
+    })
+    expect(token.statusCode).toBe(200)
+    return (token.json() as { access_token: string }).access_token
+  }
+
+  it('mints view for a device grant asking for it, even a read-only one or an editor’s, and refuses other credentials', async () => {
+    const app = appAs(DEFAULT_OWNER_ID, true)
+    const { computerId } = await register(app)
+    await prisma.computer.update({ where: { id: computerId }, data: { status: 'online', lastSeenAt: new Date() } })
+    const url = `${ORG}/computers/${computerId}/viewer`
+    const watch = (token: string, query = '?mode=view') =>
+      app.app.inject({ method: 'POST', url: `${url}${query}`, headers: { authorization: `Bearer ${token}` } })
+
+    // The owner could take control in the console, but the phone gets `view`, read-only scope or not.
+    for (const scope of ['mcp:read mcp:write', 'mcp:read']) {
+      const phone = await appToken(app, { scope, device: true })
+      const res = await watch(phone)
+      expect(res.statusCode, scope).toBe(200)
+      const body = res.json() as { token: string; mode: string; relays: string[] }
+      expect(body).toMatchObject({ mode: 'view', relays: ['https://relay.example.com'] })
+      expect(readComputerChannelToken(body.token)).toMatchObject({ aud: 'view', cmp: computerId, mode: 'view' })
+      // The route owns the mode: a device that does not ask for `view` is refused.
+      const unasked = await watch(phone, '')
+      expect(unasked.statusCode, scope).toBe(403)
+      expect(unasked.json().message).toBe('a device may only watch: ask for mode=view')
+      expect((await watch(phone, '?mode=view&desktop=main')).statusCode, scope).toBe(200)
+    }
+
+    // Each device leaves one audit entry per desktop however often it renews; a person's own grants leave none.
+    const audit = await prisma.computerAudit.findMany({ where: { computerId }, orderBy: { at: 'asc' } })
+    expect(audit).toHaveLength(2)
+    expect(audit.map((e) => e.tool)).toEqual(['viewer.watch', 'viewer.watch'])
+    expect(new Set(audit.map((e) => e.client)).size).toBe(2)
+    expect(audit[0]).toMatchObject({
+      client: expect.stringMatching(/^app-device:/),
+      args: { userId: DEFAULT_OWNER_ID }
+    })
+
+    // An OAuth token of no device, such as an MCP connector, stays refused.
+    const connector = await appToken(app, { scope: 'mcp:read mcp:write', device: false })
+    expect((await watch(connector)).json()).toMatchObject({ statusCode: 403, message: 'interactive sign-in required' })
+
+    // A signed-in person asking for `view` gets it; without asking, the editor still gets `control`.
+    expect((await app.app.inject({ method: 'POST', url: `${url}?mode=view` })).json()).toMatchObject({ mode: 'view' })
+    expect((await app.app.inject({ method: 'POST', url })).json()).toMatchObject({ mode: 'control' })
+
+    // A device stays bound by the allowed members: once the owner is the only one allowed, a member's phone gets 403.
+    const memberId = await makeUser('cmp-phone-member', 'collaborator')
+    const member = appAs(memberId, true)
+    await app.app.inject({
+      method: 'PUT',
+      url: `${ORG}/computers/${computerId}/sharing`,
+      payload: { visibility: 'org', sharedWith: [] }
+    })
+    const memberPhone = await appToken(member, { scope: 'mcp:read', device: true })
+    const refused = await member.app.inject({
+      method: 'POST',
+      url: `${url}?mode=view`,
+      headers: { authorization: `Bearer ${memberPhone}` }
+    })
+    expect(refused.statusCode).toBe(403)
+    expect(refused.json().message).toBe('only the computer’s allowed members can watch it')
   })
 })
 

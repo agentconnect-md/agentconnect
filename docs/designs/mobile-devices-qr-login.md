@@ -250,6 +250,8 @@ The dialog goes: QR code with a countdown → "Pixel 8 wants to sign in to Acme"
 
 **One install of the app, for one member, on one server.** The first time the app signs in to a server, it generates an `installationId` UUID for that server and stores it with the tokens in the Keychain / Keystore; a reinstall is a new device. It is per server rather than per phone so that two deployments cannot correlate the same phone, the same as push does (mobile-push.md §4.2). The Mac app uses the same sign-in code and is a device too, listed in Devices with the macOS platform. Push registration's existing per-account `installationId` stays as it is; the link is made on the server (§5.3).
 
+A device grant is any OAuth client a member approved as a device (the consent page's device notice or a QR device link), not only the app. Besides the member's scopes it may mint a watch-only Computer viewer token, the one granting exception to `interactiveOnly`; grants approved before that existed have it too, and both approval screens say so (mobile-computer-viewer.md §2.2).
+
 ### 5.2 Tables
 
 ```prisma

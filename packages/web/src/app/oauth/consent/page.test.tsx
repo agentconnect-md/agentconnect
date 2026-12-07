@@ -30,7 +30,8 @@ import OAuthConsentPage from './page'
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
 
-const NOTICE = 'This app will be able to switch to your other organizations without asking again.'
+const NOTICE =
+  'This app will be able to switch to your other organizations without asking again, and to watch the Computers you are allowed to watch.'
 
 let host: HTMLDivElement | undefined
 let root: Root | undefined

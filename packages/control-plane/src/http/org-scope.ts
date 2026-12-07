@@ -93,12 +93,15 @@ export function makeOrgScope(orgs: OrgRepo, orgSso?: OrgSsoSessionRule) {
     const ownStateWrite = req.routeOptions.config.ownStateWrite === true
     // A route declaring `permission: 'read'` is a read that POSTs only to carry its input (batch artifact signing).
     const declaredRead = req.routeOptions.config.permission === 'read'
+    // An app device admitted by `interactiveOnly`'s device form mints a view token, which changes no organization resource.
+    const appDeviceView = req.appDeviceId !== undefined && typeof req.routeOptions.config.interactiveOnly === 'object'
     if (
       scopes &&
       scopes.length > 0 &&
       !isReadMethod(req.method) &&
       !ownStateWrite &&
       !declaredRead &&
+      !appDeviceView &&
       !scopes.includes('mcp:write')
     ) {
       return reply
