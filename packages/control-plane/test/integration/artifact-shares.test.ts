@@ -581,6 +581,7 @@ describe('artifact share reads', () => {
         'artifactId',
         'audience',
         'kind',
+        'notes',
         'organization',
         'revision',
         'sharedAt',

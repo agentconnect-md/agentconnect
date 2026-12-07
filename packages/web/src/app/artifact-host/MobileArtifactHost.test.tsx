@@ -8,6 +8,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import english from '../../../messages/en.json'
 import { MobileArtifactHost } from './MobileArtifactHost'
 
+vi.mock('next/dynamic', async () => {
+  const { default: MarkdownView } = await import('@/components/console/MarkdownView')
+  return { default: () => MarkdownView }
+})
+
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
 
 const ID = '0b6d1d55-5f43-4c8e-9a51-2f0a8f5b1c3d'
@@ -131,6 +136,24 @@ describe('the mobile artifact host page', () => {
     expect(channel.sent.at(-1)).toEqual({ v: 1, t: 'rendered' })
     expect(document.documentElement.getAttribute('data-theme')).toBe('dark')
     expect(document.title).toBe('Field notes')
+  })
+
+  it('gives a notes image that is not a revision file no source, and an ordinary artifact its images', async () => {
+    fetchSpy.mockImplementation(async () => new Response('# Notes\n\n![x](https://outside.example.test/a.png)'))
+    for (const notes of [true, false]) {
+      const channel = androidChannel()
+      inject(channel)
+      root = createRoot(container)
+      await mount()
+      channel.reply(openFor('h1', 'notes.md', 'text/markdown', { notes }))
+      await settle()
+      channel.reply({ v: 1, id: 's2', t: 'signed', url: SIGNED })
+      await settle()
+      expect(container.textContent).toContain('Notes')
+      expect(container.querySelector('img[src^="https://outside.example.test"]') !== null).toBe(!notes)
+      act(() => root.unmount())
+    }
+    root = createRoot(container)
   })
 
   it('reports a refused signature as a failed load', async () => {

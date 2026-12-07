@@ -189,8 +189,8 @@ Notes use the artifact store with four additions.
 - **A notes revision is one Markdown file,** whoever publishes it. The Control Plane refuses
   anything else, so a run that was steered cannot publish a page in the notes' place. The
   daemon refuses an image only in a notes run, and the Control Plane sees a revision's
-  manifest and not its bytes, so an edited revision may hold an image reference; the viewer's
-  no-remote-image rule is what keeps it from being fetched (§9).
+  manifest and not its bytes, so an edited revision may hold an image reference; every viewer
+  of notes drops it (§9).
 
 A notes run reaches only its own notes; one agent, integration and conversation have at most
 one. A run that publishes without naming the artifact while its notes exist adds a replacing
@@ -303,11 +303,12 @@ its own before it is built.
   Codex run may read beyond its workspace, since its sandbox bounds writes and network only. The worst outcome through AgentConnect is wrong notes for that conversation,
   which owners read as an agent's summary and can check against the source beside it.
 - **Notes hold no image.** The daemon refuses to publish a notes document that holds one in a
-  notes run, checking the very bytes it publishes, and the console's artifact page shows notes
-  with no remote image. A person's edit goes through an ordinary session, which the daemon
-  does not check, so for an edited revision the viewer's rule is the guard. So opening notes, there or through a share link or the mobile viewer, makes
-  no request to an address the notes name. A link in notes still opens what it names when
-  someone clicks it.
+  notes run, checking the very bytes it publishes. A person's edit goes through an ordinary
+  session, which the daemon does not check, so every viewer of notes drops an image that is not
+  one of the revision's files: the artifact page, a session's dock, a share link (whose read
+  says the artifact is notes) and the mobile viewer (which native tells the same). That holds
+  for a run's revision and a person's edit alike, so opening notes makes no request to an
+  address they name. A link in notes still opens what it names when someone clicks it.
 - **A run's session keeps archive text.** Its prompt, up to 400 messages and 200,000
   characters, is a transcript row in the daemon's store and in the runtime's session files.
   It falls under the daemon's session retention like any session: the workspace and runtime

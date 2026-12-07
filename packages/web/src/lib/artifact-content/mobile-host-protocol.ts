@@ -74,6 +74,8 @@ export interface HostOpen {
   theme: 'light' | 'dark'
   /** The site page to open first, as the page last reported it; null or absent for the entry. */
   path: string | null
+  /** The artifact is notes, shown with no remote image; native sends `getArtifact`'s `notes`. */
+  notes: boolean
 }
 
 /** Native → page, answering `sign`: a short-lived GET for that path. */
@@ -172,6 +174,7 @@ function openOf(id: string, m: Fields): HostOpen | undefined {
   if (m.formFactor !== 'phone' && m.formFactor !== 'desktop') return undefined
   if (typeof m.lang !== 'string' || !LANG_RE.test(m.lang)) return undefined
   if (m.theme !== 'light' && m.theme !== 'dark') return undefined
+  if (m.notes !== undefined && typeof m.notes !== 'boolean') return undefined
   let path: string | null = null
   if (m.path !== undefined && m.path !== null) {
     path = readViewerPath(m.path)
@@ -187,7 +190,8 @@ function openOf(id: string, m: Fields): HostOpen | undefined {
     formFactor: m.formFactor,
     lang: m.lang,
     theme: m.theme,
-    path
+    path,
+    notes: m.notes === true
   }
 }
 

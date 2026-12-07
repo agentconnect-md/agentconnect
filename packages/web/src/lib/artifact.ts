@@ -179,6 +179,8 @@ export interface SharedArtifactDto {
   audience: ArtifactShareAudience
   organization: { name: string }
   sharedAt: string
+  /** The artifact is notes, shown with no remote image. */
+  notes: boolean
   revision: Pick<
     ArtifactRevisionDto,
     'number' | 'entry' | 'entryMediaType' | 'fileCount' | 'totalBytes' | 'createdAt' | 'manifest'

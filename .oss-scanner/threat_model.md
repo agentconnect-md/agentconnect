@@ -228,13 +228,14 @@ a finding must show more than that.
     other runtime runs read-only where it offers that (and then cannot write its notes), else in its
     own mode. Text from outside the organization can therefore steer what a Codex or unknown runtime
     does, and at worst spoil that conversation's notes. Notes hold no image: the daemon refuses to
-    publish a notes document that holds one, checking the bytes it publishes, and the console's
-    artifact page shows notes with no remote image, so opening notes there, through a share link
-    or in the mobile viewer makes no request to an address the notes name. A person may edit notes
-    through an ordinary session of the producing agent when they may update the artifact (never a
-    fork, still one Markdown file); the daemon checks images only in a notes run and the Control
-    Plane sees no bytes, so for an edited revision the viewer's no-remote-image rule is the guard. A link in notes still
-    opens what it names when someone clicks it.
+    publish a notes document that holds one in a notes run, checking the bytes it publishes. A person
+    may edit notes through an ordinary session of the producing agent when they may update the
+    artifact (never a fork, still one Markdown file); the daemon does not check that session and the
+    Control Plane sees no bytes, so every viewer of notes drops an image that is not one of the
+    revision's files: the artifact page, a session's dock, a share link (`readSharedArtifact` carries
+    `notes`) and the mobile viewer (native's `open` carries `notes`). The rule holds for a run's
+    revision and a person's edit alike, so opening notes makes no request to an address they name. A
+    link in notes still opens what it names when someone clicks it.
 14. **WeCom's scan-to-create service** (`control-plane/src/platforms/wecom/{scan,routes}.ts`,
     `wecom-integration.md` §3 to §5). The CP asks WeCom for a code and later reads its result,
     which carries a new smart bot's BotID and Secret exactly once. Whoever reads it first holds the

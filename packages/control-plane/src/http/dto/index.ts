@@ -5855,6 +5855,8 @@ export const SharedArtifactDto = z.object({
   /** The source organization's display name, for the user-generated-content banner. */
   organization: z.object({ name: z.string() }),
   sharedAt: z.string(),
+  /** The artifact is notes (notes.md), shown with no remote image. */
+  notes: z.boolean(),
   revision: z.object({
     number: z.number().int(),
     entry: z.string(),

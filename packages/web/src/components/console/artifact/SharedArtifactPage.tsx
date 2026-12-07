@@ -252,6 +252,7 @@ function SharedArtifact({
           path={opened}
           onPath={syncPath}
           fileUrl={fileUrl}
+          notes={shared.notes}
         />
       </main>
     </div>

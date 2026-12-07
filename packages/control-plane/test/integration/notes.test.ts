@@ -410,7 +410,8 @@ describe('the notes’ source conversation (notes.md §7.3)', () => {
     })
     expect(shared.statusCode).toBe(200)
     expect(JSON.stringify(shared.json())).not.toContain('chat-example-group')
-    expect(Object.keys(shared.json())).not.toContain('notes')
+    // The viewer is told they are notes, so it drops remote images.
+    expect(shared.json().notes).toBe(true)
     expect(spy.calls).toEqual([])
   })
 

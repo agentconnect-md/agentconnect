@@ -112,6 +112,7 @@ function HostedArtifact({
             onPath={onPath}
             fileUrl={fileUrl}
             formFactor={open.formFactor}
+            notes={open.notes}
             // The app shows its own notice when a site falls back to its first page.
             siteNotice={false}
           />

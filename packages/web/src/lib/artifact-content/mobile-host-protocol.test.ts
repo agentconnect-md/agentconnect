@@ -54,7 +54,8 @@ describe('readNativeMessage', () => {
         formFactor: 'phone',
         lang: 'zh-Hans-CN',
         theme: 'dark',
-        path: null
+        path: null,
+        notes: false
       }
     })
   })
