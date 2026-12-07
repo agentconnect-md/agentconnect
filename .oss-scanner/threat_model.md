@@ -175,20 +175,23 @@ whatever authorized its trigger, and is meant to run in `microsandbox` or a pool
     per organization, as the DingTalk connection does for its staff IDs, and the daemon keeps a
     person's name and a direct chat's `@name` under the bot's transport scope
     (`scoped_display_names`), with its lookup keys and retry times scoped the same way. Only a
-    reader that passes that scope (a session's sender, transcript, title and initiator, and the
-    bot's channel directory) reads it; every other reader reads the shared names alone and shows
-    the account or staff ID. Neither connection writes a person's name to the shared names, so a
-    name it learns never shows one organization's member under another's name, and one bot's
-    lookup neither holds back nor releases another's. Older DingTalk names are the exception: a
-    daemon before store v91 saved a member's nickname under the bare staff ID. Steps v91 and v92
-    run once and remove those they find through a DingTalk session's starter and direct chat and
-    everyone its transcript shows writing; they delete by bare ID, so another platform's name for
-    the same ID goes too until its next lookup. One an older daemon writes while a rolling upgrade
-    is under way, or one for a person the store keeps no session or transcript of, stays shared,
-    and a reader of the same ID can still show it. The Control Plane keeps the labels a session
-    was last sent with (`channelName`, `triggeredByName`), since a snapshot without a name leaves
-    them as they were, so a label from before the upgrade stays until that person next writes to
-    the bot. A group's name stays under the group's id, which WeCom and DingTalk mint.
+    reader that passes that scope reads it, and every daemon reader passes the scope of the session
+    or bot it reads for; one that covers several bots (recall, a work board, the Activity view's
+    drafts, a list of evaluations) reads each id with its own bot's scope. Only a provider's own code
+    reading ids its connection never keeps per bot (a GitHub login, a Linear user, a Google Chat
+    space or a Discord channel) reads the shared names alone. Neither connection writes a person's
+    name to the shared names, so a name it learns never shows one organization's member under
+    another's name, and one bot's lookup neither holds back nor releases another's. Older DingTalk
+    names are the exception: a daemon before store v91 saved a member's nickname under the bare
+    staff ID. Steps v91 and v92 run once and remove those they find through a DingTalk session's
+    starter and direct chat and everyone its transcript shows writing; they delete by bare ID, so
+    another platform's name for the same ID goes too until its next lookup. One an older daemon
+    writes while a rolling upgrade is under way, or one for a person the store keeps no session or
+    transcript of, stays shared, and a reader of the same ID can still show it. The Control Plane
+    keeps the labels a session was last sent with (`channelName`, `triggeredByName`), since a
+    snapshot without a name leaves them as they were, so a label from before the upgrade stays
+    until that person next writes to the bot. A group's name stays under the group's id, which
+    WeCom and DingTalk mint.
     **Notes runs** (`daemon/src/notes/`, `notes.md` §4) are turns no person starts: once an archived
     conversation is quiet, the daemon itself reads that one conversation's new messages through the
     connection (at most 400 and 200,000 characters, newest kept) and puts them in the prompt as

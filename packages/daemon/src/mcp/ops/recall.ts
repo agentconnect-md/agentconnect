@@ -21,7 +21,12 @@ import {
 import { askerKey } from '../../assistant/place-members.js'
 import { coordinatorMessageId } from '../../auto-session/coordinator-prompt.js'
 import { platformLabel } from '../../platforms/read-ports.js'
-import { transcriptChannelKey, type SessionRecord, type TranscriptRow } from '../../store/local-store.js'
+import {
+  displayNamesPerScope,
+  transcriptChannelKey,
+  type SessionRecord,
+  type TranscriptRow
+} from '../../store/local-store.js'
 import { optionalString, parseArgs } from './args.js'
 import type { SessionContext } from './context.js'
 import { knownIntegrations } from './gateway.js'
@@ -71,8 +76,11 @@ async function placesOf(ctx: SessionContext, store: PlaceStore): Promise<Place[]
   return [...byId.values()]
 }
 
+/** The bot a place is reached through, by its newest session. */
+const scopeOf = (place: Place): string | null | undefined => place.sessions[0]?.transportScope
+
 const integrationOf = (ctx: SessionContext, place: Place, deps: PlaceAccessDeps) =>
-  deps.placeIntegrationFor?.(ctx.agentId, place.platform, place.sessions[0]?.transportScope)
+  deps.placeIntegrationFor?.(ctx.agentId, place.platform, scopeOf(place))
 
 /** The sessions recall reads there; a cross-platform read checks them all, and one without an outward id is never shown. */
 const recalledSessions = (place: Place): SessionRecord[] => place.sessions.slice(0, RECALLED_SESSIONS)
@@ -173,15 +181,16 @@ async function ownDirect(
   return own
 }
 
+/** The session a DM was opened in by its human participant. */
+const openerOf = (place: Place): SessionRecord | undefined => place.sessions.find((s) => s.triggeredBy)
+
 /** The person a DM was opened by: its human participant. */
-const personOf = (place: Place): string | undefined =>
-  place.sessions.find((s) => s.triggeredBy)?.triggeredBy ?? undefined
+const personOf = (place: Place): string | undefined => openerOf(place)?.triggeredBy ?? undefined
 
 /** How a person knows their own conversation: a DM by its person and platform, a webchat conversation by its title. */
 function labelOf(place: Place, names: Map<string, string>, people: Map<string, string>): string {
   if (rowKindOf(place) === 'webchat') return nameOf(place, names) ?? 'Untitled conversation'
-  const person = personOf(place)
-  const who = (person ? people.get(person) : undefined) ?? names.get(place.channel)?.replace(/^@/, '')
+  const who = people.get(placeId(place)) ?? names.get(placeId(place))?.replace(/^@/, '')
   return who ? `DM with ${who} on ${platformLabel(place.platform)}` : `DM on ${platformLabel(place.platform)}`
 }
 
@@ -196,8 +205,27 @@ const notSharedHere = (handle: string, unlinked = false) => ({
 /** A place's display name: the cached conversation name, or a webchat conversation's title. */
 function nameOf(place: Place, names: Map<string, string>): string | undefined {
   return (
-    names.get(place.channel) ?? (place.platform === 'webchat' ? (place.sessions[0]?.title ?? undefined) : undefined)
+    names.get(placeId(place)) ?? (place.platform === 'webchat' ? (place.sessions[0]?.title ?? undefined) : undefined)
   )
+}
+
+/** Cached names by place id, each read with its place's bot's scope, as a direct chat's `@name` and its person are kept per bot. */
+async function placeNames(
+  places: Iterable<Place>,
+  store: PlaceStore,
+  idOf: (place: Place) => { id: string; transportScope?: string | null } | undefined
+): Promise<Map<string, string>> {
+  const reads = [...places].flatMap((place) => {
+    const read = idOf(place)
+    return read ? [{ place, ...read }] : []
+  })
+  const named = await displayNamesPerScope(store, reads)
+  const out = new Map<string, string>()
+  for (const { place, id, transportScope } of reads) {
+    const name = named(transportScope).get(id)
+    if (name) out.set(placeId(place), name)
+  }
+  return out
 }
 
 const iso = (ms: number): string | undefined => (Number.isFinite(ms) && ms > 0 ? new Date(ms).toISOString() : undefined)
@@ -214,8 +242,10 @@ async function listing(
   const current: PlaceRef = { platform: ctx.platform, channel: ctx.channel }
   const listed: Record<string, unknown>[] = []
   const own = await ownDirect(ctx, places, deps, askers, lookups)
-  const persons = [...own].flatMap((p) => personOf(p) ?? [])
-  const people = persons.length > 0 ? await store.getDisplayNames(persons) : new Map<string, string>()
+  const people = await placeNames(own, store, (p) => {
+    const opener = openerOf(p)
+    return opener?.triggeredBy ? { id: opener.triggeredBy, transportScope: opener.transportScope } : undefined
+  })
   let described = 0
   for (const place of places) {
     if (listed.length >= LISTED_PLACES) break
@@ -389,7 +419,12 @@ async function recallFrom(
     .slice(0, EXCERPTS)
     .map((s) => s.row)
     .sort((a, b) => a.eventTimeUs - b.eventTimeUs || a.seq - b.seq)
-  const names = await store.getDisplayNames([...new Set(picked.map((r) => r.sender).filter((s) => s !== ctx.agentId))])
+  // Each speaker read with the scope of the session their row came from.
+  const scopeOfRow = (row: TranscriptRow) => sessionOf.get(row.seq)?.transportScope
+  const names = await displayNamesPerScope(
+    store,
+    picked.filter((r) => r.sender !== ctx.agentId).map((r) => ({ id: r.sender, transportScope: scopeOfRow(r) }))
+  )
   const tasks = await excerptTasks(ctx, place, picked, sessionOf, deps)
   const excerpts: Record<string, string>[] = []
   let total = 0
@@ -405,7 +440,7 @@ async function recallFrom(
     const task = tasks.get(row.seq)
     excerpts.push({
       ...(at ? { at } : {}),
-      from: row.sender === ctx.agentId ? 'you' : (names.get(row.sender) ?? row.sender),
+      from: row.sender === ctx.agentId ? 'you' : (names(scopeOfRow(row)).get(row.sender) ?? row.sender),
       messageId: coordinatorMessageId(row.postId ?? row.ts),
       ...(task !== undefined ? { taskId: task } : {}),
       text
@@ -431,7 +466,7 @@ export async function recall(
   const store = deps.placeStore
   if (!store) throw new Error('recall: not available on this daemon')
   const places = await placesOf(ctx, store)
-  const names = await store.getDisplayNames(places.map((p) => p.channel))
+  const names = await placeNames(places, store, (p) => ({ id: p.channel, transportScope: scopeOf(p) }))
   const lookups = deps.readLookups?.(ctx.agentId) ?? CLOSED_LOOKUPS
   let asking: Promise<TurnAskers> | undefined
   const askers = (): Promise<TurnAskers> =>

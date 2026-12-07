@@ -227,6 +227,8 @@ export interface CpClientSeamHost {
   stopAssistantFollowUp: NonNullable<AssistantActivityDeps['stopFollowUp']>
   /** Make a place's follow-up rows name the sessions that own them now (assistant-mode.md §5.12). */
   settleFollowUpOwners: NonNullable<AssistantActivityDeps['settleFollowUpOwners']>
+  /** A bot's transport scope, which the names it learned are kept under. */
+  transportScopeOfIntegration(integrationId: string): string | undefined
   /** Record a follow-up's event wake (assistant-mode.md §5.14). */
   assistantFollowUpWake: NonNullable<AssistantControlDeps['followUpWake']>
   /** A settled capability request's wake, a reopen's card rewrite, and a forward (capability-requests.md §4.5, §4.7). */
@@ -509,7 +511,8 @@ export function buildCpClientDeps(host: CpClientDepsHost): CpClientDeps {
       stopSession: (key, actor) => host.cancelSessionByKey(key, actor),
       pendingPermissions: (agentId) => host.pendingSubsessionApprovals(agentId),
       stopFollowUp: (agentId, item, actor) => host.stopAssistantFollowUp(agentId, item, actor),
-      settleFollowUpOwners: (agentId, place) => host.settleFollowUpOwners(agentId, place)
+      settleFollowUpOwners: (agentId, place) => host.settleFollowUpOwners(agentId, place),
+      transportScopeOf: (integrationId) => host.transportScopeOfIntegration(integrationId)
     }),
     followUpWake: (req) => host.assistantFollowUpWake(req),
     capabilitySettled: (req) => host.capabilitySettled(req),

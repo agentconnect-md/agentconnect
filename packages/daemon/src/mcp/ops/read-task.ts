@@ -247,7 +247,7 @@ async function excerptPage(
     }
   }
   const people = picked.map((row) => row.sender).filter((sender) => sender !== ctx.agentId)
-  const names = await store.getDisplayNames([...new Set(people)])
+  const names = await store.getDisplayNames([...new Set(people)], session.transportScope)
   const excerpts = picked.reverse().map((row) => ({
     at: iso(Math.floor(row.eventTimeUs / 1000)),
     from: row.sender === ctx.agentId ? 'task' : (names.get(row.sender) ?? row.sender),

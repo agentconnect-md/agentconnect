@@ -260,12 +260,16 @@ cache keeps what it learns about such an id, a person's name and a direct
 chat's `@name`, under the bot's transport scope, in a table of its own
 (`scoped_display_names`). It keys its lookups and their retry times the same
 way, so one bot's lookup neither holds back nor releases another's. A name
-kept this way is read only by a reader that passes the same scope: the
-console's session list, transcript and threads, the bot's channel directory,
-a turn's initiator, a session's branch name, and the conversation name a turn
-is told. Every other reader reads the shared names alone and shows the
-account id. Two organizations that both have `admin` therefore each see their
-own person's name and never the other's.
+kept this way is read only by a reader that passes the same scope, and every
+reader passes the scope of the session or bot it reads for: the console's
+session list, transcript and threads, the bot's channel directory, a turn's
+initiator and the names it is told, the agent's recall and task reads, a work
+board, approval requests, the Activity view and the evaluation lists. A read
+that covers several bots, such as recall's list of places, reads each id with
+its own bot's scope. Only a provider's own code reading ids its connection
+never keeps per bot (a GitHub login, a Linear user, a Google Chat space or a
+Discord channel) reads the shared names alone. Two organizations that both
+have `admin` therefore each see their own person's name and never the other's.
 
 **Setting or changing the archive renames at once.** The connection drops the
 names it worked out before, and the daemon asks again for every conversation
