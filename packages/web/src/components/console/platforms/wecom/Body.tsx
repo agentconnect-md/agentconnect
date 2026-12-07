@@ -10,7 +10,9 @@ import type { WizardHost } from '../contract'
 import { usePublishedFooter } from '../publish'
 import { TokenGuidePane } from '../wizard-chrome'
 import { useWeComScan, WeComScanView } from './scan'
-import { AdvancedDisclosure, AdvancedHeading, saveAdvanced, type AdvancedValues } from './advanced'
+import { ConfirmationDialog } from '@/components/console/ConfirmationDialog'
+import { AdvancedDisclosure, AdvancedHeading, type AdvancedValues } from './advanced'
+import { saveWeComApp, saveWeComArchive } from './api'
 
 // The Control Plane's own BotID rule, so a malformed paste is marked before the round trip.
 const BOT_ID = /^\S{1,128}$/
@@ -50,6 +52,11 @@ export function WeComWizardBody({ agent, host }: { agent: Agent; host: WizardHos
   const advanced = useAdvancedFields()
   // A bot whose create succeeded: the footer only closes from here, so a failed follow-up save never creates it twice.
   const [created, setCreated] = useState(false)
+  // The archive waits on the owner's confirmation, as its first save in the settings does.
+  const [pendingArchive, setPendingArchive] = useState<{
+    botId: string
+    archive: NonNullable<AdvancedValues['archive']>
+  } | null>(null)
   const nameTrim = name.trim()
   // A scanned bot always gets a name, so the rename hint has one to show.
   const scanName = (nameTrim || agentLabel(agent)).slice(0, NAME_MAX)
@@ -65,23 +72,47 @@ export function WeComWizardBody({ agent, host }: { agent: Agent; host: WizardHos
     name: () => nameRef.current,
     onCompleted: (createdBotId) => {
       invalidate()
+      setCreated(true)
       void saveFollowUp(createdBotId)
     }
   })
 
-  /** Save the Advanced fields onto the created bot; a failure is reported and the bot stays. */
+  const reportFailure = (error: unknown) => {
+    const detail = error instanceof Error ? error.message : String(error)
+    host.setError(t('advanced.createFailed', { error: detail }).replace(/\s+/g, ' '))
+  }
+
+  /** Save the app onto the created bot, then ask to confirm the archive; true when nothing is left to do. */
   async function saveFollowUp(createdBotId: string | undefined): Promise<boolean> {
     const values = advanced.values()
     if (!values.archive && !values.app) return true
     try {
       if (!createdBotId) throw new Error('')
-      await saveAdvanced(createdBotId, values)
-      return true
+      if (values.app) await saveWeComApp(createdBotId, values.app)
     } catch (error) {
-      const detail = error instanceof Error ? error.message : String(error)
-      host.setError(t('advanced.createFailed', { error: detail }).replace(/\s+/g, ' '))
+      reportFailure(error)
       return false
     }
+    if (!values.archive) return true
+    setPendingArchive({ botId: createdBotId, archive: values.archive })
+    return false
+  }
+
+  async function confirmArchive() {
+    if (!pendingArchive) return
+    const { botId: target, archive } = pendingArchive
+    setPendingArchive(null)
+    try {
+      await saveWeComArchive(target, archive)
+      host.close()
+    } catch (error) {
+      reportFailure(error)
+    }
+  }
+
+  function declineArchive() {
+    setPendingArchive(null)
+    host.setError(t('advanced.archiveDeclined'))
   }
 
   // A scan that cannot start opens the paste pane instead of a dead end.
@@ -153,7 +184,19 @@ export function WeComWizardBody({ agent, host }: { agent: Agent; host: WizardHos
     </label>
   )
   const advancedFields = advanced.owner ? (
-    <AdvancedFields fields={advanced} disabled={created || saving || scan.phase === 'completed'} />
+    <>
+      <AdvancedFields fields={advanced} disabled={created || saving || scan.phase === 'completed'} />
+      {pendingArchive && (
+        <ConfirmationDialog
+          title={t('archive.confirm.title')}
+          confirmLabel={t('archive.confirm.action')}
+          onClose={declineArchive}
+          onConfirm={() => void confirmArchive()}
+        >
+          <p className="m-0">{t('archive.confirm.body')}</p>
+        </ConfirmationDialog>
+      )}
+    </>
   ) : null
 
   if (pane === 'manual') {

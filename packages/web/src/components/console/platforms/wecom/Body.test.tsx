@@ -350,13 +350,56 @@ describe('the create form’s Advanced section', () => {
     expect(tips[1]).toContain('trusted IPs')
   })
 
-  it('saves the filled fields onto the created bot through the settings’ routes, then closes', async () => {
+  const dialog = () => document.body.querySelector('[role="dialog"]')
+  const dialogButton = (label: string) =>
+    [...(dialog()?.querySelectorAll('button') ?? [])].find((b) => b.textContent?.trim() === label)!
+
+  it('saves the app at once and the archive only once the owner confirms, then closes', async () => {
     const state = await renderManual({ createIntegration: created() })
     await fillAll()
     await act(async () => footer?.onSubmit())
-    expect(mocks.saveArchive).toHaveBeenCalledWith('bot-1', { serverUrl: ARCHIVE, token: 'token-placeholder' })
     expect(mocks.saveApp).toHaveBeenCalledWith('bot-1', { corpId: 'ww-example-corp', secret: 'app-secret-placeholder' })
+    expect(mocks.saveArchive).not.toHaveBeenCalled()
+    expect(dialog()?.textContent).toContain('Connect the conversation archive?')
+    expect(state.close).not.toHaveBeenCalled()
+    await act(async () => dialogButton('Connect').click())
+    expect(mocks.saveArchive).toHaveBeenCalledWith('bot-1', { serverUrl: ARCHIVE, token: 'token-placeholder' })
     expect(state.close).toHaveBeenCalled()
+  })
+
+  it('keeps the bot without an archive when the owner declines, and says so', async () => {
+    const state = await renderManual({ createIntegration: created() })
+    await fillAll()
+    await act(async () => footer?.onSubmit())
+    await act(async () => dialogButton('Cancel').click())
+    expect(dialog()).toBeNull()
+    expect(mocks.saveArchive).not.toHaveBeenCalled()
+    expect(mocks.saveApp).toHaveBeenCalled()
+    expect(state.createIntegration).toHaveBeenCalledTimes(1)
+    expect(state.close).not.toHaveBeenCalled()
+    expect(state.setError).toHaveBeenLastCalledWith(
+      'The bot was created without the conversation archive. Set it in the bot’s settings.'
+    )
+    expect(footer).toMatchObject({ done: true, enabled: true })
+  })
+
+  it.each([
+    ['confirmed', 'Connect', true],
+    ['declined', 'Cancel', false]
+  ])('asks before saving the archive of a scanned bot too: %s', async (_case, choice, saved) => {
+    vi.useFakeTimers()
+    const state = await render()
+    await act(async () => advancedHeader().click())
+    await type(field('Archive server address'), ARCHIVE)
+    await type(field('Access token'), 'token-placeholder')
+    mocks.claim.mockResolvedValue({ status: 'completed', integrationId: 'int-1', botId: 'bot-1' })
+    await act(async () => vi.advanceTimersByTime(3000))
+    expect(mocks.saveArchive).not.toHaveBeenCalled()
+    expect(dialog()).not.toBeNull()
+    await act(async () => dialogButton(choice).click())
+    expect(mocks.saveArchive).toHaveBeenCalledTimes(saved ? 1 : 0)
+    if (!saved)
+      expect(state.setError).toHaveBeenLastCalledWith(expect.stringContaining('without the conversation archive'))
   })
 
   it('holds the create back while a pair is half filled, and saves nothing when both are empty', async () => {
@@ -397,6 +440,12 @@ describe('the create form’s Advanced section', () => {
 })
 
 describe('the WeCom module', () => {
+  it('puts the bot’s settings on the agent card as settings, not as a notice', () => {
+    const card = platformRegistry.get('wecom')?.agentCard
+    expect(card?.Settings).toBeDefined()
+    expect(card?.Notice).toBeUndefined()
+  })
+
   it('offers group rows only off and mention, with a mention sentence that promises no threads', () => {
     const semantics = channelListSemantics('wecom')
     expect(semantics.roomNoun).toBe('group')

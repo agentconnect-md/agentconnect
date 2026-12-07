@@ -4,7 +4,6 @@ import type { ReactNode } from 'react'
 import { useTranslations } from 'next-intl'
 import { Icon } from '@/components/ui'
 import { CompactFieldLabel } from '@/components/console/CompactFieldLabel'
-import { saveWeComApp, saveWeComArchive } from './api'
 
 /** A WeCom bot's Advanced section: collapsed by default, its header naming what is already set. */
 export function AdvancedDisclosure({
@@ -51,10 +50,4 @@ export function AdvancedHeading({ part }: { part: 'archive' | 'app' }) {
 export interface AdvancedValues {
   archive: { serverUrl: string; token: string } | null
   app: { corpId: string; secret: string } | null
-}
-
-/** Save what a create form filled, through the routes the settings use; rejects with the first failure. */
-export async function saveAdvanced(botId: string, values: AdvancedValues): Promise<void> {
-  if (values.archive) await saveWeComArchive(botId, values.archive)
-  if (values.app) await saveWeComApp(botId, values.app)
 }

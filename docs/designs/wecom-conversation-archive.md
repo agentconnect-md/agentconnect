@@ -73,6 +73,8 @@ conversation, and what a scheduled run read is seen by whoever can see its
 schedule, except a run delivered into a conversation that a provider audience
 binds, which keeps that conversation's audience. Changing the address later is
 not confirmed again: what it opens is the same.
+The bot's create form asks the same before it saves an archive filled there,
+after the bot exists; declined, the bot stays without an archive.
 
 Telling members and outside contacts that their conversations are archived is
 the organization's obligation under WeCom's own rules. The product adds no
@@ -362,7 +364,7 @@ Media, and the member id mapping of §4.
    allows is an owner's.
 3. **Built.** The console's settings for the two fields, in the WeCom bot's
    row: an owner saves, changes or removes them, confirms once when both are
-   first set, and enters the token again for a new address; anyone else sees
+   first set (in the create form too), and enters the token again for a new address; anyone else sees
    the address and the status once they are set. The status is the last
    successful pull or the error, any gap, and the egress addresses to list.
 4. **Built.** The group and person requests and the names of §5.1, in the

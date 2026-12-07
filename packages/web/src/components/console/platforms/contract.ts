@@ -707,6 +707,8 @@ export interface WebAgentIntegrationCardFacet {
   RemoveBody?: ComponentType<{ integration: IntegrationRow }>
   /** A line directly under the header, above the rows — a repair's progress or failure. Absent ⇒ nothing. */
   Notice?: ComponentType<{ integration: IntegrationRow; padX: number }>
+  /** The bot's own settings forms, under the notice and above the rows. Absent ⇒ nothing. */
+  Settings?: ComponentType<{ integration: IntegrationRow; padX: number }>
   /** Replaces the generic conversation list and the header's first-channel subline; `padX` is the list's. Absent ⇒ both stay. */
   Body?: ComponentType<{ integration: IntegrationRow; padX: number }>
 }

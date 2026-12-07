@@ -36,6 +36,6 @@ export const weComModule: WebPlatformModule = {
   },
   apiBindings: {},
   settingsFragments: weComSettingsFragments,
-  agentCard: { Notice: WeComAgentCardSettings },
+  agentCard: { Settings: WeComAgentCardSettings },
   channelList: WECOM_CHANNEL_LIST
 }
