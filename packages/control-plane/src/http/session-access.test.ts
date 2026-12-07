@@ -325,32 +325,51 @@ describe('makeSessionAccessResolver snapshot', () => {
     expect((await resolver.forQuery(request(), query)).degraded).toBe(true)
   })
 
-  it('holds a sweep a provider could not answer for 5 s only, and tells a refresh behind it nobody waits', async () => {
+  it('retries a sweep a reader cut short behind the next read, never by blocking it', async () => {
     const { deps, clock, resolve } = harness()
     let first = true
     resolve.mockImplementation(async (given) => {
-      const unavailable = first
+      const cut = first
       first = false
       return {
-        allowedScopes: unavailable ? [] : given.map(({ id, aclRevision }) => ({ id, aclRevision })),
-        degraded: unavailable,
-        accessIssues: unavailable ? [{ provider: 'feishu', reason: 'unavailable' as const }] : []
+        allowedScopes: cut ? [] : given.map(({ id, aclRevision }) => ({ id, aclRevision })),
+        degraded: cut,
+        accessIssues: cut ? [{ provider: 'feishu', reason: 'unavailable' as const }] : [],
+        ...(cut ? { pending: true } : {})
       }
     })
     const resolver = makeSessionAccessResolver(deps)
 
     expect((await resolver.forQuery(request(), query)).degraded).toBe(true)
     expect(resolve.mock.calls[0]![2]).toEqual({ background: false })
-    // Inside its 5 s the read is served at once and starts the retry behind it.
+    // Inside the fresh window the read is still served at once, and the retry runs behind it with no deadline.
     clock.advance(1_000)
     expect((await resolver.forQuery(request(), query)).degraded).toBe(true)
     await settle()
     expect(resolve.mock.calls[1]![2]).toEqual({ background: true })
     expect((await resolver.forQuery(request(), query)).degraded).toBe(false)
-    // A full answer keeps the ordinary lease.
-    clock.advance(29_000)
+    // A complete answer keeps the ordinary lease.
+    clock.advance(28_000)
     await resolver.forQuery(request(), query)
     expect(resolve).toHaveBeenCalledTimes(2)
+  })
+
+  it('keeps the ordinary lease for a provider that keeps failing, so reads apart never block on it', async () => {
+    const { deps, clock, resolve } = harness()
+    resolve.mockImplementation(async () => ({
+      allowedScopes: [],
+      degraded: true,
+      accessIssues: [{ provider: 'feishu', reason: 'unavailable' as const }]
+    }))
+    const resolver = makeSessionAccessResolver(deps)
+
+    await resolver.forQuery(request(), query)
+    for (const step of [6_000, 6_000, 6_000, 6_000]) {
+      clock.advance(step)
+      expect((await resolver.forQuery(request(), query)).degraded).toBe(true)
+    }
+    // 24 s on: still the first sweep, no retry storm against the failing provider.
+    expect(resolve).toHaveBeenCalledTimes(1)
   })
 
   it('blocks on a real sweep once the ceiling passes', async () => {

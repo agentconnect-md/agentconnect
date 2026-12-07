@@ -176,7 +176,7 @@ describe('Bot permission sync scheduling and diagnostics', () => {
       const pending = f.service.resolve(scopesOf(f, 3), f.viewer)
       await vi.advanceTimersByTimeAsync(2_000)
       const first = await pending
-      expect(first).toMatchObject({ degraded: true, accessIssues: [{ reason: 'unavailable' }] })
+      expect(first).toMatchObject({ degraded: true, pending: true, accessIssues: [{ reason: 'unavailable' }] })
       expect(first.allowedScopes.map((scope) => scope.id).sort()).toEqual(['scope-1', 'scope-2'])
       release()
       await vi.waitFor(() => expect(f.fetchImpl).toHaveBeenCalledTimes(6))

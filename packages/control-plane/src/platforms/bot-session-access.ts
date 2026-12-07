@@ -184,6 +184,11 @@ export class BotSessionAccessService implements SessionAccessPlugin {
         `${this.provider} access check degraded — affected sessions are hidden until access can be verified`
       )
     }
-    return { allowedScopes, degraded: issues.size > 0, accessIssues: [...issues.values()] }
+    return {
+      allowedScopes,
+      degraded: issues.size > 0,
+      accessIssues: [...issues.values()],
+      ...(expired ? { pending: true } : {})
+    }
   }
 }

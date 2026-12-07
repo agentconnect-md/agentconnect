@@ -165,18 +165,22 @@ touch-revalidation = R << S      (the §2.1 shape mechanism)
 | Session-access snapshot                               | (30 s, 60 s)                                                    | Same function; S must NOT grow (§7 — it is a per-viewer authorization lease)                                                                  |
 
 Uniform across the table: `deny` 30 s and `unknown` 5 s (or never cached in
-shared caches) are retry semantics, not leases, and take no (R, S). The same
-holds one level up: a session-access snapshot in which a provider reported
-`unavailable` is kept 5 s, not its (30 s, 60 s) lease, so the sweep after it
-picks up the answers that arrived late.
+shared caches) are retry semantics, not leases, and take no (R, S).
 
 The bot-checked providers (Telegram, Discord, Google Chat, Teams) bound how
 long a reader waits rather than how old a verdict may be: a foreground sweep
 waits at most 2 s, and a check still running then is reported `unavailable`
 (the degraded warn counts it as `deadline`) while it finishes under its own
-5 s budget and fills the per-principal cache. A refresh behind a served
-snapshot has no reader and waits the full budget. Their decision caches stay
-(120 s, 120 s). Mattermost keeps its own sweep and its 5 s wait.
+5 s budget and fills the per-principal cache. The plugin marks such a result
+`pending`; the snapshot keeps its ordinary (30 s, 60 s) lease, and the next
+read inside it is still served at once but starts a refresh behind it, so the
+read after that shows the late answers. A refresh behind a served snapshot
+passes `background` and waits the full budget (a plugin may ignore the flag).
+A real provider failure is not `pending` and keeps the ordinary lease, so a
+provider that keeps failing is asked no more often than before. As before, a
+read that arrives past the ceiling while such a refresh is still running joins
+it and can wait its full budget. Their decision caches stay (120 s, 120 s).
+Mattermost keeps its own sweep and its 5 s wait.
 
 **Two deliberate exceptions**, not forced into the function:
 

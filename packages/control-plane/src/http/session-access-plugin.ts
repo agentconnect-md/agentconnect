@@ -40,6 +40,8 @@ export interface SessionAccessResult {
   allowedScopes: Array<{ id: string; aclRevision: bigint }>
   degraded: boolean
   accessIssues?: SessionAccessIssue[]
+  /** A check was still running when the read stopped waiting; its answer will be cached, so the next read should sweep again behind its answer. */
+  pending?: boolean
 }
 
 /** §4.1 warm outcome (session-access-cold-visit.md): `warmed` carries the verdict now
@@ -62,7 +64,7 @@ export interface SessionAccessPlugin {
   ): Promise<SessionAccessResult>
 }
 
-/** `background`: a refresh behind an answer already served, so no reader waits on it. */
+/** `background`: a refresh behind an answer already served, so no reader waits on it; a plugin may ignore it. */
 export interface SessionAccessResolveOptions {
   background?: boolean
 }
