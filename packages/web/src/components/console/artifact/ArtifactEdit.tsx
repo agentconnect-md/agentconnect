@@ -26,8 +26,7 @@ import { useIsMobile } from '@/lib/use-is-mobile'
 import { DialogError, DialogFrame } from './ArtifactManageDialogs'
 
 /** What the button needs of an artifact: the CP's verdict on its latest revision. */
-export type ArtifactEditSubject = Pick<ArtifactDto, 'id' | 'title' | 'latestRevision' | 'edit'> &
-  Partial<Pick<ArtifactDto, 'notes'>>
+export type ArtifactEditSubject = Pick<ArtifactDto, 'id' | 'title' | 'latestRevision' | 'edit'>
 
 /** A button's label and icon, or null where neither button shows. */
 export function useArtifactEditLabel(): (button: ArtifactEditButton) => { label: string; icon: string } | null {
@@ -65,7 +64,7 @@ export function useArtifactEdit(): {
   }
 
   const button = (subject: ArtifactEditSubject, revision: number) =>
-    artifactEditButton(subject.edit, subject.latestRevision, revision, subject.notes === true)
+    artifactEditButton(subject.edit, subject.latestRevision, revision)
 
   const begin = (subject: ArtifactEditSubject, revision: number) => {
     const chosen = button(subject, revision)
