@@ -148,6 +148,8 @@ export class PushRegistrationRefused extends Error {
 /** One farewell claimed for sending: the removed registration's address and its signed-out message. */
 export interface PushFarewellClaim {
   id: string
+  userId: string
+  createdAt: Date
   payload: PushMessage
   expiresAt: Date
   attempts: number
@@ -164,10 +166,10 @@ export async function queueFarewellsTx(tx: Prisma.TransactionClient, where: Pris
   const expiresAt = new Date(now.getTime() + FAREWELL_TTL_MS)
   return tx.$executeRaw(Prisma.sql`
     INSERT INTO "push_farewell"
-      ("id", "orgId", "provider", "platform", "appId", "apnsEnvironment", "token", "payload", "expiresAt", "nextAttemptAt")
-    SELECT gen_random_uuid(), d."orgId", d."provider", d."platform", d."appId", d."apnsEnvironment", d."token",
+      ("id", "orgId", "userId", "provider", "platform", "appId", "apnsEnvironment", "token", "payload", "expiresAt", "nextAttemptAt")
+    SELECT gen_random_uuid(), d."orgId", d."userId", d."provider", d."platform", d."appId", d."apnsEnvironment", d."token",
       jsonb_build_object(
-        'type', 'background', 'orgId', d."orgId", 'badge', 0, 'signedOut', true,
+        'type', 'background', 'orgId', d."orgId", 'badge', 0, 'signedOut', true, 'at', ${now.toISOString()}::text,
         'clear', COALESCE((
           SELECT jsonb_agg(k."key") FROM (
             SELECT n."key" FROM "push_notice" n
@@ -578,6 +580,8 @@ export class PgPushRepo {
     const rows = await this.db.$queryRaw<
       Array<{
         id: string
+        userId: string
+        createdAt: Date
         payload: unknown
         expiresAt: Date
         attempts: number
@@ -598,10 +602,12 @@ export class PgPushRepo {
       )
       UPDATE "push_farewell" p SET "claimOwner" = ${owner}::uuid, "claimUntil" = ${claimUntil}
       FROM due WHERE p."id" = due."id"
-      RETURNING p."id"::text AS "id", p."payload", p."expiresAt", p."attempts", p."orgId", p."provider", p."platform",
+      RETURNING p."id"::text AS "id", p."userId", p."createdAt", p."payload", p."expiresAt", p."attempts", p."orgId", p."provider", p."platform",
                 p."appId", p."apnsEnvironment", p."token"`)
     return rows.map((row) => ({
       id: row.id,
+      userId: row.userId,
+      createdAt: row.createdAt,
       payload: row.payload as PushMessage,
       expiresAt: row.expiresAt,
       attempts: row.attempts,
@@ -614,6 +620,21 @@ export class PgPushRepo {
         sealedToken: row.token
       }
     }))
+  }
+
+  /** Sealed tokens the member registered in the organization for this app since `since`: a farewell to one of them is obsolete. */
+  async tokensRegisteredSince(farewell: Pick<PushFarewellClaim, 'userId' | 'device'>, since: Date): Promise<string[]> {
+    const rows = await this.db.pushDevice.findMany({
+      where: {
+        orgId: farewell.device.orgId,
+        userId: farewell.userId,
+        provider: farewell.device.provider,
+        appId: farewell.device.appId,
+        lastSeenAt: { gte: since }
+      },
+      select: { token: true }
+    })
+    return rows.map((r) => r.token)
   }
 
   async deleteFarewell(id: string): Promise<void> {

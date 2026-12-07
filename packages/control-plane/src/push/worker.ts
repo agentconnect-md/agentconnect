@@ -318,7 +318,12 @@ export class PushWorker {
       if (pausedUntil !== undefined && pausedUntil > now) {
         return await repo.rescheduleFarewell(claim.id, new Date(pausedUntil), false)
       }
-      const token = await this.deps.cipher.open(claim.device.sealedToken, orgScope(OrgId(claim.device.orgId)))
+      const scope = orgScope(OrgId(claim.device.orgId))
+      const token = await this.deps.cipher.open(claim.device.sealedToken, scope)
+      // The member signed this phone in to the organization again since: the farewell would clear the new session.
+      for (const sealed of await repo.tokensRegisteredSince(claim, claim.createdAt)) {
+        if ((await this.deps.cipher.open(sealed, scope)) === token) return await repo.deleteFarewell(claim.id)
+      }
       const result = await transport.send(
         {
           provider: claim.device.provider,

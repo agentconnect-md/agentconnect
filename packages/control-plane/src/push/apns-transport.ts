@@ -189,7 +189,7 @@ export function apnsPayload(message: PushMessage): Record<string, unknown> {
       clear: message.clear,
       orgId: message.orgId,
       badge: message.badge,
-      ...(message.signedOut ? { signedOut: true } : {})
+      ...(message.signedOut ? { signedOut: true, ...(message.at ? { at: message.at } : {}) } : {})
     }
   }
 }

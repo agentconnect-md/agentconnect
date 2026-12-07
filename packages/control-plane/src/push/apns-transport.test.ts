@@ -191,9 +191,10 @@ describe('ApnsTransport', () => {
 
   it('marks the farewell to a revoked registration as signed out', async () => {
     const { apns } = transport()
-    const farewell: PushMessage = { type: 'background', orgId: 'org-1', clear: [], badge: 0, signedOut: true }
+    const at = '2026-12-07T10:00:00.000Z'
+    const farewell: PushMessage = { type: 'background', orgId: 'org-1', clear: [], badge: 0, signedOut: true, at }
     expect(await apns.send(device('sandbox'), farewell, expiresAt)).toEqual({ status: 'sent' })
-    expect(JSON.parse(seen[0]!.body).ac).toEqual({ v: 1, clear: [], orgId: 'org-1', badge: 0, signedOut: true })
+    expect(JSON.parse(seen[0]!.body).ac).toEqual({ v: 1, clear: [], orgId: 'org-1', badge: 0, signedOut: true, at })
   })
 
   it('reuses one connection and one provider token, and renews the token before it ages out', async () => {

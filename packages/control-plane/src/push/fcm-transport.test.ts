@@ -218,8 +218,9 @@ describe('fcmMessage', () => {
       data: { v: '1', orgId: 'o', clear: '["conv:s-1"]', badge: '2' },
       android: { priority: 'normal', ttl: '86400s' }
     })
-    const farewell = fcmMessage('t', { type: 'background', orgId: 'o', clear: [], badge: 0, signedOut: true }, 60)
-    expect(farewell).toMatchObject({ data: { orgId: 'o', clear: '[]', badge: '0', signedOut: '1' } })
+    const at = '2026-12-07T10:00:00.000Z'
+    const farewell = fcmMessage('t', { type: 'background', orgId: 'o', clear: [], badge: 0, signedOut: true, at }, 60)
+    expect(farewell).toMatchObject({ data: { orgId: 'o', clear: '[]', badge: '0', signedOut: '1', at } })
   })
 
   it('cuts long agent names and titles', () => {

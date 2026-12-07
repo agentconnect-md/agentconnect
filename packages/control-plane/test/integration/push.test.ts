@@ -677,7 +677,8 @@ describe('push lifecycle', () => {
       orgId: DEFAULT_ORG_ID,
       clear: ['conv:x'],
       badge: 0,
-      signedOut: true
+      signedOut: true,
+      at: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T/)
     })
     expect(await prisma.pushFarewell.count()).toBe(0)
   })
@@ -796,7 +797,34 @@ describe('push lifecycle', () => {
     expect(farewells.map((f) => f.token)).toEqual(['grant-token'])
     await h.after(0)
     expect(h.transport.sent).toMatchObject([
-      { device: { token: 'grant-token' }, message: { type: 'background', clear: [], badge: 0, signedOut: true } }
+      {
+        device: { token: 'grant-token' },
+        message: { type: 'background', clear: [], badge: 0, signedOut: true, at: new Date(T0).toISOString() }
+      }
     ])
+  })
+
+  it('drops a farewell once the member signed the same phone in to the organization again', async () => {
+    const h = harness()
+    const leaving = await member()
+    const first = randomUUID()
+    await h.register(leaving, first)
+    h.transport.answers = [{ status: 'retry', retryAfterMs: 5_000 }]
+    await new PgUserRepo(prisma).removeMember(DEFAULT_ORG_ID, leaving, DEFAULT_OWNER_ID)
+    await farewellsAtT0()
+    await prisma.pushFarewell.updateMany({ data: { createdAt: new Date(T0) } })
+    await h.after(0)
+    expect(await prisma.pushFarewell.count()).toBe(1)
+    // Back in the organization, the same phone token registers under a new account.
+    await prisma.membership.create({ data: { orgId: DEFAULT_ORG_ID, userId: leaving, role: 'collaborator' } })
+    await h.service.register({ orgId: DEFAULT_ORG_ID, userId: leaving }, randomUUID(), {
+      provider: 'fcm',
+      platform: 'android',
+      appId: APP_ID,
+      token: `token-${first}`
+    })
+    await h.after(5_000)
+    expect(h.transport.sent).toHaveLength(0)
+    expect(await prisma.pushFarewell.count()).toBe(0)
   })
 })

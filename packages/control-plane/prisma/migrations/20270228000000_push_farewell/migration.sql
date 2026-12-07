@@ -3,6 +3,7 @@
 CREATE TABLE "push_farewell" (
     "id" UUID NOT NULL,
     "orgId" TEXT NOT NULL,
+    "userId" TEXT NOT NULL,
     "provider" TEXT NOT NULL,
     "platform" TEXT NOT NULL,
     "appId" TEXT NOT NULL,
@@ -24,3 +25,6 @@ CREATE INDEX "push_farewell_nextAttemptAt_idx" ON "push_farewell"("nextAttemptAt
 
 -- AddForeignKey
 ALTER TABLE "push_farewell" ADD CONSTRAINT "push_farewell_orgId_fkey" FOREIGN KEY ("orgId") REFERENCES "org"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "push_farewell" ADD CONSTRAINT "push_farewell_userId_fkey" FOREIGN KEY ("userId") REFERENCES "app_user"("id") ON DELETE CASCADE ON UPDATE CASCADE;

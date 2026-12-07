@@ -123,7 +123,7 @@ export function fcmMessage(token: string, message: PushMessage, ttlSec: number):
       orgId: message.orgId,
       clear: JSON.stringify(message.clear),
       badge: String(message.badge),
-      ...(message.signedOut ? { signedOut: '1' } : {})
+      ...(message.signedOut ? { signedOut: '1', ...(message.at ? { at: message.at } : {}) } : {})
     },
     android: { priority: 'normal', ttl: `${ttlSec}s` }
   }

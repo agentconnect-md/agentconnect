@@ -223,6 +223,7 @@ model User {
   sessionReadStates                SessionReadState[]
   pushDevices                      PushDevice[]
   pushNotices                      PushNotice[]
+  pushFarewells                    PushFarewell[]
   appDevices                       AppDevice[]
   deviceLinks                      DeviceLink[]
   createdAgents                    Agent[]                    @relation("AgentCreatedBy")
@@ -1834,6 +1835,7 @@ model PushDelivery {
 model PushFarewell {
   id              String    @id @default(uuid()) @db.Uuid
   orgId           String
+  userId          String // the signed-out member: their later registration of the same token supersedes this
   provider        String // apns | fcm
   platform        String // ios | android | macos
   appId           String
@@ -1847,7 +1849,8 @@ model PushFarewell {
   claimUntil      DateTime? @db.Timestamptz(6)
   createdAt       DateTime  @default(now()) @db.Timestamptz(6)
 
-  org Org @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  org  Org  @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([nextAttemptAt])
   @@map("push_farewell")
