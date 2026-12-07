@@ -255,7 +255,7 @@ describe('the new-device email (§4.5)', () => {
     for (let round = 0; round < 2; round++) {
       const { id, code } = await showCode(base)
       await claim(base, p, code, installation)
-      await req(base, 'POST', `/api/v1/me/device-links/${id}/approve`)
+      await approve(base, id)
       await backdatePoll(id)
       expect((await redeem(base, p, code)).status).toBe(200)
     }
