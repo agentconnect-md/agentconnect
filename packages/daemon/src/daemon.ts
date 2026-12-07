@@ -13574,7 +13574,8 @@ export class Daemon {
       agents: () => this.agents.values(),
       mayRun: (agentId) => this.servesAgent(agentId) && !this.paused(agentId) && !this.drainingAgents.has(agentId),
       available: () => !this.draining && notesServed(this.cpClient),
-      connection: (integrationId) => this.connForIntegration(integrationId),
+      // Any platform's connection: an archive is read through a bot that has no reply surface here.
+      connection: (integrationId) => this.anyConnForIntegration(integrationId),
       records: this.store.notesRecords,
       run: (job, conn) => this.notesRuns.run(job, conn),
       log: { warn: (m) => this.log.warn(m) }
