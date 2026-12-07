@@ -25,6 +25,8 @@ import {
 } from './model.js'
 import { attentionFor, mayAnswer, mayView, ownerUserId, routedApprovalRecipient, type PushAgent } from './recipients.js'
 import type { PushTransport } from './transport.js'
+import type { PgPushStatusRepo } from '../persistence/repositories/push-status.repo.js'
+import { pushMetrics, type PushDeliveryOutcome, type PushMetrics } from '../observability/push-metrics.js'
 
 export const PUSH_TICK_MS = 1_000
 const CLAIM_MS = 30_000
@@ -44,6 +46,8 @@ export const CONVERSATION_ALERT_COOLDOWN_MS = 60_000
 /** §4.3: a registration the app has not refreshed in this long is removed. */
 export const DEVICE_STALE_MS = 60 * 24 * 60 * 60_000
 const MAINTENANCE_EVERY_TICKS = 60
+/** A healthy provider's last delivery is written to its Setup status at most this often per replica (§7.3). */
+const STATUS_SENT_EVERY_MS = 10 * 60_000
 
 interface PushLog {
   info(obj: unknown, msg?: string): void
@@ -61,6 +65,9 @@ export interface PushWorkerDeps {
   log?: PushLog
   /** Randomness for backoff jitter; tests pin it. */
   random?: () => number
+  /** Where credential refusals and recoveries are reported for the Setup Server (§7.3). */
+  status?: Pick<PgPushStatusRepo, 'refused' | 'sent'>
+  metrics?: PushMetrics
 }
 
 /** `until` caps an alert's lifetime at the moment it stops being answerable (a confirmation's expiry). */
@@ -71,6 +78,9 @@ export class PushWorker {
   private readonly owner = randomUUID()
   private readonly random: () => number
   private readonly paused = new Map<PushProvider, number>()
+  private readonly metrics: PushMetrics
+  /** When this replica last wrote a provider's delivery to its status; absent until the first one. */
+  private readonly statusSentAt = new Map<PushProvider, number>()
   private timer: TimerHandle | undefined
   private running = false
   private activeTick: Promise<void> | undefined
@@ -78,6 +88,7 @@ export class PushWorker {
 
   constructor(private readonly deps: PushWorkerDeps) {
     this.random = deps.random ?? Math.random
+    this.metrics = deps.metrics ?? pushMetrics
   }
 
   start(): void {
@@ -137,6 +148,7 @@ export class PushWorker {
       TRIGGER_BATCH
     )
     for (const claim of claims) {
+      this.metrics.triggerLag(now.getTime() - claim.dueAt.getTime())
       try {
         if (claim.subject.startsWith('session:')) await this.evaluate(claim.subject.slice('session:'.length))
         await this.deps.repo.completeTrigger(claim, this.owner)
@@ -378,7 +390,10 @@ export class PushWorker {
     const repo = this.deps.repo
     const now = this.deps.clock.now()
     try {
-      if (claim.expiresAt.getTime() <= now) return await repo.deleteDelivery(claim.id)
+      if (claim.expiresAt.getTime() <= now) {
+        this.metrics.deliveryResult(claim.device.provider, 'expired')
+        return await repo.deleteDelivery(claim.id)
+      }
       const transport = this.deps.transports.get(claim.device.provider)
       if (!transport) return await repo.deleteDelivery(claim.id)
       // A row registered under an app the configuration no longer lists can never be sent to (§4.1).
@@ -403,8 +418,10 @@ export class PushWorker {
         claim.payload,
         claim.expiresAt
       )
+      this.metrics.deliveryResult(claim.device.provider, result.status)
       switch (result.status) {
         case 'sent':
+          await this.reportSent(claim.device.provider, now)
           return await repo.deleteDelivery(claim.id)
         case 'unregistered':
           this.deps.log?.info({ provider: claim.device.provider }, 'push: provider dropped a registration')
@@ -419,6 +436,8 @@ export class PushWorker {
             { provider: claim.device.provider, reason: result.message },
             'push: provider refused our credentials; pausing'
           )
+          this.statusSentAt.delete(claim.device.provider)
+          await this.deps.status?.refused(claim.device.provider, result.message, new Date(now)).catch(() => {})
           return await repo.rescheduleDelivery(claim.id, new Date(until), false)
         }
         case 'retry': {
@@ -430,11 +449,20 @@ export class PushWorker {
         }
       }
     } catch (err) {
+      this.metrics.deliveryResult(claim.device.provider, 'error' satisfies PushDeliveryOutcome)
       this.deps.log?.warn({ err, provider: claim.device.provider }, 'push: delivery failed')
       await repo
         .rescheduleDelivery(claim.id, new Date(now + BACKOFF_BASE_MS * 2 ** Math.min(claim.attempts, 8)), true)
         .catch(() => {})
     }
+  }
+
+  /** The first delivery after boot or a refusal marks the provider ready again; later ones refresh it now and then. */
+  private async reportSent(provider: PushProvider, now: number): Promise<void> {
+    const last = this.statusSentAt.get(provider)
+    if (!this.deps.status || (last !== undefined && now - last < STATUS_SENT_EVERY_MS)) return
+    this.statusSentAt.set(provider, now)
+    await this.deps.status.sent(provider, new Date(now)).catch(() => {})
   }
 
   private async maintain(): Promise<void> {

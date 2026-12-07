@@ -4,6 +4,7 @@ import { OrgId } from '../domain/ids.js'
 import type { SecretCipher } from '../secrets/cipher.js'
 import { orgScope } from '../secrets/scope.js'
 import type { PgPushRepo, PushDeviceRecord } from '../persistence/repositories/push.repo.js'
+import type { PushProviderBootStatus } from '../persistence/repositories/push-status.repo.js'
 import { pushEvents, type PushEvents, type PushEventsInput, type PushPlatform, type PushProvider } from './model.js'
 import { attentionFor, type Attention, type PushAgent } from './recipients.js'
 import type { PushTransport } from './transport.js'
@@ -21,6 +22,8 @@ export interface PushConfig {
   apns?: { teamId: string; keyId: string; topics: string[]; privateKey: string }
   /** Providers left off because their variables are only partly set. */
   errors: string[]
+  /** The same providers by name, for the Setup status (§7.3). */
+  partial: Array<{ provider: PushProvider; message: string }>
 }
 
 /** The deployment's push settings from the projected environment; a partial provider set leaves that provider off. */
@@ -36,23 +39,26 @@ export function resolvePushConfig(env: {
   PUSH_APNS_PRIVATE_KEY?: string | undefined
 }): PushConfig {
   const errors: string[] = []
+  const partial: PushConfig['partial'] = []
   const fcm = complete(
     errors,
-    'FCM',
+    partial,
+    'fcm',
     {
       PUSH_FCM_PROJECT_ID: env.PUSH_FCM_PROJECT_ID,
       PUSH_FCM_APP_IDS: env.PUSH_FCM_APP_IDS,
       PUSH_FCM_SERVICE_ACCOUNT: env.PUSH_FCM_SERVICE_ACCOUNT
     },
     (v) => ({
-      projectId: v.PUSH_FCM_PROJECT_ID,
-      appIds: list(v.PUSH_FCM_APP_IDS),
-      serviceAccount: v.PUSH_FCM_SERVICE_ACCOUNT
+      projectId: v.PUSH_FCM_PROJECT_ID!,
+      appIds: list(v.PUSH_FCM_APP_IDS!),
+      serviceAccount: v.PUSH_FCM_SERVICE_ACCOUNT!
     })
   )
   const apns = complete(
     errors,
-    'APNs',
+    partial,
+    'apns',
     {
       PUSH_APNS_TEAM_ID: env.PUSH_APNS_TEAM_ID,
       PUSH_APNS_KEY_ID: env.PUSH_APNS_KEY_ID,
@@ -60,10 +66,10 @@ export function resolvePushConfig(env: {
       PUSH_APNS_PRIVATE_KEY: env.PUSH_APNS_PRIVATE_KEY
     },
     (v) => ({
-      teamId: v.PUSH_APNS_TEAM_ID,
-      keyId: v.PUSH_APNS_KEY_ID,
-      topics: list(v.PUSH_APNS_TOPICS),
-      privateKey: v.PUSH_APNS_PRIVATE_KEY
+      teamId: v.PUSH_APNS_TEAM_ID!,
+      keyId: v.PUSH_APNS_KEY_ID!,
+      topics: list(v.PUSH_APNS_TOPICS!),
+      privateKey: v.PUSH_APNS_PRIVATE_KEY!
     })
   )
   return {
@@ -71,25 +77,31 @@ export function resolvePushConfig(env: {
     graceMs: env.PUSH_GRACE_MS,
     ...(fcm ? { fcm } : {}),
     ...(apns ? { apns } : {}),
-    errors
+    errors,
+    partial
   }
 }
 
-/** All of a provider's variables or none; a partial set is recorded in `errors` and leaves the provider off. */
+const PROVIDER_LABEL: Record<PushProvider, string> = { fcm: 'FCM', apns: 'APNs' }
+
+/** All of a provider's variables or none; a partial set is recorded in `errors` and `partial` and leaves the provider off. */
 function complete<K extends string, T>(
   errors: string[],
-  provider: string,
+  partial: PushConfig['partial'],
+  provider: PushProvider,
   values: Record<K, string | undefined>,
-  build: (values: Record<K, string>) => T
+  build: (values: Record<K, string | undefined>) => T
 ): T | undefined {
   const names = Object.keys(values) as K[]
   const set = names.filter((name) => values[name] !== undefined && values[name] !== '').length
   if (set === 0) return undefined
   if (set < names.length) {
-    errors.push(`push ${provider} config is partial: set ${names.join(', ')} together`)
+    const message = `push ${PROVIDER_LABEL[provider]} config is partial: set ${names.join(', ')} together`
+    errors.push(message)
+    partial.push({ provider, message })
     return undefined
   }
-  return build(values as Record<K, string>)
+  return build(values)
 }
 
 function list(value: string): string[] {
@@ -104,14 +116,21 @@ export function buildPushTransports(
   config: PushConfig,
   clock: Clock,
   fetchImpl?: typeof fetch
-): { transports: Map<PushProvider, PushTransport>; errors: Error[] } {
+): { transports: Map<PushProvider, PushTransport>; errors: Error[]; status: PushProviderBootStatus[] } {
   const transports = new Map<PushProvider, PushTransport>()
-  if (config.mode !== 'direct') return { transports, errors: [] }
+  if (config.mode !== 'direct') return { transports, errors: [], status: [] }
   const errors = config.errors.map((message) => new Error(message))
+  const status: PushProviderBootStatus[] = config.partial.map((p) => ({
+    provider: p.provider,
+    state: 'unusable',
+    detail: p.message
+  }))
   if (config.fcm) {
     const checked = checkFcmServiceAccount(config.fcm.serviceAccount, config.fcm.projectId)
-    if (checked.status !== 'ok') errors.push(new Error(`push FCM service account: ${checked.message}`))
-    else {
+    if (checked.status !== 'ok') {
+      errors.push(new Error(`push FCM service account: ${checked.message}`))
+      status.push({ provider: 'fcm', state: 'unusable', detail: checked.message })
+    } else {
       const fcm = new FcmTransport({
         key: checked.key,
         appIds: config.fcm.appIds,
@@ -119,14 +138,20 @@ export function buildPushTransports(
         ...(fetchImpl ? { fetch: fetchImpl } : {})
       })
       transports.set('fcm', fcm)
+      status.push({ provider: 'fcm', state: 'ready' })
     }
   }
   if (config.apns) {
     const checked = checkApnsKey(config.apns.privateKey, config.apns.teamId, config.apns.keyId)
-    if (checked.status !== 'ok') errors.push(new Error(`push APNs key: ${checked.message}`))
-    else transports.set('apns', new ApnsTransport({ key: checked.key, topics: config.apns.topics, clock }))
+    if (checked.status !== 'ok') {
+      errors.push(new Error(`push APNs key: ${checked.message}`))
+      status.push({ provider: 'apns', state: 'unusable', detail: checked.message })
+    } else {
+      transports.set('apns', new ApnsTransport({ key: checked.key, topics: config.apns.topics, clock }))
+      status.push({ provider: 'apns', state: 'ready' })
+    }
   }
-  return { transports, errors }
+  return { transports, errors, status }
 }
 
 export interface PushRegistration {
