@@ -162,41 +162,6 @@ describe('Bot permission sync scheduling and diagnostics', () => {
     expect((await result).allowedScopes).toHaveLength(6)
   })
 
-  it('re-checks a minute-old allow in the background, so the read does not wait for it', async () => {
-    let release!: () => void
-    const gate: { held?: Promise<void> } = {}
-    const f = fixture('telegram', member)
-    f.fetchImpl.mockImplementation(async (url, init) => {
-      await gate.held
-      return member(String(url), init)
-    })
-    expect((await f.resolve()).allowedScopes).toHaveLength(1)
-    expect(f.fetchImpl).toHaveBeenCalledTimes(2)
-    gate.held = new Promise<void>((resolve) => (release = resolve))
-    f.clock.advance(60_001)
-    expect((await f.resolve()).allowedScopes).toHaveLength(1)
-    // The re-check started and is still waiting on its provider; the read above did not.
-    expect(f.fetchImpl).toHaveBeenCalledTimes(3)
-    release()
-    await vi.waitFor(() => expect(f.fetchImpl).toHaveBeenCalledTimes(4))
-  })
-
-  it('never keeps an allow past two minutes when its re-checks fail', async () => {
-    let failing = false
-    const f = fixture('telegram', (url, init) =>
-      failing ? Response.json({ ok: false }, { status: 503 }) : member(url, init)
-    )
-    expect((await f.resolve()).allowedScopes).toHaveLength(1)
-    failing = true
-    f.clock.advance(60_001)
-    // A failed background re-check leaves the earned allow in place for the rest of its two minutes.
-    expect((await f.resolve()).allowedScopes).toHaveLength(1)
-    await vi.waitFor(() => expect(f.fetchImpl).toHaveBeenCalledTimes(3))
-    expect((await f.resolve()).allowedScopes).toHaveLength(1)
-    f.clock.advance(60_000)
-    expect(await f.resolve()).toMatchObject({ allowedScopes: [], degraded: true })
-  })
-
   it('stops waiting at the read deadline and serves the late answer to the next read', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     try {
@@ -218,6 +183,26 @@ describe('Bot permission sync scheduling and diagnostics', () => {
       const calls = f.fetchImpl.mock.calls.length
       expect((await f.service.resolve(scopesOf(f, 3), f.viewer)).allowedScopes).toHaveLength(3)
       expect(f.fetchImpl).toHaveBeenCalledTimes(calls)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('lets a refresh behind a served answer wait out a slow check', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      let release!: () => void
+      const held = new Promise<void>((resolve) => (release = resolve))
+      const f = fixture('telegram', member)
+      f.fetchImpl.mockImplementation(async (url, init) => {
+        await held
+        return member(String(url), init)
+      })
+      await f.service.addViewerIdentities(f.viewer)
+      const pending = f.service.resolve([f.scope], f.viewer, { background: true })
+      await vi.advanceTimersByTimeAsync(3_000)
+      release()
+      expect(await pending).toMatchObject({ allowedScopes: [{ id: f.scope.id }], degraded: false })
     } finally {
       vi.useRealTimers()
     }

@@ -5,7 +5,7 @@ import { OrgId } from '../domain/ids.js'
 import { canViewSession } from '../authorization/policy.js'
 import type { ExternalScopeRecord, SessionFilterQuery } from '../persistence/ports.js'
 import type { HttpDeps } from './deps.js'
-import type { SessionAccessPlugin } from './session-access-plugin.js'
+import type { SessionAccessIssue, SessionAccessPlugin } from './session-access-plugin.js'
 import { makeSessionAccessResolver } from './session-access.js'
 
 const scope: ExternalScopeRecord = {
@@ -190,12 +190,12 @@ describe('makeSessionAccessResolver snapshot', () => {
     const setSync = (state: 'enabled' | 'disabled') => {
       policy = { ...policy, state, currentRev: policy.currentRev + 1n }
     }
-    const resolve = vi.fn(async (given: readonly ExternalScopeRecord[]) => ({
+    const resolve = vi.fn(async (given: readonly ExternalScopeRecord[], _viewer?: unknown, _opts?: unknown) => ({
       allowedScopes: given.map(({ id, aclRevision }) => ({ id, aclRevision })),
       // Marks WHICH sweep an answer came from, so a test can tell a served
       // snapshot from the refresh that replaced it.
       degraded: ++sweeps > 1,
-      accessIssues: []
+      accessIssues: [] as SessionAccessIssue[]
     })) satisfies SessionAccessPlugin['resolve']
     const deps = {
       repos: {
@@ -323,6 +323,34 @@ describe('makeSessionAccessResolver snapshot', () => {
     await settle()
     expect(resolve).toHaveBeenCalledTimes(2)
     expect((await resolver.forQuery(request(), query)).degraded).toBe(true)
+  })
+
+  it('holds a sweep a provider could not answer for 5 s only, and tells a refresh behind it nobody waits', async () => {
+    const { deps, clock, resolve } = harness()
+    let first = true
+    resolve.mockImplementation(async (given) => {
+      const unavailable = first
+      first = false
+      return {
+        allowedScopes: unavailable ? [] : given.map(({ id, aclRevision }) => ({ id, aclRevision })),
+        degraded: unavailable,
+        accessIssues: unavailable ? [{ provider: 'feishu', reason: 'unavailable' as const }] : []
+      }
+    })
+    const resolver = makeSessionAccessResolver(deps)
+
+    expect((await resolver.forQuery(request(), query)).degraded).toBe(true)
+    expect(resolve.mock.calls[0]![2]).toEqual({ background: false })
+    // Inside its 5 s the read is served at once and starts the retry behind it.
+    clock.advance(1_000)
+    expect((await resolver.forQuery(request(), query)).degraded).toBe(true)
+    await settle()
+    expect(resolve.mock.calls[1]![2]).toEqual({ background: true })
+    expect((await resolver.forQuery(request(), query)).degraded).toBe(false)
+    // A full answer keeps the ordinary lease.
+    clock.advance(29_000)
+    await resolver.forQuery(request(), query)
+    expect(resolve).toHaveBeenCalledTimes(2)
   })
 
   it('blocks on a real sweep once the ceiling passes', async () => {

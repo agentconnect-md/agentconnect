@@ -95,6 +95,9 @@ const SNAPSHOT_MAX_STALE_MS = 60_000
 
 const MAX_SNAPSHOT_ENTRIES = 2_000
 
+/** A snapshot in which a provider could not answer is a retry, not a lease (session-access-cold-visit.md §2.3): the next read sweeps again. */
+const UNAVAILABLE_SNAPSHOT_MS = 5_000
+
 /**
  * Hand back the entry we have and refresh behind the request.
  *
@@ -219,7 +222,8 @@ function buildSessionAccessResolver(deps: HttpDeps): SessionAccessResolver {
   const forScopes = async (
     scopes: readonly ExternalScopeRecord[],
     viewer: SessionAccessViewer,
-    initialPolicies: PolicySnapshot
+    initialPolicies: PolicySnapshot,
+    background = false
   ): Promise<ScopedAccess> => {
     const { orgId, identitySet } = viewer
     // A provider whose sync is off has no say in what anyone can see: the SQL
@@ -233,7 +237,8 @@ function buildSessionAccessResolver(deps: HttpDeps): SessionAccessResolver {
         syncing.has(plugin.provider)
           ? plugin.resolve(
               scopes.filter((scope) => scope.provider === plugin.provider && scope.orgId === orgId),
-              viewer
+              viewer,
+              { background }
             )
           : Promise.resolve<SessionAccessResult>({ allowedScopes: [], degraded: false, accessIssues: [] })
       )
@@ -295,18 +300,25 @@ function buildSessionAccessResolver(deps: HttpDeps): SessionAccessResolver {
     // outlive its own freshness for there to be anything to serve while the
     // refresh runs. `SNAPSHOT_FRESH_MS` is applied by the reader below.
     ttl: SNAPSHOT_MAX_STALE_MS,
-    fetchMethod: (_key, stale, { context }) =>
-      forScopes(context.scopes, context.viewer, context.policies).catch((err: unknown) => {
-        // A refresh-behind rejection reaches no caller: stamp the surviving entry and log the one countable warn.
-        if (context.background) {
-          if (stale) stale.refreshFailedAt = new Date(deps.clock.now())
-          context.viewer.request.log.warn(
-            { orgId: context.viewer.orgId, cause: refreshFailureCause(err) },
-            'session access refresh-behind failed — still serving the previous snapshot'
-          )
+    fetchMethod: (_key, stale, { context, options }) =>
+      forScopes(context.scopes, context.viewer, context.policies, context.background).then(
+        (access) => {
+          if (access.accessIssues?.some((issue) => issue.reason === 'unavailable'))
+            options.ttl = UNAVAILABLE_SNAPSHOT_MS
+          return access
+        },
+        (err: unknown) => {
+          // A refresh-behind rejection reaches no caller: stamp the surviving entry and log the one countable warn.
+          if (context.background) {
+            if (stale) stale.refreshFailedAt = new Date(deps.clock.now())
+            context.viewer.request.log.warn(
+              { orgId: context.viewer.orgId, cause: refreshFailureCause(err) },
+              'session access refresh-behind failed — still serving the previous snapshot'
+            )
+          }
+          throw err
         }
-        throw err
-      })
+      )
   })
 
   /** `forScopes` behind the snapshot window. Callers treat the record as

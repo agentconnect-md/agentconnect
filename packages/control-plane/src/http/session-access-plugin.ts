@@ -55,5 +55,14 @@ export interface SessionAccessPlugin {
   provider: string
   available: boolean
   addViewerIdentities?(viewer: SessionAccessViewer): Promise<void>
-  resolve(scopes: readonly ExternalScopeRecord[], viewer: SessionAccessViewer): Promise<SessionAccessResult>
+  resolve(
+    scopes: readonly ExternalScopeRecord[],
+    viewer: SessionAccessViewer,
+    opts?: SessionAccessResolveOptions
+  ): Promise<SessionAccessResult>
+}
+
+/** `background`: a refresh behind an answer already served, so no reader waits on it. */
+export interface SessionAccessResolveOptions {
+  background?: boolean
 }

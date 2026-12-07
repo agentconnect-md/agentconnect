@@ -442,11 +442,8 @@ sessions in the Console.
 - Approvals and in-chat settings follow §4.4: linked editors only.
 - A missing link, a revoked bot, a mismatched tenant, a malformed response, or a
   provider failure never grants access. A successful verdict lasts at most two
-  minutes, as for the other providers. Every bot-checked provider (Telegram,
-  Discord, Google Chat, Teams) re-checks an allow in the background once it is
-  a minute old, and a failed re-check never extends it. A read waits at most two
-  seconds for checks; one still running then hides its sessions for that read
-  (reported as unavailable) and serves its answer to the next read.
+  minutes, as for the other providers. A console read waits at most 2 s for
+  these checks (session-access-cold-visit.md §2.3).
 
 Turning sync on and off, the fence on historical sessions, and the migration
 that marks earlier Teams conversations pending follow the same rules as
