@@ -442,6 +442,11 @@ and list rows can draw a small PR icon from it. (Decision 6.) The run link does 
 PR the agent opened mid-conversation, §12.6 of webchat-side-panels), so the hint must also be set when a branch
 lookup finds a PR, or the list icon misses those; until then the app keeps probing git-worktree sessions.
 
+As built (#4708): every `GET /sessions` row carries `pullRequestLinked`, true for a pull-request hook run or a
+GitHub pull request the session opened (`session_pull_request`), always false without a GitHub App, absent from an
+older CP. The app skips the probe only when it is `false` and the session has no worktree of its own, and draws
+the mark only for `true`.
+
 ## 6. Other code hosts
 
 | Host          | Session PR view | Basis                                                                                                                                                                                                                                |
@@ -498,6 +503,14 @@ The reasons and a phase 3 draft follow.
     "keep only what is currently delivered" model; mobile-push would need to define when it clears (e.g. on
     opening that session). This is the main reason it sits in phase 3, and it is built only if it fits the
     mobile-push rules at that time.
+- **Phase 3 outcome (2026-12-07): not built.** Checked against mobile-push as of its phase 2/3 changes
+  (`confirm`, `request`), it does not fit: (1) session-keyed pushes go to "my chats only" — the session's
+  owner — while an arm comes from anyone who may send in the session, so the armer is often not the owner;
+  (2) every pushed state there is a Postgres fact the worker re-evaluates, and a watcher's outcome lives in
+  edge memory, reported by a daemon (or a sandbox image) that would need a new frame first; (3) a watcher that
+  disappears with its sandbox produces no event at all, so the push could promise less than it seems to. It
+  becomes worth reopening if mobile-push adds a kind for someone else's session, or if the watcher becomes a
+  persisted, CP-owned state.
 
 ## 8. Phases
 
@@ -508,7 +521,7 @@ Effort is a rough estimate in days for someone who knows the code.
 | 0     | **Done in #4630.** Write routes' caller authorization (§5.3, decision 1): `maySendInSession` shared with session detail; `denyViewerWrite` + `maySendInSession` on both write routes; the GET's `canMerge`; two `AuditKind` values + migration + writes; integration tests                                                                                                               | Shipped                                                                                                                                                            | Shipped (`canMerge === false` replaces the merge box with a reason) | —                                                                  |
 | 1     | **Read-only PR view**: model + client; phone sheet fourth segment, Mac panel PR tab (full density, decision 10); collapsed check summary, folded reviews, thread cards + full text; degraded/shared/ambiguous hints; probe and refresh cadence (404 ladder 2s/5s/15s, foreground only, decision 6)                                                                                       | `provider` and `headOid` on the DTO, `expectedHeadOid` on merge (~1 day, decisions 9 and 11); a threat-model entry for a caller borrowing the agent's GitHub write | Merge sends `expectedHeadOid`                                       | ~4 days (iOS/Android/Mac looks, widget tests)                      |
 | 2     | **Writes**: Merge-when-ready (confirmed once on, `ALREADY_MERGEABLE` hand-off, `SANDBOX_ASLEEP` hint), direct Merge (confirmation sheet + forced re-read + `expectedHeadOid`, squash only, no biometrics), Auto-fix and Create PR (one tap, `sendStandalone`, gate, `gitlog.base`); the read-only sign-in's disabled hint; writes only when `canMerge` is present and true (decision 12) | —                                                                                                                                                                  | —                                                                   | ~3.5 days                                                          |
-| 3     | **Optional**: the session DTO's `pullRequestLinked` hint + list icon (§5.5); sandbox wake in the app; merge-result push (§7 draft, needs a daemon event frame + push kind, decided then)                                                                                                                                                                                                 | Hint ~1.5 days; push ~3 days (protocol frame, trigger, worker branch)                                                                                              | —                                                                   | Hint ~1 day; wake ~1 day; push ~1.5 days (Android/iOS render keys) |
+| 3     | **Optional**: the session DTO's `pullRequestLinked` hint + list icon (§5.5, built in #4708); sandbox wake in the app; merge-result push (§7 draft; not built, see §7's phase 3 outcome)                                                                                                                                                                                                  | Hint ~1.5 days; push ~3 days (protocol frame, trigger, worker branch)                                                                                              | —                                                                   | Hint ~1 day; wake ~1 day; push ~1.5 days (Android/iOS render keys) |
 |       | daemon (phase 3 push only)                                                                                                                                                                                                                                                                                                                                                               | `automerge/event` frame naming the session: ~2 days                                                                                                                |                                                                     |                                                                    |
 
 ## 9. Risks
