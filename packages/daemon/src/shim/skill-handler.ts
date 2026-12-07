@@ -78,6 +78,8 @@ export interface ClusterSkillHandlerDeps {
   now?: () => number
   /** How a Git plan Source is cloned in-pod; the helper and socket default to the image's. */
   git?: Partial<SkillGitPlanDeps>
+  /** Where a slow full reconcile says how long each of its stages took. */
+  log?: { info(message: string): void }
   /** The one manifest budget a Git plan reconcile charges; defaults to what a paging shim admits. */
   manifestLimits?: { maxFiles: number; maxTotalBytes: number }
   /** The bundle handler's staging, present only when this shim advertises `skill-git-writeback-v1`. */
@@ -96,6 +98,9 @@ interface PublishedPlan {
   /** Sources this plan can never install as planned; an unchanged plan reports them again without re-cloning them. */
   skipped: ClusterSkillSkippedSource[]
 }
+
+// A full reconcile faster than this is not worth a line; the unchanged-plan short-circuit never logs.
+const SLOW_RECONCILE_LOG_FLOOR_MS = 500
 
 const sourceDirectory = (sourceId: string): string => createHash('sha256').update(sourceId).digest('hex')
 const fileKey = (sourceId: string, path: string): string => `${sourceId}\0${path}`
@@ -403,9 +408,19 @@ export class ClusterSkillHandler {
       }
       // Cleared until this run publishes its whole plan again.
       this.published = undefined
+      const started = performance.now()
+      const stages: string[] = []
+      // Call when the previous stage ends: names it and starts the next.
+      let mark = started
+      const stageDone = (name: string): void => {
+        const now = performance.now()
+        stages.push(`${name} ${Math.round(now - mark)}ms`)
+        mark = now
+      }
       const git = gitPlan
         ? await this.acquireGitPlan(input, operation, mutationSignal)
         : new Map<string, GitPlanOutcome>()
+      if (gitPlan) stageDone('clone')
       const dropped = gitPlan ? this.chargeBudget(input, operation, git) : new Set<string>()
       const kept: string[] = []
       const staging: Array<{
@@ -492,6 +507,7 @@ export class ClusterSkillHandler {
           }
         })
       )
+      stageDone('install')
       for (const outcome of stagings) {
         // A failed CLI stage costs that source this run, never the session: the others publish and it keeps what it had.
         if ('error' in outcome) {
@@ -558,6 +574,7 @@ export class ClusterSkillHandler {
         publicationKey: input.replayKey,
         candidates
       })
+      stageDone('publish')
       // Bundled before the clones go, and only for a Source this run installed; a plan without `writeBack` stages nothing.
       const notInstalled = new Set([...skipped, ...budgetDropped].map((entry) => entry.sourceId))
       if (gitPlan && this.deps.writeBack) {
@@ -570,6 +587,10 @@ export class ClusterSkillHandler {
           abort: mutationSignal,
           ...(this.deps.git?.log ? { log: this.deps.git.log } : {})
         })
+        stageDone('write-back')
+      }
+      if (mark - started >= SLOW_RECONCILE_LOG_FLOOR_MS) {
+        this.deps.log?.info(`skills: reconciled in ${Math.round(mark - started)}ms — ${stages.join(', ')}`)
       }
       const reply = ClusterSkillReconcileResultSchema.parse(
         skillReplyFor(input, {
