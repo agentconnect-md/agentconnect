@@ -8040,7 +8040,7 @@
         },
         "notes": {
           "title": "Notes",
-          "quiet": "Write after quiet of",
+          "quiet": "Write after no new messages for",
           "minutes": {
             "10": "10 minutes",
             "30": "30 minutes",
@@ -8108,7 +8108,7 @@
         },
         "info": {
           "archive": "Lets the agent read your organization’s archived WeCom conversations and keep notes on them. Needs a conversation archive server that your organization runs.",
-          "app": "Lets the agent show people’s names, for members and outside contacts, instead of ids. Needs a WeCom self-built app: in WeCom, add it to Customer Contact’s API-callable apps and list this daemon’s address under its trusted IPs, which WeCom allows only once the app has a trusted domain or a message-receiving URL on a domain filed under the enterprise."
+          "app": "Lets the agent show people’s names, for members and outside contacts, instead of IDs. Needs a WeCom self-built app: in WeCom, add it to Customer Contact’s API-callable apps and list this daemon’s address under its trusted IPs. WeCom allows setting trusted IPs only once the app has a trusted domain or a message-receiving URL on a domain filed under the enterprise."
         },
         "createFailed": "The bot was created, but its advanced settings were not saved: {error} Set them in the bot’s settings.",
         "archiveDeclined": "The bot was created without the conversation archive. Set it in the bot’s settings."

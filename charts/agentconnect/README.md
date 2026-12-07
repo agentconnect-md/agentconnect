@@ -535,8 +535,8 @@ viewers whose Computer's policy allows peer-to-peer media.
 | `computerViewer.stun.urls` | `[]`    | Up to two `stun:` URLs, used in place of the relays' own |
 
 The mobile app watches a Computer with screenshots, and with video once its video release
-ships. `computerViewer.appVideo: false` keeps every app on screenshots, the switch back if
-video misbehaves; the app reads it from the Control Plane's `GET /runtime-config`.
+ships. `computerViewer.appVideo: false` keeps every app on screenshots as a fallback if
+video misbehaves; the app reads it from the Control Plane's `GET /api/v1/runtime-config`.
 
 | Value                     | Default | Meaning                                     |
 | ------------------------- | ------- | ------------------------------------------- |
