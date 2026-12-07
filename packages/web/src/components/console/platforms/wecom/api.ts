@@ -39,3 +39,19 @@ export const saveWeComArchive = (botId: string, body: { serverUrl: string; token
   apiPut<WeComArchive>(weComArchivePath(botId), body)
 
 export const clearWeComArchive = (botId: string) => apiDelete<WeComArchive>(weComArchivePath(botId))
+
+/** The organization's WeCom app, shared by all its WeCom bots; the secret is write-only. */
+export interface WeComApp {
+  corpId: string | null
+  secretSet: boolean
+  status: { checkedAt: string; status: string } | null
+}
+
+export const weComAppPath = (orgId?: string) => `${orgBase(orgId)}/wecom/app`
+
+export const fetchWeComApp = (path: string) => apiGet<WeComApp>(path)
+
+/** Owners only; the secret is required unless the enterprise id is the one the stored secret was entered with. */
+export const saveWeComApp = (body: { corpId: string; secret?: string }) => apiPut<WeComApp>(weComAppPath(), body)
+
+export const clearWeComApp = () => apiDelete<WeComApp>(weComAppPath())

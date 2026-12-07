@@ -8044,6 +8044,30 @@
           }
         }
       },
+      "app": {
+        "title": "用于显示姓名的企业微信自建应用",
+        "corpId": "企业ID",
+        "secret": "自建应用 Secret",
+        "secretStored": "已保存 · 输入新的 Secret 以替换",
+        "secretAgain": "更换企业ID后需重新输入",
+        "secretRequired": "请为此企业ID重新输入自建应用 Secret。",
+        "saved": "自建应用已保存。",
+        "remove": "移除",
+        "removePrompt": "从本组织所有企业微信机器人移除企业ID和自建应用 Secret?",
+        "keep": "保留",
+        "removed": "自建应用已移除。",
+        "status": {
+          "label": "状态",
+          "pending": "尚未检查",
+          "ok": "已连接",
+          "checkedAt": "检查于 {when}",
+          "codes": {
+            "secret_rejected": "企业ID或 Secret 错误",
+            "ip_not_allowed": "此 daemon 的地址不在应用的企业可信IP中",
+            "unreachable": "无法连接企业微信"
+          }
+        }
+      },
       "brand": "企业微信",
       "scan": {
         "title": "用企业微信 App 创建智能机器人",
