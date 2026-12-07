@@ -49,6 +49,8 @@ export class NotesRuns {
   private readonly gone = new Set<string>()
   // The notes each live run was told to fetch, by its session's outward id.
   private readonly given = new Map<string, string>()
+  // The job and connection each live run reads its own conversation through, by its session's outward id.
+  private readonly live = new Map<string, { job: NotesJob; conn: NotesConnection }>()
 
   constructor(private readonly deps: NotesRunDeps) {}
 
@@ -63,6 +65,7 @@ export class NotesRuns {
       const done = await this.deps.dispatch(job.agentId, msg, (id) => {
         sessionId = id
         this.published.set(id, undefined)
+        this.live.set(id, { job, conn })
         if (job.artifactId) this.given.set(id, job.artifactId)
       })
       if (sessionId && this.refused.has(sessionId)) return 'refused'
@@ -74,7 +77,13 @@ export class NotesRuns {
       if (sessionId) this.refused.delete(sessionId)
       if (sessionId) this.gone.delete(sessionId)
       if (sessionId) this.given.delete(sessionId)
+      if (sessionId) this.live.delete(sessionId)
     }
+  }
+
+  /** The job and connection of the live run a session is, else undefined: what its history read may reach. */
+  runOf(sessionId: string): { job: NotesJob; conn: NotesConnection } | undefined {
+    return this.live.get(sessionId)
   }
 
   /** A `notes-format` refusal: final for this run, which the same document would meet again. */

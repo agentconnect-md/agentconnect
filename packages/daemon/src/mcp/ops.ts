@@ -1,4 +1,5 @@
 import { isNotesCoordinate, notesToolRefusal } from '../notes/scope.js'
+import { NOTES_HISTORY_ARGS, readConversationHistory, type NotesHistoryDeps } from '../notes/history.js'
 import { randomUUID } from 'node:crypto'
 import {
   listDecisions,
@@ -255,7 +256,8 @@ export interface OpsDeps
     TaskReadDeps,
     CapabilityRequestDeps,
     AgentCronToolDeps,
-    ArtifactToolDeps {
+    ArtifactToolDeps,
+    NotesHistoryDeps {
   /** Rejected tool arguments are logged here at debug, key names only — the sole trace of them (#1921). */
   log?: Pick<Logger, 'debug'>
   /** Fail-closed turn gate checked before every daemon bridge tool; `name` is the tool asked for, so a refusal can be recorded. */
@@ -383,7 +385,8 @@ const HANDLERS: Map<string, ToolHandler<OpsDeps>> = new Map<string, ToolHandler<
   ['listArtifacts', listArtifacts],
   ['shareArtifact', shareArtifact],
   ['unshareArtifact', unshareArtifact],
-  ['deleteArtifact', deleteArtifact]
+  ['deleteArtifact', deleteArtifact],
+  ['readConversationHistory', readConversationHistory]
 ])
 
 // A reminder is followUp's `remind` mode: a follow-up of its own shape, taken where the turn's replies land (assistant-mode.md §5.12).
@@ -465,6 +468,7 @@ export const TOOL_ARG_SCHEMAS: Map<string, ZodType> = new Map<string, ZodType>([
   ['shareArtifact', SHARE_ARTIFACT_ARGS],
   ['unshareArtifact', UNSHARE_ARTIFACT_ARGS],
   ['deleteArtifact', DELETE_ARTIFACT_ARGS],
+  ['readConversationHistory', NOTES_HISTORY_ARGS],
   // The session's own conversation is read from trusted context alone — no arguments.
   ['getCurrentChannel', z.object({})],
   // One body serves every platform's credentialed attachment read, so one schema does too.
@@ -501,7 +505,7 @@ export async function executeTool(
   deps: OpsDeps
 ): Promise<unknown> {
   if (deps.canRun && !(await deps.canRun(ctx, name))) throw new Error('this agent turn has been stopped')
-  // notes.md §4.3: a notes run fetches and publishes its own notes and nothing else, whatever name the runtime sends.
+  // notes.md §4.3: a notes run reads its own conversation and fetches and publishes its own notes, whatever name the runtime sends.
   const notesRefusal = isNotesCoordinate(ctx.thread) ? notesToolRefusal(name) : undefined
   if (notesRefusal) throw new Error(notesRefusal)
   // assistant-mode.md §5.12: a follow-up's check runs only the read tools it was offered, whatever name the runtime sends.

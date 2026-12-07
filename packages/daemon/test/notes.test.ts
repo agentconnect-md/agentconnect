@@ -10,6 +10,7 @@ import { NOTES_MAX_MESSAGES, notesPlaceholderName, notesPrompt, readForNotes } f
 import { NotesRuns, notesRunMessage } from '../src/notes/run.js'
 import { isNotesCoordinate, notesPermissionMode, notesToolRefusal, notesTools } from '../src/notes/scope.js'
 import { executeTool, type OpsDeps, type SessionContext } from '../src/mcp/ops.js'
+import { readNotesHistory } from '../src/notes/history.js'
 import { openTestStore } from './store-support.js'
 
 const AGENT = '00000000-0000-4000-8000-0000000000a1'
@@ -350,6 +351,7 @@ describe('a notes run', () => {
     expect(prompt).toContain('示例群')
     expect(prompt).toContain('single Markdown file')
     expect(prompt).toContain('Include no images and no links')
+    expect(prompt).toContain('call `readConversationHistory`')
   })
 
   it('ends as gone only when the notes it was given are not found, not for any other id it asks about', async () => {
@@ -404,9 +406,10 @@ describe('a notes run', () => {
     })
   })
 
-  it('offers and runs only fetchArtifact and publishArtifact', async () => {
-    expect(notesTools().map((t) => t.name)).toEqual(['fetchArtifact', 'publishArtifact'])
+  it('offers and runs only fetchArtifact, publishArtifact and readConversationHistory', async () => {
+    expect(notesTools().map((t) => t.name)).toEqual(['fetchArtifact', 'publishArtifact', 'readConversationHistory'])
     expect(notesToolRefusal('publishArtifact')).toBeUndefined()
+    expect(notesToolRefusal('readConversationHistory')).toBeUndefined()
     const ctx = {
       agentId: AGENT,
       platform: 'wecom',
@@ -422,5 +425,132 @@ describe('a notes run', () => {
     expect(notesPermissionMode('claude-acp', ['default', 'acceptEdits', 'plan'])).toBe('acceptEdits')
     expect(notesPermissionMode('codex-acp', ['read-only', 'workspace-write', 'agent'])).toBe('workspace-write')
     expect(notesPermissionMode('other', ['plan', 'yolo'])).toBe('plan')
+  })
+
+  describe('its history read', () => {
+    // A conversation's archive by id, newest first, honouring `latest` and `limit` as the archive does.
+    function archive(byId: Record<string, PlatformChannelHistoryMessage[]>, gap?: { from: string; to: string }) {
+      const asked: { channel: string; latest?: string; limit?: number }[] = []
+      const conn = {
+        ...fakeConn(() => []),
+        ...(gap ? { archiveGap: () => gap } : {}),
+        getChannelHistory: async (channel: string, o?: { latest?: string; limit?: number }) => {
+          asked.push({ channel, ...o })
+          const all = (byId[channel] ?? []).filter((m) => o?.latest === undefined || Number(m.ts) <= Number(o.latest))
+          const page = all.slice(0, o?.limit ?? 200)
+          return { messages: page, hasMore: page.length < all.length }
+        }
+      }
+      return { conn, asked }
+    }
+    const own = Array.from({ length: 600 }, (_, i) => msg(599 - i))
+    const body = (out: string) =>
+      out.split('<<<ARCHIVED-MESSAGES n0nce\n')[1]!.split('\nARCHIVED-MESSAGES n0nce>>>')[0]!
+    const lines = (out: string) =>
+      body(out)
+        .split('\n')
+        .map((l) => JSON.parse(l) as { time: string; text?: string })
+
+    it('reads the newest page up to the run’s activity, oldest first, between nonce markers', async () => {
+      const { conn, asked } = archive({ [job.conversationId]: own })
+      const out = await readNotesHistory(conn as never, job, {}, 'n0nce')
+      expect(asked).toEqual([{ channel: job.conversationId, latest: String(job.activityAt), limit: 51 }])
+      const read = lines(out)
+      expect(read).toHaveLength(50)
+      expect(read[49]!.text).toBe('message 499')
+      expect(read[0]!.text).toBe('message 450')
+      expect(out).toContain('Messages: 50')
+      expect(out).toContain(`pass before "${read[0]!.time}"`)
+      expect(out).not.toContain('message 500')
+    })
+
+    it('pages back with before, and says when the archive holds nothing earlier', async () => {
+      const { conn } = archive({ [job.conversationId]: own.slice(-60) })
+      const first = await readNotesHistory(conn as never, job, { limit: 40 }, 'n0nce')
+      const before = lines(first)[0]!.time
+      const second = await readNotesHistory(conn as never, job, { before, limit: 40 }, 'n0nce')
+      expect(lines(second).map((m) => m.text)).toEqual(Array.from({ length: 20 }, (_, i) => `message ${i}`))
+      expect(second).toContain('The archive holds no earlier messages.')
+    })
+
+    it('leaves messages sharing the oldest time whole for the next call', async () => {
+      const at = String(T0 + 10 * MIN)
+      const tied = [msg(20), msg(19), msg(18, { ts: at }), msg(17, { ts: at }), msg(16, { ts: at }), msg(5)]
+      const { conn } = archive({ [job.conversationId]: tied })
+      const first = await readNotesHistory(conn as never, job, { limit: 3 }, 'n0nce')
+      expect(lines(first).map((m) => m.text)).toEqual(['message 19', 'message 20'])
+      const before = first.split('pass before ')[1]!.split(' ')[0]!
+      const second = await readNotesHistory(conn as never, job, { before: JSON.parse(before), limit: 3 }, 'n0nce')
+      expect(lines(second).map((m) => m.text)).toEqual(['message 18', 'message 17', 'message 16'])
+    })
+
+    it('never reads past the run’s activity, even with a later before', async () => {
+      const { conn, asked } = archive({ [job.conversationId]: own })
+      await readNotesHistory(conn as never, job, { before: new Date(job.activityAt + 99 * MIN).toISOString() }, 'n0nce')
+      expect(Number(asked[0]!.latest)).toBe(job.activityAt)
+    })
+
+    it('reads only the run’s own conversation, whatever the arguments name', async () => {
+      const { conn, asked } = archive({
+        [job.conversationId]: own,
+        'archive:chat-other': [msg(1, { text: 'elsewhere' })]
+      })
+      const deps = { notesRun: async () => ({ job, conn }) } as unknown as OpsDeps
+      const ctx = { agentId: AGENT, platform: 'wecom', channel: 'notes:x', thread: 'notes:run-1', tools: [] }
+      const out = (await executeTool(
+        ctx as unknown as SessionContext,
+        'readConversationHistory',
+        { conversationId: 'archive:chat-other', channel: 'archive:chat-other', limit: 5 },
+        deps
+      )) as string
+      expect(asked.map((a) => a.channel)).toEqual([job.conversationId])
+      expect(out).not.toContain('elsewhere')
+      expect(out).toMatch(/^Messages: 5/)
+      expect(out).toMatch(/<<<ARCHIVED-MESSAGES [0-9a-f]{18}\n/)
+    })
+
+    it('names a gap the archive did not keep where it overlaps the page', async () => {
+      const gap = { from: new Date(T0 + 455 * MIN).toISOString(), to: new Date(T0 + 470 * MIN).toISOString() }
+      const { conn } = archive({ [job.conversationId]: own }, gap)
+      expect(await readNotesHistory(conn as never, job, {}, 'n0nce')).toContain('did not keep messages')
+      const older = await readNotesHistory(
+        conn as never,
+        job,
+        { before: new Date(T0 + 100 * MIN).toISOString() },
+        'n0nce'
+      )
+      expect(older).not.toContain('did not keep messages')
+    })
+
+    it('refuses outside a live notes run, and elsewhere than a notes coordinate', async () => {
+      const notes = { agentId: AGENT, platform: 'wecom', channel: 'notes:x', thread: 'notes:run-1', tools: [] }
+      const gone = { notesRun: async () => undefined } as unknown as OpsDeps
+      await expect(executeTool(notes as never, 'readConversationHistory', {}, gone)).rejects.toThrow(
+        /not a live notes run/
+      )
+      const { conn } = archive({ [job.conversationId]: own })
+      const live = { notesRun: async () => ({ job, conn }) } as unknown as OpsDeps
+      const chat = { ...notes, channel: 'C0001', thread: '1700000000.000100' }
+      await expect(executeTool(chat as never, 'readConversationHistory', {}, live)).rejects.toThrow(
+        /not a live notes run/
+      )
+    })
+
+    it('knows a run’s job only while its session is live', async () => {
+      let during: unknown
+      const runs = new NotesRuns({
+        platformOf: () => 'wecom',
+        dispatch: async (_agentId, _msg, onSessionReady) => {
+          onSessionReady('session-1')
+          during = runs.runOf('session-1')?.job
+          return 'session-1'
+        },
+        newId: () => 'run-1'
+      })
+      await runs.run(job, fakeConn(() => []) as never)
+      expect(during).toBe(job)
+      expect(runs.runOf('session-1')).toBeUndefined()
+      expect(runs.runOf('session-2')).toBeUndefined()
+    })
   })
 })
