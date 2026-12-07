@@ -2,7 +2,8 @@
 
 **Status:** The three steps of the rollout (§10) are implemented: the Control Plane and
 protocol, the daemon's watch and run with the console's read of the source conversation, and
-the console. The chat of §8 is deferred. Product decisions recorded 2026-12-06 (§3).
+the console. The chat of §8 is deferred. Product decisions recorded 2026-12-06 (§3); the
+setting moved from the agent to the archive it reads the same day (D9, §6).
 
 **Builds on:** [wecom-conversation-archive.md](wecom-conversation-archive.md) (the archive
 server, its read rule and the names of §5.1), [artifacts.md](artifacts.md) (what notes are
@@ -54,9 +55,9 @@ Not goals of this design:
 | D4  | Notes are artifacts. They get revisions, a viewer and sharing from [artifacts.md](artifacts.md) and add none of their own.                                          |
 | D5  | Notes are seen by organization owners, the people who may read the archive. An owner shares them as any artifact is shared.                                         |
 | D6  | Every archived conversation gets notes, direct chats included, with no step where a person creates them.                                                            |
-| D7  | A conversation is noted once it has had no new message for the agent's interval, thirty minutes unless changed. No new message, no new revision.                    |
+| D7  | A conversation is noted once it has had no new message for its source's interval, thirty minutes unless changed. No new message, no new revision.                   |
 | D8  | One document per conversation per week. Each run rewrites that week's document, so a busy conversation does not fill the list.                                      |
-| D9  | Connecting the archive is the choice. Once an agent's bot has one, Notes are on for that agent; its settings turn them off or change the interval (§6).             |
+| D9  | Connecting the archive is the choice: Notes are on once it is set. The setting is the source's, not the agent's, since sources differ in what they need (§6).       |
 | D10 | A notes page has one chat, shared by everyone who can see the notes, in which the agent answers when it is mentioned (§8). It is not part of the first version.     |
 | D11 | Notes need artifacts. A deployment without the artifact store has no Notes: no runs, no page, no setting.                                                           |
 
@@ -70,21 +71,25 @@ already answers with each one's last activity time
 ([wecom-conversation-archive.md](wecom-conversation-archive.md) §5). A conversation is
 **due** when both hold:
 
-- its last activity is older than the agent's interval, and
+- its last activity is older than its bot's archive interval, and
 - its last activity is newer than what its notes already cover.
 
 A due conversation gets one run. Further rules:
 
-- **No backfill.** Watching starts when Notes first come on for the agent. A conversation
+- **No backfill.** Watching starts when Notes first come on for the bot. A conversation
   that was last active before then gets no notes until someone writes in it again.
 - **One run at a time per agent,** the conversation that has been quiet longest first. A
   burst of due conversations is worked through in order; none is skipped.
 - **A run that fails is tried again at a later look,** up to three times for the same
   activity; after that the conversation waits for its next message. Notes the Control Plane
   refuses as not one Markdown file are not tried again.
-- **Nothing is watched while Notes are off** for the agent, while the daemon is draining or
-  does not hold the bot's connection or duty, or on a deployment without artifacts. Turning
-  Notes off forgets the watch, so turning them on again starts afresh.
+- **Nothing is watched while Notes are off** for the bot's archive, while the daemon is
+  draining or does not hold the bot's connection or duty, or on a deployment without
+  artifacts. Turning Notes off forgets that bot's watch, so turning them on again starts
+  afresh; the agent's other bots keep theirs.
+
+The daemon reads the setting from the connection that serves the archive, through an optional
+member of the platform connection contract; core never reads a platform's own configuration.
 
 What the daemon keeps per agent, bot and conversation is small: the last activity seen, the
 activity time the notes cover, the week and its artifact's id, and the failed attempts. That
@@ -186,16 +191,21 @@ notes are shared with sees the notes and not the source conversation.
 
 ## 6. Settings
 
-One setting on the agent, shown only when one of its bots has an archive:
+The setting belongs to the source that is read, not to the agent that writes: whether a
+source is worth noting, and how soon, depends on the source, and another kind of source may
+need other options. For a WeCom bot's conversation archive it is stored with the archive and
+shown in the archive's form once an archive is set:
 
-| Field                | Default | Meaning                                                              |
-| -------------------- | ------- | -------------------------------------------------------------------- |
-| Notes                | On      | Whether this agent writes notes for its bots' archived conversations |
-| Write after quiet of | 30 min  | How long a conversation must be quiet before it is noted             |
+| Field                | Default | Meaning                                                   |
+| -------------------- | ------- | --------------------------------------------------------- |
+| Notes                | On      | Whether notes are written of this archive's conversations |
+| Write after quiet of | 30 min  | How long a conversation must be quiet before it is noted  |
 
 The interval is one of 10 minutes, 30 minutes, 1 hour, 4 hours or 1 day. Turning Notes off
-stops the runs and leaves the notes already written. Anyone who can edit the agent can
-change the setting.
+stops the runs and leaves the notes already written. The setting is not secret: it is kept
+on the bot beside the archive's status, saved through the archive's own route, sent to the
+daemon with the archive and removed with it. Only an organization owner can change it, as
+only an owner can set the archive.
 
 ## 7. Console
 
@@ -204,8 +214,8 @@ change the setting.
 A **Notes** entry sits beside Sessions. It is shown where artifacts are available and the
 viewer can see at least one set of notes, which one row of the notes list answers. An
 organization that never connects an archive never sees the entry. One that has just connected
-one sees it with its first notes: until then the list has nothing to show, and the agent's
-page already carries the setting (§6) that says notes will be written.
+one sees it with its first notes: until then the list has nothing to show, and the archive's
+form already carries the setting (§6) that says notes will be written.
 
 ### 7.2 The list
 
@@ -278,13 +288,13 @@ its own before it is built.
 
 ## 10. Rollout
 
-1. **Control Plane and protocol.** The agent's Notes setting and its projection to the
-   daemon; the notes publisher kind, the recorded source and the update rule on artifacts;
+1. **Control Plane and protocol.** The archive's Notes setting and its projection to the
+   daemon with the archive; the notes publisher kind, the recorded source and the update rule on artifacts;
    the audience of a notes run's session; listing notes.
 2. **Daemon.** The watch, the per-conversation record, the run the daemon feeds one
    conversation's new messages with its closed tool set, and the read of the source
    conversation the console asks for.
 3. **Console.** The Notes entry, the list, the notes page with the source conversation, and
-   the setting on the agent's page.
+   the setting in the archive's form.
 
 The chat of §8 is not scheduled. A notes page ships without one.

@@ -1,5 +1,5 @@
-// The Notes watch (notes.md §4.1): which archived conversations have gone quiet with activity their notes do not cover, one run at a time per agent.
-import { NOTES_V1_FEATURE, type AgentNotesSetting } from '@agentconnect.md/protocol'
+// The Notes watch (notes.md §4.1): which archived conversations have gone quiet with activity their notes do not cover, per each bot's archive setting, one run at a time per agent.
+import { NOTES_V1_FEATURE, type NotesSetting } from '@agentconnect.md/protocol'
 import type { PlatformChannelRef, PlatformConnection } from '../platforms/contract.js'
 import type { NotesConversationRow, NotesRecords } from '../store/notes-records.js'
 
@@ -13,7 +13,7 @@ const ARCHIVE_LAG_MS = 60 * 60_000
 /** The part of a connection the watch and the run use: the listing and history ports of an archive. */
 export type NotesConnection = Pick<PlatformConnection, 'listChannels' | 'getChannelInfo' | 'getUserProfile'> &
   Required<Pick<PlatformConnection, 'getChannelHistory'>> &
-  Pick<PlatformConnection, 'archiveGap' | 'isArchivedConversation' | 'nameArchivedConversation'>
+  Pick<PlatformConnection, 'archiveGap' | 'isArchivedConversation' | 'nameArchivedConversation' | 'notesSetting'>
 
 /** Whether a live connection serves archived conversations through the read ports. */
 export function servesArchive(conn: unknown): conn is NotesConnection {
@@ -62,8 +62,8 @@ export type NotesRunResult = false | 'refused' | { artifactId?: string }
 
 export interface NotesWatchDeps {
   now(): number
-  /** Every agent this daemon has, with its Notes setting and bots. */
-  agents(): Iterable<{ id: string; notes: AgentNotesSetting; integrations: readonly { id: string }[] }>
+  /** Every agent this daemon has, with its bots. */
+  agents(): Iterable<{ id: string; integrations: readonly { id: string }[] }>
   /** This daemon may run the agent's work now: it holds its duty, and the agent is neither paused nor draining. */
   mayRun(agentId: string): boolean
   /** Runs may start at all: the daemon is not draining and the Control Plane serves artifacts. */
@@ -89,10 +89,6 @@ export class NotesWatch {
     this.sweeping = true
     try {
       for (const agent of this.deps.agents()) {
-        if (!agent.notes.enabled) {
-          await this.deps.records.forgetWatch(agent.id)
-          continue
-        }
         if (!this.deps.mayRun(agent.id)) continue
         let looked = false
         for (const integration of agent.integrations) if (await this.look(agent.id, integration.id)) looked = true
@@ -107,6 +103,11 @@ export class NotesWatch {
   private async look(agentId: string, integrationId: string): Promise<boolean> {
     const conn = this.deps.connection(integrationId)
     if (!servesArchive(conn)) return false
+    // A bot whose Notes are off is not watched, so turning them on again starts afresh.
+    if (!notesOf(conn)) {
+      await this.deps.records.forgetWatch(agentId, integrationId)
+      return false
+    }
     const now = this.deps.now()
     const watch = await this.deps.records.watch(agentId, integrationId, now)
     if (watch.lookedAt > watch.startedAt && now - watch.lookedAt < NOTES_LOOK_INTERVAL_MS) return false
@@ -144,13 +145,16 @@ export class NotesWatch {
   private async drain(agentId: string): Promise<void> {
     for (;;) {
       const agent = [...this.deps.agents()].find((a) => a.id === agentId)
-      if (!agent?.notes.enabled || !this.deps.available() || !this.deps.mayRun(agentId)) return
+      if (!agent || !this.deps.available() || !this.deps.mayRun(agentId)) return
       const now = this.deps.now()
       const rows = await this.deps.records.uncovered(agentId)
       const held = new Set(agent.integrations.map((i) => i.id))
-      // A bot whose connection is away leaves its conversations pending and does not hold up the agent's other bots.
-      const usable = (id: string) => held.has(id) && servesArchive(this.deps.connection(id))
-      const row = rows.find((r) => usable(r.integrationId) && notesDue(r, now, agent.notes.quietMinutes))
+      // A bot whose connection is away or whose Notes are off leaves its conversations pending and does not hold up the agent's other bots.
+      const notes = (id: string) => (held.has(id) ? notesOf(this.deps.connection(id)) : undefined)
+      const row = rows.find((r) => {
+        const setting = notes(r.integrationId)
+        return setting !== undefined && notesDue(r, now, setting.quietMinutes)
+      })
       if (!row) return
       const conn = this.deps.connection(row.integrationId)
       if (!servesArchive(conn)) return
@@ -179,6 +183,13 @@ export class NotesWatch {
       else return await this.deps.records.failed(row, row.activityAt)
     }
   }
+}
+
+/** The bot's Notes setting where its connection serves an archive with Notes on. */
+function notesOf(conn: unknown): NotesSetting | undefined {
+  if (!servesArchive(conn)) return undefined
+  const setting = conn.notesSetting?.()
+  return setting?.enabled ? setting : undefined
 }
 
 function errText(err: unknown): string {

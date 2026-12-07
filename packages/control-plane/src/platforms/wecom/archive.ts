@@ -1,9 +1,24 @@
-// A WeCom bot's conversation archive (wecom-conversation-archive.md §3): the address guard, and the status its daemon reports.
+// A WeCom bot's conversation archive (wecom-conversation-archive.md §3): the address guard, its Notes setting, and the status its daemon reports.
 import { isIP } from 'node:net'
-import type { ArchiveCheckFailure, ArchiveServerStatus, IntegrationArchiveStatus } from '@agentconnect.md/protocol'
+import {
+  DEFAULT_NOTES_SETTING,
+  NotesSetting,
+  type ArchiveCheckFailure,
+  type ArchiveServerStatus,
+  type IntegrationArchiveStatus
+} from '@agentconnect.md/protocol'
 import { isLinkLocalOrUnspecifiedAddress } from '../../net/guarded-fetch.js'
 import { ARCHIVE_STATUS_KEY } from '../../orchestrator/archiveStatus.js'
 import type { BotRecord } from '../../persistence/ports.js'
+
+/** The `platformConfig` entry holding the archive's Notes setting; not secret, and removed with the archive. */
+export const ARCHIVE_NOTES_KEY = 'archiveNotes'
+
+/** The archive's Notes setting as stored on the bot, else the default: on, after thirty quiet minutes. */
+export function archiveNotesSetting(bot: Pick<BotRecord, 'platformConfig'>): NotesSetting {
+  const parsed = NotesSetting.safeParse(bot.platformConfig?.[ARCHIVE_NOTES_KEY])
+  return parsed.success ? parsed.data : DEFAULT_NOTES_SETTING
+}
 
 const INVALID = 'Enter a valid archive server address (for example, https://archive.example.test).'
 

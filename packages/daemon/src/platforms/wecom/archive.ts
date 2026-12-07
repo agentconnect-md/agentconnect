@@ -243,7 +243,7 @@ export class WeComArchiveClient {
   private readonly usable: boolean
 
   constructor(
-    archive: IntegrationWeComArchive,
+    archive: Pick<IntegrationWeComArchive, 'serverUrl' | 'token'>,
     private readonly deps: ArchiveClientDeps = {}
   ) {
     this.policy = deps.policy ?? (() => archiveEgressPolicy())
@@ -255,7 +255,7 @@ export class WeComArchiveClient {
   }
 
   /** Whether this client asks `archive` exactly: the same address and token. */
-  serves(archive: IntegrationWeComArchive): boolean {
+  serves(archive: Pick<IntegrationWeComArchive, 'serverUrl' | 'token'>): boolean {
     return (
       this.token === archive.token &&
       this.serverUrl === (checkArchiveServerUrl(archive.serverUrl, this.policy()) ?? archive.serverUrl)

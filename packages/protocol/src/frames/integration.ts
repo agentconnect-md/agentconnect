@@ -88,13 +88,23 @@ export const IntegrationDingTalkConfig = z.object({
 })
 export type IntegrationDingTalkConfig = z.infer<typeof IntegrationDingTalkConfig>
 
-// The conversation archive's server and its access token, both set or absent (wecom-conversation-archive.md §3).
+// The quiet intervals a source's Notes may wait for, in minutes (notes.md §6).
+export const NOTES_QUIET_MINUTES = [10, 30, 60, 240, 1440] as const
+export const NotesQuietMinutes = z.union([z.literal(10), z.literal(30), z.literal(60), z.literal(240), z.literal(1440)])
+export type NotesQuietMinutes = z.infer<typeof NotesQuietMinutes>
+// Whether notes are written of a source's archived conversations, and after how long quiet (notes.md §6); on, thirty minutes by default.
+export const NotesSetting = z.object({ enabled: z.boolean(), quietMinutes: NotesQuietMinutes })
+export type NotesSetting = z.infer<typeof NotesSetting>
+export const DEFAULT_NOTES_SETTING: NotesSetting = { enabled: true, quietMinutes: 30 }
+
+// The conversation archive's server and its access token, both set or absent, with the archive's Notes setting (wecom-conversation-archive.md §3).
 export const IntegrationWeComArchive = z.object({
   serverUrl: z
     .string()
     .url({ protocol: /^https?$/ })
     .max(1024), // normalized base URL without trailing slash
-  token: z.string().min(1).max(1024) // access token (plaintext — never log, never into a runtime's environment)
+  token: z.string().min(1).max(1024), // access token (plaintext — never log, never into a runtime's environment)
+  notes: NotesSetting
 })
 export type IntegrationWeComArchive = z.infer<typeof IntegrationWeComArchive>
 

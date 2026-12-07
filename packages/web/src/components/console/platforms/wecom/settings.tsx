@@ -3,11 +3,13 @@
 import { createContext, useContext, useRef, useState, type ReactNode } from 'react'
 import { useFormatter, useTranslations } from 'next-intl'
 import useSWR from 'swr'
-import { ApiError, type BotDto } from '@/lib/api'
+import { ApiError, type BotDto, type NotesQuietMinutes, type NotesSetting } from '@/lib/api'
+import { NOTES_QUIET_MINUTES } from '@/lib/notes'
 import { MOCK_MODE } from '@/lib/data'
 import { useOrgs } from '@/lib/org-context'
 import { ConfirmationDialog } from '@/components/console/ConfirmationDialog'
 import { ConfirmStrip } from '@/components/console/ConfirmStrip'
+import { Toggle } from '@/components/ui'
 import {
   clearWeComApp,
   clearWeComArchive,
@@ -223,6 +225,14 @@ function ArchiveForm({
   }
 
   const save = () => run(() => saveWeComArchive(bot.id, { serverUrl: addressTrim, token: tokenTrim }), t('saved'))
+  // The stored address keeps its token, so the Notes setting saves on its own.
+  const notes = saved.serverUrl && saved.notes ? { serverUrl: saved.serverUrl, setting: saved.notes } : null
+  const saveNotes = (patch: Partial<NotesSetting>) =>
+    notes &&
+    run(
+      () => saveWeComArchive(bot.id, { serverUrl: notes.serverUrl, notes: { ...notes.setting, ...patch } }),
+      t('saved')
+    )
 
   const submit = () => {
     if (!canSave) return
@@ -271,6 +281,46 @@ function ArchiveForm({
             />
           </Field>
         </div>
+        {notes && (
+          <div className="flex flex-col rounded-md border border-(--border-subtle)" data-archive-notes>
+            <div className="flex items-center justify-between gap-4 px-3 py-2">
+              <span className="font-sans text-[12.5px] font-semibold leading-normal text-(--text-primary)">
+                {t('notes.title')}
+              </span>
+              <Toggle
+                checked={notes.setting.enabled}
+                disabled={busy}
+                ariaLabel={t('notes.title')}
+                onChange={(enabled) => void saveNotes({ enabled })}
+              />
+            </div>
+            {notes.setting.enabled && (
+              <div className="flex items-center justify-between gap-4 border-t border-(--border-subtle) px-3 py-2">
+                <label
+                  htmlFor={`wecom-archive-notes-${bot.id}`}
+                  className="font-sans text-[12.5px] font-normal leading-normal text-(--text-secondary)"
+                >
+                  {t('notes.quiet')}
+                </label>
+                <select
+                  id={`wecom-archive-notes-${bot.id}`}
+                  className="inp w-auto"
+                  value={notes.setting.quietMinutes}
+                  disabled={busy}
+                  onChange={(event) =>
+                    void saveNotes({ quietMinutes: Number(event.target.value) as NotesQuietMinutes })
+                  }
+                >
+                  {NOTES_QUIET_MINUTES.map((minutes) => (
+                    <option key={minutes} value={minutes}>
+                      {t(`notes.minutes.${minutes}`)}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+          </div>
+        )}
         <div className="flex flex-wrap gap-2">
           <button className="dsbtn sm dsbtn-primary" disabled={!canSave} type="submit">
             {busy ? common('saving') : common('save')}

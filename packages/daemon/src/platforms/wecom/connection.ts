@@ -10,7 +10,8 @@ import type {
   IntegrationAppStatus,
   IntegrationArchiveStatus,
   IntegrationWeComApp,
-  IntegrationWeComArchive
+  IntegrationWeComArchive,
+  NotesSetting
 } from '@agentconnect.md/protocol'
 import type { LoadedAgent } from '../../agents/load-agents.js'
 import type { Logger } from '../../log.js'
@@ -313,6 +314,8 @@ export class WeComConnection implements PlatformConnection, WeComReplyPort, WeCo
   private readonly archivedSeen = new Map<string, { direct: boolean }>()
   // The span the archive's last status said it did not keep.
   private gap: { from: string; to: string } | undefined
+  // The archive's Notes setting, applied without touching the client.
+  private notes: NotesSetting | undefined
   /** Present only while the archive's two fields are set, so core's port probe answers for this connection's configuration. */
   getChannelHistory?: (channel: string, options?: PlatformChannelHistoryOptions) => Promise<PlatformChannelHistoryPage>
   private stopped = false
@@ -374,6 +377,7 @@ export class WeComConnection implements PlatformConnection, WeComReplyPort, WeCo
 
   /** Apply the archive's fields, true when they changed: a new server or token replaces the client, is checked at once and drops the names worked out before it; none withdraws history. */
   setArchive(archive: IntegrationWeComArchive | undefined): boolean {
+    this.notes = archive?.notes
     if (archive ? this.archive?.serves(archive) : !this.archive) return false
     if (this.archiveTimer) clearTimeout(this.archiveTimer)
     this.archiveTimer = undefined
@@ -452,6 +456,10 @@ export class WeComConnection implements PlatformConnection, WeComReplyPort, WeCo
 
   archiveGap(): { from: string; to: string } | undefined {
     return this.archive ? this.gap : undefined
+  }
+
+  notesSetting(): NotesSetting | undefined {
+    return this.archive ? this.notes : undefined
   }
 
   private now(): number {

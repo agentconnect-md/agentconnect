@@ -21,8 +21,7 @@ import {
   type ChatActions,
   isCodeHostProvider,
   redactGitUrlSecrets,
-  type CodeHostProvider,
-  type AgentNotesSetting
+  type CodeHostProvider
 } from '@agentconnect.md/protocol'
 import type { PrismaLike } from '../prisma.js'
 import type {
@@ -459,7 +458,6 @@ function toRecord(a: AgentWithUsers): AgentRecord {
     allowedTargetAgentIds: a.allowedTargetAgentIds,
     introduceOnJoin: a.introduceOnJoin,
     autoPublishKnowledge: a.autoPublishKnowledge,
-    notes: { enabled: a.notesEnabled, quietMinutes: a.notesQuietMinutes as AgentNotesSetting['quietMinutes'] },
     newConversationMode: a.newConversationMode ?? null,
     execution: a.execution,
     lastModifiedAt: a.lastModifiedAt,
@@ -584,7 +582,6 @@ export class PgAgentRepo implements AgentRepo {
           // #536 self-introduce-on-join (dedicated column; absent ⇒ DB default false).
           ...(input.introduceOnJoin !== undefined ? { introduceOnJoin: input.introduceOnJoin } : {}),
           ...(input.autoPublishKnowledge !== undefined ? { autoPublishKnowledge: input.autoPublishKnowledge } : {}),
-          ...(input.notes ? { notesEnabled: input.notes.enabled, notesQuietMinutes: input.notes.quietMinutes } : {}),
           ...(input.newConversationMode !== undefined ? { newConversationMode: input.newConversationMode } : {}),
           // The strategy sessions run in (session-executors.md §5); absent ⇒ DB default `host`.
           ...(input.execution !== undefined ? { execution: input.execution } : {}),
@@ -954,8 +951,6 @@ export class PgAgentRepo implements AgentRepo {
         ...(patch.capabilities !== undefined ? { capabilities: patch.capabilities } : {}),
         ...(patch.introduceOnJoin !== undefined ? { introduceOnJoin: patch.introduceOnJoin } : {}),
         ...(patch.autoPublishKnowledge !== undefined ? { autoPublishKnowledge: patch.autoPublishKnowledge } : {}),
-        ...(patch.notes?.enabled !== undefined ? { notesEnabled: patch.notes.enabled } : {}),
-        ...(patch.notes?.quietMinutes !== undefined ? { notesQuietMinutes: patch.notes.quietMinutes } : {}),
         ...(patch.newConversationMode !== undefined ? { newConversationMode: patch.newConversationMode } : {}),
         ...(patch.execution !== undefined ? { execution: patch.execution } : {}),
         ...(patch.gitAccess !== undefined ? { gitAccess: patch.gitAccess } : {}),

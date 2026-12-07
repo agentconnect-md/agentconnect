@@ -75,9 +75,9 @@ export class NotesRecords {
     ])
   }
 
-  /** Stop watching an agent whose Notes are off, so turning them on again starts afresh. */
-  async forgetWatch(agentId: string): Promise<void> {
-    await this.db.query('DELETE FROM notes_watch WHERE agentId = ?', [agentId])
+  /** Stop watching a bot whose Notes are off, so turning them on again starts afresh. */
+  async forgetWatch(agentId: string, integrationId: string): Promise<void> {
+    await this.db.query('DELETE FROM notes_watch WHERE agentId = ? AND integrationId = ?', [agentId, integrationId])
   }
 
   /** Note a conversation's latest activity; a first sighting is covered up to the watch's start, and newer activity resets the attempts. */
@@ -147,7 +147,7 @@ export class NotesRecords {
   }
 
   async deleteForAgent(agentId: string): Promise<number> {
-    await this.forgetWatch(agentId)
+    await this.db.query('DELETE FROM notes_watch WHERE agentId = ?', [agentId])
     return (await this.db.query('DELETE FROM notes_conversation WHERE agentId = ?', [agentId])).changes
   }
 }

@@ -274,7 +274,7 @@ describe('an owner reading the archive through the tools, against a fake server'
         botId: 'aibot-example',
         secret: 'secret-placeholder',
         integrations: [{ agentId: 'agent', integrationId: INT }],
-        archive: { serverUrl: 'https://archive.example.test', token: TOKEN }
+        archive: { serverUrl: 'https://archive.example.test', token: TOKEN, notes: { enabled: true, quietMinutes: 30 } }
       },
       {
         onMessage: () => undefined,
@@ -543,7 +543,11 @@ describe('history offered by an integration’s configuration', () => {
       platform: 'wecom',
       config: { botId: 'aibot-example', secret: 'secret-placeholder', ...(archive ? { archive } : {}) }
     }) as Integration
-  const archive = { serverUrl: 'https://archive.example.test', token: 'archive-token-placeholder' }
+  const archive = {
+    serverUrl: 'https://archive.example.test',
+    token: 'archive-token-placeholder',
+    notes: { enabled: true, quietMinutes: 30 }
+  }
   const names = (integrations: Integration[]) =>
     toolsForIntegrations(integrations, { currentPlatform: 'wecom' }).map((t) => t.name)
 
@@ -684,7 +688,11 @@ describe('the gap on an archived page', () => {
         botId: 'aibot-example',
         secret: 'secret-placeholder',
         integrations: [{ agentId: 'agent', integrationId: INT }],
-        archive: { serverUrl: 'https://archive.example.test', token: 'archive-token-placeholder' }
+        archive: {
+          serverUrl: 'https://archive.example.test',
+          token: 'archive-token-placeholder',
+          notes: { enabled: true, quietMinutes: 30 }
+        }
       },
       {
         onMessage: () => undefined,

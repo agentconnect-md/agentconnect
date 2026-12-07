@@ -4298,19 +4298,6 @@
         "returnToFull": "Return to Full access",
         "confirmFull": "Allow every tool of {provider} for this agent again?",
         "keepRestrictions": "Keep restrictions"
-      },
-      "notes": {
-        "title": "Notes",
-        "on": "On",
-        "off": "Off",
-        "quiet": "Write after quiet of",
-        "minutes": {
-          "10": "10 minutes",
-          "30": "30 minutes",
-          "60": "1 hour",
-          "240": "4 hours",
-          "1440": "1 day"
-        }
       }
     }
   },
@@ -8041,6 +8028,17 @@
             "key_version_missing": "Private key missing for a key version",
             "sdk_unavailable": "WeCom archive SDK unavailable",
             "pull_failed": "Pull from WeCom failed"
+          }
+        },
+        "notes": {
+          "title": "Notes",
+          "quiet": "Write after quiet of",
+          "minutes": {
+            "10": "10 minutes",
+            "30": "30 minutes",
+            "60": "1 hour",
+            "240": "4 hours",
+            "1440": "1 day"
           }
         }
       },

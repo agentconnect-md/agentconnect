@@ -388,19 +388,6 @@ describe('writeAgentSpec — merge (agent.json exists)', () => {
     expect(readJson(file).autoPublishKnowledge).toBe(false)
   })
 
-  it('round-trips the Notes setting, and parses its absence as on after thirty minutes (notes.md §6)', () => {
-    const dir = mkdtempSync(join(tmpdir(), 'ac-write-agent-'))
-    const raw = { id: 'bot-a', name: 'bot-a', status: 'active', runtime: 'claude' }
-    const file = seedAgent(dir, 'bot-a', { ...raw, workspace: { mode: 'from-scratch', path: './workspace' } })
-    const parse = () => AgentSchema.parse({ ...readJson(file), workspace: { mode: 'from-scratch', path: dir } }).notes
-    expect(parse()).toEqual({ enabled: true, quietMinutes: 30 })
-
-    writeAgentSpec(dir, 'bot-a', baseSpec({ notes: { enabled: false, quietMinutes: 1440 } }), deps)
-    expect(parse()).toEqual({ enabled: false, quietMinutes: 1440 })
-    writeAgentSpec(dir, 'bot-a', baseSpec({ notes: undefined }), deps)
-    expect(parse()).toEqual({ enabled: false, quietMinutes: 1440 })
-  })
-
   it('folds the builtin preset marker into raw.builtin', () => {
     const dir = mkdtempSync(join(tmpdir(), 'ac-write-agent-'))
     const file = seedAgent(dir, 'bot-a', {

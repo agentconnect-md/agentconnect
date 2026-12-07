@@ -104,7 +104,6 @@ function agent(daemonId: string | null): AgentRecord {
     allowedTargetAgentIds: [],
     introduceOnJoin: false,
     autoPublishKnowledge: false,
-    notes: { enabled: true, quietMinutes: 30 },
     newConversationMode: null,
     execution: 'host',
     lastModifiedAt: MODIFIED_AT,

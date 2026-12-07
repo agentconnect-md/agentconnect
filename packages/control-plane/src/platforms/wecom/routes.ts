@@ -1,7 +1,7 @@
 // A WeCom smart bot's scan-to-create connect (wecom-integration.md), Secret replacement, and archive (wecom-conversation-archive.md §3).
 import type { FastifyBaseLogger, FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import { z } from 'zod'
-import { ArchiveCheckFailure, ArchiveServerStatus, WECOM_PLATFORM } from '@agentconnect.md/protocol'
+import { ArchiveCheckFailure, ArchiveServerStatus, NotesSetting, WECOM_PLATFORM } from '@agentconnect.md/protocol'
 import type { HttpDeps } from '../../http/deps.js'
 import type { ZodTypeProvider } from '../../http/plugins/zod.js'
 import { Tag } from '../../http/plugins/openapi.js'
@@ -16,7 +16,7 @@ import { randomUUID } from 'node:crypto'
 import { AgentId, BotId, IntegrationId } from '../../domain/ids.js'
 import type { AgentRecord, BotRecord } from '../../persistence/ports.js'
 import { ARCHIVE_STATUS_KEY } from '../../orchestrator/archiveStatus.js'
-import { archiveStatusView, normalizeArchiveServerUrl } from './archive.js'
+import { ARCHIVE_NOTES_KEY, archiveNotesSetting, archiveStatusView, normalizeArchiveServerUrl } from './archive.js'
 import { WeComBotName, WeComCreateCredentials, weComBotName } from './provider.js'
 import { WECOM_SCAN_CODE_TTL_MS, WeComScanError, isWeComScanCode, type WeComScanClient } from './scan.js'
 
@@ -24,13 +24,16 @@ const ReplaceWeComSecretBody = WeComCreateCredentials.pick({ secret: true })
 
 const SaveWeComArchiveBody = z.object({
   serverUrl: z.string().trim().min(1).max(1024),
-  token: z.string().trim().min(1).max(1024).optional()
+  token: z.string().trim().min(1).max(1024).optional(),
+  notes: NotesSetting.optional() // the archive's Notes setting (notes.md §6); absent ⇒ the stored one is kept
 })
 
 /** What the console reads: the address, whether a token is stored (never the token), and the last status for that address. */
 export const WeComArchiveDto = z.object({
   serverUrl: z.string().nullable(),
   tokenSet: z.boolean(),
+  /** Whether notes are written of the archive's conversations, and after how long quiet; null while no archive is set. */
+  notes: NotesSetting.nullable(),
   status: z
     .object({
       checkedAt: z.string(),
@@ -56,19 +59,28 @@ async function weComBot(deps: HttpDeps, req: FastifyRequest<{ Params: { id: stri
 
 async function archiveDto(deps: HttpDeps, bot: BotRecord): Promise<WeComArchiveDto> {
   const archive = (await deps.repos.botSecret.get(bot.orgId, bot.id))?.archive ?? null
-  if (!archive) return { serverUrl: null, tokenSet: false, status: null }
-  return { serverUrl: archive.serverUrl, tokenSet: true, status: archiveStatusView(bot, archive.serverUrl) }
+  if (!archive) return { serverUrl: null, tokenSet: false, notes: null, status: null }
+  return {
+    serverUrl: archive.serverUrl,
+    tokenSet: true,
+    notes: archiveNotesSetting(bot),
+    status: archiveStatusView(bot, archive.serverUrl)
+  }
 }
 
-/** Store the change, drop the status of the address it replaced, and push the bot's config to its daemons. */
+/** Store the change, drop the status of the address it replaced, keep or clear its Notes setting, and push the bot's config to its daemons. */
 async function applyArchive(
   deps: HttpDeps,
   log: FastifyBaseLogger,
   bot: BotRecord,
-  archive: { serverUrl: string; token: string } | null
+  archive: { serverUrl: string; token: string; notes?: NotesSetting } | null
 ): Promise<boolean> {
-  if (!(await deps.repos.botSecret.setArchive(bot.orgId, bot.id, archive))) return false
+  const sealed = archive ? { serverUrl: archive.serverUrl, token: archive.token } : null
+  if (!(await deps.repos.botSecret.setArchive(bot.orgId, bot.id, sealed))) return false
   await deps.repos.bot.setPlatformConfigEntry(bot.orgId, bot.id, ARCHIVE_STATUS_KEY, null)
+  // A removed archive takes its Notes setting with it.
+  if (!archive || archive.notes)
+    await deps.repos.bot.setPlatformConfigEntry(bot.orgId, bot.id, ARCHIVE_NOTES_KEY, archive?.notes ?? null)
   const updated = (await deps.repos.bot.get(bot.orgId, bot.id)) ?? bot
   await pushBotConfig(deps, log, updated)
   return true
@@ -118,7 +130,7 @@ export function weComArchiveRoutes(deps: HttpDeps) {
           tags: [Tag.Bots],
           summary: 'Read a WeCom bot’s conversation archive settings',
           description:
-            'The conversation archive server this WeCom bot’s agents read, whether its access token is stored, and the server status the serving daemon last reported for that address: the last successful pull or a bounded error code, any gap, and the egress addresses to list in WeCom. The token itself is never returned.',
+            'The conversation archive server this WeCom bot’s agents read, whether its access token is stored, its Notes setting, and the server status the serving daemon last reported for that address: the last successful pull or a bounded error code, any gap, and the egress addresses to list in WeCom. The token itself is never returned.',
           operationId: 'getWeComArchive',
           params: IdParam,
           response: { 200: WeComArchiveDto, 404: ErrorDto }
@@ -139,7 +151,7 @@ export function weComArchiveRoutes(deps: HttpDeps) {
           tags: [Tag.Bots],
           summary: 'Set a WeCom bot’s conversation archive server',
           description:
-            'Owners only. Store the archive server address and its access token for this WeCom bot and push them to its serving daemons, which then ask the server for its status. The token is write-only and bound to the address it was entered with: saving a different address requires the token again.',
+            'Owners only. Store the archive server address and its access token for this WeCom bot, with its Notes setting, and push them to its serving daemons, which then ask the server for its status. The token is write-only and bound to the address it was entered with: saving a different address requires the token again. `notes` sets whether notes are written of the archive’s conversations and after how many quiet minutes (10, 30, 60, 240 or 1440); left out, the stored setting is kept, on after thirty minutes by default.',
           operationId: 'setWeComArchive',
           params: IdParam,
           body: SaveWeComArchiveBody,
@@ -168,7 +180,8 @@ export function weComArchiveRoutes(deps: HttpDeps) {
             code: 'WECOM_ARCHIVE_TOKEN_REQUIRED',
             message: 'Enter the access token: a stored token is sent only to the address it was entered with.'
           })
-        if (!(await applyArchive(deps, req.log, bot, { serverUrl: normalized.serverUrl, token })))
+        const archive = { serverUrl: normalized.serverUrl, token, ...(req.body.notes ? { notes: req.body.notes } : {}) }
+        if (!(await applyArchive(deps, req.log, bot, archive)))
           return reply.code(409).send({
             error: 'Conflict',
             statusCode: 409,
@@ -186,7 +199,7 @@ export function weComArchiveRoutes(deps: HttpDeps) {
           tags: [Tag.Bots],
           summary: 'Clear a WeCom bot’s conversation archive server',
           description:
-            'Owners only. Remove the archive server address and its access token from this WeCom bot; its agents stop reading the archive once the serving daemons have the change.',
+            'Owners only. Remove the archive server address, its access token and its Notes setting from this WeCom bot; its agents stop reading the archive once the serving daemons have the change.',
           operationId: 'clearWeComArchive',
           params: IdParam,
           response: { 200: WeComArchiveDto, 403: ErrorDto, 404: ErrorDto }
@@ -197,7 +210,7 @@ export function weComArchiveRoutes(deps: HttpDeps) {
         const bot = await weComBot(deps, req)
         if (!bot) return notFound(reply)
         await applyArchive(deps, req.log, bot, null)
-        return { serverUrl: null, tokenSet: false, status: null }
+        return { serverUrl: null, tokenSet: false, notes: null, status: null }
       }
     )
   }

@@ -242,13 +242,27 @@ describe('a WeCom bot\u2019s conversation archive', () => {
     const res = await save(app, botId, { serverUrl: `${ARCHIVE}//`, token: TOKEN })
     expect(res.statusCode).toBe(200)
     expect(res.body).not.toContain(TOKEN)
-    expect(res.json()).toEqual({ serverUrl: ARCHIVE, tokenSet: true, status: null })
+    expect(res.json()).toEqual({
+      serverUrl: ARCHIVE,
+      tokenSet: true,
+      notes: { enabled: true, quietMinutes: 30 },
+      status: null
+    })
     expect(control.upserts.at(-1)).toMatchObject({
       platform: 'wecom',
-      config: { botId: BOT_ID, secret: SECRET, archive: { serverUrl: ARCHIVE, token: TOKEN } }
+      config: {
+        botId: BOT_ID,
+        secret: SECRET,
+        archive: { serverUrl: ARCHIVE, token: TOKEN, notes: { enabled: true, quietMinutes: 30 } }
+      }
     })
     const read = await app.app.inject({ method: 'GET', url: archiveUrl(botId) })
-    expect(read.json()).toEqual({ serverUrl: ARCHIVE, tokenSet: true, status: null })
+    expect(read.json()).toEqual({
+      serverUrl: ARCHIVE,
+      tokenSet: true,
+      notes: { enabled: true, quietMinutes: 30 },
+      status: null
+    })
     expect(read.body).not.toContain(TOKEN)
     // The archive stays out of the public bot row and the credential write leaves it alone.
     const listed = await app.app.inject({ method: 'GET', url: `${ORG}/bots` })
@@ -300,8 +314,22 @@ describe('a WeCom bot\u2019s conversation archive', () => {
     const { app, control, botId } = await installed()
     await save(app, botId, { serverUrl: ARCHIVE, token: TOKEN })
     const cleared = await app.app.inject({ method: 'DELETE', url: archiveUrl(botId) })
-    expect(cleared.json()).toEqual({ serverUrl: null, tokenSet: false, status: null })
+    expect(cleared.json()).toEqual({ serverUrl: null, tokenSet: false, notes: null, status: null })
     expect(control.upserts.at(-1)?.config).not.toHaveProperty('archive')
+  })
+
+  it('keeps its Notes setting with the archive: saved with it, kept when left out, removed with it', async () => {
+    const { app, control, botId } = await installed()
+    const notes = { enabled: false, quietMinutes: 240 }
+    expect((await save(app, botId, { serverUrl: ARCHIVE, token: TOKEN, notes })).json()).toMatchObject({ notes })
+    expect(control.upserts.at(-1)).toMatchObject({ config: { archive: { notes } } })
+    expect((await save(app, botId, { serverUrl: ARCHIVE })).json()).toMatchObject({ notes })
+    const odd = await save(app, botId, { serverUrl: ARCHIVE, notes: { enabled: true, quietMinutes: 45 } })
+    expect(odd.statusCode).toBe(400)
+    await app.app.inject({ method: 'DELETE', url: archiveUrl(botId) })
+    expect((await save(app, botId, { serverUrl: ARCHIVE, token: TOKEN })).json()).toMatchObject({
+      notes: { enabled: true, quietMinutes: 30 }
+    })
   })
 
   it('lets only an owner save, and only from an interactive sign-in', async () => {

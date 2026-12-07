@@ -1180,8 +1180,6 @@ model Agent {
   allowedTargetAgentIds String[]           @default([]) // agent.id set used when outboundPolicy='selected'
   introduceOnJoin       Boolean            @default(false) // #536: self-introduce to peers on a genuine channel join
   autoPublishKnowledge  Boolean            @default(false) // its knowledge suggestions are published without review; only an owner turns it on (organization-knowledge.md §16.2)
-  notesEnabled          Boolean            @default(true) // it writes notes for its bots' archived conversations (notes.md §6)
-  notesQuietMinutes     Int                @default(30) // how long a conversation is quiet before it is noted: 10, 30, 60, 240 or 1440
   // What a new room or group DM of its installs starts at; null ⇒ the platform default (Auto where the daemon reads it, else Mention).
   newConversationMode   NewConversationMode?
   // The strategy slug sessions run in (session-executors.md §5).

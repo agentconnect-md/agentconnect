@@ -20,10 +20,11 @@ afterEach(async () => {
   for (const dir of roots.splice(0)) rmSync(dir, { recursive: true, force: true })
 })
 
-/** A WeCom connection's archive ports: one group conversation, quiet for `quietMinutes`, with two messages. */
-function archiveConnection(now: number, quietMinutes: number) {
+/** A WeCom connection's archive ports and its Notes setting: one group conversation, quiet for `quietMinutes`, with two messages. */
+function archiveConnection(now: number, quietMinutes: number, notesEnabled: boolean) {
   const lastActivityAt = now - quietMinutes * MINUTE
   return {
+    notesSetting: () => ({ enabled: notesEnabled, quietMinutes: 30 as const }),
     isArchivedConversation: (channel: string) => channel.startsWith('archive:'),
     listChannels: vi.fn(async (_options?: PlatformChannelListOptions) => [
       { id: GROUP, isPrivate: true, readOnly: true, lastActivityAt: new Date(lastActivityAt).toISOString() }
@@ -43,7 +44,7 @@ function archiveConnection(now: number, quietMinutes: number) {
 }
 
 /** A daemon booted on a Slack bot, with a WeCom bot and its archive added afterwards so nothing dials WeCom. */
-async function boot(quietMinutes: number) {
+async function boot(quietMinutes: number, notesEnabled = true) {
   const root = mkdtempSync(join(tmpdir(), 'ac-notes-'))
   roots.push(root)
   writeFileSync(
@@ -114,7 +115,7 @@ async function boot(quietMinutes: number) {
     config: { botId: 'aibot-example', secret: 'secret-placeholder' }
   })
   const now = Date.now()
-  const conn = archiveConnection(now, quietMinutes)
+  const conn = archiveConnection(now, quietMinutes, notesEnabled)
   daemon.weComConnByIntegration.set(INT, conn)
   // The watch began two hours ago, so the conversation's activity is news to it.
   await daemon.store.notesRecords.watch(AGENT, INT, now - 120 * MINUTE)
@@ -150,5 +151,12 @@ describe('Notes through a whole daemon', () => {
     await new Promise((resolve) => setTimeout(resolve, 50))
     expect(prompts).toEqual([])
     expect(await daemon.store.listSessions(AGENT)).toEqual([])
+  })
+
+  it('does not look at a bot whose archive has Notes off', async () => {
+    const { daemon, conn, prompts } = await boot(45, false)
+    await daemon.notesWatch.sweep()
+    expect(conn.listChannels).not.toHaveBeenCalled()
+    expect(prompts).toEqual([])
   })
 })
