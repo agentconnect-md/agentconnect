@@ -56,6 +56,13 @@ describe('artifactEditButton', () => {
     expect(artifactEditButton(none, 3, 3)).toEqual({ kind: 'none' })
     expect(artifactEditButton(none, 3, 1)).toEqual({ kind: 'none' })
   })
+
+  it('never offers Fork on notes: an older revision, a fork verdict and an edit with no agent all show nothing', () => {
+    expect(artifactEditButton(edit(), 3, 3, true)).toEqual({ kind: 'edit', agentId: AGENT, session: null })
+    expect(artifactEditButton(edit(), 3, 2, true)).toEqual({ kind: 'none' })
+    expect(artifactEditButton(edit({ action: 'fork' }), 3, 3, true)).toEqual({ kind: 'none' })
+    expect(artifactEditButton(edit({ agentId: null }), 3, 3, true)).toEqual({ kind: 'none' })
+  })
 })
 
 describe('artifactEditPrompt', () => {
