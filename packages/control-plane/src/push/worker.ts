@@ -62,7 +62,8 @@ export interface PushWorkerDeps {
   random?: () => number
 }
 
-type Desired = { kind: NoticeKind; routed: boolean; agent: string }
+/** `until` caps an alert's lifetime at the moment it stops being answerable (a confirmation's expiry). */
+type Desired = { kind: NoticeKind; routed: boolean; agent: string; until?: Date }
 type Agent = PushAgent & { name: string; displayName: string | null }
 
 export class PushWorker {
@@ -183,6 +184,17 @@ export class PushWorker {
           offer(member.userId, { kind: 'approval', routed: false, agent: label(agent) })
         }
       }
+      // A confirmation waits on the conversation's owner alone, who must still be able to open it (§2.1).
+      for (const pending of await repo.pendingConfirmationsIn(
+        sessions.map((s) => s.id),
+        now
+      )) {
+        const session = sessions.find((s) => s.id === pending.sessionId)
+        const member = candidates.get(pending.userId)
+        const agent = session ? await agentOf(session.agentId) : null
+        if (!session || !member || !agent || !mayView(session, agent, member)) continue
+        offer(pending.userId, { kind: 'confirm', routed: true, agent: label(agent), until: pending.expiresAt })
+      }
       const owner = ownerUserId(root.ownerIdentity)
       if (root.platform === 'webchat' && !root.taskParentSessionId && owner && candidates.has(owner)) {
         const agent = await agentOf(root.agentId)
@@ -257,7 +269,8 @@ export class PushWorker {
           ...(titleFor(userId) !== undefined ? { title: titleFor(userId)! } : {}),
           badge
         }
-        deliveries.push(this.delivery(device, 'alert', key, alert, now, ALERT_TTL_MS))
+        const ttl = want.until ? Math.min(ALERT_TTL_MS, want.until.getTime() - now.getTime()) : ALERT_TTL_MS
+        deliveries.push(this.delivery(device, 'alert', key, alert, now, ttl))
       }
     }
     await repo.applyEvaluation(orgId, now, changes, deliveries, windows)

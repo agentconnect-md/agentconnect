@@ -206,7 +206,7 @@ model PushNotice {
   orgId      String                               // FK org, cascade
   userId     String                               // FK app_user, cascade
   key        String                               // `conv:<sessionId>` (§5.2)
-  kind       String                               // reply | approval (confirm, request later)
+  kind       String                               // reply | confirm | approval (request later)
   sessionId  String                               // the conversation's root session
   notifiedAt DateTime @db.Timestamptz(6)
 
@@ -256,14 +256,14 @@ organization has no device, or while push is off. Only cheap filters run on the 
 are found by the worker. As built, every hook lives in `SessionRepo` rather than in the WS handlers and
 the route, so each shares the transaction of the state change it reports.
 
-| Signal                                          | Hook (where the CP learns it)                                                                                                    | Filter before inserting                                                                               |
-| ----------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
-| Session activity moved                          | `SessionRepo.upsertMilestone`, in its transaction (`event/session`)                                                              | `platform = webchat`, or `taskParentSessionId` set (then the subject is the parent)                   |
-| Wait state changed                              | `SessionRepo.setActivityState` when the state moves (`agent/activity`); `clearAwaitingPermissionForDaemon` (close clear)         | none (every awaiting session can have a recipient); a task's subject is its parent                    |
-| Read on some device                             | `SessionRepo.markRead` (`PUT /sessions/read-state`), due at once rather than after the grace period                              | only ids with a `push_notice` row for this user (one indexed read), so ordinary marking costs nothing |
-| MCP write waits / settles                       | `http/mcp/routes.ts` `createOrReplay` (kind `created`) **(read)**; the decision route and `webchatMcpOperationReaper` **(read)** | none                                                                                                  |
-| Capability request forwarded / settled          | `capability-requests` service `forward` and settlement **(read: route; inferred: service internals)**                            | none                                                                                                  |
-| Membership ended, grant revoked, device removed | §4.3                                                                                                                             | deletes devices and notices directly, no trigger                                                      |
+| Signal                                          | Hook (where the CP learns it)                                                                                            | Filter before inserting                                                                               |
+| ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------- |
+| Session activity moved                          | `SessionRepo.upsertMilestone`, in its transaction (`event/session`)                                                      | `platform = webchat`, or `taskParentSessionId` set (then the subject is the parent)                   |
+| Wait state changed                              | `SessionRepo.setActivityState` when the state moves (`agent/activity`); `clearAwaitingPermissionForDaemon` (close clear) | none (every awaiting session can have a recipient); a task's subject is its parent                    |
+| Read on some device                             | `SessionRepo.markRead` (`PUT /sessions/read-state`), due at once rather than after the grace period                      | only ids with a `push_notice` row for this user (one indexed read), so ordinary marking costs nothing |
+| MCP write waits / settles                       | `PgWebchatMcpOperationRepo`: `createOrReplay` (kind `created`), `claimForApproval`, `deny`, and `reap` (expiry)          | none                                                                                                  |
+| Capability request forwarded / settled          | `capability-requests` service `forward` and settlement **(read: route; inferred: service internals)**                    | none                                                                                                  |
+| Membership ended, grant revoked, device removed | §4.3                                                                                                                     | deletes devices and notices directly, no trigger                                                      |
 
 The milestone trigger is written **inside** the `upsertMilestone` transaction (`session.repo.ts`),
 not after it. The daemon's session-metadata outbox replays an unacknowledged milestone, but a replay
@@ -518,7 +518,7 @@ Exactly as sent (`push/fcm-transport.ts`; every `data` value is a string):
 }
 ```
 
-`kind` is `reply` or `approval` in Phase 1, and `channel_id` is `replies` for `reply`. With titles
+`kind` is `reply`, `approval` or `confirm`, and `channel_id` is `replies` for `reply` and `approvals` for the other two. With titles
 hidden the `body_loc_*` pair is absent. A clear, and the badge-only form the caps of §3.4 send, is data
 only:
 
@@ -587,12 +587,13 @@ type PushEvents = {
 }
 ```
 
-Mapping from the app: the existing Settings switch "Notify me when agents need me" (stored as
-`approvalAlerts` in `lib/core/auth/account_store.dart`, off by default, device-wide) **(read)**
-becomes the master switch. On: ask for permission, register for remote notifications, PUT every
-account with defaults. Off: DELETE every account. Phase 2 adds the per-kind toggles under it, applied
-to every account on the device (per-account toggles are not worth the UI). "Agent offline" stays a
-local-only notice behind the same master switch.
+Mapping from the app: there is no master switch in the app (mobile-app#55 removed "Notify me when
+agents need me"). The system's notification permission is the master: allowed, the app registers
+every account; blocked, it DELETEs them. Phase 2 puts the per-kind toggles under Settings →
+Notifications, device-wide and applied to every account on the device (per-account toggles are not
+worth the UI); the app sends them as `events` on every PUT and PUTs every registered account again
+when one changes. The same toggles gate the app's own local notices for accounts the server does not
+push to. "Agent offline" stays a local-only notice.
 
 Quiet hours are not built: iOS Focus and Android Do Not Disturb do this per device and per app.
 Approvals are time-sensitive (§5.1), so they break through a Focus only where the member allows
@@ -804,3 +805,18 @@ from a TestFlight / internal-track build on the test environment.
   Phase 2.
 - **A member's options fall back**: when no device of a member admits the best kind (an approval, with
   approvals turned off), the next kind it admits (`reply`) is shown instead.
+
+## 13. What building Phase 2 changed
+
+- **`confirm` keys on the conversation's current session.** An operation belongs to a webchat
+  conversation, not a session; the worker shows it under the root of
+  `webchat_conversation.currentSessionId`, to the conversation's owner while they may open that
+  session. A settled confirmation also re-evaluates any older session of the same conversation that
+  still shows a `confirm`, so a replaced session cannot keep a stale notice.
+- **Two confirmation triggers are written after commit.** `createOrReplay` and `claimForApproval` run
+  serializable transactions; a trigger row that the worker or a milestone updates concurrently would
+  abort them with a serialization failure, so their trigger is written right after the commit, best
+  effort. `deny` and the reaper's expiry write theirs inside their own transaction (§3.2).
+- **A `confirm` alert expires with the confirmation**: its delivery's `expiresAt` is the earlier of an
+  hour and the confirmation's `confirmationExpiresAt`.
+- **No master switch** (§6): the system permission replaced it in the app before Phase 2.

@@ -696,7 +696,7 @@ export function buildContainer(
     ahpSessionBinding: new PgAhpSessionBindingRepo(prisma),
     webchatMcpDelegation: new PgWebchatMcpDelegationRepo(prisma, defaultWebchatMcpMetrics),
     webchatMcpAccessGrant: new PgWebchatMcpAccessGrantRepo(prisma),
-    webchatMcpOperation: new PgWebchatMcpOperationRepo(prisma),
+    webchatMcpOperation: new PgWebchatMcpOperationRepo(prisma, pushTriggers),
     launch: new PgLaunchRepo(prisma),
     lease: new PgSecretLeaseRepo(prisma),
     uploadTicket: new PgUploadTicketRepo(prisma),
