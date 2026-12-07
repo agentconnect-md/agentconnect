@@ -422,8 +422,9 @@ Estimated 500–700 lines of Dart, excluding UI (inferred).
   - `renewal.json`: `expiresInMs` → renewal delay; renewal error code → continue/terminate.
   - `browser-frame-chunks.json` (phase 2): a sequence of DataChannel binary packets → the reassembled frame or a drop
     (out of order, wrong count, oversize).
-    Web reads the vectors in `computer-viewer.test.ts`; mobile fetches them by commit with a script, checks sha256, and
-    CI compares. The ladder decision is first extracted from `connectMedia()` into a pure function
+    The vectors are checked in `packages/protocol/src/computer-viewer.test.ts` against the pure functions web's viewer
+    calls (`computerViewerBase`, `viewerRenewalDelayMs`, `viewerRenewalFailure`); mobile fetches them by commit with a
+    script, checks sha256, and CI compares. The ladder decision is first extracted from `connectMedia()` into a pure function
     `viewerLadder(grant, status)` that web uses too.
 
 ## 5. Privacy and security

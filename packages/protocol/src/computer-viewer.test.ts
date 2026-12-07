@@ -1,5 +1,18 @@
+import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
-import { ComputerStunUrl, relayComputerViewBase, viewerPeerToPeerAllowed } from './computer-viewer.js'
+import {
+  COMPUTER_VIEWER_RENEW_RETRY_MS,
+  ComputerStunUrl,
+  computerViewerBase,
+  relayComputerViewBase,
+  viewerPeerToPeerAllowed,
+  viewerRenewalDelayMs,
+  viewerRenewalFailure
+} from './computer-viewer.js'
+
+// The shared vectors the mobile app's Dart port checks too (mobile-computer-viewer.md §4.2).
+const vectors = <T>(name: string): T =>
+  JSON.parse(readFileSync(new URL(`../test-vectors/computer-viewer/${name}`, import.meta.url), 'utf8')) as T
 
 const ID = '00000000-0000-4000-8000-000000000001'
 
@@ -51,5 +64,25 @@ describe('ComputerStunUrl', () => {
     ]) {
       expect(ComputerStunUrl.safeParse(bad).success).toBe(false)
     }
+  })
+})
+
+describe('shared viewer vectors', () => {
+  it('relay-base.json: the viewer API base for each relay address and desktop', () => {
+    const { cases } = vectors<{
+      cases: { name: string; relayUrl: string; computerId: string; desktop: string | null; base: string }[]
+    }>('relay-base.json')
+    for (const c of cases) expect(computerViewerBase(c.relayUrl, c.computerId, c.desktop), c.name).toBe(c.base)
+  })
+
+  it('renewal.json: when to renew and what a failed renewal means', () => {
+    const { retryMs, delays, failures } = vectors<{
+      retryMs: number
+      delays: { expiresInMs: number; delayMs: number }[]
+      failures: { status: number | null; outcome: 'terminate' | 'retry' }[]
+    }>('renewal.json')
+    expect(COMPUTER_VIEWER_RENEW_RETRY_MS).toBe(retryMs)
+    for (const d of delays) expect(viewerRenewalDelayMs(d.expiresInMs), String(d.expiresInMs)).toBe(d.delayMs)
+    for (const f of failures) expect(viewerRenewalFailure(f.status ?? undefined), String(f.status)).toBe(f.outcome)
   })
 })
