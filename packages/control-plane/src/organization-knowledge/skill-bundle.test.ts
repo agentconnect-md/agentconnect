@@ -1,3 +1,6 @@
+import { execFile } from 'node:child_process'
+import { fileURLToPath } from 'node:url'
+import { promisify } from 'node:util'
 import { describe, expect, it } from 'vitest'
 import { unzipSync } from 'fflate'
 import { packageSkillBundle, RESERVED_SKILL_NAMES, SkillBundleValidationError } from './skill-bundle.js'
@@ -26,6 +29,23 @@ describe('packageSkillBundle', () => {
       'deploy-helper/scripts/deploy.sh'
     ])
   })
+
+  it('packages the same bytes whatever the server timezone', async () => {
+    // A process reads TZ once at start (a worker thread never), so each zone packages in a child of its own.
+    const script = `const { packageSkillBundle } = await import(${JSON.stringify(new URL('./skill-bundle.ts', import.meta.url).href)})
+process.stdout.write(packageSkillBundle([{ path: 'SKILL.md', encoding: 'utf8', content: ${JSON.stringify(manifest)} }], 'deploy-helper').digest)`
+    const digestIn = async (TZ: string) =>
+      (
+        await promisify(execFile)(
+          process.execPath,
+          ['--conditions=development', '--import', 'tsx', '--input-type=module', '-e', script],
+          { cwd: fileURLToPath(new URL('../..', import.meta.url)), env: { ...process.env, TZ } }
+        )
+      ).stdout
+    const digests = await Promise.all(['UTC', 'America/Los_Angeles', 'Asia/Shanghai'].map(digestIn))
+    expect(digests[0]).toMatch(/^sha256:/)
+    expect(new Set(digests).size).toBe(1)
+  }, 30_000)
 
   it('accepts canonical base64 assets', () => {
     const bundle = packageSkillBundle([
