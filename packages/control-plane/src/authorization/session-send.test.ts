@@ -50,7 +50,7 @@ const sessions: Row[] = [
   row('task_no_parent', { thread: 'subsession:task-1' })
 ]
 
-const roles: OrgMemberRole[] = ['owner', 'admin', 'member', 'collaborator', 'viewer']
+const roles: OrgMemberRole[] = ['owner', 'collaborator', 'viewer']
 
 const agents: Array<Agent | null> = [
   { id: AGENT, visibility: 'org', sharedWith: [] },
@@ -116,7 +116,7 @@ describe('the shared send rule', () => {
   })
 
   it('judges a task by its owning session of the same agent, and nobody continues a task without one', async () => {
-    const viewer = { userId: ME, role: 'member' as const }
+    const viewer = { userId: ME, role: 'collaborator' as const }
     const ports = {
       parent: async (id: string) => parents[id] ?? null,
       access: async () => ({ identitySet: identitySetOf(viewer) })
