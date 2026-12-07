@@ -1215,14 +1215,14 @@ export const SETUP_HTML = String.raw`<!doctype html>
         line.className = report && report.state !== 'ready' ? 'warn' : 'muted';
         if (!report) return;
         if (report.state === 'unusable') {
-          line.textContent = 'The Control Plane could not use this provider at startup: ' + report.detail + '.';
+          line.textContent = 'AgentConnect could not use this provider at startup: ' + report.detail + '.';
           match(badgeId, 'warn', 'Unusable');
         } else if (report.state === 'refused') {
           line.textContent = providerName + ' refused the credentials' + (report.lastFailureAt ? ' at ' + when(report.lastFailureAt) : '') +
-            ': ' + report.detail + '. Sending is paused and retried every 5 minutes; fix the key, then restart the Control Plane.';
+            ': ' + report.detail + '. Sending is paused and retried every 5 minutes; fix the key, then restart AgentConnect.';
           match(badgeId, 'warn', 'Credentials refused');
         } else {
-          line.textContent = report.lastSentAt ? 'Last delivered ' + when(report.lastSentAt) + '.' : 'No delivery since the Control Plane started.';
+          line.textContent = report.lastSentAt ? 'Last delivered ' + when(report.lastSentAt) + '.' : 'No delivery since AgentConnect started.';
         }
       };
       const CHART = 'Configured by the deployment (chart)';
@@ -1240,7 +1240,7 @@ export const SETUP_HTML = String.raw`<!doctype html>
       el('push-app-ids-input').value = pushFcm ? pushFcm.appIds.join(', ') : '';
       el('push-key').value = '';
       el('push-status').textContent = chartPush
-        ? CHART + ': the Control Plane takes push from the chart\u2019s push values and its Secret. Change it there; a push section saved here would replace all of them.'
+        ? CHART + ': AgentConnect reads push settings from the chart\u2019s push values and Secret. Change them there; saving push settings here replaces all chart push values.'
         : (pushFcm ? 'Android push is on through ' + pushFcm.projectId + '.' : 'Android push is off.') +
           (values.push && status.startupPush ? ' This section replaces the chart\u2019s push values.' : '');
       match('push-match', pushFcm && pushKey ? 'pass' : pushFcm ? 'warn' : '', chartFcm ? 'Chart' : !pushFcm ? 'Off' : !pushKey ? 'Missing key' : 'On');

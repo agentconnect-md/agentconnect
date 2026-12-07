@@ -109,7 +109,7 @@ export function weComAppRoutes(deps: HttpDeps) {
         schema: {
           tags: [Tag.Bots],
           summary: 'Read a WeCom bot’s app credential',
-          description: `Owners only. ${DESCRIBED} Returns the enterprise id, whether a secret is stored (never the secret), and the check the serving daemon last reported: \`ok\` or a bounded code such as \`secret_rejected\`, \`ip_not_allowed\`, \`unreachable\` or \`wecom_<errcode>\`.`,
+          description: `Owners only. ${DESCRIBED} Returns the enterprise ID, whether a secret is stored (never the secret), and the check the serving daemon last reported: \`ok\` or a bounded code such as \`secret_rejected\`, \`ip_not_allowed\`, \`unreachable\` or \`wecom_<errcode>\`.`,
           operationId: 'getWeComApp',
           params: IdParam,
           response: { 200: WeComAppDto, 403: ErrorDto, 404: ErrorDto }
@@ -130,7 +130,7 @@ export function weComAppRoutes(deps: HttpDeps) {
         schema: {
           tags: [Tag.Bots],
           summary: 'Set a WeCom bot’s app credential',
-          description: `Owners only. ${DESCRIBED} Stores the enterprise id and app secret for this bot and pushes them to its serving daemons, which check them at once. The secret is write-only and bound to the enterprise id it was entered with: a different enterprise id requires the secret again.`,
+          description: `Owners only. ${DESCRIBED} Stores the enterprise ID and app secret for this bot and pushes them to its serving daemons, which check them at once. The secret is write-only and bound to the enterprise ID it was entered with: a different enterprise ID requires the secret again.`,
           operationId: 'setWeComApp',
           params: IdParam,
           body: SaveWeComAppBody,
@@ -149,7 +149,7 @@ export function weComAppRoutes(deps: HttpDeps) {
             error: 'Bad Request',
             statusCode: 400,
             code: 'WECOM_APP_SECRET_REQUIRED',
-            message: 'Enter the app secret: a stored secret is used only with the enterprise id it was entered with.'
+            message: 'Enter the app secret: a stored secret is used only with the enterprise ID it was entered with.'
           })
         // The same credential again changes nothing a daemon would check anew, so its last status stays.
         if (current?.corpId === req.body.corpId && current.secret === secret) return appDto(bot, current)
