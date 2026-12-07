@@ -97,7 +97,6 @@ const PING_INTERVAL_MS = 2000
 const FRAME_INTERVAL_MS = 200
 const BROWSER_FRAME_INTERVAL_MS = 67
 const STATS_INTERVAL_MS = 1000
-// Renew well before the token lapses; the desktop closes a session whose token is gone.
 
 class HttpError extends Error {
   constructor(

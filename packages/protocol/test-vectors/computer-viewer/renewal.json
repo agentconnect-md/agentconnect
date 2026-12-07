@@ -1,10 +1,11 @@
 {
-  "description": "viewerRenewalDelayMs(expiresInMs) and viewerRenewalFailure(status): when a viewer renews its grant and what a failed renewal means (mobile-computer-viewer.md §2.3, §4.2). A retry waits retryMs.",
+  "description": "viewerRenewalDelayMs(expiresInMs) and viewerRenewalFailure(status): when a viewer renews its grant (whole milliseconds, rounded down) and what a failed renewal means (mobile-computer-viewer.md §2.3, §4.2). A retry waits retryMs. 401 is retry here because the client's HTTP layer acts on it first: the console refreshes its sign-in, and the mobile app ends watching and runs its sign-out flow when its device was signed out.",
   "retryMs": 10000,
   "delays": [
     { "expiresInMs": 120000, "delayMs": 60000 },
     { "expiresInMs": 60000, "delayMs": 30000 },
-    { "expiresInMs": 10001, "delayMs": 5000.5 },
+    { "expiresInMs": 12345, "delayMs": 6172 },
+    { "expiresInMs": 10001, "delayMs": 5000 },
     { "expiresInMs": 8000, "delayMs": 5000 },
     { "expiresInMs": 0, "delayMs": 5000 }
   ],

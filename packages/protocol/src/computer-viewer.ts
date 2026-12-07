@@ -154,12 +154,12 @@ export const COMPUTER_VIEWER_RENEW_MIN_MS = 5_000
 /** How long a viewer waits before retrying a renewal that failed for a reason other than the end of the viewing. */
 export const COMPUTER_VIEWER_RENEW_RETRY_MS = 10_000
 
-/** When to renew a grant that lives `expiresInMs`. */
+/** When to renew a grant that lives `expiresInMs`, in whole milliseconds. */
 export function viewerRenewalDelayMs(expiresInMs: number): number {
-  return Math.max(COMPUTER_VIEWER_RENEW_MIN_MS, expiresInMs * COMPUTER_VIEWER_RENEW_FRACTION)
+  return Math.max(COMPUTER_VIEWER_RENEW_MIN_MS, Math.floor(expiresInMs * COMPUTER_VIEWER_RENEW_FRACTION))
 }
 
-/** What a failed renewal means: 403/404/409 end the viewing (removed, revoked, offline), anything else is retried. */
+/** What a failed renewal means: 403/404/409 end the viewing (removed, revoked, offline), anything else is retried; a client's own sign-in failing (401) is its HTTP layer's to handle first. */
 export function viewerRenewalFailure(status: number | undefined): 'terminate' | 'retry' {
   return status === 403 || status === 404 || status === 409 ? 'terminate' : 'retry'
 }
