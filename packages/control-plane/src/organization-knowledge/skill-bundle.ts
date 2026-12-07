@@ -19,7 +19,7 @@ export const RESERVED_SKILL_NAMES: ReadonlySet<string> = new Set([
   'agentconnect-create-agent',
   'agentconnect-create-team'
 ])
-const ZIP_MTIME = new Date('1980-01-01T00:00:00.000Z')
+const ZIP_MTIME = new Date(1980, 0, 1) // local, as ZIP's DOS date is: in range and byte-identical in every timezone
 const ZIP_EOCD_SIGNATURE = 0x06054b50
 const ZIP_CENTRAL_SIGNATURE = 0x02014b50
 
