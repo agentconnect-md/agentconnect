@@ -315,7 +315,7 @@ export function computerRoutes(deps: HttpDeps) {
           tags: [Tag.Computers],
           summary: 'List computer audit entries',
           description:
-            'Lists the calls a Computer’s desktop daemon served, newest first: the agent and session, the tool, its outcome, how it was approved, and its arguments with typed text recorded only as `textLength`. Only the registrant of a self-hosted Computer, or an editor of a managed one, may read it. Pass a page’s `nextCursor` back as `cursor` for older entries; filter by `agentId` or `sessionId`. Entries are kept for 90 days.',
+            'Lists the calls a Computer’s desktop daemon served, and each watching from an app device (`viewer.watch`, client `app-device:<deviceId>`), newest first: the agent and session, the tool, its outcome, how it was approved, and its arguments with typed text recorded only as `textLength`. Only the registrant of a self-hosted Computer, or an editor of a managed one, may read it. Pass a page’s `nextCursor` back as `cursor` for older entries; filter by `agentId` or `sessionId`. Entries are kept for 90 days.',
           operationId: 'listComputerAudit',
           params: IdParam,
           querystring: ComputerAuditQuery,
@@ -668,7 +668,7 @@ export function computerRoutes(deps: HttpDeps) {
       }
     )
 
-    // A device-minted grant leaves one entry in the Computer's audit per device per 10 minutes (mobile-computer-viewer.md §2.2).
+    // A device-minted grant leaves one entry in the Computer's audit per device per 10 minutes in each CP process (mobile-computer-viewer.md §2.2).
     const auditDeviceWatch = async (
       req: FastifyRequest,
       computerId: string,
@@ -679,23 +679,28 @@ export function computerRoutes(deps: HttpDeps) {
       const key = `${computerId}:${desktop ?? 'main'}:${deviceId}`
       const now = deps.clock.now()
       if (now - (deviceWatchAudited.get(key) ?? -Infinity) < DEVICE_WATCH_AUDIT_EVERY_MS) return
-      deviceWatchAudited.set(key, now)
       for (const [k, at] of deviceWatchAudited)
         if (now - at >= DEVICE_WATCH_AUDIT_EVERY_MS) deviceWatchAudited.delete(k)
-      await deps.computerAudit
-        .record(orgOf(req), computerId, [
+      try {
+        // The device's name and platform, so the owner can tell who watched from what without looking the id up.
+        const device = req.apiKeyId ? (await deps.oauth.currentDevice(req.apiKeyId))?.device : undefined
+        await deps.computerAudit.record(orgOf(req), computerId, [
           {
             id: randomUUID(),
             at: new Date(now).toISOString(),
             tool: 'viewer.watch',
             client: `app-device:${deviceId}`,
             outcome: 'ok',
-            args: { userId },
+            args: { userId, ...(device ? { deviceName: device.name, platform: device.platform } : {}) },
             ms: 0,
             ...(desktop && desktop !== 'main' ? { desktop } : {})
           }
         ])
-        .catch((err: unknown) => req.log.warn({ err }, 'computer viewer: device watch audit failed'))
+        // Marked only once written, so a failed write is retried at the next renewal.
+        deviceWatchAudited.set(key, now)
+      } catch (err) {
+        req.log.warn({ err }, 'computer viewer: device watch audit failed')
+      }
     }
 
     // Resume loosens the human emergency brake, so API keys and agents' delegated calls cannot reach it.

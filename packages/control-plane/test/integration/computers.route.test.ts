@@ -26,7 +26,11 @@ afterEach(async () => {
   await Promise.all(opened.splice(0).map((a) => a.close()))
 })
 
-function appAs(userId: string = DEFAULT_OWNER_ID, withRelay: boolean | 'relay-turn' = false): HttpApp {
+function appAs(
+  userId: string = DEFAULT_OWNER_ID,
+  withRelay: boolean | 'relay-turn' = false,
+  extra: Parameters<typeof buildHttpApp>[4] = {}
+): HttpApp {
   const roster = new RelayRoster(new PgRelayRepo(prisma), { broadcastRelayRoster: () => {} }, systemClock, 45_000)
   const app = buildHttpApp(
     prisma,
@@ -54,9 +58,10 @@ function appAs(userId: string = DEFAULT_OWNER_ID, withRelay: boolean | 'relay-tu
                   }),
               stunUrls: () => roster.stunUrls()
             }
-          )
+          ),
+          ...extra
         }
-      : undefined
+      : extra
   )
   opened.push(app)
   return app
@@ -642,6 +647,50 @@ describe('app device viewer (mobile-computer-viewer.md §2.2)', () => {
     return (token.json() as { access_token: string }).access_token
   }
 
+  it('writes a device’s audit entry again after the window, and retries one whose write failed', async () => {
+    let now = Date.parse('2026-12-07T00:00:00Z')
+    const written: unknown[] = []
+    let failNext = true
+    const audit = {
+      list: async () => [],
+      record: async (_org: string, _computer: string, entries: unknown[]) => {
+        if (failNext) {
+          failNext = false
+          throw new Error('audit store down')
+        }
+        written.push(...entries)
+        return entries.length
+      }
+    }
+    const app = appAs(DEFAULT_OWNER_ID, true, {
+      clock: { now: () => now } as never,
+      computerAudit: audit as never
+    })
+    const { computerId } = await register(app)
+    await prisma.computer.update({ where: { id: computerId }, data: { status: 'online', lastSeenAt: new Date() } })
+    const phone = await appToken(app, { scope: 'mcp:read', device: true })
+    const watch = () =>
+      app.app.inject({
+        method: 'POST',
+        url: `${ORG}/computers/${computerId}/viewer?mode=view`,
+        headers: { authorization: `Bearer ${phone}` }
+      })
+
+    // The first write fails, yet the viewer is granted; the next renewal writes it.
+    expect((await watch()).statusCode).toBe(200)
+    expect(written).toHaveLength(0)
+    now += 60_000
+    expect((await watch()).statusCode).toBe(200)
+    expect(written).toHaveLength(1)
+    // Renewals inside the window add nothing; the first one after it does.
+    now += 5 * 60_000
+    await watch()
+    expect(written).toHaveLength(1)
+    now += 10 * 60_000
+    await watch()
+    expect(written).toHaveLength(2)
+  })
+
   it('mints view for a device grant asking for it, even a read-only one or an editor’s, and refuses other credentials', async () => {
     const app = appAs(DEFAULT_OWNER_ID, true)
     const { computerId } = await register(app)
@@ -672,7 +721,7 @@ describe('app device viewer (mobile-computer-viewer.md §2.2)', () => {
     expect(new Set(audit.map((e) => e.client)).size).toBe(2)
     expect(audit[0]).toMatchObject({
       client: expect.stringMatching(/^app-device:/),
-      args: { userId: DEFAULT_OWNER_ID }
+      args: { userId: DEFAULT_OWNER_ID, deviceName: 'Pixel 8', platform: 'android' }
     })
 
     // An OAuth token of no device, such as an MCP connector, stays refused.

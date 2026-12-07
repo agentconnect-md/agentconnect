@@ -5503,12 +5503,12 @@ export const SetComputerAgentAccessBody = ComputerAgentAccess.strict()
 export const ComputerAgentParams = z.object({ id: z.string(), agentId: z.uuid() })
 export const ComputerListDto = z.array(ComputerDto)
 
-/** One call a desktop daemon served (computer-use.md §8.2); typed text appears only as `textLength`. */
+/** One call a desktop daemon served, or a watching from an app device (`viewer.watch`) (computer-use.md §8.2); typed text appears only as `textLength`. */
 export const ComputerAuditEntryDto = z.object({
   id: z.string(),
   at: z.string(),
   tool: z.string(),
-  /** The caller: `agentId/sessionId` for an agent session, else a local client or viewer name. */
+  /** The caller: `agentId/sessionId` for an agent session, `app-device:<deviceId>` for a device watching, else a local client or viewer name. */
   client: z.string(),
   agentId: z.string().nullable(),
   sessionId: z.string().nullable(),
