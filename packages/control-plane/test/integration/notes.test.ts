@@ -15,7 +15,10 @@ import { NoConnection, type ControlSender } from '../../src/orchestrator/outboun
 import { PgOrgRepo } from '../../src/persistence/repositories/org.repo.js'
 import { PgUserRepo } from '../../src/persistence/repositories/user.repo.js'
 import {
+  NOTES_SOURCE_MEDIA_FEATURE,
   NOTES_SOURCE_READS_FEATURE,
+  type NotesSourceMediaReq,
+  type NotesSourceMediaSlice,
   type NotesSourceMessagesPage,
   type NotesSourceMessagesReq
 } from '@agentconnect.md/protocol'
@@ -290,7 +293,25 @@ describe('the notes’ source conversation (notes.md §7.3)', () => {
 
   class SpyControl {
     calls: Array<{ daemonId: string; orgId: string; req: NotesSourceMessagesReq }> = []
+    mediaCalls: NotesSourceMediaReq[] = []
+    media: Record<string, Buffer | NotesSourceMediaSlice> = {}
     constructor(private readonly answer: NotesSourceMessagesPage | 'offline' = PAGE) {}
+    async notesSourceMedia(daemonId: string, _orgId: string, req: NotesSourceMediaReq): Promise<NotesSourceMediaSlice> {
+      this.mediaCalls.push(req)
+      if (this.answer === 'offline') throw new NoConnection(daemonId)
+      // The daemon reads only the conversation it is given, which is the notes' own.
+      const held = req.conversationId === 'chat-example-group' ? this.media[req.messageId] : undefined
+      if (!held) return { refused: 'not_found' }
+      if (!Buffer.isBuffer(held)) return held
+      const end = Math.min(held.length, req.offset + 4)
+      return {
+        size: held.length,
+        contentType: 'image/png',
+        offset: req.offset,
+        content: held.subarray(req.offset, end).toString('base64'),
+        ...(end < held.length ? { nextOffset: end } : {})
+      }
+    }
     async notesSourceMessages(daemonId: string, orgId: string, req: NotesSourceMessagesReq) {
       this.calls.push({ daemonId, orgId, req })
       if (this.answer === 'offline') throw new NoConnection(daemonId)
@@ -467,5 +488,86 @@ describe('the notes’ source conversation (notes.md §7.3)', () => {
     await unavailable(await read('offline'), 'daemon_offline')
     await unavailable(await read({ refused: 'no_archive' }), 'no_archive')
     await unavailable(await read({ refused: 'unreachable' }), 'unreachable')
+  })
+
+  describe('a source message’s media', () => {
+    const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3])
+    const SVG = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"><script>1</script></svg>')
+    const BOTH = [NOTES_SOURCE_READS_FEATURE, NOTES_SOURCE_MEDIA_FEATURE]
+    const mediaUrl = (artifactId: string, messageId: string, org = DEFAULT_ORG_ID) =>
+      `/api/v1/orgs/${org}/notes/${artifactId}/source/messages/${encodeURIComponent(messageId)}/media`
+    const spyWith = () => {
+      const spy = new SpyControl()
+      spy.media = { img: PNG, svg: SVG, big: { refused: 'too_large' } }
+      return spy
+    }
+
+    it('gives a viewer an image inline by its sniffed type, from the notes’ own conversation', async () => {
+      const { h, daemonId, notes } = await seedNotes(BOTH)
+      const spy = spyWith()
+      const res = await appWith(DEFAULT_OWNER_ID, spy, h.service).inject({
+        method: 'GET',
+        url: `${mediaUrl(notes.artifactId, 'img')}?conversationId=chat-other`
+      })
+      expect(res.statusCode).toBe(200)
+      expect(res.rawPayload.equals(PNG)).toBe(true)
+      expect(res.headers['content-type']).toBe('image/png')
+      expect(res.headers['x-content-type-options']).toBe('nosniff')
+      expect(res.headers['cache-control']).toBe('private, no-store')
+      expect(spy.mediaCalls.map((c) => [c.conversationId, c.offset])).toEqual([
+        ['chat-example-group', 0],
+        ['chat-example-group', 4],
+        ['chat-example-group', 8]
+      ])
+      expect(spy.mediaCalls[0]).toMatchObject({ integrationId: INTEGRATION, messageId: 'img' })
+      expect(daemonId).toBeTruthy()
+    })
+
+    it('serves declared images that do not sniff as one as opaque attachments', async () => {
+      const { h, notes } = await seedNotes(BOTH)
+      const res = await appWith(DEFAULT_OWNER_ID, spyWith(), h.service).inject({
+        method: 'GET',
+        url: mediaUrl(notes.artifactId, 'svg')
+      })
+      expect(res.statusCode).toBe(200)
+      expect(res.headers['content-type']).toBe('application/octet-stream')
+      expect(res.headers['content-disposition']).toMatch(/^attachment; filename="svg"/)
+      expect(res.headers['x-content-type-options']).toBe('nosniff')
+    })
+
+    it('reads as not found for a message with no media, too large, or outside the notes’ conversation', async () => {
+      const { h, notes } = await seedNotes(BOTH)
+      const owner = appWith(DEFAULT_OWNER_ID, spyWith(), h.service)
+      for (const id of ['none', 'big']) {
+        const res = await owner.inject({ method: 'GET', url: mediaUrl(notes.artifactId, id) })
+        expect(res.statusCode).toBe(404)
+        expect(res.json()).toMatchObject({ code: 'NOTES_SOURCE_MEDIA_NOT_FOUND' })
+      }
+    })
+
+    it('reads as not found to a non-viewer and for an artifact that is not notes, never asking the daemon', async () => {
+      const { h, notes, ordinary } = await seedNotes(BOTH)
+      const spy = spyWith()
+      const member = await makeUser(`notes-media-${randomUUID()}`, 'collaborator')
+      expect(
+        (await appWith(member, spy, h.service).inject({ method: 'GET', url: mediaUrl(notes.artifactId, 'img') }))
+          .statusCode
+      ).toBe(404)
+      const owner = appWith(DEFAULT_OWNER_ID, spy, h.service)
+      expect((await owner.inject({ method: 'GET', url: mediaUrl(ordinary.artifactId, 'img') })).statusCode).toBe(404)
+      expect(spy.mediaCalls).toEqual([])
+    })
+
+    it('answers unavailable for a daemon without the media feature, never asking it', async () => {
+      const { h, notes } = await seedNotes()
+      const spy = spyWith()
+      const res = await appWith(DEFAULT_OWNER_ID, spy, h.service).inject({
+        method: 'GET',
+        url: mediaUrl(notes.artifactId, 'img')
+      })
+      expect(res.statusCode).toBe(503)
+      expect(res.json()).toMatchObject({ code: 'NOTES_SOURCE_UNAVAILABLE', details: { reason: 'daemon_outdated' } })
+      expect(spy.mediaCalls).toEqual([])
+    })
   })
 })

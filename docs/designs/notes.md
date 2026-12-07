@@ -259,8 +259,11 @@ app bar shows the title with a back button. Below the bar, with no card around t
   the whole id; a run's prompt gives them the same way (§4.2). A message that is not text
   shows its kind in words: an image, a file, a voice message, or another message for any
   kind the archive contract does not name
-  ([wecom-conversation-archive.md](wecom-conversation-archive.md) §5). A span the server
-  reports it did not keep is marked where it falls.
+  ([wecom-conversation-archive.md](wecom-conversation-archive.md) §5). When the archive
+  holds the message's bytes, an image shows inline, bounded in size and fetched only as it
+  scrolls into view, and opens larger on click; a file shows its name and size and a voice
+  message its length, and either downloads on click (voice stays in its AMR form, with no
+  player). A span the server reports it did not keep is marked where it falls.
 
 The page asks for the conversation; when the answer is not found the dock is not drawn and the
 notes take the full width. On the phone a switch shows one part or the other.
@@ -269,7 +272,12 @@ The Control Plane proxies one read, a page of the conversation the artifact reco
 sender's name, to the daemon holding the bot's connection, as it proxies a session's
 transcript, and it stores nothing. It answers whoever the artifact read answers, signed in to
 the organization: an organization owner, and a member the notes were shared with inside the
-organization. Sharing is an owner's act and the conversation is the notes' source, so sharing
+organization. A second read, one message's media, is addressed by the artifact and the
+message id only, answers exactly when the page read does, and reads from the artifact's own
+conversation. The daemon serves the bytes in slices that the Control Plane joins, up to the
+8 MiB console download ceiling. The Control Plane serves an image inline only as the type
+its bytes show (PNG, JPEG, GIF, WebP or BMP), anything else as an opaque attachment, never
+with caching. Sharing is an owner's act and the conversation is the notes' source, so sharing
 the notes shares the conversation they were written from. It answers anyone else as not
 found. A public link serves the artifact only and never reaches this read. The read is that
 one conversation: it gives a member's agents no archive read, and the archive read rule for

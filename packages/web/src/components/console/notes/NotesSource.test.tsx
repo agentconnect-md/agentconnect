@@ -6,6 +6,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApiError, type NotesSourcePageDto } from '@/lib/api'
 
 vi.mock('@/lib/org-context', () => ({ useOrgs: () => ({ activeOrg: { id: 'org-a' } }) }))
+const media = vi.hoisted(() => ({ fetch: vi.fn(), save: vi.fn() }))
+vi.mock('@/lib/api', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/api')>()),
+  fetchNotesSourceMedia: media.fetch
+}))
+vi.mock('@/lib/shared-file', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/shared-file')>()),
+  saveBlob: media.save
+}))
 
 import { NotesSource, type NotesSourceRead } from './NotesSource'
 
@@ -63,6 +72,7 @@ function read(over: Partial<NotesSourceRead>): NotesSourceRead {
     setSize: vi.fn(async () => undefined),
     mutate: vi.fn(async () => undefined),
     hidden: false,
+    artifactId: 'art-1',
     ...over
   } as NotesSourceRead
 }
@@ -139,5 +149,99 @@ describe('the source conversation (notes.md §7.3)', () => {
     const retry = [...host.querySelectorAll('button')].find((b) => b.textContent === 'Retry')!
     await act(async () => retry.click())
     expect(r.mutate).toHaveBeenCalled()
+  })
+
+  describe('held media', () => {
+    const withMedia: NotesSourcePageDto & { cursor: string } = {
+      cursor: '',
+      messages: [
+        {
+          id: 'v1',
+          ts: '2026-12-01T12:03:00Z',
+          senderId: 'u',
+          senderKind: 'member',
+          kind: 'voice',
+          media: { size: 2048, contentType: 'audio/amr', durationSeconds: 65 }
+        },
+        {
+          id: 'f1',
+          ts: '2026-12-01T12:02:00Z',
+          senderId: 'u',
+          senderKind: 'member',
+          kind: 'file',
+          media: { size: 3 * 1024 * 1024, contentType: 'application/octet-stream', name: 'plan.pdf' }
+        },
+        {
+          id: 'i1',
+          ts: '2026-12-01T12:01:00Z',
+          senderId: 'u',
+          senderKind: 'member',
+          kind: 'image',
+          media: { size: 10, contentType: 'image/png' }
+        },
+        { id: 'i0', ts: '2026-12-01T12:00:00Z', senderId: 'u', senderKind: 'member', kind: 'image' }
+      ]
+    }
+
+    beforeEach(() => {
+      media.fetch.mockReset()
+      media.save.mockReset()
+      URL.createObjectURL = vi.fn(() => 'blob:example')
+      URL.revokeObjectURL = vi.fn()
+      observed.length = 0
+      globalThis.IntersectionObserver = class {
+        constructor(private readonly cb: IntersectionObserverCallback) {}
+        observe() {
+          observed.push(() => this.cb([{ isIntersecting: true } as IntersectionObserverEntry], this as never))
+        }
+        disconnect() {}
+      } as unknown as typeof IntersectionObserver
+    })
+
+    const realObserver = globalThis.IntersectionObserver
+    afterEach(() => {
+      globalThis.IntersectionObserver = realObserver
+    })
+    const observed: Array<() => void> = []
+    const scrollIntoView = async () => act(async () => observed.forEach((show) => show()))
+
+    it('shows an image inline from its bytes, and an image without media as its kind only', async () => {
+      media.fetch.mockResolvedValue(new Blob([new Uint8Array([1])], { type: 'image/png' }))
+      await render(read({ data: [withMedia] }))
+      // Nothing is fetched until the image scrolls near.
+      expect(media.fetch).not.toHaveBeenCalled()
+      await scrollIntoView()
+      expect(media.fetch).toHaveBeenCalledWith('art-1', 'i1', 'org-a')
+      const image = host.querySelector('[data-notes-message="i1"] img')
+      expect(image?.getAttribute('src')).toBe('blob:example')
+      const plain = host.querySelector('[data-notes-message="i0"]')!
+      expect(plain.querySelector('img, [data-notes-media]')).toBeNull()
+      expect(plain.querySelector('.badge')?.textContent).toBe('Image')
+    })
+
+    it('keeps the kind badge for bytes not served as an image', async () => {
+      media.fetch.mockResolvedValue(new Blob(['x'], { type: 'application/octet-stream' }))
+      await render(read({ data: [withMedia] }))
+      await scrollIntoView()
+      const image = host.querySelector('[data-notes-message="i1"]')!
+      expect(image.querySelector('img')).toBeNull()
+      expect(image.querySelector('.badge')?.textContent).toBe('Image')
+    })
+
+    it('shows a file’s name and size and a voice message’s length, each downloading on click', async () => {
+      const blob = new Blob(['x'])
+      media.fetch.mockResolvedValue(blob)
+      await render(read({ data: [withMedia] }))
+      const file = host.querySelector('[data-notes-message="f1"] button')!
+      expect(file.textContent).toContain('plan.pdf')
+      expect(file.textContent).toContain('3.0 MB')
+      const voice = host.querySelector('[data-notes-message="v1"] button')!
+      expect(voice.textContent).toContain('Voice message')
+      expect(voice.textContent).toContain('1:05')
+      await act(async () => (file as HTMLButtonElement).click())
+      expect(media.save).toHaveBeenCalledWith(blob, 'plan.pdf')
+      await act(async () => (voice as HTMLButtonElement).click())
+      expect(media.save).toHaveBeenLastCalledWith(blob, 'voice-v1.amr')
+    })
   })
 })

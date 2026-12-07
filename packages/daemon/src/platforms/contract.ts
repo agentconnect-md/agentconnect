@@ -194,6 +194,8 @@ export interface PlatformChannelHistoryMessage {
   kind?: string
   /** The sender is outside the organization, where the read says. */
   outside?: boolean
+  /** Held bytes' metadata, only on a read that asked `withMedia`; never shown to an agent. */
+  media?: { size: number; contentType: string; name?: string; durationSeconds?: number }
 }
 
 export interface PlatformChannelHistoryOptions {
@@ -201,6 +203,8 @@ export interface PlatformChannelHistoryOptions {
   limit?: number
   oldest?: string
   latest?: string
+  /** List archived media metadata too; only the console's notes source read asks. */
+  withMedia?: boolean
 }
 
 export interface PlatformChannelHistoryPage {
@@ -426,6 +430,8 @@ export interface PlatformConnection {
   // ── optional facets: what core PROBES for today ──
   /** Fetch one provider-paginated page of channel messages. */
   getChannelHistory?(channel: string, options?: PlatformChannelHistoryOptions): Promise<PlatformChannelHistoryPage>
+  /** An archived message's held bytes and declared type, for the console's notes source; rejects when none are held. */
+  getArchivedMedia?(channel: string, messageId: string): Promise<{ bytes: Buffer; contentType: string }>
   /** Whether `channel` names an archived conversation, from the id alone: readable as a private one, never posted to. */
   isArchivedConversation?(channel: string): boolean
   /** An archived conversation's name for its notes (notes.md §5); the notes run's alone, never an agent tool. */

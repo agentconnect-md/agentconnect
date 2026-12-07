@@ -162,6 +162,7 @@ import {
   CONTINUATION_THREADS_FEATURE,
   SESSION_THREAD_READS_FEATURE,
   NOTES_SOURCE_READS_FEATURE,
+  NOTES_SOURCE_MEDIA_FEATURE,
   coordinatorConversationId,
   TASK_PAGE_MESSAGES_FEATURE,
   AUTO_MERGE_FEATURE,
@@ -10993,6 +10994,8 @@ export class Daemon {
       SESSION_THREAD_READS_FEATURE,
       // Reads a notes page's source conversation through the bot's connection (notes.md §7.3); static.
       NOTES_SOURCE_READS_FEATURE,
+      // Lists a source message's held media and serves its bytes in slices (notes.md §7.3); static.
+      NOTES_SOURCE_MEDIA_FEATURE,
       // Keeps follow-ups in place of items: Activity carries them as tasks and answers no items; static.
       FOLLOW_UP_TASKS_V1_FEATURE,
       // Ends a follow-up by its id before its first check, and reads one task by its session; static.

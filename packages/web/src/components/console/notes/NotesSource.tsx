@@ -10,6 +10,7 @@ import { ApiError, listNotesSourceMessages, type NotesSourceMessageDto, type Not
 import { NOTES_SOURCE_PAGE_SIZE, sourceTimeline, type SourceItem } from '@/lib/notes'
 import { useOrgs } from '@/lib/org-context'
 import { consoleKeys } from '@/lib/swr-keys'
+import { NotesSourceMedia } from './NotesSourceMedia'
 
 type Page = NotesSourcePageDto & { cursor: string }
 
@@ -32,7 +33,7 @@ export function useNotesSource(artifactId: string, enabled: boolean) {
     }
   )
   const hidden = !enabled || (read.error instanceof ApiError && read.error.status === 404 && !read.data?.length)
-  return { ...read, hidden }
+  return { ...read, hidden, artifactId }
 }
 
 export type NotesSourceRead = ReturnType<typeof useNotesSource>
@@ -106,7 +107,11 @@ export function NotesSource({ read }: { read: NotesSourceRead }) {
           <div key={day.day} className="flex flex-col gap-3" data-notes-day={day.day}>
             <DaySeparator day={day.day} />
             {day.items.map((item) => (
-              <Item key={item.type === 'message' ? `m:${item.message.id}` : `g:${item.from}`} item={item} />
+              <Item
+                key={item.type === 'message' ? `m:${item.message.id}` : `g:${item.from}`}
+                item={item}
+                artifactId={read.artifactId}
+              />
             ))}
           </div>
         ))}
@@ -134,7 +139,7 @@ function DaySeparator({ day }: { day: string }) {
   )
 }
 
-function Item({ item }: { item: SourceItem }) {
+function Item({ item, artifactId }: { item: SourceItem; artifactId: string }) {
   const t = useTranslations('Notes.source')
   const format = useFormatter()
   if (item.type === 'gap')
@@ -152,13 +157,13 @@ function Item({ item }: { item: SourceItem }) {
         </span>
       </div>
     )
-  return <Message message={item.message} />
+  return <Message message={item.message} artifactId={artifactId} />
 }
 
 // The kinds an archive names besides text; any other reads as `other`.
 const NAMED_KINDS = ['image', 'file', 'voice'] as const
 
-function Message({ message }: { message: NotesSourceMessageDto }) {
+function Message({ message, artifactId }: { message: NotesSourceMessageDto; artifactId: string }) {
   const t = useTranslations('Notes.source')
   const format = useFormatter()
   const at = new Date(message.ts)
@@ -191,6 +196,8 @@ function Message({ message }: { message: NotesSourceMessageDto }) {
         <p className="m-0 mt-[2px] whitespace-pre-wrap break-words font-sans text-[13.5px] font-normal leading-[1.6] text-(--text-primary)">
           {message.text}
         </p>
+      ) : message.media && kind !== 'other' ? (
+        <NotesSourceMedia artifactId={artifactId} message={message} kindLabel={t(`kinds.${kind}`)} />
       ) : (
         <span className="badge mt-1 bg-(--surface-active) text-(--text-secondary)">{t(`kinds.${kind}`)}</span>
       )}

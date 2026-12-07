@@ -1,7 +1,13 @@
 // The `notes/source/messages` handler (notes.md §7.3): one page of an archived conversation through the bot's connection.
 import type { AnyFrame } from '@agentconnect.md/protocol'
 import { describe, expect, it, vi } from 'vitest'
-import { notesSourceMessages, readNotesSource } from '../../src/cp/control/notes-source.js'
+import { NOTES_SOURCE_MEDIA_SLICE_BYTES } from '@agentconnect.md/protocol'
+import {
+  clearHeldNotesMedia,
+  notesSourceMessages,
+  readNotesSource,
+  readNotesSourceMedia
+} from '../../src/cp/control/notes-source.js'
 import type { ControlWire } from '../../src/cp/control/context.js'
 import type { PlatformChannelHistoryPage, PlatformConnection } from '../../src/platforms/contract.js'
 
@@ -39,7 +45,7 @@ describe('notes/source/messages', () => {
   it('answers a page newest first with names, sender kinds, bodies only for text, the cursor and the gap', async () => {
     const { conn, getChannelHistory, getUserProfile } = connection()
     const page = await readNotesSource(depsOf(conn), { ...REQ, cursor: 'c-1', limit: 20 })
-    expect(getChannelHistory).toHaveBeenCalledWith(CONVERSATION, { limit: 20, cursor: 'c-1' })
+    expect(getChannelHistory).toHaveBeenCalledWith(CONVERSATION, { limit: 20, withMedia: true, cursor: 'c-1' })
     expect(page).toEqual({
       messages: [
         {
@@ -74,7 +80,7 @@ describe('notes/source/messages', () => {
       getUserProfile: vi.fn(async () => Promise.reject(new Error('x')))
     })
     const page = await readNotesSource(depsOf(conn), REQ)
-    expect(getChannelHistory).toHaveBeenCalledWith(CONVERSATION, { limit: 50 })
+    expect(getChannelHistory).toHaveBeenCalledWith(CONVERSATION, { limit: 50, withMedia: true })
     expect('messages' in page && page.messages[0]?.senderName).toBeUndefined()
   })
 
@@ -105,5 +111,75 @@ describe('notes/source/messages', () => {
     const frame = { id: 'f1', type: 'notes/source/messages', payload: REQ } as unknown as AnyFrame
     notesSourceMessages(frame, depsOf(undefined), wire)
     await vi.waitFor(() => expect(replies).toEqual([['notes/source/messages/page', { refused: 'no_connection' }]]))
+  })
+})
+
+describe('notes/source/media', () => {
+  const MEDIA_REQ = { ...REQ, messageId: 'm2', offset: 0 }
+  const bytes = Buffer.alloc(NOTES_SOURCE_MEDIA_SLICE_BYTES + 10, 7)
+
+  it('passes listed media through on a non-text message only', async () => {
+    const page: PlatformChannelHistoryPage = {
+      messages: [
+        { id: 'a', sender: 'u', ts: '1', text: 'x', isBot: false, media: { size: 1, contentType: 'image/png' } },
+        {
+          id: 'b',
+          sender: 'u',
+          ts: '2',
+          text: '',
+          isBot: false,
+          kind: 'file',
+          media: { size: 3, contentType: 'x/y', name: 'n' }
+        }
+      ],
+      hasMore: false
+    }
+    const { conn } = connection({ getChannelHistory: vi.fn(async () => page) })
+    const read = await readNotesSource(depsOf(conn), REQ)
+    expect('messages' in read && read.messages.map((m) => m.media)).toEqual([
+      undefined,
+      { size: 3, contentType: 'x/y', name: 'n' }
+    ])
+  })
+
+  it('slices an item, fetching it once for a download’s slices', async () => {
+    clearHeldNotesMedia()
+    const getArchivedMedia = vi.fn(async () => ({ bytes, contentType: 'image/png' }))
+    const { conn } = connection({ getArchivedMedia })
+    const first = await readNotesSourceMedia(depsOf(conn), MEDIA_REQ)
+    expect(first).toMatchObject({
+      size: bytes.length,
+      contentType: 'image/png',
+      offset: 0,
+      nextOffset: NOTES_SOURCE_MEDIA_SLICE_BYTES
+    })
+    const second = await readNotesSourceMedia(depsOf(conn), { ...MEDIA_REQ, offset: NOTES_SOURCE_MEDIA_SLICE_BYTES })
+    expect(second).toMatchObject({ offset: NOTES_SOURCE_MEDIA_SLICE_BYTES })
+    expect('content' in second && Buffer.from(second.content, 'base64').length).toBe(10)
+    expect(second).not.toHaveProperty('nextOffset')
+    expect(getArchivedMedia).toHaveBeenCalledTimes(1)
+    expect(getArchivedMedia).toHaveBeenCalledWith(CONVERSATION, 'm2')
+  })
+
+  it('refuses with a closed code and never reads a conversation that is not archived', async () => {
+    clearHeldNotesMedia()
+    expect(await readNotesSourceMedia(depsOf(undefined), MEDIA_REQ)).toEqual({ refused: 'no_connection' })
+    const getArchivedMedia = vi.fn(async () => ({ bytes, contentType: 'image/png' }))
+    const live = connection({ getArchivedMedia })
+    expect(await readNotesSourceMedia(depsOf(live.conn), { ...MEDIA_REQ, conversationId: 'chat-live' })).toEqual({
+      refused: 'no_archive'
+    })
+    expect(getArchivedMedia).not.toHaveBeenCalled()
+    expect(await readNotesSourceMedia(depsOf(connection().conn), MEDIA_REQ)).toEqual({ refused: 'no_archive' })
+    for (const [code, refused] of [
+      ['not_found', 'not_found'],
+      ['too_large', 'too_large'],
+      ['server_error', 'unreachable']
+    ] as const) {
+      const failing = connection({
+        getArchivedMedia: vi.fn(async () => Promise.reject(Object.assign(new Error('x'), { code })))
+      })
+      expect(await readNotesSourceMedia(depsOf(failing.conn), MEDIA_REQ)).toEqual({ refused })
+    }
   })
 })

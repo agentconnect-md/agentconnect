@@ -33,7 +33,7 @@ class FakeArchiveServer {
   readonly seen: Seen[] = []
   routes = new Map<
     string,
-    (q: URLSearchParams) => { status?: number; body?: unknown; raw?: string; headers?: Record<string, string> }
+    (q: URLSearchParams) => { status?: number; body?: unknown; raw?: string | Buffer; headers?: Record<string, string> }
   >()
   private server!: Server
   url = ''
@@ -252,6 +252,72 @@ describe('the archive contract client', () => {
     await expect(client().messages('archive:k', { oldest: 'yesterday' })).rejects.toMatchObject({ code: 'bad_request' })
     expect(fake.seen).toHaveLength(0)
     await expect(client().messages('archive:missing')).rejects.toMatchObject({ code: 'not_found' })
+  })
+})
+
+describe('archived media', () => {
+  const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(32, 1)])
+  const row = (id: string, kind: string, media?: unknown) => ({
+    id,
+    sentAt: '2026-12-02T08:15:31.000Z',
+    sender: { id: 'member-a', kind: 'member' },
+    kind,
+    text: null,
+    ...(media !== undefined ? { media } : {})
+  })
+
+  it('lists held media only when asked, and drops malformed or oversized metadata rather than the page', async () => {
+    fake.routes.set('/v1/conversations/k/messages', () => ({
+      body: {
+        messages: [
+          row('m1', 'image', { size: 40, contentType: 'image/png' }),
+          row('m2', 'file', { size: 10, contentType: 'application/octet-stream', name: 'plan.pdf' }),
+          row('m3', 'voice', { size: 'big', contentType: 'audio/amr' }),
+          row('m4', 'file', { size: 64 * 1024 * 1024, contentType: 'application/octet-stream' }),
+          row('m5', 'voice', { size: 5, contentType: 'audio/amr', durationSeconds: 3, extra: true })
+        ]
+      }
+    }))
+    const plain = await client().messages('archive:k')
+    expect(plain.messages.some((m) => 'media' in m)).toBe(false)
+    const page = await client().messages('archive:k', { withMedia: true })
+    expect(page.messages.map((m) => m.media)).toEqual([
+      { size: 40, contentType: 'image/png' },
+      { size: 10, contentType: 'application/octet-stream', name: 'plan.pdf' },
+      undefined,
+      undefined,
+      { size: 5, contentType: 'audio/amr', durationSeconds: 3 }
+    ])
+  })
+
+  it('fetches a message’s bytes with the token and their declared type', async () => {
+    fake.routes.set('/v1/conversations/k%2F1/messages/m%201/media', () => ({
+      raw: PNG,
+      headers: { 'content-type': 'image/png; charset=binary' }
+    }))
+    const media = await client().media('archive:k/1', 'm 1')
+    expect(media.contentType).toBe('image/png')
+    expect(media.bytes.equals(PNG)).toBe(true)
+    expect(fake.seen[0]!.auth).toBe(`Bearer ${TOKEN}`)
+  })
+
+  it('reports a message with no bytes as not found, and an item past the ceiling as too large', async () => {
+    await expect(client().media('archive:k', 'none')).rejects.toMatchObject({ code: 'not_found' })
+    await expect(client().media('chat-1', 'm1')).rejects.toMatchObject({ code: 'not_found' })
+    fake.routes.set('/v1/conversations/k/messages/big/media', () => ({
+      raw: Buffer.alloc(8 * 1024 * 1024 + 1),
+      headers: { 'content-type': 'application/octet-stream' }
+    }))
+    await expect(client().media('archive:k', 'big')).rejects.toMatchObject({ code: 'too_large' })
+  })
+
+  it('enforces the ceiling while reading when the length is not declared', async () => {
+    const big = Buffer.alloc(8 * 1024 * 1024 + 1)
+    fake.routes.set('/v1/conversations/k/messages/chunked/media', () => ({
+      raw: big,
+      headers: { 'content-type': 'application/octet-stream', 'transfer-encoding': 'chunked' }
+    }))
+    await expect(client().media('archive:k', 'chunked')).rejects.toMatchObject({ code: 'too_large' })
   })
 })
 

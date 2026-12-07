@@ -263,7 +263,12 @@ import {
   AssistantActivityWriteResult
 } from './frames/assistant-activity.js'
 import { AutoMergeSetReq, AutoMergeStateReq, AutoMergeState } from './frames/automerge.js'
-import { NotesSourceMessagesReq, NotesSourceMessagesPage } from './frames/notes-source.js'
+import {
+  NotesSourceMessagesReq,
+  NotesSourceMessagesPage,
+  NotesSourceMediaReq,
+  NotesSourceMediaSlice
+} from './frames/notes-source.js'
 import { SandboxKeepAliveReq, SandboxKeepAlive } from './frames/sandbox-keepalive.js'
 import {
   MemoryChannelsReq,
@@ -736,6 +741,9 @@ export const FRAME_SCHEMAS = {
   // A notes page's source conversation (notes.md §7.3), only to a daemon advertising NOTES_SOURCE_READS_FEATURE.
   'notes/source/messages': NotesSourceMessagesReq,
   'notes/source/messages/page': NotesSourceMessagesPage,
+  // One slice of a source message's media, only to a daemon advertising NOTES_SOURCE_MEDIA_FEATURE.
+  'notes/source/media': NotesSourceMediaReq,
+  'notes/source/media/slice': NotesSourceMediaSlice,
   // ── sandbox keep-alive: an open console page renewing a lease on its agent's pod.
   'sandbox/keepalive': SandboxKeepAliveReq,
   'sandbox/keepalive/result': SandboxKeepAlive,
@@ -1157,6 +1165,8 @@ export const AnyFrame = z.discriminatedUnion('type', [
   frame('automerge/state/result', FRAME_SCHEMAS['automerge/state/result']),
   frame('notes/source/messages', FRAME_SCHEMAS['notes/source/messages']),
   frame('notes/source/messages/page', FRAME_SCHEMAS['notes/source/messages/page']),
+  frame('notes/source/media', FRAME_SCHEMAS['notes/source/media']),
+  frame('notes/source/media/slice', FRAME_SCHEMAS['notes/source/media/slice']),
   frame('sandbox/keepalive', FRAME_SCHEMAS['sandbox/keepalive']),
   frame('sandbox/keepalive/result', FRAME_SCHEMAS['sandbox/keepalive/result']),
   frame('memory/channels', FRAME_SCHEMAS['memory/channels']),

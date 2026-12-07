@@ -15,7 +15,8 @@ import {
 import { canView, canViewSession } from '../../authorization/policy.js'
 import { AgentId, DaemonId, SessionId } from '../../domain/ids.js'
 import { NoConnection } from '../../orchestrator/outbound.js'
-import { NOTES_SOURCE_READS_FEATURE } from '@agentconnect.md/protocol'
+import { NOTES_SOURCE_MEDIA_FEATURE, NOTES_SOURCE_READS_FEATURE } from '@agentconnect.md/protocol'
+import { assembleNotesMedia, NotesMediaRefusal, notesMediaHeaders } from '../notes-media.js'
 import { artifactEditAction, editReopensSession } from '../../artifacts/edit.js'
 import { artifactKind } from '../../artifacts/kind.js'
 import { ArtifactRefusal } from '../../artifacts/service.js'
@@ -38,6 +39,7 @@ import {
   NotesListQuery,
   NotesPageDto,
   NotesSourcePageDto,
+  NotesSourceMediaParams,
   NotesSourceQuery,
   OrgArtifactPageDto,
   OrgArtifactShareListQuery,
@@ -76,6 +78,12 @@ const sourceUnavailable = (reason: string) => ({
   message: 'the source conversation is unavailable',
   details: { reason }
 })
+const mediaNotFound = {
+  error: 'Not Found',
+  statusCode: 404,
+  code: 'NOTES_SOURCE_MEDIA_NOT_FOUND',
+  message: 'no media for this message'
+}
 const invalidCursor = { error: 'Bad Request', statusCode: 400, message: 'invalid cursor' }
 // A type filter applies after the audience query, so a filtered list reads rows in batches, at most this many per request.
 const LIST_SCAN_BATCH = 100
@@ -167,6 +175,28 @@ export function artifactRoutes(deps: HttpDeps) {
       if (!artifact || artifact.latestRevision === 0) return null
       const viewer = await viewerOf(req, [artifact])
       return canViewArtifact(artifact, viewer) ? { artifact, viewer } : null
+    }
+
+    /** The notes' own source and the daemon serving it, for a viewer of the notes; sharing notes shares their source too (notes.md §7.3). */
+    const notesSourceReach = async (
+      req: FastifyRequest,
+      artifactId: string,
+      feature: string
+    ): Promise<
+      | { source: NonNullable<ArtifactRecord['notesSource']>; daemonId: string }
+      | { status: 404 | 503; body: z.infer<typeof ErrorDto> }
+    > => {
+      const source = (await visible(req, artifactId))?.artifact.notesSource
+      if (!source) return { status: 404, body: notFound }
+      const agent = await deps.repos.agent.get(orgOf(req), AgentId(source.agentId))
+      const daemonId = agent ? await deps.placementResolver.servingDaemon(agent) : null
+      if (!daemonId) return { status: 503, body: sourceUnavailable('unplaced') }
+      const daemon = await deps.registry.getAvailable(orgOf(req), DaemonId(daemonId))
+      if (!daemon) return { status: 503, body: sourceUnavailable('daemon_offline') }
+      // An older daemon drops an unknown request, so the frame goes only to one that says it serves it.
+      if (!daemon.capabilities.features.includes(feature))
+        return { status: 503, body: sourceUnavailable('daemon_outdated') }
+      return { source, daemonId }
     }
 
     type Members = Map<string, ReturnType<typeof deps.repos.user.activeMember>>
@@ -454,18 +484,9 @@ export function artifactRoutes(deps: HttpDeps) {
       },
       async (req, reply) => {
         if (!deps.artifacts) return reply.code(409).send(notEnabled)
-        // Sharing notes inside the organization shares their source conversation too (notes.md §7.3).
-        const found = await visible(req, req.params.artifactId)
-        const source = found?.artifact.notesSource
-        if (!source) return reply.code(404).send(notFound)
-        const agent = await deps.repos.agent.get(orgOf(req), AgentId(source.agentId))
-        const daemonId = agent ? await deps.placementResolver.servingDaemon(agent) : null
-        if (!daemonId) return reply.code(503).send(sourceUnavailable('unplaced'))
-        const daemon = await deps.registry.getAvailable(orgOf(req), DaemonId(daemonId))
-        if (!daemon) return reply.code(503).send(sourceUnavailable('daemon_offline'))
-        // An older daemon drops an unknown request, so the frame goes only to one that says it serves it.
-        if (!daemon.capabilities.features.includes(NOTES_SOURCE_READS_FEATURE))
-          return reply.code(503).send(sourceUnavailable('daemon_outdated'))
+        const reach = await notesSourceReach(req, req.params.artifactId, NOTES_SOURCE_READS_FEATURE)
+        if ('status' in reach) return reply.code(reach.status).send(reach.body)
+        const { source, daemonId } = reach
         let page
         try {
           page = await deps.control.notesSourceMessages(daemonId, orgOf(req), {
@@ -480,6 +501,48 @@ export function artifactRoutes(deps: HttpDeps) {
         }
         if ('refused' in page) return reply.code(503).send(sourceUnavailable(page.refused))
         return page
+      }
+    )
+
+    r.get(
+      '/notes/:artifactId/source/messages/:messageId/media',
+      {
+        schema: {
+          tags: [Tag.Artifacts],
+          summary: 'Read a source message’s media',
+          description:
+            'Whoever may call `listNotesSourceMessages` for these notes: the bytes the archive holds for one message of the notes’ own source conversation, read live through the daemon holding the bot’s connection and stored nowhere. Only a message `listNotesSourceMessages` lists with `media` has any. An image whose bytes are PNG, JPEG, GIF, WebP or BMP is served inline as that type; anything else is served as `application/octet-stream` with `Content-Disposition: attachment`, whatever the archive declared. 404 for anyone else, for an artifact that is not notes, and with `code: NOTES_SOURCE_MEDIA_NOT_FOUND` for a message with no media or media past the size limit. 503 with `code: NOTES_SOURCE_UNAVAILABLE` when it cannot be read now; `details.reason` says why.',
+          operationId: 'getNotesSourceMessageMedia',
+          params: NotesSourceMediaParams,
+          response: { 200: z.string(), 404: ErrorDto, 409: ErrorDto, 503: ErrorDto }
+        }
+      },
+      async (req, reply) => {
+        if (!deps.artifacts) return reply.code(409).send(notEnabled)
+        const reach = await notesSourceReach(req, req.params.artifactId, NOTES_SOURCE_MEDIA_FEATURE)
+        if ('status' in reach) return reply.code(reach.status).send(reach.body)
+        const { source, daemonId } = reach
+        try {
+          const { bytes, declaredType } = await assembleNotesMedia((offset) =>
+            deps.control.notesSourceMedia(daemonId, orgOf(req), {
+              integrationId: source.integrationId,
+              conversationId: source.conversationId,
+              messageId: req.params.messageId,
+              offset
+            })
+          )
+          // The typed reply knows only the documented string body; Fastify sends a Buffer raw, past the serializer.
+          return (reply as FastifyReply)
+            .headers(notesMediaHeaders(bytes, declaredType, req.params.messageId))
+            .send(bytes)
+        } catch (err) {
+          if (err instanceof NoConnection) return reply.code(503).send(sourceUnavailable('daemon_offline'))
+          if (err instanceof NotesMediaRefusal)
+            return err.reason === 'not_found' || err.reason === 'too_large'
+              ? reply.code(404).send(mediaNotFound)
+              : reply.code(503).send(sourceUnavailable(err.reason))
+          throw err
+        }
       }
     )
 

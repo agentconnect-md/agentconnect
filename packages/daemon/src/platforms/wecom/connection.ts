@@ -33,7 +33,13 @@ import type { UploadAnchor, UploadOutcome } from '../../mcp/ops/context.js'
 import { platformIntegrationConfig } from '../integration-config.js'
 import { WECOM_ATTACHMENT_TOOL } from './attachments.js'
 import { WeComAppClient, weComAppFailure, type WeComAppClientDeps } from './app.js'
-import { archiveCheckFailure, isArchiveChannel, WeComArchiveClient, type ArchiveClientDeps } from './archive.js'
+import {
+  archiveCheckFailure,
+  isArchiveChannel,
+  WeComArchiveClient,
+  type ArchiveClientDeps,
+  type ArchivedMedia
+} from './archive.js'
 import {
   WECOM_EVENT_CALLBACK,
   WECOM_MSG_CALLBACK,
@@ -318,6 +324,7 @@ export class WeComConnection implements PlatformConnection, WeComReplyPort, WeCo
   private notes: NotesSetting | undefined
   /** Present only while the archive's two fields are set, so core's port probe answers for this connection's configuration. */
   getChannelHistory?: (channel: string, options?: PlatformChannelHistoryOptions) => Promise<PlatformChannelHistoryPage>
+  getArchivedMedia?: (channel: string, messageId: string) => Promise<ArchivedMedia>
   private stopped = false
   private kicks = 0
   private heldSince = 0
@@ -388,11 +395,13 @@ export class WeComConnection implements PlatformConnection, WeComReplyPort, WeCo
     if (!archive) {
       this.archive = undefined
       delete this.getChannelHistory
+      delete this.getArchivedMedia
       return true
     }
     const client = new WeComArchiveClient(archive, { ...this.deps.archiveClient, signal: this.abort.signal })
     this.archive = client
     this.getChannelHistory = (channel, options) => this.readArchived(client, channel, options)
+    this.getArchivedMedia = (channel, messageId) => client.media(channel, messageId)
     if (!this.stopped) void this.checkArchive(client)
     return true
   }
