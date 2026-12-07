@@ -419,7 +419,7 @@ importers:
         version: 2.6.2
       '@slack/bolt':
         specifier: ^5.2.0
-        version: 5.2.0(@types/express@5.0.6)(supports-color@7.2.0)(undici@8.14.0)
+        version: 5.2.0(@types/express@5.0.6)(supports-color@7.2.0)(undici@8.14.1)
       '@slack/web-api':
         specifier: ^8.6.0
         version: 8.6.0
@@ -490,8 +490,8 @@ importers:
         specifier: 8.1.0
         version: 8.1.0
       undici:
-        specifier: ^8.14.0
-        version: 8.14.0
+        specifier: ^8.14.1
+        version: 8.14.1
       unique-names-generator:
         specifier: ^4.7.1
         version: 4.7.1
@@ -731,8 +731,8 @@ importers:
         specifier: ^4.2.1
         version: 4.2.1
       undici:
-        specifier: ^8.14.0
-        version: 8.14.0
+        specifier: ^8.14.1
+        version: 8.14.1
       ws:
         specifier: ^8.23.1
         version: 8.23.1
@@ -9187,6 +9187,10 @@ packages:
     resolution: {integrity: sha512-MqM6wqORYo0jb1WFUwFKZTFWFz6VeBMPj9op5Hq+RvlrQjISQCyLEfx5+/iqOLWC/LL1HliJ5t0NP1BgYpXeVQ==}
     engines: {node: '>=22.19.0'}
 
+  undici@8.14.1:
+    resolution: {integrity: sha512-mZ8eZekRw1Cv94xAigmXNwZJqvLz8VSt4w61TYkf61twqjTMog818vNzOIbnnuUeyWE5VrKQHG3607WVwRHEGQ==}
+    engines: {node: '>=22.19.0'}
+
   unicode-emoji-modifier-base@1.0.0:
     resolution: {integrity: sha512-yLSH4py7oFH3oG/9K+XWrz1pSi3dfUrWEnInbxMfArOfc1+33BlGPQtLsOYwvdMy11AwUBetYuaRxSPqgkq+8g==}
     engines: {node: '>=4'}
@@ -12571,11 +12575,11 @@ snapshots:
 
   '@sindresorhus/merge-streams@4.0.0': {}
 
-  '@slack/bolt@5.2.0(@types/express@5.0.6)(supports-color@7.2.0)(undici@8.14.0)':
+  '@slack/bolt@5.2.0(@types/express@5.0.6)(supports-color@7.2.0)(undici@8.14.1)':
     dependencies:
       '@slack/logger': 5.0.0
       '@slack/oauth': 4.0.0
-      '@slack/socket-mode': 3.2.0(undici@8.14.0)
+      '@slack/socket-mode': 3.2.0(undici@8.14.1)
       '@slack/types': 3.3.1
       '@slack/web-api': 8.6.0
       '@types/express': 5.0.6
@@ -12583,7 +12587,7 @@ snapshots:
       path-to-regexp: 8.4.2
       raw-body: 3.0.2
       tsscmp: 1.0.6
-      undici: 8.14.0
+      undici: 8.14.1
     transitivePeerDependencies:
       - supports-color
 
@@ -12599,13 +12603,13 @@ snapshots:
       '@types/node': 26.6.11
       jsonwebtoken: 9.0.3
 
-  '@slack/socket-mode@3.2.0(undici@8.14.0)':
+  '@slack/socket-mode@3.2.0(undici@8.14.1)':
     dependencies:
       '@slack/logger': 5.0.0
       '@slack/web-api': 8.6.0
       '@types/node': 26.6.11
       eventemitter3: 5.0.4
-      undici: 8.14.0
+      undici: 8.14.1
 
   '@slack/types@3.3.1': {}
 
@@ -18540,6 +18544,8 @@ snapshots:
   undici@7.30.2: {}
 
   undici@8.14.0: {}
+
+  undici@8.14.1: {}
 
   unicode-emoji-modifier-base@1.0.0: {}
 
