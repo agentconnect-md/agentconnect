@@ -349,7 +349,8 @@ out. No artifact page runs outside the console's frame.
 
 **A browser without third-party service workers** gets the entry rendered as `srcdoc` in a
 sandboxed frame, as in step 1, with a notice that the rest of the site cannot load in that
-browser, and download stays available. The shim tells the console when it has no
+browser (only when the revision has more than one file, and not inside the mobile app's host page,
+where the app shows its own), and download stays available. The shim tells the console when it has no
 `navigator.serviceWorker` or registration fails, as where a browser or a policy turns service
 workers off.
 
