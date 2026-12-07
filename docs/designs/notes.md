@@ -179,8 +179,9 @@ Notes use the artifact store with four additions.
   direct). These are ids. The conversation's name is the artifact's
   title, as any artifact has one.
 - **Only that conversation's notes run may add a revision,** and it may always do so: the
-  same agent, the same source. A person edits notes by sharing or forking
-  them as any artifact, never in place.
+  same agent, the same source. A person shares notes as any artifact but does not edit them:
+  the notes page offers neither Edit nor Fork, since a copy would be a second record of the
+  conversation that no run keeps current.
 - **A notes revision is one Markdown file.** The Control Plane refuses anything else, so a
   run that was steered cannot publish a page in the notes' place.
 
