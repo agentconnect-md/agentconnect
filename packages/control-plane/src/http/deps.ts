@@ -519,7 +519,7 @@ export interface HttpDeps {
   /** Who holds each Computer's lease and who waits (computer-use.md §4.4), for the console. */
   computerLeases?: Pick<ComputerLeaseService, 'occupancy'>
   /** The per-Computer audit the desktop daemons report (computer-use.md §8.2). */
-  computerAudit: Pick<ComputerAuditLog, 'list'>
+  computerAudit: Pick<ComputerAuditLog, 'list' | 'record'>
   /** Managed computer quotas, metering and egress per organization (computer-use.md §15.4, §15.5); absent in older test harnesses. */
   computerPlan?: Pick<
     ComputerPlan,

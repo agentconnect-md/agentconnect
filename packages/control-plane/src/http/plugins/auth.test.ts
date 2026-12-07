@@ -255,6 +255,88 @@ describe('humanAuthPlugin interactiveOnly routes', () => {
   })
 })
 
+describe('humanAuthPlugin interactiveOnly device form', () => {
+  const oauthToken: VerifyApiKey = async (token) => ({
+    userId: 'user-1',
+    orgId: 'org-1',
+    apiKeyId: token === 'personal' ? 'key-personal' : `key-${token}`,
+    scopes: token === 'personal' ? [] : ['mcp:read'],
+    permission: 'full',
+    selection: { allAgents: false, agentIds: [] }
+  })
+  const devices = new Map([['key-phone', 'device-1']])
+
+  async function appWithDeviceRoute(internal = new InternalInvocationAuth()) {
+    const app = Fastify({ logger: false })
+    apps.push(app)
+    await app.register(humanAuthPlugin, {
+      DEFAULT_OWNER_ID: 'dev-owner',
+      verifyApiKey: oauthToken,
+      appDeviceOf: async (apiKeyId) => devices.get(apiKeyId) ?? null,
+      internalInvocationAuth: internal
+    })
+    const reply = async (req: { principal?: unknown; appDeviceId?: string }) => ({
+      principal: req.principal,
+      appDeviceId: req.appDeviceId ?? null
+    })
+    app.post('/api/v1/watch', { preHandler: app.humanAuth, config: { interactiveOnly: { appDevice: 'view' } } }, reply)
+    app.post('/api/v1/interactive', { preHandler: app.humanAuth, config: { interactiveOnly: true } }, reply)
+    await app.ready()
+    return app
+  }
+
+  it('admits an app device grant and names the device, leaving the mode to the route', async () => {
+    const app = await appWithDeviceRoute()
+
+    const response = await app.inject({
+      method: 'POST',
+      url: '/api/v1/watch',
+      headers: { authorization: 'Bearer phone' }
+    })
+
+    expect(response.statusCode).toBe(200)
+    expect(response.json()).toEqual({ principal: { userId: 'user-1' }, appDeviceId: 'device-1' })
+  })
+
+  it.each([
+    ['a device on a plain interactiveOnly route', 'phone', '/api/v1/interactive?mode=view'],
+    ['a personal key', 'personal', '/api/v1/watch?mode=view'],
+    ['an OAuth token of no device', 'connector', '/api/v1/watch?mode=view']
+  ])('refuses %s', async (_name, token, url) => {
+    const app = await appWithDeviceRoute()
+
+    const response = await app.inject({ method: 'POST', url, headers: { authorization: `Bearer ${token}` } })
+
+    expect(response.statusCode).toBe(403)
+    expect(response.json()).toMatchObject({ message: 'interactive sign-in required' })
+  })
+
+  it('refuses a delegated invocation', async () => {
+    const internal = new InternalInvocationAuth()
+    const app = await appWithDeviceRoute(internal)
+
+    const response = await internal.run(CONTEXT, async () => {
+      const nonce = internal.issue('POST', '/api/v1/watch?mode=view')!
+      return app.inject({
+        method: 'POST',
+        url: '/api/v1/watch?mode=view',
+        headers: { [INTERNAL_INVOCATION_AUTH_HEADER]: nonce }
+      })
+    })
+
+    expect(response.statusCode).toBe(403)
+  })
+
+  it('admits a signed-in principal without a device', async () => {
+    const app = await appWithDeviceRoute()
+
+    const response = await app.inject({ method: 'POST', url: '/api/v1/watch' })
+
+    expect(response.statusCode).toBe(200)
+    expect(response.json()).toEqual({ principal: { userId: 'dev-owner' }, appDeviceId: null })
+  })
+})
+
 describe('humanAuthPlugin identity warm trigger (oidc path)', () => {
   // A loopback OIDC issuer: discovery + JWKS, and a signer for bearers — the same
   // shape the OIDC integration tests use, without any database behind it.
