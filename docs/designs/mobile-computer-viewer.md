@@ -15,7 +15,7 @@
    org-scope scope guard (read).
 2. **Decided (a)**: no new route. The existing `POST …/computers/:id/viewer` accepts an app device grant when the
    request explicitly asks for `mode=view`, mints only `view`, and the route stays out of the public OpenAPI (§2.2).
-   About 1.5 person-days of CP work; web does not change.
+   About 2 person-days of CP work; web changes only to read shared test vectors.
 3. The rest of the path is open to a native client: the relay's `/cr/computers/:id/view/api/*` looks only at the
    bearer, answers CORS `*` and does not check Origin (read); the desktop's `/view/api/status`, `/frame` and `rtc/*`
    accept only a CP-issued view token (read). Once the app holds a grant it can follow web's state machine; the relay
@@ -152,16 +152,21 @@ Changes:
 
 - `ComputerViewerQuery` gains an optional `mode: 'view'`. Web does not send it, so its behavior is unchanged (an editor
   gets `control`, an organization viewer `view`).
-- `auth.ts`: `FastifyContextConfig.interactiveOnly` widens from `boolean` to `true | { appDevice: 'view' }` (a closed
-  enumeration, not a general switch). When `withApiKeyAuth` meets the object form it admits the request only when the
-  key is an OAuth token, `currentDevice(apiKeyId)` finds a device, and the raw query carries `mode=view`; it then sets
-  `req.appDeviceId`. Anything else still gets 403 `interactive sign-in required`. A delegated invocation stays refused
-  in `withInternalInvocationAuth` for either form. The device lookup happens on this one route only, adding no cost to
-  other requests. `VerifyApiKey` does not change.
+- `auth.ts`: `FastifyContextConfig.interactiveOnly` widens from `boolean` to `boolean | { appDevice: 'view' }` (a
+  closed enumeration, not a general switch). When `withApiKeyAuth` meets the object form it admits the request only
+  when the key is an OAuth token and `currentDevice(apiKeyId)` finds a device; it then sets `req.appDeviceId`. It does
+  not read the query: the route owns the mode. Anything else still gets 403 `interactive sign-in required`. A delegated
+  invocation stays refused in `withInternalInvocationAuth` for either form. The device lookup happens on this one
+  route only, adding no cost to other requests. `VerifyApiKey` does not change.
 - `org-scope.ts`: when `req.appDeviceId` is set and the route has this config, `mcp:write` is not required (minting a
   view token changes no organization resource); `ownStateWrite` is not reused.
-- Route handler: with `req.appDeviceId`, `mode` is forced to `view` (regardless of `OrganizationWrite`); permissions
-  and 409/429/402/503 are exactly as today. The grant's TURN username stays `viewer-<userId>`.
+- Route handler: with `req.appDeviceId`, a request without `mode=view` gets 403, and `mode` is always `view`
+  (regardless of `OrganizationWrite`); a signed-in person asking for `mode=view` gets `view` too. Permissions and
+  409/429/402/503 are exactly as today. The grant's TURN username stays `viewer-<userId>`.
+- Audit: today no one records who opened a viewer (read: no audit write in the route or in `grantViewer`). For a
+  device-minted grant the CP appends one entry to the Computer's existing audit (`ComputerAuditLog`, computer-use.md
+  §8.2), tool `viewer.watch`, client `app-device:<deviceId>`, the member and the desktop, at most once per device and
+  Computer per 10 minutes so renewals do not flood it; the owner sees it in the console's Computer audit.
 - OpenAPI: `interactiveOnly` is still truthy, so `openapi.ts` keeps hiding the route and the pinned list in
   `openapi.test.ts` does not change (both check truthiness, read).
 - Documentation: one sentence each in CLAUDE.md's `interactiveOnly` paragraph, `computer-use.md` §7.2 "Credential",
@@ -180,9 +185,9 @@ Risks and mitigations:
 - Once the config shape allows an object, it is easy to reuse it to open other routes. Keep it a closed enumeration
   (only `{ appDevice: 'view' }`) and say so in CLAUDE.md.
 - The desktop cannot tell "a phone is watching" from "web is watching" (the same `console:<userId>`); only the CP's
-  audit sees the source. A later token could carry the source (§7.2).
+  audit entry above records the device. A later token could carry the source (§7.2).
 
-Cost: CP ≈ 1.5 person-days; web 0; the app unchanged (it only adds `mode=view` to the request).
+Cost: CP ≈ 2 person-days (with the audit entry); web 0.25 (test vectors, §4.2); the app unchanged (it only adds `mode=view` to the request).
 
 #### (b) Embedding the console's Computer page in the app (WebView / in-app browser)
 
@@ -278,11 +283,15 @@ without a heartbeat. The app shows `inControl: true` as "You have taken over (on
 
 - Pure Dart: `HttpClient` pulls `/frame`, shown with `Image.memory(gaplessPlayback: true)`, never written to disk.
 - `/frame` is a PNG with no size parameter (read); a 1280×800 desktop screenshot is typically 200–800 KB (inferred,
-  to measure on test). The JPEG parameter is deferred (§7.2), so phase 1 controls data use by rate:
-  - Wi-Fi: 1 frame/s by default, switchable to "Smooth" (5 frames/s, as on web).
-  - Cellular: 1 frame per 5 s by default (about 0.1 MB/s, ≈ 350 MB/hour, inferred); the status line says "Data saver";
-    the rate can be raised by hand with a data-use notice.
+  to measure on test). The JPEG parameter is deferred (§7.2), so phase 1 controls data use by rate. The app's rates
+  are the per-viewer cap; it never pulls faster than "Faster" (relay cost in §3.3):
+  - Wi-Fi: 1 frame per 2 s by default (≈ 0.36–1.4 GB/hour, inferred), switchable to "Faster" (1 frame/s, ≈ 0.7–2.9
+    GB/hour). Web's 5 frames/s screenshot fallback is not offered; phase 2 video replaces it.
+  - Cellular: 1 frame per 5 s by default (≈ 0.14–0.58 GB/hour, inferred); the status line says "Data saver"; the rate
+    can be raised by hand with a data-use notice.
   - No pulls while the picture is off screen (the sheet switched to another tab, the thumbnail scrolled out of view).
+  - After 10 minutes without a touch on the viewer, pulling pauses with "Paused · Tap to resume", so a phone left on a
+    desk does not stream for hours.
 - Frames are taken inside the desktop's `exclusive()`, serialized with the agent's actions (read); a low polling rate
   also disturbs the agent less.
 - Network type: `connectivity_plus` tells Wi-Fi from cellular (already a dependency, read).
@@ -324,6 +333,16 @@ on, with a data-use notice.**
   ffmpeg's CPU; decide after phase 2 data (§7.2).
 - One more phone viewer takes one of `MAX_SESSIONS = 4` and of a managed computer's `viewersPerComputer = 3` quota
   (read).
+- **Relay cost of phase 1 screenshots.** On web, relayed `/frame` pulls are the last fallback; for a phone in phase 1
+  they are the only media path. Per watching phone the relay carries (inferred, at 200–800 KB per PNG): Wi-Fi default
+  0.36–1.4 GB/hour, "Faster" 0.7–2.9 GB/hour, cellular 0.14–0.58 GB/hour; the Browser view adds or replaces it with
+  60–200 KB JPEGs at its own rates (§6.4: ≈ 0.2–0.7 GB/hour on Wi-Fi). That is up to about 2.6× the 1.1 GB/hour video
+  budget above. These bytes are not metered: `monthlyViewerGib` counts TURN bytes only (read). They also share the
+  per-computer relay link and its in-flight limit (`DEFAULT_MAX_IN_FLIGHT = 16`, read, `computer-relay.ts`) with the
+  agent's own tool calls, and each `/frame` runs inside `exclusive()`. One poll at a time per viewer, the rates above,
+  the off-screen and idle pauses, and `viewersPerComputer` bound it in phase 1; a relay-side per-viewer frame-rate cap
+  and metering the relayed frame bytes are left until the test numbers show a need (§7.2). A relay operator should
+  plan for ≈ 1.5 GB/hour per watching phone as a working figure.
 
 ### 3.4 Background / lock screen
 
@@ -358,7 +377,9 @@ Estimated 500–700 lines of Dart, excluding UI (inferred).
 - Protocol constants and types: mobile-app mirrors the protocol by hand today (e.g. `frames.dart` comments cite
   `COMPUTER_FILL_CARD_OUTCOMES`, read). Keep doing that, and name the mirrored protocol file and commit at the top of
   the Dart file.
-- **Test vectors**: JSON under `packages/protocol/test-vectors/computer-viewer/`, run by both sides:
+- **Test vectors**: JSON under `packages/protocol/test-vectors/computer-viewer/`, run by both sides. `relay-base.json`
+  and `renewal.json` cover logic the phase 1 Dart port needs, so they land in phase 1; `ladder.json` and
+  `browser-frame-chunks.json` land in phase 2:
   - `relay-base.json`: `relayUrl` + `computerId` + `desktop` → viewer API base (including stripping `/rd/ws` and
     ws→http).
   - `ladder.json`: `grant` (`stunUrls`/`iceServers`/`directMedia`) + `status.webrtc` → the expected transport ladder.
@@ -448,7 +469,8 @@ desktop). On an older desktop without these endpoints `GET browser` returns 404 
 
 **Is the existing GET frame path enough**: for phase 1, yes. A JPEG viewport screenshot is typically 60–200 KB/frame
 (inferred; larger on pages at device pixel ratio 2, to measure on test), much smaller than a desktop PNG, so the
-Browser view can run faster on the same data: Wi-Fi 2 frames/s, cellular 1 frame per 2 s (web uses 15 frames/s).
+Browser view can run faster on the same data: Wi-Fi 1 frame/s (≈ 0.2–0.7 GB/hour), cellular 1 frame per 3 s
+(≈ 0.07–0.24 GB/hour) (web uses 15 frames/s).
 `browser/frame` does not go through the desktop's `exclusive()`, so it is not serialized with the agent's desktop
 actions (read), but each call is a CDP screenshot and should not run at a high rate. Phase 2 switches to DataChannel
 pushed frames: `maxWidth/maxHeight` sized for the phone screen (e.g. within 1080×1920), frames only when the page
@@ -465,7 +487,7 @@ changes, better on both data and latency. Neither the desktop nor the CP changes
   back/forward/reload.
 - Page dialog (`dialog` non-null): a banner above the picture "The page opened a dialog: <message>", without buttons.
 - No front page (`frontPageId` empty): pause frame pulls and show "No open tabs".
-- The status line follows §6.1, with the route as "Browser · 2 frames/s · 90 KB/frame".
+- The status line follows §6.1, with the route as "Browser · 1 frame/s · 90 KB/frame".
 
 **Phasing and effort**: phase 1 (HTTP polling, status + frames + read-only tabs/address bar/dialog banner) 2–3
 person-days in the app; phase 2 DataChannel pushed frames 1.5–2 person-days (including the `browser-frame-chunks.json`
@@ -475,16 +497,19 @@ test vector; web reading the vectors 0.5 person-day). CP and desktop 0.
 
 ### 7.1 Phases 1 and 2
 
-| Phase                                                        | CP                                                                                                                       | Desktop / protocol | web                                                                                           | App                                                                                                                                                                                                                                                                                                                   |
-| ------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------ | ------------------ | --------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Phase 1: screenshots + status + Browser view (view only)** | §2.2 (a): `mode=view` query parameter, the device form of `interactiveOnly`, org-scope, tests and docs: ≈1.5 person-days | 0                  | 0                                                                                             | models (`computerUse`, `Computer`), phone tab + Mac panel, full-screen page, Dart session state machine (grant/renewal/relay/status/screenshots/stats), local operator resolution, cellular rate reduction, lifecycle and cover, tests: 6–8 person-days; Browser view (§6.4): 2–3 person-days; total 8–11 person-days |
-| **Phase 2: WebRTC video + pushed Browser frames**            | 0                                                                                                                        | 0                  | `viewerLadder` extracted as a pure function, test vectors (including Browser chunks): 0.5–1.5 | spike (app size, Android H.264, macOS sandbox): 1–2; `flutter_webrtc` integration, ladder, trickle, DataChannel, stats, video switch and data notice: 6–10; Browser view DataChannel frames: 1.5–2; device matrix: 2–3                                                                                                |
+| Phase                                                        | CP                                                                                                                                             | Desktop / protocol | web                                                                                                         | App                                                                                                                                                                                                                                                                                                                   |
+| ------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------- | ------------------ | ----------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Phase 1: screenshots + status + Browser view (view only)** | §2.2 (a): `mode=view` query parameter, the device form of `interactiveOnly`, org-scope, the device audit entry, tests and docs: ≈2 person-days | 0                  | `relay-base.json` and `renewal.json` vectors read by `computer-viewer.test.ts`: 0.25                        | models (`computerUse`, `Computer`), phone tab + Mac panel, full-screen page, Dart session state machine (grant/renewal/relay/status/screenshots/stats), local operator resolution, cellular rate reduction, lifecycle and cover, tests: 6–8 person-days; Browser view (§6.4): 2–3 person-days; total 8–11 person-days |
+| **Phase 2: WebRTC video + pushed Browser frames**            | `computerViewer.appVideo` in `GET /runtime-config`: 0.25                                                                                       | 0                  | `viewerLadder` extracted as a pure function, `ladder.json` and `browser-frame-chunks.json` vectors: 0.5–1.5 | spike (app size, Android H.264, macOS sandbox): 1–2; `flutter_webrtc` integration, ladder, trickle, DataChannel, stats, video switch and data notice: 6–10; Browser view DataChannel frames: 1.5–2; device matrix: 2–3                                                                                                |
 
 (All person-days are inferred, rough estimates.)
 
 Rollout order: the CP change reaches the test environment first (web and older apps are unaffected) → app phase 1 is
 verified on test (one each of a self-hosted Linux desktop, per-agent desktops, and a managed computer) → release.
-Phase 2 ships in its own release and can fall back to screenshots through a remote switch.
+Phase 2 ships in its own release and can fall back to screenshots through a remote switch: a
+`computerViewer: { appVideo: boolean }` field in the Control Plane's public `GET /runtime-config` snapshot (the
+precedent is `artifacts.enabled`, which the app already reads), on by default and turned off by a deployment setting;
+when it is off or absent the app stays on screenshots.
 
 ### 7.2 Later (owner decided not in phase 1)
 
@@ -500,6 +525,8 @@ Phase 2 ships in its own release and can fall back to screenshots through a remo
   ignore the parameters and still answer PNG, and the app tells them apart by `content-type`; a new capability
   `viewerJpegFrames`. Expected 60–150 KB per frame (inferred), letting cellular rise to 1–2 frames/s.
   ≈1–1.5 person-days.
+- **A relay-side per-viewer frame-rate cap and metering of relayed frame bytes** (§3.3), if the phase 1 test numbers
+  show the app's own rates are not enough.
 - **A low-bitrate video for one viewer** (§3.3): a second encode on the desktop, 2–4 person-days, depending on phase 2
   data.
 
