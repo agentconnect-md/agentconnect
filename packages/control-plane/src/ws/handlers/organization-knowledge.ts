@@ -9,6 +9,8 @@ import {
 import { AgentId, DaemonId, OrgId } from '../../domain/ids.js'
 import { PLACEMENT_ONLY } from '../../orchestrator/placementResolver.js'
 import type { DaemonView } from '../../ports.js'
+import { chosenKnowledgeEntryIds } from '../../organization-knowledge/agent-scope.js'
+import type { AgentRecord, KnowledgeReader } from '../../persistence/ports.js'
 import { OptedOutError, recordKindOfFile } from '../../persistence/repositories/organization-record.repo.js'
 import type { Handler } from './index.js'
 
@@ -56,6 +58,12 @@ async function servingRequester(
   return (await resolver.mayAct(requester, conn.daemonId)) ? requester : null
 }
 
+/** The requester as a knowledge reader: its id, the audience flag, and the entries it narrowed itself to (§15.3, §17). */
+function readerOf(requester: AgentRecord, withOutsiders: boolean): KnowledgeReader {
+  const entryIds = chosenKnowledgeEntryIds(requester)
+  return { agentId: String(requester.id), withOutsiders, ...(entryIds ? { entryIds } : {}) }
+}
+
 /** On-demand search. Organization membership is derived from the served
  * requester, never from daemon-supplied org input. */
 export const handleKnowledgeSearch: Handler = async (frame, conn, deps) => {
@@ -77,7 +85,7 @@ export const handleKnowledgeSearch: Handler = async (frame, conn, deps) => {
     query: frame.payload.query,
     ...(frame.payload.tags !== undefined ? { tags: frame.payload.tags } : {}),
     limit: frame.payload.limit,
-    reader: { agentId: String(requester.id), withOutsiders: frame.payload.withOutsiders === true }
+    reader: readerOf(requester, frame.payload.withOutsiders === true)
   })
   let remaining = frame.payload.maxBytes
   const items = []
@@ -117,7 +125,7 @@ export const handleKnowledgeList: Handler = async (frame, conn, deps) => {
     return
   }
   const tags = frame.payload.tags
-  const reader = { agentId: String(requester.id), withOutsiders: frame.payload.withOutsiders === true }
+  const reader = readerOf(requester, frame.payload.withOutsiders === true)
   const rows = (await repo.listKnowledge(requester.orgId, false, reader))
     .filter((row) => tags === undefined || tags.every((t) => row.tags.includes(t)))
     .slice(0, frame.payload.limit)

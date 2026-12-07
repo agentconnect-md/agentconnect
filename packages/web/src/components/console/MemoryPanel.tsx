@@ -13,7 +13,7 @@ import { UnifiedMemoryPanel } from '@/components/console/UnifiedMemoryPanel'
 // A one-line settings summary sits above a tree of the layers the caller can see, beside the selected file.
 // The CP enforces edit permission (a 403 surfaces as an error), matching the console.
 
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { useTranslations } from 'next-intl'
 import { type ManagedMemoryHome, type MemoryDreamingConfig } from '@/lib/api'
 import { useConsoleData } from '@/lib/data-context'
@@ -152,7 +152,8 @@ export function MemoryPanel({
   sessionBasePath,
   sandboxed = false,
   memberSetPlaced = false,
-  assistantMode = false
+  assistantMode = false,
+  footer
 }: {
   agentId: string
   canEdit: boolean
@@ -175,6 +176,8 @@ export function MemoryPanel({
   memberSetPlaced?: boolean
   /** Assistant mode is on: memory is managed and in the Control Plane until the mode is turned off. */
   assistantMode?: boolean
+  /** Rendered last in the panel's column, after every memory backend's content. */
+  footer?: ReactNode
 }) {
   const t = useTranslations('Agents.detail.memory')
   const { updateAgent } = useConsoleData()
@@ -700,6 +703,7 @@ export function MemoryPanel({
           ) : null}
         </>
       )}
+      {footer}
       {confirmingBackendChange ? (
         <ConfirmationDialog
           title={t('switchBackendTitle')}

@@ -1,10 +1,8 @@
 # Organization Knowledge and Dream Suggestions
 
-> **Status:** Implemented, with one revision being built (2026-10-17): agent visibility on every
-> entry and the organization record, §15, decided in
-> [assistant-mode.md](assistant-mode.md) §5.16. Its Control Plane and daemon sides shipped on
-> 2026-10-18 (assistant-mode.md §5.16 "As shipped, change 1" and "change 2"); the console's is to
-> come.
+> **Status:** Implemented, with the 2026-10-17 revision (agent visibility on every entry and the
+> organization record, §15, decided in [assistant-mode.md](assistant-mode.md) §5.16), §16, and
+> the 2026-12-06 revision: the knowledge an agent reads, set on the agent (§17).
 >
 > **Scope:** protocol, control plane, daemon, and web console
 >
@@ -125,10 +123,11 @@ Authorization is intentionally simple:
 6. **No automatic skill activation.** Approval only creates a managed skill.
    Per-agent enablement is a separate human action.
 7. **An entry is read by the agents it is visible to.** `all` or a `selected`
-   list of agents (§15.1); the Control Plane filters every agent read by the
-   requesting agent it has proved, and the People entry is further withheld in
-   conversations with outsiders by the daemon, which alone knows a
-   conversation's audience (§15.3).
+   list of agents (§15.1); an agent may narrow the `all` entries it reads to
+   those chosen for it (§17), never widen them. The Control Plane filters every
+   agent read by the requesting agent it has proved, and the People entry is
+   further withheld in conversations with outsiders by the daemon, which alone
+   knows a conversation's audience (§15.3).
 
 ## 4. Structured Dream output
 
@@ -421,8 +420,8 @@ issues `knowledge/search`, or `knowledge/list` for the query-less
 `listKnowledge`, with `withOutsiders: true` on either when the session's
 conversation holds people from outside the organization or its audience is not
 yet known (§15.3). The Control Plane answers only with entries the requesting
-agent may read, `all` ones and `selected` ones that list it, and leaves the
-People entry out when the flag is set. PostgreSQL search uses the `simple`
+agent may read, `selected` ones that list it and `all` ones within its own
+scope (§17), and leaves the People entry out when the flag is set. PostgreSQL search uses the `simple`
 full-text configuration plus a case-insensitive title/content fallback. Ranking
 favors an exact/prefix title match, then full-text rank, then recency. A GIN
 expression
@@ -728,11 +727,10 @@ own entry, matched by their console key and the chat identities they linked;
 `:key` is owner-only. The agent Memory page's own-entry and directory routes and
 the `memory/member/clear` frame are retired (assistant-mode.md §5.16 "As shipped, change 3").
 
-**Agent page.** The "Tools & Skills" tab splits into **Knowledge**, with two
-groups, Handbook (the three entries, whether this agent reads each, and a
-link to the Knowledge page) and Library (the entries this agent reads), and
-**Tools**, which keeps everything else. The Memory tab lists only the agent's
-own memory and does not mention the record.
+**Agent page.** The "Tools & Skills" tab became **Tools**. The agent page has
+no Knowledge tab: listing the entries an agent reads showed nearly every agent
+the same list, so its knowledge settings are one card at the end of the Memory
+tab (§17). The Memory tab does not mention the record.
 
 ### 15.6 Wire
 
@@ -885,8 +883,8 @@ writes and throws when a non-owner's save would move it from off to on; the rout
 answer `suggestKnowledge` with `pending_review` or `publishing_without_review`; the answer for the
 latter adds that a revision of an entry someone else wrote still waits for an owner, since the
 daemon cannot tell which update §16.3 will take. The tool's description no longer says nothing is
-published until an owner accepts it. In the console the switch sits at the top of the agent's
-Knowledge tab: a toggle for owners, On or Off for everyone else, and the confirmation is asked
+published until an owner accepts it. In the console the switch is the last row of the Knowledge
+card on the agent's Memory tab (§17): a toggle for owners, On or Off for everyone else, and the confirmation is asked
 each time it is turned on. The confirmation is the console's: the routes and `updateAgent` take an
 owner's request as the decision, and the tool's description has the model set the switch only when
 the person asks and say in its reply that it skips review.
@@ -972,3 +970,66 @@ Library's row and the entry page name the agent ("Published by Atlas without rev
 `autoPublished` on the entry and on each revision, and the dialog that changes an automatically
 published entry's readers is titled "Which agents read it — Atlas keeps it up to date without
 review for each".
+
+## 17. The knowledge an agent reads (2026-12-06 revision)
+
+Entry visibility (§15.1) says which agents read one entry. It cannot say which
+entries one agent reads: keeping one agent away from the `all` entries means
+making every one of them `selected`, listing every other agent on each, and
+adding each new agent to all of them. An agent that answers people from outside
+the organization typically needs a handful of entries and none of the rest, so
+the agent carries its own scope.
+
+### 17.1 The scope
+
+`knowledgeScope: all | selected` on the agent, `all` by default, and under
+`selected`, `knowledgeEntryIds`: the entries chosen for it. Under `selected`
+the agent reads:
+
+- every `selected` entry that lists it, chosen or not: an owner named this agent
+  on it, and an entry the agent published without review (§16.3) lists it;
+- the `all` entries in its list, and no other `all` entry.
+
+An empty list reads no `all` entry, which is how an agent stops reading
+organization knowledge. The scope only narrows: a chosen entry that is
+`selected` for other agents stays hidden. About and Channels are `all` entries
+and are chosen like any other; People is `selected` and follows §15.2.
+
+An agent in assistant mode reads all knowledge whatever its scope says, since it
+writes the record and keeps its standing injection (§15.4). The stored scope is
+kept and applies again once the mode is off.
+
+### 17.2 Who sets it
+
+Anyone who may edit the agent. The scope only takes knowledge away from the
+agent, so unlike §16.2's switch it needs no owner. The agent route's PATCH takes
+`knowledgeScope` and `knowledgeEntryIds`: `all` clears the list, an id that names
+no entry of the organization is dropped, and an archived entry stays listed so
+restoring it restores the choice. A new agent reads all knowledge; creation
+takes no scope.
+
+### 17.3 Where it applies
+
+Every agent read the Control Plane filters by requester: `knowledge/search` and
+`knowledge/list`, so `findKnowledge`, `listKnowledge` and a Dream's look at what
+exists, and §16.3's test that an automatic update targets an entry the agent
+reads. The daemon and the wire are unchanged; the agent keeps its knowledge
+tools, which find nothing outside its scope.
+
+### 17.4 Console
+
+The agent page has no Knowledge tab. The Memory tab ends with a **Knowledge**
+card: its header links to the Knowledge page, a "Reads" row offers All knowledge
+or Chosen entries, under Chosen entries every entry all agents read is listed
+with a checkbox, the Handbook's first and the Library's by title, and §16.2's
+switch is its last row. A change is saved at once. Someone who may not edit the
+agent sees the choice and the chosen entries with no control; an agent in
+assistant mode shows All knowledge with no control. The Knowledge page's
+visibility cells describe entries and are unchanged: an `all` entry reads "All
+agents" even where an agent has narrowed itself away from it.
+
+### 17.5 Migration
+
+An `AgentKnowledgeScope` enum and two `agent` columns, `knowledgeScope`
+defaulting to `all` and `knowledgeEntryIds` to an empty list. Every existing
+agent keeps reading all knowledge.

@@ -438,6 +438,21 @@ describe('the transaction that publishes (§16.3)', () => {
     expect(after.suggestion.state).toBe('pending')
   })
 
+  it('updates its own entry while it reads only chosen entries, and not once that entry is widened without being chosen', async () => {
+    const agent = await seedAgent(true)
+    await prisma.agent.update({ where: { id: agent }, data: { knowledgeScope: 'selected', knowledgeEntryIds: [] } })
+    const created = await publish(written(agent, '# v1'))
+    const entryId = created.suggestion.acceptedArtifactId!
+
+    // Its own entry names it as a reader, so its narrowed scope still reads it.
+    expect((await publish(written(agent, '# v2', { targetId: entryId, targetRevision: 1 }))).outcome).toBe('accepted')
+    // Widened to every agent but not chosen, the agent no longer reads it, and its update waits for an owner.
+    await prisma.organizationKnowledge.update({ where: { id: entryId }, data: { visibility: 'all', readers: [] } })
+    expect((await publish(written(agent, '# v3', { targetId: entryId, targetRevision: 2 }))).outcome).toBe(
+      'not_automatic_target'
+    )
+  })
+
   it("reads an owner's own acceptance of a marked suggestion as reviewed, so later updates wait for review", async () => {
     const agent = await seedAgent(true)
     const s = written(agent, '# reviewed')

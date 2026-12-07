@@ -2480,7 +2480,7 @@ listed under Handbook on the Knowledge page.
   Library, at most 50 a day. Its updates land only on an entry it published that way and no
   person has revised since; anything else waits for an owner, and the tool's answer says which.
 - **Who reads it.** Every agent of the organization finds About and Channels with
-  `findKnowledge`. People is read by the organization's assistant-mode agents: switching an
+  `findKnowledge`, unless it reads only chosen entries and they are not among them. People is read by the organization's assistant-mode agents: switching an
   agent's assistant mode on adds it to People's readers until a person edits that list by hand,
   after which the list is theirs. An assistant-mode agent also keeps the three entries in its
   standing context, as one index line each; no other entry and no other agent gets standing
@@ -2515,11 +2515,15 @@ Deleting an agent removes it from every list; a Selected list left empty reads "
   name after them under "Guessed from the name"; People as cards with the name, handles and the
   four fields with their sources. A person's own card carries Edit and Remove; no other card shows them a control.
   Owners edit and clear any entry. Revisions are listed beside the view, as on any entry page.
-- **The agent page** has a Knowledge tab with two groups, Handbook (the record entries this agent
-  reads, and a link to the Knowledge page) and Library (the entries this agent reads, shown only
-  when there are any); an entry the agent does not read is not listed. It also has a Tools tab
-  with everything the Tools & Skills tab held. The Memory tab lists only the agent's own memory
-  and does not mention the organization record.
+- **The agent page** has no Knowledge tab. Its Memory tab ends with a Knowledge card: a link to
+  the Knowledge page, which knowledge the agent reads (below), and the switch that publishes its
+  suggestions without review. The Tools tab holds everything the Tools & Skills tab held, and the
+  Memory tab does not mention the organization record.
+- **What one agent reads** is set on the agent, by anyone who may edit it: **All knowledge**, or
+  **Chosen entries**, a checklist of the entries all agents read. An agent on chosen entries reads
+  those, plus any entry whose visibility names it; choosing none stops it reading organization
+  knowledge. The choice only narrows what visibility allows, and an agent in assistant mode reads
+  all knowledge whatever is chosen.
 
 ## Directional agent visibility
 

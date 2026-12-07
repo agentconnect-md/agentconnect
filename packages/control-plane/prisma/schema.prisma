@@ -409,6 +409,12 @@ enum AgentCallPolicy {
   selected
 }
 
+// Which organization knowledge an agent reads (organization-knowledge.md §17).
+enum AgentKnowledgeScope {
+  all
+  selected
+}
+
 model Membership {
   id             String    @id @default(cuid())
   orgId          String
@@ -1185,6 +1191,8 @@ model Agent {
   allowedTargetAgentIds String[]           @default([]) // agent.id set used when outboundPolicy='selected'
   introduceOnJoin       Boolean            @default(false) // #536: self-introduce to peers on a genuine channel join
   autoPublishKnowledge  Boolean            @default(false) // its knowledge suggestions are published without review; only an owner turns it on (organization-knowledge.md §16.2)
+  knowledgeScope        AgentKnowledgeScope @default(all) // 'selected' ⇒ it reads only the entries in knowledgeEntryIds, besides those naming it (organization-knowledge.md §17)
+  knowledgeEntryIds     String[]           @default([]) // organization_knowledge ids chosen for it; empty under 'all'
   // What a new room or group DM of its installs starts at; null ⇒ the platform default (Auto where the daemon reads it, else Mention).
   newConversationMode   NewConversationMode?
   // The strategy slug sessions run in (session-executors.md §5).

@@ -26,8 +26,8 @@ async function seedAgent(assistant: boolean): Promise<string> {
   return id
 }
 
-async function seedEntry(title: string, visibility: 'all' | 'selected', readers: string[] = []): Promise<void> {
-  await prisma.organizationKnowledge.create({
+async function seedEntry(title: string, visibility: 'all' | 'selected', readers: string[] = []): Promise<string> {
+  const entry = await prisma.organizationKnowledge.create({
     data: {
       orgId: DEFAULT_ORG_ID,
       title,
@@ -38,6 +38,7 @@ async function seedEntry(title: string, visibility: 'all' | 'selected', readers:
       }
     }
   })
+  return entry.id
 }
 
 async function ready(h: ReturnType<typeof buildWsHarness>, features: string[]) {
@@ -237,5 +238,34 @@ describe('the organization record over the daemon connection', () => {
       'Shared',
       'Theirs'
     ])
+  })
+
+  it('narrows an agent to the entries chosen for it and those naming it, except in assistant mode (§17)', async () => {
+    const h = buildWsHarness(prisma)
+    const { stub } = await ready(h, FEATURES)
+    const agentId = await seedAgent(false)
+    const faq = await seedEntry('FAQ', 'all')
+    await seedEntry('Internal', 'all')
+    await seedEntry('Mine', 'selected', [agentId])
+    const hidden = await seedEntry('Hidden', 'selected', [randomUUID()])
+    await prisma.agent.update({
+      where: { id: agentId },
+      data: { knowledgeScope: 'selected', knowledgeEntryIds: [faq, hidden] }
+    })
+
+    const titles = async (type: 'knowledge/list' | 'knowledge/search') => {
+      const payload =
+        type === 'knowledge/list'
+          ? { requesterAgentId: agentId, limit: 20, maxBytes: 32768 }
+          : { requesterAgentId: agentId, query: 'runbook', limit: 10, maxBytes: 32768 }
+      const reply = await settle(stub, stub.inject(type, payload, { orgId: DEFAULT_ORG_ID }))
+      return (reply.payload as { items: { title: string }[] }).items.map((item) => item.title).sort()
+    }
+    // A chosen entry hidden from the agent stays hidden: the choice only narrows.
+    expect(await titles('knowledge/list')).toEqual(['FAQ', 'Mine'])
+    expect(await titles('knowledge/search')).toEqual(['FAQ', 'Mine'])
+
+    await prisma.agent.update({ where: { id: agentId }, data: { assistantMode: { enabled: true } } })
+    expect(await titles('knowledge/list')).toEqual(['FAQ', 'Internal', 'Mine'])
   })
 })
