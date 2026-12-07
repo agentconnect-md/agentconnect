@@ -2007,7 +2007,7 @@ export interface AgentRecord {
   introduceOnJoin: boolean // #536: self-introduce to peers on a genuine channel join (default false)
   autoPublishKnowledge: boolean // its knowledge suggestions are published without review (organization-knowledge.md §16.2)
   knowledgeScope: AgentKnowledgeScope // 'selected' ⇒ only knowledgeEntryIds, besides the entries naming it (§17)
-  knowledgeEntryIds: string[] // organization_knowledge ids chosen for it; empty under 'all'
+  knowledgeEntryIds: string[] // organization_knowledge ids chosen for it; kept but not read under 'all'
   newConversationMode: NewConversationMode | null // what its new rooms and group DMs start at; null ⇒ the platform default (Auto where the daemon reads it, else Mention)
   computerUse?: AgentComputerSetting // from runtimeOverrides.computerUse: the managed mode only, access lives on each Computer
   execution: string // the strategy slug sessions run in (session-executors.md §5)

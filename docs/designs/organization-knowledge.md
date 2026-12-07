@@ -1001,12 +1001,16 @@ kept and applies again once the mode is off.
 
 ### 17.2 Who sets it
 
-Anyone who may edit the agent. The scope only takes knowledge away from the
-agent, so unlike §16.2's switch it needs no owner. The agent route's PATCH takes
-`knowledgeScope` and `knowledgeEntryIds`: `all` clears the list, an id that names
-no entry of the organization is dropped, and an archived entry stays listed so
-restoring it restores the choice. A new agent reads all knowledge; creation
-takes no scope.
+Anyone who may edit the agent. The scope never reaches past entry visibility, so
+unlike §16.2's switch it needs no owner; it is no guarantee against the same
+editor, who may set `all` again. Nor does it cover what reaches the agent
+another way: a peer agent it may call reads by its own scope, what its memory
+kept from before it was narrowed stays, and assistant mode reads all knowledge
+(§17.1). The agent route's PATCH takes `knowledgeScope` and
+`knowledgeEntryIds`: the list is kept under `all`, where nothing reads it, so
+choosing entries again restores it; an id that names no entry of the
+organization is dropped, and an archived entry stays listed so restoring it
+restores the choice. A new agent reads all knowledge; creation takes no scope.
 
 ### 17.3 Where it applies
 
@@ -1022,7 +1026,8 @@ The agent page has no Knowledge tab. The Memory tab ends with a **Knowledge**
 card: its header links to the Knowledge page, a "Reads" row offers All knowledge
 or Chosen entries, under Chosen entries every entry all agents read is listed
 with a checkbox, the Handbook's first and the Library's by title, and §16.2's
-switch is its last row. A change is saved at once. Someone who may not edit the
+switch is its last row. A change is saved at once, and switching between the two
+keeps the ticks, so a mis-click is undone by clicking back. Someone who may not edit the
 agent sees the choice and the chosen entries with no control; an agent in
 assistant mode shows All knowledge with no control. The Knowledge page's
 visibility cells describe entries and are unchanged: an `all` entry reads "All

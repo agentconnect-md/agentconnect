@@ -15,7 +15,7 @@ afterEach(async () => {
 type Scope = { knowledgeScope: 'all' | 'selected'; knowledgeEntryIds: string[] }
 
 describe('knowledgeScope on the agent routes (§17)', () => {
-  it('reads all by default, keeps only ids of the organization, and clears the list under all', async () => {
+  it('reads all by default, keeps only ids of the organization, and keeps the list under all', async () => {
     const app = buildHttpApp(prisma)
     opened.push(app)
     const created = await app.app.inject({
@@ -41,9 +41,14 @@ describe('knowledgeScope on the agent routes (§17)', () => {
     })
     // The list alone keeps the scope, and an empty one reads no entry chosen.
     expect(await patch({ knowledgeEntryIds: [] })).toEqual({ knowledgeScope: 'selected', knowledgeEntryIds: [] })
+    // Under all the list is kept, so choosing entries again restores it.
     expect(await patch({ knowledgeScope: 'all', knowledgeEntryIds: [faq.id] })).toEqual({
       knowledgeScope: 'all',
-      knowledgeEntryIds: []
+      knowledgeEntryIds: [faq.id]
+    })
+    expect(await patch({ knowledgeScope: 'selected' })).toEqual({
+      knowledgeScope: 'selected',
+      knowledgeEntryIds: [faq.id]
     })
   })
 })

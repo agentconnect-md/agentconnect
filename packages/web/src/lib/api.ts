@@ -455,7 +455,7 @@ export interface AgentDto {
   introduceOnJoin: boolean // #536: self-introduce to peers on a genuine channel join
   autoPublishKnowledge?: boolean // its knowledge suggestions are published without review (organization-knowledge.md §16.2); absent on an older CP
   knowledgeScope?: AgentKnowledgeScope // 'selected' ⇒ it reads only knowledgeEntryIds, besides the entries naming it (§17); absent on an older CP
-  knowledgeEntryIds?: string[] // the entries chosen for it; empty under 'all'
+  knowledgeEntryIds?: string[] // the entries chosen for it; kept but not read under 'all'
   newConversationMode?: NewConversationMode | null // what its new rooms and group DMs start at; null or absent ⇒ the platform default (Auto where the daemon reads it, else @-mentions)
   githubAppId?: string | null // the organization GitHub App the agent works through; null or absent ⇒ the built-in App
   execution?: string // the strategy slug sessions run in (session-executors.md §5); absent only on an older CP
@@ -1253,7 +1253,7 @@ export interface UpdateAgentInput {
   introduceOnJoin?: boolean
   /** Its knowledge suggestions are published without review; turning it on is an owner's (403 otherwise). */
   autoPublishKnowledge?: boolean
-  /** Which knowledge it reads; `all` clears the chosen entries (organization-knowledge.md §17). */
+  /** Which knowledge it reads; the chosen entries are kept but not read under `all` (organization-knowledge.md §17). */
   knowledgeScope?: AgentKnowledgeScope
   knowledgeEntryIds?: string[]
   /** What new rooms and group DMs start at; null restores the platform default. Existing conversations keep theirs. */

@@ -124,10 +124,19 @@ describe('which knowledge an agent reads (organization-knowledge.md §17)', () =
     expect(host.querySelector('[data-knowledge-auto-publish]')).not.toBeNull()
   })
 
-  it('switches to chosen entries with none chosen, and saves each entry it checks', async () => {
-    await render('all')
+  it('switches with the stored entries kept, and saves each entry it checks', async () => {
+    await render('all', ['pricing'])
     await act(async () => segment('Chosen entries')!.click())
-    expect(mocks.updateAgent).toHaveBeenLastCalledWith('agent-a', { knowledgeScope: 'selected', knowledgeEntryIds: [] })
+    expect(mocks.updateAgent).toHaveBeenLastCalledWith('agent-a', {
+      knowledgeScope: 'selected',
+      knowledgeEntryIds: ['pricing']
+    })
+    await render('selected', ['pricing'])
+    await act(async () => segment('All knowledge')!.click())
+    expect(mocks.updateAgent).toHaveBeenLastCalledWith('agent-a', {
+      knowledgeScope: 'all',
+      knowledgeEntryIds: ['pricing']
+    })
 
     await render('selected', ['about'])
     const [about, pricing] = rows()

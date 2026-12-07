@@ -1054,7 +1054,7 @@ export const AgentDto = z.object({
   introduceOnJoin: z.boolean(), // #536: self-introduce to peers on a genuine channel join
   autoPublishKnowledge: z.boolean(), // its knowledge suggestions are published without review (organization-knowledge.md §16.2)
   knowledgeScope: AgentKnowledgeScopeEnum, // 'selected' ⇒ it reads only knowledgeEntryIds, besides the entries naming it (§17)
-  knowledgeEntryIds: z.array(z.string()), // entry ids chosen for it; empty under 'all'
+  knowledgeEntryIds: z.array(z.string()), // entry ids chosen for it; kept but not read under 'all'
   /** What a new room or group DM of its installs starts at; null ⇒ the platform default (Auto where the daemon reads it, else Mention). Existing conversations and DMs keep theirs. */
   newConversationMode: NewConversationMode.nullable(),
   githubAppId: z.string().nullable(), // the agent's dedicated GitHub App; null ⇒ the deployment App

@@ -76,8 +76,9 @@ export function AgentKnowledgeCard({
       setBusy(false)
     }
   }
+  // The chosen entries stay stored under All, so switching back restores them.
   const pick = (scope: AgentKnowledgeScope) => {
-    if (scope !== shown.scope) void save({ scope, ids: [] })
+    if (scope !== shown.scope) void save({ scope, ids: shown.ids })
   }
   const toggle = (id: string) =>
     void save({
