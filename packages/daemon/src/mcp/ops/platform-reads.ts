@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import { WORKSPACE_UPLOADS_DIR } from '@agentconnect.md/protocol'
-import type { PlatformThreadMessage } from '../../platforms/contract.js'
+import type { PlatformThreadMessage, PlatformUserProfile } from '../../platforms/contract.js'
 import { platformLabel } from '../../platforms/read-ports.js'
 import { GETTING_TO_KNOW_DAYS, GETTING_TO_KNOW_MAX_MESSAGES, withinWindow } from '../../assistant/getting-to-know.js'
 import { isGettingToKnowCoordinate, isResearchCoordinate } from '../../session/subsession-coordinate.js'
@@ -15,7 +15,7 @@ import {
   type GatewayDeps
 } from './gateway.js'
 import type { AskDeps } from '../ask.js'
-import { archivedReadScope, type PlaceAccessDeps } from './place-gate.js'
+import { archivedReadScope, directoryReadAllowed, type PlaceAccessDeps } from './place-gate.js'
 import { routedReadBot, toolPlatform } from './channel-names.js'
 import { optionalBoundedInt, optionalString, parseArgs, requiredString } from './args.js'
 
@@ -351,18 +351,31 @@ export async function listChannelMembers(
   return { platform, channel, members: await gw.listMembers(channel) }
 }
 
+/** The profile fields the workspace directory adds beyond a name; shared only where {@link directoryReadAllowed} says. */
+const DIRECTORY_FIELDS = ['title', 'statusText', 'statusEmoji', 'statusExpiresAt', 'deleted'] as const
+
+const DIRECTORY_WITHHELD =
+  'title, status and deactivation are left out: they are shared only on a turn full members of this workspace ' +
+  'started, in a conversation not shared with another organization'
+
 export async function getUserProfile(
   ctx: SessionContext,
   args: Record<string, unknown>,
-  deps: PlatformReadDeps
+  deps: PlatformReadDeps & PlaceAccessDeps
 ): Promise<unknown> {
   const parsed = parseArgs(GET_USER_PROFILE_ARGS, args)
   const platform = parsed.platform ?? ctx.platform
-  const { gw } = resolveGatewayForPlatform(ctx, deps, platform, parsed.integrationId, {
+  const { gw, integrationId } = resolveGatewayForPlatform(ctx, deps, platform, parsed.integrationId, {
     ask: true,
     purpose: 'read this user profile'
   })
-  return { platform, ...(await gw.getUserProfile(parsed.user)) }
+  const profile = await gw.getUserProfile(parsed.user)
+  const held = DIRECTORY_FIELDS.filter((field) => profile[field] !== undefined)
+  if (held.length === 0 || (await directoryReadAllowed(ctx, platform, integrationId, deps)))
+    return { platform, ...profile }
+  const named: Partial<PlatformUserProfile> = { ...profile }
+  for (const field of held) delete named[field]
+  return { platform, ...named, withheld: DIRECTORY_WITHHELD }
 }
 
 /** A getting-to-know task's rows (§5.13), or research's per channel (§5.15): none older than the window or past the message cap; `ended` once a page crossed either. */

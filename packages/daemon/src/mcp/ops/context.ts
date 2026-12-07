@@ -23,7 +23,8 @@ import type {
   PlatformSearchOptions,
   PlatformSearchResults,
   PlatformThreadMessage,
-  PlatformThreadWindow
+  PlatformThreadWindow,
+  PlatformUserProfile
 } from '../../platforms/contract.js'
 
 /**
@@ -150,7 +151,7 @@ export interface MessageGateway {
   listChannels(options?: PlatformChannelListOptions): Promise<PlatformChannelRef[]>
   /** The id of the one channel `listChannels` names `channel`; undefined for an id or a name it cannot pin to one channel. */
   resolveChannelName?(channel: string): Promise<string | undefined>
-  getUserProfile(user: string): Promise<{ id: string; name?: string; realName?: string; isBot?: boolean }>
+  getUserProfile(user: string): Promise<PlatformUserProfile>
   /** Read one bounded page from the conversation bound to the current session. */
   getChannelHistory?(channel: string, options?: PlatformChannelHistoryOptions): Promise<PlatformChannelHistoryPage>
   /** Whether `channel` names an archived conversation: read as a private one, never posted to. */

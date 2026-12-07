@@ -343,7 +343,11 @@ function buildReadTools(
     {
       name: 'getUserProfile',
       description:
-        'Look up a user or bot by id on a platform, returning their display name, real name, and bot flag. Pass ' +
+        'Look up a user or bot by id on a platform, returning their display name, real name and bot flag, and ' +
+        'where the platform keeps them their title, status text and emoji with its expiry, and whether the ' +
+        'account is deactivated (`deleted`). A status such as "On holiday" is the person’s own word that they ' +
+        'are away. Title, status and deactivation come only on a turn full members of the workspace started, in a ' +
+        'conversation not shared with another organization; otherwise `withheld` says they were left out. Pass ' +
         '`platform` to target another connected platform, and `integrationId` to choose a specific bot when the ' +
         'agent has several on that platform.',
       inputSchema: obj(
