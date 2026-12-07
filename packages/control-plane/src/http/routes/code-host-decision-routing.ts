@@ -145,6 +145,25 @@ export function codeHostDecisionRoutingRoutes(deps: HttpDeps) {
       }
     }
 
+    // Saving or stopping a routing changes which agents fire on every event of the scope, so each leaves a record.
+    const audit = (
+      req: FastifyRequest,
+      view: ScopeView,
+      change: 'saved' | 'removed',
+      routing: { decisionId: string; ruleCount: number }
+    ): void => {
+      const { orgId, provider, repoId, family } = view.scope
+      void deps.repos.audit
+        .append({
+          kind: 'hook_change',
+          orgId,
+          ...(req.principal ? { actorUserId: req.principal.userId } : {}),
+          message: `decision routing ${change} for ${provider} ${view.repoFullName} ${family}`,
+          details: { change, provider, repoId: String(repoId), repoFullName: view.repoFullName, family, ...routing }
+        })
+        .catch(() => {})
+    }
+
     // Null when there is neither a routing nor a member; members whose agent is gone are dropped.
     const load = async (req: FastifyRequest): Promise<ScopeView | null> => {
       const scope = scopeOf(req)
@@ -287,6 +306,7 @@ export function codeHostDecisionRoutingRoutes(deps: HttpDeps) {
             return reply.code(404).send(notFound('decision not found', 'DECISION_NOT_FOUND'))
           throw err
         }
+        audit(req, view, 'saved', { decisionId: config.decisionId, ruleCount: config.rules.length })
         await deps.hookRouting.reconcile(view.scope)
         const fresh = await load(req)
         if (!fresh) return reply.code(404).send(notFound(REPOSITORY_NOT_FOUND))
@@ -313,10 +333,12 @@ export function codeHostDecisionRoutingRoutes(deps: HttpDeps) {
         if (!readable(req, view) || !view.record) return reply.code(404).send(notFound(REPOSITORY_NOT_FOUND))
         if (!editable(req, view)) return reply.code(403).send(forbidden('cannot edit every agent watching this scope'))
         const removed = await deps.repos.codeHostDecisionRouting.delete(view.scope)
-        if (removed)
+        if (removed) {
+          audit(req, view, 'removed', { decisionId: removed.decisionId, ruleCount: removed.config?.rules.length ?? 0 })
           await deps.hookRouting
             .reconcile(view.scope, { formerHost: removed.evaluationAgentId })
             .catch((err: unknown) => req.log.warn({ err }, 'hook routing reconcile after delete failed'))
+        }
         return reply.code(204).send(null)
       }
     )
