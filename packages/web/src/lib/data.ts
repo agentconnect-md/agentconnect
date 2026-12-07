@@ -579,6 +579,8 @@ export function workspaceStatus(ws: Workspace): WorkspaceStatusInfo {
 /** Per-resource visibility (docs/designs/resource-visibility.md). */
 export type ResourceVisibility = 'org' | 'restricted'
 export type AgentCallPolicy = 'all' | 'selected'
+/** Which organization knowledge an agent reads: all it may, or only the entries chosen for it (organization-knowledge.md §17). */
+export type AgentKnowledgeScope = 'all' | 'selected'
 
 export interface Agent {
   id: string
@@ -710,6 +712,9 @@ export interface Agent {
   introduceOnJoin: boolean
   /** Its knowledge suggestions are published without an owner's review (organization-knowledge.md §16.2). */
   autoPublishKnowledge: boolean
+  /** 'selected' ⇒ it reads only knowledgeEntryIds, besides the entries naming it; assistant mode reads all (§17). */
+  knowledgeScope: AgentKnowledgeScope
+  knowledgeEntryIds: string[]
   /** What its new rooms and group DMs start at; null or absent ⇒ the platform default, Auto. */
   newConversationMode?: NewConversationMode | null
   githubAppId?: string | null // the organization GitHub App the agent works through; null ⇒ the built-in App
@@ -1706,6 +1711,8 @@ export const AGENTS: Agent[] = (
       allowedTargetAgentIds: [],
       introduceOnJoin: false,
       autoPublishKnowledge: false,
+      knowledgeScope: 'all',
+      knowledgeEntryIds: [],
       execution: 'host',
       strategies: { host: { available: true }, srt: { available: true } },
       name: 'agentconnect',
@@ -1759,6 +1766,8 @@ export const AGENTS: Agent[] = (
       allowedTargetAgentIds: [],
       introduceOnJoin: false,
       autoPublishKnowledge: false,
+      knowledgeScope: 'all',
+      knowledgeEntryIds: [],
       execution: 'host',
       strategies: { host: { available: true }, srt: { available: true } },
       name: 'deploy-bot',
@@ -1857,6 +1866,8 @@ export const AGENTS: Agent[] = (
       allowedTargetAgentIds: [],
       introduceOnJoin: true,
       autoPublishKnowledge: false,
+      knowledgeScope: 'all',
+      knowledgeEntryIds: [],
       execution: 'host',
       strategies: { host: { available: true }, srt: { available: true } },
       name: 'review-bot',
@@ -1938,6 +1949,8 @@ export const AGENTS: Agent[] = (
       allowedTargetAgentIds: ['deploy'],
       introduceOnJoin: false,
       autoPublishKnowledge: false,
+      knowledgeScope: 'all',
+      knowledgeEntryIds: [],
       execution: 'host',
       strategies: { host: { available: true }, srt: { available: true } },
       name: 'oncall-bot',
@@ -2006,6 +2019,8 @@ export const AGENTS: Agent[] = (
       allowedTargetAgentIds: ['review'],
       introduceOnJoin: false,
       autoPublishKnowledge: false,
+      knowledgeScope: 'all',
+      knowledgeEntryIds: [],
       execution: 'host',
       strategies: { host: { available: true }, srt: { available: true } },
       name: 'docs-bot',

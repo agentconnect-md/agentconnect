@@ -93,6 +93,7 @@ import {
   type WorkspaceTransferResult
 } from '../../file-transfer/service.js'
 import {
+  type AgentKnowledgeScope,
   type AgentMoveOpts,
   type AgentRecord,
   type AgentSkillSourceFence,
@@ -482,6 +483,8 @@ function toDto(
     allowedTargetAgentIds: a.allowedTargetAgentIds,
     introduceOnJoin: a.introduceOnJoin,
     autoPublishKnowledge: a.autoPublishKnowledge,
+    knowledgeScope: a.knowledgeScope,
+    knowledgeEntryIds: a.knowledgeEntryIds,
     newConversationMode: a.newConversationMode,
     githubAppId: a.githubAppId ?? null,
     execution: a.execution,
@@ -1963,6 +1966,19 @@ export function agentRoutes(deps: HttpDeps) {
       return invalid ? 'managed skill not found, archived, or outside this organization' : null
     }
 
+    /** The knowledge scope a PATCH writes, both columns or neither (§17): the list is kept under `all`, ids naming no entry of the organization are dropped. */
+    const resolveKnowledgeScope = async (
+      orgId: OrgId,
+      current: Pick<AgentRecord, 'knowledgeScope' | 'knowledgeEntryIds'>,
+      body: { knowledgeScope?: AgentKnowledgeScope | undefined; knowledgeEntryIds?: string[] | undefined }
+    ): Promise<{ knowledgeScope: AgentKnowledgeScope; knowledgeEntryIds: string[] } | undefined> => {
+      if (body.knowledgeScope === undefined && body.knowledgeEntryIds === undefined) return undefined
+      const knowledgeScope = body.knowledgeScope ?? current.knowledgeScope
+      const requested = body.knowledgeEntryIds ?? current.knowledgeEntryIds
+      const repo = deps.repos.organizationKnowledge
+      return { knowledgeScope, knowledgeEntryIds: repo ? await repo.existingKnowledgeIds(orgId, requested) : [] }
+    }
+
     /** Registry-before-agent ordering: a live daemon must see the referenced
      * connection before it applies an external-memory AgentSpec. */
     const pushExternalMemoryToDaemon = async (agent: AgentRecord, daemonId: string): Promise<boolean> => {
@@ -2828,7 +2844,7 @@ export function agentRoutes(deps: HttpDeps) {
           tags: [Tag.Agents],
           summary: 'Update an agent',
           description:
-            'Edit the agent spec or widen an existing GitHub workspace from read to write access; the change hot-syncs the owning daemon’s replica and rides the next register/launch. A managed memory binding without a home keeps the current one. Switching the home from daemon to control-plane is accepted and flags a migration the owning daemon completes; the reverse is refused with 409 unless force is set, and then drops every memory file and change-log record the Control Plane holds for the agent. An agent placed on a group or the managed pool cannot name the daemon home, nor can an agent in assistant mode: turning assistant mode on switches a daemon home to control-plane in the same write and flags the migration, and while it is on the memory must stay managed and the forced return is refused with 409. A new `execution` is checked against the strategies the placement reports and refused with 409 when it cannot run there; it reaches only sessions created afterwards. `repositorySelector` names the Decision provider and model the per-session repository selector asks, must answer Choice questions (400 otherwise), and null clears it (409 while any repository authorization or installation grant is marked `decision`). `coordinatorDisabled: true` turns the `auto` coordinator off: the agent’s conversations can no longer be set to Auto, new rooms start Per thread, and its Auto conversations run Single session until it is turned back on, which their stored mode then resumes. `coordinatorFilter` names the Decision provider and model that screen each unaddressed message before the coordinator, must answer Boolean questions (400 otherwise), and null removes it. `liveSecrets` merges key by key like `secrets` (an object `{ value, description? }` sets one, null deletes it): a live secret is fetched by the agent’s own shell when a command needs it, never placed in its environment, and saving one restarts nothing; a name already used by an environment variable or secret of the agent or its organization answers 409. Turning `autoPublishKnowledge` on, judged against the stored value in the same write, is an organization owner’s only (403 otherwise); anyone who may edit the agent may save it while it is on, or turn it off.',
+            'Edit the agent spec or widen an existing GitHub workspace from read to write access; the change hot-syncs the owning daemon’s replica and rides the next register/launch. A managed memory binding without a home keeps the current one. Switching the home from daemon to control-plane is accepted and flags a migration the owning daemon completes; the reverse is refused with 409 unless force is set, and then drops every memory file and change-log record the Control Plane holds for the agent. An agent placed on a group or the managed pool cannot name the daemon home, nor can an agent in assistant mode: turning assistant mode on switches a daemon home to control-plane in the same write and flags the migration, and while it is on the memory must stay managed and the forced return is refused with 409. A new `execution` is checked against the strategies the placement reports and refused with 409 when it cannot run there; it reaches only sessions created afterwards. `repositorySelector` names the Decision provider and model the per-session repository selector asks, must answer Choice questions (400 otherwise), and null clears it (409 while any repository authorization or installation grant is marked `decision`). `coordinatorDisabled: true` turns the `auto` coordinator off: the agent’s conversations can no longer be set to Auto, new rooms start Per thread, and its Auto conversations run Single session until it is turned back on, which their stored mode then resumes. `coordinatorFilter` names the Decision provider and model that screen each unaddressed message before the coordinator, must answer Boolean questions (400 otherwise), and null removes it. `liveSecrets` merges key by key like `secrets` (an object `{ value, description? }` sets one, null deletes it): a live secret is fetched by the agent’s own shell when a command needs it, never placed in its environment, and saving one restarts nothing; a name already used by an environment variable or secret of the agent or its organization answers 409. Turning `autoPublishKnowledge` on, judged against the stored value in the same write, is an organization owner’s only (403 otherwise); anyone who may edit the agent may save it while it is on, or turn it off. `knowledgeScope: selected` narrows the organization knowledge the agent reads to `knowledgeEntryIds`, besides the entries that name it as a reader; the list is kept but not read under `all`, ids that name no entry of the organization are dropped, and an agent in assistant mode reads all knowledge whatever is stored.',
           operationId: 'updateAgent',
           params: IdParam,
           body: UpdateAgentBody,
@@ -3068,8 +3084,11 @@ export function agentRoutes(deps: HttpDeps) {
             force: _force,
             memory: _memory,
             execution: _execution,
+            knowledgeScope: _knowledgeScope,
+            knowledgeEntryIds: _knowledgeEntryIds,
             ...bodyPatch
           } = req.body
+          const knowledgeChoice = await resolveKnowledgeScope(orgOf(req), existing, req.body)
           // One key-by-key merge: a live secret is a row of its own kind (capability-requests.md §4.9.2), never also a plain one.
           const twice = Object.keys(liveSecretsPatch ?? {}).filter((key) => plainSecretsPatch?.[key] !== undefined)
           if (twice.length > 0) {
@@ -3149,6 +3168,7 @@ export function agentRoutes(deps: HttpDeps) {
                   AgentId(req.params.id),
                   {
                     ...bodyPatch,
+                    ...(knowledgeChoice ?? {}),
                     ...(executionChoice ?? {}),
                     ...(memoryChange.kind === 'write' ? { memory: memoryChange.memory } : {}),
                     ...(req.principal ? { lastModifiedByUserId: req.principal.userId } : {})

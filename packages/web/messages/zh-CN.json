@@ -3594,8 +3594,7 @@
         "workspace": "工作区",
         "memory": "记忆",
         "tools": "工具",
-        "activity": "动态",
-        "knowledge": "知识库"
+        "activity": "动态"
       },
       "actions": {
         "playground": "试用",
@@ -4158,9 +4157,14 @@
         "score": "评分"
       },
       "knowledge": {
-        "handbook": "手册",
-        "library": "知识库",
+        "title": "知识库",
         "openKnowledge": "打开知识库",
+        "reads": "读取",
+        "allKnowledge": "全部知识",
+        "chosenEntries": "指定条目",
+        "assistantReadsAll": "助手模式读取全部知识",
+        "noEntries": "还没有对所有 Agent 开放的知识",
+        "noneChosen": "未指定条目",
         "autoPublish": "建议无需审核直接发布",
         "on": "开启",
         "off": "关闭",

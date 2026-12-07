@@ -9,6 +9,7 @@ import type {
 import { Prisma } from '../../generated/prisma/client.js'
 import type {
   AcceptOrganizationSuggestionResult,
+  AgentKnowledgeScope,
   AutoPublishSuggestionResult,
   ManagedSkillRecord,
   ManagedSkillRevisionRecord,
@@ -24,6 +25,7 @@ import type {
 } from '../ports.js'
 import type { OrganizationSuggestionInfo } from '@agentconnect.md/protocol'
 import { OrgId } from '../../domain/ids.js'
+import { chosenKnowledgeEntryIds, readerReads } from '../../organization-knowledge/agent-scope.js'
 import { organizationSuggestionSnapshotToken } from '../../organization-knowledge/suggestion-snapshot.js'
 import { withAmbientTx, type PrismaLike } from '../prisma.js'
 import { bumpAgentsReferencingManagedSkill } from './organization-environment-fence.js'
@@ -31,11 +33,14 @@ import { bumpAgentsReferencingManagedSkill } from './organization-environment-fe
 type KnowledgeWithRevision = OrganizationKnowledge & { revisions: OrganizationKnowledgeRevision[] }
 type SkillWithRevision = ManagedSkill & { revisions: ManagedSkillRevision[] }
 
-/** The agents' read filter: entries visible to `agentId`, People left out with outsiders (§15.1, §15.3). */
+/** The agents' read filter: entries visible to `agentId` within its own scope, People left out with outsiders (§15.1, §15.3, §17). */
 function readerWhere(reader: KnowledgeReader | undefined) {
   if (!reader) return {}
   return {
-    OR: [{ visibility: 'all' as const }, { readers: { has: reader.agentId } }],
+    OR: [
+      { visibility: 'selected' as const, readers: { has: reader.agentId } },
+      { visibility: 'all' as const, ...(reader.entryIds ? { id: { in: [...reader.entryIds] } } : {}) }
+    ],
     ...(reader.withOutsiders ? { kind: { not: 'people' as const } } : {})
   }
 }
@@ -245,9 +250,10 @@ type KnowledgeAcceptMode =
 async function isOwnAutoPublishedEntry(
   tx: Prisma.TransactionClient,
   target: Pick<OrganizationKnowledge, 'id' | 'orgId' | 'visibility' | 'readers'>,
-  agentId: string
+  reader: Pick<KnowledgeReader, 'agentId' | 'entryIds'>
 ): Promise<boolean> {
-  if (target.visibility !== 'all' && !target.readers.includes(agentId)) return false
+  if (!readerReads(target, reader)) return false
+  const agentId = reader.agentId
   const [row] = await tx.$queryRaw<Array<{ others: number }>>(Prisma.sql`
     SELECT count(*)::int AS "others"
     FROM "organization_knowledge_revision" r
@@ -356,7 +362,11 @@ export class PgOrganizationKnowledgeRepo implements OrganizationKnowledgeRepo {
       WHERE k."orgId" = ${orgId}
         AND k."archivedAt" IS NULL
         AND (${tags.length === 0} OR r."tags" @> ${tags}::text[])
-        AND (${reader === undefined} OR k."visibility" = 'all' OR k."readers" @> ARRAY[${reader?.agentId ?? ''}]::text[])
+        AND (
+          ${reader === undefined}
+          OR (k."visibility" = 'selected' AND k."readers" @> ARRAY[${reader?.agentId ?? ''}]::text[])
+          OR (k."visibility" = 'all' AND (${reader?.entryIds === undefined} OR k."id"::text = ANY(${[...(reader?.entryIds ?? [])]}::text[])))
+        )
         AND NOT (${reader?.withOutsiders === true} AND k."kind" = 'people')
         AND (
           k."title" ILIKE ${like}
@@ -504,6 +514,17 @@ export class PgOrganizationKnowledgeRepo implements OrganizationKnowledgeRepo {
     })
     if (updated.count === 0) return null
     return this.getKnowledge(orgId, id)
+  }
+
+  async existingKnowledgeIds(orgId: OrgId, ids: readonly string[]): Promise<string[]> {
+    const unique = [...new Set(ids)]
+    if (unique.length === 0) return []
+    const rows = await this.db.organizationKnowledge.findMany({
+      where: { orgId, id: { in: unique } },
+      select: { id: true }
+    })
+    const found = new Set(rows.map((row) => row.id))
+    return unique.filter((id) => found.has(id))
   }
 
   async listManagedSkills(orgId: OrgId, includeArchived = false): Promise<ManagedSkillRecord[]> {
@@ -752,16 +773,27 @@ export class PgOrganizationKnowledgeRepo implements OrganizationKnowledgeRepo {
       const automatic = mode.kind === 'automatic'
       // §16.3 holds the agent row before the suggestion's, the order an edit turning the switch off takes them in.
       let switchOn = false
+      let entryIds: readonly string[] | undefined
       if (automatic) {
         const owner = await tx.organizationSuggestion.findUnique({
           where: { id, orgId },
           select: { sourceAgentId: true }
         })
         if (owner) {
-          const [agent] = await tx.$queryRaw<Array<{ autoPublishKnowledge: boolean }>>(
-            Prisma.sql`SELECT "autoPublishKnowledge" FROM "agent" WHERE "id" = ${owner.sourceAgentId}::uuid AND "orgId" = ${orgId} FOR SHARE`
+          const [agent] = await tx.$queryRaw<
+            Array<{
+              autoPublishKnowledge: boolean
+              knowledgeScope: AgentKnowledgeScope
+              knowledgeEntryIds: string[] | null
+              assistantMode: { enabled?: boolean } | null
+            }>
+          >(
+            Prisma.sql`SELECT "autoPublishKnowledge", "knowledgeScope"::text AS "knowledgeScope", "knowledgeEntryIds", "assistantMode" FROM "agent" WHERE "id" = ${owner.sourceAgentId}::uuid AND "orgId" = ${orgId} FOR SHARE`
           )
           switchOn = agent?.autoPublishKnowledge === true
+          entryIds = agent
+            ? chosenKnowledgeEntryIds({ ...agent, knowledgeEntryIds: agent.knowledgeEntryIds ?? [] })
+            : undefined
         }
       }
       // The lock and the fenced read below select the SAME row set: a
@@ -850,7 +882,13 @@ export class PgOrganizationKnowledgeRepo implements OrganizationKnowledgeRepo {
         })
         if (!target) return held('target_missing')
         if (target.currentRevision !== suggestion.targetRevision) return held('stale_target')
-        if (automatic && !(await isOwnAutoPublishedEntry(tx, target, suggestion.sourceAgentId))) {
+        if (
+          automatic &&
+          !(await isOwnAutoPublishedEntry(tx, target, {
+            agentId: suggestion.sourceAgentId,
+            ...(entryIds ? { entryIds } : {})
+          }))
+        ) {
           return held('not_automatic_target')
         }
         revision = target.currentRevision + 1

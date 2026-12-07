@@ -127,6 +127,9 @@ export type SetSharingBodyT = z.infer<typeof SetSharingBody>
 
 // ── Agent visibility UI / directional sub-agent call policy ──
 export const AgentCallPolicyEnum = z.enum(['all', 'selected'])
+// Which organization knowledge an agent reads (organization-knowledge.md §17).
+export const AgentKnowledgeScopeEnum = z.enum(['all', 'selected'])
+export const AGENT_KNOWLEDGE_ENTRIES_MAX = 1000
 export const SetAgentCallPolicyBody = z
   .object({
     callPolicy: AgentCallPolicyEnum,
@@ -872,6 +875,9 @@ export const UpdateAgentBody = z
     introduceOnJoin: z.boolean().optional(), // #536: self-introduce to peers on a genuine channel join
     // Off→on is an owner's only (403 otherwise); anyone who may edit the agent may save it on or turn it off (§16.2).
     autoPublishKnowledge: z.boolean().optional(),
+    // `selected` narrows what it reads to knowledgeEntryIds (§17); ids that name no entry of the organization are dropped.
+    knowledgeScope: AgentKnowledgeScopeEnum.optional(),
+    knowledgeEntryIds: z.array(z.string().uuid()).max(AGENT_KNOWLEDGE_ENTRIES_MAX).optional(),
     newConversationMode: NewConversationMode.nullable().optional(), // what new rooms start at; null restores the platform default
     computerUse: AgentComputerSetting.nullable().optional(), // the managed computer mode (computer-use.md §4.1); null clears
     execution: ExecutorStrategyName.optional(), // the strategy sessions run in, checked against the placement's table
@@ -1047,6 +1053,8 @@ export const AgentDto = z.object({
   allowedTargetAgentIds: z.array(z.string()), // agent.id set, meaningful when outboundPolicy='selected'
   introduceOnJoin: z.boolean(), // #536: self-introduce to peers on a genuine channel join
   autoPublishKnowledge: z.boolean(), // its knowledge suggestions are published without review (organization-knowledge.md §16.2)
+  knowledgeScope: AgentKnowledgeScopeEnum, // 'selected' ⇒ it reads only knowledgeEntryIds, besides the entries naming it (§17)
+  knowledgeEntryIds: z.array(z.string()), // entry ids chosen for it; kept but not read under 'all'
   /** What a new room or group DM of its installs starts at; null ⇒ the platform default (Auto where the daemon reads it, else Mention). Existing conversations and DMs keep theirs. */
   newConversationMode: NewConversationMode.nullable(),
   githubAppId: z.string().nullable(), // the agent's dedicated GitHub App; null ⇒ the deployment App

@@ -236,10 +236,9 @@ import { isCodeHostProvider, type CodeHostProvider } from '@agentconnect.md/prot
 import { CODE_HOST_PROJECTION, codeHostRecord } from '@/lib/code-hosts'
 import { githubHookScope, githubHookScopeKey } from '@/lib/github-hook-scope'
 import { EscapeLayer } from '@/components/console/Scrim'
-import { AgentKnowledgePanel } from '@/components/console/AgentKnowledgePanel'
-import { AgentKnowledgeSwitch } from '@/components/console/AgentKnowledgeSwitch'
+import { AgentKnowledgeCard } from '@/components/console/AgentKnowledgeCard'
 
-type DetailTab = 'config' | 'integrations' | 'workspace' | 'memory' | 'knowledge' | 'tools' | 'activity'
+type DetailTab = 'config' | 'integrations' | 'workspace' | 'memory' | 'tools' | 'activity'
 const HOOK_REFRESH_MS = 30_000
 
 // The tile SET is derived from the owning daemon's advertised adapters (below)
@@ -370,12 +369,7 @@ function AgentDetail() {
   const rawTab = params.get('tab')
   // Integrations is the default landing tab (no `?tab=`); every other tab is `?tab=<id>`.
   const requestedTab: DetailTab =
-    rawTab === 'config' ||
-    rawTab === 'workspace' ||
-    rawTab === 'memory' ||
-    rawTab === 'knowledge' ||
-    rawTab === 'tools' ||
-    rawTab === 'activity'
+    rawTab === 'config' || rawTab === 'workspace' || rawTab === 'memory' || rawTab === 'tools' || rawTab === 'activity'
       ? rawTab
       : 'integrations'
   const {
@@ -1505,7 +1499,6 @@ function AgentDetail() {
             ['config', t('tabs.configuration')],
             ['workspace', t('tabs.workspace')],
             ['memory', t('tabs.memory')],
-            ['knowledge', t('tabs.knowledge')],
             ['tools', t('tabs.tools')],
             ...(activityShown ? [['activity', t('tabs.activity')]] : [])
           ] as [DetailTab, string][]
@@ -3448,7 +3441,7 @@ function AgentDetail() {
           </div>
         ))}
 
-      {/* Memory tab — the agent's persistent memory file (view + edit) + backend switch */}
+      {/* Memory tab — the agent's persistent memory (view + edit), backend switch, and which knowledge it reads. */}
       {tab === 'memory' && (
         <MemoryPanel
           agentId={id}
@@ -3468,11 +3461,9 @@ function AgentDetail() {
           sandboxed={isPoolPlacementKind(da.placementKind)}
           memberSetPlaced={isSetPlacementKind(da.placementKind)}
           assistantMode={da.assistantMode?.enabled === true}
+          footer={<AgentKnowledgeCard agent={da} canEdit={!da.name.startsWith(MOCK_PREFIX) && da.canEdit} />}
         />
       )}
-
-      {/* Knowledge tab: the Handbook entries and the Library entries this agent reads (assistant-mode.md §5.16). */}
-      {tab === 'knowledge' && <AgentKnowledgePanel agentId={da.id} lead={<AgentKnowledgeSwitch agent={da} />} />}
 
       {/* Tools tab: the daemon runtime's MCP servers, skills and decisions, then what the workspace loads. */}
       {tab === 'tools' && (

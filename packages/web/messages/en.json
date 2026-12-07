@@ -3594,8 +3594,7 @@
         "workspace": "Workspace",
         "memory": "Memory",
         "tools": "Tools",
-        "activity": "Activity",
-        "knowledge": "Knowledge"
+        "activity": "Activity"
       },
       "actions": {
         "playground": "Playground",
@@ -4158,9 +4157,14 @@
         "score": "Score"
       },
       "knowledge": {
-        "handbook": "Handbook",
-        "library": "Library",
+        "title": "Knowledge",
         "openKnowledge": "Open Knowledge",
+        "reads": "Reads",
+        "allKnowledge": "All knowledge",
+        "chosenEntries": "Chosen entries",
+        "assistantReadsAll": "Assistant mode reads all knowledge",
+        "noEntries": "No knowledge is shared with every agent yet",
+        "noneChosen": "No entries chosen",
         "autoPublish": "Publish suggestions without review",
         "on": "On",
         "off": "Off",

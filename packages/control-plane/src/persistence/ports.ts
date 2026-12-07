@@ -142,6 +142,8 @@ export type HealthState = 'ok' | 'degraded'
 export type ResourceVisibility = 'org' | 'restricted'
 /** Which peers may call a target agent as a sub-agent. */
 export type AgentCallPolicy = 'all' | 'selected'
+/** Which organization knowledge an agent reads: all it may, or only the entries chosen for it (organization-knowledge.md §17). */
+export type AgentKnowledgeScope = 'all' | 'selected'
 
 /** Cross-process critical section for one Logto user's social-identity mutations. */
 export interface SocialIdentityMutationGate {
@@ -1896,6 +1898,8 @@ export interface UpdateAgentInput {
   pause?: boolean | null // operational message-processing toggle (#288); null clears
   introduceOnJoin?: boolean // #536: self-introduce to peers on a genuine channel join
   autoPublishKnowledge?: boolean // turning it on takes `opts.mayTurnOnAutoPublishKnowledge` (§16.2)
+  knowledgeScope?: AgentKnowledgeScope // written with knowledgeEntryIds, resolved by the route (§17)
+  knowledgeEntryIds?: string[] // ids of this organization's entries; [] under 'all'
   newConversationMode?: NewConversationMode | null // what its new rooms and group DMs start at; null restores the platform default
   computerUse?: AgentComputerSetting | null // the managed computer mode (computer-use.md §4.1); replaced wholesale, null clears
   execution?: string // the strategy slug, resolved by the route against the placement's table
@@ -2002,6 +2006,8 @@ export interface AgentRecord {
   allowedTargetAgentIds: string[] // agent.id set; meaningful only when outboundPolicy='selected'
   introduceOnJoin: boolean // #536: self-introduce to peers on a genuine channel join (default false)
   autoPublishKnowledge: boolean // its knowledge suggestions are published without review (organization-knowledge.md §16.2)
+  knowledgeScope: AgentKnowledgeScope // 'selected' ⇒ only knowledgeEntryIds, besides the entries naming it (§17)
+  knowledgeEntryIds: string[] // organization_knowledge ids chosen for it; kept but not read under 'all'
   newConversationMode: NewConversationMode | null // what its new rooms and group DMs start at; null ⇒ the platform default (Auto where the daemon reads it, else Mention)
   computerUse?: AgentComputerSetting // from runtimeOverrides.computerUse: the managed mode only, access lives on each Computer
   execution: string // the strategy slug sessions run in (session-executors.md §5)
@@ -9035,6 +9041,8 @@ export type OrganizationKnowledgeWriterKind = 'research' | 'getting-to-know' | '
 export interface KnowledgeReader {
   agentId: string
   withOutsiders?: boolean
+  /** The entries the agent narrowed itself to (§17); absent ⇒ every entry it may read. */
+  entryIds?: readonly string[]
 }
 export interface KnowledgeVisibilityInput {
   visibility: OrganizationKnowledgeVisibility
@@ -9284,6 +9292,8 @@ export interface OrganizationKnowledgeRepo {
     id: string,
     input: KnowledgeVisibilityInput
   ): Promise<OrganizationKnowledgeRecord | null>
+  /** The given ids that name an entry of this organization, archived ones included (§17). */
+  existingKnowledgeIds(orgId: OrgId, ids: readonly string[]): Promise<string[]>
 
   listManagedSkills(orgId: OrgId, includeArchived?: boolean): Promise<ManagedSkillRecord[]>
   /** Org-fenced: a cross-org id reads as absent. Every caller previously

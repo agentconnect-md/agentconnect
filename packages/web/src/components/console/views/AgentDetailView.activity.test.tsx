@@ -222,7 +222,6 @@ describe('the agent page’s Activity tab', () => {
         'Configuration',
         'Workspace',
         'Memory',
-        'Knowledge',
         'Tools'
       ])
       expect(scope.querySelector('[data-activity-panel]')).toBeNull()

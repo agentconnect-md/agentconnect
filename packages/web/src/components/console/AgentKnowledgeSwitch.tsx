@@ -38,7 +38,7 @@ export function AgentKnowledgeSwitch({
   }
 
   return (
-    <div className="card overflow-hidden max-desktop:rounded-lg" data-knowledge-auto-publish>
+    <div data-knowledge-auto-publish>
       <div className="flex items-center justify-between gap-4 px-4 py-3">
         <span className="font-sans text-[13px] font-semibold leading-normal text-(--text-primary)">
           {t('autoPublish')}
