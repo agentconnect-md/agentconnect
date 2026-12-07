@@ -104,7 +104,8 @@ oldest dropped first and said so. It starts the run with a prompt holding what t
 conversation's name and kind, the week, any span the archive reports it did not keep, and the
 messages as quoted data, one JSON line each (time, sender's name where known, member, outside
 contact or bot, and the text or the kind of a message that is not text) between markers
-carrying a random nonce. Its authority is the archive connection an owner made, and its result
+carrying a random nonce. An outside contact or a bot with no known name is given as that kind
+and the last four characters of the id, so the notes never carry a raw id. Its authority is the archive connection an owner made, and its result
 goes only to the people who could have asked (§5).
 
 Each run is one fresh, headless session on a `notes:` coordinate that no conversation has: it
@@ -208,8 +209,10 @@ page already carries the setting (§6) that says notes will be written.
 ### 7.2 The list
 
 One row is one set of notes the viewer can see: the conversation's name, whether it is a
-group or a direct chat and on which platform, the week, and when the notes were last
-written. It is filtered by kind and by week, and ordered by last written.
+group or a direct chat and on which platform, the agent that wrote them, the week, and when
+the notes were last written. Two agents whose bots read one archive each keep their own notes
+of a conversation, so the agent is what tells their rows apart. It is filtered by kind and by
+week, and ordered by last written.
 
 ### 7.3 The notes page
 
@@ -219,8 +222,13 @@ Two parts side by side:
 - **The source conversation,** for an organization owner only: messages newest first, read
   through the daemon from the archive server a page at a time. Each message shows its
   sender by name, whether the sender is a member, an outside contact or a bot, and its
-  text; a message that is not text shows its kind. A span the server reports it did not
-  keep is marked where it falls.
+  text. An archive names an organization's own members only, so an outside contact it has
+  no name for reads as an outside contact with the last four characters of their id, never
+  the whole id; a run's prompt gives them the same way (§4.2). A message that is not text
+  shows its kind in words: an image, a file, a voice message, or another message for any
+  kind the archive contract does not name
+  ([wecom-conversation-archive.md](wecom-conversation-archive.md) §5). A span the server
+  reports it did not keep is marked where it falls.
 
 The Control Plane proxies one read, a page of the conversation the artifact records with each
 sender's name, to the daemon holding the bot's connection, as it proxies a session's

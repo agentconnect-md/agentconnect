@@ -188,6 +188,12 @@ A group conversation's key is the group's WeCom id, so `GET /v1/groups/{id}` ans
 A group's members include each bot in it under the id WeCom gives that bot,
 the one it connects with: §5.1 depends on finding the asking bot there.
 
+A message's kind is `text`, `image`, `file` or `voice`, and `other` for every
+other message; only a `text` message carries text. These five are the kinds the
+contract names. A server may send another lowercase word for a kind it tells
+apart, and a reader that does not know the word treats it as `other`, which is
+what the console's source conversation shows it as ([notes.md](notes.md) §7.3).
+
 The status's error code is bounded; the console names `secret_rejected`,
 `ip_not_allowed`, `key_version_missing`, `sdk_unavailable` and `pull_failed`,
 and shows any other code as it is. The server applies no access rule beyond
