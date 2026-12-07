@@ -24,7 +24,9 @@ import {
   type WeComArchive,
   type WeComArchiveStatus
 } from './api'
+import type { IntegrationRow } from '@/lib/data'
 import type { WebBotSettingsFragments } from '../contract'
+import { AdvancedDisclosure, AdvancedHeading } from './advanced'
 
 // Which bot row has its secret form open; one per card.
 const SettingsContext = createContext<{ selected: string | null; select(id: string | null): void }>({
@@ -129,11 +131,10 @@ const isCheckFailure = (code: string): code is (typeof CHECK_FAILURES)[number] =
 const PENDING_REFRESH_MS = 5000
 const PENDING_REFRESH_LIMIT_MS = 120_000
 
-/** A WeCom bot's conversation archive (wecom-conversation-archive.md §3): an owner sets it; anyone else sees it once set. */
-function ArchiveSettings({ bot }: { bot: BotDto; canWrite: boolean }) {
-  const t = useTranslations('Platforms.wecom.archive')
-  const { activeOrg, myRole } = useOrgs()
-  const path = !MOCK_MODE && activeOrg ? weComArchivePath(bot.id, activeOrg.id) : null
+/** A WeCom bot's conversation archive (wecom-conversation-archive.md §3), re-read for a bounded window after a save. */
+function useArchive(botId: string) {
+  const { activeOrg } = useOrgs()
+  const path = !MOCK_MODE && activeOrg ? weComArchivePath(botId, activeOrg.id) : null
   // Each save opens its own window of re-reads, and its render restarts SWR's polling even when the data is unchanged.
   const [saves, setSaves] = useState(0)
   const pending = useRef<{ save: number; since: number } | null>(null)
@@ -151,13 +152,27 @@ function ArchiveSettings({ bot }: { bot: BotDto; canWrite: boolean }) {
     setSaves((count) => count + 1)
     return mutate(next, { revalidate: false })
   }
-  const isOwner = myRole === 'owner'
-  if (!data || (!isOwner && !data.serverUrl)) return null
+  return { data, update }
+}
+
+/** An owner sets the archive; anyone else sees it once set. */
+function ArchiveSettings({
+  botId,
+  isOwner,
+  data,
+  update
+}: {
+  botId: string
+  isOwner: boolean
+  data: WeComArchive
+  update: (next: WeComArchive) => Promise<unknown>
+}) {
+  const t = useTranslations('Platforms.wecom.archive')
   return (
-    <div className="mb-3 flex flex-col gap-3 rounded-lg border border-(--border-subtle) bg-(--surface-card) px-3 py-3">
-      <span className="font-sans text-[12.5px] font-semibold leading-normal text-(--text-primary)">{t('title')}</span>
+    <div className="flex flex-col gap-3 rounded-lg border border-(--border-subtle) bg-(--surface-card) px-3 py-3">
+      <AdvancedHeading part="archive" />
       {isOwner ? (
-        <ArchiveForm bot={bot} saved={data} update={update} />
+        <ArchiveForm botId={botId} saved={data} update={update} />
       ) : (
         <Value label={t('address')} mono>
           {data.serverUrl}
@@ -171,11 +186,11 @@ function ArchiveSettings({ bot }: { bot: BotDto; canWrite: boolean }) {
 type FieldError = { field: 'address' | 'token'; text: string }
 
 function ArchiveForm({
-  bot,
+  botId,
   saved,
   update
 }: {
-  bot: BotDto
+  botId: string
   saved: WeComArchive
   update: (next: WeComArchive) => Promise<unknown>
 }) {
@@ -224,13 +239,13 @@ function ArchiveForm({
     }
   }
 
-  const save = () => run(() => saveWeComArchive(bot.id, { serverUrl: addressTrim, token: tokenTrim }), t('saved'))
+  const save = () => run(() => saveWeComArchive(botId, { serverUrl: addressTrim, token: tokenTrim }), t('saved'))
   // The stored address keeps its token, so the Notes setting saves on its own.
   const notes = saved.serverUrl && saved.notes ? { serverUrl: saved.serverUrl, setting: saved.notes } : null
   const saveNotes = (patch: Partial<NotesSetting>) =>
     notes &&
     run(
-      () => saveWeComArchive(bot.id, { serverUrl: notes.serverUrl, notes: { ...notes.setting, ...patch } }),
+      () => saveWeComArchive(botId, { serverUrl: notes.serverUrl, notes: { ...notes.setting, ...patch } }),
       t('saved')
     )
 
@@ -297,13 +312,13 @@ function ArchiveForm({
             {notes.setting.enabled && (
               <div className="flex items-center justify-between gap-4 border-t border-(--border-subtle) px-3 py-2">
                 <label
-                  htmlFor={`wecom-archive-notes-${bot.id}`}
+                  htmlFor={`wecom-archive-notes-${botId}`}
                   className="font-sans text-[12.5px] font-normal leading-normal text-(--text-secondary)"
                 >
                   {t('notes.quiet')}
                 </label>
                 <select
-                  id={`wecom-archive-notes-${bot.id}`}
+                  id={`wecom-archive-notes-${botId}`}
                   className="inp w-auto"
                   value={notes.setting.quietMinutes}
                   disabled={busy}
@@ -346,7 +361,7 @@ function ArchiveForm({
           onConfirm={() => {
             setRemoving(false)
             confirmed.current = false
-            void run(() => clearWeComArchive(bot.id), t('removed'))
+            void run(() => clearWeComArchive(botId), t('removed'))
           }}
           onKeep={() => setRemoving(false)}
         />
@@ -434,12 +449,10 @@ function ArchiveStatusView({ status }: { status: WeComArchiveStatus | null }) {
 const APP_CODES = ['secret_rejected', 'ip_not_allowed', 'unreachable'] as const
 const isAppCode = (code: string): code is (typeof APP_CODES)[number] => (APP_CODES as readonly string[]).includes(code)
 
-/** The organization's WeCom app (wecom-integration.md §6), shown on each WeCom bot; the Control Plane lets only owners read it. */
-function AppSettings() {
-  const t = useTranslations('Platforms.wecom.app')
-  const { activeOrg, myRole } = useOrgs()
-  const isOwner = myRole === 'owner'
-  const path = !MOCK_MODE && activeOrg && isOwner ? weComAppPath(activeOrg.id) : null
+/** A WeCom bot's app (wecom-integration.md §6); the Control Plane lets only owners read it. */
+function useApp(botId: string, isOwner: boolean) {
+  const { activeOrg } = useOrgs()
+  const path = !MOCK_MODE && activeOrg && isOwner ? weComAppPath(botId, activeOrg.id) : null
   // A save clears the status until a serving daemon checks it; re-read for a bounded window, as the archive does.
   const since = useRef<number | null>(null)
   const { data, mutate } = useSWR(path, fetchWeComApp, {
@@ -452,23 +465,40 @@ function AppSettings() {
       return Date.now() - since.current < PENDING_REFRESH_LIMIT_MS ? PENDING_REFRESH_MS : 0
     }
   })
-  if (!data) return null
+  const update = (next: WeComApp) => {
+    since.current = null
+    return mutate(next, { revalidate: false })
+  }
+  return { data, update }
+}
+
+function AppSettings({
+  botId,
+  data,
+  update
+}: {
+  botId: string
+  data: WeComApp
+  update: (next: WeComApp) => Promise<unknown>
+}) {
   return (
-    <div className="mb-3 flex flex-col gap-3 rounded-lg border border-(--border-subtle) bg-(--surface-card) px-3 py-3">
-      <span className="font-sans text-[12.5px] font-semibold leading-normal text-(--text-primary)">{t('title')}</span>
-      <AppForm
-        saved={data}
-        update={(next) => {
-          since.current = null
-          return mutate(next, { revalidate: false })
-        }}
-      />
+    <div className="flex flex-col gap-3 rounded-lg border border-(--border-subtle) bg-(--surface-card) px-3 py-3">
+      <AdvancedHeading part="app" />
+      <AppForm botId={botId} saved={data} update={update} />
       {data.secretSet && <AppStatusView status={data.status} />}
     </div>
   )
 }
 
-function AppForm({ saved, update }: { saved: WeComApp; update: (next: WeComApp) => Promise<unknown> }) {
+function AppForm({
+  botId,
+  saved,
+  update
+}: {
+  botId: string
+  saved: WeComApp
+  update: (next: WeComApp) => Promise<unknown>
+}) {
   const t = useTranslations('Platforms.wecom.app')
   const common = useTranslations('Platforms.wecom.settings')
   const [corpId, setCorpId] = useState(saved.corpId ?? '')
@@ -515,7 +545,7 @@ function AppForm({ saved, update }: { saved: WeComApp; update: (next: WeComApp) 
         className="flex flex-col gap-3"
         onSubmit={(event) => {
           event.preventDefault()
-          if (canSave) void run(() => saveWeComApp({ corpId: corpIdTrim, secret: secretTrim }), t('saved'))
+          if (canSave) void run(() => saveWeComApp(botId, { corpId: corpIdTrim, secret: secretTrim }), t('saved'))
         }}
       >
         <div className="grid grid-cols-1 gap-[10px] desktop:grid-cols-2">
@@ -570,7 +600,7 @@ function AppForm({ saved, update }: { saved: WeComApp; update: (next: WeComApp) 
           busy={busy}
           onConfirm={() => {
             setRemoving(false)
-            void run(clearWeComApp, t('removed'))
+            void run(() => clearWeComApp(botId), t('removed'))
           }}
           onKeep={() => setRemoving(false)}
         />
@@ -587,7 +617,7 @@ function AppForm({ saved, update }: { saved: WeComApp; update: (next: WeComApp) 
   )
 }
 
-/** The latest check any serving daemon reported for the stored credential. */
+/** The check the bot's serving daemon last reported for the stored credential. */
 function AppStatusView({ status }: { status: WeComApp['status'] }) {
   const t = useTranslations('Platforms.wecom.app.status')
   const format = useFormatter()
@@ -607,13 +637,40 @@ function AppStatusView({ status }: { status: WeComApp['status'] }) {
   )
 }
 
-/** A WeCom bot's settings row: the organization's WeCom app, then this bot's conversation archive. */
-function BotRowSettings(props: { bot: BotDto; canWrite: boolean }) {
+/** A WeCom bot's archive server and app, folded under one Advanced section; shown wherever the bot's settings are. */
+export function WeComAdvancedSettings({ botId }: { botId: string }) {
+  const t = useTranslations('Platforms.wecom.advanced')
+  const { myRole } = useOrgs()
+  const isOwner = myRole === 'owner'
+  const archive = useArchive(botId)
+  const app = useApp(botId, isOwner)
+  const [open, setOpen] = useState(false)
+  const showArchive = !!archive.data && (isOwner || !!archive.data.serverUrl)
+  const showApp = isOwner && !!app.data
+  if (!showArchive && !showApp) return null
+  const summary = [
+    ...(archive.data?.tokenSet ? [t('summary.archive')] : []),
+    ...(app.data?.secretSet ? [t('summary.app')] : [])
+  ]
   return (
-    <>
-      <AppSettings />
-      <ArchiveSettings {...props} />
-    </>
+    <AdvancedDisclosure open={open} onToggle={() => setOpen((value) => !value)} summary={summary}>
+      {showArchive && <ArchiveSettings botId={botId} isOwner={isOwner} data={archive.data!} update={archive.update} />}
+      {showApp && <AppSettings botId={botId} data={app.data!} update={app.update} />}
+    </AdvancedDisclosure>
+  )
+}
+
+function BotRowSettings({ bot }: { bot: BotDto; canWrite: boolean }) {
+  return <WeComAdvancedSettings botId={bot.id} />
+}
+
+/** The agent page's card for a WeCom bot: the same Advanced section, under the header. */
+export function WeComAgentCardSettings({ integration, padX }: { integration: IntegrationRow; padX: number }) {
+  if (!integration.botId) return null
+  return (
+    <div className="pt-3" style={{ paddingInline: padX }}>
+      <WeComAdvancedSettings botId={integration.botId} />
+    </div>
   )
 }
 
@@ -658,7 +715,7 @@ function Value({
   )
 }
 
-/** Settings → Bots for WeCom: replace a smart bot’s Secret; the organization’s app and the bot’s archive in the expanded row. */
+/** Settings → Bots for WeCom: replace a smart bot’s Secret; the bot’s Advanced section in the expanded row. */
 export const weComSettingsFragments: WebBotSettingsFragments = {
   botCard: { RowSettings: BotRowSettings },
   lifecycleActions: { CardProvider, RowActions, CardNotice }

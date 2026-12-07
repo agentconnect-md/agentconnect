@@ -108,7 +108,7 @@ export const IntegrationWeComArchive = z.object({
 })
 export type IntegrationWeComArchive = z.infer<typeof IntegrationWeComArchive>
 
-// The organization's WeCom self-built app, used only to name people (wecom-integration.md §6); both fields or absent.
+// A WeCom bot's self-built app, used only to name people (wecom-integration.md §6); both fields or absent.
 export const IntegrationWeComApp = z.object({
   corpId: z.string().min(1).max(128), // the enterprise id, semi-public
   secret: z.string().min(1).max(512) // the app secret (plaintext — never log, never into a runtime's environment)
@@ -657,7 +657,7 @@ export const IntegrationArchiveStatus = z.object({
 })
 export type IntegrationArchiveStatus = z.infer<typeof IntegrationArchiveStatus>
 
-/** D→C EVT: whether the organization's app credential, as the serving daemon last checked it, gets a token; a bounded code when not. */
+/** D→C EVT: whether a bot's app credential, as the serving daemon last checked it, gets a token; a bounded code when not. */
 export const IntegrationAppStatus = z.object({
   integrationIds: z.array(z.string().uuid()).min(1).max(256),
   // The app checked, so a report about a replaced credential is dropped.

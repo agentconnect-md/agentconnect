@@ -1,4 +1,4 @@
-// The organization's WeCom self-built app (wecom-integration.md §6): a token and three lookups, used only to name people.
+// A WeCom bot's self-built app (wecom-integration.md §6): a token and three lookups, used only to name people.
 import { z } from 'zod'
 import type { IntegrationWeComApp } from '@agentconnect.md/protocol'
 

@@ -41,9 +41,10 @@ answer in it, and nothing runs when a message is archived. Dream is unchanged.
 - **Read ports** in the WeCom module, answered from the server (§4).
 
 AgentConnect never holds the WeCom archive credentials and stores no archived
-message. The only WeCom credential it may hold besides a bot's own is the
-organization's app credential, used solely to name people
-(wecom-integration.md §6).
+message. The only WeCom credential it may hold besides a bot's own is that
+bot's app credential, used solely to name people (wecom-integration.md §6).
+The archive server and the app are set together in the bot's Advanced
+settings.
 
 ## 3. Enabling
 
@@ -263,8 +264,7 @@ three people it shows, and for a profile read. The daemon reads a profile for
 each person who writes to the bot, is mentioned to it or opens a direct chat
 with it, and the agent's profile tool reads one for an account id it names,
 as it would read any member of a Slack workspace. A label built while a name
-could not be asked is provisional. Where the organization has set its app
-credential, a person the archive has no name for, and every outside contact,
+could not be asked is provisional. Where the bot has an app credential, a person the archive has no name for, and every outside contact,
 is asked of WeCom instead (wecom-integration.md §6); without either the
 account id stands.
 

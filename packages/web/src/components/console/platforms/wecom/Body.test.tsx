@@ -9,8 +9,19 @@ import type { WizardFooterState, WizardHost } from '../contract'
 import { channelListSemantics, platformRegistry } from '../registry'
 import { WeComWizardBody } from './Body'
 
-const mocks = vi.hoisted(() => ({ start: vi.fn(), claim: vi.fn() }))
-vi.mock('./api', () => ({ weComScanApi: { start: mocks.start, claim: mocks.claim } }))
+const mocks = vi.hoisted(() => ({
+  start: vi.fn(),
+  claim: vi.fn(),
+  saveArchive: vi.fn(),
+  saveApp: vi.fn(),
+  role: 'owner' as string
+}))
+vi.mock('./api', () => ({
+  weComScanApi: { start: mocks.start, claim: mocks.claim },
+  saveWeComArchive: mocks.saveArchive,
+  saveWeComApp: mocks.saveApp
+}))
+vi.mock('@/lib/org-context', () => ({ useOrgs: () => ({ activeOrg: { id: 'org-1' }, myRole: mocks.role }) }))
 
 const agent = { id: 'agent-a', name: 'deploy-bot', displayName: 'Deploy Bot' } as unknown as Agent
 const QR_URL = 'https://work.weixin.qq.com/ai/qc/c?s=scodeExample0001'
@@ -112,7 +123,10 @@ describe('WeComWizardBody', () => {
     expect(portal?.textContent).toContain('Open WeCom admin console')
     expect(host.textContent).toContain('set its API mode to long connection')
     // No walkthrough of WeCom's admin screens: its menus are not verified.
-    expect(host.querySelector('[role="group"], [aria-expanded]')).toBeNull()
+    const walkthrough = [...host.querySelectorAll('[role="group"], [aria-expanded]')].filter(
+      (el) => !el.parentElement?.hasAttribute('data-wecom-advanced')
+    )
+    expect(walkthrough).toEqual([])
     expect([...host.querySelectorAll('.fldlbl')].map((el) => el.textContent)).toEqual(['Bot name', 'BotID', 'Secret'])
     expect(field('Secret').type).toBe('password')
     expect(footer?.enabled).toBe(false)
@@ -302,6 +316,83 @@ describe('WeComWizardBody', () => {
   it('renders nothing when reusing an existing bot', async () => {
     await render({ mode: 'existing' })
     expect(host.textContent).toBe('')
+  })
+})
+
+describe('the create form’s Advanced section', () => {
+  const ARCHIVE = 'https://archive.example.test'
+  const created = () => vi.fn(async () => ({ botId: 'bot-1' }) as never)
+  const advancedHeader = () => host.querySelector<HTMLButtonElement>('[data-wecom-advanced] > button')!
+
+  async function fillAll(): Promise<void> {
+    await type(field('BotID'), 'aibot-example')
+    await type(field('Secret'), 'secret-placeholder')
+    expect(advancedHeader().getAttribute('aria-expanded')).toBe('false')
+    await act(async () => advancedHeader().click())
+    await type(field('Archive server address'), ` ${ARCHIVE} `)
+    await type(field('Access token'), 'token-placeholder')
+    await type(field('Enterprise ID'), 'ww-example-corp')
+    await type(field('App secret'), 'app-secret-placeholder')
+  }
+
+  beforeEach(() => {
+    mocks.saveArchive.mockReset().mockResolvedValue({})
+    mocks.saveApp.mockReset().mockResolvedValue({})
+    mocks.role = 'owner'
+  })
+
+  it('starts collapsed, with the archive server and app explained behind their info buttons', async () => {
+    await renderManual()
+    expect(host.querySelector('[data-wecom-advanced] input')).toBeNull()
+    await act(async () => advancedHeader().click())
+    const tips = [...host.querySelectorAll('[role="tooltip"]')].map((tip) => tip.textContent)
+    expect(tips[0]).toContain('conversation archive server')
+    expect(tips[1]).toContain('trusted IPs')
+  })
+
+  it('saves the filled fields onto the created bot through the settings’ routes, then closes', async () => {
+    const state = await renderManual({ createIntegration: created() })
+    await fillAll()
+    await act(async () => footer?.onSubmit())
+    expect(mocks.saveArchive).toHaveBeenCalledWith('bot-1', { serverUrl: ARCHIVE, token: 'token-placeholder' })
+    expect(mocks.saveApp).toHaveBeenCalledWith('bot-1', { corpId: 'ww-example-corp', secret: 'app-secret-placeholder' })
+    expect(state.close).toHaveBeenCalled()
+  })
+
+  it('holds the create back while a pair is half filled, and saves nothing when both are empty', async () => {
+    const state = await renderManual({ createIntegration: created() })
+    await type(field('BotID'), 'aibot-example')
+    await type(field('Secret'), 'secret-placeholder')
+    await act(async () => advancedHeader().click())
+    await type(field('Enterprise ID'), 'ww-example-corp')
+    expect(footer?.enabled).toBe(false)
+    await type(field('Enterprise ID'), '')
+    await act(async () => footer?.onSubmit())
+    expect(mocks.saveArchive).not.toHaveBeenCalled()
+    expect(mocks.saveApp).not.toHaveBeenCalled()
+    expect(state.close).toHaveBeenCalled()
+  })
+
+  it('keeps the created bot when a save fails: reports it and only closes from there', async () => {
+    mocks.saveApp.mockRejectedValue(new Error('Enter the app secret.'))
+    const state = await renderManual({ createIntegration: created() })
+    await fillAll()
+    await act(async () => footer?.onSubmit())
+    expect(state.createIntegration).toHaveBeenCalledTimes(1)
+    expect(state.close).not.toHaveBeenCalled()
+    expect(state.setError).toHaveBeenLastCalledWith(
+      'The bot was created, but its advanced settings were not saved: Enter the app secret. Set them in the bot’s settings.'
+    )
+    expect(footer).toMatchObject({ done: true, enabled: true })
+    await act(async () => footer?.onSubmit())
+    expect(state.createIntegration).toHaveBeenCalledTimes(1)
+    expect(state.close).toHaveBeenCalled()
+  })
+
+  it('is not offered to a non-owner, whom the routes refuse', async () => {
+    mocks.role = 'admin'
+    await renderManual()
+    expect(host.querySelector('[data-wecom-advanced]')).toBeNull()
   })
 })
 

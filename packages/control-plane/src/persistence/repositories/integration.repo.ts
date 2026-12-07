@@ -44,6 +44,7 @@ import type {
   CreateBotInput,
   BotSecretStore,
   BotSecretMaterial,
+  BotAppCredential,
   BotArchiveCredential,
   IntegrationRepo,
   IntegrationRecord,
@@ -558,7 +559,8 @@ export class PgBotSecretStore implements BotSecretStore {
       verificationToken: s.verificationToken === null ? null : await this.cipher.open(s.verificationToken, scope),
       encryptKey: s.encryptKey === null ? null : await this.cipher.open(s.encryptKey, scope),
       archive:
-        s.archiveCredential === null ? null : readArchiveCredential(await this.cipher.open(s.archiveCredential, scope))
+        s.archiveCredential === null ? null : readArchiveCredential(await this.cipher.open(s.archiveCredential, scope)),
+      app: s.appCredential === null ? null : readAppCredential(await this.cipher.open(s.appCredential, scope))
     }
   }
 
@@ -577,6 +579,18 @@ export class PgBotSecretStore implements BotSecretStore {
     return count === 1
   }
 
+  async setApp(orgId: OrgId, botId: BotId, app: BotAppCredential | null): Promise<boolean> {
+    const sealed =
+      app === null
+        ? null
+        : await this.cipher.seal(JSON.stringify({ corpId: app.corpId, secret: app.secret }), orgScope(orgId))
+    const { count } = await this.db.botSecret.updateMany({
+      where: { botId, bot: { orgId } },
+      data: { appCredential: sealed }
+    })
+    return count === 1
+  }
+
   async delete(orgId: OrgId, botId: BotId): Promise<void> {
     // deleteMany → idempotent (the FK cascade may already have removed it).
     await this.db.botSecret.deleteMany({ where: { botId, bot: { orgId } } })
@@ -589,6 +603,18 @@ function readArchiveCredential(raw: string): BotArchiveCredential | null {
     const value = JSON.parse(raw) as { serverUrl?: unknown; token?: unknown }
     return typeof value.serverUrl === 'string' && typeof value.token === 'string' && value.serverUrl && value.token
       ? { serverUrl: value.serverUrl, token: value.token }
+      : null
+  } catch {
+    return null
+  }
+}
+
+/** The sealed app pair as stored; anything else reads as no app. */
+function readAppCredential(raw: string): BotAppCredential | null {
+  try {
+    const value = JSON.parse(raw) as { corpId?: unknown; secret?: unknown }
+    return typeof value.corpId === 'string' && typeof value.secret === 'string' && value.corpId && value.secret
+      ? { corpId: value.corpId, secret: value.secret }
       : null
   } catch {
     return null

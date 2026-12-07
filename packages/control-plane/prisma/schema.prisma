@@ -150,7 +150,6 @@ model Org {
   computers                 Computer[]
   computerRegistrations     ComputerRegistration[]
   computerSettings          ComputerOrgSettings?
-  weComApp                  WeComOrgApp?
   sessionPolicy             OrgSessionPolicy?
   sessionMonths             OrgSessionMonth[]
   sessionAdmissions         OrgSessionAdmission[]
@@ -3260,6 +3259,8 @@ model BotSecret {
   // A conversation archive's server address and access token, sealed together as one JSON value so the token is
   // never sent to another host (wecom-conversation-archive.md §3). Daemon-only, like the app secret.
   archiveCredential String?
+  // A WeCom self-built app's enterprise id and secret, sealed together as one JSON value; daemon-only (wecom-integration.md §6).
+  appCredential     String?
 
   bot Bot @relation(fields: [botId], references: [id], onDelete: Cascade)
 
@@ -5840,19 +5841,4 @@ model OrgSessionAdmission {
 
   @@index([orgId])
   @@map("org_session_admission")
-}
-
-/// An organization's WeCom self-built app (wecom-integration.md §6): its enterprise id and sealed secret, used by its WeCom bots' daemons only to name people.
-model WeComOrgApp {
-  orgId     String   @id
-  corpId    String
-  // The app secret, sealed under the organization's key; never returned.
-  secret    String
-  updatedBy String?
-  createdAt DateTime @default(now()) @db.Timestamptz(6)
-  updatedAt DateTime @updatedAt @db.Timestamptz(6)
-
-  org Org @relation(fields: [orgId], references: [id], onDelete: Cascade)
-
-  @@map("wecom_org_app")
 }

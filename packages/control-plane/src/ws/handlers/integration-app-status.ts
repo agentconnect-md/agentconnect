@@ -1,4 +1,4 @@
-// `integration/app-status`: a daemon reports whether the organization's app credential gets a token, for the bots its connection serves.
+// `integration/app-status`: a daemon reports whether a bot's app credential gets a token, for the bots its connection serves.
 import { isFrame } from '@agentconnect.md/protocol'
 import { DaemonId, IntegrationId, type BotId } from '../../domain/ids.js'
 import { PLACEMENT_ONLY } from '../../orchestrator/placementResolver.js'

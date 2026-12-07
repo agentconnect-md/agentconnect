@@ -26,7 +26,7 @@ vi.mock('./api', () => ({
   fetchWeComApp: mocks.fetchApp,
   saveWeComApp: mocks.saveApp,
   clearWeComApp: mocks.clearApp,
-  weComAppPath: (orgId: string) => `/orgs/${orgId}/wecom/app`,
+  weComAppPath: (botId: string, orgId: string) => `/orgs/${orgId}/bots/${botId}/wecom/app`,
   weComArchivePath: (botId: string, orgId: string) => `/orgs/${orgId}/bots/${botId}/wecom/archive`
 }))
 
@@ -34,7 +34,7 @@ vi.mock('@/lib/org-context', () => ({
   useOrgs: () => ({ activeOrg: { id: 'org-1' }, myRole: mocks.role })
 }))
 
-import { weComSettingsFragments } from './settings'
+import { WeComAgentCardSettings, weComSettingsFragments } from './settings'
 
 function bot(over: Partial<BotDto> = {}): BotDto {
   return {
@@ -117,6 +117,15 @@ async function renderArchive(saved: WeComArchive, role = 'owner'): Promise<void>
     )
   )
   await flush()
+  await expand()
+}
+
+const disclosure = () => host.querySelector<HTMLButtonElement>('[data-wecom-advanced] > button')
+
+/** Open the Advanced section, collapsed by default. */
+async function expand(): Promise<void> {
+  const header = disclosure()
+  if (header?.getAttribute('aria-expanded') === 'false') await click(header)
 }
 
 const buttonWith = (label: string, scope: ParentNode = document.body) =>
@@ -224,7 +233,11 @@ describe('WeCom conversation archive settings', () => {
     expect(host.textContent).toContain(SERVER)
     expect(host.textContent).toContain('Pulling')
     expect(host.querySelector('input')).toBeNull()
-    expect(host.querySelector('button')).toBeNull()
+    // The section's header and the info hint are the only controls.
+    const controls = [...host.querySelectorAll('button')].filter(
+      (b) => !b.getAttribute('aria-label')?.startsWith('About ')
+    )
+    expect(controls).toEqual([disclosure()])
   })
 
   it('has the owner confirm the first save once, then saves both fields', async () => {
@@ -475,15 +488,16 @@ describe('WeCom app settings', () => {
       )
     )
     await flush()
+    await expand()
   }
 
   const corpInput = () => inputs()[0]!
   const secretInput = () => inputs()[1]!
 
-  it('reads the organization’s app and shows the stored state', async () => {
+  it('reads this bot’s app and shows the stored state', async () => {
     await renderApp(app())
-    expect(mocks.fetchApp).toHaveBeenCalledWith('/orgs/org-1/wecom/app')
-    expect(host.textContent).toContain('WeCom app for names')
+    expect(mocks.fetchApp).toHaveBeenCalledWith('/orgs/org-1/bots/bot-1/wecom/app')
+    expect(host.textContent).toContain('WeCom app')
     expect(corpInput().value).toBe(CORP)
     expect(secretInput().value).toBe('')
     expect(secretInput().placeholder).toBe('Saved · enter a new one to replace it')
@@ -498,7 +512,7 @@ describe('WeCom app settings', () => {
     expect(buttonWith('Save', host)!.disabled).toBe(true)
     await type(secretInput(), ' secret-placeholder ')
     await click(buttonWith('Save', host))
-    expect(mocks.saveApp).toHaveBeenCalledWith({ corpId: CORP, secret: 'secret-placeholder' })
+    expect(mocks.saveApp).toHaveBeenCalledWith('bot-1', { corpId: CORP, secret: 'secret-placeholder' })
     expect(statusLine()).toBe('WeCom app saved.')
     expect(secretInput().value).toBe('')
     expect(host.textContent).toContain('Not checked yet')
@@ -521,12 +535,12 @@ describe('WeCom app settings', () => {
     await renderApp(app())
     const strip = () => host.querySelector('[role="group"]')
     await click(buttonWith('Remove', host))
-    expect(strip()?.textContent).toContain('from every WeCom bot in this organization')
+    expect(strip()?.textContent).toContain('from this bot')
     await click(buttonWith('Keep', strip()!))
     expect(mocks.clearApp).not.toHaveBeenCalled()
     await click(buttonWith('Remove', host))
     await click(buttonWith('Remove', strip()!))
-    expect(mocks.clearApp).toHaveBeenCalled()
+    expect(mocks.clearApp).toHaveBeenCalledWith('bot-1')
     expect(statusLine()).toBe('WeCom app removed.')
     expect(corpInput().value).toBe('')
     expect(host.textContent).not.toContain('Status')
@@ -547,5 +561,60 @@ describe('WeCom app settings', () => {
     await renderApp(app(), 'admin')
     expect(mocks.fetchApp).not.toHaveBeenCalled()
     expect(host.textContent).toBe('')
+  })
+})
+
+describe('WeCom Advanced section', () => {
+  async function renderBoth(saved: { archive: WeComArchive; app: WeComApp }, agentCard = false): Promise<void> {
+    mocks.fetchArchive.mockResolvedValue(saved.archive)
+    mocks.fetchApp.mockResolvedValue(saved.app)
+    await act(async () =>
+      root.render(
+        <SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}>
+          {agentCard ? (
+            <WeComAgentCardSettings integration={{ botId: 'bot-1' } as never} padX={16} />
+          ) : (
+            <RowSettings bot={bot()} canWrite />
+          )}
+        </SWRConfig>
+      )
+    )
+    await flush()
+  }
+
+  const NONE: WeComApp = { corpId: null, secretSet: false, status: null }
+
+  it('starts collapsed, then shows the archive server and the app together', async () => {
+    await renderBoth({ archive: EMPTY, app: NONE })
+    expect(disclosure()?.textContent).toBe('Advanced')
+    expect(disclosure()?.getAttribute('aria-expanded')).toBe('false')
+    expect(host.querySelector('input')).toBeNull()
+    await expand()
+    expect(host.textContent).toContain('Conversation archive')
+    expect(host.textContent).toContain('WeCom app')
+    expect(inputs()).toHaveLength(4)
+  })
+
+  it('names what is already set on the collapsed header', async () => {
+    await renderBoth({ archive: archive(), app: { corpId: 'ww-example-corp', secretSet: true, status: null } })
+    expect(disclosure()?.getAttribute('aria-expanded')).toBe('false')
+    expect(disclosure()?.textContent).toContain('Archive server set · App set')
+  })
+
+  it('explains each part behind its info button', async () => {
+    await renderBoth({ archive: EMPTY, app: NONE })
+    await expand()
+    const tips = [...host.querySelectorAll('[role="tooltip"]')].map((tip) => tip.textContent)
+    expect(tips).toHaveLength(2)
+    expect(tips[0]).toContain('archived WeCom conversations')
+    expect(tips[1]).toContain('trusted IPs')
+    expect(host.querySelector('button[aria-label="About WeCom app"]')).not.toBeNull()
+  })
+
+  it('shows the same section on the agent page’s card for the bot', async () => {
+    await renderBoth({ archive: EMPTY, app: NONE }, true)
+    expect(mocks.fetchArchive).toHaveBeenCalledWith('/orgs/org-1/bots/bot-1/wecom/archive')
+    expect(mocks.fetchApp).toHaveBeenCalledWith('/orgs/org-1/bots/bot-1/wecom/app')
+    expect(disclosure()?.textContent).toBe('Advanced')
   })
 })

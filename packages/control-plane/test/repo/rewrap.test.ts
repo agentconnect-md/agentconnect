@@ -20,7 +20,6 @@ import {
   PgExternalMemoryGrantRepo
 } from '../../src/persistence/repositories/memory-connection.repo.js'
 import type { SecretCipher } from '../../src/secrets/cipher.js'
-import { PgWeComOrgAppStore } from '../../src/persistence/repositories/wecom-app.repo.js'
 import { seedAgent } from '../fixtures/seed.js'
 import { AgentId, BotId, OrgId } from '../../src/domain/ids.js'
 import { DEFAULT_ORG_ID, DEFAULT_OWNER_ID } from '../../prisma/seed.js'
@@ -36,6 +35,7 @@ class PrefixCipher implements SecretCipher {
 }
 
 const ARCHIVE_PLAIN = JSON.stringify({ serverUrl: 'https://archive.example.test', token: 'archive-token-plain' })
+const APP_PLAIN = JSON.stringify({ corpId: 'corp-example', secret: 'app-secret-plain' })
 const AGENT = 'ab11ab11-1111-4111-8111-ab11ab11ab11'
 const BOT = 'b071b071-2222-4222-8222-b071b071b071'
 const MEM_CONNECTION = 'ec111e11-3333-4333-8333-ec111e11ec11'
@@ -94,7 +94,8 @@ async function seedAllSecretTables(): Promise<void> {
       botToken: 'xoxb-plain',
       appToken: 'xapp-plain',
       signingSecret: null,
-      archiveCredential: ARCHIVE_PLAIN
+      archiveCredential: ARCHIVE_PLAIN,
+      appCredential: APP_PLAIN
     }
   })
 
@@ -229,10 +230,6 @@ async function seedAllSecretTables(): Promise<void> {
   })
   await prisma.externalMemoryGrant.create({ data: { connectionId: MEM_CONNECTION, key: 'memgrant-plain' } })
 
-  await prisma.weComOrgApp.create({
-    data: { orgId: DEFAULT_ORG_ID, corpId: 'corp-example', secret: 'wecom-app-plain' }
-  })
-
   // Organization-owned secrets join the sweep like every other secret table
   // (organization-secrets-and-variables.md §5). The sibling `variable` kind holds
   // ordinary configuration inline and has no value row to re-seal.
@@ -312,8 +309,7 @@ describe('rewrapAllSecrets — converge lazy migration / post-rotation rewrap (r
       'slack_install',
       'slack_user_config',
       'slack_workspace_install',
-      'wechat_pending_login',
-      'wecom_org_app'
+      'wechat_pending_login'
     ])
     // Every table saw its seeded row with no concurrent-write skips; bot_secret
     // resealed 2 values (null signingSecret stays null), the external-memory
@@ -321,15 +317,10 @@ describe('rewrapAllSecrets — converge lazy migration / post-rotation rewrap (r
     expect(stats.every((s) => s.rows === 1 && s.skipped === 0)).toBe(true)
     expect((await prisma.azureDevOpsUserIdentity.findFirstOrThrow()).refreshToken).toBe('sealed:refresh-plain')
     expect((await prisma.azureDevOpsUserIdentityState.findFirstOrThrow()).verifier).toBe('sealed:verifier-plain')
-    expect(stats.find((s) => s.table === 'bot_secret')!.values).toBe(3)
+    expect(stats.find((s) => s.table === 'bot_secret')!.values).toBe(4)
     // Both nullable columns were populated on the seeded registration row.
     expect(stats.find((s) => s.table === 'feishu_app_registration')!.values).toBe(2)
     expect(stats.find((s) => s.table === 'wechat_pending_login')!.values).toBe(2)
-    expect((await prisma.weComOrgApp.findFirstOrThrow()).secret).toBe('sealed:wecom-app-plain')
-    expect(await new PgWeComOrgAppStore(prisma, cipher).get(OrgId(DEFAULT_ORG_ID))).toEqual({
-      corpId: 'corp-example',
-      secret: 'wecom-app-plain'
-    })
     expect(await prisma.wechatPendingLogin.findFirstOrThrow()).toMatchObject({
       qrcode: 'sealed:wechat-qrcode-plain',
       botToken: 'sealed:wechat-bot-token-plain'
@@ -342,6 +333,7 @@ describe('rewrapAllSecrets — converge lazy migration / post-rotation rewrap (r
     expect(bot.appToken).toBe('sealed:xapp-plain')
     expect(bot.signingSecret).toBeNull()
     expect(bot.archiveCredential).toBe(`sealed:${ARCHIVE_PLAIN}`)
+    expect(bot.appCredential).toBe(`sealed:${APP_PLAIN}`)
     expect((await prisma.deploymentSecret.findFirstOrThrow()).value).toBe('sealed:deployment-plain')
     const agentRow = await prisma.agentSecret.findFirstOrThrow({ where: { agentId: AGENT } })
     expect(agentRow.value).toBe('sealed:sk-agent')
@@ -380,7 +372,8 @@ describe('rewrapAllSecrets — converge lazy migration / post-rotation rewrap (r
       signingSecret: null,
       verificationToken: null,
       encryptKey: null,
-      archive: { serverUrl: 'https://archive.example.test', token: 'archive-token-plain' }
+      archive: { serverUrl: 'https://archive.example.test', token: 'archive-token-plain' },
+      app: { corpId: 'corp-example', secret: 'app-secret-plain' }
     })
     expect(await new PgAgentSecretStore(prisma, cipher).get(OrgId(DEFAULT_ORG_ID), AgentId(AGENT))).toEqual({
       API_KEY: 'sk-agent'

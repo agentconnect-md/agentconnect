@@ -5,10 +5,12 @@ import { useTranslations } from 'next-intl'
 import { PlatformMark } from '@/components/marks'
 import { ApiError } from '@/lib/api'
 import { agentLabel, type Agent } from '@/lib/data'
+import { useOrgs } from '@/lib/org-context'
 import type { WizardHost } from '../contract'
 import { usePublishedFooter } from '../publish'
 import { TokenGuidePane } from '../wizard-chrome'
 import { useWeComScan, WeComScanView } from './scan'
+import { AdvancedDisclosure, AdvancedHeading, saveAdvanced, type AdvancedValues } from './advanced'
 
 // The Control Plane's own BotID rule, so a malformed paste is marked before the round trip.
 const BOT_ID = /^\S{1,128}$/
@@ -45,6 +47,9 @@ export function WeComWizardBody({ agent, host }: { agent: Agent; host: WizardHos
   const [saving, setSaving] = useState(false)
   const [scanUnavailable, setScanUnavailable] = useState(false)
   const busy = useRef(false)
+  const advanced = useAdvancedFields()
+  // A bot whose create succeeded: the footer only closes from here, so a failed follow-up save never creates it twice.
+  const [created, setCreated] = useState(false)
   const nameTrim = name.trim()
   // A scanned bot always gets a name, so the rename hint has one to show.
   const scanName = (nameTrim || agentLabel(agent)).slice(0, NAME_MAX)
@@ -52,14 +57,32 @@ export function WeComWizardBody({ agent, host }: { agent: Agent; host: WizardHos
   nameRef.current = scanName
   const botIdTrim = botId.trim()
   const botIdOk = BOT_ID.test(botIdTrim)
-  const valid = botIdOk && !!secret.trim()
+  const valid = botIdOk && !!secret.trim() && advanced.complete
   const { invalidate } = host
   const scan = useWeComScan({
     agentId: agent.id,
     enabled: host.mode === 'create' && pane === 'scan',
     name: () => nameRef.current,
-    onCompleted: () => invalidate()
+    onCompleted: (createdBotId) => {
+      invalidate()
+      void saveFollowUp(createdBotId)
+    }
   })
+
+  /** Save the Advanced fields onto the created bot; a failure is reported and the bot stays. */
+  async function saveFollowUp(createdBotId: string | undefined): Promise<boolean> {
+    const values = advanced.values()
+    if (!values.archive && !values.app) return true
+    try {
+      if (!createdBotId) throw new Error('')
+      await saveAdvanced(createdBotId, values)
+      return true
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : String(error)
+      host.setError(t('advanced.createFailed', { error: detail }).replace(/\s+/g, ' '))
+      return false
+    }
+  }
 
   // A scan that cannot start opens the paste pane instead of a dead end.
   useEffect(() => {
@@ -80,12 +103,14 @@ export function WeComWizardBody({ agent, host }: { agent: Agent; host: WizardHos
     setSaving(true)
     host.setError(null)
     try {
-      await host.createIntegration({
+      const integration = await host.createIntegration({
         platform: 'wecom',
         agentId: agent.id,
         wecom: { botId: botIdTrim, secret: secret.trim(), ...(nameTrim ? { name: nameTrim } : {}) }
       })
-      host.close()
+      setCreated(true)
+      if (await saveFollowUp(integration?.botId)) host.close()
+      else setSaving(false)
     } catch (error) {
       const key = errorKey(error)
       host.setError(key ? t(`errors.${key}`) : error instanceof Error ? error.message : String(error))
@@ -103,11 +128,13 @@ export function WeComWizardBody({ agent, host }: { agent: Agent; host: WizardHos
   // The scan installs inside its own claim: no primary while it runs, then a Done with no Cancel once connected.
   usePublishedFooter(
     host,
-    pane === 'manual'
-      ? { label: saving ? t('checking') : t('connect'), enabled: valid && !saving, onSubmit: () => void submit() }
-      : scan.phase === 'completed'
-        ? { label: t('scan.done'), enabled: true, onSubmit: () => host.close(), done: true }
-        : { label: t('scan.done'), enabled: false, onSubmit: () => {}, hidden: true }
+    created
+      ? { label: t('scan.done'), enabled: true, onSubmit: () => host.close(), done: true }
+      : pane === 'manual'
+        ? { label: saving ? t('checking') : t('connect'), enabled: valid && !saving, onSubmit: () => void submit() }
+        : scan.phase === 'completed'
+          ? { label: t('scan.done'), enabled: true, onSubmit: () => host.close(), done: true }
+          : { label: t('scan.done'), enabled: false, onSubmit: () => {}, hidden: true }
   )
   if (host.mode !== 'create') return null
 
@@ -125,6 +152,9 @@ export function WeComWizardBody({ agent, host }: { agent: Agent; host: WizardHos
       />
     </label>
   )
+  const advancedFields = advanced.owner ? (
+    <AdvancedFields fields={advanced} disabled={created || saving || scan.phase === 'completed'} />
+  ) : null
 
   if (pane === 'manual') {
     return (
@@ -163,6 +193,7 @@ export function WeComWizardBody({ agent, host }: { agent: Agent; host: WizardHos
             {t('scan.backToScan')}
           </button>
         </TokenGuidePane>
+        {advancedFields}
       </div>
     )
   }
@@ -194,6 +225,97 @@ export function WeComWizardBody({ agent, host }: { agent: Agent; host: WizardHos
           </button>
         )}
       </div>
+      {advancedFields}
+    </div>
+  )
+}
+
+type AdvancedFieldsState = ReturnType<typeof useAdvancedFields>
+
+/** The create form's optional archive server and app; a half-filled pair holds the create back. */
+function useAdvancedFields() {
+  const { myRole } = useOrgs()
+  const [open, setOpen] = useState(false)
+  const [serverUrl, setServerUrl] = useState('')
+  const [token, setToken] = useState('')
+  const [corpId, setCorpId] = useState('')
+  const [appSecret, setAppSecret] = useState('')
+  const pair = (a: string, b: string) => (a.trim() && b.trim() ? 'full' : a.trim() || b.trim() ? 'half' : 'empty')
+  const archive = pair(serverUrl, token)
+  const app = pair(corpId, appSecret)
+  // Only owners may set either, so nobody else is offered fields whose save would be refused.
+  const owner = myRole === 'owner'
+  const values = (): AdvancedValues => ({
+    archive: owner && archive === 'full' ? { serverUrl: serverUrl.trim(), token: token.trim() } : null,
+    app: owner && app === 'full' ? { corpId: corpId.trim(), secret: appSecret.trim() } : null
+  })
+  return {
+    owner,
+    open,
+    toggle: () => setOpen((value) => !value),
+    complete: !owner || (archive !== 'half' && app !== 'half'),
+    archive: { serverUrl, setServerUrl, token, setToken, filled: archive === 'full' },
+    app: { corpId, setCorpId, secret: appSecret, setSecret: setAppSecret, filled: app === 'full' },
+    values
+  }
+}
+
+function AdvancedFields({ fields, disabled }: { fields: AdvancedFieldsState; disabled: boolean }) {
+  const t = useTranslations('Platforms.wecom')
+  const summary = [
+    ...(fields.archive.filled ? [t('advanced.summary.archive')] : []),
+    ...(fields.app.filled ? [t('advanced.summary.app')] : [])
+  ]
+  const input = (props: {
+    label: string
+    value: string
+    onChange: (value: string) => void
+    secret?: boolean
+    placeholder?: string
+  }) => (
+    <label className="fld min-w-0">
+      <span className="fldlbl">{props.label}</span>
+      <input
+        className="inp mn"
+        type={props.secret ? 'password' : 'text'}
+        autoComplete={props.secret ? 'new-password' : 'off'}
+        autoCapitalize="none"
+        spellCheck={false}
+        placeholder={props.placeholder}
+        value={props.value}
+        disabled={disabled}
+        onChange={(event) => props.onChange(event.target.value)}
+      />
+    </label>
+  )
+  return (
+    <div className="mt-4">
+      <AdvancedDisclosure open={fields.open} onToggle={fields.toggle} summary={summary}>
+        <div className="flex flex-col gap-3 rounded-lg border border-(--border-subtle) bg-(--surface-card) px-3 py-3">
+          <AdvancedHeading part="archive" />
+          <div className="grid grid-cols-1 gap-[10px] desktop:grid-cols-2">
+            {input({
+              label: t('archive.address'),
+              value: fields.archive.serverUrl,
+              onChange: fields.archive.setServerUrl,
+              placeholder: 'https://archive.example.test'
+            })}
+            {input({
+              label: t('archive.token'),
+              value: fields.archive.token,
+              onChange: fields.archive.setToken,
+              secret: true
+            })}
+          </div>
+        </div>
+        <div className="flex flex-col gap-3 rounded-lg border border-(--border-subtle) bg-(--surface-card) px-3 py-3">
+          <AdvancedHeading part="app" />
+          <div className="grid grid-cols-1 gap-[10px] desktop:grid-cols-2">
+            {input({ label: t('app.corpId'), value: fields.app.corpId, onChange: fields.app.setCorpId })}
+            {input({ label: t('app.secret'), value: fields.app.secret, onChange: fields.app.setSecret, secret: true })}
+          </div>
+        </div>
+      </AdvancedDisclosure>
     </div>
   )
 }

@@ -95,7 +95,7 @@
 import type { UserTurnBody } from '@agentconnect.md/protocol'
 import type { IdentityCardKey, InviteHint } from './wizard-chrome'
 import type { ComponentType, ReactNode } from 'react'
-import type { BotDto, CreateIntegrationInput, SessionMessageDto } from '@/lib/api'
+import type { BotDto, CreateIntegrationInput, IntegrationDto, SessionMessageDto } from '@/lib/api'
 import type { Agent, IntegrationRow } from '@/lib/data'
 import type { FeatureFlagId } from '@/lib/feature-flags'
 
@@ -191,7 +191,7 @@ export interface WizardHost {
    *  {@link WebWizardFacet.buildReuseInput}; a Body calls this from its own
    *  footer `onSubmit` with its create-shaped input (today's per-platform
    *  arms of `submit()`, AddIntegrationModal.tsx:1759-1799). */
-  createIntegration(input: CreateIntegrationInput): Promise<void>
+  createIntegration(input: CreateIntegrationInput): Promise<IntegrationDto | void>
   /** Deployment-level public-callback capability — whether a relay is
    *  connected and its public base URL. Today every platform learns it from
    *  the Slack-named config probe (`fetchSlackConfig().relayAvailable /

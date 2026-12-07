@@ -14,7 +14,6 @@ import { PgUserRepo } from '../../src/persistence/repositories/user.repo.js'
 import { PlaintextSecretCipher } from '../../src/secrets/cipher.js'
 import { createArchiveStatusRecorder } from '../../src/orchestrator/archiveStatus.js'
 import { createWeComAppStatusRecorder } from '../../src/platforms/wecom/app.js'
-import { PgWeComOrgAppStore } from '../../src/persistence/repositories/wecom-app.repo.js'
 
 const ORG = `/api/v1/orgs/${DEFAULT_ORG_ID}`
 const DAEMON = 'd3d3d3d3-dddd-4ddd-8ddd-dddddddddddd'
@@ -411,8 +410,8 @@ describe('a WeCom bot\u2019s conversation archive', () => {
   })
 })
 
-describe('an organization\u2019s WeCom app credential', () => {
-  const APP_URL = `${ORG}/wecom/app`
+describe('a WeCom bot\u2019s app credential', () => {
+  const appUrl = (botId: string) => `${ORG}/bots/${botId}/wecom/app`
   const CORP = 'corp-example'
   const APP_SECRET = 'app-secret-placeholder'
 
@@ -423,17 +422,17 @@ describe('an organization\u2019s WeCom app credential', () => {
     return { ...h, botId }
   }
 
-  const save = (app: HttpApp, payload: Record<string, unknown>) =>
-    app.app.inject({ method: 'PUT', url: APP_URL, payload })
+  const save = (app: HttpApp, botId: string, payload: Record<string, unknown>) =>
+    app.app.inject({ method: 'PUT', url: appUrl(botId), payload })
 
-  it('stores the credential for an owner, never returns the secret, and pushes it to every WeCom bot', async () => {
+  it('stores the credential for an owner, never returns the secret, and pushes it to that bot only', async () => {
     const { app, control, botId } = await installed()
-    expect((await app.app.inject({ method: 'GET', url: APP_URL })).json()).toEqual({
+    expect((await app.app.inject({ method: 'GET', url: appUrl(botId) })).json()).toEqual({
       corpId: null,
       secretSet: false,
       status: null
     })
-    const res = await save(app, { corpId: CORP, secret: APP_SECRET })
+    const res = await save(app, botId, { corpId: CORP, secret: APP_SECRET })
     expect(res.statusCode).toBe(200)
     expect(res.body).not.toContain(APP_SECRET)
     expect(res.json()).toEqual({ corpId: CORP, secretSet: true, status: null })
@@ -441,41 +440,41 @@ describe('an organization\u2019s WeCom app credential', () => {
       platform: 'wecom',
       config: { botId: BOT_ID, secret: SECRET, app: { corpId: CORP, secret: APP_SECRET } }
     })
-    const stored = await prisma.weComOrgApp.findUniqueOrThrow({ where: { orgId: DEFAULT_ORG_ID } })
-    expect(stored.corpId).toBe(CORP)
-    // A bot's own credential write keeps delivering the organization's app.
+    const stored = await prisma.botSecret.findUniqueOrThrow({ where: { botId } })
+    expect(stored.appCredential).toContain(CORP)
+    // A credential write keeps delivering the bot's app.
     await app.app.inject({ method: 'PUT', url: `${ORG}/bots/${botId}/wecom/credentials`, payload: { secret: ROTATED } })
     expect(control.upserts.at(-1)).toMatchObject({ config: { secret: ROTATED, app: { corpId: CORP } } })
   })
 
   it('binds the secret to its enterprise id: a new one needs the secret again', async () => {
-    const { app, control } = await installed()
-    expect((await save(app, { corpId: CORP })).json().code).toBe('WECOM_APP_SECRET_REQUIRED')
-    expect((await save(app, { corpId: CORP, secret: APP_SECRET })).statusCode).toBe(200)
-    expect((await save(app, { corpId: CORP })).statusCode).toBe(200)
+    const { app, control, botId } = await installed()
+    expect((await save(app, botId, { corpId: CORP })).json().code).toBe('WECOM_APP_SECRET_REQUIRED')
+    expect((await save(app, botId, { corpId: CORP, secret: APP_SECRET })).statusCode).toBe(200)
+    expect((await save(app, botId, { corpId: CORP })).statusCode).toBe(200)
     expect(control.upserts.at(-1)).toMatchObject({ config: { app: { corpId: CORP, secret: APP_SECRET } } })
-    const moved = await save(app, { corpId: 'corp-other' })
+    const moved = await save(app, botId, { corpId: 'corp-other' })
     expect(moved.statusCode).toBe(400)
     expect(moved.json().code).toBe('WECOM_APP_SECRET_REQUIRED')
-    expect((await save(app, { corpId: 'corp other', secret: APP_SECRET })).statusCode).toBe(400)
+    expect((await save(app, botId, { corpId: 'corp other', secret: APP_SECRET })).statusCode).toBe(400)
   })
 
   it('clears the credential and withdraws it from the daemon', async () => {
-    const { app, control } = await installed()
-    await save(app, { corpId: CORP, secret: APP_SECRET })
-    const cleared = await app.app.inject({ method: 'DELETE', url: APP_URL })
+    const { app, control, botId } = await installed()
+    await save(app, botId, { corpId: CORP, secret: APP_SECRET })
+    const cleared = await app.app.inject({ method: 'DELETE', url: appUrl(botId) })
     expect(cleared.json()).toEqual({ corpId: null, secretSet: false, status: null })
     expect(control.upserts.at(-1)?.config).not.toHaveProperty('app')
   })
 
   it('lets only an owner read or change it, and only from an interactive sign-in', async () => {
-    const { app } = await installed()
+    const { app, botId } = await installed()
     const minted = await app.app.inject({ method: 'POST', url: '/api/v1/me/keys', payload: { orgId: DEFAULT_ORG_ID } })
     const { apiKey } = minted.json() as { apiKey: string }
     for (const method of ['GET', 'PUT', 'DELETE'] as const) {
       const byKey = await app.app.inject({
         method,
-        url: APP_URL,
+        url: appUrl(botId),
         headers: { authorization: `Bearer ${apiKey}` },
         ...(method === 'PUT' ? { payload: { corpId: CORP, secret: APP_SECRET } } : {})
       })
@@ -498,18 +497,18 @@ describe('an organization\u2019s WeCom app credential', () => {
       new SpyControl() as unknown as ControlSender
     )
     running = collaborator
-    expect((await save(collaborator, { corpId: CORP, secret: APP_SECRET })).statusCode).toBe(403)
-    expect((await collaborator.app.inject({ method: 'GET', url: APP_URL })).statusCode).toBe(403)
-    expect((await collaborator.app.inject({ method: 'DELETE', url: APP_URL })).statusCode).toBe(403)
+    expect((await save(collaborator, botId, { corpId: CORP, secret: APP_SECRET })).statusCode).toBe(403)
+    expect((await collaborator.app.inject({ method: 'GET', url: appUrl(botId) })).statusCode).toBe(403)
+    expect((await collaborator.app.inject({ method: 'DELETE', url: appUrl(botId) })).statusCode).toBe(403)
   })
 
-  it('shows the latest status reported for the current credential, and drops one for another', async () => {
+  it('shows the status reported for the bot\u2019s current credential, and drops one for another', async () => {
     const { app, control, botId } = await installed()
-    await save(app, { corpId: CORP, secret: APP_SECRET })
+    await save(app, botId, { corpId: CORP, secret: APP_SECRET })
     const bots = new PgBotRepo(prisma)
     const recorder = createWeComAppStatusRecorder({
       bots,
-      apps: new PgWeComOrgAppStore(prisma, new PlaintextSecretCipher())
+      botSecrets: new PgBotSecretStore(prisma, new PlaintextSecretCipher())
     })
     const bot = (await bots.get(OrgId(DEFAULT_ORG_ID), BotId(botId)))!
     const report = {
@@ -520,20 +519,20 @@ describe('an organization\u2019s WeCom app credential', () => {
     }
     expect(await recorder.record(bot, { ...report, appId: 'corp-other' })).toBe(false)
     expect(await recorder.record(bot, report)).toBe(true)
-    expect((await app.app.inject({ method: 'GET', url: APP_URL })).json().status).toEqual({
+    expect((await app.app.inject({ method: 'GET', url: appUrl(botId) })).json().status).toEqual({
       checkedAt: '2026-12-02T08:15:30.123Z',
       status: 'ip_not_allowed'
     })
     // The same credential saved again is checked by no daemon anew, so its status stays and nothing is pushed.
     const pushed = control.upserts.length
     for (const again of [{ corpId: CORP }, { corpId: CORP, secret: APP_SECRET }])
-      expect((await save(app, again)).json().status).toEqual({
+      expect((await save(app, botId, again)).json().status).toEqual({
         checkedAt: '2026-12-02T08:15:30.123Z',
         status: 'ip_not_allowed'
       })
     expect(control.upserts).toHaveLength(pushed)
     // A save starts the credential with no status of its own.
-    await save(app, { corpId: CORP, secret: 'app-secret-two' })
-    expect((await app.app.inject({ method: 'GET', url: APP_URL })).json().status).toBeNull()
+    await save(app, botId, { corpId: CORP, secret: 'app-secret-two' })
+    expect((await app.app.inject({ method: 'GET', url: appUrl(botId) })).json().status).toBeNull()
   })
 })

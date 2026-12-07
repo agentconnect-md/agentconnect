@@ -296,7 +296,7 @@ export const INTEGRATION_TENANT_FEATURE = 'integration-tenant-v1'
 /** CP records `integration/archive-status`, an archive server's status as a daemon asked it; the daemon sends it only to a CP advertising this. */
 export const INTEGRATION_ARCHIVE_STATUS_FEATURE = 'integration-archive-status-v1'
 
-/** CP records `integration/app-status`, whether an organization's app credential gets a token as a daemon checked it; the daemon sends it only to a CP advertising this. */
+/** CP records `integration/app-status`, whether a bot's app credential gets a token as a daemon checked it; the daemon sends it only to a CP advertising this. */
 export const INTEGRATION_APP_STATUS_FEATURE = 'integration-app-status-v1'
 
 /**

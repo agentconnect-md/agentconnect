@@ -4,7 +4,7 @@ import type { WebChannelListSemantics, WebPlatformModule } from '../contract'
 import { identityCards, inviteBotHint } from '../wizard-chrome'
 import { WeComWizardBody } from './Body'
 import { WeComMark } from './mark'
-import { weComSettingsFragments } from './settings'
+import { WeComAgentCardSettings, weComSettingsFragments } from './settings'
 import { weComUnnamedLabel } from './unnamed'
 
 /** A group row's semantics: WeCom delivers a group message only when it mentions the bot, so no trigger may promise more. */
@@ -36,5 +36,6 @@ export const weComModule: WebPlatformModule = {
   },
   apiBindings: {},
   settingsFragments: weComSettingsFragments,
+  agentCard: { Notice: WeComAgentCardSettings },
   channelList: WECOM_CHANNEL_LIST
 }

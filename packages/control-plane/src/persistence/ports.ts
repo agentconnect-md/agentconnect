@@ -6487,6 +6487,12 @@ export interface BotArchiveCredential {
   token: string
 }
 
+/** A WeCom self-built app's enterprise id and secret, sealed as one value with the bot it serves. */
+export interface BotAppCredential {
+  corpId: string
+  secret: string
+}
+
 export interface BotSecretMaterial {
   botToken: string
   appToken: string | null
@@ -6495,6 +6501,8 @@ export interface BotSecretMaterial {
   encryptKey?: string | null
   /** Read back by `get`; written only through {@link BotSecretStore.setArchive}, so a credential write never touches it. */
   archive?: BotArchiveCredential | null
+  /** Read back by `get`; written only through {@link BotSecretStore.setApp}. */
+  app?: BotAppCredential | null
 }
 
 export interface BotSecretStore {
@@ -6503,6 +6511,8 @@ export interface BotSecretStore {
   delete(orgId: OrgId, botId: BotId): Promise<void>
   /** Replace or clear the archive credential alone; false when the bot has no stored credential. Org-fenced. */
   setArchive(orgId: OrgId, botId: BotId, archive: BotArchiveCredential | null): Promise<boolean>
+  /** Replace or clear the app credential alone; false when the bot has no stored credential. Org-fenced. */
+  setApp(orgId: OrgId, botId: BotId, app: BotAppCredential | null): Promise<boolean>
 }
 
 /** Outcome of a fenced revocation: `applied: false` ⇒ the report was stale and
