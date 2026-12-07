@@ -1,4 +1,4 @@
-// The organization's WeCom app client and the connection's names through it, against a fake WeCom API and archive (wecom-integration.md §6).
+// A WeCom bot's app client and the connection's names through it, against a fake WeCom API and archive (wecom-integration.md §6).
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'

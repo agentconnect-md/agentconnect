@@ -65,7 +65,7 @@ export interface WeComConnectionGroup {
   integrations: { agentId: string; integrationId: string }[]
   /** The conversation archive's server and token, set on the bot and so the same for every integration of it. */
   archive?: IntegrationWeComArchive
-  /** The organization's app credential, which names people the bot only sees by id. */
+  /** The bot's app credential, which names people the bot only sees by id. */
   app?: IntegrationWeComApp
 }
 

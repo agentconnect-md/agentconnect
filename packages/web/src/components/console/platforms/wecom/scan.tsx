@@ -35,7 +35,7 @@ export function useWeComScan(input: {
   agentId: string
   enabled: boolean
   name(): string
-  onCompleted(): void
+  onCompleted(botId: string): void
 }): WeComScan {
   const { agentId, enabled } = input
   const [code, setCode] = useState<WeComScanStartDto | null>(null)
@@ -98,7 +98,7 @@ export function useWeComScan(input: {
           if (cancelled) return
           if (answer.status === 'completed') {
             setCompleted(true)
-            latest.current.onCompleted()
+            latest.current.onCompleted(answer.botId)
           } else setTick((n) => n + 1)
         },
         (failure: unknown) => {

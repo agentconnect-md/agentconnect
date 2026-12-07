@@ -8051,7 +8051,7 @@
         }
       },
       "app": {
-        "title": "WeCom app for names",
+        "title": "WeCom app",
         "corpId": "Enterprise ID",
         "secret": "App secret",
         "secretStored": "Saved · enter a new one to replace it",
@@ -8059,31 +8059,7 @@
         "secretRequired": "Enter the app secret again for this enterprise ID.",
         "saved": "WeCom app saved.",
         "remove": "Remove",
-        "removePrompt": "Remove the enterprise ID and app secret from every WeCom bot in this organization?",
-        "keep": "Keep",
-        "removed": "WeCom app removed.",
-        "status": {
-          "label": "Status",
-          "pending": "Not checked yet",
-          "ok": "Connected",
-          "checkedAt": "Checked {when}",
-          "codes": {
-            "secret_rejected": "Wrong enterprise ID or app secret",
-            "ip_not_allowed": "This daemon’s address is not on the app’s trusted IP list",
-            "unreachable": "Could not reach WeCom"
-          }
-        }
-      },
-      "app": {
-        "title": "WeCom app for names",
-        "corpId": "Enterprise ID",
-        "secret": "App secret",
-        "secretStored": "Saved · enter a new one to replace it",
-        "secretAgain": "Required again for a new enterprise ID",
-        "secretRequired": "Enter the app secret again for this enterprise ID.",
-        "saved": "WeCom app saved.",
-        "remove": "Remove",
-        "removePrompt": "Remove the enterprise ID and app secret from every WeCom bot in this organization?",
+        "removePrompt": "Remove the enterprise ID and app secret from this bot?",
         "keep": "Keep",
         "removed": "WeCom app removed.",
         "status": {
@@ -8123,6 +8099,19 @@
         },
         "unavailable": "Scanning isn’t available right now, so paste the BotID and Secret of a smart bot instead.",
         "installUnknown": "The bot was created in WeCom, but AgentConnect couldn’t tell whether it was connected. Reload this agent’s integrations: if the bot is listed, it’s connected. Otherwise, connect it by pasting its BotID ({botId}) and Secret from the WeCom admin console."
+      },
+      "advanced": {
+        "title": "Advanced",
+        "summary": {
+          "archive": "Archive server set",
+          "app": "App set"
+        },
+        "info": {
+          "archive": "Lets the agent read your organization’s archived WeCom conversations and keep notes on them. Needs a conversation archive server that your organization runs.",
+          "app": "Lets the agent show people’s names, for members and outside contacts, instead of ids. Needs a WeCom self-built app: in WeCom, add it to Customer Contact’s API-callable apps and list this daemon’s address under its trusted IPs, which WeCom allows only once the app has a trusted domain or a message-receiving URL on a domain filed under the enterprise."
+        },
+        "createFailed": "The bot was created, but its advanced settings were not saved: {error} Set them in the bot’s settings.",
+        "archiveDeclined": "The bot was created without the conversation archive. Set it in the bot’s settings."
       }
     },
     "mattermost": {

@@ -8051,7 +8051,7 @@
         }
       },
       "app": {
-        "title": "用于显示姓名的企业微信自建应用",
+        "title": "企业微信自建应用",
         "corpId": "企业ID",
         "secret": "自建应用 Secret",
         "secretStored": "已保存 · 输入新的 Secret 以替换",
@@ -8059,31 +8059,7 @@
         "secretRequired": "请为此企业ID重新输入自建应用 Secret。",
         "saved": "自建应用已保存。",
         "remove": "移除",
-        "removePrompt": "从本组织所有企业微信机器人移除企业ID和自建应用 Secret?",
-        "keep": "保留",
-        "removed": "自建应用已移除。",
-        "status": {
-          "label": "状态",
-          "pending": "尚未检查",
-          "ok": "已连接",
-          "checkedAt": "检查于 {when}",
-          "codes": {
-            "secret_rejected": "企业ID或 Secret 错误",
-            "ip_not_allowed": "此 daemon 的地址不在应用的企业可信IP中",
-            "unreachable": "无法连接企业微信"
-          }
-        }
-      },
-      "app": {
-        "title": "用于显示姓名的企业微信自建应用",
-        "corpId": "企业ID",
-        "secret": "自建应用 Secret",
-        "secretStored": "已保存 · 输入新的 Secret 以替换",
-        "secretAgain": "更换企业ID后需重新输入",
-        "secretRequired": "请为此企业ID重新输入自建应用 Secret。",
-        "saved": "自建应用已保存。",
-        "remove": "移除",
-        "removePrompt": "从本组织所有企业微信机器人移除企业ID和自建应用 Secret?",
+        "removePrompt": "从此机器人移除企业ID和自建应用 Secret？",
         "keep": "保留",
         "removed": "自建应用已移除。",
         "status": {
@@ -8123,6 +8099,19 @@
         },
         "unavailable": "暂时无法扫码创建，请改为粘贴智能机器人的 BotID 和 Secret。",
         "installUnknown": "智能机器人已在企业微信中创建，但 AgentConnect 无法确认它是否已连接。请刷新此 Agent 的集成列表：如果列表中已有该机器人，说明已连接；否则请从企业微信管理后台复制它的 BotID（{botId}）和 Secret，粘贴后连接。"
+      },
+      "advanced": {
+        "title": "高级",
+        "summary": {
+          "archive": "已设置存档服务器",
+          "app": "已设置自建应用"
+        },
+        "info": {
+          "archive": "让 agent 读取组织在企业微信的会话内容存档，并为这些会话写纪要。需要组织自行运行的会话内容存档服务器。",
+          "app": "让 agent 显示成员和外部联系人的姓名，而不是 ID。需要一个企业微信自建应用：在企业微信中把它加入客户联系的“可调用接口的应用”，并把此 daemon 的地址填入应用的企业可信IP；企业微信要求应用先配置可信域名或接收消息的 URL，且域名的备案主体须为本企业或其关联主体，才能设置企业可信IP。"
+        },
+        "createFailed": "机器人已创建，但高级设置未保存：{error} 请在机器人设置中重新设置。",
+        "archiveDeclined": "机器人已创建，未连接会话内容存档。可在机器人设置中设置。"
       }
     },
     "mattermost": {

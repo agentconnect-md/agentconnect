@@ -27,7 +27,6 @@ import { msTeamsRecoveryRoutes } from '../../platforms/msteams/recovery-routes.j
 import type { MsTeamsConnectSeams } from '../../platforms/msteams/connect-routes.js'
 import { weComArchiveRoutes, weComCredentialRoutes, weComScanRoutes } from '../../platforms/wecom/routes.js'
 import { weComAppRoutes } from '../../platforms/wecom/app.js'
-import type { WeComOrgAppStore } from '../../persistence/repositories/wecom-app.repo.js'
 import { createEmailCpProvider } from '../../platforms/email/provider.js'
 import { emailAddressRoutes } from '../../platforms/email/routes.js'
 import { createMattermostCpProvider } from '../../platforms/mattermost/provider.js'
@@ -66,7 +65,7 @@ function stubDeps(): HttpDeps {
         installRoutes: [
           weComCredentialRoutes({} as HttpDeps),
           weComArchiveRoutes({} as HttpDeps),
-          weComAppRoutes({} as HttpDeps, {} as WeComOrgAppStore),
+          weComAppRoutes({} as HttpDeps),
           weComScanRoutes({} as HttpDeps, createWeComScanClient())
         ]
       }),
@@ -393,9 +392,9 @@ describe('openapi plane', () => {
           'POST /api/v1/orgs/:orgId/integrations/wecom/scan/claim',
           'PUT /api/v1/orgs/:orgId/bots/:id/wecom/archive',
           'DELETE /api/v1/orgs/:orgId/bots/:id/wecom/archive',
-          'GET /api/v1/orgs/:orgId/wecom/app',
-          'PUT /api/v1/orgs/:orgId/wecom/app',
-          'DELETE /api/v1/orgs/:orgId/wecom/app',
+          'GET /api/v1/orgs/:orgId/bots/:id/wecom/app',
+          'PUT /api/v1/orgs/:orgId/bots/:id/wecom/app',
+          'DELETE /api/v1/orgs/:orgId/bots/:id/wecom/app',
           'PUT /api/v1/orgs/:orgId/bots/:id/mattermost/credentials',
           'DELETE /api/v1/orgs/:orgId/daemons/:id/keys/:keyId',
           'GET /api/v1/orgs/:orgId/daemons/:id/keys',

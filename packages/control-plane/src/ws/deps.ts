@@ -115,7 +115,7 @@ export interface ArchiveStatusRecorder {
 
 /** Records an app credential's status a daemon reported on one bot it may speak for. */
 export interface AppStatusRecorder {
-  /** False ⇒ the report was not about the organization's current credential. */
+  /** False ⇒ the report was not about the bot's current credential. */
   record(bot: BotRecord, reported: IntegrationAppStatus): Promise<boolean>
 }
 

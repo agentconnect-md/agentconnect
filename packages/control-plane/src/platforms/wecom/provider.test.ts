@@ -225,36 +225,17 @@ describe('WeCom installation', () => {
     })
   })
 
-  it("projects the bot's organization's app credential, and none for an organization without one", async () => {
+  it("projects the bot's own app credential, and none for a bot without one", async () => {
     const app = { corpId: 'corp-example', secret: 'app-secret-placeholder' }
-    const provider = createWeComCpProvider({
-      organizationApp: async (orgId) => (orgId === 'org-with-app' ? app : null)
-    })
-    const project = (orgId: string) =>
-      provider.projectIntegrationConfig(
+    const project = (stored: typeof app | null) =>
+      createWeComCpProvider().projectIntegrationConfig(
         {} as IntegrationRecord,
-        { orgId, externalAppId: 'aibot-example' } as BotRecord,
+        { externalAppId: 'aibot-example' } as BotRecord,
         {} as IntegrationCoreEnvelope,
-        { botToken: 'secret-placeholder', appToken: 'aibot-example', signingSecret: null }
+        { botToken: 'secret-placeholder', appToken: 'aibot-example', signingSecret: null, app: stored }
       )
-    expect(IntegrationWeComConfig.parse(await project('org-with-app')).app).toEqual(app)
-    expect(IntegrationWeComConfig.parse(await project('org-without')).app).toBeUndefined()
-  })
-
-  it("projects the bot's organization's app credential, and none for an organization without one", async () => {
-    const app = { corpId: 'corp-example', secret: 'app-secret-placeholder' }
-    const provider = createWeComCpProvider({
-      organizationApp: async (orgId) => (orgId === 'org-with-app' ? app : null)
-    })
-    const project = (orgId: string) =>
-      provider.projectIntegrationConfig(
-        {} as IntegrationRecord,
-        { orgId, externalAppId: 'aibot-example' } as BotRecord,
-        {} as IntegrationCoreEnvelope,
-        { botToken: 'secret-placeholder', appToken: 'aibot-example', signingSecret: null }
-      )
-    expect(IntegrationWeComConfig.parse(await project('org-with-app')).app).toEqual(app)
-    expect(IntegrationWeComConfig.parse(await project('org-without')).app).toBeUndefined()
+    expect(IntegrationWeComConfig.parse(await project(app)).app).toEqual(app)
+    expect(IntegrationWeComConfig.parse(await project(null)).app).toBeUndefined()
   })
 
   it('exposes the credential block through the actual create schema', () => {

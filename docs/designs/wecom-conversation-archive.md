@@ -41,9 +41,10 @@ answer in it, and nothing runs when a message is archived. Dream is unchanged.
 - **Read ports** in the WeCom module, answered from the server (§4).
 
 AgentConnect never holds the WeCom archive credentials and stores no archived
-message. The only WeCom credential it may hold besides a bot's own is the
-organization's app credential, used solely to name people
-(wecom-integration.md §6).
+message. The only WeCom credential it may hold besides a bot's own is that
+bot's app credential, used solely to name people (wecom-integration.md §6).
+The archive server and the app are set together in the bot's Advanced
+settings.
 
 ## 3. Enabling
 
@@ -72,6 +73,8 @@ conversation, and what a scheduled run read is seen by whoever can see its
 schedule, except a run delivered into a conversation that a provider audience
 binds, which keeps that conversation's audience. Changing the address later is
 not confirmed again: what it opens is the same.
+The bot's create form asks the same before it saves an archive filled there,
+after the bot exists; declined, the bot stays without an archive.
 
 Telling members and outside contacts that their conversations are archived is
 the organization's obligation under WeCom's own rules. The product adds no
@@ -263,8 +266,7 @@ three people it shows, and for a profile read. The daemon reads a profile for
 each person who writes to the bot, is mentioned to it or opens a direct chat
 with it, and the agent's profile tool reads one for an account id it names,
 as it would read any member of a Slack workspace. A label built while a name
-could not be asked is provisional. Where the organization has set its app
-credential, a person the archive has no name for, and every outside contact,
+could not be asked is provisional. Where the bot has an app credential, a person the archive has no name for, and every outside contact,
 is asked of WeCom instead (wecom-integration.md §6); without either the
 account id stands.
 
@@ -362,7 +364,7 @@ Media, and the member id mapping of §4.
    allows is an owner's.
 3. **Built.** The console's settings for the two fields, in the WeCom bot's
    row: an owner saves, changes or removes them, confirms once when both are
-   first set, and enters the token again for a new address; anyone else sees
+   first set (in the create form too), and enters the token again for a new address; anyone else sees
    the address and the status once they are set. The status is the last
    successful pull or the error, any gap, and the egress addresses to list.
 4. **Built.** The group and person requests and the names of §5.1, in the

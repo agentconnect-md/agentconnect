@@ -81,7 +81,8 @@ export async function rewrapAllSecrets(
         signingSecret: await resealNullable(r.signingSecret, scope),
         verificationToken: await resealNullable(r.verificationToken, scope),
         encryptKey: await resealNullable(r.encryptKey, scope),
-        archiveCredential: await resealNullable(r.archiveCredential, scope)
+        archiveCredential: await resealNullable(r.archiveCredential, scope),
+        appCredential: await resealNullable(r.appCredential, scope)
       }
       // CAS on the snapshot bytes: a concurrent store.put() (already sealed) wins.
       const res = await prisma.botSecret.updateMany({
@@ -92,7 +93,8 @@ export async function rewrapAllSecrets(
           signingSecret: r.signingSecret,
           verificationToken: r.verificationToken,
           encryptKey: r.encryptKey,
-          archiveCredential: r.archiveCredential
+          archiveCredential: r.archiveCredential,
+          appCredential: r.appCredential
         },
         data: sealed
       })
@@ -105,7 +107,8 @@ export async function rewrapAllSecrets(
           (r.signingSecret === null ? 0 : 1) +
           (r.verificationToken === null ? 0 : 1) +
           (r.encryptKey === null ? 0 : 1) +
-          (r.archiveCredential === null ? 0 : 1)
+          (r.archiveCredential === null ? 0 : 1) +
+          (r.appCredential === null ? 0 : 1)
       }
     }
     done('bot_secret', rows, values, skipped)
@@ -427,21 +430,6 @@ export async function rewrapAllSecrets(
       else rows += 1
     }
     done('computer_org_settings', rows, rows, skipped)
-  }
-
-  {
-    // An organization's WeCom app secret (wecom-integration.md §6).
-    let rows = 0
-    let skipped = 0
-    for (const r of await prisma.weComOrgApp.findMany()) {
-      const res = await prisma.weComOrgApp.updateMany({
-        where: { orgId: r.orgId, secret: r.secret },
-        data: { secret: await reseal(r.secret, orgScope(OrgId(r.orgId))) }
-      })
-      if (res.count === 0) skipped += 1
-      else rows += 1
-    }
-    done('wecom_org_app', rows, rows, skipped)
   }
 
   {

@@ -249,7 +249,7 @@ interface ConsoleData {
   /** Hard-cut over or explicitly recover an agent, then refresh placement-derived views. */
   moveAgent: (agentId: string, target: AgentPlacementTarget, options?: { force?: boolean }) => Promise<void>
   /** Install a Slack integration (POST /integrations), then re-pull. */
-  createIntegration: (input: CreateIntegrationInput) => Promise<void>
+  createIntegration: (input: CreateIntegrationInput) => Promise<IntegrationDto>
   /** Finalize the config-token auto-install (§Tier B), then re-pull. Socket passes the
    *  pasted app-level token; http omits it (the CP reads the signing secret itself). */
   finalizeSlackInstall: (installId: string, opts?: { appToken?: string; shareable?: boolean }) => Promise<void>
@@ -1290,8 +1290,9 @@ export function ConsoleDataProvider({ children }: { children: ReactNode }) {
   // Install a platform integration (Slack / Telegram / Discord), then re-pull so it shows in the list.
   const createIntegration = useCallback(
     async (input: CreateIntegrationInput) => {
-      await apiCreateIntegration(input)
+      const created = await apiCreateIntegration(input)
       settleInBackground(mutateIntegrations(), mutateBots())
+      return created
     },
     [mutateIntegrations, mutateBots]
   )

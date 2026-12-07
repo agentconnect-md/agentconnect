@@ -2082,6 +2082,7 @@ function AgentDetail() {
                     const card = platformAgentCard(g.platform)
                     const AgentCardBody = card?.Body
                     const CardNotice = card?.Notice
+                    const CardSettings = card?.Settings
                     const HeaderActions = card?.HeaderActions
                     const CardScope = card?.CardProvider ?? PlainCardScope
                     return (
@@ -2138,6 +2139,7 @@ function AgentDetail() {
                             </span>
                           </div>
                           {CardNotice && <CardNotice integration={g} padX={16} />}
+                          {CardSettings && <CardSettings integration={g} padX={16} />}
                           {AgentCardBody ? (
                             <AgentCardBody integration={g} padX={16} />
                           ) : (
@@ -2497,6 +2499,7 @@ function AgentDetail() {
                     const card = platformAgentCard(g.platform)
                     const AgentCardBody = card?.Body
                     const CardNotice = card?.Notice
+                    const CardSettings = card?.Settings
                     const HeaderActions = card?.HeaderActions
                     const CardScope = card?.CardProvider ?? PlainCardScope
                     return (
@@ -2544,6 +2547,7 @@ function AgentDetail() {
                             </button>
                           </div>
                           {CardNotice && <CardNotice integration={g} padX={14} />}
+                          {CardSettings && <CardSettings integration={g} padX={14} />}
                           {AgentCardBody ? (
                             <AgentCardBody integration={g} padX={14} />
                           ) : (
