@@ -95,7 +95,7 @@ describe('trusted runtime read roots', () => {
     ).toThrow(SandboxMountError)
   })
 
-  it('recreates a missing writable mount source and keeps refusing a missing readonly or overlay one', () => {
+  it('recreates a missing writable mount source on request, never a readonly or overlay one, and never while normalizing', () => {
     const root = mkdtempSync(join(tmpdir(), 'ac-daemon-mount-restore-'))
     temporaryRoots.push(root)
     const cache = join(root, 'home', 'agent', '.cache', 'example')
@@ -105,10 +105,12 @@ describe('trusted runtime read roots', () => {
     // A second pass finds it in place and creates nothing.
     expect(restoreWritableMountSources([{ source: cache, target: cache, mode: 'writable' }])).toEqual([])
 
+    // Normalization only validates: startup still refuses a writable source that is missing.
     rmSync(cache, { recursive: true })
-    expect(normalizeSandboxMounts([{ source: cache, target: cache, mode: 'writable' }])).toEqual([
-      { source: realpathSync(cache), target: realpathSync(cache), mode: 'writable' }
-    ])
+    expect(() => normalizeSandboxMounts([{ source: cache, target: cache, mode: 'writable' }])).toThrow(
+      SandboxMountError
+    )
+    expect(existsSync(cache)).toBe(false)
     for (const mode of ['readonly', 'overlay'] as const) {
       expect(restoreWritableMountSources([{ source: base, target: '/cache/base', mode }])).toEqual([])
       expect(() => normalizeSandboxMounts([{ source: base, target: '/cache/base', mode }], {}, 'microsandbox')).toThrow(

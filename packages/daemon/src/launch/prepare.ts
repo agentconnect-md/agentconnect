@@ -13,7 +13,7 @@ import {
   type MicrosandboxSecret
 } from '../microsandbox/secrets.js'
 import { replaceEnvironmentSecrets } from '../microsandbox/secret-values.js'
-import { compactReadRoots, protectedSandboxRoots } from '../runtimes/read-roots.js'
+import { compactReadRoots, protectedSandboxRoots, SandboxMountError } from '../runtimes/read-roots.js'
 import { prepareSharedRuntimeCredentials, sharedCredentialProfile } from '../runtimes/runtime-credentials.js'
 import { applyOpenCodeHostKeys, openCodeHostKeys } from '../runtimes/opencode-host-keys.js'
 import {
@@ -516,7 +516,13 @@ export function prepareRuntimeLaunch(opts: {
   )
   // An operator write root follows the exception rule: it may sit below the hidden host HOME (a pnpm store does), never equal or contain HOME, daemon state, an agent root, or shared temp.
   const operatorWriteRoots = compactReadRoots(
-    (opts.trustedOperatorWriteRoots ?? []).map((path) => validateException(path, 'writable sandbox.mounts source'))
+    (opts.trustedOperatorWriteRoots ?? []).map((path) => {
+      try {
+        return validateException(path, 'writable sandbox.mounts source')
+      } catch (error) {
+        throw new SandboxMountError(error instanceof Error ? error.message : String(error))
+      }
+    })
   )
   const agentRoot = safeRoot(opts.scopeDir, 'agent root')
   const trustedWorkspaceWriteRoots = compactReadRoots(

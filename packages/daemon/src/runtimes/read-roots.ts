@@ -143,7 +143,6 @@ export function normalizeSandboxMounts(
   const normalized = new Map<string, SandboxMount>()
   // The operator's modes per target, before SRT degrades an overlay, so a conflict is caught for every strategy alike.
   const requestedModes = new Map<string, SandboxMount['mode']>()
-  restoreWritableMountSources(mounts, env)
   for (const mount of mounts) {
     const source = existingRoot(mount.source, env, 'sandbox.mounts source')
     const target =

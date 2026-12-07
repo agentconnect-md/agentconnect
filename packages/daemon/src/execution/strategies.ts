@@ -72,9 +72,13 @@ export class StrategyUnavailableError extends Error {
   constructor(
     readonly agentId: string,
     readonly strategy: string,
-    readonly reason: string
+    readonly reason: string,
+    options?: ErrorOptions
   ) {
-    super(`agent "${agentId}" runs its sessions in the ${strategy} strategy, which this daemon cannot run: ${reason}`)
+    super(
+      `agent "${agentId}" runs its sessions in the ${strategy} strategy, which this daemon cannot run: ${reason}`,
+      options
+    )
     this.name = 'StrategyUnavailableError'
   }
 }

@@ -1187,6 +1187,7 @@ import {
   resolveTrustedExecutable,
   normalizeSandboxMounts,
   restoreWritableMountSources,
+  SandboxMountError,
   trustedRuntimeReadRoots
 } from './runtimes/read-roots.js'
 import { nodeExecArgvModuleEntries } from './runtimes/node-exec-argv.js'
@@ -4425,7 +4426,6 @@ export class Daemon {
   private normalizeStrategyMounts(cfg: Config): Config['sandbox']['mounts'] {
     const normalized: Partial<Record<'srt' | 'microsandbox', Config['sandbox']['mounts']>> = {}
     this.mountFailures = {}
-    this.restoreWritableMounts(cfg.sandbox.mounts)
     for (const strategy of ['srt', 'microsandbox'] as const) {
       if (cfg.sandbox[strategy] === false) continue
       try {
@@ -4438,7 +4438,7 @@ export class Daemon {
     return normalized.microsandbox ?? normalized.srt ?? []
   }
 
-  /** Recreate missing writable mount sources (a wiped cache) so one deleted directory cannot fail every sandboxed launch; anything else is left to normalization to refuse. */
+  /** Recreate a writable mount source validated at startup and since removed (a wiped cache); startup itself still refuses one that is missing. */
   private restoreWritableMounts(mounts: Config['sandbox']['mounts']): void {
     try {
       for (const path of restoreWritableMountSources(mounts, process.env)) {
@@ -10904,7 +10904,17 @@ export class Daemon {
   /** Refuse, with the probe's reason, a session this machine cannot run in its agent's strategy. */
   private assertStrategyRunnable(agent: Agent, strategy = this.agentStrategy(agent)): void {
     const refusal = this.strategyRefusal(strategy)
-    if (refusal) throw new StrategyUnavailableError(agent.id, strategy, refusal)
+    if (!refusal) return
+    // A strategy its mounts made unavailable at startup reports the same mount reason a launch-time failure does.
+    const mountFailure = strategy === 'srt' || strategy === 'microsandbox' ? this.mountFailures[strategy] : undefined
+    throw new StrategyUnavailableError(
+      agent.id,
+      strategy,
+      refusal,
+      mountFailure !== undefined && mountFailure === refusal
+        ? { cause: new SandboxMountError(mountFailure) }
+        : undefined
+    )
   }
 
   private registrationFeatures(): string[] {
