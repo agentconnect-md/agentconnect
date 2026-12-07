@@ -161,7 +161,9 @@ Who counts as "people" depends on whether the product can tell who someone is:
   levels also the conversation's owner, even one whose role only lets them view. The owner
   answers the conversation's approvals in the conversation, each at the agent turn that asked
   it, and a task's in that task's own thread, or among the pending requests above the composer
-  while its thread is not open. Anyone else who tries to change a setting there is told, on
+  while its thread is not open. In a conversation with several agents, each agent's requests
+  are read and answered under that agent's rules, and each card names the agent that asks.
+  Anyone else who tries to change a setting there is told, on
   their own screen only, who may. A conversation started through the agent's chat API belongs
   to the API key's owner.
 

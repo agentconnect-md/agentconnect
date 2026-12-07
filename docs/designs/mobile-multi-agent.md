@@ -41,8 +41,7 @@ Conclusions of this design:
    Phase 3 adds the merged read view, so "focus" governs only the workspace and details, as on web.
 3. **Adding and removing agents follows web's restriction**: offered only in a conversation created in this visit that
    has not left its new-chat page; not offered in a conversation reopened from the list (§5.1). Web does not change
-   this. The gap that web's inline approval card reads only the representative session is recorded in §7 and does not
-   block the app.
+   this. Web's session page has since read every member session's approvals (§7).
 
 ## 2. Web's multi-agent model (what the app aligns with)
 
@@ -146,9 +145,8 @@ single-agent conversations. Per-agent run controls are an unfinished M3 item of 
   server restriction. (read: `SessionDetailView.tsx` "Joins and removals … stay playground-only")
   **Decision (2026-12-04):** this is product behavior, not a gap to fill; web does not change, and the app follows the
   same restriction (§5.1 `canEditRoster`).
-- The session page's inline approval card reads only the representative session
-  (`sessionId={session.realSessionId ?? session.id}`); other members' approvals appear only in the global Approvals.
-  (read; not verified on the test environment)
+- The session page's approval card read only the representative session, so other members' approvals appeared
+  only in the global Approvals. Fixed in agentconnect-md/agentconnect#4704 (§7).
 
 ## 3. The app today and the gaps
 
@@ -485,9 +483,11 @@ Notes:
 - **relay / daemon / protocol: nothing** (except per-agent run controls, out of this design's scope).
 - **web: nothing for this plan.** Reopened conversations do not offer add/remove (2026-12-04 decision, which the app
   follows).
-- Web's other gap is outside this plan (about 1 person-day) and is listed on the plan's tracking issue
-  (agentconnect-md/agentconnect#4698) so it is not lost: the session page's approval card reads only the
-  representative session and should read every member session (the app does so itself in phase 1, see §5.7).
+- Web's other gap, outside this plan, is closed by agentconnect-md/agentconnect#4704. The session page now reads
+  every member session's approvals, in the live Playground and in a reopened conversation alike. Each member is read
+  under its agent's rules (its editor through the agent's queue, the owner through the member session), and the strip
+  and the waiting card name the agent. A member's assistant-mode proposals and the Requests popover's history still
+  read only the representative.
 
 ## 8. Phases and effort (rough, person-days)
 

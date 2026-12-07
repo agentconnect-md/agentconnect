@@ -927,6 +927,7 @@
       "stepDone": "已完成",
       "stepFailed": "失败",
       "approvalNeeded": "需要审批：",
+      "approvalNeededBy": "{agent} 需要审批：",
       "approvalAsked": "曾请求：",
       "approvalAllowed": "已允许",
       "approvalDenied": "已拒绝",
