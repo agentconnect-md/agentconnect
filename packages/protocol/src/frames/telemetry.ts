@@ -110,6 +110,8 @@ export const EventSession = z.object({
   title: z.string().optional(),
   status: z.string().optional(),
   lastActivityAt: z.string().datetime().optional(),
+  // When this session's own agent last posted in it, null for not yet; a webchat session reads unread from it (mobile-push.md §2.1). Absent from an older daemon or another platform.
+  lastReplyAt: z.string().datetime().nullable().optional(),
   triggeredBy: z.string().optional(),
   channelName: z.string().optional(),
   triggeredByName: z.string().optional(),

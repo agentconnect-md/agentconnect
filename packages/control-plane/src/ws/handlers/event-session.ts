@@ -391,6 +391,7 @@ async function recordEventSession(
     ...(p.title !== undefined ? { title: p.title } : {}),
     ...(p.status !== undefined ? { status: p.status } : {}),
     ...(p.lastActivityAt !== undefined ? { lastActivityAt: new Date(p.lastActivityAt) } : {}),
+    ...(p.lastReplyAt !== undefined ? { lastReplyAt: p.lastReplyAt === null ? null : new Date(p.lastReplyAt) } : {}),
     ...(p.triggeredBy !== undefined ? { triggeredBy: p.triggeredBy } : {}),
     ...(p.channelName !== undefined ? { channelName: p.channelName } : {}),
     ...(p.triggeredByName !== undefined ? { triggeredByName: p.triggeredByName } : {}),

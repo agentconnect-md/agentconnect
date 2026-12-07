@@ -1702,6 +1702,8 @@ model SessionMeta {
   contentPurgedAt     DateTime?           @db.Timestamptz(6)
   contentPurgedReason String? // SessionPurgeReason ('retention'); null while not purged
   lastActivityAt      DateTime            @db.Timestamptz(3)
+  // When the agent last posted here, from `event/session`: the epoch for not yet, null from an older daemon (mobile-push.md §2.1).
+  lastReplyAt         DateTime?           @db.Timestamptz(3)
   startedAt           DateTime            @default(now()) @db.Timestamptz(3)
   endedAt             DateTime?           @db.Timestamptz(6)
   updatedAt           DateTime            @updatedAt @db.Timestamptz(6)
