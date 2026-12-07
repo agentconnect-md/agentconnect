@@ -129,11 +129,15 @@ included, and no person watches the run. So it has three AgentConnect tools: `fe
 and `publishArtifact`, only for its own notes (§5), and `readConversationHistory`, which reads
 earlier messages of the run's own conversation. The daemon takes that conversation from the
 job it started the run for, looked up by the session's outward id while the run is live, never
-from an argument; the arguments only page (`before`, an ISO time the previous call returned,
-and `limit`, 50 by default and at most 100), and the read never passes the activity the run is
-for. It returns at most 20,000 characters of text a call, shaped and quoted as the prompt's
-messages are, between markers with a fresh nonce, after a header giving the count, the time
-span, the `before` to pass for earlier messages and any span the archive did not keep. A
+from an argument; the arguments only page (`before`, an optional ISO time to start before;
+`cursor`, the opaque continuation the previous call returned, which wins over `before`; and
+`limit`, 50 by default and at most 100), and the read never passes the activity the run is
+for. The cursor names a time and how many messages at that time were already returned, so
+paging continues inside a run of messages that share one time, however long; this relies on
+the archive returning such messages in the same order on every read. A call returns at most
+20,000 characters of text, shaped and quoted as the prompt's messages are, between markers
+with a fresh nonce, after a header giving the count, the time span, the cursor to pass for
+earlier messages and any span the archive did not keep. A
 session that is not a live notes run is refused it. Every other tool is refused both when the
 session's tool list is built and when a call arrives, as is every question the runtime would
 ask a person. It attaches no connector and its turn feeds no memory capture.

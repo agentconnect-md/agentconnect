@@ -428,17 +428,23 @@ describe('a notes run', () => {
   })
 
   describe('its history read', () => {
-    // A conversation's archive by id, newest first, honouring `latest` and `limit` as the archive does.
+    // A conversation's archive by id, newest first, honouring `latest`, `limit` and its own cursor, at most 200 a page.
     function archive(byId: Record<string, PlatformChannelHistoryMessage[]>, gap?: { from: string; to: string }) {
-      const asked: { channel: string; latest?: string; limit?: number }[] = []
+      const asked: { channel: string; latest?: string; limit?: number; cursor?: string }[] = []
       const conn = {
         ...fakeConn(() => []),
         ...(gap ? { archiveGap: () => gap } : {}),
-        getChannelHistory: async (channel: string, o?: { latest?: string; limit?: number }) => {
+        getChannelHistory: async (channel: string, o?: { latest?: string; limit?: number; cursor?: string }) => {
           asked.push({ channel, ...o })
           const all = (byId[channel] ?? []).filter((m) => o?.latest === undefined || Number(m.ts) <= Number(o.latest))
-          const page = all.slice(0, o?.limit ?? 200)
-          return { messages: page, hasMore: page.length < all.length }
+          const start = Number(o?.cursor ?? 0)
+          const page = all.slice(start, start + Math.min(200, o?.limit ?? 200))
+          const next = start + page.length
+          return {
+            messages: page,
+            hasMore: next < all.length,
+            ...(next < all.length ? { nextCursor: String(next) } : {})
+          }
         }
       }
       return { conn, asked }
@@ -449,7 +455,26 @@ describe('a notes run', () => {
     const lines = (out: string) =>
       body(out)
         .split('\n')
+        .filter(Boolean)
         .map((l) => JSON.parse(l) as { time: string; text?: string })
+    const cursorOf = (out: string) => out.split('pass cursor "')[1]?.split('"')[0]
+    // Every message a run reaches by following the cursors from a first call, oldest last.
+    async function readAll(conn: unknown, limit: number, first: { before?: string; cursor?: string } = {}) {
+      const texts: string[] = []
+      let args: { before?: string; cursor?: string; limit: number } = { ...first, limit }
+      for (let calls = 0; calls < 50; calls++) {
+        const out = await readNotesHistory(conn as never, job, args, 'n0nce')
+        texts.push(
+          ...lines(out)
+            .map((m) => m.text!)
+            .reverse()
+        )
+        const cursor = cursorOf(out)
+        if (!cursor) return { texts, calls: calls + 1 }
+        args = { cursor, limit }
+      }
+      throw new Error('never ended')
+    }
 
     it('reads the newest page up to the run’s activity, oldest first, between nonce markers', async () => {
       const { conn, asked } = archive({ [job.conversationId]: own })
@@ -460,34 +485,72 @@ describe('a notes run', () => {
       expect(read[49]!.text).toBe('message 499')
       expect(read[0]!.text).toBe('message 450')
       expect(out).toContain('Messages: 50')
-      expect(out).toContain(`pass before "${read[0]!.time}"`)
+      expect(cursorOf(out)).toBe(`${T0 + 451 * MIN}.1`)
       expect(out).not.toContain('message 500')
     })
 
-    it('pages back with before, and says when the archive holds nothing earlier', async () => {
+    it('pages back with the cursor, and says when the archive holds nothing earlier', async () => {
       const { conn } = archive({ [job.conversationId]: own.slice(-60) })
-      const first = await readNotesHistory(conn as never, job, { limit: 40 }, 'n0nce')
-      const before = lines(first)[0]!.time
-      const second = await readNotesHistory(conn as never, job, { before, limit: 40 }, 'n0nce')
-      expect(lines(second).map((m) => m.text)).toEqual(Array.from({ length: 20 }, (_, i) => `message ${i}`))
-      expect(second).toContain('The archive holds no earlier messages.')
+      const { texts, calls } = await readAll(conn, 40)
+      expect(texts).toEqual(Array.from({ length: 60 }, (_, i) => `message ${59 - i}`))
+      expect(calls).toBe(2)
     })
 
-    it('leaves messages sharing the oldest time whole for the next call', async () => {
+    it('reaches both of two messages at one time with a limit of one', async () => {
       const at = String(T0 + 10 * MIN)
-      const tied = [msg(20), msg(19), msg(18, { ts: at }), msg(17, { ts: at }), msg(16, { ts: at }), msg(5)]
-      const { conn } = archive({ [job.conversationId]: tied })
-      const first = await readNotesHistory(conn as never, job, { limit: 3 }, 'n0nce')
-      expect(lines(first).map((m) => m.text)).toEqual(['message 19', 'message 20'])
-      const before = first.split('pass before ')[1]!.split(' ')[0]!
-      const second = await readNotesHistory(conn as never, job, { before: JSON.parse(before), limit: 3 }, 'n0nce')
-      expect(lines(second).map((m) => m.text)).toEqual(['message 18', 'message 17', 'message 16'])
+      const { conn } = archive({ [job.conversationId]: [msg(18, { ts: at }), msg(17, { ts: at }), msg(5)] })
+      const { texts } = await readAll(conn, 1)
+      expect(texts).toEqual(['message 18', 'message 17', 'message 5'])
     })
 
-    it('never reads past the run’s activity, even with a later before', async () => {
+    it('reaches every message of a tied group larger than one archive page, once each', async () => {
+      const at = String(T0 + 10 * MIN)
+      const tied = Array.from({ length: 250 }, (_, i) => msg(300 - i, { ts: at, text: `tied ${i}` }))
+      const { conn, asked } = archive({ [job.conversationId]: [msg(20), ...tied, msg(5)] })
+      const { texts } = await readAll(conn, 100)
+      expect(texts).toHaveLength(252)
+      expect([...texts].sort()).toEqual(['message 20', ...tied.map((m) => m.text), 'message 5'].sort())
+      expect(asked.some((a) => a.cursor !== undefined)).toBe(true)
+    })
+
+    it('resumes a tied group the text budget split', async () => {
+      const at = String(T0 + 10 * MIN)
+      const big = (n: number) => msg(n, { ts: at, text: `${n}`.padEnd(9_000, 'x') })
+      const { conn } = archive({ [job.conversationId]: [big(3), big(2), big(1)] })
+      const first = await readNotesHistory(conn as never, job, {}, 'n0nce')
+      expect(lines(first)).toHaveLength(2)
+      expect(cursorOf(first)).toBe(`${at}.2`)
+      const { texts } = await readAll(conn, 50)
+      expect(texts.map((t) => t[0]).sort()).toEqual(['1', '2', '3'])
+    })
+
+    it('takes the cursor over before', async () => {
+      const { conn } = archive({ [job.conversationId]: own })
+      const out = await readNotesHistory(
+        conn as never,
+        job,
+        { before: new Date(T0 + 100 * MIN).toISOString(), cursor: `${T0 + 301 * MIN}.1`, limit: 2 },
+        'n0nce'
+      )
+      expect(lines(out).map((m) => m.text)).toEqual(['message 298', 'message 299'])
+    })
+
+    it('refuses a cursor it did not make', async () => {
+      const { conn } = archive({ [job.conversationId]: own })
+      const deps = { notesRun: async () => ({ job, conn }) } as unknown as OpsDeps
+      const ctx = { agentId: AGENT, platform: 'wecom', channel: 'notes:x', thread: 'notes:run-1', tools: [] }
+      for (const cursor of ['abc', '123', '1.2.3', `${T0}.-1`, `${'9'.repeat(17)}.0`])
+        await expect(
+          executeTool(ctx as unknown as SessionContext, 'readConversationHistory', { cursor }, deps)
+        ).rejects.toThrow(/cursor/)
+    })
+
+    it('never reads past the run’s activity, even with a later before or cursor', async () => {
       const { conn, asked } = archive({ [job.conversationId]: own })
       await readNotesHistory(conn as never, job, { before: new Date(job.activityAt + 99 * MIN).toISOString() }, 'n0nce')
-      expect(Number(asked[0]!.latest)).toBe(job.activityAt)
+      const out = await readNotesHistory(conn as never, job, { cursor: `${job.activityAt + 99 * MIN}.0` }, 'n0nce')
+      expect(asked.map((a) => Number(a.latest))).toEqual([job.activityAt, job.activityAt])
+      expect(out).not.toContain('message 500')
     })
 
     it('reads only the run’s own conversation, whatever the arguments name', async () => {
