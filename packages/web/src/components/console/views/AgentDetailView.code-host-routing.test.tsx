@@ -180,6 +180,9 @@ async function render(): Promise<HTMLDivElement> {
   return host
 }
 
+const confirmStop = () =>
+  [...document.querySelectorAll('[role="dialog"] button')].find((node) => node.textContent?.trim() === 'Stop using')
+
 async function click(node: Element | null | undefined) {
   if (!node) throw new Error('nothing to click')
   await act(async () => {
@@ -253,6 +256,8 @@ describe('AgentDetailView, github decision routing', () => {
     await click(scope.querySelector('[aria-label="More for acme/api PRs"]'))
     expect(menuItem('Stop using')).toBeUndefined()
     await click(scope.querySelector('button[aria-label^="Stop using By decision"]'))
+    expect(mocks.deleteCodeHostRouting).not.toHaveBeenCalled()
+    await click(confirmStop())
     expect(mocks.deleteCodeHostRouting).toHaveBeenCalledWith(
       expect.objectContaining({ provider: 'github', repoId: '1', family: 'pull_request' }),
       'org-1'
@@ -331,6 +336,7 @@ describe.each([
     await click(scope.querySelector(`[aria-label="More for ${repo} ${change}"]`))
     expect(menuItem('Stop using')).toBeUndefined()
     await click(scope.querySelector('button[aria-label^="Stop using By decision"]'))
+    await click(confirmStop())
     expect(mocks.deleteCodeHostRouting).toHaveBeenCalledWith(
       expect.objectContaining({ provider, repoId: REPO[provider].repoId, family: 'merge_request' }),
       'org-1'
