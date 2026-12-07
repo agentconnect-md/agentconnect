@@ -4,6 +4,7 @@
 import { useState } from 'react'
 import { useParams } from 'next/navigation'
 import { useTranslations } from 'next-intl'
+import { HeaderPeople } from '@/components/console/HeaderPeople'
 import { NotesSource, useNotesSource } from '@/components/console/notes/NotesSource'
 import { SessionDock, type DockTab } from '@/components/console/dock/SessionDock'
 import ArtifactView from '@/components/console/views/ArtifactView'
@@ -12,6 +13,7 @@ import { AgentIconView, PlatformMark } from '@/components/marks'
 import { type ArtifactDto, artifactsContentDomain } from '@/lib/artifact'
 import { agentLabel } from '@/lib/data'
 import { useConsoleData } from '@/lib/data-context'
+import { useOrgs } from '@/lib/org-context'
 import { useIsMobile } from '@/lib/use-is-mobile'
 
 // The session detail page's header chip and bar.
@@ -88,6 +90,7 @@ function NotePage({
 function NoteHeader({ artifact, actions }: { artifact: ArtifactDto; actions: ArtifactViewerParts['actions'] }) {
   const t = useTranslations('Notes')
   const { integrations, agents } = useConsoleData()
+  const { orgPath } = useOrgs()
   const source = artifact.notesSource
   const platform = source ? integrations.find((i) => i.id === source.integrationId)?.platform : undefined
   const agent = source ? agents.find((a) => a.id === source.agentId) : undefined
@@ -118,15 +121,19 @@ function NoteHeader({ artifact, actions }: { artifact: ArtifactDto; actions: Art
       </div>
       <span className="flex-1" />
       {agent ? (
-        <span
-          data-notes-agent={agent.id}
-          role="img"
-          className="flex h-[26px] w-[26px] flex-none items-center justify-center"
-          title={agentName}
-          aria-label={agentName}
-        >
-          <AgentIconView icon={agent.icon} runtime={agent.runtime} size={22} />
-        </span>
+        <HeaderPeople
+          agents={[
+            {
+              agentId: agent.id,
+              label: agentName ?? agent.id,
+              href: orgPath(`/agents/${agent.id}`),
+              avatar: <AgentIconView icon={agent.icon} runtime={agent.runtime} size={18} />
+            }
+          ]}
+          focusAgentId={agent.id}
+          onFocusChange={() => undefined}
+          people={[]}
+        />
       ) : null}
       <div className="flex flex-none items-center gap-2">{actions}</div>
     </div>

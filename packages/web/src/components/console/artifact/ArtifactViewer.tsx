@@ -43,31 +43,52 @@ export function useAudienceLabel(): (audience: ArtifactDto['audience']) => strin
   }
 }
 
+// A framing page's header actions, drawn like the session header's icon buttons.
+const HEADER_ICON_BTN =
+  'flex h-[26px] w-[26px] flex-none cursor-pointer items-center justify-center rounded-[6px] border-0 bg-transparent text-(--text-tertiary) transition-colors hover:bg-(--surface-hover) hover:text-(--text-primary) disabled:cursor-default disabled:opacity-50'
+
 function RevisionMenu({
   revisions,
   shown,
-  onSelect
+  onSelect,
+  quiet = false
 }: {
   revisions: ArtifactRevisionSummary[]
   shown: number
   onSelect: (revision: number) => void
+  /** Borderless, for a framing page's header. */
+  quiet?: boolean
 }) {
   const t = useTranslations('Artifacts.viewer')
   const format = useFormatter()
   const [open, setOpen] = useState(false)
   return (
     <div className="relative flex-none">
-      <Button
-        variant="secondary"
-        size="sm"
-        ariaHasPopup="menu"
-        ariaExpanded={open}
-        ariaLabel={t('revisions')}
-        onClick={() => setOpen((v) => !v)}
-      >
-        {t('revisionShort', { number: shown })}
-        <Icon name="chevron-down" size={14} />
-      </Button>
+      {quiet ? (
+        <button
+          type="button"
+          aria-haspopup="menu"
+          aria-expanded={open}
+          aria-label={t('revisions')}
+          className="flex h-[26px] flex-none cursor-pointer items-center gap-[2px] rounded-[6px] border-0 bg-transparent px-[6px] font-sans text-[12.5px] font-medium leading-normal text-(--text-secondary) transition-colors hover:bg-(--surface-hover) hover:text-(--text-primary)"
+          onClick={() => setOpen((v) => !v)}
+        >
+          {t('revisionShort', { number: shown })}
+          <Icon name="chevron-down" size={14} />
+        </button>
+      ) : (
+        <Button
+          variant="secondary"
+          size="sm"
+          ariaHasPopup="menu"
+          ariaExpanded={open}
+          ariaLabel={t('revisions')}
+          onClick={() => setOpen((v) => !v)}
+        >
+          {t('revisionShort', { number: shown })}
+          <Icon name="chevron-down" size={14} />
+        </Button>
+      )}
       {open && (
         <>
           <div onClick={() => setOpen(false)} className="fixed inset-0 z-45" />
@@ -108,7 +129,7 @@ export type ArtifactViewerVariant = 'page' | 'dock' | 'pane'
 
 /** The viewer's pieces for a page that draws its own header around them (the notes page). */
 export interface ArtifactViewerParts {
-  /** The Edit button, the revision menu, Share and Download. */
+  /** The Edit button, the revision menu, Share and Download, drawn as header icon buttons. */
   actions: ReactNode
   /** A failed download, a missing revision, or a newer one. */
   notices: ReactNode
@@ -304,9 +325,27 @@ export function ArtifactViewer({
       actions: (
         <>
           {edit}
-          <RevisionMenu revisions={artifact.revisions} shown={revision} onSelect={onRevision} />
-          {shareButton}
-          {downloadButton}
+          <RevisionMenu revisions={artifact.revisions} shown={revision} onSelect={onRevision} quiet />
+          <button
+            type="button"
+            className={HEADER_ICON_BTN}
+            aria-haspopup="dialog"
+            aria-label={t('share')}
+            title={t('share')}
+            onClick={() => setSharing(true)}
+          >
+            <Icon name="share" size={15} />
+          </button>
+          <button
+            type="button"
+            className={HEADER_ICON_BTN}
+            disabled={download.busy || !files}
+            aria-label={download.zipping ? t('zipping') : t('download')}
+            title={download.zipping ? t('zipping') : t('download')}
+            onClick={() => void download.run()}
+          >
+            {download.busy ? <Spinner size={12} /> : <Icon name="download" size={15} />}
+          </button>
         </>
       ),
       notices: notices.length ? (
