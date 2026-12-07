@@ -343,9 +343,10 @@ Replace the phone's `Segmented` with a header avatar stack like web's `HeaderPeo
 - Decisions go through `POST /sessions/:sid/permission-requests/:id/decision` (already in use), `sid` being the
   request's own `sessionId`, not the focused session.
 - The right to decide is per agent (an editor of that agent, or the conversation owner where that agent allows chat
-  approvals), so in one conversation a person may be able to answer A's card and not B's. A card the person may not
-  decide shows read-only with who can, from the request's own permission fields, instead of failing with 403 after
-  the tap.
+  approvals), and the server never returns a request the caller cannot answer: the list and the decision share one
+  admission (`session-permission-requests.ts`). So each member's list is read on its own, and a 403, 409
+  (`DAEMON_FEATURE_MISSING`) or 503 for one member is not an error for the conversation. A lane whose status reads
+  "Waiting for approval" with no card to show says who can answer (the 403's message) instead of scrolling to nothing.
 - Push: pushes are keyed per member session (`mobile-push.md`: `taskParentSessionId ?? id`, the payload target is that
   session id), so one message to three agents is three "replied" notifications. This plan accepts that and changes no
   server; the app opens a member session's push as the whole conversation page, finding the conversation through the
@@ -484,9 +485,9 @@ Notes:
 - **relay / daemon / protocol: nothing** (except per-agent run controls, out of this design's scope).
 - **web: nothing for this plan.** Reopened conversations do not offer add/remove (2026-12-04 decision, which the app
   follows).
-- Web's other gap is outside this plan (about 1 person-day) and is listed on the plan's tracking issue so it is not
-  lost: the session page's approval card reads only the representative session and should read every member session
-  (the app does so itself in phase 1, see §5.7).
+- Web's other gap is outside this plan (about 1 person-day) and is listed on the plan's tracking issue
+  (agentconnect-md/agentconnect#4698) so it is not lost: the session page's approval card reads only the
+  representative session and should read every member session (the app does so itself in phase 1, see §5.7).
 
 ## 8. Phases and effort (rough, person-days)
 
