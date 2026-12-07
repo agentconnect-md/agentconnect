@@ -678,7 +678,7 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
         )
       let result
       try {
-        // A notes run that names no artifact replaces its source's notes when they exist, so one week keeps one document.
+        // A notes run that names no artifact replaces its source's notes when they exist, so a conversation keeps one document.
         const notes = session.notesSource
           ? await artifacts.findNotes(orgId, { agentId: agent.id, ...session.notesSource })
           : null

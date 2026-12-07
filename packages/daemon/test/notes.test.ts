@@ -5,9 +5,9 @@ import type { PlatformChannelHistoryMessage, PlatformChannelRef } from '../src/p
 import { NOTES_RECORD_SCHEMA } from '../src/store/notes-records.js'
 import type { LocalStore } from '../src/store/local-store.js'
 import { canonicalColumns } from '../src/store/postgres-dialect.js'
-import { NotesWatch, notesDue, notesServed, notesWeek, type NotesJob, type NotesRunResult } from '../src/notes/watch.js'
+import { NotesWatch, notesDue, notesServed, type NotesJob, type NotesRunResult } from '../src/notes/watch.js'
 import { NOTES_MAX_MESSAGES, notesPlaceholderName, notesPrompt, readForNotes } from '../src/notes/prompt.js'
-import { notesRunMessage } from '../src/notes/run.js'
+import { NotesRuns, notesRunMessage } from '../src/notes/run.js'
 import { isNotesCoordinate, notesPermissionMode, notesToolRefusal, notesTools } from '../src/notes/scope.js'
 import { executeTool, type OpsDeps, type SessionContext } from '../src/mcp/ops.js'
 import { openTestStore } from './store-support.js'
@@ -94,19 +94,12 @@ async function world(
 }
 
 describe('the Notes watch', () => {
-  it('reads the week as the UTC Monday of the activity', () => {
-    expect(notesWeek(Date.parse('2026-12-06T23:59:00Z'))).toBe('2026-11-30')
-    expect(notesWeek(Date.parse('2026-11-30T00:00:00Z'))).toBe('2026-11-30')
-    expect(notesWeek(Date.parse('2026-12-07T00:00:01Z'))).toBe('2026-12-07')
-  })
-
   it('is due once quiet for the interval and newer than its notes, until three failures', () => {
     const row = {
       agentId: AGENT,
       integrationId: INT,
       conversationId: 'c',
       direct: false,
-      week: null,
       artifactId: null,
       coveredAt: 0,
       activityAt: T0,
@@ -141,7 +134,7 @@ describe('the Notes watch', () => {
     w.at(T0 + 40 * MIN)
     await w.sweep()
     expect(w.jobs.map((j) => j.conversationId)).toEqual(['archive:chat-example-group'])
-    expect(w.jobs[0]).toMatchObject({ since: T0, activityAt: T0 + MIN, week: '2026-11-30' })
+    expect(w.jobs[0]).toMatchObject({ since: T0, activityAt: T0 + MIN })
     expect((await store!.notesRecords.watch(AGENT, INT, T0 + 99 * MIN)).startedAt).toBe(T0)
   })
 
@@ -205,6 +198,32 @@ describe('the Notes watch', () => {
     expect(w.jobs).toHaveLength(3)
     const [row] = await store!.notesRecords.uncovered(AGENT)
     expect(row?.attempts).toBe(3)
+  })
+
+  it('starts a new document after the notes were deleted, and covers the activity only once it publishes', async () => {
+    const FIRST = '11111111-1111-4111-8111-111111111111'
+    const SECOND = '22222222-2222-4222-8222-222222222222'
+    let activity = T0 + MIN
+    const w = await world(
+      () => [ref('archive:c', activity)],
+      (job) => (job.artifactId === FIRST ? 'gone' : { artifactId: w.jobs.length > 1 ? SECOND : FIRST })
+    )
+    await w.sweep()
+    w.at(T0 + 40 * MIN)
+    await w.sweep()
+    activity = T0 + 41 * MIN
+    w.at(T0 + 80 * MIN)
+    await w.sweep()
+    expect(w.jobs.map((j) => j.artifactId)).toEqual([undefined, FIRST])
+    expect(await store!.notesRecords.uncovered(AGENT)).toMatchObject([{ artifactId: null, attempts: 1 }])
+    w.at(T0 + 85 * MIN)
+    await w.sweep()
+    expect(w.jobs.map((j) => j.artifactId)).toEqual([undefined, FIRST, undefined])
+    expect(await store!.notesRecords.uncovered(AGENT)).toEqual([])
+    activity = T0 + 86 * MIN
+    w.at(T0 + 120 * MIN)
+    await w.sweep()
+    expect(w.jobs.at(-1)?.artifactId).toBe(SECOND)
   })
 
   it('does not retry a run whose notes were refused as not one Markdown file', async () => {
@@ -271,17 +290,19 @@ describe('the Notes watch', () => {
     expect((await store.notesRecords.watch(AGENT, OTHER, T0 + 30 * MIN)).startedAt).toBe(T0)
   })
 
-  it('keeps the week and its notes on the record, and no message', async () => {
+  it('keeps one set of notes for the conversation across runs, and no message', async () => {
     store = await openTestStore()
     const key = { agentId: AGENT, integrationId: INT, conversationId: 'archive:c' }
     await store.notesRecords.saw(key, false, T0 + MIN, T0)
-    await store.notesRecords.covered(key, T0 + MIN, '2026-11-30', '11111111-1111-4111-8111-111111111111')
+    await store.notesRecords.covered(key, T0 + MIN, '11111111-1111-4111-8111-111111111111')
+    // A later run that publishes nothing new keeps the same notes.
     await store.notesRecords.saw(key, false, T0 + 2 * MIN, T0)
+    await store.notesRecords.covered(key, T0 + 2 * MIN)
+    await store.notesRecords.saw(key, false, T0 + 3 * MIN, T0)
     const [row] = await store.notesRecords.uncovered(AGENT)
     expect(row).toMatchObject({
-      week: '2026-11-30',
       artifactId: '11111111-1111-4111-8111-111111111111',
-      coveredAt: T0 + MIN
+      coveredAt: T0 + 2 * MIN
     })
     expect(await store.notesRecords.deleteForAgent(AGENT)).toBe(1)
   })
@@ -301,7 +322,6 @@ describe('a notes run', () => {
     direct: false,
     since: T0,
     activityAt: T0 + 500 * MIN,
-    week: '2026-11-30',
     ref: { id: 'archive:chat-example-group', direct: false }
   }
   const msg = (i: number, over: Partial<PlatformChannelHistoryMessage> = {}): PlatformChannelHistoryMessage => ({
@@ -330,6 +350,25 @@ describe('a notes run', () => {
     expect(prompt).toContain('示例群')
     expect(prompt).toContain('single Markdown file')
     expect(prompt).toContain('Include no images and no links')
+  })
+
+  it('ends as gone only when the notes it was given are not found, not for any other id it asks about', async () => {
+    const given = { ...job, artifactId: 'art-given' }
+    const ending = async (asked: string | undefined) => {
+      const runs = new NotesRuns({
+        platformOf: () => 'wecom',
+        dispatch: async (_agentId, _msg, onSessionReady) => {
+          onSessionReady('session-1')
+          runs.noteGone('session-1', asked)
+          return 'session-1'
+        },
+        newId: () => 'run-1'
+      })
+      return await runs.run(given, fakeConn(() => []) as never)
+    }
+    expect(await ending('art-given')).toBe('gone')
+    expect(await ending('art-other')).toEqual({})
+    expect(await ending(undefined)).toEqual({})
   })
 
   it('gives a sender the archive has no name for by kind and the end of the id, and a member by their account id', () => {
@@ -361,8 +400,7 @@ describe('a notes run', () => {
     expect(m.notesSource).toEqual({
       integrationId: INT,
       conversationId: job.conversationId,
-      kind: 'group',
-      week: '2026-11-30'
+      kind: 'group'
     })
   })
 

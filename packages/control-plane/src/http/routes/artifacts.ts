@@ -395,7 +395,7 @@ export function artifactRoutes(deps: HttpDeps) {
           tags: [Tag.Artifacts],
           summary: 'List the organization’s notes',
           description:
-            'The notes the caller can view, most recently written first: one row per source conversation and week, with its agent, the integration of the bot whose archive holds the conversation, the conversation id, whether it is a group or a direct conversation, the Monday of the week, the latest revision and when it was written. Notes are artifacts and are read and shared as one; they never appear in `listArtifacts`. Filters: `kind` and `week`. Pass a page’s `nextCursor` back as `cursor` for older notes.',
+            'The notes the caller can view, most recently written first: one row per source conversation and agent, with the agent, the integration of the bot whose archive holds the conversation, the conversation id, whether it is a group or a direct conversation, the latest revision and when it was written. Notes are artifacts and are read and shared as one; they never appear in `listArtifacts`. Filter: `kind`. Pass a page’s `nextCursor` back as `cursor` for older notes.',
           operationId: 'listNotes',
           querystring: NotesListQuery,
           response: { 200: NotesPageDto, 400: ErrorDto, 409: ErrorDto }
@@ -405,12 +405,12 @@ export function artifactRoutes(deps: HttpDeps) {
         if (!deps.artifacts) return reply.code(409).send(notEnabled)
         const cursor = req.query.cursor ? decodeArtifactCursor(req.query.cursor) : undefined
         if (cursor === null) return reply.code(400).send(invalidCursor)
-        const { limit, kind, week } = req.query
+        const { limit, kind } = req.query
         const viewer = await orgViewerOf(req)
         const rows = await deps.repos.artifact.listVisible(
           viewer,
           { limit: limit + 1, ...(cursor ? { cursor } : {}) },
-          { notes: { ...(kind ? { kind } : {}), ...(week ? { week } : {}) } }
+          { notes: kind ? { kind } : {} }
         )
         const page = rows.slice(0, limit)
         const latest = new Map(
@@ -419,10 +419,10 @@ export function artifactRoutes(deps: HttpDeps) {
         const notes = page.flatMap((artifact) => {
           const source = artifact.notesSource
           if (!source) return []
-          const { integrationId, conversationId, kind, week, agentId } = source
+          const { integrationId, conversationId, kind, agentId } = source
           const writtenAt = (latest.get(artifact.id)?.createdAt ?? artifact.updatedAt).toISOString()
           const entry = { artifactId: artifact.id, title: artifact.title, agentId, integrationId, conversationId }
-          return [{ ...entry, kind, week, latestRevision: artifact.latestRevision, writtenAt }]
+          return [{ ...entry, kind, latestRevision: artifact.latestRevision, writtenAt }]
         })
         const last = page.at(-1)
         return { notes, nextCursor: rows.length > limit && last ? encodeArtifactCursor(last) : null }

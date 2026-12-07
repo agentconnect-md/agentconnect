@@ -14,7 +14,6 @@ export const NOTES_RECORD_SCHEMA = `
         integrationId TEXT NOT NULL,
         conversationId TEXT NOT NULL,
         direct INTEGER NOT NULL DEFAULT 0,
-        week TEXT,
         artifactId TEXT,
         coveredAt INTEGER NOT NULL,
         activityAt INTEGER NOT NULL,
@@ -35,8 +34,7 @@ export interface NotesConversationRow {
   integrationId: string
   conversationId: string
   direct: boolean
-  week: string | null
-  /** The week's notes, once a run of that week published them. */
+  /** The conversation's notes, once a run published them. */
   artifactId: string | null
   coveredAt: number
   activityAt: number
@@ -101,7 +99,7 @@ export class NotesRecords {
   /** The agent's conversations with activity its notes do not cover, oldest activity first. */
   async uncovered(agentId: string): Promise<NotesConversationRow[]> {
     const { rows } = await this.db.query(
-      `SELECT agentId, integrationId, conversationId, direct, week, artifactId, coveredAt, activityAt, attempts
+      `SELECT agentId, integrationId, conversationId, direct, artifactId, coveredAt, activityAt, attempts
        FROM notes_conversation WHERE agentId = ? AND activityAt > coveredAt ORDER BY activityAt, conversationId`,
       [agentId]
     )
@@ -110,7 +108,6 @@ export class NotesRecords {
       integrationId: String(row.integrationId),
       conversationId: String(row.conversationId),
       direct: num(row.direct) === 1,
-      week: row.week === null || row.week === undefined ? null : String(row.week),
       artifactId: row.artifactId === null || row.artifactId === undefined ? null : String(row.artifactId),
       coveredAt: num(row.coveredAt),
       activityAt: num(row.activityAt),
@@ -118,18 +115,25 @@ export class NotesRecords {
     }))
   }
 
-  /** A run ended without error: its notes now cover the activity it was given, in that week, kept as the artifact it published if any. */
+  /** A run ended without error: its notes now cover the activity it was given, kept as the artifact it published if any. */
   async covered(
     key: { agentId: string; integrationId: string; conversationId: string },
     activityAt: number,
-    week: string,
     artifactId?: string
   ): Promise<void> {
     await this.db.query(
       `UPDATE notes_conversation SET coveredAt = ?, attempts = 0,
-         artifactId = COALESCE(?, CASE WHEN week = ? THEN artifactId ELSE NULL END), week = ?
+         artifactId = COALESCE(?, artifactId)
        WHERE agentId = ? AND integrationId = ? AND conversationId = ? AND coveredAt < ?`,
-      [activityAt, artifactId ?? null, week, week, key.agentId, key.integrationId, key.conversationId, activityAt]
+      [activityAt, artifactId ?? null, key.agentId, key.integrationId, key.conversationId, activityAt]
+    )
+  }
+
+  /** The conversation's notes were deleted: no run is given their id again. */
+  async forget(key: { agentId: string; integrationId: string; conversationId: string }): Promise<void> {
+    await this.db.query(
+      'UPDATE notes_conversation SET artifactId = NULL WHERE agentId = ? AND integrationId = ? AND conversationId = ?',
+      [key.agentId, key.integrationId, key.conversationId]
     )
   }
 

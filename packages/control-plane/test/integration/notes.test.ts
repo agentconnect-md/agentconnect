@@ -27,12 +27,10 @@ afterEach(async () => {
 })
 
 const INTEGRATION = 'b1b1b1b1-1111-4111-8111-111111111111'
-const WEEK = '2026-11-30'
-const source = (conversationId = 'chat-example-group', kind: 'group' | 'direct' = 'group', week = WEEK) => ({
+const source = (conversationId = 'chat-example-group', kind: 'group' | 'direct' = 'group') => ({
   integrationId: INTEGRATION,
   conversationId,
-  kind,
-  week
+  kind
 })
 
 /** A notes-run session of `agentId`, as ingest records one: organization owners only, with its source. */
@@ -103,11 +101,8 @@ describe('the notes publisher (notes.md §5)', () => {
         network: 'cluster',
         initiator: { kind: 'console', userId: DEFAULT_OWNER_ID }
       })
-    // Another conversation's or week's run, and an org artifact, read as absent to a notes run.
+    // Another conversation's run, and an org artifact, read as absent to a notes run.
     expect((await refusal(begin(await notesRun(agentId, source('other')), notes.artifactId))).reason).toBe('not-found')
-    expect(
-      (await refusal(begin(await notesRun(agentId, source(undefined, 'group', '2026-12-07')), notes.artifactId))).reason
-    ).toBe('not-found')
     expect((await refusal(begin(await notesRun(agentId), ordinary.artifactId))).reason).toBe('not-found')
     // Notes are one Markdown file: a page, or a second file, is refused before anything uploads.
     const formatOf = async (manifest: ReturnType<typeof manifestOf>) =>
@@ -138,12 +133,12 @@ describe('the notes publisher (notes.md §5)', () => {
 })
 
 describe('the notes list (notes.md §7.2)', () => {
-  it('lists notes with their source for organization owners, filtered by kind and week, and keeps them off the artifacts list', async () => {
+  it('lists notes with their source for organization owners, filtered by kind, and keeps them off the artifacts list', async () => {
     const h = harness()
     const { agent, agentId, sessionId } = await agentAndSession()
     const ordinary = await publish(h, agent, sessionId)
     const group = await publish(h, agent, await notesRun(agentId), { manifest: notesDoc() })
-    const direct = await publish(h, agent, await notesRun(agentId, source('user-alice', 'direct', '2026-12-07')), {
+    const direct = await publish(h, agent, await notesRun(agentId, source('user-alice', 'direct')), {
       manifest: notesDoc('# Direct')
     })
     // Notes whose first revision is still uploading do not open, so they are not listed.
@@ -166,17 +161,14 @@ describe('the notes list (notes.md §7.2)', () => {
       integrationId: INTEGRATION,
       conversationId: 'chat-example-group',
       kind: 'group',
-      week: WEEK,
       latestRevision: 1
     })
     expect(((await list('?kind=direct')) as typeof all).notes.map((n) => n.artifactId)).toEqual([direct.artifactId])
-    expect(((await list(`?week=${WEEK}`)) as typeof all).notes.map((n) => n.artifactId)).toEqual([group.artifactId])
     const paged = (await list('?limit=1')) as typeof all
     expect(paged.notes.map((n) => n.artifactId)).toEqual([direct.artifactId])
     expect(((await list(`?limit=1&cursor=${paged.nextCursor}`)) as typeof all).notes.map((n) => n.artifactId)).toEqual([
       group.artifactId
     ])
-    expect((await owner.inject({ method: 'GET', url: `${ORG}/notes?week=2026-12-01` })).statusCode).toBe(400)
 
     const artifacts = (await owner.inject({ method: 'GET', url: `${ORG}/artifacts` })).json() as {
       artifacts: Array<{ id: string }>

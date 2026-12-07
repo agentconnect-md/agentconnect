@@ -90,7 +90,6 @@ import {
   AgentApiProtocol,
   McpCatalogTool,
   ArtifactTitle,
-  NotesSource,
   NotesSourceMessage,
   NotesSourceMessagesReq,
   NOTES_SOURCE_PAGE_DEFAULT,
@@ -5709,9 +5708,7 @@ export const NotesListQuery = z.object({
   limit: z.coerce.number().int().min(1).max(ARTIFACT_PAGE_MAX).default(25),
   cursor: z.string().min(1).max(200).optional(),
   /** Only notes of group conversations, or of direct ones. */
-  kind: z.enum(['group', 'direct']).optional(),
-  /** Only the notes of the week starting on this Monday. */
-  week: NotesSource.shape.week.optional()
+  kind: z.enum(['group', 'direct']).optional()
 })
 export const NotesEntryDto = z.object({
   artifactId: z.string().uuid(),
@@ -5721,8 +5718,6 @@ export const NotesEntryDto = z.object({
   integrationId: z.string().uuid(),
   conversationId: z.string(),
   kind: z.enum(['group', 'direct']),
-  /** The Monday of the week the notes cover. */
-  week: z.string(),
   latestRevision: z.number().int(),
   /** When the latest revision was written. */
   writtenAt: z.string()

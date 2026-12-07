@@ -9158,18 +9158,13 @@
         "label": "会话",
         "all": "全部",
         "group": "群聊",
-        "direct": "单聊"
-      },
-      "week": {
-        "label": "周",
-        "all": "全部周"
+        "direct": "私信"
       },
       "columns": {
         "title": "会话",
         "kind": "类型",
-        "week": "周",
         "agent": "Agent",
-        "written": "写于"
+        "updated": "更新时间"
       },
       "empty": "存档会话的纪要显示在这里",
       "noMatches": "没有符合筛选条件的纪要",
@@ -9182,10 +9177,9 @@
     },
     "kind": {
       "group": "群聊",
-      "direct": "单聊"
+      "direct": "私信"
     },
     "page": {
-      "back": "纪要",
       "view": {
         "label": "显示",
         "notes": "纪要",

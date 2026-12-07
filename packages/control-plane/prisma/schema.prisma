@@ -5602,19 +5602,18 @@ model Artifact {
   // The artifact this one was forked from and the revision the fork was built on (artifacts.md §7.4); no foreign key, so it may dangle.
   forkedFromArtifactId String?           @db.Uuid
   forkedFromRevision   Int?
-  // Notes (notes.md §5): the agent, the bot's integration, the conversation, its kind and the Monday of its week; all null otherwise.
+  // Notes (notes.md §5): the agent, the bot's integration, the conversation and its kind; all null otherwise.
   notesAgentId         String?           @db.Uuid
   notesIntegrationId   String?           @db.Uuid
   notesConversationId  String?
   notesKind            String?
-  notesWeek            String?
   createdAt            DateTime          @default(now()) @db.Timestamptz(3)
   updatedAt            DateTime          @default(now()) @db.Timestamptz(3)
 
   revisions ArtifactRevision[]
   shares    ArtifactShare[]
 
-  @@unique([orgId, notesAgentId, notesIntegrationId, notesConversationId, notesWeek], map: "artifact_notes_source_key")
+  @@unique([orgId, notesAgentId, notesIntegrationId, notesConversationId], map: "artifact_notes_source_key")
 
   @@index([orgId, updatedAt(sort: Desc), id(sort: Desc)])
   @@index([orgId, externalProvider, externalScopeId])

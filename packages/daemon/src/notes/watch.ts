@@ -28,13 +28,6 @@ export function notesServed(
   return cp?.supportsArtifacts?.() === true && cp.supportsServerFeature?.(NOTES_V1_FEATURE) === true
 }
 
-/** The Monday (UTC) of the week `at` falls in, as YYYY-MM-DD. */
-export function notesWeek(at: number): string {
-  const day = new Date(at)
-  const monday = Date.UTC(day.getUTCFullYear(), day.getUTCMonth(), day.getUTCDate() - ((day.getUTCDay() + 6) % 7))
-  return new Date(monday).toISOString().slice(0, 10)
-}
-
 /** Whether a conversation is due: quiet for the interval, newer than its notes, and not yet failed out for this activity. */
 export function notesDue(row: NotesConversationRow, now: number, quietMinutes: number): boolean {
   return (
@@ -42,7 +35,7 @@ export function notesDue(row: NotesConversationRow, now: number, quietMinutes: n
   )
 }
 
-/** One run's work: the conversation, the messages after `since` up to its last activity, and the week they are noted in. */
+/** One run's work: the conversation, the messages after `since` up to its last activity. */
 export interface NotesJob {
   agentId: string
   integrationId: string
@@ -50,15 +43,14 @@ export interface NotesJob {
   direct: boolean
   since: number
   activityAt: number
-  week: string
-  /** The week's notes, where a run already published them. */
+  /** The conversation's notes, where a run already published them. */
   artifactId?: string
   /** The conversation as the listing last named it, with its people. */
   ref: PlatformChannelRef
 }
 
 /** How a run ended: false on an error, `refused` when its notes were not one Markdown file, else the notes it published, if any. */
-export type NotesRunResult = false | 'refused' | { artifactId?: string }
+export type NotesRunResult = false | 'refused' | 'gone' | { artifactId?: string }
 
 export interface NotesWatchDeps {
   now(): number
@@ -70,7 +62,10 @@ export interface NotesWatchDeps {
   available(): boolean
   /** The bot's live connection where this daemon holds it. */
   connection(integrationId: string): unknown
-  records: Pick<NotesRecords, 'watch' | 'looked' | 'forgetWatch' | 'saw' | 'uncovered' | 'covered' | 'failed'>
+  records: Pick<
+    NotesRecords,
+    'watch' | 'looked' | 'forgetWatch' | 'saw' | 'uncovered' | 'covered' | 'failed' | 'forget'
+  >
   run(job: NotesJob, conn: NotesConnection): Promise<NotesRunResult>
   log: { warn(message: string): void }
 }
@@ -166,20 +161,24 @@ export class NotesWatch {
         direct: row.direct,
         since: Math.max(row.coveredAt, watch.startedAt),
         activityAt: row.activityAt,
-        week: notesWeek(row.activityAt),
         ref: this.refs.get(`${agentId}\0${row.integrationId}\0${row.conversationId}`) ?? {
           id: row.conversationId,
           direct: row.direct
         }
       }
-      if (row.artifactId && row.week === job.week) job.artifactId = row.artifactId
+      if (row.artifactId) job.artifactId = row.artifactId
       const ok = await this.deps.run(job, conn).catch((err: unknown): NotesRunResult => {
         this.deps.log.warn(`notes: run for ${row.conversationId} failed: ${errText(err)}`)
         return false
       })
       // A refused format is not retried: the conversation waits for its next activity, as after the last failed attempt.
       if (ok === 'refused') return await this.deps.records.failed(row, row.activityAt, NOTES_MAX_ATTEMPTS)
-      if (ok) await this.deps.records.covered(row, row.activityAt, job.week, ok.artifactId)
+      // Deleted notes are forgotten and the activity stays uncovered, so the next run writes a new document.
+      if (ok === 'gone') {
+        await this.deps.records.forget(row)
+        return await this.deps.records.failed(row, row.activityAt)
+      }
+      if (ok) await this.deps.records.covered(row, row.activityAt, ok.artifactId)
       else return await this.deps.records.failed(row, row.activityAt)
     }
   }

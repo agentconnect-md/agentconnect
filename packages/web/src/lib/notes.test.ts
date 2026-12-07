@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { NotesSourceMessageDto } from '@/lib/api'
-import { formatWeekRange, mondayOf, notesFiltersQuery, readNotesFilters, recentWeeks, sourceTimeline } from './notes'
+import { notesFiltersQuery, readNotesFilters, sourceTimeline } from './notes'
 
 const at = (y: number, m: number, d: number, h = 12, min = 0) => new Date(y, m - 1, d, h, min)
 const msg = (id: string, ts: Date, extra: Partial<NotesSourceMessageDto> = {}): NotesSourceMessageDto => ({
@@ -13,39 +13,15 @@ const msg = (id: string, ts: Date, extra: Partial<NotesSourceMessageDto> = {}): 
   ...extra
 })
 
-describe('weeks', () => {
-  it('finds the Monday of any day, Sunday included', () => {
-    expect(mondayOf(at(2026, 12, 1))).toBe('2026-11-30')
-    expect(mondayOf(at(2026, 11, 30))).toBe('2026-11-30')
-    expect(mondayOf(at(2026, 12, 6))).toBe('2026-11-30')
-    expect(mondayOf(at(2026, 12, 7))).toBe('2026-12-07')
-  })
-
-  it('offers this week and the ones before it, newest first', () => {
-    expect(recentWeeks(at(2026, 12, 3), 3)).toEqual(['2026-11-30', '2026-11-23', '2026-11-16'])
-  })
-
-  it('shows a week as Monday to Sunday, across a month end too', () => {
-    expect(formatWeekRange('2025-12-01', 'en').replace(/\s/g, ' ')).toBe('Dec 1 – 7')
-    expect(formatWeekRange('2026-11-30', 'en').replace(/\s/g, ' ')).toBe('Nov 30 – Dec 6')
-  })
-})
-
 describe('filters', () => {
-  it('reads known values and drops the rest', () => {
-    const params = new URLSearchParams('kind=group&week=2026-11-30')
-    expect(readNotesFilters(params)).toEqual({ kind: 'group', week: '2026-11-30' })
-    expect(readNotesFilters(new URLSearchParams('kind=meeting&week=soon'))).toEqual({ kind: null, week: null })
-  })
-
-  it('drops a week that names no calendar day, which no range can be drawn for', () => {
-    for (const week of ['2026-99-99', '2026-02-30', '2026-13-01'])
-      expect(readNotesFilters(new URLSearchParams({ week }))).toEqual({ kind: null, week: null })
+  it('reads the kind and drops anything else', () => {
+    expect(readNotesFilters(new URLSearchParams('kind=group&sort=new'))).toEqual({ kind: 'group' })
+    expect(readNotesFilters(new URLSearchParams('kind=meeting'))).toEqual({ kind: null })
   })
 
   it('writes only what is set', () => {
-    expect(notesFiltersQuery({ kind: 'direct', week: null })).toBe('kind=direct')
-    expect(notesFiltersQuery({ kind: null, week: null })).toBe('')
+    expect(notesFiltersQuery({ kind: 'direct' })).toBe('kind=direct')
+    expect(notesFiltersQuery({ kind: null })).toBe('')
   })
 })
 

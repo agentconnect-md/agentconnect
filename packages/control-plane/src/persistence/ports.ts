@@ -1164,8 +1164,8 @@ export interface ArtifactListFilter {
   producedByAgentId?: string
   /** Only artifacts with an active `public` share. */
   publiclyShared?: boolean
-  /** `false` leaves notes out; an object keeps notes only, of one kind or week when given (notes.md §7.2). */
-  notes?: false | { kind?: 'group' | 'direct'; week?: string }
+  /** `false` leaves notes out; an object keeps notes only, of one kind when given (notes.md §7.2). */
+  notes?: false | { kind?: 'group' | 'direct' }
 }
 
 /** The copied audiences an organization's artifacts name, so a viewer can be resolved for all of them at once. */

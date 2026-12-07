@@ -6,7 +6,7 @@ import { externalScopeIsAllowed } from './policy.js'
 /** An artifact's tier: a `schedule` session's live audience cannot be copied at creation, so no artifact carries it. */
 export type ArtifactVisibility = Exclude<SessionVisibility, 'schedule'>
 
-/** A notes artifact's source (notes.md §5): the agent that writes it and the conversation and week it covers. */
+/** A notes artifact's source (notes.md §5): the agent that writes it and the conversation it covers. */
 export interface ArtifactNotesSource extends NotesSource {
   agentId: string
 }
@@ -129,7 +129,7 @@ export interface ArtifactReachSession {
   notesSource?: NotesSource | null
 }
 
-/** Whether `artifact` is the notes of the notes run `session`: the same agent, integration, conversation and week. */
+/** Whether `artifact` is the notes of the notes run `session`: the same agent, integration and conversation. */
 export function isNotesOfRun(artifact: Pick<ArtifactAudience, 'notesSource'>, session: ArtifactReachSession): boolean {
   const notes = artifact.notesSource
   const run = session.notesSource
@@ -138,8 +138,7 @@ export function isNotesOfRun(artifact: Pick<ArtifactAudience, 'notesSource'>, se
     !!run &&
     notes.agentId === session.agentId &&
     notes.integrationId === run.integrationId &&
-    notes.conversationId === run.conversationId &&
-    notes.week === run.week
+    notes.conversationId === run.conversationId
   )
 }
 

@@ -18,8 +18,7 @@ export function notesRunMessage(job: NotesJob, platform: string, runId: string, 
   const notesSource: NotesSource = {
     integrationId: job.integrationId,
     conversationId: job.conversationId,
-    kind: job.direct ? 'direct' : 'group',
-    week: job.week
+    kind: job.direct ? 'direct' : 'group'
   }
   const msg: NormalizedMessage = {
     msgId: `notes:${runId}`,
@@ -46,6 +45,10 @@ export class NotesRuns {
   private readonly published = new Map<string, string | undefined>()
   // Live runs' sessions whose notes the Control Plane refused as not one Markdown file.
   private readonly refused = new Set<string>()
+  // Live runs' sessions told their notes no longer exist, as after an owner deleted them.
+  private readonly gone = new Set<string>()
+  // The notes each live run was told to fetch, by its session's outward id.
+  private readonly given = new Map<string, string>()
 
   constructor(private readonly deps: NotesRunDeps) {}
 
@@ -54,26 +57,35 @@ export class NotesRuns {
     if (!platform) return false
     const reading = await readForNotes(conn, job)
     const runId = this.deps.newId()
-    const msg = notesRunMessage(job, platform, runId, notesPrompt(job, reading), `Notes: ${reading.name}, ${job.week}`)
+    const msg = notesRunMessage(job, platform, runId, notesPrompt(job, reading), `Notes: ${reading.name}`)
     let sessionId: string | undefined
     try {
       const done = await this.deps.dispatch(job.agentId, msg, (id) => {
         sessionId = id
         this.published.set(id, undefined)
+        if (job.artifactId) this.given.set(id, job.artifactId)
       })
       if (sessionId && this.refused.has(sessionId)) return 'refused'
-      return done === null
-        ? false
-        : { ...(sessionId && this.published.get(sessionId) ? { artifactId: this.published.get(sessionId)! } : {}) }
+      const artifactId = sessionId ? this.published.get(sessionId) : undefined
+      if (done === null) return false
+      return artifactId ? { artifactId } : sessionId && this.gone.has(sessionId) ? 'gone' : {}
     } finally {
       if (sessionId) this.published.delete(sessionId)
       if (sessionId) this.refused.delete(sessionId)
+      if (sessionId) this.gone.delete(sessionId)
+      if (sessionId) this.given.delete(sessionId)
     }
   }
 
   /** A `notes-format` refusal: final for this run, which the same document would meet again. */
   noteRefused(sessionId: string): void {
     if (this.published.has(sessionId)) this.refused.add(sessionId)
+  }
+
+  /** A `not-found` answer for the notes a live run was given: they were deleted, so the next run starts new ones. */
+  noteGone(sessionId: string, artifactId: string | undefined): void {
+    // Only the id the run was given: any other id a run asks for is not found too, and says nothing about its notes.
+    if (artifactId !== undefined && this.given.get(sessionId) === artifactId) this.gone.add(sessionId)
   }
 
   /** An artifact a session published; kept only for a live notes run's session. */

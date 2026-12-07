@@ -16139,13 +16139,22 @@ export class Daemon {
           .catch((err: unknown) => {
             if (err instanceof WireError && err.details?.reason === 'notes-format')
               this.notesRuns.noteRefused(req.sessionId)
+            if (err instanceof WireError && err.details?.reason === 'not-found')
+              this.notesRuns.noteGone(req.sessionId, req.artifactId)
             throw err
           })
         this.notesRuns.notePublished(req.sessionId, begun.artifactId)
         return begun
       },
       complete: (req) => client().completeArtifactPublish(req, this.orgForAgent(req.agentId)),
-      fetch: (req) => client().fetchArtifact(req, this.orgForAgent(req.agentId)),
+      fetch: (req) =>
+        client()
+          .fetchArtifact(req, this.orgForAgent(req.agentId))
+          .catch((err: unknown) => {
+            if (err instanceof WireError && err.details?.reason === 'not-found')
+              this.notesRuns.noteGone(req.sessionId, req.artifactId)
+            throw err
+          }),
       list: (req) => client().listArtifacts(req, this.orgForAgent(req.agentId)),
       share: (req) => client().shareArtifact(req, this.orgForAgent(req.agentId)),
       unshare: (req) => client().unshareArtifact(req, this.orgForAgent(req.agentId)),

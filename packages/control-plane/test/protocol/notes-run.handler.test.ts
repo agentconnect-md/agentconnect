@@ -54,7 +54,7 @@ describe('a notes run over the daemon WS edge', () => {
         conversationKind: 'channel',
         transportScope: 'T1',
         triggeredBy: 'U1',
-        notesSource: { integrationId, conversationId: 'chat-example-group', kind: 'group', week: '2026-11-30' },
+        notesSource: { integrationId, conversationId: 'chat-example-group', kind: 'group' },
         ts: new Date().toISOString()
       })
     report('s-notes-own', own)
@@ -67,7 +67,7 @@ describe('a notes run over the daemon WS edge', () => {
       cronId: null,
       ownerIdentity: null,
       externalProvider: null,
-      notesSource: { integrationId: own, conversationId: 'chat-example-group', kind: 'group', week: '2026-11-30' }
+      notesSource: { integrationId: own, conversationId: 'chat-example-group', kind: 'group' }
     })
     // Another agent's integration names no source here, and the run still stays with organization owners.
     expect(await row('s-notes-foreign')).toMatchObject({
