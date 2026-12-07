@@ -1369,3 +1369,42 @@ describe('GET /sessions/:id/pull-request — the head-branch link', () => {
     expect(github.calls).toHaveLength(0)
   })
 })
+
+// The list's cheap hint (mobile-pr-panel.md §5.5): Postgres links only, and nothing without a GitHub App.
+describe('GET /sessions — pullRequestLinked', () => {
+  const list = async (running: HttpApp, view: 'flat' | 'grouped') => {
+    const res = await running.app.inject({ method: 'GET', url: `${ORG}/sessions?view=${view}` })
+    expect(res.statusCode).toBe(200)
+    const body = res.json() as {
+      sessions?: Array<{ sessionId: string; pullRequestLinked?: boolean }>
+      conversations?: Array<{ sessions: Array<{ sessionId: string; pullRequestLinked?: boolean }> }>
+    }
+    const rows = body.sessions ?? body.conversations!.flatMap((c) => c.sessions)
+    return new Map(rows.map((r) => [r.sessionId, r.pullRequestLinked]))
+  }
+
+  it('marks a session a pull-request run or a captured pull request links, in both views', async () => {
+    const linked = await seedAgentAndSession()
+    await seedPullRequestRun(linked)
+    const captured = await seedSessionMeta(prisma, randomUUID(), AGENT, { daemonId: DAEMON })
+    await prisma.sessionPullRequest.create({
+      data: { orgId: DEFAULT_ORG_ID, repoId: REPO_ID, pullNumber: 7, repoFullName: REPO, sessionId: captured }
+    })
+    const plain = await seedSessionMeta(prisma, randomUUID(), AGENT, { daemonId: DAEMON })
+    const running = app(githubStub([]).view)
+
+    for (const view of ['flat', 'grouped'] as const) {
+      const rows = await list(running, view)
+      expect(rows.get(linked)).toBe(true)
+      expect(rows.get(captured)).toBe(true)
+      expect(rows.get(plain)).toBe(false)
+    }
+  })
+
+  it('says nothing on a deployment without a GitHub App', async () => {
+    const linked = await seedAgentAndSession()
+    await seedPullRequestRun(linked)
+    const rows = await list(app(), 'flat')
+    expect(rows.get(linked)).toBe(false)
+  })
+})

@@ -2703,6 +2703,8 @@ export interface SessionRepo {
   markRead(userId: string, sessionIds: SessionId[], at: Date): Promise<void>
   /** Which of `sessionIds` show activity after the member's read watermark, counting the tasks each one owns; a session they never opened is not among them. */
   unreadAmong(userId: string, sessionIds: string[]): Promise<Set<string>>
+  /** Which of `sessionIds` a GitHub pull request is linked to from Postgres alone: a pull-request hook run, or one the session opened (feedback capture). A head-branch link is not among them. */
+  pullRequestLinkedAmong(orgId: OrgId, sessionIds: string[]): Promise<Set<string>>
   /** The most recently active session of one agent, org-fenced. For the shared-checkout PR link: an
    *  agent with one checkout has one branch, so that branch only speaks for the session using it now
    *  (webchat-side-panels.md §12.6). Rides `session_meta_agent_activity_page_idx`. */
