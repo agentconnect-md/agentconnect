@@ -105,8 +105,9 @@ conversation's name and kind, the week, any span the archive reports it did not 
 messages as quoted data, one JSON line each (time, sender's name where known, member, outside
 contact or bot, and the text or the kind of a message that is not text) between markers
 carrying a random nonce. An outside contact or a bot with no known name is given as that kind
-and the last four characters of the id, so the notes never carry a raw id. Its authority is the archive connection an owner made, and its result
-goes only to the people who could have asked (§5).
+and the last four characters of the id, so the notes carry no outside contact's or bot's raw
+id; a member with no name is still given by their account id. Its authority is the archive
+connection an owner made, and its result goes only to the people who could have asked (§5).
 
 Each run is one fresh, headless session on a `notes:` coordinate that no conversation has: it
 posts nothing anywhere and is no schedule's run. Its first report already carries its source
