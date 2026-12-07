@@ -2,7 +2,13 @@
 import { isIP } from 'node:net'
 import { Agent, fetch as undiciFetch, type Dispatcher } from 'undici'
 import { z } from 'zod'
-import type { ArchiveCheckFailure, ArchiveServerStatus, IntegrationWeComArchive } from '@agentconnect.md/protocol'
+import {
+  NOTES_SOURCE_MEDIA_MAX_BYTES,
+  NotesSourceMedia,
+  type ArchiveCheckFailure,
+  type ArchiveServerStatus,
+  type IntegrationWeComArchive
+} from '@agentconnect.md/protocol'
 import type {
   ArchivedConversationScope,
   PlatformChannelHistoryMessage,
@@ -40,7 +46,14 @@ export function archiveChannel(key: string): string {
 
 /** Why an archive request failed, as a closed set: no server text ever reaches the agent or a log. */
 export type ArchiveErrorCode =
-  'unreachable' | 'unauthorized' | 'address_refused' | 'invalid_response' | 'bad_request' | 'not_found' | 'server_error'
+  | 'unreachable'
+  | 'unauthorized'
+  | 'address_refused'
+  | 'invalid_response'
+  | 'bad_request'
+  | 'not_found'
+  | 'server_error'
+  | 'too_large'
 
 const ERROR_TEXT: Record<ArchiveErrorCode, string> = {
   unreachable: 'the archive server could not be reached',
@@ -49,7 +62,8 @@ const ERROR_TEXT: Record<ArchiveErrorCode, string> = {
   invalid_response: 'the archive server answered outside its contract',
   bad_request: 'the archive server refused the request; check the cursor and the time bounds',
   not_found: 'the archive holds no such conversation',
-  server_error: 'the archive server failed to answer'
+  server_error: 'the archive server failed to answer',
+  too_large: 'the archived item is larger than this daemon reads'
 }
 
 export class ArchiveError extends Error {
@@ -63,7 +77,8 @@ export class ArchiveError extends Error {
 export function archiveCheckFailure(error: unknown): ArchiveCheckFailure {
   const code = error instanceof ArchiveError ? error.code : 'unreachable'
   if (code === 'unauthorized' || code === 'address_refused') return code
-  if (code === 'invalid_response' || code === 'bad_request' || code === 'not_found') return 'invalid_response'
+  if (code === 'invalid_response' || code === 'bad_request' || code === 'not_found' || code === 'too_large')
+    return 'invalid_response'
   return 'unreachable'
 }
 
@@ -130,7 +145,8 @@ const MessagesBody = z.object({
       sentAt: Timestamp,
       sender: Participant,
       kind: z.string(),
-      text: z.string().nullish()
+      text: z.string().nullish(),
+      media: z.unknown().optional()
     })
   ),
   nextCursor: z.string().min(1).nullish()
@@ -160,8 +176,26 @@ function conversationRef(row: z.infer<typeof ConversationsBody>['conversations']
   }
 }
 
-/** One archived message: its text, else its kind with no content; media is never fetched. */
-function historyMessage(row: z.infer<typeof MessagesBody>['messages'][number]): PlatformChannelHistoryMessage {
+/** A message's held media as listed, or undefined when absent, malformed or past the read ceiling. */
+function heldMedia(raw: unknown): NotesSourceMedia | undefined {
+  if (raw === undefined || raw === null) return undefined
+  const parsed = NotesSourceMedia.safeParse(raw)
+  if (!parsed.success) return undefined
+  const { size, contentType, name, durationSeconds } = parsed.data
+  return {
+    size,
+    contentType,
+    ...(name !== undefined ? { name } : {}),
+    ...(durationSeconds !== undefined ? { durationSeconds } : {})
+  }
+}
+
+/** One archived message: its text, else its kind with no content; media metadata only when asked for. */
+function historyMessage(
+  row: z.infer<typeof MessagesBody>['messages'][number],
+  withMedia: boolean
+): PlatformChannelHistoryMessage {
+  const media = withMedia && row.kind !== 'text' ? heldMedia(row.media) : undefined
   const text = row.kind === 'text' ? (row.text ?? '') : ''
   return {
     id: row.id,
@@ -170,7 +204,8 @@ function historyMessage(row: z.infer<typeof MessagesBody>['messages'][number]): 
     text: text.length > TEXT_MAX_CHARS ? `${text.slice(0, TEXT_MAX_CHARS)}…` : text,
     isBot: row.sender.kind === 'bot',
     ...(row.kind !== 'text' ? { kind: /^[a-z_]{1,32}$/.test(row.kind) ? row.kind : 'other' } : {}),
-    ...(row.sender.kind === 'contact' ? { outside: true } : {})
+    ...(row.sender.kind === 'contact' ? { outside: true } : {}),
+    ...(media ? { media } : {})
   }
 }
 
@@ -217,9 +252,9 @@ function blockedByGuard(error: unknown): boolean {
 }
 
 /** Read at most `max` bytes of a body; a longer one is refused rather than held. */
-async function cappedText(response: Response, max: number): Promise<string> {
+async function cappedBytes(response: Response, max: number, over: ArchiveErrorCode): Promise<Buffer> {
   const reader = response.body?.getReader()
-  if (!reader) return ''
+  if (!reader) return Buffer.alloc(0)
   const chunks: Uint8Array[] = []
   let size = 0
   for (;;) {
@@ -228,11 +263,17 @@ async function cappedText(response: Response, max: number): Promise<string> {
     size += value.byteLength
     if (size > max) {
       await reader.cancel().catch(() => undefined)
-      throw new ArchiveError('invalid_response')
+      throw new ArchiveError(over)
     }
     chunks.push(value)
   }
-  return Buffer.concat(chunks).toString('utf8')
+  return Buffer.concat(chunks)
+}
+
+/** A message's held bytes with the type the server declared; the type is a claim, never trusted for rendering. */
+export interface ArchivedMedia {
+  bytes: Buffer
+  contentType: string
 }
 
 /** One archive server, asked with its access token; the token never leaves this object. */
@@ -305,9 +346,29 @@ export class WeComArchiveClient {
     )
     const nextCursor = body.nextCursor ?? undefined
     return {
-      messages: body.messages.slice(0, limit).map(historyMessage),
+      messages: body.messages.slice(0, limit).map((row) => historyMessage(row, options.withMedia === true)),
       hasMore: nextCursor !== undefined,
       ...(nextCursor ? { nextCursor } : {})
+    }
+  }
+
+  /** A message's held bytes, read to at most {@link NOTES_SOURCE_MEDIA_MAX_BYTES}; `not_found` when the archive holds none. */
+  async media(channel: string, messageId: string): Promise<ArchivedMedia> {
+    if (!isArchiveChannel(channel) || !messageId || messageId.length > ID_MAX_CHARS) throw new ArchiveError('not_found')
+    const key = channel.slice(ARCHIVE_CHANNEL_PREFIX.length)
+    const path = `/v1/conversations/${encodeURIComponent(key)}/messages/${encodeURIComponent(messageId)}/media`
+    const response = await this.request(path, {}, '*/*')
+    const declared = Number(response.headers.get('content-length') ?? NaN)
+    if (Number.isFinite(declared) && declared > NOTES_SOURCE_MEDIA_MAX_BYTES) {
+      await response.body?.cancel().catch(() => undefined)
+      throw new ArchiveError('too_large')
+    }
+    const bytes = await cappedBytes(response, NOTES_SOURCE_MEDIA_MAX_BYTES, 'too_large')
+    if (!bytes.byteLength) throw new ArchiveError('not_found')
+    const type = (response.headers.get('content-type') ?? '').split(';')[0]!.trim().toLowerCase()
+    return {
+      bytes,
+      contentType: /^[a-z0-9.+-]+\/[a-z0-9.+-]+$/.test(type) && type.length <= 128 ? type : 'application/octet-stream'
     }
   }
 
@@ -338,6 +399,16 @@ export class WeComArchiveClient {
   }
 
   private async get(path: string, query: Record<string, string>): Promise<unknown> {
+    const response = await this.request(path, query, 'application/json')
+    const text = (await cappedBytes(response, ARCHIVE_MAX_RESPONSE_BYTES, 'invalid_response')).toString('utf8')
+    try {
+      return JSON.parse(text) as unknown
+    } catch {
+      throw new ArchiveError('invalid_response')
+    }
+  }
+
+  private async request(path: string, query: Record<string, string>, accept: string): Promise<Response> {
     if (!this.usable) throw new ArchiveError('address_refused')
     const search = new URLSearchParams(query).toString()
     const url = `${this.serverUrl}${path}${search ? `?${search}` : ''}`
@@ -347,7 +418,7 @@ export class WeComArchiveClient {
     try {
       const init = {
         method: 'GET',
-        headers: { Authorization: `Bearer ${this.token}`, Accept: 'application/json' },
+        headers: { Authorization: `Bearer ${this.token}`, Accept: accept },
         // A redirect is an answer outside the contract, never followed with the token.
         redirect: 'manual' as const,
         signal
@@ -363,11 +434,6 @@ export class WeComArchiveClient {
     if (response.status === 400) throw new ArchiveError('bad_request')
     if (response.status >= 500) throw new ArchiveError('server_error')
     if (response.status !== 200) throw new ArchiveError('invalid_response')
-    const text = await cappedText(response, ARCHIVE_MAX_RESPONSE_BYTES)
-    try {
-      return JSON.parse(text) as unknown
-    } catch {
-      throw new ArchiveError('invalid_response')
-    }
+    return response
   }
 }

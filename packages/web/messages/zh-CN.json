@@ -9205,7 +9205,10 @@
       "notArchived": "未存档 · {range}",
       "unavailable": "会话暂不可读",
       "retry": "重试",
-      "empty": "没有消息"
+      "empty": "没有消息",
+      "openImage": "打开图片",
+      "download": "下载 {name}",
+      "downloadFailed": "无法下载"
     }
   }
 }

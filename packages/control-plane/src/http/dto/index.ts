@@ -5707,6 +5707,7 @@ export const NotesPageDto = z.object({
   /** Pass back as `cursor` for older notes; null on the last page. */
   nextCursor: z.string().nullable()
 })
+export const NotesSourceMediaParams = ArtifactParams.extend({ messageId: z.string().min(1).max(512) })
 export const NotesSourceQuery = z.object({
   limit: z.coerce.number().int().min(1).max(NOTES_SOURCE_PAGE_MAX).default(NOTES_SOURCE_PAGE_DEFAULT),
   cursor: NotesSourceMessagesReq.shape.cursor

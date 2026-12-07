@@ -1,6 +1,10 @@
 import {
+  NOTES_SOURCE_MEDIA_MAX_BYTES,
+  NOTES_SOURCE_MEDIA_SLICE_BYTES,
   NOTES_SOURCE_PAGE_DEFAULT,
   type AnyFrame,
+  type NotesSourceMediaReq,
+  type NotesSourceMediaSlice,
   type NotesSourceMessage,
   type NotesSourceMessagesPage,
   type NotesSourceMessagesReq
@@ -48,6 +52,7 @@ export async function readNotesSource(
   try {
     page = await conn.getChannelHistory(req.conversationId, {
       limit,
+      withMedia: true,
       ...(req.cursor ? { cursor: req.cursor } : {})
     })
   } catch {
@@ -65,7 +70,8 @@ export async function readNotesSource(
       ...(name ? { senderName: name } : {}),
       senderKind: senderKindOf(m),
       kind,
-      ...(kind === 'text' ? { text: m.text } : {})
+      ...(kind === 'text' ? { text: m.text } : {}),
+      ...(kind !== 'text' && m.media ? { media: m.media } : {})
     }
   })
   return {
@@ -82,4 +88,64 @@ export const notesSourceMessages: ControlHandler<NotesSourceControlDeps> = (fram
     .catch((err) =>
       wire.sendError(frame.id, 'INTERNAL', `notes/source/messages failed: ${(err as Error).message}`, false)
     )
+}
+
+// Items read for slicing, kept briefly so a download's later slices do not fetch the item again.
+const MEDIA_HELD_MS = 60_000
+const MEDIA_HELD_MAX = 4
+const heldMedia = new Map<string, { bytes: Buffer; contentType: string; at: number }>()
+
+/** Forget every held item; for tests. */
+export function clearHeldNotesMedia(): void {
+  heldMedia.clear()
+}
+
+function archiveRefusal(error: unknown): 'not_found' | 'too_large' | 'unreachable' {
+  const code = (error as { code?: unknown } | null)?.code
+  return code === 'not_found' ? 'not_found' : code === 'too_large' ? 'too_large' : 'unreachable'
+}
+
+/** One slice of a source message's held media; the conversation is the notes' own, never the browser's. */
+export async function readNotesSourceMedia(
+  deps: NotesSourceControlDeps,
+  req: NotesSourceMediaReq,
+  now = Date.now()
+): Promise<NotesSourceMediaSlice> {
+  const conn = deps.connectionForIntegration?.(req.integrationId)
+  if (!conn) return { refused: 'no_connection' }
+  if (!conn.getArchivedMedia || conn.isArchivedConversation?.(req.conversationId) !== true)
+    return { refused: 'no_archive' }
+  for (const [k, v] of heldMedia) if (now - v.at > MEDIA_HELD_MS) heldMedia.delete(k)
+  const key = JSON.stringify([req.integrationId, req.conversationId, req.messageId])
+  let item = req.offset > 0 ? heldMedia.get(key) : undefined
+  if (!item) {
+    try {
+      const read = await conn.getArchivedMedia(req.conversationId, req.messageId)
+      item = { ...read, at: now }
+    } catch (error) {
+      return { refused: archiveRefusal(error) }
+    }
+    if (item.bytes.byteLength > NOTES_SOURCE_MEDIA_MAX_BYTES) return { refused: 'too_large' }
+    heldMedia.delete(key)
+    heldMedia.set(key, item)
+    while (heldMedia.size > MEDIA_HELD_MAX) heldMedia.delete(heldMedia.keys().next().value!)
+  }
+  const size = item.bytes.byteLength
+  if (req.offset >= size) return { refused: 'not_found' }
+  const end = Math.min(size, req.offset + NOTES_SOURCE_MEDIA_SLICE_BYTES)
+  if (end >= size) heldMedia.delete(key)
+  return {
+    size,
+    contentType: item.contentType,
+    offset: req.offset,
+    content: item.bytes.subarray(req.offset, end).toString('base64'),
+    ...(end < size ? { nextOffset: end } : {})
+  }
+}
+
+export const notesSourceMedia: ControlHandler<NotesSourceControlDeps> = (frame: AnyFrame, deps, wire) => {
+  Promise.resolve()
+    .then(() => readNotesSourceMedia(deps, frame.payload as NotesSourceMediaReq))
+    .then((slice) => wire.reply(frame, 'notes/source/media/slice', slice))
+    .catch((err) => wire.sendError(frame.id, 'INTERNAL', `notes/source/media failed: ${(err as Error).message}`, false))
 }

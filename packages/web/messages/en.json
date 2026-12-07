@@ -9205,7 +9205,10 @@
       "notArchived": "Not archived · {range}",
       "unavailable": "Conversation unavailable",
       "retry": "Retry",
-      "empty": "No messages"
+      "empty": "No messages",
+      "openImage": "Open image",
+      "download": "Download {name}",
+      "downloadFailed": "Couldn't download"
     }
   }
 }

@@ -76,6 +76,8 @@ import {
   SessionHistoryReq,
   NotesSourceMessagesReq,
   NotesSourceMessagesPage,
+  NotesSourceMediaReq,
+  NotesSourceMediaSlice,
   SharedImageResolveOk,
   SharedImageResolveReq,
   SessionHistoryPage,
@@ -732,6 +734,12 @@ export class ControlSender {
       undefined,
       orgId
     )
+  }
+
+  /** Read one slice of a notes source message's media through the daemon holding its bot (notes.md §7.3); stored nowhere. */
+  async notesSourceMedia(daemonId: string, orgId: string, req: NotesSourceMediaReq): Promise<NotesSourceMediaSlice> {
+    const c = this.ready(daemonId) ?? (await this.untilReady(daemonId))
+    return c.conn.request<NotesSourceMediaSlice>('notes/source/media', req, { epoch: c.sessionEpoch }, undefined, orgId)
   }
 
   /** Pull one page of a thread's record through a session that received its root (REQ → `session/thread/page`); org explicit as for history. */

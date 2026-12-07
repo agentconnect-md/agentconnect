@@ -3593,7 +3593,15 @@ export interface NotesPageDto {
   nextCursor: string | null
 }
 
-/** One message of the source conversation; `text` only when `kind` is `text`. */
+/** The bytes the archive holds for a source message: size, declared type, a file's name, a voice message's length. */
+export interface NotesSourceMediaDto {
+  size: number
+  contentType: string
+  name?: string
+  durationSeconds?: number
+}
+
+/** One message of the source conversation; `text` only when `kind` is `text`, `media` when the archive holds its bytes. */
 export interface NotesSourceMessageDto {
   id: string
   ts: string
@@ -3602,6 +3610,7 @@ export interface NotesSourceMessageDto {
   senderKind: 'member' | 'outside' | 'bot'
   kind: string
   text?: string
+  media?: NotesSourceMediaDto
 }
 
 export interface NotesSourcePageDto {
@@ -3635,6 +3644,14 @@ export function listNotesSourceMessages(
   return apiGet<NotesSourcePageDto>(
     `${orgBase(opts.orgId)}/notes/${encodeURIComponent(artifactId)}/source/messages${query ? `?${query}` : ''}`
   )
+}
+
+/** A source message's media bytes, read live like the conversation; the CP proxies and stores nothing. */
+export async function fetchNotesSourceMedia(artifactId: string, messageId: string, orgId?: string): Promise<Blob> {
+  const path = `${orgBase(orgId)}/notes/${encodeURIComponent(artifactId)}/source/messages/${encodeURIComponent(messageId)}/media`
+  const res = await authenticatedFetch(path, { cache: 'no-store' })
+  if (!res.ok) throw await apiErrorFromResponse('GET', path, res)
+  return await res.blob()
 }
 
 /** One page of the organization's artifacts the caller can view, newest update first (artifacts.md §11.5). */
