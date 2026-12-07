@@ -4006,7 +4006,9 @@ export const SessionDto = z.object({
   /** Live wait state from `agent/activity` (slack-approval-dm.md §7); `awaiting_permission` feeds the console bell. */
   activityState: ActivityStateEnum,
   /** A webchat session with activity, its own or a task's it owns, after the caller last had it open; absent means read. */
-  unread: z.boolean().optional()
+  unread: z.boolean().optional(),
+  /** A GitHub pull request is linked to this session from Postgres alone (a pull-request hook run, or one it opened); a head-branch link is not counted. Absent from a CP that predates it. */
+  pullRequestLinked: z.boolean().optional()
 })
 export const SessionListDto = z.array(SessionDto)
 export const SessionFacetsDto = z.object({

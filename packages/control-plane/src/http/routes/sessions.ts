@@ -541,7 +541,8 @@ function sessionDto(
   channelNames: ReadonlyMap<string, string>,
   triggerUsers: ReadonlyMap<string, string>,
   schedules: ReadonlyMap<string, CronRecord['visibility']>,
-  unread?: ReadonlySet<string>
+  unread?: ReadonlySet<string>,
+  pullRequests?: ReadonlySet<string>
 ) {
   const hook = hookMetadataForSession(hookMetadata, s)
   const display = sessionDisplayMetadata(s, hook, channelNames)
@@ -580,7 +581,8 @@ function sessionDto(
     externalResolution: s.externalResolution,
     contentPurgedAt: s.contentPurgedAt ? s.contentPurgedAt.toISOString() : null,
     activityState: s.activityState,
-    ...(unread?.has(s.id) ? { unread: true } : {})
+    ...(unread?.has(s.id) ? { unread: true } : {}),
+    ...(pullRequests ? { pullRequestLinked: pullRequests.has(s.id) } : {})
   }
 }
 
@@ -755,6 +757,14 @@ export function sessionRoutes(deps: HttpDeps) {
         ctxOf(req).userId,
         sessions.filter((session) => session.platform === 'webchat').map((session) => session.id)
       )
+    // The cheap "has a pull request" hint (mobile-pr-panel.md §5.5): nothing to link without a GitHub App.
+    const pullRequestsOf = (req: FastifyRequest, sessions: readonly { id: string }[]) =>
+      deps.pullRequestView
+        ? deps.repos.session.pullRequestLinkedAmong(
+            orgOf(req),
+            sessions.map((session) => session.id)
+          )
+        : Promise.resolve(new Set<string>())
     const getOrgViewableSession = async (req: FastifyRequest, sessionId: string) => {
       const session = await deps.repos.session.get(orgOf(req), SessionId(sessionId))
       if (!session) return null
@@ -1137,13 +1147,15 @@ export function sessionRoutes(deps: HttpDeps) {
           )
           const selected = new Set<string>(selectedAgentIds)
           const rows = members.filter((session) => selected.has(session.agentId))
-          const [hookMetadata, channelNames, representativeSessionId, triggerUsers, schedules] = await Promise.all([
-            hookMetadataForSessions(deps, rows, orgOf(req)),
-            channelNamesForSessions(deps, rows, orgOf(req)),
-            conversationRepresentativeId(deps, orgOf(req), conversationKey, rows),
-            triggerUsersOf(req, rows),
-            scheduleSettingsOf(deps, rows, orgOf(req))
-          ])
+          const [hookMetadata, channelNames, representativeSessionId, triggerUsers, schedules, pullRequests] =
+            await Promise.all([
+              hookMetadataForSessions(deps, rows, orgOf(req)),
+              channelNamesForSessions(deps, rows, orgOf(req)),
+              conversationRepresentativeId(deps, orgOf(req), conversationKey, rows),
+              triggerUsersOf(req, rows),
+              scheduleSettingsOf(deps, rows, orgOf(req)),
+              pullRequestsOf(req, rows)
+            ])
           return {
             conversations:
               rows.length > 0
@@ -1154,7 +1166,16 @@ export function sessionRoutes(deps: HttpDeps) {
                       channel: conversationKey.channel,
                       thread: conversationKey.thread,
                       sessions: rows.map((session) =>
-                        sessionDto(session, hookMetadata, agentNames, channelNames, triggerUsers, schedules)
+                        sessionDto(
+                          session,
+                          hookMetadata,
+                          agentNames,
+                          channelNames,
+                          triggerUsers,
+                          schedules,
+                          undefined,
+                          pullRequests
+                        )
                       ),
                       memberSessionIds: members.map((session) => session.id),
                       ...(representativeSessionId ? { representativeSessionId } : {})
@@ -1170,17 +1191,18 @@ export function sessionRoutes(deps: HttpDeps) {
 
         if (!grouped) {
           const page = await deps.repos.session.listPage({ ...query, viewer })
-          const [hookMetadata, channelNames, triggerUsers, unread, schedules] = await Promise.all([
+          const [hookMetadata, channelNames, triggerUsers, unread, schedules, pullRequests] = await Promise.all([
             hookMetadataForSessions(deps, page.sessions, orgOf(req)),
             channelNamesForSessions(deps, page.sessions, orgOf(req)),
             triggerUsersOf(req, page.sessions),
             unreadOf(req, page.sessions),
-            scheduleSettingsOf(deps, page.sessions, orgOf(req))
+            scheduleSettingsOf(deps, page.sessions, orgOf(req)),
+            pullRequestsOf(req, page.sessions)
           ])
           const nextCursor = page.hasMore ? encodeSessionCursor(page.sessions[page.sessions.length - 1]!) : null
           return {
             sessions: page.sessions.map((session) =>
-              sessionDto(session, hookMetadata, agentNames, channelNames, triggerUsers, schedules, unread)
+              sessionDto(session, hookMetadata, agentNames, channelNames, triggerUsers, schedules, unread, pullRequests)
             ),
             total: page.total,
             nextCursor,
@@ -1192,12 +1214,13 @@ export function sessionRoutes(deps: HttpDeps) {
 
         const page = await deps.repos.session.listConversationPage({ ...query, viewer })
         const allRows = page.conversations.flatMap((c) => c.sessions)
-        const [hookMetadata, channelNames, triggerUsers, unread, schedules] = await Promise.all([
+        const [hookMetadata, channelNames, triggerUsers, unread, schedules, pullRequests] = await Promise.all([
           hookMetadataForSessions(deps, allRows, orgOf(req)),
           channelNamesForSessions(deps, allRows, orgOf(req)),
           triggerUsersOf(req, allRows),
           unreadOf(req, allRows),
-          scheduleSettingsOf(deps, allRows, orgOf(req))
+          scheduleSettingsOf(deps, allRows, orgOf(req)),
+          pullRequestsOf(req, allRows)
         ])
         // The grouped cursor is the last conversation's REPRESENTATIVE row —
         // emit-at-max makes resumption stateless (§5.2).
@@ -1210,7 +1233,7 @@ export function sessionRoutes(deps: HttpDeps) {
             channel: c.key.channel,
             thread: c.key.thread,
             sessions: c.sessions.map((session) =>
-              sessionDto(session, hookMetadata, agentNames, channelNames, triggerUsers, schedules, unread)
+              sessionDto(session, hookMetadata, agentNames, channelNames, triggerUsers, schedules, unread, pullRequests)
             ),
             memberSessionIds: c.memberSessionIds
           })),
