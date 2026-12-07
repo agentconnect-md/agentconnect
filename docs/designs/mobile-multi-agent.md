@@ -99,8 +99,12 @@ winning; tool and reasoning rows are not deduplicated and each stays with its ag
 (read: merged-conversation-view.md §4, §6)
 
 Every participant's transcript contains the others' posts as context (from when it joined), so **reading only the
-primary's transcript already shows the whole conversation's text**, just not the others' tool and reasoning rows.
-(read: a two-agent conversation on the test environment, 2026-12-07: each member session's
+primary's transcript normally shows the whole conversation's text**, just not the others' tool and reasoning rows.
+The daemon writes a peer's post with `sender` = the author's agent id and the origin `postId`
+(`recordWebchatContextPost`), but the relay's context copies are best effort: one is skipped for a participant whose
+daemon has no connection at that moment (`sendTurn`), so a reply seen live can be missing from a single member's
+transcript after a reload. Only the union is complete (merged-conversation-view.md §6), which phase 3's merged view
+reads. (read: a two-agent conversation on the test environment, 2026-12-07: each member session's
 `GET /sessions/:id/messages` held the person's row and both agents' replies, each agent row's `sender` its agentId)
 
 ### 2.5 What "switching the current agent" is on web
@@ -338,9 +342,15 @@ Replace the phone's `Segmented` with a header avatar stack like web's `HeaderPeo
   in progress, the lane header's status reads "Waiting for approval", and tapping the status scrolls to the card.
 - Decisions go through `POST /sessions/:sid/permission-requests/:id/decision` (already in use), `sid` being the
   request's own `sessionId`, not the focused session.
-- Push: a member session's approval push deep-links to that session; the app opens it as the whole conversation page by
-  `conversationKey` and sets the focus to that agent. (inferred: confirm the push payload has a usable conversation key,
-  or that one can be computed from the session detail)
+- The right to decide is per agent (an editor of that agent, or the conversation owner where that agent allows chat
+  approvals), so in one conversation a person may be able to answer A's card and not B's. A card the person may not
+  decide shows read-only with who can, from the request's own permission fields, instead of failing with 403 after
+  the tap.
+- Push: pushes are keyed per member session (`mobile-push.md`: `taskParentSessionId ?? id`, the payload target is that
+  session id), so one message to three agents is three "replied" notifications. This plan accepts that and changes no
+  server; the app opens a member session's push as the whole conversation page, finding the conversation through the
+  session detail, and sets the focus to that agent. Folding them into one notification per conversation would be
+  server work in `mobile-push.md`, outside this plan.
 - Question, Fill and capability-request cards likewise show and answer by the card's own `agentId` (§5.3). MCP
   write-approval cards never appear in multi-agent conversations (§2.7) and need no handling.
 
@@ -380,6 +390,10 @@ Following web's `LegacyPlaygroundProvider` (read):
   is ignored quietly). Single-agent conversations benefit too.
 - The notice copy keeps the existing three kinds (turn already ended / may still be running / message may not have
   arrived), given per lane, with the agent's name.
+- Older servers: a relay that predates `attach` answers `error: unrecognized frame`; the app treats an error answering
+  its own probe as "no stream" and stays quiet, as web's provider does. A CP without `participants` /
+  `ownsConversation` in the session detail leaves the roster to `ready` and the list grouping (§5.1), and
+  `canEditRoster` needs neither.
 
 ### 5.11 Creating multi-agent conversations in the app
 
@@ -455,6 +469,14 @@ Notes:
   not rely on server refusals.
 - The capability gate requires the daemon to be **currently online** (the CP checks `daemonConns`), so an offline
   agent cannot be added; the picker must dim "offline", not only look at capability bits.
+- **Protocol.** Every grant the app mints names `protocol: 'legacy'` (new chat, coordinator, conversation restore and
+  session continuation, read: `api_client.dart`), and new mints must too: the CP resolves
+  `input.protocol ?? WEBCHAT_PROTOCOL ?? 'legacy'`, so a mint without it gets an AHP attachment on a deployment
+  switched to `ahp`. The whole plan, per-lane recovery included, is built on the legacy wire, which makes released app
+  builds a **legacy consumer** for `ahp-adoption.md`'s deletion gate: retiring the legacy service ends live chat in
+  those builds, so the gate must wait for an app release on AHP (or accept that cutoff for old builds). A turn web
+  started over AHP in the same conversation has no legacy stream: the app's `attach` finds nothing, and the turn shows
+  once the transcript refresh after its session activity brings it in.
 
 ## 7. What the server / web must change
 
@@ -462,9 +484,9 @@ Notes:
 - **relay / daemon / protocol: nothing** (except per-agent run controls, out of this design's scope).
 - **web: nothing for this plan.** Reopened conversations do not offer add/remove (2026-12-04 decision, which the app
   follows).
-- Web's other gap is outside this plan and noted for later scheduling (about 1 person-day): the session page's approval
-  card reads only the representative session and should read every member session (the app does so itself in
-  phase 1, see §5.7).
+- Web's other gap is outside this plan (about 1 person-day) and is listed on the plan's tracking issue so it is not
+  lost: the session page's approval card reads only the representative session and should read every member session
+  (the app does so itself in phase 1, see §5.7).
 
 ## 8. Phases and effort (rough, person-days)
 
@@ -484,10 +506,10 @@ hand on the test environment, as usual, with a conversation of two online agents
 
 ## 9. Risks
 
-- **The shape of context rows' `sender` (checked).** The §2.4 / §5.6 transition relies on "the primary's transcript
-  contains the other agents' replies with their agentId as `sender`". A real transcript on the test environment
-  confirmed it (§2.4); if a runtime ever records another agent's reply differently (say as a user row), attribution
-  needs another data source and the merged view would have to move earlier.
+- **Context rows are best effort (shape checked).** The §2.4 / §5.6 transition relies on "the primary's transcript
+  contains the other agents' replies with their agentId as `sender`". The daemon writes that shape and a real
+  transcript on the test environment confirmed it (§2.4), but a context copy skipped while a daemon was disconnected
+  leaves a reply out of that one transcript after a reload. No worse than today; phase 3's merged view is the fix.
 - **The lane rework is large.** `ChatController` is the app's most complex state machine (steer, queueing, the resend
   window and resume generations all hang off a single `_turnId`). Splitting by lane moves that state into lane objects;
   the regression risk concentrates on the single-agent path. Mitigation: with a roster of 1, create one lane and run
