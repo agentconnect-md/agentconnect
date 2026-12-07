@@ -140,13 +140,13 @@ afterEach(() => {
 })
 
 describe('the notes page', () => {
-  it('heads the page like a session: title, kind chip, the agent’s own icon, and no audience, update line or fork', async () => {
+  it('heads the page like a session: title, kind chip, the agent’s card, icon-only actions, and no audience, update line or fork', async () => {
     await render()
     const header = container.querySelector('[data-notes-header]')!
     expect(header.querySelector('h1')?.textContent).toBe('Example group')
     expect(header.querySelector('[data-notes-kind="group"]')?.textContent).toContain('Group')
-    expect(header.querySelector(`[data-notes-agent="${AGENT}"]`)?.getAttribute('aria-label')).toBe('Scribe')
-    expect(header.textContent).not.toMatch(/Private|Updated|Fork|Edit/)
+    expect(header.querySelector('[data-header-people]')?.getAttribute('aria-label')).toContain('Scribe')
+    expect(header.textContent).not.toMatch(/Private|Updated|Fork|Edit|Share|Download/)
     expect(header.querySelector('button[aria-label="Share"]')).not.toBeNull()
     expect(header.querySelector('button[aria-label="Download"]')).not.toBeNull()
   })

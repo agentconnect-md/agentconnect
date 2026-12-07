@@ -239,8 +239,9 @@ the Artifacts list shows its own.
 
 The page is laid out like a session's. One header bar carries, on the left, the notes' title,
 which is the conversation's name, and a chip with the platform's mark and the kind the list
-shows (DM or Group); on the right, the agent that writes the notes with its own icon, the
-revision menu, Share and Download. It shows no audience and no update time, which the Share
+shows (DM or Group); on the right, the agent that writes the notes, opening the same agent
+card as a session's header, then the revision menu, Share and Download, borderless as the
+session header's buttons are. It shows no audience and no update time, which the Share
 dialog and the revision menu carry. It offers neither Edit nor Fork
 (§5). No back link: on the phone the
 app bar shows the title with a back button. Below the bar, with no card around them:
