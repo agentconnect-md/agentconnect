@@ -1,6 +1,7 @@
 // The console's Computer viewer (computer-use.md §7, §10): signaling via the relay; media direct or hole-punched, then TURN, then screenshots.
 import {
   BrowserFrameAssembler,
+  COMPUTER_VIEWER_LADDER_TIMEOUTS_MS,
   computerViewerBase,
   COMPUTER_VIEWER_RENEW_RETRY_MS,
   viewerRenewalDelayMs,
@@ -80,15 +81,8 @@ export interface ViewerDeps {
   now?: () => number
 }
 
-// How long each WebRTC path gets to connect before the next one is tried.
-export const DIRECT_TIMEOUT_MS = 6000
-export const STUN_TIMEOUT_MS = 8000
-export const TURN_TIMEOUT_MS = 12_000
-const TIMEOUTS: Record<Transport, number> = {
-  direct: DIRECT_TIMEOUT_MS,
-  stun: STUN_TIMEOUT_MS,
-  turn: TURN_TIMEOUT_MS
-}
+// How long each WebRTC path gets to connect before the next one is tried (shared with the mobile app).
+const TIMEOUTS: Record<Transport, number> = COMPUTER_VIEWER_LADDER_TIMEOUTS_MS
 const LABELS: Record<Transport, string> = { direct: 'Direct', stun: 'Peer to peer', turn: 'TURN' }
 // How often the browser fetches the desktop's late candidates while a punched connection is being set up.
 const CANDIDATE_POLL_MS = 300

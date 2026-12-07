@@ -179,6 +179,13 @@ export interface ViewerLadder {
   turnMissing: boolean
 }
 
+/** How long each ladder step may take to connect before the next is tried. */
+export const COMPUTER_VIEWER_LADDER_TIMEOUTS_MS: Readonly<Record<ComputerViewerTransport, number>> = {
+  direct: 6_000,
+  stun: 8_000,
+  turn: 12_000
+}
+
 /** The media ladder (mobile-computer-viewer.md §4.2): hole punching or direct first, then TURN, then the caller's screenshots. */
 export function viewerLadder({ grant, webrtc, browser = false }: ViewerLadderInput): ViewerLadder {
   const unavailable = browser && webrtc?.unavailable !== 'disabled' ? null : (webrtc?.unavailable ?? null)

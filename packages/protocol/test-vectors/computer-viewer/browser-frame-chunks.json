@@ -18,8 +18,23 @@
       "frames": ["6f6e65", "74776f"]
     },
     {
-      "name": "a chunk out of order drops the frame",
+      "name": "a chunk out of order is dropped and the frame waits for the one it expects",
       "packets": ["4143424600000005000000036162", "4143424600000005000200036566", "4143424600000005000100036364"],
+      "frames": []
+    },
+    {
+      "name": "a dropped out-of-order chunk can still arrive in turn and complete the frame",
+      "packets": [
+        "4143424600000012000000036162",
+        "4143424600000012000200036566",
+        "4143424600000012000100036364",
+        "4143424600000012000200036566"
+      ],
+      "frames": ["616263646566"]
+    },
+    {
+      "name": "a packet shorter than the header is ignored",
+      "packets": ["414342"],
       "frames": []
     },
     {

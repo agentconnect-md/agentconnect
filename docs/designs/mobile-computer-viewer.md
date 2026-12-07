@@ -418,14 +418,15 @@ Estimated 500–700 lines of Dart, excluding UI (inferred).
   `browser-frame-chunks.json` land in phase 2:
   - `relay-base.json`: `relayUrl` + `computerId` + `desktop` → viewer API base (including stripping `/rd/ws` and
     ws→http).
-  - `ladder.json`: `grant` (`stunUrls`/`iceServers`/`directMedia`) + `status.webrtc` → the expected transport ladder.
+  - `ladder.json`: `grant` (`stunUrls`/`iceServers`/`directMedia`) + `status.webrtc` + whether it is the Browser view →
+    the transports in order, why WebRTC is skipped, and whether TURN was missing; plus each step's timeout.
   - `renewal.json`: `expiresInMs` → renewal delay; renewal error code → continue/terminate.
   - `browser-frame-chunks.json` (phase 2): a sequence of DataChannel binary packets → the reassembled frame or a drop
     (out of order, wrong count, oversize).
-    The vectors are checked in `packages/protocol/src/computer-viewer.test.ts` against the pure functions web's viewer
-    calls (`computerViewerBase`, `viewerRenewalDelayMs`, `viewerRenewalFailure`); mobile fetches them by commit with a
-    script, checks sha256, and CI compares. The ladder decision is first extracted from `connectMedia()` into a pure function
-    `viewerLadder(grant, status)` that web uses too.
+    The vectors are checked in `packages/protocol/src/computer-viewer.test.ts` against the pure functions and constants
+    web's viewer uses (`computerViewerBase`, `viewerRenewalDelayMs`, `viewerRenewalFailure`, `viewerLadder({ grant,
+webrtc, browser })`, `COMPUTER_VIEWER_LADDER_TIMEOUTS_MS`, `BrowserFrameAssembler`); mobile fetches them by commit
+    with a script, checks sha256, and CI compares.
 
 ## 5. Privacy and security
 
@@ -549,7 +550,9 @@ Phase 2 ships in its own release and can fall back to screenshots through a remo
 `computerViewer: { appVideo: boolean }` field in the Control Plane's public `GET /runtime-config` snapshot (the
 precedent is `artifacts.enabled`, which the app already reads), on by default and turned off by a deployment setting
 (`COMPUTER_VIEWER_APP_VIDEO=false`, chart `computerViewer.appVideo: false`); when it is off or absent the app stays on
-screenshots.
+screenshots. It is advice to the app, not enforcement: the Control Plane still mints the same grant (TURN included), so
+it is a way back from misbehaving video, not an access control. The app reads it each time watching starts, so an app
+left open picks up a change at its next Watch.
 
 ### 7.2 Later (owner decided not in phase 1)
 

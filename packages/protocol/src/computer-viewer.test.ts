@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import {
   BrowserFrameAssembler,
   COMPUTER_BROWSER_FRAME_CHUNK_BYTES,
+  COMPUTER_VIEWER_LADDER_TIMEOUTS_MS,
   COMPUTER_VIEWER_RENEW_RETRY_MS,
   ComputerStunUrl,
   computerViewerBase,
@@ -90,7 +91,8 @@ describe('shared viewer vectors', () => {
   })
 
   it('ladder.json: the WebRTC transports in order, or why there is no WebRTC', () => {
-    const { cases } = vectors<{
+    const { timeoutsMs, cases } = vectors<{
+      timeoutsMs: Record<string, number>
       cases: {
         name: string
         grant: { stunUrls: string[]; iceServers: unknown[]; directMedia: boolean }
@@ -101,6 +103,7 @@ describe('shared viewer vectors', () => {
         turnMissing: boolean
       }[]
     }>('ladder.json')
+    expect(COMPUTER_VIEWER_LADDER_TIMEOUTS_MS).toEqual(timeoutsMs)
     for (const c of cases) {
       expect(viewerLadder({ grant: c.grant, webrtc: c.webrtc, browser: c.browser }), c.name).toEqual({
         unavailable: c.unavailable,
