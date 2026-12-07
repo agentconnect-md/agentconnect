@@ -45,6 +45,8 @@ export class NotesRuns {
   private readonly published = new Map<string, string | undefined>()
   // Live runs' sessions whose notes the Control Plane refused as not one Markdown file.
   private readonly refused = new Set<string>()
+  // Live runs' sessions told their notes no longer exist, as after an owner deleted them.
+  private readonly gone = new Set<string>()
 
   constructor(private readonly deps: NotesRunDeps) {}
 
@@ -61,18 +63,24 @@ export class NotesRuns {
         this.published.set(id, undefined)
       })
       if (sessionId && this.refused.has(sessionId)) return 'refused'
-      return done === null
-        ? false
-        : { ...(sessionId && this.published.get(sessionId) ? { artifactId: this.published.get(sessionId)! } : {}) }
+      const artifactId = sessionId ? this.published.get(sessionId) : undefined
+      if (done === null) return false
+      return artifactId ? { artifactId } : sessionId && this.gone.has(sessionId) ? 'gone' : {}
     } finally {
       if (sessionId) this.published.delete(sessionId)
       if (sessionId) this.refused.delete(sessionId)
+      if (sessionId) this.gone.delete(sessionId)
     }
   }
 
   /** A `notes-format` refusal: final for this run, which the same document would meet again. */
   noteRefused(sessionId: string): void {
     if (this.published.has(sessionId)) this.refused.add(sessionId)
+  }
+
+  /** A `not-found` answer for the notes a live run was given: they were deleted, so the next run starts new ones. */
+  noteGone(sessionId: string): void {
+    if (this.published.has(sessionId)) this.gone.add(sessionId)
   }
 
   /** An artifact a session published; kept only for a live notes run's session. */

@@ -129,6 +129,14 @@ export class NotesRecords {
     )
   }
 
+  /** The conversation's notes were deleted: no run is given their id again. */
+  async forget(key: { agentId: string; integrationId: string; conversationId: string }): Promise<void> {
+    await this.db.query(
+      'UPDATE notes_conversation SET artifactId = NULL WHERE agentId = ? AND integrationId = ? AND conversationId = ?',
+      [key.agentId, key.integrationId, key.conversationId]
+    )
+  }
+
   /** A run for this activity failed, or `attempts` ended its tries; one for newer activity has already reset the count. */
   async failed(
     key: { agentId: string; integrationId: string; conversationId: string },

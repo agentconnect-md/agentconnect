@@ -200,6 +200,32 @@ describe('the Notes watch', () => {
     expect(row?.attempts).toBe(3)
   })
 
+  it('starts a new document after the notes were deleted, and covers the activity only once it publishes', async () => {
+    const FIRST = '11111111-1111-4111-8111-111111111111'
+    const SECOND = '22222222-2222-4222-8222-222222222222'
+    let activity = T0 + MIN
+    const w = await world(
+      () => [ref('archive:c', activity)],
+      (job) => (job.artifactId === FIRST ? 'gone' : { artifactId: w.jobs.length > 1 ? SECOND : FIRST })
+    )
+    await w.sweep()
+    w.at(T0 + 40 * MIN)
+    await w.sweep()
+    activity = T0 + 41 * MIN
+    w.at(T0 + 80 * MIN)
+    await w.sweep()
+    expect(w.jobs.map((j) => j.artifactId)).toEqual([undefined, FIRST])
+    expect(await store!.notesRecords.uncovered(AGENT)).toMatchObject([{ artifactId: null, attempts: 1 }])
+    w.at(T0 + 85 * MIN)
+    await w.sweep()
+    expect(w.jobs.map((j) => j.artifactId)).toEqual([undefined, FIRST, undefined])
+    expect(await store!.notesRecords.uncovered(AGENT)).toEqual([])
+    activity = T0 + 86 * MIN
+    w.at(T0 + 120 * MIN)
+    await w.sweep()
+    expect(w.jobs.at(-1)?.artifactId).toBe(SECOND)
+  })
+
   it('does not retry a run whose notes were refused as not one Markdown file', async () => {
     const w = await world(
       () => [ref('archive:c', T0 + MIN)],

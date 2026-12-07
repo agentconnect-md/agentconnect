@@ -50,7 +50,7 @@ export interface NotesJob {
 }
 
 /** How a run ended: false on an error, `refused` when its notes were not one Markdown file, else the notes it published, if any. */
-export type NotesRunResult = false | 'refused' | { artifactId?: string }
+export type NotesRunResult = false | 'refused' | 'gone' | { artifactId?: string }
 
 export interface NotesWatchDeps {
   now(): number
@@ -62,7 +62,10 @@ export interface NotesWatchDeps {
   available(): boolean
   /** The bot's live connection where this daemon holds it. */
   connection(integrationId: string): unknown
-  records: Pick<NotesRecords, 'watch' | 'looked' | 'forgetWatch' | 'saw' | 'uncovered' | 'covered' | 'failed'>
+  records: Pick<
+    NotesRecords,
+    'watch' | 'looked' | 'forgetWatch' | 'saw' | 'uncovered' | 'covered' | 'failed' | 'forget'
+  >
   run(job: NotesJob, conn: NotesConnection): Promise<NotesRunResult>
   log: { warn(message: string): void }
 }
@@ -170,6 +173,11 @@ export class NotesWatch {
       })
       // A refused format is not retried: the conversation waits for its next activity, as after the last failed attempt.
       if (ok === 'refused') return await this.deps.records.failed(row, row.activityAt, NOTES_MAX_ATTEMPTS)
+      // Deleted notes are forgotten and the activity stays uncovered, so the next run writes a new document.
+      if (ok === 'gone') {
+        await this.deps.records.forget(row)
+        return await this.deps.records.failed(row, row.activityAt)
+      }
       if (ok) await this.deps.records.covered(row, row.activityAt, ok.artifactId)
       else return await this.deps.records.failed(row, row.activityAt)
     }

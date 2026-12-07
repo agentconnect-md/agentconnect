@@ -48,19 +48,19 @@ Not goals of this design:
 
 ## 3. Decisions
 
-| #   | Decision                                                                                                                                                            |
-| --- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| D1  | The surface is called Notes, after what a person gets. It is not named after the archive: a source is where notes come from, and there will be more than one kind.  |
-| D2  | Notes are a page of their own, not rows among sessions. A source conversation is not a session: the agent is not in it and its people are mostly not console users. |
-| D3  | The source conversation is read from the archive server each time it is shown. Nothing of it is stored.                                                             |
-| D4  | Notes are artifacts. They get revisions, a viewer and sharing from [artifacts.md](artifacts.md) and add none of their own.                                          |
-| D5  | Notes are seen by organization owners, the people who may read the archive. An owner shares them as any artifact is shared.                                         |
-| D6  | Every archived conversation gets notes, direct chats included, with no step where a person creates them.                                                            |
-| D7  | A conversation is noted once it has had no new message for its source's interval, thirty minutes unless changed. No new message, no new revision.                   |
-| D8  | One running document per conversation. A conversation is what a person looks for, and a week is not a boundary anyone in it recognizes. Each run rewrites it.       |
-| D9  | Connecting the archive is the choice: Notes are on once it is set. The setting is the source's, not the agent's, since sources differ in what they need (§6).       |
-| D10 | A notes page has one chat, shared by everyone who can see the notes, in which the agent answers when it is mentioned (§8). It is not part of the first version.     |
-| D11 | Notes need artifacts. A deployment without the artifact store has no Notes: no runs, no page, no setting.                                                           |
+| #   | Decision                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| --- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| D1  | The surface is called Notes, after what a person gets. It is not named after the archive: a source is where notes come from, and there will be more than one kind.                                                                                                                                                                                                                                                         |
+| D2  | Notes are a page of their own, not rows among sessions. A source conversation is not a session: the agent is not in it and its people are mostly not console users.                                                                                                                                                                                                                                                        |
+| D3  | The source conversation is read from the archive server each time it is shown. Nothing of it is stored.                                                                                                                                                                                                                                                                                                                    |
+| D4  | Notes are artifacts. They get revisions, a viewer and sharing from [artifacts.md](artifacts.md) and add none of their own.                                                                                                                                                                                                                                                                                                 |
+| D5  | Notes are seen by organization owners, the people who may read the archive. An owner shares them as any artifact is shared.                                                                                                                                                                                                                                                                                                |
+| D6  | Every archived conversation gets notes, direct chats included, with no step where a person creates them.                                                                                                                                                                                                                                                                                                                   |
+| D7  | A conversation is noted once it has had no new message for its source's interval, thirty minutes unless changed. No new message, no new revision.                                                                                                                                                                                                                                                                          |
+| D8  | One running document per conversation. A conversation is what a person looks for, and a week is not a boundary anyone in it recognizes. Each run rewrites it. The document is the current record: what a run condenses or drops stays only in earlier revisions, for the artifact store's ordinary retention of older revisions ([artifacts.md](artifacts.md) D12), and is then gone. Notes add no retention of their own. |
+| D9  | Connecting the archive is the choice: Notes are on once it is set. The setting is the source's, not the agent's, since sources differ in what they need (§6).                                                                                                                                                                                                                                                              |
+| D10 | A notes page has one chat, shared by everyone who can see the notes, in which the agent answers when it is mentioned (§8). It is not part of the first version.                                                                                                                                                                                                                                                            |
+| D11 | Notes need artifacts. A deployment without the artifact store has no Notes: no runs, no page, no setting.                                                                                                                                                                                                                                                                                                                  |
 
 ## 4. The notes run
 
@@ -292,8 +292,11 @@ its own before it is built.
 - **Notes outlive the source.** The archive keeps a message for as long as its server is set
   to, and an artifact's latest revision is kept until deleted. Notes are a summary an owner
   may share, so they follow the artifact's rules and not the archive's. One running document
-  condenses what is old, so what it said earlier is in its revisions, which are kept the same
-  way.
+  condenses or drops what is old. The latest revision is the current record and is kept until
+  deleted; an earlier revision, and with it what a run condensed or dropped, is removed once
+  older than the publishing daemon's session retention ([artifacts.md](artifacts.md) D12,
+  §10.1). Notes add no retention of their own, and the source conversation's own retention is
+  the archive server's.
 
 ## 10. Rollout
 
