@@ -333,6 +333,24 @@ export class PgPushRepo {
       WHERE "id" = ${rootId} OR "taskParentSessionId" = ${rootId}`)
   }
 
+  /** The title a conversation is shown under: a multi-agent webchat conversation's primary participant's, else the root's own. */
+  async conversationTitle(rootId: string): Promise<string | null> {
+    const rows = await this.db.$queryRaw<Array<{ title: string | null }>>(Prisma.sql`
+      SELECT COALESCE(
+        (
+          SELECT ps."title" FROM "webchat_conversation_agent" p
+          JOIN "webchat_conversation" c ON c."id" = p."conversationId"
+          JOIN "session_meta" ps ON ps."id" = p."currentSessionId"
+          WHERE s."platform" = 'webchat' AND c."id"::text = s."channel" AND c."orgId" = s."orgId"
+            AND p."role" = 'primary' AND p."removedAt" IS NULL
+        ),
+        s."title"
+      ) AS "title"
+      FROM "session_meta" s
+      WHERE s."id" = ${rootId}`)
+    return rows[0]?.title ?? null
+  }
+
   async notices(rootId: string): Promise<Array<PushNoticeRow & { orgId: string }>> {
     const rows = await this.db.pushNotice.findMany({ where: { sessionId: rootId } })
     return rows.map((row) => ({

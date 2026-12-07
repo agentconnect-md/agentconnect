@@ -233,6 +233,7 @@ export class PushWorker {
     }
 
     let hideTitles: Promise<boolean> | undefined
+    let conversationTitle: Promise<string | null> | undefined
     await this.reconcile({
       orgId,
       key,
@@ -246,9 +247,11 @@ export class PushWorker {
       titleFor: async (userId) => {
         const member = candidates.get(userId)
         const rootAgent = root ? await agentOf(root.agentId) : null
-        if (!root?.title || !rootAgent || !member || !mayView(root, rootAgent, member)) return undefined
+        if (!root || !rootAgent || !member || !mayView(root, rootAgent, member)) return undefined
         if (await (hideTitles ??= repo.hideTitles(orgId))) return undefined
-        return cut(root.title, MAX_TITLE)
+        // One conversation, one title: a multi-agent chat's member pushes carry the primary participant's (webchat-multi-agents.md §8).
+        const title = await (conversationTitle ??= repo.conversationTitle(root.id))
+        return title ? cut(title, MAX_TITLE) : undefined
       }
     })
   }

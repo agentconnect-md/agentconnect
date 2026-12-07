@@ -924,6 +924,38 @@ describe('retention-purge projection (#485)', () => {
     expect(page.sessions[0]!.contentPurgedPartial).toBeUndefined()
   })
 
+  it('titles a multi-agent row by the conversation, not by whoever replied last', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(
+        async () =>
+          new Response(
+            JSON.stringify({
+              conversations: [
+                {
+                  key: 'webchat:C1:T1',
+                  platform: 'webchat',
+                  channel: 'C1',
+                  thread: 'T1',
+                  sessions: [
+                    { ...memberDto('rep', 'agent-b', null), title: 'Member title' },
+                    { ...memberDto('peer', 'agent-a', null), title: 'Primary title' }
+                  ],
+                  memberSessionIds: ['rep', 'peer'],
+                  title: 'Primary title'
+                }
+              ],
+              total: 1,
+              nextCursor: null
+            }),
+            { status: 200, headers: { 'content-type': 'application/json' } }
+          )
+      )
+    )
+    const page = await fetchConversations(undefined, 50, 'org-1')
+    expect(page.sessions[0]).toMatchObject({ id: 'rep', title: 'Primary title' })
+  })
+
   it('leaves an intact conversation unmarked', async () => {
     stubConversations([memberDto('rep', 'agent-a', null), memberDto('peer', 'agent-b', null)])
 

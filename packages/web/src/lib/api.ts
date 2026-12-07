@@ -617,6 +617,8 @@ export interface ConversationDto {
   memberSessionIds?: string[]
   /** Key-addressed resolver only: the stable representative in `sessions` (webchat primary, else earliest started). */
   representativeSessionId?: string
+  /** A multi-agent webchat conversation's title, its primary participant's; absent where the representative's own stands. */
+  title?: string | null
 }
 
 /** Why a provider failed closed — a CAUSE, never a target (no channel, user or
@@ -2864,6 +2866,8 @@ export async function fetchConversations(
       ...rep,
       ...identity,
       ...purge,
+      // One title per conversation, whoever replied last (webchat-multi-agents.md §8).
+      ...(conversation.title ? { title: conversation.title } : {}),
       // The members the FILTER returned, which is what the row can name. Each
       // Session DTO carries a safe display projection even when the owning Agent
       // itself is hidden from the caller.

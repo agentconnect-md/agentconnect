@@ -1235,7 +1235,8 @@ export function sessionRoutes(deps: HttpDeps) {
             sessions: c.sessions.map((session) =>
               sessionDto(session, hookMetadata, agentNames, channelNames, triggerUsers, schedules, unread, pullRequests)
             ),
-            memberSessionIds: c.memberSessionIds
+            memberSessionIds: c.memberSessionIds,
+            ...(c.title !== undefined ? { title: c.title } : {})
           })),
           total: page.total,
           nextCursor,

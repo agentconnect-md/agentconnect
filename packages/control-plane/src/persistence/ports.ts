@@ -2608,6 +2608,8 @@ export interface ConversationRecord {
    *  members an agent filter kept out of `sessions` included. Who took part is a
    *  property of the conversation, not of the filter reading it. */
   memberSessionIds: string[]
+  /** The conversation's own title where it differs in kind from its members': a multi-agent webchat conversation's primary participant's. */
+  title?: string | null
 }
 
 export interface ConversationPageRecord {

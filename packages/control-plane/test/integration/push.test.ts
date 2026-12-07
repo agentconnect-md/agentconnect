@@ -442,6 +442,49 @@ describe('push triggers and worker', () => {
     expect(h.transport.sent).toHaveLength(1)
   })
 
+  it("titles a member session's push with its conversation's, the primary participant's", async () => {
+    const h = harness()
+    await h.register(DEFAULT_OWNER_ID)
+    const primary = await seedPushAgent()
+    const memberAgent = await seedPushAgent()
+    const primarySession = await webchatSession(primary, DEFAULT_OWNER_ID, { title: 'Primary title' })
+    const memberSession = await webchatSession(memberAgent, DEFAULT_OWNER_ID, { title: 'Member title' })
+    const conversationId = randomUUID()
+    await prisma.webchatConversation.create({
+      data: { id: conversationId, orgId: DEFAULT_ORG_ID, agentId: primary, userId: DEFAULT_OWNER_ID }
+    })
+    await prisma.webchatConversationAgent.createMany({
+      data: [
+        {
+          conversationId,
+          agentId: primary,
+          role: 'primary',
+          ord: 0,
+          currentSessionId: primarySession,
+          addedByUserId: DEFAULT_OWNER_ID
+        },
+        {
+          conversationId,
+          agentId: memberAgent,
+          role: 'member',
+          ord: 1,
+          currentSessionId: memberSession,
+          addedByUserId: DEFAULT_OWNER_ID
+        }
+      ]
+    })
+    await prisma.sessionMeta.updateMany({
+      where: { id: { in: [primarySession, memberSession] } },
+      data: { channel: conversationId }
+    })
+    await h.session.markRead(DEFAULT_OWNER_ID, [SessionId(memberSession)], new Date(T0 - 30_000))
+    await milestone(h, memberAgent, memberSession)
+    await h.after(GRACE)
+    expect(h.transport.sent.map(({ message }) => message)).toEqual([
+      expect.objectContaining({ kind: 'reply', key: `conv:${memberSession}`, title: 'Primary title' })
+    ])
+  })
+
   it('sends nothing to a member who reads the chat within the grace period', async () => {
     const h = harness()
     await h.register(DEFAULT_OWNER_ID)
