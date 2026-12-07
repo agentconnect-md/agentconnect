@@ -273,18 +273,27 @@ The probe runs on `SessionPanel.attach()`; `opensOn` does not change for PR (Ses
   1. Tap **Merge** → a confirmation sheet showing `#number`, title, `head → base`, the **merge method "Squash
      and merge"**, the current checks summary and review decision (failed checks or changes requested are
      written in a warning color), and the `linkScope: shared` / `linkAmbiguous` hints;
-  2. opening the sheet **forces one re-read** (`refresh=true`) and renders the sheet from the fresh
-     projection, narrowing the window in which the 20s cache shows something other than what will merge (the
-     server still pins `headOid`; this only makes what the user sees match what is pinned);
-  3. tapping the danger-styled **Confirm merge** in the sheet calls `POST …/merge`;
-  4. on success, `Haptics.medium()` and a re-read.
+  2. opening the sheet **forces one re-read** (`refresh=true`) and renders the sheet from that fresh
+     projection, which the sheet keeps as its own snapshot, `headOid` included; a later re-read (the turn-end
+     refresh, a poll) does not change what an open sheet shows;
+  3. tapping the danger-styled **Confirm merge** calls `POST …/merge {expectedHeadOid}` with the snapshot's
+     head. Without it the CP pins whatever head its projection holds at confirm time — the cached one if under
+     20s old, else a fresh read — which is not necessarily the head the user saw (a turn that pushes while the
+     sheet is open, or a sheet left open past 20s). With it the CP refuses with 409 `PULL_REQUEST_HEAD_MOVED`
+     when its projection's head differs, and pins GitHub's `mergePullRequest` to that head, so GitHub refuses
+     a later push too (decision 11);
+  4. on `PULL_REQUEST_HEAD_MOVED` the sheet re-reads, renders the new head's checks and reviews with "New
+     commits were pushed — review again", and waits for another Confirm;
+  5. on success, `Haptics.medium()` and a re-read.
   - `Biometrics` stays reserved for "Always allow"; merging does not reuse it.
 - **`AUTO_MERGE_ALREADY_MERGEABLE`**: when an arm is refused this way, the app takes the user straight to
   step 1's Merge confirmation sheet instead of only showing an error (web only shows the error text).
 - **`AUTO_MERGE_SANDBOX_ASLEEP`**: the app needs a flow equivalent to web's `retryAfterWake`. The app has no
   "wake the agent's sandbox" call today (read: no wake request in `api_client.dart`). Phase 2 only says "The
   agent's sandbox is asleep — send a message in the session to wake it, then try again"; phase 3 adds the
-  wake (the CP route behind web's `wakeAgent(agentId, sessionId)`).
+  wake (`POST /agents/:id/wake`, behind web's `wakeAgent(agentId, sessionId)`). That route requires edit
+  access to the agent, a narrower gate than merging (risk 2), so the phase 2 hint stays for callers the wake
+  answers 403.
 
 ### 4.3 The gate for turn actions (G4)
 
@@ -299,6 +308,9 @@ The app's Auto-fix / Create PR require:
 - `participants <= 1`: not offered in multi-agent sessions (as on web);
 - sending uses a new `ChatController.sendStandalone(text)` (which calls `_start` only when idle) rather than
   reusing `send()`.
+
+The instruction text is web's `autoFixInstruction` / `createPullRequestInstruction`, copied into the app with a
+comment naming that source and a unit test pinning the exact text (decision 13).
 
 Create PR's `base`: the app reads `base` from `GET /agents/:id/workspace/gitlog` instead (matching web's
 `baseBranchOf(log.base)`), passing `null` when it cannot, so the instruction lets the agent derive it — it
@@ -336,8 +348,12 @@ mergePullRequest(orgId, sessionId)              → POST /orgs/{org}/sessions/{i
 gitLog(orgId, agentId, sessionId)               → GET  /orgs/{org}/agents/{id}/workspace/gitlog?sessionId=  (base only)
 ```
 
-The `SessionPullRequest` model mirrors web's `SessionPullRequestDto`; every optional field (`autoMerge*`,
-`link*`, `canMerge`, `provider`) is treated as "missing = older CP", as on web. The 409 `code` is parsed from
+The `SessionPullRequest` model mirrors web's `SessionPullRequestDto`. Optional display fields (`autoMerge*`,
+`link*`, `provider`) are treated as "missing = older CP", as on web. **`canMerge` is different: when it is
+absent the app offers no writes** (decision 12). Web reads an absent `canMerge` as yes because web ships with
+its CP; the app does not, and a self-hosted CP older than #4630 (every `v2.19.x` stable) has the write routes
+without the caller gate, so the field's presence is the app's phase 0 marker. Merge also needs `headOid`
+(decision 11); a CP without it gets Merge-when-ready but no direct Merge. The 409 `code` is parsed from
 the error body (`ApiException` already keeps `code`, read).
 
 ### 5.3 Server change: the write routes' caller authorization (G3) — shipped in #4630
@@ -417,7 +433,9 @@ Every session open calls `GET /pull-request`; for a session without a PR that co
 comment in `PullRequestPanel.tsx`). The app opens sessions more often than the web dock does, so phase 3 adds a
 cheap hint field to the session DTO (e.g. `pullRequestLinked: boolean`, from the existing session→run link or
 the feedback association table); the app then probes only when it is `true` or the session is a git worktree,
-and list rows can draw a small PR icon from it. (Decision 6.)
+and list rows can draw a small PR icon from it. (Decision 6.) The run link does not cover a head-branch link (a
+PR the agent opened mid-conversation, §12.6 of webchat-side-panels), so the hint must also be set when a branch
+lookup finds a PR, or the list icon misses those; until then the app keeps probing git-worktree sessions.
 
 ## 6. Other code hosts
 
@@ -460,9 +478,13 @@ The reasons and a phase 3 draft follow.
     conflicts, GitHub refusing N times in a row). Needs a new D→C event frame (e.g. `automerge/event
 {agentId, repoFullName, prNumber, sessionId?, outcome: 'merged'|'blocked', reason}`, behind a feature
     marker); the CP writes a `push_trigger` on receipt.
-  - Recipient: **the person who armed it**. `automerge/set` carries no caller identity today and the watcher
-    is not persisted, so either carry the `userId` to the edge on arm and back in the event, or record in the
-    CP "who armed which PR" (metadata only; body locality holds).
+  - Recipient: **the people who armed it**. `automerge/set` carries no caller identity today and the watcher
+    is not persisted. The CP records "who armed which PR from which session" (metadata only; body locality
+    holds) rather than carrying a `userId` to the edge and back, which would make the recipient a
+    daemon-reported claim. One watcher serves every session that names the PR, so there can be several
+    armers. Whether each may still open the session is checked at delivery, as mobile-push requires, because
+    an arm outlives the armer's access. The event therefore names its `sessionId` (required, not optional).
+  - Audit: the watcher's own merge writes no audit row today; the event is where the CP writes one.
   - Copy: `PUSH_MERGED` ("‹agent›'s pull request #N was merged"), `PUSH_MERGE_BLOCKED` ("Merge of #N is waiting
     on you"); localization keys per mobile-push §5.1. The repository name and PR title are exposures on par
     with the session title, governed by `Org.pushHideTitles`.
@@ -476,20 +498,21 @@ The reasons and a phase 3 draft follow.
 
 Effort is a rough estimate in days for someone who knows the code.
 
-| Phase | Content                                                                                                                                                                                                                                                                                                                     | CP                                                                    | web                                                                 | App                                                                |
-| ----- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------- | ------------------------------------------------------------------- | ------------------------------------------------------------------ |
-| 0     | **Done in #4630.** Write routes' caller authorization (§5.3, decision 1): `maySendInSession` shared with session detail; `denyViewerWrite` + `maySendInSession` on both write routes; the GET's `canMerge`; two `AuditKind` values + migration + writes; integration tests                                                  | Shipped                                                               | Shipped (`canMerge === false` replaces the merge box with a reason) | —                                                                  |
-| 1     | **Read-only PR view**: model + client; phone sheet fourth segment, Mac panel PR tab (full density, decision 10); collapsed check summary, folded reviews, thread cards + full text; degraded/shared/ambiguous hints; probe and refresh cadence (404 ladder 2s/5s/15s, foreground only, decision 6)                          | `provider` on the DTO (~0.5 day, decision 9)                          | —                                                                   | ~4 days (iOS/Android/Mac looks, widget tests)                      |
-| 2     | **Writes**: Merge-when-ready (confirmed once on, `ALREADY_MERGEABLE` hand-off, `SANDBOX_ASLEEP` hint), direct Merge (confirmation sheet + forced re-read, squash only, no biometrics), Auto-fix and Create PR (one tap, `sendStandalone`, gate, `gitlog.base`); the read-only sign-in's disabled hint; `canMerge` respected | —                                                                     | —                                                                   | ~3.5 days                                                          |
-| 3     | **Optional**: the session DTO's `pullRequestLinked` hint + list icon (§5.5); sandbox wake in the app; merge-result push (§7 draft, needs a daemon event frame + push kind, decided then)                                                                                                                                    | Hint ~1.5 days; push ~3 days (protocol frame, trigger, worker branch) | —                                                                   | Hint ~1 day; wake ~1 day; push ~1.5 days (Android/iOS render keys) |
-|       | daemon (phase 3 push only)                                                                                                                                                                                                                                                                                                  | `automerge/event` frame, `userId` carried on arm: ~2 days             |                                                                     |                                                                    |
+| Phase | Content                                                                                                                                                                                                                                                                                                                                                                                  | CP                                                                                                                                                                 | web                                                                 | App                                                                |
+| ----- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------- | ------------------------------------------------------------------ |
+| 0     | **Done in #4630.** Write routes' caller authorization (§5.3, decision 1): `maySendInSession` shared with session detail; `denyViewerWrite` + `maySendInSession` on both write routes; the GET's `canMerge`; two `AuditKind` values + migration + writes; integration tests                                                                                                               | Shipped                                                                                                                                                            | Shipped (`canMerge === false` replaces the merge box with a reason) | —                                                                  |
+| 1     | **Read-only PR view**: model + client; phone sheet fourth segment, Mac panel PR tab (full density, decision 10); collapsed check summary, folded reviews, thread cards + full text; degraded/shared/ambiguous hints; probe and refresh cadence (404 ladder 2s/5s/15s, foreground only, decision 6)                                                                                       | `provider` and `headOid` on the DTO, `expectedHeadOid` on merge (~1 day, decisions 9 and 11); a threat-model entry for a caller borrowing the agent's GitHub write | Merge sends `expectedHeadOid`                                       | ~4 days (iOS/Android/Mac looks, widget tests)                      |
+| 2     | **Writes**: Merge-when-ready (confirmed once on, `ALREADY_MERGEABLE` hand-off, `SANDBOX_ASLEEP` hint), direct Merge (confirmation sheet + forced re-read + `expectedHeadOid`, squash only, no biometrics), Auto-fix and Create PR (one tap, `sendStandalone`, gate, `gitlog.base`); the read-only sign-in's disabled hint; writes only when `canMerge` is present and true (decision 12) | —                                                                                                                                                                  | —                                                                   | ~3.5 days                                                          |
+| 3     | **Optional**: the session DTO's `pullRequestLinked` hint + list icon (§5.5); sandbox wake in the app; merge-result push (§7 draft, needs a daemon event frame + push kind, decided then)                                                                                                                                                                                                 | Hint ~1.5 days; push ~3 days (protocol frame, trigger, worker branch)                                                                                              | —                                                                   | Hint ~1 day; wake ~1 day; push ~1.5 days (Android/iOS render keys) |
+|       | daemon (phase 3 push only)                                                                                                                                                                                                                                                                                                                                                               | `automerge/event` frame, `userId` carried on arm: ~2 days                                                                                                          |                                                                     |                                                                    |
 
 ## 9. Risks
 
 1. **Mistaken merge** (highest). A phone mis-tap, irreversible. Mitigation: the confirmation sheet (danger-styled
-   confirm button) + a forced re-read when it opens + the server's `headOid` pin. Decision 2 adds no biometrics,
-   so anyone holding an unlocked phone can merge with two taps — a trade-off the owner accepted. Residual: the
-   checks the user sees are from the re-read moment; GitHub judges mergeability on the pinned head.
+   confirm button) + a forced re-read when it opens + `expectedHeadOid`, which pins the merge to the head the
+   sheet showed (decision 11). Decision 2 adds no biometrics, so anyone holding an unlocked phone can merge
+   with two taps — a trade-off the owner accepted. Residual: the checks the user sees are from the re-read
+   moment; a check that finishes after it is not shown, and GitHub judges mergeability on the pinned head.
 2. **The caller authorization gap** (§5.3) would have grown once the app had writes. Mitigation: phase 0 first
    (done, #4630); the app's phase 2 depends on it. After phase 0 more people can merge than can edit the agent
    (any collaborator who may message an `org` session) — the trade-off of decision 1: merging is the same level
@@ -506,9 +529,14 @@ Effort is a rough estimate in days for someone who knows the code.
 6. **Multi-agent / shared checkout**: the PR is not necessarily this session's alone. Mitigation: keep the
    `linkScope: shared` and `linkAmbiguous` hints, also on the merge confirmation sheet.
 7. **Older CP**: against a self-hosted CP without these routes the GET 404s, indistinguishable from "no PR".
-   Acceptable: the tab simply does not show.
+   Acceptable: the tab simply does not show. A CP with the routes but older than #4630 sends no `canMerge`, and
+   the app then offers no writes (decision 12), because those routes lack the caller gate.
+8. **Signing a device out does not disarm.** A Merge-when-ready armed from a phone keeps running after that
+   phone is signed out or revoked; with no biometrics on either write this is worth knowing. Mitigation: the
+   watcher still merges only under its own conditions, the arm is audited with its credential kind, and anyone
+   who may merge can disarm it from web or another device. Not addressed further.
 
-## 10. Decisions (2026-12-04)
+## 10. Decisions (2026-12-04; 11–13 added in review, 2026-12-07)
 
 1. **The merge / auto-merge caller is whoever may send this session's agent a message, except organization
    viewers.** Implemented by reusing the session-continuation authorization (`continuationAudience` →
@@ -534,3 +562,13 @@ Effort is a rough estimate in days for someone who knows the code.
 9. **The GET DTO gains an optional `provider` field**, which decides the app's "View on GitHub" copy (§6).
 10. **The Mac PR tab uses web's full density**, not collapsed; components are shared with phones, with
     expanded defaults (§3.3).
+11. **Merge pins the head the user saw.** The GET carries `headOid` (nullable) and `POST …/merge` takes an
+    optional `expectedHeadOid`, refused with 409 `PULL_REQUEST_HEAD_MOVED` when the CP's projection has another
+    head; web sends it too. CP change in phase 1 beside `provider` (§4.2).
+12. **An absent `canMerge` means no writes in the app** (not web's "absent reads as yes"), since the app talks
+    to CPs older than #4630 (§5.2).
+13. **The app keeps its own copy of the agent instructions and the tab rule.** `autoFixInstruction`,
+    `createPullRequestInstruction`, the 404 tab rule (`prBranchScoped` and its conditions) and the multi-agent
+    rule are restated in the app, each with a comment naming web's source and an app unit test pinning the exact
+    instruction text, so a change on either side shows up in review. A CP-served instruction was considered and
+    deferred: the text is the client's request to the agent, not a server rule, and nothing else needs it.
