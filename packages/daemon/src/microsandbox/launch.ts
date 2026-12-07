@@ -18,6 +18,7 @@ import {
   compactReadRoots,
   contains,
   normalizeSandboxMounts,
+  SandboxMountError,
   protectedSandboxRoots
 } from '../runtimes/read-roots.js'
 import { sharedCredentialProfile } from '../runtimes/runtime-credentials.js'
@@ -80,6 +81,16 @@ export function microsandboxRuntimeHome(scopeDir: string, hostKey?: HostKey, ses
   return hostKey && hostKeySessionKey(hostKey) !== undefined && home === join(scopeDir, 'home')
     ? join(scopeDir, 'runtime-homes', hostKeyDirName(hostKey), 'home')
     : home
+}
+
+/** The daemon's own derived mounts, normalized like operator ones; a fault in them is the daemon's, so it is not typed as `sandbox.mounts`. */
+function daemonOwnedMounts(mounts: SandboxMount[], hostEnv: NodeJS.ProcessEnv): SandboxMount[] {
+  try {
+    return normalizeSandboxMounts(mounts, hostEnv, 'microsandbox')
+  } catch (error) {
+    if (error instanceof SandboxMountError) throw new Error(`daemon-owned microsandbox mount: ${error.message}`)
+    throw error
+  }
 }
 
 export function prepareMicrosandboxLaunch(opts: PrepareMicrosandboxLaunchOptions): PreparedRuntimeLaunch & {
@@ -150,12 +161,10 @@ export function prepareMicrosandboxLaunch(opts: PrepareMicrosandboxLaunchOptions
       .filter((path) => !writeRoots.some((write) => contains(write, path)))
       .map((source) => ({ source, target: source, mode: 'readonly' as const })),
     ...writeRoots.map((source) => ({ source, target: source, mode: 'writable' as const })),
-    ...normalizeSandboxMounts([...(opts.trustedMounts ?? []), ...memoryMounts], hostEnv, 'microsandbox').map(
-      (mount) => ({
-        ...mount,
-        source: automaticSource(mount.source)
-      })
-    )
+    ...daemonOwnedMounts([...(opts.trustedMounts ?? []), ...memoryMounts], hostEnv).map((mount) => ({
+      ...mount,
+      source: automaticSource(mount.source)
+    }))
   ]
   const configured = normalizeSandboxMounts(opts.mounts, hostEnv, 'microsandbox', runtimeHome)
   const protectedPaths = protectedSandboxRoots({ ...opts, hostEnv })
@@ -163,7 +172,7 @@ export function prepareMicrosandboxLaunch(opts: PrepareMicrosandboxLaunchOptions
     canonicalPath(path, hostEnv)
   )
   if (configured.some(({ source }) => protectedSources.some((path) => contains(source, path)))) {
-    throw new Error('sandbox.mounts source would reopen a protected host path')
+    throw new SandboxMountError('sandbox.mounts source would reopen a protected host path')
   }
   const ownedTargets = [
     '/run',
@@ -183,7 +192,7 @@ export function prepareMicrosandboxLaunch(opts: PrepareMicrosandboxLaunchOptions
           (contains(target, mount.target) && !(withinHome && contains(target, runtimeHome)))
       )
     ) {
-      throw new Error(`sandbox.mounts target overlaps an automatic microsandbox mount: ${mount.target}`)
+      throw new SandboxMountError(`sandbox.mounts target overlaps an automatic microsandbox mount: ${mount.target}`)
     }
   }
 
@@ -215,9 +224,11 @@ export function prepareMicrosandboxLaunch(opts: PrepareMicrosandboxLaunchOptions
   env[AGENT_CHANNEL_SOCKET_ENV] = SANDBOX_TUNNEL_PATHS.agent
   const mounts = [...automatic, ...configured]
   const protectedSourcesForLaunch = protectedCredentials?.sources.map((path) => canonicalPath(path, hostEnv)) ?? []
-  if (mounts.some(({ source }) => protectedSourcesForLaunch.some((path) => contains(source, path)))) {
-    throw new Error('sandbox.mounts would expose a protected host credential source')
-  }
+  const exposes = ({ source }: SandboxMount) => protectedSourcesForLaunch.some((path) => contains(source, path))
+  if (configured.some(exposes))
+    throw new SandboxMountError('sandbox.mounts would expose a protected host credential source')
+  if (automatic.some(exposes))
+    throw new Error('an automatic microsandbox mount would expose a protected host credential source')
   const credentialProfile = sharedCredentialProfile(opts.runtimeId, opts.runtime)
   const claudeRuntime = Boolean(opts.runtime && isClaudeRuntimeDef(opts.runtime))
   const claudeSettings = claudeRuntime ? prepareClaudeProtectedSettings(scopeDir, env) : undefined
@@ -251,7 +262,7 @@ export function prepareMicrosandboxLaunch(opts: PrepareMicrosandboxLaunchOptions
   const providerFiles = claudeSettings ? claudeProviderCredentialFiles(env, opts.cwd).map(({ path }) => path) : []
   for (const { target } of configured) {
     if ([...privateStateTargets, ...providerFiles].some((path) => contains(path, target) || contains(target, path))) {
-      throw new Error(`sandbox.mounts target overlaps protected runtime state: ${target}`)
+      throw new SandboxMountError(`sandbox.mounts target overlaps protected runtime state: ${target}`)
     }
   }
   for (const path of providerFiles) {

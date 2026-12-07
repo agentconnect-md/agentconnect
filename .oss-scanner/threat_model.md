@@ -51,6 +51,13 @@ Sandbox tiers, in increasing strength (`session-executors.md` section 5, `daemon
 A session that acts on input the operator does not control is untrusted _because of that input_,
 whatever authorized its trigger, and is meant to run in `microsandbox` or a pool pod.
 
+Before each local sandboxed launch the daemon recreates, with `mkdir -p` as the daemon account, a
+`writable` `sandbox.mounts` source that was validated at startup and has since disappeared
+(`restoreWritableMountSources`). A session that can write the parent of such a source (nested writable
+mounts) can delete it and replace a parent with a symlink, steering that daemon-side directory creation.
+The exposure is an empty directory at a path the session chose, created with the daemon account's rights;
+a finding must show more than that.
+
 ## Trust boundaries and where untrusted input enters
 
 1. **Relay HTTP ingress** (`relay/src/platforms/*`, `relay/src/hooks/`): unauthenticated internet.

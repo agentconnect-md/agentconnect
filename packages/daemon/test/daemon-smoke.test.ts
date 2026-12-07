@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { Daemon } from '../src/daemon.js'
+import { isSandboxMountError } from '../src/runtimes/read-roots.js'
 import { KeyServerError } from '../src/key-server/client.js'
 import { AGENT_CHANNEL_AGENT_ENV, AGENT_CHANNEL_CAPABILITY_ENV } from '../src/cp/agent-channel-server.js'
 import { agentHostKey } from '../src/acp/host-key.js'
@@ -237,6 +238,15 @@ describe('Daemon (no Slack, injected ACP host)', () => {
             available: false,
             reason: expect.stringMatching(/sandbox\.mounts source does not exist/)
           })
+          // The refusal a session start meets carries the mount fault, so its hook reports sandbox_mount_unavailable.
+          let refusal: unknown
+          try {
+            ;(daemon as any).assertStrategyRunnable({ id: 'example-agent' }, strategy)
+          } catch (error) {
+            refusal = error
+          }
+          expect(refusal).toBeInstanceOf(Error)
+          expect(isSandboxMountError(refusal)).toBe(true)
         }
       } finally {
         await daemon.stop()

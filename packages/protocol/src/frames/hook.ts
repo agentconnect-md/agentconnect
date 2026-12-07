@@ -461,6 +461,9 @@ export const HOOK_REPORT_REASON_AGENT_HANDOVER = 'agent_handover' as const
 /** The delivery's session is bound to another source, so its turn was refused before it ran. */
 export const HOOK_REPORT_REASON_SESSION_SOURCE_MISMATCH = 'session_source_mismatch' as const
 
+/** A session could not start because the daemon's `sandbox.mounts` configuration names a path its host cannot provide. */
+export const HOOK_REPORT_REASON_SANDBOX_MOUNT_UNAVAILABLE = 'sandbox_mount_unavailable' as const
+
 /** The hook's settings changed after dispatch, so `hook/start` refused the run (as `details.reason`) and no turn ran. */
 export const HOOK_REPORT_REASON_HOOK_CHANGED = 'hook_changed' as const
 

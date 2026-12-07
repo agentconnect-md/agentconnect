@@ -175,7 +175,28 @@ Ordinary mount identities in retained VM bindings remain unchanged by this renam
 Keep a previously writable path writable when converting duplicate legacy
 entries. Launch preparation consumes only `sandbox.mounts`. Normalization expands
 host `~`, requires existing absolute sources, and resolves symlinks using the
-current root normalization. Existing protected-path checks remain in effect.
+current root normalization, and only validates: startup still refuses a missing
+source of any mode, making the strategy unavailable. A `writable` source that
+passed that check and later disappears is the one case the daemon repairs: before
+each local sandboxed launch it recreates it as an empty directory owned by the
+daemon user and logs the path. A writable mount is operator-owned scratch the
+sessions already write directly, such as a package cache, so an empty one is what
+a wiped cache looks like, and one deleted directory must not fail every sandboxed
+session on the machine until the next restart. A missing `readonly` or `overlay`
+source still fails: an empty stand-in would silently replace content the operator
+expected sessions to read. Startup does not create a source that never existed,
+because a mistyped path or a volume not mounted yet would then quietly send
+session writes to the root filesystem. An environment that bound the directory
+before it was removed (a retained VM, or a running SRT process) keeps the removed
+directory, because a bind mount or virtiofs share holds the directory it opened;
+the recreated one is seen by the next launch that binds it.
+
+A session start refused by a `sandbox.mounts` fault reports the hook reason
+`sandbox_mount_unavailable` instead of `session_start_failed`. This covers a
+fault found at launch and a strategy that startup made unavailable because of
+its mounts, so the reason survives a restart. The review Check names the
+daemon's mount configuration without the host path, which stays in the daemon
+log. Faults in the daemon's own derived mounts are not reported this way. Existing protected-path checks remain in effect.
 After normalization, reject different sources mapped to the same target; merge
 permissions only for entries with the same source and target.
 
