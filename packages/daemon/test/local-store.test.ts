@@ -14,6 +14,7 @@ import {
   type TranscriptEntry,
   OBSERVATION_SWEEP_INSERTS,
   SCHEMA_VERSION,
+  transcriptChannelKey,
   transcriptPromptText
 } from '../src/store/local-store.js'
 import { SqliteAsyncDatabase } from '../src/store/sqlite-async-database.js'
@@ -652,7 +653,7 @@ describe.skipIf(pg)('LocalStore schema versioning', () => {
     expect(version.user_version).toBe(9999) // and the version was not rewritten
   })
 
-  it('drops the shared names DingTalk saved for its people when upgrading a v90 store, and keeps every other', async () => {
+  it('drops the shared names DingTalk saved for its starters, DMs and repliers when upgrading a v90 store', async () => {
     const path = join(mkdtempSync(join(tmpdir(), 'ac-schema-v90-')), 'local.sqlite')
     const initial = await LocalStore.open(path)
     const sessions: [string, string, string][] = [
@@ -680,9 +681,20 @@ describe.skipIf(pg)('LocalStore schema versioning', () => {
       ['user-0002', 'Example User'],
       ['cid-example-group', 'Example Group'],
       ['42', 'Telegram user'],
-      ['-1001', 'Telegram group']
+      ['-1001', 'Telegram group'],
+      ['user-0003', 'Group replier'],
+      ['user-0004', 'Legacy replier'],
+      ['43', 'Telegram replier']
     ]
     for (const [id, name] of names) await initial.setDisplayName(id, name, 1)
+    // Repliers in sessions they did not start, under the bot-scoped transcript key and an older bare one.
+    const replies: [string, string][] = [
+      [transcriptChannelKey('cid-example-group', 'dingtalk:scope-one'), 'user-0003'],
+      ['dm:admin', 'user-0004'],
+      [transcriptChannelKey('-1001', 'telegram:scope-one'), '43']
+    ]
+    for (const [i, [channel, sender]] of replies.entries())
+      await initial.appendTranscript({ channel, thread: 't', ts: `${i + 1}`, sender, kind: 'text', text: 'reply' })
     await initial.setDisplayName('admin', 'Org one admin', 1, 'dingtalk:scope-one')
     await initial.close()
     const legacy = new DatabaseSync(path)
@@ -694,7 +706,8 @@ describe.skipIf(pg)('LocalStore schema versioning', () => {
     expect(Object.fromEntries(await upgraded.getDisplayNames(ids))).toEqual({
       'cid-example-group': 'Example Group',
       '42': 'Telegram user',
-      '-1001': 'Telegram group'
+      '-1001': 'Telegram group',
+      '43': 'Telegram replier'
     })
     expect(Object.fromEntries(await upgraded.getDisplayNames(['admin'], 'dingtalk:scope-one'))).toEqual({
       admin: 'Org one admin'
