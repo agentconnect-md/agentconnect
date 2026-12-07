@@ -268,10 +268,11 @@ export function artifactRoutes(deps: HttpDeps) {
       const agent = producerId
         ? await memo(lookups.agents, producerId, () => deps.repos.agent.get(orgOf(req), AgentId(producerId)))
         : null
+      // Notes are kept by their notes run alone, so a person is offered neither Edit nor Fork (notes.md §5).
+      if (artifact.notesSource != null) return { action: 'none' as const, reason: null, agentId: null, session: null }
       const { action, reason } = artifactEditAction({
         canView: canViewArtifact(artifact, viewer),
-        // Only a notes run replaces notes, so a person is offered Fork (notes.md §5).
-        mayChange: artifact.notesSource == null && canActOnArtifact(ArtifactAction.Update, artifact, viewer),
+        mayChange: canActOnArtifact(ArtifactAction.Update, artifact, viewer),
         agent: !agent ? 'deleted' : canView(agent, ctxOf(req)) ? 'usable' : 'unavailable'
       })
       const agentId = action === 'none' || reason !== null ? null : (producerId as string)
