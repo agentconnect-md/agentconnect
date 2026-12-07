@@ -26,7 +26,12 @@ import {
   SESSION_METADATA_RETRY_MS
 } from '../daemon/constants.js'
 import { formatErr } from '../daemon/text.js'
-import type { LocalStore, SessionMetadataOutboxRow, SessionRecord } from './local-store.js'
+import {
+  transcriptChannelKey,
+  type LocalStore,
+  type SessionMetadataOutboxRow,
+  type SessionRecord
+} from './local-store.js'
 
 /** Exactly what the outbox touches on the Daemon — nothing wider. */
 export interface SessionMetadataHost {
@@ -188,6 +193,16 @@ export class SessionMetadataOutbox {
     if (row?.channelName !== undefined) event.channelName = row.channelName
     if (row?.triggeredByName !== undefined) event.triggeredByName = row.triggeredByName
     if (row?.threadUrl !== undefined) event.threadUrl = row.threadUrl
+    // A webchat session reads unread for its agent's reply, not for a turn that posted nothing (mobile-push.md §2.1).
+    if (slot?.platform === 'webchat') {
+      const replyUs = await store.lastReplyEventTimeUs({
+        transcriptChannel: transcriptChannelKey(slot.channel, slot.transportScope),
+        coordinate: slot.thread,
+        sessionKey: slot.key,
+        agentId: input.agentId
+      })
+      event.lastReplyAt = replyUs === undefined ? null : new Date(Math.floor(replyUs / 1000)).toISOString()
+    }
     // Authorized session overrides win over pinned Decision settings, then the Agent defaults.
     const agent = this.host.agents().get(input.agentId)
     const selected = pinnedDecisionTarget(slot?.decisionModel)

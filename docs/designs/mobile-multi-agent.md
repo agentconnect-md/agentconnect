@@ -346,7 +346,8 @@ Replace the phone's `Segmented` with a header avatar stack like web's `HeaderPeo
   (`DAEMON_FEATURE_MISSING`) or 503 for one member is not an error for the conversation. A lane whose status reads
   "Waiting for approval" with no card to show says who can answer (the 403's message) instead of scrolling to nothing.
 - Push: pushes are keyed per member session (`mobile-push.md`: `taskParentSessionId ?? id`, the payload target is that
-  session id), so one message to three agents is three "replied" notifications. This plan accepts that and changes no
+  session id), so one message that three agents answer is three "replied" notifications; a member that only
+  received the message, or woke and stayed silent, sends none (`mobile-push.md` §2.3). This plan accepts that and changes no
   server; the app opens a member session's push as the whole conversation page, finding the conversation through the
   session detail, and sets the focus to that agent. Folding them into one notification per conversation would be
   server work in `mobile-push.md`, outside this plan.

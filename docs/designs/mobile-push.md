@@ -68,12 +68,12 @@ collapse, and clear-on-read without per-event bookkeeping.
 
 ### 2.1 Events
 
-| Kind       | Shown when (desired state)                                                                                                                                                           | Recipient                                           | Clears when                                       | Phase |
-| ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------- | ------------------------------------------------- | ----- |
-| `reply`    | A webchat session the member started (`platform = webchat`, `ownerIdentity = user:<userId>`, not a task) is unread for them: `SessionRepo.unreadAmong(userId, [id])`, tasks included | That member                                         | Its watermark passes its activity (read anywhere) | 1     |
-| `approval` | A session's `activityState = awaiting_permission` (permission request, elicitation or chat card, slack-approval-dm.md §7)                                                            | One routed member (§2.2)                            | `activityState` leaves `awaiting_permission`      | 1     |
-| `confirm`  | A `webchat_mcp_operation` is `awaiting_confirmation` and not past `confirmationExpiresAt`                                                                                            | The operation's `userId` (the conversation owner)   | Decided, expired, or reaped                       | 2     |
-| `request`  | A capability request is forwarded to a member (`POST /capability-requests/:id/forward`) or lands in a responsible user's Activity                                                    | The forward's target / the agent's responsible user | The request leaves `open`                         | 3     |
+| Kind       | Shown when (desired state)                                                                                                                                                                                                        | Recipient                                           | Clears when                                         | Phase |
+| ---------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------- | --------------------------------------------------- | ----- |
+| `reply`    | A webchat session the member started (`platform = webchat`, `ownerIdentity = user:<userId>`, not a task) is unread for them: `SessionRepo.unreadAmong(userId, [id])`, tasks included (its agent replied after they read it, §2.3) | That member                                         | Its watermark passes its last reply (read anywhere) | 1     |
+| `approval` | A session's `activityState = awaiting_permission` (permission request, elicitation or chat card, slack-approval-dm.md §7)                                                                                                         | One routed member (§2.2)                            | `activityState` leaves `awaiting_permission`        | 1     |
+| `confirm`  | A `webchat_mcp_operation` is `awaiting_confirmation` and not past `confirmationExpiresAt`                                                                                                                                         | The operation's `userId` (the conversation owner)   | Decided, expired, or reaped                         | 2     |
+| `request`  | A capability request is forwarded to a member (`POST /capability-requests/:id/forward`) or lands in a responsible user's Activity                                                                                                 | The forward's target / the agent's responsible user | The request leaves `open`                           | 3     |
 
 One conversation has at most one notification (`kind` precedence `approval` > `confirm` > `reply`),
 matching the app's local rule "one notification per conversation, a later one replaces it". A
@@ -129,11 +129,16 @@ conversation open on any device marks it read within about 2 s (web and app both
 activity while in front, #4451 / mobile-app#46), so the re-check finds it read and nothing is sent.
 This replaces the API_NOTES idea of "watermark moved in the last few seconds".
 
-`reply` does not wait for the turn to end. A milestone at turn start also moves `lastActivityAt`
-**(inferred: the daemon re-emits `event/session` on every status change,
-`store/session-metadata-outbox.ts`)**, so a member who sends and closes the app within the grace
-period can get "‹agent› replied" while the agent is still working, and no second alert when it does
-reply. That occasional early push is accepted; there is no protocol or daemon change for it.
+Unread means the agent replied, not that the session moved. The daemon re-emits `event/session` on
+every status change (`store/session-metadata-outbox.ts`), so `lastActivityAt` also moves at turn
+start and for a turn that posts nothing: in a multi-agent conversation a peer's reply wakes every
+other member (webchat-multi-agents.md §5.2a), and a member left out of the person's @mention stays
+silent but still runs a turn. Unread therefore compares `readAt` with the session's `lastReplyAt`:
+the daemon reports, on each webchat snapshot, when the session's own agent last posted a text row
+in it (`null` before its first), and the CP keeps the newest. A row from a daemon that does not
+report it (`lastReplyAt` null in `session_meta`) falls back to `lastActivityAt`. One rule
+(`persistence/unread.ts`) serves the `reply` push, the badge, and the session list's `unread` on
+web and in the app, so they agree; a coordinator's tasks count as before.
 
 ### 2.4 Badge
 
