@@ -287,6 +287,21 @@ describe('a notes run', () => {
     expect(prompt).toContain('Include no images and no links')
   })
 
+  it('gives a sender the archive has no name for by kind and the end of the id, and a member by their account id', () => {
+    const reading = {
+      name: 'Design review',
+      dropped: false,
+      messages: [
+        { at: T0 + MIN, sender: 'contact-0001-wxyz', senderKind: 'outside contact' as const, text: 'hello' },
+        { at: T0 + 2 * MIN, sender: 'user-alice', senderKind: 'member' as const, text: 'hi' }
+      ]
+    }
+    const prompt = notesPrompt(job, reading, 'n0nce')
+    expect(prompt).toContain('"sender":"outside contact wxyz"')
+    expect(prompt).not.toContain('contact-0001-wxyz')
+    expect(prompt).toContain('"sender":"user-alice"')
+  })
+
   it('titles a conversation with no readable name by its kind, never its raw key', async () => {
     const conn = { ...fakeConn(() => []), nameArchivedConversation: async () => undefined }
     expect((await readForNotes(conn as never, job)).name).toBe('Group · roup')

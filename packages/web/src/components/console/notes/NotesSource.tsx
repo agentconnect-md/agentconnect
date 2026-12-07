@@ -155,15 +155,29 @@ function Item({ item }: { item: SourceItem }) {
   return <Message message={item.message} />
 }
 
+// The kinds an archive names besides text; any other reads as `other`.
+const NAMED_KINDS = ['image', 'file', 'voice'] as const
+
 function Message({ message }: { message: NotesSourceMessageDto }) {
   const t = useTranslations('Notes.source')
   const format = useFormatter()
   const at = new Date(message.ts)
+  // An outside contact the archive has no name for reads as one, with the end of their id to tell two apart.
+  const unnamedOutside = message.senderKind === 'outside' && !message.senderName
+  const sender = unnamedOutside
+    ? t('outsideUnnamed', { tag: message.senderId.slice(-4) })
+    : message.senderName || message.senderId
+  const kind = NAMED_KINDS.find((k) => k === message.kind) ?? 'other'
   return (
     <div data-notes-message={message.id} className="min-w-0">
       <div className="flex items-center gap-[6px] font-sans text-[12px] leading-normal text-(--text-tertiary)">
-        <span className="truncate font-medium text-(--text-primary)">{message.senderName || message.senderId}</span>
-        {message.senderKind === 'outside' && (
+        <span
+          className="truncate font-medium text-(--text-primary)"
+          title={unnamedOutside ? message.senderId : undefined}
+        >
+          {sender}
+        </span>
+        {message.senderKind === 'outside' && !unnamedOutside && (
           <span className="badge bg-(--surface-active) text-(--text-secondary)">{t('outside')}</span>
         )}
         {message.senderKind === 'bot' && (
@@ -178,7 +192,7 @@ function Message({ message }: { message: NotesSourceMessageDto }) {
           {message.text}
         </p>
       ) : (
-        <span className="badge mt-1 bg-(--surface-active) text-(--text-secondary)">{message.kind}</span>
+        <span className="badge mt-1 bg-(--surface-active) text-(--text-secondary)">{t(`kinds.${kind}`)}</span>
       )}
     </div>
   )
