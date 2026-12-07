@@ -50,6 +50,7 @@ import type {
   DutyAgentBundle,
   IntegrationRevoked,
   IntegrationArchiveStatus,
+  IntegrationAppStatus,
   IntegrationTenant,
   RelayRosterEntry
 } from '@agentconnect.md/protocol'
@@ -110,6 +111,12 @@ export interface SocketBotTenant {
 export interface ArchiveStatusRecorder {
   /** False ⇒ the report was not about the bot's current archive address. */
   record(bot: BotRecord, reported: IntegrationArchiveStatus): Promise<boolean>
+}
+
+/** Records an app credential's status a daemon reported on one bot it may speak for. */
+export interface AppStatusRecorder {
+  /** False ⇒ the report was not about the organization's current credential. */
+  record(bot: BotRecord, reported: IntegrationAppStatus): Promise<boolean>
 }
 
 /** Config slice the WS edge reads. */
@@ -189,6 +196,8 @@ export interface DaemonWsDeps {
   socketBotTenant?: SocketBotTenant
   /** Records `integration/archive-status`; absent ⇒ the frame is dropped and `register/ok` does not advertise it. */
   archiveStatus?: ArchiveStatusRecorder
+  /** Records `integration/app-status`; absent ⇒ the frame is dropped and `register/ok` does not advertise it. */
+  appStatus?: AppStatusRecorder
   /** §14.10 for a relay-hosted bot: tell relays a member is making a room, and give the one it made to that member; absent ⇒ such a room keeps its defaults. */
   httpBotRooms?: {
     granted(botId: string, integrationId: string, channelId: string): Promise<boolean>

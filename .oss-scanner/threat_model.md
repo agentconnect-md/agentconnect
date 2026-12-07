@@ -221,6 +221,14 @@ whatever authorized its trigger, and is meant to run in `microsandbox` or a pool
     the read is retried on reserved ids, then removes its bot row only once the integration row is confirmed absent (the Secret goes by cascade), and answers the BotID alone. A QR URL is accepted only on `https://work.weixin.qq.com`,
     calls have timeouts and a bounded body, and a concurrent claim of one code does not read it
     twice. The service is undocumented by WeCom; the pasted BotID and Secret remain the fallback.
+15. **An organization's WeCom app credential** (`daemon/src/platforms/wecom/app.ts`,
+    `control-plane/src/platforms/wecom/app.ts`, `wecom-integration.md` §6). An owner-set enterprise id
+    and app secret, sealed under the organization's key, pushed to every WeCom bot's serving daemon,
+    which sends it only to WeCom's fixed API host to get a token and look up a member's or outside
+    contact's name. A converted account id is used only for the name lookup; the secret, the token
+    and names are never logged nor put in a runtime's environment; calls are budgeted at 60 a minute,
+    have timeouts and a bounded body, and report a closed set of codes. A bot of another enterprise
+    gets no answer and falls back.
 
 ## Invariants worth attacking
 

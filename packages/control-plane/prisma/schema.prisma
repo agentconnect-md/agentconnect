@@ -150,6 +150,7 @@ model Org {
   computers                 Computer[]
   computerRegistrations     ComputerRegistration[]
   computerSettings          ComputerOrgSettings?
+  weComApp                  WeComOrgApp?
   sessionPolicy             OrgSessionPolicy?
   sessionMonths             OrgSessionMonth[]
   sessionAdmissions         OrgSessionAdmission[]
@@ -5782,4 +5783,19 @@ model OrgSessionAdmission {
 
   @@index([orgId])
   @@map("org_session_admission")
+}
+
+/// An organization's WeCom self-built app (wecom-integration.md §6): its enterprise id and sealed secret, used by its WeCom bots' daemons only to name people.
+model WeComOrgApp {
+  orgId     String   @id
+  corpId    String
+  // The app secret, sealed under the organization's key; never returned.
+  secret    String
+  updatedBy String?
+  createdAt DateTime @default(now()) @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @db.Timestamptz(6)
+
+  org Org @relation(fields: [orgId], references: [id], onDelete: Cascade)
+
+  @@map("wecom_org_app")
 }

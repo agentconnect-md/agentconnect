@@ -54,6 +54,8 @@ import type { WeChatLoginService } from '../platforms/wechat/login.js'
 import { createWeComCpProvider } from '../platforms/wecom/provider.js'
 import { createWeComScanClient } from '../platforms/wecom/scan.js'
 import { weComArchiveRoutes, weComCredentialRoutes, weComScanRoutes } from '../platforms/wecom/routes.js'
+import { weComAppRoutes } from '../platforms/wecom/app.js'
+import type { WeComOrgAppStore } from '../persistence/repositories/wecom-app.repo.js'
 import { createEmailCpProvider } from '../platforms/email/provider.js'
 import { emailAddressRoutes } from '../platforms/email/routes.js'
 import { createMattermostCpProvider } from '../platforms/mattermost/provider.js'
@@ -116,6 +118,7 @@ const EXPECTED_MOUNTS: Record<CpRouteScope, Record<string, string[]>> = {
       'PUT /bots/:id/wecom/archive',
       'DELETE /bots/:id/wecom/archive'
     ],
+    weComAppRoutesPlugin: ['GET /wecom/app', 'PUT /wecom/app', 'DELETE /wecom/app'],
     mattermostCredentialRoutesPlugin: [
       'GET /integrations/:id/mattermost/reply-settings',
       'PUT /integrations/:id/mattermost/reply-settings',
@@ -236,6 +239,7 @@ function productionPlatforms(deps: HttpDeps): CpPlatformRegistry {
       installRoutes: [
         weComCredentialRoutes(deps),
         weComArchiveRoutes(deps),
+        weComAppRoutes(deps, {} as WeComOrgAppStore),
         weComScanRoutes(deps, createWeComScanClient())
       ]
     }),
@@ -285,6 +289,9 @@ const INTERACTIVE_ONLY_MOUNTS = new Set([
   'POST /integrations/wecom/scan/claim',
   'PUT /bots/:id/wecom/archive',
   'DELETE /bots/:id/wecom/archive',
+  'GET /wecom/app',
+  'PUT /wecom/app',
+  'DELETE /wecom/app',
   'PUT /bots/:id/mattermost/credentials'
 ])
 

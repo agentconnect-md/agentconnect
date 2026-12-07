@@ -20,6 +20,7 @@ import {
   PgExternalMemoryGrantRepo
 } from '../../src/persistence/repositories/memory-connection.repo.js'
 import type { SecretCipher } from '../../src/secrets/cipher.js'
+import { PgWeComOrgAppStore } from '../../src/persistence/repositories/wecom-app.repo.js'
 import { seedAgent } from '../fixtures/seed.js'
 import { AgentId, BotId, OrgId } from '../../src/domain/ids.js'
 import { DEFAULT_ORG_ID, DEFAULT_OWNER_ID } from '../../prisma/seed.js'
@@ -228,6 +229,10 @@ async function seedAllSecretTables(): Promise<void> {
   })
   await prisma.externalMemoryGrant.create({ data: { connectionId: MEM_CONNECTION, key: 'memgrant-plain' } })
 
+  await prisma.weComOrgApp.create({
+    data: { orgId: DEFAULT_ORG_ID, corpId: 'corp-example', secret: 'wecom-app-plain' }
+  })
+
   // Organization-owned secrets join the sweep like every other secret table
   // (organization-secrets-and-variables.md §5). The sibling `variable` kind holds
   // ordinary configuration inline and has no value row to re-seal.
@@ -307,7 +312,8 @@ describe('rewrapAllSecrets — converge lazy migration / post-rotation rewrap (r
       'slack_install',
       'slack_user_config',
       'slack_workspace_install',
-      'wechat_pending_login'
+      'wechat_pending_login',
+      'wecom_org_app'
     ])
     // Every table saw its seeded row with no concurrent-write skips; bot_secret
     // resealed 2 values (null signingSecret stays null), the external-memory
@@ -319,6 +325,11 @@ describe('rewrapAllSecrets — converge lazy migration / post-rotation rewrap (r
     // Both nullable columns were populated on the seeded registration row.
     expect(stats.find((s) => s.table === 'feishu_app_registration')!.values).toBe(2)
     expect(stats.find((s) => s.table === 'wechat_pending_login')!.values).toBe(2)
+    expect((await prisma.weComOrgApp.findFirstOrThrow()).secret).toBe('sealed:wecom-app-plain')
+    expect(await new PgWeComOrgAppStore(prisma, cipher).get(OrgId(DEFAULT_ORG_ID))).toEqual({
+      corpId: 'corp-example',
+      secret: 'wecom-app-plain'
+    })
     expect(await prisma.wechatPendingLogin.findFirstOrThrow()).toMatchObject({
       qrcode: 'sealed:wechat-qrcode-plain',
       botToken: 'sealed:wechat-bot-token-plain'

@@ -161,6 +161,8 @@ import { createMsTeamsCpProvider } from '../../src/platforms/msteams/provider.js
 import { createWeChatCpProvider } from '../../src/platforms/wechat/provider.js'
 import { createWeComCpProvider, type WeComDial } from '../../src/platforms/wecom/provider.js'
 import { weComArchiveRoutes, weComCredentialRoutes, weComScanRoutes } from '../../src/platforms/wecom/routes.js'
+import { weComAppRoutes } from '../../src/platforms/wecom/app.js'
+import { PgWeComOrgAppStore } from '../../src/persistence/repositories/wecom-app.repo.js'
 import { WeComScanError, type WeComScanClient } from '../../src/platforms/wecom/scan.js'
 import { createEmailCpProvider } from '../../src/platforms/email/provider.js'
 import { emailSettingsRoutes } from '../../src/platforms/email/settings-routes.js'
@@ -435,6 +437,7 @@ export function buildHttpApp(
   // the extra arrow defers the `platforms` reference past its declaration.
   const botRepo = new PgBotRepo(prisma, (input) => botIdentityProjector(platforms)(input))
   const botSecretStore = new PgBotSecretStore(prisma, cipher)
+  const weComApps = new PgWeComOrgAppStore(prisma, cipher)
   const botCredentialWriter = new PgBotCredentialWriter(prisma, cipher)
   const feishuAppRegistrationStore = new PgFeishuAppRegistrationStore(prisma, cipher)
   const slackUserConfigStore = new PgSlackUserConfigStore(prisma, cipher)
@@ -1129,9 +1132,15 @@ export function buildHttpApp(
     }),
     createWeComCpProvider({
       dial: weComDial,
-      installRoutes: [weComCredentialRoutes(deps), weComArchiveRoutes(deps), weComScanRoutes(deps, weComScan)],
+      installRoutes: [
+        weComCredentialRoutes(deps),
+        weComArchiveRoutes(deps),
+        weComAppRoutes(deps, weComApps),
+        weComScanRoutes(deps, weComScan)
+      ],
       isInstalled: async (botId) =>
-        (await deps.repos.bot.getByExternalIdentity('wecom', botId, TENANTLESS_SENTINEL)) !== null
+        (await deps.repos.bot.getByExternalIdentity('wecom', botId, TENANTLESS_SENTINEL)) !== null,
+      organizationApp: (orgId) => weComApps.get(orgId)
     }),
     createEmailCpProvider({
       ...(platformStubs.emailMailDomain ? { mailDomain: platformStubs.emailMailDomain } : {}),

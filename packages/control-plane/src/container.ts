@@ -442,6 +442,8 @@ import { createWeComCpProvider } from './platforms/wecom/provider.js'
 import { weComArchiveRoutes, weComCredentialRoutes, weComScanRoutes } from './platforms/wecom/routes.js'
 import { createWeComScanClient } from './platforms/wecom/scan.js'
 import { createArchiveStatusRecorder } from './orchestrator/archiveStatus.js'
+import { createWeComAppStatusRecorder, weComAppRoutes } from './platforms/wecom/app.js'
+import { PgWeComOrgAppStore } from './persistence/repositories/wecom-app.repo.js'
 import { createMattermostCpProvider, deriveMattermostActionSecret } from './platforms/mattermost/provider.js'
 import { mattermostCredentialRoutes } from './platforms/mattermost/routes.js'
 import { createEmailCpProvider } from './platforms/email/provider.js'
@@ -645,6 +647,7 @@ export function buildContainer(
   // map because both the registry repo's resolver and the assembler share ONE
   // instance — and therefore the one configured cipher.
   const organizationEnvironmentSecrets = new PgOrganizationEnvironmentSecretStore(prisma, secretCipher)
+  const weComApps = new PgWeComOrgAppStore(prisma, secretCipher)
 
   // LATE-BOUND platform registry (§9). The providers are constructed FAR below —
   // they close over `httpDeps`, whose own route plugins do not exist yet — but
@@ -3804,10 +3807,12 @@ export function buildContainer(
       installRoutes: [
         weComCredentialRoutes(httpDeps),
         weComArchiveRoutes(httpDeps),
+        weComAppRoutes(httpDeps, weComApps),
         weComScanRoutes(httpDeps, createWeComScanClient())
       ],
       isInstalled: async (botId) =>
-        (await repos.bot.getByExternalIdentity(WECOM_PLATFORM, botId, TENANTLESS_SENTINEL)) !== null
+        (await repos.bot.getByExternalIdentity(WECOM_PLATFORM, botId, TENANTLESS_SENTINEL)) !== null,
+      organizationApp: (orgId) => weComApps.get(orgId)
     }),
     // Registered unconditionally; with no mail domain set up nothing is created or delivered (email-integration.md §7).
     createEmailCpProvider({
@@ -3975,6 +3980,7 @@ export function buildContainer(
       log: http.log
     }),
     archiveStatus: createArchiveStatusRecorder({ bots: repos.bot, secrets: repos.botSecret }),
+    appStatus: createWeComAppStatusRecorder({ bots: repos.bot, apps: weComApps }),
     githubInstallation: repos.githubInstallation,
     gitlabProjectBinding: repos.gitlabProjectBinding,
     ...(gitlabAppCfg ? { gitlabBaseUrl: gitlabAppCfg.baseUrl } : {}),

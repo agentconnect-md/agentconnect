@@ -53,6 +53,7 @@ import {
   type IntegrationRevoked,
   type IntegrationTenant,
   type IntegrationArchiveStatus,
+  type IntegrationAppStatus,
   type IntegrationBotSender,
   type IntegrationRevokedOk,
   type IntegrationRoomGrant,
@@ -208,6 +209,7 @@ import {
   INTEGRATION_REVOKED_FEATURE,
   INTEGRATION_TENANT_FEATURE,
   INTEGRATION_ARCHIVE_STATUS_FEATURE,
+  INTEGRATION_APP_STATUS_FEATURE,
   BOT_SENDERS_V1_FEATURE,
   ROOM_GRANT_FEATURE,
   ORGANIZATION_KNOWLEDGE_FEATURE,
@@ -1202,6 +1204,15 @@ export class CpClient {
         )
       )
     )
+    return true
+  }
+
+  /** D→C `integration/app-status` EVT; false when it was not sent (not ready, or a CP not advertising {@link INTEGRATION_APP_STATUS_FEATURE}). */
+  emitIntegrationAppStatus(payload: IntegrationAppStatus): boolean {
+    if (this.state !== 'READY' && this.state !== 'DRAINING') return false
+    if (!this.supportsServerFeature(INTEGRATION_APP_STATUS_FEATURE) || !this.transport) return false
+    const orgId = this.deps.orgForIntegration?.(payload.integrationIds[0]!)
+    this.transport.send(encode(this.scopedFrame('integration/app-status', payload, orgId)))
     return true
   }
 

@@ -5,6 +5,7 @@ import WebSocket from 'ws'
 import { z } from 'zod'
 import { WECOM_PLATFORM, type IntegrationWeComConfig } from '@agentconnect.md/protocol'
 import { TENANTLESS_SENTINEL } from '../../persistence/ports.js'
+import type { OrgId } from '../../domain/ids.js'
 import type { CpConfigRefusal, CpPlatformProvider, CpValidatedIdentity } from '../provider.js'
 
 /** WeCom's public long-connection endpoint; privately deployed WeCom is out of scope. */
@@ -203,6 +204,8 @@ export interface WeComCpProviderDeps {
   url?: string
   /** Whether a bot row already holds this BotID, read before the subscribe that would kick its connection. */
   isInstalled?: (botId: string) => Promise<boolean>
+  /** The organization's app credential, delivered beside every WeCom bot's own (wecom-integration.md §6). */
+  organizationApp?: (orgId: OrgId) => Promise<{ corpId: string; secret: string } | null>
   /** The credential route, pre-bound by the composition root. */
   installRoutes?: FastifyPluginAsync[]
 }
@@ -245,10 +248,12 @@ export function createWeComCpProvider(deps: WeComCpProviderDeps = {}): CpPlatfor
       const archive = secrets.archive
         ? { serverUrl: secrets.archive.serverUrl, token: secrets.archive.token }
         : undefined
+      const app = await deps.organizationApp?.(bot.orgId)
       return {
         botId: secrets.appToken ?? bot.externalAppId ?? '',
         secret: secrets.botToken,
-        ...(archive ? { archive } : {})
+        ...(archive ? { archive } : {}),
+        ...(app ? { app: { corpId: app.corpId, secret: app.secret } } : {})
       }
     }
   }

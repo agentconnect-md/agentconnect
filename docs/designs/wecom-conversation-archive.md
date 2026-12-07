@@ -41,7 +41,9 @@ answer in it, and nothing runs when a message is archived. Dream is unchanged.
 - **Read ports** in the WeCom module, answered from the server (§4).
 
 AgentConnect never holds the WeCom archive credentials and stores no archived
-message.
+message. The only WeCom credential it may hold besides a bot's own is the
+organization's app credential, used solely to name people
+(wecom-integration.md §6).
 
 ## 3. Enabling
 
@@ -254,7 +256,10 @@ three people it shows, and for a profile read. The daemon reads a profile for
 each person who writes to the bot, is mentioned to it or opens a direct chat
 with it, and the agent's profile tool reads one for an account id it names,
 as it would read any member of a Slack workspace. A label built while a name
-could not be asked is provisional.
+could not be asked is provisional. Where the organization has set its app
+credential, a person the archive has no name for, and every outside contact,
+is asked of WeCom instead (wecom-integration.md §6); without either the
+account id stands.
 
 **A person's name is kept for the bot that learned it.** A group's id is
 minted by WeCom, so a group's name is saved under it and read everywhere, as
@@ -277,7 +282,7 @@ never keeps per bot (a GitHub login, a Linear user, a Google Chat space or a
 Discord channel) reads the shared names alone. Two organizations that both
 have `admin` therefore each see their own person's name and never the other's.
 
-**Setting or changing the archive renames at once.** The connection drops the
+**Setting or changing the archive, or the app credential, renames at once.** The connection drops the
 names it worked out before, and the daemon asks again for every conversation
 and every session's starter in that bot's stored sessions, without waiting for
 a message or for an earlier answer to age. Removing it does the same, so a
