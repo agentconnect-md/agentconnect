@@ -91,7 +91,9 @@ whatever authorized its trigger, and is meant to run in `microsandbox` or a pool
    still-open dialog and only to the claiming client holding the PKCE verifier. A code is dead once
    its dialog stops polling for 10 s (a `sameDevice` link, opened on the phone showing the
    console and never displayed as a QR code, waits out its 2-minute window instead), and every
-   state change is one conditional update.
+   state change is one conditional update. Every claim gets a two-digit number the console's
+   approval must name from three choices; a wrong pick denies the link, so a claimer who is not
+   the member gets one guess in three.
    Organization switching adds the RFC 8693 `token-exchange` grant: only the current refresh token
    of a live grant the member approved as a device (`canSwitch`), presented by its own client, mints
    a sibling grant in another organization the member belongs to; scope never widens, an

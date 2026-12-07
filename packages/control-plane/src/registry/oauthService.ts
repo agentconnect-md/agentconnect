@@ -650,8 +650,8 @@ export class OAuthService {
     if (!link || link.userId !== userId || link.status !== 'claimed') return 'conflict'
     if (link.matchNumber !== null && link.matchNumber !== number) {
       // One guess only: whoever claimed would otherwise get to try the other choices.
-      await this.oauth.transitionDeviceLink(id, { from: ['claimed'], userId }, { status: 'denied' })
-      return 'mismatch'
+      const refused = await this.oauth.transitionDeviceLink(id, { from: ['claimed'], userId }, { status: 'denied' })
+      return refused ? 'mismatch' : 'conflict'
     }
     const ok = await this.oauth.transitionDeviceLink(
       id,

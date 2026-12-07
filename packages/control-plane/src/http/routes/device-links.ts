@@ -40,10 +40,10 @@ const LinkDto = z.object({
 const notFound = (reply: FastifyReply) =>
   reply.code(404).send({ error: 'Not Found', statusCode: 404, message: 'sign-in link not found' })
 
-/** `https://<console>/mobile/link#v=1&s=<API base without https://>&c=<code>`: the secret rides the fragment (§3.2). */
+/** `https://<console>/mobile/link#v=2&s=<API base without https://>&c=<code>`: the secret rides the fragment (§3.2); v2 means number matching. */
 export function deviceLinkUrl(consoleOrigin: string, apiBase: string, code: string): string {
   const server = apiBase.startsWith('https://') ? apiBase.slice('https://'.length) : apiBase
-  return `${consoleOrigin}/mobile/link#v=1&s=${encodeURIComponent(server)}&c=${code}`
+  return `${consoleOrigin}/mobile/link#v=2&s=${encodeURIComponent(server)}&c=${code}`
 }
 
 export function deviceLinkRoutes(deps: HttpDeps) {
@@ -167,12 +167,14 @@ export function deviceLinkRoutes(deps: HttpDeps) {
           signInSubject: req.oidcSubject ?? null,
           signInSsoConnector: req.signInSsoConnectorId ?? null
         })
-        if (outcome === 'mismatch')
+        if (outcome === 'mismatch') {
+          req.log.info({ linkId: req.params.id }, 'device-link: wrong number picked; phone refused')
           return reply.code(422).send({
             error: 'Unprocessable Entity',
             statusCode: 422,
             message: 'the number does not match the phone; the sign-in was refused'
           })
+        }
         if (outcome === 'conflict')
           return reply
             .code(409)

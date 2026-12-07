@@ -46,7 +46,7 @@ Notation: **(read)** means checked in the code (agentconnect `ced1e4263`, mobile
 
 1. **A device = one install of the app, for one member, on one server** (`app_device`). Its first sign-in creates it (either method), and every grant and push registration of that install points at it (§5).
 2. **QR sign-in = "OAuth with the redirect replaced by polling"**: the console creates a one-time link, the phone claims it with a PKCE challenge, **the console approves it by device name**, and the phone redeems it at `/oauth/token` with a new grant type (§3). Default TTL 2 minutes, single use, and valid only while the dialog showing it is open.
-3. **The QR code is an https URL on the console host** with the secret in the fragment: `https://console.example.test/mobile/link#v=1&s=api.example.test%2Fv1&c=<code>` (§3.2). The app's own scanner reads it; with universal links / App Links configured, the system camera opens the app directly, otherwise a static fallback page opens.
+3. **The QR code is an https URL on the console host** with the secret in the fragment: `https://console.example.test/mobile/link#v=2&s=api.example.test%2Fv1&c=<code>` (§3.2). The app's own scanner reads it; with universal links / App Links configured, the system camera opens the app directly, otherwise a static fallback page opens.
 4. **Switch organizations with token exchange (RFC 8693)**: the refresh token of a grant the member approved as a device sign-in on the console is exchanged for a sibling grant in another of the same member's organizations, without a browser; the exchange is refused when the target organization's SSO rule would refuse the session that approved the source grant (§6).
 5. **Revoke per device and per organization**: from the console (interactive) or from the app itself (RFC 7009 `/oauth/revoke` and "Sign out of this device"); SSE streams end within one keepalive period (§7). An owner revoking another member's devices is **out of scope** (§7.5).
 6. Token responses carry the organization (`org_id`, `org_name`), so the app stops probing (§3.5).
@@ -68,13 +68,13 @@ The chosen flow is the authorization code flow with two changes: the code travel
 ### 3.2 QR content
 
 ```
-https://<console host>/mobile/link#v=1&s=<API base without https://, URI-encoded>&c=<code>
+https://<console host>/mobile/link#v=2&s=<API base without https://, URI-encoded>&c=<code>
 ```
 
 - **Host** = the deployment's console origin (`PUBLIC_WEB_URL`, else the CP's public base, the same single-origin fallback the consent page uses (read: `consentOrigin` in `http/oauth/routes.ts`)). The app records it as the account's console host (for console links, and for later browser sign-ins to that server).
 - **`s`** = the public API base the app talks to: `publicBaseUrl` + `/v1`, the same as the app uses today (read: `oauth/base.ts`, `MCP_PUBLIC_PATH`). Always written out, so a two-origin deployment needs no guessing.
 - **`c`** = 128 random bits, base64url (22 characters). Only an HMAC is stored (`ApiKeyCodec`, as for `OAuthCode.codeHash`).
-- **`v`** = payload version; for a version it does not know, the app says "Please update the app".
+- **`v`** = payload version; for a version it does not know, the app says "Please update the app". `v=1` was the phase 2 code; `v=2` (phase 4) means the console will ask for the number the claim returns (§4.1), so an app that cannot show it refuses the code instead of claiming.
 - **Fragment, not query**: browsers never send the fragment, so the access logs of the console host, the CDN and the fallback page never see the code. Universal links and App Links hand the app the full URL including the fragment (inferred: platform behavior, to be confirmed on both platforms in phase 2).
 - About 100 characters, a version 5–6 QR code at error correction level M, easy to scan from a laptop screen.
 
@@ -211,6 +211,8 @@ Two residual risks are accepted:
 **Approval on the console is required before tokens are issued.** The member is already looking at the dialog, approval costs one click, and it is the only thing that makes a seen code useless.
 
 **Number matching** (phase 4) guards against reflexive approval. At the claim the CP draws a two-digit number (10–99) for the phone (`match_number` in the claim response) and three distinct choices that include it (`device_link.matchNumber`, `matchChoices`). The dialog shows only the choices, never which one is right; picking one is the approval (`POST …/approve {number}`). A wrong pick denies the link at once (422; the phone gets `access_denied`), so a claimer who is not in the member's hand gets one guess, not three. A link claimed before this shipped has no number, and its approval takes any.
+
+**Older apps** (phase 4 rollout). The Control Plane draws a number for every claim, whatever the claiming app is, so no claim can opt out of matching by leaving something out; the payload version is what keeps an honest older app from claiming a code it cannot finish. A phase 2 or 3 build reads only `v=1` and answers a `v=2` code with "Update the app to use this code" (the app's existing unknown-version path), on the hosted and self-hosted deployments alike, until the member updates it. An updated app reads both versions and shows the number when the claim returns one, so it also works against an older Control Plane, which emits `v=1` and asks for no number. Two short deploy edges remain: a link claimed before the migration has no number and approves with any (it dies within its 4 minutes), and a console tab loaded before the deploy posts no number and gets a 400 until it is reloaded. A wrong pick is logged at info level only, like other denials (§4.4).
 
 ### 4.2 Trusting the server in the QR code
 

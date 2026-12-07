@@ -113,7 +113,7 @@ describe('QR sign-in (§3.3)', () => {
   it('claim → approve → redeem signs the phone in as a QR device, shown to the dialog', async () => {
     const base = await start()
     const { id, url, code } = await showCode(base)
-    expect(url.startsWith('https://console.example.test/mobile/link#v=1&s=')).toBe(true)
+    expect(url.startsWith('https://console.example.test/mobile/link#v=2&s=')).toBe(true)
     expect(code).toMatch(/^[A-Za-z0-9_-]{22}$/)
     expect(await prisma.deviceLink.count({ where: { codeHash: code } })).toBe(0)
     expect(await poll(base, id)).toMatchObject({ status: 'waiting', orgId: DEFAULT_ORG_ID })
