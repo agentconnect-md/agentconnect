@@ -13,8 +13,9 @@
    `interactiveOnly`, so the app's OAuth access token gets 403 `interactive sign-in required` inside `humanAuth` (read).
    It is also a POST, so a device holding only `mcp:read` (a "read-only" sign-in) is additionally stopped by the
    org-scope scope guard (read).
-2. **Decided (a)**: no new route. The existing `POST …/computers/:id/viewer` accepts an app device grant when the
-   request explicitly asks for `mode=view`, mints only `view`, and the route stays out of the public OpenAPI (§2.2).
+2. **Decided (a)**: no new route. The existing `POST …/computers/:id/viewer` accepts an app device grant (precisely:
+   an OAuth client a member approved as a device, existing grants included) when the request explicitly asks for
+   `mode=view`, mints only `view`, and the route stays out of the public OpenAPI (§2.2).
    About 2 person-days of CP work; web changes only to read shared test vectors.
 3. The rest of the path is open to a native client: the relay's `/cr/computers/:id/view/api/*` looks only at the
    bearer, answers CORS `*` and does not check Origin (read); the desktop's `/view/api/status`, `/frame` and `rtc/*`
@@ -141,10 +142,16 @@ relay**; a relay only ever receives the view token.
 Background (read): the `interactiveOnly` check sits in `withApiKeyAuth`, before the route handler; every bearer on the
 API key path (personal keys, service accounts, every OAuth access token) gets 403. An OAuth token then passes
 `makeOrgScope`: a non-read method, no `mcp:write`, no `ownStateWrite` mark → 403. The existing way to recognize an
-"app device grant" is `OAuthService.currentDevice(apiKeyId)`: key → `oauthGrantId` → the grant's `deviceId` (only a
-console-approved device sign-in has one; other OAuth grants, such as MCP-connected apps, do not). `/me/devices/current`
-uses it and is the only existing exception to the `interactiveOnly` rule (read, `me-devices.ts`,
+"app device grant" is `OAuthService.currentDevice(apiKeyId)`: key → `oauthGrantId` → the grant's `deviceId`.
+`/me/devices/current` uses it and is the only existing exception to the `interactiveOnly` rule (read, `me-devices.ts`,
 `oauthService.ts:859`, `mobile-devices-qr-login.md` §5.4).
+
+**What "app device grant" really means** (read): a grant has a `deviceId` when the member approved it on a consent page
+that showed the device notice, or approved a QR device link. Any OAuth client can ask for that: registration is open
+(`POST /oauth/register`), the client sets `agentconnect_device=1` on `/oauth/authorize` itself
+(`http/oauth/consent.ts`), and a QR claim takes any `client_id`. So the predicate is **"an OAuth client a member
+approved as a device"**, not "the AgentConnect app"; there is no first-party client identity to check. An MCP client
+connected without the device notice has no `deviceId` and stays refused.
 
 #### (a) The existing route accepts an app device grant for `mode=view` (decided)
 
@@ -169,9 +176,16 @@ Changes:
   Computer per 10 minutes so renewals do not flood it; the owner sees it in the console's Computer audit.
 - OpenAPI: `interactiveOnly` is still truthy, so `openapi.ts` keeps hiding the route and the pinned list in
   `openapi.test.ts` does not change (both check truthiness, read).
+- Existing grants (owner decision A2, 2026-12-07): every device grant gets watch access, including those approved
+  before this change; no grant flag and no migration.
+- Consent wording (web): one line is added where a member approves a device, on the OAuth consent page next to the
+  existing `deviceNotice` ("This app will be able to switch to your other organizations without asking again.") and in
+  the Add device dialog (`AddDeviceModal.tsx`): "It will also be able to watch the Computers you are allowed to watch."
+  Grants approved before the line existed get the access without having seen it (A2).
 - Documentation: one sentence each in CLAUDE.md's `interactiveOnly` paragraph, `computer-use.md` §7.2 "Credential",
-  and item 4 of `.oss-scanner/threat_model.md` (CP REST/SSE, which already records the `/me/devices/current`
-  exception).
+  `mobile-devices-qr-login.md` (what a device grant can do, §5), and item 4 of `.oss-scanner/threat_model.md` (CP
+  REST/SSE, which already records the `/me/devices/current` exception), each stating the predicate as "an OAuth client
+  a member approved as a device".
 - Tests: auth unit tests (device + view admitted; a device without `mode`, a personal key, a non-device OAuth token and
   a delegated call all get 403); integration tests (a read-only device gets `view`; an editor's device also gets only
   `view`).
@@ -182,12 +196,17 @@ Risks and mitigations:
   reduces access). Someone who steals a device's refresh token can watch the desktops that member may watch until the
   device is signed out. Mitigation: device grants only, `view` only, still bound by `allowedMembers`, 120 s tokens,
   every renewal re-checked; one-tap sign-out in Profile → Devices. No biometric gate before watching (owner decision).
+- **Any client a member approved as a device can watch, not only our app**, and grants approved before the consent
+  line existed gain it silently (A2). On a self-hosted Computer the screen is the member's own desktop, visible while
+  it is online, including while the member has taken over to type something private. Mitigation: the new consent line,
+  the device listed by name in Profile → Devices with one-tap sign-out, and the Computer audit entry naming the device
+  for every watching.
 - Once the config shape allows an object, it is easy to reuse it to open other routes. Keep it a closed enumeration
   (only `{ appDevice: 'view' }`) and say so in CLAUDE.md.
 - The desktop cannot tell "a phone is watching" from "web is watching" (the same `console:<userId>`); only the CP's
   audit entry above records the device. A later token could carry the source (§7.2).
 
-Cost: CP ≈ 2 person-days (with the audit entry); web 0.25 (test vectors, §4.2); the app unchanged (it only adds `mode=view` to the request).
+Cost: CP ≈ 2 person-days (with the audit entry); web 0.5 (test vectors, §4.2, and the consent line); the app unchanged (it only adds `mode=view` to the request).
 
 #### (b) Embedding the console's Computer page in the app (WebView / in-app browser)
 
@@ -497,10 +516,10 @@ test vector; web reading the vectors 0.5 person-day). CP and desktop 0.
 
 ### 7.1 Phases 1 and 2
 
-| Phase                                                        | CP                                                                                                                                             | Desktop / protocol | web                                                                                                         | App                                                                                                                                                                                                                                                                                                                   |
-| ------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------- | ------------------ | ----------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Phase 1: screenshots + status + Browser view (view only)** | §2.2 (a): `mode=view` query parameter, the device form of `interactiveOnly`, org-scope, the device audit entry, tests and docs: ≈2 person-days | 0                  | `relay-base.json` and `renewal.json` vectors read by `computer-viewer.test.ts`: 0.25                        | models (`computerUse`, `Computer`), phone tab + Mac panel, full-screen page, Dart session state machine (grant/renewal/relay/status/screenshots/stats), local operator resolution, cellular rate reduction, lifecycle and cover, tests: 6–8 person-days; Browser view (§6.4): 2–3 person-days; total 8–11 person-days |
-| **Phase 2: WebRTC video + pushed Browser frames**            | `computerViewer.appVideo` in `GET /runtime-config`: 0.25                                                                                       | 0                  | `viewerLadder` extracted as a pure function, `ladder.json` and `browser-frame-chunks.json` vectors: 0.5–1.5 | spike (app size, Android H.264, macOS sandbox): 1–2; `flutter_webrtc` integration, ladder, trickle, DataChannel, stats, video switch and data notice: 6–10; Browser view DataChannel frames: 1.5–2; device matrix: 2–3                                                                                                |
+| Phase                                                        | CP                                                                                                                                             | Desktop / protocol | web                                                                                                                 | App                                                                                                                                                                                                                                                                                                                   |
+| ------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------- | ------------------ | ------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Phase 1: screenshots + status + Browser view (view only)** | §2.2 (a): `mode=view` query parameter, the device form of `interactiveOnly`, org-scope, the device audit entry, tests and docs: ≈2 person-days | 0                  | `relay-base.json` and `renewal.json` vectors read by `computer-viewer.test.ts`, the device consent line (§2.2): 0.5 | models (`computerUse`, `Computer`), phone tab + Mac panel, full-screen page, Dart session state machine (grant/renewal/relay/status/screenshots/stats), local operator resolution, cellular rate reduction, lifecycle and cover, tests: 6–8 person-days; Browser view (§6.4): 2–3 person-days; total 8–11 person-days |
+| **Phase 2: WebRTC video + pushed Browser frames**            | `computerViewer.appVideo` in `GET /runtime-config`: 0.25                                                                                       | 0                  | `viewerLadder` extracted as a pure function, `ladder.json` and `browser-frame-chunks.json` vectors: 0.5–1.5         | spike (app size, Android H.264, macOS sandbox): 1–2; `flutter_webrtc` integration, ladder, trickle, DataChannel, stats, video switch and data notice: 6–10; Browser view DataChannel frames: 1.5–2; device matrix: 2–3                                                                                                |
 
 (All person-days are inferred, rough estimates.)
 
@@ -530,13 +549,16 @@ when it is off or absent the app stays on screenshots.
 - **A low-bitrate video for one viewer** (§3.3): a second encode on the desktop, 2–4 person-days, depending on phase 2
   data.
 
-## 8. Decisions (2026-12-04)
+## 8. Decisions (2026-12-04, A2 2026-12-07)
 
-The owner has answered every question:
+The owner's answers:
 
 - **Q1 Viewer credential**: no new app-device-only route; the comparison is in §2.2.
 - **Q10 Take (a)**: the existing `POST /orgs/:orgId/computers/:id/viewer` accepts an app device grant with `mode=view`
   and mints only `view` (§2.2).
+- **A2 Which device grants** (2026-12-07, after review): the predicate is "an OAuth client a member approved as a
+  device"; existing device grants get watch access too, without a grant flag or migration; the consent page and the
+  Add device dialog gain one line saying a device can watch Computers (§2.2).
 - **Q2 OpenAPI**: the route stays out of the public OpenAPI (`interactiveOnly` is still truthy, so `openapi.ts` keeps
   hiding it).
 - **Q3 Biometrics**: not offered (§5).
