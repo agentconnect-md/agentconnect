@@ -27,6 +27,21 @@ describe('packageSkillBundle', () => {
     ])
   })
 
+  it('packages the same bytes whatever the server timezone', () => {
+    const files = [{ path: 'SKILL.md', encoding: 'utf8' as const, content: manifest }]
+    const saved = process.env.TZ
+    try {
+      const digests = ['UTC', 'America/Los_Angeles', 'Asia/Shanghai'].map((tz) => {
+        process.env.TZ = tz
+        return packageSkillBundle(files, 'deploy-helper').digest
+      })
+      expect(new Set(digests).size).toBe(1)
+    } finally {
+      if (saved === undefined) delete process.env.TZ
+      else process.env.TZ = saved
+    }
+  })
+
   it('accepts canonical base64 assets', () => {
     const bundle = packageSkillBundle([
       { path: 'SKILL.md', encoding: 'utf8', content: manifest },
