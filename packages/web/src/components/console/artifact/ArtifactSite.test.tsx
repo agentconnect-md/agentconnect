@@ -26,13 +26,15 @@ const FILES: Record<string, [string, string]> = {
   'docs/about.html': ['text/html', '<h1>about</h1>']
 }
 
-function revision(): ArtifactRevisionDto {
-  const files: ArtifactManifestFile[] = Object.entries(FILES).map(([path, [mediaType, body]]) => ({
-    path,
-    mediaType,
-    sha256: '0'.repeat(64),
-    bytes: body.length
-  }))
+function revision(only?: string): ArtifactRevisionDto {
+  const files: ArtifactManifestFile[] = Object.entries(only ? { [only]: FILES[only]! } : FILES).map(
+    ([path, [mediaType, body]]) => ({
+      path,
+      mediaType,
+      sha256: '0'.repeat(64),
+      bytes: body.length
+    })
+  )
   return {
     artifactId: ID,
     number: 2,
@@ -58,19 +60,23 @@ async function flush() {
   for (let i = 0; i < 4; i++) await act(async () => await Promise.resolve())
 }
 
-async function render(path: string | null = null) {
+async function render(
+  path: string | null = null,
+  opts: { only?: string; download?: boolean; siteNotice?: boolean } = {}
+) {
   await act(async () => {
     root.render(
       <ArtifactReportProvider value={(report) => reports.push(report)}>
         <ArtifactSite
           artifactId={ID}
-          revision={revision()}
+          revision={revision(opts.only)}
           title="Site"
           domain={DOMAIN}
           path={path}
           onPath={onPath}
-          download={<button type="button">Download</button>}
+          download={opts.download === false ? null : <button type="button">Download</button>}
           fileUrl={FILE_URL}
+          {...(opts.siteNotice !== undefined ? { siteNotice: opts.siteNotice } : {})}
         />
       </ArtifactReportProvider>
     )
@@ -182,7 +188,25 @@ describe('ArtifactSite', () => {
     expect(frame.getAttribute('sandbox')).toBe('allow-scripts')
     expect(frame.getAttribute('src')).toBeNull()
     expect(container.querySelector('[data-testid="artifact-site-fallback"]')!.textContent).toContain('Download')
+    expect(container.querySelector('[data-testid="artifact-site-fallback"]')!.textContent).toContain('first page')
     expect(reports).toEqual([{ t: 'fallback', reason: 'no-service-worker' }, { t: 'rendered' }])
+  })
+
+  it('says nothing is missing when a fallen-back site is a single page', async () => {
+    await render(null, { only: 'index.html' })
+    fromShim({ t: 'unsupported', reason: 'no-service-worker' })
+    await flush()
+    expect(container.querySelector('iframe')!.getAttribute('srcdoc')).toBe('<h1>index</h1>')
+    const bar = container.querySelector('[data-testid="artifact-site-fallback"]')!
+    expect(bar.textContent).toBe('Download')
+  })
+
+  it('leaves the notice to an embedder that shows its own, and draws no empty bar', async () => {
+    await render(null, { download: false, siteNotice: false })
+    fromShim({ t: 'unsupported', reason: 'no-service-worker' })
+    await flush()
+    expect(container.querySelector('iframe')!.getAttribute('srcdoc')).toBe('<h1>index</h1>')
+    expect(container.querySelector('[data-testid="artifact-site-fallback"]')).toBeNull()
   })
 
   it('falls back when no ready arrives in time', async () => {

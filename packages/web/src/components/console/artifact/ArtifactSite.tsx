@@ -42,7 +42,8 @@ export function ArtifactSite({
   path,
   onPath,
   download,
-  fileUrl
+  fileUrl,
+  siteNotice = true
 }: {
   artifactId: string
   revision: Pick<ArtifactRevisionDto, 'number' | 'manifest'>
@@ -55,6 +56,8 @@ export function ArtifactSite({
   download: ReactNode
   /** Where the port server reads the bytes: a member's organization routes, or a share link's (artifacts.md §8.3). */
   fileUrl: ArtifactFileUrl
+  /** Whether a fallback says the other pages cannot load; the mobile host turns it off, since the app says so itself. */
+  siteNotice?: boolean
 }) {
   const t = useTranslations('Artifacts.viewer')
   const number = revision.number
@@ -110,7 +113,14 @@ export function ArtifactSite({
     return (
       <>
         <ArtifactReport reports={[{ t: 'fallback', reason: fallback }]} />
-        <SiteFallback server={server} entry={entry} title={title} download={download} notice={t('siteFallback')} />
+        <SiteFallback
+          server={server}
+          entry={entry}
+          title={title}
+          download={download}
+          // A single page loses nothing as `srcdoc`, so only a site with other files says they are missing.
+          notice={siteNotice && files.length > 1 ? t('siteFallback') : null}
+        />
       </>
     )
   return (
@@ -146,7 +156,7 @@ function SiteFallback({
   entry: string
   title: string
   download: ReactNode
-  notice: string
+  notice: string | null
 }) {
   const t = useTranslations('Artifacts.viewer')
   const [html, setHtml] = useState<string | null | 'failed'>(null)
@@ -162,17 +172,23 @@ function SiteFallback({
   }, [server, entry])
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <div
-        role="status"
-        data-testid="artifact-site-fallback"
-        className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-(--border-subtle) bg-(--surface-sunken) px-3 py-2 font-sans text-[12.5px] font-normal leading-normal text-(--text-secondary)"
-      >
-        <span className="inline-flex min-w-0 flex-1 items-center gap-2">
-          <Icon name="info" size={14} color="var(--text-tertiary)" />
-          {notice}
-        </span>
-        {download}
-      </div>
+      {notice || download ? (
+        <div
+          role="status"
+          data-testid="artifact-site-fallback"
+          className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-(--border-subtle) bg-(--surface-sunken) px-3 py-2 font-sans text-[12.5px] font-normal leading-normal text-(--text-secondary)"
+        >
+          <span className="inline-flex min-w-0 flex-1 items-center gap-2">
+            {notice ? (
+              <>
+                <Icon name="info" size={14} color="var(--text-tertiary)" />
+                {notice}
+              </>
+            ) : null}
+          </span>
+          {download}
+        </div>
+      ) : null}
       {html === 'failed' ? (
         <div
           role="alert"

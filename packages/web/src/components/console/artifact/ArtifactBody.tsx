@@ -154,7 +154,8 @@ export function ArtifactBody({
   onPath,
   fileUrl,
   formFactor,
-  notes = false
+  notes = false,
+  siteNotice = true
 }: {
   artifactId: string
   revision: ArtifactBodyRevision
@@ -173,6 +174,8 @@ export function ArtifactBody({
   formFactor?: 'phone' | 'desktop'
   /** Notes (notes.md §9): shown with no remote image. */
   notes?: boolean
+  /** Whether a site that falls back says its other pages cannot load; off where the embedder says so itself. */
+  siteNotice?: boolean
 }) {
   const t = useTranslations('Artifacts.viewer')
   const number = revision.number
@@ -224,6 +227,7 @@ export function ArtifactBody({
         onPath={onPath}
         download={download}
         fileUrl={files}
+        siteNotice={siteNotice}
       />
     )
   if (framed && contentDomain !== undefined) {
