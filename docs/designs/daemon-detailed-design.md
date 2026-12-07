@@ -1318,7 +1318,11 @@ the write, it is the only source of the ids and types the write needs.
 The manifest requests only scopes with implemented callers. `channels:join` backs channel
 reach, below. The unused `team:read` and `users:read.email` scopes are no longer requested;
 existing installations that already granted them still pass the scope check. A future
-directory feature must add its scope alongside its implementation.
+directory feature must add its scope alongside its implementation. A profile read's title,
+status and `deleted` need only `users:read`; they pass `directoryReadAllowed`
+(`mcp/ops/place-gate.ts`): a person is asking, every asker is a full member of that bot's
+workspace (`workspaceMembers`), and the current conversation is confirmed internal. It fails
+closed (product-conventions.md "Reading the people directory").
 
 **Channel reach.** Slack requires bot membership for `conversations.history` / `.replies` and
 `chat.postMessage` even in a public channel, and a bot is a member only of the channels a human

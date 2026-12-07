@@ -2338,6 +2338,55 @@ describe('executeTool: reactions', () => {
   })
 })
 
+describe('executeTool: getUserProfile directory fields', () => {
+  /** A full member asking in a conversation confirmed internal, unless a test says otherwise. */
+  function directoryDeps(gw: MessageGateway, over: Partial<OpsDeps> = {}): OpsDeps {
+    return { ...deps(gw).deps, targetExternal: async () => false, ...over }
+  }
+  const guest: Partial<OpsDeps> = {
+    readLookups: () => ({ ...ASKER_WHO_MAY_WRITE.readLookups!('bot-a'), fullMember: async () => false })
+  }
+  const getUserProfile = vi.fn(async (u: string) => ({
+    id: u,
+    name: 'ada',
+    title: 'Backend Engineer',
+    statusText: 'On holiday',
+    statusEmoji: ':palm_tree:',
+    deleted: false
+  }))
+
+  it('shares title, status and deactivation with a full member in an internal conversation', async () => {
+    const res = await executeTool(ctx, 'getUserProfile', { user: 'U7' }, directoryDeps(fakeGateway({ getUserProfile })))
+    expect(res).toMatchObject({ title: 'Backend Engineer', statusText: 'On holiday', deleted: false })
+    expect(res).not.toHaveProperty('withheld')
+  })
+
+  it.each([
+    ['a guest or an outsider is asking', guest],
+    ['no person is behind the turn', { readAskers: async () => ({ people: [], nobody: true }) }],
+    ['the conversation is shared with another organization', { targetExternal: async () => true }],
+    ['the share cannot be confirmed', { targetExternal: undefined }]
+  ] satisfies [string, Partial<OpsDeps>][])('keeps only the name-level fields when %s', async (_why, over) => {
+    const res = await executeTool(
+      ctx,
+      'getUserProfile',
+      { user: 'U7' },
+      directoryDeps(fakeGateway({ getUserProfile }), over)
+    )
+    expect(res).toEqual({ platform: 'slack', id: 'U7', name: 'ada', withheld: expect.stringMatching(/left out/) })
+  })
+
+  it('answers a name-only profile read for anyone, with no note', async () => {
+    const d = directoryDeps(fakeGateway(), guest)
+    expect(await executeTool(ctx, 'getUserProfile', { user: 'U1' }, d)).toEqual({
+      platform: 'slack',
+      id: 'U1',
+      name: 'alice',
+      isBot: false
+    })
+  })
+})
+
 describe('executeTool: deleteMessage', () => {
   it('deletes in the session conversation by default', async () => {
     const del = vi.fn(async () => true)
