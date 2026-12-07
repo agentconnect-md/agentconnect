@@ -485,7 +485,10 @@ whatever authorized its trigger, and is meant to run in `microsandbox` or a pool
   chat's owner, an `org` session's members, an `editors` session's editors), and never message
   bodies, summaries, tool arguments or approval content. Only an OAuth grant's token or a console
   session may register a device, so revoking the grant or removing the member removes it; a personal
-  API key or an agent's delegated call is refused. The `ownStateWrite` route flag lifts the read-only
+  API key or an agent's delegated call is refused. A revocation the app did not ask for keeps a sealed
+  copy of the token for at most 24 hours in `push_farewell`, only to send one signed-out background push
+  that names the organization and notice keys; it is dropped unsent if the same member registers the
+  same token in that organization again. The `ownStateWrite` route flag lifts the read-only
   OAuth scope on the pinned device routes alone.
 
 ## AHP boundaries to audit before public rollout

@@ -111,7 +111,8 @@ Each install of the AgentConnect app a member signs in with is one device, liste
 **Profile → Devices** with the organizations it is signed in to, which of them are view only, and
 where push is on. A phone added with **Add device** always gets full access; view only comes
 from signing in with the browser. Signing a device out of one organization, or out of everywhere,
-always asks first and takes effect at once: its tokens stop working and its push stops. A device signed in
+always asks first and takes effect at once: its tokens stop working, its push stops, and one last
+silent push takes that organization's notifications off the phone. A device signed in
 with the browser can switch to the member's other organizations without asking again, and the
 consent page says so before the member approves. Other apps the member authorized (claude.ai,
 Claude Code, the VS Code extension) are listed under **Connected apps**, which appears only while

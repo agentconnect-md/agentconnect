@@ -164,6 +164,8 @@ export const FAREWELL_TTL_MS = 24 * 60 * 60_000
 /** Before a revocation deletes the `push_device` rows `where` selects (alias `d`), queue each a signed-out push (mobile-devices-qr-login.md §7.3). */
 export async function queueFarewellsTx(tx: Prisma.TransactionClient, where: Prisma.Sql, now: Date): Promise<number> {
   const expiresAt = new Date(now.getTime() + FAREWELL_TTL_MS)
+  // Self-cleaning: a deployment whose push was turned off has no worker to drop them.
+  await tx.pushFarewell.deleteMany({ where: { expiresAt: { lte: now } } })
   return tx.$executeRaw(Prisma.sql`
     INSERT INTO "push_farewell"
       ("id", "orgId", "userId", "provider", "platform", "appId", "apnsEnvironment", "token", "payload", "expiresAt", "nextAttemptAt")
