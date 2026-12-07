@@ -4030,7 +4030,9 @@ export const ConversationDto = z.object({
    *  of a filtered-out member is not part of the answer. */
   memberSessionIds: z.array(z.string()),
   /** Key-addressed resolver only: the member in `sessions` that stays the page's representative whatever replies last. */
-  representativeSessionId: z.string().optional()
+  representativeSessionId: z.string().optional(),
+  /** A multi-agent webchat conversation's title, its primary participant's (webchat-multi-agents.md §8): null while that session has none, when a client shows the representative's; absent where the representative's own title stands. */
+  title: z.string().nullable().optional()
 })
 
 /** Safe, requester-scoped explanation for a failed-closed external access check.

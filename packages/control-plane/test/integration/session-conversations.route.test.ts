@@ -365,6 +365,42 @@ describe('GET /sessions — grouped conversations', () => {
     expect(conv.representativeSessionId).toBe('sess-primary')
   })
 
+  it("titles a multi-agent webchat row by its primary participant's session, whoever replied last", async () => {
+    await seedDaemon(prisma, DAEMON)
+    await seedAgent(prisma, AGENT_A, { daemonId: DAEMON })
+    await seedAgent(prisma, AGENT_B, { daemonId: DAEMON })
+    const CONVO = 'c5c5c5c5-cccc-4ccc-8ccc-cccccccccccc'
+    await new PgWebchatConversationRepo(prisma).create(
+      { conversationId: CONVO, orgId: OrgId(DEFAULT_ORG_ID), agentId: AgentId(AGENT_B), userId: DEFAULT_OWNER_ID },
+      [AgentId(AGENT_A)]
+    )
+    running = buildHttpApp(prisma)
+    const report = (sessionId: string, agentId: string, at: number, title: string) =>
+      reportSession({
+        sessionId,
+        agentId,
+        phase: 'start',
+        platform: 'webchat',
+        channel: CONVO,
+        thread: `webchat:${CONVO}`,
+        title,
+        lastActivityAt: new Date(at).toISOString(),
+        ts: new Date(at).toISOString()
+      })
+    await report('sess-primary', AGENT_B, 1_000, 'Primary title')
+    await report('sess-member', AGENT_A, 2_000, 'Member title')
+
+    const res = await running.app.inject({ method: 'GET', url: `${ORG}/sessions` })
+    const conv = (res.json() as ConversationsBody & { conversations: Array<{ title?: string | null }> })
+      .conversations[0]!
+    expect(conv.sessions[0]!.sessionId).toBe('sess-member')
+    expect(conv.title).toBe('Primary title')
+    // A conversation of one keeps its representative's own title.
+    await slackReport('sess-solo', AGENT_A, 3_000)
+    const solo = (await running.app.inject({ method: 'GET', url: `${ORG}/sessions` })).json() as ConversationsBody
+    expect(solo.conversations[0]).not.toHaveProperty('title')
+  })
+
   it('resolves a coordinator session by the key the grouped list gives it', async () => {
     await seedDaemon(prisma, DAEMON)
     await seedAgent(prisma, AGENT_A, { daemonId: DAEMON })

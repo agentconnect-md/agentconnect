@@ -116,6 +116,10 @@ anything the worker cannot decide (`external`, `schedule`) to nobody. "May answe
 the chain, the first Owner included, must pass it, so a private webchat's approval reaches its owner
 or nobody. The badge's `pendingApprovals` counts with the same rule. A conversation's title goes only
 to a recipient who may open the conversation's root; anyone else gets the title-less form. A member
+session of a multi-agent webchat conversation carries the conversation's title, its primary
+participant's (webchat-multi-agents.md §8), to a recipient who may also open the primary's current
+session by the same rule; member sessions are published one by one, so anyone else gets the member
+session's own title. A member
 with no device drops out after routing: nobody else gets the routed push in their place. A
 coordinator task's approval is shown on its parent conversation, under the parent's key.
 

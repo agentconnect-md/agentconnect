@@ -1474,6 +1474,26 @@ export class PgSessionRepo implements SessionRepo {
     })
     const hydrated = await this.hydrate(collapsed.flatMap((c) => c.rows))
     const byId = new Map(hydrated.map((rec) => [rec.id, rec]))
+    // A multi-agent webchat conversation is titled by its primary participant (webchat-multi-agents.md §8), whoever spoke last.
+    const multiAgent = collapsed.filter(
+      (c) => c.rep.platform === 'webchat' && c.members.length > 1 && UUID_RE.test(c.rep.channel ?? '')
+    )
+    const primaries = new Map<string, string>()
+    if (multiAgent.length > 0) {
+      const rows = await this.db.$queryRaw<Array<{ conversationId: string; agentId: string }>>(Prisma.sql`
+        SELECT p."conversationId"::text AS "conversationId", p."agentId"::text AS "agentId"
+        FROM "webchat_conversation_agent" p
+        JOIN "webchat_conversation" c ON c."id" = p."conversationId"
+        WHERE p."role" = 'primary' AND p."removedAt" IS NULL
+          AND (c."id", c."orgId") IN (${Prisma.join(multiAgent.map((c) => Prisma.sql`(${c.rep.channel}::uuid, ${c.rep.orgId})`))})
+      `)
+      for (const row of rows) primaries.set(row.conversationId, row.agentId)
+    }
+    const titleOf = (c: (typeof collapsed)[number]): { title: string | null } | Record<string, never> => {
+      const primary = c.rep.platform === 'webchat' && c.rep.channel ? primaries.get(c.rep.channel) : undefined
+      const row = primary ? c.members.find((member) => member.agentId === primary) : undefined
+      return row ? { title: row.title } : {}
+    }
     return {
       conversations: collapsed.map((c) => ({
         key: {
@@ -1483,7 +1503,8 @@ export class PgSessionRepo implements SessionRepo {
           thread: c.rep.thread
         },
         sessions: c.rows.map((row) => byId.get(SessionId(row.id))!).filter(Boolean),
-        memberSessionIds: c.members.map((row) => row.id)
+        memberSessionIds: c.members.map((row) => row.id),
+        ...titleOf(c)
       })),
       total: totalRows ? Number(totalRows[0]?.count ?? 0n) : null,
       hasMore
