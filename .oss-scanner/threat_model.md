@@ -488,6 +488,16 @@ whatever authorized its trigger, and is meant to run in `microsandbox` or a pool
   API key or an agent's delegated call is refused. The `ownStateWrite` route flag lifts the read-only
   OAuth scope on the pinned device routes alone.
 
+- **A caller borrowing the agent's GitHub write** (`webchat-side-panels.md`, `mobile-pr-panel.md` §5.3): the
+  session pull request's Merge and Merge-when-ready write GitHub with a token minted under the owning agent's
+  clamp, so the caller's own authority is the whole gate. Only someone who may send messages in that session
+  (`maySendInSession`, the session-continuation rule) and is not an organization viewer may merge, arm or
+  disarm, through a console session, an OAuth grant with `mcp:write` or an API key with write permission
+  (a read-only grant or key is refused); a run-linked pull
+  request also needs its agent visible to the caller. Each write is audited with the caller and credential
+  kind. A merge given `expectedHeadOid` merges that head or is refused `PULL_REQUEST_HEAD_MOVED`, never a later
+  push; an arm outlives the caller's later loss of access, and of the device that armed it.
+
 ## AHP boundaries to audit before public rollout
 
 - **Independent admission gates:** CP and relay `AHP_MODE` must be `on`, the

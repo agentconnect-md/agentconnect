@@ -92,7 +92,7 @@ files or an armed watcher.
 | -------------------------------------------- | -------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
 | `GET /sessions/:id/pull-request?refresh=`    | `getSessionPullRequest`          | Identity: the latest PR HookRun, else the head branch of the session's worktree (§12.6); state: one GitHub GraphQL read; `automerge/state` overlaid | 200 `SessionPullRequestDto`; 404 = no PR / no GitHub App / session not visible  |
 | `POST /sessions/:id/pull-request/auto-merge` | `setSessionPullRequestAutoMerge` | `automerge/set` sent to the daemon **currently serving** the agent                                                                                  | 200 `{armed, placement, waitingOn, error}`; 403 / 404 / 409 (with `code`) / 503 |
-| `POST /sessions/:id/pull-request/merge`      | `mergeSessionPullRequest`        | `mintAutoMergeForAgent` mints a token, GraphQL `mergePullRequest`, pinned to the cached projection's `headOid`                                      | 200 `{merged}`; 403 / 404 / 409 / 429 / 502                                     |
+| `POST /sessions/:id/pull-request/merge`      | `mergeSessionPullRequest`        | `mintAutoMergeForAgent` mints a token, GraphQL `mergePullRequest`, pinned to `expectedHeadOid` or the projection's head                             | 200 `{merged}`; 403 / 404 / 409 / 429 / 502                                     |
 
 Key points:
 
@@ -100,9 +100,10 @@ Key points:
   The write routes then call `denyViewerWrite` and `maySendInSession` (403 `PULL_REQUEST_MERGE_FORBIDDEN`),
   and finally `github.canArmAutoMerge(agent, …)` — the **agent's** repository clamp (`pull_requests: write`).
   The GET returns the per-caller `canMerge` beside the agent-level `canArmAutoMerge`. See §5.3.
-- Merge pins the head: it uses the `headOid` of the same cached projection the panel saw, so a newer commit
-  makes GitHub refuse rather than merge an unreviewed version. **But that projection can be up to 20s old**;
-  the app's confirmation flow accounts for this (§4.2).
+- Merge pins a head, so a newer commit makes GitHub refuse rather than merge an unreviewed version. Before
+  decision 11 that was the head of the CP's projection at confirm time (cached up to 20s, or a fresh read),
+  not necessarily the head the caller saw; the merge now takes `expectedHeadOid` (the GET's `headOid`) and
+  refuses a moved head with 409 `PULL_REQUEST_HEAD_MOVED` (§4.2).
 - 409 `code`s: `AUTO_MERGE_SANDBOX_ASLEEP`, `AUTO_MERGE_ALREADY_MERGEABLE` (it can merge now; arming would
   merge on the first tick with no confirmation, so use Merge instead), `AUTO_MERGE_UNSUPPORTED_IMAGE`,
   `DAEMON_FEATURE_MISSING`, `NO_DAEMON`.
@@ -282,12 +283,15 @@ The probe runs on `SessionPanel.attach()`; `opensOn` does not change for PR (Ses
      sheet is open, or a sheet left open past 20s). With it the CP refuses with 409 `PULL_REQUEST_HEAD_MOVED`
      when its projection's head differs, and pins GitHub's `mergePullRequest` to that head, so GitHub refuses
      a later push too (decision 11);
-  4. on `PULL_REQUEST_HEAD_MOVED` the sheet re-reads, renders the new head's checks and reviews with "New
-     commits were pushed — review again", and waits for another Confirm;
+  4. on `PULL_REQUEST_HEAD_MOVED` (the CP's read, or GitHub refusing the pinned head after it) the sheet re-reads, renders the new head's checks and reviews with "New
+     commits were pushed — review again", and waits for another Confirm; any other merge 409 also re-reads
+     before the sheet offers Confirm again;
   5. on success, `Haptics.medium()` and a re-read.
   - `Biometrics` stays reserved for "Always allow"; merging does not reuse it.
 - **`AUTO_MERGE_ALREADY_MERGEABLE`**: when an arm is refused this way, the app takes the user straight to
-  step 1's Merge confirmation sheet instead of only showing an error (web only shows the error text).
+  step 1's Merge confirmation sheet instead of only showing an error (web only shows the error text). Against
+  a CP without `headOid` there is no direct Merge to hand off to, so the app shows the refusal's text and that
+  the pull request can be merged now from the browser.
 - **`AUTO_MERGE_SANDBOX_ASLEEP`**: the app needs a flow equivalent to web's `retryAfterWake`. The app has no
   "wake the agent's sandbox" call today (read: no wake request in `api_client.dart`). Phase 2 only says "The
   agent's sandbox is asleep — send a message in the session to wake it, then try again"; phase 3 adds the
@@ -344,7 +348,7 @@ to the write permission on the browser consent page and a new sign-in (decision 
 ```text
 pullRequest(orgId, sessionId, {refresh})        → GET  /orgs/{org}/sessions/{id}/pull-request[?refresh=true]
 setPullRequestAutoMerge(orgId, sessionId, on)   → POST /orgs/{org}/sessions/{id}/pull-request/auto-merge {enabled}
-mergePullRequest(orgId, sessionId)              → POST /orgs/{org}/sessions/{id}/pull-request/merge {}
+mergePullRequest(orgId, sessionId)              → POST /orgs/{org}/sessions/{id}/pull-request/merge {expectedHeadOid}
 gitLog(orgId, agentId, sessionId)               → GET  /orgs/{org}/agents/{id}/workspace/gitlog?sessionId=  (base only)
 ```
 
@@ -353,7 +357,8 @@ The `SessionPullRequest` model mirrors web's `SessionPullRequestDto`. Optional d
 absent the app offers no writes** (decision 12). Web reads an absent `canMerge` as yes because web ships with
 its CP; the app does not, and a self-hosted CP older than #4630 (every `v2.19.x` stable) has the write routes
 without the caller gate, so the field's presence is the app's phase 0 marker. Merge also needs `headOid`
-(decision 11); a CP without it gets Merge-when-ready but no direct Merge. The 409 `code` is parsed from
+(decision 11); a CP without it gets Merge-when-ready but no direct Merge. `headOid` and `expectedHeadOid`
+ship in one CP release, so a CP that sends `headOid` always honours the pin. The 409 `code` is parsed from
 the error body (`ApiException` already keeps `code`, read).
 
 ### 5.3 Server change: the write routes' caller authorization (G3) — shipped in #4630
@@ -476,7 +481,7 @@ The reasons and a phase 3 draft follow.
 - **Merge-result push `merge` (phase 3, draft)**:
   - Trigger: the edge watcher merged, or entered a stuck state needing a person (changes requested,
     conflicts, GitHub refusing N times in a row). Needs a new D→C event frame (e.g. `automerge/event
-{agentId, repoFullName, prNumber, sessionId?, outcome: 'merged'|'blocked', reason}`, behind a feature
+{agentId, repoFullName, prNumber, sessionId, outcome: 'merged'|'blocked', reason}`, behind a feature
     marker); the CP writes a `push_trigger` on receipt.
   - Recipient: **the people who armed it**. `automerge/set` carries no caller identity today and the watcher
     is not persisted. The CP records "who armed which PR from which session" (metadata only; body locality
@@ -504,7 +509,7 @@ Effort is a rough estimate in days for someone who knows the code.
 | 1     | **Read-only PR view**: model + client; phone sheet fourth segment, Mac panel PR tab (full density, decision 10); collapsed check summary, folded reviews, thread cards + full text; degraded/shared/ambiguous hints; probe and refresh cadence (404 ladder 2s/5s/15s, foreground only, decision 6)                                                                                       | `provider` and `headOid` on the DTO, `expectedHeadOid` on merge (~1 day, decisions 9 and 11); a threat-model entry for a caller borrowing the agent's GitHub write | Merge sends `expectedHeadOid`                                       | ~4 days (iOS/Android/Mac looks, widget tests)                      |
 | 2     | **Writes**: Merge-when-ready (confirmed once on, `ALREADY_MERGEABLE` hand-off, `SANDBOX_ASLEEP` hint), direct Merge (confirmation sheet + forced re-read + `expectedHeadOid`, squash only, no biometrics), Auto-fix and Create PR (one tap, `sendStandalone`, gate, `gitlog.base`); the read-only sign-in's disabled hint; writes only when `canMerge` is present and true (decision 12) | —                                                                                                                                                                  | —                                                                   | ~3.5 days                                                          |
 | 3     | **Optional**: the session DTO's `pullRequestLinked` hint + list icon (§5.5); sandbox wake in the app; merge-result push (§7 draft, needs a daemon event frame + push kind, decided then)                                                                                                                                                                                                 | Hint ~1.5 days; push ~3 days (protocol frame, trigger, worker branch)                                                                                              | —                                                                   | Hint ~1 day; wake ~1 day; push ~1.5 days (Android/iOS render keys) |
-|       | daemon (phase 3 push only)                                                                                                                                                                                                                                                                                                                                                               | `automerge/event` frame, `userId` carried on arm: ~2 days                                                                                                          |                                                                     |                                                                    |
+|       | daemon (phase 3 push only)                                                                                                                                                                                                                                                                                                                                                               | `automerge/event` frame naming the session: ~2 days                                                                                                                |                                                                     |                                                                    |
 
 ## 9. Risks
 
