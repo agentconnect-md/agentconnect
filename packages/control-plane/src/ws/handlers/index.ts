@@ -41,6 +41,7 @@ import { handleIntegrationBotSender } from './integration-bot-sender.js'
 import { handleIntegrationRevoked } from './integration-revoked.js'
 import { handleIntegrationTenant } from './integration-tenant.js'
 import { handleIntegrationArchiveStatus } from './integration-archive-status.js'
+import { handleIntegrationAppStatus } from './integration-app-status.js'
 import { handleIntegrationRoomGrant } from './integration-room-grant.js'
 import { handleCronReport, handleCronReportSync } from './cron-report.js'
 import { handleAgentCron } from './agent-cron.js'
@@ -137,6 +138,7 @@ export class FrameRouter {
       'integration/revoked': handleIntegrationRevoked,
       'integration/tenant': handleIntegrationTenant,
       'integration/archive-status': handleIntegrationArchiveStatus,
+      'integration/app-status': handleIntegrationAppStatus,
       'integration/room-grant': handleIntegrationRoomGrant,
       'cron/report': handleCronReport,
       'cron/report-sync': handleCronReportSync,

@@ -220,6 +220,22 @@ describe('WeCom installation', () => {
     })
   })
 
+  it("projects the bot's organization's app credential, and none for an organization without one", async () => {
+    const app = { corpId: 'corp-example', secret: 'app-secret-placeholder' }
+    const provider = createWeComCpProvider({
+      organizationApp: async (orgId) => (orgId === 'org-with-app' ? app : null)
+    })
+    const project = (orgId: string) =>
+      provider.projectIntegrationConfig(
+        {} as IntegrationRecord,
+        { orgId, externalAppId: 'aibot-example' } as BotRecord,
+        {} as IntegrationCoreEnvelope,
+        { botToken: 'secret-placeholder', appToken: 'aibot-example', signingSecret: null }
+      )
+    expect(IntegrationWeComConfig.parse(await project('org-with-app')).app).toEqual(app)
+    expect(IntegrationWeComConfig.parse(await project('org-without')).app).toBeUndefined()
+  })
+
   it('exposes the credential block through the actual create schema', () => {
     const schema = buildCreateIntegrationBody(buildCpPlatformRegistry([createWeComCpProvider()]))
     const agentId = '00000000-0000-4000-8000-000000000001'

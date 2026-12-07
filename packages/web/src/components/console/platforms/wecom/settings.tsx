@@ -9,11 +9,16 @@ import { useOrgs } from '@/lib/org-context'
 import { ConfirmationDialog } from '@/components/console/ConfirmationDialog'
 import { ConfirmStrip } from '@/components/console/ConfirmStrip'
 import {
+  clearWeComApp,
   clearWeComArchive,
+  fetchWeComApp,
   fetchWeComArchive,
   replaceWeComBotSecret,
+  saveWeComApp,
   saveWeComArchive,
+  weComAppPath,
   weComArchivePath,
+  type WeComApp,
   type WeComArchive,
   type WeComArchiveStatus
 } from './api'
@@ -376,6 +381,192 @@ function ArchiveStatusView({ status }: { status: WeComArchiveStatus | null }) {
   )
 }
 
+const APP_CODES = ['secret_rejected', 'ip_not_allowed', 'unreachable'] as const
+const isAppCode = (code: string): code is (typeof APP_CODES)[number] => (APP_CODES as readonly string[]).includes(code)
+
+/** The organization's WeCom app (wecom-integration.md §6), shown on each WeCom bot; the Control Plane lets only owners read it. */
+function AppSettings() {
+  const t = useTranslations('Platforms.wecom.app')
+  const { activeOrg, myRole } = useOrgs()
+  const isOwner = myRole === 'owner'
+  const path = !MOCK_MODE && activeOrg && isOwner ? weComAppPath(activeOrg.id) : null
+  // A save clears the status until a serving daemon checks it; re-read for a bounded window, as the archive does.
+  const since = useRef<number | null>(null)
+  const { data, mutate } = useSWR(path, fetchWeComApp, {
+    refreshInterval: (latest) => {
+      if (!latest?.secretSet || latest.status) {
+        since.current = null
+        return 0
+      }
+      since.current ??= Date.now()
+      return Date.now() - since.current < PENDING_REFRESH_LIMIT_MS ? PENDING_REFRESH_MS : 0
+    }
+  })
+  if (!data) return null
+  return (
+    <div className="mb-3 flex flex-col gap-3 rounded-lg border border-(--border-subtle) bg-(--surface-card) px-3 py-3">
+      <span className="font-sans text-[12.5px] font-semibold leading-normal text-(--text-primary)">{t('title')}</span>
+      <AppForm
+        saved={data}
+        update={(next) => {
+          since.current = null
+          return mutate(next, { revalidate: false })
+        }}
+      />
+      {data.secretSet && <AppStatusView status={data.status} />}
+    </div>
+  )
+}
+
+function AppForm({ saved, update }: { saved: WeComApp; update: (next: WeComApp) => Promise<unknown> }) {
+  const t = useTranslations('Platforms.wecom.app')
+  const common = useTranslations('Platforms.wecom.settings')
+  const [corpId, setCorpId] = useState(saved.corpId ?? '')
+  const [secret, setSecret] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [secretError, setSecretError] = useState<string | null>(null)
+  const [result, setResult] = useState<{ ok: boolean; text: string } | null>(null)
+  const [removing, setRemoving] = useState(false)
+  const lock = useRef(false)
+
+  const corpIdTrim = corpId.trim()
+  const secretTrim = secret.trim()
+  // A stored secret goes only with the enterprise id it was entered with.
+  const secretStored = saved.secretSet && corpIdTrim === saved.corpId
+  // A save always carries a secret: with the stored enterprise id there is nothing else to change.
+  const canSave = !!corpIdTrim && !!secretTrim && !busy
+
+  async function run(action: () => Promise<WeComApp>, done: string) {
+    if (lock.current) return
+    lock.current = true
+    setBusy(true)
+    setSecretError(null)
+    setResult(null)
+    try {
+      const next = await action()
+      await update(next)
+      setCorpId(next.corpId ?? '')
+      setResult({ ok: true, text: done })
+    } catch (error) {
+      const code = error instanceof ApiError ? error.code : undefined
+      if (code === 'WECOM_APP_SECRET_REQUIRED') setSecretError(t('secretRequired'))
+      else setResult({ ok: false, text: error instanceof Error ? error.message : String(error) })
+    } finally {
+      // Write-only: the typed secret never outlives its request.
+      setSecret('')
+      setBusy(false)
+      lock.current = false
+    }
+  }
+
+  return (
+    <>
+      <form
+        className="flex flex-col gap-3"
+        onSubmit={(event) => {
+          event.preventDefault()
+          if (canSave) void run(() => saveWeComApp({ corpId: corpIdTrim, secret: secretTrim }), t('saved'))
+        }}
+      >
+        <div className="grid grid-cols-1 gap-[10px] desktop:grid-cols-2">
+          <Field label={t('corpId')} error={null}>
+            <input
+              className="inp mn"
+              type="text"
+              autoComplete="off"
+              autoCapitalize="none"
+              spellCheck={false}
+              maxLength={128}
+              value={corpId}
+              onChange={(event) => setCorpId(event.target.value)}
+              disabled={busy}
+            />
+          </Field>
+          <Field label={t('secret')} error={secretError}>
+            <input
+              className={`inp mn ${secretError ? 'border-(--status-error)' : ''}`}
+              type="password"
+              autoComplete="new-password"
+              maxLength={512}
+              placeholder={secretStored ? t('secretStored') : saved.secretSet ? t('secretAgain') : undefined}
+              value={secret}
+              aria-invalid={secretError ? true : undefined}
+              onChange={(event) => setSecret(event.target.value)}
+              disabled={busy}
+            />
+          </Field>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <button className="dsbtn sm dsbtn-primary" disabled={!canSave} type="submit">
+            {busy ? common('saving') : common('save')}
+          </button>
+          {saved.secretSet && (
+            <button
+              className="dsbtn sm dsbtn-secondary"
+              type="button"
+              disabled={busy}
+              onClick={() => setRemoving(true)}
+            >
+              {t('remove')}
+            </button>
+          )}
+        </div>
+      </form>
+      {removing && (
+        <ConfirmStrip
+          prompt={t('removePrompt')}
+          confirm={t('remove')}
+          keep={t('keep')}
+          busy={busy}
+          onConfirm={() => {
+            setRemoving(false)
+            void run(clearWeComApp, t('removed'))
+          }}
+          onKeep={() => setRemoving(false)}
+        />
+      )}
+      {result && (
+        <p
+          role="status"
+          className={`m-0 font-sans text-[12px] font-normal leading-[1.5] ${result.ok ? 'text-(--text-secondary)' : 'text-(--status-error)'}`}
+        >
+          {result.text}
+        </p>
+      )}
+    </>
+  )
+}
+
+/** The latest check any serving daemon reported for the stored credential. */
+function AppStatusView({ status }: { status: WeComApp['status'] }) {
+  const t = useTranslations('Platforms.wecom.app.status')
+  const format = useFormatter()
+  const when = status
+    ? t('checkedAt', { when: format.dateTime(new Date(status.checkedAt), { dateStyle: 'medium', timeStyle: 'short' }) })
+    : undefined
+  const code = status?.status
+  const [tone, text] = !code
+    ? ['text-(--text-tertiary)', t('pending')]
+    : code === 'ok'
+      ? ['text-(--status-online)', `${t('ok')} · ${when}`]
+      : ['text-(--status-error)', isAppCode(code) ? t(`codes.${code}`) : code]
+  return (
+    <Value label={t('label')} title={when}>
+      <span className={tone}>{text}</span>
+    </Value>
+  )
+}
+
+/** A WeCom bot's settings row: the organization's WeCom app, then this bot's conversation archive. */
+function BotRowSettings(props: { bot: BotDto; canWrite: boolean }) {
+  return (
+    <>
+      <AppSettings />
+      <ArchiveSettings {...props} />
+    </>
+  )
+}
+
 function Field({ label, error, children }: { label: string; error: string | null; children: ReactNode }) {
   return (
     <label className="fld min-w-0">
@@ -417,8 +608,8 @@ function Value({
   )
 }
 
-/** Settings → Bots for WeCom: replace a smart bot's Secret, and its conversation archive in the expanded row. */
+/** Settings → Bots for WeCom: replace a smart bot’s Secret; the organization’s app and the bot’s archive in the expanded row. */
 export const weComSettingsFragments: WebBotSettingsFragments = {
-  botCard: { RowSettings: ArchiveSettings },
+  botCard: { RowSettings: BotRowSettings },
   lifecycleActions: { CardProvider, RowActions, CardNotice }
 }

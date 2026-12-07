@@ -6,7 +6,12 @@ import {
   type WeComInboundMessage,
   type WeComMediaRef
 } from '@agentconnect.md/message'
-import type { IntegrationArchiveStatus, IntegrationWeComArchive } from '@agentconnect.md/protocol'
+import type {
+  IntegrationAppStatus,
+  IntegrationArchiveStatus,
+  IntegrationWeComApp,
+  IntegrationWeComArchive
+} from '@agentconnect.md/protocol'
 import type { LoadedAgent } from '../../agents/load-agents.js'
 import type { Logger } from '../../log.js'
 import type { NormalizedMessage } from '../../messages/normalized.js'
@@ -26,6 +31,7 @@ import type {
 import type { UploadAnchor, UploadOutcome } from '../../mcp/ops/context.js'
 import { platformIntegrationConfig } from '../integration-config.js'
 import { WECOM_ATTACHMENT_TOOL } from './attachments.js'
+import { WeComAppClient, weComAppFailure, type WeComAppClientDeps } from './app.js'
 import { archiveCheckFailure, isArchiveChannel, WeComArchiveClient, type ArchiveClientDeps } from './archive.js'
 import {
   WECOM_EVENT_CALLBACK,
@@ -58,6 +64,8 @@ export interface WeComConnectionGroup {
   integrations: { agentId: string; integrationId: string }[]
   /** The conversation archive's server and token, set on the bot and so the same for every integration of it. */
   archive?: IntegrationWeComArchive
+  /** The organization's app credential, which names people the bot only sees by id. */
+  app?: IntegrationWeComApp
 }
 
 /** A changed Secret or BotID is a new key, so it connects at once instead of waiting out a kick cooldown. */
@@ -83,6 +91,7 @@ export function consolidateWeCom(agents: LoadedAgent[]): Map<string, WeComConnec
       group.integrations.push({ agentId: agent.id, integrationId: integration.id })
       // The archive is not part of the key: setting it must not redial the long connection, which WeCom would take as a takeover.
       if (config.archive && !group.archive) group.archive = config.archive
+      if (config.app && !group.app) group.app = config.app
       groups.set(key, group)
     }
   return groups
@@ -185,6 +194,8 @@ export function weComSendTarget(channel: string): { chatid: string; chat_type: 1
 
 /** One archive status check, as the reconciler forwards it with the integrations the connection serves. */
 export type WeComArchiveStatusReport = Omit<IntegrationArchiveStatus, 'integrationIds'>
+/** One app credential check, as the reconciler forwards it with the integrations the connection serves. */
+export type WeComAppStatusReport = Omit<IntegrationAppStatus, 'integrationIds'>
 
 export interface WeComConnectionDeps {
   onMessage(msg: NormalizedMessage): void
@@ -221,6 +232,10 @@ export interface WeComConnectionDeps {
   onArchiveStatus?(report: WeComArchiveStatusReport): boolean
   /** A test seam for the archive client's requests and egress policy. */
   archiveClient?: ArchiveClientDeps
+  /** Whether the app credential gets a token, checked when it arrives or changes; false when it could not be forwarded. */
+  onAppStatus?(report: WeComAppStatusReport): boolean
+  /** A test seam for the app client's requests. */
+  appClient?: WeComAppClientDeps
   /** The people recorded starting a session in a conversation, since the set seen here does not outlive the process. */
   knownSenders?(channel: string): Promise<string[]>
 }
@@ -275,7 +290,7 @@ export class WeComConnection implements PlatformConnection, WeComReplyPort, WeCo
     string,
     { at: number; name: Promise<GroupName>; settled?: GroupName; last?: GroupName }
   >()
-  // Each person's name as the archive last gave it, until it is due again; an ask that failed is not kept.
+  // Each person's name as the archive or the app last gave it, until it is due again; an ask that failed is not kept.
   private readonly personNames = new Map<string, { at: number; name: Promise<string | undefined> }>()
   private readonly sendChains = new Map<string, Promise<unknown>>()
   // A question or approval card's latest tap, whose req_id an update must go out under.
@@ -292,6 +307,8 @@ export class WeComConnection implements PlatformConnection, WeComReplyPort, WeCo
   private readonly refusedCards = new Set<string>()
   private archive?: WeComArchiveClient
   private archiveTimer?: ReturnType<typeof setTimeout>
+  private app?: WeComAppClient
+  private appTimer?: ReturnType<typeof setTimeout>
   // Archived conversations a listing named, so a later lookup can say whether one is direct.
   private readonly archivedSeen = new Map<string, { direct: boolean }>()
   // The span the archive's last status said it did not keep.
@@ -322,6 +339,37 @@ export class WeComConnection implements PlatformConnection, WeComReplyPort, WeCo
       log: deps.log
     })
     this.setArchive(group.archive)
+    this.setApp(group.app)
+  }
+
+  /** Apply the app credential, true when it changed: a new one is checked at once and drops the names worked out before it. */
+  setApp(app: IntegrationWeComApp | undefined): boolean {
+    if (app ? this.app?.serves(app) : !this.app) return false
+    if (this.appTimer) clearTimeout(this.appTimer)
+    this.appTimer = undefined
+    this.groupNames.clear()
+    this.personNames.clear()
+    this.app = app ? new WeComAppClient(app, { ...this.deps.appClient, signal: this.abort.signal }) : undefined
+    if (this.app && !this.stopped) void this.checkApp(this.app)
+    return true
+  }
+
+  /** Ask for a token once and forward the outcome; one that could not be forwarded is asked again later. */
+  async checkApp(client = this.app): Promise<void> {
+    if (!client || this.stopped) return
+    let result: WeComAppStatusReport['result']
+    try {
+      await client.check()
+      result = { ok: true }
+    } catch (error) {
+      result = { ok: false, failure: weComAppFailure(error) }
+    }
+    if (this.app !== client || this.stopped) return
+    if (!result.ok) this.deps.log.warn(`wecom: app credential check failed (${result.failure})`)
+    const report = { appId: client.corpId, checkedAt: new Date(this.now()).toISOString(), result }
+    if (this.deps.onAppStatus?.(report) ?? true) return
+    this.appTimer = setTimeout(() => void this.checkApp(client), WECOM_ARCHIVE_STATUS_RETRY_MS)
+    this.appTimer.unref?.()
   }
 
   /** Apply the archive's fields, true when they changed: a new server or token replaces the client, is checked at once and drops the names worked out before it; none withdraws history. */
@@ -420,6 +468,7 @@ export class WeComConnection implements PlatformConnection, WeComReplyPort, WeCo
   async stop(): Promise<void> {
     this.stopped = true
     if (this.archiveTimer) clearTimeout(this.archiveTimer)
+    if (this.appTimer) clearTimeout(this.appTimer)
     this.abort.abort()
     await this.client.stop()
   }
@@ -923,13 +972,19 @@ export class WeComConnection implements PlatformConnection, WeComReplyPort, WeCo
     return { ...(name ? { name } : {}), ...(unasked ? { provisional: true as const } : {}) }
   }
 
-  /** A person's name as the archive's organization wrote it; undefined without an archive or a name for them. */
+  /** A person's name: the archive's answer first, else the app credential's; an outside contact goes to the app at once. */
   private personName(id: string): Promise<string | undefined> {
-    const client = this.archive
-    if (!client) return Promise.resolve(undefined)
+    const archive = isOutsideContactId(id) ? undefined : this.archive
+    const app = this.app
+    if (!archive && !app) return Promise.resolve(undefined)
     const held = this.personNames.get(id)
     if (held && this.now() - held.at < WECOM_GROUP_NAME_TTL_MS) return held.name
-    const name = client.person(id)
+    const name = (async () => {
+      const archived = archive
+        ? await archive.person(id).catch((error: unknown) => (app ? undefined : Promise.reject(error)))
+        : undefined
+      return archived ?? (await app?.name(id))
+    })()
     name.catch(() => this.personNames.get(id)?.name === name && this.personNames.delete(id))
     this.personNames.delete(id)
     this.personNames.set(id, { at: this.now(), name })
@@ -956,7 +1011,7 @@ export class WeComConnection implements PlatformConnection, WeComReplyPort, WeCo
     return [...own, ...archived]
   }
 
-  /** A person by the archive's name for them, which the name cache keeps for this bot alone; the account id only without an archive. */
+  /** A person by the archive's or the app's name for them, which the name cache keeps for this bot alone; the id only without either. */
   async getUserProfile(user: string): Promise<PlatformUserProfile> {
     const name = await this.personName(user)
     return { id: user, ...(name ? { name } : {}) }
@@ -1053,6 +1108,11 @@ export function weComSendFailure(error: unknown, delivered: number, total: numbe
   if (error instanceof WeComRateLimited)
     return `wecom: this conversation has used its 1,000 WeCom messages for this hour, so do not retry this hour. ${outcome}`
   return `wecom: the connection to WeCom was not available. ${outcome}`
+}
+
+/** Whether an id is certainly an outside contact's, whom the archive never names. */
+function isOutsideContactId(id: string): boolean {
+  return /^wm[A-Za-z0-9_-]{6,}$/.test(id)
 }
 
 /** A send failure as a log line names it: WeCom's code, or the transport's reason; never the content. */

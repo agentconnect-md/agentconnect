@@ -110,3 +110,66 @@ and Secret from the WeCom admin console:
   start or claim a scan.
 - Calls to WeCom have timeouts and a bounded response size, and failures are a closed set of
   codes; WeCom's own text is not passed on.
+
+## 6. The organization's app credential
+
+A smart bot receives people only as ids: a member's account id, or an
+encrypted id when the bot's creator is not a super administrator, and an
+outside contact's `external_userid`. It can ask WeCom for no name. The
+conversation archive (wecom-conversation-archive.md §5.1) names members where
+one is set, and never outside contacts. So an organization owner may give
+AgentConnect the enterprise id and secret of a WeCom self-built app, and the
+daemon asks WeCom for names directly.
+
+**One per organization.** The credential is `{ corpId, secret }` on the
+organization, not on a bot: an enterprise has one app for this, and every
+WeCom bot of the organization is given it. A bot that belongs to another
+enterprise simply gets no answer for its people and reads as it would
+without the credential, so there is no per-bot choice to make.
+
+**Three lookups, for names only.** With a token from `gettoken` (kept until
+shortly before its about two-hour lifetime ends, one request shared by
+concurrent callers, and a refused token costing one refresh and one retry):
+
+- `POST /cgi-bin/batch/openuserid_to_userid` turns an encrypted member id
+  into the account id. The account id is used only for the next request.
+- `GET /cgi-bin/user/get` gives a member's name.
+- `GET /cgi-bin/externalcontact/get` gives an outside contact's name and, for
+  a WeCom user of another enterprise, their company. Such a contact reads as
+  `name@company`, any other as `name`.
+
+WeCom answers each only for people in the app's visible range, and the
+outside-contact lookup only when the app may call the customer-contact API;
+a refusal reads as no name. Nothing else is asked: messages are never sent
+through the app, who may read the archive does not change, and ordinary
+group names still come only from the archive.
+
+**Order.** A member's name comes from the archive where one is set and
+answers, otherwise from the app. An id that is certainly an outside
+contact's goes to the app at once, since the archive never names one. Names
+are cached per bot as §5.1 of the archive design describes, and setting,
+changing or clearing the credential drops them and asks again at once,
+without redialing the bot.
+
+**Budget.** At most 60 WeCom calls a minute per credential across the token
+and all three lookups; past it a name is unknown until the minute rolls on.
+
+**Status.** When the credential arrives or changes the daemon asks for one
+token and reports `ok` or a bounded code: `secret_rejected` (a wrong secret
+or enterprise id), `ip_not_allowed` (WeCom's errcode 60020), `unreachable`,
+or `wecom_<errcode>` for any other. The Control Plane keeps the last report
+per bot, as it does the archive's status, and the organization's read
+returns the most recent one for the current enterprise id.
+
+**Trusted IPs.** WeCom refuses calls from an address that is not on the
+app's trusted-IP list. A daemon whose egress address the enterprise cannot
+list, such as one behind a changing or shared address, reports
+`ip_not_allowed` and names people as it would without the credential.
+
+**The secret** is owner-set and write-only, sealed under the organization's
+key like other secrets and covered by the re-seal sweep. It travels only in
+the WeCom integration config to the serving daemon, which sends it only to
+WeCom's API host; it never enters a runtime's environment and is never
+logged, and neither are the token or any name. The routes
+`GET/PUT/DELETE /orgs/{orgId}/wecom/app` are owner-only and interactive
+only; a new enterprise id requires the secret again.

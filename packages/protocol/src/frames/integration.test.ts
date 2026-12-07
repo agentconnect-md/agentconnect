@@ -7,6 +7,7 @@ import {
   IntegrationRevokedOk,
   IntegrationTenant,
   IntegrationArchiveStatus,
+  IntegrationAppStatus,
   IntegrationWeComConfig,
   mergePlaceExternalReason
 } from './integration.js'
@@ -301,5 +302,32 @@ describe('IntegrationChannel url & conversationLink', () => {
       }).url
     ).toBe('http://localhost:8065/agentconnect/channels/playground')
     expect(IntegrationChannel.safeParse({ id: 'ch2', url: 'javascript:alert(1)' }).success).toBe(false)
+  })
+})
+
+// The organization's WeCom app credential: both fields or neither, and the bounded status a daemon reports for it.
+describe('the WeCom app credential on the wire', () => {
+  const base = { botId: 'aibot-example', secret: 'secret-placeholder' }
+  const app = { corpId: 'corp-example', secret: 'app-secret-placeholder' }
+
+  it('carries the app beside the bot credentials, and a config without it still parses', () => {
+    expect(IntegrationWeComConfig.parse({ ...base, app }).app).toEqual(app)
+    expect(IntegrationWeComConfig.parse(base).app).toBeUndefined()
+    expect(IntegrationWeComConfig.safeParse({ ...base, app: { corpId: 'corp-example' } }).success).toBe(false)
+  })
+
+  it('round-trips a status report and keeps its failure code bounded', () => {
+    const report = {
+      integrationIds: ['0f0e0d0c-0b0a-4908-8706-050403020100'],
+      appId: 'corp-example',
+      checkedAt: '2026-12-02T08:15:30.123Z',
+      result: { ok: false, failure: 'ip_not_allowed' }
+    }
+    const decoded = decodeEnvelope(encode(buildEnvelope('integration/app-status', report, { orgId: 'org-a' })))
+    expect(decoded.ok && decoded.frame).toMatchObject({ type: 'integration/app-status', payload: report })
+    expect(IntegrationAppStatus.safeParse({ ...report, result: { ok: true } }).success).toBe(true)
+    expect(
+      IntegrationAppStatus.safeParse({ ...report, result: { ok: false, failure: 'ip 1.2.3.4 refused' } }).success
+    ).toBe(false)
   })
 })

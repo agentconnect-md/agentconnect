@@ -430,6 +430,21 @@ export async function rewrapAllSecrets(
   }
 
   {
+    // An organization's WeCom app secret (wecom-integration.md §6).
+    let rows = 0
+    let skipped = 0
+    for (const r of await prisma.weComOrgApp.findMany()) {
+      const res = await prisma.weComOrgApp.updateMany({
+        where: { orgId: r.orgId, secret: r.secret },
+        data: { secret: await reseal(r.secret, orgScope(OrgId(r.orgId))) }
+      })
+      if (res.count === 0) skipped += 1
+      else rows += 1
+    }
+    done('wecom_org_app', rows, rows, skipped)
+  }
+
+  {
     let rows = 0
     let skipped = 0
     for (const r of await prisma.azureDevOpsUserIdentity.findMany()) {

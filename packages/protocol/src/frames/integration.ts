@@ -98,11 +98,19 @@ export const IntegrationWeComArchive = z.object({
 })
 export type IntegrationWeComArchive = z.infer<typeof IntegrationWeComArchive>
 
+// The organization's WeCom self-built app, used only to name people (wecom-integration.md §6); both fields or absent.
+export const IntegrationWeComApp = z.object({
+  corpId: z.string().min(1).max(128), // the enterprise id, semi-public
+  secret: z.string().min(1).max(512) // the app secret (plaintext — never log, never into a runtime's environment)
+})
+export type IntegrationWeComApp = z.infer<typeof IntegrationWeComApp>
+
 // The WeCom payload: a smart bot's long-connection credentials, sent in `aibot_subscribe`; its BotID is also the inbound `aibotid`.
 export const IntegrationWeComConfig = z.object({
   botId: z.string().min(1), // BotID, semi-public
   secret: z.string().min(1), // long-connection Secret (plaintext — never log)
-  archive: IntegrationWeComArchive.optional()
+  archive: IntegrationWeComArchive.optional(),
+  app: IntegrationWeComApp.optional()
 })
 export type IntegrationWeComConfig = z.infer<typeof IntegrationWeComConfig>
 
@@ -638,6 +646,22 @@ export const IntegrationArchiveStatus = z.object({
   ])
 })
 export type IntegrationArchiveStatus = z.infer<typeof IntegrationArchiveStatus>
+
+/** D→C EVT: whether the organization's app credential, as the serving daemon last checked it, gets a token; a bounded code when not. */
+export const IntegrationAppStatus = z.object({
+  integrationIds: z.array(z.string().uuid()).min(1).max(256),
+  // The app checked, so a report about a replaced credential is dropped.
+  appId: z.string().min(1).max(128),
+  checkedAt: z.string().datetime(),
+  result: z.discriminatedUnion('ok', [
+    z.object({ ok: z.literal(true) }),
+    z.object({
+      ok: z.literal(false),
+      failure: z.string().regex(/^[a-z0-9_]{1,64}$/)
+    })
+  ])
+})
+export type IntegrationAppStatus = z.infer<typeof IntegrationAppStatus>
 
 /** D→C REQ: a turn of a conversation-gated integration makes a room of its own (a Slack code channel) from `origin`, so the room opens to that agent without an editor (resource-visibility.md §14.10). */
 export const IntegrationRoomGrant = z.object({

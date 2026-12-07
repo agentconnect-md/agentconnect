@@ -8048,6 +8048,30 @@
           }
         }
       },
+      "app": {
+        "title": "WeCom app for names",
+        "corpId": "Enterprise ID",
+        "secret": "App secret",
+        "secretStored": "Saved · enter a new one to replace it",
+        "secretAgain": "Required again for a new enterprise ID",
+        "secretRequired": "Enter the app secret again for this enterprise ID.",
+        "saved": "WeCom app saved.",
+        "remove": "Remove",
+        "removePrompt": "Remove the enterprise ID and app secret from every WeCom bot in this organization?",
+        "keep": "Keep",
+        "removed": "WeCom app removed.",
+        "status": {
+          "label": "Status",
+          "pending": "Not checked yet",
+          "ok": "Connected",
+          "checkedAt": "Checked {when}",
+          "codes": {
+            "secret_rejected": "Wrong enterprise ID or app secret",
+            "ip_not_allowed": "This daemon’s address is not on the app’s trusted IP list",
+            "unreachable": "Could not reach WeCom"
+          }
+        }
+      },
       "brand": "WeCom",
       "scan": {
         "title": "Create a smart bot with the WeCom app",

@@ -1,6 +1,7 @@
 // `integration/revoked` and `integration/tenant` go on the wire only to a CP that advertised them, scoped to the reported integration's org.
 import { describe, it, expect } from 'vitest'
 import {
+  INTEGRATION_APP_STATUS_FEATURE,
   INTEGRATION_ARCHIVE_STATUS_FEATURE,
   INTEGRATION_REVOKED_FEATURE,
   INTEGRATION_TENANT_FEATURE,
@@ -132,6 +133,29 @@ describe('CpClient.emitIntegrationArchiveStatus', () => {
   it("sends the report in the integration's org", async () => {
     const { client, t } = await ready([INTEGRATION_ARCHIVE_STATUS_FEATURE])
     expect(client.emitIntegrationArchiveStatus(STATUS)).toBe(true)
+    expect(reports(t)).toMatchObject([{ orgId: ORG, payload: STATUS }])
+  })
+})
+
+describe('CpClient.emitIntegrationAppStatus', () => {
+  const STATUS = {
+    integrationIds: [INTEGRATION],
+    appId: 'corp-example',
+    checkedAt: '2026-12-02T08:15:30.123Z',
+    result: { ok: false as const, failure: 'secret_rejected' }
+  }
+  const reports = (t: FakeTransport) =>
+    t.sent.map((raw) => JSON.parse(raw)).filter((f) => f.type === 'integration/app-status')
+
+  it('sends nothing to a CP that does not advertise the frame', async () => {
+    const { client, t } = await ready([])
+    expect(client.emitIntegrationAppStatus(STATUS)).toBe(false)
+    expect(reports(t)).toEqual([])
+  })
+
+  it("sends the report in the integration's org", async () => {
+    const { client, t } = await ready([INTEGRATION_APP_STATUS_FEATURE])
+    expect(client.emitIntegrationAppStatus(STATUS)).toBe(true)
     expect(reports(t)).toMatchObject([{ orgId: ORG, payload: STATUS }])
   })
 })

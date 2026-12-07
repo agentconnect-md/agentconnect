@@ -296,6 +296,9 @@ export const INTEGRATION_TENANT_FEATURE = 'integration-tenant-v1'
 /** CP records `integration/archive-status`, an archive server's status as a daemon asked it; the daemon sends it only to a CP advertising this. */
 export const INTEGRATION_ARCHIVE_STATUS_FEATURE = 'integration-archive-status-v1'
 
+/** CP records `integration/app-status`, whether an organization's app credential gets a token as a daemon checked it; the daemon sends it only to a CP advertising this. */
+export const INTEGRATION_APP_STATUS_FEATURE = 'integration-app-status-v1'
+
 /**
  * Daemon understands the `session/visibility` gate pushes + register-time
  * snapshot replay (session-visibility.md §5.1). Advertised by the daemon in

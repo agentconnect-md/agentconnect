@@ -74,6 +74,7 @@ import {
   INTEGRATION_REVOKED_FEATURE,
   INTEGRATION_TENANT_FEATURE,
   INTEGRATION_ARCHIVE_STATUS_FEATURE,
+  INTEGRATION_APP_STATUS_FEATURE,
   BOT_SENDERS_V1_FEATURE,
   ROOM_GRANT_FEATURE,
   SESSION_EXECUTORS_V1_FEATURE,
@@ -310,6 +311,7 @@ export const handleRegister: Handler = async (frame, conn, deps) => {
       // A daemon socket reports the tenant its traffic named only to a CP that records it.
       ...(deps.socketBotTenant ? [INTEGRATION_TENANT_FEATURE] : []),
       ...(deps.archiveStatus ? [INTEGRATION_ARCHIVE_STATUS_FEATURE] : []),
+      ...(deps.appStatus ? [INTEGRATION_APP_STATUS_FEATURE] : []),
       // This CP records the bot senders a daemon saw in a conversation.
       BOT_SENDERS_V1_FEATURE,
       // resource-visibility.md §14.10: this CP opens the room a gated agent's own turn makes.

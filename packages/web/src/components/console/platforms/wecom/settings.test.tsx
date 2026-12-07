@@ -5,13 +5,16 @@ import { createRoot, type Root } from 'react-dom/client'
 import { SWRConfig } from 'swr'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApiError, type BotDto } from '@/lib/api'
-import type { WeComArchive, WeComArchiveStatus } from './api'
+import type { WeComApp, WeComArchive, WeComArchiveStatus } from './api'
 
 const mocks = vi.hoisted(() => ({
   replace: vi.fn(),
   fetchArchive: vi.fn(),
   saveArchive: vi.fn(),
   clearArchive: vi.fn(),
+  fetchApp: vi.fn(),
+  saveApp: vi.fn(),
+  clearApp: vi.fn(),
   role: 'owner' as string
 }))
 
@@ -20,6 +23,10 @@ vi.mock('./api', () => ({
   fetchWeComArchive: mocks.fetchArchive,
   saveWeComArchive: mocks.saveArchive,
   clearWeComArchive: mocks.clearArchive,
+  fetchWeComApp: mocks.fetchApp,
+  saveWeComApp: mocks.saveApp,
+  clearWeComApp: mocks.clearApp,
+  weComAppPath: (orgId: string) => `/orgs/${orgId}/wecom/app`,
   weComArchivePath: (botId: string, orgId: string) => `/orgs/${orgId}/bots/${botId}/wecom/archive`
 }))
 
@@ -143,6 +150,10 @@ beforeEach(() => {
   mocks.fetchArchive.mockReset()
   mocks.saveArchive.mockReset()
   mocks.clearArchive.mockReset()
+  // Each describe renders one section: the other one never loads.
+  mocks.fetchApp.mockReset().mockReturnValue(new Promise(() => {}))
+  mocks.saveApp.mockReset()
+  mocks.clearApp.mockReset()
   mocks.role = 'owner'
   host = document.createElement('div')
   document.body.append(host)
@@ -408,5 +419,101 @@ describe('WeCom conversation archive settings', () => {
     await renderArchive(archive({ status: reported }), 'member')
     for (const text of shown) expect(host.textContent).toContain(text)
     for (const text of hidden) expect(host.textContent).not.toContain(text)
+  })
+})
+
+describe('WeCom app settings', () => {
+  const CORP = 'ww-example-corp'
+  const app = (over: Partial<WeComApp> = {}): WeComApp => ({
+    corpId: CORP,
+    secretSet: true,
+    status: { checkedAt: '2026-12-02T08:16:00.000Z', status: 'ok' },
+    ...over
+  })
+
+  async function renderApp(saved: WeComApp, role = 'owner'): Promise<void> {
+    mocks.role = role
+    mocks.fetchApp.mockResolvedValue(saved)
+    mocks.fetchArchive.mockReturnValue(new Promise(() => {}))
+    await act(async () =>
+      root.render(
+        <SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}>
+          <RowSettings bot={bot()} canWrite={role !== 'viewer'} />
+        </SWRConfig>
+      )
+    )
+    await flush()
+  }
+
+  const corpInput = () => inputs()[0]!
+  const secretInput = () => inputs()[1]!
+
+  it('reads the organization’s app and shows the stored state', async () => {
+    await renderApp(app())
+    expect(mocks.fetchApp).toHaveBeenCalledWith('/orgs/org-1/wecom/app')
+    expect(host.textContent).toContain('WeCom app for names')
+    expect(corpInput().value).toBe(CORP)
+    expect(secretInput().value).toBe('')
+    expect(secretInput().placeholder).toBe('Saved · enter a new one to replace it')
+    expect(host.textContent).toContain('Connected')
+  })
+
+  it('saves the trimmed enterprise ID and secret', async () => {
+    mocks.saveApp.mockResolvedValue(app({ status: null }))
+    await renderApp({ corpId: null, secretSet: false, status: null })
+    expect(buttonWith('Remove', host)).toBeUndefined()
+    await type(corpInput(), ` ${CORP} `)
+    expect(buttonWith('Save', host)!.disabled).toBe(true)
+    await type(secretInput(), ' secret-placeholder ')
+    await click(buttonWith('Save', host))
+    expect(mocks.saveApp).toHaveBeenCalledWith({ corpId: CORP, secret: 'secret-placeholder' })
+    expect(statusLine()).toBe('WeCom app saved.')
+    expect(secretInput().value).toBe('')
+    expect(host.textContent).toContain('Not checked yet')
+  })
+
+  it('needs the secret again for a new enterprise ID', async () => {
+    await renderApp(app())
+    await type(corpInput(), 'ww-example-other')
+    expect(secretInput().placeholder).toBe('Required again for a new enterprise ID')
+    expect(buttonWith('Save', host)!.disabled).toBe(true)
+
+    mocks.saveApp.mockRejectedValueOnce(new ApiError('Enter the app secret.', 400, 'WECOM_APP_SECRET_REQUIRED'))
+    await type(secretInput(), 'secret-placeholder')
+    await click(buttonWith('Save', host))
+    expect(host.querySelector('[role="alert"]')?.textContent).toBe('Enter the app secret again for this enterprise ID.')
+  })
+
+  it('removes the credential after the owner confirms', async () => {
+    mocks.clearApp.mockResolvedValue({ corpId: null, secretSet: false, status: null })
+    await renderApp(app())
+    const strip = () => host.querySelector('[role="group"]')
+    await click(buttonWith('Remove', host))
+    expect(strip()?.textContent).toContain('from every WeCom bot in this organization')
+    await click(buttonWith('Keep', strip()!))
+    expect(mocks.clearApp).not.toHaveBeenCalled()
+    await click(buttonWith('Remove', host))
+    await click(buttonWith('Remove', strip()!))
+    expect(mocks.clearApp).toHaveBeenCalled()
+    expect(statusLine()).toBe('WeCom app removed.')
+    expect(corpInput().value).toBe('')
+    expect(host.textContent).not.toContain('Status')
+  })
+
+  it.each([
+    ['ok', 'Connected · '],
+    ['secret_rejected', 'Wrong enterprise ID or app secret'],
+    ['ip_not_allowed', 'This daemon’s address is not on the app’s trusted IP list'],
+    ['unreachable', 'Could not reach WeCom'],
+    ['wecom_60020', 'wecom_60020']
+  ])('shows the status %s', async (code, shown) => {
+    await renderApp(app({ status: { checkedAt: '2026-12-02T08:16:00.000Z', status: code } }))
+    expect(host.textContent).toContain(shown)
+  })
+
+  it('is not read for a non-owner, whom the Control Plane refuses', async () => {
+    await renderApp(app(), 'admin')
+    expect(mocks.fetchApp).not.toHaveBeenCalled()
+    expect(host.textContent).toBe('')
   })
 })

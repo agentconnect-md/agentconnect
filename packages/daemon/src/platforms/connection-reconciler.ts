@@ -518,6 +518,12 @@ export class ConnectionReconciler {
             const integrationIds = ids.filter((id) => this.host.integrationConfigById(id)?.origin === 'cp')
             if (!integrationIds.length) return false
             return this.host.cpClient()?.emitIntegrationArchiveStatus({ integrationIds, ...report }) ?? false
+          },
+          onAppStatus: (report) => {
+            const ids = conn ? this.host.srcIntegrationIds(conn) : []
+            const integrationIds = ids.filter((id) => this.host.integrationConfigById(id)?.origin === 'cp')
+            if (!integrationIds.length) return false
+            return this.host.cpClient()?.emitIntegrationAppStatus({ integrationIds, ...report }) ?? false
           }
         })
         try {
@@ -535,7 +541,9 @@ export class ConnectionReconciler {
           this.weComPool.endConnect(key)
         }
       } else if (!this.host.draining()) {
-        if (conn.setArchive(group.archive)) renamed.add(conn)
+        // Either setting changing re-asks the names at once, without redialing the bot.
+        const archiveChanged = conn.setArchive(group.archive)
+        if (conn.setApp(group.app) || archiveChanged) renamed.add(conn)
         await conn.redial()
       }
       for (const { integrationId } of group.integrations) {
@@ -543,7 +551,7 @@ export class ConnectionReconciler {
         this.host.bindWeCom?.(integrationId, conn, conn.botUserId)
       }
     }
-    // An integration that just got its bot's connection, or whose archive changed, has its stored conversations named now, not at each one's next message.
+    // An integration that just got its bot's connection, or whose archive or app credential changed, has its stored conversations named now, not at each one's next message.
     if (bound || renamed.size > 0) await this.backfillChannelNames(renamed)
   }
 
