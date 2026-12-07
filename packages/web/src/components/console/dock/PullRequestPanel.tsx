@@ -398,7 +398,15 @@ export function PullRequestPanel({
         // The CP invalidated its cached view on the write; the next read shows the merged state.
         setReads((r) => ({ tick: r.tick + 1, force: false }))
       },
-      (e) => setMergeNow({ busy: false, err: msg(e) })
+      (e) => {
+        setMergeNow({ busy: false, err: msg(e) })
+        // New commits: disarm and re-read, so the next Merge arms on the head then on screen.
+        if (e instanceof ApiError && e.code === 'PULL_REQUEST_HEAD_MOVED') {
+          setMergeArmed(false)
+          mergeHead.current = null
+          setReads((r) => ({ tick: r.tick + 1, force: true }))
+        }
+      }
     )
   }
 

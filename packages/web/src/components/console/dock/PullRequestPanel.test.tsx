@@ -722,6 +722,19 @@ describe('PullRequestPanel body', () => {
     expect(container?.querySelector<HTMLButtonElement>('[data-pr-merge-now]')?.disabled).toBe(false)
     expect(wire.calls).toHaveLength(1) // no re-read: nothing changed behind the failed write
   })
+
+  it('disarms and re-reads when new commits were pushed, so the next Merge arms on the new head', async () => {
+    wire.mergeNowFailure = new ApiError('new commits were pushed', 409, 'PULL_REQUEST_HEAD_MOVED')
+    await render()
+
+    await press('[data-pr-merge-arm]')
+    await press('[data-pr-merge-now]')
+
+    expect(container?.querySelector('[data-pr-merge-now]')).toBeNull()
+    expect(container?.querySelector('[data-pr-merge-arm]')?.textContent).toContain('Merge')
+    expect(container?.querySelector('[data-pr-merge-now-error]')?.textContent).toContain('new commits')
+    expect(wire.calls.at(-1)).toEqual({ sessionId: 'session-1', refresh: true })
+  })
 })
 
 // An isolated session's watcher runs in its own pod, and a read never wakes one — so an arm refused because that pod sleeps presses its wake and is re-sent once the pod answers, bounded like a read's wake.

@@ -283,8 +283,9 @@ The probe runs on `SessionPanel.attach()`; `opensOn` does not change for PR (Ses
      sheet is open, or a sheet left open past 20s). With it the CP refuses with 409 `PULL_REQUEST_HEAD_MOVED`
      when its projection's head differs, and pins GitHub's `mergePullRequest` to that head, so GitHub refuses
      a later push too (decision 11);
-  4. on `PULL_REQUEST_HEAD_MOVED` the sheet re-reads, renders the new head's checks and reviews with "New
-     commits were pushed — review again", and waits for another Confirm;
+  4. on `PULL_REQUEST_HEAD_MOVED` (the CP's read, or GitHub refusing the pinned head after it) the sheet re-reads, renders the new head's checks and reviews with "New
+     commits were pushed — review again", and waits for another Confirm; any other merge 409 also re-reads
+     before the sheet offers Confirm again;
   5. on success, `Haptics.medium()` and a re-read.
   - `Biometrics` stays reserved for "Always allow"; merging does not reuse it.
 - **`AUTO_MERGE_ALREADY_MERGEABLE`**: when an arm is refused this way, the app takes the user straight to

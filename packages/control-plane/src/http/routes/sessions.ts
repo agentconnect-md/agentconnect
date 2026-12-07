@@ -1767,6 +1767,12 @@ export function sessionRoutes(deps: HttpDeps) {
     // The pull-request writes' caller gate: whoever may send this session's agent a message, never an org viewer.
     const mayWritePullRequest = async (req: FastifyRequest, session: SessionMetaRecord) =>
       ctxOf(req).role !== 'viewer' && (await maySendInSession(deps, req, session))
+    const PULL_REQUEST_HEAD_MOVED = {
+      error: 'Conflict',
+      statusCode: 409,
+      message: 'new commits were pushed since this pull request was shown — review it again',
+      code: 'PULL_REQUEST_HEAD_MOVED'
+    }
     const PULL_REQUEST_WRITE_FORBIDDEN = {
       error: 'Forbidden',
       statusCode: 403,
@@ -2040,7 +2046,7 @@ export function sessionRoutes(deps: HttpDeps) {
           tags: [Tag.Sessions],
           summary: 'Merge the session’s pull request',
           description:
-            'Merges this session’s pull request (squash) — the same identity the GET resolves, from the owning run or the session branch — using an installation token clamped to the owning agent’s repository tier (the write requires `pull_requests: write`, so a read- or comment-tier agent is refused 403). The caller must be someone who may send messages in this session and not an organization viewer, else 403 (`PULL_REQUEST_MERGE_FORBIDDEN` when the session is the reason); each merge is audited with the caller and credential kind. Idempotent: an already-merged pull request succeeds without a mutation. `expectedHeadOid` (the GET’s `headOid` the caller was shown) pins the merge to that head: 409 `PULL_REQUEST_HEAD_MOVED` when the pull request’s head is another commit now; without it the merge pins the head of the CP’s current projection, which may be up to 20 s old or newer than what the caller saw. 404 mirrors the GET; 409 relays GitHub declining the merge (not mergeable, checks failing); 429 is GitHub rate limiting; 502 is GitHub unreachable.',
+            'Merges this session’s pull request (squash) — the same identity the GET resolves, from the owning run or the session branch — using an installation token clamped to the owning agent’s repository tier (the write requires `pull_requests: write`, so a read- or comment-tier agent is refused 403). The caller must be someone who may send messages in this session and not an organization viewer, else 403 (`PULL_REQUEST_MERGE_FORBIDDEN` when the session is the reason); each merge is audited with the caller and credential kind. Idempotent: an already-merged pull request succeeds without a mutation. `expectedHeadOid` (the GET’s `headOid` the caller was shown) pins the merge to that head: 409 `PULL_REQUEST_HEAD_MOVED` when the pull request’s head is another commit now (from the CP’s read or GitHub’s own refusal; a read that cannot see the head answers the plain 409 “head unavailable” instead); without it the merge pins the head of the CP’s current projection, which may be up to 20 s old or newer than what the caller saw. 404 mirrors the GET; 409 relays GitHub declining the merge (not mergeable, checks failing); 429 is GitHub rate limiting; 502 is GitHub unreachable.',
           operationId: 'mergeSessionPullRequest',
           params: IdParam,
           body: SessionPullRequestMergeBodyDto,
@@ -2085,20 +2091,14 @@ export function sessionRoutes(deps: HttpDeps) {
           }
           const expected = req.body?.expectedHeadOid
           // Pin the head the caller was shown when they name it, else the cached projection's; GitHub refuses a later push either way.
+          // Moved means a read that HAS a head names another one; a degraded read has none and says nothing.
+          const moved = (p: PullRequestView) =>
+            expected !== undefined && p.state !== 'merged' && p.headOid !== null && p.headOid !== expected
           let projection = await view.view(key)
           // A cached head that differs may only be stale, so one fresh read decides before refusing.
-          if (expected && projection.state !== 'merged' && projection.headOid !== expected) {
-            projection = await view.view(key, true)
-          }
-          if (expected && projection.state !== 'merged' && projection.headOid !== expected) {
-            return reply.code(409).send({
-              error: 'Conflict',
-              statusCode: 409,
-              message: 'new commits were pushed since this pull request was shown — review it again',
-              code: 'PULL_REQUEST_HEAD_MOVED'
-            })
-          }
-          const pin = expected ?? projection.headOid
+          if (moved(projection)) projection = await view.view(key, true)
+          if (moved(projection)) return reply.code(409).send(PULL_REQUEST_HEAD_MOVED)
+          const pin = projection.headOid ? (expected ?? projection.headOid) : null
           if (!pin) {
             return reply.code(409).send({
               error: 'Conflict',
@@ -2116,12 +2116,16 @@ export function sessionRoutes(deps: HttpDeps) {
             owned.session,
             'pull_request_merge',
             { repoFullName: linked.repoFullName, pullNumber: linked.pullNumber, agentId: agent.id },
-            { headOid: pin, method: 'squash' }
+            { headOid: pin, headNamedByCaller: expected !== undefined, method: 'squash' }
           )
           return merged
         } catch (err) {
           const failure = prWriteFailureOf(err)
           if (!failure) throw err
+          // GitHub's own refusal of a pinned head that moved after the CP's read is the same answer.
+          if (failure.statusCode === 409 && /head branch was modified/i.test(failure.message)) {
+            return reply.code(409).send(PULL_REQUEST_HEAD_MOVED)
+          }
           return reply.code(failure.statusCode).send(failure)
         }
       }
