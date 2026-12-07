@@ -36,8 +36,9 @@ export function pushEvents(value: unknown, base: PushEvents = DEFAULT_PUSH_EVENT
 }
 
 /** What a member is shown for one conversation; `approval` outranks `confirm`, which outranks `reply` (§2.1). */
-export type NoticeKind = 'reply' | 'confirm' | 'approval'
-export const NOTICE_RANK: Record<NoticeKind, number> = { reply: 1, confirm: 2, approval: 3 }
+export type NoticeKind = 'reply' | 'confirm' | 'approval' | 'request'
+/** A `request` lives under its own key and never competes with a conversation's kinds. */
+export const NOTICE_RANK: Record<NoticeKind, number> = { request: 1, reply: 1, confirm: 2, approval: 3 }
 
 /** Kinds that wait on the member's answer: time-sensitive on iOS, the approvals channel on Android (§5.1). */
 export const isUrgent = (kind: NoticeKind): boolean => kind === 'approval' || kind === 'confirm'
@@ -46,6 +47,7 @@ export const isUrgent = (kind: NoticeKind): boolean => kind === 'approval' || ki
 export function deviceAllows(events: PushEvents, kind: NoticeKind, routed: boolean): boolean {
   if (kind === 'reply') return events.replies
   if (kind === 'confirm') return events.approvals
+  if (kind === 'request') return events.requests
   return events.approvals && (routed || events.allApprovals)
 }
 
@@ -58,6 +60,7 @@ export const PUSH_LOC_KEYS = {
   reply: 'PUSH_REPLY',
   approval: 'PUSH_APPROVAL',
   confirm: 'PUSH_CONFIRM',
+  request: 'PUSH_REQUEST',
   subtitle: 'PUSH_SUBTITLE'
 } as const
 
@@ -69,8 +72,18 @@ export function conversationKey(sessionId: string): string {
 }
 
 export interface PushTarget {
-  kind: 'conversation'
+  kind: 'conversation' | 'capabilityRequest'
   id: string
+}
+
+/** A capability request's notification identifier (§5.2); a UUID keeps it inside APNs' 64 bytes. */
+export const requestKey = (requestId: string): string => `req:${requestId}`
+
+/** The Android channel an alert is posted on (§5.1). */
+export function androidChannel(kind: NoticeKind): 'approvals' | 'replies' | 'requests' {
+  if (kind === 'reply') return 'replies'
+  if (kind === 'request') return 'requests'
+  return 'approvals'
 }
 
 /** The provider-neutral message a delivery row stores; transports render it per provider. */

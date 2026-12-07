@@ -3051,6 +3051,8 @@ export interface CapabilitySettlement {
 
 export interface CapabilityRequestRepo {
   get(orgId: OrgId, id: string): Promise<CapabilityRequestRecord | null>
+  /** The request by id alone, for the push worker, which knows only the id (mobile-push.md §2.1 `request`). */
+  byId(id: string): Promise<CapabilityRequestRecord | null>
   /** The request on an agent, whatever its org: for the daemon's frames, which name the agent. */
   getForAgent(agentId: AgentId, id: string): Promise<CapabilityRequestRecord | null>
   list(
@@ -3083,6 +3085,10 @@ export interface CapabilityRequestRepo {
   withdrawOrigin(id: string, sessionId: string, at: Date): Promise<'withdrawn' | 'left' | null>
   /** Compare-and-set from open at `generation`; on success every origin's wake for that generation is pending. */
   settle(id: string, generation: number, settlement: CapabilitySettlement): Promise<boolean>
+  /** Remember who a request was forwarded to in this generation: they get its `request` push (mobile-push.md §2.1). */
+  recordForward(id: string, generation: number, userId: string, at: Date): Promise<void>
+  /** The members a request was forwarded to in this generation, first first. */
+  forwardedTo(id: string, generation: number): Promise<string[]>
   /** Declined → open with the next generation; null when it was not declined or another open request holds the key. */
   reopen(id: string, generation: number, at: Date, expiresAt: Date): Promise<CapabilityRequestRecord | null>
   /** Open requests past their expiry, oldest first. */

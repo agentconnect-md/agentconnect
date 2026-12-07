@@ -82,3 +82,23 @@ export async function enqueueConfirmPushTriggers(
     ) AS due_subjects
     ${UPSERT_TAIL}`)
 }
+
+export const requestPushSubject = (requestId: string): string => `request:${requestId}`
+
+/** Capability requests whose audience or state moved; nothing is written while the organization has no device. */
+export async function enqueueRequestPushTriggers(
+  tx: PrismaLike,
+  policy: PushTriggerPolicy,
+  requestIds: readonly string[],
+  delayMs: number = policy.graceMs
+): Promise<void> {
+  if (!policy.enabled || requestIds.length === 0) return
+  const due = new Date(policy.now() + delayMs)
+  await tx.$executeRaw(Prisma.sql`
+    INSERT INTO "push_trigger" ("subject", "dueAt")
+    SELECT 'request:' || r."id"::text, ${due}::timestamptz
+    FROM "capability_request" r
+    WHERE r."id" = ANY(${[...new Set(requestIds)]}::uuid[])
+      AND EXISTS (SELECT 1 FROM "push_device" d WHERE d."orgId" = r."orgId")
+    ${UPSERT_TAIL}`)
+}

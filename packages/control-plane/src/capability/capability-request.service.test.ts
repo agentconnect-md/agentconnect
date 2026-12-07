@@ -36,6 +36,9 @@ class MemoryRequests implements CapabilityRequestRepo {
   private copy(row: CapabilityRequestRecord | undefined): CapabilityRequestRecord | null {
     return row ? structuredClone(row) : null
   }
+  async byId(id: string) {
+    return this.copy(this.rows.get(id))
+  }
   async get(orgId: OrgId, id: string) {
     const row = this.rows.get(id)
     return row?.orgId === orgId ? this.copy(row) : null
@@ -114,6 +117,14 @@ class MemoryRequests implements CapabilityRequestRepo {
     if (row?.status !== 'open') return false
     if (!row.origins.some((o) => o.sessionId === origin.sessionId)) row.origins.push(this.origin(id, origin, at))
     return true
+  }
+  forwards: Array<{ id: string; generation: number; userId: string }> = []
+  async recordForward(id: string, generation: number, userId: string) {
+    if (!this.forwards.some((f) => f.id === id && f.generation === generation && f.userId === userId))
+      this.forwards.push({ id, generation, userId })
+  }
+  async forwardedTo(id: string, generation: number) {
+    return this.forwards.filter((f) => f.id === id && f.generation === generation).map((f) => f.userId)
   }
   async withdrawOrigin(id: string, sessionId: string, at: Date) {
     const row = this.rows.get(id)

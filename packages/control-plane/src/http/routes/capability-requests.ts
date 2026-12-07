@@ -11,13 +11,9 @@ import { assistantResponsibleUser } from '../../agents/assistant-mode.js'
 import { canEdit, canView, type ViewCtx } from '../../authorization/policy.js'
 import { askOf, type CapabilityActionRefusal } from '../../capability/capability-request.service.js'
 import { capabilityWarnings, evaluateCapability } from '../../capability/capability-wording.js'
+import { capabilityCompleter } from '../../capability/completer.js'
 import { AgentId, CronId, type OrgId } from '../../domain/ids.js'
-import type {
-  AgentRecord,
-  CapabilityRequestRecord,
-  McpProviderRecord,
-  OrgMemberRecord
-} from '../../persistence/ports.js'
+import type { AgentRecord, CapabilityRequestRecord, OrgMemberRecord } from '../../persistence/ports.js'
 import type { HttpDeps } from '../deps.js'
 import { ErrorDto } from '../dto/index.js'
 import { Tag } from '../plugins/openapi.js'
@@ -92,12 +88,6 @@ export const CapabilityRequestDto = z.object({
 export type CapabilityRequestDtoT = z.infer<typeof CapabilityRequestDto>
 
 /** The MCP server a kind is completed on, whose editors hold the authority (§4.2). */
-function providerNameOf(ask: CapabilityAsk | null): string | undefined {
-  if (ask?.kind === 'connection' && ask.want.type === 'mcp-oauth') return ask.want.server
-  if (ask?.kind === 'secret' && ask.want.use.route === 'mcp-header') return ask.want.use.server
-  return undefined
-}
-
 const memberName = (m: Pick<OrgMemberRecord, 'displayName' | 'email'>): string =>
   m.displayName?.trim() || m.email || 'A member'
 
@@ -142,42 +132,9 @@ export function capabilityRequestRoutes(deps: HttpDeps) {
       return profile?.displayName?.trim() || profile?.email || 'A member'
     }
 
-    /** Who may complete a request: an MCP server's editors for its OAuth or headers, any non-viewer for a code host, else the agent's editors (§4.2). */
-    const authority = async (
-      ask: CapabilityAsk | null,
-      agent: AgentRecord
-    ): Promise<{ may: (who: ViewCtx) => boolean; missing: string }> => {
-      const server = providerNameOf(ask)
-      if (server !== undefined) {
-        const provider: McpProviderRecord | undefined = (await deps.repos.mcpProvider.listForOrg(agent.orgId)).find(
-          (p) => p.name === server
-        )
-        return {
-          may: (who) => provider !== undefined && canEdit(provider, who),
-          missing: `Only someone who can edit the MCP server ${JSON.stringify(server)} can complete this request.`
-        }
-      }
-      // As the cron route judges it: a change needs edit access to that cron, a new one a non-viewer who sees the agent.
-      if (ask?.kind === 'cron') {
-        const cronId = ask.want.cronId
-        const cron = cronId ? await deps.repos.cron.get(agent.orgId, CronId(cronId)) : null
-        return cronId
-          ? {
-              may: (who) => who.role !== 'viewer' && cron !== null && canView(cron, who) && canEdit(cron, who),
-              missing: 'Only someone who can edit this scheduled task can complete this request.'
-            }
-          : {
-              may: (who) => who.role !== 'viewer' && canView(agent, who),
-              missing: 'Only an organization member who can see this agent can schedule a task for it.'
-            }
-      }
-      if (ask?.kind === 'connection' && ask.want.type === 'code-host')
-        return {
-          may: (who) => who.role !== 'viewer',
-          missing: 'Only an organization member who can change connections can complete this request.'
-        }
-      return { may: (who) => canEdit(agent, who), missing: 'Only an editor of this agent can complete this request.' }
-    }
+    /** Who may complete a request (capability/completer.ts). */
+    const authority = (ask: CapabilityAsk | null, agent: AgentRecord) =>
+      capabilityCompleter({ mcpProviders: deps.repos.mcpProvider, crons: deps.repos.cron }, ask, agent)
 
     const toDto = async (
       row: CapabilityRequestRecord,

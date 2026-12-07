@@ -12,6 +12,7 @@ import {
 } from '../../generated/prisma/client.js'
 import { AgentId, OrgId } from '../../domain/ids.js'
 import type { PrismaLike } from '../prisma.js'
+import { enqueueRequestPushTriggers, PUSH_TRIGGERS_OFF, type PushTriggerPolicy } from '../push-trigger.js'
 import type {
   CapabilityRequestOriginRecord,
   CapabilityRequestRecord,
@@ -86,7 +87,15 @@ function isUniqueViolation(err: unknown): boolean {
 }
 
 export class PgCapabilityRequestRepo implements CapabilityRequestRepo {
-  constructor(private readonly db: PrismaLike) {}
+  constructor(
+    private readonly db: PrismaLike,
+    private readonly pushTriggers: PushTriggerPolicy = PUSH_TRIGGERS_OFF
+  ) {}
+
+  /** Re-evaluates the request's push in the same transaction (mobile-push.md §3.2); a settlement clears at once. */
+  private push(db: PrismaLike, id: string, delayMs?: number): Promise<void> {
+    return enqueueRequestPushTriggers(db, this.pushTriggers, [id], delayMs)
+  }
 
   /** Run both writes of a state change in one transaction where the handle can open one. */
   private atomic<T>(fn: (tx: PrismaLike) => Promise<T>): Promise<T> {
@@ -96,6 +105,11 @@ export class PgCapabilityRequestRepo implements CapabilityRequestRepo {
 
   async get(orgId: OrgId, id: string): Promise<CapabilityRequestRecord | null> {
     const row = await this.db.capabilityRequest.findFirst({ where: { id, orgId }, include: WITH_ORIGINS })
+    return row ? toRecord(row) : null
+  }
+
+  async byId(id: string): Promise<CapabilityRequestRecord | null> {
+    const row = await this.db.capabilityRequest.findUnique({ where: { id }, include: WITH_ORIGINS })
     return row ? toRecord(row) : null
   }
 
@@ -158,21 +172,25 @@ export class PgCapabilityRequestRepo implements CapabilityRequestRepo {
 
   async create(input: Parameters<CapabilityRequestRepo['create']>[0]): Promise<CapabilityRequestRecord | null> {
     try {
-      const row = await this.db.capabilityRequest.create({
-        data: {
-          id: input.id,
-          orgId: input.orgId,
-          agentId: input.agentId,
-          kind: input.kind,
-          target: input.target,
-          want: input.want as Prisma.InputJsonValue,
-          summary: input.summary,
-          reason: input.reason,
-          createdAt: input.createdAt,
-          expiresAt: input.expiresAt,
-          origins: { create: originData(input.origin, input.createdAt) }
-        },
-        include: WITH_ORIGINS
+      const row = await this.atomic(async (db) => {
+        const created = await db.capabilityRequest.create({
+          data: {
+            id: input.id,
+            orgId: input.orgId,
+            agentId: input.agentId,
+            kind: input.kind,
+            target: input.target,
+            want: input.want as Prisma.InputJsonValue,
+            summary: input.summary,
+            reason: input.reason,
+            createdAt: input.createdAt,
+            expiresAt: input.expiresAt,
+            origins: { create: originData(input.origin, input.createdAt) }
+          },
+          include: WITH_ORIGINS
+        })
+        await this.push(db, created.id)
+        return created
       })
       return toRecord(row)
     } catch (err) {
@@ -192,6 +210,7 @@ export class PgCapabilityRequestRepo implements CapabilityRequestRepo {
         create: { requestId: id, ...originData(origin, at) },
         update: {}
       })
+      await this.push(db, id)
       return true
     })
   }
@@ -202,12 +221,14 @@ export class PgCapabilityRequestRepo implements CapabilityRequestRepo {
       if (!request || !request.origins.some((origin) => origin.sessionId === sessionId)) return null
       if (request.origins.length > 1) {
         await db.capabilityRequestOrigin.delete({ where: { requestId_sessionId: { requestId: id, sessionId } } })
+        await this.push(db, id)
         return 'left'
       }
       const done = await db.capabilityRequest.updateMany({
         where: { id, status: 'open' },
         data: { status: 'withdrawn', settledAt: at }
       })
+      if (done.count === 1) await this.push(db, id, 0)
       return done.count === 1 ? 'withdrawn' : null
     })
   }
@@ -259,8 +280,29 @@ export class PgCapabilityRequestRepo implements CapabilityRequestRepo {
           claimUntil: null
         }
       })
+      await this.push(db, id, 0)
       return true
     })
+  }
+
+  async recordForward(id: string, generation: number, userId: string, at: Date): Promise<void> {
+    await this.atomic(async (db) => {
+      await db.capabilityRequestForward.upsert({
+        where: { requestId_generation_userId: { requestId: id, generation, userId } },
+        create: { requestId: id, generation, userId, forwardedAt: at },
+        update: { forwardedAt: at }
+      })
+      await this.push(db, id, 0)
+    })
+  }
+
+  async forwardedTo(id: string, generation: number): Promise<string[]> {
+    const rows = await this.db.capabilityRequestForward.findMany({
+      where: { requestId: id, generation },
+      select: { userId: true },
+      orderBy: { forwardedAt: 'asc' }
+    })
+    return rows.map((row) => row.userId)
   }
 
   async reopen(id: string, generation: number, at: Date, expiresAt: Date): Promise<CapabilityRequestRecord | null> {
@@ -296,6 +338,7 @@ export class PgCapabilityRequestRepo implements CapabilityRequestRepo {
             claimUntil: null
           }
         })
+        await this.push(db, id)
         const row = await db.capabilityRequest.findUnique({ where: { id }, include: WITH_ORIGINS })
         return row ? toRecord(row) : null
       })

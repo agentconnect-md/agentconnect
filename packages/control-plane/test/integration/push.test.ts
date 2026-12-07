@@ -6,7 +6,14 @@ import { buildHttpApp, type HttpApp } from '../fakes/build-http.js'
 import { FakeClock } from '../fakes/fake-clock.js'
 import { seedAgent, seedDaemon } from '../fixtures/seed.js'
 import { DEFAULT_ORG_ID, DEFAULT_OWNER_ID } from '../../prisma/seed.js'
-import { PgAgentRepo, PgSessionRepo } from '../../src/persistence/index.js'
+import {
+  PgAgentRepo,
+  PgCapabilityRequestRepo,
+  PgCronRepo,
+  PgMcpProviderRepo,
+  PgSessionRepo
+} from '../../src/persistence/index.js'
+import { requestPushAudience } from '../../src/capability/push-audience.js'
 import { PgOAuthRepo } from '../../src/persistence/repositories/oauth.repo.js'
 import { PgUserRepo } from '../../src/persistence/repositories/user.repo.js'
 import { PgPushRepo, PushRegistrationRefused } from '../../src/persistence/repositories/push.repo.js'
@@ -67,7 +74,26 @@ function harness(opts: { apns?: boolean } = {}) {
     deliveryResult: (provider: string, result: PushDeliveryOutcome) => results.push([provider, result]),
     triggerLag: (ms: number) => lags.push(ms)
   }
-  const worker = new PushWorker({ repo, agents, session, transports, cipher, clock, random: () => 1, status, metrics })
+  const requests = new PgCapabilityRequestRepo(prisma, policy)
+  const audienceDeps = {
+    requests,
+    agents,
+    members: new PgUserRepo(prisma),
+    mcpProviders: new PgMcpProviderRepo(prisma),
+    crons: new PgCronRepo(prisma)
+  }
+  const worker = new PushWorker({
+    repo,
+    agents,
+    session,
+    transports,
+    cipher,
+    clock,
+    random: () => 1,
+    status,
+    metrics,
+    requests: { audience: (id, now) => requestPushAudience(audienceDeps, id, now) }
+  })
   const register = (userId: string, installationId = randomUUID(), events?: Record<string, boolean>) =>
     service.register({ orgId: DEFAULT_ORG_ID, userId }, installationId, {
       provider: 'fcm',
@@ -82,7 +108,22 @@ function harness(opts: { apns?: boolean } = {}) {
     await worker.tick()
   }
   const operations = new PgWebchatMcpOperationRepo(prisma, policy)
-  return { clock, transport, apns, repo, session, operations, service, worker, register, after, status, results, lags }
+  return {
+    clock,
+    transport,
+    apns,
+    repo,
+    session,
+    operations,
+    requests,
+    service,
+    worker,
+    register,
+    after,
+    status,
+    results,
+    lags
+  }
 }
 
 /** A webchat conversation with a live MCP grant whose current session is a fresh webchat session of `agentId`. */
@@ -813,6 +854,100 @@ describe('push outbox', () => {
     await h.after(2 * 60 * 60_000)
     expect(h.transport.sent).toHaveLength(0)
     expect(await prisma.pushDelivery.count()).toBe(0)
+  })
+})
+
+describe('push: capability requests', () => {
+  /** An agent's request for a setting, raised from a conversation with nobody present unless `askers` says otherwise. */
+  async function request(h: ReturnType<typeof harness>, agentId: string, opts: { nobody?: boolean } = {}) {
+    const id = randomUUID()
+    const at = new Date(h.clock.now())
+    const created = await h.requests.create({
+      id,
+      orgId: OrgId(DEFAULT_ORG_ID),
+      agentId: AgentId(agentId),
+      kind: 'agent-settings',
+      target: 'model',
+      want: { model: 'large' },
+      summary: 'Model: large',
+      reason: 'the task needs a larger model',
+      createdAt: at,
+      expiresAt: new Date(at.getTime() + 7 * 24 * 3_600_000),
+      origin: {
+        sessionId: randomUUID(),
+        sessionKey: 'webchat:example',
+        platform: opts.nobody === false ? 'webchat' : 'cron',
+        placeLabel: null,
+        external: false,
+        askers:
+          opts.nobody === false
+            ? { people: [{ kind: 'member', platform: 'webchat', integrationId: 'w', userId: 'u' }], nobody: false }
+            : { people: [], nobody: true }
+      }
+    } as Parameters<PgCapabilityRequestRepo['create']>[0])
+    expect(created).not.toBeNull()
+    return created!
+  }
+
+  it('tells the responsible editor of a request nobody saw, and clears it when settled', async () => {
+    const h = harness()
+    const creator = await member()
+    await h.register(creator)
+    const agentId = await seedPushAgent({ createdByUserId: creator })
+    const row = await request(h, agentId)
+    await h.after(GRACE)
+    expect(h.transport.sent).toHaveLength(1)
+    expect(h.transport.sent[0]!.message).toEqual({
+      type: 'alert',
+      kind: 'request',
+      orgId: DEFAULT_ORG_ID,
+      key: `req:${row.id}`,
+      target: { kind: 'capabilityRequest', id: row.id },
+      agent: 'Release bot',
+      badge: 0
+    })
+    // What the agent asked for and why stay on the server.
+    expect(JSON.stringify(h.transport.sent[0]!.message)).not.toContain('large')
+
+    await h.requests.settle(row.id, row.generation, {
+      status: 'declined',
+      outcome: null,
+      differs: false,
+      note: null,
+      settledBy: null,
+      settledRevision: null,
+      at: new Date(h.clock.now())
+    })
+    await h.after(0)
+    expect(h.transport.sent[1]!.message).toMatchObject({ type: 'background', clear: [`req:${row.id}`] })
+    expect(await prisma.pushNotice.count()).toBe(0)
+  })
+
+  it('pushes a forwarded request to its target only, and honours requests turned off', async () => {
+    const h = harness()
+    const creator = await member()
+    const target = await member()
+    const quiet = await member()
+    await h.register(creator)
+    await h.register(target)
+    await h.register(quiet, randomUUID(), { requests: false })
+    const agentId = await seedPushAgent({
+      visibility: 'restricted',
+      sharedWith: [target, quiet],
+      createdByUserId: creator
+    })
+    // Someone was in the conversation and saw the card: nobody is told until it is forwarded.
+    const row = await request(h, agentId, { nobody: false })
+    await h.after(GRACE)
+    expect(h.transport.sent).toHaveLength(0)
+
+    await h.requests.recordForward(row.id, row.generation, target, new Date(h.clock.now()))
+    await h.requests.recordForward(row.id, row.generation, quiet, new Date(h.clock.now()))
+    await h.after(0)
+    expect(h.transport.sent.map((s) => s.message)).toMatchObject([{ type: 'alert', kind: 'request' }])
+    expect(await prisma.pushNotice.findMany({ select: { userId: true, kind: true } })).toEqual([
+      { userId: target, kind: 'request' }
+    ])
   })
 })
 

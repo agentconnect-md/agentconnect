@@ -206,7 +206,7 @@ model PushNotice {
   orgId      String                               // FK org, cascade
   userId     String                               // FK app_user, cascade
   key        String                               // `conv:<sessionId>` (§5.2)
-  kind       String                               // reply | confirm | approval (request later)
+  kind       String                               // reply | confirm | approval | request
   sessionId  String                               // the conversation's root session
   notifiedAt DateTime @db.Timestamptz(6)
 
@@ -238,8 +238,9 @@ model PushDelivery {
 
 As built, `PushDevice` has a surrogate id and keeps `installationId` in its own column, unique per
 `(orgId, userId)`, so a member can never overwrite another member's registration by reusing its
-installation id. A `request` trigger and notice (Phase 3) get their own subject and key prefix when
-they are built.
+installation id. A `request` trigger has the subject `request:<id>`; its notice has the key
+`req:<id>` and keeps `request:<id>` in `sessionId`, which therefore holds a notice's subject rather than
+always a session id.
 
 Retention: `push_notice` rows exist only while something is shown; `push_delivery` rows are deleted
 on success or at `expiresAt` (at most a day); `push_trigger` rows on evaluation. A pending delivery
@@ -256,14 +257,14 @@ organization has no device, or while push is off. Only cheap filters run on the 
 are found by the worker. As built, every hook lives in `SessionRepo` rather than in the WS handlers and
 the route, so each shares the transaction of the state change it reports.
 
-| Signal                                          | Hook (where the CP learns it)                                                                                            | Filter before inserting                                                                               |
-| ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------- |
-| Session activity moved                          | `SessionRepo.upsertMilestone`, in its transaction (`event/session`)                                                      | `platform = webchat`, or `taskParentSessionId` set (then the subject is the parent)                   |
-| Wait state changed                              | `SessionRepo.setActivityState` when the state moves (`agent/activity`); `clearAwaitingPermissionForDaemon` (close clear) | none (every awaiting session can have a recipient); a task's subject is its parent                    |
-| Read on some device                             | `SessionRepo.markRead` (`PUT /sessions/read-state`), due at once rather than after the grace period                      | only ids with a `push_notice` row for this user (one indexed read), so ordinary marking costs nothing |
-| MCP write waits / settles                       | `PgWebchatMcpOperationRepo`: `createOrReplay` (kind `created`), `claimForApproval`, `deny`, and `reap` (expiry)          | none                                                                                                  |
-| Capability request forwarded / settled          | `capability-requests` service `forward` and settlement **(read: route; inferred: service internals)**                    | none                                                                                                  |
-| Membership ended, grant revoked, device removed | §4.3                                                                                                                     | deletes devices and notices directly, no trigger                                                      |
+| Signal                                          | Hook (where the CP learns it)                                                                                                                          | Filter before inserting                                                                               |
+| ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------- |
+| Session activity moved                          | `SessionRepo.upsertMilestone`, in its transaction (`event/session`)                                                                                    | `platform = webchat`, or `taskParentSessionId` set (then the subject is the parent)                   |
+| Wait state changed                              | `SessionRepo.setActivityState` when the state moves (`agent/activity`); `clearAwaitingPermissionForDaemon` (close clear)                               | none (every awaiting session can have a recipient); a task's subject is its parent                    |
+| Read on some device                             | `SessionRepo.markRead` (`PUT /sessions/read-state`), due at once rather than after the grace period                                                    | only ids with a `push_notice` row for this user (one indexed read), so ordinary marking costs nothing |
+| MCP write waits / settles                       | `PgWebchatMcpOperationRepo`: `createOrReplay` (kind `created`), `claimForApproval`, `deny`, and `reap` (expiry)                                        | none                                                                                                  |
+| Capability request opened / forwarded / settled | `PgCapabilityRequestRepo`: `create`, `addOrigin`, `withdrawOrigin`, `recordForward` (from the service's `forward`), `settle` (expiry too) and `reopen` | none (subject `request:<id>`)                                                                         |
+| Membership ended, grant revoked, device removed | §4.3                                                                                                                                                   | deletes devices and notices directly, no trigger                                                      |
 
 The milestone trigger is written **inside** the `upsertMilestone` transaction (`session.repo.ts`),
 not after it. The daemon's session-metadata outbox replays an unacknowledged milestone, but a replay
@@ -850,3 +851,19 @@ from a TestFlight / internal-track build on the test environment.
 - **Provider health is a table the Control Plane writes** (§7.3): the Setup Server has no channel to
   the running Control Plane, so each replica reports whether its keys loaded and the worker its
   credential refusals and deliveries in `push_provider_status`.
+
+## 14. What building Phase 3 changed
+
+- **Who gets a `request`** (`capability/push-audience.ts`): every member it was forwarded to in its
+  current generation who may still complete it (`capability_request_forward`, written by the forward
+  route whether or not a DM reached them), plus, while one of its conversations had nobody present or
+  sits in an external place (where the card goes to a DM or Activity instead, capability-requests.md
+  §4.4.5), the agent's responsible member, else the first member who may complete it. Someone who saw
+  the card in their own conversation is not pushed. "May complete" is the request page's own rule,
+  now shared from `capability/completer.ts`.
+- **Payload**: `PUSH_REQUEST` with the agent's name only; no subtitle, since neither the summary nor
+  the reason may leave the Control Plane. Android posts it on its own `requests` channel; iOS at the
+  default interruption level. The target is `{ kind: 'capabilityRequest', id }`, the identifier
+  `req:<id>`.
+- **Clears** when the request leaves `open` (completed, declined, withdrawn, expired) or a reopen's
+  new generation drops earlier forwards. The badge does not count requests (§2.4).
