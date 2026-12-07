@@ -10,6 +10,7 @@ import { useOptionalDecisionsPrototype } from '@/lib/decisions/provider'
 import type { RosterAgent } from '@/lib/decisions/routing-roster'
 import { codeHostRoutingSubject, useCodeHostRoutingActions } from '@/lib/decisions/code-host-routing'
 import type { CodeHostRoutingDto } from '@/lib/api'
+import { ConfirmationDialog } from '@/components/console/ConfirmationDialog'
 import { DecisionChip } from '../DecisionChip'
 import { DecisionRulesHover, decisionRow, useRuleLines } from '../DecisionRulesHover'
 import { CodeHostDecisionModal } from './CodeHostDecisionModal'
@@ -34,6 +35,7 @@ export function CodeHostDecisionEntry({
   const ruleLines = useRuleLines()
   const { remove } = useCodeHostRoutingActions()
   const [open, setOpen] = useState(false)
+  const [confirmingStop, setConfirmingStop] = useState(false)
   const [stopping, setStopping] = useState(false)
   const [stopError, setStopError] = useState<string | null>(null)
   if (!decisions || !routing) return null
@@ -57,6 +59,7 @@ export function CodeHostDecisionEntry({
       setStopError(null)
       try {
         await remove(routing)
+        setConfirmingStop(false)
       } catch (error) {
         setStopError(t('stopError', { message: error instanceof Error ? error.message : String(error) }))
       } finally {
@@ -92,13 +95,29 @@ export function CodeHostDecisionEntry({
               ? {
                   label: t('stop', { subject }),
                   title: stopError ?? t('stop', { subject }),
-                  onClick: () => void stop(),
+                  onClick: () => {
+                    setStopError(null)
+                    setConfirmingStop(true)
+                  },
                   busy: stopping,
                   failed: stopError !== null
                 }
               : undefined
           }
         />
+        {confirmingStop && (
+          <ConfirmationDialog
+            title={t('stopConfirmTitle', { name })}
+            confirmLabel={t('stopConfirm')}
+            busy={stopping}
+            error={stopError}
+            destructive
+            onConfirm={() => void stop()}
+            onClose={() => setConfirmingStop(false)}
+          >
+            {t('stopConfirmBody', { repo: routing.repoFullName, subject })}
+          </ConfirmationDialog>
+        )}
         {modal}
       </>
     )

@@ -486,6 +486,19 @@ describe('repository Decision routing — configuration', () => {
     })
     await vi.waitFor(() => expect(w.spy.lastSpec(w.early)?.hookRoutings).toEqual([]))
     expect((await w.app.app.inject({ method: 'GET', url: SCOPE })).json()).toMatchObject({ config: null, status: null })
+    await vi.waitFor(async () => {
+      const events = await prisma.auditEvent.findMany({ where: { kind: 'hook_change' }, orderBy: { id: 'asc' } })
+      const changes = events.map((event) => (event.details as { change?: string }).change).filter(Boolean)
+      expect(changes).toEqual(['saved', 'saved', 'saved', 'removed'])
+      expect(events.at(-1)!.details).toMatchObject({
+        change: 'removed',
+        provider: 'github',
+        repoId: String(REPO_ID),
+        family: 'issues',
+        decisionId: w.config.decisionId,
+        ruleCount: w.config.rules.length
+      })
+    })
   })
 
   it('moves the host when its trigger leaves the scope', async () => {

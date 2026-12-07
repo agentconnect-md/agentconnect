@@ -242,6 +242,12 @@ describe('CodeHostDecisionEntry', () => {
     await click(
       document.body.querySelector('button[aria-label="Stop using By decision (every PR will go to all agents)"]')
     )
+    await click(button('Cancel'))
+    expect(all('button').some((node) => node.textContent?.trim() === 'Needs a response')).toBe(true)
+    await click(
+      document.body.querySelector('button[aria-label="Stop using By decision (every PR will go to all agents)"]')
+    )
+    await click(button('Stop using'))
     expect(document.body.querySelector<HTMLButtonElement>('button[aria-label="Add decision"]')).toBeTruthy()
   })
 
@@ -328,6 +334,10 @@ describe('CodeHostDecisionEntry', () => {
     await click(
       document.body.querySelector('button[aria-label="Stop using By decision (every PR will go to all agents)"]')
     )
+    const confirm = document.body.querySelector('[role="dialog"]')
+    expect(confirm?.textContent).toContain('handles pull requests by its own trigger settings')
+    expect(mocks.deleteCodeHostRouting).not.toHaveBeenCalled()
+    await click(button('Stop using'))
     expect(mocks.deleteCodeHostRouting).toHaveBeenCalledWith(
       expect.objectContaining({ provider: 'github', repoId: '42', family: 'pull_request' }),
       'org-test'
