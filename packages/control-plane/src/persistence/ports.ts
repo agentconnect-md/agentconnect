@@ -1667,7 +1667,8 @@ export interface OAuthRepo {
   /** A user's active (non-revoked) grants — the Profile "Connected AI tools" list. */
   listGrantsForUser(userId: string): Promise<OAuthGrantRecord[]>
   /** Revoke a grant (idempotent); a device left with no live grant goes in the same transaction (mobile-devices-qr-login.md §5.4). */
-  revokeGrant(id: string, at: Date): Promise<OAuthGrantRecord | null>
+  /** `farewell` queues a signed-out push to the grant's registrations first (§7.3); the app's own sign-out skips it. */
+  revokeGrant(id: string, at: Date, opts?: { farewell?: boolean }): Promise<OAuthGrantRecord | null>
   /** Upsert the device, replace its live grant in the organization (tokens and push rows too) and create the new grant, in one transaction (§5.3). */
   createDeviceGrant(
     input: CreateDeviceGrantInput

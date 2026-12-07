@@ -184,7 +184,13 @@ export function apnsPayload(message: PushMessage): Record<string, unknown> {
   }
   return {
     aps: { 'content-available': 1 },
-    ac: { v: 1, clear: message.clear, orgId: message.orgId, badge: message.badge }
+    ac: {
+      v: 1,
+      clear: message.clear,
+      orgId: message.orgId,
+      badge: message.badge,
+      ...(message.signedOut ? { signedOut: true, ...(message.at ? { at: message.at } : {}) } : {})
+    }
   }
 }
 

@@ -519,7 +519,7 @@ export class OAuthService {
   /** Revoke a grant and its access tokens; a device grant's end is audited (mobile-devices-qr-login.md §4.4). */
   private async endGrant(grant: OAuthGrantRecord, by: DeviceSignOutBy): Promise<void> {
     const wasLive = grant.revokedAt === null
-    await this.oauth.revokeGrant(grant.id, new Date(this.now()))
+    await this.oauth.revokeGrant(grant.id, new Date(this.now()), { farewell: by !== 'app' })
     await this.apiKeys.revokeOauthGrantTokens(grant.id)
     if (wasLive && grant.deviceId)
       await this.audit?.append({

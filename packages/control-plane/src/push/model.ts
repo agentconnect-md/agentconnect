@@ -92,6 +92,10 @@ export type PushMessage =
       orgId: string
       clear: string[]
       badge: number
+      /** The farewell to a registration a revocation removed: the app clears all of that organization (mobile-devices-qr-login.md §7.3). */
+      signedOut?: true
+      /** With `signedOut`: when the revocation happened; an app signed in to the organization since then ignores it. */
+      at?: string
     }
 
 export function cut(value: string, max: number): string {

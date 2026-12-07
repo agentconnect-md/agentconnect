@@ -8,6 +8,7 @@ import type {
   PgPushRepo,
   PushDeliveryInsert,
   PushDeviceRecord,
+  PushFarewellClaim,
   PushNoticeChange,
   PushTriggerClaim
 } from '../persistence/repositories/push.repo.js'
@@ -307,6 +308,70 @@ export class PushWorker {
     for (let i = 0; i < claims.length; i += SEND_CONCURRENCY) {
       await Promise.all(claims.slice(i, i + SEND_CONCURRENCY).map((claim) => this.send(claim)))
     }
+    const farewells = await this.deps.repo.claimFarewells(
+      this.owner,
+      now,
+      new Date(now.getTime() + CLAIM_MS),
+      DELIVERY_BATCH
+    )
+    for (let i = 0; i < farewells.length; i += SEND_CONCURRENCY) {
+      await Promise.all(farewells.slice(i, i + SEND_CONCURRENCY).map((claim) => this.sendFarewell(claim)))
+    }
+  }
+
+  /** The signed-out push to a registration that no longer exists (mobile-devices-qr-login.md §7.3): one try per answer, never a row to delete. */
+  private async sendFarewell(claim: PushFarewellClaim): Promise<void> {
+    const repo = this.deps.repo
+    const now = this.deps.clock.now()
+    try {
+      if (claim.expiresAt.getTime() <= now) return await repo.deleteFarewell(claim.id)
+      const transport = this.deps.transports.get(claim.device.provider)
+      if (!transport || !transport.accepts(claim.device.appId)) return await repo.deleteFarewell(claim.id)
+      const pausedUntil = this.paused.get(claim.device.provider)
+      if (pausedUntil !== undefined && pausedUntil > now) {
+        return await repo.rescheduleFarewell(claim.id, new Date(pausedUntil), false)
+      }
+      const scope = orgScope(OrgId(claim.device.orgId))
+      const token = await this.deps.cipher.open(claim.device.sealedToken, scope)
+      // The member signed this phone in to the organization again since: the farewell would clear the new session.
+      for (const sealed of await repo.tokensRegisteredSince(claim, claim.createdAt)) {
+        if ((await this.deps.cipher.open(sealed, scope)) === token) return await repo.deleteFarewell(claim.id)
+      }
+      const result = await transport.send(
+        {
+          provider: claim.device.provider,
+          platform: claim.device.platform,
+          appId: claim.device.appId,
+          apnsEnvironment: claim.device.apnsEnvironment,
+          token
+        },
+        claim.payload,
+        claim.expiresAt
+      )
+      if (result.status === 'credentials') {
+        const until = now + PAUSE_MS
+        this.paused.set(claim.device.provider, until)
+        this.deps.log?.error(
+          { provider: claim.device.provider, reason: result.message },
+          'push: provider refused our credentials; pausing'
+        )
+        return await repo.rescheduleFarewell(claim.id, new Date(until), false)
+      }
+      if (result.status === 'retry') {
+        const backoff = Math.min(BACKOFF_CAP_MS, BACKOFF_BASE_MS * 2 ** claim.attempts)
+        const next = now + Math.max(Math.round(backoff * (0.5 + this.random() / 2)), result.retryAfterMs ?? 0)
+        if (next >= claim.expiresAt.getTime()) return await repo.deleteFarewell(claim.id)
+        return await repo.rescheduleFarewell(claim.id, new Date(next), true)
+      }
+      if (result.status === 'rejected')
+        this.deps.log?.warn({ provider: claim.device.provider, reason: result.message }, 'push: farewell rejected')
+      await repo.deleteFarewell(claim.id)
+    } catch (err) {
+      this.deps.log?.warn({ err, provider: claim.device.provider }, 'push: farewell failed')
+      await repo
+        .rescheduleFarewell(claim.id, new Date(now + BACKOFF_BASE_MS * 2 ** Math.min(claim.attempts, 8)), true)
+        .catch(() => {})
+    }
   }
 
   private async send(claim: Awaited<ReturnType<PgPushRepo['claimDeliveries']>>[number]): Promise<void> {
@@ -375,6 +440,7 @@ export class PushWorker {
   private async maintain(): Promise<void> {
     const now = this.now()
     await this.deps.repo.dropExpiredDeliveries(now)
+    await this.deps.repo.dropExpiredFarewells(now)
     const reaped = await this.deps.repo.reapStaleDevices(new Date(now.getTime() - DEVICE_STALE_MS))
     if (reaped > 0) this.deps.log?.info({ reaped }, 'push: removed registrations not seen for 60 days')
   }
