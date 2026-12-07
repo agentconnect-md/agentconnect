@@ -1177,6 +1177,13 @@ _, xs_cp = control_plane_of.call(xs_docs)
 xs_url = xs_cp.fetch('env').find { |item| item['name'] == 'COMPUTER_STUN_URLS' }&.fetch('value')
 abort("external STUN must reach the Control Plane: #{xs_url.inspect}") unless xs_url == 'stun:stun.cloudflare.com:3478,stun:stun.example.test'
 abort('external STUN must be off by default') if control_plane_of.call(public_documents)[1].fetch('env').any? { |item| item['name'] == 'COMPUTER_STUN_URLS' }
+# The mobile app's video switch: on by default (no env), and computerViewer.appVideo=false sets it off.
+abort('app video must be on by default') if control_plane_of.call(public_documents)[1].fetch('env').any? { |item| item['name'] == 'COMPUTER_VIEWER_APP_VIDEO' }
+av_rendered, av_error, av_status = Open3.capture3(*command, '--set', 'computerViewer.appVideo=false')
+abort("helm template (app video off) failed:\n#{av_error}") unless av_status.success?
+_, av_cp = control_plane_of.call(YAML.load_stream(av_rendered).compact)
+av_value = av_cp.fetch('env').find { |item| item['name'] == 'COMPUTER_VIEWER_APP_VIDEO' }&.fetch('value')
+abort("computerViewer.appVideo=false must reach the Control Plane: #{av_value.inspect}") unless av_value == 'false'
 abort('desktop UDP egress for peer-to-peer media must be off by default') if
   xs_template.dig('spec', 'networkPolicy', 'egress').any? { |rule| rule.fetch('ports', []).any? { |p| p['protocol'] == 'UDP' && p['port'].nil? } }
 p2p_rendered, p2p_error, p2p_status = Open3.capture3(

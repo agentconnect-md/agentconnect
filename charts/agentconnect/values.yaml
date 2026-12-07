@@ -1058,6 +1058,8 @@ computerViewer:
   stun:
     # stun: URLs (at most 2) viewers hole-punch with, in place of relay.stun; e.g. stun:stun.cloudflare.com:3478.
     urls: []
+  # false keeps the mobile app's viewer on screenshots (docs/designs/mobile-computer-viewer.md §7.1).
+  appVideo: true
 
 # Mobile push to the published apps (docs/designs/mobile-push.md §7.1). Hosted installs set it here, with the
 # provider keys in a Secret; a self-hosted install uses the Setup Server's Mobile push section instead, and a

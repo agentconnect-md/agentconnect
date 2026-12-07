@@ -1,10 +1,14 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import {
+  BrowserFrameAssembler,
+  COMPUTER_BROWSER_FRAME_CHUNK_BYTES,
+  COMPUTER_VIEWER_LADDER_TIMEOUTS_MS,
   COMPUTER_VIEWER_RENEW_RETRY_MS,
   ComputerStunUrl,
   computerViewerBase,
   relayComputerViewBase,
+  viewerLadder,
   viewerPeerToPeerAllowed,
   viewerRenewalDelayMs,
   viewerRenewalFailure
@@ -84,5 +88,45 @@ describe('shared viewer vectors', () => {
     expect(COMPUTER_VIEWER_RENEW_RETRY_MS).toBe(retryMs)
     for (const d of delays) expect(viewerRenewalDelayMs(d.expiresInMs), String(d.expiresInMs)).toBe(d.delayMs)
     for (const f of failures) expect(viewerRenewalFailure(f.status ?? undefined), String(f.status)).toBe(f.outcome)
+  })
+
+  it('ladder.json: the WebRTC transports in order, or why there is no WebRTC', () => {
+    const { timeoutsMs, cases } = vectors<{
+      timeoutsMs: Record<string, number>
+      cases: {
+        name: string
+        grant: { stunUrls: string[]; iceServers: unknown[]; directMedia: boolean }
+        webrtc: { unavailable: string | null; stun: boolean; turn: boolean } | null
+        browser: boolean
+        unavailable: string | null
+        transports: string[]
+        turnMissing: boolean
+      }[]
+    }>('ladder.json')
+    expect(COMPUTER_VIEWER_LADDER_TIMEOUTS_MS).toEqual(timeoutsMs)
+    for (const c of cases) {
+      expect(viewerLadder({ grant: c.grant, webrtc: c.webrtc, browser: c.browser }), c.name).toEqual({
+        unavailable: c.unavailable,
+        transports: c.transports,
+        turnMissing: c.turnMissing
+      })
+    }
+  })
+
+  it('browser-frame-chunks.json: the frames reassembled from DataChannel packets', () => {
+    const { chunkBytes, cases } = vectors<{
+      chunkBytes: number
+      cases: { name: string; packets: string[]; frames: string[] }[]
+    }>('browser-frame-chunks.json')
+    expect(COMPUTER_BROWSER_FRAME_CHUNK_BYTES).toBe(chunkBytes)
+    for (const c of cases) {
+      const assembler = new BrowserFrameAssembler()
+      const frames: string[] = []
+      for (const packet of c.packets) {
+        const chunks = assembler.push(Uint8Array.from(Buffer.from(packet, 'hex')))
+        if (chunks) frames.push(Buffer.concat(chunks).toString('hex'))
+      }
+      expect(frames, c.name).toEqual(c.frames)
+    }
   })
 })

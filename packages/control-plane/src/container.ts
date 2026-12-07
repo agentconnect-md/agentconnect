@@ -2944,6 +2944,7 @@ export function buildContainer(
     runtimeConfig: {
       webchatProtocol: config.WEBCHAT_PROTOCOL,
       ahp: { enabled: config.AHP_MODE === 'on', publicAccess: config.AHP_PUBLIC_ACCESS },
+      computerViewerAppVideo: config.COMPUTER_VIEWER_APP_VIDEO,
       ...(artifacts && artifactsContentDomain ? { artifactsContentDomain } : {}),
       ...(opts.deploymentConfig || gitlab
         ? {

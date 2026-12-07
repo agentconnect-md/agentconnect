@@ -1,0 +1,193 @@
+{
+  "description": "viewerLadder({ grant, webrtc, browser }): the WebRTC transports a viewer tries in order before falling back to screenshots, why it skips WebRTC, and whether TURN was missing (mobile-computer-viewer.md \u00a73.2, \u00a74.2). Each step gets timeoutsMs to connect before the next is tried.",
+  "timeoutsMs": {
+    "direct": 6000,
+    "stun": 8000,
+    "turn": 12000
+  },
+  "cases": [
+    {
+      "name": "self-hosted, no STUN, no TURN: direct only",
+      "grant": {
+        "stunUrls": [],
+        "iceServers": [],
+        "directMedia": true
+      },
+      "webrtc": {
+        "unavailable": null,
+        "stun": false,
+        "turn": false
+      },
+      "browser": false,
+      "unavailable": null,
+      "transports": ["direct"],
+      "turnMissing": true
+    },
+    {
+      "name": "direct, then TURN",
+      "grant": {
+        "stunUrls": [],
+        "iceServers": [{}],
+        "directMedia": true
+      },
+      "webrtc": {
+        "unavailable": null,
+        "stun": false,
+        "turn": true
+      },
+      "browser": false,
+      "unavailable": null,
+      "transports": ["direct", "turn"],
+      "turnMissing": false
+    },
+    {
+      "name": "relay STUN: one full-ICE attempt, then TURN",
+      "grant": {
+        "stunUrls": ["stun:stun.example.test:3478"],
+        "iceServers": [{}],
+        "directMedia": true
+      },
+      "webrtc": {
+        "unavailable": null,
+        "stun": true,
+        "turn": true
+      },
+      "browser": false,
+      "unavailable": null,
+      "transports": ["stun", "turn"],
+      "turnMissing": false
+    },
+    {
+      "name": "STUN in the grant but the desktop predates it: direct",
+      "grant": {
+        "stunUrls": ["stun:stun.example.test:3478"],
+        "iceServers": [],
+        "directMedia": true
+      },
+      "webrtc": {
+        "unavailable": null,
+        "stun": false,
+        "turn": false
+      },
+      "browser": false,
+      "unavailable": null,
+      "transports": ["direct"],
+      "turnMissing": true
+    },
+    {
+      "name": "managed computer: no reachable UDP, straight to TURN",
+      "grant": {
+        "stunUrls": [],
+        "iceServers": [{}],
+        "directMedia": false
+      },
+      "webrtc": {
+        "unavailable": null,
+        "stun": false,
+        "turn": true
+      },
+      "browser": false,
+      "unavailable": null,
+      "transports": ["turn"],
+      "turnMissing": false
+    },
+    {
+      "name": "managed computer without TURN: still tries direct",
+      "grant": {
+        "stunUrls": [],
+        "iceServers": [],
+        "directMedia": false
+      },
+      "webrtc": {
+        "unavailable": null,
+        "stun": false,
+        "turn": false
+      },
+      "browser": false,
+      "unavailable": null,
+      "transports": ["direct"],
+      "turnMissing": true
+    },
+    {
+      "name": "TURN issued but the desktop has none",
+      "grant": {
+        "stunUrls": [],
+        "iceServers": [{}],
+        "directMedia": true
+      },
+      "webrtc": {
+        "unavailable": null,
+        "stun": false,
+        "turn": false
+      },
+      "browser": false,
+      "unavailable": null,
+      "transports": ["direct"],
+      "turnMissing": true
+    },
+    {
+      "name": "desktop video unavailable",
+      "grant": {
+        "stunUrls": [],
+        "iceServers": [{}],
+        "directMedia": true
+      },
+      "webrtc": {
+        "unavailable": "no ffmpeg",
+        "stun": false,
+        "turn": true
+      },
+      "browser": false,
+      "unavailable": "no ffmpeg",
+      "transports": [],
+      "turnMissing": false
+    },
+    {
+      "name": "Browser view ignores desktop video being unavailable",
+      "grant": {
+        "stunUrls": [],
+        "iceServers": [{}],
+        "directMedia": true
+      },
+      "webrtc": {
+        "unavailable": "no ffmpeg",
+        "stun": false,
+        "turn": true
+      },
+      "browser": true,
+      "unavailable": null,
+      "transports": ["direct", "turn"],
+      "turnMissing": false
+    },
+    {
+      "name": "WebRTC disabled stops the Browser view too",
+      "grant": {
+        "stunUrls": [],
+        "iceServers": [{}],
+        "directMedia": true
+      },
+      "webrtc": {
+        "unavailable": "disabled",
+        "stun": false,
+        "turn": true
+      },
+      "browser": true,
+      "unavailable": "disabled",
+      "transports": [],
+      "turnMissing": false
+    },
+    {
+      "name": "no status yet",
+      "grant": {
+        "stunUrls": [],
+        "iceServers": [{}],
+        "directMedia": true
+      },
+      "webrtc": null,
+      "browser": false,
+      "unavailable": null,
+      "transports": ["direct"],
+      "turnMissing": true
+    }
+  ]
+}

@@ -33,9 +33,25 @@ describe('runtime config route', () => {
       revision: null,
       config: null,
       fileTransfer: null,
-      artifacts: { enabled: false, contentDomain: null }
+      artifacts: { enabled: false, contentDomain: null },
+      computerViewer: { appVideo: true }
     })
     await app.close()
+  })
+
+  it('tells the mobile app whether it may play a Computer’s video, on unless the deployment turns it off', async () => {
+    for (const [computerViewerAppVideo, appVideo] of [
+      [undefined, true],
+      [true, true],
+      [false, false]
+    ] as const) {
+      const app = Fastify()
+      installZod(app)
+      await app.register(runtimeConfigRoutes({ computerViewerAppVideo }), { prefix: '/api/v1' })
+      const response = await app.inject({ method: 'GET', url: '/api/v1/runtime-config' })
+      expect(response.json().computerViewer).toEqual({ appVideo })
+      await app.close()
+    }
   })
 
   it('returns only the explicit secret-free auth projection', async () => {
@@ -82,7 +98,8 @@ describe('runtime config route', () => {
         gitlab: { instanceUrl: 'https://gitlab.example.test' }
       },
       fileTransfer: null,
-      artifacts: { enabled: false, contentDomain: null }
+      artifacts: { enabled: false, contentDomain: null },
+      computerViewer: { appVideo: true }
     })
   })
 
@@ -103,7 +120,8 @@ describe('runtime config route', () => {
       revision: null,
       config: { auth: null, gitlab: { instanceUrl: 'https://gitlab.example.test' } },
       fileTransfer: null,
-      artifacts: { enabled: false, contentDomain: null }
+      artifacts: { enabled: false, contentDomain: null },
+      computerViewer: { appVideo: true }
     })
   })
 
@@ -119,7 +137,8 @@ describe('runtime config route', () => {
       revision: null,
       config: null,
       fileTransfer: null,
-      artifacts: { enabled: false, contentDomain: null }
+      artifacts: { enabled: false, contentDomain: null },
+      computerViewer: { appVideo: true }
     })
   })
 
@@ -135,7 +154,8 @@ describe('runtime config route', () => {
       revision: null,
       config: null,
       fileTransfer: { maxBytes: 1024 },
-      artifacts: { enabled: false, contentDomain: null }
+      artifacts: { enabled: false, contentDomain: null },
+      computerViewer: { appVideo: true }
     })
   })
 
