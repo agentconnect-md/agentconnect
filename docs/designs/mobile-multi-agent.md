@@ -100,7 +100,8 @@ winning; tool and reasoning rows are not deduplicated and each stays with its ag
 
 Every participant's transcript contains the others' posts as context (from when it joined), so **reading only the
 primary's transcript already shows the whole conversation's text**, just not the others' tool and reasoning rows.
-(inferred, from §5.2's context fan-out; the rows' `sender` must be confirmed on the test environment)
+(read: a two-agent conversation on the test environment, 2026-12-07: each member session's
+`GET /sessions/:id/messages` held the person's row and both agents' replies, each agent row's `sender` its agentId)
 
 ### 2.5 What "switching the current agent" is on web
 
@@ -483,10 +484,10 @@ hand on the test environment, as usual, with a conversation of two online agents
 
 ## 9. Risks
 
-- **The shape of context rows' `sender` is unverified.** The §2.4 / §5.6 transition relies on "the primary's
-  transcript contains the other agents' replies with their agentId as `sender`". If the actual shape differs (say the
-  author is recorded as a user row), phase 1's attribution fix needs another data source, and the merged view may have
-  to move earlier. Capture a real transcript on the test environment before phase 1 starts.
+- **The shape of context rows' `sender` (checked).** The §2.4 / §5.6 transition relies on "the primary's transcript
+  contains the other agents' replies with their agentId as `sender`". A real transcript on the test environment
+  confirmed it (§2.4); if a runtime ever records another agent's reply differently (say as a user row), attribution
+  needs another data source and the merged view would have to move earlier.
 - **The lane rework is large.** `ChatController` is the app's most complex state machine (steer, queueing, the resend
   window and resume generations all hang off a single `_turnId`). Splitting by lane moves that state into lane objects;
   the regression risk concentrates on the single-agent path. Mitigation: with a roster of 1, create one lane and run
