@@ -476,7 +476,7 @@ describe('an organization\u2019s WeCom app credential', () => {
   })
 
   it('shows the latest status reported for the current credential, and drops one for another', async () => {
-    const { app, botId } = await installed()
+    const { app, control, botId } = await installed()
     await save(app, { corpId: CORP, secret: APP_SECRET })
     const bots = new PgBotRepo(prisma)
     const recorder = createWeComAppStatusRecorder({
@@ -496,6 +496,14 @@ describe('an organization\u2019s WeCom app credential', () => {
       checkedAt: '2026-12-02T08:15:30.123Z',
       status: 'ip_not_allowed'
     })
+    // The same credential saved again is checked by no daemon anew, so its status stays and nothing is pushed.
+    const pushed = control.upserts.length
+    for (const again of [{ corpId: CORP }, { corpId: CORP, secret: APP_SECRET }])
+      expect((await save(app, again)).json().status).toEqual({
+        checkedAt: '2026-12-02T08:15:30.123Z',
+        status: 'ip_not_allowed'
+      })
+    expect(control.upserts).toHaveLength(pushed)
     // A save starts the credential with no status of its own.
     await save(app, { corpId: CORP, secret: 'app-secret-two' })
     expect((await app.app.inject({ method: 'GET', url: APP_URL })).json().status).toBeNull()

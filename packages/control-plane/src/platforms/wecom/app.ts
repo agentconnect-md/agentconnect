@@ -137,6 +137,8 @@ export function weComAppRoutes(deps: HttpDeps, store: WeComOrgAppStore) {
             code: 'WECOM_APP_SECRET_REQUIRED',
             message: 'Enter the app secret: a stored secret is used only with the enterprise id it was entered with.'
           })
+        // The same credential again changes nothing a daemon would check anew, so its last status stays.
+        if (current?.corpId === req.body.corpId && current.secret === secret) return appDto(deps, store, orgId)
         await store.set(orgId, { corpId: req.body.corpId, secret }, ctxOf(req).userId ?? null)
         await pushApp(deps, req.log, orgId)
         return appDto(deps, store, orgId)
