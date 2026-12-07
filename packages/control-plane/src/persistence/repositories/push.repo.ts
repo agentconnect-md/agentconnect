@@ -339,6 +339,23 @@ export class PgPushRepo {
     return rows
   }
 
+  /** MCP write confirmations waiting in the webchat conversations these sessions are current for, per owner and session (§2.1 `confirm`). */
+  async pendingConfirmationsIn(
+    sessionIds: readonly string[],
+    now: Date
+  ): Promise<Array<{ userId: string; sessionId: string; expiresAt: Date }>> {
+    if (sessionIds.length === 0) return []
+    return this.db.$queryRaw(Prisma.sql`
+      SELECT o."userId", c."currentSessionId" AS "sessionId", min(o."confirmationExpiresAt") AS "expiresAt"
+      FROM "webchat_conversation" c
+      JOIN "webchat_mcp_operation" o ON o."conversationId" = c."id"
+      WHERE c."currentSessionId" = ANY(${[...sessionIds]}::text[])
+        AND o."userId" = c."userId"
+        AND o."status" = 'awaiting_confirmation'::"WebchatMcpOperationStatus"
+        AND o."confirmationExpiresAt" > ${now}
+      GROUP BY o."userId", c."currentSessionId"`)
+  }
+
   // ── badge (§2.4) ─────────────────────────────────────────────────────────
 
   /** The member's own unread webchat conversations, the same rule as `SessionRepo.unreadAmong`. */

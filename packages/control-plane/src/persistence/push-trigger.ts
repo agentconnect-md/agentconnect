@@ -55,3 +55,30 @@ export async function enqueueReadPushTriggers(
     WHERE n."userId" = ${userId} AND n."sessionId" = ANY(${[...new Set(sessionIds)]}::text[])
     ${UPSERT_TAIL}`)
 }
+
+/** Webchat conversations whose MCP write confirmations moved: their current conversation, and any older one still showing a `confirm` (§3.2). */
+export async function enqueueConfirmPushTriggers(
+  tx: PrismaLike,
+  policy: PushTriggerPolicy,
+  conversationIds: readonly string[],
+  delayMs: number = policy.graceMs
+): Promise<void> {
+  if (!policy.enabled || conversationIds.length === 0) return
+  const due = new Date(policy.now() + delayMs)
+  const ids = [...new Set(conversationIds)]
+  await tx.$executeRaw(Prisma.sql`
+    INSERT INTO "push_trigger" ("subject", "dueAt")
+    SELECT DISTINCT subject, ${due}::timestamptz FROM (
+      SELECT 'session:' || COALESCE(s."taskParentSessionId", s."id") AS subject
+      FROM "webchat_conversation" c
+      JOIN "session_meta" s ON s."id" = c."currentSessionId"
+      WHERE c."id" = ANY(${ids}::uuid[])
+        AND EXISTS (SELECT 1 FROM "push_device" d WHERE d."orgId" = c."orgId")
+      UNION
+      SELECT 'session:' || n."sessionId" AS subject
+      FROM "push_notice" n
+      JOIN "session_meta" s ON s."id" = n."sessionId"
+      WHERE n."kind" = 'confirm' AND s."platform" = 'webchat' AND s."channel" = ANY(${ids}::text[])
+    ) AS due_subjects
+    ${UPSERT_TAIL}`)
+}
