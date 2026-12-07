@@ -3683,6 +3683,20 @@ export function getArtifactFileUrl(artifactId: string, revision: number, path: s
   )
 }
 
+/** Signed GETs for up to 200 manifest files in one request, in order; 404 for the whole batch, or from a CP without the route. */
+export async function signArtifactFileUrls(
+  artifactId: string,
+  revision: number,
+  paths: readonly string[]
+): Promise<ArtifactFileUrlDto[]> {
+  return (
+    await apiPost<{ files: ArtifactFileUrlDto[] }>(
+      `${orgBase()}/artifacts/${encodeURIComponent(artifactId)}/revisions/${revision}/files/sign`,
+      { paths }
+    )
+  ).files
+}
+
 /** The artifact's links, live or off, then its live legacy ones (artifacts.md §8.3). */
 export async function listArtifactShares(artifactId: string): Promise<ArtifactShareDto[]> {
   return (
@@ -3749,6 +3763,21 @@ export function getSharedArtifactFileUrl(token: string, path: string, revision?:
     path,
     ...(revision === undefined ? {} : { revision })
   })
+}
+
+/** `getSharedArtifactFileUrl` for up to 200 paths in one request, in order. */
+export async function signSharedArtifactFileUrls(
+  token: string,
+  paths: readonly string[],
+  revision?: number
+): Promise<ArtifactFileUrlDto[]> {
+  return (
+    await sharePost<{ files: ArtifactFileUrlDto[] }>('/artifact-shares/files', {
+      token,
+      paths,
+      ...(revision === undefined ? {} : { revision })
+    })
+  ).files
 }
 
 /** Resolve a shared image's cached original for this viewer: its current state and, when ready, a fresh temporary GET. */
@@ -4611,6 +4640,8 @@ export interface SessionPullRequestThreadDto {
 // failure DATA: identity survives, the live lists come back empty, and the nullable fields fall back
 // to what the CP already knows (or null). A session with NO linked run 404s, which hides the tab.
 export interface SessionPullRequestDto {
+  /** The code host the pull request lives on; absent from a CP that predates it, which reads as GitHub. */
+  provider?: 'github'
   repoFullName: string
   pullNumber: number
   title: string
@@ -4619,6 +4650,8 @@ export interface SessionPullRequestDto {
   isDraft: boolean | null
   url: string
   headRef: string
+  /** The head commit this answer describes, sent back on merge; null when degraded, absent from an older CP. */
+  headOid?: string | null
   baseRef: string
   additions: number | null // null while degraded — no stored line counts to fall back on
   deletions: number | null
@@ -4714,8 +4747,15 @@ export async function keepSessionSandboxAlive(sessionId: string): Promise<Sessio
 
 // Merge the session's PR (squash) now, under the owning agent's clamped grant. A 409 relays GitHub
 // declining the merge (not mergeable, checks failing); an already-merged PR succeeds idempotently.
-export async function mergeSessionPullRequest(sessionId: string): Promise<{ merged: boolean }> {
-  return apiPost<{ merged: boolean }>(`${orgBase()}/sessions/${encodeURIComponent(sessionId)}/pull-request/merge`, {})
+// `expectedHeadOid` is the `headOid` the operator was shown: a head that moved since is refused 409 `PULL_REQUEST_HEAD_MOVED`.
+export async function mergeSessionPullRequest(
+  sessionId: string,
+  expectedHeadOid?: string | null
+): Promise<{ merged: boolean }> {
+  return apiPost<{ merged: boolean }>(
+    `${orgBase()}/sessions/${encodeURIComponent(sessionId)}/pull-request/merge`,
+    expectedHeadOid ? { expectedHeadOid } : {}
+  )
 }
 
 // ── usage dashboard (GET /usage) — real historical aggregates from the CP's
@@ -6826,6 +6866,8 @@ export interface DeviceLinkViewDto {
   deviceId?: string
   orgId: string
   orgName: string | null
+  /** While claimed: three numbers, one of them shown on the phone (number matching). */
+  matchChoices?: number[]
 }
 
 /** `sameDevice`: the link opens on the phone showing this console, so the CP does not hold it to the dialog's heartbeat. */
@@ -6841,8 +6883,9 @@ export function fetchDeviceLink(id: string): Promise<DeviceLinkViewDto> {
   return apiGet<DeviceLinkViewDto>(`/me/device-links/${encodeURIComponent(id)}`)
 }
 
-export async function approveDeviceLink(id: string): Promise<void> {
-  await apiPost<void>(`/me/device-links/${encodeURIComponent(id)}/approve`, {})
+/** 422: the number is not the phone's, and the CP refused the phone. */
+export async function approveDeviceLink(id: string, number: number): Promise<void> {
+  await apiPost<void>(`/me/device-links/${encodeURIComponent(id)}/approve`, { number })
 }
 
 export async function denyDeviceLink(id: string): Promise<void> {

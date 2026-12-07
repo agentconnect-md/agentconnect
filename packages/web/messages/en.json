@@ -503,6 +503,8 @@
         "approveTitle": "Allow {name} ({details}) to sign in?",
         "approveOrg": "It will sign in to {org} and can make changes there.",
         "approveWarning": "Only approve if this phone is in your hand right now.",
+        "matchPrompt": "Pick the number shown on your phone.",
+        "matchChoice": "Sign in with number {number}",
         "signIn": "Sign in",
         "approving": "Approving…",
         "signingIn": "Signing in…",
@@ -519,7 +521,8 @@
           "expired": "The sign-in took too long and was stopped. Show a new code to try again.",
           "rateLimited": "Too many sign-in codes are open. Close other Add device windows, then try again in a moment.",
           "sso": "{org} requires single sign-on. Sign in with SSO, then add the device.",
-          "notWaiting": "This phone is no longer waiting for approval."
+          "notWaiting": "This phone is no longer waiting for approval.",
+          "mismatch": "That number is not the one on the phone, so the sign-in was refused. Show a new code to try again."
         }
       }
     },
@@ -927,6 +930,7 @@
       "stepDone": "Done",
       "stepFailed": "Failed",
       "approvalNeeded": "Approval needed:",
+      "approvalNeededBy": "{agent} needs approval:",
       "approvalAsked": "Asked:",
       "approvalAllowed": "Allowed",
       "approvalDenied": "Denied",
@@ -8039,6 +8043,30 @@
             "60": "1 hour",
             "240": "4 hours",
             "1440": "1 day"
+          }
+        }
+      },
+      "app": {
+        "title": "WeCom app for names",
+        "corpId": "Enterprise ID",
+        "secret": "App secret",
+        "secretStored": "Saved · enter a new one to replace it",
+        "secretAgain": "Required again for a new enterprise ID",
+        "secretRequired": "Enter the app secret again for this enterprise ID.",
+        "saved": "WeCom app saved.",
+        "remove": "Remove",
+        "removePrompt": "Remove the enterprise ID and app secret from every WeCom bot in this organization?",
+        "keep": "Keep",
+        "removed": "WeCom app removed.",
+        "status": {
+          "label": "Status",
+          "pending": "Not checked yet",
+          "ok": "Connected",
+          "checkedAt": "Checked {when}",
+          "codes": {
+            "secret_rejected": "Wrong enterprise ID or app secret",
+            "ip_not_allowed": "This daemon’s address is not on the app’s trusted IP list",
+            "unreachable": "Could not reach WeCom"
           }
         }
       },

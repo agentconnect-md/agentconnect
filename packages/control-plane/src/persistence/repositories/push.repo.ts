@@ -50,6 +50,7 @@ export interface PushTriggerClaim {
   subject: string
   rev: number
   attempts: number
+  dueAt: Date
 }
 
 export interface PushSessionRow {
@@ -143,6 +144,46 @@ export class PushRegistrationRefused extends Error {
   constructor() {
     super('register devices from the app’s sign-in or the console, not with a personal API key')
   }
+}
+
+/** One farewell claimed for sending: the removed registration's address and its signed-out message. */
+export interface PushFarewellClaim {
+  id: string
+  userId: string
+  createdAt: Date
+  payload: PushMessage
+  expiresAt: Date
+  attempts: number
+  device: Pick<PushDeviceRecord, 'orgId' | 'provider' | 'platform' | 'appId' | 'apnsEnvironment' | 'sealedToken'>
+}
+
+/** Delivered notices a farewell names at most, newest first; the `signedOut` flag clears the rest on current apps. */
+export const FAREWELL_MAX_CLEAR = 50
+/** A farewell not delivered within a day is dropped, like any clear. */
+export const FAREWELL_TTL_MS = 24 * 60 * 60_000
+
+/** Before a revocation deletes the `push_device` rows `where` selects (alias `d`), queue each a signed-out push (mobile-devices-qr-login.md §7.3). */
+export async function queueFarewellsTx(tx: Prisma.TransactionClient, where: Prisma.Sql, now: Date): Promise<number> {
+  const expiresAt = new Date(now.getTime() + FAREWELL_TTL_MS)
+  // Self-cleaning: a deployment whose push was turned off has no worker to drop them.
+  await tx.pushFarewell.deleteMany({ where: { expiresAt: { lte: now } } })
+  return tx.$executeRaw(Prisma.sql`
+    INSERT INTO "push_farewell"
+      ("id", "orgId", "userId", "provider", "platform", "appId", "apnsEnvironment", "token", "payload", "expiresAt", "nextAttemptAt")
+    SELECT gen_random_uuid(), d."orgId", d."userId", d."provider", d."platform", d."appId", d."apnsEnvironment", d."token",
+      jsonb_build_object(
+        'type', 'background', 'orgId', d."orgId", 'badge', 0, 'signedOut', true, 'at', ${now.toISOString()}::text,
+        'clear', COALESCE((
+          SELECT jsonb_agg(k."key") FROM (
+            SELECT n."key" FROM "push_notice" n
+            WHERE n."orgId" = d."orgId" AND n."userId" = d."userId"
+            ORDER BY n."notifiedAt" DESC LIMIT ${FAREWELL_MAX_CLEAR}
+          ) k
+        ), '[]'::jsonb)
+      ),
+      ${expiresAt}, ${now}
+    FROM "push_device" d
+    WHERE ${where}`)
 }
 
 export class PgPushRepo {
@@ -254,7 +295,7 @@ export class PgPushRepo {
         FOR UPDATE SKIP LOCKED
       ) due
       WHERE t."subject" = due."subject"
-      RETURNING t."subject", t."rev", t."attempts"`)
+      RETURNING t."subject", t."rev", t."attempts", t."dueAt"`)
   }
 
   /** Deletes the trigger unless a repeat arrived while it ran; then it is released to run again at its new due time. */
@@ -354,6 +395,12 @@ export class PgPushRepo {
         AND o."status" = 'awaiting_confirmation'::"WebchatMcpOperationStatus"
         AND o."confirmationExpiresAt" > ${now}
       GROUP BY o."userId", c."currentSessionId"`)
+  }
+
+  /** Registered devices per provider, for `agentconnect.push.devices.active`. */
+  async devicesByProvider(): Promise<Array<{ provider: string; count: number }>> {
+    const rows = await this.db.pushDevice.groupBy({ by: ['provider'], _count: { _all: true } })
+    return rows.map((row) => ({ provider: row.provider, count: row._count._all }))
   }
 
   // ── badge (§2.4) ─────────────────────────────────────────────────────────
@@ -550,6 +597,90 @@ export class PgPushRepo {
 
   async dropExpiredDeliveries(now: Date): Promise<number> {
     const removed = await this.db.pushDelivery.deleteMany({ where: { expiresAt: { lte: now } } })
+    return removed.count
+  }
+
+  // ── farewells (mobile-devices-qr-login.md §7.3) ──────────────────────────
+
+  async claimFarewells(owner: string, now: Date, claimUntil: Date, limit: number): Promise<PushFarewellClaim[]> {
+    const rows = await this.db.$queryRaw<
+      Array<{
+        id: string
+        userId: string
+        createdAt: Date
+        payload: unknown
+        expiresAt: Date
+        attempts: number
+        orgId: string
+        provider: string
+        platform: string
+        appId: string
+        apnsEnvironment: string | null
+        token: string
+      }>
+    >(Prisma.sql`
+      WITH due AS (
+        SELECT f."id" FROM "push_farewell" f
+        WHERE f."nextAttemptAt" <= ${now} AND (f."claimOwner" IS NULL OR f."claimUntil" < ${now})
+        ORDER BY f."nextAttemptAt"
+        LIMIT ${limit}
+        FOR UPDATE SKIP LOCKED
+      )
+      UPDATE "push_farewell" p SET "claimOwner" = ${owner}::uuid, "claimUntil" = ${claimUntil}
+      FROM due WHERE p."id" = due."id"
+      RETURNING p."id"::text AS "id", p."userId", p."createdAt", p."payload", p."expiresAt", p."attempts", p."orgId", p."provider", p."platform",
+                p."appId", p."apnsEnvironment", p."token"`)
+    return rows.map((row) => ({
+      id: row.id,
+      userId: row.userId,
+      createdAt: row.createdAt,
+      payload: row.payload as PushMessage,
+      expiresAt: row.expiresAt,
+      attempts: row.attempts,
+      device: {
+        orgId: row.orgId,
+        provider: row.provider as PushDeviceRecord['provider'],
+        platform: row.platform as PushDeviceRecord['platform'],
+        appId: row.appId,
+        apnsEnvironment: row.apnsEnvironment as PushDeviceRecord['apnsEnvironment'],
+        sealedToken: row.token
+      }
+    }))
+  }
+
+  /** Sealed tokens the member registered in the organization for this app since `since`: a farewell to one of them is obsolete. */
+  async tokensRegisteredSince(farewell: Pick<PushFarewellClaim, 'userId' | 'device'>, since: Date): Promise<string[]> {
+    const rows = await this.db.pushDevice.findMany({
+      where: {
+        orgId: farewell.device.orgId,
+        userId: farewell.userId,
+        provider: farewell.device.provider,
+        appId: farewell.device.appId,
+        lastSeenAt: { gte: since }
+      },
+      select: { token: true }
+    })
+    return rows.map((r) => r.token)
+  }
+
+  async deleteFarewell(id: string): Promise<void> {
+    await this.db.pushFarewell.deleteMany({ where: { id } })
+  }
+
+  async rescheduleFarewell(id: string, nextAttemptAt: Date, countAttempt: boolean): Promise<void> {
+    await this.db.pushFarewell.updateMany({
+      where: { id },
+      data: {
+        nextAttemptAt,
+        claimOwner: null,
+        claimUntil: null,
+        ...(countAttempt ? { attempts: { increment: 1 } } : {})
+      }
+    })
+  }
+
+  async dropExpiredFarewells(now: Date): Promise<number> {
+    const removed = await this.db.pushFarewell.deleteMany({ where: { expiresAt: { lte: now } } })
     return removed.count
   }
 }

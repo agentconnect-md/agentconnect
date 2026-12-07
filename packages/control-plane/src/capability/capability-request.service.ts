@@ -545,6 +545,8 @@ export class CapabilityRequestService {
 
   /** Forward an open request to someone who can act on it, through the agent's linked DM; else it stays listed. */
   async forward(row: CapabilityRequestRecord, consoleUserId: string, forwardedBy: string): Promise<'dm' | 'activity'> {
+    // The target's phones are told whether or not a DM reaches them (mobile-push.md §2.1 `request`).
+    await this.deps.requests.recordForward(row.id, row.generation, consoleUserId, this.now())
     const key = `${row.id}:${row.generation}:${consoleUserId}`
     const now = this.deps.clock.now()
     for (const [seen, at] of this.forwardedAt) if (now - at >= FORWARD_REPEAT_MS) this.forwardedAt.delete(seen)

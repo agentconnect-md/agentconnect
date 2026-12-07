@@ -1,6 +1,6 @@
 // FCM HTTP v1 (mobile-push.md §3.3, §5.1): one cached OAuth token per process, the error mapping of §3.3.
 import type { Clock } from '../domain/clock.js'
-import { MAX_AGENT_NAME, MAX_TITLE, PUSH_LOC_KEYS, cut, isUrgent, type PushMessage } from './model.js'
+import { MAX_AGENT_NAME, MAX_TITLE, PUSH_LOC_KEYS, androidChannel, cut, type PushMessage } from './model.js'
 import { mintFcmAccessToken, readJsonObject, GOOGLE_OAUTH_TOKEN_URL, type FcmServiceAccount } from './fcm-credential.js'
 import type { PushDeviceAddress, PushSendResult, PushTransport } from './transport.js'
 
@@ -110,7 +110,7 @@ export function fcmMessage(token: string, message: PushMessage, ttlSec: number):
           title_loc_args: [cut(message.agent, MAX_AGENT_NAME)],
           ...(title !== undefined ? { body_loc_key: PUSH_LOC_KEYS.subtitle, body_loc_args: [title] } : {}),
           tag: message.key,
-          channel_id: isUrgent(message.kind) ? 'approvals' : 'replies',
+          channel_id: androidChannel(message.kind),
           notification_count: message.badge
         }
       }
@@ -118,7 +118,13 @@ export function fcmMessage(token: string, message: PushMessage, ttlSec: number):
   }
   return {
     token,
-    data: { v: '1', orgId: message.orgId, clear: JSON.stringify(message.clear), badge: String(message.badge) },
+    data: {
+      v: '1',
+      orgId: message.orgId,
+      clear: JSON.stringify(message.clear),
+      badge: String(message.badge),
+      ...(message.signedOut ? { signedOut: '1', ...(message.at ? { at: message.at } : {}) } : {})
+    },
     android: { priority: 'normal', ttl: `${ttlSec}s` }
   }
 }

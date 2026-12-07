@@ -1615,6 +1615,9 @@ export interface DeviceLinkRecord {
   codeChallenge: string | null
   device: DeviceInfoInput | null
   deviceId: string | null
+  /** The two-digit number the claiming phone shows, and the console's three choices that include it (§4.1). */
+  matchNumber: number | null
+  matchChoices: number[]
 }
 
 /** What a conditional transition may write besides the new status. */
@@ -1631,6 +1634,8 @@ export type DeviceLinkPatch = Partial<
     | 'codeChallenge'
     | 'device'
     | 'deviceId'
+    | 'matchNumber'
+    | 'matchChoices'
   >
 > & { status?: DeviceLinkStatus }
 
@@ -1666,7 +1671,8 @@ export interface OAuthRepo {
   /** A user's active (non-revoked) grants — the Profile "Connected AI tools" list. */
   listGrantsForUser(userId: string): Promise<OAuthGrantRecord[]>
   /** Revoke a grant (idempotent); a device left with no live grant goes in the same transaction (mobile-devices-qr-login.md §5.4). */
-  revokeGrant(id: string, at: Date): Promise<OAuthGrantRecord | null>
+  /** `farewell` queues a signed-out push to the grant's registrations first (§7.3); the app's own sign-out skips it. */
+  revokeGrant(id: string, at: Date, opts?: { farewell?: boolean }): Promise<OAuthGrantRecord | null>
   /** Upsert the device, replace its live grant in the organization (tokens and push rows too) and create the new grant, in one transaction (§5.3). */
   createDeviceGrant(
     input: CreateDeviceGrantInput
@@ -2698,6 +2704,8 @@ export interface SessionRepo {
   markRead(userId: string, sessionIds: SessionId[], at: Date): Promise<void>
   /** Which of `sessionIds` show activity after the member's read watermark, counting the tasks each one owns; a session they never opened is not among them. */
   unreadAmong(userId: string, sessionIds: string[]): Promise<Set<string>>
+  /** Which of `sessionIds` a GitHub pull request is linked to from Postgres alone: a pull-request hook run, or one the session opened (feedback capture). A head-branch link is not among them. */
+  pullRequestLinkedAmong(orgId: OrgId, sessionIds: string[]): Promise<Set<string>>
   /** The most recently active session of one agent, org-fenced. For the shared-checkout PR link: an
    *  agent with one checkout has one branch, so that branch only speaks for the session using it now
    *  (webchat-side-panels.md §12.6). Rides `session_meta_agent_activity_page_idx`. */
@@ -3046,6 +3054,8 @@ export interface CapabilitySettlement {
 
 export interface CapabilityRequestRepo {
   get(orgId: OrgId, id: string): Promise<CapabilityRequestRecord | null>
+  /** The request by id alone, for the push worker, which knows only the id (mobile-push.md §2.1 `request`). */
+  byId(id: string): Promise<CapabilityRequestRecord | null>
   /** The request on an agent, whatever its org: for the daemon's frames, which name the agent. */
   getForAgent(agentId: AgentId, id: string): Promise<CapabilityRequestRecord | null>
   list(
@@ -3078,6 +3088,10 @@ export interface CapabilityRequestRepo {
   withdrawOrigin(id: string, sessionId: string, at: Date): Promise<'withdrawn' | 'left' | null>
   /** Compare-and-set from open at `generation`; on success every origin's wake for that generation is pending. */
   settle(id: string, generation: number, settlement: CapabilitySettlement): Promise<boolean>
+  /** Remember who a request was forwarded to in this generation: they get its `request` push (mobile-push.md §2.1). */
+  recordForward(id: string, generation: number, userId: string, at: Date): Promise<void>
+  /** The members a request was forwarded to in this generation, first first. */
+  forwardedTo(id: string, generation: number): Promise<string[]>
   /** Declined → open with the next generation; null when it was not declined or another open request holds the key. */
   reopen(id: string, generation: number, at: Date, expiresAt: Date): Promise<CapabilityRequestRecord | null>
   /** Open requests past their expiry, oldest first. */

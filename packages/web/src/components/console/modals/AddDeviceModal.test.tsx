@@ -14,7 +14,7 @@ const mocks = vi.hoisted(() => ({
   orgs: [] as unknown[],
   createDeviceLink: vi.fn(),
   fetchDeviceLink: vi.fn(),
-  approveDeviceLink: vi.fn(async () => undefined),
+  approveDeviceLink: vi.fn(async (_id: string, _number: number) => undefined),
   denyDeviceLink: vi.fn(async () => undefined),
   cancelDeviceLink: vi.fn(async () => undefined),
   signOutMyDeviceFromOrg: vi.fn(async () => undefined),
@@ -154,17 +154,21 @@ describe('AddDeviceModal', () => {
     expect(mocks.createDeviceLink).toHaveBeenCalledWith('o1', ['mcp:read', 'mcp:write'], false)
   })
 
-  it('asks for approval, signs the phone in, and offers to revoke it', async () => {
+  it('asks for the phone’s number, signs the phone in, and offers to revoke it', async () => {
     const host = await render()
-    mocks.view.l1 = { status: 'claimed', device: PIXEL }
+    mocks.view.l1 = { status: 'claimed', device: PIXEL, matchChoices: [23, 47, 81] }
     await advance(DEVICE_LINK_POLL_MS)
     expect(host.textContent).toContain('Allow Pixel 8 (Android · App 0.6.0) to sign in?')
     expect(host.textContent).toContain('It will sign in to Acme and can make changes there.')
     expect(host.textContent).toContain('Only approve if this phone is in your hand right now.')
+    expect(host.textContent).toContain('Pick the number shown on your phone.')
     expect(host.querySelector('svg[role="img"]')).toBeNull()
+    // Picking a number is the approval: no separate Sign in button.
+    expect(button('Sign in')).toBeUndefined()
+    expect(button('23')?.getAttribute('aria-label')).toBe('Sign in with number 23')
 
-    await click('Sign in')
-    expect(mocks.approveDeviceLink).toHaveBeenCalledWith('l1')
+    await click('47')
+    expect(mocks.approveDeviceLink).toHaveBeenCalledWith('l1', 47)
     expect(host.textContent).toContain('Signing in…')
 
     mocks.view.l1 = { status: 'redeemed', device: PIXEL, deviceId: 'dev-1' }
@@ -180,6 +184,21 @@ describe('AddDeviceModal', () => {
     await click('Revoke')
     expect(mocks.signOutMyDeviceFromOrg).toHaveBeenCalledWith('dev-1', 'o1')
     expect(onClose).toHaveBeenCalled()
+  })
+
+  it('a wrong number refuses the phone and offers a new code', async () => {
+    const host = await render()
+    mocks.view.l1 = { status: 'claimed', device: PIXEL, matchChoices: [23, 47, 81] }
+    await advance(DEVICE_LINK_POLL_MS)
+    mocks.approveDeviceLink.mockRejectedValueOnce(new ApiError('the number does not match', 422))
+    await click('81')
+    expect(host.textContent).toContain('That number is not the one on the phone, so the sign-in was refused.')
+    // The CP's denial on the next poll keeps this message.
+    mocks.view.l1 = { status: 'denied', device: PIXEL }
+    await advance(DEVICE_LINK_POLL_MS)
+    expect(host.textContent).toContain('That number is not the one on the phone')
+    await click('Show new code')
+    expect(mocks.createDeviceLink).toHaveBeenCalledTimes(2)
   })
 
   it('denies the phone when the approval is cancelled', async () => {
@@ -275,8 +294,9 @@ describe('AddDeviceModal', () => {
     mocks.view.l1 = { status: 'claimed', device: PIXEL }
     await advance(DEVICE_LINK_POLL_MS)
     expect(host.textContent).toContain('Allow Pixel 8 (Android · App 0.6.0) to sign in?')
+    // A link claimed before number matching offers no choices: Sign in, with any number.
     await click('Sign in')
-    expect(mocks.approveDeviceLink).toHaveBeenCalledWith('l1')
+    expect(mocks.approveDeviceLink).toHaveBeenCalledWith('l1', 10)
   })
 })
 

@@ -19,6 +19,7 @@ import { NOTES_SOURCE_READS_FEATURE } from '@agentconnect.md/protocol'
 import { artifactEditAction, editReopensSession } from '../../artifacts/edit.js'
 import { artifactKind } from '../../artifacts/kind.js'
 import { ArtifactRefusal } from '../../artifacts/service.js'
+import { signFiles } from '../../artifacts/sign-files.js'
 import type { ArtifactLink } from '../../artifacts/shares.js'
 import type {
   AgentRecord,
@@ -44,6 +45,8 @@ import {
   UpdateArtifactBody,
   ArtifactFileQuery,
   ArtifactFileUrlDto,
+  ArtifactFileUrlListDto,
+  ArtifactFilesSignBody,
   ArtifactParams,
   ArtifactRevisionDto,
   ArtifactRevisionParams,
@@ -789,6 +792,32 @@ export function artifactRoutes(deps: HttpDeps) {
         const get = await artifacts.fileDownload(found.revision, file.path)
         if (!get) return reply.code(404).send(notFound)
         return { ...file, url: get.url, expiresAt: new Date(get.expiresAt).toISOString() }
+      }
+    )
+
+    r.post(
+      '/artifacts/:artifactId/revisions/:revision/files/sign',
+      {
+        // A batch of `getArtifactFileUrl` reads; POST only to carry the paths, so a read-only credential may use it.
+        config: { permission: 'read' },
+        schema: {
+          tags: [Tag.Artifacts],
+          summary: 'Get signed downloads for several artifact files',
+          description:
+            'The batch form of `getArtifactFileUrl`: one short-lived signed URL for each of 1 to 200 distinct manifest paths of a ready revision, in request order, so a multi-file site signs its files in one request instead of one each. Each URL is signed exactly as `getArtifactFileUrl` signs it. The caller must be an organization member in the artifact’s audience; a read-only (`mcp:read`) token may call it. Not found, for the whole request, when any path is not in the manifest. 400 for an empty, oversized or repeated path list.',
+          operationId: 'signArtifactFileUrls',
+          params: ArtifactRevisionParams,
+          body: ArtifactFilesSignBody,
+          response: { 200: ArtifactFileUrlListDto, 400: ErrorDto, 404: ErrorDto, 409: ErrorDto }
+        }
+      },
+      async (req, reply) => {
+        const artifacts = deps.artifacts
+        if (!artifacts) return reply.code(409).send(notEnabled)
+        const found = await visibleRevision(req, req.params.artifactId, req.params.revision)
+        if (!found) return reply.code(404).send(notFound)
+        const files = await signFiles(artifacts, found.revision, req.body.paths)
+        return files ? { files } : reply.code(404).send(notFound)
       }
     )
 

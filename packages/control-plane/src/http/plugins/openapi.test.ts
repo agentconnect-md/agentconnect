@@ -350,14 +350,17 @@ describe('openapi plane', () => {
     const app = buildHttpServer(stubDeps())
     const marked: string[] = []
     app.addHook('onRoute', (route) => {
-      if (route.config?.ownStateWrite && route.method !== 'HEAD') marked.push(`${String(route.method)} ${route.url}`)
+      const lifted =
+        route.config?.ownStateWrite || (route.config?.permission === 'read' && route.url.includes('/orgs/'))
+      if (lifted && route.method !== 'HEAD') marked.push(`${String(route.method)} ${route.url}`)
     })
     await app.ready()
     try {
       expect(marked.sort()).toEqual(
         [
           'DELETE /api/v1/orgs/:orgId/me/push-devices/:installationId',
-          'PUT /api/v1/orgs/:orgId/me/push-devices/:installationId'
+          'PUT /api/v1/orgs/:orgId/me/push-devices/:installationId',
+          'POST /api/v1/orgs/:orgId/artifacts/:artifactId/revisions/:revision/files/sign'
         ].sort()
       )
     } finally {

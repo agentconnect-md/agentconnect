@@ -222,7 +222,7 @@ declare module 'fastify' {
     apiKeyAgentSelection?: AgentSelection
   }
   interface FastifyContextConfig {
-    /** What this route admits beyond its method: `read` for a non-read route that gates writes itself (the MCP endpoint), or the agent-level permission it serves. */
+    /** What this route admits beyond its method: `read` for a non-read route that only reads or gates writes itself (MCP, batch signing), also lifting the read-only OAuth scope; or the agent-level permission it serves. */
     permission?: RoutePermission
     /** Only an interactive sign-in may call this route: API keys, OAuth tokens and delegated invocations get 403, and the route is left out of the OpenAPI document. */
     interactiveOnly?: boolean

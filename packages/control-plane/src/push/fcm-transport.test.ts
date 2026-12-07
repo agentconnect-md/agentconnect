@@ -218,6 +218,9 @@ describe('fcmMessage', () => {
       data: { v: '1', orgId: 'o', clear: '["conv:s-1"]', badge: '2' },
       android: { priority: 'normal', ttl: '86400s' }
     })
+    const at = '2026-12-07T10:00:00.000Z'
+    const farewell = fcmMessage('t', { type: 'background', orgId: 'o', clear: [], badge: 0, signedOut: true, at }, 60)
+    expect(farewell).toMatchObject({ data: { orgId: 'o', clear: '[]', badge: '0', signedOut: '1', at } })
   })
 
   it('sends an MCP write confirmation on the approvals channel', () => {
@@ -227,6 +230,22 @@ describe('fcmMessage', () => {
     }
     expect(confirm.android.notification).toMatchObject({ title_loc_key: 'PUSH_CONFIRM', channel_id: 'approvals' })
     expect(confirm.data.kind).toBe('confirm')
+  })
+
+  it('sends a capability request on its own channel, without a body', () => {
+    const { title: _title, ...untitled } = alert as Extract<PushMessage, { type: 'alert' }>
+    const request = fcmMessage(
+      't',
+      { ...untitled, kind: 'request', key: 'req:r-1', target: { kind: 'capabilityRequest', id: 'r-1' } },
+      60
+    ) as { data: Record<string, string>; android: { notification: Record<string, unknown> } }
+    expect(request.android.notification).toMatchObject({
+      title_loc_key: 'PUSH_REQUEST',
+      channel_id: 'requests',
+      tag: 'req:r-1'
+    })
+    expect(request.android.notification).not.toHaveProperty('body_loc_key')
+    expect(JSON.parse(request.data.target!)).toEqual({ kind: 'capabilityRequest', id: 'r-1' })
   })
 
   it('cuts long agent names and titles', () => {

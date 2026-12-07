@@ -38,6 +38,7 @@ import {
 } from '../ports.js'
 import { MemberDirectoryManaged, OrgMembershipMissing, OrgOwnerRequired, ServiceAccountNotAddable } from '../errors.js'
 import { bumpAgentsLosingComputersTx } from './computer.repo.js'
+import { queueFarewellsTx } from './push.repo.js'
 import { IntegrationId } from '../../domain/ids.js'
 import { ACTIVE_MEMBERSHIP } from '../active-membership.js'
 
@@ -348,6 +349,8 @@ async function removeMembershipTx(
   const closedDirectMessages = await closeDirectMessagesTx(tx, orgId, chat.directMessages)
   // The member's own keys and grants end here and do not come back with a later membership; keys they minted for the organization stay.
   const endedAt = new Date()
+  // Their phones clear this organization's notifications; queued before device and push rows go (mobile-devices-qr-login.md §7.3).
+  await queueFarewellsTx(tx, Prisma.sql`d."orgId" = ${orgId} AND d."userId" = ${userId}`, endedAt)
   await tx.apiKey.updateMany({
     where: { orgId, userId, principalType: { in: ['user', 'oauth'] }, revokedAt: null },
     data: { revokedAt: endedAt, revokedReason: 'member removed' }

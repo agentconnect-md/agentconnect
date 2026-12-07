@@ -33,6 +33,7 @@ import {
   type DeploymentConfigRuntime,
   type DeploymentConfigStore,
   type DeploymentOrganizations,
+  type DeploymentPushStatus,
   type DeploymentConfigValuesV1
 } from '@agentconnect.md/control-plane/deployment-config-store'
 import { loadDeploymentEnvironment } from '../deployment-environment.js'
@@ -109,6 +110,7 @@ import {
 } from './auth.js'
 import { loadSetupServerProcessConfig } from './config.js'
 import { SETUP_HTML } from './html.js'
+import { startupPushOf, type StartupPush } from '../startup-push.js'
 import {
   LogtoAdminClaimClient,
   LogtoManagementError,
@@ -377,6 +379,8 @@ export interface SetupServerDeps {
   store: DeploymentConfigStore
   /** The organizations the SSO connector's new members may join; absent lists none. */
   organizations?: DeploymentOrganizations
+  /** How the Control Plane reports each push provider; absent reports none. */
+  pushStatus?: DeploymentPushStatus
   publicUrl: string
   fetch?: typeof fetch
   /** Optional DNS lookup override for testing default SSRF-pinned Mattermost probing without deps.fetch. */
@@ -403,6 +407,8 @@ export interface SetupServerDeps {
   now?: () => Date
   /** Container-only: the browser origin is loopback and no public route reaches this process. */
   allowContainerLoopbackProxy?: boolean
+  /** The push the chart hands the Control Plane as PUSH_* variables, in force while the document has no `push` section. */
+  startupPush?: StartupPush | null
 }
 
 export type SetupServerOptions = FastifyServerOptions
@@ -924,7 +930,21 @@ export function buildSetupServer(deps: SetupServerDeps, options: SetupServerOpti
     }
     // The organizations the SSO connector's new members may join, for its Organization control.
     const organizations = (await deps.organizations?.list()) ?? []
-    return { ...status, providerExpectations: providerExpectations(status.values, connectorIds), organizations }
+    // Each provider's health as the Control Plane last reported it: refused or unusable credentials, last delivery.
+    const pushStatus = (await deps.pushStatus?.list().catch(() => [])) ?? []
+    return {
+      ...status,
+      providerExpectations: providerExpectations(status.values, connectorIds),
+      organizations,
+      startupPush: deps.startupPush ?? null,
+      pushStatus: pushStatus.map((row) => ({
+        provider: row.provider,
+        state: row.state,
+        detail: row.detail,
+        lastSentAt: row.lastSentAt?.toISOString() ?? null,
+        lastFailureAt: row.lastFailureAt?.toISOString() ?? null
+      }))
+    }
   }
 
   app.addHook('onClose', async () => {
@@ -2741,8 +2761,10 @@ export async function serveSetupServer(env: NodeJS.ProcessEnv = process.env): Pr
     {
       store: handle.store,
       organizations: handle.organizations,
+      pushStatus: handle.pushStatus,
       publicUrl,
       allowContainerLoopbackProxy: config.SETUP_SERVER_ALLOW_CONTAINER_PROXY,
+      startupPush: startupPushOf(env),
       localAuthBootstrap: {
         issuer: deploymentEnvironment.issuer,
         managementEndpoint: deploymentEnvironment.managementEndpoint,

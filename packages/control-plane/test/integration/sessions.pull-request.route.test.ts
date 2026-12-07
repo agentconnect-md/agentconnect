@@ -271,6 +271,7 @@ describe('GET /sessions/:id/pull-request', () => {
     const res = await running.app.inject({ method: 'GET', url: `${ORG}/sessions/${session}/pull-request` })
     expect(res.statusCode).toBe(200)
     expect(res.json()).toEqual({
+      provider: 'github',
       repoFullName: REPO,
       pullNumber: PULL,
       title: 'Ship the panel',
@@ -279,6 +280,7 @@ describe('GET /sessions/:id/pull-request', () => {
       isDraft: false,
       url: `https://github.com/${REPO}/pull/${PULL}`,
       headRef: 'feat/panel',
+      headOid: 'sha_HEAD',
       baseRef: 'main',
       additions: 120,
       deletions: 8,
@@ -933,6 +935,84 @@ describe('POST /sessions/:id/pull-request/merge', () => {
     expect(mutation.body.variables).toMatchObject({ expectedHeadOid: 'sha_HEAD' })
   })
 
+  it('merges the head the caller names when it is still the head', async () => {
+    const session = await seedAgentAndSession()
+    await seedPullRequestRun(session)
+    const github = githubStub([
+      graphqlOk(fullAnswer()),
+      mergeNode(false),
+      graphqlOk({ data: { mergePullRequest: { clientMutationId: null } } })
+    ])
+    const running = app(github.view, undefined, fakeGithub())
+
+    const res = await running.app.inject({
+      method: 'POST',
+      url: `${ORG}/sessions/${session}/pull-request/merge`,
+      payload: { expectedHeadOid: 'sha_HEAD' }
+    })
+    expect(res.statusCode).toBe(200)
+    const mutation = github.calls[2] as { body: { variables: Record<string, unknown> } }
+    expect(mutation.body.variables).toMatchObject({ expectedHeadOid: 'sha_HEAD' })
+  })
+
+  it('refuses 409 PULL_REQUEST_HEAD_MOVED when the head moved past the one the caller saw, after one fresh read', async () => {
+    const session = await seedAgentAndSession()
+    await seedPullRequestRun(session)
+    // The cached read, then the forced re-read: both name a newer head than the one shown.
+    const github = githubStub([graphqlOk(fullAnswer()), graphqlOk(fullAnswer())])
+    const running = app(github.view, undefined, fakeGithub())
+
+    const res = await running.app.inject({
+      method: 'POST',
+      url: `${ORG}/sessions/${session}/pull-request/merge`,
+      payload: { expectedHeadOid: 'sha_SHOWN_EARLIER' }
+    })
+    expect(res.statusCode).toBe(409)
+    expect(res.json()).toMatchObject({ code: 'PULL_REQUEST_HEAD_MOVED' })
+    expect(github.calls).toHaveLength(2) // two projection reads, no mutation
+  })
+
+  it('does not call a read that cannot see the head a moved head', async () => {
+    const session = await seedAgentAndSession()
+    await seedPullRequestRun(session)
+    const blind = fullAnswer() as { data: { repository: { pullRequest: Record<string, unknown> } } }
+    blind.data.repository.pullRequest.headRefOid = null
+    const github = githubStub([graphqlOk(blind)])
+    const running = app(github.view, undefined, fakeGithub())
+
+    const res = await running.app.inject({
+      method: 'POST',
+      url: `${ORG}/sessions/${session}/pull-request/merge`,
+      payload: { expectedHeadOid: 'sha_HEAD' }
+    })
+    expect(res.statusCode).toBe(409)
+    expect(res.json().code).toBeUndefined()
+    expect(res.json().message).toContain('head unavailable')
+    expect(github.calls).toHaveLength(1) // no forced re-read, no mutation
+  })
+
+  it('relays GitHub refusing a head that moved after the read as PULL_REQUEST_HEAD_MOVED', async () => {
+    const session = await seedAgentAndSession()
+    await seedPullRequestRun(session)
+    const github = githubStub([
+      graphqlOk(fullAnswer()),
+      mergeNode(false),
+      graphqlOk({
+        data: null,
+        errors: [{ type: 'UNPROCESSABLE', message: 'Head branch was modified. Review and try the merge again.' }]
+      })
+    ])
+    const running = app(github.view, undefined, fakeGithub())
+
+    const res = await running.app.inject({
+      method: 'POST',
+      url: `${ORG}/sessions/${session}/pull-request/merge`,
+      payload: { expectedHeadOid: 'sha_HEAD' }
+    })
+    expect(res.statusCode).toBe(409)
+    expect(res.json()).toMatchObject({ code: 'PULL_REQUEST_HEAD_MOVED' })
+  })
+
   it('refuses a read-tier agent with 403 before any GitHub call', async () => {
     const session = await seedAgentAndSession()
     await seedPullRequestRun(session)
@@ -1085,7 +1165,7 @@ describe('who may write a session’s pull request', () => {
       expect(row).toMatchObject({ orgId: DEFAULT_ORG_ID, agentId: AGENT, sessionId: session, actorUserId: member })
       expect(row.details).toMatchObject({ repoFullName: REPO, pullNumber: PULL, credential: 'interactive' })
     }
-    expect(rows[2]!.details).toMatchObject({ headOid: 'sha_HEAD', method: 'squash' })
+    expect(rows[2]!.details).toMatchObject({ headOid: 'sha_HEAD', headNamedByCaller: false, method: 'squash' })
   })
 
   it('lets a private session’s owner merge it', async () => {
@@ -1287,5 +1367,44 @@ describe('GET /sessions/:id/pull-request — the head-branch link', () => {
     // The branch arm reaches the edge too, and asks GitHub for nothing.
     expect(edge.calls).toMatchObject([{ op: 'set', enabled: true }])
     expect(github.calls).toHaveLength(0)
+  })
+})
+
+// The list's cheap hint (mobile-pr-panel.md §5.5): Postgres links only, and nothing without a GitHub App.
+describe('GET /sessions — pullRequestLinked', () => {
+  const list = async (running: HttpApp, view: 'flat' | 'grouped') => {
+    const res = await running.app.inject({ method: 'GET', url: `${ORG}/sessions?view=${view}` })
+    expect(res.statusCode).toBe(200)
+    const body = res.json() as {
+      sessions?: Array<{ sessionId: string; pullRequestLinked?: boolean }>
+      conversations?: Array<{ sessions: Array<{ sessionId: string; pullRequestLinked?: boolean }> }>
+    }
+    const rows = body.sessions ?? body.conversations!.flatMap((c) => c.sessions)
+    return new Map(rows.map((r) => [r.sessionId, r.pullRequestLinked]))
+  }
+
+  it('marks a session a pull-request run or a captured pull request links, in both views', async () => {
+    const linked = await seedAgentAndSession()
+    await seedPullRequestRun(linked)
+    const captured = await seedSessionMeta(prisma, randomUUID(), AGENT, { daemonId: DAEMON })
+    await prisma.sessionPullRequest.create({
+      data: { orgId: DEFAULT_ORG_ID, repoId: REPO_ID, pullNumber: 7, repoFullName: REPO, sessionId: captured }
+    })
+    const plain = await seedSessionMeta(prisma, randomUUID(), AGENT, { daemonId: DAEMON })
+    const running = app(githubStub([]).view)
+
+    for (const view of ['flat', 'grouped'] as const) {
+      const rows = await list(running, view)
+      expect(rows.get(linked)).toBe(true)
+      expect(rows.get(captured)).toBe(true)
+      expect(rows.get(plain)).toBe(false)
+    }
+  })
+
+  it('says nothing on a deployment without a GitHub App', async () => {
+    const linked = await seedAgentAndSession()
+    await seedPullRequestRun(linked)
+    const rows = await list(app(), 'flat')
+    expect(rows.get(linked)).toBe(false)
   })
 })

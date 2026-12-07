@@ -90,7 +90,7 @@
     "strip-json-comments": "^5.1.0",
     "systeminformation": "^5.33.31",
     "tar": "8.1.0",
-    "undici": "^8.14.0",
+    "undici": "^8.14.1",
     "unique-names-generator": "^4.7.1",
     "ws": "^8.23.1",
     "yaml": "^2.9.1",

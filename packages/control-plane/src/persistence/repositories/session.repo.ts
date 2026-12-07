@@ -1539,6 +1539,24 @@ export class PgSessionRepo implements SessionRepo {
     return new Set(rows.map((row) => row.id))
   }
 
+  async pullRequestLinkedAmong(orgId: OrgId, sessionIds: string[]): Promise<Set<string>> {
+    if (sessionIds.length === 0) return new Set()
+    const rows = await this.db.$queryRaw<{ sessionId: string }[]>`
+      SELECT r."sessionId"
+      FROM "hook_run" r
+      WHERE r."orgId" = ${orgId}
+        AND r."sessionId" = ANY(${sessionIds}::text[])
+        AND r."subjectKind" = 'pull_request'
+        AND r."pullNumber" IS NOT NULL
+      UNION
+      SELECT p."sessionId"
+      FROM "session_pull_request" p
+      WHERE p."orgId" = ${orgId}
+        AND p."sessionId" = ANY(${sessionIds}::text[])
+        AND p."provider" = 'github'`
+    return new Set(rows.map((row) => row.sessionId))
+  }
+
   async orgHasAny(orgId: OrgId): Promise<boolean> {
     const row = await this.db.sessionMeta.findFirst({ where: { orgId }, select: { id: true } })
     return row !== null

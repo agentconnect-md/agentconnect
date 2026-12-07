@@ -147,16 +147,20 @@ function SharedArtifact({
   const { revision, title } = shared
   const organization = shared.organization.name
   const fileUrl = useMemo(() => {
-    const read = sharedFileUrl(token, revision.number)
-    return async (path: string) => {
+    const read = sharedFileUrl(
+      token,
+      revision.number,
+      revision.manifest.files.map((f) => f.path)
+    )
+    return async (path: string, opts?: { fresh?: boolean }) => {
       try {
-        return await read(path)
+        return await read(path, opts)
       } catch (error) {
         if (error instanceof ApiError && error.code === ARTIFACT_SHARE_REVISION_CHANGED) onMoved()
         throw error
       }
     }
-  }, [token, revision.number, onMoved])
+  }, [token, revision.number, revision.manifest.files, onMoved])
   const download = useArtifactDownload({ fileUrl, files: revision.manifest.files }, title)
   // Read once, client-side only: the site page to open first, so a reload keeps it.
   const [opened] = useState(() => readViewerPath(new URLSearchParams(window.location.search).get(VIEWER_PATH_PARAM)))

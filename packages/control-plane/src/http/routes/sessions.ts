@@ -91,6 +91,7 @@ import {
   SessionPullRequestQueryDto,
   SessionPullRequestAutoMergeBodyDto,
   SessionPullRequestAutoMergeDto,
+  SessionPullRequestMergeBodyDto,
   SessionPullRequestMergeDto,
   SessionSandboxKeepAliveDto,
   type SessionPullRequestDtoT,
@@ -540,7 +541,8 @@ function sessionDto(
   channelNames: ReadonlyMap<string, string>,
   triggerUsers: ReadonlyMap<string, string>,
   schedules: ReadonlyMap<string, CronRecord['visibility']>,
-  unread?: ReadonlySet<string>
+  unread?: ReadonlySet<string>,
+  pullRequests?: ReadonlySet<string>
 ) {
   const hook = hookMetadataForSession(hookMetadata, s)
   const display = sessionDisplayMetadata(s, hook, channelNames)
@@ -579,7 +581,8 @@ function sessionDto(
     externalResolution: s.externalResolution,
     contentPurgedAt: s.contentPurgedAt ? s.contentPurgedAt.toISOString() : null,
     activityState: s.activityState,
-    ...(unread?.has(s.id) ? { unread: true } : {})
+    ...(unread?.has(s.id) ? { unread: true } : {}),
+    ...(pullRequests ? { pullRequestLinked: pullRequests.has(s.id) } : {})
   }
 }
 
@@ -656,6 +659,8 @@ function toSessionPullRequestDto(
 ): SessionPullRequestDtoT {
   return {
     ...link,
+    provider: 'github',
+    headOid: view.headOid,
     canArmAutoMerge,
     canMerge,
     autoMergeArmed: autoMerge ? autoMerge.armed : null,
@@ -752,6 +757,14 @@ export function sessionRoutes(deps: HttpDeps) {
         ctxOf(req).userId,
         sessions.filter((session) => session.platform === 'webchat').map((session) => session.id)
       )
+    // The cheap "has a pull request" hint (mobile-pr-panel.md §5.5): nothing to link without a GitHub App.
+    const pullRequestsOf = (req: FastifyRequest, sessions: readonly { id: string }[]) =>
+      deps.pullRequestView
+        ? deps.repos.session.pullRequestLinkedAmong(
+            orgOf(req),
+            sessions.map((session) => session.id)
+          )
+        : Promise.resolve(new Set<string>())
     const getOrgViewableSession = async (req: FastifyRequest, sessionId: string) => {
       const session = await deps.repos.session.get(orgOf(req), SessionId(sessionId))
       if (!session) return null
@@ -1134,13 +1147,15 @@ export function sessionRoutes(deps: HttpDeps) {
           )
           const selected = new Set<string>(selectedAgentIds)
           const rows = members.filter((session) => selected.has(session.agentId))
-          const [hookMetadata, channelNames, representativeSessionId, triggerUsers, schedules] = await Promise.all([
-            hookMetadataForSessions(deps, rows, orgOf(req)),
-            channelNamesForSessions(deps, rows, orgOf(req)),
-            conversationRepresentativeId(deps, orgOf(req), conversationKey, rows),
-            triggerUsersOf(req, rows),
-            scheduleSettingsOf(deps, rows, orgOf(req))
-          ])
+          const [hookMetadata, channelNames, representativeSessionId, triggerUsers, schedules, pullRequests] =
+            await Promise.all([
+              hookMetadataForSessions(deps, rows, orgOf(req)),
+              channelNamesForSessions(deps, rows, orgOf(req)),
+              conversationRepresentativeId(deps, orgOf(req), conversationKey, rows),
+              triggerUsersOf(req, rows),
+              scheduleSettingsOf(deps, rows, orgOf(req)),
+              pullRequestsOf(req, rows)
+            ])
           return {
             conversations:
               rows.length > 0
@@ -1151,7 +1166,16 @@ export function sessionRoutes(deps: HttpDeps) {
                       channel: conversationKey.channel,
                       thread: conversationKey.thread,
                       sessions: rows.map((session) =>
-                        sessionDto(session, hookMetadata, agentNames, channelNames, triggerUsers, schedules)
+                        sessionDto(
+                          session,
+                          hookMetadata,
+                          agentNames,
+                          channelNames,
+                          triggerUsers,
+                          schedules,
+                          undefined,
+                          pullRequests
+                        )
                       ),
                       memberSessionIds: members.map((session) => session.id),
                       ...(representativeSessionId ? { representativeSessionId } : {})
@@ -1167,17 +1191,18 @@ export function sessionRoutes(deps: HttpDeps) {
 
         if (!grouped) {
           const page = await deps.repos.session.listPage({ ...query, viewer })
-          const [hookMetadata, channelNames, triggerUsers, unread, schedules] = await Promise.all([
+          const [hookMetadata, channelNames, triggerUsers, unread, schedules, pullRequests] = await Promise.all([
             hookMetadataForSessions(deps, page.sessions, orgOf(req)),
             channelNamesForSessions(deps, page.sessions, orgOf(req)),
             triggerUsersOf(req, page.sessions),
             unreadOf(req, page.sessions),
-            scheduleSettingsOf(deps, page.sessions, orgOf(req))
+            scheduleSettingsOf(deps, page.sessions, orgOf(req)),
+            pullRequestsOf(req, page.sessions)
           ])
           const nextCursor = page.hasMore ? encodeSessionCursor(page.sessions[page.sessions.length - 1]!) : null
           return {
             sessions: page.sessions.map((session) =>
-              sessionDto(session, hookMetadata, agentNames, channelNames, triggerUsers, schedules, unread)
+              sessionDto(session, hookMetadata, agentNames, channelNames, triggerUsers, schedules, unread, pullRequests)
             ),
             total: page.total,
             nextCursor,
@@ -1189,12 +1214,13 @@ export function sessionRoutes(deps: HttpDeps) {
 
         const page = await deps.repos.session.listConversationPage({ ...query, viewer })
         const allRows = page.conversations.flatMap((c) => c.sessions)
-        const [hookMetadata, channelNames, triggerUsers, unread, schedules] = await Promise.all([
+        const [hookMetadata, channelNames, triggerUsers, unread, schedules, pullRequests] = await Promise.all([
           hookMetadataForSessions(deps, allRows, orgOf(req)),
           channelNamesForSessions(deps, allRows, orgOf(req)),
           triggerUsersOf(req, allRows),
           unreadOf(req, allRows),
-          scheduleSettingsOf(deps, allRows, orgOf(req))
+          scheduleSettingsOf(deps, allRows, orgOf(req)),
+          pullRequestsOf(req, allRows)
         ])
         // The grouped cursor is the last conversation's REPRESENTATIVE row —
         // emit-at-max makes resumption stateless (§5.2).
@@ -1207,7 +1233,7 @@ export function sessionRoutes(deps: HttpDeps) {
             channel: c.key.channel,
             thread: c.key.thread,
             sessions: c.sessions.map((session) =>
-              sessionDto(session, hookMetadata, agentNames, channelNames, triggerUsers, schedules, unread)
+              sessionDto(session, hookMetadata, agentNames, channelNames, triggerUsers, schedules, unread, pullRequests)
             ),
             memberSessionIds: c.memberSessionIds
           })),
@@ -1764,6 +1790,12 @@ export function sessionRoutes(deps: HttpDeps) {
     // The pull-request writes' caller gate: whoever may send this session's agent a message, never an org viewer.
     const mayWritePullRequest = async (req: FastifyRequest, session: SessionMetaRecord) =>
       ctxOf(req).role !== 'viewer' && (await maySendInSession(deps, req, session))
+    const PULL_REQUEST_HEAD_MOVED = {
+      error: 'Conflict',
+      statusCode: 409,
+      message: 'new commits were pushed since this pull request was shown — review it again',
+      code: 'PULL_REQUEST_HEAD_MOVED'
+    }
     const PULL_REQUEST_WRITE_FORBIDDEN = {
       error: 'Forbidden',
       statusCode: 403,
@@ -1849,7 +1881,7 @@ export function sessionRoutes(deps: HttpDeps) {
           tags: [Tag.Sessions],
           summary: 'Get the session’s pull request',
           description:
-            'This session’s pull request: identity (repo, number, url, head/base) plus live state (checks, current reviews, unresolved review threads) proxied from GitHub in one GraphQL read. Identity comes from the owning hook run where one exists (`linkedBy: run`, which also carries the review facts a rate-limited answer falls back on); otherwise from the head branch of the checkout this session works in (`linkedBy: head-branch`, `linkBranch`, `linkScope`), so a pull request the agent opened mid-conversation is linked too — `linkScope: shared` means the branch came from the agent’s primary checkout, which every session on a shared-workspace agent works in, so the pull request is real but not exclusively this session’s; `linkAmbiguous` says the branch has more than one open pull request and this is the first of them. `canMerge` says whether the caller may merge or arm merge-when-ready here — anyone who may send messages in this session, never an organization viewer — apart from `canArmAutoMerge`, which says whether the owning agent’s repository access allows it. `autoMergeSessionPlaced` says whether an arm from this session names it — the pull request’s agent is this session’s and the serving daemon places arms by session — which is the one case in which this session’s own wake starts the pod a sleeping arm is refused for. GitHub being rate limited, denying the installation, or unreachable is data — `degraded` names which, identity survives, and the live lists are empty — because a panel that still names its PR beats an empty one. 404 when neither source names a pull request (no run and no pull request for that branch, a purged session, a workspace that is not a checkout, no daemon serving the agent) or when the deployment has no GitHub App configured; the console then draws its branch state and a create action instead. Review thread bodies are user content: proxied, never stored.',
+            'This session’s pull request: identity (code host `provider`, repo, number, url, head/base) plus live state (checks, current reviews, unresolved review threads) proxied from GitHub in one GraphQL read. Identity comes from the owning hook run where one exists (`linkedBy: run`, which also carries the review facts a rate-limited answer falls back on); otherwise from the head branch of the checkout this session works in (`linkedBy: head-branch`, `linkBranch`, `linkScope`), so a pull request the agent opened mid-conversation is linked too — `linkScope: shared` means the branch came from the agent’s primary checkout, which every session on a shared-workspace agent works in, so the pull request is real but not exclusively this session’s; `linkAmbiguous` says the branch has more than one open pull request and this is the first of them. `canMerge` says whether the caller may merge or arm merge-when-ready here — anyone who may send messages in this session, never an organization viewer — apart from `canArmAutoMerge`, which says whether the owning agent’s repository access allows it. `autoMergeSessionPlaced` says whether an arm from this session names it — the pull request’s agent is this session’s and the serving daemon places arms by session — which is the one case in which this session’s own wake starts the pod a sleeping arm is refused for. GitHub being rate limited, denying the installation, or unreachable is data — `degraded` names which, identity survives, and the live lists are empty — because a panel that still names its PR beats an empty one. 404 when neither source names a pull request (no run and no pull request for that branch, a purged session, a workspace that is not a checkout, no daemon serving the agent) or when the deployment has no GitHub App configured; the console then draws its branch state and a create action instead. Review thread bodies are user content: proxied, never stored.',
           operationId: 'getSessionPullRequest',
           params: IdParam,
           querystring: SessionPullRequestQueryDto,
@@ -2037,9 +2069,10 @@ export function sessionRoutes(deps: HttpDeps) {
           tags: [Tag.Sessions],
           summary: 'Merge the session’s pull request',
           description:
-            'Merges this session’s pull request (squash) — the same identity the GET resolves, from the owning run or the session branch — using an installation token clamped to the owning agent’s repository tier (the write requires `pull_requests: write`, so a read- or comment-tier agent is refused 403). The caller must be someone who may send messages in this session and not an organization viewer, else 403 (`PULL_REQUEST_MERGE_FORBIDDEN` when the session is the reason); each merge is audited with the caller and credential kind. Idempotent: an already-merged pull request succeeds without a mutation. 404 mirrors the GET; 409 relays GitHub declining the merge (not mergeable, checks failing); 429 is GitHub rate limiting; 502 is GitHub unreachable.',
+            'Merges this session’s pull request (squash) — the same identity the GET resolves, from the owning run or the session branch — using an installation token clamped to the owning agent’s repository tier (the write requires `pull_requests: write`, so a read- or comment-tier agent is refused 403). The caller must be someone who may send messages in this session and not an organization viewer, else 403 (`PULL_REQUEST_MERGE_FORBIDDEN` when the session is the reason); each merge is audited with the caller and credential kind. Idempotent: an already-merged pull request succeeds without a mutation. `expectedHeadOid` (the GET’s `headOid` the caller was shown) pins the merge to that head: 409 `PULL_REQUEST_HEAD_MOVED` when the pull request’s head is another commit now (from the CP’s read or GitHub’s own refusal; a read that cannot see the head answers the plain 409 “head unavailable” instead); without it the merge pins the head of the CP’s current projection, which may be up to 20 s old or newer than what the caller saw. 404 mirrors the GET; 409 relays GitHub declining the merge (not mergeable, checks failing); 429 is GitHub rate limiting; 502 is GitHub unreachable.',
           operationId: 'mergeSessionPullRequest',
           params: IdParam,
+          body: SessionPullRequestMergeBodyDto,
           response: {
             200: SessionPullRequestMergeDto,
             403: ErrorDto,
@@ -2072,16 +2105,24 @@ export function sessionRoutes(deps: HttpDeps) {
         if (!canView(agent, ctxOf(req))) return reply.code(403).send(PULL_REQUEST_WRITE_FORBIDDEN)
         try {
           const cred = await github.mintAutoMergeForAgent(agent, linked.repoId, linked.repoFullName)
-          // Pin the head the operator was shown: the projection is the same cached one the panel renders,
-          // and a commit pushed after it lands makes GitHub refuse rather than merge an unreviewed revision.
-          const projection = await view.view({
+          const key = {
             orgId: orgOf(req),
             installationId: linked.installationId,
             repoId: linked.repoId,
             repoFullName: linked.repoFullName,
             pullNumber: linked.pullNumber
-          })
-          if (!projection.headOid) {
+          }
+          const expected = req.body?.expectedHeadOid
+          // Pin the head the caller was shown when they name it, else the cached projection's; GitHub refuses a later push either way.
+          // Moved means a read that HAS a head names another one; a degraded read has none and says nothing.
+          const moved = (p: PullRequestView) =>
+            expected !== undefined && p.state !== 'merged' && p.headOid !== null && p.headOid !== expected
+          let projection = await view.view(key)
+          // A cached head that differs may only be stale, so one fresh read decides before refusing.
+          if (moved(projection)) projection = await view.view(key, true)
+          if (moved(projection)) return reply.code(409).send(PULL_REQUEST_HEAD_MOVED)
+          const pin = projection.headOid ? (expected ?? projection.headOid) : null
+          if (!pin) {
             return reply.code(409).send({
               error: 'Conflict',
               statusCode: 409,
@@ -2091,19 +2132,23 @@ export function sessionRoutes(deps: HttpDeps) {
           const merged = await view.merge(
             { repoId: linked.repoId, repoFullName: linked.repoFullName, pullNumber: linked.pullNumber },
             cred.token,
-            projection.headOid
+            pin
           )
           await auditPullRequestWrite(
             req,
             owned.session,
             'pull_request_merge',
             { repoFullName: linked.repoFullName, pullNumber: linked.pullNumber, agentId: agent.id },
-            { headOid: projection.headOid, method: 'squash' }
+            { headOid: pin, headNamedByCaller: expected !== undefined, method: 'squash' }
           )
           return merged
         } catch (err) {
           const failure = prWriteFailureOf(err)
           if (!failure) throw err
+          // GitHub's own refusal of a pinned head that moved after the CP's read is the same answer.
+          if (failure.statusCode === 409 && /head branch was modified/i.test(failure.message)) {
+            return reply.code(409).send(PULL_REQUEST_HEAD_MOVED)
+          }
           return reply.code(failure.statusCode).send(failure)
         }
       }

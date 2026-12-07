@@ -8,6 +8,7 @@
  */
 import { createPrisma, disconnectPrisma } from './persistence/prisma.js'
 import { PgDeploymentConfigStore } from './persistence/repositories/deployment-config.repo.js'
+import { PgPushStatusRepo, type PushProviderStatusRecord } from './persistence/repositories/push-status.repo.js'
 import { makeSecretCipher, type SecretCipherConfig } from './secrets/cipher.js'
 
 export {
@@ -36,6 +37,7 @@ export type {
   DeploymentSecretPatch
 } from './persistence/deployment-config.js'
 export type { SecretCipherConfig } from './secrets/cipher.js'
+export type { PushProviderStatusRecord } from './persistence/repositories/push-status.repo.js'
 
 export interface OpenDeploymentConfigStoreOptions extends SecretCipherConfig {
   databaseUrl: string
@@ -57,9 +59,15 @@ export interface DeploymentOrganizations {
   list(): Promise<DeploymentOrganization[]>
 }
 
+/** How each push provider is configured and doing, as the Control Plane last reported it (mobile-push.md §7.3). */
+export interface DeploymentPushStatus {
+  list(): Promise<PushProviderStatusRecord[]>
+}
+
 export interface DeploymentConfigStoreHandle {
   store: PgDeploymentConfigStore
   organizations: DeploymentOrganizations
+  pushStatus: DeploymentPushStatus
   close(): Promise<void>
 }
 
@@ -76,5 +84,6 @@ export function openDeploymentConfigStore(options: OpenDeploymentConfigStoreOpti
     list: () =>
       prisma.org.findMany({ select: { id: true, name: true, slug: true }, orderBy: { createdAt: 'asc' }, take: 500 })
   }
-  return { store, organizations, close: disconnectPrisma }
+  const pushStatus = new PgPushStatusRepo(prisma)
+  return { store, organizations, pushStatus: { list: () => pushStatus.list() }, close: disconnectPrisma }
 }

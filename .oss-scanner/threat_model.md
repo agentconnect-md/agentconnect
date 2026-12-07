@@ -91,7 +91,9 @@ whatever authorized its trigger, and is meant to run in `microsandbox` or a pool
    still-open dialog and only to the claiming client holding the PKCE verifier. A code is dead once
    its dialog stops polling for 10 s (a `sameDevice` link, opened on the phone showing the
    console and never displayed as a QR code, waits out its 2-minute window instead), and every
-   state change is one conditional update.
+   state change is one conditional update. Every claim gets a two-digit number the console's
+   approval must name from three choices; a wrong pick denies the link, so a claimer who is not
+   the member gets one guess in three.
    Organization switching adds the RFC 8693 `token-exchange` grant: only the current refresh token
    of a live grant the member approved as a device (`canSwitch`), presented by its own client, mints
    a sibling grant in another organization the member belongs to; scope never widens, an
@@ -493,8 +495,22 @@ whatever authorized its trigger, and is meant to run in `microsandbox` or a pool
   chat's owner, an `org` session's members, an `editors` session's editors), and never message
   bodies, summaries, tool arguments or approval content. Only an OAuth grant's token or a console
   session may register a device, so revoking the grant or removing the member removes it; a personal
-  API key or an agent's delegated call is refused. The `ownStateWrite` route flag lifts the read-only
-  OAuth scope on the pinned device routes alone.
+  API key or an agent's delegated call is refused. A revocation the app did not ask for keeps a sealed
+  copy of the token for at most 24 hours in `push_farewell`, only to send one signed-out background push
+  that names the organization and notice keys; it is dropped unsent if the same member registers the
+  same token in that organization again. The `ownStateWrite` route flag lifts the read-only
+  OAuth scope on the pinned device routes. A `permission: 'read'` declaration lifts it too, under the org
+  subtree only on batch artifact signing, which must never write; `openapi.test.ts` pins both lists.
+
+- **A caller borrowing the agent's GitHub write** (`webchat-side-panels.md`, `mobile-pr-panel.md` §5.3): the
+  session pull request's Merge and Merge-when-ready write GitHub with a token minted under the owning agent's
+  clamp, so the caller's own authority is the whole gate. Only someone who may send messages in that session
+  (`maySendInSession`, the session-continuation rule) and is not an organization viewer may merge, arm or
+  disarm, through a console session, an OAuth grant with `mcp:write` or an API key with write permission
+  (a read-only grant or key is refused); a run-linked pull
+  request also needs its agent visible to the caller. Each write is audited with the caller and credential
+  kind. A merge given `expectedHeadOid` merges that head or is refused `PULL_REQUEST_HEAD_MOVED`, never a later
+  push; an arm outlives the caller's later loss of access, and of the device that armed it.
 
 ## AHP boundaries to audit before public rollout
 

@@ -1076,7 +1076,10 @@ Decisions recorded while building it:
   tier via the read projection's agent-level `canArmAutoMerge` flag
   (Postgres-only, computed in the route like the overlay facts — never cached).
   The Merge route is idempotent on a fresh node read, pins `expectedHeadOid` to
-  the head the operator was shown, and relays GitHub declining it as a 409 the
+  the head the operator was shown — the GET's `headOid` when Merge was armed, sent
+  back as the body's `expectedHeadOid` and refused 409 `PULL_REQUEST_HEAD_MOVED`
+  once the head moved; without it, the head of the CP's projection at confirm
+  time — and relays GitHub declining it as a 409 the
   box shows as data; the mint carries `contents: write` beside
   `pull_requests: write` because the merge needs both, and the additional-repo
   comment tier is deliberately excluded (merging code).

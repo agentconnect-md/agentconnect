@@ -7,10 +7,12 @@ import type { HTMLElement, HTMLInputElement, Window } from 'happy-dom'
 import {
   DEFAULT_DEPLOYMENT_CONFIG_VALUES_V1,
   type DeploymentConfigStore,
-  type DeploymentConfigValuesV1
+  type DeploymentConfigValuesV1,
+  type PushProviderStatusRecord
 } from '@agentconnect.md/control-plane/deployment-config-store'
 import { buildSetupServer } from '../src/server/index.js'
 import { SETUP_HTML } from '../src/server/html.js'
+import type { StartupPush } from '../src/startup-push.js'
 
 const P8 = generateKeyPairSync('ec', { namedCurve: 'P-256' })
   .privateKey.export({ type: 'pkcs8', format: 'pem' })
@@ -30,7 +32,12 @@ beforeEach(() => {
   localStorage.clear()
 })
 
-function server(values: DeploymentConfigValuesV1, initial: Record<string, string>) {
+function server(
+  values: DeploymentConfigValuesV1,
+  initial: Record<string, string>,
+  startupPush?: StartupPush,
+  pushStatus: PushProviderStatusRecord[] = []
+) {
   const sealed = new Map(Object.entries(initial))
   const rows = () =>
     [...sealed.keys()].map((key) => ({
@@ -66,6 +73,8 @@ function server(values: DeploymentConfigValuesV1, initial: Record<string, string
     store,
     publicUrl: 'http://localhost:8091',
     fetch: (async () => Response.json({}, { status: 500 })) as typeof fetch,
+    ...(startupPush ? { startupPush } : {}),
+    pushStatus: { list: async () => pushStatus },
     localAuthBootstrap: {
       issuer: 'https://login.example.test/oidc',
       services: {
@@ -140,5 +149,101 @@ describe('Setup page: iOS push', () => {
     expect(sealed.has('push.apns.p8')).toBe(false)
     expect(sealed.has('push.fcm.serviceAccount')).toBe(true)
     expect(byId('push-match').textContent).toBe('On')
+  })
+})
+
+describe('Setup page: push configured by the chart', () => {
+  const CHART_PUSH: StartupPush = {
+    fcm: FCM,
+    apns: { teamId: 'EXAMPLE123', keyId: 'KEYEXAMPLE', topics: ['com.example.app'] }
+  }
+  const CHART = 'Configured by the deployment (chart)'
+  // Setup cannot see the chart's Secret, so it never claims the key is there.
+  const CHART_KEY = 'In the chart\u2019s Secret (not visible here)'
+
+  it("shows the chart's push read-only while the document has no push section", async () => {
+    const { app } = server({ ...DEFAULT_DEPLOYMENT_CONFIG_VALUES_V1 }, {}, CHART_PUSH)
+    await openPage(app)
+    expect(byId('push-match').textContent).toBe('Chart')
+    expect(byId('push-match').className).toBe('badge')
+    expect(byId('apns-match').textContent).toBe('Chart')
+    expect(byId('push-project-id').textContent).toBe('example-push-project')
+    expect(byId('push-app-ids').textContent).toBe('com.example.app')
+    expect(byId('push-key-display').textContent).toBe(CHART_KEY)
+    expect(byId('apns-team-id').textContent).toBe('EXAMPLE123')
+    expect(byId('apns-topics').textContent).toBe('com.example.app')
+    expect(byId('apns-key-display').textContent).toBe(CHART_KEY)
+    expect(byId('push-status').textContent).toContain(CHART)
+    for (const id of [
+      'save-push',
+      'save-apns',
+      'clear-push',
+      'clear-apns',
+      'push-config-controls',
+      'apns-config-controls'
+    ])
+      expect(byId(id).hidden, id).toBe(true)
+  })
+
+  it('leaves a provider the chart does not set off, and still read-only', async () => {
+    const { app } = server({ ...DEFAULT_DEPLOYMENT_CONFIG_VALUES_V1 }, {}, { fcm: FCM, apns: null })
+    await openPage(app)
+    expect(byId('push-match').textContent).toBe('Chart')
+    expect(byId('apns-match').textContent).toBe('Off')
+    expect(byId('apns-key-display').textContent).toBe('Not configured')
+    expect(byId('save-apns').hidden).toBe(true)
+  })
+
+  it("shows the document's push section, which replaces the chart's values", async () => {
+    const { app } = server(
+      { ...DEFAULT_DEPLOYMENT_CONFIG_VALUES_V1, push: { mode: 'direct', fcm: FCM } },
+      { 'push.fcm.serviceAccount': '{}' },
+      CHART_PUSH
+    )
+    await openPage(app)
+    expect(byId('push-match').textContent).toBe('On')
+    expect(byId('apns-match').textContent).toBe('Off')
+    expect(byId('apns-team-id').textContent).toBe('Not configured')
+    expect(byId('push-status').textContent).toBe(
+      'Android push is on through example-push-project. This section replaces the chart\u2019s push values.'
+    )
+    expect(byId('save-apns').hidden).toBe(false)
+  })
+})
+
+describe('Setup page: push health the Control Plane reports', () => {
+  it('shows refused APNs credentials with when and why, and the last Firebase delivery', async () => {
+    const at = new Date('2026-12-07T10:00:00.000Z')
+    const { app } = server(
+      { ...DEFAULT_DEPLOYMENT_CONFIG_VALUES_V1 },
+      {},
+      { fcm: FCM, apns: { teamId: 'EXAMPLE123', keyId: 'KEYEXAMPLE', topics: ['com.example.app'] } },
+      [
+        {
+          provider: 'apns',
+          state: 'refused',
+          detail: 'InvalidProviderToken',
+          lastSentAt: null,
+          lastFailureAt: at,
+          updatedAt: at
+        },
+        { provider: 'fcm', state: 'ready', detail: null, lastSentAt: at, lastFailureAt: null, updatedAt: at }
+      ]
+    )
+    await openPage(app)
+    expect(byId('apns-match').textContent).toBe('Credentials refused')
+    expect(byId('apns-health').hidden).toBe(false)
+    expect(byId('apns-health').textContent).toContain('APNs refused the credentials')
+    expect(byId('apns-health').textContent).toContain('InvalidProviderToken')
+    expect(byId('push-match').textContent).toBe('Chart')
+    expect(byId('push-health').textContent).toContain('Last delivered')
+  })
+
+  it('says nothing about health while the Control Plane reports no provider', async () => {
+    const { app } = server({ ...DEFAULT_DEPLOYMENT_CONFIG_VALUES_V1 }, {})
+    await openPage(app)
+    expect(byId('push-health').hidden).toBe(true)
+    expect(byId('apns-health').hidden).toBe(true)
+    expect(byId('push-match').textContent).toBe('Off')
   })
 })

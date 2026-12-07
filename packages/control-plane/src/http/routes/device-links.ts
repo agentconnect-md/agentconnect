@@ -16,6 +16,8 @@ const CreateBody = z.strictObject({
   sameDevice: z.boolean().optional()
 })
 const LinkParams = z.object({ id: z.string().uuid() })
+// The number the member picked from `matchChoices`, as the phone showed it (§4.1).
+const ApproveBody = z.strictObject({ number: z.number().int().min(10).max(99) })
 
 const DeviceInfoDto = z.object({
   name: z.string(),
@@ -31,16 +33,17 @@ const LinkDto = z.object({
   device: DeviceInfoDto.optional(),
   deviceId: z.string().optional(),
   orgId: z.string(),
-  orgName: z.string().nullable()
+  orgName: z.string().nullable(),
+  matchChoices: z.array(z.number().int()).optional()
 })
 
 const notFound = (reply: FastifyReply) =>
   reply.code(404).send({ error: 'Not Found', statusCode: 404, message: 'sign-in link not found' })
 
-/** `https://<console>/mobile/link#v=1&s=<API base without https://>&c=<code>`: the secret rides the fragment (§3.2). */
+/** `https://<console>/mobile/link#v=2&s=<API base without https://>&c=<code>`: the secret rides the fragment (§3.2); v2 means number matching. */
 export function deviceLinkUrl(consoleOrigin: string, apiBase: string, code: string): string {
   const server = apiBase.startsWith('https://') ? apiBase.slice('https://'.length) : apiBase
-  return `${consoleOrigin}/mobile/link#v=1&s=${encodeURIComponent(server)}&c=${code}`
+  return `${consoleOrigin}/mobile/link#v=2&s=${encodeURIComponent(server)}&c=${code}`
 }
 
 export function deviceLinkRoutes(deps: HttpDeps) {
@@ -109,7 +112,7 @@ export function deviceLinkRoutes(deps: HttpDeps) {
           tags: [Tag.Profile],
           summary: 'Poll a QR sign-in link',
           description:
-            'The dialog’s poll and heartbeat: a link not polled for ten seconds dies. Shows the claiming device once a phone scanned the code, and the new device’s id once it signed in. Interactive sign-in only.',
+            'The dialog’s poll and heartbeat: a link not polled for ten seconds dies. Shows the claiming device and three numbers to pick the phone’s from once a phone scanned the code, and the new device’s id once it signed in. Interactive sign-in only.',
           operationId: 'getDeviceLink',
           params: LinkParams,
           response: { 200: LinkDto, 404: ErrorDto }
@@ -133,6 +136,7 @@ export function deviceLinkRoutes(deps: HttpDeps) {
               }
             : {}),
           ...(view.deviceId ? { deviceId: view.deviceId } : {}),
+          ...(view.matchChoices.length > 0 ? { matchChoices: view.matchChoices } : {}),
           orgId: view.orgId,
           orgName: await deps.repos.org.displayNameById(view.orgId)
         }
@@ -147,10 +151,11 @@ export function deviceLinkRoutes(deps: HttpDeps) {
           tags: [Tag.Profile],
           summary: 'Let the scanning phone sign in',
           description:
-            'Approves the phone that claimed the code, within a minute of the claim; 409 once the link is no longer waiting for approval. Interactive sign-in only.',
+            'Approves the phone that claimed the code with the number it shows, within a minute of the claim; 409 once the link is no longer waiting for approval, 422 for a wrong number, which also refuses the phone. Interactive sign-in only.',
           operationId: 'approveDeviceLink',
           params: LinkParams,
-          response: { 204: z.null(), 403: ErrorDto, 404: ErrorDto, 409: ErrorDto }
+          body: ApproveBody,
+          response: { 204: z.null(), 403: ErrorDto, 404: ErrorDto, 409: ErrorDto, 422: ErrorDto }
         }
       },
       async (req, reply) => {
@@ -158,11 +163,19 @@ export function deviceLinkRoutes(deps: HttpDeps) {
         if (!link) return notFound(reply)
         if (!(await admitted(req, reply, link.orgId))) return reply
         // The approving session's sign-in bounds which organizations the device may later switch into (§6.2).
-        const ok = await deps.oauth.approveDeviceLink(req.principal!.userId, req.params.id, {
+        const outcome = await deps.oauth.approveDeviceLink(req.principal!.userId, req.params.id, req.body.number, {
           signInSubject: req.oidcSubject ?? null,
           signInSsoConnector: req.signInSsoConnectorId ?? null
         })
-        if (!ok)
+        if (outcome === 'mismatch') {
+          req.log.info({ linkId: req.params.id }, 'device-link: wrong number picked; phone refused')
+          return reply.code(422).send({
+            error: 'Unprocessable Entity',
+            statusCode: 422,
+            message: 'the number does not match the phone; the sign-in was refused'
+          })
+        }
+        if (outcome === 'conflict')
           return reply
             .code(409)
             .send({ error: 'Conflict', statusCode: 409, message: 'the link is not waiting for approval' })

@@ -91,7 +91,16 @@ export function makeOrgScope(orgs: OrgRepo, orgSso?: OrgSsoSessionRule) {
     const scopes = req.apiKeyScopes
     // A route marked `ownStateWrite` changes only the caller's own state (a device registration, mobile-push.md §4.1).
     const ownStateWrite = req.routeOptions.config.ownStateWrite === true
-    if (scopes && scopes.length > 0 && !isReadMethod(req.method) && !ownStateWrite && !scopes.includes('mcp:write')) {
+    // A route declaring `permission: 'read'` is a read that POSTs only to carry its input (batch artifact signing).
+    const declaredRead = req.routeOptions.config.permission === 'read'
+    if (
+      scopes &&
+      scopes.length > 0 &&
+      !isReadMethod(req.method) &&
+      !ownStateWrite &&
+      !declaredRead &&
+      !scopes.includes('mcp:write')
+    ) {
       return reply
         .code(403)
         .send({ error: 'Forbidden', statusCode: 403, message: 'this token is limited to read-only access' })

@@ -3997,7 +3997,9 @@ export const SessionDto = z.object({
   /** Live wait state from `agent/activity` (slack-approval-dm.md §7); `awaiting_permission` feeds the console bell. */
   activityState: ActivityStateEnum,
   /** A webchat session with activity, its own or a task's it owns, after the caller last had it open; absent means read. */
-  unread: z.boolean().optional()
+  unread: z.boolean().optional(),
+  /** A GitHub pull request is linked to this session from Postgres alone (a pull-request hook run, or one it opened); a head-branch link is not counted. Absent from a CP that predates it. */
+  pullRequestLinked: z.boolean().optional()
 })
 export const SessionListDto = z.array(SessionDto)
 export const SessionFacetsDto = z.object({
@@ -5015,6 +5017,8 @@ export const SessionPullRequestQueryDto = z.object({
 // `GET /sessions/:id/pull-request` — identity from Postgres survives a GitHub failure (`degraded`
 // says why, the live lists empty, the nullable fields below fall back to what Postgres knows).
 export const SessionPullRequestDto = z.object({
+  // The code host this pull request lives on, so a client names it ("View on GitHub") without assuming; GitHub only today.
+  provider: z.enum(['github']),
   repoFullName: z.string(),
   pullNumber: z.number().int(),
   title: z.string(),
@@ -5023,6 +5027,8 @@ export const SessionPullRequestDto = z.object({
   isDraft: z.boolean().nullable(),
   url: z.string(),
   headRef: z.string(),
+  // The head commit this answer describes; a merge sends it back as `expectedHeadOid` to merge only what was shown. Null when degraded.
+  headOid: z.string().nullable(),
   baseRef: z.string(),
   additions: z.number().int().nullable(), // null while degraded — no stored line counts to fall back on
   deletions: z.number().int().nullable(),
@@ -5091,6 +5097,10 @@ export const SessionSandboxKeepAliveDto = z.object({
 
 /** `POST /sessions/:id/pull-request/merge` — the merged outcome after the call (idempotent on an already-merged PR). */
 export const SessionPullRequestMergeDto = z.object({ merged: z.boolean() })
+/** `POST /sessions/:id/pull-request/merge` body — the head the caller was shown (the GET's `headOid`); omitted pins the CP's current projection. */
+export const SessionPullRequestMergeBodyDto = z
+  .object({ expectedHeadOid: z.string().min(1).max(64).optional() })
+  .nullish()
 
 /** `GET /agents/:id/tasks` — live tasks first, then the daemon's bounded settled history.
  *  `tracked:false` means the owning daemon holds no lease for this session (a non-Claude
@@ -5744,6 +5754,16 @@ export const ArtifactRevisionDto = ArtifactRevisionSummaryDto.extend({
   manifest: z.object({ entry: z.string(), files: z.array(ArtifactManifestFileDto) })
 })
 export const ArtifactFileUrlDto = ArtifactManifestFileDto.extend({ url: z.string(), expiresAt: z.string() })
+/** At most this many paths per batch signing request, one site's first screen and more (mobile-artifacts.md S2). */
+export const ARTIFACT_SIGN_BATCH_MAX = 200
+const ArtifactSignPaths = z
+  .array(z.string().min(1).max(1024))
+  .min(1)
+  .max(ARTIFACT_SIGN_BATCH_MAX)
+  .refine((paths) => new Set(paths).size === paths.length, { message: 'paths must be distinct' })
+export const ArtifactFilesSignBody = z.object({ paths: ArtifactSignPaths }).strict()
+/** One signed download per requested path, in request order. */
+export const ArtifactFileUrlListDto = z.object({ files: z.array(ArtifactFileUrlDto) })
 // ── Artifact links (artifacts.md §4, §8.3): the artifact's `latest` link and one link per revision, `public` or `org` ──
 export const ArtifactShareAudienceDto = z.enum(['public', 'org'])
 export const ArtifactShareKindDto = z.enum(['latest', 'revision'])
@@ -5826,6 +5846,14 @@ export const SharedArtifactFileBody = z
     token: z.string().min(1).max(256),
     path: z.string().min(1).max(1024),
     /** The revision the page read; a `latest` link that has moved on since answers 409 rather than mix revisions. */
+    revision: z.number().int().positive().optional()
+  })
+  .strict()
+export const SharedArtifactFilesBody = z
+  .object({
+    token: z.string().min(1).max(256),
+    paths: ArtifactSignPaths,
+    /** As in `SharedArtifactFileBody`. */
     revision: z.number().int().positive().optional()
   })
   .strict()

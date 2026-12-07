@@ -157,6 +157,7 @@ model Org {
   pushDevices               PushDevice[]
   deviceLinks               DeviceLink[]
   pushNotices               PushNotice[]
+  pushFarewells             PushFarewell[]
 
   @@index([createdByUserId])
   @@map("org")
@@ -223,6 +224,7 @@ model User {
   sessionReadStates                SessionReadState[]
   pushDevices                      PushDevice[]
   pushNotices                      PushNotice[]
+  pushFarewells                    PushFarewell[]
   appDevices                       AppDevice[]
   deviceLinks                      DeviceLink[]
   createdAgents                    Agent[]                    @relation("AgentCreatedBy")
@@ -975,6 +977,9 @@ model DeviceLink {
   installationId     String?   @db.Uuid
   device             Json?     @db.JsonB // DeviceInfo reported at claim
   deviceId           String?   @db.Uuid // written at redemption
+  // Number matching (§4.1): the phone shows matchNumber, the console offers matchChoices; both set at claim.
+  matchNumber        Int?
+  matchChoices       Int[]     @default([])
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
   org  Org  @relation(fields: [orgId], references: [id], onDelete: Cascade)
@@ -1807,6 +1812,18 @@ model PushNotice {
   @@map("push_notice")
 }
 
+// Each push provider's health as the Control Plane last saw it, for the Setup Server (mobile-push.md §7.3). No secret.
+model PushProviderStatus {
+  provider      String    @id // apns | fcm
+  state         String // ready | unusable | refused
+  detail        String? // why it is unusable or refused
+  lastSentAt    DateTime? @db.Timestamptz(6)
+  lastFailureAt DateTime? @db.Timestamptz(6)
+  updatedAt     DateTime  @db.Timestamptz(6)
+
+  @@map("push_provider_status")
+}
+
 // One provider message to one device: the outbox (§3.3). Holds an agent name and a title at most, never content.
 model PushDelivery {
   id            String    @id @default(uuid()) @db.Uuid
@@ -1826,6 +1843,31 @@ model PushDelivery {
   @@index([nextAttemptAt])
   @@index([deviceId, collapseId])
   @@map("push_delivery")
+}
+
+// A final "signed out" background push to a registration a revocation removed (mobile-devices-qr-login.md §7.3). Holds the sealed token, never content.
+model PushFarewell {
+  id              String    @id @default(uuid()) @db.Uuid
+  orgId           String
+  userId          String // the signed-out member: their later registration of the same token supersedes this
+  provider        String // apns | fcm
+  platform        String // ios | android | macos
+  appId           String
+  apnsEnvironment String?
+  token           String // copied sealed from the removed push_device row; never logged
+  payload         Json      @db.JsonB // background PushMessage with signedOut
+  expiresAt       DateTime  @db.Timestamptz(6)
+  attempts        Int       @default(0)
+  nextAttemptAt   DateTime  @db.Timestamptz(6)
+  claimOwner      String?   @db.Uuid
+  claimUntil      DateTime? @db.Timestamptz(6)
+  createdAt       DateTime  @default(now()) @db.Timestamptz(6)
+
+  org  Org  @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([nextAttemptAt])
+  @@map("push_farewell")
 }
 
 // Where one agent's session key last ran (session-executors.md §7): the newer of a relayed ready `prepare` and a reported verdict. Ids and a stamp only.
@@ -1946,12 +1988,26 @@ model CapabilityRequest {
   createdAt       DateTime  @default(now()) @db.Timestamptz(6)
   expiresAt       DateTime  @db.Timestamptz(6)
 
-  agent   Agent                     @relation(fields: [agentId], references: [id], onDelete: Cascade)
-  origins CapabilityRequestOrigin[]
+  agent    Agent                      @relation(fields: [agentId], references: [id], onDelete: Cascade)
+  origins  CapabilityRequestOrigin[]
+  forwards CapabilityRequestForward[]
 
   @@index([agentId, kind, target, status], map: "capability_request_key_idx")
   @@index([status, expiresAt], map: "capability_request_expiry_idx")
   @@map("capability_request")
+}
+
+// A member a request was forwarded to, per generation: the recipients of its `request` push (mobile-push.md §2.1).
+model CapabilityRequestForward {
+  requestId   String   @db.Uuid
+  generation  Int
+  userId      String
+  forwardedAt DateTime @db.Timestamptz(6)
+
+  request CapabilityRequest @relation(fields: [requestId], references: [id], onDelete: Cascade)
+
+  @@id([requestId, generation, userId])
+  @@map("capability_request_forward")
 }
 
 // One conversation waiting for a request, with its own asker context and its wake.

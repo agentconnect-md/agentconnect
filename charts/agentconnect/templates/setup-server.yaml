@@ -102,6 +102,31 @@ spec:
             - name: AGENTCONNECT_PUBLIC_RELAY_URL
               value: {{ include "agentconnect.relayPublicUrl" . | quote }}
             {{- end }}
+            {{- with .Values.push }}
+            {{- if eq (toString .mode) "direct" }}
+            # The CP's plain push values, so the Mobile push page shows the chart owns them; the provider keys stay out of this pod.
+            - name: PUSH_MODE
+              value: direct
+            {{- with .apns }}
+            {{- if .teamId }}
+            - name: PUSH_APNS_TEAM_ID
+              value: {{ .teamId | quote }}
+            - name: PUSH_APNS_KEY_ID
+              value: {{ .keyId | quote }}
+            - name: PUSH_APNS_TOPICS
+              value: {{ join "," .topics | quote }}
+            {{- end }}
+            {{- end }}
+            {{- with .fcm }}
+            {{- if .projectId }}
+            - name: PUSH_FCM_PROJECT_ID
+              value: {{ .projectId | quote }}
+            - name: PUSH_FCM_APP_IDS
+              value: {{ join "," .appIds | quote }}
+            {{- end }}
+            {{- end }}
+            {{- end }}
+            {{- end }}
           readinessProbe:
             httpGet:
               path: /livez

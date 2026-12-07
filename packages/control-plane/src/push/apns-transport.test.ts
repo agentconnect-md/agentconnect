@@ -181,6 +181,21 @@ describe('ApnsTransport', () => {
     expect(body.ac.kind).toBe('confirm')
   })
 
+  it('keeps a capability request at the default interruption level', async () => {
+    const { apns } = transport()
+    const { title: _title, ...untitled } = approval as Extract<PushMessage, { type: 'alert' }>
+    await apns.send(
+      device(),
+      { ...untitled, kind: 'request', key: 'req:r-1', target: { kind: 'capabilityRequest', id: 'r-1' } },
+      expiresAt
+    )
+    const body = JSON.parse(seen[0]!.body)
+    expect(body.aps.alert).toEqual({ 'title-loc-key': 'PUSH_REQUEST', 'title-loc-args': ['Release bot'] })
+    expect(body.aps['interruption-level']).toBe('active')
+    expect(body.aps['thread-id']).toBe('req:r-1')
+    expect(body.ac.target).toEqual({ kind: 'capabilityRequest', id: 'r-1' })
+  })
+
   it('sends a clear as a background push to the sandbox host of a debug build', async () => {
     const { apns } = transport()
     const clear: PushMessage = { type: 'background', orgId: 'org-1', clear: ['conv:s-1'], badge: 2 }
@@ -196,6 +211,14 @@ describe('ApnsTransport', () => {
       aps: { 'content-available': 1 },
       ac: { v: 1, clear: ['conv:s-1'], orgId: 'org-1', badge: 2 }
     })
+  })
+
+  it('marks the farewell to a revoked registration as signed out', async () => {
+    const { apns } = transport()
+    const at = '2026-12-07T10:00:00.000Z'
+    const farewell: PushMessage = { type: 'background', orgId: 'org-1', clear: [], badge: 0, signedOut: true, at }
+    expect(await apns.send(device('sandbox'), farewell, expiresAt)).toEqual({ status: 'sent' })
+    expect(JSON.parse(seen[0]!.body).ac).toEqual({ v: 1, clear: [], orgId: 'org-1', badge: 0, signedOut: true, at })
   })
 
   it('reuses one connection and one provider token, and renews the token before it ages out', async () => {
@@ -326,6 +349,15 @@ describe('push configuration with APNs', () => {
     )
     expect([...both.transports.keys()]).toEqual(['fcm'])
     expect(both.errors.map((e) => e.message)).toEqual([expect.stringContaining('push APNs key')])
+    // The Setup status names the unusable provider with its non-secret ids only.
+    expect(both.status).toEqual([
+      { provider: 'fcm', state: 'ready' },
+      {
+        provider: 'apns',
+        state: 'unusable',
+        detail: expect.any(String)
+      }
+    ])
   })
 
   it('leaves a partly set provider off and names it', () => {
@@ -334,5 +366,13 @@ describe('push configuration with APNs', () => {
     const built = buildPushTransports(config, new FakeClock(T0))
     expect(built.transports.size).toBe(0)
     expect(built.errors.map((e) => e.message)).toEqual([expect.stringContaining('APNs config is partial')])
+    expect(built.status).toEqual([
+      {
+        provider: 'apns',
+        state: 'unusable',
+        detail: expect.stringContaining('APNs config is partial')
+      }
+    ])
+    expect(JSON.stringify(built.status)).not.toContain('PRIVATE KEY')
   })
 })
