@@ -485,6 +485,51 @@ describe('push triggers and worker', () => {
     ])
   })
 
+  it("keeps a private primary's title from a recipient of a published member session", async () => {
+    const h = harness()
+    const owner = await member()
+    const editor = await member()
+    await h.register(editor)
+    const primary = await seedPushAgent()
+    const memberAgent = await seedPushAgent({ visibility: 'restricted', sharedWith: [editor] })
+    const primarySession = await webchatSession(primary, owner, { title: 'Private primary title' })
+    const memberSession = await webchatSession(memberAgent, owner, { title: 'Member title', visibility: 'org' })
+    const conversationId = randomUUID()
+    await prisma.webchatConversation.create({
+      data: { id: conversationId, orgId: DEFAULT_ORG_ID, agentId: primary, userId: owner }
+    })
+    await prisma.webchatConversationAgent.createMany({
+      data: [
+        {
+          conversationId,
+          agentId: primary,
+          role: 'primary',
+          ord: 0,
+          currentSessionId: primarySession,
+          addedByUserId: owner
+        },
+        {
+          conversationId,
+          agentId: memberAgent,
+          role: 'member',
+          ord: 1,
+          currentSessionId: memberSession,
+          addedByUserId: owner
+        }
+      ]
+    })
+    await prisma.sessionMeta.updateMany({
+      where: { id: { in: [primarySession, memberSession] } },
+      data: { channel: conversationId }
+    })
+    // The member session was published; its approval routes to the editor it is shared with, who cannot open the primary's.
+    await h.session.setActivityState(SessionId(memberSession), AgentId(memberAgent), 'awaiting_permission')
+    await h.after(GRACE)
+    expect(h.transport.sent.map(({ message }) => message)).toEqual([
+      expect.objectContaining({ kind: 'approval', title: 'Member title' })
+    ])
+  })
+
   it('sends nothing to a member who reads the chat within the grace period', async () => {
     const h = harness()
     await h.register(DEFAULT_OWNER_ID)

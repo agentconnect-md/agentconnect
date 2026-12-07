@@ -4057,7 +4057,7 @@ export const ConversationDto = z.object({
   memberSessionIds: z.array(z.string()),
   /** Key-addressed resolver only: the member in `sessions` that stays the page's representative whatever replies last. */
   representativeSessionId: z.string().optional(),
-  /** A multi-agent webchat conversation's title, its primary participant's (webchat-multi-agents.md §8); absent where the representative's own title stands. */
+  /** A multi-agent webchat conversation's title, its primary participant's (webchat-multi-agents.md §8): null while that session has none, when a client shows the representative's; absent where the representative's own title stands. */
   title: z.string().nullable().optional()
 })
 

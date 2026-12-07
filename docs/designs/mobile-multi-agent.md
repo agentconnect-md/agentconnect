@@ -349,8 +349,8 @@ Replace the phone's `Segmented` with a header avatar stack like web's `HeaderPeo
   list carries it as `conversations[].title`, and a member session's push uses it; the list row and the notification
   use it instead of the newest member's own title.
 - Push: pushes are keyed per member session (`mobile-push.md`: `taskParentSessionId ?? id`, the payload target is that
-  session id), so one message to three agents is three "replied" notifications. This plan accepts that and changes no
-  server; the app opens a member session's push as the whole conversation page, finding the conversation through the
+  session id), so one message to three agents is three "replied" notifications. This plan accepts that and adds no
+  notification fold; the app opens a member session's push as the whole conversation page, finding the conversation through the
   session detail, and sets the focus to that agent. Folding them into one notification per conversation would be
   server work in `mobile-push.md`, outside this plan.
 - Question, Fill and capability-request cards likewise show and answer by the card's own `agentId` (§5.3). MCP

@@ -53,6 +53,8 @@ export interface PushTriggerClaim {
   dueAt: Date
 }
 
+const UUID_PATTERN = '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+
 export interface PushSessionRow {
   id: string
   orgId: string
@@ -333,22 +335,22 @@ export class PgPushRepo {
       WHERE "id" = ${rootId} OR "taskParentSessionId" = ${rootId}`)
   }
 
-  /** The title a conversation is shown under: a multi-agent webchat conversation's primary participant's, else the root's own. */
-  async conversationTitle(rootId: string): Promise<string | null> {
-    const rows = await this.db.$queryRaw<Array<{ title: string | null }>>(Prisma.sql`
-      SELECT COALESCE(
-        (
-          SELECT ps."title" FROM "webchat_conversation_agent" p
-          JOIN "webchat_conversation" c ON c."id" = p."conversationId"
-          JOIN "session_meta" ps ON ps."id" = p."currentSessionId"
-          WHERE s."platform" = 'webchat' AND c."id"::text = s."channel" AND c."orgId" = s."orgId"
-            AND p."role" = 'primary' AND p."removedAt" IS NULL
-        ),
-        s."title"
-      ) AS "title"
+  /** A multi-agent webchat member session's primary participant's current session, whose title is the conversation's; null for anything else. */
+  async primarySession(rootId: string): Promise<PushSessionRow | null> {
+    const rows = await this.db.$queryRaw<PushSessionRow[]>(Prisma.sql`
+      SELECT ps."id", ps."orgId", ps."agentId"::text AS "agentId", ps."platform", ps."ownerIdentity",
+             ps."taskParentSessionId", ps."activityState"::text AS "activityState", ps."title",
+             ps."visibility"::text AS "visibility", ps."externalProvider"
       FROM "session_meta" s
-      WHERE s."id" = ${rootId}`)
-    return rows[0]?.title ?? null
+      JOIN "webchat_conversation" c
+        ON c."id" = CASE WHEN s."channel" ~* ${UUID_PATTERN} THEN s."channel"::uuid END AND c."orgId" = s."orgId"
+      JOIN "webchat_conversation_agent" p
+        ON p."conversationId" = c."id" AND p."role" = 'primary' AND p."removedAt" IS NULL
+      JOIN "session_meta" ps ON ps."id" = p."currentSessionId"
+      WHERE s."id" = ${rootId} AND s."platform" = 'webchat' AND ps."id" <> s."id"
+      ORDER BY p."ord", p."agentId"
+      LIMIT 1`)
+    return rows[0] ?? null
   }
 
   async notices(rootId: string): Promise<Array<PushNoticeRow & { orgId: string }>> {

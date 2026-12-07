@@ -11,6 +11,7 @@ import type {
   PushFarewellClaim,
   PushNoticeChange,
   PushNoticeRow,
+  PushSessionRow,
   PushTriggerClaim
 } from '../persistence/repositories/push.repo.js'
 import { requestPushSubject } from '../persistence/push-trigger.js'
@@ -233,7 +234,7 @@ export class PushWorker {
     }
 
     let hideTitles: Promise<boolean> | undefined
-    let conversationTitle: Promise<string | null> | undefined
+    let primarySession: Promise<PushSessionRow | null> | undefined
     await this.reconcile({
       orgId,
       key,
@@ -249,8 +250,11 @@ export class PushWorker {
         const rootAgent = root ? await agentOf(root.agentId) : null
         if (!root || !rootAgent || !member || !mayView(root, rootAgent, member)) return undefined
         if (await (hideTitles ??= repo.hideTitles(orgId))) return undefined
-        // One conversation, one title: a multi-agent chat's member pushes carry the primary participant's (webchat-multi-agents.md §8).
-        const title = await (conversationTitle ??= repo.conversationTitle(root.id))
+        // A multi-agent chat's member push carries the primary's title (webchat-multi-agents.md §8), to whoever may open that session too.
+        const primary = await (primarySession ??= repo.primarySession(root.id))
+        const primaryAgent = primary ? await agentOf(primary.agentId) : null
+        const shared = primary?.title && primaryAgent && mayView(primary, primaryAgent, member) ? primary.title : null
+        const title = shared ?? root.title
         return title ? cut(title, MAX_TITLE) : undefined
       }
     })
