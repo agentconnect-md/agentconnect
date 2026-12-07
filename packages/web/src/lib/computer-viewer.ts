@@ -2,7 +2,10 @@
 import {
   COMPUTER_BROWSER_FRAME_CHUNK_BYTES,
   COMPUTER_BROWSER_FRAME_HEADER_BYTES,
-  relayComputerViewBase,
+  computerViewerBase,
+  COMPUTER_VIEWER_RENEW_RETRY_MS,
+  viewerRenewalDelayMs,
+  viewerRenewalFailure,
   type BrowserBarAction,
   type BrowserViewerStatus,
   type ComputerViewerOfferRequest
@@ -95,7 +98,6 @@ const FRAME_INTERVAL_MS = 200
 const BROWSER_FRAME_INTERVAL_MS = 67
 const STATS_INTERVAL_MS = 1000
 // Renew well before the token lapses; the desktop closes a session whose token is gone.
-const RENEW_FRACTION = 0.5
 
 class HttpError extends Error {
   constructor(
@@ -250,9 +252,7 @@ export class ComputerViewerSession {
   // ---- relay calls ----
 
   private base(index = this.relayIndex): string {
-    const base = relayComputerViewBase(this.grant!.relays[index]!, this.deps.computerId)
-    const desktop = this.deps.desktop
-    return desktop && desktop !== 'main' ? `${base}/d/${encodeURIComponent(desktop)}` : base
+    return computerViewerBase(this.grant!.relays[index]!, this.deps.computerId, this.deps.desktop)
   }
 
   /** One viewer API call; tries the next relay only when the desktop is not attached to this one or it is unreachable. */
@@ -335,7 +335,7 @@ export class ComputerViewerSession {
   private scheduleRenewal(): void {
     if (this.renewTimer) clearTimeout(this.renewTimer)
     // From the grant's own lifetime, not `expiresAt`: the browser clock may be off from the CP's.
-    this.renewTimer = setTimeout(() => void this.renew(), Math.max(5_000, this.grant!.expiresInMs * RENEW_FRACTION))
+    this.renewTimer = setTimeout(() => void this.renew(), viewerRenewalDelayMs(this.grant!.expiresInMs))
   }
 
   private async renew(): Promise<boolean> {
@@ -353,14 +353,13 @@ export class ComputerViewerSession {
       return true
     } catch (error) {
       // Revoked, removed, offline or no longer allowed: the viewing is over.
-      const status = (error as { status?: number }).status
-      if (status === 403 || status === 404 || status === 409) {
+      if (viewerRenewalFailure((error as { status?: number }).status) === 'terminate') {
         this.terminate((error as Error).message)
         return false
       }
       this.update({ error: (error as Error).message })
       // Try again shortly; the desktop drops the stream once the old token lapses.
-      this.renewTimer = setTimeout(() => void this.renew(), 10_000)
+      this.renewTimer = setTimeout(() => void this.renew(), COMPUTER_VIEWER_RENEW_RETRY_MS)
       return false
     }
   }

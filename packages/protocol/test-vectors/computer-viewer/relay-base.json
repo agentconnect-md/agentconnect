@@ -1,0 +1,54 @@
+{
+  "description": "computerViewerBase(relayUrl, computerId, desktop): the viewer API base a client calls on a relay (mobile-computer-viewer.md §4.2).",
+  "cases": [
+    {
+      "name": "public origin, main desktop",
+      "relayUrl": "https://relay.example.com",
+      "computerId": "00000000-0000-4000-8000-000000000001",
+      "desktop": null,
+      "base": "https://relay.example.com/cr/computers/00000000-0000-4000-8000-000000000001/view/api"
+    },
+    {
+      "name": "trailing slash",
+      "relayUrl": "https://relay.example.com/",
+      "computerId": "00000000-0000-4000-8000-000000000001",
+      "desktop": null,
+      "base": "https://relay.example.com/cr/computers/00000000-0000-4000-8000-000000000001/view/api"
+    },
+    {
+      "name": "explicit main desktop",
+      "relayUrl": "https://relay.example.com",
+      "computerId": "00000000-0000-4000-8000-000000000001",
+      "desktop": "main",
+      "base": "https://relay.example.com/cr/computers/00000000-0000-4000-8000-000000000001/view/api"
+    },
+    {
+      "name": "agent desktop",
+      "relayUrl": "https://relay.example.com",
+      "computerId": "00000000-0000-4000-8000-000000000001",
+      "desktop": "d1",
+      "base": "https://relay.example.com/cr/computers/00000000-0000-4000-8000-000000000001/view/api/d/d1"
+    },
+    {
+      "name": "roster address with a path prefix and query",
+      "relayUrl": "wss://relay.example.com/i/relay-2/rd/ws?x=1",
+      "computerId": "00000000-0000-4000-8000-000000000001",
+      "desktop": null,
+      "base": "https://relay.example.com/i/relay-2/cr/computers/00000000-0000-4000-8000-000000000001/view/api"
+    },
+    {
+      "name": "plain ws roster address",
+      "relayUrl": "ws://127.0.0.1:8090/rd/ws",
+      "computerId": "00000000-0000-4000-8000-000000000001",
+      "desktop": "agent_2-b",
+      "base": "http://127.0.0.1:8090/cr/computers/00000000-0000-4000-8000-000000000001/view/api/d/agent_2-b"
+    },
+    {
+      "name": "path prefix without the daemon suffix",
+      "relayUrl": "https://relay.example.com/edge/",
+      "computerId": "00000000-0000-4000-8000-000000000002",
+      "desktop": null,
+      "base": "https://relay.example.com/edge/cr/computers/00000000-0000-4000-8000-000000000002/view/api"
+    }
+  ]
+}

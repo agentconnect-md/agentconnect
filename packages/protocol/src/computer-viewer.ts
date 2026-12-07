@@ -141,3 +141,25 @@ export function relayComputerViewBase(relayUrl: string, computerId: string): str
   url.hash = ''
   return url.toString()
 }
+
+/** The viewer API base for one desktop: the main one at the relay base, an agent desktop under `/d/<id>` (computer-use.md §3.9). */
+export function computerViewerBase(relayUrl: string, computerId: string, desktop?: string | null): string {
+  const base = relayComputerViewBase(relayUrl, computerId)
+  return desktop && desktop !== 'main' ? `${base}/d/${encodeURIComponent(desktop)}` : base
+}
+
+/** A viewer asks for a fresh token at this share of the grant's lifetime, timed from `expiresInMs` since a client clock may be off. */
+export const COMPUTER_VIEWER_RENEW_FRACTION = 0.5
+export const COMPUTER_VIEWER_RENEW_MIN_MS = 5_000
+/** How long a viewer waits before retrying a renewal that failed for a reason other than the end of the viewing. */
+export const COMPUTER_VIEWER_RENEW_RETRY_MS = 10_000
+
+/** When to renew a grant that lives `expiresInMs`. */
+export function viewerRenewalDelayMs(expiresInMs: number): number {
+  return Math.max(COMPUTER_VIEWER_RENEW_MIN_MS, expiresInMs * COMPUTER_VIEWER_RENEW_FRACTION)
+}
+
+/** What a failed renewal means: 403/404/409 end the viewing (removed, revoked, offline), anything else is retried. */
+export function viewerRenewalFailure(status: number | undefined): 'terminate' | 'retry' {
+  return status === 403 || status === 404 || status === 409 ? 'terminate' : 'retry'
+}
