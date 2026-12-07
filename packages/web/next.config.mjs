@@ -61,12 +61,6 @@ const nextConfig = {
     NEXT_PUBLIC_APP_VERSION: appVersion,
     NEXT_PUBLIC_BUILD_TIME: buildTime
   },
-  // The vendored fonts' names carry their version, so a browser keeps them (src/app/fonts.css).
-  async headers() {
-    return [
-      { source: '/fonts/:file*', headers: [{ key: 'Cache-Control', value: 'public, max-age=31536000, immutable' }] }
-    ]
-  },
   async rewrites() {
     return [
       ...(devCpProxyTarget ? [{ source: '/cp/:path*', destination: `${devCpProxyTarget}/:path*` }] : []),
