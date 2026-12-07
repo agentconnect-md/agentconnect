@@ -209,7 +209,8 @@ ready/failed`, a `fallback` with its reason, `rendered` and load failures back t
   (`memberFileUrl` / `sharedFileUrl` in `lib/artifact-download.ts`) signs a multi-file revision's manifest in chunks of
   200 on its first read, reuses each URL until a minute before `expiresAt`, re-signs one file singly once it expired or
   the store answers 403, and signs singly against a CP without the route. The host page's `fileUrl` still asks the
-  bridge per file, so the app can batch natively behind it.
+  bridge per file, so the app can batch natively behind it, under the same rule: a 404 or 405 from the batch route
+  (a self-hosted CP older than the app) means sign singly.
 
 ### 4.3 WebView isolation checklist
 
@@ -452,16 +453,17 @@ The app token's rules (read):
 - An OAuth token is an opaque key bound to one organization; another organization's `/orgs/:orgId` subtree answers 404
   (`org-scope.ts`).
 - When scopes are non-empty and lack `mcp:write`, every non-GET under the org subtree answers 403 "read-only" (except
-  `ownStateWrite` routes).
+  `ownStateWrite` routes and routes declaring `permission: 'read'`, of which batch signing is the only one).
 - `interactiveOnly` routes always answer 403 to OAuth tokens (`auth.ts`). **No artifact route is marked
-  `interactiveOnly`** (no such config in `artifacts.ts` or `artifact-shares.ts` (read)), and none declares a
-  `permission` level (the two share-read POSTs declare `permission: 'read'`).
+  `interactiveOnly`** (no such config in `artifacts.ts` or `artifact-shares.ts` (read)). The share-read POSTs and the
+  batch signing POST (S2) declare `permission: 'read'`; no artifact route declares an agent-level permission.
 - The organization SSO rule (`refuseWithoutOrgSso`) applies to OAuth tokens too, as for other endpoints.
 
 | Operation                                     | Endpoint                              | `mcp:read` (view only) | `mcp:read mcp:write` | Notes                                                                                                                                                                                        |
 | --------------------------------------------- | ------------------------------------- | ---------------------- | -------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | List / session list / one artifact / revision | GET                                   | ✓                      | ✓                    |                                                                                                                                                                                              |
 | Signed download                               | GET `…/file`                          | ✓                      | ✓                    | Native fetches from the bucket, no CORS issue                                                                                                                                                |
+| Batch signed downloads (S2)                   | POST `…/files/sign`                   | ✓                      | ✓                    | Declares `permission: 'read'`, so the read-only guard admits it; on 404 or 405 (a CP without the route) sign singly                                                                          |
 | Opening a share link                          | POST `/artifact-shares/read`, `/file` | ✓                      | ✓                    | Outside the org subtree, so the read-only guard does not apply; `permission: 'read'`; `public` reads no credentials; `org` requires the token's bound organization = the link's organization |
 | Open / get / toggle / turn off / reset links  | POST / PATCH / DELETE `…/shares…`     | ✗ 403                  | ✓                    | Still bound by artifacts.md §6.3 (who may open `public`)                                                                                                                                     |
 | Rename / change audience / delete             | PATCH / DELETE `…/artifacts/:id`      | ✗                      | ✓                    |                                                                                                                                                                                              |

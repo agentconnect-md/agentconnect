@@ -486,7 +486,8 @@ whatever authorized its trigger, and is meant to run in `microsandbox` or a pool
   bodies, summaries, tool arguments or approval content. Only an OAuth grant's token or a console
   session may register a device, so revoking the grant or removing the member removes it; a personal
   API key or an agent's delegated call is refused. The `ownStateWrite` route flag lifts the read-only
-  OAuth scope on the pinned device routes alone.
+  OAuth scope on the pinned device routes. A `permission: 'read'` declaration lifts it too, under the org
+  subtree only on batch artifact signing, which must never write; `openapi.test.ts` pins both lists.
 
 ## AHP boundaries to audit before public rollout
 
