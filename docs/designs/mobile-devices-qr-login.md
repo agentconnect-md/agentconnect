@@ -29,7 +29,7 @@ Notation: **(read)** means checked in the code (agentconnect `ced1e4263`, mobile
 - One account = one organization on one server, keyed by `apiBase + orgId`; tokens live in the Keychain / Keystore (read: `account.dart`, `app_state.dart`). Settings lists the accounts and offers switching, **Add organization** (another browser sign-in) and **Sign out**.
 - The server for the next sign-in is picked on the sign-in screen (the "Server: …" panel, PR #47): the one bundled with the build, a second built-in one, or a custom API address + console host + URL scheme. Each account remembers the API base it signed in with (read: README "Choosing the server").
 - Sign-out only deletes the local tokens; once a server declares `revocation_endpoint`, the app calls it automatically (read: `AuthInfo.revocationEndpoint`, API_NOTES "Sign-out / revocation").
-- On Android, a browser sign-in to a custom server can only complete on one of the two URL schemes registered in the manifest (read). The redirect URI is `https://…/mobile/oauth/callback` on the console host, served on the hosted deployment by a small gateway-owned service under `/mobile`; that is why `mobile` is a reserved organization slug (read: `http/dto/index.ts`).
+- On Android, a browser sign-in to a custom server can only complete on one of the two URL schemes registered in the manifest (read). The redirect URI is `https://…/mobile/oauth/callback` on the console host, served on the hosted deployment by a small gateway-owned service under `/mobile`; that is why `mobile` is a reserved organization slug (read: `protocol/src/org-slug.ts`).
 
 ### 1.3 Gaps against the owner's six requirements
 
