@@ -91,6 +91,14 @@ const redeem = (base: string, p: Phone, code: string, verifier = p.verifier) =>
 const backdatePoll = (id: string) =>
   prisma.deviceLink.update({ where: { id }, data: { lastPolledAt: new Date(Date.now() - 60_000) } })
 
+/** The console's approval with the number the phone shows (§4.1), read from the row unless given. */
+const approve = async (base: string, id: string, number?: number) => {
+  const row = await prisma.deviceLink.findUnique({ where: { id } })
+  return req(base, 'POST', `/api/v1/me/device-links/${id}/approve`, {
+    json: { number: number ?? row?.matchNumber ?? 10 }
+  })
+}
+
 const poll = async (base: string, id: string) => (await req(base, 'GET', `/api/v1/me/device-links/${id}`)).json()
 const error = (r: { json: () => Record<string, unknown> }) => r.json().error
 
@@ -117,7 +125,7 @@ describe('QR sign-in (§3.3)', () => {
     expect(await poll(base, id)).toMatchObject({ status: 'claimed', device: { name: 'Pixel 8', platform: 'android' } })
     expect(error(await redeem(base, p, code))).toBe('authorization_pending')
 
-    expect((await req(base, 'POST', `/api/v1/me/device-links/${id}/approve`)).status).toBe(204)
+    expect((await approve(base, id)).status).toBe(204)
     await backdatePoll(id)
     const tok = await redeem(base, p, code)
     expect(tok.status).toBe(200)
@@ -163,7 +171,7 @@ describe('QR sign-in (§3.3)', () => {
     const { id, code } = await showCode(base)
     const p = await phone(base)
     await claim(base, p, code)
-    await req(base, 'POST', `/api/v1/me/device-links/${id}/approve`)
+    await approve(base, id)
     const other = await phone(base)
     expect(error(await redeem(base, other, code, p.verifier))).toBe('invalid_grant')
     expect(error(await redeem(base, p, code, randomBytes(32).toString('base64url')))).toBe('invalid_grant')
@@ -175,14 +183,40 @@ describe('QR sign-in (§3.3)', () => {
     const late = await showCode(base)
     await claim(base, await phone(base), late.code)
     await prisma.deviceLink.update({ where: { id: late.id }, data: { expiresAt: new Date(Date.now() - 1) } })
-    expect((await req(base, 'POST', `/api/v1/me/device-links/${late.id}/approve`)).status).toBe(409)
+    expect((await approve(base, late.id)).status).toBe(409)
 
     const denied = await showCode(base)
     const p = await phone(base)
     await claim(base, p, denied.code)
     expect((await req(base, 'POST', `/api/v1/me/device-links/${denied.id}/deny`)).status).toBe(204)
     expect(error(await redeem(base, p, denied.code))).toBe('access_denied')
-    expect((await req(base, 'POST', `/api/v1/me/device-links/${denied.id}/approve`)).status).toBe(409)
+    expect((await approve(base, denied.id)).status).toBe(409)
+  })
+
+  it('the phone shows a number the member picks from three; a wrong pick refuses the phone (§4.1)', async () => {
+    const base = await start()
+    const { id, code } = await showCode(base)
+    const p = await phone(base)
+    const shown = (await claim(base, p, code)).json().match_number as number
+    expect(shown).toBeGreaterThanOrEqual(10)
+    expect(shown).toBeLessThanOrEqual(99)
+    const choices = (await poll(base, id)).matchChoices as number[]
+    expect(choices).toHaveLength(3)
+    expect(new Set(choices).size).toBe(3)
+    expect(choices).toContain(shown)
+
+    const wrong = choices.find((n) => n !== shown)!
+    const refused = await approve(base, id, wrong)
+    expect(refused.status).toBe(422)
+    expect(await poll(base, id)).toMatchObject({ status: 'denied' })
+    expect(error(await redeem(base, p, code))).toBe('access_denied')
+    expect((await approve(base, id, shown)).status).toBe(409)
+    expect(await prisma.oAuthGrant.count()).toBe(0)
+
+    const next = await showCode(base)
+    await claim(base, await phone(base), next.code)
+    expect((await approve(base, next.id)).status).toBe(204)
+    expect((await poll(base, next.id)).matchChoices).toBeUndefined()
   })
 
   it('answers slow_down to a phone polling faster than the interval, and widens it', async () => {
@@ -200,7 +234,7 @@ describe('QR sign-in (§3.3)', () => {
     const { id, code } = await showCode(base, ['mcp:read'])
     const p = await phone(base)
     await claim(base, p, code)
-    await req(base, 'POST', `/api/v1/me/device-links/${id}/approve`)
+    await approve(base, id)
     expect((await redeem(base, p, code)).json()).toMatchObject({ scope: 'mcp:read' })
   })
 })
@@ -218,7 +252,7 @@ describe('a link opened on the phone itself (§3.3, phone-width console)', () =>
     await silence(id)
     expect(await poll(base, id)).toMatchObject({ status: 'claimed' })
     await silence(id)
-    expect((await req(base, 'POST', `/api/v1/me/device-links/${id}/approve`)).status).toBe(204)
+    expect((await approve(base, id)).status).toBe(204)
     await silence(id)
     expect((await redeem(base, p, code)).status).toBe(200)
     expect((await prisma.appDevice.findFirstOrThrow()).signInMethod).toBe('qr')

@@ -503,6 +503,8 @@
         "approveTitle": "Allow {name} ({details}) to sign in?",
         "approveOrg": "It will sign in to {org} and can make changes there.",
         "approveWarning": "Only approve if this phone is in your hand right now.",
+        "matchPrompt": "Pick the number shown on your phone.",
+        "matchChoice": "Sign in with number {number}",
         "signIn": "Sign in",
         "approving": "Approving…",
         "signingIn": "Signing in…",
@@ -519,7 +521,8 @@
           "expired": "The sign-in took too long and was stopped. Show a new code to try again.",
           "rateLimited": "Too many sign-in codes are open. Close other Add device windows, then try again in a moment.",
           "sso": "{org} requires single sign-on. Sign in with SSO, then add the device.",
-          "notWaiting": "This phone is no longer waiting for approval."
+          "notWaiting": "This phone is no longer waiting for approval.",
+          "mismatch": "That number is not the one on the phone, so the sign-in was refused. Show a new code to try again."
         }
       }
     },

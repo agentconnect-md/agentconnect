@@ -32,7 +32,7 @@ export const MAX_CODE_REPLACEMENTS = 5
 
 const SETTLED: ReadonlySet<DeviceLinkStatus> = new Set(['redeemed', 'denied', 'cancelled', 'expired'])
 
-type Failure = 'cancelled' | 'denied' | 'expired' | 'rateLimited' | 'sso' | { message: string }
+type Failure = 'cancelled' | 'denied' | 'expired' | 'mismatch' | 'rateLimited' | 'sso' | { message: string }
 type Link = DeviceLinkDto & { orgId: string }
 type Busy = 'approve' | 'deny' | 'revoke' | 'sso'
 
@@ -190,16 +190,25 @@ export default function AddDeviceModal({
     setOrgId(next)
   }
 
-  const approve = async () => {
+  // A link claimed before number matching shipped offers no choices; the CP then takes any number.
+  const approve = async (number = 10) => {
     if (!link || busy) return
     setBusy('approve')
     setActionError(null)
     try {
-      await approveDeviceLink(link.id)
+      await approveDeviceLink(link.id, number)
       setView((prev) => (prev?.status === 'claimed' ? { ...prev, status: 'approved' } : prev))
     } catch (cause) {
+      if (cause instanceof ApiError && cause.status === 422) {
+        // The CP refused the phone; its next poll reads `denied`, which must not replace this message.
+        handled.current = `${link.id}:denied`
+        setFailure('mismatch')
+      }
       // 409: the request lapsed or was closed elsewhere; the next poll shows which.
-      setActionError(cause instanceof ApiError && cause.status === 409 ? t('add.errors.notWaiting') : messageOf(cause))
+      else
+        setActionError(
+          cause instanceof ApiError && cause.status === 409 ? t('add.errors.notWaiting') : messageOf(cause)
+        )
     } finally {
       setBusy(null)
     }
@@ -253,6 +262,7 @@ export default function AddDeviceModal({
         .filter(Boolean)
         .join(' · ')
     : ''
+  const choices = view?.matchChoices ?? []
   const status = view?.status
   const stage = failure
     ? 'failed'
@@ -392,6 +402,27 @@ export default function AddDeviceModal({
           <Icon name="shield-exclamation-point" size={14} color="var(--status-paused)" className="mt-[2px] flex-none" />
           {t('add.approveWarning')}
         </div>
+        {choices.length > 0 && (
+          <div className="mt-2 flex flex-col gap-2">
+            <div className="font-sans text-[13px] font-semibold leading-normal text-(--text-primary)">
+              {t('add.matchPrompt')}
+            </div>
+            <div className="flex gap-2">
+              {choices.map((n) => (
+                <button
+                  key={n}
+                  type="button"
+                  disabled={busy !== null}
+                  aria-label={t('add.matchChoice', { number: n })}
+                  onClick={() => void approve(n)}
+                  className="h-14 flex-1 cursor-pointer rounded-lg border border-(--border-default) bg-(--surface-card) font-mono text-[24px] font-semibold leading-normal text-(--text-primary) hover:border-(--brand) disabled:cursor-default disabled:opacity-60"
+                >
+                  {n}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
       </div>
     ) : stage === 'signingIn' ? (
       <div role="status" className="flex items-center gap-2 font-sans text-[13px] font-normal leading-normal">
@@ -415,9 +446,11 @@ export default function AddDeviceModal({
         <Button variant="ghost" disabled={busy !== null} onClick={() => void deny()}>
           {t('cancel')}
         </Button>
-        <Button variant="primary" disabled={busy !== null} onClick={() => void approve()}>
-          {busy === 'approve' ? t('add.approving') : t('add.signIn')}
-        </Button>
+        {choices.length === 0 ? (
+          <Button variant="primary" disabled={busy !== null} onClick={() => void approve()}>
+            {busy === 'approve' ? t('add.approving') : t('add.signIn')}
+          </Button>
+        ) : null}
       </>
     ) : stage === 'done' ? (
       <>

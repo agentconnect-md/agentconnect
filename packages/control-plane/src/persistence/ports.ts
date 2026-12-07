@@ -1616,6 +1616,9 @@ export interface DeviceLinkRecord {
   codeChallenge: string | null
   device: DeviceInfoInput | null
   deviceId: string | null
+  /** The two-digit number the claiming phone shows, and the console's three choices that include it (§4.1). */
+  matchNumber: number | null
+  matchChoices: number[]
 }
 
 /** What a conditional transition may write besides the new status. */
@@ -1632,6 +1635,8 @@ export type DeviceLinkPatch = Partial<
     | 'codeChallenge'
     | 'device'
     | 'deviceId'
+    | 'matchNumber'
+    | 'matchChoices'
   >
 > & { status?: DeviceLinkStatus }
 

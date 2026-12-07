@@ -97,9 +97,9 @@ sequenceDiagram
   P->>P: scan → parse URL → confirm server (§4)
   P->>CP: discovery + DCR (existing, cached)
   P->>CP: POST /oauth/device-link {code, client_id, code_challenge, device{…}}
-  CP-->>P: {interval: 2, expires_in, console_origin}
-  CP-->>W: status claimed + device {name, platform, model, appVersion}
-  W->>CP: POST /api/v1/me/device-links/:id/approve
+  CP-->>P: {interval: 2, expires_in, console_origin, match_number}
+  CP-->>W: status claimed + device {name, platform, model, appVersion} + matchChoices
+  W->>CP: POST /api/v1/me/device-links/:id/approve {number}
   loop every interval
     P->>CP: POST /oauth/token grant_type=…device-link, code, code_verifier, client_id
     CP-->>P: authorization_pending | tokens + org_id + org_name
@@ -109,11 +109,11 @@ sequenceDiagram
 
 States of a `device_link` row: `waiting → claimed → approved → redeemed`, or `denied`, `cancelled`, `expired`. Every transition is one conditional `UPDATE … WHERE status = <from state>`, so two replicas or two phones cannot both succeed.
 
-| Step    | Window                                                                                 | Refusal                                                                                 |
-| ------- | -------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
-| Claim   | ≤ 120 s after creation                                                                 | `expired_token` (expired or dialog closed), `invalid_grant` (unknown or used)           |
-| Approve | ≤ 60 s after the claim, by the same member in an interactive session                   | 409 once the status is no longer `claimed`                                              |
-| Redeem  | ≤ 60 s after approval, with the claim's `client_id` and the verifier for its challenge | `authorization_pending`, `slow_down`, `access_denied`, `expired_token`, `invalid_grant` |
+| Step    | Window                                                                                        | Refusal                                                                                        |
+| ------- | --------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| Claim   | ≤ 120 s after creation                                                                        | `expired_token` (expired or dialog closed), `invalid_grant` (unknown or used)                  |
+| Approve | ≤ 60 s after the claim, by the same member in an interactive session, with the phone's number | 409 once the status is no longer `claimed`; 422 for a wrong number, which also denies the link |
+| Redeem  | ≤ 60 s after approval, with the claim's `client_id` and the verifier for its challenge        | `authorization_pending`, `slow_down`, `access_denied`, `expired_token`, `invalid_grant`        |
 
 Two rules hold across all three steps: a link never outlives creation + 4 minutes (the sum of the windows), and a link whose dialog has not polled for 10 seconds is refused at claim, approval and redemption alike (`expired_token` to the phone). Closing the dialog sends `DELETE /me/device-links/:id` (→ `cancelled`); if the tab crashes, the heartbeat stops and the link dies within 10 seconds. The dialog keeps polling until it sees `redeemed`. While the dialog is open, an expired code is replaced automatically, up to 5 times (10 minutes); after that a **Show new code** button appears.
 
@@ -129,8 +129,8 @@ Console side: a new file `http/routes/device-links.ts`, mounted under `/api/v1` 
 
 ```
 POST   /api/v1/me/device-links                 {orgId, scopes: ('mcp:read'|'mcp:write')[], sameDevice?: boolean} → 201 {id, url, expiresAt}
-GET    /api/v1/me/device-links/:id             → {status, expiresAt, device?: DeviceInfo, deviceId?, orgName}
-POST   /api/v1/me/device-links/:id/approve     → 204    (409 when not claimed)
+GET    /api/v1/me/device-links/:id             → {status, expiresAt, device?: DeviceInfo, deviceId?, orgName, matchChoices?: number[]}
+POST   /api/v1/me/device-links/:id/approve     {number} → 204    (409 when not claimed, 422 for a wrong number)
 POST   /api/v1/me/device-links/:id/deny        → 204
 DELETE /api/v1/me/device-links/:id             → 204    (cancel; idempotent)
 ```
@@ -144,7 +144,7 @@ POST /oauth/device-link      (form or JSON)
   code, client_id, code_challenge, code_challenge_method=S256,
   installation_id (UUID), device_name, device_platform (ios|android|macos),
   device_model?, os_version?, app_id?, app_version?
-→ 200 {interval: 2, expires_in, console_origin}
+→ 200 {interval: 2, expires_in, console_origin, match_number}
 
 POST /oauth/token  grant_type=urn:agentconnect:params:oauth:grant-type:device-link
   code, client_id, code_verifier
@@ -205,10 +205,12 @@ The existing `OAuthService` reaper (`reapExpired`) also deletes links older than
 
 Two residual risks are accepted:
 
-- Until number matching ships (phase 4), someone watching a shared screen can claim first under the member's phone model; only the member noticing "already used" on their own phone stops the approval.
+- Someone watching a shared screen can still claim first under the member's phone model. Number matching (below) leaves them one guess in three: the member's own phone shows "already used" and no number, so the member has nothing to pick.
 - A member who scans someone else's code signs in to that person's account on a known server. The phone names the account and organization (from `org_id` / `org_name` and `GET /me`) before it opens it.
 
-**Approval on the console is required before tokens are issued.** The member is already looking at the dialog, approval costs one click, and it is the only thing that makes a seen code useless. Number matching (the phone shows two digits, the console asks to pick them from three) also guards against reflexive approval; it comes in phase 4 (§9).
+**Approval on the console is required before tokens are issued.** The member is already looking at the dialog, approval costs one click, and it is the only thing that makes a seen code useless.
+
+**Number matching** (phase 4) guards against reflexive approval. At the claim the CP draws a two-digit number (10–99) for the phone (`match_number` in the claim response) and three distinct choices that include it (`device_link.matchNumber`, `matchChoices`). The dialog shows only the choices, never which one is right; picking one is the approval (`POST …/approve {number}`). A wrong pick denies the link at once (422; the phone gets `access_denied`), so a claimer who is not in the member's hand gets one guess, not three. A link claimed before this shipped has no number, and its approval takes any.
 
 ### 4.2 Trusting the server in the QR code
 
@@ -463,7 +465,7 @@ This design does not do it. Today an owner ends all of a member's phone access b
   1. Organization dropdown (default: current organization); no scope toggle, the phone always gets full access (§3.5).
   2. The QR code (`qrcode.react`, already used by `platforms/wechat/login.tsx`), 220 px, with the server host below it, a countdown "Expires in 1:47", and three steps: open the app, tap **Sign in with QR code**, point it here. "Do not share this code or a screenshot of it."
   3. On expiry the code is replaced in place (§3.3); after five replacements, a blurred code with **Show new code**.
-  4. Claimed: device name, platform, app version, **Sign in** / **Cancel**.
+  4. Claimed: device name, platform, app version, "Pick the number shown on your phone" with three number buttons (picking one signs in) and **Cancel**; a wrong pick ends with "That number is not the one on the phone…" and **Show new code**.
   5. Done: "Pixel 8 is signed in to Acme." **Done** / **Revoke**.
   - Errors: the link was cancelled elsewhere; the organization requires SSO (reusing the console's existing SSO prompt).
 - **A phone-width console** (≤ 768 px) shows **Open in the AgentConnect app** instead of the QR code, linking to the same URL (the universal link / App Link opens the app on the same phone), with the same approval step. That link is created with `sameDevice: true` (§3.3), so it survives the console tab being paused while the app claims it.
@@ -473,7 +475,7 @@ This design does not do it. Today an owner ends all of a member's phone access b
 
 - **Sign-in screen**: **Sign in with browser** (today's button), with **Sign in with QR code** below it; the "Server: …" row stays and applies only to browser sign-in.
 - **Scanner** (`lib/features/auth/qr_sign_in.dart`): full-screen camera, square viewfinder, torch toggle (inferred choice: `mobile_scanner`, with the bundled ML Kit model on Android so phones without Google Play services can scan too). Camera permission: iOS already sets `NSCameraUsageDescription` for photos (read), extended with "…and to scan sign-in codes"; Android requests `CAMERA` on the first scan. Denied → "Allow camera access in Settings, or sign in with the browser", with a button to the system settings.
-- **After the scan**: an unknown server first shows the confirmation page (§4.2); then "**Confirm on your computer**: Pixel 8" with a spinner while polling; then the new account opens.
+- **After the scan**: an unknown server first shows the confirmation page (§4.2); then "**Confirm on your computer**: Pixel 8" with the claim's `match_number` in large digits ("Pick this number on your computer") and a spinner while polling; then the new account opens.
 - **Errors**: not an AgentConnect code ("This is not a sign-in code"); expired or dialog closed ("This code has expired. Show a new code on your computer"); already used ("This code was already used. If that wasn't you, check Devices in your profile"); denied on the console ("Sign-in was cancelled on your computer"); unknown payload version ("Update the app to use this code"); server unreachable; server does not support QR sign-in; code does not match its server; no longer a member.
 - **Universal / App Links**: add `/mobile/link` to the associated paths of the build's console host; the custom scheme adds `agentconnect://link`. Both land on the same screen as a scan. Every build (test builds included) uses the single `agentconnect` scheme instead of a separate test-build scheme.
 - **Settings**: **Organizations** grouped by server, with the §6.3 switcher; **This device** shows the device name (editable, `PUT /me/devices/current`) and a per-server **Sign out of this device**; **Add organization** (QR code or browser).
@@ -498,7 +500,7 @@ Verification: integration tests on Testcontainers Postgres with `FakeClock` cove
 
 The owner accepted every recommendation:
 
-1. **Approval on the console is required before tokens are issued** (§4.1). Number matching comes in phase 4.
+1. **Approval on the console is required before tokens are issued** (§4.1). Number matching shipped in phase 4: the phone shows one number, the console offers three, and a wrong pick refuses the phone.
 2. **Code lifetime**: 2 minutes per code, replaced automatically while the dialog is open, up to 10 minutes (§3.3).
 3. **Browserless organization switching** (§6 option B): a view-only device stays view-only in every organization it switches into. No organization-level setting to forbid it; organizations that require SSO already refuse it (§6.2).
 4. **Unknown servers**: a confirmation page naming the host, no allowlist (§4.2).
