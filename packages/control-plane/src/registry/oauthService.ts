@@ -473,6 +473,7 @@ export class OAuthService {
             appVersion: device.appVersion
           },
           method: input.method,
+          canSwitch: input.canSwitch,
           at: now
         })
         .catch(() => undefined)

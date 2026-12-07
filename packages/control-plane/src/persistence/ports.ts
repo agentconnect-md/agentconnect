@@ -8337,6 +8337,8 @@ export interface UserRepo {
   getProfile(userId: string): Promise<UserProfileRecord | null>
   /** The stored address when a sign-in method verified it as the account's own; null otherwise (security notices go only there). */
   verifiedEmail(userId: string): Promise<string | null>
+  /** Count one new-device email against the member's rolling window; false once `cap` went out within `windowMs` (§4.5). */
+  reserveDeviceNotice(userId: string, now: Date, cap: number, windowMs: number): Promise<boolean>
 
   /** Self-service display-name edit (`PATCH /me`). Email remains immutable here;
    * profile-photo bytes have their own validated upload route. Throws P2025 (→ 404)

@@ -284,7 +284,7 @@ whatever authorized its trigger, and is meant to run in `microsandbox` or a pool
   organization counted apart, by recipient (`email-integration.md` §6.2, §6.3, §6.4). The Control
   Plane, which holds that token to hand it to relays, also sends one fixed notice with it: the
   new-device email (`mobile-devices-qr-login.md` §4.5), from the reserved `no-reply` address, only to
-  the signed-in member's own verified address; a daemon receives credentials only for what is placed on it. Code-host
+  the signed-in member's own verified address, at most five a member a day; a daemon receives credentials only for what is placed on it. Code-host
   runtime requests use the daemon's credential proxy, reached through the environment's existing
   route; provider-key substitution has its own proxy contract. A placeholder is agent-bound, and
   the proxy checks the requested repository and access tier before presenting an upstream token.

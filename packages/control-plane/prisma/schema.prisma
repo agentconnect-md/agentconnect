@@ -193,6 +193,9 @@ model User {
   email                   String    @unique
   // Set while a sign-in method that verifies addresses reports `email` as the account's own: a social method other than Microsoft, or the deployment's connector when it takes only verified ones.
   emailVerifiedAt         DateTime? @db.Timestamptz(6)
+  // New-device emails (mobile-devices-qr-login.md §4.5): how many went out in the 24 hours from deviceNoticeWindowAt.
+  deviceNoticeWindowAt    DateTime? @db.Timestamptz(6)
+  deviceNoticeCount       Int       @default(0)
   // SSO connectors whose identity on the account asserts `email`; one counts only for the organization that owns it and holds the address's domain.
   emailSsoConnectorIds    String[]  @default([])
   // Lower-cased addresses a linked sign-in method that verifies addresses reports, the stored one included; each counts in every organization.

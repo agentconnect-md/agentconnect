@@ -16,7 +16,7 @@ export interface EmailDeployment {
   /** The domain every agent address is on, lower-cased. */
   mailDomain: string
   accountId: string
-  /** Secret material, never logged or returned; it reaches the relay and never a daemon (§2). */
+  /** Secret material, never logged or returned; it reaches the relay, and the CP's own notice sender, never a daemon (§2). */
   apiToken: string
   /** The secret the ingress Worker signs each inbound post with; never logged or returned. */
   ingressSecret: string
