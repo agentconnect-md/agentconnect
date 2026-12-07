@@ -4302,19 +4302,6 @@
         "returnToFull": "Return to Full access",
         "confirmFull": "Allow every tool of {provider} for this agent again?",
         "keepRestrictions": "Keep restrictions"
-      },
-      "notes": {
-        "title": "Notes",
-        "on": "On",
-        "off": "Off",
-        "quiet": "Write after quiet of",
-        "minutes": {
-          "10": "10 minutes",
-          "30": "30 minutes",
-          "60": "1 hour",
-          "240": "4 hours",
-          "1440": "1 day"
-        }
       }
     }
   },
@@ -8045,6 +8032,41 @@
             "key_version_missing": "Private key missing for a key version",
             "sdk_unavailable": "WeCom archive SDK unavailable",
             "pull_failed": "Pull from WeCom failed"
+          }
+        },
+        "notes": {
+          "title": "Notes",
+          "quiet": "Write after quiet of",
+          "minutes": {
+            "10": "10 minutes",
+            "30": "30 minutes",
+            "60": "1 hour",
+            "240": "4 hours",
+            "1440": "1 day"
+          }
+        }
+      },
+      "app": {
+        "title": "WeCom app for names",
+        "corpId": "Enterprise ID",
+        "secret": "App secret",
+        "secretStored": "Saved · enter a new one to replace it",
+        "secretAgain": "Required again for a new enterprise ID",
+        "secretRequired": "Enter the app secret again for this enterprise ID.",
+        "saved": "WeCom app saved.",
+        "remove": "Remove",
+        "removePrompt": "Remove the enterprise ID and app secret from every WeCom bot in this organization?",
+        "keep": "Keep",
+        "removed": "WeCom app removed.",
+        "status": {
+          "label": "Status",
+          "pending": "Not checked yet",
+          "ok": "Connected",
+          "checkedAt": "Checked {when}",
+          "codes": {
+            "secret_rejected": "Wrong enterprise ID or app secret",
+            "ip_not_allowed": "This daemon’s address is not on the app’s trusted IP list",
+            "unreachable": "Could not reach WeCom"
           }
         }
       },

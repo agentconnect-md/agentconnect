@@ -357,7 +357,7 @@ describe('the WeCom connection with an archive', () => {
         botId: 'aibot-example',
         secret: 'secret-placeholder',
         integrations: [{ agentId: 'agent', integrationId: 'int-wecom' }],
-        ...(archive ? { archive } : {})
+        ...(archive ? { archive: { ...archive, notes: { enabled: true, quietMinutes: 30 } } } : {})
       },
       {
         onMessage: () => undefined,
@@ -380,7 +380,7 @@ describe('the WeCom connection with an archive', () => {
   it('offers history only while both fields are set, and asks the status when they arrive', async () => {
     const { conn, reports } = connect()
     expect(offersReadPort(conn, 'getChannelHistory')).toBe(false)
-    conn.setArchive({ serverUrl: fake.url, token: TOKEN })
+    conn.setArchive({ serverUrl: fake.url, token: TOKEN, notes: { enabled: true, quietMinutes: 30 } })
     expect(offersReadPort(conn, 'getChannelHistory')).toBe(true)
     await vi.waitFor(() => expect(reports).toHaveLength(1))
     expect(reports[0]).toMatchObject({
@@ -550,8 +550,17 @@ describe('the WeCom connection with an archive', () => {
     fake.routes.set(`/v1/groups/${GROUP}`, () => ({
       body: { id: GROUP, name: 'Release team', members: [member('aibot-example', 'bot')] }
     }))
-    expect(conn.setArchive({ serverUrl: fake.url, token: TOKEN })).toBe(true)
-    expect(conn.setArchive({ serverUrl: fake.url, token: TOKEN })).toBe(false)
+    expect(conn.setArchive({ serverUrl: fake.url, token: TOKEN, notes: { enabled: true, quietMinutes: 30 } })).toBe(
+      true
+    )
+    expect(conn.setArchive({ serverUrl: fake.url, token: TOKEN, notes: { enabled: true, quietMinutes: 30 } })).toBe(
+      false
+    )
+    // A changed Notes setting is applied without replacing the client.
+    expect(conn.setArchive({ serverUrl: fake.url, token: TOKEN, notes: { enabled: false, quietMinutes: 240 } })).toBe(
+      false
+    )
+    expect(conn.notesSetting()).toEqual({ enabled: false, quietMinutes: 240 })
     expect(await conn.getChannelInfo(GROUP)).toEqual({ id: GROUP, isIm: false, isPrivate: true, name: 'Release team' })
   })
 
@@ -577,7 +586,11 @@ describe('the WeCom connection with an archive', () => {
           {
             id: 'int-wecom',
             platform: 'wecom',
-            config: { botId: 'aibot-example', secret: 'secret-placeholder', ...(archive ? { archive } : {}) }
+            config: {
+              botId: 'aibot-example',
+              secret: 'secret-placeholder',
+              ...(archive ? { archive: { ...archive, notes: { enabled: true, quietMinutes: 30 } } } : {})
+            }
           }
         ]
       }) as unknown as LoadedAgent
@@ -586,6 +599,6 @@ describe('the WeCom connection with an archive', () => {
       ...consolidateWeCom([agent({ serverUrl: 'https://archive.example.test', token: TOKEN })]).entries()
     ]
     expect(withArchive[0]![0]).toBe(without[0]![0])
-    expect(withArchive[0]![1].archive).toEqual({ serverUrl: 'https://archive.example.test', token: TOKEN })
+    expect(withArchive[0]![1].archive).toMatchObject({ serverUrl: 'https://archive.example.test', token: TOKEN })
   })
 })

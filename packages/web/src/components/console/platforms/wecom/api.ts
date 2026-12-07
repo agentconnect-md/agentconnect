@@ -1,5 +1,5 @@
 import type { ArchiveCheckFailure } from '@agentconnect.md/protocol'
-import { apiDelete, apiGet, apiPut, claimWeComScan, orgBase, startWeComScan } from '@/lib/api'
+import { apiDelete, apiGet, apiPut, claimWeComScan, orgBase, startWeComScan, type NotesSetting } from '@/lib/api'
 
 export type { WeComScanClaimDto, WeComScanStartDto } from '@/lib/api'
 
@@ -26,6 +26,8 @@ export interface WeComArchiveStatus {
 export interface WeComArchive {
   serverUrl: string | null
   tokenSet: boolean
+  /** Whether notes are written of its conversations, and after how long quiet (notes.md §6); null while no archive is set. */
+  notes: NotesSetting | null
   status: WeComArchiveStatus | null
 }
 
@@ -34,8 +36,8 @@ export const weComArchivePath = (botId: string, orgId?: string) =>
 
 export const fetchWeComArchive = (path: string) => apiGet<WeComArchive>(path)
 
-/** Owners only; a token is required unless the address is the one the stored token was entered with. */
-export const saveWeComArchive = (botId: string, body: { serverUrl: string; token?: string }) =>
+/** Owners only; a token is required unless the address is the one the stored token was entered with, and absent `notes` keeps the stored setting. */
+export const saveWeComArchive = (botId: string, body: { serverUrl: string; token?: string; notes?: NotesSetting }) =>
   apiPut<WeComArchive>(weComArchivePath(botId), body)
 
 export const clearWeComArchive = (botId: string) => apiDelete<WeComArchive>(weComArchivePath(botId))

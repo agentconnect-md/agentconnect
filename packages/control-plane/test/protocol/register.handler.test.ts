@@ -269,7 +269,6 @@ describe('register handler — authoritative reconcile snapshot + idempotency + 
       // #536: self-introduce-on-join — always shipped (definite column) so a toggle replicates.
       introduceOnJoin: false,
       autoPublishKnowledge: false,
-      notes: { enabled: true, quietMinutes: 30 },
       computerUse: null, // always shipped value-or-null so switching computer use off replicates
       // The execution strategy (session-executors.md §5) — always shipped (definite column); default host.
       execution: 'host',

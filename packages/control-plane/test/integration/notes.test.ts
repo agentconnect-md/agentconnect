@@ -225,29 +225,6 @@ describe('a notes run’s session (notes.md §4.5)', () => {
   })
 })
 
-describe('the Notes setting (notes.md §6)', () => {
-  it('defaults to on after thirty minutes and changes part by part', async () => {
-    const app = appAs(DEFAULT_OWNER_ID).app
-    const created = await app.inject({
-      method: 'POST',
-      url: `${ORG}/agents`,
-      payload: { name: `notes-${randomUUID().slice(0, 8)}`, runtime: 'claude' }
-    })
-    expect(created.statusCode).toBe(201)
-    const { id, notes } = created.json() as { id: string; notes: unknown }
-    expect(notes).toEqual({ enabled: true, quietMinutes: 30 })
-    const patch = (payload: Record<string, unknown>) =>
-      app.inject({ method: 'PATCH', url: `${ORG}/agents/${id}`, payload })
-    expect((await patch({ notes: { quietMinutes: 240 } })).json()).toMatchObject({
-      notes: { enabled: true, quietMinutes: 240 }
-    })
-    expect((await patch({ notes: { enabled: false } })).json()).toMatchObject({
-      notes: { enabled: false, quietMinutes: 240 }
-    })
-    expect((await patch({ notes: { quietMinutes: 45 } })).statusCode).toBe(400)
-  })
-})
-
 describe('the notes’ source conversation (notes.md §7.3)', () => {
   const PAGE: NotesSourceMessagesPage = {
     messages: [

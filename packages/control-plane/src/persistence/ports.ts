@@ -72,7 +72,6 @@ import type {
   CapabilityDecider,
   CapabilityKind,
   CapabilityRequestStatus,
-  AgentNotesSetting,
   NotesSource
 } from '@agentconnect.md/protocol'
 import type {
@@ -1837,7 +1836,6 @@ export interface CreateAgentInput {
   pause?: boolean // operational message-processing toggle (#288); true ⇒ daemon skips all turns
   introduceOnJoin?: boolean // #536: self-introduce to peers on a genuine channel join (absent ⇒ DB default false)
   autoPublishKnowledge?: boolean // its knowledge suggestions are published without review (organization-knowledge.md §16.2); absent ⇒ off
-  notes?: AgentNotesSetting // the Notes setting (notes.md §6); absent ⇒ on, thirty minutes
   newConversationMode?: NewConversationMode // what its new rooms and group DMs start at; absent ⇒ the platform default
   computerUse?: AgentComputerSetting // the managed computer mode (computer-use.md §4.1); absent ⇒ none
   execution?: string // the strategy slug sessions run in (session-executors.md §5); absent ⇒ DB default host
@@ -1898,7 +1896,6 @@ export interface UpdateAgentInput {
   pause?: boolean | null // operational message-processing toggle (#288); null clears
   introduceOnJoin?: boolean // #536: self-introduce to peers on a genuine channel join
   autoPublishKnowledge?: boolean // turning it on takes `opts.mayTurnOnAutoPublishKnowledge` (§16.2)
-  notes?: Partial<AgentNotesSetting> // the Notes setting (notes.md §6); an absent part is kept
   newConversationMode?: NewConversationMode | null // what its new rooms and group DMs start at; null restores the platform default
   computerUse?: AgentComputerSetting | null // the managed computer mode (computer-use.md §4.1); replaced wholesale, null clears
   execution?: string // the strategy slug, resolved by the route against the placement's table
@@ -2005,7 +2002,6 @@ export interface AgentRecord {
   allowedTargetAgentIds: string[] // agent.id set; meaningful only when outboundPolicy='selected'
   introduceOnJoin: boolean // #536: self-introduce to peers on a genuine channel join (default false)
   autoPublishKnowledge: boolean // its knowledge suggestions are published without review (organization-knowledge.md §16.2)
-  notes: AgentNotesSetting // the Notes setting (notes.md §6)
   newConversationMode: NewConversationMode | null // what its new rooms and group DMs start at; null ⇒ the platform default (Auto where the daemon reads it, else Mention)
   computerUse?: AgentComputerSetting // from runtimeOverrides.computerUse: the managed mode only, access lives on each Computer
   execution: string // the strategy slug sessions run in (session-executors.md §5)

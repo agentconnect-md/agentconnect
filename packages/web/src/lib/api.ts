@@ -453,7 +453,6 @@ export interface AgentDto {
   allowedTargetAgentIds: string[] // agent.id set, meaningful when outboundPolicy='selected'
   introduceOnJoin: boolean // #536: self-introduce to peers on a genuine channel join
   autoPublishKnowledge?: boolean // its knowledge suggestions are published without review (organization-knowledge.md §16.2); absent on an older CP
-  notes?: AgentNotesSetting // notes on its bots' archived conversations (notes.md §6); absent on an older CP
   newConversationMode?: NewConversationMode | null // what its new rooms and group DMs start at; null or absent ⇒ the platform default (Auto where the daemon reads it, else @-mentions)
   githubAppId?: string | null // the organization GitHub App the agent works through; null or absent ⇒ the built-in App
   execution?: string // the strategy slug sessions run in (session-executors.md §5); absent only on an older CP
@@ -1251,8 +1250,6 @@ export interface UpdateAgentInput {
   introduceOnJoin?: boolean
   /** Its knowledge suggestions are published without review; turning it on is an owner's (403 otherwise). */
   autoPublishKnowledge?: boolean
-  /** Notes on its bots' archived conversations, whole or in part (notes.md §6). */
-  notes?: Partial<AgentNotesSetting>
   /** What new rooms and group DMs start at; null restores the platform default. Existing conversations keep theirs. */
   newConversationMode?: NewConversationMode | null
   /** The managed computer mode, replaced wholesale; null clears (computer-use.md §4.1). */
@@ -2363,7 +2360,6 @@ export function agentFromDto(d: AgentDto): Agent {
     // Unset (older CP) reads as off — the product default.
     introduceOnJoin: d.introduceOnJoin ?? false,
     autoPublishKnowledge: d.autoPublishKnowledge ?? false,
-    ...(d.notes ? { notes: d.notes } : {}),
     newConversationMode: d.newConversationMode ?? null,
     githubAppId: d.githubAppId ?? null,
     // An older CP that names no strategy is read as the unplaced agent's host-only table.
@@ -3557,11 +3553,11 @@ export function listSessionArtifacts(
 
 // ── notes (notes.md §7) ─────────────────────────────────────────────────────
 
-/** How long a conversation must be quiet before the agent writes its notes. */
+/** How long a conversation must be quiet before its notes are written. */
 export type NotesQuietMinutes = 10 | 30 | 60 | 240 | 1440
 
-/** An agent's notes setting (notes.md §6). */
-export interface AgentNotesSetting {
+/** A source's Notes setting (notes.md §6), kept with the archive it reads. */
+export interface NotesSetting {
   enabled: boolean
   quietMinutes: NotesQuietMinutes
 }

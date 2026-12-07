@@ -1,5 +1,6 @@
 // The Notes watch, its record, a run's prompt and its closed tool set (notes.md §4).
 import { afterEach, describe, expect, it } from 'vitest'
+import type { NotesSetting } from '@agentconnect.md/protocol'
 import type { PlatformChannelHistoryMessage, PlatformChannelRef } from '../src/platforms/contract.js'
 import { NOTES_RECORD_SCHEMA } from '../src/store/notes-records.js'
 import type { LocalStore } from '../src/store/local-store.js'
@@ -22,10 +23,15 @@ afterEach(async () => {
   store = undefined
 })
 
-function fakeConn(refs: () => PlatformChannelRef[], history: PlatformChannelHistoryMessage[] = []) {
+function fakeConn(
+  refs: () => PlatformChannelRef[],
+  history: PlatformChannelHistoryMessage[] = [],
+  notes: () => NotesSetting = () => ({ enabled: true, quietMinutes: 30 })
+) {
   const asked: { activeSince?: string }[] = []
   return {
     asked,
+    notesSetting: notes,
     listChannels: async (o?: { activeSince?: string }) => (asked.push({ ...o }), refs()),
     getChannelInfo: async (id: string) => ({ id }),
     nameArchivedConversation: async () => '示例群',
@@ -60,10 +66,10 @@ async function world(
   let now = T0
   let enabled = true
   const jobs: NotesJob[] = []
-  const conn = fakeConn(refs)
+  const conn = fakeConn(refs, [], () => ({ enabled, quietMinutes: 30 }))
   const watch = new NotesWatch({
     now: () => now,
-    agents: () => [{ id: AGENT, notes: { enabled, quietMinutes: 30 }, integrations: [{ id: INT }] }],
+    agents: () => [{ id: AGENT, integrations: [{ id: INT }] }],
     mayRun: () => true,
     available,
     connection: () => conn,
@@ -161,9 +167,7 @@ describe('the Notes watch', () => {
     const second = fakeConn(() => [ref('archive:b', T0 + 3 * MIN)])
     const watch = new NotesWatch({
       now: () => now,
-      agents: () => [
-        { id: AGENT, notes: { enabled: true, quietMinutes: 30 }, integrations: [{ id: INT }, { id: OTHER }] }
-      ],
+      agents: () => [{ id: AGENT, integrations: [{ id: INT }, { id: OTHER }] }],
       mayRun: () => true,
       available: () => true,
       connection: (id) => (id === INT ? (away ? undefined : first) : second),
@@ -224,6 +228,47 @@ describe('the Notes watch', () => {
     await w.sweep()
     expect(w.jobs).toEqual([])
     expect((await store!.notesRecords.watch(AGENT, INT, T0 + 50 * MIN)).startedAt).toBe(T0 + 50 * MIN)
+  })
+
+  it('reads each bot’s own setting: its interval, and off forgets only that bot’s watch', async () => {
+    store = await openTestStore()
+    const OTHER = '00000000-0000-4000-8000-0000000000b2'
+    let now = T0
+    let firstOn = true
+    const jobs: NotesJob[] = []
+    const first = fakeConn(
+      () => [ref('archive:a', T0 + MIN)],
+      [],
+      () => ({ enabled: firstOn, quietMinutes: 10 })
+    )
+    const second = fakeConn(
+      () => [ref('archive:b', T0 + MIN)],
+      [],
+      () => ({ enabled: true, quietMinutes: 240 })
+    )
+    const watch = new NotesWatch({
+      now: () => now,
+      agents: () => [{ id: AGENT, integrations: [{ id: INT }, { id: OTHER }] }],
+      mayRun: () => true,
+      available: () => true,
+      connection: (id) => (id === INT ? first : second),
+      records: store.notesRecords,
+      run: async (job) => (jobs.push(job), {}),
+      log: { warn: () => {} }
+    })
+    const sweep = async () => {
+      await watch.sweep()
+      for (let i = 0; i < 20; i++) await new Promise((r) => setImmediate(r))
+    }
+    await sweep()
+    now = T0 + 15 * MIN
+    await sweep()
+    expect(jobs.map((j) => j.conversationId)).toEqual(['archive:a'])
+    firstOn = false
+    now = T0 + 20 * MIN
+    await sweep()
+    expect((await store.notesRecords.watch(AGENT, INT, T0 + 30 * MIN)).startedAt).toBe(T0 + 30 * MIN)
+    expect((await store.notesRecords.watch(AGENT, OTHER, T0 + 30 * MIN)).startedAt).toBe(T0)
   })
 
   it('keeps the week and its notes on the record, and no message', async () => {

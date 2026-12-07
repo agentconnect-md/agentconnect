@@ -34,7 +34,7 @@
  * MANIFEST (§5, pure data) is genuinely cross-host, and it goes to protocol when
  * the registry lands. This one is daemon-owned.
  */
-import type { PlaceExternalReason, RdMsgIm, RdMsgPlatformAction } from '@agentconnect.md/protocol'
+import type { NotesSetting, PlaceExternalReason, RdMsgIm, RdMsgPlatformAction } from '@agentconnect.md/protocol'
 import type { NormalizedMessage } from '../messages/normalized.js'
 import type { ObservedChat } from './observed-channels.js'
 
@@ -432,6 +432,8 @@ export interface PlatformConnection {
   nameArchivedConversation?(ref: PlatformChannelRef): Promise<string | undefined>
   /** The span of archived messages the archive last reported it did not keep, if any. */
   archiveGap?(): { from: string; to: string } | undefined
+  /** The Notes setting of the archive this connection serves (notes.md §6); undefined while it serves none. */
+  notesSetting?(): NotesSetting | undefined
   /** Provider thread history — backs mid-thread context recovery; absent ⇒ observed-only transcript rows. */
   getThreadReplies?(
     channel: string,

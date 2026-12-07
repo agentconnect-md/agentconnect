@@ -205,19 +205,40 @@ describe('WeCom installation', () => {
     expect(IntegrationWeComConfig.parse(config)).toEqual({ botId: 'aibot-example', secret: 'secret-placeholder' })
   })
 
-  it('projects the conversation archive only as its sealed address and token pair', async () => {
+  it('projects the conversation archive as its sealed address and token pair, with the Notes setting kept on the bot', async () => {
     const archive = { serverUrl: 'https://archive.example.test', token: 'archive-token-placeholder' }
-    const config = await createWeComCpProvider().projectIntegrationConfig(
-      {} as IntegrationRecord,
-      { externalAppId: 'aibot-example' } as BotRecord,
-      {} as IntegrationCoreEnvelope,
-      { botToken: 'secret-placeholder', appToken: 'aibot-example', signingSecret: null, archive }
-    )
-    expect(IntegrationWeComConfig.parse(config)).toEqual({
+    const project = (platformConfig: BotRecord['platformConfig']) =>
+      createWeComCpProvider().projectIntegrationConfig(
+        {} as IntegrationRecord,
+        { externalAppId: 'aibot-example', platformConfig } as BotRecord,
+        {} as IntegrationCoreEnvelope,
+        { botToken: 'secret-placeholder', appToken: 'aibot-example', signingSecret: null, archive }
+      )
+    expect(IntegrationWeComConfig.parse(await project(null))).toEqual({
       botId: 'aibot-example',
       secret: 'secret-placeholder',
-      archive
+      archive: { ...archive, notes: { enabled: true, quietMinutes: 30 } }
     })
+    const notes = { enabled: false, quietMinutes: 1440 }
+    expect(IntegrationWeComConfig.parse(await project({ archiveNotes: notes }))).toMatchObject({
+      archive: { ...archive, notes }
+    })
+  })
+
+  it("projects the bot's organization's app credential, and none for an organization without one", async () => {
+    const app = { corpId: 'corp-example', secret: 'app-secret-placeholder' }
+    const provider = createWeComCpProvider({
+      organizationApp: async (orgId) => (orgId === 'org-with-app' ? app : null)
+    })
+    const project = (orgId: string) =>
+      provider.projectIntegrationConfig(
+        {} as IntegrationRecord,
+        { orgId, externalAppId: 'aibot-example' } as BotRecord,
+        {} as IntegrationCoreEnvelope,
+        { botToken: 'secret-placeholder', appToken: 'aibot-example', signingSecret: null }
+      )
+    expect(IntegrationWeComConfig.parse(await project('org-with-app')).app).toEqual(app)
+    expect(IntegrationWeComConfig.parse(await project('org-without')).app).toBeUndefined()
   })
 
   it("projects the bot's organization's app credential, and none for an organization without one", async () => {

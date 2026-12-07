@@ -415,15 +415,6 @@ export type ChatCallerRole = z.infer<typeof ChatCallerRole>
 /** An agent holds at most this many live secrets (capability-requests.md §4.9.2); the CP refuses a save past it. */
 export const LIVE_SECRETS_MAX = 100
 
-// The quiet intervals an agent's Notes may wait for, in minutes (notes.md §6).
-export const NOTES_QUIET_MINUTES = [10, 30, 60, 240, 1440] as const
-export const NotesQuietMinutes = z.union([z.literal(10), z.literal(30), z.literal(60), z.literal(240), z.literal(1440)])
-export type NotesQuietMinutes = z.infer<typeof NotesQuietMinutes>
-// The agent's Notes setting (notes.md §6): on by default, written after thirty quiet minutes.
-export const AgentNotesSetting = z.object({ enabled: z.boolean(), quietMinutes: NotesQuietMinutes })
-export type AgentNotesSetting = z.infer<typeof AgentNotesSetting>
-export const DEFAULT_AGENT_NOTES: AgentNotesSetting = { enabled: true, quietMinutes: 30 }
-
 export const AgentSpec = z.object({
   // Owning tenant. Optional only for CP/daemon rolling compatibility; a current CP always sends it.
   orgId: z.string().min(1).max(64).optional(),
@@ -581,8 +572,6 @@ export const AgentSpec = z.object({
   introduceOnJoin: z.boolean().optional(),
   // Its knowledge suggestions are published without review (organization-knowledge.md §16.2); the daemon reads it only to tell the agent so. Absent ⇒ leave the on-disk value alone.
   autoPublishKnowledge: z.boolean().optional(),
-  // The agent's Notes setting (notes.md §6). Absent ⇒ leave the on-disk value alone.
-  notes: AgentNotesSetting.optional(),
   // The strategy this agent's sessions run in (session-executors.md §5). A current CP always ships it; absent ⇒ leave the on-disk value alone, which reads as `host`.
   execution: ExecutorStrategyName.optional(),
   // True when this agent is an org built-in preset (preset-agents.md §3.1): a

@@ -167,7 +167,9 @@ describe('a WeCom connection naming people through the app credential', () => {
         botId: 'aibot-example',
         secret: 'secret-placeholder',
         integrations: [],
-        ...(settings.archive ? { archive: { serverUrl: api.url, token: ARCHIVE_TOKEN } } : {}),
+        ...(settings.archive
+          ? { archive: { serverUrl: api.url, token: ARCHIVE_TOKEN, notes: { enabled: true, quietMinutes: 30 } } }
+          : {}),
         ...(settings.app ? { app: APP } : {})
       },
       {

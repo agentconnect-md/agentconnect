@@ -4302,19 +4302,6 @@
         "returnToFull": "恢复完全访问",
         "confirmFull": "要重新允许此 Agent 使用 {provider} 的所有工具吗？",
         "keepRestrictions": "保留限制"
-      },
-      "notes": {
-        "title": "纪要",
-        "on": "开",
-        "off": "关",
-        "quiet": "多久没有新消息后写纪要",
-        "minutes": {
-          "10": "10 分钟",
-          "30": "30 分钟",
-          "60": "1 小时",
-          "240": "4 小时",
-          "1440": "1 天"
-        }
       }
     }
   },
@@ -8045,6 +8032,41 @@
             "key_version_missing": "缺少某个密钥版本的私钥",
             "sdk_unavailable": "企业微信存档 SDK 不可用",
             "pull_failed": "从企业微信拉取失败"
+          }
+        },
+        "notes": {
+          "title": "纪要",
+          "quiet": "多久没有新消息后写纪要",
+          "minutes": {
+            "10": "10 分钟",
+            "30": "30 分钟",
+            "60": "1 小时",
+            "240": "4 小时",
+            "1440": "1 天"
+          }
+        }
+      },
+      "app": {
+        "title": "用于显示姓名的企业微信自建应用",
+        "corpId": "企业ID",
+        "secret": "自建应用 Secret",
+        "secretStored": "已保存 · 输入新的 Secret 以替换",
+        "secretAgain": "更换企业ID后需重新输入",
+        "secretRequired": "请为此企业ID重新输入自建应用 Secret。",
+        "saved": "自建应用已保存。",
+        "remove": "移除",
+        "removePrompt": "从本组织所有企业微信机器人移除企业ID和自建应用 Secret?",
+        "keep": "保留",
+        "removed": "自建应用已移除。",
+        "status": {
+          "label": "状态",
+          "pending": "尚未检查",
+          "ok": "已连接",
+          "checkedAt": "检查于 {when}",
+          "codes": {
+            "secret_rejected": "企业ID或 Secret 错误",
+            "ip_not_allowed": "此 daemon 的地址不在应用的企业可信IP中",
+            "unreachable": "无法连接企业微信"
           }
         }
       },

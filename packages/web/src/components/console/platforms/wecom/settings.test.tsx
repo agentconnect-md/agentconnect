@@ -58,7 +58,7 @@ function bot(over: Partial<BotDto> = {}): BotDto {
 
 const SERVER = 'https://archive.example.test'
 
-const EMPTY: WeComArchive = { serverUrl: null, tokenSet: false, status: null }
+const EMPTY: WeComArchive = { serverUrl: null, tokenSet: false, notes: null, status: null }
 
 function status(over: Partial<WeComArchiveStatus> = {}): WeComArchiveStatus {
   return {
@@ -76,6 +76,7 @@ function status(over: Partial<WeComArchiveStatus> = {}): WeComArchiveStatus {
 const archive = (over: Partial<WeComArchive> = {}): WeComArchive => ({
   serverUrl: SERVER,
   tokenSet: true,
+  notes: { enabled: true, quietMinutes: 30 },
   status: status(),
   ...over
 })
@@ -208,6 +209,8 @@ describe('WeCom conversation archive settings', () => {
   it('reads the archive of this bot in the active organization', async () => {
     await renderArchive(EMPTY)
     expect(mocks.fetchArchive).toHaveBeenCalledWith('/orgs/org-1/bots/bot-1/wecom/archive')
+    // No archive, no Notes.
+    expect(host.querySelector('[role="switch"]')).toBeNull()
   })
 
   it('shows a non-owner nothing while no archive server is set', async () => {
@@ -329,6 +332,35 @@ describe('WeCom conversation archive settings', () => {
     expect(mocks.saveArchive).toHaveBeenCalledTimes(1)
     await act(async () => vi.advanceTimersByTimeAsync(5_000))
     expect(mocks.fetchArchive).toHaveBeenCalledTimes(settled + 1)
+  })
+
+  it('offers the Notes switch and interval only once an archive is set, saved through the archive', async () => {
+    await renderArchive(archive())
+    const toggle = () => host.querySelector<HTMLButtonElement>('[role="switch"]')!
+    const interval = () => host.querySelector<HTMLSelectElement>('select')
+    expect(toggle().getAttribute('aria-checked')).toBe('true')
+    expect(interval()?.value).toBe('30')
+
+    mocks.saveArchive.mockResolvedValue(archive({ notes: { enabled: true, quietMinutes: 240 } }))
+    await act(async () => {
+      interval()!.value = '240'
+      interval()!.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    await flush()
+    expect(mocks.saveArchive).toHaveBeenLastCalledWith('bot-1', {
+      serverUrl: SERVER,
+      notes: { enabled: true, quietMinutes: 240 }
+    })
+    expect(interval()?.value).toBe('240')
+
+    mocks.saveArchive.mockResolvedValue(archive({ notes: { enabled: false, quietMinutes: 240 } }))
+    await click(toggle())
+    expect(mocks.saveArchive).toHaveBeenLastCalledWith('bot-1', {
+      serverUrl: SERVER,
+      notes: { enabled: false, quietMinutes: 240 }
+    })
+    expect(toggle().getAttribute('aria-checked')).toBe('false')
+    expect(interval()).toBeNull()
   })
 
   it('removes the address and token after the owner confirms', async () => {

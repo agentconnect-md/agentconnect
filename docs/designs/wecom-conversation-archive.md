@@ -77,8 +77,15 @@ Telling members and outside contacts that their conversations are archived is
 the organization's obligation under WeCom's own rules. The product adds no
 notice of its own.
 
-Both set is the switch; there is no other setting and nothing to configure on
-the deployment. The daemon asks the server for its status when the fields are
+Both set is the switch for reading; nothing is configured on the deployment.
+Once an archive is set, its form also carries the archive's Notes setting
+([notes.md](notes.md) §6): whether notes are written of its conversations and
+after how long quiet, on after thirty minutes by default. It belongs to the
+archive rather than to the agent because it is a property of the source read,
+and another kind of source may need other options. It is not secret, so it is
+kept on the bot beside the archive's status, not in the secret store; it is
+saved through the same owner-only route, sent to the daemon with the archive,
+and removed with it. The daemon asks the server for its status when the fields are
 saved and from then on with the integration's health, and the settings show
 it: the last successful pull or a bounded error code, and the egress address
 the organization must list in WeCom's admin console.

@@ -2,6 +2,7 @@ import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { FakeClock } from '@agentconnect.md/connection'
+import type { IntegrationWeComArchive } from '@agentconnect.md/protocol'
 import type { LoadedAgent } from '../src/agents/load-agents.js'
 import { ConnectionReconciler, type ConnectionReconcilerHost } from '../src/platforms/connection-reconciler.js'
 import { WECOM_KICK_COOLDOWN_BASE_MS, type WeComConnection } from '../src/platforms/wecom/connection.js'
@@ -24,7 +25,7 @@ afterEach(() => {
 
 const BOT = 'aibot-example'
 
-function agent(id: string, secret: string, archive?: { serverUrl: string; token: string }): LoadedAgent {
+function agent(id: string, secret: string, archive?: IntegrationWeComArchive): LoadedAgent {
   const config = { botId: BOT, secret, ...(archive ? { archive } : {}) }
   return {
     id,
@@ -163,7 +164,13 @@ describe('WeCom connection reconciliation', () => {
     try {
       await reconciler.reconcileWeComConnections()
       await vi.waitFor(() => expect(saved).toEqual([[group, 'user-alice…']]))
-      setAgents([agent('a', 'secret-placeholder', { serverUrl, token: 'archive-token-placeholder' })])
+      setAgents([
+        agent('a', 'secret-placeholder', {
+          serverUrl,
+          token: 'archive-token-placeholder',
+          notes: { enabled: true, quietMinutes: 30 }
+        })
+      ])
       await reconciler.reconcileWeComConnections()
       await vi.waitFor(() => expect(saved).toContainEqual([group, 'Release team']))
       await vi.waitFor(() => expect(saved).toContainEqual(['user-alice', 'Example member']))

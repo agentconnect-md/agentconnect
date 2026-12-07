@@ -7,6 +7,7 @@ import { WECOM_PLATFORM, type IntegrationWeComConfig } from '@agentconnect.md/pr
 import { TENANTLESS_SENTINEL } from '../../persistence/ports.js'
 import type { OrgId } from '../../domain/ids.js'
 import type { CpConfigRefusal, CpPlatformProvider, CpValidatedIdentity } from '../provider.js'
+import { archiveNotesSetting } from './archive.js'
 
 /** WeCom's public long-connection endpoint; privately deployed WeCom is out of scope. */
 export const WECOM_LONG_CONNECTION_URL = 'wss://openws.work.weixin.qq.com'
@@ -246,7 +247,7 @@ export function createWeComCpProvider(deps: WeComCpProviderDeps = {}): CpPlatfor
     async projectIntegrationConfig(_integration, bot, _core, secrets): Promise<IntegrationWeComConfig> {
       // The archive's address and token travel only as the sealed pair, so the token goes to no other host.
       const archive = secrets.archive
-        ? { serverUrl: secrets.archive.serverUrl, token: secrets.archive.token }
+        ? { serverUrl: secrets.archive.serverUrl, token: secrets.archive.token, notes: archiveNotesSetting(bot) }
         : undefined
       const app = await deps.organizationApp?.(bot.orgId)
       return {
