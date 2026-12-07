@@ -5,6 +5,7 @@ import { prisma } from '../setup.db.js'
 import { buildHttpApp, type HttpApp } from '../fakes/build-http.js'
 import { PgOAuthRepo } from '../../src/persistence/repositories/oauth.repo.js'
 import { DEFAULT_ORG_ID } from '../../prisma/seed.js'
+import type { NewDeviceNotice, NewDeviceNotifier } from '../../src/registry/newDeviceEmail.js'
 
 const GRANT = 'urn:agentconnect:params:oauth:grant-type:device-link'
 const opened: HttpApp[] = []
@@ -12,8 +13,14 @@ afterEach(async () => {
   await Promise.all(opened.splice(0).map((a) => a.close()))
 })
 
-async function start(): Promise<string> {
-  const app = buildHttpApp(prisma, { PUBLIC_WEB_URL: 'https://console.example.test' })
+async function start(notifier?: NewDeviceNotifier): Promise<string> {
+  const app = buildHttpApp(
+    prisma,
+    { PUBLIC_WEB_URL: 'https://console.example.test' },
+    undefined,
+    undefined,
+    notifier ? { newDeviceNotifier: notifier } : undefined
+  )
   opened.push(app)
   const addr = await app.app.listen({ port: 0, host: '127.0.0.1' })
   return addr.replace('http://0.0.0.0', 'http://127.0.0.1').replace('[::1]', '127.0.0.1')
@@ -67,14 +74,14 @@ async function showCode(base: string, scopes = ['mcp:read', 'mcp:write'], sameDe
   return { id, url, code: fragment.get('c')!, server: fragment.get('s')! }
 }
 
-const claim = (base: string, p: Phone, code: string) =>
+const claim = (base: string, p: Phone, code: string, installationId = randomUUID()) =>
   req(base, 'POST', '/oauth/device-link', {
     form: {
       code,
       client_id: p.clientId,
       code_challenge: p.challenge,
       code_challenge_method: 'S256',
-      installation_id: randomUUID(),
+      installation_id: installationId,
       device_name: 'Pixel 8',
       device_platform: 'android',
       device_model: 'Pixel 8',
@@ -236,6 +243,29 @@ describe('QR sign-in (§3.3)', () => {
     await claim(base, p, code)
     await approve(base, id)
     expect((await redeem(base, p, code)).json()).toMatchObject({ scope: 'mcp:read' })
+  })
+})
+
+describe('the new-device email (§4.5)', () => {
+  it('is asked for on a device’s first sign-in only', async () => {
+    const notices: NewDeviceNotice[] = []
+    const base = await start({ newDevice: async (n) => void notices.push(n) })
+    const p = await phone(base)
+    const installation = randomUUID()
+    for (let round = 0; round < 2; round++) {
+      const { id, code } = await showCode(base)
+      await claim(base, p, code, installation)
+      await approve(base, id)
+      await backdatePoll(id)
+      expect((await redeem(base, p, code)).status).toBe(200)
+    }
+    await expect.poll(() => notices.length).toBe(1)
+    expect(notices[0]).toMatchObject({
+      orgId: DEFAULT_ORG_ID,
+      method: 'qr',
+      device: { name: 'Pixel 8', platform: 'android', appVersion: '0.6.0' }
+    })
+    expect(await prisma.appDevice.count()).toBe(1)
   })
 })
 

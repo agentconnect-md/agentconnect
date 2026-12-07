@@ -61,7 +61,9 @@ Three properties decide this shape:
 - **The sending credential never reaches a daemon.** One API token can send as
   any address on the mail domain, and a daemon can be enrolled by any member of
   an organization. The token stays on the relay, and a daemon sends through
-  `rd/platform/request`, as a Teams row of the deployment's app does.
+  `rd/platform/request`, as a Teams row of the deployment's app does. The
+  Control Plane, which hands the token to relays, uses it for one fixed notice
+  of its own (§6.6).
 - **The relay keeps nothing durable.** Whom a daemon may reply to is carried by
   a signed ticket the relay issued with the inbound message (§6.2), so any
   relay can serve any call. A mail the agent starts carries no ticket and is
@@ -694,7 +696,8 @@ the stated number on each.
 One Cloudflare account, with one daily quota, sends for every organization on
 a shared deployment, so the per-organization budget is what keeps one
 organization from spending the rest's. The provider's own quota remains the
-hard stop behind all three. The daemon's durable receipt, not the relay's
+hard stop behind all three. The Control Plane's notices (§6.6) are a named
+allowance outside these counters, bounded by their own per-member cap. The daemon's durable receipt, not the relay's
 table, is what finally keeps a redelivered message from starting a second
 turn.
 
@@ -832,6 +835,21 @@ served from the data plane alone:
   (§6.1). A direct conversation's reply never asks.
 - **Sending** needs no Control Plane call: the relay serves from its last
   snapshot, as for Teams.
+
+### 6.6 Notices the Control Plane sends
+
+The Control Plane sends one kind of mail itself: the new-device email of
+[mobile-devices-qr-login.md](mobile-devices-qr-login.md) §4.5. It posts to the
+same send endpoint with the deployment's account and token, from
+`no-reply@<mail domain>` (a reserved name, §3, so no agent holds it), with
+`Auto-Submitted: auto-generated`, to one member's own verified address. It is
+not counted by the relay's in-memory counters (§6.3); its bound is its own: at
+most 5 a member in a rolling 24 hours, counted durably on the member's row so
+every replica shares it, and at most 8 sends in flight per replica, past which
+a notice is dropped. At that cap, a deployment's notices stay a small fraction
+of the agent mail the per-organization budgets allow. The send call lives in the
+Control Plane's Email module (`platforms/email/notice.ts`), the one place a
+provider change touches there.
 
 ## 7. Operator setup
 

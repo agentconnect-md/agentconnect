@@ -285,6 +285,29 @@ describe('PgUserRepo verified address', () => {
   })
 })
 
+describe('PgUserRepo new-device notices (mobile-devices-qr-login.md §4.5)', () => {
+  it('gives the verified address only, and caps notices per member in a rolling window', async () => {
+    const verified = await prisma.user.create({
+      data: { email: `v-${randomUUID()}@example.test`, emailVerifiedAt: new Date() }
+    })
+    const unverified = await prisma.user.create({ data: { email: `u-${randomUUID()}@example.test` } })
+    expect(await repo().verifiedEmail(verified.id)).toBe(verified.email)
+    expect(await repo().verifiedEmail(unverified.id)).toBeNull()
+
+    const t0 = new Date('2026-12-07T10:00:00.000Z')
+    const day = 24 * 60 * 60_000
+    const at = (ms: number) => new Date(t0.getTime() + ms)
+    const reserve = (when: Date) => repo().reserveDeviceNotice(verified.id, when, 2, day)
+    expect(await reserve(t0)).toBe(true)
+    expect(await reserve(at(1_000))).toBe(true)
+    expect(await reserve(at(2_000))).toBe(false)
+    // The window restarts a day after its first notice.
+    expect(await reserve(at(day))).toBe(true)
+    expect(await reserve(at(day + 1))).toBe(true)
+    expect(await reserve(at(day + 2))).toBe(false)
+  })
+})
+
 describe('PgUserRepo.provisionOidcUser — signup creates no organization', () => {
   it('creates the user (real email + display name) and no membership at all', async () => {
     const { userId } = await repo().provisionOidcUser({

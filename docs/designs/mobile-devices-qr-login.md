@@ -242,7 +242,9 @@ No device token, code or IP address is written. Link creation and denials only g
 
 ### 4.5 What the console shows after the scan
 
-The dialog goes: QR code with a countdown → "Pixel 8 wants to sign in to Acme" (approval) → "Signing in…" → "**Pixel 8 is signed in to Acme.**" with **Done** and **Revoke** (revokes that grant at once). The new row is highlighted in Devices. The "new device signed in" email comes in phase 4 (§9).
+The dialog goes: QR code with a countdown → "Pixel 8 wants to sign in to Acme" (approval) → "Signing in…" → "**Pixel 8 is signed in to Acme.**" with **Done** and **Revoke** (revokes that grant at once). The new row is highlighted in Devices.
+
+**New-device email** (phase 4). A device's first sign-in (a QR or browser sign-in that creates its `app_device` row; never an organization switch, a repeat sign-in of the same install, or a non-device grant) emails the member: "New sign-in to Acme on AgentConnect", naming the device as it reported itself ("a device calling itself "Pixel 8"", its platform, OS and app version), the time in UTC, the method, that it can switch into the member's other organizations when the grant allows it, and a link to Profile → Devices on the console (`PUBLIC_WEB_URL`). It goes out through the deployment's Email sender (email-integration.md §6.6: the same Cloudflare Email Sending account and token, from the reserved `no-reply@<mail domain>`, which no agent can hold) and only to an address a sign-in method verified (`app_user.emailVerifiedAt`). **Limits**, beside §4.3: at most 5 notices per member in a rolling 24 hours (`app_user.deviceNoticeCount` / `deviceNoticeWindowAt`, one conditional update so replicas share it) and 8 sends in flight per replica; past either, the notice is dropped. A sign-out and sign-in again counts as a new device, which the cap bounds. A deployment without Email set up, or a member without a verified address, gets no email, only an info log line. Sending is best effort and off the request path: the phone's tokens never wait for it, and a failure is logged without the token. The CP holds no copy of the mail.
 
 ## 5. Device model
 
@@ -507,7 +509,7 @@ The owner accepted every recommendation:
 3. **Browserless organization switching** (§6 option B): a view-only device stays view-only in every organization it switches into. No organization-level setting to forbid it; organizations that require SSO already refuse it (§6.2).
 4. **Unknown servers**: a confirmation page naming the host, no allowlist (§4.2).
 5. **One URL scheme**: every build uses `agentconnect`, and the fallback page names only that one (§3.2, §8.2).
-6. **New-device notification email**: phase 4 (§9).
+6. **New-device notification email**: shipped in phase 4 through the deployment's Email sender, to a verified address only and at most 5 a member a day; a deployment without Email or a member without a verified address gets none (§4.5).
 7. **Connected apps card**: ships with Devices in phase 1 (§5.5).
 8. **An owner revoking another member's devices**: out of scope (§7.5).
 9. **Mac app**: listed in Devices as a device with the macOS platform (§5.1).

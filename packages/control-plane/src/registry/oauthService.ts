@@ -29,6 +29,7 @@ import type {
   OrgRepo
 } from '../persistence/ports.js'
 import { ApiKeyCodec } from './apiKey.js'
+import type { NewDeviceNotifier } from './newDeviceEmail.js'
 
 /** base64url(SHA-256(input)) — the PKCE S256 transform (agent-assistant.md §7). */
 function s256(input: string): string {
@@ -230,7 +231,9 @@ export class OAuthService {
     /** A grant acts for a member of its organization, so it stops with the membership. */
     private readonly orgs: Pick<OrgRepo, 'roleOf' | 'displayNameById'>,
     /** Device sign-ins and sign-outs are recorded in the organization's audit log (mobile-devices-qr-login.md §4.4). */
-    private readonly audit?: Pick<AuditRepo, 'append'>
+    private readonly audit?: Pick<AuditRepo, 'append'>,
+    /** Told about a device's first sign-in, for the new-device email (§4.5). */
+    private readonly notifier?: NewDeviceNotifier
   ) {}
 
   private now(): number {
@@ -434,7 +437,7 @@ export class OAuthService {
   }): Promise<OAuthResult<OAuthTokens>> {
     const rt = this.codec.mint()
     const now = new Date(this.now())
-    const { grant, device } = await this.oauth.createDeviceGrant({
+    const { grant, device, created } = await this.oauth.createDeviceGrant({
       userId: input.userId,
       orgId: OrgId(input.orgId),
       clientId: input.clientId,
@@ -457,6 +460,23 @@ export class OAuthService {
       ttlSeconds: ACCESS_TTL_SEC
     })
     await input.onDevice?.(device.id)
+    // Off the request path: the phone gets its tokens whether or not the mail goes out.
+    if (created && this.notifier)
+      void this.notifier
+        .newDevice({
+          userId: input.userId,
+          orgId: input.orgId,
+          device: {
+            name: device.name,
+            platform: device.platform,
+            osVersion: device.osVersion,
+            appVersion: device.appVersion
+          },
+          method: input.method,
+          canSwitch: input.canSwitch,
+          at: now
+        })
+        .catch(() => undefined)
     await this.audit?.append({
       kind: 'device_sign_in',
       orgId: OrgId(input.orgId),

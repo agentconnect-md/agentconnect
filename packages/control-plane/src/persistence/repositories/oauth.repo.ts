@@ -278,7 +278,7 @@ export class PgOAuthRepo implements OAuthRepo {
 
   async createDeviceGrant(
     input: CreateDeviceGrantInput
-  ): Promise<{ grant: OAuthGrantRecord; device: AppDeviceRecord; replacedGrantIds: string[] }> {
+  ): Promise<{ grant: OAuthGrantRecord; device: AppDeviceRecord; replacedGrantIds: string[]; created: boolean }> {
     const d = input.device
     const reported = {
       platform: d.platform,
@@ -290,14 +290,13 @@ export class PgOAuthRepo implements OAuthRepo {
     }
     return withAmbientTx(this.db, async (tx) => {
       // A device is one client's install, so another client presenting the same installation id never joins it (§5.2).
+      const key = { userId: input.userId, clientId: input.clientId, installationId: d.installationId }
+      const existed = await tx.appDevice.findUnique({
+        where: { userId_clientId_installationId: key },
+        select: { id: true }
+      })
       const device = await tx.appDevice.upsert({
-        where: {
-          userId_clientId_installationId: {
-            userId: input.userId,
-            clientId: input.clientId,
-            installationId: d.installationId
-          }
-        },
+        where: { userId_clientId_installationId: key },
         create: {
           userId: input.userId,
           clientId: input.clientId,
@@ -337,7 +336,12 @@ export class PgOAuthRepo implements OAuthRepo {
           signInSsoConnector: input.signInSsoConnector
         }
       })
-      return { grant: toGrant(grant), device: toDevice(device), replacedGrantIds: replaced.map((g) => g.id) }
+      return {
+        grant: toGrant(grant),
+        device: toDevice(device),
+        replacedGrantIds: replaced.map((g) => g.id),
+        created: existed === null
+      }
     })
   }
 

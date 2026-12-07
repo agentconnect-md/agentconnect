@@ -281,7 +281,10 @@ whatever authorized its trigger, and is meant to run in `microsandbox` or a pool
   assignment's own address, only to people a relay-minted ticket for the thread names (a started
   mail by the recipient rules above instead), and within
   per-address, per-organization and deployment budgets, with replies that reach someone outside the
-  organization counted apart, by recipient (`email-integration.md` §6.2, §6.3, §6.4); a daemon receives credentials only for what is placed on it. Code-host
+  organization counted apart, by recipient (`email-integration.md` §6.2, §6.3, §6.4). The Control
+  Plane, which holds that token to hand it to relays, also sends one fixed notice with it: the
+  new-device email (`mobile-devices-qr-login.md` §4.5), from the reserved `no-reply` address, only to
+  the signed-in member's own verified address, at most five a member a day; a daemon receives credentials only for what is placed on it. Code-host
   runtime requests use the daemon's credential proxy, reached through the environment's existing
   route; provider-key substitution has its own proxy contract. A placeholder is agent-bound, and
   the proxy checks the requested repository and access tier before presenting an upstream token.
@@ -496,9 +499,10 @@ whatever authorized its trigger, and is meant to run in `microsandbox` or a pool
   bodies, summaries, tool arguments or approval content. Only an OAuth grant's token or a console
   session may register a device, so revoking the grant or removing the member removes it; a personal
   API key or an agent's delegated call is refused. A revocation the app did not ask for keeps a sealed
-  copy of the token for at most 24 hours in `push_farewell`, only to send one signed-out background push
-  that names the organization and notice keys; it is dropped unsent if the same member registers the
-  same token in that organization again. The `ownStateWrite` route flag lifts the read-only
+  copy of the token in `push_farewell`, only to send one signed-out background push that names the
+  organization and notice keys within 24 hours; it is dropped unsent if the same member registers the
+  same token in that organization again, and an expired row is deleted by the push worker's maintenance
+  or the next farewell queued (with push turned off, it stays until then). The `ownStateWrite` route flag lifts the read-only
   OAuth scope on the pinned device routes. A `permission: 'read'` declaration lifts it too, under the org
   subtree only on batch artifact signing, which must never write; `openapi.test.ts` pins both lists.
 

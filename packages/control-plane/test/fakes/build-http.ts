@@ -121,6 +121,7 @@ import { ComputerAuditLog } from '../../src/registry/computerAuditLog.js'
 import { ComputerChannelGrants } from '../../src/registry/computerChannelGrants.js'
 import { ComputerChannelKeys } from '../../src/registry/computerChannelKeys.js'
 import { OAuthService } from '../../src/registry/oauthService.js'
+import type { NewDeviceNotifier } from '../../src/registry/newDeviceEmail.js'
 import { WebchatTokenService } from '../../src/registry/webchatToken.js'
 import { WebchatMcpGrantTokenCodec } from '../../src/registry/webchatMcpGrantToken.js'
 import { OrgInviteLinkCodec } from '../../src/registry/orgInviteLink.js'
@@ -375,7 +376,7 @@ export function buildHttpApp(
   // the platform keys are peeled into `platformStubs` and the rest merged last, so
   // a test can register funnel routes that gate on these at plugin-registration
   // time. Nested config goes through `configOverrides`, not here.
-  depsOverrides?: Partial<HttpDeps> & Partial<PlatformStubs>
+  depsOverrides?: Partial<HttpDeps> & Partial<PlatformStubs> & { newDeviceNotifier?: NewDeviceNotifier }
 ): HttpApp {
   // The gitea seam a suite wires: the hook compile sources and the spec host follow it exactly as
   // the gitlab ones follow theirs, so a suite without one never compiles a gitea rule.
@@ -565,6 +566,7 @@ export function buildHttpApp(
   // funnel plugins that gate on them register.
   const coreOverrides: Partial<HttpDeps> = { ...depsOverrides } as Partial<HttpDeps>
   for (const key of PLATFORM_STUB_KEYS) delete (coreOverrides as Record<string, unknown>)[key]
+  delete (coreOverrides as Record<string, unknown>).newDeviceNotifier
   const platformStubs: PlatformStubs = {
     verifyTelegramBot: async () => ({ status: 'ok', name: null, privacyModeDisabled: true }),
     ensureDiscordMessageContentIntent: async () => 'ready',
@@ -802,7 +804,15 @@ export function buildHttpApp(
       staleAfterMs: 45_000,
       relays: async () => []
     }),
-    oauth: new OAuthService(oauthRepo, apiKeyService, codec, clock, new PgOrgRepo(prisma), auditRepo),
+    oauth: new OAuthService(
+      oauthRepo,
+      apiKeyService,
+      codec,
+      clock,
+      new PgOrgRepo(prisma),
+      auditRepo,
+      depsOverrides?.newDeviceNotifier
+    ),
     webchatTokens: new WebchatTokenService(TEST_API_KEY_PEPPER),
     inviteLinks,
     artifactShares: new ArtifactShareService({

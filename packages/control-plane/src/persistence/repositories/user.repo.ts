@@ -1117,6 +1117,26 @@ export class PgUserRepo implements UserRepo {
     return user ? toProfileRecord(user) : null
   }
 
+  async verifiedEmail(userId: string): Promise<string | null> {
+    const user = await this.db.user.findUnique({
+      where: { id: userId },
+      select: { email: true, emailVerifiedAt: true }
+    })
+    return user && user.emailVerifiedAt && !isSyntheticEmail(user.email) ? user.email : null
+  }
+
+  async reserveDeviceNotice(userId: string, now: Date, cap: number, windowMs: number): Promise<boolean> {
+    const fresh = new Date(now.getTime() - windowMs)
+    // One conditional update, so replicas share the cap: a stale window restarts at one, else the count grows below the cap.
+    const n = await this.db.$executeRaw`
+      UPDATE "app_user" SET
+        "deviceNoticeCount" = CASE WHEN "deviceNoticeWindowAt" IS NULL OR "deviceNoticeWindowAt" <= ${fresh} THEN 1 ELSE "deviceNoticeCount" + 1 END,
+        "deviceNoticeWindowAt" = CASE WHEN "deviceNoticeWindowAt" IS NULL OR "deviceNoticeWindowAt" <= ${fresh} THEN ${now} ELSE "deviceNoticeWindowAt" END
+      WHERE "id" = ${userId}
+        AND ("deviceNoticeWindowAt" IS NULL OR "deviceNoticeWindowAt" <= ${fresh} OR "deviceNoticeCount" < ${cap})`
+    return n === 1
+  }
+
   async updateProfile(userId: string, patch: { displayName: string }): Promise<UserProfileRecord> {
     // Only the display name — email is immutable through this path (the OIDC
     // provider owns it; see the port contract).
