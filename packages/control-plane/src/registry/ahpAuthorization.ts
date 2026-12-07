@@ -20,7 +20,7 @@ import {
   type SessionViewable
 } from '../authorization/policy.js'
 import { chatApprovalsAllowed, chatCallerRole } from '../domain/chat-actions.js'
-import { continuationAudience, continuationParentId } from '../domain/continuation-audience.js'
+import { continuableAudience } from '../authorization/session-send.js'
 import { AgentId, OrgId, SessionId } from '../domain/ids.js'
 import type {
   AhpSessionBindingRecord,
@@ -59,6 +59,9 @@ export interface AhpAuthorizationDeps extends AgentChatKeyVerificationDeps {
     viewableCronIds?: ReadonlySet<string>
   }>
 }
+
+/** A session row as the policy reads it; the port types its visibility loosely. */
+type Session = NonNullable<Awaited<ReturnType<AhpAuthorizationDeps['sessions']['getUnscoped']>>> & SessionViewable
 
 const denied = (): RcVerifyResult => ({ ok: false, reason: 'AHP access unavailable' })
 
@@ -151,15 +154,14 @@ export class AhpAuthorization {
     if (!role || binding.currentSessionIds.length === 0 || binding.currentSessionIds.some((id) => id === null))
       return null
     const viewer = { userId: claims.userId, role }
+    const ports = { ...this.sendParent(), access: async () => ({ identitySet: identitySetOf(viewer) }) }
     for (const id of binding.currentSessionIds) {
       const session = await this.deps.sessions.getUnscoped(SessionId(id!))
-      const audience = session ? await this.continuationAudienceOf(session) : null
       if (
         !session ||
-        !audience ||
         session.orgId !== claims.orgId ||
         session.contentPurgedAt !== null ||
-        !canContinueSession(audience as SessionViewable, viewer, identitySetOf(viewer))
+        !(await continuableAudience(session as Session, viewer, ports))
       )
         return null
     }
@@ -211,10 +213,9 @@ export class AhpAuthorization {
     }
   }
 
-  /** A task is continued by whoever may continue its owning session (auto-session-mode.md §10). */
-  private async continuationAudienceOf<S extends Parameters<typeof continuationAudience>[0]>(session: S) {
-    const parentId = continuationParentId(session)
-    return continuationAudience(session, parentId ? await this.deps.sessions.getUnscoped(SessionId(parentId)) : null)
+  /** How the send rule reads a task's owning session here: unscoped, as the caller's org is checked on the session itself. */
+  private sendParent() {
+    return { parent: async (id: string) => (await this.deps.sessions.getUnscoped(SessionId(id))) as Session | null }
   }
 
   private async sessionAllowed(
@@ -227,12 +228,16 @@ export class AhpAuthorization {
   ): Promise<boolean> {
     if (session.orgId !== claims.orgId || session.agentId !== claims.agentId || session.contentPurgedAt !== null)
       return false
-    const subject = continued ? await this.continuationAudienceOf(session) : session
-    if (!subject) return false
-    const audience = await this.deps.sessionAccess(claims, subject as SessionViewable)
-    const allowed = ownConversation ? canViewSession : canContinueSession
-    if (!allowed(subject as SessionViewable, access.viewer, audience.identitySet, audience.externalAccess, audience))
-      return false
+    // A continued session takes the send rule; a conversation's own member is judged by itself.
+    if (continued) {
+      const ports = { ...this.sendParent(), access: (subject: Session) => this.deps.sessionAccess(claims, subject) }
+      if (!(await continuableAudience(session as Session, access.viewer, ports))) return false
+    } else {
+      const audience = await this.deps.sessionAccess(claims, session as SessionViewable)
+      const allowed = ownConversation ? canViewSession : canContinueSession
+      if (!allowed(session as SessionViewable, access.viewer, audience.identitySet, audience.externalAccess, audience))
+        return false
+    }
     if (!(await this.deps.reachesContent(OrgId(claims.orgId), [SessionId(sessionId)]))) return false
     if (continued) {
       if (session.platform === 'webchat' && !isSubsessionCoordinate(session.thread)) {
