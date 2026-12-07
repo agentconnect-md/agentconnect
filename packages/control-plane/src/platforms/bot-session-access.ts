@@ -7,6 +7,7 @@ import type { BotRecord, BotRepo, BotSecretStore, ExternalScopeRecord } from '..
 import type {
   SessionAccessIssue,
   SessionAccessPlugin,
+  SessionAccessResolveOptions,
   SessionAccessResult,
   SessionAccessViewer
 } from '../http/session-access-plugin.js'
@@ -16,6 +17,9 @@ type Decision = { allowed: boolean; issue?: SessionAccessIssue; cause?: string }
 type Check = { token: string; bot: BotRecord; resource: string; member: string; signal: AbortSignal }
 
 const CHECK_BUDGET_MS = 5_000
+// A waiting reader stops here; a check still running keeps its own budget and serves the next read from the cache.
+const WAIT_BUDGET_MS = 2_000
+const PENDING = Symbol('pending')
 const CHECK_CONCURRENCY = 4
 
 function failureCause(error: unknown): string {
@@ -88,7 +92,11 @@ export class BotSessionAccessService implements SessionAccessPlugin {
     }
   }
 
-  async resolve(scopes: readonly ExternalScopeRecord[], viewer: SessionAccessViewer): Promise<SessionAccessResult> {
+  async resolve(
+    scopes: readonly ExternalScopeRecord[],
+    viewer: SessionAccessViewer,
+    opts: SessionAccessResolveOptions = {}
+  ): Promise<SessionAccessResult> {
     const prefix = `${this.provider}:global:`
     const members = [...viewer.identitySet]
       .filter((identity) => identity.startsWith(prefix))
@@ -98,6 +106,12 @@ export class BotSessionAccessService implements SessionAccessPlugin {
     // Per scope, the first reason its check could not answer; viewer-side `authorization` is not an operator fault.
     const causes = new Map<string, string>()
     const signal = AbortSignal.timeout(CHECK_BUDGET_MS)
+    // A refresh behind a served answer has no reader to keep waiting, so only a foreground read takes the deadline.
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const deadline = opts.background
+      ? undefined
+      : new Promise<typeof PENDING>((resolve) => (timer = setTimeout(() => resolve(PENDING), WAIT_BUDGET_MS)))
+    let expired = false
     const check = async (scope: ExternalScopeRecord) => {
       if (
         scope.orgId !== viewer.orgId ||
@@ -118,9 +132,21 @@ export class BotSessionAccessService implements SessionAccessPlugin {
       if (!secret || this.realm(secret.botToken, bot) !== scope.realmKey) return
       for (const member of members) {
         const key = [scope.id, scope.aclRevision, bot.credentialRevision, member].join(':')
-        const result = await this.decisions.fetch(key, {
-          context: { token: secret.botToken, bot, resource: scope.resourceKey, member, signal }
-        })
+        // Past the deadline only cached verdicts are read, so no provider call starts outside the worker pool.
+        const result = expired
+          ? (this.decisions.get(key) ?? PENDING)
+          : await Promise.race([
+              this.decisions.fetch(key, {
+                context: { token: secret.botToken, bot, resource: scope.resourceKey, member, signal }
+              }),
+              ...(deadline ? [deadline] : [])
+            ])
+        if (result === PENDING) {
+          expired = true
+          issues.set('unavailable', { provider: this.provider, reason: 'unavailable' })
+          if (!causes.has(scope.id)) causes.set(scope.id, 'deadline')
+          return
+        }
         if (result?.allowed) {
           allowedScopes.push({ id: scope.id, aclRevision: scope.aclRevision })
           return
@@ -137,7 +163,7 @@ export class BotSessionAccessService implements SessionAccessPlugin {
     const worker = async () => {
       while (next < scopes.length) {
         const scope = scopes[next++]!
-        if (signal.aborted) {
+        if (signal.aborted && !expired) {
           issues.set('unavailable', { provider: this.provider, reason: 'unavailable' })
           causes.set(scope.id, 'deadline')
           continue
@@ -145,7 +171,11 @@ export class BotSessionAccessService implements SessionAccessPlugin {
         await check(scope)
       }
     }
-    await Promise.all(Array.from({ length: Math.min(CHECK_CONCURRENCY, scopes.length) }, worker))
+    try {
+      await Promise.all(Array.from({ length: Math.min(CHECK_CONCURRENCY, scopes.length) }, worker))
+    } finally {
+      clearTimeout(timer)
+    }
     if (causes.size > 0) {
       const counts: Record<string, number> = {}
       for (const cause of causes.values()) counts[cause] = (counts[cause] ?? 0) + 1
@@ -154,6 +184,11 @@ export class BotSessionAccessService implements SessionAccessPlugin {
         `${this.provider} access check degraded — affected sessions are hidden until access can be verified`
       )
     }
-    return { allowedScopes, degraded: issues.size > 0, accessIssues: [...issues.values()] }
+    return {
+      allowedScopes,
+      degraded: issues.size > 0,
+      accessIssues: [...issues.values()],
+      ...(expired ? { pending: true } : {})
+    }
   }
 }

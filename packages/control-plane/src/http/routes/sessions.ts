@@ -1254,7 +1254,7 @@ export function sessionRoutes(deps: HttpDeps) {
           tags: [Tag.Sessions],
           summary: 'Mark sessions read',
           description:
-            'Records that the caller has these sessions open now: each one’s activity up to this moment is read for them, on every device, and later activity on a webchat session lists it with `unread: true`. Send the member sessions of the conversation on screen, again whenever it shows new activity and once more on leaving it. The mark never moves back, and ids the caller cannot view are skipped. Stores ids and a timestamp only.',
+            'Records that the caller has these sessions open now: each one’s activity up to this moment is read for them, on every device, and a later reply by a webchat session’s agent lists it with `unread: true` (a daemon that does not report replies: any later activity). Send the member sessions of the conversation on screen, again whenever it shows new activity and once more on leaving it. The mark never moves back, and ids the caller cannot view are skipped. Stores ids and a timestamp only.',
           operationId: 'markSessionsRead',
           body: MarkSessionsReadBody,
           response: { 204: z.null() }

@@ -224,7 +224,8 @@ async function milestone(
   h: ReturnType<typeof harness>,
   agentId: string,
   sessionId: string,
-  at = new Date(h.clock.now())
+  at = new Date(h.clock.now()),
+  lastReplyAt?: Date | null
 ) {
   const result = await h.session.recordMilestone({
     sessionId: SessionId(sessionId),
@@ -232,7 +233,8 @@ async function milestone(
     phase: 'start',
     platform: 'webchat',
     at,
-    lastActivityAt: at
+    lastActivityAt: at,
+    ...(lastReplyAt !== undefined ? { lastReplyAt } : {})
   } as Parameters<PgSessionRepo['recordMilestone']>[0])
   expect(result.recorded).toBe(true)
 }
@@ -440,6 +442,48 @@ describe('push triggers and worker', () => {
     await milestone(h, agentId, sessionId)
     await h.after(GRACE)
     expect(h.transport.sent).toHaveLength(1)
+  })
+
+  it('pushes "replied" only for the agent that replied in a two-agent conversation', async () => {
+    const h = harness()
+    await h.register(DEFAULT_OWNER_ID)
+    const a = await seedPushAgent()
+    const b = await seedPushAgent()
+    await prisma.agent.update({ where: { id: b }, data: { displayName: 'Second bot' } })
+    const replied = await webchatSession(a, DEFAULT_OWNER_ID)
+    const silent = await webchatSession(b, DEFAULT_OWNER_ID, { title: 'Another title' })
+    await h.session.markRead(DEFAULT_OWNER_ID, [SessionId(replied), SessionId(silent)], new Date(T0 - 30_000))
+
+    // A's reply wakes B, whose turn ends without a post: B's activity moves, its last reply does not.
+    await milestone(h, a, replied, new Date(h.clock.now()), new Date(h.clock.now()))
+    await h.after(2_000)
+    await milestone(h, b, silent, new Date(h.clock.now()), new Date(T0 - 4 * 60 * 60_000))
+    await h.after(GRACE)
+
+    expect(h.transport.sent.map(({ message }) => message)).toEqual([
+      expect.objectContaining({ kind: 'reply', key: `conv:${replied}`, agent: 'Release bot', badge: 1 })
+    ])
+    expect(await h.session.unreadAmong(DEFAULT_OWNER_ID, [replied, silent])).toEqual(new Set([replied]))
+  })
+
+  it('waits for the reply, not the turn start, when the daemon reports replies', async () => {
+    const h = harness()
+    await h.register(DEFAULT_OWNER_ID)
+    const agentId = await seedPushAgent()
+    const sessionId = await webchatSession(agentId, DEFAULT_OWNER_ID)
+    await h.session.markRead(DEFAULT_OWNER_ID, [SessionId(sessionId)], new Date(T0 - 30_000))
+    // The turn starts; the agent has never posted here.
+    await milestone(h, agentId, sessionId, new Date(h.clock.now()), null)
+    await h.after(GRACE)
+    expect(h.transport.sent).toHaveLength(0)
+    await milestone(h, agentId, sessionId, new Date(h.clock.now()), new Date(h.clock.now()))
+    await h.after(GRACE)
+    expect(h.transport.sent.map(({ message }) => message)).toEqual([expect.objectContaining({ kind: 'reply' })])
+    // An older snapshot replayed late never moves the reply back.
+    await milestone(h, agentId, sessionId, new Date(h.clock.now()), new Date(T0))
+    expect((await prisma.sessionMeta.findUniqueOrThrow({ where: { id: sessionId } })).lastReplyAt?.getTime()).toBe(
+      T0 + GRACE
+    )
   })
 
   it("titles a member session's push with its conversation's, the primary participant's", async () => {

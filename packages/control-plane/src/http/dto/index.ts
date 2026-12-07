@@ -6,6 +6,7 @@
  */
 import { z } from 'zod'
 import { Cron } from 'croner'
+import { RESERVED_ORG_SLUGS } from '@agentconnect.md/protocol/org-slug'
 import { RESERVED_AGENT_SLUGS } from '../../domain/reserved-agent-slugs.js'
 import {
   COMPUTER_ISOLATIONS,
@@ -3403,43 +3404,15 @@ export const AcceptedOrgInviteLinkDto = z.object({
   org: z.object({ id: z.string(), slug: z.string(), name: z.string().nullable() })
 })
 
-/** First path segments the console itself owns — an org slug must never
- *  shadow them (`/{slug}/…` shares the segment with these). Grows with every
- *  new top-level console page. The default org's `-` is safe by regex. */
-const RESERVED_SLUGS = new Set([
-  'admin', // gateway-owned prefix (admin-server), not a console page
-  'mobile', // gateway-owned prefix (mobile app sign-in), not a console page
-  'billing',
-  'agents',
-  'sessions',
-  'daemons',
-  'crons',
-  'knowledge',
-  'integrations',
-  'usage',
-  'settings',
-  'profile',
-  'login',
-  'join',
-  'welcome', // the org-onboarding page a member-less account lands on
-  'googlechat', // the Google Chat claim page
-  'auth',
-  'api',
-  'orgs',
-  'health',
-  'stream',
-  'assets',
-  'share', // artifact share links (artifacts.md §8.3)
-  'artifact-host' // the mobile app's artifact WebView page (mobile-artifacts.md §4.2)
-])
-
 /** Lowercase letters, digits and hyphens — the org-slug shape shown in URLs. */
-export const OrgSlug = z
+const OrgSlugShape = z
   .string()
   .trim()
   .toLowerCase()
   .regex(/^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?$/, 'lowercase letters, digits and hyphens')
-  .refine((s) => !RESERVED_SLUGS.has(s), 'this name is reserved')
+
+/** A new organization's slug: never a first segment the console or a gateway owns (`RESERVED_ORG_SLUGS`). */
+export const OrgSlug = OrgSlugShape.refine((s) => !RESERVED_ORG_SLUGS.has(s), 'this name is reserved')
 
 /** An org's display name — optional; a blank value is normalized to null (the
  *  console then falls back to the slug for display). */
@@ -3498,7 +3471,8 @@ export const CreateOrgBody = z.object({
 export const UpdateOrgBody = z
   .object({
     name: OrgName.optional(),
-    slug: OrgSlug.optional(),
+    // Reserved names are refused by the route, and only when they differ from the organization's own slug.
+    slug: OrgSlugShape.optional(),
     // Glyph/runtime icon via JSON (the picker's non-upload path); an uploaded `image`
     // icon goes through PUT /orgs/:id/icon, so it is not accepted here. null ⇒ default.
     icon: AgentIconBody.nullable().optional(),

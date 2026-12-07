@@ -538,7 +538,7 @@ describe('MattermostSessionAccessService', () => {
     const callerAController = new AbortController()
     const scope1 = makeScope({ id: 'scope-mm-1', resourceKey: CHANNEL })
     const scope2 = makeScope({ id: 'scope-mm-2', resourceKey: secondChannel })
-    const pA = service.resolve([scope1], viewer, callerAController.signal)
+    const pA = service.resolve([scope1], viewer, { signal: callerAController.signal })
     const pB = service.resolve([scope1, scope2], viewer)
 
     await new Promise((r) => setTimeout(r, 15))

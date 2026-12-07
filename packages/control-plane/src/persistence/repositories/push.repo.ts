@@ -1,6 +1,7 @@
 // Mobile push tables (mobile-push.md §3.1): devices, triggers, notices and the delivery outbox. Ids, names and titles only.
 import { Prisma } from '../../generated/prisma/client.js'
 import { withAmbientTx, type PrismaLike } from '../prisma.js'
+import { UNREAD_ACTIVITY_SQL } from '../unread.js'
 import type { OrgMemberRole } from '../ports.js'
 import {
   pushEvents,
@@ -436,13 +437,7 @@ export class PgPushRepo {
         AND s."platform" = 'webchat'
         AND s."ownerIdentity" = ${`user:${userId}`}
         AND s."taskParentSessionId" IS NULL
-        AND GREATEST(
-          s."lastActivityAt",
-          COALESCE(
-            (SELECT max(t."lastActivityAt") FROM "session_meta" t WHERE t."taskParentSessionId" = s."id"),
-            s."lastActivityAt"
-          )
-        ) > r."readAt"`)
+        AND ${UNREAD_ACTIVITY_SQL} > r."readAt"`)
     return Number(rows[0]?.count ?? 0n)
   }
 

@@ -162,6 +162,52 @@ describe('Bot permission sync scheduling and diagnostics', () => {
     expect((await result).allowedScopes).toHaveLength(6)
   })
 
+  it('stops waiting at the read deadline and serves the late answer to the next read', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      let release!: () => void
+      const held = new Promise<void>((resolve) => (release = resolve))
+      const f = fixture('telegram', member)
+      f.fetchImpl.mockImplementation(async (url, init) => {
+        if (JSON.parse(String(init?.body)).chat_id === '-1000') await held
+        return member(String(url), init)
+      })
+      await f.service.addViewerIdentities(f.viewer)
+      const pending = f.service.resolve(scopesOf(f, 3), f.viewer)
+      await vi.advanceTimersByTimeAsync(2_000)
+      const first = await pending
+      expect(first).toMatchObject({ degraded: true, pending: true, accessIssues: [{ reason: 'unavailable' }] })
+      expect(first.allowedScopes.map((scope) => scope.id).sort()).toEqual(['scope-1', 'scope-2'])
+      release()
+      await vi.waitFor(() => expect(f.fetchImpl).toHaveBeenCalledTimes(6))
+      const calls = f.fetchImpl.mock.calls.length
+      expect((await f.service.resolve(scopesOf(f, 3), f.viewer)).allowedScopes).toHaveLength(3)
+      expect(f.fetchImpl).toHaveBeenCalledTimes(calls)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('lets a refresh behind a served answer wait out a slow check', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      let release!: () => void
+      const held = new Promise<void>((resolve) => (release = resolve))
+      const f = fixture('telegram', member)
+      f.fetchImpl.mockImplementation(async (url, init) => {
+        await held
+        return member(String(url), init)
+      })
+      await f.service.addViewerIdentities(f.viewer)
+      const pending = f.service.resolve([f.scope], f.viewer, { background: true })
+      await vi.advanceTimersByTimeAsync(3_000)
+      release()
+      expect(await pending).toMatchObject({ allowedScopes: [{ id: f.scope.id }], degraded: false })
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('warns with per-cause counts when a check cannot answer', async () => {
     const f = fixture('telegram', () => Response.json({ ok: false }, { status: 503 }))
     const warn = vi.fn()

@@ -2306,6 +2306,8 @@ export interface EventSessionInput {
   title?: string
   status?: string
   lastActivityAt?: Date
+  /** When the agent last posted here; null for not yet, absent from an older daemon (mobile-push.md §2.1). */
+  lastReplyAt?: Date | null
   triggeredBy?: string
   channelName?: string
   triggeredByName?: string

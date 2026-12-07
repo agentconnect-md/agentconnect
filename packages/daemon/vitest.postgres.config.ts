@@ -40,6 +40,7 @@ export default defineConfig({
       'test/place-time-zones.test.ts',
       'test/knowledge-suggestions-store.test.ts',
       'test/email-messages-store.test.ts',
+      'test/session-metadata-last-reply.test.ts',
       'test/postgres-async-database.int.test.ts',
       'test/postgres-pool-store.int.test.ts',
       'test/postgres-transcript-org.int.test.ts',

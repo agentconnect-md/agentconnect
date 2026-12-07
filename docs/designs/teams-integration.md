@@ -442,7 +442,8 @@ sessions in the Console.
 - Approvals and in-chat settings follow §4.4: linked editors only.
 - A missing link, a revoked bot, a mismatched tenant, a malformed response, or a
   provider failure never grants access. A successful verdict lasts at most two
-  minutes, as for the other providers.
+  minutes, as for the other providers. A console read waits at most 2 s for
+  these checks (session-access-cold-visit.md §2.3).
 
 Turning sync on and off, the fence on historical sessions, and the migration
 that marks earlier Teams conversations pending follow the same rules as

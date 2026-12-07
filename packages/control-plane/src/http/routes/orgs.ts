@@ -27,6 +27,7 @@ import type { OrgRecord } from '../../persistence/ports.js'
 import { denyNonOwner, orgOf } from '../rbac.js'
 import { Tag } from '../plugins/openapi.js'
 import { resolveOrgIconUrl, type IconUrlBases } from '../../agents/agent-icon.js'
+import { RESERVED_ORG_SLUGS } from '@agentconnect.md/protocol/org-slug'
 import { OrgDto, OrgListDto, CreateOrgBody, UpdateOrgBody, ErrorDto, type OrgDtoT } from '../dto/index.js'
 import { LogtoApiError } from '../../github/logto-identity.js'
 import { OrgSsoIdpRejected } from '../../org-sso/idp.js'
@@ -222,11 +223,17 @@ export function orgScopedRoutes(deps: HttpDeps) {
             'Update organization identity, the default visibility policy for newly created agents, or whether mobile push notifications show conversation titles (owner only). A slug collision returns 409.',
           operationId: 'updateOrganization',
           body: UpdateOrgBody,
-          response: { 200: OrgDto, 403: ErrorDto, 404: ErrorDto, 409: ErrorDto }
+          response: { 200: OrgDto, 400: ErrorDto, 403: ErrorDto, 404: ErrorDto, 409: ErrorDto }
         }
       },
       async (req, reply) => {
         if (denyNonOwner(req, reply)) return
+        // A reserved slug refuses a rename to it, never an organization that already holds it (#4636).
+        if (req.body.slug !== undefined && RESERVED_ORG_SLUGS.has(req.body.slug)) {
+          if ((await myRecord(req))?.slug !== req.body.slug) {
+            return reply.code(400).send({ error: 'Bad Request', statusCode: 400, message: 'this name is reserved' })
+          }
+        }
         await deps.repos.org.update(req.orgCtx!.orgId, req.body)
         const record = await myRecord(req)
         return record

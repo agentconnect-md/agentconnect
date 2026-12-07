@@ -69,6 +69,7 @@ import { sessionKeyStr, type SessionKey } from '../../domain/sessionKey.js'
 import { takesCurrentSession } from '../../domain/webchat-current-session.js'
 import { sharedMemoryExcluded } from '../../domain/session-visibility.js'
 import { sessionViewerSql } from './session-access-sql.js'
+import { UNREAD_ACTIVITY_SQL } from '../unread.js'
 
 /** Webchat conversation ids are CP-minted UUIDs; any other `channel` shape can
  *  never name a `webchat_conversation` row, so the fence path skips it. */
@@ -969,6 +970,8 @@ export class PgSessionRepo implements SessionRepo {
   ): Promise<SessionMilestoneResult & { parentUnsettled?: boolean }> {
     const endedAt = ev.phase === 'end' ? ev.at : undefined
     const lastActivityAt = ev.lastActivityAt ?? ev.at
+    // No reply yet is stored as the epoch, so it never reads unread; null keeps an older daemon's activity rule.
+    const lastReplyAt = ev.lastReplyAt === undefined ? null : (ev.lastReplyAt ?? new Date(0))
     // §4.2/§4.5 lineage fence, ahead of every row lock in this transaction: this row and its
     // parent may both be uncommitted, and no row lock can serialize two rows that do not exist
     // yet (`lockSessionLineage`). Own id included because this row may itself be a parent.
@@ -1044,7 +1047,7 @@ export class PgSessionRepo implements SessionRepo {
       INSERT INTO "session_meta" (
         "id", "parentSessionId", "taskParentSessionId", "agentId", "launchId", "platform", "channel",
         "thread", "tenantScope", "phase", "link", "summary", "title", "status",
-        "lastActivityAt", "triggeredBy", "channelName", "triggeredByName", "hookKind",
+        "lastActivityAt", "lastReplyAt", "triggeredBy", "channelName", "triggeredByName", "hookKind",
         "threadUrl", "runtime", "model", "effort", "fastMode",
         "permissionMode", "outputMode", "daemonId", "contentSetId", "contentStoreId", "workspaceIsolation",
         "executorDaemonId", "stayedHomeReason", "orgId", "visibility",
@@ -1056,7 +1059,7 @@ export class PgSessionRepo implements SessionRepo {
         ${ev.launchId ?? null}, ${ev.platform ?? null}, ${ev.channel ?? null},
         ${ev.thread ?? null}, ${ev.transportScope ?? null}, ${ev.phase}::"SessionPhase", ${ev.link ?? null},
         ${ev.summary ?? null}, ${ev.title ?? null}, ${ev.status ?? null},
-        ${lastActivityAt}, ${ev.triggeredBy ?? null}, ${ev.channelName ?? null},
+        ${lastActivityAt}, ${lastReplyAt}, ${ev.triggeredBy ?? null}, ${ev.channelName ?? null},
         ${ev.triggeredByName ?? null},
         -- Snapshot the hook KIND beside the trigger id, resolved in this same statement.
         -- The definition can be deleted and recreated; the session's own source cannot.
@@ -1111,6 +1114,11 @@ export class PgSessionRepo implements SessionRepo {
           ELSE EXCLUDED."phase"
         END,
         "lastActivityAt" = EXCLUDED."lastActivityAt",
+        -- A reply time never moves back; a report without one (an older daemon) returns the row to activity.
+        "lastReplyAt" = CASE
+          WHEN EXCLUDED."lastReplyAt" IS NULL THEN NULL
+          ELSE GREATEST("session_meta"."lastReplyAt", EXCLUDED."lastReplyAt")
+        END,
         "platform" = COALESCE(EXCLUDED."platform", "session_meta"."platform"),
         "channel" = COALESCE(EXCLUDED."channel", "session_meta"."channel"),
         "thread" = COALESCE(EXCLUDED."thread", "session_meta"."thread"),
@@ -1543,20 +1551,14 @@ export class PgSessionRepo implements SessionRepo {
 
   async unreadAmong(userId: string, sessionIds: string[]): Promise<Set<string>> {
     if (sessionIds.length === 0) return new Set()
-    // A coordinator hands its work to task sessions, so their activity is the conversation's too (auto-session-mode.md §6.2).
+    // A session is unread once its agent replied after the member last read it, a coordinator's tasks included.
     const rows = await this.db.$queryRaw<{ id: string }[]>`
       SELECT s."id"
       FROM "session_read_state" r
       JOIN "session_meta" s ON s."id" = r."sessionId"
       WHERE r."userId" = ${userId}
         AND s."id" = ANY(${sessionIds}::text[])
-        AND GREATEST(
-          s."lastActivityAt",
-          COALESCE(
-            (SELECT max(t."lastActivityAt") FROM "session_meta" t WHERE t."taskParentSessionId" = s."id"),
-            s."lastActivityAt"
-          )
-        ) > r."readAt"`
+        AND ${UNREAD_ACTIVITY_SQL} > r."readAt"`
     return new Set(rows.map((row) => row.id))
   }
 

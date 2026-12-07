@@ -9147,6 +9147,26 @@ export class LocalStore {
       )) as unknown as TranscriptRow[]
   }
 
+  /** When the session's own agent last posted a text row in it, in epoch microseconds; undefined for never (mobile-push.md §2.3). */
+  async lastReplyEventTimeUs(scope: TranscriptSessionScope): Promise<number | undefined> {
+    const row = (await this.db
+      .prepare(
+        `SELECT ts, eventTimeUs FROM transcript WHERE orgId = ? AND channel = ? AND kind = 'text'
+           AND sender = ? AND ${SESSION_ROW_SCOPE_SQL} ORDER BY seq DESC LIMIT 1`
+      )
+      .get(
+        this.orgForRead(scope.agentId, scope.orgId),
+        scope.transcriptChannel,
+        scope.agentId,
+        scope.coordinate,
+        scope.sessionKey
+      )) as { ts: string | null; eventTimeUs: number | string | null } | undefined
+    if (!row) return undefined
+    if (row.eventTimeUs != null) return Number(row.eventTimeUs)
+    const ms = Number(row.ts)
+    return Number.isFinite(ms) && ms > 0 ? ms * 1000 : undefined
+  }
+
   /** The earliest inbound (non-agent) `text` message in a thread — the triggering user
    *  message. Used as a session-title fallback when neither ACP nor the title tool
    *  supplied one. Before the first meaningful request, this avoids showing only
