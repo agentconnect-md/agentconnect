@@ -5,7 +5,7 @@ import type { PlatformChannelHistoryMessage, PlatformChannelRef } from '../src/p
 import { NOTES_RECORD_SCHEMA } from '../src/store/notes-records.js'
 import type { LocalStore } from '../src/store/local-store.js'
 import { canonicalColumns } from '../src/store/postgres-dialect.js'
-import { NotesWatch, notesDue, notesServed, notesWeek, type NotesJob, type NotesRunResult } from '../src/notes/watch.js'
+import { NotesWatch, notesDue, notesServed, type NotesJob, type NotesRunResult } from '../src/notes/watch.js'
 import { NOTES_MAX_MESSAGES, notesPlaceholderName, notesPrompt, readForNotes } from '../src/notes/prompt.js'
 import { notesRunMessage } from '../src/notes/run.js'
 import { isNotesCoordinate, notesPermissionMode, notesToolRefusal, notesTools } from '../src/notes/scope.js'
@@ -94,19 +94,12 @@ async function world(
 }
 
 describe('the Notes watch', () => {
-  it('reads the week as the UTC Monday of the activity', () => {
-    expect(notesWeek(Date.parse('2026-12-06T23:59:00Z'))).toBe('2026-11-30')
-    expect(notesWeek(Date.parse('2026-11-30T00:00:00Z'))).toBe('2026-11-30')
-    expect(notesWeek(Date.parse('2026-12-07T00:00:01Z'))).toBe('2026-12-07')
-  })
-
   it('is due once quiet for the interval and newer than its notes, until three failures', () => {
     const row = {
       agentId: AGENT,
       integrationId: INT,
       conversationId: 'c',
       direct: false,
-      week: null,
       artifactId: null,
       coveredAt: 0,
       activityAt: T0,
@@ -141,7 +134,7 @@ describe('the Notes watch', () => {
     w.at(T0 + 40 * MIN)
     await w.sweep()
     expect(w.jobs.map((j) => j.conversationId)).toEqual(['archive:chat-example-group'])
-    expect(w.jobs[0]).toMatchObject({ since: T0, activityAt: T0 + MIN, week: '2026-11-30' })
+    expect(w.jobs[0]).toMatchObject({ since: T0, activityAt: T0 + MIN })
     expect((await store!.notesRecords.watch(AGENT, INT, T0 + 99 * MIN)).startedAt).toBe(T0)
   })
 
@@ -271,17 +264,19 @@ describe('the Notes watch', () => {
     expect((await store.notesRecords.watch(AGENT, OTHER, T0 + 30 * MIN)).startedAt).toBe(T0)
   })
 
-  it('keeps the week and its notes on the record, and no message', async () => {
+  it('keeps one set of notes for the conversation across runs, and no message', async () => {
     store = await openTestStore()
     const key = { agentId: AGENT, integrationId: INT, conversationId: 'archive:c' }
     await store.notesRecords.saw(key, false, T0 + MIN, T0)
-    await store.notesRecords.covered(key, T0 + MIN, '2026-11-30', '11111111-1111-4111-8111-111111111111')
+    await store.notesRecords.covered(key, T0 + MIN, '11111111-1111-4111-8111-111111111111')
+    // A later run that publishes nothing new keeps the same notes.
     await store.notesRecords.saw(key, false, T0 + 2 * MIN, T0)
+    await store.notesRecords.covered(key, T0 + 2 * MIN)
+    await store.notesRecords.saw(key, false, T0 + 3 * MIN, T0)
     const [row] = await store.notesRecords.uncovered(AGENT)
     expect(row).toMatchObject({
-      week: '2026-11-30',
       artifactId: '11111111-1111-4111-8111-111111111111',
-      coveredAt: T0 + MIN
+      coveredAt: T0 + 2 * MIN
     })
     expect(await store.notesRecords.deleteForAgent(AGENT)).toBe(1)
   })
@@ -301,7 +296,6 @@ describe('a notes run', () => {
     direct: false,
     since: T0,
     activityAt: T0 + 500 * MIN,
-    week: '2026-11-30',
     ref: { id: 'archive:chat-example-group', direct: false }
   }
   const msg = (i: number, over: Partial<PlatformChannelHistoryMessage> = {}): PlatformChannelHistoryMessage => ({
@@ -361,8 +355,7 @@ describe('a notes run', () => {
     expect(m.notesSource).toEqual({
       integrationId: INT,
       conversationId: job.conversationId,
-      kind: 'group',
-      week: '2026-11-30'
+      kind: 'group'
     })
   })
 

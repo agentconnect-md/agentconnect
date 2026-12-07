@@ -8,8 +8,7 @@ import { SqliteAsyncDatabase } from '../src/store/sqlite-async-database.js'
 const NOTES = {
   integrationId: '00000000-0000-4000-8000-0000000000b1',
   conversationId: 'archive:chat-example-group',
-  kind: 'group' as const,
-  week: '2026-11-30'
+  kind: 'group' as const
 }
 
 const AGENT = 'a0a0a0a0-aaaa-4aaa-8aaa-aaaaaaaaaaaa'

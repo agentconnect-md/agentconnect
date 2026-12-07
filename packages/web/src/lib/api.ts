@@ -3572,7 +3572,7 @@ export interface NotesSetting {
 
 export type NotesKind = 'group' | 'direct'
 
-/** One set of notes: a source conversation and week. */
+/** One set of notes: a source conversation, as one agent keeps them. */
 export interface NotesDto {
   artifactId: string
   title: string
@@ -3580,8 +3580,6 @@ export interface NotesDto {
   integrationId: string
   conversationId: string
   kind: NotesKind
-  /** The Monday of the week, `YYYY-MM-DD`. */
-  week: string
   latestRevision: number
   writtenAt: string
 }
@@ -3610,12 +3608,11 @@ export interface NotesSourcePageDto {
 
 /** One page of the notes the caller can view, most recently written first; 409 without artifacts. */
 export function listNotes(
-  filters: { kind?: NotesKind | null; week?: string | null },
+  filters: { kind?: NotesKind | null },
   opts: { cursor?: string; limit?: number; orgId?: string } = {}
 ): Promise<NotesPageDto> {
   const q = new URLSearchParams()
   if (filters.kind) q.set('kind', filters.kind)
-  if (filters.week) q.set('week', filters.week)
   if (opts.cursor) q.set('cursor', opts.cursor)
   if (opts.limit !== undefined) q.set('limit', String(opts.limit))
   const query = q.toString()

@@ -18,8 +18,7 @@ export function notesRunMessage(job: NotesJob, platform: string, runId: string, 
   const notesSource: NotesSource = {
     integrationId: job.integrationId,
     conversationId: job.conversationId,
-    kind: job.direct ? 'direct' : 'group',
-    week: job.week
+    kind: job.direct ? 'direct' : 'group'
   }
   const msg: NormalizedMessage = {
     msgId: `notes:${runId}`,
@@ -54,7 +53,7 @@ export class NotesRuns {
     if (!platform) return false
     const reading = await readForNotes(conn, job)
     const runId = this.deps.newId()
-    const msg = notesRunMessage(job, platform, runId, notesPrompt(job, reading), `Notes: ${reading.name}, ${job.week}`)
+    const msg = notesRunMessage(job, platform, runId, notesPrompt(job, reading), `Notes: ${reading.name}`)
     let sessionId: string | undefined
     try {
       const done = await this.deps.dispatch(job.agentId, msg, (id) => {

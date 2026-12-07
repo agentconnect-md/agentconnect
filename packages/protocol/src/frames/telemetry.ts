@@ -13,15 +13,11 @@ import { RuntimeStrategyEntries, SessionStayedHomeReason } from './executor.js'
  * capability feed; `heartbeat` drives the watchdog.
  */
 
-// The source conversation a notes run writes for (notes.md §5): its bot's integration, the conversation, its kind, and the Monday of its week.
+// The source conversation a notes run writes for (notes.md §5): its bot's integration, the conversation and its kind.
 export const NotesSource = z.object({
   integrationId: z.string().uuid(),
   conversationId: z.string().min(1).max(512),
-  kind: z.enum(['group', 'direct']),
-  week: z
-    .string()
-    .regex(/^\d{4}-\d{2}-\d{2}$/)
-    .refine((day) => new Date(`${day}T00:00:00Z`).getUTCDay() === 1, 'week must be a Monday')
+  kind: z.enum(['group', 'direct'])
 })
 export type NotesSource = z.infer<typeof NotesSource>
 

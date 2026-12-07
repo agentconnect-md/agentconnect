@@ -1457,7 +1457,7 @@ export const SOURCE_CACHE_SCHEMA = `
       );
 `
 
-export const SCHEMA_VERSION = 92
+export const SCHEMA_VERSION = 93
 
 /**
  * Ordered in-place upgrades for a store created by an EARLIER daemon.
@@ -2304,6 +2304,15 @@ const SCHEMA_MIGRATIONS: ((db: StoreTx, store: { shared: boolean; postgres: bool
         SELECT CONCAT(channel, '${TRANSCRIPT_SCOPE_SEPARATOR}', transportScope) FROM sessions
           WHERE platform = 'dingtalk' AND transportScope IS NOT NULL
         UNION SELECT channel FROM sessions WHERE platform = 'dingtalk'))`)
+  },
+  // v93 drops the week from notes, since a conversation keeps one set of notes (notes.md D8).
+  async (db, store) => {
+    if (store.postgres) {
+      await db.exec('ALTER TABLE IF EXISTS notes_conversation DROP COLUMN IF EXISTS week')
+      return
+    }
+    const columns = (await db.query('PRAGMA table_info(notes_conversation)', [])).rows as { name: string }[]
+    if (columns.some((c) => c.name === 'week')) await db.exec('ALTER TABLE notes_conversation DROP COLUMN week')
   }
 ]
 

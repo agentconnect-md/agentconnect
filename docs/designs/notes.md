@@ -3,7 +3,8 @@
 **Status:** The three steps of the rollout (§10) are implemented: the Control Plane and
 protocol, the daemon's watch and run with the console's read of the source conversation, and
 the console. The chat of §8 is deferred. Product decisions recorded 2026-12-06 (§3); the
-setting moved from the agent to the archive it reads the same day (D9, §6).
+setting moved from the agent to the archive it reads the same day (D9, §6), and notes became
+one running document per conversation instead of one per week (D8).
 
 **Builds on:** [wecom-conversation-archive.md](wecom-conversation-archive.md) (the archive
 server, its read rule and the names of §5.1), [artifacts.md](artifacts.md) (what notes are
@@ -40,8 +41,8 @@ Not goals of this design:
 
 - **Source conversation.** A conversation among people that the agent is not in. The first
   source is an archived WeCom conversation, group or direct.
-- **Notes.** One document per source conversation per calendar week, written by the agent and
-  stored as an artifact.
+- **Notes.** One running document per source conversation, kept by the agent and stored as an
+  artifact.
 - **Notes run.** The turn that writes or rewrites one conversation's notes. No person starts
   it.
 
@@ -56,7 +57,7 @@ Not goals of this design:
 | D5  | Notes are seen by organization owners, the people who may read the archive. An owner shares them as any artifact is shared.                                         |
 | D6  | Every archived conversation gets notes, direct chats included, with no step where a person creates them.                                                            |
 | D7  | A conversation is noted once it has had no new message for its source's interval, thirty minutes unless changed. No new message, no new revision.                   |
-| D8  | One document per conversation per week. Each run rewrites that week's document, so a busy conversation does not fill the list.                                      |
+| D8  | One running document per conversation. A conversation is what a person looks for, and a week is not a boundary anyone in it recognizes. Each run rewrites it.       |
 | D9  | Connecting the archive is the choice: Notes are on once it is set. The setting is the source's, not the agent's, since sources differ in what they need (§6).       |
 | D10 | A notes page has one chat, shared by everyone who can see the notes, in which the agent answers when it is mentioned (§8). It is not part of the first version.     |
 | D11 | Notes need artifacts. A deployment without the artifact store has no Notes: no runs, no page, no setting.                                                           |
@@ -92,10 +93,10 @@ The daemon reads the setting from the connection that serves the archive, throug
 member of the platform connection contract; core never reads a platform's own configuration.
 
 What the daemon keeps per agent, bot and conversation is small: the last activity seen, the
-activity time the notes cover, the week and its artifact's id, and the failed attempts. That
+activity time the notes cover, its artifact's id, and the failed attempts. That
 record keeps no message; the run's session does (§9). A conversation is listed through the platform-neutral read ports (archived
 conversations with their last activity, reaching an hour behind the last look for the
-archive's pull delay), and the week is the UTC Monday of its last activity.
+archive's pull delay).
 
 ### 4.2 Who reads
 
@@ -106,7 +107,7 @@ change that: **the agent reads nothing in a notes run. The daemon does.** Throug
 connection, as it reads names, it reads the conversation's messages after what the notes
 cover, up to the activity the run is for: at most 400 messages and 200,000 characters, the
 oldest dropped first and said so. It starts the run with a prompt holding what to do, the
-conversation's name and kind, the week, any span the archive reports it did not keep, and the
+conversation's name and kind, any span the archive reports it did not keep, and the
 messages as quoted data, one JSON line each (time, sender's name where known, member, outside
 contact or bot, and the text or the kind of a message that is not text) between markers
 carrying a random nonce. An outside contact or a bot with no known name is given as that kind
@@ -140,13 +141,16 @@ version adds is held back only by the refused ask.
 A Markdown document with three parts:
 
 - **Action items:** who owes what, each person by the name the archive gives.
-- **Summary:** what was discussed and decided in the week so far.
+- **Summary:** what matters in the conversation now: current decisions, open questions and the
+  state of its topics.
 - **The agent's notes:** what it could not read, such as a span the archive did not keep or
   a file it saw only the name of.
 
 It is written in the language of the conversation, as exactly one `.md` file; the Control
-Plane refuses anything else. The run fetches the current document when the week has one,
-writes the whole document again and publishes it; the artifact keeps every earlier revision.
+Plane refuses anything else. The run fetches the current document when there is one, writes
+the whole document again and publishes it; the artifact keeps every earlier revision. Since
+the document never starts over, the run keeps it short and current: open action items stay,
+done ones go, and older material is condensed into a few lines.
 A run that finds nothing worth changing publishes nothing. Its title is the conversation's
 name, which the daemon asks the connection for: a group's own name, else its people by name
 with bots left out; with nothing readable, the kind and the key's last four characters.
@@ -155,7 +159,7 @@ with bots left out; with nothing readable, the kind and the key's last four char
 
 A run's session holds what the run read, so it is seen by organization owners only, as a
 schedule's run with no audience is ([session-visibility.md](session-visibility.md) §4.6).
-The daemon marks it by sending `notesSource` (integration id, conversation id, kind, week)
+The daemon marks it by sending `notesSource` (integration id, conversation id, kind)
 on `event/session`; the Control Plane classifies it as a `schedule` row naming no schedule,
 and records the source only when the integration is the reporting agent's own, and only
 on the session's first report: a session first reported as an ordinary one already has its
@@ -172,17 +176,17 @@ Notes use the artifact store with four additions.
   ([artifacts.md](artifacts.md) §6.1's last row, here by rule and not for want of an
   identity).
 - **The artifact records its source:** the bot, the conversation's id, its kind (group or
-  direct) and the week. These are ids and dates. The conversation's name is the artifact's
+  direct). These are ids. The conversation's name is the artifact's
   title, as any artifact has one.
 - **Only that conversation's notes run may add a revision,** and it may always do so: the
-  same agent, the same source, the same week. A person edits notes by sharing or forking
+  same agent, the same source. A person edits notes by sharing or forking
   them as any artifact, never in place.
 - **A notes revision is one Markdown file.** The Control Plane refuses anything else, so a
   run that was steered cannot publish a page in the notes' place.
 
-A notes run reaches only its own notes; one agent, integration, conversation and week have
-at most one. A run that publishes without naming the artifact while its notes exist adds a
-replacing revision to them, so a daemon that lost the id still keeps one document per week.
+A notes run reaches only its own notes; one agent, integration and conversation have at most
+one. A run that publishes without naming the artifact while its notes exist adds a replacing
+revision to them, so a daemon that lost the id still keeps one document per conversation.
 Notes stay out of the Artifacts list and are listed by `GET /notes` (§7.2), once their
 first revision is ready.
 
@@ -221,15 +225,16 @@ form already carries the setting (§6) that says notes will be written.
 
 One row is one set of notes the viewer can see: the conversation's name, whether it is a
 group or a DM and on which platform, the agent that wrote them, and when the notes were last
-updated. Two agents whose bots read one archive each keep their own notes of a conversation,
-so the agent is what tells their rows apart. It follows the Sessions list: filtered by kind,
-ordered by last updated, with the time shown as the Artifacts list shows its own. The list API
-still accepts a week; the console does not send one.
+updated. There is one row per conversation and agent: two agents whose bots read one archive
+each keep their own notes of a conversation, so the agent is what tells their rows apart. It
+follows the Sessions list: filtered by kind, ordered by last updated, with the time shown as
+the Artifacts list shows its own.
 
 ### 7.3 The notes page
 
-The page follows a session's: no back link of its own, the shell's crumb reads Notes and the
-notes' title. Two parts side by side:
+The page follows a session's: no back link of its own. The Shell draws no crumb on the
+desktop; on the phone the app bar shows the notes' title with a back button. Two parts side by
+side:
 
 - **The notes,** in the artifact viewer.
 - **The source conversation,** for an organization owner only: messages newest first, read
@@ -286,13 +291,17 @@ its own before it is built.
   decides the rest.
 - **Notes outlive the source.** The archive keeps a message for as long as its server is set
   to, and an artifact's latest revision is kept until deleted. Notes are a summary an owner
-  may share, so they follow the artifact's rules and not the archive's.
+  may share, so they follow the artifact's rules and not the archive's. One running document
+  condenses what is old, so what it said earlier is in its revisions, which are kept the same
+  way.
 
 ## 10. Rollout
 
 1. **Control Plane and protocol.** The archive's Notes setting and its projection to the
    daemon with the archive; the notes publisher kind, the recorded source and the update rule on artifacts;
-   the audience of a notes run's session; listing notes.
+   the audience of a notes run's session; listing notes. Notes were first one document per
+   conversation per week; D8 removed the week, and the migration kept each conversation's most
+   recently updated notes and turned the others into ordinary artifacts.
 2. **Daemon.** The watch, the per-conversation record, the run the daemon feeds one
    conversation's new messages with its closed tool set, and the read of the source
    conversation the console asks for.

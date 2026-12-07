@@ -103,7 +103,6 @@ export function notesPrompt(job: NotesJob, reading: NotesReading, nonce = random
   )
   const facts = [
     `Conversation: ${JSON.stringify(reading.name)} (${job.direct ? 'a direct chat' : 'a group'})`,
-    `Week: the week of Monday ${job.week} (UTC)`,
     `New messages: ${reading.messages.length}, from ${new Date(job.since).toISOString()} to ${new Date(job.activityAt).toISOString()}`,
     ...(reading.dropped
       ? [`Only the newest ${reading.messages.length} new messages are included; older new messages were left out.`]
@@ -115,17 +114,18 @@ export function notesPrompt(job: NotesJob, reading: NotesReading, nonce = random
       : [])
   ]
   return [
-    'You are keeping the notes of one archived conversation for this week. No person is in this turn.',
+    'You are keeping the notes of one archived conversation: one running document for the whole conversation. No person is in this turn.',
     '',
     'Do this:',
     job.artifactId
       ? `1. Fetch the current notes with \`fetchArtifact\` (artifactId ${JSON.stringify(job.artifactId)}) and read them.`
-      : '1. There are no notes for this conversation and week yet.',
+      : '1. There are no notes for this conversation yet.',
     '2. Write the whole updated notes as a single Markdown file (`.md`) in your outputs, with three parts:',
-    '   - Action items: who owes what, each person by name, or as their sender line gives them where no name is known.',
-    '   - Summary: what was discussed and decided this week so far.',
+    '   - Action items: who owes what, each person by name, or as their sender line gives them where no name is known. Keep every item still open; drop the ones done.',
+    '   - Summary: what matters in the conversation now: current decisions, open questions and the state of its topics.',
     '   - Notes: what you could not read, such as missing spans, or files and images you saw only the kind of.',
     '   Write in the language the conversation is written in, and keep what still holds from the current notes.',
+    '   The notes never start over, so keep them short and current: condense older material into a few lines rather than letting the document grow.',
     '   Include no images and no links: plain text only.',
     `3. Publish that one \`.md\` file, not a directory, with \`publishArtifact\`, titled ${JSON.stringify(reading.name)}. If nothing is worth changing, publish nothing.`,
     '',

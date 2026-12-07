@@ -15,7 +15,7 @@ const msg = (id: string, ts: Date, extra: Partial<NotesSourceMessageDto> = {}): 
 
 describe('filters', () => {
   it('reads the kind and drops anything else', () => {
-    expect(readNotesFilters(new URLSearchParams('kind=group&week=2026-11-30'))).toEqual({ kind: 'group' })
+    expect(readNotesFilters(new URLSearchParams('kind=group&sort=new'))).toEqual({ kind: 'group' })
     expect(readNotesFilters(new URLSearchParams('kind=meeting'))).toEqual({ kind: null })
   })
 

@@ -424,8 +424,7 @@ describe('notes (notes.md §5)', () => {
   const source = {
     integrationId: INTEGRATION,
     conversationId: 'chat-example-group',
-    kind: 'group',
-    week: '2026-11-30'
+    kind: 'group'
   } as const
   const run = (patch: Partial<ArtifactReachSession> = {}): ArtifactOriginSession => ({
     orgId: ORG,
@@ -450,7 +449,6 @@ describe('notes (notes.md §5)', () => {
     expect(agentCanReachArtifact(notes, run())).toBe(true)
     expect(isNotesOfRun(notes, run())).toBe(true)
     expect(agentCanReachArtifact(notes, run({ agentId: A2 }))).toBe(false)
-    expect(agentCanReachArtifact(notes, run({ notesSource: { ...source, week: '2026-12-07' } }))).toBe(false)
     expect(agentCanReachArtifact(notes, run({ notesSource: { ...source, conversationId: 'other' } }))).toBe(false)
     expect(agentCanReachArtifact(audience({}), run())).toBe(false)
     expect(isNotesOfRun(notes, run({ notesSource: null }))).toBe(false)

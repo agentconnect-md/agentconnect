@@ -91,13 +91,12 @@ export function toArtifact(row: Artifact): ArtifactRecord {
     forkedFromArtifactId: row.forkedFromArtifactId,
     forkedFromRevision: row.forkedFromRevision,
     notesSource:
-      row.notesAgentId && row.notesIntegrationId && row.notesConversationId && row.notesKind && row.notesWeek
+      row.notesAgentId && row.notesIntegrationId && row.notesConversationId && row.notesKind
         ? {
             agentId: row.notesAgentId,
             integrationId: row.notesIntegrationId,
             conversationId: row.notesConversationId,
-            kind: row.notesKind as ArtifactNotesSource['kind'],
-            week: row.notesWeek
+            kind: row.notesKind as ArtifactNotesSource['kind']
           }
         : null,
     createdAt: row.createdAt,
@@ -109,8 +108,7 @@ export function toArtifact(row: Artifact): ArtifactRecord {
 const notesWhere = (source: ArtifactNotesSource) => ({
   notesAgentId: source.agentId,
   notesIntegrationId: source.integrationId,
-  notesConversationId: source.conversationId,
-  notesWeek: source.week
+  notesConversationId: source.conversationId
 })
 
 function toRevision(row: ArtifactRevision): ArtifactRevisionRecord {
@@ -268,8 +266,7 @@ export function artifactFilterWhere(filter: ArtifactListFilter): Prisma.Artifact
       notesAgentId: { not: null },
       // Notes with no ready revision do not open, so they are not listed.
       latestRevision: { gt: 0 },
-      ...(filter.notes.kind ? { notesKind: filter.notes.kind } : {}),
-      ...(filter.notes.week ? { notesWeek: filter.notes.week } : {})
+      ...(filter.notes.kind ? { notesKind: filter.notes.kind } : {})
     })
   }
   return where
