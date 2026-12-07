@@ -257,6 +257,8 @@ import { RelaySweeper } from './orchestrator/relaySweeper.js'
 import { RelayRoster } from './orchestrator/relayRoster.js'
 import { WebchatMcpOperationReaper } from './orchestrator/webchatMcpOperationReaper.js'
 import { PgPushRepo } from './persistence/repositories/push.repo.js'
+import { PgPushStatusRepo } from './persistence/repositories/push-status.repo.js'
+import { registerPushDeviceMetrics } from './observability/push-metrics.js'
 import type { PushTriggerPolicy } from './persistence/push-trigger.js'
 import { PushService, buildPushTransports, resolvePushConfig } from './push/service.js'
 import { PushWorker } from './push/worker.js'
@@ -630,11 +632,11 @@ export function buildContainer(
   const sessionPolicyOptions = { enforcement: config.SESSION_POLICY_ENFORCEMENT === 'on' }
   // Mobile push (mobile-push.md §7.1): an unusable credential leaves its provider off instead of failing the boot.
   const pushConfig = resolvePushConfig(config)
-  const { transports: pushTransports, errors: pushConfigErrors } = buildPushTransports(
-    pushConfig,
-    clock,
-    opts.pushFetch
-  )
+  const {
+    transports: pushTransports,
+    errors: pushConfigErrors,
+    status: pushBootStatus
+  } = buildPushTransports(pushConfig, clock, opts.pushFetch)
   // Bound once the HTTP edge (and its logger) exists, far below.
   const pushTriggerLog: { current?: { warn(obj: unknown, msg?: string): void } } = {}
   const pushTriggers: PushTriggerPolicy = {
@@ -3303,6 +3305,16 @@ export function buildContainer(
 
   for (const err of pushConfigErrors) http.log.error({ err }, 'push: configuration unusable; that provider stays off')
   if (pushTransports.size > 0) http.log.info({ providers: [...pushTransports.keys()] }, 'push: direct delivery enabled')
+  // Where push is configured from and whether a provider refused it, for the Setup Server (§7.3).
+  const pushStatus = new PgPushStatusRepo(prisma)
+  const publishPushStatus = () =>
+    pushStatus
+      .publishBoot(pushBootStatus, new Date(clock.now()))
+      .catch((err: unknown) => http.log.warn({ err }, 'push: status for the Setup Server could not be written'))
+  const pushDeviceMetrics = registerPushDeviceMetrics({
+    devicesByProvider: () => pushRepo.devicesByProvider(),
+    log: { warn: (o, m) => http.log.warn(o, m) }
+  })
   // Reconciles notices and drains the outbox on every replica; only exists when a transport does (§3.3).
   const pushWorker =
     pushTransports.size > 0
@@ -3313,7 +3325,8 @@ export function buildContainer(
           transports: pushTransports,
           cipher: secretCipher,
           clock,
-          log: http.log
+          log: http.log,
+          status: pushStatus
         })
       : undefined
 
@@ -4686,6 +4699,7 @@ export function buildContainer(
       artifactDeletionReaper?.start()
       poolMemberReaper?.start()
       webchatMcpOperationReaper.start()
+      void publishPushStatus()
       pushWorker?.start()
       agentMemoryStagingSweeper.start()
       githubRunReporter?.start()
@@ -4758,6 +4772,7 @@ export function buildContainer(
       dutyRecompute.stop()
       poolMetrics.stop()
       orgMetrics.stop()
+      pushDeviceMetrics.stop()
       sessionAccessWarmer.stop()
       sessionPullRequestFeedback?.stop()
       followUpWatch.stop()

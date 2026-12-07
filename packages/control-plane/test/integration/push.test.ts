@@ -16,6 +16,8 @@ import type { PushTriggerPolicy } from '../../src/persistence/push-trigger.js'
 import { PlaintextSecretCipher } from '../../src/secrets/cipher.js'
 import { PushService } from '../../src/push/service.js'
 import { PushWorker, DEVICE_ALERT_CAP } from '../../src/push/worker.js'
+import { PgPushStatusRepo } from '../../src/persistence/repositories/push-status.repo.js'
+import type { PushDeliveryOutcome } from '../../src/observability/push-metrics.js'
 import type { PushMessage, PushProvider } from '../../src/push/model.js'
 import type { PushDeviceAddress, PushSendResult, PushTransport } from '../../src/push/transport.js'
 import { AgentId, DaemonId, OrgId, SessionId } from '../../src/domain/ids.js'
@@ -58,7 +60,14 @@ function harness(opts: { apns?: boolean } = {}) {
     clock,
     agents
   })
-  const worker = new PushWorker({ repo, agents, session, transports, cipher, clock, random: () => 1 })
+  const status = new PgPushStatusRepo(prisma)
+  const results: Array<[string, PushDeliveryOutcome]> = []
+  const lags: number[] = []
+  const metrics = {
+    deliveryResult: (provider: string, result: PushDeliveryOutcome) => results.push([provider, result]),
+    triggerLag: (ms: number) => lags.push(ms)
+  }
+  const worker = new PushWorker({ repo, agents, session, transports, cipher, clock, random: () => 1, status, metrics })
   const register = (userId: string, installationId = randomUUID(), events?: Record<string, boolean>) =>
     service.register({ orgId: DEFAULT_ORG_ID, userId }, installationId, {
       provider: 'fcm',
@@ -73,7 +82,7 @@ function harness(opts: { apns?: boolean } = {}) {
     await worker.tick()
   }
   const operations = new PgWebchatMcpOperationRepo(prisma, policy)
-  return { clock, transport, apns, repo, session, operations, service, worker, register, after }
+  return { clock, transport, apns, repo, session, operations, service, worker, register, after, status, results, lags }
 }
 
 /** A webchat conversation with a live MCP grant whose current session is a fresh webchat session of `agentId`. */
@@ -804,6 +813,48 @@ describe('push outbox', () => {
     await h.after(2 * 60 * 60_000)
     expect(h.transport.sent).toHaveLength(0)
     expect(await prisma.pushDelivery.count()).toBe(0)
+  })
+})
+
+describe('push status and metrics', () => {
+  it('publishes the boot view, marks refused credentials, and recovers on the next delivery', async () => {
+    const h = harness()
+    await prisma.pushProviderStatus.create({ data: { provider: 'apns', state: 'ready', updatedAt: new Date(T0) } })
+    await h.status.publishBoot([{ provider: 'fcm', state: 'ready' }], new Date(T0))
+    expect(await h.status.list()).toMatchObject([{ provider: 'fcm', state: 'ready', detail: null }])
+
+    await h.register(DEFAULT_OWNER_ID)
+    const agentId = await seedPushAgent()
+    const sessionId = await webchatSession(agentId, DEFAULT_OWNER_ID)
+    h.transport.answers.push({ status: 'credentials', message: 'Google rejected the service-account key' })
+    await h.session.setActivityState(SessionId(sessionId), AgentId(agentId), 'awaiting_permission')
+    await h.after(GRACE)
+    expect(await h.status.list()).toMatchObject([
+      {
+        provider: 'fcm',
+        state: 'refused',
+        detail: 'Google rejected the service-account key',
+        lastFailureAt: new Date(T0 + GRACE)
+      }
+    ])
+    expect(h.results).toEqual([['fcm', 'credentials']])
+    expect(h.lags).toEqual([0])
+
+    // The pause ends and the held alert goes through: the provider reads ready again.
+    await h.after(5 * 60_000)
+    expect(h.transport.sent).toHaveLength(1)
+    expect(await h.status.list()).toMatchObject([{ provider: 'fcm', state: 'ready', detail: null }])
+    expect(h.results).toEqual([
+      ['fcm', 'credentials'],
+      ['fcm', 'sent']
+    ])
+  })
+
+  it('counts registered devices per provider', async () => {
+    const h = harness()
+    await h.register(DEFAULT_OWNER_ID)
+    await h.register(DEFAULT_OWNER_ID)
+    expect(await h.repo.devicesByProvider()).toEqual([{ provider: 'fcm', count: 2 }])
   })
 })
 

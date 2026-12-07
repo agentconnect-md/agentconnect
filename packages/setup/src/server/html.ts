@@ -586,6 +586,7 @@ export const SETUP_HTML = String.raw`<!doctype html>
           <dt>Service-account key</dt><dd class="value-line"><span id="push-key-display" class="muted">Not configured</span><button class="edit-configuration" data-provider="push">Edit</button></dd>
         </dl>
         <p id="push-status" class="muted"></p>
+        <p id="push-health" class="muted" hidden></p>
         <ol class="muted">
           <li>Create a Firebase project and add the Android app with the package name your app build uses.</li>
           <li>In Project settings → Service accounts, generate a new private key. The Firebase Admin SDK service account can send messages; any service account with the Firebase Cloud Messaging API Admin role works.</li>
@@ -609,6 +610,7 @@ export const SETUP_HTML = String.raw`<!doctype html>
             <dt>iOS bundle IDs</dt><dd class="value-line"><code id="apns-topics">Not configured</code><button class="edit-configuration" data-provider="apns">Edit</button></dd>
             <dt>APNs key (.p8)</dt><dd class="value-line"><span id="apns-key-display" class="muted">Not configured</span><button class="edit-configuration" data-provider="apns">Edit</button></dd>
           </dl>
+          <p id="apns-health" class="muted" hidden></p>
           <ol class="muted">
             <li>In the Apple Developer account, under Certificates, Identifiers &amp; Profiles → Keys, create a key with Apple Push Notifications service (APNs) enabled for Sandbox &amp; Production, and download its .p8 file. Apple lets you download it once.</li>
             <li>Note the key's Key ID and the account's Team ID (Membership details).</li>
@@ -1204,6 +1206,25 @@ export const SETUP_HTML = String.raw`<!doctype html>
 
       // Without a document push section the Control Plane runs the chart's PUSH_* values, which this page shows read-only.
       const chartPush = !values.push && status.startupPush ? status.startupPush : null;
+      // The Control Plane's own report of each provider: credentials refused on a send, a key unusable at startup, the last delivery.
+      const pushHealth = (id, badgeId, provider, providerName) => {
+        const report = (status.pushStatus || []).find((r) => r.provider === provider);
+        const line = el(id);
+        const when = (iso) => new Date(iso).toLocaleString();
+        line.hidden = !report;
+        line.className = report && report.state !== 'ready' ? 'warn' : 'muted';
+        if (!report) return;
+        if (report.state === 'unusable') {
+          line.textContent = 'The Control Plane could not use this provider at startup: ' + report.detail + '.';
+          match(badgeId, 'warn', 'Unusable');
+        } else if (report.state === 'refused') {
+          line.textContent = providerName + ' refused the credentials' + (report.lastFailureAt ? ' at ' + when(report.lastFailureAt) : '') +
+            ': ' + report.detail + '. Sending is paused and retried every 5 minutes; fix the key, then restart the Control Plane.';
+          match(badgeId, 'warn', 'Credentials refused');
+        } else {
+          line.textContent = report.lastSentAt ? 'Last delivered ' + when(report.lastSentAt) + '.' : 'No delivery since the Control Plane started.';
+        }
+      };
       const CHART = 'Configured by the deployment (chart)';
       const CHART_KEY = 'In the chart\u2019s Secret (not visible here)';
       const pushFcm = values.push && values.push.mode === 'direct' ? values.push.fcm : null;
@@ -1228,6 +1249,7 @@ export const SETUP_HTML = String.raw`<!doctype html>
       el('save-push').hidden = Boolean(pushFcm || chartPush);
       el('cancel-push-configuration').hidden = true;
       el('clear-push').hidden = !pushFcm;
+      pushHealth('push-health', 'push-match', 'fcm', 'Firebase');
 
       const pushApns = values.push && values.push.mode === 'direct' ? values.push.apns : null;
       const chartApns = chartPush && chartPush.apns;
@@ -1249,6 +1271,7 @@ export const SETUP_HTML = String.raw`<!doctype html>
       el('save-apns').hidden = Boolean(pushApns || chartPush);
       el('cancel-apns-configuration').hidden = true;
       el('clear-apns').hidden = !pushApns;
+      pushHealth('apns-health', 'apns-match', 'apns', 'APNs');
 
       const email = values.email;
       const emailToken = configured(byKey, 'email.apiToken');

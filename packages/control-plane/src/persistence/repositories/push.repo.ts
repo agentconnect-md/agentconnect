@@ -50,6 +50,7 @@ export interface PushTriggerClaim {
   subject: string
   rev: number
   attempts: number
+  dueAt: Date
 }
 
 export interface PushSessionRow {
@@ -294,7 +295,7 @@ export class PgPushRepo {
         FOR UPDATE SKIP LOCKED
       ) due
       WHERE t."subject" = due."subject"
-      RETURNING t."subject", t."rev", t."attempts"`)
+      RETURNING t."subject", t."rev", t."attempts", t."dueAt"`)
   }
 
   /** Deletes the trigger unless a repeat arrived while it ran; then it is released to run again at its new due time. */
@@ -394,6 +395,12 @@ export class PgPushRepo {
         AND o."status" = 'awaiting_confirmation'::"WebchatMcpOperationStatus"
         AND o."confirmationExpiresAt" > ${now}
       GROUP BY o."userId", c."currentSessionId"`)
+  }
+
+  /** Registered devices per provider, for `agentconnect.push.devices.active`. */
+  async devicesByProvider(): Promise<Array<{ provider: string; count: number }>> {
+    const rows = await this.db.pushDevice.groupBy({ by: ['provider'], _count: { _all: true } })
+    return rows.map((row) => ({ provider: row.provider, count: row._count._all }))
   }
 
   // ── badge (§2.4) ─────────────────────────────────────────────────────────

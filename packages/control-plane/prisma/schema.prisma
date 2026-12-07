@@ -1810,6 +1810,18 @@ model PushNotice {
   @@map("push_notice")
 }
 
+// Each push provider's health as the Control Plane last saw it, for the Setup Server (mobile-push.md §7.3). No secret.
+model PushProviderStatus {
+  provider      String    @id // apns | fcm
+  state         String // ready | unusable | refused
+  detail        String? // why it is unusable or refused
+  lastSentAt    DateTime? @db.Timestamptz(6)
+  lastFailureAt DateTime? @db.Timestamptz(6)
+  updatedAt     DateTime  @db.Timestamptz(6)
+
+  @@map("push_provider_status")
+}
+
 // One provider message to one device: the outbox (§3.3). Holds an agent name and a title at most, never content.
 model PushDelivery {
   id            String    @id @default(uuid()) @db.Uuid

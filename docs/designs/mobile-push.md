@@ -302,13 +302,13 @@ set to now, and its sender re-reads its claim just before sending and drops it. 
 same device and tag is not claimed while an older one still exists, so a clear never overtakes an
 alert in flight. Results:
 
-| Provider answer                                                                                                                                               | Action                                                                                                                           |
-| ------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
-| APNs 200, FCM 200                                                                                                                                             | delete the row                                                                                                                   |
-| APNs 410 `Unregistered`, 400 `BadDeviceToken` / `DeviceTokenNotForTopic`; FCM `UNREGISTERED`, `SENDER_ID_MISMATCH`, 400 `INVALID_ARGUMENT` on `message.token` | delete the device (and its pending deliveries); the app re-registers on its next launch if it is still installed                 |
-| APNs 429, 5xx; FCM 429, 500, 503, network, an unreachable token endpoint                                                                                      | retry with exponential backoff and jitter (1 s → 5 min), honouring `Retry-After`; drop at `expiresAt`                            |
-| APNs 403 `InvalidProviderToken` / `ExpiredProviderToken` / `MissingProviderToken`; FCM 401/403, 404 without `UNREGISTERED`, a key Google will not mint for    | credentials or configuration are wrong: pause that transport for 5 min, keep rows, log it (Setup status and metrics are Phase 2) |
-| Any other refusal of one message                                                                                                                              | drop that delivery                                                                                                               |
+| Provider answer                                                                                                                                               | Action                                                                                                                              |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| APNs 200, FCM 200                                                                                                                                             | delete the row                                                                                                                      |
+| APNs 410 `Unregistered`, 400 `BadDeviceToken` / `DeviceTokenNotForTopic`; FCM `UNREGISTERED`, `SENDER_ID_MISMATCH`, 400 `INVALID_ARGUMENT` on `message.token` | delete the device (and its pending deliveries); the app re-registers on its next launch if it is still installed                    |
+| APNs 429, 5xx; FCM 429, 500, 503, network, an unreachable token endpoint                                                                                      | retry with exponential backoff and jitter (1 s → 5 min), honouring `Retry-After`; drop at `expiresAt`                               |
+| APNs 403 `InvalidProviderToken` / `ExpiredProviderToken` / `MissingProviderToken`; FCM 401/403, 404 without `UNREGISTERED`, a key Google will not mint for    | credentials or configuration are wrong: pause that transport for 5 min, keep rows, log it, and report it to the Setup status (§7.3) |
+| Any other refusal of one message                                                                                                                              | drop that delivery                                                                                                                  |
 
 As built: `SENDER_ID_MISMATCH` means that one token belongs to another Firebase project, so it removes
 the device instead of pausing the transport; pausing would let any member stop every push by
@@ -345,9 +345,10 @@ BadEnvironmentKeyInToken` (the key is scoped to the other APNs host than the row
   APNs uses one multiplexed HTTP/2 connection per replica per credential; FCM caches its OAuth access
   token for its hour. A large org with 10k members and 1k active chats is on the order of a few
   evaluations per second, which one worker per replica handles; batch claiming is the knob.
-- **Metrics.** `push.trigger.lag`, `push.delivery.result{provider,result}`, `push.devices.active`;
-  no token, user, session or title in labels or logs. Phase 1 only logs provider outcomes, without
-  token, user, session or title; the metrics come with Phase 2's Setup status.
+- **Metrics.** `agentconnect.push.trigger.lag` (ms a due trigger waited for a worker),
+  `agentconnect.push.delivery.result{provider,result}` (`sent`, `unregistered`, `retry`,
+  `credentials`, `rejected`, `expired`, `error`) and `agentconnect.push.devices.active{provider}`
+  (`observability/push-metrics.ts`); no token, user, session or title in labels or logs.
 
 ## 4. Device registration API
 
@@ -724,6 +725,22 @@ A deployment whose document is managed outside the Setup UI writes the same valu
 Server's `PUT /api/v1/deployment-config` (`values.push` and `secrets["push.fcm.serviceAccount"]` /
 `secrets["push.apns.p8"]`).
 
+### 7.3 Setup status
+
+The Setup Server's Mobile push section shows the chart's plain push values when the deployment
+document has no `push` section (the setup-server pod gets the same `PUSH_*` values as the Control
+Plane, never the keys), and the document's section otherwise. Neither says whether the keys work, so
+the Control Plane also reports each provider's health in `push_provider_status` (one row per
+provider, no secret). Each replica writes it when it starts its background work: `ready`, or
+`unusable` with the reason a key could not be read; providers it did not build are removed, so push
+`off` leaves no rows. The worker sets a row to `refused`, with the provider's reason and the time,
+when a send meets refused credentials (§3.3), and back to `ready` with `lastSentAt` on the next
+delivery that goes through; a healthy provider's `lastSentAt` is refreshed at most every 10 minutes
+per replica.
+
+The Setup Server reads the rows with the deployment document and shows, under each provider, "Last
+delivered …", or a warning badge ("Credentials refused", "Unusable") with when and why.
+
 ## 8. macOS and double notifications
 
 The Mac app keeps its running-app notifications and does **not** register for APNs.
@@ -830,3 +847,6 @@ from a TestFlight / internal-track build on the test environment.
 - **A `confirm` alert expires with the confirmation**: its delivery's `expiresAt` is the earlier of an
   hour and the confirmation's `confirmationExpiresAt`.
 - **No master switch** (§6): the system permission replaced it in the app before Phase 2.
+- **Provider health is a table the Control Plane writes** (§7.3): the Setup Server has no channel to
+  the running Control Plane, so each replica reports whether its keys loaded and the worker its
+  credential refusals and deliveries in `push_provider_status`.
