@@ -8978,7 +8978,9 @@
         "narrow": "更改访问权限",
         "removeAction": "移除",
         "transferAction": "转让",
-        "cancel": "取消"
+        "cancel": "取消",
+        "recallFolder": "任何拥有链接的人都能打开并下载这个文件夹中的全部内容，包括之后放进来的内容。已下载的副本无法收回，即使之后更改此设置。",
+        "latestFolder": "任何拥有链接的人也会在其中内容的新修订发布后立即看到。"
       },
       "errors": {
         "forbidden": "你在此 Artifact 上的角色不允许此操作。",

@@ -1024,8 +1024,10 @@ and anyone (with the public notice first), and links can be copied, turned off a
 (older ones only turned off). Someone who may not share sees who has access and Copy
 link, with no controls. On a phone the dialog is a bottom sheet.
 A folder has the same dialog, on the folder's routes, with a note that everything in it gets
-what it gives; Anyone with the link and fixed-revision links are not offered on a folder yet,
-and Copy link copies the folder's console address. On an item in a folder, the entries and the
+what it gives. Anyone with the link on a folder turns on its public page, first saying that
+everything in it, including what is put in it later, opens for anyone holding the link; Copy
+link then copies that page's address, and the folder's console address under every other tier.
+Fixed-revision links are not offered on a folder. On an item in a folder, the entries and the
 general access each folder above it gives (its list, its owner as an editor, and the widest
 general access) are shown greyed with "From <folder>"; an own entry the folder matches or
 exceeds shows as the folder's. Raising an inherited role adds the entry on the item; lowering

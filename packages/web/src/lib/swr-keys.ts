@@ -40,6 +40,9 @@ export const consoleKeys = {
     consoleKey(orgId, 'artifact-revision', id, String(revision)),
   /** One artifact's active share links, for its Share dialog. */
   artifactShares: (orgId: string | null | undefined, id: string) => consoleKey(orgId, 'artifact-shares', id),
+  /** A folder's public address, live or off (§15). */
+  artifactFolderShares: (orgId: string | null | undefined, id: string) =>
+    consoleKey(orgId, 'artifact-folder-shares', id),
   /** One page of the Artifacts page's list under `filters` (`artifactFilterKey`); an empty cursor is the first page. */
   orgArtifacts: (orgId: string | null | undefined, filters: string, cursor: string) =>
     consoleKey(orgId, 'org-artifacts', filters, cursor),

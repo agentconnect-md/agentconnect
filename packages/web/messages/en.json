@@ -8978,7 +8978,9 @@
         "narrow": "Change access",
         "removeAction": "Remove",
         "transferAction": "Transfer",
-        "cancel": "Cancel"
+        "cancel": "Cancel",
+        "recallFolder": "Anyone with the link can open and download everything in this folder, including what is put in it later. Copies already downloaded can’t be recalled, even after you change this.",
+        "latestFolder": "Anyone with the link will also see each new revision of what is in it as soon as it’s published."
       },
       "errors": {
         "forbidden": "Your role on this artifact doesn’t allow this.",

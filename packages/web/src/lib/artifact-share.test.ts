@@ -7,6 +7,7 @@ import {
   chatIdentityOf,
   copyLinkAddress,
   generalAccessHeldByFolder,
+  folderCopyLinkAddress,
   generalAccessTiers,
   inheritedFrom,
   lowersInherited,
@@ -289,7 +290,17 @@ describe('what folders above give an item (rule 9)', () => {
     expect(generalAccessHeldByFolder(org, { tier: 'restricted', role: 'viewer' }, null)).toBe(false)
   })
 
-  it('leaves Anyone with the link out for a folder until it has a public page', () => {
-    expect(generalAccessTiers({ conversation: null }, { link: false })).toEqual(['restricted', 'organization'])
+  it('copies a folder’s public page under Anyone with the link, and its console address otherwise', () => {
+    const console_ = 'https://console.example.test/example/artifacts?folder=f1'
+    const address = { live: true, link: null, linkPath: '/share/folders/tok' }
+    expect(folderCopyLinkAddress('link', [address], console_, 'https://console.example.test')).toBe(
+      'https://console.example.test/share/folders/tok'
+    )
+    expect(folderCopyLinkAddress('organization', [address], console_, 'https://console.example.test')).toBe(console_)
+    // Not read yet, or off: nothing to copy until the address is live.
+    expect(folderCopyLinkAddress('link', undefined, console_, 'https://console.example.test')).toBeNull()
+    expect(
+      folderCopyLinkAddress('link', [{ ...address, live: false }], console_, 'https://console.example.test')
+    ).toBeNull()
   })
 })
