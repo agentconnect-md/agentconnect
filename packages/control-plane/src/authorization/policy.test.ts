@@ -464,6 +464,47 @@ describe('canContinueSession (webchat-cross-integration-continuation.md §5.1)',
   })
 })
 
+describe('a private session shared with named members (session-visibility.md §3)', () => {
+  const shared: SessionViewable = { visibility: 'private', ownerIdentity: `user:${CREATOR}`, sharedWith: [GRANTEE] }
+  const as = (userId: string, role: OrgMemberRole) => [ctx(userId, role), identitySetOf(ctx(userId, role))] as const
+
+  it('lets the owner and a listed member view and continue', () => {
+    for (const [c, ids] of [as(CREATOR, 'collaborator'), as(GRANTEE, 'collaborator')]) {
+      expect(canViewSession(shared, c, ids)).toBe(true)
+      expect(canContinueSession(shared, c, ids)).toBe(true)
+    }
+  })
+
+  it('lets a viewer-role listed member read but not continue', () => {
+    const [c, ids] = as(GRANTEE, 'viewer')
+    expect(canViewSession(shared, c, ids)).toBe(true)
+    expect(canContinueSession(shared, c, ids)).toBe(false)
+  })
+
+  it('hides it from a member not on the list, organization owners included', () => {
+    for (const [c, ids] of [as(OTHER, 'collaborator'), as(OTHER, 'owner')]) {
+      expect(canViewSession(shared, c, ids)).toBe(false)
+      expect(canContinueSession(shared, c, ids)).toBe(false)
+    }
+  })
+
+  it('reads an unread list as empty', () => {
+    const [c, ids] = as(GRANTEE, 'collaborator')
+    const unread: SessionViewable = { visibility: 'private', ownerIdentity: `user:${CREATOR}` }
+    expect(canViewSession(unread, c, ids)).toBe(false)
+    expect(canContinueSession(unread, c, ids)).toBe(false)
+  })
+
+  it('never opens a provider-bound row, and leaves the list out of who may change it', () => {
+    const [c, ids] = as(GRANTEE, 'collaborator')
+    const bound: SessionViewable = { ...shared, externalProvider: 'slack' }
+    expect(canViewSession(bound, c, ids)).toBe(false)
+    expect(canContinueSession(bound, c, ids)).toBe(false)
+    expect(canChangeSessionVisibility({ ...shared, thread: null }, c, ids)).toBe(false)
+    expect(canChangeSessionVisibility({ ...shared, thread: null }, ...as(CREATOR, 'viewer'))).toBe(true)
+  })
+})
+
 describe('visibilityWhere', () => {
   it('is empty (unfiltered) for an owner — the owner exception, mirroring canView', () => {
     expect(visibilityWhere(ctx(OTHER, 'owner'))).toEqual({})

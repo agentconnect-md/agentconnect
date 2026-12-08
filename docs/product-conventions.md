@@ -1933,11 +1933,14 @@ its threads after a failed turn. Startup errors show a bounded cause without cre
 remote URLs or absolute paths; full diagnostics stay in the daemon log.
 
 Once the owner publishes such a conversation, other members who may continue sessions may write
-at its root and in its threads, as in any shared session. Messages keep their actual sender's
-identity and reach the existing coordinator, or the task holding their thread. Members may also
-write from a task's own page: their message is a reply in the task's thread, goes to the task, and
-the task's answer streams back to them there. Viewer members stay read-only, private conversations
-stay owner-only, and a task that has closed takes no more messages.
+at its root and in its threads, as in any shared session. While it stays private, its owner may
+instead name the members who may: they read and write in it exactly as everyone may in a published
+one, and a member the owner removes, or who leaves the organization, loses it at once. Messages keep
+their actual sender's identity and reach the existing coordinator, or the task holding their thread.
+Members may also write from a task's own page: their message is a reply in the task's thread, goes
+to the task, and the task's answer streams back to them there. Viewer members stay read-only, a
+private conversation stays its owner's and its named members', and a task that has closed takes no
+more messages.
 
 A Slack coordinator's page in the console has the same shape. Its roots are the channel messages
 the coordinator received, each with its thread's footer, and replies the coordinator received in a

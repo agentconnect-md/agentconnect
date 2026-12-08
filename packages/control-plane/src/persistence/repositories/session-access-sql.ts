@@ -77,6 +77,11 @@ export function sessionViewerSql(
       ${s}."visibility" = 'private'::"SessionVisibility"
       AND ${s}."ownerIdentity" IS NOT NULL
       AND ${s}."ownerIdentity" = ANY(${viewer.identitySet}::text[])
+    )
+    OR (
+      ${s}."externalProvider" IS NULL
+      AND ${s}."visibility" = 'private'::"SessionVisibility"
+      AND ${viewer.userId} = ANY(${s}."sharedWith")
     )${editorsArm(viewer, s)}${scheduleArm(viewer, s)}
   )`
   const snapshot = viewer.externalAccess

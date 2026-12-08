@@ -4133,6 +4133,8 @@ export const SessionDetailDto = z.object({
   /** Feishu/Lark share one protocol provider. A settled external scope carries
    *  the verified open-platform region used for the source conversation. */
   feishuRegion: FeishuRegion.nullable(),
+  /** Members a direct `private` session is shared with beside its owner; kept but not in effect while `org` (§3). */
+  sharedWith: z.array(z.string()),
   /** §5.1 cutover: `pending` until every affected daemon has acked the change —
    *  CP read gates apply at commit, the memory boundary at acknowledgement. */
   visibilityState: SessionVisibilityStateEnum,
@@ -4173,13 +4175,21 @@ export const SessionDetailDto = z.object({
 export const MarkSessionsReadBody = z.object({ sessionIds: z.array(z.string().min(1)).min(1).max(50) }).strict()
 
 /** `PUT /sessions/:id/visibility` (session-visibility.md §4.3). */
-export const SetSessionVisibilityBody = z.object({ visibility: MutableSessionVisibilityEnum }).strict()
+export const SetSessionVisibilityBody = z
+  .object({
+    visibility: MutableSessionVisibilityEnum,
+    // Members who see and continue a private session beside its owner; omitted keeps the stored list.
+    sharedWith: z.array(z.string()).optional()
+  })
+  .strict()
 export type SetSessionVisibilityBodyT = z.infer<typeof SetSessionVisibilityBody>
 
 export const SessionVisibilityDto = z.object({
   id: z.string(),
   visibility: SessionVisibilityEnum,
   visibilityRev: z.number().int().nonnegative(),
+  /** Members the session is shared with beside its owner; in effect only while `private` (§3). */
+  sharedWith: z.array(z.string()),
   /** Descendants a tightening cascade rewrote (§4.5); empty when widening. */
   cascadedSessionIds: z.array(z.string()),
   state: SessionVisibilityStateEnum

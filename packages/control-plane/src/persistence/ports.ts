@@ -2394,7 +2394,10 @@ export interface SessionMilestoneResult {
 /** Outcome of a §4.3 visibility change: the target row plus every descendant a
  *  tightening cascade rewrote. Empty `affected` ⇒ the request was a no-op. */
 export interface SessionVisibilityChange {
+  /** Rows whose capture gate revision moved; each is owed a §5.1 push. */
   affected: SessionMetaRecord[]
+  /** Rows whose member list alone changed: no revision, no push. */
+  listed?: SessionMetaRecord[]
   /** The lock-time re-authorization refused the change (§4.3 ownership moved). */
   forbidden?: boolean
 }
@@ -2487,6 +2490,7 @@ export interface SessionMetaRecord {
   orgId: OrgId // denormalized from agent.orgId at ingest
   visibility: SessionVisibility
   ownerIdentity: string | null // §2 namespaced identity; null for automation/legacy/unresolved-owner rows (NOT a §2 owner-orphan, whose tuple is stored but unmatched)
+  sharedWith: string[] // app_user.id members who see and continue a direct `private` row beside its owner (§3); inert while `org`
   visibilitySource: VisibilitySource
   visibilityRev: number // bumped in the same tx as any visibility change (§5.1)
   visibilityAckedRev: number // daemon-ack watermark; 'applied' once >= visibilityRev
@@ -2798,7 +2802,9 @@ export interface SessionRepo {
       thread: string | null
       platform: string
       taskParentSessionId: string | null
-    }) => boolean
+    }) => boolean,
+    /** The member list to store (§4.3), already resolved to current members; omitted keeps the stored one. */
+    sharedWith?: readonly string[]
   ): Promise<SessionVisibilityChange>
   /** Raise the daemon-ack watermark (§5.1). Monotonic: a late ack for an older
    *  revision never lowers it, so the tighten stays `applied`. */

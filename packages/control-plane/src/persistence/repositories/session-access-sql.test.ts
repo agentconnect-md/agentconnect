@@ -40,6 +40,16 @@ describe('sessionViewerSql', () => {
     expect(existsCount(arm!.sql)).toBe(2)
   })
 
+  it('admits a listed member of a direct private row by a row-local test, never a subquery', () => {
+    for (const role of ['owner', 'collaborator', 'viewer'] as const) {
+      const arm = sessionViewerSql({ userId: 'u1', role, identitySet: ['user:u1'] })!
+      expect(arm.sql).toContain('= ANY(s."sharedWith")')
+      expect(arm.values).toContain('u1')
+    }
+    const plain = sessionViewerSql({ userId: 'u1', role: 'collaborator', identitySet: ['user:u1'] })!
+    expect(existsCount(plain.sql)).toBe(2)
+  })
+
   it("decides a schedule row by its schedule's live audience, one EXISTS for every role but owner", () => {
     for (const role of ['collaborator', 'viewer'] as const) {
       const member = sessionViewerSql({ userId: 'u1', role, identitySet: ['user:u1'] })!

@@ -98,7 +98,11 @@ async function lockOrgMemberships(
  * Replace one local user identity with another in a resource's Selected
  * audience. Creator/modifier attribution is deliberately not touched.
  */
-function mergeResourceAudienceSql(table: (typeof RESOURCE_AUDIENCE_TABLES)[number], from: string, to: string) {
+function mergeResourceAudienceSql(
+  table: (typeof RESOURCE_AUDIENCE_TABLES)[number] | 'session_meta',
+  from: string,
+  to: string
+) {
   return Prisma.sql`
     UPDATE ${Prisma.raw(`"public"."${table}"`)} AS resource
     SET "sharedWith" = (
@@ -343,6 +347,12 @@ async function removeMembershipTx(
   for (const table of RESOURCE_AUDIENCE_TABLES) {
     await tx.$executeRaw(removeMemberFromResourceAudiencesSql(table, orgId, userId, replacementUserId))
   }
+  // A session's owner always keeps it, so a departing member only leaves its list (session-visibility.md §3).
+  await tx.$executeRaw(Prisma.sql`
+    UPDATE "session_meta"
+    SET "sharedWith" = array_remove("sharedWith", ${userId}), "updatedAt" = CURRENT_TIMESTAMP
+    WHERE "orgId" = ${orgId} AND ${userId} = ANY("sharedWith")
+  `)
   // A departing member's own desktops leave with them: revoke the Computers and their keys (computer-use.md §3.6).
   const computerAgents = await revokeOwnedComputersTx(tx, orgId, userId)
   const removedIntegrationIds = await deleteBoundBotsTx(tx, orgId, chat.botIds)
@@ -750,7 +760,7 @@ export class PgUserRepo implements UserRepo {
 
         // sharedWith has no FK, so deleting the invited row alone would strand
         // a stale audience id. Preserve first-seen order while de-duplicating.
-        for (const table of RESOURCE_AUDIENCE_TABLES) {
+        for (const table of [...RESOURCE_AUDIENCE_TABLES, 'session_meta'] as const) {
           await tx.$executeRaw(mergeResourceAudienceSql(table, holder.id, userId))
         }
 

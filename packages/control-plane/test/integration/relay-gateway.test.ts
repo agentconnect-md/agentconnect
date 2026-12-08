@@ -581,6 +581,55 @@ describe('relay control gateway — rc/* handshake over agentconnect.rc.v1', () 
     expect((await mintConversationToken(app, { conversationId: shared })).statusCode).toBe(404)
   })
 
+  // A private conversation's owner may name members who continue it (session-visibility.md §3); removal ends it at once.
+  it('resumes another member’s private conversation for a member on its list, until they leave it', async () => {
+    const { app, base } = await start({ PUBLIC_RELAY_URL: RELAY_URL })
+    const daemonWs = await connectDaemonReady(base)
+    await seedAgent(prisma, AGENT, { daemonId: DAEMON })
+    const otherUserId = 'usr_webchat_lister'
+    await prisma.user.create({ data: { id: otherUserId, email: 'webchat-lister@example.test' } })
+    await prisma.membership.create({ data: { orgId: DEFAULT_ORG_ID, userId: otherUserId, role: 'collaborator' } })
+    const conversationId = randomUUID()
+    const sessionId = `acp-listed-${conversationId.slice(0, 8)}`
+    await prisma.webchatConversation.create({
+      data: { id: conversationId, orgId: DEFAULT_ORG_ID, agentId: AGENT, userId: otherUserId }
+    })
+    await seedSessionMeta(prisma, sessionId, AGENT, {
+      platform: 'webchat',
+      channel: conversationId,
+      visibility: 'private',
+      ownerIdentity: `user:${otherUserId}`,
+      sharedWith: [DEFAULT_OWNER_ID],
+      daemonId: DAEMON
+    })
+    await prisma.webchatConversation.update({ where: { id: conversationId }, data: { currentSessionId: sessionId } })
+    await prisma.webchatConversationAgent.create({
+      data: {
+        conversationId,
+        agentId: AGENT,
+        role: 'primary',
+        ord: 0,
+        addedByUserId: otherUserId,
+        currentSessionId: sessionId
+      }
+    })
+
+    const minted = await mintWebchatToken(app, AGENT, { conversationId })
+    expect(minted.statusCode).toBe(200)
+    expect((await mintConversationToken(app, { conversationId })).statusCode).toBe(200)
+    const listed = await verifyWebchat(base, (minted.json() as { token: string }).token, 'pod-listed')
+    expect(listed.result).toMatchObject({ ok: true, conversationId, userId: DEFAULT_OWNER_ID })
+    listed.ws.close()
+
+    await prisma.sessionMeta.update({ where: { id: sessionId }, data: { sharedWith: [] } })
+    expect((await mintWebchatToken(app, AGENT, { conversationId })).statusCode).toBe(404)
+    expect((await mintConversationToken(app, { conversationId })).statusCode).toBe(404)
+    const removed = await verifyWebchat(base, (minted.json() as { token: string }).token, 'pod-unlisted')
+    expect(removed.result).toEqual({ ok: false, reason: 'access revoked' })
+    removed.ws.close()
+    daemonWs.close()
+  })
+
   // A group keeps no shared store: a conversation resumes only where its session was recorded, checked at mint time
   // so a console that read the holder before a failover cannot hand the next turn to a member without the transcript.
   it('refuses to resume a group agent’s conversation once its duty failed over from the member that recorded it', async () => {

@@ -1671,6 +1671,7 @@ model SessionMeta {
   visibilitySource    VisibilitySource    @default(default)
   visibilityRev       Int                 @default(0) // dedicated monotonic counter, bumped in the same tx as any visibility change (§5.1)
   visibilityAckedRev  Int                 @default(-1) // daemon-ack watermark: 'applied' once >= visibilityRev; -1 = never acked (rev 0 is a real revision)
+  sharedWith          String[]            @default([]) // app_user.id members who see and continue a direct `private` row beside its owner; kept but inert while `org`
   // Shared external input. The first trusted binding is immutable; ownerIdentity
   // is provenance only and never authorizes an external row.
   externalProvider    String?
