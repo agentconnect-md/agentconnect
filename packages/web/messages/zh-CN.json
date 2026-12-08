@@ -1271,7 +1271,7 @@
       "you": "{name}（你）",
       "remove": "移除{name}",
       "generalAccess": "访问范围",
-      "onlyPeopleWithAccess": "仅限已添加的人"
+      "restricted": "受限"
     }
   },
   "Shell": {

@@ -1068,7 +1068,7 @@ the agent learned from it"); silence is not an option.
 - A direct session's share dialog lists the people with access: its owner,
   when `ownerUserId` names a member, then the members on its list (§3). Its
   owner adds members from those who can use the session's agent, removes them,
-  and sets general access to "Only people with access" (`private`) or
+  and picks general access from a menu of "Restricted" (`private`) and
   "Everyone" (`org`); each change saves at once, and the list stays editable
   while `org`. Anyone else reads both. Every other session keeps its single
   read-only audience.

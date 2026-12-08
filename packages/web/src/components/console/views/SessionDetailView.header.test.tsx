@@ -421,9 +421,9 @@ describe('the one-line session header', () => {
       expect(dialog.textContent).toContain('Share “Usage report”')
       expect(dialog.querySelector('[aria-label="Add people"]')).not.toBeNull()
       expect(dialog.textContent).toContain('General access')
-      const choices = [...dialog.querySelectorAll('[role="radio"]')]
-      expect(choices.map((choice) => choice.textContent)).toEqual(['Only people with access', 'Everyone'])
-      expect(choices[1]!.getAttribute('aria-checked')).toBe('true')
+      const access = dialog.querySelector<HTMLButtonElement>('[data-share-access-trigger]')!
+      expect(access.textContent).toBe('Everyone')
+      expect(access.getAttribute('aria-haspopup')).toBe('menu')
       expect(dialog.textContent).toContain('Copy link')
       expect(dialog.textContent).not.toContain('Done')
       await act(async () => dialog.querySelector<HTMLButtonElement>('[aria-label="Close"]')!.click())

@@ -110,8 +110,24 @@ const suggestions = () =>
   )
 const people = () =>
   [...dialog().querySelectorAll('[data-share-person]')].map((r) => r.getAttribute('data-share-person'))
-const access = (label: string) =>
-  [...dialog().querySelectorAll<HTMLButtonElement>('[data-share-access]')].find((b) => b.textContent === label)!
+const accessRow = () => dialog().querySelector('[data-share-access]')
+const accessTrigger = () => dialog().querySelector<HTMLButtonElement>('[data-share-access-trigger]')
+const accessChoices = () => [...document.querySelectorAll<HTMLButtonElement>('[data-share-access-choice]')]
+const frame = () => act(async () => new Promise((resolve) => requestAnimationFrame(() => resolve(undefined))))
+const openAccess = async () => {
+  await act(async () => accessTrigger()!.click())
+  await frame()
+}
+const pickAccess = (label: string) =>
+  act(async () =>
+    accessChoices()
+      .find((b) => b.textContent === label)!
+      .click()
+  )
+const keyOn = (el: Element, key: string) =>
+  act(async () => {
+    el.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }))
+  })
 const removeButton = (name: string) => dialog().querySelector<HTMLButtonElement>(`[aria-label="Remove ${name}"]`)
 const type = (text: string) =>
   act(() => {
@@ -181,10 +197,39 @@ it('gives the owner the field, the people with access and the general access, to
   expect(ownerRow.textContent).toContain('Owner')
   expect(ownerRow.querySelector('button')).toBeNull()
   expect(removeButton('Ana')).not.toBeNull()
-  const radios = [...dialog().querySelectorAll('[role="radiogroup"] [role="radio"]')]
-  expect(radios.map((r) => r.textContent)).toEqual(['Only people with access', 'Everyone'])
-  expect(access('Only people with access').getAttribute('aria-checked')).toBe('true')
+  expect(accessRow()?.textContent).toBe('Restricted')
+  expect(accessTrigger()?.getAttribute('aria-haspopup')).toBe('menu')
+  expect(accessTrigger()?.getAttribute('aria-expanded')).toBe('false')
+  expect(dialog().querySelector('[role="radio"]')).toBeNull()
   expect(copy()).toBeDefined()
+})
+
+it('opens general access as a menu of both choices, moved by arrows and closed by Escape back to its button', async () => {
+  draw({ ...owned, visibility: 'private' })
+  await openAccess()
+  const menu = document.querySelector('[role="menu"]')!
+  expect(menu.getAttribute('aria-label')).toBe('General access')
+  expect(accessTrigger()?.getAttribute('aria-expanded')).toBe('true')
+  expect(accessChoices().map((b) => [b.textContent, b.getAttribute('aria-checked')])).toEqual([
+    ['Restricted', 'true'],
+    ['Everyone', 'false']
+  ])
+  expect(document.activeElement?.textContent).toBe('Restricted')
+  await keyOn(document.activeElement!, 'ArrowDown')
+  expect(document.activeElement?.textContent).toBe('Everyone')
+  await keyOn(document.activeElement!, 'ArrowDown')
+  expect(document.activeElement?.textContent).toBe('Restricted')
+  // Escape closes the menu, not the dialog.
+  await keyOn(document.activeElement!, 'Escape')
+  await frame()
+  expect(accessChoices()).toEqual([])
+  expect(dialog()).not.toBeNull()
+  expect(document.activeElement).toBe(accessTrigger())
+  // Picking the current choice only closes the menu.
+  await openAccess()
+  await pickAccess('Restricted')
+  expect(accessChoices()).toEqual([])
+  expect(wire.puts).toEqual([])
 })
 
 it('offers only people who can use the agent, less the owner and those already listed', () => {
@@ -218,10 +263,17 @@ it('adds a picked member at once with the full list and the current visibility, 
 
 it('keeps the list editable while everyone can see it, and removes with the full list and current visibility', async () => {
   draw({ ...owned, visibility: 'org' })
-  expect(access('Everyone').getAttribute('aria-checked')).toBe('true')
+  expect(accessRow()?.textContent).toBe('Everyone')
+  const release = hold()
   await act(async () => removeButton('Ana')!.click())
   expect(wire.puts).toEqual([{ visibility: 'org', sharedWith: [] }])
+  // General access waits while the list saves.
+  expect(accessTrigger()?.getAttribute('aria-disabled')).toBe('true')
+  await act(async () => accessTrigger()!.click())
+  expect(accessChoices()).toEqual([])
+  await act(async () => release())
   expect(people()).toEqual(['u-olivia'])
+  expect(accessTrigger()?.getAttribute('aria-disabled')).toBe('false')
 })
 
 it('restores the list and says why when a save fails', async () => {
@@ -240,11 +292,14 @@ it('restores the list and says why when a save fails', async () => {
 
 it('widens general access at once and asks before restricting it, through the visibility flow', async () => {
   draw({ ...owned, visibility: 'private' })
-  await act(async () => access('Everyone').click())
+  await openAccess()
+  await pickAccess('Everyone')
   expect(wire.puts).toEqual([{ visibility: 'org' }])
+  expect(accessChoices()).toEqual([])
 
   draw({ ...owned, visibility: 'org' })
-  act(() => access('Only people with access').click())
+  await openAccess()
+  await pickAccess('Restricted')
   expect(wire.puts).toEqual([{ visibility: 'org' }])
   expect(copy().disabled).toBe(true)
   const confirm = [...document.querySelectorAll<HTMLButtonElement>('button')].find(
@@ -262,10 +317,11 @@ it('shows anyone but the owner the people and general access read-only', () => {
   expect(people()).toEqual(['u-olivia', 'u-ana'])
   expect(dialog().querySelector('[data-share-person="u-ana"]')?.textContent).toContain('Ana (you)')
   expect(removeButton('Ana')).toBeNull()
-  expect(dialog().querySelector('[role="radio"]')).toBeNull()
-  expect(dialog().querySelector('[data-share-access]')?.textContent).toBe('Only people with access')
+  expect(accessTrigger()).toBeNull()
+  expect(dialog().querySelector('[aria-haspopup="menu"]')).toBeNull()
+  expect(accessRow()?.textContent).toBe('Restricted')
   draw({ ...owned, canChange: false, visibility: 'org' })
-  expect(dialog().querySelector('[data-share-access]')?.textContent).toBe('Everyone')
+  expect(accessRow()?.textContent).toBe('Everyone')
 })
 
 it('closes only after copying succeeds, then shows a transient confirmation outside the dialog', async () => {
@@ -277,7 +333,7 @@ it('closes only after copying succeeds, then shows a transient confirmation outs
     })
   )
   draw({ ...base, visibility: 'private' })
-  expect(dialog().textContent).toContain('Only people with access')
+  expect(accessRow()?.textContent).toBe('Restricted')
   expect(dialog().textContent).not.toContain('Done')
   expect(dialog().querySelector('textarea')).toBeNull()
   expect(copy().classList.contains('dsbtn-primary')).toBe(true)
@@ -331,9 +387,8 @@ it('ignores a clipboard result after the user dismisses the dialog', async () =>
 it('keeps copying available while a visibility update is pending', async () => {
   draw({ ...owned, visibility: 'private', state: 'pending' })
   expect(copy().disabled).toBe(false)
-  expect(dialog().querySelector('[role="radio"][aria-checked="true"]')?.textContent).toContain(
-    'Only people with access'
-  )
+  expect(accessTrigger()?.textContent).toBe('Restricted')
+  expect(accessRow()?.querySelector('[role="img"][aria-label="Loading"]')).not.toBeNull()
   await act(async () => copy().click())
   expect(navigator.clipboard.writeText).toHaveBeenCalledWith(link)
   expect(dialog()).toBeNull()

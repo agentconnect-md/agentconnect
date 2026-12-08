@@ -1271,7 +1271,7 @@
       "you": "{name} (you)",
       "remove": "Remove {name}",
       "generalAccess": "General access",
-      "onlyPeopleWithAccess": "Only people with access"
+      "restricted": "Restricted"
     }
   },
   "Shell": {

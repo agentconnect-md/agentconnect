@@ -4,6 +4,7 @@ import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 
 import { createPortal } from 'react-dom'
 import { useTranslations } from 'next-intl'
 import { Button, Icon } from '@/components/ui'
+import { AnchoredFlyout } from '@/components/ui/AnchoredFlyout'
 import { PlatformMark, Spinner } from '@/components/marks'
 import { Scrim } from '@/components/console/Scrim'
 import { useSessionVisibilityChange } from '@/components/console/SessionVisibilityControl'
@@ -411,8 +412,8 @@ function DirectAudience({
     </li>
   )
 
-  const choices: { value: MutableSessionVisibility; icon: string; label: string }[] = [
-    { value: 'private', icon: 'lock', label: t('onlyPeopleWithAccess') },
+  const choices: AccessChoice[] = [
+    { value: 'private', icon: 'lock', label: t('restricted') },
     { value: 'org', icon: 'globe', label: tv('everyone') }
   ]
   const current = choices.find((c) => c.value === effective)!
@@ -481,46 +482,26 @@ function DirectAudience({
         <div id={accessId} className={SECTION_TITLE}>
           {t('generalAccess')}
         </div>
-        {editable ? (
-          <div
-            role="radiogroup"
-            aria-labelledby={accessId}
-            className="flex gap-1 rounded-lg bg-(--surface-sunken) p-1 max-desktop:flex-col"
-          >
-            {choices.map((choice) => {
-              const on = choice.value === effective
-              return (
-                <button
-                  key={choice.value}
-                  type="button"
-                  role="radio"
-                  aria-checked={on}
-                  disabled={busy}
-                  data-share-access={choice.value}
-                  className={`flex min-w-0 flex-1 items-center justify-center gap-[6px] whitespace-nowrap rounded-md px-2 py-[6px] text-center font-sans text-[12.5px] font-medium leading-normal transition-colors focus-visible:shadow-(--focus-ring) focus-visible:outline-none disabled:cursor-default max-desktop:flex-none max-desktop:justify-start max-desktop:px-3 ${
-                    on
-                      ? 'bg-(--surface-card) text-(--text-primary) shadow-(--shadow-xs)'
-                      : 'cursor-pointer text-(--text-secondary) enabled:hover:text-(--text-primary)'
-                  }`}
-                  onClick={() => change.pick(choice.value)}
-                >
-                  <Icon name={choice.icon} size={14} className="flex-none" />
-                  <span>{choice.label}</span>
-                  {on && visibility.state === 'pending' ? <Spinner size={11} /> : null}
-                </button>
-              )
-            })}
-          </div>
-        ) : (
-          <div
-            data-share-access={current.value}
-            className="flex items-center gap-2 font-sans text-[13px] font-normal leading-normal text-(--text-primary)"
-          >
-            <Icon name={current.icon} size={15} color="var(--text-secondary)" className="flex-none" />
-            {current.label}
-            {visibility.state === 'pending' ? <Spinner size={11} /> : null}
-          </div>
-        )}
+        <div data-share-access={current.value} className="flex min-w-0 items-center gap-3">
+          <span className="flex h-9 w-9 flex-none items-center justify-center rounded-full bg-(--surface-card) shadow-(--shadow-xs)">
+            <Icon name={current.icon} size={17} color="var(--text-secondary)" />
+          </span>
+          {editable ? (
+            <AccessMenu
+              choices={choices}
+              current={current}
+              labelledBy={accessId}
+              busy={busy}
+              pending={visibility.state === 'pending'}
+              onPick={change.pick}
+            />
+          ) : (
+            <span className="flex min-w-0 items-center gap-2 font-sans text-[14px] font-semibold leading-normal text-(--text-primary)">
+              <span className="truncate">{current.label}</span>
+              {visibility.state === 'pending' ? <Spinner size={11} /> : null}
+            </span>
+          )}
+        </div>
         {change.error && !change.confirming ? (
           <div role="alert" className={ERROR}>
             {change.error}
@@ -528,6 +509,155 @@ function DirectAudience({
         ) : null}
       </section>
     </>
+  )
+}
+
+type AccessChoice = { value: MutableSessionVisibility; icon: string; label: string }
+
+/** The owner's general access dropdown: the current choice, and a menu of both with a check on the current one. */
+function AccessMenu({
+  choices,
+  current,
+  labelledBy,
+  busy,
+  pending,
+  onPick
+}: {
+  choices: AccessChoice[]
+  current: AccessChoice
+  labelledBy: string
+  busy: boolean
+  pending: boolean
+  onPick: (value: MutableSessionVisibility) => void
+}) {
+  const t = useTranslations('Sessions.share')
+  const valueId = useId()
+  return (
+    <AnchoredFlyout
+      ariaLabel={t('generalAccess')}
+      align="start"
+      width={220}
+      estimatedHeight={12 + choices.length * 34}
+      triggerClassName="flex min-w-0 items-center gap-2"
+      trigger={({ open, menuId, toggle }) => (
+        <>
+          <button
+            type="button"
+            aria-labelledby={`${labelledBy} ${valueId}`}
+            aria-haspopup="menu"
+            aria-expanded={open}
+            aria-controls={open ? menuId : undefined}
+            // aria-disabled keeps focus on the button while a save runs, so it can return here after a pick.
+            aria-disabled={busy}
+            data-share-access-trigger=""
+            className={`inline-flex min-w-0 items-center gap-[6px] rounded-md border-0 bg-transparent px-2 py-[5px] font-sans text-[14px] font-semibold leading-normal text-(--text-primary) focus-visible:shadow-(--focus-ring) focus-visible:outline-none ${
+              busy ? 'cursor-default opacity-60' : 'cursor-pointer hover:bg-(--surface-hover)'
+            }`}
+            onClick={() => {
+              if (!busy) toggle()
+            }}
+            onKeyDown={(event) => {
+              if ((event.key === 'ArrowDown' || event.key === 'ArrowUp') && !open && !busy) {
+                event.preventDefault()
+                toggle()
+              }
+            }}
+          >
+            <span id={valueId} className="truncate">
+              {current.label}
+            </span>
+            <Icon
+              name="chevron-down"
+              size={14}
+              color="var(--text-tertiary)"
+              className={`flex-none transition-transform ${open ? 'rotate-180' : ''}`}
+            />
+          </button>
+          {pending ? <Spinner size={11} /> : null}
+        </>
+      )}
+    >
+      {({ close }) => (
+        <AccessMenuItems
+          choices={choices}
+          current={current.value}
+          onDismiss={() => close(true)}
+          onPick={(value) => {
+            // Restricting opens its confirmation, which takes focus instead of the button.
+            close(value === current.value || value !== 'private')
+            if (value !== current.value) onPick(value)
+          }}
+        />
+      )}
+    </AnchoredFlyout>
+  )
+}
+
+/** The open menu: focuses the current choice, arrows move between the two, Enter or Space picks. */
+function AccessMenuItems({
+  choices,
+  current,
+  onPick,
+  onDismiss
+}: {
+  choices: AccessChoice[]
+  current: MutableSessionVisibility
+  onPick: (value: MutableSessionVisibility) => void
+  onDismiss: () => void
+}) {
+  const listRef = useRef<HTMLDivElement>(null)
+  const items = () => [...(listRef.current?.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]') ?? [])]
+  useEffect(() => {
+    const frame = requestAnimationFrame(() => {
+      const all = items()
+      ;(all.find((b) => b.getAttribute('aria-checked') === 'true') ?? all[0])?.focus()
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [])
+  const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    const all = items()
+    const at = all.indexOf(document.activeElement as HTMLButtonElement)
+    const next =
+      event.key === 'ArrowDown'
+        ? (at + 1) % all.length
+        : event.key === 'ArrowUp'
+          ? (at - 1 + all.length) % all.length
+          : event.key === 'Home'
+            ? 0
+            : event.key === 'End'
+              ? all.length - 1
+              : null
+    if (next !== null) {
+      event.preventDefault()
+      all[next]?.focus()
+    } else if (event.key === 'Tab') {
+      event.preventDefault()
+      onDismiss()
+    }
+  }
+  return (
+    <div ref={listRef} onKeyDown={onKeyDown}>
+      {choices.map((choice) => {
+        const on = choice.value === current
+        return (
+          <button
+            key={choice.value}
+            type="button"
+            role="menuitemradio"
+            aria-checked={on}
+            tabIndex={-1}
+            data-share-access-choice={choice.value}
+            className={`fopt focus-visible:bg-(--surface-hover) focus-visible:outline-none ${on ? 'on' : ''}`}
+            onClick={() => onPick(choice.value)}
+          >
+            <span className="flex w-4 flex-none items-center justify-center">
+              {on ? <Icon name="check" size={15} color="var(--brand)" /> : null}
+            </span>
+            <span className="min-w-0 flex-1 truncate">{choice.label}</span>
+          </button>
+        )
+      })}
+    </div>
   )
 }
 
