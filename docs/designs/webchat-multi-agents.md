@@ -814,7 +814,9 @@ recorded in the author's own session.
   drill-down keeps per-session titles.
 - **Visibility**: all participant sessions are private to the owner, exactly
   the current webchat classification; publishing follows the existing
-  session-visibility rules per session.
+  session-visibility rules per session. The people a conversation is shared
+  with are the conversation's, and every participant's session copies them
+  ([session-visibility.md §4.7](session-visibility.md)).
 
 ## 9. Web UI
 
@@ -835,6 +837,13 @@ points keep working and gain roster assembly in place:
   agent of the final list at send time, re-derived automatically when a chip
   is removed. Primary is an internal anchor (default route, title source,
   compat column), not a concept the user manages or sees.
+- **The `+` menu adds people too.** Below the agents it lists the members who
+  can use every agent on the roster; a picked person is an avatar chip after
+  the agent chips and is sent as the conversation's share list
+  ([session-visibility.md §4.7](session-visibility.md)). People do not make a
+  conversation multi-agent. With the multi-agent flag off, `+` still renders
+  and lists people only. After the first send, people change in the share
+  dialog, not through `+`.
 - **Multi-agent hides the runtime pills.** The Model / Effort / Permission
   selectors (and the runtime mark on the agent pill) are meaningful only when
   one agent runs the turn; as soon as the roster has two or more agents the

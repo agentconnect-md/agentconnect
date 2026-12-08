@@ -4,7 +4,8 @@
 > `editors` audience, Slack and
 > Feishu/Lark conversation audiences, GitHub repository audiences, and their Console
 > settings/profile-linking surfaces. Share-by-link and additional providers remain
-> future work. The schedule audience of §4.6 is built.
+> future work. The schedule audience of §4.6 is built. Sharing a console
+> conversation from its first message (§4.7) is proposed.
 >
 > **Scope:** protocol + control-plane + daemon + web. Console authorization is
 > enforced on CP/BFF read paths. The daemon reports immutable source metadata,
@@ -201,7 +202,8 @@ enum VisibilitySource {
   `"sharedWith" <> '{}' AND "sharedWith" @> ARRAY[:id]`. A member who leaves
   the organization is removed from every list; the owner keeps the session
   regardless. `private` stays excluded from shared
-  memory (§5.1) whatever the list holds.
+  memory (§5.1) whatever the list holds. A webchat session's list is a copy
+  of its conversation's (§4.7).
 - `ExternalScope` stores only the stable provider resource identity and the
   credential locator needed to ask the provider. It never stores provider ACLs.
   Session reports retain a bot locator while that bot has credentials, is not
@@ -407,7 +409,7 @@ Notes:
 - Webchat `triggeredBy` is the console user's **email** (set in
   `routes/webchat-token.ts`), which degrades under devAuth and is not a stable
   key — hence the `WebchatConversation` lookup rather than trusting the wire
-  value.
+  value. The same lookup gives the session its conversation's list (§4.7).
 - **`ownerIdentity` is recorded for every human-triggered session regardless
   of visibility** (DM, group DM, and channel alike). It is orthogonal to the
   visibility default: for `org` sessions it is provenance and the anchor for
@@ -477,7 +479,9 @@ so the org-owner arm was removed deliberately. A row with no recorded owner is
 re-classifiable by no one, and every row this endpoint refuses below takes no
 list either. For direct sessions this is the escape hatch for
 both directions, such as publishing a useful DM transcript to the org or
-tightening an owned non-provider session.
+tightening an owned non-provider session. On a webchat session the list
+belongs to its conversation, so the write reaches every participant's session
+(§4.7).
 
 Provider-bound sessions are immutable through this endpoint: no single human
 owns a shared Slack conversation, and changing such a row to `private` or
@@ -770,6 +774,60 @@ which only matters for a hand-authored schedule whose id is a UUID.
 [Session visibility](../product-conventions.md#session-visibility): a
 schedule's run leaves the automation sessions that default to `org`, and this
 audience is named beside "people who can edit this agent". §9 lists its tests.
+
+### 4.7 Sharing a console conversation from its first message
+
+> **Status:** Proposed.
+
+A member who starts a console conversation can add the people it is for before
+the first message, in the composer. The list is the one §3 describes and §4.3
+edits, but it has to exist before any session does: a webchat session's row is
+written when the daemon reports the first turn, after the message has left the
+browser. Sharing after that leaves a window in which the conversation is the
+owner's alone. So the conversation holds the list, and its sessions copy it.
+
+- **Where it lives.** `WebchatConversation` gains
+  `sharedWith String[] @default([])`. A webchat session that §4.2 classifies
+  `private` with an owner copies its conversation's list at ingest, read in the
+  same `channel == conversationId` lookup that names the owner. That covers the
+  first session, every participant's session in a multi-agent conversation, and
+  an agent that joins later. Descendants take the list from their parent as
+  before (§4.5). A lookup miss copies nothing. A service account's conversation
+  stays `org` with no owner and takes no list. A member who leaves the
+  organization, or an invited account that is merged, is handled on
+  conversation lists as on session lists (§3).
+- **Declaring it.** A mint that creates a conversation,
+  `POST /agents/:agentId/webchat/token` without `conversationId` or
+  `coordinator`, and `POST /webchat/conversations/token`, accepts
+  `sharedWith?: string[]`. It is cleaned as §4.3 cleans a list: intersected with
+  the organization's current members and service accounts under the same
+  membership lock, owner dropped. A resume or coordinator mint that carries a
+  list is refused with 400: the coordinator conversation is its owner's own
+  ([auto-session-mode.md §10](auto-session-mode.md)).
+- **Changing it.** On a webchat session, §4.3 writes the list to its
+  conversation and to each participant's current session, the sessions a resume
+  must be able to continue (`resumableBy` in `routes/webchat-token.ts`), so the
+  people on it can open and continue the whole conversation; descendants follow
+  as §4.5 has them. Only the owner changes it, as §4.3. General access stays per
+  session, as today.
+- **Who can be on it.** Any member, as §4.3. The composer offers only members
+  who can use every agent on the roster, the share dialog's rule. A listed
+  member who cannot use an agent that joins later still reads the conversation
+  but cannot send in it, as an `org` conversation behaves today
+  ([webchat-multi-agents.md §10.2](webchat-multi-agents.md)).
+- **Finding it.** The home page's My chats lists the webchat conversations the
+  member started and those whose list names them. The session list takes a
+  filter for both, which reads the list through the §3 partial index
+  (`"sharedWith" <> '{}' AND "sharedWith" @> ARRAY[:id]`). Being added sends no
+  notification.
+- **Order.** The Control Plane first (the column, the mint field, the ingest
+  copy, the §4.3 write to the conversation, the list filter), then the console
+  (§6). The daemon and relay do not change.
+- **Tests.** A list declared at mint reaches the first session and a
+  later-joined agent's session; a resume or coordinator mint with a list is a
+  400; a §4.3 change on one participant's session lets a listed member resume
+  the conversation; a member removed from the organization before the first
+  session lands is not copied.
 
 ## 5. Enforcement points (control-plane)
 
@@ -1072,6 +1130,17 @@ the agent learned from it"); silence is not an option.
   "Everyone" (`org`); each change saves at once, and the list stays editable
   while `org`. Anyone else reads both. Every other session keeps its single
   read-only audience.
+- The home composer adds people before the first message (§4.7). Its `+`
+  menu lists People below Agents; a picked person shows as an avatar chip
+  after the agent chips and can be removed until the send. Adding people does
+  not make the conversation multi-agent, so the runtime controls stay. If a
+  later agent pick shuts someone out, their chip says which agent they cannot
+  use, and sending waits until they are removed. A message with people never
+  goes to the coordinator: it opens an ordinary conversation
+  ([auto-session-mode.md §10](auto-session-mode.md)). The composer has no
+  general-access choice; Everyone stays in the share dialog, which is also
+  where the list changes after the send. My chats on the home page includes
+  the conversations shared with the member.
 - Settings exposes owner-only provider access-sync switches, disabled by
   default. Slack follows current channel access (workspace access for public
   channels; conversation membership for restricted audiences); Feishu/Lark

@@ -1240,8 +1240,9 @@ already running takes the change on its next turn, with no `!new`.
     from the first turn's author, agent and organization, then from its recorded coordinator
     coordinate, so neither the relay nor the Control Plane's schema carries a marker. It takes no
     other agent participants. Resuming it uses the same `session.continue` policy as any webchat
-    conversation: private sessions stay owner-only; once shared with the organization, members
-    other than viewers may send messages at its root and in its threads under their own identity.
+    conversation: a private session stays with its owner and the members on its list; once shared
+    with them or with the organization, members other than viewers may send messages at its root and
+    in its threads under their own identity.
   - Its owner may publish it to the organization or pull it back, as with any owned webchat session,
     and every descendant session the owner owns follows both ways. A channel's coordinator stays the
     conversation's (channel-session-mode.md §9).
@@ -1259,7 +1260,10 @@ already running takes the change on its next turn, with no `!new`.
     task answers in the message's thread, and the text the coordinator writes is shown as it writes
     it, so that text is its reply and holds nothing else.
   - It runs over the legacy webchat protocol; an AHP conversation stays an ordinary one for now.
-- New session opens an **ordinary webchat session** without the coordinator, as today.
+- New session opens an **ordinary webchat session** without the coordinator, as today. So does a
+  home message with people added in the composer: the coordinator conversation is its owner's own,
+  and a conversation for several people starts on its own
+  ([session-visibility.md §4.7](session-visibility.md)).
 - **Starting over** (`/new` in the composer, the `new_session` op, `webchat-new-session-v1`): in the
   coordinator conversation it is a root `!new` (§8): the coordinator rotates, its tasks keep working,
   and the console opens a fresh page that the next message begins. In an ordinary conversation it is
