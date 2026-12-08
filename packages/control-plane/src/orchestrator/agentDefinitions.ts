@@ -38,7 +38,7 @@ import type {
   MemoryPluginInstallationRepo
 } from '../persistence/ports.js'
 import { OrgId } from '../domain/ids.js'
-import { currentMcpGrant, mcpAgentDef, mcpProxyDef, relayHttpOrigin } from './mcpProvider.js'
+import { currentMcpGrant, mcpAgentDef, mcpProxyDef, relayProxyBase } from './mcpProvider.js'
 import { grantCustodyFor, type McpAgentGrantMinter } from './mcpAgentGrants.js'
 import { memoryConnectionSpec, stdioMemoryConnectionSpec } from './memoryConnection.js'
 
@@ -55,6 +55,8 @@ export interface McpDefinitionDeps {
   providers: McpProviderRepo
   grants: McpGrantRepo
   relayRoster: RelayRosterView
+  /** PUBLIC_RELAY_URL, whose path prefix the proxy URL keeps; absent ⇒ the dial URL's origin. */
+  publicRelayUrl?: string | undefined
   /** Per-agent tool policies (mcp-tool-permissions.md §5.4); absent ⇒ every agent has Full access. */
   policies?: Pick<AgentMcpToolPolicyRepo, 'listForOrg'>
   /** Catalog snapshots, for the Blocked names a definition lists; absent ⇒ none. */
@@ -81,6 +83,8 @@ export interface MemoryDefinitionDeps {
   secrets: ExternalMemoryConnectionSecretStore
   grants: ExternalMemoryGrantRepo
   relayRoster: RelayRosterView
+  /** PUBLIC_RELAY_URL, whose path prefix the proxy URL keeps; absent ⇒ the dial URL's origin. */
+  publicRelayUrl?: string | undefined
 }
 
 export interface DefinitionLog {
@@ -120,9 +124,7 @@ export async function mcpDefsForAgents(
     log?.warn(logCtx, 'MCP providers enabled but no live relay — skipping MCP defs')
     return []
   }
-  // The roster url is the relay's rd/* WS dial address; the MCP proxy is HTTP on the
-  // same origin — normalize wss→https so the `http` def points at a reachable endpoint.
-  const relayBaseUrl = relayHttpOrigin(relay.url)
+  const relayBaseUrl = relayProxyBase(relay.url, deps.publicRelayUrl)
   const agentDefs = features?.includes(MCP_AGENT_DEFS_V1_FEATURE) === true
   const specs: McpServerSpec[] = []
   for (const [orgId, names] of wanted) {
@@ -174,7 +176,7 @@ export async function memoryDefsForAgents(
   )
   if (wanted.size === 0) return []
   const relay = (await deps.relayRoster.entries())[0]
-  const relayBaseUrl = relay ? relayHttpOrigin(relay.url) : undefined
+  const relayBaseUrl = relay ? relayProxyBase(relay.url, deps.publicRelayUrl) : undefined
   const specs: MemoryConnectionSpec[] = []
   let skippedRemote = false
   for (const [orgId, connectionIds] of wanted) {

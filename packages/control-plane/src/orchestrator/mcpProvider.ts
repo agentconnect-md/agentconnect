@@ -72,18 +72,12 @@ export function grantKeyHash(key: string): string {
   return createHash('sha256').update(key).digest('hex')
 }
 
-/**
- * The relay's public HTTP(S) origin for the MCP proxy, derived from the roster's
- * per-instance rd/* dial URL. The relay serves `/mcp/:id` over HTTP on the SAME
- * server/port it accepts the daemon WS on, so only the scheme differs: ws→http,
- * wss→https; any path is dropped. Without this the daemon def would advertise
- * `transport:'http'` against a `wss://…` URL and MCP clients wouldn't connect.
- */
-export function relayHttpOrigin(relayUrl: string): string {
-  const u = new URL(relayUrl)
+/** The http(s) base the relay's `/mcp` and `/memory` proxy paths hang off: PUBLIC_RELAY_URL with its path prefix, else the dial URL's origin (its path is per-instance routing). */
+export function relayProxyBase(dialUrl: string, publicRelayUrl?: string): string {
+  const u = new URL(publicRelayUrl ?? dialUrl)
   if (u.protocol === 'wss:') u.protocol = 'https:'
   else if (u.protocol === 'ws:') u.protocol = 'http:'
-  return u.origin
+  return publicRelayUrl ? u.origin + u.pathname.replace(/\/+$/, '') : u.origin
 }
 
 /** The grant fields every projection needs: the key it ships and the instant that

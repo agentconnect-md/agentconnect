@@ -123,7 +123,7 @@ import {
   type PlacementTarget
 } from '../../domain/placement.js'
 import type { ResolvableAgent } from '../../orchestrator/placementResolver.js'
-import { grantKeyHash, relayHttpOrigin } from '../../orchestrator/mcpProvider.js'
+import { grantKeyHash, relayProxyBase } from '../../orchestrator/mcpProvider.js'
 import { makeMcpDefSync, registryProvidersOf as registryProvidersOfOrg } from '../mcp-defs.js'
 import { serializeByProviderNames } from './mcp-providers.js'
 
@@ -1756,12 +1756,11 @@ export function agentRoutes(deps: HttpDeps) {
       })().catch(warn)
     }
 
-    // The alive relay's HTTP origin for MCP proxy defs (ws→http/wss→https), or null
-    // when no relay is live. Mirrors the mcp-providers route's relayBaseUrl.
-    const relayProxyBase = async (): Promise<string | null> => {
+    // The relay proxy base for MCP defs, or null when no relay is live.
+    const liveRelayProxyBase = async (): Promise<string | null> => {
       const alive = await deps.repos.relay.listAlive(new Date(Date.now() - (deps.config.RELAY_STALE_MS ?? 0)))
       const url = alive[0]?.daemonUrl
-      return url ? relayHttpOrigin(url) : null
+      return url ? relayProxyBase(url, deps.config.PUBLIC_RELAY_URL) : null
     }
 
     // A registry provider's definitions reach a daemon only by CP push; every caller is best-effort, and the register reconcile converges.
@@ -2001,7 +2000,7 @@ export function agentRoutes(deps: HttpDeps) {
             .activeForConnection(connection.orgId, connection.id)
             .then((rows) => rows.at(-1)),
           deps.repos.externalMemoryConnectionSecret.keys(connection.orgId, connection.id),
-          relayProxyBase()
+          liveRelayProxyBase()
         ])
         if (!grant || !base) return false
         await deps.control.memoryConnectionUpsert(

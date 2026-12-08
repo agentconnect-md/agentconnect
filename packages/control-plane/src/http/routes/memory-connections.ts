@@ -14,7 +14,7 @@ import type { ExternalMemoryConnectionRecord, MemoryPluginInstallationRecord } f
 import type { OrgId } from '../../domain/ids.js'
 import { denyNonOwner, orgOf } from '../rbac.js'
 import { Tag } from '../plugins/openapi.js'
-import { blockedUpstreamUrl, relayHttpOrigin } from '../../orchestrator/mcpProvider.js'
+import { blockedUpstreamUrl, relayProxyBase } from '../../orchestrator/mcpProvider.js'
 import {
   boundedMemoryConfig,
   memoryConnectionSpec,
@@ -83,7 +83,7 @@ export function memoryConnectionRoutes(deps: HttpDeps) {
     const r = app.withTypeProvider<ZodTypeProvider>()
     const relayBaseUrl = async (): Promise<string | null> => {
       const alive = await deps.repos.relay.listAlive(new Date(Date.now() - (deps.config.RELAY_STALE_MS ?? 0)))
-      return alive[0]?.daemonUrl ? relayHttpOrigin(alive[0].daemonUrl) : null
+      return alive[0]?.daemonUrl ? relayProxyBase(alive[0].daemonUrl, deps.config.PUBLIC_RELAY_URL) : null
     }
 
     const agentsUsing = async (orgId: OrgId, connectionId: string) =>

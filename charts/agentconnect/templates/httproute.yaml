@@ -204,9 +204,9 @@ spec:
 Relay routes, rendered only when relay.enabled. Public paths on
 the relay host (relay.host, else apiHost, else the website host):
   /mcp/:providerId              → relay pool (MCP reverse proxy; bearer grant key.
-                                  The CP's daemon proxy def dials <relayHttpOrigin>/mcp/:id,
-                                  where relayHttpOrigin is the http(s) form of the relay
-                                  host — so this route MUST exist on the relay host.)
+                                  The CP's daemon proxy def dials <PUBLIC_RELAY_URL>/mcp/:id,
+                                  and PUBLIC_RELAY_URL is the https:// relay host — so
+                                  this route MUST exist on the relay host.)
   /memory/:connectionId         → relay pool (daemon-private external-memory proxy;
                                   bearer grant key. The CP advertises this path to daemons
                                   after an external-memory connection is installed.)
