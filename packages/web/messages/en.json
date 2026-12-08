@@ -9024,18 +9024,23 @@
       "edit": "Edit with agent",
       "fork": "Fork",
       "prompt": "Update artifact `{id}` (latest revision r{revision}): ",
-      "agentMissing": "This agent isn’t available to you right now. Try again in a moment.",
       "forkDialog": {
         "title": "Fork “{title}”?",
         "older": "Older revisions can’t be edited. This will fork revision {number} into your own copy, visible only to you.",
-        "agent-deleted": "The agent that created this artifact was deleted, so it can’t be edited. This will fork revision {number} into your own copy, visible only to you.",
-        "agent-unavailable": "You can’t use the agent that created this artifact, so you can’t edit it. This will fork revision {number} into your own copy, visible only to you.",
         "no-change": "You can’t edit this artifact. This will fork revision {number} into your own copy, visible only to you.",
         "opensWith": "It will open alongside a new chat with {agent}.",
         "opensBeside": "It will open alongside a new chat with its agent.",
         "pick": "Choose an agent to work on this fork",
         "noAgents": "You don’t have any agents available to work on this fork.",
         "forking": "Forking…"
+      },
+      "editDialog": {
+        "title": "Edit “{title}” with an agent",
+        "agent-deleted": "The agent that created this artifact was deleted. Choose another agent to edit it with.",
+        "agent-unavailable": "You can’t use the agent that created this artifact. Choose another agent to edit it with.",
+        "pick": "Choose an agent",
+        "noAgents": "You don’t have any agents available to edit it with.",
+        "open": "Open chat"
       },
       "errors": {
         "agentRequired": "This artifact’s agent isn’t available to you. Choose an agent to work on the fork.",
@@ -9071,14 +9076,12 @@
     },
     "manage": {
       "description": "Artifacts your agents published that you can open. Share, rename, change who can see them, or delete them.",
-      "tabs": {
-        "artifacts": "Artifacts",
-        "public": "Public links"
-      },
-      "scope": {
-        "label": "Show",
+      "places": {
+        "label": "Artifacts",
+        "mine": "My artifacts",
+        "shared": "Shared with me",
         "org": "Organization",
-        "mine": "Mine"
+        "public": "Public links"
       },
       "agent": "Agent",
       "allAgents": "All agents",
@@ -9122,8 +9125,18 @@
         "none": "Not shared"
       },
       "empty": {
-        "title": "No artifacts yet",
-        "description": "When an agent publishes a page, document, or file, it appears here."
+        "mine": {
+          "title": "No artifacts of yours yet",
+          "description": "When an agent publishes a page, document, or file for you, it appears here."
+        },
+        "shared": {
+          "title": "Nothing shared with you yet",
+          "description": "Artifacts shared with you, or with a group or conversation you’re in, appear here."
+        },
+        "org": {
+          "title": "Nothing listed for the organization",
+          "description": "Artifacts shared with the whole organization and listed on this page appear here."
+        }
       },
       "noMatches": {
         "title": "No artifacts match these filters",

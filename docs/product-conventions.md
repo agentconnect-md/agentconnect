@@ -947,18 +947,25 @@ single-file revision as itself under its manifest name and zips a multi-file rev
 browser, named after the title. On a phone the page is the full-screen viewer.
 
 The **Artifacts** page in the console's navigation, shown only where artifacts are offered,
-lists every artifact the viewer can open, most recently updated first, with its type,
-producing agent, owner, last update, size and whether it has a public or members link. An
-artifact whose owner left the organization names organization owners as its owner. Filters
-for mine or the organization's, agent, type and publicly shared live in the URL. Each row
+has three places ([artifacts.md](designs/artifacts.md) §11.5), a list on the left on a desktop
+and tabs on a phone: **My artifacts** (what the viewer owns; for organization owners also what
+has no owner), where the page opens; **Shared with me** (what someone else owns that names the
+viewer, the whole organization, a conversation they are in or an agent's editors they belong
+to, or that anyone in a conversation they are in can open); and **Organization** (what is shared
+with the whole organization and listed on the page). An artifact the viewer only reached by its
+link, or one shared with the organization but not listed, is in none of them. Each place lists
+its artifacts most recently updated first, with type, producing agent, owner, last update, size
+and whether it has a public or members link. An artifact whose owner left the organization
+names organization owners as its owner. The place (`?place=shared`, `?place=org`) and the
+agent, type and publicly shared filters live in the URL; clearing the filters keeps the place. Each row
 opens the artifact, lists its revisions, opens the Share dialog, and links back to its
 session while that session exists and is visible. Its owner and editors can rename it; who
 has access changes only in the Share dialog. The owner and organization owners can delete it
 after a confirmation that says every revision and every share link go with it at once, for
-good. Organization owners also get a **Public
-links** tab listing every active public link with its artifact's title and owner, whether it
+good. Organization owners also get **Public
+links** after the places, listing every active public link with its artifact's title and owner, whether it
 is the latest link or a revision's, who last turned it on and when, and can revoke or reset the
-link or delete the artifact without being able to open it; the tab never shows an address. On a
+link or delete the artifact without being able to open it; it never shows an address. On a
 phone the rows are cards and the actions open in a bottom sheet.
 
 The **Share** dialog ([artifacts.md](designs/artifacts.md) §6.4) is the same from the viewer
@@ -993,14 +1000,16 @@ anyone else reads "Fork of an artifact you can't open".
 
 Each Artifacts page row's menu and the artifact page's header offer **Edit with agent** or
 **Fork** ([artifacts.md](designs/artifacts.md) §11.7), never on a share page and never to
-someone who cannot open the artifact. **Edit with agent** reopens the person's own web
-conversation that published the latest revision, or else opens a new web session with the
-producing agent whose composer is filled in, not sent, with the artifact's id and latest
-revision number; on a desktop the artifact opens in the session's dock beside it. An older
-revision, a deleted producing agent, or one the person cannot use makes the button **Fork**:
-a confirmation says why, asks for an agent the person can use when the producing one is out of
-reach, and then makes a private copy of the shown revision for them, which opens the same way
-beside a new chat. A failed copy offers **Try again**, which returns the same fork.
+someone who cannot open the artifact. **Edit with agent** is for the owner and editors: it
+reopens the person's own web conversation that published the latest revision, or else opens a
+new web session with the producing agent whose composer is filled in, not sent, with the
+artifact's id and latest revision number; on a desktop the artifact opens in the session's dock
+beside it. When the producing agent was deleted or the person cannot use it, Edit stays and first
+asks them to pick an agent they can use. A viewer, and everyone on an older revision, gets
+**Fork**: a confirmation says why, asks for an agent the person can use when the producing one
+is out of reach, and then makes a copy of the shown revision that they own and only they can
+open, which opens the same way beside a new chat. A failed copy offers **Try again**, which
+returns the same fork.
 
 ### Publishing files to an explicit destination
 

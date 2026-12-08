@@ -4,6 +4,8 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { prisma } from '../setup.db.js'
 import { buildHttpApp, type HttpApp } from '../fakes/build-http.js'
 import { agentAndSession, harness, makeUser, manifestOf, publish, T0 } from '../fixtures/artifacts.js'
+import { withEntry, withGeneralAccess } from '../../src/authorization/artifact-roles.js'
+import { PgArtifactRepo } from '../../src/persistence/index.js'
 import { DEFAULT_ORG_ID, DEFAULT_OWNER_ID } from '../../prisma/seed.js'
 
 const ORG = `/api/v1/orgs/${DEFAULT_ORG_ID}`
@@ -221,6 +223,48 @@ describe('organization artifact list', () => {
       expect(await get(userId, artifact.artifactId)).toEqual(expected)
       expect(await inSession(userId, sessionId)).toEqual([expected])
     }
+  })
+
+  it('lists the three places of the Artifacts page, and keeps scope=mine for older clients (§11.5)', async () => {
+    const h = harness()
+    const repo = new PgArtifactRepo(prisma)
+    const dana = await makeUser(`place-dana-${randomUUID()}`, 'collaborator')
+    const erin = await makeUser(`place-erin-${randomUUID()}`, 'collaborator')
+    const priv = await agentAndSession({ visibility: 'private', ownerIdentity: `user:${dana}` })
+    const org = await agentAndSession()
+    const initiator = { kind: 'console', userId: dana } as const
+    // An organization session's artifact is the organization's, listed (§6.2).
+    const listed = (await publish(h, org.agent, org.sessionId, { initiator })).artifactId
+    const named = (await publish(h, priv.agent, priv.sessionId)).artifactId
+    const unlisted = (await publish(h, priv.agent, priv.sessionId)).artifactId
+    const linked = (await publish(h, priv.agent, priv.sessionId)).artifactId
+    await repo.changeSharing(DEFAULT_ORG_ID, named, (state) => ({
+      ...state,
+      entries: withEntry(state.entries, { principal: { kind: 'identity', identity: `user:${erin}` }, role: 'viewer' })
+    }))
+    await repo.changeSharing(DEFAULT_ORG_ID, unlisted, (state) =>
+      withGeneralAccess(state, { tier: 'organization', role: 'viewer', listed: false })
+    )
+    await repo.changeSharing(DEFAULT_ORG_ID, linked, (state) =>
+      withGeneralAccess(state, { tier: 'link', role: 'viewer', listed: false })
+    )
+
+    const danas = new Set([listed, named, unlisted, linked])
+    expect(await idsOf(dana, h.service, '?place=mine')).toEqual(danas)
+    expect(await idsOf(dana, h.service, '?scope=mine')).toEqual(danas)
+    expect(await idsOf(dana, h.service, '?scope=org&place=mine')).toEqual(danas)
+    expect(await idsOf(dana, h.service, '?place=shared')).toEqual(new Set())
+    expect(await idsOf(dana, h.service, '?place=org')).toEqual(new Set([listed]))
+    // Erin is on one list; an unlisted organization tier opens for her but is in no place, and a bare link not even that.
+    expect(await idsOf(erin, h.service)).toEqual(new Set([listed, named, unlisted]))
+    expect(await idsOf(erin, h.service, '?place=mine')).toEqual(new Set())
+    expect(await idsOf(erin, h.service, '?place=shared')).toEqual(new Set([named]))
+    expect(await idsOf(erin, h.service, '?place=org')).toEqual(new Set([listed]))
+    // The other filters work inside a place.
+    expect(await idsOf(erin, h.service, `?place=org&agentId=${priv.agentId}`)).toEqual(new Set())
+    expect(await idsOf(erin, h.service, `?place=shared&agentId=${priv.agentId}&type=page`)).toEqual(new Set([named]))
+    const bad = await appAs(erin, h.service).inject({ method: 'GET', url: `${ORG}/artifacts?place=everything` })
+    expect(bad.statusCode).toBe(400)
   })
 
   it('filters by owner, producing agent, type and public sharing', async () => {

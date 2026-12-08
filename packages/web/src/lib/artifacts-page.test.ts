@@ -9,6 +9,7 @@ import {
   artifactRowActions,
   artifactSharedState,
   artifactsPageQuery,
+  clearedArtifactFilters,
   followNextPage,
   moderatedSharePath,
   moderationActions,
@@ -52,25 +53,43 @@ const row = (
   ...over
 })
 
-describe('filters in the page URL', () => {
-  it('reads the defaults from an empty query and keeps them out of the URL', () => {
+describe('places and filters in the page URL', () => {
+  it('opens on My artifacts with no filter, and keeps the defaults out of the URL', () => {
     const filters = readArtifactFilters(params(''))
-    expect(filters).toEqual({ scope: 'org', agentId: null, type: null, publiclyShared: false })
+    expect(filters).toEqual({ place: 'mine', agentId: null, type: null, publiclyShared: false })
     expect(artifactsPageQuery(filters)).toBe('')
     expect(artifactFiltersActive(filters)).toBe(false)
   })
 
-  it('round-trips every filter and the public-links tab', () => {
-    const filters = { scope: 'mine' as const, agentId: AGENT, type: 'pdf' as const, publiclyShared: true }
+  it('keeps the place in the URL, and a place alone is no active filter', () => {
+    for (const place of ['shared', 'org'] as const) {
+      const filters = clearedArtifactFilters(place)
+      expect(artifactsPageQuery(filters)).toBe(`place=${place}`)
+      expect(readArtifactFilters(params(`place=${place}`))).toEqual(filters)
+      expect(artifactFiltersActive(filters)).toBe(false)
+    }
+    // An older link's scope reads as My artifacts, and an older default as the same.
+    expect(readArtifactFilters(params('scope=mine')).place).toBe('mine')
+    expect(readArtifactFilters(params('scope=org')).place).toBe('mine')
+  })
+
+  it('round-trips every filter, the place and the public-links tab', () => {
+    const filters = { place: 'shared' as const, agentId: AGENT, type: 'pdf' as const, publiclyShared: true }
     const query = artifactsPageQuery(filters, 'public')
     expect(readArtifactFilters(params(query))).toEqual(filters)
     expect(readArtifactsTab(params(query))).toBe('public')
     expect(artifactFiltersActive(filters)).toBe(true)
+    expect(clearedArtifactFilters(filters.place)).toEqual({
+      place: 'shared',
+      agentId: null,
+      type: null,
+      publiclyShared: false
+    })
   })
 
   it('ignores values the CP would refuse', () => {
-    expect(readArtifactFilters(params('scope=all&agent=atlas&type=video&public=true'))).toEqual({
-      scope: 'org',
+    expect(readArtifactFilters(params('place=everything&agent=atlas&type=video&public=true'))).toEqual({
+      place: 'mine',
       agentId: null,
       type: null,
       publiclyShared: false
@@ -78,11 +97,11 @@ describe('filters in the page URL', () => {
     expect(readArtifactsTab(params('tab=other'))).toBe('artifacts')
   })
 
-  it('turns the cache key back into the list route’s filters', () => {
-    expect(parseArtifactFilterKey(artifactFilterKey(readArtifactFilters(params(''))))).toEqual({})
+  it('turns the cache key back into the list route’s place and filters', () => {
+    expect(parseArtifactFilterKey(artifactFilterKey(readArtifactFilters(params(''))))).toEqual({ place: 'mine' })
     expect(
-      parseArtifactFilterKey(artifactFilterKey({ scope: 'mine', agentId: AGENT, type: 'page', publiclyShared: true }))
-    ).toEqual({ scope: 'mine', agentId: AGENT, type: 'page', publiclyShared: true })
+      parseArtifactFilterKey(artifactFilterKey({ place: 'org', agentId: AGENT, type: 'page', publiclyShared: true }))
+    ).toEqual({ place: 'org', agentId: AGENT, type: 'page', publiclyShared: true })
   })
 
   it('keeps the title cap in step with the protocol', () => {

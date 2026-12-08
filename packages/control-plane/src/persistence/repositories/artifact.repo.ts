@@ -17,6 +17,7 @@ import {
   sameSharing,
   sharingAfterAudienceWrite,
   type ArtifactAccessEntry,
+  type ArtifactPlace,
   type ArtifactPrincipal,
   type ArtifactSharing,
   type SharingState
@@ -276,32 +277,85 @@ export function artifactViewWhere(viewer: ArtifactViewer): Prisma.ArtifactWhereI
   return { orgId: viewer.orgId, OR: arms }
 }
 
-/** The SQL projection of `artifactRoleOf(...) !== null`; the real-Postgres test holds the two to the same truth table. */
-export function artifactRoleViewWhere(viewer: ArtifactViewer): Prisma.ArtifactWhereInput {
-  const identities = [...viewer.identitySet]
-  const orgOwner = viewer.principal.role === 'owner'
+/** The viewer's conversation scopes as columns, or null when they are in none. */
+function conversationsOf(viewer: ArtifactViewer): { providers: string[]; scopes: string[] } | null {
   const providers = viewer.externalAccess?.policies.map((policy) => policy.provider) ?? []
   const scopes = viewer.externalAccess?.allowedScopes.map((scope) => scope.id) ?? []
-  const inConversation = providers.length > 0 && scopes.length > 0
-  const arms: Prisma.ArtifactWhereInput[] = [{ generalAccess: 'organization' }]
-  if (identities.length > 0) arms.push({ ownerIdentity: { in: identities } })
-  // A missing owner's stand-in sees a Restricted artifact; a wider one only through the arms below (D21).
-  if (orgOwner) arms.push({ ownerIdentity: null, generalAccess: 'restricted' })
-  if (inConversation) {
-    arms.push({ generalAccess: 'conversation', externalProvider: { in: providers }, externalScopeId: { in: scopes } })
-  }
+  return providers.length > 0 && scopes.length > 0 ? { providers, scopes } : null
+}
+
+/** The People-with-access entries that name the viewer or a group they are in, as `principalIncludes` decides. */
+function entriesIncludingWhere(viewer: ArtifactViewer): Prisma.ArtifactAccessWhereInput[] {
+  const identities = [...viewer.identitySet]
+  const conversations = conversationsOf(viewer)
   const entries: Prisma.ArtifactAccessWhereInput[] = [{ principal: 'organization' }]
   if (identities.length > 0) entries.push({ principal: 'identity', identity: { in: identities } })
-  if (inConversation) {
-    entries.push({ principal: 'conversation', externalProvider: { in: providers }, externalScopeId: { in: scopes } })
+  if (conversations) {
+    entries.push({
+      principal: 'conversation',
+      externalProvider: { in: conversations.providers },
+      externalScopeId: { in: conversations.scopes }
+    })
   }
   // An organization owner edits every agent, so is in every agent's editors.
-  if (orgOwner) entries.push({ principal: 'agent_editors' })
+  if (viewer.principal.role === 'owner') entries.push({ principal: 'agent_editors' })
   else if (viewer.editableAgentIds && viewer.editableAgentIds.size > 0) {
     entries.push({ principal: 'agent_editors', agentId: { in: [...viewer.editableAgentIds] } })
   }
-  arms.push({ access: { some: { OR: entries } } })
+  return entries
+}
+
+/** Anyone in the conversation, for a conversation the viewer is in; null when they are in none. */
+function conversationTierWhere(viewer: ArtifactViewer): Prisma.ArtifactWhereInput | null {
+  const conversations = conversationsOf(viewer)
+  if (!conversations) return null
+  return {
+    generalAccess: 'conversation',
+    externalProvider: { in: conversations.providers },
+    externalScopeId: { in: conversations.scopes }
+  }
+}
+
+/** The SQL projection of `artifactRoleOf(...) !== null`; the real-Postgres test holds the two to the same truth table. */
+export function artifactRoleViewWhere(viewer: ArtifactViewer): Prisma.ArtifactWhereInput {
+  const identities = [...viewer.identitySet]
+  const arms: Prisma.ArtifactWhereInput[] = [{ generalAccess: 'organization' }]
+  if (identities.length > 0) arms.push({ ownerIdentity: { in: identities } })
+  // A missing owner's stand-in sees a Restricted artifact; a wider one only through the arms below (D21).
+  if (viewer.principal.role === 'owner') arms.push({ ownerIdentity: null, generalAccess: 'restricted' })
+  const tier = conversationTierWhere(viewer)
+  if (tier) arms.push(tier)
+  arms.push({ access: { some: { OR: entriesIncludingWhere(viewer) } } })
   return { orgId: viewer.orgId, OR: arms }
+}
+
+/** The SQL projection of `artifactInPlace`, within what the viewer can view; the real-Postgres test holds the two together. */
+export function artifactPlaceWhere(viewer: ArtifactViewer, place: ArtifactPlace): Prisma.ArtifactWhereInput {
+  const identities = [...viewer.identitySet]
+  const orgOwner = viewer.principal.role === 'owner'
+  // Owner is the owner's role, or an organization owner's for a missing owner, wherever they can view it (D21).
+  const owned: Prisma.ArtifactWhereInput[] = []
+  if (identities.length > 0) owned.push({ ownerIdentity: { in: identities } })
+  if (orgOwner) owned.push({ ownerIdentity: null })
+  const mine: Prisma.ArtifactWhereInput = owned.length > 0 ? { OR: owned } : { id: { in: [] } }
+  switch (place) {
+    case 'mine':
+      return { AND: [artifactRoleViewWhere(viewer), mine] }
+    case 'shared': {
+      const tier = conversationTierWhere(viewer)
+      const through: Prisma.ArtifactWhereInput[] = [{ access: { some: { OR: entriesIncludingWhere(viewer) } } }]
+      if (tier) through.push(tier)
+      // NOT on a nullable column drops its nulls in SQL, so a missing owner is kept explicitly where it is not mine.
+      const notOwned: Prisma.ArtifactWhereInput =
+        identities.length === 0 ? {} : { OR: [{ ownerIdentity: null }, { NOT: { ownerIdentity: { in: identities } } }] }
+      return {
+        orgId: viewer.orgId,
+        AND: [notOwned, ...(orgOwner ? [{ ownerIdentity: { not: null } }] : []), { OR: through }]
+      }
+    }
+    case 'org':
+      return { orgId: viewer.orgId, generalAccess: 'organization', listed: true }
+  }
 }
 
 /** An artifact row with its People-with-access entries as `ArtifactSharing`; the caller says whether the owner is a member. */
@@ -381,7 +435,6 @@ function toPrincipal(row: ArtifactAccess): ArtifactPrincipal | null {
 /** `ArtifactListFilter` as SQL, ANDed onto the audience predicate. */
 export function artifactFilterWhere(filter: ArtifactListFilter): Prisma.ArtifactWhereInput[] {
   const where: Prisma.ArtifactWhereInput[] = []
-  if (filter.ownerIdentities) where.push({ ownerIdentity: { in: [...filter.ownerIdentities] } })
   if (filter.producedByAgentId) {
     where.push({ revisions: { some: { producedByAgentId: filter.producedByAgentId, state: 'ready' } } })
   }
@@ -945,7 +998,8 @@ export class PgArtifactRepo implements ArtifactRepo {
     page: ArtifactPageQuery,
     filter: ArtifactListFilter = {}
   ): Promise<ArtifactRecord[]> {
-    return this.page({ AND: [artifactRoleViewWhere(viewer), ...artifactFilterWhere(filter)] }, page)
+    const place = filter.place ? [artifactPlaceWhere(viewer, filter.place)] : []
+    return this.page({ AND: [artifactRoleViewWhere(viewer), ...place, ...artifactFilterWhere(filter)] }, page)
   }
 
   async audienceKeys(orgId: string): Promise<ArtifactAudienceKeys> {

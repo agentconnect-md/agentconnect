@@ -1,9 +1,10 @@
-// The Artifacts page (artifacts.md §6.3, §11.5): URL-backed filters, paging, and which row actions the caller gets.
+// The Artifacts page (artifacts.md §6.3, §11.5): URL-backed places and filters, paging, and which row actions the caller gets.
 import {
   artifactPath,
   type ArtifactDto,
   type ArtifactKind,
   type ArtifactListFilters,
+  type ArtifactPlace,
   type OrgArtifactDto,
   type OrgArtifactShareDto
 } from '@/lib/artifact'
@@ -31,8 +32,12 @@ export const ARTIFACT_KINDS: readonly ArtifactKind[] = [
   'other'
 ]
 
+/** The places in the order the page shows them; My artifacts is where the page opens, as Drive opens on My Drive. */
+export const ARTIFACT_PLACES: readonly ArtifactPlace[] = ['mine', 'shared', 'org']
+
 export interface ArtifactsPageFilters {
-  scope: 'mine' | 'org'
+  /** The place, not a filter: clearing filters keeps it. */
+  place: ArtifactPlace
   agentId: string | null
   type: ArtifactKind | null
   publiclyShared: boolean
@@ -48,12 +53,16 @@ export function rowKind(kind: string): ArtifactKind {
   return isKind(kind) ? kind : 'other'
 }
 
-/** The filters a page URL names; anything unrecognised reads as unset. */
+const isPlace = (value: string | null): value is ArtifactPlace =>
+  value !== null && (ARTIFACT_PLACES as readonly string[]).includes(value)
+
+/** The place and filters a page URL names; anything unrecognised reads as unset, and an older `scope=mine` link as My artifacts. */
 export function readArtifactFilters(params: Pick<URLSearchParams, 'get'>): ArtifactsPageFilters {
   const type = params.get('type')
   const agent = params.get('agent')
+  const place = params.get('place')
   return {
-    scope: params.get('scope') === 'mine' ? 'mine' : 'org',
+    place: isPlace(place) ? place : 'mine',
     agentId: agent && /^[0-9a-f-]{36}$/i.test(agent) ? agent : null,
     type: isKind(type) ? type : null,
     publiclyShared: params.get('public') === '1'
@@ -64,11 +73,11 @@ export function readArtifactsTab(params: Pick<URLSearchParams, 'get'>): Artifact
   return params.get('tab') === 'public' ? 'public' : 'artifacts'
 }
 
-/** The page URL's query for these filters and tab; the defaults stay out of it. */
+/** The page URL's query for this place, these filters and tab; the defaults stay out of it, and a folder will join the place. */
 export function artifactsPageQuery(filters: ArtifactsPageFilters, tab: ArtifactsPageTab = 'artifacts'): string {
   const q = new URLSearchParams()
   if (tab === 'public') q.set('tab', 'public')
-  if (filters.scope === 'mine') q.set('scope', 'mine')
+  if (filters.place !== 'mine') q.set('place', filters.place)
   if (filters.agentId) q.set('agent', filters.agentId)
   if (filters.type) q.set('type', filters.type)
   if (filters.publiclyShared) q.set('public', '1')
@@ -83,15 +92,21 @@ export function artifactFilterKey(filters: ArtifactsPageFilters): string {
 export function parseArtifactFilterKey(key: string): ArtifactListFilters {
   const filters = readArtifactFilters(new URLSearchParams(key))
   return {
-    ...(filters.scope === 'mine' ? { scope: 'mine' as const } : {}),
+    place: filters.place,
     ...(filters.agentId ? { agentId: filters.agentId } : {}),
     ...(filters.type ? { type: filters.type } : {}),
     ...(filters.publiclyShared ? { publiclyShared: true } : {})
   }
 }
 
+/** Whether a filter narrows the place; the place itself is not one. */
 export function artifactFiltersActive(filters: ArtifactsPageFilters): boolean {
-  return filters.scope === 'mine' || filters.agentId !== null || filters.type !== null || filters.publiclyShared
+  return filters.agentId !== null || filters.type !== null || filters.publiclyShared
+}
+
+/** The same place with every filter cleared. */
+export function clearedArtifactFilters(place: ArtifactPlace): ArtifactsPageFilters {
+  return { place, agentId: null, type: null, publiclyShared: false }
 }
 
 /** Whether to read the next page by itself: a filtered page can come back short or empty while older rows remain. */

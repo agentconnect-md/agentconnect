@@ -15,6 +15,7 @@ import {
   forkRefusal,
   newForkKey,
   type ArtifactEditButton,
+  type ArtifactEditPickReason,
   type ArtifactForkReason,
   type ForkRefusal
 } from '@/lib/artifact-edit'
@@ -38,8 +39,9 @@ export function useArtifactEditLabel(): (button: ArtifactEditButton) => { label:
 }
 
 type Forking = { subject: ArtifactEditSubject; revision: number; reason: ArtifactForkReason; agentId: string | null }
+type Picking = { subject: ArtifactEditSubject; reason: ArtifactEditPickReason }
 
-/** Starts Edit or Fork for an artifact at a shown revision, and renders the fork confirmation it may need. */
+/** Starts Edit or Fork for an artifact at a shown revision, and renders the fork confirmation or agent picker it may need. */
 export function useArtifactEdit(): {
   button: (subject: ArtifactEditSubject, revision: number) => ArtifactEditButton
   begin: (subject: ArtifactEditSubject, revision: number) => void
@@ -52,7 +54,7 @@ export function useArtifactEdit(): {
   const { openPlayground, setPgInput } = usePlayground()
   const isMobile = useIsMobile()
   const [forking, setForking] = useState<Forking | null>(null)
-  const [missing, setMissing] = useState(false)
+  const [picking, setPicking] = useState<Picking | null>(null)
 
   // A new web session with the agent, its composer filled in but not sent; a desktop shows the artifact in the dock beside it.
   const openNew = (agent: Agent, artifact: { id: string; latestRevision: number }) => {
@@ -77,9 +79,10 @@ export function useArtifactEdit(): {
       router.push(orgPath(artifactChatPath(chosen.session.id, subject.id, !isMobile)))
       return
     }
-    const agent = agents.find((a) => a.id === chosen.agentId)
+    const agent = chosen.agentId ? agents.find((a) => a.id === chosen.agentId) : undefined
+    // No default agent, or one missing from the roster: the person picks another they can use (§11.7).
     if (!agent) {
-      setMissing(true)
+      setPicking({ subject, reason: chosen.reason ?? 'agent-unavailable' })
       return
     }
     openNew(agent, subject)
@@ -103,15 +106,122 @@ export function useArtifactEdit(): {
       onForked={onForked}
       onClose={() => setForking(null)}
     />
-  ) : missing ? (
-    <DialogFrame title={t('edit')} onClose={() => setMissing(false)} testId="edit-unavailable">
-      <p className="m-0 font-sans text-[13.5px] font-normal leading-[1.55] text-(--text-secondary)">
-        {t('agentMissing')}
-      </p>
-    </DialogFrame>
+  ) : picking ? (
+    <ArtifactEditAgentDialog
+      artifact={picking.subject}
+      reason={picking.reason}
+      agents={agents}
+      onPicked={(agent) => {
+        setPicking(null)
+        openNew(agent, picking.subject)
+      }}
+      onClose={() => setPicking(null)}
+    />
   ) : null
 
   return { button, begin, dialog }
+}
+
+/** The agents a person can pick, sorted by name, as one radio group. */
+function AgentChoices({
+  agents,
+  label,
+  empty,
+  picked,
+  disabled,
+  onPick
+}: {
+  agents: readonly Agent[]
+  label: string
+  empty: string
+  picked: string | null
+  disabled: boolean
+  onPick: (agentId: string) => void
+}) {
+  const choices = useMemo(() => [...agents].sort((a, b) => agentLabel(a).localeCompare(agentLabel(b))), [agents])
+  return (
+    <div className="mt-3">
+      <div className="fldlbl mb-2">{label}</div>
+      {choices.length === 0 ? (
+        <p className="m-0 font-sans text-[13px] font-normal leading-normal text-(--text-tertiary)">{empty}</p>
+      ) : (
+        <div role="radiogroup" aria-label={label} className="flex max-h-[240px] flex-col gap-[6px] overflow-y-auto">
+          {choices.map((agent) => (
+            <button
+              key={agent.id}
+              type="button"
+              role="radio"
+              aria-checked={picked === agent.id}
+              disabled={disabled}
+              data-pick-agent={agent.id}
+              className={`flex w-full cursor-pointer items-center gap-3 rounded-[10px] border px-3 py-[10px] text-left transition-colors disabled:cursor-default ${
+                picked === agent.id
+                  ? 'border-(--border-strong) bg-(--surface-hover)'
+                  : 'border-(--border-default) bg-(--surface-card) hover:border-(--border-strong)'
+              }`}
+              onClick={() => onPick(agent.id)}
+            >
+              <Icon name="bot" size={16} color="var(--text-secondary)" />
+              <span className="min-w-0 flex-1 truncate font-sans text-[13.5px] font-medium leading-normal text-(--text-primary)">
+                {agentLabel(agent)}
+              </span>
+              {picked === agent.id ? <Icon name="check" size={15} color="var(--text-secondary)" /> : null}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}
+
+/** Edit with no default agent: why, and the agent to open a new chat with. */
+export function ArtifactEditAgentDialog({
+  artifact,
+  reason,
+  agents,
+  onPicked,
+  onClose
+}: {
+  artifact: Pick<ArtifactDto, 'id' | 'title'>
+  reason: ArtifactEditPickReason
+  agents: readonly Agent[]
+  onPicked: (agent: Agent) => void
+  onClose: () => void
+}) {
+  const t = useTranslations('Artifacts.edit')
+  const tm = useTranslations('Artifacts.manage')
+  const [picked, setPicked] = useState<string | null>(null)
+  const agent = picked ? agents.find((a) => a.id === picked) : undefined
+  return (
+    <DialogFrame
+      title={t('editDialog.title', { title: artifact.title })}
+      onClose={onClose}
+      testId="edit-agent"
+      footer={
+        <>
+          <div className="flex-1" />
+          <Button variant="ghost" onClick={onClose}>
+            {tm('actions.cancel')}
+          </Button>
+          <Button disabled={!agent} onClick={() => agent && onPicked(agent)}>
+            {t('editDialog.open')}
+          </Button>
+        </>
+      }
+    >
+      <p className="m-0 font-sans text-[13.5px] font-normal leading-[1.55] text-(--text-secondary)">
+        {t(`editDialog.${reason}`)}
+      </p>
+      <AgentChoices
+        agents={agents}
+        label={t('editDialog.pick')}
+        empty={t('editDialog.noAgents')}
+        picked={picked}
+        disabled={false}
+        onPick={setPicked}
+      />
+    </DialogFrame>
+  )
 }
 
 /** The fork confirmation: why it is a fork, an agent when one must be picked, and retries that reuse this confirmation's key. */
@@ -141,7 +251,6 @@ export function ArtifactForkDialog({
   const [picked, setPicked] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [refused, setRefused] = useState<ForkRefusal | null>(null)
-  const choices = useMemo(() => [...agents].sort((a, b) => agentLabel(a).localeCompare(agentLabel(b))), [agents])
   const producer = agentId ? agents.find((a) => a.id === agentId) : undefined
   const refusalText = (message: ForkRefusal['message']) =>
     message === 'notEnabled'
@@ -195,43 +304,14 @@ export function ArtifactForkDialog({
         {t(`forkDialog.${reason}`, { number: revision })}
       </p>
       {mustPick ? (
-        <div className="mt-3">
-          <div className="fldlbl mb-2">{t('forkDialog.pick')}</div>
-          {choices.length === 0 ? (
-            <p className="m-0 font-sans text-[13px] font-normal leading-normal text-(--text-tertiary)">
-              {t('forkDialog.noAgents')}
-            </p>
-          ) : (
-            <div
-              role="radiogroup"
-              aria-label={t('forkDialog.pick')}
-              className="flex max-h-[240px] flex-col gap-[6px] overflow-y-auto"
-            >
-              {choices.map((agent) => (
-                <button
-                  key={agent.id}
-                  type="button"
-                  role="radio"
-                  aria-checked={picked === agent.id}
-                  disabled={busy}
-                  data-fork-agent={agent.id}
-                  className={`flex w-full cursor-pointer items-center gap-3 rounded-[10px] border px-3 py-[10px] text-left transition-colors disabled:cursor-default ${
-                    picked === agent.id
-                      ? 'border-(--border-strong) bg-(--surface-hover)'
-                      : 'border-(--border-default) bg-(--surface-card) hover:border-(--border-strong)'
-                  }`}
-                  onClick={() => setPicked(agent.id)}
-                >
-                  <Icon name="bot" size={16} color="var(--text-secondary)" />
-                  <span className="min-w-0 flex-1 truncate font-sans text-[13.5px] font-medium leading-normal text-(--text-primary)">
-                    {agentLabel(agent)}
-                  </span>
-                  {picked === agent.id ? <Icon name="check" size={15} color="var(--text-secondary)" /> : null}
-                </button>
-              ))}
-            </div>
-          )}
-        </div>
+        <AgentChoices
+          agents={agents}
+          label={t('forkDialog.pick')}
+          empty={t('forkDialog.noAgents')}
+          picked={picked}
+          disabled={busy}
+          onPick={setPicked}
+        />
       ) : (
         <p className="mt-2 mb-0 font-sans text-[12.5px] font-normal leading-[1.5] text-(--text-tertiary)">
           {producer ? t('forkDialog.opensWith', { agent: agentLabel(producer) }) : t('forkDialog.opensBeside')}
@@ -254,7 +334,9 @@ export function ArtifactEditHeaderButton({ artifact, revision }: { artifact: Art
         <Button
           variant="secondary"
           size="sm"
-          {...(chosen.kind === 'fork' ? { ariaHasPopup: 'dialog' as const } : {})}
+          {...(chosen.kind === 'fork' || (chosen.kind === 'edit' && !chosen.agentId)
+            ? { ariaHasPopup: 'dialog' as const }
+            : {})}
           onClick={() => edit.begin(artifact, revision)}
         >
           <Icon name={label.icon} size={14} />

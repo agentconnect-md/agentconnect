@@ -5602,9 +5602,9 @@ export const ArtifactRevisionSummaryDto = z.object({
 })
 /** The Edit with agent button for the caller on the latest revision (artifacts.md §11.7, D29); an older revision is always Fork. */
 export const ArtifactEditDto = z.object({
-  /** `edit` opens the producing agent on the latest revision; `fork` copies the revision shown into an artifact of the caller's; `none` offers neither. */
+  /** `edit` (owner and editors) opens an agent on the latest revision; `fork` (viewers) copies the revision shown into an artifact of the caller's; `none` offers neither. */
   action: z.enum(['edit', 'fork', 'none']),
-  /** Why the latest revision is Fork: the producing agent was deleted, or the caller cannot use it; the fork then needs a picked `agentId`. */
+  /** Why `agentId` is null for Edit or Fork: the producing agent was deleted, or the caller cannot use it, so they pick one. */
   reason: z.enum(['agent-deleted', 'agent-unavailable']).nullable(),
   /** The agent to open a session with, and a fork's producer; null when the caller must pick one, or for `none`. */
   agentId: z.string().nullable(),
@@ -5723,8 +5723,10 @@ export const ArtifactKindDto = z.enum(ARTIFACT_KINDS)
 export const ArtifactListQuery = z.object({
   limit: z.coerce.number().int().min(1).max(ARTIFACT_PAGE_MAX).default(25),
   cursor: z.string().min(1).max(200).optional(),
-  /** `mine` keeps the artifacts the caller owns; `org` (the default) is everything they can view. */
-  scope: z.enum(['mine', 'org']).default('org'),
+  /** A place of the Artifacts page (artifacts.md §11.5): `mine`, `shared` or `org`; absent is everything the caller can view. */
+  place: z.enum(['mine', 'shared', 'org']).optional(),
+  /** For older clients: `mine` is `place=mine`, `org` is everything the caller can view; `place` wins when both are given. */
+  scope: z.enum(['mine', 'org']).optional(),
   /** Artifacts with a ready revision this agent produced. */
   agentId: z.string().uuid().optional(),
   /** The latest revision's entry opens as this kind. */
