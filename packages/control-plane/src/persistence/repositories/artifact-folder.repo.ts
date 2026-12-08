@@ -1,10 +1,36 @@
 // PgArtifactFolderRepo — folders of artifacts and the tree's closure (artifacts.md §4.1, §15).
 import { randomUUID } from 'node:crypto'
 import { Prisma } from '../../generated/prisma/client.js'
-import { MAX_FOLDER_DEPTH } from '../../authorization/artifact-roles.js'
+import type { ArtifactViewer } from '../../authorization/artifact-policy.js'
+import {
+  MAX_FOLDER_DEPTH,
+  entriesAfterTransfer,
+  principalKey,
+  sameSharing,
+  type SharingState
+} from '../../authorization/artifact-roles.js'
 import { withAmbientTx, type PrismaLike } from '../prisma.js'
-import type { ArtifactFolderRecord, ArtifactFolderRepo, NewArtifactFolder } from '../ports.js'
-import { CHAIN_ROWS, FOLDER_ACCESS, accessRowOf, chainOf, toFolderSharing } from './artifact.repo.js'
+import type {
+  ArtifactFolderCursor,
+  ArtifactFolderListQuery,
+  ArtifactFolderRecord,
+  ArtifactFolderRepo,
+  ArtifactFolderTransferResult,
+  NewArtifactFolder
+} from '../ports.js'
+import {
+  CHAIN_ROWS,
+  FOLDER_ACCESS,
+  accessRowOf,
+  chainOf,
+  entriesOf,
+  folderPlaceWhere,
+  folderRoleViewWhere,
+  memberOwnerIdentity,
+  sharingStateOf,
+  toFolderSharing,
+  writeEntries
+} from './artifact.repo.js'
 
 /** The relations every folder read includes: its own entries and the folders above it, depths 1 to the cap. */
 export const WITH_FOLDER = {
@@ -32,6 +58,22 @@ export async function holdFolderTree(tx: PrismaLike, orgId: string): Promise<voi
 /** A folder's level: 1 at the top, one more per folder above. */
 async function levelOf(tx: PrismaLike, folderId: string): Promise<number> {
   return tx.artifactFolderPath.count({ where: { descendantId: folderId } })
+}
+
+/** The folder's row with its chain under its row lock; null when it is gone. */
+async function lockedFolder(tx: PrismaLike, orgId: string, id: string): Promise<ArtifactFolderRow | null> {
+  const locked = await tx.$queryRaw<Array<{ id: string }>>`
+    SELECT "id" FROM "artifact_folder" WHERE "id" = ${id}::uuid AND "orgId" = ${orgId} FOR UPDATE`
+  if (locked.length === 0) return null
+  return tx.artifactFolder.findUniqueOrThrow({ where: { id }, include: WITH_FOLDER })
+}
+
+/** Cut the folder and everything in it off from every folder above it, leaving the closure inside it whole. */
+async function detachSubtree(tx: PrismaLike, id: string): Promise<void> {
+  await tx.$executeRaw`
+    DELETE FROM "artifact_folder_path"
+    WHERE "descendantId" IN (SELECT "descendantId" FROM "artifact_folder_path" WHERE "ancestorId" = ${id}::uuid)
+      AND "ancestorId" IN (SELECT "ancestorId" FROM "artifact_folder_path" WHERE "descendantId" = ${id}::uuid AND "depth" > 0)`
 }
 
 export class PgArtifactFolderRepo implements ArtifactFolderRepo {
@@ -84,5 +126,140 @@ export class PgArtifactFolderRepo implements ArtifactFolderRepo {
   async get(orgId: string, id: string): Promise<ArtifactFolderRecord | null> {
     const row = await this.db.artifactFolder.findFirst({ where: { id, orgId }, include: WITH_FOLDER })
     return row ? toFolder(row) : null
+  }
+
+  async rename(orgId: string, id: string, name: string): Promise<ArtifactFolderRecord | null> {
+    const updated = await this.db.artifactFolder.updateManyAndReturn({
+      where: { id, orgId },
+      data: { name, updatedAt: new Date() }
+    })
+    return updated[0] ? this.get(orgId, id) : null
+  }
+
+  async move(
+    orgId: string,
+    id: string,
+    parentId: string | null,
+    dryRun = false
+  ): Promise<ArtifactFolderRecord | 'parent-gone' | 'cycle' | 'too-deep' | null> {
+    return withAmbientTx(this.db, async (tx) => {
+      await holdFolderTree(tx, orgId)
+      const folder = await tx.artifactFolder.findFirst({ where: { id, orgId }, select: { parentId: true } })
+      if (!folder) return null
+      const current = async () =>
+        toFolder(await tx.artifactFolder.findUniqueOrThrow({ where: { id }, include: WITH_FOLDER }))
+      if (folder.parentId === parentId) return current()
+      let parentLevel = 0
+      if (parentId !== null) {
+        const parent = await tx.artifactFolder.findFirst({ where: { id: parentId, orgId }, select: { id: true } })
+        if (!parent) return 'parent-gone'
+        // The destination is the folder itself or in it exactly when the folder is one of its ancestors.
+        const inside = await tx.artifactFolderPath.count({ where: { ancestorId: id, descendantId: parentId } })
+        if (inside > 0) return 'cycle'
+        parentLevel = await levelOf(tx, parentId)
+      }
+      const below = await tx.artifactFolderPath.aggregate({ where: { ancestorId: id }, _max: { depth: true } })
+      if (parentLevel + 1 + (below._max.depth ?? 0) > MAX_FOLDER_DEPTH) return 'too-deep'
+      if (dryRun) return current()
+      await detachSubtree(tx, id)
+      // Every folder above the destination becomes an ancestor of everything in the moved folder.
+      await tx.$executeRaw`
+        INSERT INTO "artifact_folder_path" ("ancestorId", "descendantId", "depth")
+        SELECT above."ancestorId", inside."descendantId", above."depth" + inside."depth" + 1
+        FROM "artifact_folder_path" above CROSS JOIN "artifact_folder_path" inside
+        WHERE above."descendantId" = ${parentId}::uuid AND inside."ancestorId" = ${id}::uuid`
+      await tx.artifactFolder.update({ where: { id }, data: { parentId, updatedAt: new Date() } })
+      return current()
+    })
+  }
+
+  async delete(orgId: string, id: string): Promise<{ artifacts: number; folders: number } | null> {
+    return withAmbientTx(this.db, async (tx) => {
+      await holdFolderTree(tx, orgId)
+      const locked = await lockedFolder(tx, orgId, id)
+      if (!locked) return null
+      const [artifacts, folders] = await Promise.all([
+        tx.artifact.count({ where: { folderId: id } }),
+        tx.artifactFolder.count({ where: { parentId: id } })
+      ])
+      // What was in it keeps its own subtree; the foreign keys put its direct content at the top level, and its rows cascade.
+      await detachSubtree(tx, id)
+      await tx.artifactFolder.delete({ where: { id } })
+      return { artifacts, folders }
+    })
+  }
+
+  async list(
+    viewer: ArtifactViewer,
+    query: ArtifactFolderListQuery,
+    page: { limit: number; cursor?: ArtifactFolderCursor }
+  ): Promise<ArtifactFolderRecord[]> {
+    const { cursor } = page
+    const rows = await this.db.artifactFolder.findMany({
+      where: {
+        AND: [
+          folderRoleViewWhere(viewer),
+          ...(query.place ? [folderPlaceWhere(viewer, query.place)] : []),
+          ...(query.parentId !== undefined ? [{ parentId: query.parentId }] : []),
+          ...(cursor ? [{ OR: [{ name: { gt: cursor.name } }, { name: cursor.name, id: { gt: cursor.id } }] }] : [])
+        ]
+      },
+      orderBy: [{ name: 'asc' }, { id: 'asc' }],
+      take: page.limit,
+      include: WITH_FOLDER
+    })
+    return rows.map(toFolder)
+  }
+
+  async changeSharing(
+    orgId: string,
+    id: string,
+    change: (state: SharingState) => SharingState,
+    byIdentity?: string
+  ): Promise<ArtifactFolderRecord | null> {
+    return withAmbientTx(this.db, async (tx) => {
+      const row = await lockedFolder(tx, orgId, id)
+      if (!row) return null
+      const current = sharingStateOf(toFolder(row))
+      const next = change(current)
+      if (sameSharing(current, next)) return toFolder(row)
+      await writeEntries(tx, orgId, row, next.entries, byIdentity ?? null, 'folderId')
+      const updated = await tx.artifactFolder.update({
+        where: { id },
+        include: WITH_FOLDER,
+        data: {
+          generalAccess: next.generalAccess,
+          generalAccessRole: next.generalAccessRole,
+          listed: next.listed,
+          editorsCanShare: next.editorsCanShare,
+          updatedAt: new Date()
+        }
+      })
+      return toFolder(updated)
+    })
+  }
+
+  async transferOwnership(
+    orgId: string,
+    id: string,
+    from: string | null,
+    to: string
+  ): Promise<ArtifactFolderTransferResult | null> {
+    return withAmbientTx(this.db, async (tx) => {
+      const row = await lockedFolder(tx, orgId, id)
+      if (!row) return null
+      if (row.ownerIdentity !== from) return { state: 'changed' }
+      const key = principalKey({ kind: 'identity', identity: to })
+      if (!row.access.some((entry) => entry.principalKey === key)) return { state: 'not-on-list' }
+      if ((await memberOwnerIdentity(tx, orgId, to)) !== to) return { state: 'not-a-member' }
+      // What is in it keeps its owners (§15): only the folder changes hands.
+      await writeEntries(tx, orgId, row, entriesAfterTransfer(entriesOf(row.access), from, to), null, 'folderId')
+      const updated = await tx.artifactFolder.update({
+        where: { id },
+        include: WITH_FOLDER,
+        data: { ownerIdentity: to, updatedAt: new Date() }
+      })
+      return { state: 'transferred', folder: toFolder(updated) }
+    })
   }
 }

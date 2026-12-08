@@ -5668,6 +5668,8 @@ export const ArtifactDto = z.object({
   /** The caller's role (artifacts.md §6.1); these reads need a view, so it is set. */
   role: z.enum(['owner', 'editor', 'viewer']).nullable(),
   sharing: ArtifactSharingDto,
+  /** The folder it is in, only when the caller can view that folder; null at the top level or otherwise (artifacts.md §15). */
+  folder: z.object({ id: z.string(), name: z.string() }).nullable(),
   originSessionId: z.string().nullable(),
   latestRevision: z.number().int(),
   /** Null unless a fork (artifacts.md §7.4): its source and the revision it was built on; `title` only when the caller can view the source. */
@@ -5687,7 +5689,9 @@ export const ArtifactDto = z.object({
     setEditorsCanShare: z.boolean(),
     delete: z.boolean(),
     /** Turn links off and reset them. */
-    moderateLinks: z.boolean()
+    moderateLinks: z.boolean(),
+    /** Move it into a folder or out of one (artifacts.md §6.1 rule 11); the destination is checked when moving. */
+    move: z.boolean()
   }),
   edit: ArtifactEditDto,
   notes: z
@@ -5732,7 +5736,9 @@ export const ArtifactListQuery = z.object({
   /** The latest revision's entry opens as this kind. */
   type: ArtifactKindDto.optional(),
   /** Only artifacts with an active `public` share. */
-  publiclyShared: z.enum(['true']).optional()
+  publiclyShared: z.enum(['true']).optional(),
+  /** Only artifacts directly in this folder, which the caller must be able to view; `root` is the top level (artifacts.md §15). */
+  folderId: z.union([z.literal('root'), z.string().uuid()]).optional()
 })
 /** A list row: `listSessionArtifacts`'s fields plus what the Artifacts page shows. */
 export const OrgArtifactDto = SessionArtifactDto.extend({
@@ -5801,6 +5807,93 @@ export const SetArtifactGeneralAccessBody = z
   })
   .strict()
 export const SetArtifactEditorsCanShareBody = z.object({ enabled: z.boolean() }).strict()
+// ── Folders (artifacts.md §4.1, §15): the same owner, list and general access as an artifact, and a parent ──
+export const ArtifactFolderParams = z.object({ folderId: z.string().uuid() })
+const ArtifactFolderRefDto = z.object({ id: z.string(), name: z.string() })
+export const ArtifactFolderDto = z.object({
+  id: z.string(),
+  name: z.string(),
+  /** The folders above it that the caller can view, top first; it stops below the first one they cannot view (§15). */
+  path: z.array(ArtifactFolderRefDto),
+  /** Null for a folder organization owners manage. */
+  owner: ArtifactPersonDto.nullable(),
+  viewerIsOwner: z.boolean(),
+  role: z.enum(['owner', 'editor', 'viewer']).nullable(),
+  /** As an artifact's; `link` general access is reserved for the folder's public page and cannot be set yet. */
+  sharing: ArtifactSharingDto,
+  createdAt: z.string(),
+  updatedAt: z.string(),
+  permissions: z.object({
+    /** Create a folder in it or put an artifact or folder in it. */
+    addTo: z.boolean(),
+    rename: z.boolean(),
+    share: z.boolean(),
+    move: z.boolean(),
+    transferOwnership: z.boolean(),
+    setEditorsCanShare: z.boolean(),
+    delete: z.boolean()
+  })
+})
+const ARTIFACT_FOLDER_PAGE_MAX = 100
+export const ArtifactFolderListQuery = z.object({
+  limit: z.coerce.number().int().min(1).max(ARTIFACT_FOLDER_PAGE_MAX).default(50),
+  cursor: z.string().min(1).max(1200).optional(),
+  /** The folder whose subfolders to list, which the caller must be able to view; `root` is the top level. */
+  parentId: z.union([z.literal('root'), z.string().uuid()]).optional(),
+  /** A place of the Artifacts page: `mine`, `shared` or `org`; absent is every folder the caller can view. */
+  place: z.enum(['mine', 'shared', 'org']).optional()
+})
+export const ArtifactFolderPageDto = z.object({
+  folders: z.array(ArtifactFolderDto),
+  /** Pass back as `cursor` for the next folders by name; null on the last page. */
+  nextCursor: z.string().nullable()
+})
+export const CreateArtifactFolderBody = z
+  .object({
+    name: ArtifactTitle,
+    /** The folder to create it in; absent or null is the caller's top level. */
+    parentId: z.string().uuid().nullable().optional()
+  })
+  .strict()
+export const RenameArtifactFolderBody = z.object({ name: ArtifactTitle }).strict()
+export const MoveArtifactFolderBody = z
+  .object({
+    /** The destination folder; null is the folder owner's top level. */
+    parentId: z.string().uuid().nullable(),
+    /** Check the move and list who would lose access, without moving. */
+    dryRun: z.boolean().default(false)
+  })
+  .strict()
+export const MoveArtifactBody = z
+  .object({
+    /** The destination folder; null is the artifact owner's top level. */
+    folderId: z.string().uuid().nullable(),
+    dryRun: z.boolean().default(false)
+  })
+  .strict()
+/** One grant a folder being left gave and nothing at the destination or on the item itself still gives (artifacts.md §6.1 rule 11). */
+const ArtifactLostAccessDto = z.object({
+  folder: ArtifactFolderRefDto,
+  /** `entry`: a People-with-access entry; `generalAccess`: the folder's tier; `owner`: the folder's owner, who edits what is in it. */
+  source: z.enum(['entry', 'generalAccess', 'owner']),
+  /** The entry's principal, or the owner as an identity; null for `generalAccess`. */
+  principal: ArtifactAccessEntryDto.shape.principal.nullable(),
+  /** The tier for `generalAccess`; null otherwise. */
+  tier: ArtifactGeneralAccessTierDto.nullable(),
+  role: ArtifactGrantRoleDto
+})
+export const ArtifactMoveDto = z.object({
+  dryRun: z.boolean(),
+  losesAccess: z.array(ArtifactLostAccessDto),
+  /** `getArtifact`'s body after the move while the caller can still view it; null for a dry run or otherwise. */
+  artifact: ArtifactDto.nullable()
+})
+export const ArtifactFolderMoveDto = z.object({
+  dryRun: z.boolean(),
+  losesAccess: z.array(ArtifactLostAccessDto),
+  /** `getArtifactFolder`'s body after the move while the caller can still view it; null for a dry run or otherwise. */
+  folder: ArtifactFolderDto.nullable()
+})
 export const TransferArtifactOwnershipBody = z.object({ userId: z.string().min(1).max(256) }).strict()
 export const CreateArtifactForkBody = z
   .object({

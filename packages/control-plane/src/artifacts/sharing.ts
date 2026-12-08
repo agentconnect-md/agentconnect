@@ -1,5 +1,15 @@
 // An artifact or folder record as the role function reads it, and the provider questions its roles ask (artifacts.md §4.1, §6.1, §15).
-import type { ArtifactSharing, OwnSharing } from '../authorization/artifact-roles.js'
+import {
+  artifactRoleOf,
+  principalKey,
+  roleAtLeast,
+  type ArtifactGeneralAccess,
+  type ArtifactGrantRole,
+  type ArtifactPrincipal,
+  type ArtifactSharing,
+  type OwnSharing
+} from '../authorization/artifact-roles.js'
+import type { ArtifactViewer } from '../authorization/artifact-policy.js'
 import type { ArtifactFolderSharingRecord, ArtifactRecord } from '../persistence/ports.js'
 
 /** A scope or an agent whose answer a viewer of the artifact needs, in the session access resolver's terms. */
@@ -32,6 +42,106 @@ function ownSharingOf(record: OwnSharingRecord, ownerIsMember?: boolean): OwnSha
 /** The record's sharing with the folders above it, as the role function reads it. */
 export function sharingOf(record: SharedObjectRecord, ownerIsMember?: boolean): ArtifactSharing {
   return { ...ownSharingOf(record, ownerIsMember), folders: record.folders.map((folder) => ownSharingOf(folder)) }
+}
+
+/** The folders above the record the viewer can view, nearest first, stopping at the first they cannot (§15: no breadcrumbs past it). */
+export function visibleFoldersAbove(record: SharedObjectRecord, viewer: ArtifactViewer): ArtifactFolderSharingRecord[] {
+  const visible: ArtifactFolderSharingRecord[] = []
+  for (const [at, folder] of record.folders.entries()) {
+    const sharing = sharingOf({ ...folder, folders: record.folders.slice(at + 1) })
+    if (artifactRoleOf(sharing, viewer) === null) break
+    visible.push(folder)
+  }
+  return visible
+}
+
+/** One grant a move takes away (rule 11): an entry, the general access tier or the owner of a folder left behind. */
+export interface LostGrant {
+  folder: { id: string; name: string }
+  source: 'entry' | 'generalAccess' | 'owner'
+  principal: ArtifactPrincipal | null
+  tier: ArtifactGeneralAccess | null
+  role: ArtifactGrantRole
+}
+
+/** A grant as a key and role, so a tier and the entry naming the same group cover each other. */
+function grantsOf(
+  object: OwnSharingRecord,
+  asFolder: boolean
+): Array<{ key: string; role: ArtifactGrantRole | 'owner' }> {
+  const grants: Array<{ key: string; role: ArtifactGrantRole | 'owner' }> = object.accessEntries.map((entry) => ({
+    key: principalKey(entry.principal),
+    role: entry.role
+  }))
+  const tier = tierKey(object)
+  if (tier) grants.push({ key: tier, role: object.generalAccessRole })
+  if (object.ownerIdentity !== null) {
+    grants.push({
+      key: principalKey({ kind: 'identity', identity: object.ownerIdentity }),
+      role: asFolder ? 'editor' : 'owner'
+    })
+  }
+  return grants
+}
+
+function tierKey(object: OwnSharingRecord): string | null {
+  switch (object.generalAccess) {
+    case 'restricted':
+      return null
+    case 'organization':
+      return principalKey({ kind: 'organization' })
+    case 'conversation':
+      return object.externalProvider !== null && object.externalScopeId !== null
+        ? principalKey({ kind: 'conversation', provider: object.externalProvider, scopeId: object.externalScopeId })
+        : null
+    case 'link':
+      return 'link'
+  }
+}
+
+/** What moving `item` from under `from` to under `to` takes away: grants of folders left behind that neither the item nor `to` still give. */
+export function lostAccess(
+  item: OwnSharingRecord,
+  from: readonly ArtifactFolderSharingRecord[],
+  to: readonly ArtifactFolderSharingRecord[]
+): LostGrant[] {
+  const staying = new Set(to.map((folder) => folder.id))
+  const kept = [...grantsOf(item, false), ...to.flatMap((folder) => grantsOf(folder, true))]
+  const covered = (key: string, role: ArtifactGrantRole) =>
+    kept.some((grant) => grant.key === key && roleAtLeast(grant.role, role))
+  const lost: LostGrant[] = []
+  const seen = new Set<string>()
+  for (const folder of from) {
+    if (staying.has(folder.id)) continue
+    const ref = { id: folder.id, name: folder.name }
+    const candidates: Array<Omit<LostGrant, 'folder'> & { key: string }> = folder.accessEntries.map((entry) => ({
+      key: principalKey(entry.principal),
+      source: 'entry',
+      principal: entry.principal,
+      tier: null,
+      role: entry.role
+    }))
+    const tier = tierKey(folder)
+    if (tier) {
+      candidates.push({
+        key: tier,
+        source: 'generalAccess',
+        principal: null,
+        tier: folder.generalAccess,
+        role: folder.generalAccessRole
+      })
+    }
+    if (folder.ownerIdentity !== null) {
+      const principal = { kind: 'identity', identity: folder.ownerIdentity } as const
+      candidates.push({ key: principalKey(principal), source: 'owner', principal, tier: null, role: 'editor' })
+    }
+    for (const { key, ...grant } of candidates) {
+      if (covered(key, grant.role) || seen.has(`${key}=${grant.role}`)) continue
+      seen.add(`${key}=${grant.role}`)
+      lost.push({ folder: ref, ...grant })
+    }
+  }
+  return lost
 }
 
 /** The conversation scopes and agents the record's general access and list name, and every folder above it's. */

@@ -492,6 +492,7 @@ export function artifactFilterWhere(filter: ArtifactListFilter): Prisma.Artifact
     where.push({ revisions: { some: { producedByAgentId: filter.producedByAgentId, state: 'ready' } } })
   }
   if (filter.publiclyShared) where.push({ shares: { some: { audience: 'public', revokedAt: null } } })
+  if (filter.folderId !== undefined) where.push({ folderId: filter.folderId })
   if (filter.notes === false) where.push({ notesAgentId: null })
   else if (filter.notes) {
     where.push({
@@ -535,7 +536,7 @@ export function artifactReachWhere(
 }
 
 /** A `user:` owner who is no longer a member owns nothing new (§6.3); the key-share lock orders this against a removal. */
-async function memberOwnerIdentity(tx: PrismaLike, orgId: string, ownerIdentity: string | null) {
+export async function memberOwnerIdentity(tx: PrismaLike, orgId: string, ownerIdentity: string | null) {
   if (!ownerIdentity?.startsWith('user:')) return ownerIdentity
   const member = await tx.$queryRaw<Array<{ id: string }>>`
     SELECT "id" FROM "membership" WHERE "orgId" = ${orgId} AND "userId" = ${ownerIdentity.slice('user:'.length)}
@@ -551,26 +552,27 @@ async function lockedArtifact(tx: PrismaLike, orgId: string, id: string): Promis
   return tx.artifact.findUniqueOrThrow({ where: { id }, include: WITH_ACCESS })
 }
 
-/** The sharing fields a transition reads. */
-function sharingStateOf(artifact: ArtifactRecord): SharingState {
+/** The sharing fields a transition reads, of an artifact or a folder. */
+export function sharingStateOf(record: Omit<ArtifactFolderSharingRecord, 'id' | 'name'>): SharingState {
   return {
-    generalAccess: artifact.generalAccess,
-    generalAccessRole: artifact.generalAccessRole,
-    listed: artifact.listed,
-    editorsCanShare: artifact.editorsCanShare,
-    entries: artifact.accessEntries,
-    externalProvider: artifact.externalProvider,
-    externalScopeId: artifact.externalScopeId
+    generalAccess: record.generalAccess,
+    generalAccessRole: record.generalAccessRole,
+    listed: record.listed,
+    editorsCanShare: record.editorsCanShare,
+    entries: record.accessEntries,
+    externalProvider: record.externalProvider,
+    externalScopeId: record.externalScopeId
   }
 }
 
-/** Make the locked row's `artifact_access` rows match `entries`: drop the missing, add the new, set changed roles. */
-async function writeEntries(
+/** Make the locked artifact's or folder's `artifact_access` rows match `entries`: drop the missing, add the new, set changed roles. */
+export async function writeEntries(
   tx: PrismaLike,
   orgId: string,
-  row: ArtifactRow,
+  row: { id: string; access: ArtifactAccess[] },
   entries: readonly ArtifactAccessEntry[],
-  byIdentity: string | null
+  byIdentity: string | null,
+  object: 'artifactId' | 'folderId' = 'artifactId'
 ): Promise<void> {
   const nextKeys = new Map(entries.map((entry) => [principalKey(entry.principal), entry]))
   const stale = row.access.filter((entry) => !nextKeys.has(entry.principalKey)).map((entry) => entry.id)
@@ -578,7 +580,7 @@ async function writeEntries(
   for (const [key, entry] of nextKeys) {
     const existing = row.access.find((found) => found.principalKey === key)
     if (!existing) {
-      await tx.artifactAccess.create({ data: { artifactId: row.id, ...accessRowOf(orgId, entry, byIdentity) } })
+      await tx.artifactAccess.create({ data: { [object]: row.id, ...accessRowOf(orgId, entry, byIdentity) } })
     } else if (existing.role !== entry.role) {
       await tx.artifactAccess.update({ where: { id: existing.id }, data: { role: entry.role } })
     }
@@ -1164,6 +1166,30 @@ export class PgArtifactRepo implements ArtifactRepo {
         data: { ownerIdentity: to, updatedAt: new Date() }
       })
       return { state: 'transferred', artifact: toArtifact(updated) }
+    })
+  }
+
+  async moveToFolder(
+    orgId: string,
+    id: string,
+    folderId: string | null
+  ): Promise<ArtifactRecord | 'folder-gone' | null> {
+    return withAmbientTx(this.db, async (tx) => {
+      const row = await lockedArtifact(tx, orgId, id)
+      if (!row) return null
+      if (row.folderId === folderId) return toArtifact(row)
+      // A share lock keeps the folder from being deleted before this commits; the foreign key alone would only fail.
+      if (folderId !== null) {
+        const held = await tx.$queryRaw<Array<{ id: string }>>`
+          SELECT "id" FROM "artifact_folder" WHERE "id" = ${folderId}::uuid AND "orgId" = ${orgId} FOR SHARE`
+        if (held.length === 0) return 'folder-gone'
+      }
+      const moved = await tx.artifact.update({
+        where: { id },
+        include: WITH_ACCESS,
+        data: { folderId, updatedAt: new Date() }
+      })
+      return toArtifact(moved)
     })
   }
 

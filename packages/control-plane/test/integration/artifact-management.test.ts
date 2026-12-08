@@ -165,7 +165,8 @@ describe('organization artifact list', () => {
       transferOwnership: true,
       setEditorsCanShare: false,
       delete: true,
-      moderateLinks: true
+      moderateLinks: true,
+      move: true
     })
     expect(ownerRows.get(ownerless.artifactId)?.permissions).toMatchObject({ rename: true, changeAudience: true })
   })
@@ -201,7 +202,8 @@ describe('organization artifact list', () => {
       transferOwnership: true,
       setEditorsCanShare: true,
       delete: true,
-      moderateLinks: true
+      moderateLinks: true,
+      move: true
     }
     const none = Object.fromEntries(Object.keys(all).map((key) => [key, false]))
     const moderates = { revokeShares: true, delete: true, moderateLinks: true }

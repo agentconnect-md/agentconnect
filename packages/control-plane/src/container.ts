@@ -3003,6 +3003,7 @@ export function buildContainer(
       relay: repos.relay,
       session: repos.session,
       artifact: repos.artifact,
+      artifactFolder: repos.artifactFolder,
       sessionUsage: repos.sessionUsage,
       orgSessionPolicy: repos.orgSessionPolicy,
       agentApiEntry: repos.agentApiEntry,
