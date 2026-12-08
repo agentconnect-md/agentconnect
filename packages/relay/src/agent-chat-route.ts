@@ -16,11 +16,13 @@ import type { ChatSink, WebchatRouter } from './webchat-router.js'
 import {
   APPROVAL_TOOL_NAME,
   ASK_TOOL_NAME,
+  CHAT_STREAM_ERROR,
   UiMessageStreamEncoder,
   type ChatAnswer,
   type ChatAnswers,
   type ChatProtocol,
-  type ChatStreamEncoder
+  type ChatStreamEncoder,
+  type ChatStreamErrorCode
 } from './chat-stream-encoder.js'
 import { AG_UI_CHAT_PROTOCOL } from './ag-ui-encoder.js'
 import {
@@ -206,7 +208,12 @@ const STATUS_TEXT: Record<number, string> = {
   503: 'Service Unavailable'
 }
 
+// A 503 a retry soon may clear: key verification or the agent's daemon is briefly away, moving, or draining.
+const RETRY_AFTER_SECONDS = 5
+const RETRYABLE_UNAVAILABLE = new Set([undefined, 'no_agent', 'draining', 'not_holder', 'session_quota_unavailable'])
+
 function refuse(reply: FastifyReply, status: number, message: string, reason?: string): FastifyReply {
+  if (status === 503 && RETRYABLE_UNAVAILABLE.has(reason)) reply.header('retry-after', String(RETRY_AFTER_SECONDS))
   return reply
     .code(status)
     .send({ error: STATUS_TEXT[status] ?? 'Error', statusCode: status, message, ...(reason ? { reason } : {}) })
@@ -344,7 +351,9 @@ class ChatTurn implements ChatSink {
     })
     res.writeHead(200, encoder.headers)
     this.write(encoder.open())
-    this.unwatchDaemon = daemon.onceClosed(() => this.fail('the agent daemon disconnected', 'daemon link closed'))
+    this.unwatchDaemon = daemon.onceClosed(() =>
+      this.fail('the agent daemon disconnected', CHAT_STREAM_ERROR.daemonDisconnected, 'daemon link closed')
+    )
     this.keepaliveTimer = setInterval(() => this.write(encoder.keepalive()), this.o.keepaliveMs)
     this.keepaliveTimer.unref()
     this.armIdle()
@@ -353,9 +362,9 @@ class ChatTurn implements ChatSink {
     for (const chat of pending) this.onChat(chat)
   }
 
-  fail(message: string, why: string): void {
+  fail(message: string, code: ChatStreamErrorCode, why: string): void {
     if (this.settled || !this.encoder) return
-    this.settle(this.encoder.fail(message), why)
+    this.settle(this.encoder.fail(message, code), why)
   }
 
   private settle(text: string, why: string): void {
@@ -382,7 +391,7 @@ class ChatTurn implements ChatSink {
   private armIdle(): void {
     if (this.idleTimer) clearTimeout(this.idleTimer)
     this.idleTimer = setTimeout(() => {
-      this.fail('the agent stopped responding', 'idle timeout')
+      this.fail('the agent stopped responding', CHAT_STREAM_ERROR.idleTimeout, 'idle timeout')
       this.o.cancel()
     }, this.o.idleTimeoutMs)
     this.idleTimer.unref()
@@ -588,7 +597,7 @@ export function registerAgentChatRoutes(
 
   return {
     closeAll(reason: string): void {
-      for (const turn of [...live]) turn.fail(reason, reason)
+      for (const turn of [...live]) turn.fail(reason, CHAT_STREAM_ERROR.relayShutdown, reason)
     }
   }
 }

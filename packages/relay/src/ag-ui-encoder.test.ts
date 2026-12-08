@@ -4,6 +4,7 @@ import { HttpAgent, type Message } from '@ag-ui/client'
 import { EventSchemas } from '@ag-ui/core/schemas'
 import type { WebchatDone, WebchatEvent, WebchatOutput } from '@agentconnect.md/protocol'
 import { AG_UI_CHAT_PROTOCOL, AG_UI_HEADERS, AgUiEventEncoder, agUiThreadId, agUiTurnText } from './ag-ui-encoder.js'
+import { CHAT_STREAM_ERROR } from './chat-stream-encoder.js'
 
 const CONV = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
 const TURN = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'
@@ -33,7 +34,9 @@ function encode(build: (enc: AgUiEventEncoder) => string[], turnId = TURN): stri
 }
 
 /** Run an HttpAgent against `wires`, one response per run, and return what it assembled the way an AG-UI app would. */
-async function run(...wires: string[]): Promise<{ agent: HttpAgent; errors: string[]; events: string[] }> {
+async function run(
+  ...wires: string[]
+): Promise<{ agent: HttpAgent; errors: string[]; codes: Array<string | undefined>; events: string[] }> {
   const pending = [...wires]
   const agent = new HttpAgent({
     url: 'https://relay.example.test/ag-ui/agents/example/chat',
@@ -41,6 +44,7 @@ async function run(...wires: string[]): Promise<{ agent: HttpAgent; errors: stri
     fetch: async () => new Response(pending.shift()!, { headers: AG_UI_HEADERS })
   })
   const errors: string[] = []
+  const codes: Array<string | undefined> = []
   const events: string[] = []
   for (let i = 0; i < wires.length; i++) {
     agent.addMessage({ id: `u${i}`, role: 'user', content: 'hello' })
@@ -49,12 +53,15 @@ async function run(...wires: string[]): Promise<{ agent: HttpAgent; errors: stri
         { runId: RUN },
         {
           onEvent: ({ event }) => void events.push(event.type),
-          onRunErrorEvent: ({ event }) => void errors.push(event.message)
+          onRunErrorEvent: ({ event }) => {
+            errors.push(event.message)
+            codes.push(event.code)
+          }
         }
       )
       .catch((e: unknown) => errors.push(e instanceof Error ? e.message : String(e)))
   }
-  return { agent, errors, events }
+  return { agent, errors, codes, events }
 }
 
 const replies = (messages: Message[]) => messages.filter((m) => m.role !== 'user')
@@ -139,12 +146,19 @@ describe('AgUiEventEncoder', () => {
       enc.done(done({ error: 'the runtime crashed' }))
     ])
     expect(failed).toContain('"TEXT_MESSAGE_END"')
-    const { agent, errors } = await run(failed)
+    const { agent, errors, codes } = await run(failed)
     expect(errors[0]).toBe('the runtime crashed')
+    expect(codes).toEqual([CHAT_STREAM_ERROR.turnFailed])
     expect(replies(agent.messages)).toMatchObject([{ role: 'assistant', content: 'partial' }])
 
-    const dropped = encode((enc) => [enc.open(), enc.fail('the agent daemon disconnected')])
-    expect((await run(dropped)).errors[0]).toBe('the agent daemon disconnected')
+    const dropped = encode((enc) => [
+      enc.open(),
+      enc.fail('the agent daemon disconnected', CHAT_STREAM_ERROR.daemonDisconnected)
+    ])
+    expect(await run(dropped)).toMatchObject({
+      errors: ['the agent daemon disconnected'],
+      codes: [CHAT_STREAM_ERROR.daemonDisconnected]
+    })
   })
 
   it('reports a cancelled turn as a cancelled run and any other stop as a completed one', () => {

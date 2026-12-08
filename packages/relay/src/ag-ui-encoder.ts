@@ -1,6 +1,11 @@
 // AG-UI over the agent chat API (shared-bot-relay.md §10.4): a `RunAgentInput` request in, one run's SSE events out.
 import { AGENT_CHAT_ID_MAX_CHARS, type WebchatDone, type WebchatOutput } from '@agentconnect.md/protocol'
-import type { ChatProtocol, ChatStreamEncoder } from './chat-stream-encoder.js'
+import {
+  CHAT_STREAM_ERROR,
+  type ChatProtocol,
+  type ChatStreamEncoder,
+  type ChatStreamErrorCode
+} from './chat-stream-encoder.js'
 
 export const RELAY_AG_UI_CHAT_PATH = '/ag-ui/agents/:agentId/chat'
 
@@ -8,7 +13,7 @@ export const RELAY_AG_UI_CHAT_PATH = '/ag-ui/agents/:agentId/chat'
 export type AgUiEvent =
   | { type: 'RUN_STARTED'; threadId: string; runId: string }
   | { type: 'RUN_FINISHED'; threadId: string; runId: string; outcome?: { type: 'cancelled' } }
-  | { type: 'RUN_ERROR'; message: string }
+  | { type: 'RUN_ERROR'; message: string; code?: string }
   | { type: 'TEXT_MESSAGE_START'; messageId: string; role: 'assistant' }
   | { type: 'TEXT_MESSAGE_CONTENT'; messageId: string; delta: string }
   | { type: 'TEXT_MESSAGE_END'; messageId: string }
@@ -126,7 +131,7 @@ export class AgUiEventEncoder implements ChatStreamEncoder {
   }
 
   done(done: WebchatDone): string {
-    if (done.error !== undefined) return this.fail(done.error)
+    if (done.error !== undefined) return this.fail(done.error, CHAT_STREAM_ERROR.turnFailed)
     return (
       this.close() +
       sse({
@@ -138,8 +143,8 @@ export class AgUiEventEncoder implements ChatStreamEncoder {
     )
   }
 
-  fail(message: string): string {
-    return this.close() + sse({ type: 'RUN_ERROR', message })
+  fail(message: string, code: ChatStreamErrorCode): string {
+    return this.close() + sse({ type: 'RUN_ERROR', message, code })
   }
 
   keepalive(): string {

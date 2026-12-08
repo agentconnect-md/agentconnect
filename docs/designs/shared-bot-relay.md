@@ -717,7 +717,7 @@ reach. The daemon's `chatActions` gate is unaffected.
 | `session_info`              | `message-metadata` with the title                                           | `CUSTOM` `session_info` with the title                    |
 | `notice`                    | `data-notice`                                                               | `ACTIVITY_SNAPSHOT` `notice`                              |
 | `done`                      | `finish`                                                                    | `RUN_FINISHED`, `cancelled` outcome for a cancelled turn  |
-| `done` with `error`         | `error`, with the reason                                                    | `RUN_ERROR`, with the reason                              |
+| `done` with `error`         | `error`, with the reason                                                    | `RUN_ERROR` `turn_failed`, with the reason                |
 | `elicitation`               | `agentconnect_ask` tool call; the stream ends                               | dropped                                                   |
 | `permission`                | `agentconnect_approval` tool call with an approval request; the stream ends | dropped                                                   |
 | MCP App, `superseded` kinds | dropped                                                                     | dropped                                                   |
@@ -725,8 +725,16 @@ reach. The daemon's `chatActions` gate is unaffected.
 A rejected ack arrives before any output, so the relay answers it with an HTTP
 status instead of a stream: 409 for `busy`, 422 for `declined`, 503 when the
 agent cannot take the turn now (`no_agent`, `paused`, `draining`), 502
-otherwise, with the ack reason in the body. A daemon link that drops mid-turn
-ends the stream with `error`.
+otherwise, with the ack reason in the body. A 503 that a retry shortly may clear
+carries `Retry-After: 5`: `no_agent`, `draining`, `not_holder`,
+`session_quota_unavailable`, and key verification the CP cannot answer. One that
+needs a person, such as `paused` or `unsupported`, carries none.
+
+A stream that ends without the turn's `done` ends with `error`, and on AG-UI
+`RUN_ERROR` names why in its `code`: `daemon_disconnected` when the daemon link
+that admitted the turn drops, `idle_timeout` after the 30-minute silence below,
+and `relay_shutdown` when the relay stops. In each the turn itself may still
+finish into the transcript. The AI SDK's `error` part has no field for a code.
 
 **Questions and approvals:** on the AI SDK route an API turn's questions go to
 its caller, in the AI SDK's own tool shapes, so `useChat` answers them with
