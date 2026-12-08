@@ -1,7 +1,7 @@
 // PgArtifactRepo — artifacts and their revisions (artifacts.md §4); metadata only, the bytes live in the transfer bucket.
 import { randomUUID } from 'node:crypto'
 import { SOURCE_CACHE_GRACE_SECONDS } from '@agentconnect.md/object-store'
-import type { Artifact, ArtifactDeletion, ArtifactRevision } from '../../generated/prisma/client.js'
+import type { Artifact, ArtifactAccess, ArtifactDeletion, ArtifactRevision } from '../../generated/prisma/client.js'
 import { Prisma } from '../../generated/prisma/client.js'
 import type {
   ArtifactAudience,
@@ -10,6 +10,7 @@ import type {
   ArtifactViewer,
   ArtifactVisibility
 } from '../../authorization/artifact-policy.js'
+import type { ArtifactPrincipal, ArtifactSharing } from '../../authorization/artifact-roles.js'
 import { withAmbientTx, type PrismaLike } from '../prisma.js'
 import type {
   ArtifactAudienceKeys,
@@ -250,6 +251,82 @@ export function artifactViewWhere(viewer: ArtifactViewer): Prisma.ArtifactWhereI
     arms.push({ visibility: 'external', externalProvider: { in: providers }, externalScopeId: { in: scopes } })
   }
   return { orgId: viewer.orgId, OR: arms }
+}
+
+/** The SQL projection of `artifactRoleOf(...) !== null`; the real-Postgres test holds the two to the same truth table. */
+export function artifactRoleViewWhere(viewer: ArtifactViewer): Prisma.ArtifactWhereInput {
+  const identities = [...viewer.identitySet]
+  const orgOwner = viewer.principal.role === 'owner'
+  const providers = viewer.externalAccess?.policies.map((policy) => policy.provider) ?? []
+  const scopes = viewer.externalAccess?.allowedScopes.map((scope) => scope.id) ?? []
+  const inConversation = providers.length > 0 && scopes.length > 0
+  const arms: Prisma.ArtifactWhereInput[] = [{ generalAccess: 'organization' }]
+  if (identities.length > 0) arms.push({ ownerIdentity: { in: identities } })
+  // A missing owner's stand-in sees a Restricted artifact; a wider one only through the arms below (D21).
+  if (orgOwner) arms.push({ ownerIdentity: null, generalAccess: 'restricted' })
+  if (inConversation) {
+    arms.push({ generalAccess: 'conversation', externalProvider: { in: providers }, externalScopeId: { in: scopes } })
+  }
+  const entries: Prisma.ArtifactAccessWhereInput[] = [{ principal: 'organization' }]
+  if (identities.length > 0) entries.push({ principal: 'identity', identity: { in: identities } })
+  if (inConversation) {
+    entries.push({ principal: 'conversation', externalProvider: { in: providers }, externalScopeId: { in: scopes } })
+  }
+  // An organization owner edits every agent, so is in every agent's editors.
+  if (orgOwner) entries.push({ principal: 'agent_editors' })
+  else if (viewer.editableAgentIds && viewer.editableAgentIds.size > 0) {
+    entries.push({ principal: 'agent_editors', agentId: { in: [...viewer.editableAgentIds] } })
+  }
+  arms.push({ access: { some: { OR: entries } } })
+  return { orgId: viewer.orgId, OR: arms }
+}
+
+/** An artifact row with its People-with-access entries as `ArtifactSharing`; the caller says whether the owner is a member. */
+export function toArtifactSharing(
+  row: Pick<
+    Artifact,
+    | 'orgId'
+    | 'ownerIdentity'
+    | 'generalAccess'
+    | 'generalAccessRole'
+    | 'listed'
+    | 'editorsCanShare'
+    | 'externalProvider'
+    | 'externalScopeId'
+  > & { access: ArtifactAccess[] },
+  ownerIsMember: boolean
+): ArtifactSharing {
+  return {
+    orgId: row.orgId,
+    ownerIdentity: row.ownerIdentity,
+    ownerIsMember,
+    generalAccess: row.generalAccess,
+    generalAccessRole: row.generalAccessRole,
+    listed: row.listed,
+    editorsCanShare: row.editorsCanShare,
+    externalProvider: row.externalProvider,
+    externalScopeId: row.externalScopeId,
+    entries: row.access.flatMap((entry) => {
+      const principal = toPrincipal(entry)
+      return principal ? [{ principal, role: entry.role }] : []
+    })
+  }
+}
+
+/** One `artifact_access` row's principal; null only for a row the CHECK would have refused. */
+function toPrincipal(row: ArtifactAccess): ArtifactPrincipal | null {
+  switch (row.principal) {
+    case 'identity':
+      return row.identity === null ? null : { kind: 'identity', identity: row.identity }
+    case 'organization':
+      return { kind: 'organization' }
+    case 'conversation':
+      return row.externalProvider === null || row.externalScopeId === null
+        ? null
+        : { kind: 'conversation', provider: row.externalProvider, scopeId: row.externalScopeId }
+    case 'agent_editors':
+      return row.agentId === null ? null : { kind: 'agentEditors', agentId: row.agentId }
+  }
 }
 
 /** `ArtifactListFilter` as SQL, ANDed onto the audience predicate. */

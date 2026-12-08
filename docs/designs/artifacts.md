@@ -7,7 +7,7 @@ yet built.
 Product decisions recorded 2026-11-24 and 2026-11-26 (§3); the open questions are in §13
 and the rollout in §14.
 
-**The sharing and folder model** (D30 to D40, decided 2026-12-07 and 2026-12-08) is designed
+**The sharing and folder model** (D30 to D41, decided 2026-12-07 and 2026-12-08) is designed
 and not yet implemented. It rewrites §6 (ownership and sharing), §7.2 to §7.4 (what an agent
 can do, and forks), §8.3 (share links) and §11.7 (editing with the agent), and adds folders
 (§15), the migration of existing artifacts (§16) and its phases (§14.1). Until its phases ship,
@@ -135,6 +135,7 @@ artifacts exist.
 | D38 | (2026-12-08) The new rules and the migration go live as each phase ships, with no switch; the interval in which nobody can yet grant Editor is accepted (§14.1)                                                                                                                                                                                                                                                                                                                                                                                                   |
 | D39 | (2026-12-08) Organization owners look after a not-yet-linked owner's artifacts only with the rights that need no view; on a platform with no account linking, the gap is accepted for now (§6.2)                                                                                                                                                                                                                                                                                                                                                                  |
 | D40 | (2026-12-08) Organization owners keep deleting any member's artifact as moderation, an exception to "only the owner deletes" (§6.3; settles P18)                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| D41 | (2026-12-08) When §7.3's walk reaches no person, the turn fails for artifacts, publishing a new one included, with a reason the agent passes on (settles P19)                                                                                                                                                                                                                                                                                                                                                                                                     |
 
 Also settled, with details in their sections: every file is read through a short-lived
 presigned URL fetched by the console, and nothing in the bucket is publicly readable (§5.2);
@@ -637,8 +638,8 @@ is linked ([session-visibility.md](session-visibility.md) §2).
   as for any turn, and is typically a person outside the organization who wrote in by mail,
   recorded as an identity that is not linked and looked after by organization owners as above.
   General access Restricted and the agent's editors as a group at Editor on the list keep the
-  people who can read that conversation able to reach its artifacts; this part follows the
-  proposal, which the owner did not object to but did not confirm explicitly.
+  people who can read that conversation able to reach its artifacts; the owner confirmed this on
+  2026-12-08.
 
 **The organization tier's "Listed on the Artifacts page" switch** matches Drive's difference,
 within an organization, between "can be found in search" and "only people with the link": when
@@ -817,7 +818,9 @@ organization; each holds exactly what §6.1 gives that identity.
 
 The walk reaches no person in three cases: a trigger whose creator was removed (its
 `createdByUserId` is cleared), the run of a schedule that has since been deleted, and a chain
-that passes through a session already purged. What such a turn acts as is open (P19).
+that passes through a session already purged. Such a turn fails for artifacts: every artifact
+tool, publishing a new artifact included, is refused with a reason the agent passes on (D41,
+settling P19).
 
 **Known risks, accepted (D36, D37):**
 
@@ -1189,11 +1192,10 @@ the loopback address with a locally trusted certificate.
 
 ## 13. Open questions
 
-| #   | Question                                                                                                                                                                              | Proposal                                                                                                                                           |
-| --- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
-| P1  | Manifest in the database or as an object in the bucket                                                                                                                                | The database. File counts are bounded, and paths, sizes and digests are metadata of the same kind `session_file_snapshot` holds                    |
-| P5  | Whether the daemon also checks that the session fetched or published the base it names. The refusal tells the agent the latest number, so an agent can name it without merging (§5.6) | Not at first: the refusal tells the agent to fetch and reapply. Add the check if agents are seen skipping the merge                                |
-| P19 | What a turn acts as when the walk of §7.3 reaches no person: a trigger whose creator was removed, the run of a deleted schedule, a chain through a purged session                     | As today (P10): it may publish a new artifact, which has no owner and is looked after by organization owners (D21), and is refused everything else |
+| #   | Question                                                                                                                                                                              | Proposal                                                                                                                        |
+| --- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| P1  | Manifest in the database or as an object in the bucket                                                                                                                                | The database. File counts are bounded, and paths, sizes and digests are metadata of the same kind `session_file_snapshot` holds |
+| P5  | Whether the daemon also checks that the session fetched or published the base it names. The refusal tells the agent the latest number, so an agent can name it without merging (§5.6) | Not at first: the refusal tells the agent to fetch and reapply. Add the check if agents are seen skipping the merge             |
 
 ### 13.1 Settled: P2, the content domain in current engines
 
@@ -1304,15 +1306,17 @@ the person pick an agent they can use as the fork's producer (P15); such a fork 
 person who clicked, visible only to them (P16). An older revision is forked, never edited, for
 everyone.
 
-### 13.8 Settled: P17, P18 and the review of the sharing model
+### 13.8 Settled: P17 to P19 and the review of the sharing model
 
 The owner decided on 2026-12-08, on points raised in the review of the sharing model:
 
 - **Whose authority (D36):** when the specific person cannot be determined, look from the
-  session's initiator; §7.3 writes the walk out, and P19 records the cases it does not reach.
+  session's initiator; §7.3 writes the walk out.
+- **P19 (D41):** where the walk reaches no person, the turn fails for artifacts, publishing a new
+  one included.
 - **P17 (D36):** a new artifact in an `editors` session is owned by the person found the same
-  way. Restricted, with the agent's editors at Editor on the list, follows the proposal; the
-  owner did not object to it, and did not confirm that part explicitly.
+  way, Restricted, with the agent's editors at Editor on the list, which the owner confirmed
+  later the same day.
 - **Reads (D37):** accepted as written; §7.3 lists the consequences.
 - **Between phases (D38):** no switch; the interval is accepted, since nothing important is
   stored as artifacts yet.
@@ -1481,6 +1485,9 @@ Compared with the released v2.19.0 and the v2.20.0 release candidates:
   today and from now on cannot; they turn its links off, transfer it and delete it (D39). On a
   platform with no account linking, such as Telegram or Discord, the agent cannot fetch or
   revise an existing artifact for anyone there (§6.2).
+- A cron or hook whose creator has left the organization keeps running, and today its publishes
+  become ownerless artifacts that organization owners look after; from now on they fail with a
+  reason (D41), as does any turn §7.3's walk cannot tie to a person.
 - The private / organization switch and the old share dialog become §6.4's one dialog; the
   meaning of `canRevise`, `whoCanOpen` and `forkedFrom` in the agent tools' results changes
   with them.
