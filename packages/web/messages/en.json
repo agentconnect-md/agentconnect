@@ -47,9 +47,9 @@
         "docker": "Docker"
       },
       "detail": {
-        "host": "No isolation boundary: sessions run directly on the machine.",
-        "srt": "SRT: process isolation with bubblewrap on Linux.",
-        "microsandbox": "microsandbox: one microVM per session (requires KVM).",
+        "host": "No isolation boundary: sessions run directly on the machine. For trusted tasks that need full host access.",
+        "srt": "SRT: process isolation with bubblewrap on Linux. For trusted internal development and automation.",
+        "microsandbox": "microsandbox: one microVM per session (requires KVM). For general-purpose tasks and less-trusted code.",
         "docker": "Docker: container isolation."
       },
       "unavailable": "unavailable",

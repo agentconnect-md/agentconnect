@@ -47,9 +47,9 @@
         "docker": "Docker"
       },
       "detail": {
-        "host": "无隔离边界：会话直接在机器上运行。",
-        "srt": "SRT：在 Linux 上使用 bubblewrap 进行进程隔离。",
-        "microsandbox": "microsandbox：每个会话一个 microVM，需要 KVM。",
+        "host": "无隔离边界：会话直接在机器上运行。适合需要完整主机访问权限的可信任务。",
+        "srt": "SRT：在 Linux 上使用 bubblewrap 进行进程隔离。适合可信的内部开发与自动化。",
+        "microsandbox": "microsandbox：每个会话一个 microVM，需要 KVM。适合通用任务与可信度较低的代码。",
         "docker": "Docker：容器隔离。"
       },
       "unavailable": "不可用",

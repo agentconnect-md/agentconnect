@@ -522,9 +522,9 @@ describe('one runtime tab per strategy a serving member offers', () => {
     const tabs = Array.from(control()!.querySelectorAll('button'))
     expect(tabs.map((tab) => tab.textContent)).toEqual(['Host', 'Sandbox', 'VM'])
     expect(tabs.map((tab) => tab.getAttribute('title'))).toEqual([
-      'No isolation boundary: sessions run directly on the machine.',
-      'SRT: process isolation with bubblewrap on Linux.',
-      'microsandbox: one microVM per session (requires KVM).'
+      'No isolation boundary: sessions run directly on the machine. For trusted tasks that need full host access.',
+      'SRT: process isolation with bubblewrap on Linux. For trusted internal development and automation.',
+      'microsandbox: one microVM per session (requires KVM). For general-purpose tasks and less-trusted code.'
     ])
     expect(control()!.querySelector('[aria-pressed="true"]')?.textContent).toBe('Host')
     expect(host.textContent).toContain('Only runtimes available on every serving member')
