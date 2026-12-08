@@ -119,6 +119,18 @@ function mergeResourceAudienceSql(table: (typeof RESOURCE_AUDIENCE_TABLES)[numbe
   `
 }
 
+/** The same replacement in session member lists, through the partial GIN index on non-empty lists. */
+function mergeSessionListsSql(from: string, to: string) {
+  return Prisma.sql`
+    UPDATE "session_meta"
+    SET "sharedWith" = (
+      SELECT COALESCE(array_agg(DISTINCT CASE WHEN shared.user_id = ${from} THEN ${to} ELSE shared.user_id END), ARRAY[]::TEXT[])
+      FROM unnest("sharedWith") AS shared(user_id)
+    ), "updatedAt" = CURRENT_TIMESTAMP
+    WHERE "sharedWith" <> '{}' AND "sharedWith" @> ARRAY[${from}]::text[]
+  `
+}
+
 /** Kind label (the API's vocabulary) → the visibility-carrier table. */
 const VISIBILITY_RESOURCE_KINDS = [
   ['agent', 'agent'],
@@ -343,6 +355,12 @@ async function removeMembershipTx(
   for (const table of RESOURCE_AUDIENCE_TABLES) {
     await tx.$executeRaw(removeMemberFromResourceAudiencesSql(table, orgId, userId, replacementUserId))
   }
+  // A session's owner always keeps it, so a departing member only leaves its list (session-visibility.md §3).
+  await tx.$executeRaw(Prisma.sql`
+    UPDATE "session_meta"
+    SET "sharedWith" = array_remove("sharedWith", ${userId}), "updatedAt" = CURRENT_TIMESTAMP
+    WHERE "orgId" = ${orgId} AND "sharedWith" <> '{}' AND "sharedWith" @> ARRAY[${userId}]::text[]
+  `)
   // A departing member's own desktops leave with them: revoke the Computers and their keys (computer-use.md §3.6).
   const computerAgents = await revokeOwnedComputersTx(tx, orgId, userId)
   const removedIntegrationIds = await deleteBoundBotsTx(tx, orgId, chat.botIds)
@@ -753,6 +771,7 @@ export class PgUserRepo implements UserRepo {
         for (const table of RESOURCE_AUDIENCE_TABLES) {
           await tx.$executeRaw(mergeResourceAudienceSql(table, holder.id, userId))
         }
+        await tx.$executeRaw(mergeSessionListsSql(holder.id, userId))
 
         await tx.user.delete({ where: { id: holder.id } }) // frees the unique email
         await tx.user.update({ where: { id: userId }, data: { email } })

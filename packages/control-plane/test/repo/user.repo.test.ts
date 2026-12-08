@@ -15,7 +15,7 @@ import { PgUserRepo } from '../../src/persistence/repositories/user.repo.js'
 import { PgOrgRepo } from '../../src/persistence/repositories/org.repo.js'
 import { isSyntheticEmail } from '../../src/persistence/ports.js'
 import { DEFAULT_ORG_ID, DEFAULT_OWNER_ID } from '../../prisma/seed.js'
-import { seedAgent, seedDaemon } from '../fixtures/seed.js'
+import { seedAgent, seedDaemon, seedSessionMeta } from '../fixtures/seed.js'
 
 const repo = () => new PgUserRepo(prisma)
 
@@ -457,6 +457,11 @@ describe('PgUserRepo.provisionOidcUser — signup creates no organization', () =
         ...authority
       }
     })
+    const sessionId = await seedSessionMeta(prisma, `s-merge-${randomUUID()}`, agentId, {
+      visibility: 'private',
+      ownerIdentity: `user:${DEFAULT_OWNER_ID}`,
+      sharedWith: [invited.userId, canonicalUserId]
+    })
 
     const upgraded = await repo().provisionOidcUser({ oidcSubject: subject, email, emailVerified: true })
     expect(upgraded.userId).toBe(canonicalUserId)
@@ -484,6 +489,10 @@ describe('PgUserRepo.provisionOidcUser — signup creates no organization', () =
         createdByUserId: DEFAULT_OWNER_ID
       })
     }
+    // A session list carries the merged id once.
+    expect((await prisma.sessionMeta.findUniqueOrThrow({ where: { id: sessionId } })).sharedWith).toEqual([
+      canonicalUserId
+    ])
   })
 
   it('IGNORES an unverified email everywhere: no claim, no storage, no upgrade', async () => {

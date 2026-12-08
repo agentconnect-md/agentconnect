@@ -186,9 +186,22 @@ enum VisibilitySource {
   keyset tuple exactly** (`lastActivityAt desc, startedAt, id` — whatever the
   current `agentId`-prefixed page indexes use) so the org-wide session list
   pages with the same cursor shape.
-- No `sharedWith String[]` on sessions in this iteration. Per-session
-  member-sharing can be added later with the same GIN pattern as agents;
-  share-by-link (§8) covers the near-term "share this session" ask.
+- `sharedWith String[] @default([])` holds the `app_user.id`s a direct
+  `private` session is shared with beside its owner. A listed member gets
+  exactly what `org` gives every member: view, and continue unless their role
+  is viewer. It is not a visibility of its own: the list takes effect only
+  while the row is `private` and has no `externalProvider`, and it stays stored
+  while the row is `org`, so going back to `private` restores it. A
+  provider-bound row never takes a list. Who may change it, how it travels down
+  a lineage and how the predicate reads it are §4.3, §4.5 and §5. The view
+  predicate tests the list on each candidate row, but removing a departing
+  member and merging an invited account search by member, so a partial GIN
+  index covers the non-empty lists (`WHERE "sharedWith" <> '{}'`, which keeps it
+  small and off the ingest path), and both statements search with
+  `"sharedWith" <> '{}' AND "sharedWith" @> ARRAY[:id]`. A member who leaves
+  the organization is removed from every list; the owner keeps the session
+  regardless. `private` stays excluded from shared
+  memory (§5.1) whatever the list holds.
 - `ExternalScope` stores only the stable provider resource identity and the
   credential locator needed to ask the provider. It never stores provider ACLs.
   Session reports retain a bot locator while that bot has credentials, is not
@@ -448,12 +461,21 @@ Notes:
 ### 4.3 Changing visibility after the fact
 
 `PUT /orgs/:orgId/sessions/:id/visibility` with body
-`{ visibility: 'private' | 'org' }`. Allowed ONLY for the session's recorded
-owner (identity match) — roles grant no re-classification rights in either
-direction, mirroring the view predicate: an org owner pulling someone's
+`{ visibility: 'private' | 'org', sharedWith?: string[] }`. `sharedWith` is
+intersected with the organization's current members and service accounts, as
+an Agent's sharing is, and drops the owner; omitted, the stored list stays. The
+write locks those memberships `FOR SHARE` and intersects again inside its
+transaction, before any session lock, so a member removed meanwhile is either
+pruned after the write or dropped from it. The
+response and the session detail return the list to anyone who can view the
+session. A list change moves no capture gate, so it bumps no `visibilityRev` and
+pushes nothing to the daemon (§5.1). Both changes are allowed ONLY for the
+session's recorded owner (identity match) — roles grant no re-classification
+rights in either direction, mirroring the view predicate: an org owner pulling someone's
 published session back to `private` would override the owner's own decision,
 so the org-owner arm was removed deliberately. A row with no recorded owner is
-re-classifiable by no one. For direct sessions this is the escape hatch for
+re-classifiable by no one, and every row this endpoint refuses below takes no
+list either. For direct sessions this is the escape hatch for
 both directions, such as publishing a useful DM transcript to the org or
 tightening an owned non-provider session.
 
@@ -537,6 +559,20 @@ state marker:
   other descendant, and any row another member owns, stays as classified;
   widening it remains a per-session §4.3 decision by its owner (a private child
   is invisible to everyone else, org owners included).
+
+- **The member list travels with the private audience.** Wherever a row takes
+  its parent's `private` audience — settlement, inheritance at ingest, the
+  convergence a private milestone runs, and a tightening cascade — it takes the
+  parent's `sharedWith` along with its `ownerIdentity`; a row that takes an
+  `org` audience takes an empty list, and a provider-bound row never takes one.
+  Tightening `org → private` therefore gives every descendant it rewrites the
+  root's list. Setting the list on a session that stays `private` reaches the
+  descendants that follow its audience with the reach of the convergence: every
+  descendant short of an `explicit` row and everything below it, so a row its
+  owner changed on its own, published or private, keeps its own decision. Its
+  owner setting a list on an `inherited` row marks it `explicit` for that
+  reason. Setting the list on an `org` session only stores
+  it. A list change rewrites rows without a `visibilityRev` bump (§4.3).
 
 `explicit` is therefore protected against **settlement** (the automatic
 reconciliation above) but not against a **tightening cascade** — the §3 enum
@@ -741,7 +777,7 @@ The authoritative predicate, mirroring `canView`:
 
 ```ts
 canViewSession(s, ctx, identitySet, externalAccess, { editableAgentIds, viewableCronIds }) =
-  // deliberately NO role-based governance exception — private is owner-only
+  // deliberately NO role-based governance exception — private is its owner's and its list's
   s.externalProvider != null
     ? s.visibility === 'private'
       ? identitySet.has(s.ownerIdentity)
@@ -750,8 +786,18 @@ canViewSession(s, ctx, identitySet, externalAccess, { editableAgentIds, viewable
       ? editableAgentIds.has(s.agentId) // canEdit(agent, ctx), read for this decision
       : s.visibility === 'schedule'
         ? ctx.role === 'owner' || (s.cronId != null && viewableCronIds.has(s.cronId)) // canView(cron, ctx), §4.6
-        : s.visibility === 'org' || (s.ownerIdentity != null && identitySet.has(s.ownerIdentity))
+        : s.visibility === 'org' ||
+          (s.ownerIdentity != null && identitySet.has(s.ownerIdentity)) ||
+          (s.visibility === 'private' && (s.sharedWith ?? []).includes(ctx.userId)) // §3; unread is empty
 ```
+
+`session.continue` follows the same audience: a listed member continues a
+direct `private` session as any member continues an `org` one, and the viewer
+role is refused either way. The list SQL tests the list inside the direct arm,
+row-locally (`externalProvider IS NULL AND visibility = 'private' AND :userId =
+ANY(sharedWith)`), never as a correlated subquery or an arm of its own, which is
+what keeps the predicate's cost fixed (`session-access-sql.ts`). Removing a
+member takes effect on the next read, because every read tests the row.
 
 `editableAgentIds` is resolved by the BFF access resolver on every call, outside
 its provider snapshot cache, from the Agents of the `editors` rows being judged:

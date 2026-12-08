@@ -163,6 +163,8 @@ export async function seedSessionMeta(
   opts: {
     visibility?: 'org' | 'private' | 'editors'
     ownerIdentity?: string
+    /** Members a private session is shared with beside its owner (session-visibility.md §3). */
+    sharedWith?: string[]
     daemonId?: string
     /** The shared-store set the rows went to (a pool-recorded session); absent ⇒ private store. */
     contentSetId?: string
@@ -196,6 +198,7 @@ export async function seedSessionMeta(
       ...(opts.startedAt ? { startedAt: opts.startedAt } : {}),
       ...(opts.visibility ? { visibility: opts.visibility } : {}),
       ...(opts.ownerIdentity ? { ownerIdentity: opts.ownerIdentity } : {}),
+      ...(opts.sharedWith ? { sharedWith: opts.sharedWith } : {}),
       ...(opts.thread ? { thread: opts.thread } : {}),
       ...(opts.tenantScope ? { tenantScope: opts.tenantScope } : {}),
       ...(opts.executorDaemonId ? { executorDaemonId: opts.executorDaemonId } : {}),

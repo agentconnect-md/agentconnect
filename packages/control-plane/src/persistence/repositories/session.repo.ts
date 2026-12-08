@@ -23,6 +23,7 @@ import {
   type SessionMeta
 } from '../../generated/prisma/client.js'
 import { withAmbientTx, type PrismaLike } from '../prisma.js'
+import { lockResourceWriteMemberships } from '../resource-membership-lock.js'
 import { lockSessionLineage } from '../session-lineage-lock.js'
 import { admitAtMilestone, countSessionStart, sessionAdmitted } from '../org-session-count.js'
 import type { SessionPolicyEnforcementOptions } from '../org-session-count.js'
@@ -75,6 +76,20 @@ import { UNREAD_ACTIVITY_SQL } from '../unread.js'
  *  never name a `webchat_conversation` row, so the fence path skips it. */
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
+/** The member list a row takes with its parent's audience: only a direct `private` parent's carries (§4.5). */
+function inheritedSharedWith(parent: {
+  visibility: string
+  externalProvider: string | null
+  sharedWith: readonly string[]
+}): string[] {
+  return parent.visibility === 'private' && parent.externalProvider === null ? [...parent.sharedWith] : []
+}
+
+/** A member list as stored: unique and sorted, so two lists compare equal in SQL by value. */
+function normalizeSharedWith(ids: readonly string[]): string[] {
+  return [...new Set(ids)].sort()
+}
+
 function toRecord(s: SessionMeta): SessionMetaRecord {
   return {
     id: SessionId(s.id),
@@ -113,6 +128,7 @@ function toRecord(s: SessionMeta): SessionMetaRecord {
     orgId: OrgId(s.orgId),
     visibility: s.visibility as SessionVisibility,
     ownerIdentity: s.ownerIdentity,
+    sharedWith: s.sharedWith,
     visibilitySource: s.visibilitySource as VisibilitySource,
     visibilityRev: s.visibilityRev,
     visibilityAckedRev: s.visibilityAckedRev,
@@ -490,6 +506,8 @@ type SessionAgentFacetDbRow = { agentId: string }
 type ResolvedSessionClassification = {
   visibility: SessionVisibility
   ownerIdentity: string | null
+  /** Taken with a parent's private audience; empty otherwise (§4.5). */
+  sharedWith: string[]
   source: VisibilitySource
   /** Internal, never a column: this row classified ITSELF while its parent was absent or still
    *  `inherited_pending`, so no parent state could be consumed under the lock. Such a row owes a
@@ -561,6 +579,7 @@ export class PgSessionRepo implements SessionRepo {
         : {
             ...classification,
             cronId: classification.visibility === 'schedule' ? (classification.cronId ?? null) : null,
+            sharedWith: [],
             externalProvider: null,
             externalScopeId: null,
             externalResolution: null,
@@ -578,6 +597,7 @@ export class PgSessionRepo implements SessionRepo {
           Array<{
             visibility: string
             ownerIdentity: string | null
+            sharedWith: string[]
             visibilitySource: string
             externalProvider: string | null
             externalScopeId: string | null
@@ -588,7 +608,7 @@ export class PgSessionRepo implements SessionRepo {
           }>
         >(
           Prisma.sql`
-            SELECT "visibility", "ownerIdentity", "visibilitySource",
+            SELECT "visibility", "ownerIdentity", "sharedWith", "visibilitySource",
                    "externalProvider", "externalScopeId", "externalResolution",
                    "legacyUnresolved", "classifiedPolicyRev", "cronId"::text AS "cronId"
             FROM "session_meta"
@@ -613,11 +633,19 @@ export class PgSessionRepo implements SessionRepo {
         : row.externalProvider !== null
           ? // The cascade quarantines a shared descendant instead of hiding it: the audience is
             // immutable, so its resolution is invalidated and it reads to nobody.
-            { ...row, visibility: 'external', ownerIdentity: null, externalResolution: 'invalid', source: 'inherited' }
+            {
+              ...row,
+              visibility: 'external',
+              ownerIdentity: null,
+              sharedWith: [],
+              externalResolution: 'invalid',
+              source: 'inherited'
+            }
           : {
               ...row,
               visibility: 'private',
               ownerIdentity: parent[0]!.ownerIdentity,
+              sharedWith: inheritedSharedWith(parent[0]!),
               source: 'inherited',
               cronId: null
             }
@@ -691,6 +719,8 @@ export class PgSessionRepo implements SessionRepo {
       return applyParentTightening({
         ...base,
         cronId: null,
+        // A provider-bound row never takes a member list.
+        sharedWith: [],
         ...(parentUnsettled ? { parentUnsettled } : {}),
         // A Feishu/Lark p2p conversation is both a private direct session and a
         // provider-bound candidate. Keep its owner-only baseline while sync is
@@ -709,6 +739,7 @@ export class PgSessionRepo implements SessionRepo {
       return {
         visibility: 'org',
         ownerIdentity: null,
+        sharedWith: [],
         source: 'default',
         externalProvider: null,
         externalScopeId: null,
@@ -731,6 +762,7 @@ export class PgSessionRepo implements SessionRepo {
       return {
         visibility: 'private',
         ownerIdentity: null,
+        sharedWith: [],
         source: 'inherited_pending',
         externalProvider: null,
         externalScopeId: null,
@@ -743,6 +775,7 @@ export class PgSessionRepo implements SessionRepo {
     return {
       visibility: parent[0]!.visibility as SessionVisibility,
       ownerIdentity: parent[0]!.ownerIdentity,
+      sharedWith: inheritedSharedWith(parent[0]!),
       source: 'inherited',
       // A delegation child of a schedule's run follows the same schedule (§4.6).
       cronId: parent[0]!.cronId,
@@ -776,6 +809,7 @@ export class PgSessionRepo implements SessionRepo {
         UPDATE "session_meta" SET
           "visibility" = ${parent.visibility}::"SessionVisibility",
           "ownerIdentity" = ${parent.ownerIdentity},
+          "sharedWith" = ${inheritedSharedWith(parent)}::text[],
           "externalProvider" = ${parent.externalProvider},
           "externalScopeId" = ${parent.externalScopeId}::uuid,
           "externalResolution" = ${parent.externalResolution}::"ExternalResolution",
@@ -825,6 +859,7 @@ export class PgSessionRepo implements SessionRepo {
       UPDATE "session_meta" s SET
         "visibility" = ${parent.visibility}::"SessionVisibility",
         "ownerIdentity" = NULL,
+        "sharedWith" = '{}',
         "externalScopeId" = ${parent.externalScopeId}::uuid,
         "externalResolution" = 'settled'::"ExternalResolution",
         "classifiedPolicyRev" = ${parent.classifiedPolicyRev},
@@ -857,7 +892,7 @@ export class PgSessionRepo implements SessionRepo {
       // case this settlement already handles by staying pending.
       const parent = await tx.$queryRaw<Array<ResolvedSessionClassification & { visibilitySource: string }>>(
         Prisma.sql`
-          SELECT "visibility", "ownerIdentity", "visibilitySource",
+          SELECT "visibility", "ownerIdentity", "sharedWith", "visibilitySource",
                  "externalProvider", "externalScopeId", "externalResolution",
                  "legacyUnresolved", "classifiedPolicyRev", "cronId"::text AS "cronId"
           FROM "session_meta"
@@ -871,6 +906,7 @@ export class PgSessionRepo implements SessionRepo {
         UPDATE "session_meta" SET
           "visibility" = ${parent[0]!.visibility}::"SessionVisibility",
           "ownerIdentity" = ${parent[0]!.ownerIdentity},
+          "sharedWith" = ${inheritedSharedWith(parent[0]!)}::text[],
           "externalProvider" = ${parent[0]!.externalProvider},
           "externalScopeId" = ${parent[0]!.externalScopeId}::uuid,
           "externalResolution" = ${parent[0]!.externalResolution}::"ExternalResolution",
@@ -943,10 +979,10 @@ export class PgSessionRepo implements SessionRepo {
       // The parent may still be committing; the fence makes this recheck observe it.
       await lockSessionLineage(tx, [parentSessionId])
       const parent = await tx.$queryRaw<
-        Array<{ visibility: string; ownerIdentity: string | null; visibilitySource: string }>
+        Array<{ visibility: string; ownerIdentity: string | null; sharedWith: string[]; visibilitySource: string }>
       >(
         Prisma.sql`
-          SELECT "visibility", "ownerIdentity", "visibilitySource"
+          SELECT "visibility", "ownerIdentity", "sharedWith", "visibilitySource"
           FROM "session_meta"
           WHERE "id" = ${parentSessionId} AND "orgId" = ${orgId}
           FOR SHARE
@@ -958,7 +994,7 @@ export class PgSessionRepo implements SessionRepo {
       if (parent[0]!.visibility !== 'private') return []
       return await this.tightenDescendants(
         tx,
-        { id: parentSessionId, orgId, ownerIdentity: parent[0]!.ownerIdentity },
+        { id: parentSessionId, orgId, ownerIdentity: parent[0]!.ownerIdentity, sharedWith: parent[0]!.sharedWith },
         { includeExplicit: false }
       )
     })
@@ -1016,6 +1052,7 @@ export class PgSessionRepo implements SessionRepo {
             UPDATE "session_meta" SET
               "visibility" = ${cls.visibility}::"SessionVisibility",
               "ownerIdentity" = NULL,
+              "sharedWith" = '{}',
               "externalProvider" = ${cls.externalProvider},
               "externalScopeId" = ${cls.externalScopeId}::uuid,
               "externalResolution" = ${cls.externalResolution}::"ExternalResolution",
@@ -1051,7 +1088,7 @@ export class PgSessionRepo implements SessionRepo {
         "threadUrl", "runtime", "model", "effort", "fastMode",
         "permissionMode", "outputMode", "daemonId", "contentSetId", "contentStoreId", "workspaceIsolation",
         "executorDaemonId", "stayedHomeReason", "orgId", "visibility",
-        "ownerIdentity", "visibilitySource", "externalProvider",
+        "ownerIdentity", "sharedWith", "visibilitySource", "externalProvider",
         "externalScopeId", "externalResolution", "legacyUnresolved",
         "classifiedPolicyRev", "cronId", "notesSource", "startedAt", "endedAt", "updatedAt"
       ) VALUES (
@@ -1086,7 +1123,7 @@ export class PgSessionRepo implements SessionRepo {
         ${ev.workspaceIsolation ?? null}::"WorkspaceIsolation",
         ${ev.executorDaemonId ?? null}::uuid, ${ev.stayedHomeReason ?? null},
         ${orgId},
-        ${cls.visibility}::"SessionVisibility", ${cls.ownerIdentity},
+        ${cls.visibility}::"SessionVisibility", ${cls.ownerIdentity}, ${cls.sharedWith}::text[],
         ${cls.source}::"VisibilitySource", ${cls.externalProvider},
         ${cls.externalScopeId}::uuid, ${cls.externalResolution}::"ExternalResolution",
         ${cls.legacyUnresolved}, ${cls.classifiedPolicyRev}, ${cls.cronId}::uuid,
@@ -2029,20 +2066,7 @@ export class PgSessionRepo implements SessionRepo {
     return rows.map(toRecord)
   }
 
-  /**
-   * §4.3 reclassification, with the §4.5 cascade semantics:
-   *
-   *  - **Widening** (`private → org`) cascades through a webchat coordinator's whole lineage of its
-   *    owner's rows, and otherwise only to the session's own background tasks (auto-session-mode.md §6.2).
-   *  - **Tightening** (`org → private`) cascades to every descendant, including
-   *    `explicit` ones: the child holds prompt text copied from the parent, so
-   *    leaving it org-visible would defeat the change. Privacy wins.
-   *
-   * The cascade is lock-then-scan to a fixpoint: each level is re-scanned only
-   * AFTER its parents are locked `FOR UPDATE`. A one-shot "scan everything, then
-   * update" is not sufficient — a grandchild insert holding `FOR SHARE` on its
-   * mid-level parent could commit a stale `org` snapshot after the scan passed.
-   */
+  /** §4.3 reclassification and member list with the §4.5 cascades, each scanned lock-then-scan to a fixpoint. */
   async setVisibility(
     orgId: OrgId,
     sessionId: SessionId,
@@ -2054,9 +2078,14 @@ export class PgSessionRepo implements SessionRepo {
       thread: string | null
       platform: string
       taskParentSessionId: string | null
-    }) => boolean
+    }) => boolean,
+    requested?: { sharedWith: readonly string[]; actorUserId: string }
   ): Promise<SessionVisibilityChange> {
     return withAmbientTx(this.db, async (tx) => {
+      // Membership before any session lock, as member removal takes them, so a departed id is dropped or pruned after.
+      const sharedWith = requested
+        ? (await lockResourceWriteMemberships(tx, { orgId, visibility: 'org', ...requested })).sharedWith
+        : undefined
       // Same fence as ingest, before this transaction's first row lock: the cascade below scans
       // for children, and a child whose row is still uncommitted is invisible to that scan.
       await lockSessionLineage(tx, [sessionId])
@@ -2069,9 +2098,11 @@ export class PgSessionRepo implements SessionRepo {
           platform: string
           agentId: string
           taskParentSessionId: string | null
+          sharedWith: string[]
         }>
       >(Prisma.sql`
-        SELECT "visibility", "ownerIdentity", "externalProvider", "thread", "platform", "agentId", "taskParentSessionId"
+        SELECT "visibility", "ownerIdentity", "externalProvider", "thread", "platform", "agentId", "taskParentSessionId",
+               "sharedWith"
         FROM "session_meta" WHERE "id" = ${sessionId} AND "orgId" = ${orgId} FOR UPDATE
       `)
       // The org fence rides the row-lock read, so a cross-org id takes the same
@@ -2103,11 +2134,41 @@ export class PgSessionRepo implements SessionRepo {
       ) {
         return { affected: [], forbidden: true }
       }
-      if (current.visibility === visibility) return { affected: [] } // no-op: no rev bump, no push
+      const storedList = normalizeSharedWith(locked[0]!.sharedWith)
+      const list = sharedWith === undefined ? storedList : normalizeSharedWith(sharedWith)
+      const listChanged = list.length !== storedList.length || list.some((userId, i) => userId !== storedList[i])
       const ownerIdentity = current.ownerIdentity
+      const wholeLineage = current.platform === 'webchat' && isCoordinatorCoordinate(current.thread)
+      if (current.visibility === visibility) {
+        if (!listChanged) return { affected: [] } // no-op: no rev bump, no push
+        // A list change leaves the capture gate as it was: no revision, no push (§5.1).
+        const root = await tx.$queryRaw<SessionMeta[]>(Prisma.sql`
+          UPDATE "session_meta" SET
+            "sharedWith" = ${list}::text[],
+            -- A row that took its parent's audience keeps its owner's own list from then on (§4.5).
+            "visibilitySource" = CASE
+              WHEN "visibility" = 'private'::"SessionVisibility" AND "visibilitySource" = 'inherited'::"VisibilitySource"
+                THEN 'explicit'::"VisibilitySource"
+              ELSE "visibilitySource"
+            END,
+            "updatedAt" = CURRENT_TIMESTAMP
+          WHERE "id" = ${sessionId} AND "orgId" = ${orgId}
+          RETURNING *
+        `)
+        const listed = root.map(toRecord)
+        // An `org` row keeps its list for a later tightening; only a private one's reaches its lineage.
+        if (visibility !== 'private') return { affected: [], listed }
+        const affected = await this.tightenDescendants(
+          tx,
+          { id: sessionId, orgId, ownerIdentity, sharedWith: list },
+          { includeExplicit: false, listed }
+        )
+        return { affected, listed }
+      }
       const target = await tx.$queryRaw<SessionMeta[]>(Prisma.sql`
         UPDATE "session_meta" SET
           "visibility" = ${visibility}::"SessionVisibility",
+          "sharedWith" = ${list}::text[],
           "visibilitySource" = 'explicit'::"VisibilitySource",
           "visibilityRev" = "visibilityRev" + 1,
           "updatedAt" = CURRENT_TIMESTAMP
@@ -2115,7 +2176,6 @@ export class PgSessionRepo implements SessionRepo {
         RETURNING *
       `)
       const affected = target.map(toRecord)
-      const wholeLineage = current.platform === 'webchat' && isCoordinatorCoordinate(current.thread)
       if (visibility === 'org') {
         affected.push(
           ...(await this.widenDescendants(tx, {
@@ -2130,14 +2190,15 @@ export class PgSessionRepo implements SessionRepo {
       }
       // A human tightening overrides a descendant's own re-classification — privacy wins — except a
       // webchat coordinator's: a row its owner changed is independent of it, with everything below.
+      const listed: SessionMetaRecord[] = []
       affected.push(
         ...(await this.tightenDescendants(
           tx,
-          { id: sessionId, orgId, ownerIdentity: current.ownerIdentity },
-          { includeExplicit: !wholeLineage }
+          { id: sessionId, orgId, ownerIdentity: current.ownerIdentity, sharedWith: list },
+          { includeExplicit: !wholeLineage, listed }
         ))
       )
-      return { affected }
+      return listed.length > 0 ? { affected, listed } : { affected }
     })
   }
 
@@ -2202,10 +2263,11 @@ export class PgSessionRepo implements SessionRepo {
    */
   private async tightenDescendants(
     tx: PrismaLike,
-    root: { id: string; orgId: string; ownerIdentity: string | null },
-    { includeExplicit }: { includeExplicit: boolean }
+    root: { id: string; orgId: string; ownerIdentity: string | null; sharedWith: readonly string[] },
+    { includeExplicit, listed }: { includeExplicit: boolean; listed?: SessionMetaRecord[] }
   ): Promise<SessionMetaRecord[]> {
     const { id, orgId, ownerIdentity } = root
+    const sharedWith = normalizeSharedWith(root.sharedWith)
     const keepExplicit = includeExplicit
       ? Prisma.empty
       : Prisma.sql`AND "visibilitySource" <> 'explicit'::"VisibilitySource"`
@@ -2233,6 +2295,10 @@ export class PgSessionRepo implements SessionRepo {
             WHEN "externalProvider" IS NULL THEN ${ownerIdentity}
             ELSE NULL
           END,
+          "sharedWith" = CASE
+            WHEN "externalProvider" IS NULL THEN ${sharedWith}::text[]
+            ELSE '{}'
+          END,
           "externalResolution" = CASE
             WHEN "externalProvider" IS NULL THEN "externalResolution"
             ELSE 'invalid'::"ExternalResolution"
@@ -2253,6 +2319,19 @@ export class PgSessionRepo implements SessionRepo {
         RETURNING *
       `)
       affected.push(...rows.map(toRecord))
+      // A row already holding the root's private audience takes its list too; the capture gate is unchanged, so no revision.
+      const relisted = await tx.$queryRaw<SessionMeta[]>(Prisma.sql`
+        UPDATE "session_meta" SET
+          "sharedWith" = ${sharedWith}::text[],
+          "updatedAt" = CURRENT_TIMESTAMP
+        WHERE "id" = ANY(${next}::text[])
+          AND "orgId" = ${orgId}
+          AND "externalProvider" IS NULL
+          AND "sharedWith" IS DISTINCT FROM ${sharedWith}::text[]
+          ${keepExplicit}
+        RETURNING *
+      `)
+      listed?.push(...relisted.map(toRecord))
       frontier = next
     }
     return affected

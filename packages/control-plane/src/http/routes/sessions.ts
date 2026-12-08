@@ -50,6 +50,7 @@ import type { ResolvableAgent } from '../../orchestrator/placementResolver.js'
 import { makeSessionAccessResolver } from '../session-access.js'
 import { makeSenderIdentityResolver, withSenderIdentity, type SenderIdentity } from '../sender-identity.js'
 import { maySendInSession } from '../session-send-access.js'
+import { resolveShareSet } from '../sharing.js'
 import { credentialKindOf } from '../plugins/auth.js'
 import {
   threadSummaryFor,
@@ -1425,6 +1426,7 @@ export function sessionRoutes(deps: HttpDeps) {
           externalProvider: s.externalProvider,
           externalResolution: s.externalResolution,
           feishuRegion: feishuRegionForSession(s, access.externalScopes),
+          sharedWith: s.sharedWith,
           // The §5.1 cutover state: CP read gates apply at commit, but the memory
           // boundary only takes effect once every affected daemon has acked.
           visibilityState: await visibilityStateOf(deps.visibilityPush, deps.repos, [s.id]),
@@ -1695,20 +1697,15 @@ export function sessionRoutes(deps: HttpDeps) {
       }
     )
 
-    // §4.3 direct-session reclassification — publish a useful DM transcript to
-    // the org, or pull an owned direct session private. Provider-bound shared
-    // sessions have an immutable audience and are rejected by the policy and
-    // repository guards. Tightening cascades to descendants and stops future
-    // memory capture once every affected daemon acks (§5.1); it does NOT scrub
-    // what the agent already distilled while the session was org-visible.
+    // §4.3 reclassification and member list of an owned direct session; provider-bound rows are refused, and only a tightening moves the capture gate (§5.1).
     r.put(
       '/sessions/:id/visibility',
       {
         schema: {
           tags: [Tag.Sessions],
-          summary: 'Set session visibility',
+          summary: 'Set session visibility and members',
           description:
-            "Reclassifies a session as private or org-visible. Allowed only for the session's recorded owner (identity match) — roles grant no re-classification rights. Tightening cascades to descendant sessions and stops future agent-memory capture once the owning daemons acknowledge; memory already distilled is not retracted.",
+            "Reclassifies a session as private or org-visible and sets the organization members it is shared with while private. Allowed only for the session's recorded owner (identity match) — roles grant no re-classification rights. `sharedWith` is intersected with current organization members and drops the owner; omitted, the stored list is kept. A listed member may read and continue the private session as any member may an org-visible one, and the list follows the session's private audience to its descendants. Tightening cascades to descendant sessions and stops future agent-memory capture once the owning daemons acknowledge; memory already distilled is not retracted.",
           operationId: 'setSessionVisibility',
           params: IdParam,
           body: SetSessionVisibilityBody,
@@ -1732,11 +1729,16 @@ export function sessionRoutes(deps: HttpDeps) {
         // transaction: an ancestor cascade committing in between can re-own this
         // session, and the former owner's parked request must not still apply —
         // ownership is judged against the LOCKED row.
-        const { affected, forbidden } = await deps.repos.session.setVisibility(
+        // The list holds current members only, never the owner, who already sees the session.
+        const sharedWith = req.body.sharedWith
+          ? (await resolveShareSet(deps.repos.user, orgOf(req), req.body.sharedWith)).filter((id) => id !== ctx.userId)
+          : undefined
+        const { affected, listed, forbidden } = await deps.repos.session.setVisibility(
           orgOf(req),
           SessionId(req.params.id),
           req.body.visibility,
-          (row) => canChangeSessionVisibility({ ...row, ...facts }, ctx, identitySet)
+          (row) => canChangeSessionVisibility({ ...row, ...facts }, ctx, identitySet),
+          sharedWith && { sharedWith, actorUserId: ctx.userId }
         )
         if (forbidden) {
           return reply
@@ -1745,12 +1747,14 @@ export function sessionRoutes(deps: HttpDeps) {
         }
         // Read gates apply at commit; the daemons learn asynchronously.
         if (affected.length > 0) void deps.visibilityPush?.notifySessions(affected)
-        const current = affected.find((s) => s.id === owned.session.id) ?? owned.session
+        const rewritten = [...affected, ...(listed ?? [])]
+        const current = rewritten.find((s) => s.id === owned.session.id) ?? owned.session
         return {
           id: current.id,
           visibility: current.visibility,
           visibilityRev: current.visibilityRev,
-          cascadedSessionIds: affected.filter((s) => s.id !== current.id).map((s) => s.id),
+          sharedWith: current.sharedWith,
+          cascadedSessionIds: [...new Set(rewritten.filter((s) => s.id !== current.id).map((s) => s.id))],
           state: await visibilityStateOf(
             deps.visibilityPush,
             deps.repos,

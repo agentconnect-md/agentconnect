@@ -24,6 +24,8 @@ export type AuthorizationAction = (typeof AuthorizationAction)[keyof typeof Auth
 export interface SessionViewable {
   visibility: SessionVisibility
   ownerIdentity: string | null
+  /** Members a direct `private` session is shared with beside its owner; unread means none (fail closed). */
+  sharedWith?: readonly string[]
   /** The owning agent; an `editors` session is visible to whoever can edit it now, and unread denies. */
   agentId?: string
   /** The schedule a `schedule` session is seen through; unread or null leaves it to organization owners (§4.6). */
@@ -125,6 +127,16 @@ function identityOwnsSession(resource: SessionViewable, identitySet: ReadonlySet
   return resource.ownerIdentity !== null && identitySet.has(resource.ownerIdentity)
 }
 
+/** The principal is on a direct `private` session's list; a provider-bound row never takes one. */
+function sharedWithPrincipal(resource: SessionViewable, principal: ViewCtx): boolean {
+  return (
+    !resource.externalProvider &&
+    resource.visibility === 'private' &&
+    resource.sharedWith !== undefined &&
+    resource.sharedWith.includes(principal.userId)
+  )
+}
+
 function editorsSessionIsVisible(
   resource: SessionViewable,
   editableAgentIds: ReadonlySet<string> | undefined
@@ -155,7 +167,11 @@ function directSessionIsVisible(
     case 'schedule':
       return scheduleSessionIsVisible(resource, principal, grants?.viewableCronIds)
     default:
-      return resource.visibility === 'org' || identityOwnsSession(resource, identitySet)
+      return (
+        resource.visibility === 'org' ||
+        identityOwnsSession(resource, identitySet) ||
+        sharedWithPrincipal(resource, principal)
+      )
   }
 }
 
@@ -244,16 +260,13 @@ export function can(principal: ViewCtx, request: AuthorizationRequest): boolean 
           (!isOwnSubsession(request.resource) && !request.resource.taskParentSessionId)) &&
         identityOwnsSession(request.resource, request.identitySet)
       )
-    // Continuation is an organization WRITE riding on view (webchat-cross-
-    // integration-continuation.md §5.1): viewing a transcript is not authority
-    // to make the bot speak in an external system, so the viewer role is
-    // refused UNIFORMLY — even for a private session the viewer owns (unlike
-    // `session.visibility.change`, this posts through the org's bot). Private
-    // sessions additionally stay owner-only; role never widens that audience.
+    // Continuing is a write riding on view, so a viewer is refused even their own; a private session stays its owner's and listed members'.
     case AuthorizationAction.SessionContinue:
       if (principal.role === 'viewer') return false
       if (request.resource.visibility === 'private') {
-        return identityOwnsSession(request.resource, request.identitySet)
+        return (
+          identityOwnsSession(request.resource, request.identitySet) || sharedWithPrincipal(request.resource, principal)
+        )
       }
       return can(principal, {
         action: AuthorizationAction.SessionView,

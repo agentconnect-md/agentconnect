@@ -62,6 +62,7 @@ function slackDmSession() {
     orgId: ORG_ID,
     visibility: 'private',
     ownerIdentity: SLACK_OWNER,
+    sharedWith: [],
     visibilitySource: 'default',
     visibilityRev: 0,
     visibilityAckedRev: 0,
