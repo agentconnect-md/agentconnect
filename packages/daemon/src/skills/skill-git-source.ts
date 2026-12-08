@@ -1263,7 +1263,8 @@ async function acquireGitlabSkillSource(
         method: 'GET',
         signal: controller.signal,
         headers: {
-          accept: 'application/x-gzip',
+          // GitLab serves archives as application/octet-stream; an Accept without it can be refused with 406.
+          accept: 'application/gzip, application/x-gzip, application/octet-stream',
           'accept-encoding': 'identity',
           'user-agent': 'agentconnect-daemon',
           'private-token': token

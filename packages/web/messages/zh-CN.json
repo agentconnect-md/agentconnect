@@ -3828,7 +3828,7 @@
           "ref_moved": "安装期间 ref 发生了变化，下次同步时会重试。",
           "commit_unavailable": "主机上没有该提交或子目录。",
           "sha_fetch_refused": "主机拒绝拉取固定的提交。",
-          "fetch_failed": "拉取仓库失败：主机可能无法访问，或发生了重定向。",
+          "fetch_failed": "拉取仓库失败：主机无法访问、发生了重定向，或拒绝了下载。",
           "limits_exceeded": "该来源超出安装限制，或没有 SKILL.md。",
           "cli_failed": "skills 安装程序失败，或工作区中已有同名的技能目录。"
         }
