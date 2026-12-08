@@ -1707,7 +1707,7 @@ export function sessionRoutes(deps: HttpDeps) {
           tags: [Tag.Sessions],
           summary: 'Set session visibility and members',
           description:
-            "Reclassifies a session as private or org-visible and sets the organization members it is shared with while private. Allowed only for the session's recorded owner (identity match) — roles grant no re-classification rights. `sharedWith` is intersected with current organization members and drops the owner; omitted, the stored list is kept. A listed member may read and continue the private session as any member may an org-visible one, and the list follows the session's private audience to its descendants. Tightening cascades to descendant sessions and stops future agent-memory capture once the owning daemons acknowledge; memory already distilled is not retracted.",
+            "Reclassifies a session as private or org-visible and sets the organization members it is shared with while private. Allowed only for the session's recorded owner (identity match) — roles grant no reclassification rights. `sharedWith` is intersected with current organization members and drops the owner; if omitted, the stored list is kept. A listed member may read and continue the private session as any member may an org-visible one, and the list follows the session's private audience to its descendants. Tightening cascades to descendant sessions and stops future agent-memory capture once the owning daemons acknowledge; memory already distilled is not retracted.",
           operationId: 'setSessionVisibility',
           params: IdParam,
           body: SetSessionVisibilityBody,
