@@ -143,6 +143,19 @@ export interface VirtualConnectionWorldPort {
   threadHistory?(channel: string, thread: string): readonly VirtualThreadMessage[]
 }
 
+/** A room this integration's bot can see, else the platform's `channel_not_found`; another platform's room is never described. */
+function visibleChannelInfo(
+  world: VirtualConnectionWorldPort,
+  integrationId: string,
+  channel: string
+): VirtualChannelInfo {
+  const info = world.channels(integrationId).some((visible) => visible.id === channel)
+    ? world.channelInfo(channel)
+    : undefined
+  if (!info) throw new Error('channel_not_found')
+  return info
+}
+
 /** Surfaced to the agent when the world refuses an effect — the same shaped
  *  reply/tool error a real platform would return (§7.2). */
 export class VirtualDeliveryRejected extends Error {
@@ -474,9 +487,7 @@ export class VirtualSlackConnection implements PlatformConnection {
   }
 
   async getChannelInfo(channel: string): Promise<{ id: string; name?: string; isIm?: boolean; isPrivate?: boolean }> {
-    const info = this.world.channelInfo(channel)
-    if (!info) throw new Error('channel_not_found')
-    return info
+    return visibleChannelInfo(this.world, this.integrationId, channel)
   }
 
   async listMembers(channel: string): Promise<{ id: string; name?: string; isBot?: boolean }[]> {
@@ -744,9 +755,7 @@ export class VirtualDiscordConnection implements PlatformConnection {
   }
 
   async getChannelInfo(channel: string): Promise<{ id: string; name?: string; isIm?: boolean; isPrivate?: boolean }> {
-    const info = this.world.channelInfo(channel)
-    if (!info) throw new Error('channel_not_found')
-    return info
+    return visibleChannelInfo(this.world, this.integrationId, channel)
   }
 
   async listMembers(channel: string): Promise<{ id: string; name?: string; isBot?: boolean }[]> {
@@ -814,9 +823,7 @@ export class VirtualTelegramConnection implements PlatformConnection {
   }
 
   async getChannelInfo(channel: string): Promise<{ id: string; name?: string; isIm?: boolean; isPrivate?: boolean }> {
-    const info = this.world.channelInfo(channel)
-    if (!info) throw new Error('channel_not_found')
-    return info
+    return visibleChannelInfo(this.world, this.integrationId, channel)
   }
 
   async listMembers(channel: string): Promise<{ id: string; name?: string; isBot?: boolean }[]> {

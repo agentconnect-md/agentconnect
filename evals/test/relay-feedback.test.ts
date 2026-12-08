@@ -311,3 +311,42 @@ describe('relay requester authorization through production place policy', () => 
     }
   )
 })
+
+describe('relay report sent without its returnTarget platform', () => {
+  it("refuses another platform's room on the session's own bot before any effect, as a real platform would", async () => {
+    const topology = compileTopology(relayManifest(101))
+    const world = new ArenaWorld(topology, relayPeople(topology))
+    const env = world.buildEnvironment()
+    const gatewayFor = (id: string) =>
+      env.integrations.find((i) => i.integrationId === id)?.connection as unknown as MessageGateway | undefined
+    const members = new PlaceMembers({ now: () => 0, gatewayFor, linkedMember: env.linkedMember })
+    const slack = topology.integrations.find((i) => i.alias === 'bridge/slack')!
+    const review = topology.rooms.find((r) => r.alias === 'slack-review')!
+    const origin = topology.rooms.find((r) => r.alias === 'discord-origin')!
+    const ctx = {
+      agentId: slack.agentId,
+      platform: 'slack',
+      channel: review.channel,
+      integrationId: slack.integrationId,
+      integrations: topology.integrations
+        .filter((i) => i.agentId === slack.agentId)
+        .map((i) => ({ id: i.integrationId, platform: i.platform }))
+    } as SessionContext
+    const result = judgePlaceWrite(
+      ctx,
+      'sendMessage',
+      { kind: 'conversation', platform: 'slack', integrationId: slack.integrationId, channel: origin.channel },
+      {
+        gatewayFor,
+        readAskers: async () => ({
+          nobody: false,
+          people: [{ kind: 'member', platform: 'slack', integrationId: slack.integrationId, userId: RELAY_REFEREE }]
+        }),
+        readLookups: (agentId) => members.lookupsFor(agentId)
+      },
+      true
+    )
+    await expect(result).rejects.toThrow('Nothing was sent or changed')
+    expect(world.allEffects()).toHaveLength(0)
+  })
+})
