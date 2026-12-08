@@ -226,14 +226,14 @@ export function withEntry(entries: readonly ArtifactAccessEntry[], entry: Artifa
   )
 }
 
-/** The group the current tier names, as an entry, so leaving the tier for a wider one keeps an editor's role (§16.1's merge). */
+/** The group the current tier names, as an entry with its role, so leaving the tier for the link keeps what they had (§16.1's merge). */
 function tierAsEntry(state: SharingState): ArtifactAccessEntry | null {
-  if (state.generalAccessRole !== 'editor') return null
-  if (state.generalAccess === 'organization') return { principal: { kind: 'organization' }, role: 'editor' }
+  const role = state.generalAccessRole
+  if (state.generalAccess === 'organization') return { principal: { kind: 'organization' }, role }
   if (state.generalAccess === 'conversation' && state.externalProvider !== null && state.externalScopeId !== null) {
     return {
       principal: { kind: 'conversation', provider: state.externalProvider, scopeId: state.externalScopeId },
-      role: 'editor'
+      role
     }
   }
   return null

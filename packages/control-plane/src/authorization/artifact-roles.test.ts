@@ -351,6 +351,10 @@ describe('older clients’ writes (artifacts.md §4.1 Compatibility)', () => {
       { principal: { kind: 'conversation', provider: 'slack', scopeId: S1 }, role: 'editor' }
     ])
     expect(sharingAfterLatestLink(state(), 'public')).toMatchObject({ generalAccess: 'link', entries: [] })
+    // A viewer tier is kept too: the link gives a member nothing by the artifact's id (artifactRoleOf).
+    expect(sharingAfterLatestLink(state({ generalAccess: 'organization' }), 'public').entries).toEqual([
+      { principal: { kind: 'organization' }, role: 'viewer' }
+    ])
   })
 
   it('makes an org latest link the unlisted organization tier, and turning a link off narrows only what it gave', () => {
