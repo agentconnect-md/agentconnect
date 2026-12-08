@@ -259,7 +259,7 @@ The provider `url` is arbitrary editor-supplied input that the relay calls—**a
 - **Do not follow cross-host redirects**, or apply the same validation to every redirect target.
 - Support an **optional egress allowlist** (`RELAY_MCP_ALLOWED_UPSTREAMS`): when configured, allow only listed hosts.
 - **Private-upstream support must be an explicit decision**: v1 does **not** support it. A genuine private MCP requirement must be enabled through a per-relay/deployment allowlist, not self-served by a provider editor.
-- The CP performs the same static validation when creating or updating a provider to reject obviously invalid URLs early, but **relay egress-time validation is authoritative** because DNS can change.
+- The CP performs the same static validation when creating or updating a provider to reject obviously invalid URLs early, but **relay egress-time validation is authoritative** because DNS can change. A host the CP's own outbound allowlist names (`CP_ALLOWED_OUTBOUND_HOSTS` or `AGENTCONNECT_INTERNAL_ALLOWED_HOSTS`) passes that static check even when it is a private literal, never a link-local or metadata one; calls to it still need the relay's `RELAY_MCP_ALLOWED_UPSTREAMS`. The two permissions stay separate.
 
 ## 6. CP Control Plane
 
