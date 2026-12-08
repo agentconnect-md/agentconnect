@@ -19,6 +19,16 @@ import { useIsMobile } from '@/lib/use-is-mobile'
 // The session detail page's header chip and bar.
 const HEADER_CHIP =
   'inline-flex h-6 min-w-0 flex-[0_1_auto] items-center gap-1 rounded-[6px] px-[7px] font-sans text-[12px] font-medium leading-normal text-(--text-secondary)'
+// On desktop the header's divider runs from the nav's edge, continuing the nav's own line at 52px, as a session page's does.
+const HEADER_RULE =
+  'desktop:before:pointer-events-none desktop:before:absolute desktop:before:top-[17px] desktop:before:-left-[30px] desktop:before:h-px desktop:before:bg-(--border-subtle)'
+// It stops at the dock's column, and reaches the page's edge where the dock is a drawer or is not drawn.
+const RULE_TO_DOCK = 'desktop:before:right-0 desktop:max-wide:before:-right-[30px]'
+const RULE_TO_PAGE = 'desktop:before:-right-[30px]'
+const HEADER_BAR =
+  'relative flex min-w-0 flex-none items-center gap-2 px-4 max-desktop:border-b max-desktop:border-(--border-subtle) max-desktop:bg-(--surface-card) max-desktop:py-[9px] desktop:h-[52px] desktop:-mt-[34px] desktop:pl-0'
+// Where the dock is a drawer, its fixed Panels toggle sits over the bar's right end, so the bar leaves it room.
+const HEADER_BAR_DOCKED = `${HEADER_BAR} desktop:max-wide:pr-11`
 
 export default function NoteView() {
   const { id } = useParams<{ id: string }>()
@@ -43,8 +53,11 @@ function NotePage({
   const tabs: DockTab[] = [{ key: 'conversation', label: t('page.view.conversation'), icon: 'messages-square' }]
 
   const notes = (
-    <div className="relative flex h-full min-h-0 min-w-0 flex-1 flex-col">
-      <NoteHeader artifact={artifact} actions={parts.actions} />
+    <div
+      data-notes-column=""
+      className={`relative flex h-full min-h-0 min-w-0 flex-1 flex-col ${HEADER_RULE} ${pane ? RULE_TO_DOCK : RULE_TO_PAGE}`}
+    >
+      <NoteHeader artifact={artifact} actions={parts.actions} docked={pane} />
       {parts.notices}
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-(--surface-card)">{parts.body}</div>
       {parts.dialog}
@@ -87,7 +100,16 @@ function NotePage({
   )
 }
 
-function NoteHeader({ artifact, actions }: { artifact: ArtifactDto; actions: ArtifactViewerParts['actions'] }) {
+function NoteHeader({
+  artifact,
+  actions,
+  docked
+}: {
+  artifact: ArtifactDto
+  actions: ArtifactViewerParts['actions']
+  /** Whether the page draws the dock beside the notes. */
+  docked: boolean
+}) {
   const t = useTranslations('Notes')
   const { integrations, agents } = useConsoleData()
   const { orgPath } = useOrgs()
@@ -96,10 +118,7 @@ function NoteHeader({ artifact, actions }: { artifact: ArtifactDto; actions: Art
   const agent = source ? agents.find((a) => a.id === source.agentId) : undefined
   const agentName = agent ? agentLabel(agent) : artifact.revisions[0]?.producedBy.name
   return (
-    <div
-      data-notes-header=""
-      className="relative flex min-w-0 flex-none items-center gap-2 border-b border-(--border-subtle) px-4 max-desktop:bg-(--surface-card) max-desktop:py-[9px] desktop:h-[52px] desktop:-mt-[34px] desktop:pl-0"
-    >
+    <div data-notes-header="" className={docked ? HEADER_BAR_DOCKED : HEADER_BAR}>
       {/* The mobile app bar carries the title, as on a session page. */}
       <div className="hidden min-w-0 items-center gap-2 desktop:flex">
         <h1
