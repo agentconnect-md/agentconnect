@@ -33,7 +33,7 @@ export const SLACK_BOT_SCOPES = [
   'reactions:write',
   'assistant:write',
   'users:read',
-  // `lookupUserByEmail` and the email on a profile read; nothing else uses it.
+  // `lookupUserByEmail` alone; no read hands a person's email to the agent.
   'users:read.email',
   'canvases:read',
   'canvases:write',
