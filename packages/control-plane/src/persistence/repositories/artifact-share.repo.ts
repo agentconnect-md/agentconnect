@@ -13,7 +13,7 @@ import type {
   ArtifactShareTurnOn,
   ArtifactShareTurnOnResult
 } from '../ports.js'
-import { toArtifact } from './artifact.repo.js'
+import { WITH_ACCESS, toArtifact } from './artifact.repo.js'
 
 function toShare(row: ArtifactShare): ArtifactShareRecord {
   return {
@@ -204,7 +204,7 @@ export class PgArtifactShareRepo implements ArtifactShareRepo {
           ? { OR: [{ createdAt: { lt: cursor.createdAt } }, { createdAt: cursor.createdAt, id: { lt: cursor.id } }] }
           : {})
       },
-      include: { artifact: true },
+      include: { artifact: { include: WITH_ACCESS } },
       orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
       take: page.limit
     })
@@ -212,7 +212,10 @@ export class PgArtifactShareRepo implements ArtifactShareRepo {
   }
 
   async findByTokenHash(tokenHash: string): Promise<{ share: ArtifactShareRecord; artifact: ArtifactRecord } | null> {
-    const row = await this.db.artifactShare.findUnique({ where: { tokenHash }, include: { artifact: true } })
+    const row = await this.db.artifactShare.findUnique({
+      where: { tokenHash },
+      include: { artifact: { include: WITH_ACCESS } }
+    })
     if (!row) return null
     const { artifact, ...share } = row
     return { share: toShare(share), artifact: toArtifact(artifact) }

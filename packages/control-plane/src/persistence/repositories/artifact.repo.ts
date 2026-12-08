@@ -10,7 +10,15 @@ import type {
   ArtifactViewer,
   ArtifactVisibility
 } from '../../authorization/artifact-policy.js'
-import type { ArtifactPrincipal, ArtifactSharing } from '../../authorization/artifact-roles.js'
+import {
+  migratedSharing,
+  principalKey,
+  sharingAfterAudienceWrite,
+  type ArtifactAccessEntry,
+  type ArtifactPrincipal,
+  type ArtifactSharing,
+  type SharingState
+} from '../../authorization/artifact-roles.js'
 import { withAmbientTx, type PrismaLike } from '../prisma.js'
 import type {
   ArtifactAudienceKeys,
@@ -75,11 +83,22 @@ async function holdOrgTotal(tx: PrismaLike, orgId: string, bytes: number, limits
 
 const manifestBytes = (manifest: ArtifactManifest): number => manifest.files.reduce((sum, file) => sum + file.bytes, 0)
 
-export function toArtifact(row: Artifact): ArtifactRecord {
+/** An artifact row with its People-with-access entries, as every artifact read loads it. */
+export type ArtifactRow = Artifact & { access: ArtifactAccess[] }
+
+/** The relation every artifact read includes, so decisions always see the list (artifacts.md §4.1). */
+export const WITH_ACCESS = { access: { orderBy: { createdAt: 'asc' } } } as const satisfies Prisma.ArtifactInclude
+
+export function toArtifact(row: ArtifactRow): ArtifactRecord {
   return {
     id: row.id,
     orgId: row.orgId,
     title: row.title,
+    generalAccess: row.generalAccess,
+    generalAccessRole: row.generalAccessRole,
+    listed: row.listed,
+    editorsCanShare: row.editorsCanShare,
+    accessEntries: entriesOf(row.access),
     ownerIdentity: row.ownerIdentity,
     // The column shares the session tier enum, but creation never stores `schedule` (artifactAudienceFromSession).
     visibility: row.visibility as ArtifactVisibility,
@@ -306,11 +325,37 @@ export function toArtifactSharing(
     editorsCanShare: row.editorsCanShare,
     externalProvider: row.externalProvider,
     externalScopeId: row.externalScopeId,
-    entries: row.access.flatMap((entry) => {
-      const principal = toPrincipal(entry)
-      return principal ? [{ principal, role: entry.role }] : []
-    })
+    entries: entriesOf(row.access)
   }
+}
+
+/** An entry as `artifact_access` columns, for a nested create under its artifact. */
+export function accessRowOf(orgId: string, entry: ArtifactAccessEntry, createdByIdentity: string | null = null) {
+  const { principal, role } = entry
+  const base = { id: randomUUID(), orgId, principalKey: principalKey(principal), role, createdByIdentity }
+  switch (principal.kind) {
+    case 'identity':
+      return { ...base, principal: 'identity' as const, identity: principal.identity }
+    case 'organization':
+      return { ...base, principal: 'organization' as const }
+    case 'conversation':
+      return {
+        ...base,
+        principal: 'conversation' as const,
+        externalProvider: principal.provider,
+        externalScopeId: principal.scopeId
+      }
+    case 'agentEditors':
+      return { ...base, principal: 'agent_editors' as const, agentId: principal.agentId }
+  }
+}
+
+/** `artifact_access` rows as the role function's entries. */
+function entriesOf(rows: readonly ArtifactAccess[]): ArtifactAccessEntry[] {
+  return rows.flatMap((entry) => {
+    const principal = toPrincipal(entry)
+    return principal ? [{ principal, role: entry.role }] : []
+  })
 }
 
 /** One `artifact_access` row's principal; null only for a row the CHECK would have refused. */
@@ -413,7 +458,7 @@ export class PgArtifactRepo implements ArtifactRepo {
   async recorded(producedByAgentId: string, idempotencyKey: string): Promise<ArtifactPublishResult | null> {
     const row = await this.db.artifactRevision.findUnique({
       where: { producedByAgentId_idempotencyKey: { producedByAgentId, idempotencyKey } },
-      include: { artifact: true }
+      include: { artifact: { include: WITH_ACCESS } }
     })
     if (!row) return null
     const { artifact, ...rest } = row
@@ -474,7 +519,7 @@ export class PgArtifactRepo implements ArtifactRepo {
           producedInSessionId: null,
           artifact: { orgId: artifact.orgId }
         },
-        include: { artifact: true }
+        include: { artifact: { include: WITH_ACCESS } }
       })
       if (!row) return null
       const { artifact: found, ...rest } = row
@@ -507,8 +552,15 @@ export class PgArtifactRepo implements ArtifactRepo {
   ): Promise<ArtifactPublishResult> {
     const id = randomUUID()
     await holdOrgTotal(tx, artifact.orgId, manifestBytes(revision.manifest), limits)
+    const sharing = artifact.sharing ?? migratedSharing(artifact, null)
     const created = await tx.artifact.create({
+      include: WITH_ACCESS,
       data: {
+        generalAccess: sharing.generalAccess,
+        generalAccessRole: sharing.generalAccessRole,
+        listed: sharing.listed,
+        editorsCanShare: sharing.editorsCanShare,
+        access: { create: sharing.entries.map((entry) => accessRowOf(artifact.orgId, entry)) },
         id,
         orgId: artifact.orgId,
         title: artifact.title,
@@ -563,7 +615,7 @@ export class PgArtifactRepo implements ArtifactRepo {
         const appended = await tx.artifactRevision.create({
           data: revisionData(revision, artifactId, allocated[0]!.number, retention)
         })
-        const current = await tx.artifact.findUniqueOrThrow({ where: { id: artifactId } })
+        const current = await tx.artifact.findUniqueOrThrow({ where: { id: artifactId }, include: WITH_ACCESS })
         return { artifact: toArtifact(current), revision: toRevision(appended), replayed: false }
       })
     } catch (err) {
@@ -630,12 +682,12 @@ export class PgArtifactRepo implements ArtifactRepo {
         state = 'closed'
       }
     }
-    const row = await tx.artifact.findUniqueOrThrow({ where: { id: artifactId } })
+    const row = await tx.artifact.findUniqueOrThrow({ where: { id: artifactId }, include: WITH_ACCESS })
     return { artifact: toArtifact(row), state }
   }
 
   async get(orgId: string, id: string): Promise<ArtifactRecord | null> {
-    const row = await this.db.artifact.findFirst({ where: { id, orgId } })
+    const row = await this.db.artifact.findFirst({ where: { id, orgId }, include: WITH_ACCESS })
     return row ? toArtifact(row) : null
   }
 
@@ -657,7 +709,8 @@ export class PgArtifactRepo implements ArtifactRepo {
   }
 
   async setVisibility(orgId: string, id: string, visibility: 'private' | 'org'): Promise<ArtifactRecord | null> {
-    return this.updateWhere({ id, orgId, visibility: { in: ['private', 'org'] } }, { visibility })
+    const moved = await this.updateWhere({ id, orgId, visibility: { in: ['private', 'org'] } }, { visibility })
+    return moved && this.changeSharing(orgId, id, (state) => sharingAfterAudienceWrite(state, visibility))
   }
 
   async update(
@@ -846,25 +899,34 @@ export class PgArtifactRepo implements ArtifactRepo {
     page: ArtifactPageQuery,
     filter: ArtifactListFilter = {}
   ): Promise<ArtifactRecord[]> {
-    return this.page({ AND: [artifactViewWhere(viewer), ...artifactFilterWhere(filter)] }, page)
+    return this.page({ AND: [artifactRoleViewWhere(viewer), ...artifactFilterWhere(filter)] }, page)
   }
 
   async audienceKeys(orgId: string): Promise<ArtifactAudienceKeys> {
-    const [external, editors] = await Promise.all([
+    // The scopes and agents general access and the lists name, so a list read in SQL has every provider answer it needs.
+    const [conversations, scopeEntries, agentEntries] = await Promise.all([
       this.db.artifact.findMany({
-        where: { orgId, visibility: 'external', externalScopeId: { not: null } },
+        where: { orgId, generalAccess: 'conversation', externalScopeId: { not: null } },
         select: { externalScopeId: true },
         distinct: ['externalScopeId']
       }),
-      this.db.artifact.findMany({
-        where: { orgId, visibility: 'editors', editorsAgentId: { not: null } },
-        select: { editorsAgentId: true },
-        distinct: ['editorsAgentId']
+      this.db.artifactAccess.findMany({
+        where: { orgId, principal: 'conversation', externalScopeId: { not: null } },
+        select: { externalScopeId: true },
+        distinct: ['externalScopeId']
+      }),
+      this.db.artifactAccess.findMany({
+        where: { orgId, principal: 'agent_editors', agentId: { not: null } },
+        select: { agentId: true },
+        distinct: ['agentId']
       })
     ])
+    const scopes = [...conversations, ...scopeEntries].flatMap((row) =>
+      row.externalScopeId ? [row.externalScopeId] : []
+    )
     return {
-      externalScopeIds: external.flatMap((row) => (row.externalScopeId ? [row.externalScopeId] : [])),
-      editorsAgentIds: editors.flatMap((row) => (row.editorsAgentId ? [row.editorsAgentId] : []))
+      externalScopeIds: [...new Set(scopes)],
+      editorsAgentIds: agentEntries.flatMap((row) => (row.agentId ? [row.agentId] : []))
     }
   }
 
@@ -891,8 +953,53 @@ export class PgArtifactRepo implements ArtifactRepo {
     return where ? this.page(where, page) : []
   }
 
+  async changeSharing(
+    orgId: string,
+    id: string,
+    change: (state: SharingState) => SharingState
+  ): Promise<ArtifactRecord | null> {
+    return withAmbientTx(this.db, async (tx) => {
+      const locked = await tx.$queryRaw<Array<{ id: string }>>`
+        SELECT "id" FROM "artifact" WHERE "id" = ${id}::uuid AND "orgId" = ${orgId} FOR UPDATE`
+      if (locked.length === 0) return null
+      const row = await tx.artifact.findUniqueOrThrow({ where: { id }, include: WITH_ACCESS })
+      const current = toArtifact(row)
+      const next = change({
+        generalAccess: current.generalAccess,
+        generalAccessRole: current.generalAccessRole,
+        listed: current.listed,
+        editorsCanShare: current.editorsCanShare,
+        entries: current.accessEntries,
+        externalProvider: current.externalProvider,
+        externalScopeId: current.externalScopeId
+      })
+      const nextKeys = new Map(next.entries.map((entry) => [principalKey(entry.principal), entry]))
+      const stale = row.access.filter((entry) => !nextKeys.has(entry.principalKey)).map((entry) => entry.id)
+      if (stale.length > 0) await tx.artifactAccess.deleteMany({ where: { id: { in: stale } } })
+      for (const [key, entry] of nextKeys) {
+        const existing = row.access.find((found) => found.principalKey === key)
+        if (!existing) await tx.artifactAccess.create({ data: { artifactId: id, ...accessRowOf(orgId, entry) } })
+        else if (existing.role !== entry.role) {
+          await tx.artifactAccess.update({ where: { id: existing.id }, data: { role: entry.role } })
+        }
+      }
+      const updated = await tx.artifact.update({
+        where: { id },
+        include: WITH_ACCESS,
+        data: {
+          generalAccess: next.generalAccess,
+          generalAccessRole: next.generalAccessRole,
+          listed: next.listed,
+          editorsCanShare: next.editorsCanShare,
+          updatedAt: new Date()
+        }
+      })
+      return toArtifact(updated)
+    })
+  }
+
   async findNotes(orgId: string, source: ArtifactNotesSource): Promise<ArtifactRecord | null> {
-    const row = await this.db.artifact.findFirst({ where: { orgId, ...notesWhere(source) } })
+    const row = await this.db.artifact.findFirst({ where: { orgId, ...notesWhere(source) }, include: WITH_ACCESS })
     return row ? toArtifact(row) : null
   }
 
@@ -905,7 +1012,9 @@ export class PgArtifactRepo implements ArtifactRepo {
     data: Prisma.ArtifactUpdateManyMutationInput
   ): Promise<ArtifactRecord | null> {
     const updated = await this.db.artifact.updateManyAndReturn({ where, data: { ...data, updatedAt: new Date() } })
-    return updated[0] ? toArtifact(updated[0]) : null
+    if (!updated[0]) return null
+    const row = await this.db.artifact.findUnique({ where: { id: updated[0].id }, include: WITH_ACCESS })
+    return row ? toArtifact(row) : null
   }
 
   private async page(where: Prisma.ArtifactWhereInput, page: ArtifactPageQuery): Promise<ArtifactRecord[]> {
@@ -926,7 +1035,8 @@ export class PgArtifactRepo implements ArtifactRepo {
         ]
       },
       orderBy: [{ updatedAt: 'desc' }, { id: 'desc' }],
-      take: page.limit
+      take: page.limit,
+      include: WITH_ACCESS
     })
     return rows.map(toArtifact)
   }

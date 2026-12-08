@@ -3,8 +3,10 @@ import { createHmac, randomBytes } from 'node:crypto'
 import type { Clock } from '../domain/clock.js'
 import { OrgId } from '../domain/ids.js'
 import { orgScope, type SecretCipher } from '../secrets/cipher.js'
+import { sharingAfterLatestLink } from '../authorization/artifact-roles.js'
 import type {
   ArtifactRecord,
+  ArtifactRepo,
   ArtifactShareAudience,
   ArtifactSharePageQuery,
   ArtifactShareRecord,
@@ -69,6 +71,16 @@ export interface ArtifactShareServiceDeps {
   cipher: SecretCipher
   clock: Clock
   webAppUrl?: string
+  /** General access follows the `latest` link's audience, or null once it is off (artifacts.md §8.3). */
+  latestLinkChanged?: (orgId: string, artifactId: string, audience: ArtifactShareAudience | null) => Promise<unknown>
+}
+
+/** `latestLinkChanged` over the artifact repo: general access follows an older client's `latest` link. */
+export function generalAccessFollowsLatestLink(
+  artifacts: Pick<ArtifactRepo, 'changeSharing'>
+): NonNullable<ArtifactShareServiceDeps['latestLinkChanged']> {
+  return (orgId, artifactId, audience) =>
+    artifacts.changeSharing(orgId, artifactId, (state) => sharingAfterLatestLink(state, audience))
 }
 
 export class ArtifactShareService {
@@ -92,6 +104,7 @@ export class ArtifactShareService {
       if (result.state !== 'live') return result
       const link = await this.linkOf(result.share)
       if (!link) throw new Error('a non-legacy artifact link has no sealed token')
+      if (result.turnedOn) await this.followLatest(result.share)
       return { state: 'live', share: result.share, turnedOn: result.turnedOn, link }
     }
     throw new Error('artifact link turn-on did not settle')
@@ -130,19 +143,29 @@ export class ArtifactShareService {
   }
 
   /** The link stays the same (D16) and the switcher becomes the one who last turned it on; null when it is gone or off. */
-  setAudience(
+  async setAudience(
     orgId: string,
     artifactId: string,
     shareId: string,
     audience: ArtifactShareAudience,
     enabledByIdentity: string
   ): Promise<ArtifactShareRecord | null> {
-    return this.deps.shares.setAudience(orgId, artifactId, shareId, audience, enabledByIdentity)
+    const share = await this.deps.shares.setAudience(orgId, artifactId, shareId, audience, enabledByIdentity)
+    if (share) await this.followLatest(share)
+    return share
   }
 
   /** Takes effect on the next read of the link; repeating it keeps the first revocation time. */
-  revoke(orgId: string, artifactId: string, shareId: string): Promise<ArtifactShareRecord | null> {
-    return this.deps.shares.revoke(orgId, artifactId, shareId, new Date(this.deps.clock.now()))
+  async revoke(orgId: string, artifactId: string, shareId: string): Promise<ArtifactShareRecord | null> {
+    const share = await this.deps.shares.revoke(orgId, artifactId, shareId, new Date(this.deps.clock.now()))
+    if (share) await this.followLatest(share)
+    return share
+  }
+
+  /** Moves general access with a `latest` link that was just turned on, switched or turned off. */
+  private async followLatest(share: ArtifactShareRecord): Promise<void> {
+    if (share.kind !== 'latest' || !this.deps.latestLinkChanged) return
+    await this.deps.latestLinkChanged(share.orgId, share.artifactId, share.revokedAt === null ? share.audience : null)
   }
 
   /** A new address on the same row, live or off as it was; the old one answers 410 (P7). */

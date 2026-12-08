@@ -209,3 +209,75 @@ export function migratedSharing(legacy: LegacyArtifactAudience, latestLink: 'pub
       return { generalAccess: 'restricted', generalAccessRole: 'viewer', listed: false, editorsCanShare, entries }
   }
 }
+
+/** What older clients' writes change: general access, its switches and the list (§4.1 Compatibility). */
+export interface SharingState extends MigratedSharing {
+  externalProvider: string | null
+  externalScopeId: string | null
+}
+
+/** `entries` with `entry` added, or its role raised when its principal is already there; never lowered. */
+export function withEntry(entries: readonly ArtifactAccessEntry[], entry: ArtifactAccessEntry): ArtifactAccessEntry[] {
+  const key = principalKey(entry.principal)
+  const at = entries.findIndex((existing) => principalKey(existing.principal) === key)
+  if (at < 0) return [...entries, entry]
+  return entries.map((existing, i) =>
+    i === at ? { ...existing, role: higherRole(existing.role, entry.role) as ArtifactGrantRole } : existing
+  )
+}
+
+/** The group the current tier names, as an entry, so leaving the tier for a wider one keeps an editor's role (§16.1's merge). */
+function tierAsEntry(state: SharingState): ArtifactAccessEntry | null {
+  if (state.generalAccessRole !== 'editor') return null
+  if (state.generalAccess === 'organization') return { principal: { kind: 'organization' }, role: 'editor' }
+  if (state.generalAccess === 'conversation' && state.externalProvider !== null && state.externalScopeId !== null) {
+    return {
+      principal: { kind: 'conversation', provider: state.externalProvider, scopeId: state.externalScopeId },
+      role: 'editor'
+    }
+  }
+  return null
+}
+
+/** An older client turning the `latest` link on as `public` or `org`, or off (null): general access follows the link (§8.3). */
+export function sharingAfterLatestLink(state: SharingState, link: 'public' | 'org' | null): SharingState {
+  const kept = tierAsEntry(state)
+  const entries = kept ? withEntry(state.entries, kept) : [...state.entries]
+  switch (link) {
+    case 'public':
+      if (state.generalAccess === 'link') return state
+      return { ...state, generalAccess: 'link', generalAccessRole: 'viewer', listed: false, entries }
+    case 'org':
+      if (state.generalAccess === 'organization') return state
+      return { ...state, generalAccess: 'organization', generalAccessRole: 'viewer', listed: false, entries }
+    case null:
+      // Only the tier a link gave goes; an organization tier listed on the Artifacts page was the audience, not a link.
+      if (state.generalAccess === 'link' || (state.generalAccess === 'organization' && !state.listed)) {
+        return { ...state, generalAccess: 'restricted', generalAccessRole: 'viewer', listed: false }
+      }
+      return state
+  }
+}
+
+/** An older client moving the audience between `private` and `org` (§4.1 Compatibility): `org` is today's meaning, members as editors. */
+export function sharingAfterAudienceWrite(state: SharingState, audience: 'private' | 'org'): SharingState {
+  const wholeOrg = { principal: { kind: 'organization' }, role: 'editor' } as const
+  if (state.generalAccess === 'link') {
+    // The link keeps general access; the audience lives on the list beside it.
+    const entries =
+      audience === 'org'
+        ? withEntry(state.entries, wholeOrg)
+        : state.entries.filter((entry) => entry.principal.kind !== 'organization')
+    return { ...state, entries, editorsCanShare: audience === 'org' ? false : state.editorsCanShare }
+  }
+  if (audience === 'org') {
+    return {
+      ...state,
+      generalAccess: 'organization',
+      generalAccessRole: 'editor',
+      listed: true,
+      editorsCanShare: false
+    }
+  }
+  return { ...state, generalAccess: 'restricted', generalAccessRole: 'viewer', listed: false }
+}

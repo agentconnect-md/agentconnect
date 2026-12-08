@@ -126,7 +126,7 @@ import { WebchatTokenService } from '../../src/registry/webchatToken.js'
 import { WebchatMcpGrantTokenCodec } from '../../src/registry/webchatMcpGrantToken.js'
 import { OrgInviteLinkCodec } from '../../src/registry/orgInviteLink.js'
 import { OrgInviteLinkService } from '../../src/registry/orgInviteLinkService.js'
-import { ArtifactShareCodec, ArtifactShareService } from '../../src/artifacts/shares.js'
+import { ArtifactShareCodec, ArtifactShareService, generalAccessFollowsLatestLink } from '../../src/artifacts/shares.js'
 import { WaitlistService } from '../../src/registry/waitlistService.js'
 import { EpochService } from '../../src/orchestrator/epoch.js'
 import { DUTY_LEASE_DEFAULTS } from '../../src/orchestrator/dutyLease.js'
@@ -818,7 +818,8 @@ export function buildHttpApp(
       codec: new ArtifactShareCodec(TEST_API_KEY_PEPPER),
       cipher: TEST_SEALING_CIPHER,
       clock,
-      webAppUrl: 'https://console.example.test'
+      webAppUrl: 'https://console.example.test',
+      latestLinkChanged: generalAccessFollowsLatestLink(new PgArtifactRepo(prisma))
     }),
     waitlist,
     usageWriter: new SessionUsageWriter(sessionUsageRepo),

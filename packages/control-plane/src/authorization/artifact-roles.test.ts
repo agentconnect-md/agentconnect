@@ -6,10 +6,14 @@ import {
   higherRole,
   migratedSharing,
   principalKey,
+  sharingAfterAudienceWrite,
+  sharingAfterLatestLink,
+  withEntry,
   type ArtifactPermission as Permission,
   type ArtifactRole,
   type ArtifactSharing,
-  type LegacyArtifactAudience
+  type LegacyArtifactAudience,
+  type SharingState
 } from './artifact-roles.js'
 import type { ArtifactViewer } from './artifact-policy.js'
 import type { SessionExternalAccessSnapshot } from '../persistence/ports.js'
@@ -315,5 +319,68 @@ describe('migratedSharing (artifacts.md §16.1)', () => {
       editorsCanShare: false,
       entries: [channel]
     })
+  })
+})
+
+describe('older clients’ writes (artifacts.md §4.1 Compatibility)', () => {
+  const state = (patch: Partial<SharingState> = {}): SharingState => ({
+    generalAccess: 'restricted',
+    generalAccessRole: 'viewer',
+    listed: false,
+    editorsCanShare: true,
+    entries: [],
+    externalProvider: null,
+    externalScopeId: null,
+    ...patch
+  })
+  const orgEditors = state({ generalAccess: 'organization', generalAccessRole: 'editor', listed: true })
+  const channelEditors = state({
+    generalAccess: 'conversation',
+    generalAccessRole: 'editor',
+    externalProvider: 'slack',
+    externalScopeId: S1
+  })
+
+  it('makes a public latest link Anyone with the link · Viewer and keeps the editors it widens past', () => {
+    expect(sharingAfterLatestLink(orgEditors, 'public')).toMatchObject({
+      generalAccess: 'link',
+      generalAccessRole: 'viewer',
+      entries: [{ principal: { kind: 'organization' }, role: 'editor' }]
+    })
+    expect(sharingAfterLatestLink(channelEditors, 'public').entries).toEqual([
+      { principal: { kind: 'conversation', provider: 'slack', scopeId: S1 }, role: 'editor' }
+    ])
+    expect(sharingAfterLatestLink(state(), 'public')).toMatchObject({ generalAccess: 'link', entries: [] })
+  })
+
+  it('makes an org latest link the unlisted organization tier, and turning a link off narrows only what it gave', () => {
+    const viaOrgLink = sharingAfterLatestLink(state(), 'org')
+    expect(viaOrgLink).toMatchObject({ generalAccess: 'organization', generalAccessRole: 'viewer', listed: false })
+    expect(sharingAfterLatestLink(viaOrgLink, null).generalAccess).toBe('restricted')
+    expect(sharingAfterLatestLink(sharingAfterLatestLink(orgEditors, 'public'), null)).toMatchObject({
+      generalAccess: 'restricted',
+      entries: [{ principal: { kind: 'organization' }, role: 'editor' }]
+    })
+    expect(sharingAfterLatestLink(orgEditors, null)).toEqual(orgEditors)
+  })
+
+  it('maps an audience write: org is members as editors, private is Restricted', () => {
+    expect(sharingAfterAudienceWrite(state(), 'org')).toMatchObject({
+      generalAccess: 'organization',
+      generalAccessRole: 'editor',
+      listed: true,
+      editorsCanShare: false
+    })
+    expect(sharingAfterAudienceWrite(orgEditors, 'private').generalAccess).toBe('restricted')
+    const linked = sharingAfterLatestLink(state(), 'public')
+    expect(sharingAfterAudienceWrite(linked, 'org').entries).toEqual([
+      { principal: { kind: 'organization' }, role: 'editor' }
+    ])
+    expect(sharingAfterAudienceWrite(sharingAfterAudienceWrite(linked, 'org'), 'private').entries).toEqual([])
+  })
+
+  it('never lowers an entry’s role when adding it again', () => {
+    const editor = { principal: { kind: 'organization' }, role: 'editor' } as const
+    expect(withEntry([editor], { principal: { kind: 'organization' }, role: 'viewer' })).toEqual([editor])
   })
 })
