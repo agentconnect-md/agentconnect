@@ -773,6 +773,10 @@ Rules the implementation settled where the sections above leave the detail open 
   The page opens on My artifacts.
 - **Edit with agent** stays Edit when the producing agent is deleted or unavailable, with no
   agent named, so the person picks one; viewers get Fork.
+- **A folder an agent creates** gets the defaults a new artifact gets in that kind of session
+  (§6.2): this follows from D32, which treats artifacts and folders made in a conversation
+  alike, rather than being a new decision. §15 already fixes the channel case (Anyone in the
+  conversation · Viewer) and a console-made folder (Restricted).
 - **Agent tools:** the daemon names the turn's initiator on every artifact tool; `shareArtifact`
   sets general access behind the CP feature `artifact-sharing-v1`, and asking it for a `latest`
   link means choosing Anyone with the link.
