@@ -48,6 +48,8 @@ export interface ArtifactPermissions {
   delete: boolean
   /** Turn links off and reset them. */
   moderateLinks: boolean
+  /** Move it into or out of a folder (artifacts.md §6.1 rule 11); absent from a control plane before folders. */
+  move?: boolean
 }
 
 /** A person as the artifact routes show one; `userId` is null for someone known only by a chat identity. */
@@ -101,6 +103,8 @@ export interface ArtifactDto {
   viewerIsOwner: boolean
   role: ArtifactRole | null
   sharing: ArtifactSharing
+  /** The folder it is in when the caller can view that folder (artifacts.md §15); absent from a control plane before folders. */
+  folder?: ArtifactFolderRef | null
   originSessionId: string | null
   latestRevision: number
   /** Null unless a fork (artifacts.md §7.4); `title` only when the caller can view the source. */
@@ -157,6 +161,68 @@ export interface ArtifactListFilters {
   agentId?: string
   type?: ArtifactKind
   publiclyShared?: boolean
+  /** Only what is directly in this folder; `root` is the top level (artifacts.md §15). */
+  folderId?: string
+}
+
+/** A folder as a path or an artifact names it. */
+export interface ArtifactFolderRef {
+  id: string
+  name: string
+}
+
+/** What the caller may do with a folder (artifacts.md §6.1 rules 8 to 12). */
+export interface ArtifactFolderPermissions {
+  /** Create a folder in it, or put an artifact or folder in it. */
+  addTo: boolean
+  rename: boolean
+  share: boolean
+  move: boolean
+  transferOwnership: boolean
+  setEditorsCanShare: boolean
+  delete: boolean
+}
+
+/** `GET /artifact-folders/:folderId` (artifacts.md §15). */
+export interface ArtifactFolderDto {
+  id: string
+  name: string
+  /** The folders above it the caller can view, top first; it stops below the first one they cannot view. */
+  path: ArtifactFolderRef[]
+  owner: ArtifactPerson | null
+  viewerIsOwner: boolean
+  role: ArtifactRole | null
+  sharing: ArtifactSharing
+  createdAt: string
+  updatedAt: string
+  permissions: ArtifactFolderPermissions
+}
+
+export interface ArtifactFolderPageDto {
+  folders: ArtifactFolderDto[]
+  nextCursor: string | null
+}
+
+/** One grant of a folder being left that nothing at the destination or on the item still gives (artifacts.md §6.1 rule 11). */
+export interface ArtifactLostAccess {
+  folder: ArtifactFolderRef
+  source: 'entry' | 'generalAccess' | 'owner'
+  principal: ArtifactAccessEntry['principal'] | null
+  tier: ArtifactGeneralAccessTier | null
+  role: ArtifactGrantRole
+}
+
+/** A move's answer; a dry run moves nothing and only says who would lose access. */
+export interface ArtifactMoveDto {
+  dryRun: boolean
+  losesAccess: ArtifactLostAccess[]
+  artifact: ArtifactDto | null
+}
+
+export interface ArtifactFolderMoveDto {
+  dryRun: boolean
+  losesAccess: ArtifactLostAccess[]
+  folder: ArtifactFolderDto | null
 }
 
 /** `GET /artifacts/:artifactId/revisions/:revision`. */

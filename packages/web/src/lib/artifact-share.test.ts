@@ -1,12 +1,16 @@
 import { describe, expect, it } from 'vitest'
 import { ApiError } from '@/lib/api'
-import type { ArtifactShareDto } from '@/lib/artifact'
+import type { ArtifactAccessEntry, ArtifactShareDto, ArtifactSharing } from '@/lib/artifact'
 import {
   canResetShare,
   canTurnOffShare,
   chatIdentityOf,
   copyLinkAddress,
+  generalAccessHeldByFolder,
   generalAccessTiers,
+  inheritedFrom,
+  lowersInherited,
+  shareRows,
   linksApart,
   liveShares,
   narrowsAccess,
@@ -213,5 +217,79 @@ describe('shareTokenOf', () => {
     expect(shareTokenOf(undefined)).toBeNull()
     expect(shareTokenOf('a%2Fb')).toBeNull()
     expect(shareTokenOf('%E0%A4%A')).toBeNull()
+  })
+})
+
+describe('what folders above give an item (rule 9)', () => {
+  const person = (userId: string, name: string) => ({ userId, displayName: name, email: null, platform: null })
+  const entry = (userId: string, name: string, role: 'viewer' | 'editor'): ArtifactAccessEntry => ({
+    key: `identity:user:${userId}`,
+    role,
+    principal: { kind: 'identity', identity: `user:${userId}`, person: person(userId, name) }
+  })
+  const sharing = (over: Partial<ArtifactSharing> = {}): ArtifactSharing => ({
+    owner: null,
+    generalAccess: { tier: 'restricted', role: 'viewer', listed: false },
+    editorsCanShare: true,
+    conversation: null,
+    entries: [],
+    ...over
+  })
+  const near = {
+    id: 'near',
+    name: 'Launch',
+    sharing: sharing({ owner: person('u-dan', 'Dan'), entries: [entry('u-ben', 'Ben', 'viewer')] })
+  }
+  const far = {
+    id: 'far',
+    name: 'Team',
+    sharing: sharing({
+      entries: [entry('u-ben', 'Ben', 'editor'), entry('u-cleo', 'Cleo', 'viewer')],
+      generalAccess: { tier: 'organization', role: 'viewer', listed: true }
+    })
+  }
+
+  it('keeps each principal’s highest role, the folder owner as an editor, and the widest general access', () => {
+    const inherited = inheritedFrom([near, far])
+    expect([...inherited.entries.values()].map((e) => [e.key, e.role, e.folder.name])).toEqual([
+      ['identity:user:u-dan', 'editor', 'Launch'],
+      ['identity:user:u-ben', 'editor', 'Team'],
+      ['identity:user:u-cleo', 'viewer', 'Team']
+    ])
+    expect(inherited.generalAccess).toMatchObject({ tier: 'organization', role: 'viewer', folder: { name: 'Team' } })
+  })
+
+  it('merges an own entry a folder matches into the folder’s row, and adds what only folders give', () => {
+    const inherited = inheritedFrom([near, far])
+    const own = [entry('u-ben', 'Ben', 'viewer'), entry('u-cleo', 'Cleo', 'editor')]
+    const rows = shareRows(own, inherited, 'identity:user:u-dan')
+    expect(rows.map((r) => (r.kind === 'own' ? ['own', r.entry.key] : ['inherited', r.inherited.key]))).toEqual([
+      ['inherited', 'identity:user:u-ben'],
+      ['own', 'identity:user:u-cleo']
+    ])
+    // The item's owner is not listed again for owning a folder above.
+    expect(shareRows([], inherited, null).map((r) => r.kind === 'inherited' && r.inherited.key)).toEqual([
+      'identity:user:u-dan',
+      'identity:user:u-ben',
+      'identity:user:u-cleo'
+    ])
+  })
+
+  it('says a lower role or general access only changes on the folder', () => {
+    expect(lowersInherited('viewer', { role: 'editor' })).toBe(true)
+    expect(lowersInherited('editor', { role: 'viewer' })).toBe(false)
+    const from = inheritedFrom([far]).generalAccess
+    const org = { tier: 'organization' as const, role: 'viewer' as const }
+    expect(generalAccessHeldByFolder(org, { tier: 'restricted', role: 'viewer' }, from)).toBe(true)
+    // An item that gives more than the folder can come down to it.
+    expect(
+      generalAccessHeldByFolder({ tier: 'link', role: 'viewer' }, { tier: 'restricted', role: 'viewer' }, from)
+    ).toBe(false)
+    expect(generalAccessHeldByFolder({ tier: 'restricted', role: 'viewer' }, org, from)).toBe(false)
+    expect(generalAccessHeldByFolder(org, { tier: 'restricted', role: 'viewer' }, null)).toBe(false)
+  })
+
+  it('leaves Anyone with the link out for a folder until it has a public page', () => {
+    expect(generalAccessTiers({ conversation: null }, { link: false })).toEqual(['restricted', 'organization'])
   })
 })

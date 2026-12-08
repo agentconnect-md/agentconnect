@@ -1,6 +1,6 @@
 'use client'
 
-// The Share dialog (artifacts.md §6.4): People with access, general access, Copy link, the editors-can-share switch and the links listed apart.
+// The Share dialog (artifacts.md §6.4): People with access, general access, Copy link, the editors-can-share switch and the links listed apart; folders use it too.
 import { useId, useMemo, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import useSWR, { useSWRConfig } from 'swr'
@@ -12,18 +12,25 @@ import { Scrim } from '@/components/console/Scrim'
 import { ShareAvatar } from '@/components/console/VisibilityField'
 import {
   ApiError,
+  getArtifactFolder,
   listArtifactShares,
   memberDisplayName,
   removeArtifactAccess,
+  removeArtifactFolderAccess,
   setArtifactAccess,
   setArtifactEditorsCanShare,
+  setArtifactFolderAccess,
+  setArtifactFolderEditorsCanShare,
+  setArtifactFolderGeneralAccess,
   setArtifactGeneralAccess,
+  transferArtifactFolderOwnership,
   transferArtifactOwnership
 } from '@/lib/api'
 import {
   artifactPath,
   type ArtifactAccessEntry,
   type ArtifactDto,
+  type ArtifactFolderDto,
   type ArtifactGeneralAccessTier,
   type ArtifactGrantRole,
   type ArtifactPerson,
@@ -37,14 +44,20 @@ import {
   ARTIFACT_TRANSFER_FORBIDDEN,
   ARTIFACT_TRANSFER_TARGET_INVALID,
   copyLinkAddress,
+  generalAccessHeldByFolder,
   generalAccessTiers,
+  inheritedFrom,
+  lowersInherited,
   narrowsAccess,
+  NOTHING_INHERITED,
   principalKey,
   principalOf,
+  shareRows,
   transferTargetOf,
+  type InheritedEntry,
   type ShareViewer
 } from '@/lib/artifact-share'
-import { ARTIFACT_CHANGED } from '@/lib/artifacts-page'
+import { ARTIFACT_CHANGED, artifactFolderPath } from '@/lib/artifacts-page'
 import { CODE_HOST_PROJECTION } from '@/lib/code-hosts'
 import { useConsoleData } from '@/lib/data-context'
 import { useOrgs } from '@/lib/org-context'
@@ -56,7 +69,16 @@ import { ShareMenu, type ShareMenuAction } from './ArtifactShareMenu'
 import { ArtifactRevisionLinks, ManualCopy, PublicNotice, useCopy } from './ArtifactRevisionLinks'
 
 /** What the dialog reads of an artifact; every sharing write answers a fresh copy. */
-export type SharedArtifact = Pick<ArtifactDto, 'id' | 'title' | 'permissions' | 'role' | 'sharing' | 'viewerIsOwner'>
+export type SharedArtifact = Pick<
+  ArtifactDto,
+  'id' | 'title' | 'permissions' | 'role' | 'sharing' | 'viewerIsOwner' | 'folder'
+>
+/** What it reads of a folder (artifacts.md §6.1 rule 8). */
+export type SharedFolder = Pick<
+  ArtifactFolderDto,
+  'id' | 'name' | 'path' | 'permissions' | 'role' | 'sharing' | 'viewerIsOwner'
+>
+type Subject = { kind: 'artifact'; value: SharedArtifact } | { kind: 'folder'; value: SharedFolder }
 
 export function ArtifactShareDialog({
   artifact,
@@ -73,10 +95,40 @@ export function ArtifactShareDialog({
 }) {
   // Escape the dock's and header's stacking contexts.
   return createPortal(
-    <ShareDialogContent artifact={artifact} revision={revision} newest={newest} onClose={onClose} />,
+    <ShareDialogContent
+      subject={{ kind: 'artifact', value: artifact }}
+      revision={revision}
+      newest={newest}
+      onClose={onClose}
+    />,
     document.body
   )
 }
+
+/** The same dialog for a folder: what is in it gets what it gives (rule 9); it has no links of its own yet. */
+export function FolderShareDialog({ folder, onClose }: { folder: SharedFolder; onClose: () => void }) {
+  return createPortal(
+    <ShareDialogContent subject={{ kind: 'folder', value: folder }} revision={0} newest onClose={onClose} />,
+    document.body
+  )
+}
+
+/** The folders above one, nearest first, read for what they give the item (rule 9); empty while unread or unreadable. */
+function useFolderChain(folderId: string | null): ArtifactFolderDto[] {
+  const { activeOrg } = useOrgs()
+  const read = useSWR(
+    folderId ? consoleKeys.artifactFolderChain(activeOrg?.id, folderId) : null,
+    async ([, , , id]) => {
+      const nearest = await getArtifactFolder(id)
+      // The path stops below the first folder the viewer cannot see, so every folder in it can be read.
+      const above = await Promise.all([...nearest.path].reverse().map((ref) => getArtifactFolder(ref.id)))
+      return [nearest, ...above]
+    },
+    { revalidateOnFocus: false }
+  )
+  return read.data ?? EMPTY_CHAIN
+}
+const EMPTY_CHAIN: ArtifactFolderDto[] = []
 
 type GeneralAccess = ArtifactSharing['generalAccess']
 type Confirm =
@@ -84,6 +136,8 @@ type Confirm =
   | { kind: 'transfer'; key: string; userId: string; name: string }
   | { kind: 'access'; next: GeneralAccess }
 type ErrorPlace = 'people' | 'access' | 'settings'
+/** A role a folder gives, which the person tried to lower here (rule 9): `general` or an entry's key, and the folder. */
+type Held = { key: string; folder: string }
 
 const SECTION_TITLE = 'font-sans text-[14px] font-semibold leading-normal text-(--text-primary)'
 const HINT = 'font-sans text-[12.5px] font-normal leading-normal text-(--text-secondary)'
@@ -98,12 +152,12 @@ function providerName(provider: string): string {
 }
 
 function ShareDialogContent({
-  artifact,
+  subject,
   revision,
   newest,
   onClose
 }: {
-  artifact: SharedArtifact
+  subject: Subject
   revision: number
   newest: boolean
   onClose: () => void
@@ -115,25 +169,37 @@ function ShareDialogContent({
   const { members } = useConsoleData()
   const { mutate } = useSWRConfig()
   const orgName = activeOrg?.name || activeOrg?.slug || ''
-  const [current, setCurrent] = useState<SharedArtifact>(artifact)
-  const { sharing, permissions } = current
+  const [current, setCurrent] = useState<Subject>(subject)
+  const item = current.value
+  const isArtifact = current.kind === 'artifact'
+  const title = current.kind === 'artifact' ? current.value.title : current.value.name
+  const { sharing, permissions } = item
   const canShare = permissions.share
   const general = sharing.generalAccess
   const place = sharing.conversation ? providerName(sharing.conversation.provider) : ''
   const [busy, setBusy] = useState<string | null>(null)
   const [error, setError] = useState<{ where: ErrorPlace; message: string } | null>(null)
   const [confirm, setConfirm] = useState<Confirm | null>(null)
+  const [held, setHeld] = useState<Held | null>(null)
   const [addRole, setAddRole] = useState<ArtifactGrantRole>('viewer')
   const [manualCopy, setManualCopy] = useState(false)
   const { copied, copy } = useCopy(() => setManualCopy(true))
 
-  const sharesKey = consoleKeys.artifactShares(activeOrg?.id, artifact.id)
+  // A folder has no links of its own yet; its public page comes with Anyone with the link on folders.
+  const sharesKey = isArtifact ? consoleKeys.artifactShares(activeOrg?.id, item.id) : null
   const list = useSWR(sharesKey, ([, , , id]) => listArtifactShares(id), { revalidateOnFocus: false })
-  const artifactKey = consoleKeys.artifact(activeOrg?.id, artifact.id)
+  const cacheKey = isArtifact
+    ? consoleKeys.artifact(activeOrg?.id, item.id)
+    : consoleKeys.artifactFolder(activeOrg?.id, item.id)
+  const chain = useFolderChain(
+    current.kind === 'artifact' ? (current.value.folder?.id ?? null) : (current.value.path.at(-1)?.id ?? null)
+  )
+  const inherited = useMemo(() => (chain.length > 0 ? inheritedFrom(chain) : NOTHING_INHERITED), [chain])
 
   const memberById = useMemo(() => new Map(members.map((m) => [m.userId, m])), [members])
   const memberIds = useMemo(() => new Set(members.map((m) => m.userId)), [members])
-  const viewer: ShareViewer = { artifact: current, userId: me?.userId ?? null }
+  const viewer: ShareViewer | null =
+    current.kind === 'artifact' ? { artifact: current.value, userId: me?.userId ?? null } : null
 
   const refusal = (e: unknown): string => {
     if (!(e instanceof ApiError)) return t('errors.failed')
@@ -157,50 +223,82 @@ function ShareDialogContent({
       case ARTIFACT_NO_CONVERSATION:
         return t('errors.noConversation')
     }
-    return e.status === 404 ? t('errors.gone') : t('errors.failed')
+    return e.status === 404 ? (isArtifact ? t('errors.gone') : t('errors.folderGone')) : t('errors.failed')
   }
 
-  /** One sharing write; its answer replaces the dialog's artifact and the viewer's, and none means the caller lost their view. */
-  const run = async (
-    where: ErrorPlace,
-    key: string,
-    call: () => Promise<ArtifactDto | undefined>,
-    linksChange = false
-  ) => {
+  /** One sharing write; its answer replaces the dialog's object and the cached one, and none means the caller lost their view. */
+  const run = async (where: ErrorPlace, key: string, call: () => Promise<Subject | undefined>, linksChange = false) => {
     if (busy) return
     setBusy(key)
     setError(null)
     setConfirm(null)
+    setHeld(null)
     try {
       const next = await call()
       if (!next) {
-        void mutate(artifactKey)
+        void mutate(cacheKey)
         onClose()
         return
       }
       setCurrent(next)
-      void mutate(artifactKey, next, { revalidate: false })
-      if (linksChange) void list.mutate()
+      void mutate(cacheKey, next.value, { revalidate: false })
+      if (linksChange && isArtifact) void list.mutate()
     } catch (e) {
       setError({ where, message: refusal(e) })
-      // An artifact gone meanwhile, or one the caller can no longer view, is read again.
-      if (e instanceof ApiError && e.status === 404) void mutate(artifactKey)
+      // An object gone meanwhile, or one the caller can no longer view, is read again.
+      if (e instanceof ApiError && e.status === 404) void mutate(cacheKey)
     } finally {
       setBusy(null)
     }
   }
 
-  const addTo = (principal: ArtifactPrincipal) =>
-    run('people', 'add', () => setArtifactAccess(current.id, { principal, role: addRole }))
+  // Each write goes to the artifact's route or the folder's, which answer the same way (§4.1).
+  const asArtifact = (next: ArtifactDto | undefined): Subject | undefined => next && { kind: 'artifact', value: next }
+  const asFolder = (next: ArtifactFolderDto | undefined): Subject | undefined => next && { kind: 'folder', value: next }
+  const writeAccess = (input: { principal: ArtifactPrincipal; role: ArtifactGrantRole }) =>
+    isArtifact
+      ? setArtifactAccess(item.id, input).then(asArtifact)
+      : setArtifactFolderAccess(item.id, input).then(asFolder)
+  const addTo = (principal: ArtifactPrincipal) => run('people', 'add', () => writeAccess({ principal, role: addRole }))
   const changeRole = (entry: ArtifactAccessEntry, role: ArtifactGrantRole) =>
-    run('people', entry.key, () => setArtifactAccess(current.id, { principal: principalOf(entry), role }))
-  const remove = (key: string) => run('people', key, () => removeArtifactAccess(current.id, key))
+    run('people', entry.key, () => writeAccess({ principal: principalOf(entry), role }))
+  const remove = (key: string) =>
+    run('people', key, () =>
+      isArtifact
+        ? removeArtifactAccess(item.id, key).then(asArtifact)
+        : removeArtifactFolderAccess(item.id, key).then(asFolder)
+    )
   const transfer = (key: string, userId: string) =>
-    run('people', key, () => transferArtifactOwnership(current.id, userId))
+    run('people', key, () =>
+      isArtifact
+        ? transferArtifactOwnership(item.id, userId).then(asArtifact)
+        : transferArtifactFolderOwnership(item.id, userId).then(asFolder)
+    )
   const applyAccess = (next: GeneralAccess) =>
-    run('access', 'general', () => setArtifactGeneralAccess(current.id, next), true)
+    run(
+      'access',
+      'general',
+      () =>
+        isArtifact
+          ? setArtifactGeneralAccess(item.id, next).then(asArtifact)
+          : setArtifactFolderGeneralAccess(item.id, next).then(asFolder),
+      true
+    )
   const setEditorsCanShare = (enabled: boolean) =>
-    run('settings', 'editors', () => setArtifactEditorsCanShare(current.id, enabled))
+    run('settings', 'editors', () =>
+      isArtifact
+        ? setArtifactEditorsCanShare(item.id, enabled).then(asArtifact)
+        : setArtifactFolderEditorsCanShare(item.id, enabled).then(asFolder)
+    )
+
+  /** Lowering what a folder gives changes nothing here, so the dialog says where to change it (rule 9). */
+  const heldByFolder = (next: GeneralAccess): boolean => {
+    const from = inherited.generalAccess
+    if (!from || !generalAccessHeldByFolder(general, next, from)) return false
+    setConfirm(null)
+    setHeld({ key: 'general', folder: from.folder.name })
+    return true
+  }
 
   /** A tier from the menu: going public and narrowing are confirmed first (§6.4, §8.3). */
   const pickTier = (tier: ArtifactGeneralAccessTier) => {
@@ -210,20 +308,34 @@ function ShareDialogContent({
       listed: tier === 'organization' ? (general.tier === 'organization' ? general.listed : true) : false
     }
     setError(null)
+    setHeld(null)
+    if (heldByFolder(next)) return
     if (tier === 'link' || narrowsAccess(general.tier, tier)) setConfirm({ kind: 'access', next })
     else void applyAccess(next)
+  }
+  const pickTierRole = (role: ArtifactGrantRole) => {
+    setHeld(null)
+    if (!heldByFolder({ ...general, role })) void applyAccess({ ...general, role })
+  }
+  /** A role picked on a row a folder gives: higher goes on the list here, lower only on the folder (rule 9). */
+  const pickInherited = (from: InheritedEntry, role: ArtifactGrantRole) => {
+    setError(null)
+    setHeld(null)
+    if (role === from.role) return
+    if (lowersInherited(role, from)) setHeld({ key: from.key, folder: from.folder.name })
+    else void changeRole(from, role)
   }
 
   const roleChoices = [
     { value: 'viewer' as const, label: t('role.viewer') },
     { value: 'editor' as const, label: t('role.editor') }
   ]
-  const tierLabel = (tier: ArtifactGeneralAccessTier): string => {
+  const tierLabel = (tier: ArtifactGeneralAccessTier, conversation = sharing.conversation): string => {
     switch (tier) {
       case 'restricted':
         return t('tier.restricted')
       case 'conversation':
-        return t('tier.conversation', { place })
+        return t('tier.conversation', { place: conversation ? providerName(conversation.provider) : place })
       case 'organization':
         return t('tier.organization', { org: orgName })
       case 'link':
@@ -331,7 +443,7 @@ function ShareDialogContent({
     <PersonRow
       key="owner"
       testId="owner"
-      name={current.viewerIsOwner ? t('you', { name: personName(owner) }) : personName(owner)}
+      name={item.viewerIsOwner ? t('you', { name: personName(owner) }) : personName(owner)}
       detail={owner.userId ? owner.email : t('notLinked')}
       mark={personMark(owner)}
       end={<span className={ROLE_TEXT}>{t('owner')}</span>}
@@ -341,7 +453,7 @@ function ShareDialogContent({
       key="owner"
       testId="owner"
       name={t('orgOwners')}
-      detail={t('orgOwnersHint')}
+      detail={isArtifact ? t('orgOwnersHint') : t('orgOwnersHintFolder')}
       mark={<GroupMark icon="shield" size={32} />}
       end={<span className={ROLE_TEXT}>{t('owner')}</span>}
     />
@@ -434,7 +546,7 @@ function ShareDialogContent({
           >
             <p className={`m-0 ${HINT}`}>
               {pending.kind === 'transfer'
-                ? current.viewerIsOwner
+                ? item.viewerIsOwner
                   ? t('confirm.transfer', { name: pending.name })
                   : t('confirm.transferOther', { name: pending.name })
                 : pending.self
@@ -446,6 +558,47 @@ function ShareDialogContent({
       </PersonRow>
     )
   }
+
+  const heldNote = (key: string) =>
+    held?.key === key ? (
+      <p role="status" data-share-held-by-folder={key} className={`m-0 ${HINT}`}>
+        {t('changeOnFolder', { folder: held.folder })}
+      </p>
+    ) : null
+
+  /** A row a folder gives, greyed with the folder's name; its role can be raised here but not lowered (§6.4). */
+  const inheritedRow = (from: InheritedEntry) => {
+    const { name, detail, mark } = describe({ key: from.key, principal: from.principal, role: from.role })
+    return (
+      <PersonRow
+        key={from.key}
+        testId={from.key}
+        name={name}
+        detail={detail}
+        mark={mark}
+        inherited={from.folder.name}
+        end={
+          canShare ? (
+            <ShareMenu
+              label={t('roleOf', { name })}
+              value={from.role}
+              choices={roleChoices}
+              busy={busy === from.key}
+              testId="role"
+              onPick={(role) => pickInherited(from, role)}
+            />
+          ) : (
+            <span className={ROLE_TEXT}>{from.role === 'editor' ? t('role.editor') : t('role.viewer')}</span>
+          )
+        }
+      >
+        {heldNote(from.key)}
+      </PersonRow>
+    )
+  }
+  const ownerKey = owner?.userId ? principalKey({ kind: 'identity', identity: `user:${owner.userId}` }) : null
+  const rows = shareRows(sharing.entries, inherited, ownerKey)
+  const fromFolder = inherited.generalAccess
 
   const accessConfirm =
     confirm?.kind === 'access'
@@ -477,8 +630,13 @@ function ShareDialogContent({
         })()
       : null
 
-  const consoleAddress = new URL(orgPath(artifactPath(current.id)), window.location.origin).href
-  const address = copyLinkAddress(general.tier, list.data, consoleAddress, window.location.origin)
+  const consoleAddress = new URL(
+    orgPath(isArtifact ? artifactPath(item.id) : artifactFolderPath(item.id)),
+    window.location.origin
+  ).href
+  const address = isArtifact
+    ? copyLinkAddress(general.tier, list.data, consoleAddress, window.location.origin)
+    : consoleAddress
   const errorAt = (where: ErrorPlace) =>
     error?.where === where ? (
       <div role="alert" className={ERROR}>
@@ -494,11 +652,12 @@ function ShareDialogContent({
         aria-modal="true"
         aria-labelledby={titleId}
         data-artifact-share-dialog=""
+        data-share-kind={current.kind}
         data-share-editable={canShare ? 'true' : 'false'}
       >
         <div className="modalhead">
           <span id={titleId} className="min-w-0 flex-1 truncate font-sans text-[18px] font-semibold leading-normal">
-            {t('title', { title: current.title })}
+            {t('title', { title })}
           </span>
           <button type="button" className="iconbtn" aria-label={t('close')} title={t('close')} onClick={onClose}>
             <Icon name="x" size={16} />
@@ -525,8 +684,13 @@ function ShareDialogContent({
             </div>
             <ul className="m-0 flex list-none flex-col p-0" aria-labelledby={`${titleId}-people`}>
               {ownerRow}
-              {sharing.entries.map(entryRow)}
+              {rows.map((row) => (row.kind === 'own' ? entryRow(row.entry) : inheritedRow(row.inherited)))}
             </ul>
+            {!isArtifact ? (
+              <p data-share-folder-hint="" className="m-0 font-sans text-[12px] leading-normal text-(--text-tertiary)">
+                {t('folderHint')}
+              </p>
+            ) : null}
             {errorAt('people')}
           </section>
           <section
@@ -544,7 +708,10 @@ function ShareDialogContent({
                   <ShareMenu
                     label={t('generalAccess')}
                     value={general.tier}
-                    choices={generalAccessTiers(sharing).map((tier) => ({ value: tier, label: tierLabel(tier) }))}
+                    choices={generalAccessTiers(sharing, { link: isArtifact }).map((tier) => ({
+                      value: tier,
+                      label: tierLabel(tier)
+                    }))}
                     busy={busy === 'general'}
                     strong
                     align="start"
@@ -568,7 +735,7 @@ function ShareDialogContent({
                     value={general.role}
                     choices={roleChoices}
                     testId="tier-role"
-                    onPick={(role) => void applyAccess({ ...general, role })}
+                    onPick={pickTierRole}
                   />
                 ) : (
                   <span className={`${ROLE_TEXT} pt-[6px]`}>
@@ -596,6 +763,23 @@ function ShareDialogContent({
                 />
               </div>
             ) : null}
+            {fromFolder ? (
+              <div data-share-inherited-general={fromFolder.tier} className="flex min-h-11 min-w-0 items-center gap-3">
+                <span className="flex min-w-0 flex-1 items-center gap-3 opacity-60">
+                  <GroupMark icon={tierIcon(fromFolder.tier)} size={32} />
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate font-sans text-[13px] font-medium leading-normal text-(--text-primary)">
+                      {tierLabel(fromFolder.tier, fromFolder.conversation)}
+                    </span>
+                    <span className="block truncate font-sans text-[11.5px] leading-normal text-(--text-tertiary)">
+                      {t('inherited', { folder: fromFolder.folder.name })}
+                    </span>
+                  </span>
+                </span>
+                <span className={ROLE_TEXT}>{fromFolder.role === 'editor' ? t('role.editor') : t('role.viewer')}</span>
+              </div>
+            ) : null}
+            {heldNote('general')}
             {accessConfirm}
             {errorAt('access')}
           </section>
@@ -625,9 +809,9 @@ function ShareDialogContent({
               {errorAt('settings')}
             </section>
           ) : null}
-          {list.data ? (
+          {list.data && viewer ? (
             <ArtifactRevisionLinks
-              artifactId={current.id}
+              artifactId={item.id}
               shares={list.data}
               viewer={viewer}
               canShare={canShare}
@@ -689,17 +873,23 @@ function PersonRow({
   const t = useTranslations('Artifacts.share')
   return (
     <li data-share-entry={testId} className="flex flex-col gap-2 py-[6px]">
-      <div className={`flex min-h-11 items-center gap-3 ${inherited ? 'opacity-60' : ''}`}>
-        {mark}
-        <span className="min-w-0 flex-1">
-          <span className="block truncate font-sans text-[13px] font-medium leading-normal text-(--text-primary)">
-            {name}
-          </span>
-          {inherited || detail ? (
-            <span className="block truncate font-sans text-[11.5px] leading-normal text-(--text-tertiary)">
-              {inherited ? t('inherited', { folder: inherited }) : detail}
+      <div className="flex min-h-11 items-center gap-3">
+        {/* Greyed, but its role menu stays readable. */}
+        <span
+          data-share-inherited={inherited ? '' : undefined}
+          className={`flex min-w-0 flex-1 items-center gap-3 ${inherited ? 'opacity-60' : ''}`}
+        >
+          {mark}
+          <span className="min-w-0 flex-1">
+            <span className="block truncate font-sans text-[13px] font-medium leading-normal text-(--text-primary)">
+              {name}
             </span>
-          ) : null}
+            {inherited || detail ? (
+              <span className="block truncate font-sans text-[11.5px] leading-normal text-(--text-tertiary)">
+                {inherited ? t('inherited', { folder: inherited }) : detail}
+              </span>
+            ) : null}
+          </span>
         </span>
         {end}
       </div>

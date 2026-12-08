@@ -4,7 +4,10 @@ import {
   ARTIFACTS_NOT_ENABLED,
   type ArtifactAccessEntry,
   type ArtifactDto,
+  type ArtifactFolderDto,
+  type ArtifactFolderRef,
   type ArtifactGeneralAccessTier,
+  type ArtifactGrantRole,
   type ArtifactPrincipal,
   type ArtifactShareDto,
   type ArtifactSharing
@@ -90,11 +93,16 @@ export function chatIdentityOf(text: string): string | null {
   return identity.length <= 512 && !identity.startsWith('user:') && CHAT_IDENTITY.test(identity) ? identity : null
 }
 
-/** The general access tiers offered; Anyone in the conversation only on an artifact created in one (§6.2). */
-export function generalAccessTiers(sharing: Pick<ArtifactSharing, 'conversation'>): ArtifactGeneralAccessTier[] {
-  return sharing.conversation
+/** The general access tiers offered; Anyone in the conversation only on an object created in one (§6.2), and `link` unless left out. */
+export function generalAccessTiers(
+  sharing: Pick<ArtifactSharing, 'conversation'> & { generalAccess?: Pick<ArtifactSharing['generalAccess'], 'tier'> },
+  opts: { link?: boolean } = {}
+): ArtifactGeneralAccessTier[] {
+  const tiers: ArtifactGeneralAccessTier[] = sharing.conversation
     ? ['restricted', 'conversation', 'organization', 'link']
     : ['restricted', 'organization', 'link']
+  // The tier in force is always offered, so the menu can name it.
+  return opts.link === false && sharing.generalAccess?.tier !== 'link' ? tiers.filter((tier) => tier !== 'link') : tiers
 }
 
 const TIER_RANK: Record<ArtifactGeneralAccessTier, number> = {
@@ -107,6 +115,103 @@ const TIER_RANK: Record<ArtifactGeneralAccessTier, number> = {
 /** Whether moving general access from `from` to `to` takes it away from someone, which the dialog confirms first. */
 export function narrowsAccess(from: ArtifactGeneralAccessTier, to: ArtifactGeneralAccessTier): boolean {
   return TIER_RANK[to] < TIER_RANK[from]
+}
+
+const ROLE_RANK: Record<ArtifactGrantRole, number> = { viewer: 0, editor: 1 }
+
+/** One grant a folder above gives an item, shown greyed in its Share dialog with the folder's name (artifacts.md §6.4). */
+export interface InheritedEntry {
+  key: string
+  principal: ArtifactAccessEntry['principal']
+  role: ArtifactGrantRole
+  folder: ArtifactFolderRef
+}
+
+/** The general access a folder above gives an item, the widest one in the chain. */
+export interface InheritedGeneralAccess {
+  tier: ArtifactGeneralAccessTier
+  role: ArtifactGrantRole
+  folder: ArtifactFolderRef
+  conversation: ArtifactSharing['conversation']
+}
+
+export interface Inherited {
+  entries: Map<string, InheritedEntry>
+  generalAccess: InheritedGeneralAccess | null
+}
+
+export const NOTHING_INHERITED: Inherited = { entries: new Map(), generalAccess: null }
+
+/** What the folders above an item give it (rule 9), nearest folder first: each list entry and owner (an editor, rule 10), and general access. */
+export function inheritedFrom(chain: readonly Pick<ArtifactFolderDto, 'id' | 'name' | 'sharing'>[]): Inherited {
+  const entries = new Map<string, InheritedEntry>()
+  let generalAccess: InheritedGeneralAccess | null = null
+  // The highest role wins; between equals, the nearest folder, which is the one to change.
+  const keep = (next: InheritedEntry) => {
+    const held = entries.get(next.key)
+    if (!held || ROLE_RANK[next.role] > ROLE_RANK[held.role]) entries.set(next.key, next)
+  }
+  for (const folder of chain) {
+    const ref = { id: folder.id, name: folder.name }
+    const { owner, entries: listed, generalAccess: general, conversation } = folder.sharing
+    if (owner?.userId) {
+      const identity = `user:${owner.userId}`
+      keep({
+        key: principalKey({ kind: 'identity', identity }),
+        principal: { kind: 'identity', identity, person: owner },
+        role: 'editor',
+        folder: ref
+      })
+    }
+    for (const entry of listed) keep({ key: entry.key, principal: entry.principal, role: entry.role, folder: ref })
+    if (general.tier !== 'restricted' && (!generalAccess || accessRank(general) > accessRank(generalAccess)))
+      generalAccess = { tier: general.tier, role: general.role, folder: ref, conversation }
+  }
+  return { entries, generalAccess }
+}
+
+const accessRank = (access: { tier: ArtifactGeneralAccessTier; role: ArtifactGrantRole }) =>
+  TIER_RANK[access.tier] * 2 + ROLE_RANK[access.role]
+
+/** A row of People with access: an own entry, or one a folder gives at least as much as the entry itself does. */
+export type ShareRow =
+  | { kind: 'own'; entry: ArtifactAccessEntry }
+  | { kind: 'inherited'; inherited: InheritedEntry; own: ArtifactAccessEntry | null }
+
+/** The list's rows: own entries in order, merged with what a folder gives the same principal, then the rest of what folders give. */
+export function shareRows(
+  entries: readonly ArtifactAccessEntry[],
+  inherited: Inherited,
+  ownerKey: string | null
+): ShareRow[] {
+  const rows: ShareRow[] = entries.map((entry) => {
+    const from = inherited.entries.get(entry.key)
+    return from && ROLE_RANK[entry.role] <= ROLE_RANK[from.role]
+      ? { kind: 'inherited', inherited: from, own: entry }
+      : { kind: 'own', entry }
+  })
+  const own = new Set(entries.map((entry) => entry.key))
+  for (const from of inherited.entries.values())
+    if (!own.has(from.key) && from.key !== ownerKey) rows.push({ kind: 'inherited', inherited: from, own: null })
+  return rows
+}
+
+/** Whether a role picked for an inherited row is lower than what the folder gives, which only the folder can change (rule 9). */
+export function lowersInherited(role: ArtifactGrantRole, inherited: Pick<InheritedEntry, 'role'>): boolean {
+  return ROLE_RANK[role] < ROLE_RANK[inherited.role]
+}
+
+/** Whether lowering general access to `next` changes nothing because a folder above already gives the current access (rule 9). */
+export function generalAccessHeldByFolder(
+  current: { tier: ArtifactGeneralAccessTier; role: ArtifactGrantRole },
+  next: { tier: ArtifactGeneralAccessTier; role: ArtifactGrantRole },
+  inherited: InheritedGeneralAccess | null
+): boolean {
+  if (!inherited) return false
+  const lowers =
+    narrowsAccess(current.tier, next.tier) ||
+    (current.tier === next.tier && current.tier !== 'restricted' && ROLE_RANK[next.role] < ROLE_RANK[current.role])
+  return lowers && accessRank(current) <= accessRank(inherited)
 }
 
 /** The member an entry can transfer ownership to: a member's own entry, never a group or a chat identity (§6.4). */

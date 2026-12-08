@@ -1,7 +1,15 @@
 import { describe, expect, it } from 'vitest'
 import { ARTIFACT_TITLE_MAX as PROTOCOL_TITLE_MAX } from '@agentconnect.md/protocol'
-import type { OrgArtifactDto } from '@/lib/artifact'
+import { ApiError } from '@/lib/api'
+import type { ArtifactFolderDto, OrgArtifactDto } from '@/lib/artifact'
 import {
+  artifactFolderListFilters,
+  artifactFolderPath,
+  folderPlace,
+  folderRowActions,
+  folderSharedState,
+  moveDestinations,
+  moveRefusalOf,
   ARTIFACT_TITLE_MAX,
   artifactFilterKey,
   artifactFiltersActive,
@@ -22,6 +30,37 @@ import {
 
 const AGENT = '0b6d1d55-5f43-4c8e-9a51-2f0a8f5b1c3d'
 const params = (query: string) => new URLSearchParams(query)
+const FOLDER = '2d9e4f10-7a3b-4c5d-8e6f-112233445566'
+const folderPermissions = {
+  addTo: false,
+  rename: false,
+  share: false,
+  move: false,
+  transferOwnership: false,
+  setEditorsCanShare: false,
+  delete: false
+}
+function folder(id: string, over: Partial<ArtifactFolderDto> = {}): ArtifactFolderDto {
+  return {
+    id,
+    name: `Folder ${id}`,
+    path: [],
+    owner: null,
+    viewerIsOwner: false,
+    role: 'viewer',
+    sharing: {
+      owner: null,
+      generalAccess: { tier: 'restricted', role: 'viewer', listed: false },
+      editorsCanShare: true,
+      conversation: null,
+      entries: []
+    },
+    createdAt: '2026-12-01T00:00:00.000Z',
+    updatedAt: '2026-12-01T00:00:00.000Z',
+    permissions: folderPermissions,
+    ...over
+  }
+}
 const none = {
   rename: false,
   changeAudience: false,
@@ -56,7 +95,7 @@ const row = (
 describe('places and filters in the page URL', () => {
   it('opens on My artifacts with no filter, and keeps the defaults out of the URL', () => {
     const filters = readArtifactFilters(params(''))
-    expect(filters).toEqual({ place: 'mine', agentId: null, type: null, publiclyShared: false })
+    expect(filters).toEqual({ place: 'mine', folderId: null, agentId: null, type: null, publiclyShared: false })
     expect(artifactsPageQuery(filters)).toBe('')
     expect(artifactFiltersActive(filters)).toBe(false)
   })
@@ -74,13 +113,20 @@ describe('places and filters in the page URL', () => {
   })
 
   it('round-trips every filter, the place and the public-links tab', () => {
-    const filters = { place: 'shared' as const, agentId: AGENT, type: 'pdf' as const, publiclyShared: true }
+    const filters = {
+      place: 'shared' as const,
+      folderId: null,
+      agentId: AGENT,
+      type: 'pdf' as const,
+      publiclyShared: true
+    }
     const query = artifactsPageQuery(filters, 'public')
     expect(readArtifactFilters(params(query))).toEqual(filters)
     expect(readArtifactsTab(params(query))).toBe('public')
     expect(artifactFiltersActive(filters)).toBe(true)
     expect(clearedArtifactFilters(filters.place)).toEqual({
       place: 'shared',
+      folderId: null,
       agentId: null,
       type: null,
       publiclyShared: false
@@ -88,8 +134,9 @@ describe('places and filters in the page URL', () => {
   })
 
   it('ignores values the CP would refuse', () => {
-    expect(readArtifactFilters(params('place=everything&agent=atlas&type=video&public=true'))).toEqual({
+    expect(readArtifactFilters(params('place=everything&folder=../x&agent=atlas&type=video&public=true'))).toEqual({
       place: 'mine',
+      folderId: null,
       agentId: null,
       type: null,
       publiclyShared: false
@@ -98,10 +145,40 @@ describe('places and filters in the page URL', () => {
   })
 
   it('turns the cache key back into the list route’s place and filters', () => {
-    expect(parseArtifactFilterKey(artifactFilterKey(readArtifactFilters(params(''))))).toEqual({ place: 'mine' })
+    // My artifacts is a folder tree: its top level is the artifacts at the root.
+    expect(parseArtifactFilterKey(artifactFilterKey(readArtifactFilters(params(''))))).toEqual({
+      place: 'mine',
+      folderId: 'root'
+    })
     expect(
-      parseArtifactFilterKey(artifactFilterKey({ place: 'org', agentId: AGENT, type: 'page', publiclyShared: true }))
+      parseArtifactFilterKey(
+        artifactFilterKey({ place: 'org', folderId: null, agentId: AGENT, type: 'page', publiclyShared: true })
+      )
     ).toEqual({ place: 'org', agentId: AGENT, type: 'page', publiclyShared: true })
+  })
+
+  it('keeps an open folder with its place, and lists everything in it whatever the place', () => {
+    const filters = { ...clearedArtifactFilters('shared', FOLDER), type: 'page' as const }
+    const query = artifactsPageQuery(filters)
+    expect(query).toBe(`place=shared&folder=${FOLDER}&type=page`)
+    expect(readArtifactFilters(params(query))).toEqual(filters)
+    expect(parseArtifactFilterKey(artifactFilterKey(filters))).toEqual({ folderId: FOLDER, type: 'page' })
+    // An open folder writes even the default place, so its breadcrumbs keep it.
+    expect(artifactsPageQuery(clearedArtifactFilters('mine', FOLDER))).toBe(`place=mine&folder=${FOLDER}`)
+    expect(artifactFolderPath(FOLDER)).toBe(`/artifacts?folder=${FOLDER}`)
+  })
+
+  it('lists the folders of the open folder, my top level, or a place', () => {
+    expect(artifactFolderListFilters({ place: 'mine', folderId: null })).toEqual({ place: 'mine', parentId: 'root' })
+    expect(artifactFolderListFilters({ place: 'shared', folderId: null })).toEqual({ place: 'shared' })
+    expect(artifactFolderListFilters({ place: 'org', folderId: FOLDER })).toEqual({ parentId: FOLDER })
+  })
+
+  it('reads a folder link without a place from the folder', () => {
+    expect(folderPlace('org', folder('f', { viewerIsOwner: false }))).toBe('org')
+    expect(folderPlace(null, folder('f', { viewerIsOwner: true }))).toBe('mine')
+    expect(folderPlace(null, folder('f', { viewerIsOwner: false }))).toBe('shared')
+    expect(folderPlace(null, undefined)).toBe('mine')
   })
 
   it('keeps the title cap in step with the protocol', () => {
@@ -182,6 +259,7 @@ describe('row actions', () => {
       share: true,
       session: false,
       rename: false,
+      move: false,
       delete: false
     })
   })
@@ -216,5 +294,57 @@ describe('row actions', () => {
     const artifact = { id: 'a', title: 'T', owner: null, viewerCanView: true }
     expect(moderatedSharePath({ artifact, revision: null })).toBe('/artifacts/a')
     expect(moderatedSharePath({ artifact, revision: 3 })).toBe('/artifacts/a?revision=3')
+  })
+})
+
+describe('folders', () => {
+  it('offers a folder’s move, rename and delete only as the CP allows', () => {
+    expect(folderRowActions(folder('a'))).toEqual({
+      open: true,
+      share: true,
+      move: false,
+      rename: false,
+      delete: false
+    })
+    expect(
+      folderRowActions(folder('a', { permissions: { ...folderPermissions, move: true, rename: true, delete: true } }))
+    ).toMatchObject({ move: true, rename: true, delete: true })
+  })
+
+  it('says a folder is shared from its general access or its list', () => {
+    expect(folderSharedState(folder('a'))).toBe('none')
+    const shared = folder('a')
+    shared.sharing = { ...shared.sharing, generalAccess: { tier: 'organization', role: 'viewer', listed: true } }
+    expect(folderSharedState(shared)).toBe('org')
+  })
+
+  it('offers as destinations only folders the person can add to, never where it is or into itself', () => {
+    const add = { ...folderPermissions, addTo: true }
+    const folders = [
+      folder('here', { permissions: add }),
+      folder('view-only'),
+      folder('other', { permissions: add }),
+      folder('moved', { permissions: add }),
+      folder('inside', { permissions: add, path: [{ id: 'moved', name: 'Moved' }] })
+    ]
+    expect(moveDestinations(folders, { kind: 'artifact', id: 'x', folderId: 'here' }).map((f) => f.id)).toEqual([
+      'other',
+      'moved',
+      'inside'
+    ])
+    expect(moveDestinations(folders, { kind: 'folder', id: 'moved', parentId: 'here' }).map((f) => f.id)).toEqual([
+      'other'
+    ])
+  })
+
+  it('reads why a move was refused, naming the missing end', () => {
+    const forbidden = (reason: string) => new ApiError('no', 403, 'ARTIFACT_MOVE_FORBIDDEN', { details: { reason } })
+    expect(moveRefusalOf(forbidden('item'))).toBe('item')
+    expect(moveRefusalOf(forbidden('destination'))).toBe('destination')
+    expect(moveRefusalOf(new ApiError('no', 409, 'ARTIFACT_FOLDER_CYCLE'))).toBe('cycle')
+    expect(moveRefusalOf(new ApiError('no', 409, 'ARTIFACT_FOLDER_TOO_DEEP'))).toBe('tooDeep')
+    expect(moveRefusalOf(new ApiError('no', 409, 'ARTIFACT_NOTES_NOT_MOVABLE'))).toBe('notes')
+    expect(moveRefusalOf(new ApiError('folder not found', 404))).toBe('gone')
+    expect(moveRefusalOf(new Error('offline'))).toBe('failed')
   })
 })

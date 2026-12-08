@@ -96,6 +96,9 @@ import type { SessionFileArea } from '@/lib/shared-file'
 import type {
   ArtifactDto,
   ArtifactFileUrlDto,
+  ArtifactFolderDto,
+  ArtifactFolderMoveDto,
+  ArtifactFolderPageDto,
   ArtifactForkDto,
   ArtifactGeneralAccessTier,
   ArtifactGrantRole,
@@ -104,6 +107,7 @@ import type {
   ArtifactShareAudience,
   ArtifactShareDto,
   ArtifactListFilters,
+  ArtifactMoveDto,
   CreatedArtifactShareDto,
   OrgArtifactPageDto,
   OrgArtifactSharePageDto,
@@ -3677,6 +3681,7 @@ export function listArtifacts(
   if (filters.agentId) q.set('agentId', filters.agentId)
   if (filters.type) q.set('type', filters.type)
   if (filters.publiclyShared) q.set('publiclyShared', 'true')
+  if (filters.folderId) q.set('folderId', filters.folderId)
   const query = q.toString()
   return apiGet<OrgArtifactPageDto>(`${orgBase(opts.orgId)}/artifacts${query ? `?${query}` : ''}`)
 }
@@ -3765,6 +3770,83 @@ export function setArtifactEditorsCanShare(artifactId: string, enabled: boolean)
 /** Makes a member already on the list the owner; the old owner stays on it as an editor. */
 export function transferArtifactOwnership(artifactId: string, userId: string): Promise<ArtifactDto | undefined> {
   return apiPost<ArtifactDto | undefined>(`${artifactBase(artifactId)}/transfer`, { userId })
+}
+
+/** Puts the artifact in `folderId`, or with null at its owner's top level; `dryRun` only says who would lose access (artifacts.md §6.1 rule 11). */
+export function moveArtifact(artifactId: string, input: { folderId: string | null; dryRun: boolean }) {
+  return apiPost<ArtifactMoveDto>(`${artifactBase(artifactId)}/move`, input)
+}
+
+// Folders (artifacts.md §15): the same owner, list and general access as an artifact, and a parent.
+const folderBase = (folderId: string) => `${orgBase()}/artifact-folders/${encodeURIComponent(folderId)}`
+
+/** One page of folders by name: in `parentId` (`root` is the top level), in a `place`, or every folder the caller can view. */
+export function listArtifactFolders(
+  filters: { parentId?: string; place?: ArtifactListFilters['place'] },
+  opts: { cursor?: string; limit?: number; orgId?: string } = {}
+): Promise<ArtifactFolderPageDto> {
+  const q = new URLSearchParams()
+  if (opts.limit !== undefined) q.set('limit', String(opts.limit))
+  if (opts.cursor) q.set('cursor', opts.cursor)
+  if (filters.parentId) q.set('parentId', filters.parentId)
+  if (filters.place) q.set('place', filters.place)
+  const query = q.toString()
+  return apiGet<ArtifactFolderPageDto>(`${orgBase(opts.orgId)}/artifact-folders${query ? `?${query}` : ''}`)
+}
+
+export function getArtifactFolder(folderId: string): Promise<ArtifactFolderDto> {
+  return apiGet<ArtifactFolderDto>(folderBase(folderId))
+}
+
+/** A folder of the caller's, at their top level or in `parentId`, which needs edit on it. */
+export function createArtifactFolder(input: { name: string; parentId: string | null }): Promise<ArtifactFolderDto> {
+  return apiPost<ArtifactFolderDto>(`${orgBase()}/artifact-folders`, input)
+}
+
+export function renameArtifactFolder(folderId: string, name: string): Promise<ArtifactFolderDto> {
+  return apiPatch<ArtifactFolderDto>(folderBase(folderId), { name })
+}
+
+/** Deletes only the folder; what was in it goes back to its owners' top level. */
+export function deleteArtifactFolder(folderId: string): Promise<void> {
+  return apiDelete<void>(folderBase(folderId))
+}
+
+/** Puts the folder in `parentId`, or with null at its owner's top level; `dryRun` only says who would lose access. */
+export function moveArtifactFolder(folderId: string, input: { parentId: string | null; dryRun: boolean }) {
+  return apiPost<ArtifactFolderMoveDto>(`${folderBase(folderId)}/move`, input)
+}
+
+export function setArtifactFolderAccess(
+  folderId: string,
+  input: { principal: ArtifactPrincipal; role: ArtifactGrantRole }
+): Promise<ArtifactFolderDto | undefined> {
+  return apiPut<ArtifactFolderDto | undefined>(`${folderBase(folderId)}/access`, input)
+}
+
+export function removeArtifactFolderAccess(folderId: string, key: string): Promise<ArtifactFolderDto | undefined> {
+  return apiDelete<ArtifactFolderDto | undefined>(`${folderBase(folderId)}/access?${new URLSearchParams({ key })}`)
+}
+
+export function setArtifactFolderGeneralAccess(
+  folderId: string,
+  input: { tier: ArtifactGeneralAccessTier; role: ArtifactGrantRole; listed: boolean }
+): Promise<ArtifactFolderDto | undefined> {
+  return apiPut<ArtifactFolderDto | undefined>(`${folderBase(folderId)}/general-access`, input)
+}
+
+export function setArtifactFolderEditorsCanShare(
+  folderId: string,
+  enabled: boolean
+): Promise<ArtifactFolderDto | undefined> {
+  return apiPut<ArtifactFolderDto | undefined>(`${folderBase(folderId)}/editors-can-share`, { enabled })
+}
+
+export function transferArtifactFolderOwnership(
+  folderId: string,
+  userId: string
+): Promise<ArtifactFolderDto | undefined> {
+  return apiPost<ArtifactFolderDto | undefined>(`${folderBase(folderId)}/transfer`, { userId })
 }
 
 /** The artifact's links, live or off, then its live legacy ones (artifacts.md §8.3). */

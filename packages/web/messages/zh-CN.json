@@ -8901,6 +8901,7 @@
       "youAlone": "你",
       "orgOwners": "组织所有者",
       "orgOwnersHint": "此 Artifact 没有所有者，由组织所有者管理。",
+      "orgOwnersHintFolder": "此文件夹没有所有者，因此由组织所有者管理。",
       "notLinked": "关联账号后生效",
       "platformUser": "{platform} 用户",
       "organization": "{org} 的所有人",
@@ -8910,6 +8911,8 @@
       "deletedAgent": "已删除的 Agent",
       "agentEditorsHint": "所有可以编辑此 Agent 的人",
       "inherited": "来自 {folder}",
+      "changeOnFolder": "此访问权限来自 {folder}，请在该文件夹上更改。",
+      "folderHint": "此文件夹及其中各文件夹里的所有内容，都会获得这里授予的访问权限。",
       "role": {
         "viewer": "查看者",
         "editor": "编辑者"
@@ -8976,6 +8979,7 @@
         "changed": "所有者已被更改，请重试。",
         "noConversation": "此 Artifact 不是在会话中创建的。",
         "gone": "此 Artifact 或链接已不可用。",
+        "folderGone": "此文件夹已不存在，或你已无法打开它。",
         "notReady": "此修订版本仍在上传，请稍后重试。",
         "legacyReset": "此链接创建于支持重置之前，请改为关闭。",
         "failed": "出错了，请重试。"
@@ -9214,6 +9218,78 @@
         },
         "loadFailed": "无法加载公开链接，请稍后重试。",
         "forbidden": "只有组织所有者可以查看组织的公开链接。"
+      }
+    },
+    "folders": {
+      "new": "新建文件夹",
+      "type": "文件夹",
+      "breadcrumbs": "文件夹路径",
+      "inFolder": "位于 {folder}",
+      "moreFolders": "显示更多文件夹",
+      "openFailed": "此文件夹不存在，或你无法打开它。",
+      "backTo": "返回{place}",
+      "empty": {
+        "title": "此文件夹为空",
+        "description": "可用“移动到…”把 Artifact 或文件夹移到这里，或新建文件夹。"
+      },
+      "cancel": "取消",
+      "nameLabel": "名称",
+      "actions": {
+        "move": "移动到…"
+      },
+      "create": {
+        "title": "新建文件夹",
+        "action": "创建",
+        "creating": "正在创建…"
+      },
+      "rename": {
+        "title": "重命名文件夹",
+        "action": "保存",
+        "saving": "正在保存…"
+      },
+      "delete": {
+        "title": "删除文件夹“{name}”？",
+        "body": "这只会立即并永久删除文件夹本身。其中的内容都不会被删除：里面的每个 Artifact 和文件夹都会回到其所有者的顶层，并失去此文件夹授予的访问权限。",
+        "confirm": "删除文件夹",
+        "deleting": "正在删除…"
+      },
+      "errors": {
+        "addForbidden": "你对此文件夹只有查看权限，无法向其中添加内容。",
+        "deleteForbidden": "只有文件夹所有者或组织所有者可以删除它。",
+        "tooDeep": "文件夹最多嵌套 20 层。",
+        "forbidden": "你在此文件夹上的角色不允许执行此操作。",
+        "gone": "此文件夹已不存在，或你已无法打开它。",
+        "failed": "出了点问题，请重试。"
+      },
+      "move": {
+        "title": "移动“{title}”",
+        "topMine": "我的 Artifact（顶层）",
+        "topOwner": "其所有者的顶层",
+        "search": "搜索文件夹",
+        "destinations": "移动到的位置",
+        "none": "没有你可以添加内容的文件夹。",
+        "more": "加载更多文件夹",
+        "loadFailed": "无法加载文件夹，请稍后重试。",
+        "action": "移动",
+        "moving": "正在移动…",
+        "confirm": "仍然移动",
+        "back": "选择其他位置",
+        "losesAccess": "以下人员将失去访问权限：",
+        "lostLine": "{who} · {role} · 来自 {folder}",
+        "editor": "编辑者",
+        "viewer": "查看者",
+        "conversationTier": "该文件夹所在会话中的任何人",
+        "someone": "某人",
+        "folderOwner": "{name}（文件夹所有者）",
+        "refused": {
+          "item": "你无法移动它。只有其所有者可以移动，或在允许编辑者共享时由编辑者移动。",
+          "destination": "你无法将内容移入该文件夹。你需要是它的所有者或编辑者。",
+          "gone": "该文件夹已不存在，或你已无法打开它。",
+          "cycle": "文件夹不能移入自身或其内部的文件夹。",
+          "tooDeep": "文件夹最多嵌套 20 层。",
+          "notes": "纪要不能放入文件夹。",
+          "failed": "出了点问题，请重试。"
+        }
       }
     }
   },

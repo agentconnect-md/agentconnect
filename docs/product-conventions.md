@@ -968,6 +968,27 @@ is the latest link or a revision's, who last turned it on and when, and can revo
 link or delete the artifact without being able to open it; it never shows an address. On a
 phone the rows are cards and the actions open in a bottom sheet.
 
+**Folders** ([artifacts.md](designs/artifacts.md) §15) work as in Google Drive's My Drive. My
+artifacts is a folder tree: its top level lists the viewer's own top-level folders, then their
+top-level artifacts; Shared with me and Organization list the folders shared with the viewer or
+listed for the organization above their artifacts. Opening a folder sets `?folder=<id>` beside
+the place and lists the folders and artifacts in it, whoever owns them, under breadcrumbs from
+the place through each folder above it that the viewer can open; a folder whose parent they
+cannot open shows only the place above it, and an artifact whose folder they cannot open appears
+in Shared with me without its folder (one whose folder they can open there says "In <folder>").
+The agent, type and publicly shared filters narrow the artifacts of the current level and hide
+its folders. **New folder** is offered at My artifacts' top level and inside a folder the viewer
+can add to; a folder made there is Restricted with only its creator. A folder's menu, and the
+open folder's menu beside its breadcrumbs, offer Share, Move to…, Rename and Delete as the viewer
+is allowed; deleting is for its owner and organization owners, and its confirmation says that
+only the folder is deleted, for good, and that what was in it goes back to its owners' top level.
+**Move to…** on an artifact or a folder lists the folders the viewer can add to, with their
+path, and the top level; moving first asks the control plane without moving, names everyone who
+would lose access ("These people will lose access", each with the role and the folder it came
+from) and moves only after **Move anyway**, while a move nobody loses access by happens at once.
+A refused move says which end is missing (the item, or edit on the destination), or that a
+folder cannot go inside itself or past 20 levels; there are no shortcuts.
+
 The **Share** dialog ([artifacts.md](designs/artifacts.md) §6.4) is the same from the viewer
 and an Artifacts page row. **Add people or groups** finds organization members and offers the
 whole organization and, when the artifact records one, the conversation it was created in; a
@@ -989,6 +1010,14 @@ link to the shown revision for members or anyone, switches a revision link betwe
 and anyone (with the public notice first), and links can be copied, turned off and reset
 (older ones only turned off). Someone who may not share sees who has access and Copy
 link, with no controls. On a phone the dialog is a bottom sheet.
+A folder has the same dialog, on the folder's routes, with a note that everything in it gets
+what it gives; Anyone with the link and fixed-revision links are not offered on a folder yet,
+and Copy link copies the folder's console address. On an item in a folder, the entries and the
+general access each folder above it gives (its list, its owner as an editor, and the widest
+general access) are shown greyed with "From <folder>"; an own entry the folder matches or
+exceeds shows as the folder's. Raising an inherited role adds the entry on the item; lowering
+it, or lowering general access the folder already gives, changes nothing and says "Change it on
+the folder".
 The viewer's info line and the conversation card name each live link's kind and audience,
 never its address. A share page names "Latest revision (rN)" or "Revision N", and reloads
 itself when a latest link moves on while it is open.
