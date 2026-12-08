@@ -383,39 +383,43 @@ export function artifactGuide(offered: boolean): Record<string, unknown> {
       'Work in your session outputs (`files:outputs/…`), then publish the file or directory. Nothing is published ' +
         'implicitly, and outputs are cleaned up with the workspace; the published revision is kept.',
       'A new artifact needs `title`. To change it later, publish again with its `artifactId`: each publication is a ' +
-        'new revision of the same artifact. You can revise only artifacts you created.',
+        'new revision of the same artifact, whichever agent published it before.',
       'An update names what it was built on: `baseRevision` is the revision you fetched or last published. Another ' +
         'conversation of yours may have published since; then the update is refused with the newer revision, who ' +
         'published it and the files that changed. Fetch that revision, reapply your change to its files and publish ' +
         'again with it as `baseRevision`. Nothing is merged for you. Pass `replace: true` instead of a base only ' +
         'when your files should stand in for the latest revision, such as a report regenerated from scratch, or ' +
         'when the person wants their version to win.',
-      'An update lands only when the person who started the turn may change the artifact: an organization member ' +
-        'who can view it, or an organization owner; a schedule or hook acts as its creator. Another member’s update ' +
-        'is published as a new artifact of theirs, a fork whose result carries `forkedFrom`: tell them, and give its ' +
-        'link; the original is unchanged. An update from someone outside the organization, an unlinked chat account, ' +
-        'or a schedule or hook whose creator may not change it is refused, and nothing is published.',
+      'You act as the person who started the turn, as an app acts for its user, with exactly what they may do; a ' +
+        'schedule or hook acts as the person who set it up. Each artifact has one owner, the person it was made ' +
+        'for; everyone else is a viewer (opens it) or an editor (also has an agent change it). A new artifact is ' +
+        'theirs; a new revision lands only when they own the artifact or can edit it. A viewer’s update is refused ' +
+        'and nothing is published: tell them they can only view it and that its owner has to give them edit access. ' +
+        'Someone outside the organization, a chat account not linked to an AgentConnect account, or a turn that ' +
+        'cannot be tied to a person cannot change existing artifacts either; the refusal says why.',
+      'Who can open an artifact is its general access: Restricted (its owner and the people on its list), Anyone in ' +
+        'the conversation (the members of the conversation it was created in, as viewers by default; the default ' +
+        'for one made in a channel), the organization, or Anyone with the link, which is public. A new artifact made ' +
+        'in a private conversation is Restricted.',
       'A directory publishes every regular file in it (`.git` is left out) as one revision and needs `entry`, the ' +
         'file that opens first. Up to 200 files and 200 MB per revision. Empty files, links and special files are ' +
         'refused by name. The console opens the entry file alone, so make an HTML page self-contained.',
       'Give the person the returned `link` in your reply, and say who can open it from `whoCanOpen`. When the ' +
-        'result has `shareLinksNotice`, also say who sees the new revision through live share links: everyone ' +
-        'holding a public latest link sees it at once. On a chat platform publishing posts nothing by itself; in the ' +
-        'console the conversation also shows a card.',
+        'artifact is public (`public: true`), say so plainly: anyone holding its link sees each revision at once. ' +
+        'When the result has `shareLinksNotice`, also say who sees the new revision through live share links. On a ' +
+        'chat platform publishing posts nothing by itself; in the console the conversation also shows a card.',
       'fetchArtifact downloads a revision into a directory of its own, `files:outputs/<title>-<id>-r<revision>/`, so ' +
         'you can keep working after the workspace was cleaned up or merge with a newer revision without losing your ' +
-        'files; fetching the same revision again replaces its directory. listArtifacts shows what this conversation ' +
-        'can reach, with each artifact’s latest revision.',
-      'Where offered, shareArtifact gives a link for people outside this conversation. Each artifact has one latest ' +
-        'link, which always opens its newest revision, and each revision has one link that stays on it; sharing ' +
-        'again returns the same link. "org" admits signed-in members, "public" anyone with the link: only when ' +
-        'asked, since downloaded copies cannot be recalled and a public latest link also shows every later revision. ' +
-        'A live link keeps its audience; only the owner switches it, in the console. unshareArtifact turns a link ' +
-        'off, and sharing again brings the same address back; with `reset: true` it gives a leaked link a new ' +
-        'address. Both act for the organization member who started the turn.',
-      'Where offered, deleteArtifact removes an artifact you published for good — every revision, its files and ' +
-        'its share links — so use it only when the person asks to delete it; only its owner or an organization ' +
-        'owner may.'
+        'files; fetching the same revision again replaces its directory. listArtifacts shows what the person who ' +
+        'started the turn can open, with each artifact’s latest revision and their role on it. Both follow the ' +
+        'person, not this conversation: what you fetch into the session or quote in a reply is seen by everyone in it.',
+      'Where offered, shareArtifact changes who can open an artifact (`generalAccess`), or gives a link fixed to one ' +
+        'revision (`revision` with `audience`). Only the owner, or an editor while the owner lets editors share, may. ' +
+        'Choose Anyone with the link only when asked: anyone with the link opens every later revision too, and ' +
+        'downloaded copies cannot be recalled. unshareArtifact turns a link off, and sharing again brings the same ' +
+        'address back; with `reset: true` it gives a leaked link a new address.',
+      'Where offered, deleteArtifact removes an artifact for good — every revision, its files and its share links — ' +
+        'so use it only when the person asks to delete it; only its owner or an organization owner may.'
     ],
     examples: [
       {
@@ -427,7 +431,7 @@ export function artifactGuide(offered: boolean): Record<string, unknown> {
         arguments: { path: 'files:outputs/dashboard', title: 'Build dashboard', entry: 'index.html' }
       },
       {
-        use: 'Publish the next revision of an artifact you created, built on revision 3',
+        use: 'Publish the next revision of an artifact, built on revision 3',
         arguments: {
           path: 'files:outputs/q3-report.html',
           artifactId: '00000000-0000-4000-8000-000000000001',

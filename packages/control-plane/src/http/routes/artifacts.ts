@@ -12,7 +12,6 @@ import {
   principalKey,
   sharingAfterAudienceWrite,
   withEntryRole,
-  withGeneralAccess,
   withoutEntry,
   type ArtifactPermission as Permission,
   type ArtifactPrincipal
@@ -25,6 +24,7 @@ import { NOTES_SOURCE_MEDIA_FEATURE, NOTES_SOURCE_READS_FEATURE } from '@agentco
 import { assembleNotesMedia, NotesMediaRefusal, notesMediaHeaders } from '../notes-media.js'
 import { artifactEditAction, editReopensSession } from '../../artifacts/edit.js'
 import { artifactKind } from '../../artifacts/kind.js'
+import { setGeneralAccess } from '../../artifacts/general-access.js'
 import { ArtifactRefusal } from '../../artifacts/service.js'
 import { signFiles } from '../../artifacts/sign-files.js'
 import type { ArtifactLink } from '../../artifacts/shares.js'
@@ -1209,10 +1209,14 @@ export function artifactRoutes(deps: HttpDeps) {
         if (!found) return reply.code(404).send(notFound)
         const { artifact, viewer, canView } = found
         if (!can(ArtifactPermission.Share, artifact, viewer)) return refuse(reply, canView)
-        if (
-          req.body.tier === 'conversation' &&
-          (artifact.externalProvider === null || artifact.externalScopeId === null)
-        ) {
+        const result = await setGeneralAccess(
+          { artifacts: deps.repos.artifact, shares: deps.artifactShares },
+          orgOf(req),
+          artifact,
+          req.body,
+          `user:${ctxOf(req).userId}`
+        )
+        if (result.state === 'no-conversation') {
           return reply.code(409).send({
             error: 'Conflict',
             statusCode: 409,
@@ -1220,21 +1224,8 @@ export function artifactRoutes(deps: HttpDeps) {
             message: 'this artifact was not created in a conversation'
           })
         }
-        // General access first, then the link; each link change acts on general access as it stands under the lock (§8.3).
-        const changed = await deps.repos.artifact.changeSharing(orgOf(req), artifact.id, (state) =>
-          withGeneralAccess(state, req.body)
-        )
-        if (!changed) return reply.code(404).send(notFound)
-        if (req.body.tier === 'link') {
-          // A later change that left the link meanwhile wins; this request then answers the artifact as it is.
-          const on = await deps.artifactShares.latestPublic(orgOf(req), artifact.id, `user:${ctxOf(req).userId}`)
-          if (on.state === 'gone') return reply.code(404).send(notFound)
-        } else {
-          await deps.artifactShares.turnOffLatest(orgOf(req), artifact.id)
-        }
-        const now = await deps.repos.artifact.get(orgOf(req), artifact.id)
-        if (!now) return reply.code(404).send(notFound)
-        return sharingAnswer(req, reply, now)
+        if (result.state === 'gone') return reply.code(404).send(notFound)
+        return sharingAnswer(req, reply, result.artifact)
       }
     )
 

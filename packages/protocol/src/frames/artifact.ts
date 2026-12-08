@@ -13,8 +13,10 @@ export const ARTIFACT_DELETE_FEATURE = 'artifact-delete-v1'
 export const ARTIFACT_BASE_FEATURE = 'artifact-base-v1'
 /** This CP serves D27 links: one `latest` link per artifact and one per revision, the same link every time, and unshare's `reset` (artifacts.md §7.1, §8.3). */
 export const ARTIFACT_LINKS_FEATURE = 'artifact-links-v2'
-/** This CP lands an update only for someone who may change the artifact, forks another member's and refuses the rest as `cannot-change` (artifacts.md §7.4). */
+/** This CP refuses an update from someone who may not change the artifact as `cannot-change`; one before `artifact-sharing-v1` may fork it instead (artifacts.md §7.2). */
 export const ARTIFACT_FORK_FEATURE = 'artifact-fork-v1'
+/** This CP takes `generalAccess` on `artifact/share` and reports `access` and `role` on its results (artifacts.md §6.2, §7.2). */
+export const ARTIFACT_SHARING_FEATURE = 'artifact-sharing-v1'
 
 /** Files one revision may hold (artifacts.md §10.2). */
 export const ARTIFACT_MAX_FILES = 200
@@ -180,6 +182,42 @@ export const ArtifactAudienceSummary = z.object({
 })
 export type ArtifactAudienceSummary = z.infer<typeof ArtifactAudienceSummary>
 
+/** General access's four tiers (artifacts.md §6.2): `conversation` is Anyone in the conversation, `link` Anyone with the link. */
+export const ArtifactGeneralAccessTier = z.enum(['restricted', 'conversation', 'organization', 'link'])
+export type ArtifactGeneralAccessTier = z.infer<typeof ArtifactGeneralAccessTier>
+
+/** The role a tier or an entry gives (artifacts.md §6.1). */
+export const ArtifactGrantRole = z.enum(['viewer', 'editor'])
+export type ArtifactGrantRole = z.infer<typeof ArtifactGrantRole>
+
+/** A person's role on an artifact: the highest of ownership, the list and general access (artifacts.md §6.1). */
+export const ArtifactRole = z.enum(['viewer', 'editor', 'owner'])
+export type ArtifactRole = z.infer<typeof ArtifactRole>
+
+/** General access as set: `role` means nothing for `restricted`, and only `organization` can be `listed` (artifacts.md §6.2). */
+export const ArtifactGeneralAccess = z.object({
+  tier: ArtifactGeneralAccessTier,
+  role: ArtifactGrantRole,
+  listed: z.boolean()
+})
+export type ArtifactGeneralAccess = z.infer<typeof ArtifactGeneralAccess>
+
+/** Who can open an artifact now under the sharing model, so the agent can tell the person (artifacts.md §7.2). */
+export const ArtifactAccessSummary = z.object({
+  /** `member` is a member of the organization, `unlinked` a chat identity not yet linked, `none` an artifact organization owners manage. */
+  owner: z.enum(['member', 'unlinked', 'none']),
+  /** The owner's display name, when a member; absent where the CP did not look it up. */
+  ownerName: z.string().min(1).max(256).optional(),
+  generalAccess: ArtifactGeneralAccess,
+  /** The platform of the conversation `conversation` general access refers to. */
+  conversationProvider: z.string().min(1).max(64).optional(),
+  /** People and groups on the list besides the owner. */
+  entries: z.number().int().nonnegative(),
+  /** Anyone with the link opens it without signing in, through its own general access or, once folders exist, a folder's. */
+  public: z.boolean()
+})
+export type ArtifactAccessSummary = z.infer<typeof ArtifactAccessSummary>
+
 export const ArtifactShareAudience = z.enum(['public', 'org'])
 export type ArtifactShareAudience = z.infer<typeof ArtifactShareAudience>
 
@@ -222,8 +260,10 @@ export const ArtifactPublished = z.object({
   audience: ArtifactAudienceSummary,
   /** Every live link and its audience, so the agent can tell who sees this revision (§7.2); absent from a CP without `artifact-links-v2`. */
   links: z.array(ArtifactShareSummary).max(ARTIFACT_LIST_SHARES_MAX).optional(),
-  /** Set when the update's person may not change the artifact it named, so this is revision 1 of their fork of it (§7.4). */
-  forkedFrom: ArtifactForkedFrom.optional()
+  /** Set by a CP with `artifact-fork-v1` only, which forked an update its person may not make; a newer CP refuses it instead (§7.2). */
+  forkedFrom: ArtifactForkedFrom.optional(),
+  /** Who can open it now; absent from a CP without `artifact-sharing-v1`. */
+  access: ArtifactAccessSummary.optional()
 })
 export type ArtifactPublished = z.infer<typeof ArtifactPublished>
 
@@ -282,7 +322,7 @@ export const ArtifactPublishBeginOk = z.discriminatedUnion('state', [
     uploads: z.array(ArtifactUpload).max(ARTIFACT_MAX_FILES),
     /** When the PUTs stop being accepted, epoch milliseconds. */
     expiresAt: z.number().int(),
-    /** Set when this pending revision 1 is a fork of the artifact the update named; upload to `artifactId` as usual (§7.4). */
+    /** Set by a CP with `artifact-fork-v1` only, when this pending revision 1 forks the artifact the update named; upload to `artifactId` as usual. */
     forkedFrom: ArtifactForkedFrom.optional()
   }),
   ArtifactPublished.extend({ state: z.literal('ready') })
@@ -324,21 +364,27 @@ export const ArtifactStaleBase = z.object({
 })
 export type ArtifactStaleBase = z.infer<typeof ArtifactStaleBase>
 
-/** Whose update a `cannot-change` refusal turned away, so the daemon can word it (artifacts.md §7.4). */
+/** Whose request a `cannot-change` or `no-member-authority` refusal turned away, so the daemon can word it (artifacts.md §7.2, §7.3). */
 export const ArtifactCannotChangeWho = z.enum([
-  /** Someone the CP cannot place in the organization: a guest, a bot, a non-member console user, or a turn with no initiator. */
+  /** Someone the CP cannot place in the organization: a guest, a bot or a non-member console user. */
   'non-member',
   /** A chat sender who has not linked a console member. */
   'unlinked',
   /** A cron or hook whose creator cannot view the artifact or has left the organization. */
   'trigger-creator',
   /** A member who can only view the artifact (artifacts.md §7.2); an older daemon words it from the CP's message. */
-  'viewer'
+  'viewer',
+  /** A turn §7.3's walk ties to no person (D41); an older daemon words it from the CP's message. */
+  'nobody'
 ])
 export type ArtifactCannotChangeWho = z.infer<typeof ArtifactCannotChangeWho>
 
-/** The `details` of a `cannot-change` refusal beside `reason`. */
-export const ArtifactCannotChange = z.object({ who: ArtifactCannotChangeWho })
+/** The `details` of a `cannot-change` or `no-member-authority` refusal beside `reason`. */
+export const ArtifactCannotChange = z.object({
+  who: ArtifactCannotChangeWho,
+  /** For `viewer`: the owner's display name, whom the person asks for edit access. */
+  ownerName: z.string().min(1).max(256).optional()
+})
 export type ArtifactCannotChange = z.infer<typeof ArtifactCannotChange>
 
 /** D→C REQ: presign GETs for one ready revision the session reaches; the latest when `revision` is absent. */
@@ -382,8 +428,12 @@ export const ArtifactListEntry = z.object({
   artifactId: z.string().uuid(),
   title: ArtifactTitle,
   audience: ArtifactAudienceSummary,
-  /** True when this agent produced revision 1, so it may append. */
+  /** True when this agent produced revision 1; who may append is `role` where present (§7.2). */
   producedByAgent: z.boolean(),
+  /** The role of the person the turn acts as; absent from a CP without `artifact-sharing-v1`. */
+  role: ArtifactRole.optional(),
+  /** Who can open it now; absent from a CP without `artifact-sharing-v1`. */
+  access: ArtifactAccessSummary.optional(),
   updatedAt: z.string().datetime(),
   latest: z.object({
     revision: z.number().int().positive(),
@@ -406,7 +456,7 @@ export const ArtifactListOk = z.object({
 })
 export type ArtifactListOk = z.infer<typeof ArtifactListOk>
 
-/** D→C REQ: turn on or get a link of an artifact this agent produced and the session reaches, as the turn's member (§7.1, §7.3). */
+/** D→C REQ: set general access, or turn on or get a link, as the person the turn acts as (§7.1, §7.2, §7.3). */
 export const ArtifactShareReq = z
   .object({
     agentId: z.string().uuid(),
@@ -416,14 +466,22 @@ export const ArtifactShareReq = z
     kind: ArtifactShareKind.optional(),
     /** The revision whose link to return; absent without `kind`, the latest ready revision's link, as older daemons ask. */
     revision: z.number().int().positive().optional(),
-    /** The audience an off or new link is turned on with; a live link keeps its own. */
-    audience: ArtifactShareAudience,
-    /** Whose §6.3 authority the share uses; absent, or not resolving to a member, is refused. */
+    /** The audience an off or new link is turned on with; a live link keeps its own. Required unless `generalAccess` is set. */
+    audience: ArtifactShareAudience.optional(),
+    /** Set general access instead of a link (§6.2); send it only to a CP with `artifact-sharing-v1`. */
+    generalAccess: ArtifactGeneralAccess.optional(),
+    /** Whose authority the share uses; absent, the CP walks from the session's initiator (§7.3). */
     initiator: ArtifactInitiator.optional()
   })
   .superRefine((req, ctx) => {
     if (req.kind === 'latest' && req.revision !== undefined) {
       ctx.addIssue({ code: 'custom', message: 'a latest link names no revision', path: ['revision'] })
+    }
+    if (req.generalAccess && (req.kind !== undefined || req.revision !== undefined || req.audience !== undefined)) {
+      ctx.addIssue({ code: 'custom', message: 'general access names no link', path: ['generalAccess'] })
+    }
+    if (!req.generalAccess && req.audience === undefined) {
+      ctx.addIssue({ code: 'custom', message: 'a link needs an audience', path: ['audience'] })
     }
   })
 export type ArtifactShareReq = z.infer<typeof ArtifactShareReq>
@@ -439,6 +497,32 @@ export const ArtifactShareOk = ArtifactShareSummary.extend({
   turnedOn: z.boolean().optional()
 })
 export type ArtifactShareOk = z.infer<typeof ArtifactShareOk>
+
+/** C→D REP to a share with `generalAccess`: who can open the artifact now and the address to give (artifacts.md §6.4). */
+export const ArtifactGeneralAccessOk = z.object({
+  artifactId: z.string().uuid(),
+  title: ArtifactTitle,
+  access: ArtifactAccessSummary,
+  /** The artifact's console page, `/<org slug>/artifacts/<id>`, which needs a sign-in. */
+  linkPath: z.string().min(1).max(512),
+  link: z.string().url().optional(),
+  /** Under Anyone with the link: the `latest` link that is its public address (§8.3). */
+  publicLink: z
+    .object({
+      shareId: z.string().uuid(),
+      displayTail: z.string().min(1).max(16),
+      linkPath: z.string().min(1).max(512),
+      link: z.string().url().optional(),
+      /** Whether this request turned it on; false when it was already live. */
+      turnedOn: z.boolean()
+    })
+    .optional()
+})
+export type ArtifactGeneralAccessOk = z.infer<typeof ArtifactGeneralAccessOk>
+
+/** `artifact/share/ok`: a link, or general access for a request that set it. */
+export const ArtifactShareResult = z.union([ArtifactShareOk, ArtifactGeneralAccessOk])
+export type ArtifactShareResult = z.infer<typeof ArtifactShareResult>
 
 /** D→C REQ: turn one link off, or with `reset` give it a new address, by its id, on an artifact this agent produced and the session reaches. */
 export const ArtifactUnshareReq = z.object({
@@ -504,9 +588,9 @@ export const ArtifactRefusalReason = z.enum([
   'session-unknown',
   /** The session belongs to another agent, or its content was deleted. */
   'session-denied',
-  /** No such artifact or revision, or the session's audience may not see it (§7.2). */
+  /** No such artifact or revision, or the person the turn acts as may not view it (§7.2). */
   'not-found',
-  /** The artifact exists and is reachable, but this agent did not produce its revision 1 (§7.2). */
+  /** Notes, which only their own conversation's notes run revises; an older CP also sends it to an agent that did not produce revision 1. */
   'not-producer',
   /** A file is larger than one transfer may carry. */
   'too-large',
@@ -520,9 +604,9 @@ export const ArtifactRefusalReason = z.enum([
   'title-required',
   /** At complete, an object is missing or does not hold the declared bytes. */
   'incomplete',
-  /** The turn has no organization member's authority: a non-member, an unlinked sender, or a trigger without a member creator (§7.3). */
+  /** The turn's person is not a member who may reach what exists; `details` are `ArtifactCannotChange` from a CP with `artifact-sharing-v1` (§7.2, §7.3). */
   'no-member-authority',
-  /** The member may not do this under §6.3, such as turning a link on as `public`, or a reset, by someone who is not the owner. */
+  /** The person may not share the artifact: only its owner, or an editor while editors can share (§6.1). */
   'share-forbidden',
   /** The revision is still uploading. */
   'revision-not-ready',
@@ -534,8 +618,10 @@ export const ArtifactRefusalReason = z.enum([
   'delete-forbidden',
   /** A link made before D27, whose address was never stored: it can be turned off, not reset (artifacts.md §8.3). */
   'share-legacy',
-  /** The update's person may not change the artifact and gets no fork; `details` are `ArtifactCannotChange` (§7.4). */
+  /** The update's person may not change the artifact; `details` are `ArtifactCannotChange` (§7.2). */
   'cannot-change',
+  /** `conversation` general access on an artifact that was not created in a conversation (§6.2). */
+  'no-conversation',
   /** A notes run published something other than one Markdown file (notes.md §5). */
   'notes-format'
 ])

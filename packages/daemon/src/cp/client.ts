@@ -191,10 +191,12 @@ import {
   ARTIFACT_BASE_FEATURE,
   ARTIFACT_LINKS_FEATURE,
   ARTIFACT_FORK_FEATURE,
+  ARTIFACT_SHARING_FEATURE,
   type ArtifactDeleteOk,
   type ArtifactDeleteReq,
   type ArtifactFetchOk,
   type ArtifactFetchReq,
+  type ArtifactGeneralAccessOk,
   type ArtifactListOk,
   type ArtifactListReq,
   type ArtifactPublishBeginOk,
@@ -1371,9 +1373,14 @@ export class CpClient {
     return this.supportsArtifactShares() && this.supportsServerFeature(ARTIFACT_LINKS_FEATURE)
   }
 
-  /** Whether the connected CP forks another member's update and refuses others as `cannot-change`; the publish tool words a fork only then. */
+  /** Whether the connected CP may answer an update with `forkedFrom`; the publish tool reads it only then. */
   supportsArtifactFork(): boolean {
     return this.supportsArtifacts() && this.supportsServerFeature(ARTIFACT_FORK_FEATURE)
+  }
+
+  /** Whether the connected CP takes `generalAccess` on a share and reports `access`; the share tool offers it only then. */
+  supportsArtifactSharing(): boolean {
+    return this.supportsArtifactShares() && this.supportsServerFeature(ARTIFACT_SHARING_FEATURE)
   }
 
   /** Record a pending revision and presign one PUT per file, or the ready result a replayed key reached. */
@@ -1402,6 +1409,14 @@ export class CpClient {
   /** A share link to one ready revision, with the turn initiator's authority. */
   async shareArtifact(payload: ArtifactShareReq, orgId?: string): Promise<ArtifactShareOk> {
     return (await this.artifactRequest('artifact/share', payload, orgId)) as ArtifactShareOk
+  }
+
+  /** An artifact's general access set as the turn's person; an older CP, which would drop the field, is never asked. */
+  async setArtifactGeneralAccess(payload: ArtifactShareReq, orgId?: string): Promise<ArtifactGeneralAccessOk> {
+    if (!this.supportsServerFeature(ARTIFACT_SHARING_FEATURE)) {
+      throw new WireError('UNKNOWN_FRAME', 'this control plane does not set general access', false)
+    }
+    return (await this.artifactRequest('artifact/share', payload, orgId)) as ArtifactGeneralAccessOk
   }
 
   /** Revoke one share, with the turn initiator's authority. */
