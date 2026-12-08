@@ -291,16 +291,23 @@ describe('credentialed GitLab Sources (daemon path)', () => {
       token: async (agentId, repository) => `token-${agentId}-${repository.externalId}`
     })
     const archive = tarGzip({ 'skills/alpha/SKILL.md': '# alpha\n' }, `skills-${COMMIT.slice(0, 12)}`)
-    const calls: Array<{ url: string; token: string | null; redirect: RequestInit['redirect'] }> = []
+    const calls: Array<{
+      url: string
+      token: string | null
+      accept: string | null
+      redirect: RequestInit['redirect']
+    }> = []
     const destination = await mkdtemp(join(root, 'gitlab-'))
     const result = await acquireGitSkillSource(gitlabEntry({ ref: 'main', subDir: 'skills' }), {
       destination,
       agentId: 'agent-1',
       useGitCredential: false,
       fetch: async (input, init) => {
+        const headers = new Headers(init?.headers)
         calls.push({
           url: String(input),
-          token: new Headers(init?.headers).get('private-token'),
+          token: headers.get('private-token'),
+          accept: headers.get('accept'),
           redirect: init?.redirect
         })
         return new Response(new Uint8Array(archive), { status: 200 })
@@ -311,6 +318,8 @@ describe('credentialed GitLab Sources (daemon path)', () => {
       {
         url: `https://gitlab.example.test/api/v4/projects/77/repository/archive.tar.gz?sha=${COMMIT}`,
         token: 'token-agent-1-77',
+        // GitLab answers the archive as application/octet-stream, so Accept must admit it.
+        accept: expect.stringContaining('application/octet-stream'),
         redirect: 'error'
       }
     ])

@@ -3828,7 +3828,7 @@
           "ref_moved": "The ref moved during installation. It will retry on the next sync.",
           "commit_unavailable": "The commit or subdirectory isn't available from the host.",
           "sha_fetch_refused": "The host refused to fetch the pinned commit.",
-          "fetch_failed": "Fetching the repository failed: the host may be unreachable, or it redirected.",
+          "fetch_failed": "Fetching the repository failed: the host was unreachable, redirected, or refused the download.",
           "limits_exceeded": "The source is over the install limits, or has no SKILL.md.",
           "cli_failed": "The skills installer failed, or the workspace already has a skill folder with that name."
         }
