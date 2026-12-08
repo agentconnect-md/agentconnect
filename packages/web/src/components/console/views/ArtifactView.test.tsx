@@ -34,7 +34,11 @@ vi.mock('@/components/console/PlaygroundProvider', () => ({
   usePlayground: () => ({ openPlayground: pg.open, setPgInput: pg.setInput })
 }))
 vi.mock('@/lib/data-context', () => ({
-  useConsoleData: () => ({ agents: [{ id: AGENT, name: 'atlas', displayName: 'Atlas' }] })
+  useConsoleData: () => ({ agents: [{ id: AGENT, name: 'atlas', displayName: 'Atlas', runtime: 'claude' }] })
+}))
+vi.mock('@/components/marks', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/components/marks')>()),
+  AgentIconView: () => <span data-agent-icon="" />
 }))
 vi.mock('@/lib/org-context', () => ({
   useOrgs: () => ({ activeOrg: { id: 'org-1' }, orgPath: (path: string) => `/acme${path}` })
@@ -165,13 +169,65 @@ describe('requestedRevision', () => {
 })
 
 describe('ArtifactView', () => {
-  it('opens the latest revision without a revision in the URL, with the info line', async () => {
+  it('opens the latest revision without a revision in the URL', async () => {
     await renderView('')
     expect(api.getArtifactRevision).toHaveBeenCalledWith(ID, 3)
     expect(container.querySelector('h1')!.textContent).toBe('Release notes')
-    expect(container.textContent).toContain('Atlas')
-    expect(container.textContent).toContain('Everyone')
     expect(container.querySelector('pre code')!.textContent).toBe('body of r3')
+  })
+
+  describe('the header, laid out like a session’s (artifacts.md §11.3)', () => {
+    const header = () => container.querySelector('[data-artifact-header]')!
+    const detail = (key: string) => container.querySelector(`[data-artifact-detail="${key}"]`)
+
+    it('runs the divider from the nav’s edge to the page’s, with no dock and no room for a Panels toggle', async () => {
+      await renderView('')
+      const column = container.querySelector('[data-artifact-column]')!
+      expect(column.classList.contains('desktop:before:-left-[30px]')).toBe(true)
+      expect(column.classList.contains('desktop:before:-right-[30px]')).toBe(true)
+      expect(header().classList.contains('desktop:max-wide:pr-11')).toBe(false)
+      expect(header().querySelector('button[aria-label="Share"]')).not.toBeNull()
+      expect(header().querySelector('button[aria-label="Download"]')).not.toBeNull()
+    })
+
+    it('shows the producing agent’s card and keeps who can see it, the time and links behind Details', async () => {
+      api.getArtifact.mockResolvedValue({
+        ...ARTIFACT,
+        revisions: [{ ...summary(3, 'Atlas'), producedBy: { agentId: AGENT, name: 'Atlas' } }, summary(2, 'Hermes')]
+      })
+      await renderView('')
+      expect(header().querySelector('[data-header-people]')?.getAttribute('aria-label')).toContain('Atlas')
+      // No info line: the details live in the popover, hidden until Details is hovered, focused or tapped.
+      expect(container.querySelector('[data-artifact-detail="access"]')!.closest('[role="dialog"]')).not.toBeNull()
+      const details = header().querySelector<HTMLButtonElement>('[data-artifact-details]')!
+      const panel = header().querySelector('[role="dialog"]')!
+      expect(details.getAttribute('aria-expanded')).toBe('false')
+      expect(panel.classList.contains('invisible')).toBe(true)
+      await act(async () => details.click())
+      expect(details.getAttribute('aria-expanded')).toBe('true')
+      expect(panel.classList.contains('visible')).toBe(true)
+      expect(detail('access')?.textContent).toContain('Everyone')
+      expect(detail('updated')).not.toBeNull()
+      expect(detail('agent')).toBeNull()
+      expect(detail('links')).toBeNull()
+    })
+
+    it('names in Details an agent the console does not know, for the revision shown', async () => {
+      await renderView('revision=2')
+      expect(header().querySelector('[data-header-people]')).toBeNull()
+      expect(detail('agent')?.textContent).toContain('Hermes')
+    })
+
+    it('puts a fork’s source in a chip beside the title', async () => {
+      api.getArtifact.mockResolvedValue({
+        ...ARTIFACT,
+        forkedFrom: { artifactId: '5f0c1d2e-3a4b-4c5d-8e6f-7a8b9c0d1e2f', revision: 2, title: 'Launch plan' }
+      })
+      await renderView('')
+      const fork = header().querySelector('[data-artifact-fork-of="visible"]')!
+      expect(fork.textContent).toBe('Fork of Launch plan')
+      expect(fork.querySelector('a')!.getAttribute('href')).toBe('/acme/artifacts/5f0c1d2e-3a4b-4c5d-8e6f-7a8b9c0d1e2f')
+    })
   })
 
   it('opens the revision the URL pins and offers the newer one', async () => {

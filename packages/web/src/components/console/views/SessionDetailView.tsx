@@ -81,6 +81,7 @@ import { FollowUpTaskSummary } from '@/components/console/follow-up'
 import { modelEvaluationsTarget } from '@/components/console/decisions/ModelSelectionEvaluations'
 import { SessionModelSelectionResult } from '@/components/console/decisions/SessionModelSelectionResult'
 import { HeaderPeople, personSub } from '@/components/console/HeaderPeople'
+import { useHeaderPopover } from '@/components/console/header-popover'
 import { TranscriptApprovalsProvider, UnplacedApprovals } from '@/components/console/TurnApprovals'
 import { approvalMembersOf, isMultiAgent } from '@/components/console/approval-members'
 import { approvalTurnStart, type ApprovalTurnAnchor } from '@/components/console/approval-placement'
@@ -294,41 +295,6 @@ const COMPOSER_RECIPIENT_OFF = `${COMPOSER_RECIPIENT} border-transparent bg-tran
 // the family it feeds is not a new object on every render while the multi-request
 // lineage fetch is in flight.
 const EMPTY_CONVERSATION_FAMILY: ConversationLineage['family'] = { parentSessions: [], childSessions: [] }
-
-// The same header popovers support hover, keyboard focus and tap at every width.
-function useHeaderPopover() {
-  const ref = useRef<HTMLDivElement>(null)
-  const [state, setState] = useState({ hovered: false, focused: false, tapped: false, dismissed: false })
-  const open = (state.hovered || state.focused || state.tapped) && !state.dismissed
-  const setPresence = (key: 'hovered' | 'focused', value: boolean) =>
-    setState((current) => {
-      const next = { ...current, [key]: value }
-      return { ...next, dismissed: next.hovered || next.focused || next.tapped ? current.dismissed : false }
-    })
-  const toggleTap = () => setState((current) => ({ ...current, tapped: !current.tapped, dismissed: current.tapped }))
-  // Stable (setState identity), so session-switch reset effects can depend on it.
-  const reset = useCallback(() => setState({ hovered: false, focused: false, tapped: false, dismissed: false }), [])
-  // Escape and an outside press dismiss even when a touch did not move focus.
-  useEffect(() => {
-    if (!open) return
-    const dismiss = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape') return
-      event.preventDefault()
-      event.stopPropagation()
-      setState((current) => ({ ...current, tapped: false, dismissed: true }))
-    }
-    const outside = (event: PointerEvent) => {
-      if (!ref.current?.contains(event.target as Node)) reset()
-    }
-    document.addEventListener('keydown', dismiss, true)
-    document.addEventListener('pointerdown', outside)
-    return () => {
-      document.removeEventListener('keydown', dismiss, true)
-      document.removeEventListener('pointerdown', outside)
-    }
-  }, [open, reset])
-  return { ref, open, setPresence, toggleTap, reset }
-}
 
 /** No thread holds any coordinator work outside the roots view. */
 const EMPTY_THREAD_WORK: ReadonlyMap<string, Turn[]> = new Map()

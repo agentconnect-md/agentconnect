@@ -258,7 +258,8 @@ card as a session's header, then the revision menu, Share and Download, borderle
 session header's buttons are. It shows no audience and no update time, which the Share
 dialog and the revision menu carry. It offers neither Edit nor Fork
 (§5). No back link: on the phone the
-app bar shows the title with a back button. Below the bar, with no card around them:
+app bar shows the title with a back button, and the bar keeps the chip. Below the bar, with
+no card around them:
 
 - **The notes,** the main column, in the artifact viewer's body with no remote image.
 - **The source conversation,** in the right dock under one tab, Conversation, as a session's

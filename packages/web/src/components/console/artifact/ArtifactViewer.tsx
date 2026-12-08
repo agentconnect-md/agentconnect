@@ -124,12 +124,12 @@ function RevisionMenu({
   )
 }
 
-/** Where the viewer sits: the standalone page, or in place on a session page, the dock's Artifacts tab or the left pane (artifacts.md §11.2). */
+/** Where the viewer sits: the standalone page, which frames it, or in place on a session page, the dock's Artifacts tab or the left pane (artifacts.md §11.2). */
 export type ArtifactViewerVariant = 'page' | 'dock' | 'pane'
 
-/** The viewer's pieces for a page that draws its own header around them (the notes page). */
+/** The viewer's pieces for a page that draws its own header around them (the artifact and notes pages). */
 export interface ArtifactViewerParts {
-  /** The Edit button, the revision menu, Share and Download, drawn as header icon buttons. */
+  /** The Edit button, the revision menu, Details when given, Share and Download, drawn as header icon buttons. */
   actions: ReactNode
   /** A failed download, a missing revision, or a newer one. */
   notices: ReactNode
@@ -152,6 +152,7 @@ export function ArtifactViewer({
   updatedTo,
   onDismissUpdated,
   edit,
+  details,
   frame
 }: {
   artifact: ArtifactDto
@@ -171,7 +172,9 @@ export function ArtifactViewer({
   onDismissUpdated?: () => void
   /** The standalone page's Edit with agent or Fork button (§11.7); the in-session viewer has none. */
   edit?: ReactNode
-  /** Replaces the page header and layout with the caller's own, given the viewer's pieces. */
+  /** The standalone page's Details popover, between the revision menu and Share. */
+  details?: ReactNode
+  /** The standalone page's own header and layout, given the viewer's pieces. */
   frame?: (parts: ArtifactViewerParts) => ReactNode
 }) {
   const t = useTranslations('Artifacts.viewer')
@@ -326,6 +329,7 @@ export function ArtifactViewer({
         <>
           {edit}
           <RevisionMenu revisions={artifact.revisions} shown={revision} onSelect={onRevision} quiet />
+          {details}
           <button
             type="button"
             className={HEADER_ICON_BTN}
@@ -366,137 +370,84 @@ export function ArtifactViewer({
     })
   }
 
-  if (inPlace) {
-    const kind = summary ? artifactKind(summary.entryMediaType, summary.entry) : null
-    const close = onClose && (
-      <button
-        type="button"
-        className="iconbtn flex-none"
-        data-artifact-viewer-close=""
-        aria-label={variant === 'dock' ? t('backToList') : t('backToConversation')}
-        title={variant === 'dock' ? t('backToList') : t('backToConversation')}
-        onClick={onClose}
-      >
-        <Icon name={variant === 'dock' ? 'chevron-left' : 'x'} size={15} />
-      </button>
-    )
-    return (
-      <section
-        data-testid="artifact-viewer"
-        data-variant={variant}
-        className={
-          variant === 'pane'
-            ? 'card @container flex min-h-0 flex-1 flex-col overflow-hidden'
-            : '@container flex min-h-0 flex-1 flex-col'
-        }
-      >
-        {/* At the dock's 380px the title truncates and Share and Download keep only their icons; the revision menu and Full screen stay. */}
-        <div className="flex min-w-0 flex-none items-center gap-2 border-b border-(--border-subtle) px-3 py-2">
-          {variant === 'dock' ? close : null}
-          <Icon
-            name={kind ? ARTIFACT_KIND_ICON[kind] : 'file'}
-            size={15}
-            color="var(--text-tertiary)"
-            className="flex-none"
-          />
-          <h2
-            className="m-0 min-w-0 flex-1 truncate font-sans text-[13.5px] font-semibold leading-normal text-(--text-primary)"
-            title={artifact.title}
-          >
-            {artifact.title}
-          </h2>
-          <RevisionMenu revisions={artifact.revisions} shown={revision} onSelect={onRevision} />
-          {shareButton}
-          {downloadButton}
-          {fullScreenHref ? (
-            <Link
-              href={fullScreenHref}
-              className="iconbtn flex-none"
-              data-artifact-viewer-full-screen=""
-              aria-label={t('fullScreen')}
-              title={t('fullScreen')}
-            >
-              <Icon name="maximize-2" size={15} />
-            </Link>
-          ) : null}
-          {variant === 'pane' ? close : null}
-        </div>
-        {info ? (
-          <div className="flex min-w-0 flex-none flex-wrap items-center gap-x-2 gap-y-[2px] border-b border-(--border-subtle) px-3 py-[6px] font-sans text-[12px] font-normal leading-normal text-(--text-tertiary)">
-            {info}
-          </div>
-        ) : null}
-        {failed ? (
-          <div
-            role="alert"
-            className="flex-none border-b border-(--border-subtle) px-3 py-2 font-sans text-[12px] font-medium leading-normal text-(--red-600)"
-          >
-            {failed}
-          </div>
-        ) : null}
-        {notice ? (
-          <div
-            role="status"
-            data-artifact-notice=""
-            className="flex flex-none flex-wrap items-center gap-x-3 gap-y-1 border-b border-(--border-subtle) bg-(--surface-sunken) px-3 py-2 font-sans text-[12.5px] font-normal leading-normal text-(--text-secondary)"
-          >
-            {notice}
-          </div>
-        ) : null}
-        <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-(--surface-card)">{body}</div>
-        {shareDialog}
-      </section>
-    )
-  }
-
+  const kind = summary ? artifactKind(summary.entryMediaType, summary.entry) : null
+  const close = onClose && (
+    <button
+      type="button"
+      className="iconbtn flex-none"
+      data-artifact-viewer-close=""
+      aria-label={variant === 'dock' ? t('backToList') : t('backToConversation')}
+      title={variant === 'dock' ? t('backToList') : t('backToConversation')}
+      onClick={onClose}
+    >
+      <Icon name={variant === 'dock' ? 'chevron-left' : 'x'} size={15} />
+    </button>
+  )
   return (
-    <div className="flex min-h-0 flex-1 flex-col" data-testid="artifact-viewer" data-variant="page">
-      <div className="flex min-w-0 flex-wrap items-start gap-x-4 gap-y-2 px-4 pt-3 desktop:px-0 desktop:pt-0">
-        <div className="min-w-0 flex-1">
-          {/* The mobile push bar carries the title, so only the desktop renders it here. */}
-          <h1 className="ptitle hidden truncate desktop:block">{artifact.title}</h1>
-          {info && (
-            <div className="flex desktop:mt-[6px] min-w-0 flex-wrap items-center gap-x-2 gap-y-[2px] font-sans text-[12.5px] font-normal leading-normal text-(--text-tertiary)">
-              {info}
-            </div>
-          )}
-        </div>
-        <div className="flex flex-none items-center gap-2">
-          {edit}
-          <RevisionMenu revisions={artifact.revisions} shown={revision} onSelect={onRevision} />
-          {shareButton}
-          {downloadButton}
-        </div>
+    <section
+      data-testid="artifact-viewer"
+      data-variant={variant}
+      className={
+        variant === 'pane'
+          ? 'card @container flex min-h-0 flex-1 flex-col overflow-hidden'
+          : '@container flex min-h-0 flex-1 flex-col'
+      }
+    >
+      {/* At the dock's 380px the title truncates and Share and Download keep only their icons; the revision menu and Full screen stay. */}
+      <div className="flex min-w-0 flex-none items-center gap-2 border-b border-(--border-subtle) px-3 py-2">
+        {variant === 'dock' ? close : null}
+        <Icon
+          name={kind ? ARTIFACT_KIND_ICON[kind] : 'file'}
+          size={15}
+          color="var(--text-tertiary)"
+          className="flex-none"
+        />
+        <h2
+          className="m-0 min-w-0 flex-1 truncate font-sans text-[13.5px] font-semibold leading-normal text-(--text-primary)"
+          title={artifact.title}
+        >
+          {artifact.title}
+        </h2>
+        <RevisionMenu revisions={artifact.revisions} shown={revision} onSelect={onRevision} />
+        {shareButton}
+        {downloadButton}
+        {fullScreenHref ? (
+          <Link
+            href={fullScreenHref}
+            className="iconbtn flex-none"
+            data-artifact-viewer-full-screen=""
+            aria-label={t('fullScreen')}
+            title={t('fullScreen')}
+          >
+            <Icon name="maximize-2" size={15} />
+          </Link>
+        ) : null}
+        {variant === 'pane' ? close : null}
       </div>
-      {failed && (
+      {info ? (
+        <div className="flex min-w-0 flex-none flex-wrap items-center gap-x-2 gap-y-[2px] border-b border-(--border-subtle) px-3 py-[6px] font-sans text-[12px] font-normal leading-normal text-(--text-tertiary)">
+          {info}
+        </div>
+      ) : null}
+      {failed ? (
         <div
           role="alert"
-          className="px-4 pt-2 font-sans text-[12px] font-medium leading-normal text-(--red-600) desktop:px-0"
+          className="flex-none border-b border-(--border-subtle) px-3 py-2 font-sans text-[12px] font-medium leading-normal text-(--red-600)"
         >
           {failed}
         </div>
-      )}
-      {gone && (
-        <div
-          role="status"
-          className="mx-4 mt-3 flex items-center gap-2 rounded-md border border-(--border-subtle) bg-(--surface-sunken) px-3 py-2 font-sans text-[12.5px] font-normal leading-normal text-(--text-secondary) desktop:mx-0"
-        >
-          {gone}
-        </div>
-      )}
-      {(newer || followed) && (
+      ) : null}
+      {notice ? (
         <div
           role="status"
           data-artifact-notice=""
-          className="mx-4 mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-md border border-(--border-subtle) bg-(--surface-sunken) px-3 py-2 font-sans text-[12.5px] font-normal leading-normal text-(--text-secondary) desktop:mx-0"
+          className="flex flex-none flex-wrap items-center gap-x-3 gap-y-1 border-b border-(--border-subtle) bg-(--surface-sunken) px-3 py-2 font-sans text-[12.5px] font-normal leading-normal text-(--text-secondary)"
         >
-          {newer || followed}
+          {notice}
         </div>
-      )}
-      <div className="mt-3 flex min-h-[320px] flex-1 flex-col overflow-hidden border-y border-(--border-subtle) bg-(--surface-card) desktop:rounded-md desktop:border">
-        {body}
-      </div>
+      ) : null}
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-(--surface-card)">{body}</div>
       {shareDialog}
-    </div>
+    </section>
   )
 }

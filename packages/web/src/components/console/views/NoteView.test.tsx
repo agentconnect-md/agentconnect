@@ -160,7 +160,7 @@ afterEach(() => {
 describe('the notes page', () => {
   it('heads the page like a session: title, kind chip, the agent’s card, icon-only actions, and no audience, update line or fork', async () => {
     await render()
-    const header = container.querySelector('[data-notes-header]')!
+    const header = container.querySelector('[data-artifact-header]')!
     expect(header.querySelector('h1')?.textContent).toBe('Example group')
     expect(header.querySelector('[data-notes-kind="group"]')?.textContent).toContain('Group')
     expect(header.querySelector('[data-header-people]')?.getAttribute('aria-label')).toContain('Scribe')
@@ -175,7 +175,7 @@ describe('the notes page', () => {
       edit: { action: 'edit', reason: null, agentId: AGENT, session: null }
     })
     await render()
-    const header = container.querySelector('[data-notes-header]')!
+    const header = container.querySelector('[data-artifact-header]')!
     expect(header.textContent).toContain('Edit')
     expect(header.textContent).not.toContain('Fork')
   })
@@ -188,22 +188,22 @@ describe('the notes page', () => {
   it('gives the notes the full width when the read answers 404', async () => {
     api.listNotesSourceMessages.mockReset().mockRejectedValue(new ApiError('not found', 404))
     await render()
-    expect(container.querySelector('[data-notes-header]')).not.toBeNull()
+    expect(container.querySelector('[data-artifact-header]')).not.toBeNull()
     expect(document.body.querySelector('[data-notes-source]')).toBeNull()
     // With no dock the divider reaches the page's edge, and the bar keeps no room for a Panels toggle.
-    const column = container.querySelector('[data-notes-column]')!
+    const column = container.querySelector('[data-artifact-column]')!
     expect(column.classList.contains('desktop:before:-left-[30px]')).toBe(true)
     expect(column.classList.contains('desktop:before:-right-[30px]')).toBe(true)
-    expect(container.querySelector('[data-notes-header]')!.classList.contains('desktop:max-wide:pr-11')).toBe(false)
+    expect(container.querySelector('[data-artifact-header]')!.classList.contains('desktop:max-wide:pr-11')).toBe(false)
   })
 
   it('runs the header’s divider from the nav’s edge to the dock, and clears the Panels toggle where the dock is a drawer', async () => {
     await render()
-    const column = container.querySelector('[data-notes-column]')!
+    const column = container.querySelector('[data-artifact-column]')!
     expect(column.classList.contains('desktop:before:-left-[30px]')).toBe(true)
     expect(column.classList.contains('desktop:before:right-0')).toBe(true)
     expect(column.classList.contains('desktop:max-wide:before:-right-[30px]')).toBe(true)
-    const header = container.querySelector('[data-notes-header]')!
+    const header = container.querySelector('[data-artifact-header]')!
     expect(header.classList.contains('border-b')).toBe(false)
     expect(header.classList.contains('desktop:max-wide:pr-11')).toBe(true)
   })

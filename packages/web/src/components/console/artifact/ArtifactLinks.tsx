@@ -10,14 +10,18 @@ import { consoleKeys } from '@/lib/swr-keys'
 import { liveShares } from '@/lib/artifact-share'
 
 /** Read with the Share dialog's key, so a link turned on or off there shows here at once. */
-export function ArtifactLinksSummary({ artifactId, lead = false }: { artifactId: string; lead?: boolean }) {
-  const t = useTranslations('Artifacts.links')
+export function useArtifactLinks(artifactId: string) {
   const { activeOrg } = useOrgs()
   const read = useSWR(consoleKeys.artifactShares(activeOrg?.id, artifactId), ([, , , id]) => listArtifactShares(id), {
     revalidateOnFocus: false,
     shouldRetryOnError: (err) => !(err instanceof ApiError && (err.status === 404 || err.status === 409))
   })
-  const links = liveShares(read.data ?? [])
+  return liveShares(read.data ?? [])
+}
+
+export function ArtifactLinksSummary({ artifactId, lead = false }: { artifactId: string; lead?: boolean }) {
+  const t = useTranslations('Artifacts.links')
+  const links = useArtifactLinks(artifactId)
   if (links.length === 0) return null
   return (
     <>

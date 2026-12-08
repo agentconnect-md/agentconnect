@@ -8867,7 +8867,13 @@
       "viewSource": "Source",
       "previewTooLarge": "Over the {limit} preview limit",
       "siteFallback": "This browser can’t load the rest of this site here, so only its first page is shown. Download it to see every page.",
-      "share": "Share"
+      "share": "Share",
+      "details": "Details",
+      "detailsTitle": "Artifact details",
+      "detailAgent": "Agent",
+      "detailAccess": "Access",
+      "detailUpdated": "Updated",
+      "detailLinks": "Links"
     },
     "page": {
       "kind": "ARTIFACT",
