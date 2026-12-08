@@ -11,8 +11,10 @@ import type {
   ArtifactVisibility
 } from '../../authorization/artifact-policy.js'
 import {
+  entriesAfterTransfer,
   migratedSharing,
   principalKey,
+  sameSharing,
   sharingAfterAudienceWrite,
   type ArtifactAccessEntry,
   type ArtifactPrincipal,
@@ -35,6 +37,7 @@ import type {
   ArtifactRevisionKey,
   ArtifactRevisionRecord,
   ArtifactShareAudience,
+  ArtifactTransferResult,
   NewArtifact,
   NewArtifactRevision
 } from '../ports.js'
@@ -432,6 +435,48 @@ async function memberOwnerIdentity(tx: PrismaLike, orgId: string, ownerIdentity:
     SELECT "id" FROM "membership" WHERE "orgId" = ${orgId} AND "userId" = ${ownerIdentity.slice('user:'.length)}
     FOR KEY SHARE`
   return member.length > 0 ? ownerIdentity : null
+}
+
+/** The artifact's row with its entries under its row lock; null when it is gone. */
+async function lockedArtifact(tx: PrismaLike, orgId: string, id: string): Promise<ArtifactRow | null> {
+  const locked = await tx.$queryRaw<Array<{ id: string }>>`
+    SELECT "id" FROM "artifact" WHERE "id" = ${id}::uuid AND "orgId" = ${orgId} FOR UPDATE`
+  if (locked.length === 0) return null
+  return tx.artifact.findUniqueOrThrow({ where: { id }, include: WITH_ACCESS })
+}
+
+/** The sharing fields a transition reads. */
+function sharingStateOf(artifact: ArtifactRecord): SharingState {
+  return {
+    generalAccess: artifact.generalAccess,
+    generalAccessRole: artifact.generalAccessRole,
+    listed: artifact.listed,
+    editorsCanShare: artifact.editorsCanShare,
+    entries: artifact.accessEntries,
+    externalProvider: artifact.externalProvider,
+    externalScopeId: artifact.externalScopeId
+  }
+}
+
+/** Make the locked row's `artifact_access` rows match `entries`: drop the missing, add the new, set changed roles. */
+async function writeEntries(
+  tx: PrismaLike,
+  orgId: string,
+  row: ArtifactRow,
+  entries: readonly ArtifactAccessEntry[],
+  byIdentity: string | null
+): Promise<void> {
+  const nextKeys = new Map(entries.map((entry) => [principalKey(entry.principal), entry]))
+  const stale = row.access.filter((entry) => !nextKeys.has(entry.principalKey)).map((entry) => entry.id)
+  if (stale.length > 0) await tx.artifactAccess.deleteMany({ where: { id: { in: stale } } })
+  for (const [key, entry] of nextKeys) {
+    const existing = row.access.find((found) => found.principalKey === key)
+    if (!existing) {
+      await tx.artifactAccess.create({ data: { artifactId: row.id, ...accessRowOf(orgId, entry, byIdentity) } })
+    } else if (existing.role !== entry.role) {
+      await tx.artifactAccess.update({ where: { id: existing.id }, data: { role: entry.role } })
+    }
+  }
 }
 
 /** The artifacts forked from one revision, as a Prisma filter. */
@@ -957,41 +1002,21 @@ export class PgArtifactRepo implements ArtifactRepo {
   async changeSharing(
     orgId: string,
     id: string,
-    change: (state: SharingState, latestLink: ArtifactShareAudience | null) => SharingState
+    change: (state: SharingState, latestLink: ArtifactShareAudience | null) => SharingState,
+    byIdentity?: string
   ): Promise<ArtifactRecord | null> {
     return withAmbientTx(this.db, async (tx) => {
-      const locked = await tx.$queryRaw<Array<{ id: string }>>`
-        SELECT "id" FROM "artifact" WHERE "id" = ${id}::uuid AND "orgId" = ${orgId} FOR UPDATE`
-      if (locked.length === 0) return null
-      const row = await tx.artifact.findUniqueOrThrow({ where: { id }, include: WITH_ACCESS })
+      const row = await lockedArtifact(tx, orgId, id)
+      if (!row) return null
       // The `latest` link as it stands now, read under the lock, so a delayed caller never acts on a link already changed.
       const link = await tx.artifactShare.findFirst({
         where: { artifactId: id, kind: 'latest', legacy: false },
         select: { audience: true, revokedAt: true }
       })
-      const current = toArtifact(row)
-      const next = change(
-        {
-          generalAccess: current.generalAccess,
-          generalAccessRole: current.generalAccessRole,
-          listed: current.listed,
-          editorsCanShare: current.editorsCanShare,
-          entries: current.accessEntries,
-          externalProvider: current.externalProvider,
-          externalScopeId: current.externalScopeId
-        },
-        link && link.revokedAt === null ? link.audience : null
-      )
-      const nextKeys = new Map(next.entries.map((entry) => [principalKey(entry.principal), entry]))
-      const stale = row.access.filter((entry) => !nextKeys.has(entry.principalKey)).map((entry) => entry.id)
-      if (stale.length > 0) await tx.artifactAccess.deleteMany({ where: { id: { in: stale } } })
-      for (const [key, entry] of nextKeys) {
-        const existing = row.access.find((found) => found.principalKey === key)
-        if (!existing) await tx.artifactAccess.create({ data: { artifactId: id, ...accessRowOf(orgId, entry) } })
-        else if (existing.role !== entry.role) {
-          await tx.artifactAccess.update({ where: { id: existing.id }, data: { role: entry.role } })
-        }
-      }
+      const current = sharingStateOf(toArtifact(row))
+      const next = change(current, link && link.revokedAt === null ? link.audience : null)
+      if (sameSharing(current, next)) return toArtifact(row)
+      await writeEntries(tx, orgId, row, next.entries, byIdentity ?? null)
       const updated = await tx.artifact.update({
         where: { id },
         include: WITH_ACCESS,
@@ -1004,6 +1029,29 @@ export class PgArtifactRepo implements ArtifactRepo {
         }
       })
       return toArtifact(updated)
+    })
+  }
+
+  async transferOwnership(
+    orgId: string,
+    id: string,
+    from: string | null,
+    to: string
+  ): Promise<ArtifactTransferResult | null> {
+    return withAmbientTx(this.db, async (tx) => {
+      const row = await lockedArtifact(tx, orgId, id)
+      if (!row) return null
+      if (row.ownerIdentity !== from) return { state: 'changed' }
+      const key = principalKey({ kind: 'identity', identity: to })
+      if (!row.access.some((entry) => entry.principalKey === key)) return { state: 'not-on-list' }
+      if ((await memberOwnerIdentity(tx, orgId, to)) !== to) return { state: 'not-a-member' }
+      await writeEntries(tx, orgId, row, entriesAfterTransfer(entriesOf(row.access), from, to), null)
+      const updated = await tx.artifact.update({
+        where: { id },
+        include: WITH_ACCESS,
+        data: { ownerIdentity: to, updatedAt: new Date() }
+      })
+      return { state: 'transferred', artifact: toArtifact(updated) }
     })
   }
 

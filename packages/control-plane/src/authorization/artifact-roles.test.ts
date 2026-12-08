@@ -8,7 +8,12 @@ import {
   principalKey,
   sharingAfterAudienceWrite,
   sharingAfterLatestLink,
+  entriesAfterTransfer,
+  sameSharing,
   withEntry,
+  withEntryRole,
+  withGeneralAccess,
+  withoutEntry,
   type ArtifactPermission as Permission,
   type ArtifactRole,
   type ArtifactSharing,
@@ -16,6 +21,7 @@ import {
   type SharingState
 } from './artifact-roles.js'
 import type { ArtifactViewer } from './artifact-policy.js'
+import { isChatIdentity } from '../artifacts/sharing.js'
 import type { SessionExternalAccessSnapshot } from '../persistence/ports.js'
 
 const ORG = 'org_1'
@@ -386,5 +392,75 @@ describe('older clients’ writes (artifacts.md §4.1 Compatibility)', () => {
   it('never lowers an entry’s role when adding it again', () => {
     const editor = { principal: { kind: 'organization' }, role: 'editor' } as const
     expect(withEntry([editor], { principal: { kind: 'organization' }, role: 'viewer' })).toEqual([editor])
+  })
+})
+
+describe('the share dialog’s writes (artifacts.md §6.2, §6.4)', () => {
+  const base: SharingState = {
+    generalAccess: 'organization',
+    generalAccessRole: 'editor',
+    listed: true,
+    editorsCanShare: true,
+    entries: [],
+    externalProvider: null,
+    externalScopeId: null
+  }
+  const ana = { principal: { kind: 'identity', identity: 'user:ana' }, role: 'editor' } as const
+  const ben = { principal: { kind: 'identity', identity: 'user:ben' }, role: 'viewer' } as const
+
+  it('sets an entry’s role up or down, and removes it by key', () => {
+    expect(withEntryRole([ana], { ...ana, role: 'viewer' })).toEqual([{ ...ana, role: 'viewer' }])
+    expect(withEntryRole([ana], ben)).toEqual([ana, ben])
+    expect(withoutEntry([ana, ben], principalKey(ana.principal))).toEqual([ben])
+    expect(withoutEntry([ana], 'organization')).toEqual([ana])
+  })
+
+  it('sets general access as asked: no role for Restricted, listed only for the organization', () => {
+    expect(withGeneralAccess(base, { tier: 'restricted', role: 'editor', listed: true })).toMatchObject({
+      generalAccess: 'restricted',
+      generalAccessRole: 'viewer',
+      listed: false
+    })
+    expect(withGeneralAccess(base, { tier: 'link', role: 'editor', listed: true })).toMatchObject({
+      generalAccess: 'link',
+      generalAccessRole: 'editor',
+      listed: false
+    })
+    expect(withGeneralAccess(base, { tier: 'organization', role: 'viewer', listed: false })).toMatchObject({
+      generalAccess: 'organization',
+      generalAccessRole: 'viewer',
+      listed: false
+    })
+  })
+
+  it('takes the new owner off the list and keeps the old one as an editor', () => {
+    expect(entriesAfterTransfer([{ ...ben, role: 'editor' }], 'user:ana', 'user:ben')).toEqual([
+      { principal: { kind: 'identity', identity: 'user:ana' }, role: 'editor' }
+    ])
+    expect(entriesAfterTransfer([ben], null, 'user:ben')).toEqual([])
+    expect(entriesAfterTransfer([{ ...ana, role: 'viewer' }, ben], 'user:ana', 'user:ben')).toEqual([ana])
+  })
+
+  it('tells a write that changes nothing, whatever the entries’ order', () => {
+    expect(sameSharing({ ...base, entries: [ana, ben] }, { ...base, entries: [ben, ana] })).toBe(true)
+    expect(sameSharing({ ...base, entries: [ana] }, { ...base, entries: [{ ...ana, role: 'viewer' }] })).toBe(false)
+    expect(sameSharing(base, { ...base, listed: false })).toBe(false)
+    expect(
+      sameSharing(sharingAfterLatestLink({ ...base, generalAccess: 'link' }, 'public'), {
+        ...base,
+        generalAccess: 'link'
+      })
+    ).toBe(true)
+  })
+
+  it('accepts a chat identity by shape only', () => {
+    expect(isChatIdentity('slack:T0EXAMPLE:U0EXAMPLE')).toBe(true)
+    expect(isChatIdentity('feishu:cn:cli_example:on_example')).toBe(true)
+    expect(isChatIdentity('googlechat:global:users/123')).toBe(true)
+    expect(isChatIdentity('slack:U0EXAMPLE')).toBe(false)
+    expect(isChatIdentity('user:abc:def')).toBe(false)
+    expect(isChatIdentity('slack:T0EXAMPLE: U0')).toBe(false)
+    expect(isChatIdentity('Slack:T0EXAMPLE:U0')).toBe(false)
+    expect(isChatIdentity(`slack:T:${'u'.repeat(600)}`)).toBe(false)
   })
 })

@@ -95,6 +95,7 @@ export class ArtifactShareService {
     audience: ArtifactShareAudience
     enabledByIdentity: string
     mayTurnOn: boolean
+    forLinkTier?: boolean
   }): Promise<ArtifactTurnOnResult> {
     for (let attempt = 0; attempt < TURN_ON_ATTEMPTS; attempt += 1) {
       // Only a link that has no row yet needs a token, and sealing one may call out to the key service.
@@ -161,6 +162,25 @@ export class ArtifactShareService {
     const share = await this.deps.shares.revoke(orgId, artifactId, shareId, new Date(this.deps.clock.now()))
     if (share) await this.followLatest(share)
     return share
+  }
+
+  /** Anyone with the link was chosen: the `latest` link turned on, or switched, to `public`; general access was set first, so following it changes nothing. */
+  async latestPublic(orgId: string, artifactId: string, enabledByIdentity: string): Promise<ArtifactTurnOnResult> {
+    const target = { kind: 'latest' } as const
+    return this.turnOn({
+      orgId,
+      artifactId,
+      target,
+      audience: 'public',
+      enabledByIdentity,
+      mayTurnOn: true,
+      forLinkTier: true
+    })
+  }
+
+  /** Turns the live `latest` links off, except those of `keep`, after general access was set, so it is not moved again (§8.3). */
+  async turnOffLatest(orgId: string, artifactId: string): Promise<number> {
+    return this.deps.shares.revokeLatestForTier(orgId, artifactId, new Date(this.deps.clock.now()))
   }
 
   /** Moves general access with a `latest` link that was just turned on, switched or turned off. */

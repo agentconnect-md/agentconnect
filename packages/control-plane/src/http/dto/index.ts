@@ -5611,6 +5611,49 @@ export const ArtifactEditDto = z.object({
   /** For `edit`: the caller's own web conversation that published the latest revision, to reopen; null opens a new web session with `agentId`. */
   session: z.object({ id: z.string(), conversationId: z.string() }).nullable()
 })
+/** A person as the artifact routes show one; `userId` is null for someone known only by a platform identity. */
+const ArtifactPersonDto = z.object({
+  userId: z.string().nullable(),
+  displayName: z.string().nullable(),
+  email: z.string().nullable(),
+  platform: z.string().nullable()
+})
+const ArtifactGrantRoleDto = z.enum(['viewer', 'editor'])
+const ArtifactGeneralAccessTierDto = z.enum(['restricted', 'conversation', 'organization', 'link'])
+/** A People-with-access principal as a request names it (artifacts.md §4.1, §6.4). */
+export const ArtifactPrincipalBody = z.discriminatedUnion('kind', [
+  /** `user:<id>` for a member, or `<platform>:<workspace>:<uid>` for a chat identity that may not be linked yet. */
+  z.object({ kind: z.literal('identity'), identity: z.string().min(1).max(512) }).strict(),
+  z.object({ kind: z.literal('organization') }).strict(),
+  /** One conversation scope of the organization: its provider and scope id. */
+  z
+    .object({ kind: z.literal('conversation'), provider: z.string().min(1).max(64), scopeId: z.string().uuid() })
+    .strict(),
+  /** An agent's editors; only an existing entry's role can be changed. */
+  z.object({ kind: z.literal('agentEditors'), agentId: z.string().uuid() }).strict()
+])
+/** One People-with-access entry; `key` names it to `removeArtifactAccess`. */
+const ArtifactAccessEntryDto = z.object({
+  key: z.string(),
+  principal: z.discriminatedUnion('kind', [
+    z.object({ kind: z.literal('identity'), identity: z.string(), person: ArtifactPersonDto }),
+    z.object({ kind: z.literal('organization') }),
+    z.object({ kind: z.literal('conversation'), provider: z.string(), scopeId: z.string() }),
+    /** `agentName` is null once the agent was deleted. */
+    z.object({ kind: z.literal('agentEditors'), agentId: z.string(), agentName: z.string().nullable() })
+  ]),
+  role: ArtifactGrantRoleDto
+})
+/** The artifact's sharing (artifacts.md §6.1, §6.2): owner, general access, the editors-can-share switch and People with access. */
+const ArtifactSharingDto = z.object({
+  owner: ArtifactPersonDto.nullable(),
+  /** `role` is meaningless for `restricted`; `listed` is true only for an `organization` tier on the Artifacts page. */
+  generalAccess: z.object({ tier: ArtifactGeneralAccessTierDto, role: ArtifactGrantRoleDto, listed: z.boolean() }),
+  editorsCanShare: z.boolean(),
+  /** The conversation `conversation` general access refers to, recorded at creation; null when there is none. */
+  conversation: z.object({ provider: z.string(), scopeId: z.string() }).nullable(),
+  entries: z.array(ArtifactAccessEntryDto)
+})
 export const ArtifactDto = z.object({
   id: z.string(),
   title: z.string(),
@@ -5620,15 +5663,11 @@ export const ArtifactDto = z.object({
     editorsAgentId: z.string().nullable()
   }),
   /** Null for an artifact organization owners manage; `userId` is null for an owner known only by a platform identity. */
-  owner: z
-    .object({
-      userId: z.string().nullable(),
-      displayName: z.string().nullable(),
-      email: z.string().nullable(),
-      platform: z.string().nullable()
-    })
-    .nullable(),
+  owner: ArtifactPersonDto.nullable(),
   viewerIsOwner: z.boolean(),
+  /** The caller's role (artifacts.md §6.1); these reads need a view, so it is set. */
+  role: z.enum(['owner', 'editor', 'viewer']).nullable(),
+  sharing: ArtifactSharingDto,
   originSessionId: z.string().nullable(),
   latestRevision: z.number().int(),
   /** Null unless a fork (artifacts.md §7.4): its source and the revision it was built on; `title` only when the caller can view the source. */
@@ -5640,7 +5679,15 @@ export const ArtifactDto = z.object({
     rename: z.boolean(),
     changeAudience: z.boolean(),
     sharePublic: z.boolean(),
-    revokeShares: z.boolean()
+    revokeShares: z.boolean(),
+    /** Change People with access and general access. */
+    share: z.boolean(),
+    transferOwnership: z.boolean(),
+    /** Switch "Editors can change permissions and share". */
+    setEditorsCanShare: z.boolean(),
+    delete: z.boolean(),
+    /** Turn links off and reset them. */
+    moderateLinks: z.boolean()
   }),
   edit: ArtifactEditDto,
   notes: z
@@ -5740,6 +5787,19 @@ export const UpdateArtifactBody = z
   .object({ title: ArtifactTitle.optional(), audience: z.enum(['private', 'org']).optional() })
   .strict()
   .refine((body) => body.title !== undefined || body.audience !== undefined, 'name a title, an audience or both')
+export const SetArtifactAccessBody = z.object({ principal: ArtifactPrincipalBody, role: ArtifactGrantRoleDto }).strict()
+export const RemoveArtifactAccessQuery = z.object({ key: z.string().min(1).max(600) })
+export const SetArtifactGeneralAccessBody = z
+  .object({
+    tier: ArtifactGeneralAccessTierDto,
+    /** The role the tier gives; ignored for `restricted`. */
+    role: ArtifactGrantRoleDto.default('viewer'),
+    /** "Listed on the Artifacts page"; only the `organization` tier keeps it. */
+    listed: z.boolean().default(false)
+  })
+  .strict()
+export const SetArtifactEditorsCanShareBody = z.object({ enabled: z.boolean() }).strict()
+export const TransferArtifactOwnershipBody = z.object({ userId: z.string().min(1).max(256) }).strict()
 export const CreateArtifactForkBody = z
   .object({
     /** The ready revision to copy: the one the caller is looking at. */
