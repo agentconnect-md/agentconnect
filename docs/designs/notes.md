@@ -187,9 +187,8 @@ there as they see any schedule's run.
 Notes use the artifact store with four additions.
 
 - **A notes run is its own kind of publisher.** An artifact it creates has no owner and is
-  managed by organization owners, who are also its whole audience
-  ([artifacts.md](artifacts.md) §6.1's last row, here by rule and not for want of an
-  identity).
+  managed by organization owners, who are also its whole audience: it is Restricted with no
+  owner ([artifacts.md](artifacts.md) §6.6, here by rule and not for want of an identity).
 - **The artifact records its source:** the bot, the conversation's id, its kind (group or
   direct). These are ids. The conversation's name is the artifact's
   title, as any artifact has one.

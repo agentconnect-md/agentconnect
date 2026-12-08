@@ -7,11 +7,14 @@ yet built.
 Product decisions recorded 2026-11-24 and 2026-11-26 (§3); the open questions are in §13
 and the rollout in §14.
 
-**The sharing and folder model** (D30 to D41, decided 2026-12-07 and 2026-12-08) is designed
-and not yet implemented. It rewrites §6 (ownership and sharing), §7.2 to §7.4 (what an agent
-can do, and forks), §8.3 (share links) and §11.7 (editing with the agent), and adds folders
-(§15), the migration of existing artifacts (§16) and its phases (§14.1). Until its phases ship,
-the shipped behaviour is the one D10, D11, D28 and D29 describe; §16.2 lists what changes.
+**The sharing and folder model** (D30 to D41, decided 2026-12-07 and 2026-12-08) rewrites §6
+(ownership and sharing), §7.2 to §7.4 (what an agent can do, and forks), §8.3 (share links) and
+§11.7 (editing with the agent), and adds folders (§15), the migration of existing artifacts
+(§16) and its phases (§14.1); §16.2 lists what changed. The sharing model is implemented
+(#4747): the Control Plane's roles and migration (#4748, #4750), the agent side (#4751, #4763),
+the sharing interfaces (#4752), the console's Share dialog (#4756) and the Artifacts page's
+places with the new Edit and Fork (#4757). The mobile app's share panel and folders (§15) are
+not yet built. §6.6 records the rules settled while building it.
 
 **Builds on:** [agent-authored-attachments.md](agent-authored-attachments.md) (`shareFile`
 and the session snapshot), [source-cache-file-transfer.md](source-cache-file-transfer.md)
@@ -98,7 +101,7 @@ artifacts exist.
 | D1  | Interactive pages made of many files are supported                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
 | D2  | Artifacts require a wildcard content domain on a registrable domain of its own; without one the feature is off. The managed service provides one (§5.5, §12)                                                                                                                                                                                                                                                                                                                                                                                                      |
 | D3  | An agent can always revise the artifacts it produced. **Superseded by D30 (2026-12-07)**                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
-| D4  | Inside a session, a person can always view and download its artifacts in the console                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| D4  | Inside a session, a person can always view and download its artifacts in the console. **Amended by D31:** as their role allows; an artifact of a shared session may be Restricted to one person (§6.2)                                                                                                                                                                                                                                                                                                                                                            |
 | D5  | An artifact is shared as one link that follows its latest revision, or one revision as a link of its own (D27); a link's audience is `public` (anyone with the link) or `org` (signed-in members), and it can be turned off. **The `latest` link is superseded by D31:** it is the address of Anyone with the link (§8.3); revision links are unchanged                                                                                                                                                                                                           |
 | D6  | An artifact link the agent writes anywhere opens through the console, after sign-in and the artifact's access check                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | D7  | A file uploaded to a chat platform belongs to that platform and is out of scope                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
@@ -737,6 +740,38 @@ Share "Q4 sales dashboard"
 | Shared drives                                                                                                                                       | Not built (§15)                                                                                                                                                  | A design of its own     |
 | Sharing with an email that has no account, access expiry, blocking download and copy, a folder's "Limited access", shortcuts, stars, folder colours | Not built                                                                                                                                                        | Each added on its own   |
 
+### 6.6 Settled while building
+
+Rules the implementation settled where the sections above leave the detail open (#4747):
+
+- **Anyone with the link needs the link.** A member who opens an artifact by its id has not
+  presented the link, so the tier gives them nothing; the link is the share page's token.
+  Otherwise every publicly linked artifact would be listed to every member.
+- **A missing owner's stand-in is bounded by view (D21).** Organization owners act as owner of
+  an artifact with no owner where they can view it, and are its only viewers when it is
+  Restricted; an ownerless artifact of a channel they are not in stays out of their view. They
+  delete and moderate links of any artifact without viewing it (D40).
+- **The `latest` link follows general access.** Choosing Anyone with the link turns the
+  `latest` link on as `public` at the address it had; leaving the tier turns it off, keeping an
+  `org` link an older client made under the organization tier. Both directions decide under the
+  artifact's row lock against general access as it stands, so racing changes agree.
+- **Older clients:** the `audience` they read is derived and never narrower than the truth (a
+  list naming anyone reads as `org`); an `audience` write of `org` is the organization as
+  editors, `private` is Restricted; their `latest` link moves general access the same way, and
+  the tier it leaves goes on the list with its role.
+- **Transfer** goes to a member with an entry of their own; access through a group or a linked
+  chat identity does not count as being on the list.
+- **The Artifacts page's places:** My artifacts is what the person owns (and, for organization
+  owners, the ownerless artifacts they stand in for); Shared with me is what reaches them
+  through an entry naming them or a group they are in, or Anyone in the conversation, not
+  through the organization tier or a bare link; Organization is the organization tier, listed.
+  The page opens on My artifacts.
+- **Edit with agent** stays Edit when the producing agent is deleted or unavailable, with no
+  agent named, so the person picks one; viewers get Fork.
+- **Agent tools:** the daemon names the turn's initiator on every artifact tool; `shareArtifact`
+  sets general access behind the CP feature `artifact-sharing-v1`, and asking it for a `latest`
+  link means choosing Anyone with the link.
+
 ## 7. Agent tools
 
 ### 7.1 Six tools
@@ -747,7 +782,7 @@ Share "Q4 sales dashboard"
 | Fetch   | Artifact id, optional revision                                                                                                                     | Puts that revision's files into a directory of its own under the session's `outputs/`, and returns its number and path                    |
 | List    | None                                                                                                                                               | The artifacts the person who started the turn can see, with their latest revision                                                         |
 | Delete  | Artifact id                                                                                                                                        | Deletes the artifact: every revision, its bytes and its shares                                                                            |
-| Share   | Artifact id, optional revision, audience                                                                                                           | Changes the general access, whose Anyone with the link is the `latest` link, or turns on the revision's link, and returns the link (§7.2) |
+| Share   | Artifact id; `generalAccess` (tier, role, listed), or a revision and its link's audience                                                           | Changes the general access, whose Anyone with the link is the `latest` link, or turns on the revision's link, and returns the link (§7.2) |
 | Unshare | Artifact id, share id, optional reset                                                                                                              | Turns one link off                                                                                                                        |
 
 Fetch is what lets an agent keep revising: workspaces are reclaimed, and the
