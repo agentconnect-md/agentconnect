@@ -6,7 +6,8 @@ import { buildHttpApp, type HttpApp } from '../fakes/build-http.js'
 import { seedAgent, seedSessionMeta } from '../fixtures/seed.js'
 import { agentAndSession, harness, hex, makeUser, manifestOf, publish, T0 } from '../fixtures/artifacts.js'
 import { artifactRevisionPrefix } from '../../src/file-transfer/transfer.js'
-import { PgAgentRepo } from '../../src/persistence/index.js'
+import { withEntry } from '../../src/authorization/artifact-roles.js'
+import { PgAgentRepo, PgArtifactRepo } from '../../src/persistence/index.js'
 import { PgOrgSessionPolicyRepo } from '../../src/persistence/repositories/org-session-policy.repo.js'
 import type { AgentRecord } from '../../src/persistence/ports.js'
 import { AgentId, OrgId } from '../../src/domain/ids.js'
@@ -94,7 +95,7 @@ async function danasArtifact(h: Harness = harness()) {
 }
 
 describe('the Edit with agent button', () => {
-  it('reopens the owner’s own web conversation and gives another member a new session', async () => {
+  it('reopens the owner’s own web conversation, offers a viewer Fork, and gives an editor a new session', async () => {
     const { h, dana, erin, agentId, web, id } = await danasArtifact()
     expect(await editOf(dana, h, id)).toEqual({
       action: 'edit',
@@ -102,7 +103,13 @@ describe('the Edit with agent button', () => {
       agentId,
       session: { id: web.sessionId, conversationId: web.conversationId }
     })
-    // Someone else's conversation is never reopened, even one they can see.
+    // Erin views it through the organization tier, so she may only make a copy (§7.4).
+    expect((await editOf(erin, h, id)).action).toBe('fork')
+    // Once an editor, she edits; someone else's conversation is never reopened, even one they can see.
+    await new PgArtifactRepo(prisma).changeSharing(DEFAULT_ORG_ID, id, (state) => ({
+      ...state,
+      entries: withEntry(state.entries, { principal: { kind: 'identity', identity: `user:${erin}` }, role: 'editor' })
+    }))
     expect(await editOf(erin, h, id)).toEqual({ action: 'edit', reason: null, agentId, session: null })
 
     // The Artifacts page row and the session's own list carry the same field.
@@ -164,7 +171,7 @@ describe('the Edit with agent button', () => {
     expect((await getAs(DEFAULT_OWNER_ID, h, artifactId)).statusCode).toBe(404)
     const list = await appAs(DEFAULT_OWNER_ID, h).inject({ method: 'GET', url: `${ORG}/artifacts` })
     expect((list.json().artifacts as Array<{ id: string }>).map((a) => a.id)).not.toContain(artifactId)
-    // D28 lets an organization owner change it, but a fork would be a read §6.3 forbids.
+    // An organization owner cannot view it, so cannot make a copy of it either (§6.3, §7.4).
     expect((await forkAs(DEFAULT_OWNER_ID, h, artifactId, { revision: 1 })).statusCode).toBe(404)
   })
 })

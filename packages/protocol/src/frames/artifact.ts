@@ -331,7 +331,9 @@ export const ArtifactCannotChangeWho = z.enum([
   /** A chat sender who has not linked a console member. */
   'unlinked',
   /** A cron or hook whose creator cannot view the artifact or has left the organization. */
-  'trigger-creator'
+  'trigger-creator',
+  /** A member who can only view the artifact (artifacts.md §7.2); an older daemon words it from the CP's message. */
+  'viewer'
 ])
 export type ArtifactCannotChangeWho = z.infer<typeof ArtifactCannotChangeWho>
 
@@ -345,7 +347,9 @@ export const ArtifactFetchReq = z.object({
   sessionId: z.string().min(1).max(200),
   artifactId: z.string().uuid(),
   revision: z.number().int().positive().optional(),
-  network: TransferNetwork
+  network: TransferNetwork,
+  /** Who started the turn, whose role decides the fetch (artifacts.md §7.2); absent, the CP walks from the session's initiator. */
+  initiator: ArtifactInitiator.optional()
 })
 export type ArtifactFetchReq = z.infer<typeof ArtifactFetchReq>
 
@@ -368,7 +372,9 @@ export const ArtifactListReq = z.object({
   agentId: z.string().uuid(),
   sessionId: z.string().min(1).max(200),
   /** The previous page's `nextCursor`; opaque. */
-  cursor: z.string().min(1).max(512).optional()
+  cursor: z.string().min(1).max(512).optional(),
+  /** Who started the turn, whose view the list is (artifacts.md §7.2); absent, the CP walks from the session's initiator. */
+  initiator: ArtifactInitiator.optional()
 })
 export type ArtifactListReq = z.infer<typeof ArtifactListReq>
 

@@ -4,16 +4,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import type { ArtifactInitiator } from '@agentconnect.md/protocol'
 import { prisma } from '../setup.db.js'
 import { buildHttpApp, type HttpApp } from '../fakes/build-http.js'
-import {
-  agentAndSession,
-  harness,
-  ORG_OWNER,
-  makeUser,
-  manifestOf,
-  newSession,
-  publish,
-  T0
-} from '../fixtures/artifacts.js'
+import { agentAndSession, harness, makeUser, manifestOf, newSession, publish, T0 } from '../fixtures/artifacts.js'
 import { ArtifactRefusal } from '../../src/artifacts/service.js'
 import { PgArtifactRepo } from '../../src/persistence/index.js'
 import type { CronRecord } from '../../src/persistence/ports.js'
@@ -172,6 +163,7 @@ describe('deleting the stored files', () => {
     const id = orgArtifact.artifactId
     await publish(h, org.agent, org.sessionId, {
       artifactId: id,
+      initiator: console_(dana.userId),
       manifest: manifestOf(['report.md', '# v2', 'text/markdown'])
     })
     expect(keysOf(h, id)).toHaveLength(3)
@@ -239,7 +231,7 @@ describe('a publish racing a deletion', () => {
       agentId: org.agentId,
       sessionId: org.sessionId,
       artifactId: id,
-      initiator: ORG_OWNER,
+      initiator: console_(dana.userId),
       manifest: manifestOf(['late.html', '<p>late</p>']),
       idempotencyKey: `inflight-${randomUUID()}`,
       network: 'cluster'
@@ -290,14 +282,14 @@ describe('a publish racing a deletion', () => {
       }
     })
     const h = harness([], racing)
-    const { org, orgArtifact } = await fixtures(h)
+    const { dana, org, orgArtifact } = await fixtures(h)
     race.artifactId = orgArtifact.artifactId
     const refused = await refusal(
       h.service.begin(DEFAULT_ORG_ID, org.agent, {
         agentId: org.agentId,
         sessionId: org.sessionId,
         artifactId: orgArtifact.artifactId,
-        initiator: ORG_OWNER,
+        initiator: console_(dana.userId),
         manifest: manifestOf(['index.html', '<p>v2</p>']),
         idempotencyKey: `race-${randomUUID()}`,
         network: 'cluster'
@@ -339,7 +331,7 @@ describe('the agent’s deleteArtifact', () => {
     expect(await prisma.artifact.count({ where: { id: another.artifactId } })).toBe(0)
   })
 
-  it('refuses a turn without a member, an artifact another agent produced, and one the session cannot reach', async () => {
+  it('refuses a turn without a member, a person who does not own it, and one who cannot view it, through any agent', async () => {
     const { h, dana, erin, priv, privateArtifact, org, orgArtifact } = await fixtures()
     const base = { agentId: org.agentId, sessionId: org.sessionId, artifactId: orgArtifact.artifactId }
     const suspended = await member('collaborator')
@@ -348,14 +340,17 @@ describe('the agent’s deleteArtifact', () => {
       console_(randomUUID()),
       console_(suspended.userId),
       { kind: 'chat', integrationId: randomUUID(), memberId: 'U-unlinked' } as const,
-      { kind: 'hook', hookId: randomUUID() } as const,
-      undefined
+      { kind: 'hook', hookId: randomUUID() } as const
     ]) {
-      const extra = initiator ? { initiator } : {}
-      expect((await refusal(h.service.delete(DEFAULT_ORG_ID, { ...base, ...extra }))).reason).toBe(
+      expect((await refusal(h.service.delete(DEFAULT_ORG_ID, { ...base, initiator }))).reason).toBe(
         'no-member-authority'
       )
     }
+    // No initiator in a session tied to no person reaches nothing (D41).
+    const ownerless = await newSession(org.agentId, { ownerIdentity: null })
+    expect((await refusal(h.service.delete(DEFAULT_ORG_ID, { ...base, sessionId: ownerless }))).reason).toBe(
+      'no-member-authority'
+    )
     // A cron without a member creator has no authority; one whose creator owns the artifact does.
     const orphaned = randomUUID()
     const withCreator = randomUUID()
@@ -368,7 +363,7 @@ describe('the agent’s deleteArtifact', () => {
         .reason
     ).toBe('no-member-authority')
 
-    // Another agent's session reaches the org artifact but did not produce it.
+    // Erin views the org artifact but does not own it, whichever agent she asks.
     const other = await agentAndSession()
     expect(
       (
@@ -377,13 +372,13 @@ describe('the agent’s deleteArtifact', () => {
             ...base,
             agentId: other.agentId,
             sessionId: other.sessionId,
-            initiator: console_(dana.userId)
+            initiator: console_(erin.userId)
           })
         )
       ).reason
-    ).toBe('not-producer')
+    ).toBe('delete-forbidden')
 
-    // Dana's private artifact is absent from Erin's private session of the same agent, even for an organization owner's turn.
+    // Dana's private artifact is absent for an organization owner's turn, who cannot view it.
     const erinPrivate = await newSession(priv.agentId, { visibility: 'private', ownerIdentity: `user:${erin.userId}` })
     expect(
       (
@@ -401,8 +396,11 @@ describe('the agent’s deleteArtifact', () => {
       await prisma.artifact.count({ where: { id: { in: [orgArtifact.artifactId, privateArtifact.artifactId] } } })
     ).toBe(2)
 
+    // Its owner's cron deletes it through an agent that did not produce it (D30).
     const byCron = await crons.service.delete(DEFAULT_ORG_ID, {
       ...base,
+      agentId: other.agentId,
+      sessionId: other.sessionId,
       initiator: { kind: 'cron', cronId: withCreator }
     })
     expect(byCron.artifactId).toBe(orgArtifact.artifactId)
