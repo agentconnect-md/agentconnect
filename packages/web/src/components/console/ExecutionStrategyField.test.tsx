@@ -72,12 +72,12 @@ describe('ExecutionStrategyField', () => {
     ])
   })
 
-  it('puts each strategy’s technology and boundary in its tooltip', async () => {
+  it('puts each strategy’s technology, boundary and intended use in its tooltip', async () => {
     const rows = await open(await mount())
     expect(rows.map((row) => row.getAttribute('title'))).toEqual([
-      'No isolation boundary: sessions run directly on the machine.',
-      'SRT: process isolation with bubblewrap on Linux.',
-      `microsandbox: one microVM per session (requires KVM).\n${KVM}`,
+      'No isolation boundary: sessions run directly on the machine. For trusted tasks that need full host access.',
+      'SRT: process isolation with bubblewrap on Linux. For trusted internal development and automation.',
+      `microsandbox: one microVM per session (requires KVM). For general-purpose tasks and less-trusted code.\n${KVM}`,
       'Docker: container isolation.\nNot available where this agent runs.',
       null
     ])
