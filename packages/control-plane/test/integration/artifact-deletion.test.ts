@@ -378,23 +378,18 @@ describe('the agent’s deleteArtifact', () => {
       ).reason
     ).toBe('delete-forbidden')
 
-    // Dana's private artifact is absent for an organization owner's turn, who cannot view it.
+    // Dana's private artifact is absent for Erin, who cannot view it.
     const erinPrivate = await newSession(priv.agentId, { visibility: 'private', ownerIdentity: `user:${erin.userId}` })
+    const privately = { agentId: priv.agentId, sessionId: erinPrivate, artifactId: privateArtifact.artifactId }
     expect(
-      (
-        await refusal(
-          h.service.delete(DEFAULT_ORG_ID, {
-            agentId: priv.agentId,
-            sessionId: erinPrivate,
-            artifactId: privateArtifact.artifactId,
-            initiator: console_(DEFAULT_OWNER_ID)
-          })
-        )
-      ).reason
+      (await refusal(h.service.delete(DEFAULT_ORG_ID, { ...privately, initiator: console_(erin.userId) }))).reason
     ).toBe('not-found')
     expect(
       await prisma.artifact.count({ where: { id: { in: [orgArtifact.artifactId, privateArtifact.artifactId] } } })
     ).toBe(2)
+    // An organization owner's turn deletes it without viewing it, as moderation (D40).
+    await h.service.delete(DEFAULT_ORG_ID, { ...privately, initiator: console_(DEFAULT_OWNER_ID) })
+    expect(await prisma.artifact.count({ where: { id: privateArtifact.artifactId } })).toBe(0)
 
     // Its owner's cron deletes it through an agent that did not produce it (D30).
     const byCron = await crons.service.delete(DEFAULT_ORG_ID, {
@@ -404,5 +399,29 @@ describe('the agent’s deleteArtifact', () => {
       initiator: { kind: 'cron', cronId: withCreator }
     })
     expect(byCron.artifactId).toBe(orgArtifact.artifactId)
+  })
+})
+
+describe('organization owners moderating through the agent (D39, D40)', () => {
+  it('turn off and reset links of, and delete, an artifact they cannot view, getting no address', async () => {
+    const h = harness()
+    const dana = await makeUser(`moderate-dana-${randomUUID()}`, 'collaborator')
+    const { agent, sessionId } = await agentAndSession({ visibility: 'private', ownerIdentity: `user:${dana}` })
+    const { artifactId } = await publish(h, agent, sessionId, { initiator: { kind: 'console', userId: dana } })
+    const base = { agentId: agent.id, sessionId, artifactId }
+    const asDana = { ...base, initiator: { kind: 'console' as const, userId: dana } }
+    const shared = await h.service.share(DEFAULT_ORG_ID, { ...asDana, audience: 'public' })
+    // Now owned by a chat identity nobody has linked: Restricted, so organization owners do not view it (D39).
+    await prisma.artifact.update({ where: { id: artifactId }, data: { ownerIdentity: 'slack:T-EXAMPLE:U-UNLINKED' } })
+    const asOwner = { ...base, initiator: { kind: 'console' as const, userId: DEFAULT_OWNER_ID } }
+    await expect(h.service.fetch(DEFAULT_ORG_ID, { ...asOwner, network: 'cluster' })).rejects.toMatchObject({
+      reason: 'not-found'
+    })
+    const reset = await h.service.unshare(DEFAULT_ORG_ID, { ...asOwner, shareId: shared.shareId, reset: true })
+    expect(reset.reset).toMatchObject({ live: true })
+    expect(reset.reset).not.toHaveProperty('linkPath')
+    await h.service.unshare(DEFAULT_ORG_ID, { ...asOwner, shareId: shared.shareId })
+    await h.service.delete(DEFAULT_ORG_ID, asOwner)
+    expect(await prisma.artifact.count({ where: { id: artifactId } })).toBe(0)
   })
 })

@@ -552,19 +552,22 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
     return new ArtifactRefusal('no-member-authority', 'SCOPE_DENIED', `cannot ${verb}: ${why}`)
   }
 
-  /** An existing artifact the turn's person can view, with them as its viewer; anything else is absent or refused. */
+  /** An existing artifact the person can view, or act on by `without` without a view (D39, D40); anything else is absent or refused. */
   const viewable = async (
     orgId: string,
     artifactId: string,
     person: TurnPerson,
-    verb: string
-  ): Promise<{ artifact: ArtifactRecord; viewer: ArtifactViewer }> => {
+    verb: string,
+    without?: ArtifactPermission
+  ): Promise<{ artifact: ArtifactRecord; viewer: ArtifactViewer; canView: boolean }> => {
     if (person.kind !== 'member') throw noAuthority(person, verb)
     const artifact = await artifacts.get(orgId, artifactId)
     if (!artifact || artifact.latestRevision === 0) throw notFound()
     const viewer = await viewerOf(person, artifact)
-    if (!viewer || !artifactCan(ArtifactPermission.View, sharingOf(artifact), viewer)) throw notFound()
-    return { artifact, viewer }
+    if (!viewer) throw notFound()
+    const canView = artifactCan(ArtifactPermission.View, sharingOf(artifact), viewer)
+    if (!canView && !(without && artifactCan(without, sharingOf(artifact), viewer))) throw notFound()
+    return { artifact, viewer, canView }
   }
 
   /** Why the person may not append to `artifact`, for the `cannot-change` refusal (§7.2); null when they may. */
@@ -1071,7 +1074,14 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
       const shares = requireShares()
       const session = await agentSession(orgId, req.agentId, req.sessionId)
       const person = await personOfTurn(orgId, req.agentId, session, req.initiator)
-      const { artifact, viewer } = await viewable(orgId, req.artifactId, person, 'turn links off')
+      // An organization owner turns off and resets links of what they cannot view, as moderation (§6.3).
+      const { artifact, viewer, canView } = await viewable(
+        orgId,
+        req.artifactId,
+        person,
+        'turn links off',
+        ArtifactPermission.ModerateLink
+      )
       const mayModerate = artifactCan(ArtifactPermission.ModerateLink, sharingOf(artifact), viewer)
       const share = await shares.get(orgId, artifact.id, req.shareId)
       if (!share) throw shareNotFound()
@@ -1093,7 +1103,8 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
           )
         }
         // Copying the new address needs a view of the artifact, as copying any link does (§6.3).
-        const link = await shares.linkOf(reset)
+        // Copying the new address needs a view of the artifact, as copying any link does (§6.4).
+        const link = canView ? await shares.linkOf(reset) : null
         const { shareId, kind, revision, audience } = shareSummary(reset, artifact.latestRevision)
         return {
           shareId,
@@ -1130,7 +1141,14 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
     async delete(orgId, req) {
       const session = await agentSession(orgId, req.agentId, req.sessionId)
       const person = await personOfTurn(orgId, req.agentId, session, req.initiator)
-      const { artifact, viewer } = await viewable(orgId, req.artifactId, person, 'delete artifacts')
+      // Organization owners delete what they cannot view, as moderation (D40).
+      const { artifact, viewer } = await viewable(
+        orgId,
+        req.artifactId,
+        person,
+        'delete artifacts',
+        ArtifactPermission.Delete
+      )
       if (!artifactCan(ArtifactPermission.Delete, sharingOf(artifact), viewer)) {
         throw new ArtifactRefusal(
           'delete-forbidden',
