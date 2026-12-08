@@ -46,6 +46,7 @@ import type {
   AgentRecord,
   ArtifactFolderCursor,
   ArtifactFolderRecord,
+  ArtifactFolderShareRecord,
   ArtifactFolderSharingRecord,
   ArtifactListFilter,
   ArtifactRecord,
@@ -63,6 +64,11 @@ import {
   ArtifactFolderMoveDto,
   ArtifactFolderPageDto,
   ArtifactFolderParams,
+  ArtifactFolderShareDto,
+  ArtifactFolderShareListDto,
+  ArtifactFolderShareParams,
+  OrgArtifactFolderShareListQuery,
+  OrgArtifactFolderSharePageDto,
   ArtifactListQuery,
   ArtifactMoveDto,
   CreateArtifactFolderBody,
@@ -188,7 +194,7 @@ interface Shareable<R extends Shared> {
     req: FastifyRequest,
     object: R,
     change: GeneralAccessChange
-  ): Promise<{ state: 'no-conversation' | 'link-unavailable' | 'gone' } | { state: 'set'; object: R }>
+  ): Promise<{ state: 'no-conversation' | 'gone' } | { state: 'set'; object: R }>
   answer(req: FastifyRequest, reply: FastifyReply, object: R): Promise<FastifyReply>
 }
 
@@ -632,7 +638,13 @@ export function artifactRoutes(deps: HttpDeps) {
         return result?.state === 'transferred' ? { state: 'transferred', object: result.folder } : result
       },
       generalAccess: async (req, folder, change) => {
-        const result = await setFolderGeneralAccess(deps.repos.artifactFolder, orgOf(req), folder, change)
+        const result = await setFolderGeneralAccess(
+          { folders: deps.repos.artifactFolder, shares: deps.artifactShares },
+          orgOf(req),
+          folder,
+          change,
+          `user:${ctxOf(req).userId}`
+        )
         return result.state === 'set' ? { state: 'set', object: result.folder } : result
       },
       answer: folderAnswer
@@ -699,14 +711,6 @@ export function artifactRoutes(deps: HttpDeps) {
             statusCode: 409,
             code: 'ARTIFACT_NO_CONVERSATION',
             message: `this ${s.noun} was not created in a conversation`
-          })
-        }
-        if (result.state === 'link-unavailable') {
-          return reply.code(409).send({
-            error: 'Conflict',
-            statusCode: 409,
-            code: 'ARTIFACT_FOLDER_LINK_UNAVAILABLE',
-            message: 'a folder cannot be opened by link yet'
           })
         }
         if (result.state !== 'set') return reply.code(404).send(s.notFound)
@@ -2061,7 +2065,7 @@ export function artifactRoutes(deps: HttpDeps) {
           tags: [Tag.Artifacts],
           summary: 'Set a folder’s general access',
           description:
-            '`setArtifactGeneralAccess` for a folder, given to everything in it (artifacts.md §6.1 rule 9). `link` (Anyone with the link) waits for the folder’s public page and answers 409 `ARTIFACT_FOLDER_LINK_UNAVAILABLE`; `conversation` answers 409 `ARTIFACT_NO_CONVERSATION` for a folder made in the console, which belongs to no conversation (§15). Same rights and other errors; returns `getArtifactFolder`’s body, or 204 if the caller can no longer view the folder.',
+            '`setArtifactGeneralAccess` for a folder, given to everything in it (artifacts.md §6.1 rule 9). `link` (Anyone with the link) turns on the folder’s public address, at the address it had before, which opens the folder’s share page with everything in it without signing in; leaving `link` turns that address off (§15). `listArtifactFolderShares` gives the address. `conversation` answers 409 `ARTIFACT_NO_CONVERSATION` for a folder made in the console, which belongs to no conversation. Same rights and other errors; returns `getArtifactFolder`’s body, or 204 if the caller can no longer view the folder.',
           operationId: 'setArtifactFolderGeneralAccess',
           params: ArtifactFolderParams,
           body: SetArtifactGeneralAccessBody,
@@ -2146,6 +2150,179 @@ export function artifactRoutes(deps: HttpDeps) {
         }
         if (!(await artifacts.deleteArtifact(orgOf(req), artifact.id))) return reply.code(404).send(notFound)
         return reply.code(204).send(null)
+      }
+    )
+
+    /** A folder address as its managers see it; `link` only for a caller who can view the folder (§6.3). */
+    const folderShareDto = async (
+      req: FastifyRequest,
+      share: ArtifactFolderShareRecord,
+      canView: boolean,
+      members: Members = new Map()
+    ) => {
+      const link = canView ? await deps.artifactShares.linkOf(share) : null
+      return {
+        id: share.id,
+        folderId: share.folderId,
+        audience: share.audience,
+        live: share.revokedAt === null,
+        displayTail: share.displayTail,
+        enabledBy: await personOf(req, share.enabledByIdentity, members),
+        createdBy: await personOf(req, share.createdByIdentity, members),
+        createdAt: share.createdAt.toISOString(),
+        updatedAt: share.updatedAt.toISOString(),
+        revokedAt: share.revokedAt?.toISOString() ?? null,
+        token: link?.token ?? null,
+        linkPath: link?.linkPath ?? null,
+        link: link?.link ?? null
+      }
+    }
+
+    /** A folder and its address for a caller who can view or moderate it; null once it replied. */
+    const managedFolderLink = async (req: FastifyRequest, reply: FastifyReply, folderId: string, shareId: string) => {
+      const found = await managedFolder(req, folderId)
+      const manages = !!found && (found.canView || can(ArtifactPermission.ModerateLink, found.folder, found.viewer))
+      if (!found || !manages) {
+        void reply.code(404).send(folderNotFound)
+        return null
+      }
+      const share = await deps.artifactShares.getFolderLink(orgOf(req), found.folder.id, shareId)
+      if (!share) {
+        void reply.code(404).send(shareNotFound)
+        return null
+      }
+      if (!can(ArtifactPermission.ModerateLink, found.folder, found.viewer)) {
+        void refuse(reply, found.canView, undefined, 'folder')
+        return null
+      }
+      return { ...found, share }
+    }
+
+    r.get(
+      '/artifact-folders/:folderId/shares',
+      {
+        schema: {
+          tags: [Tag.Artifacts],
+          summary: 'Get a folder’s public address',
+          description:
+            'The folder’s public address, live or off, or an empty list when it never had one: it is turned on by choosing Anyone with the link through `setArtifactFolderGeneralAccess` and opens the folder’s share page, `/share/folders/<token>`, with everything in the folder (artifacts.md §15). A caller who can view the folder also gets the address (`token`, `linkPath`, `link`); its owner, editors who can share and organization owners, who can turn it off and reset it without viewing the folder, get the rest. Anyone else gets 404.',
+          operationId: 'listArtifactFolderShares',
+          params: ArtifactFolderParams,
+          response: { 200: ArtifactFolderShareListDto, 404: ErrorDto, 409: ErrorDto }
+        }
+      },
+      async (req, reply) => {
+        if (!deps.artifacts) return reply.code(409).send(notEnabled)
+        const found = await managedFolder(req, req.params.folderId)
+        if (!found || (!found.canView && !can(ArtifactPermission.ModerateLink, found.folder, found.viewer))) {
+          return reply.code(404).send(folderNotFound)
+        }
+        const share = await deps.artifactShares.folderLink(orgOf(req), found.folder.id)
+        return { shares: share ? [await folderShareDto(req, share, found.canView)] : [] }
+      }
+    )
+
+    r.post(
+      '/artifact-folders/:folderId/shares/:shareId/reset',
+      {
+        schema: {
+          tags: [Tag.Artifacts],
+          summary: 'Reset a folder’s public address',
+          description:
+            'Gives the folder’s public address a new token at once, for one that leaked: the old address answers 410 `ARTIFACT_SHARE_REVOKED` from then on, and the address stays on or off as it was. Whoever may share the folder, and organization owners, may reset it, including an organization owner who cannot view the folder, who then gets no address back. 403 `ARTIFACT_SHARE_FORBIDDEN` for anyone else who can view the folder; 404 when the caller cannot view it or the address does not exist.',
+          operationId: 'resetArtifactFolderShare',
+          params: ArtifactFolderShareParams,
+          response: { 200: ArtifactFolderShareDto, 403: ErrorDto, 404: ErrorDto, 409: ErrorDto }
+        }
+      },
+      async (req, reply) => {
+        if (!deps.artifacts) return reply.code(409).send(notEnabled)
+        const found = await managedFolderLink(req, reply, req.params.folderId, req.params.shareId)
+        if (!found) return reply
+        const reset = await deps.artifactShares.resetFolder(orgOf(req), found.folder.id, found.share.id)
+        if (!reset) return reply.code(404).send(shareNotFound)
+        return folderShareDto(req, reset, found.canView)
+      }
+    )
+
+    r.delete(
+      '/artifact-folders/:folderId/shares/:shareId',
+      {
+        schema: {
+          tags: [Tag.Artifacts],
+          summary: 'Turn a folder’s public address off',
+          description:
+            'Turns the folder’s public address off; its next read answers 410 `ARTIFACT_SHARE_REVOKED`, and the folder’s general access goes from Anyone with the link to Restricted, as turning off an artifact’s `latest` link does (artifacts.md §8.3, §15). Choosing Anyone with the link again brings back the same address. Whoever may share the folder, and organization owners, may turn it off, including an organization owner who cannot view the folder. Turning off an address that is off succeeds again. 403 `ARTIFACT_SHARE_FORBIDDEN` for anyone else who can view the folder; 404 when the caller cannot view it or the address does not exist.',
+          operationId: 'revokeArtifactFolderShare',
+          params: ArtifactFolderShareParams,
+          response: { 204: z.null(), 403: ErrorDto, 404: ErrorDto, 409: ErrorDto }
+        }
+      },
+      async (req, reply) => {
+        if (!deps.artifacts) return reply.code(409).send(notEnabled)
+        const found = await managedFolderLink(req, reply, req.params.folderId, req.params.shareId)
+        if (!found) return reply
+        const revoked = await deps.artifactShares.revokeFolder(orgOf(req), found.folder.id, found.share.id)
+        if (!revoked) return reply.code(404).send(shareNotFound)
+        return reply.code(204).send(null)
+      }
+    )
+
+    r.get(
+      '/artifact-folder-shares',
+      {
+        schema: {
+          tags: [Tag.Artifacts],
+          summary: 'List the organization’s public folders',
+          description:
+            'For organization owners, beside `listOrgArtifactShares`: every folder whose general access is Anyone with the link, by its live public address, newest first, with the folder’s id, name and owner, including folders the caller cannot view (artifacts.md §6.3, §15). It never carries the folder’s content or address (`token`, `linkPath` and `link` are null); `folder.viewerCanView` says whether the caller may open the folder. Turn one off through `revokeArtifactFolderShare` or give it a new address through `resetArtifactFolderShare`, without opening the folder. 403 `ARTIFACT_MODERATION_FORBIDDEN` for anyone who is not an organization owner. Pass a page’s `nextCursor` back as `cursor` for older addresses.',
+          operationId: 'listOrgArtifactFolderShares',
+          querystring: OrgArtifactFolderShareListQuery,
+          response: { 200: OrgArtifactFolderSharePageDto, 400: ErrorDto, 403: ErrorDto, 409: ErrorDto }
+        }
+      },
+      async (req, reply) => {
+        if (!deps.artifacts) return reply.code(409).send(notEnabled)
+        if (ctxOf(req).role !== 'owner') {
+          return reply.code(403).send({
+            error: 'Forbidden',
+            statusCode: 403,
+            code: 'ARTIFACT_MODERATION_FORBIDDEN',
+            message: 'only an organization owner can list the organization’s public folders'
+          })
+        }
+        const decoded = req.query.cursor ? decodeArtifactCursor(req.query.cursor) : undefined
+        if (decoded === null) return reply.code(400).send(invalidCursor)
+        const limit = req.query.limit
+        const rows = await deps.artifactShares.listActiveFoldersInOrg(orgOf(req), {
+          limit: limit + 1,
+          ...(decoded ? { cursor: { createdAt: decoded.updatedAt, id: decoded.id } } : {})
+        })
+        const page = rows.slice(0, limit)
+        const viewer = await viewerOf(
+          req,
+          page.map((row) => row.folder)
+        )
+        const members: Members = new Map()
+        const shares = await Promise.all(
+          page.map(async ({ share, folder }) => ({
+            ...(await folderShareDto(req, share, false, members)),
+            folder: {
+              id: folder.id,
+              name: folder.name,
+              owner: folder.ownerIdentity ? await personOf(req, folder.ownerIdentity, members) : null,
+              viewerCanView: can(ArtifactPermission.View, folder, viewer)
+            }
+          }))
+        )
+        const last = page.at(-1)
+        return {
+          shares,
+          nextCursor:
+            rows.length > limit && last
+              ? encodeArtifactCursor({ updatedAt: last.share.createdAt, id: last.share.id })
+              : null
+        }
       }
     )
   }

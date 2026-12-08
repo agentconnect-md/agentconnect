@@ -4,8 +4,10 @@ import {
   getArtifactFileUrl,
   getArtifactRevision,
   getSharedArtifactFileUrl,
+  getSharedFolderArtifactFileUrl,
   signArtifactFileUrls,
-  signSharedArtifactFileUrls
+  signSharedArtifactFileUrls,
+  signSharedFolderArtifactFileUrls
 } from '@/lib/api'
 import { artifactFileName, artifactZipName, type ArtifactManifestFile } from '@/lib/artifact'
 import { saveBlob } from '@/lib/shared-file'
@@ -98,6 +100,22 @@ export function sharedFileUrl(token: string, revision?: number, paths?: readonly
   const single: ArtifactFileUrl = (path) => getSharedArtifactFileUrl(token, path, revision)
   if (!paths || paths.length < 2) return single
   return batchSignedFileUrl(single, (chunk) => signSharedArtifactFileUrls(token, chunk, revision), paths)
+}
+
+/** An artifact's reads through a public folder's address (artifacts.md §15); batched as above. */
+export function sharedFolderFileUrl(
+  token: string,
+  artifactId: string,
+  revision?: number,
+  paths?: readonly string[]
+): ArtifactFileUrl {
+  const single: ArtifactFileUrl = (path) => getSharedFolderArtifactFileUrl(token, artifactId, path, revision)
+  if (!paths || paths.length < 2) return single
+  return batchSignedFileUrl(
+    single,
+    (chunk) => signSharedFolderArtifactFileUrls(token, artifactId, chunk, revision),
+    paths
+  )
 }
 
 /** One manifest file's bytes as a blob typed by its manifest media type, never by the store's attachment headers. */

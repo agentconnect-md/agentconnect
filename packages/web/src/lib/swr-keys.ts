@@ -61,6 +61,9 @@ export const consoleKeys = {
   /** One page of the organization's active public shares, for its owners. */
   orgArtifactShares: (orgId: string | null | undefined, cursor: string) =>
     consoleKey(orgId, 'org-artifact-shares', cursor),
+  /** One page of the organization's public folders, for its owners. */
+  orgArtifactFolderShares: (orgId: string | null | undefined, cursor: string) =>
+    consoleKey(orgId, 'org-artifact-folder-shares', cursor),
   /** One page of the artifacts a session published or updated; an empty cursor is the first page. */
   sessionArtifacts: (orgId: string | null | undefined, sessionId: string, cursor: string) =>
     consoleKey(orgId, 'session-artifacts', sessionId, cursor),

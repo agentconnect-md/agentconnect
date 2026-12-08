@@ -964,7 +964,10 @@ after a confirmation that says every revision and every share link go with it at
 good. Organization owners also get **Public
 links** after the places, listing every active public link with its artifact's title and owner, whether it
 is the latest link or a revision's, who last turned it on and when, and can revoke or reset the
-link or delete the artifact without being able to open it; it never shows an address. On a
+link or delete the artifact without being able to open it; it never shows an address. Below
+the links, **Public folders** lists every folder that is Anyone with the link, with its name,
+owner and who turned its link on and when; they can turn the folder's link off, which leaves it
+Restricted, or reset it, without being able to open the folder. On a
 phone the rows are cards and the actions open in a bottom sheet.
 
 **Folders** ([artifacts.md](designs/artifacts.md) §15) work as in Google Drive's My Drive. My
@@ -987,6 +990,17 @@ would lose access ("These people will lose access", each with the role and the f
 from) and moves only after **Move anyway**, while a move nobody loses access by happens at once.
 A refused move says which end is missing (the item, or edit on the destination), or that a
 folder cannot go inside itself or past 20 levels; there are no shortcuts.
+
+A folder that is Anyone with the link has a public page at `/share/folders/<token>`
+([artifacts.md](designs/artifacts.md) §15), needing no sign-in and never indexed. Under the
+same user-generated-content notice as an artifact's share page, it shows the folder's name, the
+organization and when it was shared, then its folders by name and its artifacts most recently
+updated first. Everything in the folder opens through its link, whatever its own general access,
+as in Google Drive: a folder in it opens with its path back to the shared folder, and an artifact
+opens in the share page's viewer with its newest revision and a way back to its folder, with
+Download and no Fork. It shows no owner, list, session or conversation. Turning the link off, or
+leaving Anyone with the link, stops the page at once; a reset gives it a new address and the old
+one stops.
 
 The **Share** dialog ([artifacts.md](designs/artifacts.md) §6.4) is the same from the viewer
 and an Artifacts page row. **Add people or groups** finds organization members (the organization

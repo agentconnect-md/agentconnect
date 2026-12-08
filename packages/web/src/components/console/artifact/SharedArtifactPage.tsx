@@ -10,7 +10,7 @@ import { ApiError, readSharedArtifact } from '@/lib/api'
 import { getUser, isAuthConfigured, resetSession } from '@/lib/auth'
 import { writeFlowState } from '@/lib/flow-state'
 import { artifactsContentDomain, type SharedArtifactDto } from '@/lib/artifact'
-import { sharedFileUrl } from '@/lib/artifact-download'
+import { sharedFileUrl, type ArtifactFileUrl } from '@/lib/artifact-download'
 import {
   ARTIFACT_SHARE_REVISION_CHANGED,
   sharePageProblem,
@@ -53,6 +53,10 @@ export function SharedArtifactPage({ token: segment }: { token: string }) {
     }
   }, [enabled, token, reads])
   const reread = useCallback(() => setReads((n) => n + 1), [])
+  const fileUrlFor = useCallback(
+    (revision: number, paths: string[]) => sharedFileUrl(token ?? '', revision, paths),
+    [token]
+  )
 
   // An `org` link opened signed out goes through the normal sign-in and lands back here.
   const signIn = loaded.status === 'signIn'
@@ -62,7 +66,12 @@ export function SharedArtifactPage({ token: segment }: { token: string }) {
 
   if (loaded.status === 'ready')
     return token ? (
-      <SharedArtifact key={loaded.shared.revision.number} token={token} shared={loaded.shared} onMoved={reread} />
+      <SharedArtifact
+        key={loaded.shared.revision.number}
+        shared={loaded.shared}
+        fileUrlFor={fileUrlFor}
+        onMoved={reread}
+      />
     ) : (
       <ShareProblem problem="notFound" />
     )
@@ -75,7 +84,8 @@ export function SharedArtifactPage({ token: segment }: { token: string }) {
   return <ShareProblem problem={loaded.status} />
 }
 
-function ShareProblem({ problem }: { problem: SharePageProblem }) {
+/** What a share page shows when it cannot open: the artifact's and the folder's share pages alike. */
+export function ShareProblem({ problem }: { problem: SharePageProblem }) {
   const t = useTranslations('Artifacts.sharePage')
   const router = useRouter()
   const [email, setEmail] = useState<string | null>(null)
@@ -131,15 +141,40 @@ function ShareProblem({ problem }: { problem: SharePageProblem }) {
   )
 }
 
-function SharedArtifact({
-  token,
+/** §5.5: a shared page always comes framed by who published it, since it may draw anything inside. */
+export function UgcBanner({ organization }: { organization: string }) {
+  const t = useTranslations('Artifacts.sharePage')
+  return (
+    <div
+      role="note"
+      data-share-ugc-banner=""
+      className="flex flex-none items-start gap-2 border-b border-(--border-subtle) bg-(--status-paused-soft) px-4 py-2 font-sans text-[12.5px] font-normal leading-normal text-(--text-secondary) desktop:items-center desktop:px-6"
+    >
+      <Icon
+        name="shield-exclamation-point"
+        size={14}
+        color="var(--amber-500)"
+        className="mt-[2px] flex-none desktop:mt-0"
+      />
+      <span>{t('ugcBanner', { organization })}</span>
+    </div>
+  )
+}
+
+/** One shared revision in the viewer, read through a share link or a public folder's address; no Fork. */
+export function SharedArtifact({
   shared,
-  onMoved
+  fileUrlFor,
+  onMoved,
+  back
 }: {
-  token: string
   shared: SharedArtifactDto
+  /** Signed reads of the revision's files, through whatever address the page was opened by. */
+  fileUrlFor: (revision: number, paths: string[]) => ArtifactFileUrl
   /** A `latest` link's file read found a newer revision: read the link again. */
   onMoved: () => void
+  /** Above the title: the way back to the folder it was opened from. */
+  back?: ReactNode
 }) {
   const t = useTranslations('Artifacts.sharePage')
   const tv = useTranslations('Artifacts.viewer')
@@ -147,8 +182,7 @@ function SharedArtifact({
   const { revision, title } = shared
   const organization = shared.organization.name
   const fileUrl = useMemo(() => {
-    const read = sharedFileUrl(
-      token,
+    const read = fileUrlFor(
       revision.number,
       revision.manifest.files.map((f) => f.path)
     )
@@ -160,7 +194,7 @@ function SharedArtifact({
         throw error
       }
     }
-  }, [token, revision.number, revision.manifest.files, onMoved])
+  }, [fileUrlFor, revision.number, revision.manifest.files, onMoved])
   const download = useArtifactDownload({ fileUrl, files: revision.manifest.files }, title)
   // Read once, client-side only: the site page to open first, so a reload keeps it.
   const [opened] = useState(() => readViewerPath(new URLSearchParams(window.location.search).get(VIEWER_PATH_PARAM)))
@@ -196,22 +230,10 @@ function SharedArtifact({
 
   return (
     <div className="flex h-dvh flex-col bg-(--surface-app)" data-share-state="ready">
-      {/* §5.5: a shared page always comes framed by who published it, since it may draw anything inside. */}
-      <div
-        role="note"
-        data-share-ugc-banner=""
-        className="flex flex-none items-start gap-2 border-b border-(--border-subtle) bg-(--status-paused-soft) px-4 py-2 font-sans text-[12.5px] font-normal leading-normal text-(--text-secondary) desktop:items-center desktop:px-6"
-      >
-        <Icon
-          name="shield-exclamation-point"
-          size={14}
-          color="var(--amber-500)"
-          className="mt-[2px] flex-none desktop:mt-0"
-        />
-        <span>{t('ugcBanner', { organization })}</span>
-      </div>
+      <UgcBanner organization={organization} />
       <header className="flex flex-none items-center gap-3 px-4 py-3 desktop:px-6 desktop:py-4">
         <div className="min-w-0 flex-1">
+          {back}
           <h1
             className="m-0 truncate font-sans text-[17px] font-semibold leading-normal text-(--text-primary) desktop:text-[20px]"
             title={title}

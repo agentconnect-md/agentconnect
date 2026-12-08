@@ -1223,6 +1223,10 @@ export class PgArtifactRepo implements ArtifactRepo {
     return row ? toArtifact(row) : null
   }
 
+  async listInFolder(orgId: string, folderId: string, page: ArtifactPageQuery): Promise<ArtifactRecord[]> {
+    return this.page({ orgId, folderId }, page)
+  }
+
   async listProducedInSession(orgId: string, sessionId: string, page: ArtifactPageQuery): Promise<ArtifactRecord[]> {
     return this.page({ orgId, revisions: { some: { producedInSessionId: sessionId, state: 'ready' } } }, page)
   }

@@ -80,10 +80,9 @@ describe('folders: creating and what a folder gives (rules 8 to 10)', () => {
     })
     expect((await call(olga, 'POST', '/artifact-folders', { name: 'x', parentId: top })).statusCode).toBe(404)
     expect((await call(olga, 'GET', `/artifact-folders/${top}`)).statusCode).toBe(404)
-    // A folder made in the console belongs to no conversation and has no public page yet (§15, phase 8).
+    // A folder made in the console belongs to no conversation (§15).
     const tier = (body: object) => call(dana, 'PUT', `/artifact-folders/${top}/general-access`, body)
     expect((await tier({ tier: 'conversation' })).json()).toMatchObject({ code: 'ARTIFACT_NO_CONVERSATION' })
-    expect((await tier({ tier: 'link' })).json()).toMatchObject({ code: 'ARTIFACT_FOLDER_LINK_UNAVAILABLE' })
   })
 
   it('gives what is in a folder, and in the folders in it, the folder’s grants, and lets an item give more', async () => {

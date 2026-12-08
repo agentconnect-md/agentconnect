@@ -360,7 +360,12 @@ import { createFileTransferService } from './file-transfer/service.js'
 import { createSharedImageService } from './file-transfer/shared-image.js'
 import { createSessionFileService } from './file-transfer/session-file.js'
 import { createArtifactService } from './artifacts/service.js'
-import { ArtifactShareCodec, ArtifactShareService, generalAccessFollowsLatestLink } from './artifacts/shares.js'
+import {
+  ArtifactShareCodec,
+  ArtifactShareService,
+  generalAccessFollowsFolderLink,
+  generalAccessFollowsLatestLink
+} from './artifacts/shares.js'
 import { createFileTransfer, isTransferObjectKey, transferPendingMinimumDays } from './file-transfer/transfer.js'
 import { createGitlabAccountAvatarRenderer } from './http/gitlab-account-avatar.js'
 import type { IconUrlBases } from './agents/agent-icon.js'
@@ -1257,7 +1262,8 @@ export function buildContainer(
     cipher: secretCipher,
     clock,
     ...(webAppUrl ? { webAppUrl } : {}),
-    latestLinkChanged: generalAccessFollowsLatestLink(repos.artifact)
+    latestLinkChanged: generalAccessFollowsLatestLink(repos.artifact),
+    folderLinkChanged: generalAccessFollowsFolderLink(repos.artifactFolder)
   })
   // Artifacts (artifacts.md §12): offered only with both a transfer bucket and a content domain.
   const artifactsContentDomain = config.ARTIFACTS_CONTENT_DOMAIN

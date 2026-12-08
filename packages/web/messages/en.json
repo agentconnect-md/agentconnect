@@ -9088,7 +9088,13 @@
       "signInBody": "This link is open to members of the organization that shared it.",
       "signIn": "Sign in",
       "failedTitle": "This link couldn’t be opened",
-      "failedBody": "Something went wrong. Try again later."
+      "failedBody": "Something went wrong. Try again later.",
+      "folderMetadataTitle": "Shared folder",
+      "folderPath": "Folder path",
+      "folderEmpty": "This folder is empty.",
+      "backToFolder": "Back to {name}",
+      "loadMore": "Load more",
+      "loadingMore": "Loading…"
     },
     "manage": {
       "description": "Artifacts your agents published that you can open. Share, rename, change who can see them, or delete them.",
@@ -9229,7 +9235,17 @@
           "description": "When someone creates a public link for an artifact, it appears here."
         },
         "loadFailed": "Public links couldn’t be loaded. Try again later.",
-        "forbidden": "Only organization owners can see the organization’s public links."
+        "forbidden": "Only organization owners can see the organization’s public links.",
+        "foldersTitle": "Public folders",
+        "foldersDescription": "Folders anyone with the link can open, with everything in them. You can turn a folder’s link off or reset it without opening the folder.",
+        "folderColumn": "Folder",
+        "cannotViewFolder": "You can’t open this folder",
+        "openFolder": "Open folder",
+        "revokeFolderTitle": "Turn off this folder’s public link?",
+        "revokeFolderBody": "The public link to “{name}” and everything in it will stop working immediately, and the folder becomes Restricted.",
+        "resetFolderBody": "The public link to “{name}” will get a new address. The old address will stop working immediately for everyone who has it.",
+        "foldersEmpty": "No folder is public.",
+        "foldersLoadFailed": "Public folders couldn’t be loaded. Try again later."
       }
     },
     "folders": {

@@ -1338,6 +1338,8 @@ export interface ArtifactRepo {
   ): Promise<ArtifactRecord[]>
   /** The notes of one source, with or without a ready revision (notes.md §5). */
   findNotes(orgId: string, source: ArtifactNotesSource): Promise<ArtifactRecord | null>
+  /** Artifacts with a ready revision directly in `folderId`, newest-updated first, whoever can view them: a folder's public page (§15). */
+  listInFolder(orgId: string, folderId: string, page: ArtifactPageQuery): Promise<ArtifactRecord[]>
   /** Artifacts with a ready revision published in `sessionId`, unfiltered by audience; the caller checks each. */
   listProducedInSession(orgId: string, sessionId: string, page: ArtifactPageQuery): Promise<ArtifactRecord[]>
 }
@@ -1347,14 +1349,10 @@ export type ArtifactShareAudience = 'public' | 'org'
 
 export type ArtifactShareKind = 'latest' | 'revision'
 
-/** One link of an artifact (artifacts.md §4, §8.3). */
-export interface ArtifactShareRecord {
+/** What every link row has, an artifact's or a folder's (artifacts.md §4.1, §8.3). */
+export interface ArtifactLinkRecord {
   id: string
   orgId: string
-  artifactId: string
-  kind: ArtifactShareKind
-  /** Null for a `latest` link. */
-  revisionNumber: number | null
   displayTail: string
   audience: ArtifactShareAudience
   /** Made before D27; its token was never stored. */
@@ -1366,6 +1364,19 @@ export interface ArtifactShareRecord {
   createdAt: Date
   updatedAt: Date
   revokedAt: Date | null
+}
+
+/** One link of an artifact (artifacts.md §4, §8.3). */
+export interface ArtifactShareRecord extends ArtifactLinkRecord {
+  artifactId: string
+  kind: ArtifactShareKind
+  /** Null for a `latest` link. */
+  revisionNumber: number | null
+}
+
+/** A folder's public address (artifacts.md §4.1, §15): always `public`, live while the folder is Anyone with the link. */
+export interface ArtifactFolderShareRecord extends ArtifactLinkRecord {
+  folderId: string
 }
 
 /** Which of an artifact's links: its `latest` one, or one revision's. */
@@ -1420,13 +1431,19 @@ export interface ArtifactFolderRepo {
     query: ArtifactFolderListQuery,
     page: { limit: number; cursor?: ArtifactFolderCursor }
   ): Promise<ArtifactFolderRecord[]>
-  /** As `ArtifactRepo.changeSharing`, for a folder, which has no link yet. */
+  /** As `ArtifactRepo.changeSharing`, given whether the folder's public address is live then (§15). */
   changeSharing(
     orgId: string,
     id: string,
-    change: (state: SharingState) => SharingState,
+    change: (state: SharingState, link: 'public' | null) => SharingState,
     byIdentity?: string
   ): Promise<ArtifactFolderRecord | null>
+  /** The folders directly in `parentId`, by name, whoever can view them: what a folder's public page lists (§15). */
+  listChildren(
+    orgId: string,
+    parentId: string,
+    page: { limit: number; cursor?: ArtifactFolderCursor }
+  ): Promise<ArtifactFolderRecord[]>
   transferOwnership(
     orgId: string,
     id: string,
@@ -1496,8 +1513,8 @@ export interface ArtifactShareRepo {
     token: ArtifactShareToken,
     at: Date
   ): Promise<ArtifactShareRecord | 'legacy' | null>
-  /** The link holding `tokenHash`, off or not, with its artifact. */
-  findByTokenHash(tokenHash: string): Promise<{ share: ArtifactShareRecord; artifact: ArtifactRecord } | null>
+  /** The link holding `tokenHash`, off or not, with its artifact or its folder. */
+  findByTokenHash(tokenHash: string): Promise<ArtifactLinkByToken | null>
   /** Whether `tokenHash` is a token a reset replaced. */
   isRetiredToken(tokenHash: string): Promise<boolean>
   /** The audiences of the given artifacts' unrevoked links, one row per artifact and audience. */
@@ -1505,6 +1522,36 @@ export interface ArtifactShareRepo {
     orgId: string,
     artifactIds: readonly string[]
   ): Promise<Array<{ artifactId: string; audience: ArtifactShareAudience }>>
+  /** As `turnOn` for a folder's public address, only while the folder's general access is Anyone with the link under its lock (§15). */
+  turnOnFolder(input: {
+    orgId: string
+    folderId: string
+    enabledByIdentity: string
+    fresh?: ArtifactShareToken
+  }): Promise<
+    | { state: 'gone' | 'forbidden' | 'needs-token' }
+    | { state: 'live'; share: ArtifactFolderShareRecord; turnedOn: boolean }
+  >
+  /** The folder's public address, live or off. */
+  findFolder(orgId: string, folderId: string): Promise<ArtifactFolderShareRecord | null>
+  getFolder(orgId: string, folderId: string, id: string): Promise<ArtifactFolderShareRecord | null>
+  /** Turn the folder's address off once, as `revoke`. */
+  revokeFolder(orgId: string, folderId: string, id: string, at: Date): Promise<ArtifactFolderShareRecord | null>
+  /** Turn the folder's address off unless its general access, read under the folder's lock, is Anyone with the link. */
+  revokeFolderForTier(orgId: string, folderId: string, at: Date): Promise<number>
+  /** As `reset`, for the folder's address. */
+  resetFolder(
+    orgId: string,
+    folderId: string,
+    id: string,
+    token: ArtifactShareToken,
+    at: Date
+  ): Promise<ArtifactFolderShareRecord | null>
+  /** Every live folder address in the organization, newest first, with its folder, for the public-links review (§6.3). */
+  listActiveFoldersInOrg(
+    orgId: string,
+    page: ArtifactSharePageQuery
+  ): Promise<Array<{ share: ArtifactFolderShareRecord; folder: ArtifactFolderRecord }>>
   /** Every unrevoked link of one audience in the organization, newest first, with its artifact. */
   listActiveInOrg(
     orgId: string,
@@ -1512,6 +1559,11 @@ export interface ArtifactShareRepo {
     page: ArtifactSharePageQuery
   ): Promise<Array<{ share: ArtifactShareRecord; artifact: ArtifactRecord }>>
 }
+
+/** What a token names: an artifact's link with its artifact, or a folder's address with its folder. */
+export type ArtifactLinkByToken =
+  | { object: 'artifact'; share: ArtifactShareRecord; artifact: ArtifactRecord }
+  | { object: 'folder'; share: ArtifactFolderShareRecord; folder: ArtifactFolderRecord }
 
 /** Newest-created first; the cursor is the last row of the previous page. */
 export interface ArtifactSharePageQuery {

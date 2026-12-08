@@ -28,10 +28,19 @@ import {
   ArtifactRevisionsDialog,
   DeleteArtifactDialog,
   RenameArtifactDialog,
+  ResetPublicFolderDialog,
   ResetPublicShareDialog,
+  RevokePublicFolderDialog,
   RevokePublicShareDialog
 } from '@/components/console/artifact/ArtifactManageDialogs'
-import { ApiError, getArtifactFolder, listArtifactFolders, listArtifacts, listOrgArtifactShares } from '@/lib/api'
+import {
+  ApiError,
+  getArtifactFolder,
+  listArtifactFolders,
+  listArtifacts,
+  listOrgArtifactFolderShares,
+  listOrgArtifactShares
+} from '@/lib/api'
 import {
   ARTIFACT_KIND_ICON,
   ARTIFACTS_NOT_ENABLED,
@@ -42,6 +51,7 @@ import {
   type ArtifactKind,
   type ArtifactPlace,
   type OrgArtifactDto,
+  type OrgArtifactFolderShareDto,
   type OrgArtifactShareDto
 } from '@/lib/artifact'
 import {
@@ -180,7 +190,10 @@ export default function ArtifactsView() {
         />
         <div className="min-w-0">
           {tab === 'public' ? (
-            <PublicShares />
+            <>
+              <PublicShares />
+              <PublicFolders />
+            </>
           ) : (
             <ArtifactList filters={filters} folder={folder} onFilters={(next) => navigate(next, 'artifacts')} />
           )}
@@ -1448,6 +1461,162 @@ function PublicShares() {
         <DeleteArtifactDialog artifact={dialog.share.artifact} onDone={refresh} onClose={() => setDialog(null)} />
       )}
     </>
+  )
+}
+
+const FOLDER_GRID = 'grid-cols-[minmax(0,2.2fr)_1.1fr_1.1fr_.9fr_32px] gap-3'
+
+/** The review page's public folders (§6.3, §15): turned off or reset without opening them. */
+function PublicFolders() {
+  const t = useTranslations('Artifacts.manage')
+  const format = useFormatter()
+  const { activeOrg, orgPath } = useOrgs()
+  const ownerName = useOwnerName()
+  const [dialog, setDialog] = useState<{ kind: 'revoke' | 'reset'; share: OrgArtifactFolderShareDto } | null>(null)
+  const list = usePagedRows<OrgArtifactFolderShareDto>(
+    (cursor) => consoleKeys.orgArtifactFolderShares(activeOrg?.id, cursor),
+    async ([, orgId, , cursor]) => {
+      const page = await listOrgArtifactFolderShares({
+        orgId,
+        limit: ARTIFACTS_PAGE_SIZE,
+        ...(cursor ? { cursor } : {})
+      })
+      return { rows: page.shares, nextCursor: page.nextCursor }
+    }
+  )
+  const refresh = () => void list.mutate()
+  // A CP before folders has no such list; the forbidden and not-enabled states are the links list's to show.
+  if (list.error instanceof ApiError && [403, 404, 409].includes(list.error.status)) return null
+  const folderPath = (share: OrgArtifactFolderShareDto) => `/artifacts?folder=${encodeURIComponent(share.folder.id)}`
+  const by = (share: OrgArtifactFolderShareDto) =>
+    share.enabledBy.displayName || share.enabledBy.email || t('owner.unknown')
+  const itemsFor = (share: OrgArtifactFolderShareDto): RowMenuItem[] => [
+    ...(share.folder.viewerCanView
+      ? [{ key: 'open', label: t('public.openFolder'), icon: 'external-link', href: orgPath(folderPath(share)) }]
+      : []),
+    {
+      key: 'revoke',
+      label: t('public.revoke'),
+      icon: 'link-horizontal-off',
+      onSelect: () => setDialog({ kind: 'revoke', share })
+    },
+    { key: 'reset', label: t('public.reset'), icon: 'refresh-cw', onSelect: () => setDialog({ kind: 'reset', share }) }
+  ]
+
+  return (
+    <section className="mt-8" data-public-folders="">
+      <h2 className="mt-0 mb-1 font-sans text-[14px] font-semibold leading-normal text-(--text-primary) max-desktop:mx-4">
+        {t('public.foldersTitle')}
+      </h2>
+      <p className="mt-0 mb-3 font-sans text-[12.5px] font-normal leading-[1.5] text-(--text-tertiary) max-desktop:mx-4">
+        {t('public.foldersDescription')}
+      </p>
+      {list.loading ? (
+        <div className="card max-desktop:mx-4">
+          <LoadingState size={22} padding={28} />
+        </div>
+      ) : list.rows.length === 0 && list.error !== undefined ? (
+        <StateCard icon="triangle-exclamation-point" title={t('public.foldersLoadFailed')} state="failed" warn>
+          <Button variant="secondary" size="sm" onClick={refresh}>
+            {t('retry')}
+          </Button>
+        </StateCard>
+      ) : list.rows.length === 0 ? (
+        <StateCard icon="folder" title={t('public.foldersEmpty')} state="empty" />
+      ) : (
+        <>
+          <div className="card max-desktop:mx-4 max-desktop:overflow-hidden max-desktop:rounded-lg">
+            <div className={`row h ${FOLDER_GRID} hidden desktop:grid`}>
+              <span>{t('public.folderColumn')}</span>
+              <span>{t('columns.owner')}</span>
+              <span>{t('public.columns.createdBy')}</span>
+              <span>{t('public.columns.sharedAt')}</span>
+              <span />
+            </div>
+            {list.rows.map((share, index) => {
+              const when = format.dateTime(new Date(share.updatedAt), { dateStyle: 'medium' })
+              const name = (
+                <span className="min-w-0 flex-1">
+                  <span className="flex min-w-0 items-center gap-[6px]">
+                    <span className="truncate font-sans text-[13px] font-semibold leading-normal max-desktop:text-[14px]">
+                      {share.folder.name}
+                    </span>
+                    {!share.folder.viewerCanView && (
+                      <span className="inline-flex flex-none" title={t('public.cannotViewFolder')}>
+                        <Icon name="lock" size={12} color="var(--text-tertiary)" />
+                      </span>
+                    )}
+                  </span>
+                  <span className="block truncate font-mono text-[11px] font-normal leading-normal text-(--text-tertiary) max-desktop:hidden">
+                    {share.displayTail}
+                  </span>
+                  <span className="block truncate font-sans text-[11.5px] font-normal leading-normal text-(--text-tertiary) desktop:hidden">
+                    {`${ownerName(share.folder.owner)} · ${t('public.sharedBy', { name: by(share), date: when })}`}
+                  </span>
+                </span>
+              )
+              const tile = (
+                <span className="flex h-8 w-8 flex-none items-center justify-center rounded-md border border-(--border-subtle) bg-(--surface-sunken)">
+                  <Icon name="folder" size={16} color="var(--text-tertiary)" />
+                </span>
+              )
+              return (
+                <div
+                  key={share.id}
+                  data-public-folder={share.folder.id}
+                  className={`row ${FOLDER_GRID} items-center max-desktop:flex max-desktop:min-h-18 max-desktop:gap-3 max-desktop:border-b-0 max-desktop:bg-(--surface-card) max-desktop:px-4 max-desktop:py-3 ${
+                    index === 0 ? '' : 'max-desktop:border-t max-desktop:border-(--border-subtle)'
+                  }`}
+                >
+                  {share.folder.viewerCanView ? (
+                    <Link
+                      href={orgPath(folderPath(share))}
+                      className="flex min-w-0 items-center gap-[10px] text-(--text-primary) no-underline max-desktop:flex-1"
+                    >
+                      {tile}
+                      {name}
+                    </Link>
+                  ) : (
+                    <div className="flex min-w-0 items-center gap-[10px] text-(--text-primary) max-desktop:flex-1">
+                      {tile}
+                      {name}
+                    </div>
+                  )}
+                  <span className="hidden truncate font-sans text-[12px] text-(--text-secondary) desktop:block">
+                    {ownerName(share.folder.owner)}
+                  </span>
+                  <span className="hidden truncate font-sans text-[12px] text-(--text-secondary) desktop:block">
+                    {by(share)}
+                  </span>
+                  <span
+                    title={new Date(share.updatedAt).toLocaleString()}
+                    className="hidden truncate font-sans text-[12px] text-(--text-secondary) desktop:block"
+                  >
+                    {when}
+                  </span>
+                  <span className="flex justify-end">
+                    <ArtifactRowMenu title={share.folder.name} items={itemsFor(share)} />
+                  </span>
+                </div>
+              )
+            })}
+          </div>
+          {list.more || list.loadingMore ? (
+            <div className="mt-3 flex justify-center max-desktop:px-4">
+              <button type="button" className="lnk text-[12px]" disabled={list.loadingMore} onClick={list.loadMore}>
+                {list.loadingMore ? t('loadingMore') : t('loadMore')}
+              </button>
+            </div>
+          ) : null}
+        </>
+      )}
+      {dialog?.kind === 'revoke' && (
+        <RevokePublicFolderDialog share={dialog.share} onDone={refresh} onClose={() => setDialog(null)} />
+      )}
+      {dialog?.kind === 'reset' && (
+        <ResetPublicFolderDialog share={dialog.share} onDone={refresh} onClose={() => setDialog(null)} />
+      )}
+    </section>
   )
 }
 
