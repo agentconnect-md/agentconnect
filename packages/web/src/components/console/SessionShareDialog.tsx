@@ -482,7 +482,11 @@ function DirectAudience({
           {t('generalAccess')}
         </div>
         {editable ? (
-          <div role="radiogroup" aria-labelledby={accessId} className="flex gap-1 rounded-lg bg-(--surface-sunken) p-1">
+          <div
+            role="radiogroup"
+            aria-labelledby={accessId}
+            className="flex gap-1 rounded-lg bg-(--surface-sunken) p-1 max-desktop:flex-col"
+          >
             {choices.map((choice) => {
               const on = choice.value === effective
               return (
@@ -493,7 +497,7 @@ function DirectAudience({
                   aria-checked={on}
                   disabled={busy}
                   data-share-access={choice.value}
-                  className={`flex min-w-0 flex-1 items-center justify-center gap-[6px] rounded-md px-2 py-[6px] text-center font-sans text-[12.5px] font-medium leading-normal transition-colors focus-visible:shadow-(--focus-ring) focus-visible:outline-none disabled:cursor-default ${
+                  className={`flex min-w-0 flex-1 items-center justify-center gap-[6px] whitespace-nowrap rounded-md px-2 py-[6px] text-center font-sans text-[12.5px] font-medium leading-normal transition-colors focus-visible:shadow-(--focus-ring) focus-visible:outline-none disabled:cursor-default max-desktop:flex-none max-desktop:justify-start max-desktop:px-3 ${
                     on
                       ? 'bg-(--surface-card) text-(--text-primary) shadow-(--shadow-xs)'
                       : 'cursor-pointer text-(--text-secondary) enabled:hover:text-(--text-primary)'
