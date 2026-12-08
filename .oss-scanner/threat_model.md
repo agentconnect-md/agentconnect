@@ -396,9 +396,11 @@ a finding must show more than that.
   one browser, each worker sits in the console's partition and answers a frame the other revision's
   page makes, and only that header keeps the page out. The CP refuses a content domain that is an IP
   address, a single label, `localhost`, a public suffix, or same-site with any origin the deployment
-  knows (`control-plane/src/artifacts/content-domain.ts`, `config/env.ts`). An agent reaches only
-  artifacts the current session's whole audience may see (`authorization/artifact-policy.ts`
-  `agentCanReachArtifact`, applied in `artifacts/service.ts` and `artifact.repo.ts`). The CP
+  knows (`control-plane/src/artifacts/content-domain.ts`, `config/env.ts`). An agent reaches and
+  changes only what the person its turn acts as may (`artifacts.md` D30, D36, D37): the daemon's
+  initiator, else the walk from the session's initiator, decided by `artifactCan` in
+  `authorization/artifact-roles.ts` (`personOfTurn` in `artifacts/service.ts`); a turn tied to no
+  person reaches nothing and publishes nothing (D41). The CP
   authenticates API calls by bearer token; its only cookies are one-shot `SameSite=Lax; HttpOnly` OAuth
   binding cookies (Slack install, GitLab, MCP provider), which ride only on a top-level navigation the
   artifact sandbox withholds, so a credentialed request from an artifact carries nothing the CP accepts.
@@ -462,20 +464,22 @@ a finding must show more than that.
   turned on, copied or reset. The read routes sit outside `/orgs/:orgId`, admit a `public` link without
   credentials and an `org` link only for a signed-in member, return one revision and nothing of the
   session, and send `X-Robots-Tag: noindex` and `Cache-Control: no-store`; share pages refuse every
-  framer but their own origin, as the console does. An agent turns links on, off or resets them only
-  for artifacts it produced and its session reaches, with the authority of the member who started the
-  turn (`artifacts/service.ts`). Accepted until P8 is settled: once the owner turns on a public
-  `latest` link, any publish the agent may make is public as soon as it is ready; the publish result
-  lists every live link and its audience so the session can see it. Rename, audience change and
-  deletion follow the same §6.3 table (`canActOnArtifact` in `authorization/artifact-policy.ts`):
-  owner rights need a member identity, and organization owners delete without viewing but never widen
+  framer but their own origin, as the console does. An agent sets general access and turns links on,
+  off or resets them only where the person its turn acts as may share (`artifacts.md` §7.2, D30:
+  the owner, or an editor while editors can share; `ArtifactPermission.Share` and `ModerateLink` in
+  `authorization/artifact-roles.ts`), through the same `artifacts/general-access.ts` coupling the
+  console's Share dialog uses, so the `latest` link is live exactly while general access is Anyone
+  with the link. While it is, any revision an editor publishes is public as soon as it is ready; the
+  publish result says the artifact is public and lists every live link and its audience, so the
+  session can see it. Rename, general access and deletion follow §6.1's table (`artifactCan`):
+  ownership needs a member identity, and organization owners delete without viewing but never widen
   or publicly share what they cannot view.
-- **Artifact updates and forks** (`artifacts.md` D28, D29, §7.4, §11.7; `artifacts/service.ts`,
-  `artifacts/edit.ts`, `http/routes/artifacts.ts`): an agent's update lands only when the member behind
-  the turn may change the artifact (`canActOnArtifact(Update)`: a member who can view it, or an
-  organization owner, who gains no view by appending); another member's update becomes their own fork,
-  and a non-member's, an unlinked sender's or a trigger whose creator may not change it is refused, so a
-  live `latest` link moves only with work of people who may change the artifact. The console's fork
+- **Artifact updates and forks** (`artifacts.md` D30, §7.2, §7.4, §11.7; `artifacts/service.ts`,
+  `artifacts/edit.ts`, `http/routes/artifacts.ts`): an agent's update lands only when the person its
+  turn acts as is the artifact's owner or an editor (`artifactCan(Update)`; an organization owner
+  gains no view by appending), whichever agent published before; everyone else is refused as
+  `cannot-change` and nothing is saved as a fork, so a live `latest` link moves only with work of
+  people who may change the artifact. The console's fork
   route needs a view, never the change right alone, since the fork is a private copy its maker may
   share publicly; it answers 404 to anyone else, including an organization owner on a moderation row.
   The fork's producer is the source's producing agent, or, only when that agent is deleted or not the
@@ -620,6 +624,17 @@ a finding must show more than that.
   the public-by-design agent icon endpoint, and the two stated fail-open residuals of the tenant fence.
 - Model provider behaviour, the ACP adapters, the runtime images, dependency advisories with no
   reachable path, and the Linux-only nature of the shim and `host` executor.
+- The **accepted risks of the agent acting as the person** (`artifacts.md` §7.3, D36, D37): in a
+  session other people can see, the agent fetches and lists what the person can view, so the
+  person's Restricted artifacts can land in the session's outputs or be quoted in its reply, and
+  the titles and links of everything they can view can be listed there; for the turn, any agent
+  holds the person's whole artifact authority (reading what they can view, deleting what they own,
+  making public what they can share) with no grant step; a message folded into a running turn runs
+  with the recorded initiator's rights, so a viewer's request folded into an editor's turn is
+  carried out with the editor's rights, or the reverse; and an agent steered by instructions hidden
+  in content it read can publish, delete or share without the person noticing, a publish being
+  public at once while the artifact is Anyone with the link. None of these is a finding; reaching
+  more than the person the turn acts as may is.
 - The **accepted risks of an artifact page** (`artifacts.md` §5.5): it may load and send anything (D20),
   so a page exfiltrating its own data or what the viewer types into it, tracking the viewer, drawing a
   fake sign-in form inside its frame, or using the viewer's CPU is not a finding; nor is a page taking

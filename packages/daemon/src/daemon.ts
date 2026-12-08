@@ -13187,7 +13187,8 @@ export class Daemon {
         this.cpClient?.supportsArtifacts?.() === true,
         { thread },
         this.cpClient?.supportsArtifactShares?.() === true,
-        this.cpClient?.supportsArtifactDelete?.() === true
+        this.cpClient?.supportsArtifactDelete?.() === true,
+        this.cpClient?.supportsArtifactSharing?.() === true
       )
     ]
     // §14.2 brokers: a host's tools ride with any repository the agent holds there, and the clamped lease still authorizes each call.
@@ -16166,6 +16167,7 @@ export class Daemon {
       deleteServed: () => this.cpClient?.supportsArtifactDelete?.() === true,
       baseServed: () => this.cpClient?.supportsArtifactBase?.() === true,
       forkServed: () => this.cpClient?.supportsArtifactFork?.() === true,
+      sharingServed: () => this.cpClient?.supportsArtifactSharing?.() === true,
       turn: (ctx) => this.artifactTurn(ctx),
       begin: async (req) => {
         const begun = await client()
@@ -16191,6 +16193,7 @@ export class Daemon {
           }),
       list: (req) => client().listArtifacts(req, this.orgForAgent(req.agentId)),
       share: (req) => client().shareArtifact(req, this.orgForAgent(req.agentId)),
+      generalAccess: (req) => client().setArtifactGeneralAccess(req, this.orgForAgent(req.agentId)),
       unshare: (req) => client().unshareArtifact(req, this.orgForAgent(req.agentId)),
       delete: (req) => client().deleteArtifact(req, this.orgForAgent(req.agentId)),
       network: () => this.transferNetwork(),

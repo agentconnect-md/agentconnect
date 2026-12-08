@@ -19,35 +19,41 @@ const edit = (over: Partial<ArtifactEdit> = {}): ArtifactEdit => ({
 describe('artifactEditButton', () => {
   it('is Edit on the latest revision, carrying the session to reopen', () => {
     const session = { id: 'session-1', conversationId: 'conv-1' }
-    expect(artifactEditButton(edit({ session }), 3, 3)).toEqual({ kind: 'edit', agentId: AGENT, session })
-    expect(artifactEditButton(edit(), 3, 3)).toEqual({ kind: 'edit', agentId: AGENT, session: null })
+    expect(artifactEditButton(edit({ session }), 3, 3)).toEqual({ kind: 'edit', agentId: AGENT, reason: null, session })
+    expect(artifactEditButton(edit(), 3, 3)).toEqual({ kind: 'edit', agentId: AGENT, reason: null, session: null })
+  })
+
+  it('stays Edit with a picker when the producing agent is gone or not the editor’s to use', () => {
+    for (const reason of ['agent-deleted', 'agent-unavailable'] as const) {
+      expect(artifactEditButton(edit({ reason, agentId: null }), 3, 3)).toEqual({
+        kind: 'edit',
+        agentId: null,
+        reason,
+        session: null
+      })
+    }
   })
 
   it('is Fork on an older revision for everyone, with the producing agent', () => {
     expect(artifactEditButton(edit(), 3, 2)).toEqual({ kind: 'fork', reason: 'older', agentId: AGENT })
     // With the agent gone too, the older revision's fork asks for an agent.
-    expect(artifactEditButton(edit({ action: 'fork', reason: 'agent-deleted', agentId: null }), 3, 1)).toEqual({
+    expect(artifactEditButton(edit({ reason: 'agent-deleted', agentId: null }), 3, 1)).toEqual({
       kind: 'fork',
       reason: 'older',
       agentId: null
     })
   })
 
-  it('is Fork with the CP’s reason, and a picker when no agent is named', () => {
-    expect(artifactEditButton(edit({ action: 'fork', reason: 'agent-deleted', agentId: null }), 3, 3)).toEqual({
-      kind: 'fork',
-      reason: 'agent-deleted',
-      agentId: null
-    })
-    expect(artifactEditButton(edit({ action: 'fork', reason: 'agent-unavailable', agentId: null }), 3, 3)).toEqual({
-      kind: 'fork',
-      reason: 'agent-unavailable',
-      agentId: null
-    })
+  it('is a viewer’s Fork, with a picker when no agent is named', () => {
     expect(artifactEditButton(edit({ action: 'fork' }), 3, 3)).toEqual({
       kind: 'fork',
       reason: 'no-change',
       agentId: AGENT
+    })
+    expect(artifactEditButton(edit({ action: 'fork', reason: 'agent-deleted', agentId: null }), 3, 3)).toEqual({
+      kind: 'fork',
+      reason: 'no-change',
+      agentId: null
     })
   })
 

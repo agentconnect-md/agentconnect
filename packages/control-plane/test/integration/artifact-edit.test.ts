@@ -147,18 +147,37 @@ describe('the Edit with agent button', () => {
     expect((await editOf(dana, h, artifactId)).session).toBeNull()
   })
 
-  it('is Fork with a reason when the producing agent was deleted or is not the viewer’s to use', async () => {
+  it('stays Edit for an editor with no default agent when the producing agent is gone or not theirs, and Fork for a viewer', async () => {
     const { h, dana, erin, agentId, id } = await danasArtifact()
+    const frank = await makeUser(`edit-frank-${randomUUID()}`, 'collaborator')
+    await new PgArtifactRepo(prisma).changeSharing(DEFAULT_ORG_ID, id, (state) => ({
+      ...state,
+      entries: withEntry(state.entries, { principal: { kind: 'identity', identity: `user:${erin}` }, role: 'editor' })
+    }))
     await prisma.agent.update({ where: { id: agentId }, data: { visibility: 'restricted', sharedWith: [dana] } })
     expect((await editOf(dana, h, id)).action).toBe('edit')
+    // Erin may change it but not use its agent: she picks one, and no session of that agent is reopened (§11.7).
     expect(await editOf(erin, h, id)).toEqual({
+      action: 'edit',
+      reason: 'agent-unavailable',
+      agentId: null,
+      session: null
+    })
+    // Frank only views it: Fork, whose agent he picks too.
+    expect(await editOf(frank, h, id)).toEqual({
       action: 'fork',
       reason: 'agent-unavailable',
       agentId: null,
       session: null
     })
     await prisma.agent.delete({ where: { id: agentId } })
-    expect(await editOf(dana, h, id)).toEqual({ action: 'fork', reason: 'agent-deleted', agentId: null, session: null })
+    expect(await editOf(dana, h, id)).toEqual({ action: 'edit', reason: 'agent-deleted', agentId: null, session: null })
+    expect(await editOf(frank, h, id)).toEqual({
+      action: 'fork',
+      reason: 'agent-deleted',
+      agentId: null,
+      session: null
+    })
   })
 
   it('shows nothing to an organization owner who cannot view the artifact', async () => {
@@ -193,6 +212,9 @@ describe('the fork made at the click', () => {
       agentId,
       linkPath: expect.stringMatching(new RegExp(`/artifacts/${fork.id}\\?revision=1$`)),
       edit: { action: 'edit', reason: null, agentId, session: null },
+      role: 'owner',
+      // Google's Make a copy: the clicker's, Restricted, with nobody else on its list (§7.4).
+      sharing: { owner: { userId: erin }, generalAccess: { tier: 'restricted' }, entries: [] },
       permissions: { rename: true, changeAudience: true, sharePublic: true, revokeShares: true },
       revisions: [{ number: 1, producedBy: { agentId }, producedInSessionId: null, fileCount: 2 }]
     })

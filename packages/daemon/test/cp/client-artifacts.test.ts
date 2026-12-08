@@ -6,6 +6,7 @@ import {
   ARTIFACT_LINKS_FEATURE,
   ARTIFACT_FORK_FEATURE,
   ARTIFACT_SHARES_FEATURE,
+  ARTIFACT_SHARING_FEATURE,
   ARTIFACTS_FEATURE,
   buildEnvelope
 } from '@agentconnect.md/protocol'
@@ -239,6 +240,50 @@ describe('CpClient artifact requests', () => {
     older.client.stop()
     const { client } = await ready([ARTIFACTS_FEATURE, ARTIFACT_FORK_FEATURE])
     expect(client.supportsArtifactFork()).toBe(true)
+    client.stop()
+  })
+
+  it('sets general access only toward a CP that also advertises artifact-sharing-v1', async () => {
+    const req = {
+      agentId: AGENT,
+      sessionId: 'webchat:s-1',
+      artifactId: ARTIFACT,
+      generalAccess: { tier: 'link' as const, role: 'viewer' as const, listed: false }
+    }
+    const older = await ready([ARTIFACTS_FEATURE, ARTIFACT_SHARES_FEATURE, ARTIFACT_LINKS_FEATURE])
+    expect(older.client.supportsArtifactSharing()).toBe(false)
+    await expect(older.client.setArtifactGeneralAccess(req)).rejects.toThrow(/does not set general access/)
+    expect(sentOf(older.t, 'artifact/share')).toEqual([])
+    older.client.stop()
+    const noShares = await ready([ARTIFACTS_FEATURE, ARTIFACT_SHARING_FEATURE])
+    expect(noShares.client.supportsArtifactSharing()).toBe(false)
+    noShares.client.stop()
+
+    const { client, t } = await ready([ARTIFACTS_FEATURE, ARTIFACT_SHARES_FEATURE, ARTIFACT_SHARING_FEATURE])
+    expect(client.supportsArtifactSharing()).toBe(true)
+    const set = client.setArtifactGeneralAccess(req)
+    await tick()
+    const [sent] = sentOf(t, 'artifact/share')
+    expect(sent.payload).toEqual(req)
+    const ok = {
+      artifactId: ARTIFACT,
+      title: 'Report',
+      access: {
+        owner: 'member',
+        generalAccess: { tier: 'link', role: 'viewer', listed: false },
+        entries: 0,
+        public: true
+      },
+      linkPath: `/org-a/artifacts/${ARTIFACT}`,
+      publicLink: {
+        shareId: '55555555-5555-4555-8555-555555555555',
+        displayTail: '…abcdef',
+        linkPath: '/share/token-abcdef',
+        turnedOn: true
+      }
+    }
+    t.pushInbound(JSON.stringify(buildEnvelope('artifact/share/ok', ok, { corr: sent.id, orgId: ORG })))
+    await expect(set).resolves.toEqual(ok)
     client.stop()
   })
 

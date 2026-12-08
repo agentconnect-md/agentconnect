@@ -947,18 +947,25 @@ single-file revision as itself under its manifest name and zips a multi-file rev
 browser, named after the title. On a phone the page is the full-screen viewer.
 
 The **Artifacts** page in the console's navigation, shown only where artifacts are offered,
-lists every artifact the viewer can open, most recently updated first, with its type,
-producing agent, owner, last update, size and whether it has a public or members link. An
-artifact whose owner left the organization names organization owners as its owner. Filters
-for mine or the organization's, agent, type and publicly shared live in the URL. Each row
+has three places ([artifacts.md](designs/artifacts.md) §11.5), a list on the left on a desktop
+and tabs on a phone: **My artifacts** (what the viewer owns; for organization owners also what
+has no owner), where the page opens; **Shared with me** (what someone else owns that names the
+viewer, the whole organization, a conversation they are in or an agent's editors they belong
+to, or that anyone in a conversation they are in can open); and **Organization** (what is shared
+with the whole organization and listed on the page). An artifact the viewer only reached by its
+link, or one shared with the organization but not listed, is in none of them. Each place lists
+its artifacts most recently updated first, with type, producing agent, owner, last update, size
+and whether it has a public or members link. An artifact whose owner left the organization
+names organization owners as its owner. The place (`?place=shared`, `?place=org`) and the
+agent, type and publicly shared filters live in the URL; clearing the filters keeps the place. Each row
 opens the artifact, lists its revisions, opens the Share dialog, and links back to its
 session while that session exists and is visible. Its owner and editors can rename it; who
 has access changes only in the Share dialog. The owner and organization owners can delete it
 after a confirmation that says every revision and every share link go with it at once, for
-good. Organization owners also get a **Public
-links** tab listing every active public link with its artifact's title and owner, whether it
+good. Organization owners also get **Public
+links** after the places, listing every active public link with its artifact's title and owner, whether it
 is the latest link or a revision's, who last turned it on and when, and can revoke or reset the
-link or delete the artifact without being able to open it; the tab never shows an address. On a
+link or delete the artifact without being able to open it; it never shows an address. On a
 phone the rows are cards and the actions open in a bottom sheet.
 
 The **Share** dialog ([artifacts.md](designs/artifacts.md) §6.4) is the same from the viewer
@@ -993,14 +1000,16 @@ anyone else reads "Fork of an artifact you can't open".
 
 Each Artifacts page row's menu and the artifact page's header offer **Edit with agent** or
 **Fork** ([artifacts.md](designs/artifacts.md) §11.7), never on a share page and never to
-someone who cannot open the artifact. **Edit with agent** reopens the person's own web
-conversation that published the latest revision, or else opens a new web session with the
-producing agent whose composer is filled in, not sent, with the artifact's id and latest
-revision number; on a desktop the artifact opens in the session's dock beside it. An older
-revision, a deleted producing agent, or one the person cannot use makes the button **Fork**:
-a confirmation says why, asks for an agent the person can use when the producing one is out of
-reach, and then makes a private copy of the shown revision for them, which opens the same way
-beside a new chat. A failed copy offers **Try again**, which returns the same fork.
+someone who cannot open the artifact. **Edit with agent** is for the owner and editors: it
+reopens the person's own web conversation that published the latest revision, or else opens a
+new web session with the producing agent whose composer is filled in, not sent, with the
+artifact's id and latest revision number; on a desktop the artifact opens in the session's dock
+beside it. When the producing agent was deleted or the person cannot use it, Edit stays and first
+asks them to pick an agent they can use. A viewer, and everyone on an older revision, gets
+**Fork**: a confirmation says why, asks for an agent the person can use when the producing one
+is out of reach, and then makes a copy of the shown revision that they own and only they can
+open, which opens the same way beside a new chat. A failed copy offers **Try again**, which
+returns the same fork.
 
 ### Publishing files to an explicit destination
 
@@ -1071,7 +1080,20 @@ from the workspace or the session files into a versioned deliverable people open
 console; `shareFile` still drops a file into the conversation, and an agent may do both for
 the same result. `fetchArtifact` puts a revision back into the session outputs so the agent
 can keep working after its workspace was cleaned up, and `listArtifacts` lists what the
-conversation can reach.
+person the turn acts as can open, with their role on each.
+
+- **The agent acts as the person.** Every artifact tool acts as the person who started the
+  turn, with exactly what the console lets that person do
+  ([artifacts.md](designs/artifacts.md) §7.2): a schedule or hook acts as the person who set
+  it up, and a turn whose initiator cannot be determined, such as a delegated task, acts as
+  the person who started the session, walking up to the conversation that delegated it
+  (§7.3). Which agent is used makes no difference, and the agent is on no list. Reads follow
+  the person, not the conversation: in a channel, the agent can fetch the person's
+  Restricted artifacts into the session's outputs, and what lands there or in its reply is
+  seen by everyone in the conversation. A chat account not linked to an AgentConnect account
+  can have new artifacts published, which are its own, and reaches nothing that already
+  exists until it is linked. A turn that cannot be tied to any person, such as a schedule
+  whose creator was removed, uses no artifact tool, publishing included, and the agent says so.
 
 - **Path and fence.** The path takes the same forms and fence as `shareFile`: a session
   file (`files:outputs/…`) or a checkout-relative path; `.git`, escapes and links out are
@@ -1081,20 +1103,18 @@ conversation can reach.
   that collide after case folding or Unicode normalization, and empty files are refused
   naming the file. A directory of more than one file needs an entry, the file that opens
   first.
-- **Revisions, not copies.** A new artifact needs a title. Publishing again with its id adds
-  a revision and keeps the title, which only people rename; an agent revises only the
-  artifacts it created. A retried call within the same turn returns the same revision.
-- **Who may update.** An update lands only when the person behind the turn may change the
-  artifact: an organization member who can view it, or an organization owner; a schedule or
-  hook counts as its creator. Another member's update is published as a new artifact of
-  theirs, its revision 1, which records the artifact and revision it came from; the original
-  and its links stay as they were. An update from someone outside the organization, a chat
-  account not linked to a member, a turn that names nobody, or a schedule or hook whose
-  creator may not change the artifact fails, and nothing is published
-  ([artifacts.md](designs/artifacts.md) §7.4). The agent is told which happened so it can tell
-  the person: a fork's result names the original and gives the new artifact's link, and a
-  refusal says why, including that linking a chat account lets an unlinked sender change
-  artifacts.
+- **Revisions, not copies.** A new artifact needs a title and belongs to the person, with
+  the general access of where it was made: Anyone in the conversation as viewers in a
+  channel, the organization in a conversation the whole organization sees, Restricted in a
+  private one. Publishing again with its id adds a revision, whichever agent published
+  before, and keeps the title, which only people rename. A retried call within the same turn
+  returns the same revision.
+- **Who may update.** An update lands only when the person is the artifact's owner or one of
+  its editors. Anyone else is refused, and nothing is published or saved as a copy: a viewer
+  is told "You can only view it; to change it, its owner <name> has to give you edit
+  access", naming the owner; an unlinked chat account is told that linking it in the console
+  lets them reach the artifacts they can open; someone outside the organization, a schedule
+  or hook whose creator left, and a turn tied to no person each get their own sentence.
 - **An update names its base.** Toward a control plane that checks bases, an update carries
   the revision it was built on, the one the agent fetched or last published, or a replace
   mark when its files stand in for the latest without building on it, such as a regenerated
@@ -1108,10 +1128,12 @@ conversation can reach.
   neither, every update replaces as before, and a named base earns a notice that it was not
   checked. A retry keeps its base: the same call in the same turn returns the same revision.
 - **The link is the agent's to give.** The result carries a console link pinned to the
-  revision and who can open it, in a sentence the agent repeats. Toward a control plane with
-  the latest-link model it also lists every live share link with its kind and audience, and
-  says who now sees the new revision through them: everyone holding a public `latest` link
-  sees it at once, while links fixed to an earlier revision stay there. Publishing posts
+  revision and who can open it, in a sentence the agent repeats: the owner by name, the
+  general access and its role, and, said plainly, when the artifact is public (Anyone with
+  the link), since everyone holding its link sees the new revision at once. Toward a control
+  plane with the latest-link model it also lists every live share link with its kind and
+  audience, and says who now sees the new revision through them, while links fixed to an
+  earlier revision stay there. Publishing posts
   nothing to a chat platform; the agent puts the link in its reply. Every publication leaves
   one card row in the session transcript, committed before a console turn shows it.
 - **Each fetched revision has its own directory.** A fetch writes into
@@ -1120,36 +1142,41 @@ conversation can reach.
   Each fetched revision is one more entry in the session's outputs. Fetching the same
   revision again replaces its directory only after every file arrived; a failed fetch
   changes nothing.
-- **Refusals say what to do.** Artifacts not enabled on the deployment, missing storage, an unknown session, an artifact the
-  conversation cannot reach, one the agent did not create, an oversized file, an
-  incomplete upload and a stale base each get their own sentence.
-- **Sharing acts for a member.** Toward a control plane that also serves share links, the
-  session gets `shareArtifact` and `unshareArtifact`, for artifacts the agent created and the
-  conversation can reach. They act with the authority of the person who started the turn,
-  or of a schedule's or hook's creator, and only when that person is an organization member:
-  a guest, an unlinked chat account or a turn with no member behind it is refused (§7.3).
-  Turning a link on as `public` needs the owner or an organization owner; as `org`, anyone
-  who can view.
-- **One link each, the same every time.** Toward a control plane with the latest-link model
-  (D27), `shareArtifact` without a revision returns the artifact's one `latest` link, which
-  always opens the newest revision, and with a revision returns that revision's one link,
-  which stays on it. Sharing again returns the same link, so the agent can give it out again;
-  the result says which kind it is, whether this call turned it on or it was already live,
-  and who it admits. A live link keeps its audience: when it differs from the one asked for,
-  the result says so plainly and that only the owner can switch it, in the console.
-  `unshareArtifact` turns a link off, and sharing again brings the same address back; with
-  `reset` it gives the link a new address and leaves it on or off, returning the new address
-  only to a member who can view the artifact. The owner, organization owners and whoever last
-  turned the link on may turn it off; only the owner and organization owners may reset it,
-  and a link made before this model can only be turned off. `listArtifacts` shows each live
-  link's kind, audience and the revision it opens now by the link's last characters, never
-  the link. Toward an older control plane each share is a new link to one revision, shown
-  once, and reset is refused before anything is sent.
-- **Deleting is final and acts for a member.** Toward a control plane that also serves
-  deletion, the session gets `deleteArtifact` for artifacts the agent created and the
-  conversation can reach. Its description says the deletion removes every revision, the
-  files and every share link and cannot be undone. It acts with the same member authority as
-  sharing, and only the owner or an organization owner may delete.
+- **Refusals say what to do.** Artifacts not enabled on the deployment, missing storage, an
+  unknown session, an artifact the person cannot open, an oversized file, an incomplete
+  upload and a stale base each get their own sentence.
+- **Sharing is the Share dialog.** Toward a control plane that also serves share links, the
+  session gets `shareArtifact` and `unshareArtifact`, which only the artifact's owner, or an
+  editor while the owner lets editors share, may use. Toward a control plane that takes
+  general access (`artifact-sharing-v1`), `shareArtifact` sets it as the console's Share
+  dialog does: Restricted, Anyone in the conversation (only for an artifact made in one),
+  the organization (optionally listed on the Artifacts page) or Anyone with the link, with
+  Viewer or Editor for the last three. Anyone with the link turns on the artifact's public
+  link, which opens its newest revision; leaving it turns that link off, and choosing it
+  again brings the same address back. The result says who can open the artifact now and
+  gives the address to hand out: the public link under Anyone with the link, the console
+  address otherwise. The agent chooses Anyone with the link only when asked, and says that
+  every later revision is public at once and downloaded copies cannot be recalled.
+- **One link each, the same every time.** `shareArtifact` with a revision returns that
+  revision's one link, which stays on it, for someone who needs a fixed version. Sharing
+  again returns the same link, so the agent can give it out again; the result says whether
+  this call turned it on or it was already live, and who it admits. A live link keeps its
+  audience: when it differs from the one asked for, the result says so plainly and that it
+  is switched in the console's Share dialog. Toward a control plane without general access,
+  `shareArtifact` without a revision returns the artifact's one `latest` link (D27), which
+  always opens the newest revision. `unshareArtifact` turns a link off, and sharing again
+  brings the same address back; turning off the `latest` link of an artifact that is Anyone
+  with the link makes it Restricted. With `reset` it gives the link a new address and leaves
+  it on or off, returning the new address only to someone who can view the artifact.
+  Whoever may share and organization owners may turn a link off or reset it, and a link made
+  before this model can only be turned off. `listArtifacts` shows each live link's kind,
+  audience and the revision it opens now by the link's last characters, never the link.
+  Toward an older control plane each share is a new link to one revision, shown once, and
+  reset is refused before anything is sent.
+- **Deleting is final and is the owner's.** Toward a control plane that also serves
+  deletion, the session gets `deleteArtifact`. Its description says the deletion removes
+  every revision, the files and every share link and cannot be undone. Only the owner or an
+  organization owner may delete.
 
 ## Self-authored channel roots
 
@@ -1684,7 +1711,8 @@ only where the agent was invoked).
 
 An agent's platform profile read (`getUserProfile`) gives anyone a person's name, avatar, time zone
 and bot flag, as it always has. Facts from the workspace directory beyond that, a person's title,
-status and whether their account is deactivated, are shared only when all of these hold:
+status and whether their account is deactivated, and finding a member by work email
+(`lookupUserByEmail`), are shared only when all of these hold:
 
 - a person is asking (see "Who is asking" in "Reading other conversations"). A hook run, a
   scheduled run that records no person, a task's report and another agent's message get none;
@@ -1693,11 +1721,17 @@ status and whether their account is deactivated, are shared only when all of the
 - the conversation the agent answers in is not shared with another organization, as the platform
   confirms it. A share that cannot be confirmed counts as shared.
 
-A profile read that fails this keeps the name-level fields and says the rest was left out. A
-profile read never carries a person's work email, even where the workspace shows emails on profiles.
+A profile read that fails this keeps the name-level fields and says the rest was left out. An email
+lookup that fails it is refused before the platform is asked, so it never tells whether the address
+belongs to a member.
+
+A person's work email is never handed to the agent: the lookup takes an email and answers with the
+member it belongs to, and a profile read never carries one, even where the workspace shows emails on
+profiles. A lookup that finds no one does not prove the address never belonged to a member: Slack
+answers the same for a deactivated account.
 
 Directory facts are not facts a person states, so the people directory (see "Assistant-mode people
-directory") never records a title or a status read this way.
+directory") never records a title, a status or an email read this way.
 
 ## Joining a public channel
 

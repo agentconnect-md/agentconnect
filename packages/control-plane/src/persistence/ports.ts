@@ -119,6 +119,7 @@ import type {
   ArtifactAccessEntry,
   ArtifactGeneralAccess,
   ArtifactGrantRole,
+  ArtifactPlace,
   MigratedSharing,
   SharingState
 } from '../authorization/artifact-roles.js'
@@ -1173,8 +1174,8 @@ export interface ArtifactPageQuery {
 
 /** Narrows an artifact list on top of the viewer's audience (artifacts.md §11.5). */
 export interface ArtifactListFilter {
-  /** Only artifacts owned by one of these identities; an empty list matches nothing. */
-  ownerIdentities?: readonly string[]
+  /** Only the artifacts in one of the viewer's places on the Artifacts page (§11.5). */
+  place?: ArtifactPlace
   /** Only artifacts with a ready revision this agent produced. */
   producedByAgentId?: string
   /** Only artifacts with an active `public` share. */

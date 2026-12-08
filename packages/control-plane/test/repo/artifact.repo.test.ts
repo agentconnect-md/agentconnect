@@ -425,13 +425,13 @@ describe('PgArtifactRepo (real Postgres)', () => {
     }
     const alices = await ready('f1', { ownerIdentity: 'user:alice' })
     const scoped = await ready('f2', { visibility: 'external', externalProvider: 'slack', externalScopeId: S1 })
-    await ready('f3', { visibility: 'external', externalProvider: 'slack', externalScopeId: S1 })
+    const scopedToo = await ready('f3', { visibility: 'external', externalProvider: 'slack', externalScopeId: S1 })
     const byAgent2 = await ready(
       'f4',
       { visibility: 'editors', editorsAgentId: AGENT_2 },
       { producedByAgentId: AGENT_2 }
     )
-    await ready('f5', { visibility: 'private', ownerIdentity: 'user:bob' })
+    const bobs = await ready('f5', { visibility: 'private', ownerIdentity: 'user:bob' })
     await prisma.artifactShare.create({
       data: {
         id: '5ea5ea5e-1111-4111-8111-111111111111',
@@ -463,12 +463,12 @@ describe('PgArtifactRepo (real Postgres)', () => {
     }
     const ids = async (filter: Parameters<PgArtifactRepo['listVisible']>[2]) =>
       (await repo.listVisible(olga, { limit: 50 }, filter)).map((a) => a.id).sort()
-    expect(await ids({ ownerIdentities: ['user:alice'] })).toEqual([alices.id])
-    expect(await ids({ ownerIdentities: [] })).toEqual([])
+    // Olga owns what names her identities, and, as an organization owner, what has no owner (D21).
+    expect(await ids({ place: 'mine' })).toEqual([alices.id, scoped.id, scopedToo.id, byAgent2.id].sort())
     expect(await ids({ producedByAgentId: AGENT_2 })).toEqual([byAgent2.id])
     expect(await ids({ publiclyShared: true })).toEqual([scoped.id])
     // A filter never widens the audience: Bob's private artifact stays out.
-    expect(await ids({ ownerIdentities: ['user:bob'] })).toEqual([])
+    expect(await ids({ place: 'mine' })).not.toContain(bobs.id)
 
     const latest = await repo.latestRevisions(ORG, [alices, scoped])
     expect(latest.map((r) => [r.artifactId, r.number]).sort()).toEqual(

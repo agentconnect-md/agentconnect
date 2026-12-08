@@ -11,7 +11,7 @@ import { GETTING_TO_KNOW_TOOL } from '../src/mcp/ops/getting-to-know.js'
 import { CODE_HOST_RESEARCH_TOOLS } from '../src/mcp/ops/code-host-research.js'
 import { CAPABILITY_REQUEST_TOOLS } from '../src/mcp/ops/capability-requests.js'
 import { AGENT_CRON_TOOLS } from '../src/mcp/ops/agent-crons.js'
-import { ARTIFACT_DELETE_TOOLS, ARTIFACT_SHARE_TOOLS, ARTIFACT_TOOLS } from '../src/mcp/ops/artifacts.js'
+import { ARTIFACT_DELETE_TOOLS, ARTIFACT_SHARING_TOOLS, ARTIFACT_TOOLS } from '../src/mcp/ops/artifacts.js'
 import { buildReadSkillTool } from '../src/mcp/ops/skill-guide.js'
 import { NOTES_HISTORY_TOOL } from '../src/notes/history.js'
 import { allPortPlatforms, readPortsFor, sessionToolsFor } from '../src/platforms/read-ports.js'
@@ -178,7 +178,8 @@ const advertised: ToolDescriptor[] = [
   ...CAPABILITY_REQUEST_TOOLS,
   ...AGENT_CRON_TOOLS,
   ...ARTIFACT_TOOLS,
-  ...ARTIFACT_SHARE_TOOLS,
+  // The widest share tool: toward a Control Plane that takes general access (artifacts.md §7.2).
+  ...ARTIFACT_SHARING_TOOLS,
   ...ARTIFACT_DELETE_TOOLS,
   NOTES_HISTORY_TOOL,
   // Built per session from its system skills; the widest form carries every name.

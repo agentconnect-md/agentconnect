@@ -240,7 +240,7 @@ describe('artifact publishing', () => {
     const purgedParent = await newSession(agentId, { ownerIdentity: `user:${dana}` })
     await prisma.sessionMeta.update({ where: { id: purgedParent }, data: { contentPurgedAt: new Date(T0) } })
     const cases: Array<[string, () => Promise<unknown>, string]> = [
-      ['a session with no owner and no initiator', async () => begin(await session({})), 'non-member'],
+      ['a session with no owner and no initiator', async () => begin(await session({})), 'nobody'],
       [
         'a cron whose creator was removed',
         async () => begin(await session({}), { kind: 'cron', cronId: departedCron }),
@@ -254,17 +254,17 @@ describe('artifact publishing', () => {
       [
         'a task whose parent is gone',
         async () => begin(await session({ taskParentSessionId: `webchat:${randomUUID()}` })),
-        'non-member'
+        'nobody'
       ],
       [
         'a task whose parent was purged',
         async () => begin(await session({ taskParentSessionId: purgedParent })),
-        'non-member'
+        'nobody'
       ],
       [
         'an automation no person stands behind',
         async () => begin(await session({ triggeredBy: 'dream:nightly' }, `user:${dana}`)),
-        'non-member'
+        'nobody'
       ]
     ]
     for (const [label, attempt, who] of cases) {
@@ -320,7 +320,10 @@ describe('artifact publishing', () => {
         network: 'cluster'
       })
     )
-    expect([asViewer.reason, asViewer.details]).toEqual(['cannot-change', { who: 'viewer' }])
+    expect([asViewer.reason, asViewer.details]).toEqual([
+      'cannot-change',
+      { who: 'viewer', ownerName: await ownerName(DEFAULT_OWNER_ID) }
+    ])
     expect(asViewer.message).toMatch(/can only view this artifact/)
     expect(asViewer.message).toContain(`its owner, ${await ownerName(DEFAULT_OWNER_ID)},`)
     expect(await prisma.artifact.count({ where: { forkedFromArtifactId: first.artifactId } })).toBe(0)

@@ -335,7 +335,7 @@ describe('CodeHostDecisionEntry', () => {
       document.body.querySelector('button[aria-label="Stop using By decision (every PR will go to all agents)"]')
     )
     const confirm = document.body.querySelector('[role="dialog"]')
-    expect(confirm?.textContent).toContain('handles pull requests by its own trigger settings')
+    expect(confirm?.textContent).toContain('will handle pull requests using its own trigger settings')
     expect(mocks.deleteCodeHostRouting).not.toHaveBeenCalled()
     await click(button('Stop using'))
     expect(mocks.deleteCodeHostRouting).toHaveBeenCalledWith(

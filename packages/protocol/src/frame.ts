@@ -248,8 +248,8 @@ import {
   ArtifactPublishBeginReq,
   ArtifactPublishCompleteOk,
   ArtifactPublishCompleteReq,
-  ArtifactShareOk,
   ArtifactShareReq,
+  ArtifactShareResult,
   ArtifactUnshareOk,
   ArtifactUnshareReq,
   ArtifactDeleteOk,
@@ -678,9 +678,9 @@ export const FRAME_SCHEMAS = {
   'artifact/fetch/ok': ArtifactFetchOk,
   'artifact/list': ArtifactListReq,
   'artifact/list/ok': ArtifactListOk,
-  // artifacts.md §7.1, §8.3: behind `artifact-shares-v1` (D27 links and `reset` behind `artifact-links-v2`), with the turn initiator's authority.
+  // artifacts.md §7.1, §8.3: behind `artifact-shares-v1` (D27 links and `reset` behind `artifact-links-v2`, `generalAccess` behind `artifact-sharing-v1`), as the turn's person.
   'artifact/share': ArtifactShareReq,
-  'artifact/share/ok': ArtifactShareOk,
+  'artifact/share/ok': ArtifactShareResult,
   'artifact/unshare': ArtifactUnshareReq,
   'artifact/unshare/ok': ArtifactUnshareOk,
   // artifacts.md §7.1, D13: behind `artifact-delete-v1`, with the turn initiator's authority.

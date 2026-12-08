@@ -12,7 +12,6 @@ import {
   principalKey,
   sharingAfterAudienceWrite,
   withEntryRole,
-  withGeneralAccess,
   withoutEntry,
   type ArtifactPermission as Permission,
   type ArtifactPrincipal
@@ -25,6 +24,7 @@ import { NOTES_SOURCE_MEDIA_FEATURE, NOTES_SOURCE_READS_FEATURE } from '@agentco
 import { assembleNotesMedia, NotesMediaRefusal, notesMediaHeaders } from '../notes-media.js'
 import { artifactEditAction, editReopensSession } from '../../artifacts/edit.js'
 import { artifactKind } from '../../artifacts/kind.js'
+import { setGeneralAccess } from '../../artifacts/general-access.js'
 import { ArtifactRefusal } from '../../artifacts/service.js'
 import { signFiles } from '../../artifacts/sign-files.js'
 import type { ArtifactLink } from '../../artifacts/shares.js'
@@ -339,7 +339,7 @@ export function artifactRoutes(deps: HttpDeps) {
       }
     }
 
-    /** The Edit with agent button on the latest revision (§11.7): the CP decides D28 and the agent, the console the revision shown. */
+    /** The Edit with agent button on the latest revision (§11.7): the CP decides the role and the agent, the console the revision shown. */
     const editOf = async (
       req: FastifyRequest,
       artifact: ArtifactRecord,
@@ -359,12 +359,13 @@ export function artifactRoutes(deps: HttpDeps) {
         agent: !agent ? 'deleted' : canView(agent, ctxOf(req)) ? 'usable' : 'unavailable'
       })
       const agentId = action === 'none' || reason !== null ? null : (producerId as string)
-      if (action !== 'edit') return { action, reason, agentId, session: null }
+      // With no default agent the person picks one, so no session of the producing agent is reopened.
+      if (action !== 'edit' || agentId === null) return { action, reason, agentId, session: null }
       const sessionId = latest?.producedInSessionId
       const session = sessionId
         ? await memo(lookups.sessions, sessionId, () => deps.repos.session.get(orgOf(req), SessionId(sessionId)))
         : null
-      const reopens = session !== null && editReopensSession(session, agentId!, viewer.identitySet)
+      const reopens = session !== null && editReopensSession(session, agentId, viewer.identitySet)
       return {
         action,
         reason,
@@ -572,7 +573,7 @@ export function artifactRoutes(deps: HttpDeps) {
           tags: [Tag.Artifacts],
           summary: 'Read a page of the notes’ source conversation',
           description:
-            'Whoever can view the notes, as `getArtifact` answers them: one page of the archived conversation the notes were written from, newest first, read live through the daemon holding the bot’s connection and stored nowhere. Each message has its sender, whether the sender is a member, an outside contact or a bot, and its kind; only a text message carries text. `gap` is a span the archive reports it did not keep. Pass `nextCursor` back as `cursor` for older messages. Anyone else, and an artifact that is not notes, gets 404. 503 with `code: NOTES_SOURCE_UNAVAILABLE` when the conversation cannot be read now; `details.reason` says why.',
+            'Returns one page of the archived conversation the notes were written from, newest first, for any caller who can view the notes (as `getArtifact` determines), read live through the daemon holding the bot’s connection and stored nowhere. Each message includes its sender, whether the sender is a member, an outside contact, or a bot, and its kind; only text messages carry text. `gap` is a span the archive reports it did not keep. Pass `nextCursor` back as `cursor` for older messages. Returns 404 for anyone else or for an artifact that is not notes, and 503 with `code: NOTES_SOURCE_UNAVAILABLE` when the conversation cannot be read right now (`details.reason` says why).',
           operationId: 'listNotesSourceMessages',
           params: ArtifactParams,
           querystring: NotesSourceQuery,
@@ -608,7 +609,7 @@ export function artifactRoutes(deps: HttpDeps) {
           tags: [Tag.Artifacts],
           summary: 'Read a source message’s media',
           description:
-            'Whoever may call `listNotesSourceMessages` for these notes: the bytes the archive holds for one message of the notes’ own source conversation, read live through the daemon holding the bot’s connection and stored nowhere. Only a message `listNotesSourceMessages` lists with `media` has any. An image whose bytes are PNG, JPEG, GIF, WebP or BMP is served inline as that type; anything else is served as `application/octet-stream` with `Content-Disposition: attachment`, whatever the archive declared. 404 for anyone else, for an artifact that is not notes, and with `code: NOTES_SOURCE_MEDIA_NOT_FOUND` for a message with no media or media past the size limit. 503 with `code: NOTES_SOURCE_UNAVAILABLE` when it cannot be read now; `details.reason` says why.',
+            'Returns the media bytes archived for one message of the notes’ source conversation for any caller allowed to call `listNotesSourceMessages`, read live through the daemon holding the bot’s connection and stored nowhere. Only a message listed with `media` by `listNotesSourceMessages` has media. Images whose bytes are PNG, JPEG, GIF, WebP, or BMP are served inline as that type; anything else is served as `application/octet-stream` with `Content-Disposition: attachment`, regardless of what the archive declared. Returns 404 for unauthorized callers, for an artifact that is not notes, or with `code: NOTES_SOURCE_MEDIA_NOT_FOUND` for a message without media or past the size limit; returns 503 with `code: NOTES_SOURCE_UNAVAILABLE` when it cannot be read right now (`details.reason` says why).',
           operationId: 'getNotesSourceMessageMedia',
           params: NotesSourceMediaParams,
           response: { 200: z.string(), 404: ErrorDto, 409: ErrorDto, 503: ErrorDto }
@@ -650,7 +651,7 @@ export function artifactRoutes(deps: HttpDeps) {
           tags: [Tag.Artifacts],
           summary: 'List the organization’s artifacts',
           description:
-            'Every artifact the caller can view, most recently updated first, each with `listSessionArtifacts`’s fields plus its `kind`, whether it has an active share and an active `public` one, and whether its originating session still exists and is visible to the caller. Another member’s private artifact is never listed, even to an organization owner. Filters: `scope=mine` keeps what the caller owns; `agentId` keeps artifacts with a ready revision that agent produced; `type` keeps those whose latest entry opens as `page` (HTML), `document` (Markdown), `image`, `pdf`, `code` (any text, JSON, XML or source) or `other`; `publiclyShared=true` keeps those with an active `public` share. A `type` filter reads at most 400 artifacts per request, so its page may be shorter than `limit`, or empty, and still carry a `nextCursor`. Pass a page’s `nextCursor` back as `cursor` for older artifacts. The set of `kind` values may grow: a client shows one it does not know as `other`.',
+            'Every artifact the caller can view, most recently updated first, each with `listSessionArtifacts`’s fields plus its `kind`, whether it has an active share and an active `public` one, and whether its originating session still exists and is visible to the caller. Another member’s Restricted artifact is never listed, even to an organization owner. `place` keeps one place of the Artifacts page (artifacts.md §11.5): `mine` is what the caller owns, with an organization owner also holding artifacts that have no owner; `shared` is what they do not own but have a role on through People with access (an entry naming them, the whole organization, a conversation they are in or an agent’s editors they belong to) or through Anyone in the conversation for a conversation they are in, and not what only the organization tier or a link opens; `org` is what has general access the organization and is listed on the Artifacts page. `scope=mine` remains for older clients as `place=mine`. Further filters: `agentId` keeps artifacts with a ready revision that agent produced; `type` keeps those whose latest entry opens as `page` (HTML), `document` (Markdown), `image`, `pdf`, `code` (any text, JSON, XML or source) or `other`; `publiclyShared=true` keeps those with an active `public` share. A `type` filter reads at most 400 artifacts per request, so its page may be shorter than `limit`, or empty, and still carry a `nextCursor`. Pass a page’s `nextCursor` back as `cursor` for older artifacts. The set of `kind` values may grow: a client shows one it does not know as `other`.',
           operationId: 'listArtifacts',
           querystring: ArtifactListQuery,
           response: { 200: OrgArtifactPageDto, 400: ErrorDto, 409: ErrorDto }
@@ -661,9 +662,10 @@ export function artifactRoutes(deps: HttpDeps) {
         const decoded = req.query.cursor ? decodeArtifactCursor(req.query.cursor) : undefined
         if (decoded === null) return reply.code(400).send(invalidCursor)
         const { limit, type } = req.query
+        const place = req.query.place ?? (req.query.scope === 'mine' ? 'mine' : undefined)
         const viewer = await orgViewerOf(req)
         const filter: ArtifactListFilter = {
-          ...(req.query.scope === 'mine' ? { ownerIdentities: [...viewer.identitySet] } : {}),
+          ...(place ? { place } : {}),
           ...(req.query.agentId ? { producedByAgentId: req.query.agentId } : {}),
           ...(req.query.publiclyShared ? { publiclyShared: true } : {}),
           // Notes are listed on their own page (notes.md §7.2).
@@ -780,7 +782,7 @@ export function artifactRoutes(deps: HttpDeps) {
             error: 'Conflict',
             statusCode: 409,
             code: 'ARTIFACT_CHANGED',
-            message: 'the artifact’s owner or audience changed meanwhile; try again'
+            message: 'the artifact’s owner or audience changed in the meantime; try again'
           })
         }
         return await artifactBody(req, changed, viewer)
@@ -853,7 +855,7 @@ export function artifactRoutes(deps: HttpDeps) {
           tags: [Tag.Artifacts],
           summary: 'Get an artifact',
           description:
-            'An artifact’s title, owner, audience and ready revisions, newest first, each with its entry file, size and the agent that produced it. `role` is the caller’s role (`owner`, `editor`, `viewer`), and `sharing` the owner, general access, whether editors can share, the conversation Anyone in the conversation refers to, and People with access (artifacts.md §6.1, §6.4). `permissions` says what the caller may do: rename, change the list and general access (`share`), transfer ownership, switch editors’ sharing, delete and turn links off or reset them (`moderateLinks`); `changeAudience`, `sharePublic` and `revokeShares` remain for older clients. A fork names in `forkedFrom` the artifact it was made from and the revision it was built on, with that artifact’s title only when the caller can view it. The caller must be an organization member in the artifact’s audience; anything else, including an artifact whose first revision is not ready yet, is not found. Every artifact route answers 409 `ARTIFACTS_NOT_ENABLED` on a deployment without a transfer bucket and a content domain.',
+            'An artifact’s title, owner, audience and ready revisions, newest first, each with its entry file, size and the agent that produced it. `role` is the caller’s role (`owner`, `editor`, `viewer`), and `sharing` the owner, general access, whether editors can share, the conversation Anyone in the conversation refers to, and People with access (artifacts.md §6.1, §6.4). `permissions` says what the caller may do: rename, change the list and general access (`share`), transfer ownership, switch editors’ sharing, delete and turn links off or reset them (`moderateLinks`); `changeAudience`, `sharePublic` and `revokeShares` remain for older clients. A fork names in `forkedFrom` the artifact it was made from and the revision it was built on, with that artifact’s title only when the caller can view it. `edit` is the Edit with agent button on the latest revision (artifacts.md §11.7): `action` is `edit` for the owner and editors, `fork` for viewers and `none` for anyone else; `agentId` is the producing agent, or null with `reason` (`agent-deleted`, `agent-unavailable`) when the caller must pick an agent they can use; `session` is the caller’s own web conversation to reopen for Edit, or null for a new one. The caller must be an organization member in the artifact’s audience; anything else, including an artifact whose first revision is not ready yet, is not found. Every artifact route answers 409 `ARTIFACTS_NOT_ENABLED` on a deployment without a transfer bucket and a content domain.',
           operationId: 'getArtifact',
           params: ArtifactParams,
           response: { 200: ArtifactDto, 404: ErrorDto, 409: ErrorDto }
@@ -1007,7 +1009,7 @@ export function artifactRoutes(deps: HttpDeps) {
           tags: [Tag.Artifacts],
           summary: 'Fork an artifact revision',
           description:
-            'Copies one ready revision into a new artifact owned by the caller and visible only to them, whose `forkedFrom` names the source and revision, for the Fork button of the Artifacts page and the standalone page. The files are copied inside the bucket and checked against the manifest before revision 1 is ready, so the answer carries a fork that opens. Anyone who can view the artifact may fork it; anyone else gets 404. The fork’s producer is the source’s producing agent; when that agent was deleted or the caller cannot use it (`edit.reason` on the reads), `agentId` must name an agent the caller can use, and otherwise may only repeat the producer. Repeating `idempotencyKey` returns the same fork with 200, and finishes a copy an earlier request left. Answers `getArtifact`’s body for the fork, its console `linkPath` and the `agentId` to open a session with. 400 `ARTIFACT_FORK_AGENT_FIXED` for another agent than an available producer, `ARTIFACT_FORK_AGENT_INVALID` for an agent that does not exist or the caller cannot use; 404 when the revision is not ready or kept, and `ARTIFACT_FORK_SOURCE_GONE` when the artifact or revision was deleted before the fork was ready (the fork is removed); 409 `ARTIFACT_FORK_AGENT_REQUIRED` with `details.reason` when an agent must be picked, `ARTIFACT_ORG_LIMIT` with the limit and bytes in use, `ARTIFACT_IDEMPOTENCY_CONFLICT` for a key that made another fork; 503 `ARTIFACT_FORK_COPY_FAILED` when the copy failed, to retry with the same key.',
+            'Copies one ready revision into a new artifact owned by the caller, with general access Restricted and only the caller with access, whose `forkedFrom` names the source and revision, for the Fork button of the Artifacts page and the standalone page. The files are copied inside the bucket and checked against the manifest before revision 1 is ready, so the answer carries a fork that opens. Anyone who can view the artifact may fork it; anyone else gets 404. The fork’s producer is the source’s producing agent; when that agent was deleted or the caller cannot use it (`edit.reason` on the reads), `agentId` must name an agent the caller can use, and otherwise may only repeat the producer. Repeating `idempotencyKey` returns the same fork with 200, and finishes a copy an earlier request left. Answers `getArtifact`’s body for the fork, its console `linkPath` and the `agentId` to open a session with. 400 `ARTIFACT_FORK_AGENT_FIXED` for another agent than an available producer, `ARTIFACT_FORK_AGENT_INVALID` for an agent that does not exist or the caller cannot use; 404 when the revision is not ready or kept, and `ARTIFACT_FORK_SOURCE_GONE` when the artifact or revision was deleted before the fork was ready (the fork is removed); 409 `ARTIFACT_FORK_AGENT_REQUIRED` with `details.reason` when an agent must be picked, `ARTIFACT_ORG_LIMIT` with the limit and bytes in use, `ARTIFACT_IDEMPOTENCY_CONFLICT` for a key that made another fork; 503 `ARTIFACT_FORK_COPY_FAILED` when the copy failed, to retry with the same key.',
           operationId: 'createArtifactFork',
           params: ArtifactParams,
           body: CreateArtifactForkBody,
@@ -1118,7 +1120,7 @@ export function artifactRoutes(deps: HttpDeps) {
           tags: [Tag.Artifacts],
           summary: 'Add a person or group to an artifact, or change their role',
           description:
-            'Puts one entry on the artifact’s People with access with `role`, or sets the role of the entry already there, up or down (artifacts.md §6.1, §6.4). The principal is an identity, `user:<id>` for an organization member or `<platform>:<workspace>:<uid>` for a chat identity that takes effect once linked (checked by shape only); the whole organization; or one conversation scope of the organization. An agent’s editors cannot be added, only an existing entry’s role changed. For whoever may share: the owner, or an editor while editors can share. Answers `getArtifact`’s body, or 204 when the caller can no longer view the artifact. 400 `ARTIFACT_ACCESS_PRINCIPAL_INVALID` with `details.reason` (`owner`, `not-a-member`, `identity-shape`, `unknown-conversation`, `agent-editors-fixed`); 403 `ARTIFACT_SHARE_FORBIDDEN` for anyone else who can view the artifact; 404 when the caller cannot view it.',
+            'Adds an entry to the artifact’s People with access list with `role`, or updates an existing entry’s role. The principal is an identity (`user:<id>` for an organization member, or `<platform>:<workspace>:<uid>` for a chat identity that takes effect once linked, validated by shape only), the whole organization, or one conversation scope of the organization. An agent’s editors cannot be added; only an existing entry’s role can be changed. Available to the owner, or to an editor while editors can share. Returns the `getArtifact` body, or 204 if the caller can no longer view the artifact. Returns 400 `ARTIFACT_ACCESS_PRINCIPAL_INVALID` with `details.reason` (`owner`, `not-a-member`, `identity-shape`, `unknown-conversation`, `agent-editors-fixed`), 403 `ARTIFACT_SHARE_FORBIDDEN` for other viewers, or 404 when the caller cannot view the artifact.',
           operationId: 'setArtifactAccess',
           params: ArtifactParams,
           body: SetArtifactAccessBody,
@@ -1165,7 +1167,7 @@ export function artifactRoutes(deps: HttpDeps) {
           tags: [Tag.Artifacts],
           summary: 'Remove a person or group from an artifact',
           description:
-            'Removes the People-with-access entry `key` names, as `getArtifact` lists it under `sharing.entries` (artifacts.md §6.4); removing one that is not there succeeds again. The owner is not on the list and stays the owner. For whoever may share: the owner, or an editor while editors can share. Answers `getArtifact`’s body, or 204 when the caller can no longer view the artifact. 403 `ARTIFACT_SHARE_FORBIDDEN` for anyone else who can view the artifact; 404 when the caller cannot view it.',
+            'Removes the People with access entry named by `key` (as listed under `sharing.entries` in `getArtifact`); removing an entry that is not present succeeds idempotently. The owner is not on the list and stays the owner. Available to the owner, or to an editor while editors can share. Returns the `getArtifact` body, or 204 if the caller can no longer view the artifact. Returns 403 `ARTIFACT_SHARE_FORBIDDEN` for other viewers, or 404 when the caller cannot view the artifact.',
           operationId: 'removeArtifactAccess',
           params: ArtifactParams,
           querystring: RemoveArtifactAccessQuery,
@@ -1194,7 +1196,7 @@ export function artifactRoutes(deps: HttpDeps) {
           tags: [Tag.Artifacts],
           summary: 'Set an artifact’s general access',
           description:
-            'Sets general access to `restricted`, `conversation` (Anyone in the conversation: the members of the conversation the artifact was created in), `organization` or `link` (Anyone with the link), with the role the last three give; `listed` (on the Artifacts page) is kept for `organization` only (artifacts.md §6.2). `link` turns the artifact’s `latest` link on as `public`, or switches it to `public`, at the address it had before; leaving `link` turns that link off, and a tier other than `organization` also turns off a `latest` link an older client made `org` (§8.3). Applied as asked. For whoever may share: the owner, or an editor while editors can share. Answers `getArtifact`’s body, or 204 when the caller can no longer view the artifact. 403 `ARTIFACT_SHARE_FORBIDDEN` for anyone else who can view the artifact; 404 when the caller cannot view it; 409 `ARTIFACT_NO_CONVERSATION` for `conversation` on an artifact that was not created in one.',
+            'Sets general access to `restricted`, `conversation` (anyone in the conversation the artifact was created in), `organization`, or `link` (anyone with the link), along with the role for the last three; `listed` (on the Artifacts page) applies to `organization` only. Setting `link` turns the artifact’s `latest` link on as `public` (or switches it to `public`) at its previous address; leaving `link` turns that link off, and any tier other than `organization` also turns off an org-only `latest` link created by an older client. Available to the owner, or to an editor while editors can share. Returns the `getArtifact` body, or 204 if the caller can no longer view the artifact. Returns 403 `ARTIFACT_SHARE_FORBIDDEN` for other viewers, 404 when the caller cannot view the artifact, or 409 `ARTIFACT_NO_CONVERSATION` for `conversation` on an artifact not created in a conversation.',
           operationId: 'setArtifactGeneralAccess',
           params: ArtifactParams,
           body: SetArtifactGeneralAccessBody,
@@ -1207,10 +1209,14 @@ export function artifactRoutes(deps: HttpDeps) {
         if (!found) return reply.code(404).send(notFound)
         const { artifact, viewer, canView } = found
         if (!can(ArtifactPermission.Share, artifact, viewer)) return refuse(reply, canView)
-        if (
-          req.body.tier === 'conversation' &&
-          (artifact.externalProvider === null || artifact.externalScopeId === null)
-        ) {
+        const result = await setGeneralAccess(
+          { artifacts: deps.repos.artifact, shares: deps.artifactShares },
+          orgOf(req),
+          artifact,
+          req.body,
+          `user:${ctxOf(req).userId}`
+        )
+        if (result.state === 'no-conversation') {
           return reply.code(409).send({
             error: 'Conflict',
             statusCode: 409,
@@ -1218,21 +1224,8 @@ export function artifactRoutes(deps: HttpDeps) {
             message: 'this artifact was not created in a conversation'
           })
         }
-        // General access first, then the link; each link change acts on general access as it stands under the lock (§8.3).
-        const changed = await deps.repos.artifact.changeSharing(orgOf(req), artifact.id, (state) =>
-          withGeneralAccess(state, req.body)
-        )
-        if (!changed) return reply.code(404).send(notFound)
-        if (req.body.tier === 'link') {
-          // A later change that left the link meanwhile wins; this request then answers the artifact as it is.
-          const on = await deps.artifactShares.latestPublic(orgOf(req), artifact.id, `user:${ctxOf(req).userId}`)
-          if (on.state === 'gone') return reply.code(404).send(notFound)
-        } else {
-          await deps.artifactShares.turnOffLatest(orgOf(req), artifact.id)
-        }
-        const now = await deps.repos.artifact.get(orgOf(req), artifact.id)
-        if (!now) return reply.code(404).send(notFound)
-        return sharingAnswer(req, reply, now)
+        if (result.state === 'gone') return reply.code(404).send(notFound)
+        return sharingAnswer(req, reply, result.artifact)
       }
     )
 
@@ -1243,7 +1236,7 @@ export function artifactRoutes(deps: HttpDeps) {
           tags: [Tag.Artifacts],
           summary: 'Let editors share an artifact, or stop them',
           description:
-            'Switches "Editors can change permissions and share" (artifacts.md §6.1 rule 5): while it is on, editors change People with access, general access and links as the owner does. For the owner only, or organization owners standing in for a missing owner. Answers `getArtifact`’s body. 403 `ARTIFACT_SHARE_FORBIDDEN` for anyone else who can view the artifact; 404 when the caller cannot view it.',
+            'Toggles "Editors can change permissions and share". While enabled, editors can change People with access, general access, and links just as the owner can. Available only to the owner, or to organization owners standing in for a missing owner. Returns the `getArtifact` body. Returns 403 `ARTIFACT_SHARE_FORBIDDEN` for other viewers, or 404 when the caller cannot view the artifact.',
           operationId: 'setArtifactEditorsCanShare',
           params: ArtifactParams,
           body: SetArtifactEditorsCanShareBody,
@@ -1272,7 +1265,7 @@ export function artifactRoutes(deps: HttpDeps) {
           tags: [Tag.Artifacts],
           summary: 'Transfer an artifact’s ownership',
           description:
-            'Makes `userId`, an organization member with an entry of their own on People with access, the owner at once: their entry leaves the list and the old owner stays on it as an editor (artifacts.md §6.4). For the owner; organization owners may also transfer an artifact with no owner or whose owner is a chat identity not yet linked, without viewing it (D39). Answers `getArtifact`’s body, or 204 when the caller cannot view the artifact afterwards. 403 `ARTIFACT_TRANSFER_FORBIDDEN` for anyone else who can view the artifact; 404 when the caller cannot view it; 409 `ARTIFACT_TRANSFER_TARGET_INVALID` with `details.reason` (`already-owner`, `not-on-list`, `not-a-member`), and `ARTIFACT_CHANGED` when the owner changed meanwhile, to be retried.',
+            'Immediately makes `userId` (an organization member who already has an entry on People with access) the owner: their entry is removed from the list and the previous owner stays on it as an editor. Available to the owner; organization owners may also transfer an artifact that has no owner or whose owner is an unlinked chat identity, even without viewing it. Returns the `getArtifact` body, or 204 if the caller can no longer view the artifact afterward. Returns 403 `ARTIFACT_TRANSFER_FORBIDDEN` for other viewers, 404 when the caller cannot view the artifact, or 409 with `ARTIFACT_TRANSFER_TARGET_INVALID` (`details.reason`: `already-owner`, `not-on-list`, `not-a-member`) or `ARTIFACT_CHANGED` if the owner changed in the meantime (retry the request).',
           operationId: 'transferArtifactOwnership',
           params: ArtifactParams,
           body: TransferArtifactOwnershipBody,
@@ -1304,7 +1297,7 @@ export function artifactRoutes(deps: HttpDeps) {
             error: 'Conflict',
             statusCode: 409,
             code: 'ARTIFACT_CHANGED',
-            message: 'the artifact’s owner changed meanwhile; try again'
+            message: 'the artifact’s owner changed in the meantime; try again'
           })
         }
         if (result.state !== 'transferred') return invalid(result.state)

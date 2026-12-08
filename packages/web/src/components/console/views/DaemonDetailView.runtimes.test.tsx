@@ -336,14 +336,14 @@ describe.each([false, true])('one runtime tab per strategy in the daemon’s tab
     mocks.agents = [agent('a1', 'host'), agent('a2', 'srt'), agent('a3', 'srt')]
   })
 
-  it('names each tab plainly in a stable order, with its technology and boundary in the tooltip', async () => {
+  it('names each tab plainly in a stable order, with its technology, boundary and intended use in the tooltip', async () => {
     await render()
     const tabs = Array.from(control()!.querySelectorAll('button'))
     expect(tabs.map((tab) => tab.textContent)).toEqual(['Host', 'Sandbox', 'VM'])
     expect(tabs.map((tab) => tab.getAttribute('title'))).toEqual([
-      'No isolation boundary: sessions run directly on the machine.',
-      'SRT: process isolation with bubblewrap on Linux.',
-      'microsandbox: one microVM per session (requires KVM).'
+      'No isolation boundary: sessions run directly on the machine. For trusted tasks that need full host access.',
+      'SRT: process isolation with bubblewrap on Linux. For trusted internal development and automation.',
+      'microsandbox: one microVM per session (requires KVM). For general-purpose tasks and less-trusted code.'
     ])
     expect(control()?.querySelector('[aria-pressed="true"]')?.textContent).toBe('Host')
   })

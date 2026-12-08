@@ -92,7 +92,11 @@ export const handleArtifactShare: Handler = async (frame, conn, deps) => {
   const ok = await authorize(frame, conn, deps)
   if (!ok) return
   try {
-    conn.replyTo(frame, 'artifact/share/ok', await ok.artifacts.share(ok.orgId, frame.payload))
+    // General access is a CP with `artifact-sharing-v1`'s share; a link is every other request (artifacts.md §7.1).
+    const answer = frame.payload.generalAccess
+      ? await ok.artifacts.setGeneralAccess(ok.orgId, frame.payload)
+      : await ok.artifacts.share(ok.orgId, frame.payload)
+    conn.replyTo(frame, 'artifact/share/ok', answer)
   } catch (err) {
     sendFailure(conn, deps, frame, err)
   }

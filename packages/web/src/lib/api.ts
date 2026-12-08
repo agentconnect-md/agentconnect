@@ -3673,7 +3673,7 @@ export function listArtifacts(
   const q = new URLSearchParams()
   if (opts.limit !== undefined) q.set('limit', String(opts.limit))
   if (opts.cursor) q.set('cursor', opts.cursor)
-  if (filters.scope) q.set('scope', filters.scope)
+  if (filters.place) q.set('place', filters.place)
   if (filters.agentId) q.set('agentId', filters.agentId)
   if (filters.type) q.set('type', filters.type)
   if (filters.publiclyShared) q.set('publiclyShared', 'true')

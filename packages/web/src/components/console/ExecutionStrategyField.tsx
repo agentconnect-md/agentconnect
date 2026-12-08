@@ -15,7 +15,7 @@ const ICONS: Record<StrategyBoundary, string> = {
   container: 'container'
 }
 
-/** A strategy's plain name, and the technology and boundary its tooltip spells out; an unknown slug is its own name, with no detail. */
+/** A strategy's plain name, and the technology, boundary and intended use its tooltip spells out; an unknown slug is its own name, with no detail. */
 export function useStrategyNames(): { name: (value: string) => string; detail: (value: string) => string | undefined } {
   const t = useTranslations('Common.executionStrategy')
   return {

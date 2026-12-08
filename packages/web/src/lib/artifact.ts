@@ -24,8 +24,9 @@ export type ArtifactVisibility = 'private' | 'org' | 'external' | 'editors'
 
 /** The Edit with agent button on the latest revision (artifacts.md §11.7, D29); the console makes an older revision Fork itself. */
 export interface ArtifactEdit {
+  /** `edit` for the owner and editors, `fork` for viewers, `none` without a view. */
   action: 'edit' | 'fork' | 'none'
-  /** Why the latest revision is Fork; the person then picks the fork's agent. */
+  /** Why `agentId` is null, so the person picks an agent. */
   reason: 'agent-deleted' | 'agent-unavailable' | null
   /** The agent to open a session with and a fork's producer; null when one must be picked. */
   agentId: string | null
@@ -147,8 +148,12 @@ export interface OrgArtifactPageDto {
 }
 
 /** The Artifacts page's filters as `listArtifacts` takes them. */
+/** The Artifacts page's places (artifacts.md §11.5). */
+export type ArtifactPlace = 'mine' | 'shared' | 'org'
+
 export interface ArtifactListFilters {
-  scope?: 'mine' | 'org'
+  /** Absent lists everything the caller can view. */
+  place?: ArtifactPlace
   agentId?: string
   type?: ArtifactKind
   publiclyShared?: boolean

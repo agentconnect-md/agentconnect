@@ -113,6 +113,29 @@ export function artifactRoleOf(sharing: ArtifactSharing, viewer: ArtifactViewer)
   return role
 }
 
+/** The Artifacts page's places (§11.5): My artifacts, Shared with me, Organization. */
+export type ArtifactPlace = 'mine' | 'shared' | 'org'
+
+/** Whether an artifact is in one of the viewer's places; an opened Anyone-with-the-link artifact is never recorded, so in none. */
+export function artifactInPlace(place: ArtifactPlace, sharing: ArtifactSharing, viewer: ArtifactViewer): boolean {
+  if (sharing.orgId !== viewer.orgId) return false
+  // Entries give at most Editor, so Owner is the owner's alone, or organization owners' for a missing owner, as an administrator's (D21).
+  const mine = artifactRoleOf(sharing, viewer) === 'owner'
+  switch (place) {
+    case 'mine':
+      return mine
+    case 'shared':
+      return (
+        !mine &&
+        (sharing.entries.some((entry) => principalIncludes(entry.principal, viewer)) ||
+          (sharing.generalAccess === 'conversation' &&
+            externalScopeIsAllowed(sharing.externalProvider, sharing.externalScopeId, viewer.externalAccess)))
+      )
+    case 'org':
+      return sharing.generalAccess === 'organization' && sharing.listed
+  }
+}
+
 export const ArtifactPermission = {
   /** View, download, see revisions. */
   View: 'view',

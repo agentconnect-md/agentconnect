@@ -230,12 +230,15 @@ describe('who may update an artifact (artifacts.md §7.2)', () => {
       'cannot-change',
       'SCOPE_DENIED',
       false,
-      { who: 'viewer' }
+      { who: 'viewer', ownerName: await displayName(dana) }
     ])
     expect(err.message).toContain('can only view this artifact; nothing was published')
     expect(err.message).toContain(`its owner, ${await displayName(dana)}, has to give them edit access`)
     // A retry of the same key is refused the same way.
-    expect((await refusal(h.service.begin(DEFAULT_ORG_ID, agent, onBase))).details).toEqual({ who: 'viewer' })
+    expect((await refusal(h.service.begin(DEFAULT_ORG_ID, agent, onBase))).details).toEqual({
+      who: 'viewer',
+      ownerName: await displayName(dana)
+    })
 
     // Nothing new exists, and the original kept its revisions, its latest and its link.
     expect(await prisma.artifact.count({ where: { originSessionId: sessionId } })).toBe(1)
@@ -257,7 +260,7 @@ describe('who may update an artifact (artifacts.md §7.2)', () => {
       ['a console id that is no member', sessionId, console_(randomUUID()), 'non-member'],
       ['an unlinked sender', sessionId, chat('U-stranger'), 'unlinked'],
       ['a bot the CP cannot place', sessionId, chat('U-bot'), 'non-member'],
-      ['no initiator in a session tied to no person', ownerless, undefined, 'non-member']
+      ['no initiator in a session tied to no person', ownerless, undefined, 'nobody']
     ]
     for (const [label, sid, initiator, who] of cases) {
       const err = await refusal(

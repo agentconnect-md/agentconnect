@@ -1,9 +1,19 @@
-// The sharing model's view rule in SQL against the role function (artifacts.md §4.1, §6.1): one truth table, two encodings.
+// The sharing model's view rule and the Artifacts page's places in SQL against the role function (artifacts.md §4.1, §6.1, §11.5).
 import { randomUUID } from 'node:crypto'
 import { describe, expect, it } from 'vitest'
 import { prisma } from '../setup.db.js'
-import { artifactRoleViewWhere, toArtifactSharing } from '../../src/persistence/repositories/artifact.repo.js'
-import { artifactRoleOf, principalKey, type ArtifactPrincipal } from '../../src/authorization/artifact-roles.js'
+import {
+  artifactPlaceWhere,
+  artifactRoleViewWhere,
+  toArtifactSharing
+} from '../../src/persistence/repositories/artifact.repo.js'
+import {
+  artifactInPlace,
+  artifactRoleOf,
+  principalKey,
+  type ArtifactPlace,
+  type ArtifactPrincipal
+} from '../../src/authorization/artifact-roles.js'
 import type { ArtifactViewer } from '../../src/authorization/artifact-policy.js'
 import type { SessionExternalAccessSnapshot } from '../../src/persistence/ports.js'
 import type { ArtifactGeneralAccess, ArtifactRole } from '../../src/generated/prisma/client.js'
@@ -51,6 +61,7 @@ interface Row {
   access?: ArtifactGeneralAccess
   role?: ArtifactRole
   scope?: string
+  listed?: boolean
   entries?: Array<[ArtifactPrincipal, ArtifactRole]>
 }
 
@@ -69,7 +80,10 @@ const rows: Record<string, Row> = {
   channelGroup: { owner: 'user:vera', entries: [[{ kind: 'conversation', provider: 'slack', scopeId: S1 }, 'editor']] },
   wholeOrgGroup: { owner: 'user:vera', entries: [[{ kind: 'organization' }, 'viewer']] },
   editorsA1: { owner: null, entries: [[{ kind: 'agentEditors', agentId: A1 }, 'editor']] },
-  editorsA2: { owner: 'user:vera', entries: [[{ kind: 'agentEditors', agentId: A2 }, 'editor']] }
+  editorsA2: { owner: 'user:vera', entries: [[{ kind: 'agentEditors', agentId: A2 }, 'editor']] },
+  listedOrganization: { owner: 'user:vera', access: 'organization', listed: true },
+  aliceListed: { owner: 'user:alice', access: 'organization', listed: true },
+  linkForBob: { owner: 'user:vera', access: 'link', entries: [[{ kind: 'identity', identity: 'user:bob' }, 'viewer']] }
 }
 
 const principalColumns = (principal: ArtifactPrincipal) => {
@@ -103,6 +117,7 @@ async function seed(): Promise<Map<string, string>> {
         ownerIdentity: row.owner,
         generalAccess: row.access ?? 'restricted',
         generalAccessRole: row.role ?? 'viewer',
+        listed: row.listed ?? false,
         ...(row.scope ? { externalProvider: 'slack', externalScopeId: row.scope, visibility: 'external' } : {}),
         access: {
           create: (row.entries ?? []).map(([principal, role]) => ({
@@ -133,6 +148,73 @@ describe('artifactRoleViewWhere (real Postgres)', () => {
       const got = selected.map((row) => names.get(row.id)).sort()
       expect({ viewer: viewerName, got }).toEqual({ viewer: viewerName, got: expected })
     }
+  })
+
+  it('splits what each viewer can view into the three places as artifactInPlace does', async () => {
+    const ids = await seed()
+    const names = new Map([...ids].map(([name, id]) => [id, name]))
+    const stored = await prisma.artifact.findMany({ where: { orgId: ORG }, include: { access: true } })
+    const places: ArtifactPlace[] = ['mine', 'shared', 'org']
+    const got: Record<string, Record<ArtifactPlace, string[]>> = {}
+    for (const [viewerName, viewer] of Object.entries(viewers)) {
+      got[viewerName] = { mine: [], shared: [], org: [] }
+      for (const place of places) {
+        const expected = stored
+          .filter((row) => artifactInPlace(place, toArtifactSharing(row, row.ownerIdentity !== 'slack:T1:UZ'), viewer))
+          .map((row) => names.get(row.id)!)
+          .sort()
+        const selected = await prisma.artifact.findMany({
+          where: { AND: [artifactRoleViewWhere(viewer), artifactPlaceWhere(viewer, place)] },
+          select: { id: true }
+        })
+        const inSql = selected.map((row) => names.get(row.id)!).sort()
+        expect({ viewer: viewerName, place, got: inSql }).toEqual({ viewer: viewerName, place, got: expected })
+        got[viewerName][place] = inSql
+      }
+    }
+    const listed = ['aliceListed', 'listedOrganization']
+    // The owner: their own and their linked chat identity's, wherever they are shared; the whole-organization entry is shared.
+    expect(got.alice).toEqual({
+      mine: ['aliceListed', 'bobListed', 'conversationS1', 'restrictedAlice', 'restrictedTuple'],
+      shared: ['wholeOrgGroup'],
+      org: listed
+    })
+    // An entry and channel member: named entries, groups and Anyone in the conversation, never the unlisted organization tier or a bare link.
+    expect(got.bob).toEqual({
+      mine: [],
+      shared: [
+        'bobListed',
+        'channelGroup',
+        'conversationS1',
+        'editorsA1',
+        'linkForBob',
+        'ownerlessConversationS1',
+        'wholeOrgGroup'
+      ],
+      org: listed
+    })
+    // A viewer-role member owns what they own and sees the listed organization tier like anyone else.
+    expect(got.vera).toEqual({
+      mine: [
+        'channelGroup',
+        'conversationS2',
+        'editorsA2',
+        'link',
+        'linkForBob',
+        'listedOrganization',
+        'organization',
+        'wholeOrgGroup'
+      ],
+      shared: [],
+      org: listed
+    })
+    // An organization owner holds what has no owner and they can view (D21), and is in every agent's editors.
+    expect(got.olga).toEqual({
+      mine: ['editorsA1', 'ownerlessOrganization', 'restrictedOwnerless'],
+      shared: ['conversationS2', 'editorsA2', 'wholeOrgGroup'],
+      org: listed
+    })
+    expect(got.stranger).toEqual({ mine: [], shared: [], org: [] })
   })
 
   it('reads entries back as the role function’s principals', async () => {
