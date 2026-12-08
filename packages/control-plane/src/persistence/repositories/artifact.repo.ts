@@ -262,7 +262,8 @@ export function artifactRoleViewWhere(viewer: ArtifactViewer): Prisma.ArtifactWh
   const inConversation = providers.length > 0 && scopes.length > 0
   const arms: Prisma.ArtifactWhereInput[] = [{ generalAccess: 'organization' }]
   if (identities.length > 0) arms.push({ ownerIdentity: { in: identities } })
-  if (orgOwner) arms.push({ ownerIdentity: null })
+  // A missing owner's stand-in sees a Restricted artifact; a wider one only through the arms below (D21).
+  if (orgOwner) arms.push({ ownerIdentity: null, generalAccess: 'restricted' })
   if (inConversation) {
     arms.push({ generalAccess: 'conversation', externalProvider: { in: providers }, externalScopeId: { in: scopes } })
   }

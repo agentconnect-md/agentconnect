@@ -61,6 +61,8 @@ const rows: Record<string, Row> = {
   restrictedOwnerless: { owner: null },
   bobListed: { owner: 'user:alice', entries: [[{ kind: 'identity', identity: 'user:bob' }, 'viewer']] },
   conversationS1: { owner: 'user:alice', access: 'conversation', scope: S1 },
+  ownerlessConversationS1: { owner: null, access: 'conversation', scope: S1 },
+  ownerlessOrganization: { owner: null, access: 'organization' },
   conversationS2: { owner: 'user:vera', access: 'conversation', role: 'editor', scope: S2 },
   organization: { owner: 'user:vera', access: 'organization' },
   link: { owner: 'user:vera', access: 'link' },

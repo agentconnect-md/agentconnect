@@ -86,6 +86,22 @@ const cases: Array<[string, ArtifactSharing, Partial<Record<ViewerName, Artifact
   // An unlinked owner holds nothing yet, and organization owners do not view it (D39).
   ['restricted, owned by an unlinked identity', sharing({ ownerIdentity: 'slack:T1:UZ', ownerIsMember: false }), {}],
   ['restricted with no owner', sharing({ ownerIdentity: null }), { olga: 'owner' }],
+  // Organization owners stand in for a missing owner only where they can view it, as before (D21).
+  [
+    'no owner, Anyone in a conversation olga is not in',
+    sharing({ ownerIdentity: null, generalAccess: 'conversation', externalProvider: 'slack', externalScopeId: S1 }),
+    { bob: 'viewer' }
+  ],
+  [
+    'no owner, the organization · Viewer',
+    sharing({ ownerIdentity: null, generalAccess: 'organization' }),
+    {
+      alice: 'viewer',
+      bob: 'viewer',
+      vera: 'viewer',
+      olga: 'owner'
+    }
+  ],
   [
     'restricted, bob on the list as editor',
     sharing({ entries: [{ principal: { kind: 'identity', identity: 'user:bob' }, role: 'editor' }] }),
@@ -205,6 +221,16 @@ describe('artifactCan (artifacts.md §6.1, D39, D40)', () => {
 
   it('lets an organization owner delete and moderate links without a role, as moderation (D40)', () => {
     expect(allowed(sharing({}), 'olga')).toEqual(['delete', 'moderate-link'])
+  })
+
+  it('lets an organization owner manage an ownerless artifact they cannot view without viewing it (D21)', () => {
+    const artifact = sharing({
+      ownerIdentity: null,
+      generalAccess: 'conversation',
+      externalProvider: 'slack',
+      externalScopeId: S1
+    })
+    expect(allowed(artifact, 'olga')).toEqual(['delete', 'transfer', 'moderate-link'])
   })
 
   it('lets an organization owner transfer an unlinked owner’s artifact without viewing it (D39)', () => {

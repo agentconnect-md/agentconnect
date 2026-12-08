@@ -102,11 +102,13 @@ function generalAccessRoleFor(sharing: ArtifactSharing, viewer: ArtifactViewer):
 export function artifactRoleOf(sharing: ArtifactSharing, viewer: ArtifactViewer): ArtifactRole | null {
   if (sharing.orgId !== viewer.orgId) return null
   if (sharing.ownerIdentity !== null && viewer.identitySet.has(sharing.ownerIdentity)) return 'owner'
-  // D21: organization owners act as the owner of an artifact with no owner.
-  if (sharing.ownerIdentity === null && viewer.principal.role === 'owner') return 'owner'
   let role: ArtifactRole | null = generalAccessRoleFor(sharing, viewer)
   for (const entry of sharing.entries) {
     if (principalIncludes(entry.principal, viewer)) role = higherRole(role, entry.role)
+  }
+  // D21, as today: organization owners act as a missing owner where they can view it, and are its only viewers when Restricted.
+  if (sharing.ownerIdentity === null && viewer.principal.role === 'owner') {
+    return role !== null || sharing.generalAccess === 'restricted' ? 'owner' : null
   }
   return role
 }
@@ -151,7 +153,7 @@ export function artifactCan(permission: ArtifactPermission, sharing: ArtifactSha
     case ArtifactPermission.SetEditorsCanShare:
       return role === 'owner'
     case ArtifactPermission.TransferOwnership:
-      return role === 'owner' || (orgOwner && sharing.ownerIdentity !== null && !sharing.ownerIsMember)
+      return role === 'owner' || (orgOwner && (sharing.ownerIdentity === null || !sharing.ownerIsMember))
     case ArtifactPermission.Delete:
       return role === 'owner' || orgOwner
     case ArtifactPermission.ModerateLink:
