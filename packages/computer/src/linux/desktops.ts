@@ -8,6 +8,7 @@ import {
   openSync,
   readFileSync,
   realpathSync,
+  renameSync,
   writeFileSync
 } from 'node:fs'
 import { join } from 'node:path'
@@ -85,7 +86,10 @@ export function loadDesktopState(dataDir: string, env: NodeJS.ProcessEnv = proce
 
 function saveDesktopState(dataDir: string, state: DesktopState): void {
   mkdirSync(desktopsDir(dataDir), { recursive: true, mode: 0o700 })
-  writeFileSync(join(desktopsDir(dataDir), STATE_FILE), JSON.stringify(state, null, 2), { mode: 0o600 })
+  // A browser wrapper reads it from another process while every desktop use rewrites it: replace it whole.
+  const path = join(desktopsDir(dataDir), STATE_FILE)
+  writeFileSync(`${path}.tmp`, JSON.stringify(state, null, 2), { mode: 0o600 })
+  renameSync(`${path}.tmp`, path)
 }
 
 /** What `browser --desktop <id>` launches with: that desktop's profile, and unless logins are not shared, the master and every other profile as a source. */
