@@ -4,37 +4,128 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { SWRConfig } from 'swr'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { ArtifactShareDto, CreatedArtifactShareDto } from '@/lib/artifact'
+import type { MemberDto } from '@/lib/api'
+import type { ArtifactDto, ArtifactPermissions, ArtifactShareDto, ArtifactSharing } from '@/lib/artifact'
 
-const api = vi.hoisted(() => ({ list: vi.fn(), create: vi.fn(), update: vi.fn(), revoke: vi.fn(), reset: vi.fn() }))
-const who = vi.hoisted(() => ({ userId: 'user-2' }))
+const api = vi.hoisted(() => ({
+  list: vi.fn(),
+  create: vi.fn(),
+  revoke: vi.fn(),
+  reset: vi.fn(),
+  update: vi.fn(),
+  setAccess: vi.fn(),
+  removeAccess: vi.fn(),
+  setGeneral: vi.fn(),
+  setEditors: vi.fn(),
+  transfer: vi.fn()
+}))
+const who = vi.hoisted(() => ({ userId: 'u-ana' }))
 
 vi.mock(import('@/lib/api'), async (importOriginal) => ({
   ...(await importOriginal()),
   listArtifactShares: api.list,
   createArtifactShare: api.create,
-  updateArtifactShare: api.update,
   revokeArtifactShare: api.revoke,
-  resetArtifactShare: api.reset
+  resetArtifactShare: api.reset,
+  updateArtifactShare: api.update,
+  setArtifactAccess: api.setAccess,
+  removeArtifactAccess: api.removeAccess,
+  setArtifactGeneralAccess: api.setGeneral,
+  setArtifactEditorsCanShare: api.setEditors,
+  transferArtifactOwnership: api.transfer
 }))
 vi.mock('@/lib/org-context', () => ({
-  useOrgs: () => ({ activeOrg: { id: 'org-1', name: 'Example Org', slug: 'example' } })
+  useOrgs: () => ({
+    activeOrg: { id: 'org-1', name: 'Example Org', slug: 'example' },
+    orgPath: (path: string) => `/example${path}`
+  })
 }))
 vi.mock('@/lib/profile', () => ({ useProfile: () => ({ me: { userId: who.userId } }) }))
+const member = (userId: string, name: string): MemberDto => ({
+  userId,
+  email: `${name.toLowerCase()}@example.test`,
+  name,
+  picture: null,
+  role: 'collaborator',
+  isCurrentUser: false,
+  joinedAt: '2026-01-01T00:00:00Z'
+})
+vi.mock('@/lib/data-context', () => ({
+  useConsoleData: () => ({
+    members: [member('u-ana', 'Ana'), member('u-ben', 'Ben'), member('u-cleo', 'Cleo')],
+    serviceAccounts: []
+  })
+}))
 
 import { ApiError } from '@/lib/api'
-import { ArtifactShareDialog } from './ArtifactShareDialog'
+import { ArtifactShareDialog, type SharedArtifact } from './ArtifactShareDialog'
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
 
 const ID = '0b6d1d55-5f43-4c8e-9a51-2f0a8f5b1c3d'
+const SCOPE = '7f0c1e2a-3b4d-4e5f-8a9b-0c1d2e3f4a5b'
 const person = (userId: string | null, displayName: string | null = null) => ({
   userId,
   displayName,
-  email: null,
+  email: userId ? `${(displayName ?? userId).toLowerCase()}@example.test` : null,
   platform: null
 })
-const share = (id: string, over: Partial<ArtifactShareDto> = {}): ArtifactShareDto => ({
+const benEntry = {
+  key: 'identity:user:u-ben',
+  role: 'editor' as const,
+  principal: { kind: 'identity' as const, identity: 'user:u-ben', person: person('u-ben', 'Ben') }
+}
+const chatEntry = {
+  key: 'identity:slack:T01:U04ABCD',
+  role: 'viewer' as const,
+  principal: {
+    kind: 'identity' as const,
+    identity: 'slack:T01:U04ABCD',
+    person: { userId: null, displayName: null, email: null, platform: 'slack' }
+  }
+}
+const agentEntry = {
+  key: 'agent-editors:agent-1',
+  role: 'editor' as const,
+  principal: { kind: 'agentEditors' as const, agentId: 'agent-1', agentName: 'Ops bot' }
+}
+
+type As = 'owner' | 'sharingEditor' | 'editor' | 'viewer'
+const permissionsAs = (as: As): ArtifactPermissions => {
+  const owner = as === 'owner'
+  const shares = owner || as === 'sharingEditor'
+  return {
+    rename: as !== 'viewer',
+    changeAudience: shares,
+    sharePublic: shares,
+    revokeShares: shares,
+    share: shares,
+    transferOwnership: owner,
+    setEditorsCanShare: owner,
+    delete: owner,
+    moderateLinks: shares
+  }
+}
+const sharingOf = (over: Partial<ArtifactSharing> = {}): ArtifactSharing => ({
+  owner: person('u-ana', 'Ana'),
+  generalAccess: { tier: 'restricted', role: 'viewer', listed: false },
+  editorsCanShare: true,
+  conversation: null,
+  entries: [benEntry, chatEntry],
+  ...over
+})
+const artifactAs = (as: As, sharing: Partial<ArtifactSharing> = {}): SharedArtifact => ({
+  id: ID,
+  title: 'Release notes',
+  role: as === 'owner' ? 'owner' : as === 'viewer' ? 'viewer' : 'editor',
+  viewerIsOwner: as === 'owner',
+  permissions: permissionsAs(as),
+  sharing: sharingOf(sharing)
+})
+/** A route's answer: `getArtifact`'s body with the changed sharing. */
+const answer = (base: SharedArtifact, sharing: Partial<ArtifactSharing>) =>
+  ({ ...base, sharing: { ...base.sharing, ...sharing } }) as unknown as ArtifactDto
+const link = (id: string, over: Partial<ArtifactShareDto> = {}): ArtifactShareDto => ({
   id,
   artifactId: ID,
   kind: 'revision',
@@ -43,8 +134,8 @@ const share = (id: string, over: Partial<ArtifactShareDto> = {}): ArtifactShareD
   live: true,
   legacy: false,
   displayTail: `…${id.slice(-6)}`,
-  enabledBy: person('user-9', 'Robin'),
-  createdBy: person('user-9', 'Robin'),
+  enabledBy: person('u-cleo', 'Cleo'),
+  createdBy: person('u-cleo', 'Cleo'),
   createdAt: '2026-11-20T10:00:00.000Z',
   updatedAt: '2026-11-20T10:00:00.000Z',
   revokedAt: null,
@@ -53,9 +144,6 @@ const share = (id: string, over: Partial<ArtifactShareDto> = {}): ArtifactShareD
   link: `https://console.example.test/share/tok-${id}`,
   ...over
 })
-const latest = (over: Partial<ArtifactShareDto> = {}) =>
-  share('share-latest', { kind: 'latest', revision: null, ...over })
-const created = (link: ArtifactShareDto, turnedOn = true): CreatedArtifactShareDto => ({ ...link, turnedOn })
 
 let container: HTMLDivElement
 let root: Root
@@ -68,18 +156,11 @@ async function settle() {
     })
 }
 
-/** `owner` stands for the CP granting the owner's rights, as it does an organization owner who can view. */
-async function open({ owner = false, revision = 3, newest = true } = {}) {
-  const permissions = { rename: owner, changeAudience: owner, sharePublic: owner, revokeShares: owner }
+async function open(artifact: SharedArtifact, { revision = 3, newest = true } = {}) {
   await act(async () => {
     root.render(
       <SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}>
-        <ArtifactShareDialog
-          artifact={{ id: ID, title: 'Release notes', permissions }}
-          revision={revision}
-          newest={newest}
-          onClose={onClose}
-        />
+        <ArtifactShareDialog artifact={artifact} revision={revision} newest={newest} onClose={onClose} />
       </SWRConfig>
     )
   })
@@ -89,29 +170,40 @@ async function open({ owner = false, revision = 3, newest = true } = {}) {
 const dialog = () => document.querySelector<HTMLElement>('[data-artifact-share-dialog]')!
 const button = (text: string, scope: ParentNode = dialog()) =>
   [...scope.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent?.trim() === text)
-const choice = (audience: string) => dialog().querySelector<HTMLButtonElement>(`[data-share-audience="${audience}"]`)!
-const segment = (audience: string) =>
-  dialog().querySelector<HTMLButtonElement>(`[data-share-link-audience="${audience}"]`)!
-const live = () => dialog().querySelector<HTMLElement>('[data-artifact-share-live]')
-const address = () => dialog().querySelector<HTMLInputElement>('[data-artifact-share-link] input')?.value
-const row = (id: string) => dialog().querySelector<HTMLElement>(`[data-artifact-share="${id}"]`)!
-const confirmBox = (scope: ParentNode = dialog()) => scope.querySelector<HTMLElement>('[data-artifact-share-confirm]')!
-async function click(target: HTMLElement | undefined) {
-  expect(target).toBeDefined()
+const entry = (key: string) => dialog().querySelector<HTMLElement>(`[data-share-entry="${key}"]`)!
+const menu = (name: string, scope: ParentNode = dialog()) =>
+  scope.querySelector<HTMLButtonElement>(`[data-share-menu="${name}"]`)
+const field = () => dialog().querySelector<HTMLInputElement>('input[role="combobox"]')
+const options = () => [...dialog().querySelectorAll<HTMLElement>('[role="listbox"]:not([hidden]) [role="option"]')]
+const copyLink = () => dialog().querySelector<HTMLButtonElement>('.modalfoot button')
+const confirmBox = () => dialog().querySelector<HTMLElement>('[data-artifact-share-confirm]')
+async function click(target: HTMLElement | null | undefined) {
+  expect(target).toBeTruthy()
   await act(async () => target!.click())
   await settle()
+}
+/** Opens a dropdown and picks a choice or an action in it. */
+async function pick(trigger: HTMLButtonElement | null, item: string) {
+  await click(trigger)
+  await act(async () => new Promise((resolve) => requestAnimationFrame(() => resolve(undefined))))
+  await click(document.querySelector<HTMLElement>(`[data-share-choice="${item}"], [data-share-action="${item}"]`))
+}
+async function type(text: string) {
+  const input = field()!
+  await act(async () => {
+    input.focus()
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, text)
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+  })
 }
 
 beforeEach(() => {
   container = document.createElement('div')
   document.body.appendChild(container)
   root = createRoot(container)
-  who.userId = 'user-2'
-  api.list.mockReset().mockResolvedValue([])
-  api.create.mockReset()
-  api.update.mockReset()
-  api.revoke.mockReset()
-  api.reset.mockReset()
+  who.userId = 'u-ana'
+  for (const fn of Object.values(api)) fn.mockReset()
+  api.list.mockResolvedValue([])
   onClose.mockReset()
   Object.defineProperty(navigator, 'clipboard', {
     configurable: true,
@@ -124,236 +216,331 @@ afterEach(() => {
   container.remove()
 })
 
-describe('which link the dialog gives', () => {
-  it('gives the artifact’s latest link on the newest revision, asking for no revision', async () => {
-    api.create.mockResolvedValue(created(latest({ enabledBy: person('user-2') })))
-    await open()
-    expect(dialog().dataset.shareTarget).toBe('latest')
-    expect(dialog().textContent).toContain('Latest revision link')
-    expect(dialog().textContent).toContain('Always opens the newest revision (currently r3).')
-    await click(button('Share'))
-    expect(api.create).toHaveBeenCalledWith(ID, { audience: 'org' })
-    expect(address()).toBe('https://console.example.test/share/tok-share-latest')
+describe('who sees which controls (artifacts.md §6.1)', () => {
+  it('gives the owner every control', async () => {
+    await open(artifactAs('owner', { generalAccess: { tier: 'organization', role: 'viewer', listed: true } }))
+    expect(dialog().textContent).toContain('Share “Release notes”')
+    expect(field()).not.toBeNull()
+    expect(entry('owner').textContent).toContain('Ana (you)')
+    expect(entry('owner').textContent).toContain('Owner')
+    expect(menu('role', entry(benEntry.key))).not.toBeNull()
+    expect(menu('tier')?.dataset.shareValue).toBe('organization')
+    expect(menu('tier-role')).not.toBeNull()
+    expect(dialog().querySelector('[data-artifact-share-listed] [role="switch"]')).not.toBeNull()
+    const editors = dialog().querySelector<HTMLButtonElement>('[data-artifact-share-editors] [role="switch"]')!
+    expect(editors.disabled).toBe(false)
+    expect(editors.getAttribute('aria-checked')).toBe('true')
+    expect(button('Copy link')).toBeDefined()
   })
 
-  it('gives the shown revision’s link when an older revision is shown, with no latest option', async () => {
-    api.create.mockResolvedValue(created(share('share-r2', { enabledBy: person('user-2') })))
-    await open({ revision: 2, newest: false })
-    expect(dialog().dataset.shareTarget).toBe('revision')
-    expect(dialog().textContent).toContain('Link to revision 2')
-    expect(dialog().querySelector('[data-artifact-share-switch]')).toBeNull()
-    await click(button('Share'))
-    expect(api.create).toHaveBeenCalledWith(ID, { revision: 2, audience: 'org' })
+  it('lets an editor share while editors can, but not switch that or transfer', async () => {
+    who.userId = 'u-ben'
+    await open(artifactAs('sharingEditor'))
+    expect(field()).not.toBeNull()
+    expect(menu('tier')).not.toBeNull()
+    expect(entry(benEntry.key).textContent).toContain('Ben (you)')
+    const editors = dialog().querySelector<HTMLButtonElement>('[data-artifact-share-editors] [role="switch"]')!
+    expect(editors.disabled).toBe(true)
+    expect(dialog().querySelector('[data-artifact-share-editors]')!.textContent).toContain(
+      'Only the owner can change this.'
+    )
+    await click(menu('role', entry(benEntry.key)))
+    expect(document.querySelector('[data-share-action="transfer"]')).toBeNull()
+    expect(document.querySelector('[data-share-action="remove"]')).not.toBeNull()
   })
 
-  it('offers the newest revision’s own link instead, for a fixed version, and back', async () => {
-    api.list.mockResolvedValue([latest()])
-    api.create.mockResolvedValue(created(share('share-r3', { revision: 3 })))
-    await open()
-    expect(address()).toBe('https://console.example.test/share/tok-share-latest')
-    await click(button('Link to revision 3 instead'))
-    expect(dialog().dataset.shareTarget).toBe('revision')
-    // The latest link now sits among the other links.
-    expect(row('share-latest').textContent).toContain('Latest revision · Everyone in Example Org')
-    await click(button('Share'))
-    expect(api.create).toHaveBeenCalledWith(ID, { revision: 3, audience: 'org' })
-    await click(button('Use the latest revision link instead'))
-    expect(dialog().dataset.shareTarget).toBe('latest')
+  it.each([
+    ['an editor while editors cannot share', 'editor' as const],
+    ['a viewer', 'viewer' as const]
+  ])('shows %s who has access, read-only, with Copy link', async (_, as) => {
+    who.userId = 'u-cleo'
+    await open(artifactAs(as, { editorsCanShare: false }))
+    expect(dialog().dataset.shareEditable).toBe('false')
+    expect(dialog().querySelector('[data-artifact-share-readonly]')).not.toBeNull()
+    expect(field()).toBeNull()
+    expect(dialog().querySelector('[data-share-menu]')).toBeNull()
+    expect(dialog().querySelector('[data-artifact-share-editors]')).toBeNull()
+    expect(entry(benEntry.key).textContent).toContain('Editor')
+    expect(entry(chatEntry.key).textContent).toContain('Takes effect once linked')
+    expect(dialog().textContent).toContain('Restricted')
+    expect(button('Copy link')?.disabled).toBe(false)
   })
 })
 
-describe('a live link', () => {
-  it('can be copied at any time, by a member who cannot switch its audience', async () => {
-    api.list.mockResolvedValue([latest()])
-    await open()
-    expect(live()).not.toBeNull()
-    await click(button('Copy', live()!))
-    expect(navigator.clipboard.writeText).toHaveBeenCalledWith('https://console.example.test/share/tok-share-latest')
-    expect(button('Copied', live()!)).toBeDefined()
-    expect(segment('org').getAttribute('aria-checked')).toBe('true')
-    expect(segment('public').disabled).toBe(true)
-    expect(dialog().querySelector('[data-artifact-share-locked]')!.textContent).toBe(
-      'Only the artifact’s owner or an organization owner can change who can open it.'
-    )
-    // Someone else turned it on: no reset, no turning it off.
-    expect(button('Reset link', live()!)).toBeUndefined()
-    expect(button('Turn off', live()!)).toBeUndefined()
-    expect(live()!.textContent).toContain('Turned on by Robin')
-  })
-
-  it('lets the member who turned it on turn it off', async () => {
-    api.list.mockResolvedValue([latest({ enabledBy: person('user-2') })])
-    await open()
-    expect(button('Turn off', live()!)).toBeDefined()
-    expect(button('Reset link', live()!)).toBeUndefined()
-  })
-
-  it('warns before a latest link goes public that every later revision shows on it', async () => {
-    api.list.mockResolvedValue([latest()])
-    api.update.mockImplementation(async (_id: string, shareId: string, audience: 'public' | 'org') =>
-      latest({ id: shareId, audience })
-    )
-    await open({ owner: true })
-    await click(segment('public'))
-    expect(api.update).not.toHaveBeenCalled()
-    const confirm = confirmBox(live()!)
-    expect(confirm.dataset.artifactShareConfirm).toBe('public')
-    expect(confirm.textContent).toContain('Copies already downloaded can’t be recalled')
-    expect(confirm.querySelector('[data-artifact-share-latest-notice]')!.textContent).toContain(
-      'future revisions as soon as they’re published'
-    )
-    await click(button('Make public', confirm))
-    expect(api.update).toHaveBeenCalledWith(ID, 'share-latest', 'public')
-    expect(segment('public').getAttribute('aria-checked')).toBe('true')
-    // Narrowing needs no confirmation.
-    await click(segment('org'))
-    expect(api.update).toHaveBeenLastCalledWith(ID, 'share-latest', 'org')
-  })
-
-  it('warns before a revision link goes public without the latest-link notice', async () => {
-    api.list.mockResolvedValue([share('share-r2')])
-    await open({ owner: true, revision: 2, newest: false })
-    await click(segment('public'))
-    expect(confirmBox(live()!).textContent).toContain('open and download this revision')
-    expect(confirmBox(live()!).querySelector('[data-artifact-share-latest-notice]')).toBeNull()
-  })
-
-  it('resets after a confirmation that the old address stops working, and shows the new one', async () => {
-    api.list.mockResolvedValue([latest()])
-    api.reset.mockResolvedValue(latest({ token: 'fresh', linkPath: '/share/fresh', link: null }))
-    await open({ owner: true })
-    await click(button('Reset link', live()!))
-    expect(api.reset).not.toHaveBeenCalled()
-    expect(confirmBox(live()!).textContent).toContain('The old address will stop working immediately')
-    await click(button('Reset link', confirmBox(live()!)))
-    expect(api.reset).toHaveBeenCalledWith(ID, 'share-latest')
-    expect(address()).toBe(`${window.location.origin}/share/fresh`)
-  })
-
-  it('turns off, then offers sharing again at the same address', async () => {
-    api.list.mockResolvedValue([latest()])
-    api.revoke.mockResolvedValue(undefined)
-    api.create.mockResolvedValue(created(latest()))
-    await open({ owner: true })
-    await click(button('Turn off', live()!))
-    expect(confirmBox(live()!).textContent).toContain('Sharing it again brings back the same address')
-    await click(button('Turn off', confirmBox(live()!)))
-    expect(api.revoke).toHaveBeenCalledWith(ID, 'share-latest')
-    expect(live()).toBeNull()
-    expect(dialog().querySelector('[data-artifact-share-same-address]')).not.toBeNull()
-    await click(button('Share'))
-    expect(address()).toBe('https://console.example.test/share/tok-share-latest')
-  })
-
-  it('says so when sharing found the link already on, with the audience it kept', async () => {
-    api.create.mockResolvedValue(created(latest({ audience: 'public' }), false))
-    await open({ owner: true })
-    await click(button('Share'))
-    expect(live()!.textContent).toContain('This link was already on for Anyone with the link.')
-    expect(segment('public').getAttribute('aria-checked')).toBe('true')
-  })
-})
-
-describe('an off or new link', () => {
-  it('shows a member why only the owner can share it with anyone', async () => {
-    await open()
-    expect(choice('org').getAttribute('aria-checked')).toBe('true')
-    expect(choice('public').disabled).toBe(true)
-    expect(choice('public').textContent).toContain(
-      'Only the artifact’s owner or an organization owner can share it with anyone.'
-    )
-    expect(dialog().querySelector('[data-artifact-share-same-address]')).toBeNull()
-  })
-
-  it('shows the notices before turning a latest link on as public', async () => {
-    api.create.mockResolvedValue(created(latest({ audience: 'public' })))
-    await open({ owner: true })
-    expect(dialog().querySelector('[data-artifact-share-recall]')).toBeNull()
-    await click(choice('public'))
-    const notice = dialog().querySelector('[data-artifact-share-recall]')!
-    expect(notice.textContent).toContain('Copies already downloaded can’t be recalled')
-    expect(notice.querySelector('[data-artifact-share-latest-notice]')).not.toBeNull()
-    await click(button('Share publicly'))
-    expect(api.create).toHaveBeenCalledWith(ID, { audience: 'public' })
-  })
-
-  it('stops offering public once the server refuses it', async () => {
-    api.create.mockRejectedValue(new ApiError('nope', 403, 'ARTIFACT_SHARE_FORBIDDEN'))
-    await open({ owner: true })
-    await click(choice('public'))
-    await click(button('Share publicly'))
-    expect(choice('public').disabled).toBe(true)
-    expect(choice('org').getAttribute('aria-checked')).toBe('true')
-    expect(dialog().querySelector('[role="alert"]')!.textContent).toBe(
-      'Only the artifact’s owner or an organization owner can do this.'
-    )
-  })
-
-  it('says a revision that is no longer kept cannot be shared', async () => {
-    api.create.mockRejectedValue(new ApiError('gone', 404, 'ARTIFACT_REVISION_NOT_FOUND'))
-    await open({ revision: 1, newest: false })
-    await click(button('Share'))
-    expect(dialog().querySelector('[role="alert"]')!.textContent).toBe('This link or revision is no longer available.')
-  })
-})
-
-describe('the other links', () => {
-  it('lists other live links with kind, audience and Copy, and hides off ones', async () => {
-    api.list.mockResolvedValue([
-      latest(),
-      share('share-r2', { audience: 'public' }),
-      share('share-r1', { revision: 1, live: false })
-    ])
-    await open()
-    const other = row('share-r2')
-    expect(other.textContent).toContain('Revision 2 · Anyone with the link')
-    expect(other.textContent).toContain('…are-r2')
-    expect(other.textContent).toContain('Turned on by Robin · Nov 20, 2026')
-    await click(button('Copy', other))
-    expect(navigator.clipboard.writeText).toHaveBeenCalledWith('https://console.example.test/share/tok-share-r2')
-    expect(button('Turn off', other)).toBeUndefined()
-    expect(button('Reset link', other)).toBeUndefined()
-    expect(dialog().querySelector('[data-artifact-share="share-r1"]')).toBeNull()
-  })
-
-  it('gives the owner reset and turn off on other links', async () => {
-    api.list.mockResolvedValue([latest(), share('share-r2')])
-    api.revoke.mockResolvedValue(undefined)
-    await open({ owner: true })
-    const other = row('share-r2')
-    expect(button('Reset link', other)).toBeDefined()
-    await click(button('Turn off', other))
-    await click(button('Turn off', confirmBox(other)))
-    expect(api.revoke).toHaveBeenCalledWith(ID, 'share-r2')
-    expect(dialog().querySelector('[data-artifact-share="share-r2"]')).toBeNull()
-  })
-
-  it('lists older links apart, with no address to copy and turning off as the only action', async () => {
-    const old = share('share-old', {
-      legacy: true,
-      audience: 'public',
-      token: null,
-      linkPath: null,
-      link: null,
-      createdBy: person('user-9', 'Robin')
+describe('People with access (artifacts.md §6.4)', () => {
+  it('adds a member with the role picked beside the field', async () => {
+    const artifact = artifactAs('owner')
+    api.setAccess.mockResolvedValue(answer(artifact, {}))
+    await open(artifact)
+    await pick(menu('add-role'), 'editor')
+    await type('cle')
+    expect(options().map((o) => o.dataset.shareOption)).toEqual(['identity:user:u-cleo'])
+    await click(options()[0])
+    expect(api.setAccess).toHaveBeenCalledWith(ID, {
+      principal: { kind: 'identity', identity: 'user:u-cleo' },
+      role: 'editor'
     })
-    api.list.mockResolvedValue([old])
+  })
+
+  it('offers the organization and the recorded conversation as groups, but not the owner or who is listed', async () => {
+    const artifact = artifactAs('owner', { conversation: { provider: 'slack', scopeId: SCOPE } })
+    api.setAccess.mockResolvedValue(answer(artifact, {}))
+    await open(artifact)
+    await type('')
+    expect(options().map((o) => o.dataset.shareOption)).toEqual([
+      'identity:user:u-cleo',
+      'organization',
+      `conversation:slack:${SCOPE}`
+    ])
+    await type('slack')
+    await click(options().find((o) => o.dataset.shareOption === `conversation:slack:${SCOPE}`))
+    expect(api.setAccess).toHaveBeenCalledWith(ID, {
+      principal: { kind: 'conversation', provider: 'slack', scopeId: SCOPE },
+      role: 'viewer'
+    })
+  })
+
+  it('adds a chat user who has not linked yet, typed as platform:workspace:user', async () => {
+    const artifact = artifactAs('owner', { entries: [] })
+    api.setAccess.mockResolvedValue(answer(artifact, { entries: [chatEntry] }))
+    await open(artifact)
+    await type('slack:T01:U04ABCD')
+    expect(options()[0]!.textContent).toContain('Add slack:T01:U04ABCD')
+    expect(options()[0]!.textContent).toContain('Takes effect once linked')
+    await click(options()[0])
+    expect(api.setAccess).toHaveBeenCalledWith(ID, {
+      principal: { kind: 'identity', identity: 'slack:T01:U04ABCD' },
+      role: 'viewer'
+    })
+    expect(entry(chatEntry.key).textContent).toContain('Takes effect once linked')
+  })
+
+  it('changes an entry’s role and removes one only after saying who loses access', async () => {
+    const artifact = artifactAs('owner')
+    api.setAccess.mockResolvedValue(answer(artifact, { entries: [{ ...benEntry, role: 'viewer' }, chatEntry] }))
+    api.removeAccess.mockResolvedValue(answer(artifact, { entries: [chatEntry] }))
+    await open(artifact)
+    await pick(menu('role', entry(benEntry.key)), 'viewer')
+    expect(api.setAccess).toHaveBeenCalledWith(ID, {
+      principal: { kind: 'identity', identity: 'user:u-ben' },
+      role: 'viewer'
+    })
+    expect(menu('role', entry(benEntry.key))?.dataset.shareValue).toBe('viewer')
+    await pick(menu('role', entry(benEntry.key)), 'remove')
+    expect(api.removeAccess).not.toHaveBeenCalled()
+    expect(confirmBox()?.textContent).toContain('Ben will lose the access this entry gives')
+    await click(button('Remove', confirmBox()!))
+    expect(api.removeAccess).toHaveBeenCalledWith(ID, benEntry.key)
+    expect(dialog().querySelector(`[data-share-entry="${benEntry.key}"]`)).toBeNull()
+  })
+
+  it('names an agent’s editors and lets them be re-roled or removed, never made owner', async () => {
+    await open(artifactAs('owner', { entries: [agentEntry] }))
+    expect(entry(agentEntry.key).textContent).toContain('Editors of Ops bot')
+    await click(menu('role', entry(agentEntry.key)))
+    expect(document.querySelector('[data-share-action="transfer"]')).toBeNull()
+    expect(document.querySelector('[data-share-action="remove"]')).not.toBeNull()
+  })
+
+  it('offers Transfer ownership only on a member’s own entry, and only to the owner', async () => {
+    const artifact = artifactAs('owner')
+    api.transfer.mockResolvedValue({
+      ...answer(artifact, { owner: person('u-ben', 'Ben') }),
+      viewerIsOwner: false,
+      role: 'editor',
+      permissions: permissionsAs('sharingEditor')
+    })
+    await open(artifact)
+    await click(menu('role', entry(chatEntry.key)))
+    expect(document.querySelector('[data-share-action="transfer"]')).toBeNull()
+    await pick(menu('role', entry(benEntry.key)), 'transfer')
+    expect(confirmBox()?.textContent).toContain('Make Ben the owner?')
+    await click(button('Transfer', confirmBox()!))
+    expect(api.transfer).toHaveBeenCalledWith(ID, 'u-ben')
+    expect(entry('owner').textContent).toContain('Ben')
+    expect(entry('owner').textContent).not.toContain('(you)')
+  })
+
+  it('closes when the caller can no longer view the artifact after a change', async () => {
+    who.userId = 'u-ben'
+    const artifact = artifactAs('sharingEditor')
+    api.removeAccess.mockResolvedValue(undefined)
+    await open(artifact)
+    await pick(menu('role', entry(benEntry.key)), 'remove')
+    expect(confirmBox()?.textContent).toContain('You will lose the access this entry gives you')
+    await click(button('Remove', confirmBox()!))
+    expect(onClose).toHaveBeenCalled()
+  })
+
+  it('shows why a principal was refused', async () => {
+    api.setAccess.mockRejectedValue(
+      new ApiError('refused', 400, 'ARTIFACT_ACCESS_PRINCIPAL_INVALID', { details: { reason: 'not-a-member' } })
+    )
+    await open(artifactAs('owner'))
+    await type('cleo')
+    await click(options()[0])
+    expect(dialog().querySelector('[role="alert"]')?.textContent).toBe('Only members of Example Org can be added.')
+  })
+})
+
+describe('general access (artifacts.md §6.2)', () => {
+  it('offers Anyone in the conversation only on an artifact created in one', async () => {
+    await open(artifactAs('owner'))
+    await click(menu('tier'))
+    expect(
+      [...document.querySelectorAll('[data-share-choice]')].map((b) => b.getAttribute('data-share-choice'))
+    ).toEqual(['restricted', 'organization', 'link'])
+  })
+
+  it('widens at once with the role and the listed switch in the body', async () => {
+    const artifact = artifactAs('owner', { conversation: { provider: 'slack', scopeId: SCOPE } })
+    const organization = { tier: 'organization' as const, role: 'viewer' as const, listed: true }
+    api.setGeneral.mockResolvedValueOnce(answer(artifact, { generalAccess: organization }))
+    await open(artifact)
+    await pick(menu('tier'), 'organization')
+    expect(api.setGeneral).toHaveBeenLastCalledWith(ID, organization)
+    expect(dialog().textContent).toContain('Any member of Example Org can open it.')
+    api.setGeneral.mockResolvedValueOnce(answer(artifact, { generalAccess: { ...organization, role: 'editor' } }))
+    await pick(menu('tier-role'), 'editor')
+    expect(api.setGeneral).toHaveBeenLastCalledWith(ID, { ...organization, role: 'editor' })
+    api.setGeneral.mockResolvedValueOnce(answer(artifact, { generalAccess: { ...organization, listed: false } }))
+    await click(dialog().querySelector<HTMLElement>('[data-artifact-share-listed] [role="switch"]'))
+    expect(api.setGeneral).toHaveBeenLastCalledWith(ID, { tier: 'organization', role: 'editor', listed: false })
+  })
+
+  it('says who loses access before narrowing', async () => {
+    const artifact = artifactAs('owner', {
+      conversation: { provider: 'slack', scopeId: SCOPE },
+      generalAccess: { tier: 'organization', role: 'editor', listed: true }
+    })
+    api.setGeneral.mockResolvedValue(
+      answer(artifact, { generalAccess: { tier: 'conversation', role: 'editor', listed: false } })
+    )
+    await open(artifact)
+    await pick(menu('tier'), 'conversation')
+    expect(api.setGeneral).not.toHaveBeenCalled()
+    expect(confirmBox()?.dataset.artifactShareConfirm).toBe('narrow')
+    expect(confirmBox()?.textContent).toContain(
+      'Members of Example Org who aren’t in the Slack conversation or on the list will lose access.'
+    )
+    await click(button('Change access', confirmBox()!))
+    expect(api.setGeneral).toHaveBeenCalledWith(ID, { tier: 'conversation', role: 'editor', listed: false })
+    expect(menu('tier')?.dataset.shareValue).toBe('conversation')
+  })
+
+  it('warns before Anyone with the link, then copies the public share page', async () => {
+    const artifact = artifactAs('owner')
+    const publicLatest = link('latest', { kind: 'latest', revision: null, audience: 'public' })
+    api.setGeneral.mockResolvedValue(
+      answer(artifact, { generalAccess: { tier: 'link', role: 'viewer', listed: false } })
+    )
+    await open(artifact)
+    await click(copyLink())
+    expect(navigator.clipboard.writeText).toHaveBeenLastCalledWith(`${window.location.origin}/example/artifacts/${ID}`)
+    expect(copyLink()?.textContent).toBe('Copied')
+    await pick(menu('tier'), 'link')
+    expect(api.setGeneral).not.toHaveBeenCalled()
+    expect(confirmBox()?.dataset.artifactShareConfirm).toBe('public')
+    expect(confirmBox()?.textContent).toContain('Copies already downloaded can’t be recalled')
+    expect(confirmBox()?.querySelector('[data-artifact-share-latest-notice]')).not.toBeNull()
+    api.list.mockResolvedValue([publicLatest])
+    await click(button('Share with anyone', confirmBox()!))
+    expect(api.setGeneral).toHaveBeenCalledWith(ID, { tier: 'link', role: 'viewer', listed: false })
+    await click(copyLink())
+    expect(navigator.clipboard.writeText).toHaveBeenLastCalledWith(publicLatest.link)
+    // The public latest link is general access, not one of the links listed apart.
+    expect(dialog().querySelector(`[data-artifact-share="${publicLatest.id}"]`)).toBeNull()
+  })
+
+  it('says the public link stops when leaving Anyone with the link', async () => {
+    const artifact = artifactAs('owner', { generalAccess: { tier: 'link', role: 'viewer', listed: false } })
+    api.list.mockResolvedValue([link('latest', { kind: 'latest', revision: null, audience: 'public' })])
+    await open(artifact)
+    await pick(menu('tier'), 'restricted')
+    expect(confirmBox()?.textContent).toContain('Anyone with the link who isn’t on the list will lose access.')
+    expect(confirmBox()?.textContent).toContain('The public link stops working.')
+  })
+
+  it('switches "Editors can change permissions and share" for the owner', async () => {
+    const artifact = artifactAs('owner')
+    api.setEditors.mockResolvedValue(answer(artifact, { editorsCanShare: false }))
+    await open(artifact)
+    await click(dialog().querySelector<HTMLElement>('[data-artifact-share-editors] [role="switch"]'))
+    expect(api.setEditors).toHaveBeenCalledWith(ID, false)
+    expect(dialog().querySelector('[data-artifact-share-editors] [role="switch"]')?.getAttribute('aria-checked')).toBe(
+      'false'
+    )
+  })
+})
+
+describe('fixed-revision links (artifacts.md §8.3)', () => {
+  it('lists revision links apart with Copy, and turns one off after a confirmation', async () => {
+    api.list.mockResolvedValue([
+      link('share-r2'),
+      link('old', { legacy: true, token: null, linkPath: null, link: null })
+    ])
     api.revoke.mockResolvedValue(undefined)
-    await open({ owner: true })
-    expect(dialog().textContent).toContain('Older links')
-    expect(dialog().textContent).toContain('their addresses can’t be copied')
-    const legacy = row('share-old')
-    expect(legacy.hasAttribute('data-artifact-share-legacy')).toBe(true)
-    expect(legacy.textContent).toContain('Revision 2 · Anyone with the link')
-    expect(legacy.textContent).toContain('Created by Robin · Nov 20, 2026')
-    expect(button('Copy', legacy)).toBeUndefined()
-    expect(button('Reset link', legacy)).toBeUndefined()
-    // A legacy link is never the dialog's own link, even on its revision.
-    expect(live()).toBeNull()
-    await click(button('Turn off', legacy))
-    expect(confirmBox(legacy).textContent).toContain('it can’t be turned on again')
-    await click(button('Turn off', confirmBox(legacy)))
-    expect(api.revoke).toHaveBeenCalledWith(ID, 'share-old')
-    expect(dialog().textContent).not.toContain('Older links')
+    await open(artifactAs('owner'))
+    const toggle = dialog().querySelector<HTMLElement>('[data-artifact-share-fixed-toggle]')!
+    expect(toggle.textContent).toContain('Fixed-revision links (2)')
+    await click(toggle)
+    const row = dialog().querySelector<HTMLElement>('[data-artifact-share="share-r2"]')!
+    expect(row.textContent).toContain('Revision 2 · Members of Example Org')
+    await click(button('Copy', row))
+    expect(navigator.clipboard.writeText).toHaveBeenLastCalledWith('https://console.example.test/share/tok-share-r2')
+    expect(dialog().querySelector('[data-artifact-share-legacy]')).not.toBeNull()
+    await click(button('Turn off', row))
+    await click(button('Turn off', confirmBox()!))
+    expect(api.revoke).toHaveBeenCalledWith(ID, 'share-r2')
+  })
+
+  it('switches a revision link to anyone after the public notice, and back to members at once', async () => {
+    const r2 = link('share-r2')
+    api.list.mockResolvedValue([r2, link('org-latest', { kind: 'latest', revision: null })])
+    api.update.mockResolvedValueOnce({ ...r2, audience: 'public' })
+    await open(artifactAs('sharingEditor'), { revision: 2, newest: false })
+    const row = () => dialog().querySelector<HTMLElement>('[data-artifact-share="share-r2"]')!
+    // A members latest link made before D31 is only turned off or reset here.
+    expect(
+      button('Make public', dialog().querySelector<HTMLElement>('[data-artifact-share="org-latest"]')!)
+    ).toBeUndefined()
+    await click(button('Make public', row()))
+    expect(api.update).not.toHaveBeenCalled()
+    expect(confirmBox()?.dataset.artifactShareConfirm).toBe('public')
+    expect(confirmBox()?.textContent).toContain('Copies already downloaded can’t be recalled')
+    await click(button('Make public', confirmBox()!))
+    expect(api.update).toHaveBeenLastCalledWith(ID, 'share-r2', 'public')
+    expect(row().textContent).toContain('Revision 2 · Anyone with the link')
+    api.update.mockResolvedValueOnce(r2)
+    await click(button('Members only', row()))
+    expect(api.update).toHaveBeenLastCalledWith(ID, 'share-r2', 'org')
+    expect(row().textContent).toContain('Revision 2 · Members of Example Org')
+  })
+
+  it('offers no audience switch to someone who cannot share', async () => {
+    who.userId = 'u-cleo'
+    api.list.mockResolvedValue([link('share-r2')])
+    await open(artifactAs('viewer'), { revision: 2, newest: false })
+    const row = dialog().querySelector<HTMLElement>('[data-artifact-share="share-r2"]')!
+    expect(button('Make public', row)).toBeUndefined()
+    expect(button('Copy', row)).toBeDefined()
+  })
+
+  it('makes a link to the shown revision, open from the start on an older one', async () => {
+    api.create.mockResolvedValue({ ...link('share-r2'), turnedOn: true })
+    await open(artifactAs('owner'), { revision: 2, newest: false })
+    const maker = dialog().querySelector<HTMLElement>('[data-artifact-share-new-link]')!
+    expect(maker.textContent).toContain('Link to revision 2')
+    await click(maker.querySelector<HTMLElement>('[data-share-link-audience="public"]'))
+    expect(maker.querySelector('[data-artifact-share-recall]')).not.toBeNull()
+    await click(button('Create link', maker))
+    expect(api.create).toHaveBeenCalledWith(ID, { revision: 2, audience: 'public' })
+    expect(dialog().querySelector('[data-artifact-share="share-r2"]')).not.toBeNull()
+  })
+
+  it('offers no new link to someone who cannot share', async () => {
+    who.userId = 'u-cleo'
+    await open(artifactAs('viewer'), { revision: 2, newest: false })
+    expect(dialog().querySelector('[data-artifact-share-fixed]')).toBeNull()
   })
 })

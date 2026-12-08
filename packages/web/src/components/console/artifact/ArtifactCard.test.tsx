@@ -70,7 +70,25 @@ const artifact = (latest: number, kept: number[]): ArtifactDto => ({
   audience: { visibility: 'org', externalProvider: null, editorsAgentId: null },
   owner: null,
   viewerIsOwner: true,
-  permissions: { rename: true, changeAudience: true, sharePublic: true, revokeShares: true },
+  role: 'owner',
+  sharing: {
+    owner: null,
+    generalAccess: { tier: 'organization', role: 'viewer', listed: true },
+    editorsCanShare: true,
+    conversation: null,
+    entries: []
+  },
+  permissions: {
+    rename: true,
+    changeAudience: true,
+    sharePublic: true,
+    revokeShares: true,
+    share: true,
+    transferOwnership: true,
+    setEditorsCanShare: true,
+    delete: true,
+    moderateLinks: true
+  },
   originSessionId: 'session-1',
   latestRevision: latest,
   forkedFrom: null,

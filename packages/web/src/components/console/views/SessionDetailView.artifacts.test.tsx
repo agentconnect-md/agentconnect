@@ -128,6 +128,14 @@ function artifactDto(id: string = ARTIFACT) {
     audience: { visibility: 'org', externalProvider: null, editorsAgentId: null },
     owner: null,
     viewerIsOwner: true,
+    role: 'owner',
+    sharing: {
+      owner: null,
+      generalAccess: { tier: 'organization', role: 'viewer', listed: true },
+      editorsCanShare: true,
+      conversation: null,
+      entries: []
+    },
     originSessionId: 'session-1',
     latestRevision: latest,
     createdAt: '2026-11-25T10:00:00.000Z',

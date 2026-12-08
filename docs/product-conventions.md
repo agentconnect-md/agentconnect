@@ -952,26 +952,36 @@ producing agent, owner, last update, size and whether it has a public or members
 artifact whose owner left the organization names organization owners as its owner. Filters
 for mine or the organization's, agent, type and publicly shared live in the URL. Each row
 opens the artifact, lists its revisions, opens the Share dialog, and links back to its
-session while that session exists and is visible. The owner, or an organization owner who
-can open it, can also rename it and move it between private and the whole organization; an
-audience copied from a channel or editors-only session says it cannot be changed. The owner
-and organization owners can delete it after a confirmation that says every revision and
-every share link go with it at once, for good. Organization owners also get a **Public
+session while that session exists and is visible. Its owner and editors can rename it; who
+has access changes only in the Share dialog. The owner and organization owners can delete it
+after a confirmation that says every revision and every share link go with it at once, for
+good. Organization owners also get a **Public
 links** tab listing every active public link with its artifact's title and owner, whether it
 is the latest link or a revision's, who last turned it on and when, and can revoke or reset the
 link or delete the artifact without being able to open it; the tab never shows an address. On a
 phone the rows are cards and the actions open in a bottom sheet.
 
-The **Share** dialog gives one link ([artifacts.md](designs/artifacts.md) §8.3): the artifact's
-latest link while the newest revision is shown, with the newest revision's own link offered
-instead for a fixed version, or the shown revision's link when an older one is shown. A live
-link shows its address with **Copy**, who can open it (switched only by the owner, or an
-organization owner who can open it, and otherwise read-only with the reason), **Turn off**
-and **Reset link**, whose confirmation says the old address stops working. An off link offers
-**Share** again and says the same address comes back. Before a link goes public the dialog says
-downloaded copies cannot be recalled and, for the latest link, that everyone holding it sees
-each later revision as soon as it is published. Below it are the artifact's other live links,
-and its older links made before links could be shown again, which can only be turned off.
+The **Share** dialog ([artifacts.md](designs/artifacts.md) §6.4) is the same from the viewer
+and an Artifacts page row. **Add people or groups** finds organization members and offers the
+whole organization and, when the artifact records one, the conversation it was created in; a
+typed `<platform>:<workspace>:<uid>` adds a chat user who has not linked an account, shown with
+"Takes effect once linked". A Viewer or Editor picker sits beside it. **People with access**
+lists the owner ("(you)" for the caller), then each entry with a menu of Viewer, Editor,
+**Transfer ownership** (owner only, and only on a member's own entry) and **Remove**; an agent's
+editors appear under the agent's name and can be re-roled or removed but not added. **General
+access** picks Restricted, Anyone in the conversation (only when one is recorded), the
+organization (with the "Listed on the Artifacts page" switch) or Anyone with the link, with a
+Viewer or Editor picker beside the last three. Narrowing it, or removing an entry, first says
+who loses access; going Anyone with the link first says downloaded copies cannot be recalled
+and that everyone holding the link sees each later revision as soon as it is published. The
+owner alone switches "Editors can change permissions and share". **Copy link** copies the
+console address, or the public share page under Anyone with the link. Links fixed to one
+revision, an older members link to the latest revision, and links made before links could be
+shown again are listed apart under "Fixed-revision links", where whoever may share makes a
+link to the shown revision for members or anyone, switches a revision link between members
+and anyone (with the public notice first), and links can be copied, turned off and reset
+(older ones only turned off). Someone who may not share sees who has access and Copy
+link, with no controls. On a phone the dialog is a bottom sheet.
 The viewer's info line and the conversation card name each live link's kind and audience,
 never its address. A share page names "Latest revision (rN)" or "Revision N", and reloads
 itself when a latest link moves on while it is open.

@@ -97,6 +97,9 @@ import type {
   ArtifactDto,
   ArtifactFileUrlDto,
   ArtifactForkDto,
+  ArtifactGeneralAccessTier,
+  ArtifactGrantRole,
+  ArtifactPrincipal,
   ArtifactRevisionDto,
   ArtifactShareAudience,
   ArtifactShareDto,
@@ -3729,6 +3732,39 @@ export async function signArtifactFileUrls(
       { paths }
     )
   ).files
+}
+
+const artifactBase = (artifactId: string) => `${orgBase()}/artifacts/${encodeURIComponent(artifactId)}`
+
+/** Puts a person or group on People with access with `role`, or changes their role; undefined once the caller can no longer view it. */
+export function setArtifactAccess(
+  artifactId: string,
+  input: { principal: ArtifactPrincipal; role: ArtifactGrantRole }
+): Promise<ArtifactDto | undefined> {
+  return apiPut<ArtifactDto | undefined>(`${artifactBase(artifactId)}/access`, input)
+}
+
+/** Removes the People-with-access entry `key` names; undefined once the caller can no longer view it. */
+export function removeArtifactAccess(artifactId: string, key: string): Promise<ArtifactDto | undefined> {
+  return apiDelete<ArtifactDto | undefined>(`${artifactBase(artifactId)}/access?${new URLSearchParams({ key })}`)
+}
+
+/** Sets general access; `link` turns the public `latest` link on at its old address, leaving it turns that link off. */
+export function setArtifactGeneralAccess(
+  artifactId: string,
+  input: { tier: ArtifactGeneralAccessTier; role: ArtifactGrantRole; listed: boolean }
+): Promise<ArtifactDto | undefined> {
+  return apiPut<ArtifactDto | undefined>(`${artifactBase(artifactId)}/general-access`, input)
+}
+
+/** The owner's "Editors can change permissions and share" switch. */
+export function setArtifactEditorsCanShare(artifactId: string, enabled: boolean): Promise<ArtifactDto | undefined> {
+  return apiPut<ArtifactDto | undefined>(`${artifactBase(artifactId)}/editors-can-share`, { enabled })
+}
+
+/** Makes a member already on the list the owner; the old owner stays on it as an editor. */
+export function transferArtifactOwnership(artifactId: string, userId: string): Promise<ArtifactDto | undefined> {
+  return apiPost<ArtifactDto | undefined>(`${artifactBase(artifactId)}/transfer`, { userId })
 }
 
 /** The artifact's links, live or off, then its live legacy ones (artifacts.md §8.3). */

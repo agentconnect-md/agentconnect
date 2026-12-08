@@ -1,10 +1,13 @@
-// Share links in the console (artifacts.md §6.3, §8.3): who may do what in the Share dialog, and what a share page shows.
+// Sharing in the console (artifacts.md §6, §8.3): People with access, general access and links in the Share dialog, and what a share page shows.
 import { ApiError } from '@/lib/api'
 import {
   ARTIFACTS_NOT_ENABLED,
+  type ArtifactAccessEntry,
   type ArtifactDto,
-  type ArtifactShareAudience,
-  type ArtifactShareDto
+  type ArtifactGeneralAccessTier,
+  type ArtifactPrincipal,
+  type ArtifactShareDto,
+  type ArtifactSharing
 } from '@/lib/artifact'
 
 /** The CP's refusal when §6.3 does not let the caller take a share action. */
@@ -27,11 +30,6 @@ export interface ShareViewer {
   userId: string | null
 }
 
-/** §6.3: making a link `public` and switching its audience, as the CP decided for the viewer. */
-export function canSharePublicly(viewer: ShareViewer): boolean {
-  return viewer.artifact.permissions.sharePublic
-}
-
 /** §6.3: turning off or resetting any link, as the CP decided for the viewer. */
 export function canManageLinks(viewer: ShareViewer): boolean {
   return viewer.artifact.permissions.revokeShares
@@ -48,33 +46,103 @@ export function canResetShare(viewer: ShareViewer, share: Pick<ArtifactShareDto,
   return !share.legacy && canManageLinks(viewer)
 }
 
-/** The link the dialog gives: the artifact's `latest` link, or one revision's own link (artifacts.md §8.3). */
-export type ShareTarget = { kind: 'latest' } | { kind: 'revision'; revision: number }
+/** The refusals of the sharing routes (artifacts.md §6.4). */
+export const ARTIFACT_ACCESS_PRINCIPAL_INVALID = 'ARTIFACT_ACCESS_PRINCIPAL_INVALID'
+export const ARTIFACT_TRANSFER_FORBIDDEN = 'ARTIFACT_TRANSFER_FORBIDDEN'
+export const ARTIFACT_TRANSFER_TARGET_INVALID = 'ARTIFACT_TRANSFER_TARGET_INVALID'
+export const ARTIFACT_NO_CONVERSATION = 'ARTIFACT_NO_CONVERSATION'
 
-/** The latest link while the newest revision is shown; the shown revision's link otherwise. */
-export function defaultShareTarget(shown: number, newestShown: boolean): ShareTarget {
-  return newestShown ? { kind: 'latest' } : { kind: 'revision', revision: shown }
+/** A principal's key, as the CP names its People-with-access entry. */
+export function principalKey(principal: ArtifactPrincipal): string {
+  switch (principal.kind) {
+    case 'identity':
+      return `identity:${principal.identity}`
+    case 'organization':
+      return 'organization'
+    case 'conversation':
+      return `conversation:${principal.provider}:${principal.scopeId}`
+    case 'agentEditors':
+      return `agent-editors:${principal.agentId}`
+  }
 }
 
-export function isTargetShare(share: Pick<ArtifactShareDto, 'kind' | 'revision' | 'legacy'>, target: ShareTarget) {
-  if (share.legacy || share.kind !== target.kind) return false
-  return target.kind === 'latest' || share.revision === target.revision
+/** An entry's principal as a request names it, without what the CP added to show it. */
+export function principalOf(entry: ArtifactAccessEntry): ArtifactPrincipal {
+  const { principal } = entry
+  switch (principal.kind) {
+    case 'identity':
+      return { kind: 'identity', identity: principal.identity }
+    case 'organization':
+      return { kind: 'organization' }
+    case 'conversation':
+      return { kind: 'conversation', provider: principal.provider, scopeId: principal.scopeId }
+    case 'agentEditors':
+      return { kind: 'agentEditors', agentId: principal.agentId }
+  }
 }
 
-/** The create body for a target: no revision asks for the `latest` link. */
-export function shareRequest(target: ShareTarget, audience: ArtifactShareAudience) {
-  return target.kind === 'latest' ? { audience } : { revision: target.revision, audience }
+// The CP's chat identity shape: a platform, then at least a workspace and a user id, no colon or whitespace inside.
+const CHAT_IDENTITY = /^[a-z][a-z0-9_-]*(?::[^:\s]+){2,}$/
+
+/** A typed `<platform>:<workspace>:<uid>` that can go on the list before it is linked; null for anything else. */
+export function chatIdentityOf(text: string): string | null {
+  const identity = text.trim()
+  return identity.length <= 512 && !identity.startsWith('user:') && CHAT_IDENTITY.test(identity) ? identity : null
 }
 
-/** The dialog's groups: the target link (live or off), the other live links, and the live links made before D27. */
-export function groupShares(
-  shares: readonly ArtifactShareDto[],
-  target: ShareTarget
-): { target: ArtifactShareDto | null; others: ArtifactShareDto[]; legacy: ArtifactShareDto[] } {
+/** The general access tiers offered; Anyone in the conversation only on an artifact created in one (§6.2). */
+export function generalAccessTiers(sharing: Pick<ArtifactSharing, 'conversation'>): ArtifactGeneralAccessTier[] {
+  return sharing.conversation
+    ? ['restricted', 'conversation', 'organization', 'link']
+    : ['restricted', 'organization', 'link']
+}
+
+const TIER_RANK: Record<ArtifactGeneralAccessTier, number> = {
+  restricted: 0,
+  conversation: 1,
+  organization: 2,
+  link: 3
+}
+
+/** Whether moving general access from `from` to `to` takes it away from someone, which the dialog confirms first. */
+export function narrowsAccess(from: ArtifactGeneralAccessTier, to: ArtifactGeneralAccessTier): boolean {
+  return TIER_RANK[to] < TIER_RANK[from]
+}
+
+/** The member an entry can transfer ownership to: a member's own entry, never a group or a chat identity (§6.4). */
+export function transferTargetOf(entry: ArtifactAccessEntry, memberIds: ReadonlySet<string>): string | null {
+  const { principal } = entry
+  if (principal.kind !== 'identity' || !principal.identity.startsWith('user:')) return null
+  const userId = principal.person.userId
+  return userId && memberIds.has(userId) ? userId : null
+}
+
+/** The live `latest` public link, which is Anyone with the link (§8.3). */
+export function publicLatestShare(shares: readonly ArtifactShareDto[]): ArtifactShareDto | null {
+  return shares.find((s) => s.kind === 'latest' && s.live && !s.legacy && s.audience === 'public') ?? null
+}
+
+/** What Copy link copies: the public share page under Anyone with the link, the console address otherwise; null while unknown. */
+export function copyLinkAddress(
+  tier: ArtifactGeneralAccessTier,
+  shares: readonly ArtifactShareDto[] | undefined,
+  consoleAddress: string,
+  origin: string
+): string | null {
+  if (tier !== 'link') return consoleAddress
+  const latest = shares ? publicLatestShare(shares) : null
+  return latest ? shareLink(latest, origin) : null
+}
+
+/** The links listed apart: live revision links, a members `latest` link made before D31, and live legacy links. */
+export function linksApart(shares: readonly ArtifactShareDto[]): {
+  fixed: ArtifactShareDto[]
+  legacy: ArtifactShareDto[]
+} {
+  const latest = publicLatestShare(shares)
   return {
-    target: shares.find((share) => isTargetShare(share, target)) ?? null,
-    others: shares.filter((share) => share.live && !share.legacy && !isTargetShare(share, target)),
-    legacy: shares.filter((share) => share.live && share.legacy)
+    fixed: shares.filter((s) => s.live && !s.legacy && s !== latest),
+    legacy: shares.filter((s) => s.live && s.legacy)
   }
 }
 

@@ -3,21 +3,45 @@ import { ApiError } from '@/lib/api'
 import type { ArtifactShareDto } from '@/lib/artifact'
 import {
   canResetShare,
-  canSharePublicly,
   canTurnOffShare,
-  defaultShareTarget,
-  groupShares,
+  chatIdentityOf,
+  copyLinkAddress,
+  generalAccessTiers,
+  linksApart,
   liveShares,
+  narrowsAccess,
+  principalKey,
+  principalOf,
   shareLink,
   sharePageProblem,
-  shareRequest,
   shareTokenOf,
+  transferTargetOf,
   turnedOffShare,
   upsertShare
 } from './artifact-share'
 
-const none = { rename: false, changeAudience: false, sharePublic: false, revokeShares: false }
-const all = { rename: true, changeAudience: true, sharePublic: true, revokeShares: true }
+const none = {
+  rename: false,
+  changeAudience: false,
+  sharePublic: false,
+  revokeShares: false,
+  share: false,
+  transferOwnership: false,
+  setEditorsCanShare: false,
+  delete: false,
+  moderateLinks: false
+}
+const all = {
+  rename: true,
+  changeAudience: true,
+  sharePublic: true,
+  revokeShares: true,
+  share: true,
+  transferOwnership: true,
+  setEditorsCanShare: true,
+  delete: true,
+  moderateLinks: true
+}
 const member = { artifact: { permissions: none }, userId: 'user-2' }
 const manager = { ...member, artifact: { permissions: all } }
 const person = (userId: string | null) => ({ userId, displayName: null, email: null, platform: null })
@@ -42,13 +66,6 @@ const link = (id: string, over: Partial<ArtifactShareDto> = {}): ArtifactShareDt
 })
 
 describe('who may act in the Share dialog (artifacts.md §6.3)', () => {
-  it('leaves public links and audience switches to the CP’s `sharePublic`', () => {
-    expect(canSharePublicly(manager)).toBe(true)
-    expect(canSharePublicly({ ...member, artifact: { permissions: { ...none, sharePublic: true } } })).toBe(true)
-    expect(canSharePublicly({ ...member, artifact: { permissions: { ...all, sharePublic: false } } })).toBe(false)
-    expect(canSharePublicly(member)).toBe(false)
-  })
-
   it('lets the member who last turned a link on turn it off, and only that one', () => {
     expect(canTurnOffShare(member, { enabledBy: person('user-2') })).toBe(true)
     expect(canTurnOffShare(member, { enabledBy: person('user-3') })).toBe(false)
@@ -66,30 +83,82 @@ describe('who may act in the Share dialog (artifacts.md §6.3)', () => {
   })
 })
 
-describe('which link the dialog gives (artifacts.md §8.3)', () => {
-  it('gives the latest link on the newest revision and the shown revision’s link otherwise', () => {
-    expect(defaultShareTarget(4, true)).toEqual({ kind: 'latest' })
-    expect(defaultShareTarget(2, false)).toEqual({ kind: 'revision', revision: 2 })
-    expect(shareRequest({ kind: 'latest' }, 'public')).toEqual({ audience: 'public' })
-    expect(shareRequest({ kind: 'revision', revision: 2 }, 'org')).toEqual({ revision: 2, audience: 'org' })
+describe('People with access and general access (artifacts.md §6.2, §6.4)', () => {
+  it('names entries as the CP keys them, and sends a principal without what the CP added to show it', () => {
+    expect(principalKey({ kind: 'identity', identity: 'user:u1' })).toBe('identity:user:u1')
+    expect(principalKey({ kind: 'organization' })).toBe('organization')
+    expect(principalKey({ kind: 'conversation', provider: 'slack', scopeId: 's1' })).toBe('conversation:slack:s1')
+    expect(principalKey({ kind: 'agentEditors', agentId: 'a1' })).toBe('agent-editors:a1')
+    expect(
+      principalOf({
+        key: 'agent-editors:a1',
+        role: 'editor',
+        principal: { kind: 'agentEditors', agentId: 'a1', agentName: 'Helper' }
+      })
+    ).toEqual({ kind: 'agentEditors', agentId: 'a1' })
   })
 
-  it('groups the target, the other live links and the live legacy ones', () => {
-    const latest = link('latest', { kind: 'latest', revision: null })
+  it('takes a typed chat identity of the CP’s shape, and nothing else', () => {
+    expect(chatIdentityOf('  slack:T01:U04ABCD ')).toBe('slack:T01:U04ABCD')
+    expect(chatIdentityOf('slack:U04ABCD')).toBeNull()
+    expect(chatIdentityOf('user:u1:x')).toBeNull()
+    expect(chatIdentityOf('Slack:T01:U1')).toBeNull()
+    expect(chatIdentityOf('ada@example.test')).toBeNull()
+  })
+
+  it('offers Anyone in the conversation only on an artifact created in one', () => {
+    expect(generalAccessTiers({ conversation: null })).toEqual(['restricted', 'organization', 'link'])
+    expect(generalAccessTiers({ conversation: { provider: 'slack', scopeId: 's1' } })).toEqual([
+      'restricted',
+      'conversation',
+      'organization',
+      'link'
+    ])
+  })
+
+  it('confirms only a change that takes access away', () => {
+    expect(narrowsAccess('link', 'organization')).toBe(true)
+    expect(narrowsAccess('organization', 'conversation')).toBe(true)
+    expect(narrowsAccess('conversation', 'restricted')).toBe(true)
+    expect(narrowsAccess('restricted', 'organization')).toBe(false)
+    expect(narrowsAccess('organization', 'link')).toBe(false)
+  })
+
+  it('offers ownership only to a member’s own entry', () => {
+    const members = new Set(['u1'])
+    const entry = (identity: string, userId: string | null) => ({
+      key: `identity:${identity}`,
+      role: 'viewer' as const,
+      principal: { kind: 'identity' as const, identity, person: person(userId) }
+    })
+    expect(transferTargetOf(entry('user:u1', 'u1'), members)).toBe('u1')
+    expect(transferTargetOf(entry('user:u9', 'u9'), members)).toBeNull()
+    expect(transferTargetOf(entry('slack:T1:U1', null), members)).toBeNull()
+    expect(
+      transferTargetOf({ key: 'organization', role: 'viewer', principal: { kind: 'organization' } }, members)
+    ).toBeNull()
+  })
+})
+
+describe('links (artifacts.md §6.4, §8.3)', () => {
+  const origin = 'https://console.example.test'
+  const consoleAddress = `${origin}/acme/artifacts/a`
+  const latest = link('latest', { kind: 'latest', revision: null, audience: 'public', link: `${origin}/share/pub` })
+
+  it('copies the console address, or the public share page under Anyone with the link', () => {
+    expect(copyLinkAddress('restricted', [latest], consoleAddress, origin)).toBe(consoleAddress)
+    expect(copyLinkAddress('organization', undefined, consoleAddress, origin)).toBe(consoleAddress)
+    expect(copyLinkAddress('link', [latest], consoleAddress, origin)).toBe(`${origin}/share/pub`)
+    expect(copyLinkAddress('link', undefined, consoleAddress, origin)).toBeNull()
+    expect(copyLinkAddress('link', [{ ...latest, live: false }], consoleAddress, origin)).toBeNull()
+  })
+
+  it('lists apart every live link but the public latest one, and the live legacy ones', () => {
     const r2 = link('r2')
     const r3off = link('r3', { revision: 3, live: false })
+    const orgLatest = link('org-latest', { kind: 'latest', revision: null, audience: 'org' })
     const old = link('old', { legacy: true, token: null, linkPath: null })
-    const shares = [latest, r2, r3off, old]
-    expect(groupShares(shares, { kind: 'latest' })).toEqual({ target: latest, others: [r2], legacy: [old] })
-    expect(groupShares(shares, { kind: 'revision', revision: 2 })).toEqual({
-      target: r2,
-      others: [latest],
-      legacy: [old]
-    })
-    // An off link is still the target, so sharing again says the same address comes back.
-    expect(groupShares(shares, { kind: 'revision', revision: 3 }).target).toBe(r3off)
-    // A legacy link is never the target, even on its own revision.
-    expect(groupShares([old], { kind: 'revision', revision: 2 }).target).toBeNull()
+    expect(linksApart([latest, r2, r3off, orgLatest, old])).toEqual({ fixed: [r2, orgLatest], legacy: [old] })
   })
 
   it('keeps a turned-off link listed as off, but drops a legacy one', () => {
