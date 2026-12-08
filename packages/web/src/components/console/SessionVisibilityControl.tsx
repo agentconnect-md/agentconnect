@@ -299,7 +299,7 @@ export function useSessionVisibilityChange({
 }: {
   sessionId: string
   effective: SessionVisibility
-  onChanged: (next: { visibility: SessionVisibility; state: 'pending' | 'applied' }) => void
+  onChanged: (next: { visibility: SessionVisibility; state: 'pending' | 'applied'; sharedWith: string[] }) => void
 }) {
   const t = useTranslations('Sessions.visibility')
   const [confirming, setConfirming] = useState(false)
@@ -312,7 +312,7 @@ export function useSessionVisibilityChange({
     try {
       const result = await putSessionVisibility(sessionId, next)
       setConfirming(false)
-      onChanged({ visibility: result.visibility, state: result.state })
+      onChanged({ visibility: result.visibility, state: result.state, sharedWith: result.sharedWith })
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e))
     } finally {

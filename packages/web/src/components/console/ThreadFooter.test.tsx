@@ -44,7 +44,12 @@ vi.mock('next/link', () => ({
 
 vi.mock('@/lib/data-context', async (importOriginal) => ({
   ...(await importOriginal<object>()),
-  useConsoleData: () => ({ revalidateSessionLists: () => Promise.resolve() })
+  useConsoleData: () => ({
+    revalidateSessionLists: () => Promise.resolve(),
+    members: [],
+    serviceAccounts: [],
+    agents: []
+  })
 }))
 
 vi.mock('@/lib/org-context', () => ({ useOrgs: () => ({ orgPath: (path: string) => `/acme${path}` }) }))
@@ -237,14 +242,14 @@ describe('ThreadFooter', () => {
     act(() => toolbar.querySelector<HTMLButtonElement>('[data-reply-in-thread]')!.click())
     expect(onReply).toHaveBeenCalledTimes(1)
     expect(onOpen).not.toHaveBeenCalled()
-    // Share is the task's own page's: its dialog, with who can see the session and its link.
+    // Share is the task's own page's: its dialog, with the session's general access and its link.
     await act(async () => toolbar.querySelector<HTMLButtonElement>('[data-message-share]')!.click())
     await act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 0))
     })
     const dialog = document.querySelector('[role="dialog"]')
     expect(dialog?.textContent).toContain('Find what blocks api 1.5')
-    expect(dialog?.textContent).toContain('Who can see it')
+    expect(dialog?.textContent).toContain('General access')
   })
 
   it('draws an unowned thread as its replies line: repliers and count, opening the thread', async () => {

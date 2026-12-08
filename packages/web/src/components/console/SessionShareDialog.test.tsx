@@ -5,16 +5,50 @@ import { createRoot, type Root } from 'react-dom/client'
 import { NextIntlClientProvider } from 'next-intl'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import messages from '../../../messages/en.json'
+import type { MemberDto } from '@/lib/api'
 import { SessionShareDialog, type ShareVisibility } from './SessionShareDialog'
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
-const wire = vi.hoisted(() => ({ puts: [] as string[] }))
+type Put = { visibility: string; sharedWith?: string[] }
+const wire = vi.hoisted(() => ({
+  puts: [] as { visibility: string; sharedWith?: string[] }[],
+  fail: null as Error | null,
+  hold: null as Promise<void> | null
+}))
 
 vi.mock(import('@/lib/api'), async (importOriginal) => ({
   ...(await importOriginal()),
-  putSessionVisibility: vi.fn((_id: string, next: string) => {
-    wire.puts.push(next)
-    return Promise.resolve({ visibility: next, state: 'applied' } as never)
+  putSessionVisibility: vi.fn(async (_id: string, visibility: string, sharedWith?: string[]) => {
+    wire.puts.push(sharedWith ? { visibility, sharedWith } : { visibility })
+    if (wire.hold) await wire.hold
+    if (wire.fail) throw wire.fail
+    return { visibility, state: 'applied', sharedWith: sharedWith ?? [] } as never
+  })
+}))
+
+const person = (userId: string, name: string, role: MemberDto['role'] = 'collaborator'): MemberDto => ({
+  userId,
+  email: `${name.toLowerCase()}@example.test`,
+  name,
+  picture: null,
+  role,
+  isCurrentUser: false,
+  joinedAt: '2026-01-01T00:00:00Z'
+})
+const members = [
+  person('u-olivia', 'Olivia'),
+  person('u-ana', 'Ana'),
+  person('u-ben', 'Ben'),
+  person('u-oz', 'Oz', 'owner')
+]
+const buildBot: MemberDto = { ...person('sa-build', 'Build bot'), email: null }
+const viewer = vi.hoisted(() => ({ me: 'u-olivia' }))
+vi.mock('@/lib/data-context', () => ({
+  useConsoleData: () => ({
+    members: members.map((m) => ({ ...m, isCurrentUser: m.userId === viewer.me })),
+    serviceAccounts: [buildBot],
+    // Ben is no one the agent is shared with, and Oz reaches it as an organization owner.
+    agents: [{ id: 'agent-1', visibility: 'restricted', sharedWith: ['u-olivia', 'u-ana', 'sa-build'] }]
   })
 }))
 
@@ -27,6 +61,9 @@ beforeEach(() => {
   document.body.appendChild(container)
   root = createRoot(container)
   wire.puts = []
+  wire.fail = null
+  wire.hold = null
+  viewer.me = 'u-olivia'
   vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue()
 })
 
@@ -56,32 +93,179 @@ function Share({ visibility }: { visibility: ShareVisibility | null }) {
 
 const draw = (visibility: ShareVisibility | null) => act(() => root.render(<Share visibility={visibility} />))
 const base = { sessionId: 's1', canChange: false, onChanged: () => {} }
+const owned = {
+  ...base,
+  canChange: true,
+  ownerUserId: 'u-olivia',
+  agentId: 'agent-1',
+  sharedWith: ['u-ana']
+} satisfies Partial<ShareVisibility>
 const dialog = () => document.querySelector('[data-share-dialog]')!
 const copy = () =>
   [...dialog().querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent === 'Copy link')!
+const field = () => dialog().querySelector<HTMLInputElement>('input[role="combobox"]')
+const suggestions = () =>
+  [...dialog().querySelectorAll('[role="listbox"]:not([hidden]) [role="option"]')].map(
+    (o) => o.querySelector('.truncate')?.textContent
+  )
+const people = () =>
+  [...dialog().querySelectorAll('[data-share-person]')].map((r) => r.getAttribute('data-share-person'))
+const access = (label: string) =>
+  [...dialog().querySelectorAll<HTMLButtonElement>('[data-share-access]')].find((b) => b.textContent === label)!
+const removeButton = (name: string) => dialog().querySelector<HTMLButtonElement>(`[aria-label="Remove ${name}"]`)
+const type = (text: string) =>
+  act(() => {
+    const input = field()!
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, text)
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+const press = (key: string) =>
+  act(() => {
+    field()!.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }))
+  })
+const hold = () => {
+  let release!: () => void
+  wire.hold = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  return release
+}
 
 it('names a Slack-managed audience by its channel without offering a visibility change', () => {
   draw({ ...base, visibility: 'external', externalProvider: 'slack', externalResolution: 'settled' })
   expect(dialog().textContent).toContain('#deploys members in Slack')
   expect(dialog().textContent).toContain('Anyone who can access the channel can see this session.')
   expect(dialog().querySelector('[aria-haspopup="menu"]')).toBeNull()
+  expect(field()).toBeNull()
+  expect(dialog().textContent).not.toContain('People with access')
+})
+
+it('keeps a provider-bound session’s single card even when it reads as private', () => {
+  draw({ ...owned, canChange: false, visibility: 'private', externalProvider: 'slack' })
+  expect(dialog().textContent).toContain('Who can see it')
+  expect(dialog().textContent).toContain('Only you can see this session.')
+  expect(field()).toBeNull()
+  expect(people()).toEqual([])
 })
 
 it('names the agent’s editors as the one audience, with no choice even for a session owner', () => {
-  draw({ ...base, canChange: true, visibility: 'editors' })
+  draw({ ...owned, visibility: 'editors' })
   expect(dialog().textContent).toContain('People who can edit this agent')
   expect(dialog().textContent).toContain('Only people who can edit this agent can see this session.')
   expect(dialog().querySelector('[role="radio"]')).toBeNull()
+  expect(field()).toBeNull()
+  expect(people()).toEqual([])
   expect(copy()).toBeDefined()
 })
 
 it('names a schedule’s audience as the one audience, and organization owners once it has no schedule', () => {
-  draw({ ...base, canChange: true, visibility: 'schedule', scheduleAudience: 'selected' })
+  draw({ ...owned, visibility: 'schedule', scheduleAudience: 'selected' })
   expect(dialog().textContent).toContain('People who can see this schedule')
   expect(dialog().querySelector('[role="radio"]')).toBeNull()
+  expect(field()).toBeNull()
+  expect(people()).toEqual([])
   draw({ ...base, visibility: 'schedule', scheduleAudience: 'owners' })
   expect(dialog().textContent).toContain('Organization owners')
   expect(dialog().textContent).toContain('Only organization owners can see this session.')
+})
+
+it('gives the owner the field, the people with access and the general access, top to bottom', () => {
+  draw({ ...owned, visibility: 'private' })
+  const text = dialog().textContent!
+  expect(field()?.getAttribute('aria-label')).toBe('Add people')
+  expect(text.indexOf('People with access')).toBeGreaterThan(-1)
+  expect(text.indexOf('People with access')).toBeLessThan(text.indexOf('General access'))
+  expect(people()).toEqual(['u-olivia', 'u-ana'])
+  const ownerRow = dialog().querySelector('[data-share-person="u-olivia"]')!
+  expect(ownerRow.textContent).toContain('Olivia (you)')
+  expect(ownerRow.textContent).toContain('Owner')
+  expect(ownerRow.querySelector('button')).toBeNull()
+  expect(removeButton('Ana')).not.toBeNull()
+  const radios = [...dialog().querySelectorAll('[role="radiogroup"] [role="radio"]')]
+  expect(radios.map((r) => r.textContent)).toEqual(['Only people with access', 'Everyone'])
+  expect(access('Only people with access').getAttribute('aria-checked')).toBe('true')
+  expect(copy()).toBeDefined()
+})
+
+it('offers only people who can use the agent, less the owner and those already listed', () => {
+  draw({ ...owned, visibility: 'private' })
+  act(() => field()!.focus())
+  expect(suggestions()).toEqual(['Oz', 'Build bot'])
+  type('bu')
+  expect(suggestions()).toEqual(['Build bot'])
+  // Escape closes the suggestions, not the dialog.
+  press('Escape')
+  expect(suggestions()).toEqual([])
+  expect(dialog()).not.toBeNull()
+})
+
+it('adds a picked member at once with the full list and the current visibility, showing the save on the row', async () => {
+  const onChanged = vi.fn()
+  draw({ ...owned, visibility: 'private', onChanged })
+  act(() => field()!.focus())
+  type('oz')
+  const release = hold()
+  press('Enter')
+  expect(wire.puts).toEqual([{ visibility: 'private', sharedWith: ['u-ana', 'u-oz'] }])
+  expect(people()).toEqual(['u-olivia', 'u-ana', 'u-oz'])
+  expect(dialog().querySelector('[data-share-person="u-oz"] [aria-busy="true"]')).not.toBeNull()
+  expect(field()!.value).toBe('')
+  expect(copy().disabled).toBe(false)
+  await act(async () => release())
+  expect(removeButton('Oz')).not.toBeNull()
+  expect(onChanged).toHaveBeenCalledWith({ visibility: 'private', state: 'applied', sharedWith: ['u-ana', 'u-oz'] })
+})
+
+it('keeps the list editable while everyone can see it, and removes with the full list and current visibility', async () => {
+  draw({ ...owned, visibility: 'org' })
+  expect(access('Everyone').getAttribute('aria-checked')).toBe('true')
+  await act(async () => removeButton('Ana')!.click())
+  expect(wire.puts).toEqual([{ visibility: 'org', sharedWith: [] }])
+  expect(people()).toEqual(['u-olivia'])
+})
+
+it('restores the list and says why when a save fails', async () => {
+  wire.fail = new Error('Session update failed')
+  draw({ ...owned, visibility: 'private' })
+  await act(async () => removeButton('Ana')!.click())
+  expect(people()).toEqual(['u-olivia', 'u-ana'])
+  expect(dialog().querySelector('[role="alert"]')?.textContent).toBe('Session update failed')
+
+  act(() => field()!.focus())
+  type('build')
+  await act(async () => press('Enter'))
+  expect(people()).toEqual(['u-olivia', 'u-ana'])
+  expect(wire.puts.at(-1)).toEqual({ visibility: 'private', sharedWith: ['u-ana', 'sa-build'] })
+})
+
+it('widens general access at once and asks before restricting it, through the visibility flow', async () => {
+  draw({ ...owned, visibility: 'private' })
+  await act(async () => access('Everyone').click())
+  expect(wire.puts).toEqual([{ visibility: 'org' }])
+
+  draw({ ...owned, visibility: 'org' })
+  act(() => access('Only people with access').click())
+  expect(wire.puts).toEqual([{ visibility: 'org' }])
+  expect(copy().disabled).toBe(true)
+  const confirm = [...document.querySelectorAll<HTMLButtonElement>('button')].find(
+    (b) => b.textContent === 'Make private'
+  )!
+  await act(async () => confirm.click())
+  expect(wire.puts).toEqual([{ visibility: 'org' }, { visibility: 'private' }])
+  expect(dialog()).not.toBeNull()
+})
+
+it('shows anyone but the owner the people and general access read-only', () => {
+  viewer.me = 'u-ana'
+  draw({ ...owned, canChange: false, visibility: 'private' })
+  expect(field()).toBeNull()
+  expect(people()).toEqual(['u-olivia', 'u-ana'])
+  expect(dialog().querySelector('[data-share-person="u-ana"]')?.textContent).toContain('Ana (you)')
+  expect(removeButton('Ana')).toBeNull()
+  expect(dialog().querySelector('[role="radio"]')).toBeNull()
+  expect(dialog().querySelector('[data-share-access]')?.textContent).toBe('Only people with access')
+  draw({ ...owned, canChange: false, visibility: 'org' })
+  expect(dialog().querySelector('[data-share-access]')?.textContent).toBe('Everyone')
 })
 
 it('closes only after copying succeeds, then shows a transient confirmation outside the dialog', async () => {
@@ -93,7 +277,7 @@ it('closes only after copying succeeds, then shows a transient confirmation outs
     })
   )
   draw({ ...base, visibility: 'private' })
-  expect(dialog().textContent).toContain('Only you can see this session.')
+  expect(dialog().textContent).toContain('Only people with access')
   expect(dialog().textContent).not.toContain('Done')
   expect(dialog().querySelector('textarea')).toBeNull()
   expect(copy().classList.contains('dsbtn-primary')).toBe(true)
@@ -107,7 +291,7 @@ it('closes only after copying succeeds, then shows a transient confirmation outs
   expect(document.querySelector('[role="status"]')?.textContent).toBe('Link copied')
   act(() => vi.advanceTimersByTime(3000))
   expect(document.querySelector('[role="status"]')).toBeNull()
-  expect(wire.puts).toEqual([])
+  expect(wire.puts).toEqual([] as Put[])
 })
 
 it.each(['denied', 'unavailable'])(
@@ -118,11 +302,11 @@ it.each(['denied', 'unavailable'])(
     else vi.spyOn(navigator, 'clipboard', 'get').mockReturnValue(undefined as unknown as Clipboard)
     draw({ ...base, visibility: 'private' })
     await act(async () => copy().click())
-    const field = dialog().querySelector('textarea')!
-    expect(field.value).toBe(link)
-    expect(field.selectionStart).toBe(0)
-    expect(field.selectionEnd).toBe(link.length)
-    expect(document.activeElement).toBe(field)
+    const manual = dialog().querySelector('textarea')!
+    expect(manual.value).toBe(link)
+    expect(manual.selectionStart).toBe(0)
+    expect(manual.selectionEnd).toBe(link.length)
+    expect(document.activeElement).toBe(manual)
     expect(dialog().querySelector('[role="alert"]')?.textContent).toContain("Couldn't copy")
     expect(document.querySelector('[role="status"]')).toBeNull()
     expect(copy().disabled).toBe(false)
@@ -144,26 +328,12 @@ it('ignores a clipboard result after the user dismisses the dialog', async () =>
   expect(document.querySelector('[role="status"]')).toBeNull()
 })
 
-it('asks before making a session private, then applies it without closing the share dialog', async () => {
-  draw({ ...base, visibility: 'org', canChange: true })
-  const privateChoice = [...dialog().querySelectorAll<HTMLButtonElement>('[role="radio"]')].find((b) =>
-    b.textContent?.startsWith('Private')
-  )!
-  act(() => privateChoice.click())
-  expect(wire.puts).toEqual([])
-  expect(copy().disabled).toBe(true)
-  const confirm = [...document.querySelectorAll<HTMLButtonElement>('button')].find(
-    (b) => b.textContent === 'Make private'
-  )!
-  await act(async () => confirm.click())
-  expect(wire.puts).toEqual(['private'])
-  expect(dialog()).not.toBeNull()
-})
-
 it('keeps copying available while a visibility update is pending', async () => {
-  draw({ ...base, visibility: 'private', canChange: true, state: 'pending' })
+  draw({ ...owned, visibility: 'private', state: 'pending' })
   expect(copy().disabled).toBe(false)
-  expect(dialog().querySelector('[role="radio"][aria-checked="true"]')?.textContent).toContain('Private')
+  expect(dialog().querySelector('[role="radio"][aria-checked="true"]')?.textContent).toContain(
+    'Only people with access'
+  )
   await act(async () => copy().click())
   expect(navigator.clipboard.writeText).toHaveBeenCalledWith(link)
   expect(dialog()).toBeNull()

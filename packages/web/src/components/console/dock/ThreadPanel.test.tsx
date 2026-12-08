@@ -209,7 +209,12 @@ vi.mock(import('@/components/marks'), async (importOriginal) => ({
 
 vi.mock('@/lib/data-context', async (importOriginal) => ({
   ...(await importOriginal<object>()),
-  useConsoleData: () => ({ revalidateSessionLists: () => Promise.resolve() })
+  useConsoleData: () => ({
+    revalidateSessionLists: () => Promise.resolve(),
+    members: [],
+    serviceAccounts: [],
+    agents: []
+  })
 }))
 
 vi.mock('@/lib/org-context', () => ({

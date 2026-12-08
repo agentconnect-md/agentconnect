@@ -48,11 +48,18 @@ export function SessionShareDialogFor({
         externalProvider: detail.externalProvider ?? null,
         externalResolution: detail.externalResolution ?? null,
         feishuRegion: detail.feishuRegion ?? null,
+        sharedWith: detail.sharedWith,
+        ownerUserId: detail.ownerUserId,
+        agentId: detail.agentId,
         nativeMemory,
-        onChanged: ({ visibility: next, state }) => {
-          void mutate((current) => (current ? { ...current, visibility: next, visibilityState: state } : current), {
-            revalidate: true
-          })
+        onChanged: ({ visibility: next, state, sharedWith }) => {
+          void mutate(
+            (current) =>
+              current
+                ? { ...current, visibility: next, visibilityState: state, ...(sharedWith ? { sharedWith } : {}) }
+                : current,
+            { revalidate: true }
+          )
           void revalidateSessionLists()
         }
       }

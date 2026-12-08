@@ -4135,6 +4135,12 @@ export const SessionDetailDto = z.object({
   feishuRegion: FeishuRegion.nullable(),
   /** Members a direct `private` session is shared with beside its owner; kept but not in effect while `org` (§3). */
   sharedWith: z.array(z.string()),
+  ownerUserId: z
+    .string()
+    .nullable()
+    .describe(
+      'The organization member who owns the session, when its recorded owner is a console member identity; null for an owner known only by a chat account and for a session with no recorded owner.'
+    ),
   /** §5.1 cutover: `pending` until every affected daemon has acked the change —
    *  CP read gates apply at commit, the memory boundary at acknowledgement. */
   visibilityState: SessionVisibilityStateEnum,

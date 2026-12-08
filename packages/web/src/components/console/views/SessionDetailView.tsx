@@ -2670,12 +2670,22 @@ export default function SessionDetailView() {
           externalProvider: focusedSessionDetail?.externalProvider ?? null,
           externalResolution: focusedSessionDetail?.externalResolution ?? null,
           feishuRegion: focusedSessionDetail?.feishuRegion ?? null,
+          ...(focusedSessionDetail
+            ? {
+                sharedWith: focusedSessionDetail.sharedWith,
+                ownerUserId: focusedSessionDetail.ownerUserId,
+                agentId: focusedSessionDetail.agentId
+              }
+            : {}),
           nativeMemory: focusedAgent?.memoryProvider === 'native',
-          onChanged: ({ visibility, state }) => {
+          onChanged: ({ visibility, state, sharedWith }) => {
             const mutateFocusedDetail =
               headerFocusSessionId === currentSessionDetail?.id ? mutateSessionDetail : mutateExtraHeaderDetail
             void mutateFocusedDetail(
-              (current) => (current ? { ...current, visibility, visibilityState: state } : current),
+              (current) =>
+                current
+                  ? { ...current, visibility, visibilityState: state, ...(sharedWith ? { sharedWith } : {}) }
+                  : current,
               { revalidate: true }
             )
             void revalidateSessionLists()

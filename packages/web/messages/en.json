@@ -1264,7 +1264,14 @@
       "placeMembers": "{place} members in {provider}",
       "copyLink": "Copy link",
       "linkCopied": "Link copied",
-      "copyFailed": "Couldn't copy. Select the link and copy it manually."
+      "copyFailed": "Couldn't copy. Select the link and copy it manually.",
+      "addPeople": "Add people",
+      "peopleWithAccess": "People with access",
+      "owner": "Owner",
+      "you": "{name} (you)",
+      "remove": "Remove {name}",
+      "generalAccess": "General access",
+      "onlyPeopleWithAccess": "Only people with access"
     }
   },
   "Shell": {

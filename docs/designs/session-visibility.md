@@ -1065,6 +1065,13 @@ the agent learned from it"); silence is not an option.
   who can see this schedule" while its schedule is set to Selected and
   "Organization owners" once it has none, and shows what an `org` session shows
   while its schedule is set to Everyone (§4.6).
+- A direct session's share dialog lists the people with access: its owner,
+  when `ownerUserId` names a member, then the members on its list (§3). Its
+  owner adds members from those who can use the session's agent, removes them,
+  and sets general access to "Only people with access" (`private`) or
+  "Everyone" (`org`); each change saves at once, and the list stays editable
+  while `org`. Anyone else reads both. Every other session keeps its single
+  read-only audience.
 - Settings exposes owner-only provider access-sync switches, disabled by
   default. Slack follows current channel access (workspace access for public
   channels; conversation membership for restricted audiences); Feishu/Lark

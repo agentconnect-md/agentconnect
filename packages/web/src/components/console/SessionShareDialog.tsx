@@ -1,13 +1,23 @@
 'use client'
 
-import { useEffect, useId, useRef, useState } from 'react'
+import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { createPortal } from 'react-dom'
 import { useTranslations } from 'next-intl'
 import { Button, Icon } from '@/components/ui'
 import { PlatformMark, Spinner } from '@/components/marks'
 import { Scrim } from '@/components/console/Scrim'
 import { useSessionVisibilityChange } from '@/components/console/SessionVisibilityControl'
-import type { MutableSessionVisibility, ScheduleAudience, SessionVisibility } from '@/lib/api'
+import { ShareAvatar, useSharePool } from '@/components/console/VisibilityField'
+import { useConsoleData } from '@/lib/data-context'
+import {
+  memberDisplayName,
+  putSessionVisibility,
+  type MemberDto,
+  type MutableSessionVisibility,
+  type ScheduleAudience,
+  type SessionVisibility
+} from '@/lib/api'
+import type { Agent } from '@/lib/data'
 
 export interface ShareVisibility {
   sessionId: string
@@ -21,7 +31,13 @@ export interface ShareVisibility {
   /** Who a `schedule` session's schedule shows it to. */
   scheduleAudience?: ScheduleAudience | null
   nativeMemory?: boolean
-  onChanged: (next: { visibility: SessionVisibility; state: 'pending' | 'applied' }) => void
+  /** Members a direct session is shared with beside its owner; absent until its detail is read. */
+  sharedWith?: string[]
+  /** The member who owns the session, when its owner is a console member. */
+  ownerUserId?: string | null
+  /** The session's agent, whose audience bounds who may be added. */
+  agentId?: string | null
+  onChanged: (next: { visibility: SessionVisibility; state: 'pending' | 'applied'; sharedWith?: string[] }) => void
 }
 
 interface ShareDialogProps {
@@ -33,11 +49,29 @@ interface ShareDialogProps {
   onClose: () => void
 }
 
+const SECTION_TITLE = 'font-sans text-[14px] font-semibold leading-normal text-(--text-primary)'
+const ERROR = 'font-sans text-[12px] font-normal leading-normal text-(--status-error)'
+
 function providerName(provider: string | null | undefined, region: 'feishu' | 'lark' | null | undefined): string {
   if (provider === 'slack') return 'Slack'
   if (provider === 'github') return 'GitHub'
   if (provider === 'feishu') return region === 'lark' ? 'Lark' : region === 'feishu' ? 'Feishu' : 'Feishu/Lark'
   return 'External'
+}
+
+/** Who may be added: members and service accounts who can use the agent, less the owner and those already listed. */
+function addable(
+  pool: readonly MemberDto[],
+  agent: Pick<Agent, 'visibility' | 'sharedWith'> | undefined,
+  ownerUserId: string | null | undefined,
+  listed: readonly string[]
+): MemberDto[] {
+  return pool.filter(
+    (m) =>
+      m.userId !== ownerUserId &&
+      !listed.includes(m.userId) &&
+      (m.role === 'owner' || agent?.visibility === 'org' || (agent?.sharedWith ?? []).includes(m.userId))
+  )
 }
 
 // Keep success feedback mounted after the dialog closes, including in task threads.
@@ -104,6 +138,8 @@ function ShareDialogContent({
     effective,
     onChanged: (next) => visibility?.onChanged(next)
   })
+  // A direct session's audience is its owner, the members on its list, and everyone while `org`.
+  const direct = !!visibility && (effective === 'private' || effective === 'org') && !visibility.externalProvider
   const card = (opts: {
     key: string
     mark: React.ReactNode
@@ -253,18 +289,21 @@ function ShareDialogContent({
             <Icon name="x" size={16} />
           </button>
         </div>
-        <div className="modalbody flex flex-col gap-2">
-          {visibility ? (
+        <div className={`modalbody flex flex-col ${direct ? 'gap-5' : 'gap-2'}`}>
+          {visibility && direct ? (
+            <DirectAudience
+              visibility={visibility}
+              effective={effective === 'private' ? 'private' : 'org'}
+              change={change}
+            />
+          ) : visibility ? (
             <>
-              <div
-                id={`${titleId}-who`}
-                className="font-sans text-[14px] font-semibold leading-normal text-(--text-primary)"
-              >
+              <div id={`${titleId}-who`} className={SECTION_TITLE}>
                 {t('whoCanSee')}
               </div>
               {audience()}
               {change.error && !change.confirming ? (
-                <div role="alert" className="font-sans text-[12px] font-normal leading-normal text-(--status-error)">
+                <div role="alert" className={ERROR}>
                   {change.error}
                 </div>
               ) : null}
@@ -300,5 +339,317 @@ function ShareDialogContent({
       </div>
       {change.confirmDialog(visibility?.nativeMemory ?? false)}
     </Scrim>
+  )
+}
+
+/** A direct session's owner adds and removes members and picks its general access; anyone else reads them. */
+function DirectAudience({
+  visibility,
+  effective,
+  change
+}: {
+  visibility: ShareVisibility
+  effective: MutableSessionVisibility
+  change: ReturnType<typeof useSessionVisibilityChange>
+}) {
+  const t = useTranslations('Sessions.share')
+  const tv = useTranslations('Sessions.visibility')
+  const peopleId = useId()
+  const accessId = useId()
+  const { pool, accountIds } = useSharePool()
+  const { agents } = useConsoleData()
+  const byId = useMemo(() => new Map(pool.map((m) => [m.userId, m])), [pool])
+  const me = pool.find((m) => m.isCurrentUser)?.userId
+  const editable = visibility.canChange && !visibility.loading
+
+  // The shown list follows the stored one, except while a save of ours is in flight.
+  const stored = visibility.sharedWith
+  const storedKey = (stored ?? []).join('\n')
+  const [list, setList] = useState<string[]>(stored ?? [])
+  const [seen, setSeen] = useState(storedKey)
+  const [saving, setSaving] = useState<{ userId: string; adding: boolean } | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  if (storedKey !== seen && saving === null) {
+    setSeen(storedKey)
+    setList(stored ?? [])
+  }
+
+  const save = async (next: string[], userId: string, adding: boolean) => {
+    const previous = list
+    if (adding) setList(next)
+    setSaving({ userId, adding })
+    setError(null)
+    try {
+      const result = await putSessionVisibility(visibility.sessionId, effective, next)
+      setList(result.sharedWith)
+      visibility.onChanged({ visibility: result.visibility, state: result.state, sharedWith: result.sharedWith })
+    } catch (e) {
+      setList(previous)
+      setError(e instanceof Error ? e.message : String(e))
+    } finally {
+      setSaving(null)
+    }
+  }
+  const busy = saving !== null || change.busy
+
+  const agent = agents.find((a) => a.id === visibility.agentId)
+  const candidates = editable ? addable(pool, agent, visibility.ownerUserId, list) : []
+  const owner = visibility.ownerUserId ? byId.get(visibility.ownerUserId) : undefined
+  const listed = list.map((id) => byId.get(id)).filter((m): m is MemberDto => !!m)
+  const nameOf = (m: MemberDto) => (m.userId === me ? t('you', { name: memberDisplayName(m) }) : memberDisplayName(m))
+
+  const row = (m: MemberDto, end: React.ReactNode) => (
+    <li key={m.userId} data-share-person={m.userId} className="flex min-h-11 items-center gap-3 py-[6px]">
+      <ShareAvatar member={m} account={accountIds.has(m.userId)} size={32} fontSize={12} />
+      <span className="min-w-0 flex-1">
+        <span className="block truncate font-sans text-[13px] font-medium leading-normal text-(--text-primary)">
+          {nameOf(m)}
+        </span>
+        {m.email ? <span className="mono block truncate text-[11px] text-(--text-tertiary)">{m.email}</span> : null}
+      </span>
+      {end}
+    </li>
+  )
+
+  const choices: { value: MutableSessionVisibility; icon: string; label: string }[] = [
+    { value: 'private', icon: 'lock', label: t('onlyPeopleWithAccess') },
+    { value: 'org', icon: 'globe', label: tv('everyone') }
+  ]
+  const current = choices.find((c) => c.value === effective)!
+
+  return (
+    <>
+      {editable ? (
+        <AddPeople
+          candidates={candidates}
+          accountIds={accountIds}
+          disabled={busy}
+          adding={saving?.adding === true}
+          onPick={(m) => void save([...list, m.userId], m.userId, true)}
+        />
+      ) : null}
+      {owner || listed.length > 0 ? (
+        <section className="flex flex-col gap-1" aria-labelledby={peopleId}>
+          <div id={peopleId} className={SECTION_TITLE}>
+            {t('peopleWithAccess')}
+          </div>
+          <ul className="m-0 flex list-none flex-col p-0" aria-labelledby={peopleId}>
+            {owner
+              ? row(
+                  owner,
+                  <span className="flex-none font-sans text-[12.5px] font-normal leading-normal text-(--text-tertiary)">
+                    {t('owner')}
+                  </span>
+                )
+              : null}
+            {listed.map((m) =>
+              row(
+                m,
+                saving?.userId === m.userId ? (
+                  <span className="flex h-7 w-7 flex-none items-center justify-center" aria-busy="true">
+                    <Spinner size={14} />
+                  </span>
+                ) : editable ? (
+                  <button
+                    type="button"
+                    className="iconbtn h-7 w-7 flex-none focus-visible:shadow-(--focus-ring) focus-visible:outline-none disabled:cursor-default disabled:opacity-60"
+                    aria-label={t('remove', { name: memberDisplayName(m) })}
+                    title={t('remove', { name: memberDisplayName(m) })}
+                    disabled={busy}
+                    onClick={() =>
+                      void save(
+                        list.filter((id) => id !== m.userId),
+                        m.userId,
+                        false
+                      )
+                    }
+                  >
+                    <Icon name="x" size={14} />
+                  </button>
+                ) : null
+              )
+            )}
+          </ul>
+        </section>
+      ) : null}
+      {error ? (
+        <div role="alert" className={ERROR}>
+          {error}
+        </div>
+      ) : null}
+      <section className="flex flex-col gap-2" aria-labelledby={accessId}>
+        <div id={accessId} className={SECTION_TITLE}>
+          {t('generalAccess')}
+        </div>
+        {editable ? (
+          <div role="radiogroup" aria-labelledby={accessId} className="flex gap-1 rounded-lg bg-(--surface-sunken) p-1">
+            {choices.map((choice) => {
+              const on = choice.value === effective
+              return (
+                <button
+                  key={choice.value}
+                  type="button"
+                  role="radio"
+                  aria-checked={on}
+                  disabled={busy}
+                  data-share-access={choice.value}
+                  className={`flex min-w-0 flex-1 items-center justify-center gap-[6px] rounded-md px-2 py-[6px] text-center font-sans text-[12.5px] font-medium leading-normal transition-colors focus-visible:shadow-(--focus-ring) focus-visible:outline-none disabled:cursor-default ${
+                    on
+                      ? 'bg-(--surface-card) text-(--text-primary) shadow-(--shadow-xs)'
+                      : 'cursor-pointer text-(--text-secondary) enabled:hover:text-(--text-primary)'
+                  }`}
+                  onClick={() => change.pick(choice.value)}
+                >
+                  <Icon name={choice.icon} size={14} className="flex-none" />
+                  <span>{choice.label}</span>
+                  {on && visibility.state === 'pending' ? <Spinner size={11} /> : null}
+                </button>
+              )
+            })}
+          </div>
+        ) : (
+          <div
+            data-share-access={current.value}
+            className="flex items-center gap-2 font-sans text-[13px] font-normal leading-normal text-(--text-primary)"
+          >
+            <Icon name={current.icon} size={15} color="var(--text-secondary)" className="flex-none" />
+            {current.label}
+            {visibility.state === 'pending' ? <Spinner size={11} /> : null}
+          </div>
+        )}
+        {change.error && !change.confirming ? (
+          <div role="alert" className={ERROR}>
+            {change.error}
+          </div>
+        ) : null}
+      </section>
+    </>
+  )
+}
+
+/** The owner's "Add people" field: typing filters who may be added, and picking one adds them. */
+function AddPeople({
+  candidates,
+  accountIds,
+  disabled,
+  adding,
+  onPick
+}: {
+  candidates: MemberDto[]
+  accountIds: ReadonlySet<string>
+  disabled: boolean
+  adding: boolean
+  onPick: (member: MemberDto) => void
+}) {
+  const t = useTranslations('Sessions.share')
+  const tc = useTranslations('Common.visibility')
+  const listId = useId()
+  const [query, setQuery] = useState('')
+  const [open, setOpen] = useState(false)
+  const [activeIndex, setActiveIndex] = useState(0)
+  const q = query.trim().toLowerCase()
+  const options = candidates.filter(
+    (m) => !q || memberDisplayName(m).toLowerCase().includes(q) || (m.email ?? '').toLowerCase().includes(q)
+  )
+  const shown = open && !disabled && options.length > 0
+  const activeOption = shown ? options[Math.min(activeIndex, options.length - 1)] : undefined
+  const optionId = (m: MemberDto) => `${listId}-${m.userId}`
+
+  const pick = (m: MemberDto) => {
+    setQuery('')
+    setOpen(false)
+    setActiveIndex(0)
+    onPick(m)
+  }
+  const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      event.preventDefault()
+      if (!shown) {
+        setOpen(true)
+        setActiveIndex(0)
+        return
+      }
+      const index = Math.min(activeIndex, options.length - 1)
+      setActiveIndex(
+        event.key === 'ArrowDown' ? (index + 1) % options.length : (index - 1 + options.length) % options.length
+      )
+    } else if (event.key === 'Enter' && activeOption) {
+      event.preventDefault()
+      pick(activeOption)
+    } else if (event.key === 'Escape' && shown) {
+      // Close the suggestions, not the dialog.
+      event.preventDefault()
+      setOpen(false)
+    }
+  }
+
+  return (
+    <div className="flex flex-col gap-1">
+      <div className="inp gap-2">
+        <Icon name="user-plus" size={15} color="var(--text-tertiary)" className="flex-none" />
+        <input
+          type="text"
+          role="combobox"
+          aria-label={t('addPeople')}
+          aria-autocomplete="list"
+          aria-expanded={shown}
+          aria-controls={listId}
+          aria-activedescendant={activeOption ? optionId(activeOption) : undefined}
+          aria-busy={adding}
+          placeholder={t('addPeople')}
+          value={query}
+          autoComplete="off"
+          className="min-w-0 flex-1 border-0 bg-transparent p-0 font-sans text-[13px] font-normal leading-normal text-(--text-primary) outline-none placeholder:text-(--text-tertiary)"
+          onChange={(event) => {
+            setQuery(event.target.value)
+            setOpen(true)
+            setActiveIndex(0)
+          }}
+          onFocus={() => setOpen(true)}
+          onClick={() => setOpen(true)}
+          onBlur={() => setOpen(false)}
+          onKeyDown={onKeyDown}
+        />
+        {adding ? <Spinner size={13} /> : null}
+      </div>
+      <ul
+        id={listId}
+        role="listbox"
+        aria-label={t('addPeople')}
+        hidden={!shown}
+        className="m-0 max-h-[220px] list-none overflow-auto rounded-md border border-(--border-default) bg-(--surface-card) p-1 shadow-(--shadow-xs)"
+      >
+        {shown
+          ? options.map((m) => {
+              const on = m === activeOption
+              return (
+                <li
+                  key={m.userId}
+                  id={optionId(m)}
+                  role="option"
+                  aria-selected={on}
+                  className={`flex cursor-pointer items-center gap-[10px] rounded-md px-2 py-[6px] ${
+                    on ? 'bg-(--surface-hover)' : 'hover:bg-(--surface-hover)'
+                  }`}
+                  // Keep focus in the field so the pick lands before blur closes the list.
+                  onMouseDown={(event) => event.preventDefault()}
+                  onMouseEnter={() => setActiveIndex(options.indexOf(m))}
+                  onClick={() => pick(m)}
+                >
+                  <ShareAvatar member={m} account={accountIds.has(m.userId)} size={26} fontSize={10} />
+                  <span className="flex min-w-0 flex-1 flex-col">
+                    <span className="truncate font-sans text-[12.5px] font-medium leading-normal text-(--text-primary)">
+                      {memberDisplayName(m)}
+                    </span>
+                    <span className="mono truncate text-[11px] text-(--text-tertiary)">
+                      {m.email ?? (accountIds.has(m.userId) ? tc('serviceAccount') : m.role)}
+                    </span>
+                  </span>
+                </li>
+              )
+            })
+          : null}
+      </ul>
+    </div>
   )
 }

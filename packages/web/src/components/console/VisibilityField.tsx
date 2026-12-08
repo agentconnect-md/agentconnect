@@ -33,7 +33,7 @@ function memberInitials(m: Pick<MemberDto, 'name' | 'email'>): string {
 }
 
 /** Current organization members and service accounts eligible for the Selected audience. */
-function useSharePool(): { pool: MemberDto[]; accountIds: ReadonlySet<string> } {
+export function useSharePool(): { pool: MemberDto[]; accountIds: ReadonlySet<string> } {
   const { members, serviceAccounts } = useConsoleData()
   return useMemo(
     () => ({ pool: [...members, ...serviceAccounts], accountIds: new Set(serviceAccounts.map((a) => a.userId)) }),
@@ -42,7 +42,7 @@ function useSharePool(): { pool: MemberDto[]; accountIds: ReadonlySet<string> } 
 }
 
 /** A member's avatar, or a robot mark for a service account, which has no picture. */
-function ShareAvatar({
+export function ShareAvatar({
   member,
   account,
   size,

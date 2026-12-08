@@ -395,6 +395,30 @@ describe('putSessionVisibility', () => {
     // read gates already apply, but no daemon has acked the capture change yet.
     expect(result).toMatchObject({ visibility: 'private', visibilityRev: 3, state: 'pending' })
   })
+
+  it('sends the full member list beside the visibility when one is given', async () => {
+    setApiOrgId('org-1')
+    const fetchMock = vi.fn(
+      async (_input: RequestInfo | URL, _init?: RequestInit) =>
+        new Response(
+          JSON.stringify({
+            id: 'acp-1',
+            visibility: 'org',
+            visibilityRev: 3,
+            sharedWith: ['u-2'],
+            cascadedSessionIds: [],
+            state: 'applied'
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } }
+        )
+    )
+    vi.stubGlobal('fetch', fetchMock)
+
+    const result = await putSessionVisibility('acp-1', 'org', ['u-2'])
+
+    expect(JSON.parse(String(fetchMock.mock.calls[0]![1]?.body))).toEqual({ visibility: 'org', sharedWith: ['u-2'] })
+    expect(result.sharedWith).toEqual(['u-2'])
+  })
 })
 
 describe('apiPut errors', () => {

@@ -51,6 +51,7 @@ import { makeSessionAccessResolver } from '../session-access.js'
 import { makeSenderIdentityResolver, withSenderIdentity, type SenderIdentity } from '../sender-identity.js'
 import { maySendInSession } from '../session-send-access.js'
 import { resolveShareSet } from '../sharing.js'
+import { ownerUserId } from '../../push/recipients.js'
 import { credentialKindOf } from '../plugins/auth.js'
 import {
   threadSummaryFor,
@@ -1427,6 +1428,7 @@ export function sessionRoutes(deps: HttpDeps) {
           externalResolution: s.externalResolution,
           feishuRegion: feishuRegionForSession(s, access.externalScopes),
           sharedWith: s.sharedWith,
+          ownerUserId: ownerUserId(s.ownerIdentity),
           // The §5.1 cutover state: CP read gates apply at commit, but the memory
           // boundary only takes effect once every affected daemon has acked.
           visibilityState: await visibilityStateOf(deps.visibilityPush, deps.repos, [s.id]),

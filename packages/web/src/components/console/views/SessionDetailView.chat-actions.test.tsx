@@ -198,6 +198,8 @@ const detail = (ownsConversation: boolean): SessionDetailDto =>
     id: 'session-1',
     parentSession: null,
     childSessions: [],
+    sharedWith: [],
+    ownerUserId: null,
     agentId: 'agent-1',
     platform: 'webchat',
     channel: 'conv-1',

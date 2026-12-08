@@ -1934,9 +1934,10 @@ remote URLs or absolute paths; full diagnostics stay in the daemon log.
 
 Once the owner publishes such a conversation, other members who may continue sessions may write
 at its root and in its threads, as in any shared session. While it stays private, its owner may
-instead name the members who may: they read and write in it exactly as everyone may in a published
-one, and a member the owner removes, or who leaves the organization, loses it at once. Messages keep
-their actual sender's identity and reach the existing coordinator, or the task holding their thread.
+instead name the members who may in its Share dialog, from among those who can use its agent: they
+read and write in it exactly as everyone may in a published one, and a member the owner removes,
+or who leaves the organization, loses it at once. Messages keep their actual sender's identity and
+reach the existing coordinator, or the task holding their thread.
 Members may also write from a task's own page: their message is a reply in the task's thread, goes
 to the task, and the task's answer streams back to them there. Viewer members stay read-only, a
 private conversation stays its owner's and its named members', and a task that has closed takes no
