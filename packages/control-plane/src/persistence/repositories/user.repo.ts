@@ -98,11 +98,7 @@ async function lockOrgMemberships(
  * Replace one local user identity with another in a resource's Selected
  * audience. Creator/modifier attribution is deliberately not touched.
  */
-function mergeResourceAudienceSql(
-  table: (typeof RESOURCE_AUDIENCE_TABLES)[number] | 'session_meta',
-  from: string,
-  to: string
-) {
+function mergeResourceAudienceSql(table: (typeof RESOURCE_AUDIENCE_TABLES)[number], from: string, to: string) {
   return Prisma.sql`
     UPDATE ${Prisma.raw(`"public"."${table}"`)} AS resource
     SET "sharedWith" = (
@@ -120,6 +116,18 @@ function mergeResourceAudienceSql(
       ) AS deduplicated
     )
     WHERE ${from} = ANY(COALESCE(resource."sharedWith", ARRAY[]::TEXT[]))
+  `
+}
+
+/** The same replacement in session member lists, through the partial GIN index on non-empty lists. */
+function mergeSessionListsSql(from: string, to: string) {
+  return Prisma.sql`
+    UPDATE "session_meta"
+    SET "sharedWith" = (
+      SELECT COALESCE(array_agg(DISTINCT CASE WHEN shared.user_id = ${from} THEN ${to} ELSE shared.user_id END), ARRAY[]::TEXT[])
+      FROM unnest("sharedWith") AS shared(user_id)
+    ), "updatedAt" = CURRENT_TIMESTAMP
+    WHERE "sharedWith" <> '{}' AND "sharedWith" @> ARRAY[${from}]::text[]
   `
 }
 
@@ -351,7 +359,7 @@ async function removeMembershipTx(
   await tx.$executeRaw(Prisma.sql`
     UPDATE "session_meta"
     SET "sharedWith" = array_remove("sharedWith", ${userId}), "updatedAt" = CURRENT_TIMESTAMP
-    WHERE "orgId" = ${orgId} AND ${userId} = ANY("sharedWith")
+    WHERE "orgId" = ${orgId} AND "sharedWith" <> '{}' AND "sharedWith" @> ARRAY[${userId}]::text[]
   `)
   // A departing member's own desktops leave with them: revoke the Computers and their keys (computer-use.md §3.6).
   const computerAgents = await revokeOwnedComputersTx(tx, orgId, userId)
@@ -760,9 +768,10 @@ export class PgUserRepo implements UserRepo {
 
         // sharedWith has no FK, so deleting the invited row alone would strand
         // a stale audience id. Preserve first-seen order while de-duplicating.
-        for (const table of [...RESOURCE_AUDIENCE_TABLES, 'session_meta'] as const) {
+        for (const table of RESOURCE_AUDIENCE_TABLES) {
           await tx.$executeRaw(mergeResourceAudienceSql(table, holder.id, userId))
         }
+        await tx.$executeRaw(mergeSessionListsSql(holder.id, userId))
 
         await tx.user.delete({ where: { id: holder.id } }) // frees the unique email
         await tx.user.update({ where: { id: userId }, data: { email } })

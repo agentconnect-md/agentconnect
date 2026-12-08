@@ -23,6 +23,7 @@ import {
   type SessionMeta
 } from '../../generated/prisma/client.js'
 import { withAmbientTx, type PrismaLike } from '../prisma.js'
+import { lockResourceWriteMemberships } from '../resource-membership-lock.js'
 import { lockSessionLineage } from '../session-lineage-lock.js'
 import { admitAtMilestone, countSessionStart, sessionAdmitted } from '../org-session-count.js'
 import type { SessionPolicyEnforcementOptions } from '../org-session-count.js'
@@ -2078,9 +2079,13 @@ export class PgSessionRepo implements SessionRepo {
       platform: string
       taskParentSessionId: string | null
     }) => boolean,
-    sharedWith?: readonly string[]
+    requested?: { sharedWith: readonly string[]; actorUserId: string }
   ): Promise<SessionVisibilityChange> {
     return withAmbientTx(this.db, async (tx) => {
+      // Membership before any session lock, as member removal takes them, so a departed id is dropped or pruned after.
+      const sharedWith = requested
+        ? (await lockResourceWriteMemberships(tx, { orgId, visibility: 'org', ...requested })).sharedWith
+        : undefined
       // Same fence as ingest, before this transaction's first row lock: the cascade below scans
       // for children, and a child whose row is still uncommitted is invisible to that scan.
       await lockSessionLineage(tx, [sessionId])

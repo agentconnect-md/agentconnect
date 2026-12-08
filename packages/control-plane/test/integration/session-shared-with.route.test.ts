@@ -10,7 +10,7 @@ import { buildHttpApp, type HttpApp } from '../fakes/build-http.js'
 import { PgUserRepo } from '../../src/persistence/repositories/user.repo.js'
 import { PgSessionRepo } from '../../src/persistence/repositories/session.repo.js'
 import { DEFAULT_ORG_ID } from '../../prisma/seed.js'
-import { SessionId } from '../../src/domain/ids.js'
+import { OrgId, SessionId } from '../../src/domain/ids.js'
 import type { OrgMemberRole } from '../../src/persistence/ports.js'
 
 const ORG = `/api/v1/orgs/${DEFAULT_ORG_ID}`
@@ -136,6 +136,7 @@ describe('a private session shared with named members', () => {
   it('carries the list to the lineage that follows the session, and refuses a provider-bound row', async () => {
     const owner = await makeUser('sw-owner', 'collaborator')
     const member = await makeUser('sw-member', 'collaborator')
+    const own = await makeUser('sw-own', 'collaborator')
     const { agentId, sessionId: root } = await seedPrivate(owner)
     const child = await seedSessionMeta(prisma, `s-child-${randomUUID()}`, agentId, {
       visibility: 'private',
@@ -162,11 +163,15 @@ describe('a private session shared with named members', () => {
     })
     expect(session).toMatchObject({ visibility: 'private', ownerIdentity: `user:${owner}`, sharedWith: [member] })
 
-    // A child its owner changed on its own keeps its own list.
-    expect((await setAudience(owner, late, { visibility: 'private', sharedWith: [] })).statusCode).toBe(200)
-    await setAudience(owner, root, { visibility: 'private', sharedWith: [] })
+    // A child its owner changed on its own keeps its own list while the root's changes.
+    expect((await setAudience(owner, late, { visibility: 'private', sharedWith: [own] })).statusCode).toBe(200)
+    expect((await setAudience(owner, root, { visibility: 'private', sharedWith: [] })).statusCode).toBe(200)
+    expect((await rowOf(root)).sharedWith).toEqual([])
     expect(await canRead(member, child)).toBe(false)
-    expect((await rowOf(late)).sharedWith).toEqual([])
+    expect((await rowOf(late)).sharedWith).toEqual([own])
+    expect(await canRead(own, late)).toBe(true)
+    expect(await canRead(member, late)).toBe(false)
+    expect(await canRead(own, child)).toBe(false)
 
     const bound = await seedSessionMeta(prisma, `s-bound-${randomUUID()}`, agentId, {
       visibility: 'private',
@@ -212,6 +217,22 @@ describe('a private session shared with named members', () => {
     const { sessionId } = await seedPrivate(owner, { sharedWith: [member, stays].sort() })
 
     await users().removeMember(DEFAULT_ORG_ID, member, owner)
+
+    expect((await rowOf(sessionId)).sharedWith).toEqual([stays])
+  })
+
+  it('stores nothing for a member who left before the list write took its locks', async () => {
+    const owner = await makeUser('sw-owner', 'owner')
+    const member = await makeUser('sw-member', 'collaborator')
+    const stays = await makeUser('sw-stays', 'collaborator')
+    const { sessionId } = await seedPrivate(owner)
+
+    // The route resolved the list while the member was still here; the removal commits before the write.
+    await users().removeMember(DEFAULT_ORG_ID, member, owner)
+    await new PgSessionRepo(prisma).setVisibility(OrgId(DEFAULT_ORG_ID), SessionId(sessionId), 'private', undefined, {
+      sharedWith: [member, stays],
+      actorUserId: owner
+    })
 
     expect((await rowOf(sessionId)).sharedWith).toEqual([stays])
   })

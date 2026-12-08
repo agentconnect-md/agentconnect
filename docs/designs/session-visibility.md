@@ -193,10 +193,14 @@ enum VisibilitySource {
   while the row is `private` and has no `externalProvider`, and it stays stored
   while the row is `org`, so going back to `private` restores it. A
   provider-bound row never takes a list. Who may change it, how it travels down
-  a lineage and how the predicate reads it are §4.3, §4.5 and §5. The column has
-  no GIN index: the predicate tests it per candidate row and never searches by
-  it. A member who leaves the organization is removed from every list; the
-  owner keeps the session regardless. `private` stays excluded from shared
+  a lineage and how the predicate reads it are §4.3, §4.5 and §5. The view
+  predicate tests the list on each candidate row, but removing a departing
+  member and merging an invited account search by member, so a partial GIN
+  index covers the non-empty lists (`WHERE "sharedWith" <> '{}'`, which keeps it
+  small and off the ingest path), and both statements search with
+  `"sharedWith" <> '{}' AND "sharedWith" @> ARRAY[:id]`. A member who leaves
+  the organization is removed from every list; the owner keeps the session
+  regardless. `private` stays excluded from shared
   memory (§5.1) whatever the list holds.
 - `ExternalScope` stores only the stable provider resource identity and the
   credential locator needed to ask the provider. It never stores provider ACLs.
@@ -460,6 +464,9 @@ Notes:
 `{ visibility: 'private' | 'org', sharedWith?: string[] }`. `sharedWith` is
 intersected with the organization's current members and service accounts, as
 an Agent's sharing is, and drops the owner; omitted, the stored list stays. The
+write locks those memberships `FOR SHARE` and intersects again inside its
+transaction, before any session lock, so a member removed meanwhile is either
+pruned after the write or dropped from it. The
 response and the session detail return the list to anyone who can view the
 session. A list change moves no capture gate, so it bumps no `visibilityRev` and
 pushes nothing to the daemon (§5.1). Both changes are allowed ONLY for the

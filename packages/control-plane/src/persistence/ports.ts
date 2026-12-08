@@ -2803,8 +2803,8 @@ export interface SessionRepo {
       platform: string
       taskParentSessionId: string | null
     }) => boolean,
-    /** The member list to store (§4.3), already resolved to current members; omitted keeps the stored one. */
-    sharedWith?: readonly string[]
+    /** The member list to store (§4.3), re-intersected with membership under lock beside its actor; omitted keeps the stored one. */
+    requested?: { sharedWith: readonly string[]; actorUserId: string }
   ): Promise<SessionVisibilityChange>
   /** Raise the daemon-ack watermark (§5.1). Monotonic: a late ack for an older
    *  revision never lowers it, so the tighten stays `applied`. */
