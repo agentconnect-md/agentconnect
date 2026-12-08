@@ -1,4 +1,4 @@
-// Artifact roles under the sharing model (docs/designs/artifacts.md §6.1, §6.2, D30–D40); pure, the caller reads identities and provider decisions.
+// Artifact and folder roles under the sharing model (docs/designs/artifacts.md §6.1, §6.2, §15, D30–D40); pure, the caller reads identities, provider decisions and the folders above.
 import type { ArtifactViewer, ArtifactVisibility } from './artifact-policy.js'
 import { externalScopeIsAllowed } from './policy.js'
 
@@ -23,8 +23,11 @@ export interface ArtifactAccessEntry {
   role: ArtifactGrantRole
 }
 
-/** The sharing fields of an artifact (§4.1). */
-export interface ArtifactSharing {
+/** The deepest folder chain a role reads; the product sets no depth limit, this cap only protects (§15). */
+export const MAX_FOLDER_DEPTH = 20
+
+/** The sharing fields an artifact or a folder has of its own (§4.1). */
+export interface OwnSharing {
   orgId: string
   /** `user:<id>` or `<im>:<uid>`; null means organization owners act as owner (D21). */
   ownerIdentity: string | null
@@ -38,6 +41,11 @@ export interface ArtifactSharing {
   externalProvider: string | null
   externalScopeId: string | null
   entries: readonly ArtifactAccessEntry[]
+}
+
+/** An artifact's or a folder's sharing with the folders above it, nearest first; empty at its owner's top level (§6.1 rule 9). */
+export interface ArtifactSharing extends OwnSharing {
+  folders: readonly OwnSharing[]
 }
 
 const RANK: Record<ArtifactRole, number> = { viewer: 1, editor: 2, owner: 3 }
@@ -83,7 +91,7 @@ export function principalIncludes(principal: ArtifactPrincipal, viewer: Artifact
 }
 
 /** What general access gives a signed-in member; Anyone with the link needs the link itself, so the console's id alone gives nothing. */
-function generalAccessRoleFor(sharing: ArtifactSharing, viewer: ArtifactViewer): ArtifactGrantRole | null {
+function generalAccessRoleFor(sharing: OwnSharing, viewer: ArtifactViewer): ArtifactGrantRole | null {
   switch (sharing.generalAccess) {
     case 'restricted':
       return null
@@ -98,25 +106,36 @@ function generalAccessRoleFor(sharing: ArtifactSharing, viewer: ArtifactViewer):
   }
 }
 
-/** §6.1: the highest of ownership, the viewer's own or group entries, and general access; null is no access. */
+/** §6.1: the highest of ownership, the viewer's own or group entries, general access, and what each folder above gives; null is no access. */
 export function artifactRoleOf(sharing: ArtifactSharing, viewer: ArtifactViewer): ArtifactRole | null {
-  if (sharing.orgId !== viewer.orgId) return null
-  if (sharing.ownerIdentity !== null && viewer.identitySet.has(sharing.ownerIdentity)) return 'owner'
-  let role: ArtifactRole | null = generalAccessRoleFor(sharing, viewer)
-  for (const entry of sharing.entries) {
+  return roleWithin(sharing, sharing.folders.slice(0, MAX_FOLDER_DEPTH), viewer)
+}
+
+/** One object's role with `above` the folders over it, nearest first, each worked out the same way. */
+function roleWithin(own: OwnSharing, above: readonly OwnSharing[], viewer: ArtifactViewer): ArtifactRole | null {
+  if (own.orgId !== viewer.orgId) return null
+  if (own.ownerIdentity !== null && viewer.identitySet.has(own.ownerIdentity)) return 'owner'
+  let role: ArtifactRole | null = generalAccessRoleFor(own, viewer)
+  for (const entry of own.entries) {
     if (principalIncludes(entry.principal, viewer)) role = higherRole(role, entry.role)
   }
+  // Rules 9 and 10: never less than the folder above gives, and the folder's owner edits what others created in it.
+  const [parent, ...rest] = above
+  if (parent) role = higherRole(role, inheritedRole(roleWithin(parent, rest, viewer)))
   // D21, as today: organization owners act as a missing owner where they can view it, and are its only viewers when Restricted.
-  if (sharing.ownerIdentity === null && viewer.principal.role === 'owner') {
-    return role !== null || sharing.generalAccess === 'restricted' ? 'owner' : null
+  if (own.ownerIdentity === null && viewer.principal.role === 'owner') {
+    return role !== null || own.generalAccess === 'restricted' ? 'owner' : null
   }
   return role
 }
 
+/** What a role on a folder gives on what is in it: ownership of the folder is Editor there (rule 10). */
+const inheritedRole = (role: ArtifactRole | null): ArtifactGrantRole | null => (role === 'owner' ? 'editor' : role)
+
 /** The Artifacts page's places (§11.5): My artifacts, Shared with me, Organization. */
 export type ArtifactPlace = 'mine' | 'shared' | 'org'
 
-/** Whether an artifact is in one of the viewer's places; an opened Anyone-with-the-link artifact is never recorded, so in none. */
+/** Whether an artifact or folder is in one of the viewer's places; Shared with me is what names the viewer itself, never what a folder above gives (§15). */
 export function artifactInPlace(place: ArtifactPlace, sharing: ArtifactSharing, viewer: ArtifactViewer): boolean {
   if (sharing.orgId !== viewer.orgId) return false
   // Entries give at most Editor, so Owner is the owner's alone, or organization owners' for a missing owner, as an administrator's (D21).
@@ -144,6 +163,8 @@ export const ArtifactPermission = {
   /** Have the agent publish a new revision (§7.2). */
   Update: 'update',
   Rename: 'rename',
+  /** Create in or put something in; asked of a folder (§6.1 rule 10). */
+  AddTo: 'add-to',
   /** Change the list, general access and fixed-revision links. */
   Share: 'share',
   Move: 'move',
@@ -157,7 +178,7 @@ export const ArtifactPermission = {
 
 export type ArtifactPermission = (typeof ArtifactPermission)[keyof typeof ArtifactPermission]
 
-/** §6.1's table, with organization owners' moderation (D40, the review page) and their no-view rights over an unlinked owner's artifact (D39). */
+/** §6.1's table for an artifact or a folder, with organization owners' moderation (D40, the review page) and their no-view rights over an unlinked owner's (D39). */
 export function artifactCan(permission: ArtifactPermission, sharing: ArtifactSharing, viewer: ArtifactViewer): boolean {
   if (sharing.orgId !== viewer.orgId) return false
   const role = artifactRoleOf(sharing, viewer)
@@ -169,6 +190,7 @@ export function artifactCan(permission: ArtifactPermission, sharing: ArtifactSha
       return roleAtLeast(role, 'viewer')
     case ArtifactPermission.Update:
     case ArtifactPermission.Rename:
+    case ArtifactPermission.AddTo:
       return roleAtLeast(role, 'editor')
     case ArtifactPermission.Share:
     case ArtifactPermission.Move:
@@ -182,6 +204,20 @@ export function artifactCan(permission: ArtifactPermission, sharing: ArtifactSha
     case ArtifactPermission.ModerateLink:
       return canShare || orgOwner
   }
+}
+
+/** Why a move is refused: no right on what moves, or none on the destination. */
+export type MoveRefusal = 'item' | 'destination'
+
+/** Rule 11 and §15: a move needs Move on the item (editors only while they can share) and AddTo on the destination; null is the owner's top level. */
+export function moveRefusal(
+  item: ArtifactSharing,
+  destination: ArtifactSharing | null,
+  viewer: ArtifactViewer
+): MoveRefusal | null {
+  if (!artifactCan(ArtifactPermission.Move, item, viewer)) return 'item'
+  if (destination && !artifactCan(ArtifactPermission.AddTo, destination, viewer)) return 'destination'
+  return null
 }
 
 /** The fields §16.1 reads from an artifact before the sharing model. */

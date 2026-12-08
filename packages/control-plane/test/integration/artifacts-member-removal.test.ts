@@ -1,10 +1,10 @@
-// A departed member's artifacts pass to organization owners on every removal path (artifacts.md D21, §6.3).
+// A departed member's artifacts and folders pass to organization owners on every removal path (artifacts.md D21, §6.3).
 import { randomUUID } from 'node:crypto'
 import { afterEach, describe, expect, it } from 'vitest'
 import { prisma } from '../setup.db.js'
 import { buildHttpApp, type HttpApp } from '../fakes/build-http.js'
 import { agentAndSession, harness, makeUser, publish } from '../fixtures/artifacts.js'
-import { PgUserRepo } from '../../src/persistence/index.js'
+import { PgArtifactFolderRepo, PgUserRepo } from '../../src/persistence/index.js'
 import type { SessionAccessPlugin } from '../../src/http/session-access-plugin.js'
 import { DEFAULT_ORG_ID, DEFAULT_OWNER_ID } from '../../prisma/seed.js'
 
@@ -25,6 +25,22 @@ function appAs(userId: string, service: Service, plugins?: SessionAccessPlugin[]
 }
 
 const ownerOf = async (id: string) => (await prisma.artifact.findUniqueOrThrow({ where: { id } })).ownerIdentity
+const folderOwnerOf = async (id: string) =>
+  (await prisma.artifactFolder.findUniqueOrThrow({ where: { id } })).ownerIdentity
+
+/** A folder at `ownerIdentity`'s top level (artifacts.md §15). */
+async function folderOf(ownerIdentity: string): Promise<string> {
+  const created = await new PgArtifactFolderRepo(prisma).create({
+    orgId: DEFAULT_ORG_ID,
+    name: 'reports',
+    ownerIdentity,
+    parentId: null,
+    externalProvider: null,
+    externalScopeId: null
+  })
+  if (typeof created === 'string') throw new Error(created)
+  return created.id
+}
 const view = async (app: HttpApp, id: string) =>
   (await app.app.inject({ method: 'GET', url: `${ORG}/artifacts/${id}` })).statusCode
 
@@ -49,6 +65,7 @@ describe('member removal — artifacts', () => {
     const priv = await privateArtifact(h, `user:${dana}`)
     const shared = await orgArtifact(h, dana)
     const erins = await privateArtifact(h, `user:${erin}`)
+    const danasFolder = await folderOf(`user:${dana}`)
     // A row of another organization carries the same identity and is not this removal's.
     const elsewhere = randomUUID()
     await prisma.artifact.create({
@@ -77,6 +94,7 @@ describe('member removal — artifacts', () => {
     expect(await ownerOf(shared)).toBeNull()
     expect(await ownerOf(erins)).toBe(`user:${erin}`)
     expect(await ownerOf(elsewhere)).toBe(`user:${dana}`)
+    expect(await folderOwnerOf(danasFolder)).toBeNull()
     // The formerly private artifact is the organization owners' to view and manage, and still no one else's.
     expect(await view(asOwner, priv)).toBe(200)
     expect(await view(asErin, priv)).toBe(404)
@@ -140,8 +158,10 @@ describe('member removal — artifacts', () => {
     const h = harness()
     const dana = await makeUser(`art-account-dana-${randomUUID()}`, 'collaborator')
     const priv = await privateArtifact(h, `user:${dana}`)
+    const folder = await folderOf(`user:${dana}`)
     expect((await appAs(dana, h.service).app.inject({ method: 'DELETE', url: '/api/v1/me' })).statusCode).toBe(204)
     expect(await ownerOf(priv)).toBeNull()
+    expect(await folderOwnerOf(folder)).toBeNull()
   })
 
   it('clears a deleted service account’s artifacts', async () => {

@@ -1,10 +1,13 @@
 import { describe, expect, it } from 'vitest'
 import {
   ArtifactPermission,
+  MAX_FOLDER_DEPTH,
   artifactCan,
+  artifactInPlace,
   artifactRoleOf,
   higherRole,
   migratedSharing,
+  moveRefusal,
   principalKey,
   sharingAfterAudienceWrite,
   sharingAfterLatestLink,
@@ -87,6 +90,7 @@ const sharing = (patch: Partial<ArtifactSharing>): ArtifactSharing => ({
   externalProvider: null,
   externalScopeId: null,
   entries: [],
+  folders: [],
   ...patch
 })
 
@@ -217,11 +221,12 @@ describe('artifactCan (artifacts.md §6.1, D39, D40)', () => {
       'fork',
       'update',
       'rename',
+      'add-to',
       'share',
       'move',
       'moderate-link'
     ])
-    expect(allowed(bobEditor(false), 'bob')).toEqual(['view', 'fork', 'update', 'rename'])
+    expect(allowed(bobEditor(false), 'bob')).toEqual(['view', 'fork', 'update', 'rename', 'add-to'])
   })
 
   it('lets a viewer view and fork only', () => {
@@ -250,6 +255,100 @@ describe('artifactCan (artifacts.md §6.1, D39, D40)', () => {
 
   it('holds the organization boundary', () => {
     expect(allowed(sharing({ generalAccess: 'organization' }), 'mallory')).toEqual([])
+  })
+})
+
+describe('folders (artifacts.md §6.1 rules 8 to 12, §15)', () => {
+  const bob = { kind: 'identity', identity: 'user:bob' } as const
+  const roles = (item: ArtifactSharing) =>
+    Object.fromEntries(
+      VIEWERS.map((viewer) => [viewer, artifactRoleOf(item, viewers[viewer])]).filter(([, role]) => role)
+    )
+  // vera's folder shared with bob as editor; alice's Restricted artifact inside it.
+  const veraFolder = sharing({ ownerIdentity: 'user:vera', entries: [{ principal: bob, role: 'editor' }] })
+  const inVeraFolder = (patch: Partial<ArtifactSharing> = {}) => sharing({ folders: [veraFolder], ...patch })
+
+  it('gives what is in a folder what the folder gives, and the folder’s owner Editor (rules 9, 10)', () => {
+    expect(roles(inVeraFolder())).toEqual({ alice: 'owner', bob: 'editor', vera: 'editor' })
+  })
+
+  it('never gives less than the folder: a viewer entry on the item keeps the folder’s Editor (rule 9)', () => {
+    expect(roles(inVeraFolder({ entries: [{ principal: bob, role: 'viewer' }] })).bob).toBe('editor')
+  })
+
+  it('lets an item give more than its folder', () => {
+    const item = inVeraFolder({ generalAccess: 'organization' })
+    expect(roles(item)).toEqual({ alice: 'owner', bob: 'editor', vera: 'editor', olga: 'viewer' })
+  })
+
+  it('works each folder above out the same way, to the top', () => {
+    const top = sharing({
+      ownerIdentity: 'user:vera',
+      generalAccess: 'conversation',
+      externalProvider: 'slack',
+      externalScopeId: S1
+    })
+    const middle = sharing({ ownerIdentity: 'user:alice' })
+    expect(roles(sharing({ ownerIdentity: 'user:alice', folders: [middle, top] }))).toEqual({
+      alice: 'owner',
+      bob: 'viewer',
+      vera: 'editor'
+    })
+  })
+
+  it('lets organization owners stand in for a missing folder owner as Editor on its content (D21)', () => {
+    expect(roles(sharing({ folders: [sharing({ ownerIdentity: null })] }))).toEqual({ alice: 'owner', olga: 'editor' })
+  })
+
+  it('makes an organization owner the stand-in for an ownerless item a folder lets them view (D21)', () => {
+    const folder = sharing({ ownerIdentity: 'user:vera', generalAccess: 'organization' })
+    const item = sharing({ ownerIdentity: null, generalAccess: 'link', folders: [folder] })
+    expect(roles(item)).toEqual({ alice: 'viewer', bob: 'viewer', vera: 'editor', olga: 'owner' })
+  })
+
+  it('reads no folder past the protective cap', () => {
+    const deep = (n: number) =>
+      sharing({
+        folders: [
+          ...Array.from({ length: n - 1 }, () => sharing({ ownerIdentity: 'user:alice' })),
+          sharing({ ownerIdentity: 'user:alice', entries: [{ principal: bob, role: 'viewer' }] })
+        ]
+      })
+    expect(roles(deep(MAX_FOLDER_DEPTH)).bob).toBe('viewer')
+    expect(roles(deep(MAX_FOLDER_DEPTH + 1)).bob).toBeUndefined()
+  })
+
+  it('lists in Shared with me only what names the viewer itself, not what a folder above gives', () => {
+    expect(artifactInPlace('shared', inVeraFolder(), viewers.bob)).toBe(false)
+    expect(artifactInPlace('shared', veraFolder, viewers.bob)).toBe(true)
+    expect(artifactInPlace('mine', inVeraFolder(), viewers.vera)).toBe(false)
+  })
+
+  it('lets editors create and put things in a folder, and viewers not (rule 10)', () => {
+    const folder = sharing({ ownerIdentity: 'user:vera', generalAccess: 'organization' })
+    expect(artifactCan(ArtifactPermission.AddTo, folder, viewers.bob)).toBe(false)
+    expect(artifactCan(ArtifactPermission.AddTo, veraFolder, viewers.bob)).toBe(true)
+    expect(artifactCan(ArtifactPermission.AddTo, veraFolder, viewers.vera)).toBe(true)
+  })
+
+  it('lets only the owner, or organization owners as moderation, delete a folder (rule 12, D40)', () => {
+    const deleters = VIEWERS.filter((viewer) => artifactCan(ArtifactPermission.Delete, veraFolder, viewers[viewer]))
+    expect(deleters).toEqual(['vera', 'olga'])
+    expect(artifactCan(ArtifactPermission.Delete, inVeraFolder(), viewers.vera)).toBe(false)
+  })
+
+  it('needs Move on the item and AddTo on the destination (rule 11)', () => {
+    const bobsFolder = sharing({ ownerIdentity: 'user:bob' })
+    const viewOnly = sharing({ ownerIdentity: 'user:vera', generalAccess: 'organization' })
+    // A folder's editor may move another person's item out, to its owner's top level, or into a folder they edit.
+    expect(moveRefusal(inVeraFolder(), null, viewers.bob)).toBeNull()
+    expect(moveRefusal(inVeraFolder(), bobsFolder, viewers.bob)).toBeNull()
+    expect(moveRefusal(inVeraFolder(), viewOnly, viewers.bob)).toBe('destination')
+    // "Editors can share" off on the item stops editors, the folder's owner included, from moving it.
+    expect(moveRefusal(inVeraFolder({ editorsCanShare: false }), null, viewers.bob)).toBe('item')
+    expect(moveRefusal(inVeraFolder({ editorsCanShare: false }), null, viewers.vera)).toBe('item')
+    expect(moveRefusal(inVeraFolder({ editorsCanShare: false }), bobsFolder, viewers.alice)).toBe('destination')
+    expect(moveRefusal(sharing({ generalAccess: 'organization' }), null, viewers.bob)).toBe('item')
   })
 })
 

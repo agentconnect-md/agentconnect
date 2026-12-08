@@ -1061,6 +1061,29 @@ export interface ArtifactManifest {
 export type ArtifactStorageMode = 'signed'
 export type ArtifactRevisionState = 'pending' | 'ready' | 'closed'
 
+/** A folder's own sharing as an artifact's or a folder's chain carries it (artifacts.md §4.1, §15). */
+export interface ArtifactFolderSharingRecord {
+  id: string
+  orgId: string
+  name: string
+  ownerIdentity: string | null
+  generalAccess: ArtifactGeneralAccess
+  generalAccessRole: ArtifactGrantRole
+  listed: boolean
+  editorsCanShare: boolean
+  externalProvider: string | null
+  externalScopeId: string | null
+  accessEntries: readonly ArtifactAccessEntry[]
+}
+
+/** A folder of artifacts (artifacts.md §15) with the folders above it, nearest first. */
+export interface ArtifactFolderRecord extends ArtifactFolderSharingRecord {
+  parentId: string | null
+  folders: readonly ArtifactFolderSharingRecord[]
+  createdAt: Date
+  updatedAt: Date
+}
+
 /** An agent-published deliverable (artifacts.md §4); its audience was copied from the session at creation. */
 export interface ArtifactRecord extends ArtifactAudience {
   id: string
@@ -1071,6 +1094,9 @@ export interface ArtifactRecord extends ArtifactAudience {
   listed: boolean
   editorsCanShare: boolean
   accessEntries: readonly ArtifactAccessEntry[]
+  /** The folder it is in, null at its owner's top level, and the folders above it, nearest first (§15). */
+  folderId: string | null
+  folders: readonly ArtifactFolderSharingRecord[]
   originSessionId: string | null
   /** The agent that produced revision 1, which alone may change the artifact (§7.2); null only for a row with no revision. */
   producedByAgentId: string | null
@@ -1338,6 +1364,26 @@ export interface ArtifactShareRecord {
 
 /** Which of an artifact's links: its `latest` one, or one revision's. */
 export type ArtifactShareTarget = { kind: 'latest' } | { kind: 'revision'; revisionNumber: number }
+
+/** A folder to create (artifacts.md §15): at its owner's top level, or in `parentId`. */
+export interface NewArtifactFolder {
+  orgId: string
+  name: string
+  ownerIdentity: string | null
+  parentId: string | null
+  /** The conversation Anyone in the conversation refers to; only a folder an agent creates in a channel has one. */
+  externalProvider: string | null
+  externalScopeId: string | null
+  /** Its general access and list; absent, Restricted with only the owner (§15). */
+  sharing?: MigratedSharing
+}
+
+/** Folders and the tree's closure (artifacts.md §15); every read carries the folders above, nearest first. */
+export interface ArtifactFolderRepo {
+  /** `parent-gone` when the parent is not in the organization, `too-deep` past MAX_FOLDER_DEPTH levels. */
+  create(folder: NewArtifactFolder): Promise<ArtifactFolderRecord | 'parent-gone' | 'too-deep'>
+  get(orgId: string, id: string): Promise<ArtifactFolderRecord | null>
+}
 
 /** A token minted for a new row or a reset: its hash, its sealed form and its tail. */
 export interface ArtifactShareToken {
