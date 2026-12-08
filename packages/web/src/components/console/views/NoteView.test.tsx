@@ -172,6 +172,22 @@ describe('the notes page', () => {
     await render()
     expect(container.querySelector('[data-notes-header]')).not.toBeNull()
     expect(document.body.querySelector('[data-notes-source]')).toBeNull()
+    // With no dock the divider reaches the page's edge, and the bar keeps no room for a Panels toggle.
+    const column = container.querySelector('[data-notes-column]')!
+    expect(column.classList.contains('desktop:before:-left-[30px]')).toBe(true)
+    expect(column.classList.contains('desktop:before:-right-[30px]')).toBe(true)
+    expect(container.querySelector('[data-notes-header]')!.classList.contains('desktop:max-wide:pr-11')).toBe(false)
+  })
+
+  it('runs the header’s divider from the nav’s edge to the dock, and clears the Panels toggle where the dock is a drawer', async () => {
+    await render()
+    const column = container.querySelector('[data-notes-column]')!
+    expect(column.classList.contains('desktop:before:-left-[30px]')).toBe(true)
+    expect(column.classList.contains('desktop:before:right-0')).toBe(true)
+    expect(column.classList.contains('desktop:max-wide:before:-right-[30px]')).toBe(true)
+    const header = container.querySelector('[data-notes-header]')!
+    expect(header.classList.contains('border-b')).toBe(false)
+    expect(header.classList.contains('desktop:max-wide:pr-11')).toBe(true)
   })
 
   it('switches between the notes and the conversation on a phone', async () => {
