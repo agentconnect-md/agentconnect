@@ -3175,6 +3175,7 @@ export function buildContainer(
     clock
   })
   httpDeps.mcpTokenResolver = mcpTokenService
+  httpDeps.mcpOutboundAllowlist = mcpOutboundAllowlist
   const mcpOauthRebind = makeOauthRebind(httpDeps, mcpPush, mcpTokenService)
   const rebindProvider = async (orgId: OrgId, providerId: string): Promise<void> => {
     const provider = await repos.mcpProvider.get(orgId, providerId)

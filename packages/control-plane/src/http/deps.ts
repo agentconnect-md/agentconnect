@@ -601,6 +601,8 @@ export interface HttpDeps {
    *  way — a rotation or a PATCH that reads the static header set would overwrite a working
    *  OAuth binding with no Authorization at all. */
   mcpTokenResolver?: McpTokenResolver
+  /** Hosts the CP lets an MCP provider's url name though they are private (CP_ALLOWED_OUTBOUND_HOSTS + AGENTCONNECT_INTERNAL_ALLOWED_HOSTS). */
+  mcpOutboundAllowlist?: ReadonlySet<string>
   /** Stop projecting a disconnected grant into the relay pool. Joins the provider chain. */
   mcpOauthUnbind?: (orgId: OrgId, provider: McpProviderRecord) => Promise<void>
   /** GitLab OAuth surface (gitlab-com-integration.md §9); absent ⇒ routes 404.

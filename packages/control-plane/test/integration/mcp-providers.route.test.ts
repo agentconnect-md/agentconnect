@@ -60,6 +60,33 @@ async function createAgent(app: HttpApp, name: string, mcpServers: string[]): Pr
   return res.json().id as string
 }
 
+describe('POST/PATCH /mcp-providers — a private upstream url', () => {
+  const PRIVATE = 'http://172.17.0.1:9445/mcp'
+  const post = (app: HttpApp, name: string, url: string) =>
+    app.app.inject({ method: 'POST', url: `${ORG}/mcp-providers`, payload: { name, url } })
+
+  it('is refused without the CP outbound allowlist naming its host', async () => {
+    const res = await post(makeApp(), 'internal-tools', PRIVATE)
+    expect(res.statusCode).toBe(400)
+    expect(res.json().message).toBe('url host is a private, loopback, link-local, or metadata IP')
+  })
+
+  it('is stored, and can be edited to, when the allowlist names the host; others stay refused', async () => {
+    const app = buildHttpApp(prisma, undefined, undefined, undefined, {
+      mcpOutboundAllowlist: new Set(['172.17.0.1', '10.0.0.5'])
+    })
+    opened.push(app)
+    const created = await post(app, 'internal-tools', PRIVATE)
+    expect(created.statusCode).toBe(201)
+    const id = created.json().id as string
+    const patch = (url: string) =>
+      app.app.inject({ method: 'PATCH', url: `${ORG}/mcp-providers/${id}`, payload: { url } })
+    expect((await patch('http://10.0.0.5/mcp')).statusCode).toBe(200)
+    expect((await patch('http://10.0.0.6/mcp')).statusCode).toBe(400)
+    expect((await post(app, 'metadata', 'http://169.254.169.254/latest')).statusCode).toBe(400)
+  })
+})
+
 describe('DELETE /mcp-providers/:id — referenced-guard', () => {
   it('409s while an agent still enables the provider; deletes once unselected', async () => {
     const app = makeApp()

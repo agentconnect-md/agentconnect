@@ -21,7 +21,8 @@ import {
   type McpToolPolicy,
   type RcMcpAssign
 } from '@agentconnect.md/protocol'
-import { privateV4, privateV6 } from '../net/private-address.js'
+import { linkLocalOrUnspecifiedV4, linkLocalOrUnspecifiedV6, privateV4, privateV6 } from '../net/private-address.js'
+import { hostAllowlisted } from '../net/guarded-fetch.js'
 import type { AgentMcpToolPolicyRecord, McpGrantCustody } from '../persistence/ports.js'
 import { definitionToolDecisions, type CatalogToolView } from './mcpToolPolicy.js'
 
@@ -36,14 +37,8 @@ interface ProviderView {
   ui?: boolean
 }
 
-/**
- * Fast-fail SSRF gate for a user-supplied upstream MCP url (§5.3). Returns a reason
- * string when the url must be REJECTED at write time, or null when it may be stored.
- * The relay does the authoritative DNS-time guard on every outbound call; this only
- * bounces an obviously-bad url or a literal private/loopback/link-local/metadata IP.
- * ponytail: literal-IP + protocol check only; DNS-rebinding is the relay's job.
- */
-export function blockedUpstreamUrl(raw: string): string | null {
+/** Write-time SSRF gate for an upstream url (§5.3): a reason to reject, or null; a host in `allowlist` may be private but never link-local or metadata, and the relay still guards every call. */
+export function blockedUpstreamUrl(raw: string, allowlist?: ReadonlySet<string>): string | null {
   let u: URL
   try {
     u = new URL(raw)
@@ -54,11 +49,12 @@ export function blockedUpstreamUrl(raw: string): string | null {
   if (u.username || u.password) return 'url must not contain credentials'
   let host = u.hostname
   if (host.startsWith('[') && host.endsWith(']')) host = host.slice(1, -1) // IPv6 literal
-  if (host.toLowerCase() === 'localhost') return 'url host resolves to a private/loopback address'
   const fam = net.isIP(host)
-  if ((fam === 4 && privateV4(host)) || (fam === 6 && privateV6(host))) {
-    return 'url host is a private, loopback, link-local, or metadata IP'
-  }
+  const blockedIp = 'url host is a private, loopback, link-local, or metadata IP'
+  if ((fam === 4 && linkLocalOrUnspecifiedV4(host)) || (fam === 6 && linkLocalOrUnspecifiedV6(host))) return blockedIp
+  if (allowlist && hostAllowlisted(allowlist, u)) return null
+  if (host.toLowerCase() === 'localhost') return 'url host resolves to a private/loopback address'
+  if ((fam === 4 && privateV4(host)) || (fam === 6 && privateV6(host))) return blockedIp
   return null
 }
 

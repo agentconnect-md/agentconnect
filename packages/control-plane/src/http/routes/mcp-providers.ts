@@ -266,7 +266,7 @@ export function mcpProviderRoutes(deps: HttpDeps) {
             .code(400)
             .send({ error: 'Bad Request', statusCode: 400, message: 'only the http transport is supported' })
         }
-        const blocked = blockedUpstreamUrl(req.body.url)
+        const blocked = blockedUpstreamUrl(req.body.url, deps.mcpOutboundAllowlist)
         if (blocked) {
           return reply.code(400).send({ error: 'Bad Request', statusCode: 400, message: blocked })
         }
@@ -361,7 +361,7 @@ export function mcpProviderRoutes(deps: HttpDeps) {
           })
         }
         if (req.body.url !== undefined) {
-          const blocked = blockedUpstreamUrl(req.body.url)
+          const blocked = blockedUpstreamUrl(req.body.url, deps.mcpOutboundAllowlist)
           if (blocked) return reply.code(400).send({ error: 'Bad Request', statusCode: 400, message: blocked })
         }
         // Name is immutable (see UpdateMcpProviderBody): agents bind by name and there's

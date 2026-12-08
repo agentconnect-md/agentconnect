@@ -139,6 +139,26 @@ describe('blockedUpstreamUrl (SSRF fast-fail)', () => {
       expect(blockedUpstreamUrl(u), u).not.toBeNull()
     }
   })
+  it('accepts a private host the CP outbound allowlist names, by host or host:port', () => {
+    const allowlist = new Set(['172.17.0.1', 'tools.internal', 'localhost', '10.0.0.5:9445', '[fd00::5]:8443'])
+    for (const u of [
+      'http://172.17.0.1:9445/mcp',
+      'http://tools.internal/mcp',
+      'http://localhost:3000/mcp',
+      'http://10.0.0.5:9445/mcp',
+      'https://[fd00::5]:8443/mcp'
+    ]) {
+      expect(blockedUpstreamUrl(u, allowlist), u).toBeNull()
+    }
+    expect(blockedUpstreamUrl('http://10.0.0.5:9446/mcp', allowlist)).not.toBeNull() // another port
+    expect(blockedUpstreamUrl('http://172.17.0.2/mcp', allowlist)).not.toBeNull() // another host
+  })
+  it('still rejects link-local and metadata addresses even when allowlisted', () => {
+    const allowlist = new Set(['169.254.169.254', 'fe80::1', '0.0.0.0'])
+    for (const u of ['http://169.254.169.254/latest/meta-data', 'http://[fe80::1]/mcp', 'http://0.0.0.0/mcp']) {
+      expect(blockedUpstreamUrl(u, allowlist), u).not.toBeNull()
+    }
+  })
 })
 
 describe('mcpRcAssign', () => {
