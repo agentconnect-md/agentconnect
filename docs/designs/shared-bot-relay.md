@@ -843,7 +843,9 @@ daemon refuses a turn whose `origin` it does not know as `unsupported`.
   another turn on the session is still being admitted, has not sent its `done`,
   or is queued. A turn that has sent its `done` but is still finalizing does not
   count, because a caller may send its next turn as soon as it reads the end;
-  that next turn waits behind the finalization.
+  that next turn waits behind the finalization. A plain turn on a busy session
+  is refused before its Decision gate, so it spends no evaluation and leaves no
+  record in Recent evaluations.
 - The slot is held until the daemon's `done` for that turn, not until the HTTP
   response ends. Closing the HTTP stream does not cancel the turn; the AI
   SDK's `stop()` aborts only the fetch, and the turn finishes into the session
