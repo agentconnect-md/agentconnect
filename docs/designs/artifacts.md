@@ -204,7 +204,8 @@ The details are settled in the implementing changes; this is the shape.
   the same shape.
 - **The decision:** one pure function gives a person's role on an object (the highest of §6.1's
   sources). It replaces the audience check and the session comparison used before D30; list queries use
-  the same rule in SQL, and tests keep the two aligned.
+  the same rule in SQL, and tests keep the two aligned; that test is an acceptance item of
+  §14.1's phase 1.
 - **Interfaces:** read and write an object's list and general access, and transfer ownership;
   create, rename, move and delete a folder; list by My artifacts, Shared with me and
   Organization, and by folder; a read-only interface for a folder's public page. Artifacts and
@@ -213,6 +214,11 @@ The details are settled in the implementing changes; this is the shape.
   `audience` field is still returned, derived from the new fields, and an old client that
   writes it is mapped to the matching tier. The agent tools' new parameters sit behind a new CP
   feature, and an older daemon does not offer them.
+- **Settled in the implementing phases:** the role an old client's write of `org` maps to, and
+  that the derived `audience` never reads narrower than the truth; what an organization owner's
+  "turn off" on the public-links review page sets general access to; what deleting a folder does
+  with its subfolders; which channels can be added to a list as a group, and whether the person
+  adding one must be in it.
 
 ## 5. Storage and the byte path
 
@@ -624,7 +630,8 @@ organization-visible artifact does today; when it is off, a member needs the add
 it.
 
 **"Anyone with the link · Editor"** means here: an organization member with the link can edit;
-someone outside the organization has no agent to use, so in practice can only view.
+someone outside the organization has no agent to use, so in practice can only view. A role
+above Viewer belongs only to a signed-in member.
 
 ### 6.3 Who can do what
 
@@ -1135,7 +1142,7 @@ the loopback address with a locally trusted certificate.
 | P1  | Manifest in the database or as an object in the bucket                                                                                                                                                                                                                  | The database. File counts are bounded, and paths, sizes and digests are metadata of the same kind `session_file_snapshot` holds                                         |
 | P5  | Whether the daemon also checks that the session fetched or published the base it names. The refusal tells the agent the latest number, so an agent can name it without merging (§5.6)                                                                                   | Not at first: the refusal tells the agent to fetch and reapply. Add the check if agents are seen skipping the merge                                                     |
 | P17 | What a new artifact created in a session whose audience is the agent's editors gets (such as a conversation a person outside the organization opens by mail); §6.2's defaults do not cover it, and the agent's editors group otherwise comes only from migration (§4.1) | As the migration does for an `editors` artifact (§16): no owner, so organization owners act as owner (D21); Restricted; the agent's editors group as Editor on the list |
-| P18 | Whether organization owners can still delete any member's artifact as moderation, as they could before D31. Rules 5 and 12 let only the owner delete                                                                                                                    | The design as written: no; organization owners keep turning off and resetting public links (§6.3) and act as owner only for artifacts with no owner (D21)               |
+| P18 | Whether organization owners can still delete any member's artifact as moderation, as they could before D31. Rules 5 and 12 let only the owner delete; an organization at its size limit (§10.2) would then depend on each owner to free space                           | The design as written: no; organization owners keep turning off and resetting public links (§6.3) and act as owner only for artifacts with no owner (D21)               |
 
 ### 13.1 Settled: P2, the content domain in current engines
 
@@ -1272,16 +1279,16 @@ for no later step.
 
 The sharing model is built and released first, folders second. PR counts are estimates.
 
-| Phase | Scope                                                                                                                                                                                    | PRs (estimate) |
-| ----- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------- |
-| 1     | CP: owner, the list (with `<im>:<uid>` entries that take effect once linked), general access and the "editors can share" switch; the migration; the new decision; the sharing interfaces | 3 to 4         |
-| 2     | Agent side: every tool decides by the initiator's identity; the automatic fork and "only the agent that published it" are removed; the explanation when refused                          | 1 to 2         |
-| 3     | Web: the share dialog (§6.4), the Artifacts page's My artifacts / Shared with me / Organization, the new conditions for the Fork and Edit buttons                                        | 3              |
-| 4     | Mobile app: the share panel                                                                                                                                                              | 2              |
-| 5     | Docs: this document's §3, §4, §6, §7, §8.3, §11 and §13 brought to what shipped; product-conventions; the agent tool descriptions                                                        | 1              |
-| 6     | Folders, CP: the table, inheritance with no depth limit, creating, putting in and moving out, deleting a folder                                                                          | 3              |
-| 7     | Folders, web: the folder tree and view, moving; the share dialog is reused as it is                                                                                                      | 3 to 4         |
-| 8     | A folder's public address and share page; the agent publishing into a folder, creating and listing folders                                                                               | 3              |
+| Phase | Scope                                                                                                                                                                                                                                                                                                                                                               | PRs (estimate) |
+| ----- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------- |
+| 1     | CP: owner, the list (with `<im>:<uid>` entries that take effect once linked), general access and the "editors can share" switch; the migration; the new decision; the sharing interfaces                                                                                                                                                                            | 3 to 4         |
+| 2     | Agent side: every tool decides by the initiator's identity; the automatic fork and "only the agent that published it" are removed; the explanation when refused                                                                                                                                                                                                     | 1 to 2         |
+| 3     | Web: the share dialog (§6.4), the Artifacts page's My artifacts / Shared with me / Organization, the new conditions for the Fork and Edit buttons                                                                                                                                                                                                                   | 3              |
+| 4     | Mobile app: the share panel                                                                                                                                                                                                                                                                                                                                         | 2              |
+| 5     | Docs: this document's §3, §4, §6, §7, §8.3, §11 and §13 brought to what shipped, and D4, which a Restricted artifact in a shared session no longer meets as written; product-conventions; [notes.md](notes.md) §5; [mobile-artifacts.md](mobile-artifacts.md) S1's `permissions`; `.oss-scanner/threat_model.md`'s artifact invariants; the agent tool descriptions | 1              |
+| 6     | Folders, CP: the table, inheritance with no depth limit, creating, putting in and moving out, deleting a folder                                                                                                                                                                                                                                                     | 3              |
+| 7     | Folders, web: the folder tree and view, moving; the share dialog is reused as it is                                                                                                                                                                                                                                                                                 | 3 to 4         |
+| 8     | A folder's public address and share page; the agent publishing into a folder, creating and listing folders                                                                                                                                                                                                                                                          | 3              |
 
 **The sharing model is five phases, about ten to twelve PRs; folders are three phases, about
 ten; about twenty-two in all.** A trash, requesting access and folders in the mobile app are not
