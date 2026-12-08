@@ -409,10 +409,12 @@ function ArtifactListBody({
 
   // New folder: anyone at their own top level, and in a folder they can add to (rule 10).
   const canCreate = filters.folderId ? open?.permissions.addTo === true : filters.place === 'mine'
+  // Only My artifacts' own top level is known to be the top level; elsewhere a hidden folder above reads as unknown.
+  const atMineRoot = filters.place === 'mine' && !filters.folderId
   const moveSubjectOf = (row: OrgArtifactDto): MoveSubject => ({
     kind: 'artifact',
     id: row.id,
-    folderId: row.folder?.id ?? null,
+    folderId: row.folder?.id ?? filters.folderId ?? (atMineRoot ? null : undefined),
     title: row.title,
     viewerIsOwner: row.viewerIsOwner
   })
@@ -438,7 +440,8 @@ function ArtifactListBody({
             subject: {
               kind: 'folder',
               id: target.id,
-              parentId: target.path.at(-1)?.id ?? null,
+              parentId:
+                target.path.at(-1)?.id ?? (here ? undefined : (filters.folderId ?? (atMineRoot ? null : undefined))),
               title: target.name,
               viewerIsOwner: target.viewerIsOwner
             }

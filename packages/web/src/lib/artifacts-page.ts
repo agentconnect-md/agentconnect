@@ -248,8 +248,10 @@ export function moveRefusalOf(error: unknown): MoveRefusal {
 }
 
 /** What is being moved, for the destinations offered. */
+/** Where an item is: a folder id, null at the top level, undefined when a folder above it is hidden, so it may be anywhere. */
 export type MoveItem =
-  { kind: 'artifact'; id: string; folderId: string | null } | { kind: 'folder'; id: string; parentId: string | null }
+  | { kind: 'artifact'; id: string; folderId: string | null | undefined }
+  | { kind: 'folder'; id: string; parentId: string | null | undefined }
 
 /** Folders an item can be moved into: ones the caller can add to, not where it is now, nor a folder into itself or below itself. */
 export function moveDestinations(folders: readonly ArtifactFolderDto[], item: MoveItem): ArtifactFolderDto[] {

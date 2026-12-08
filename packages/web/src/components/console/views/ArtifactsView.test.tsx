@@ -864,6 +864,24 @@ describe('ArtifactsView folders (artifacts.md §15)', () => {
     expect(document.body.querySelector('[data-artifact-dialog="move"]')).toBeNull()
   })
 
+  it('offers the top level for a folder whose parent the person cannot see', async () => {
+    // Shared with me lists a folder of theirs whose parent is hidden: its path is empty, yet it is not at the top level.
+    api.listArtifactFolders.mockImplementation(async (filters: { parentId?: string; place?: string }) =>
+      filters.place === 'shared'
+        ? { folders: [folder(5, { path: [] })], nextCursor: null }
+        : { folders: [folder(4)], nextCursor: null }
+    )
+    api.listArtifacts.mockResolvedValue(page([]))
+    await renderView('place=shared')
+    await click(
+      (await openMenu(`[data-artifact-folder-row="${F(5)}"]`)).find((el) => el.getAttribute('data-action') === 'move')
+    )
+    const dialog = document.body.querySelector('[data-artifact-dialog="move"]')!
+    expect(
+      [...dialog.querySelectorAll('[data-move-destination]')].map((el) => el.getAttribute('data-move-destination'))
+    ).toEqual(['top', F(4)])
+  })
+
   it('keeps folders, breadcrumbs and New folder on a phone', async () => {
     env.mobile = true
     api.getArtifactFolder.mockResolvedValue(folder(2, { path: [{ id: F(1), name: 'Folder 1' }] }))
