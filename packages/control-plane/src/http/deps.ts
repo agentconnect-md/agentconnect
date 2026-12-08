@@ -258,6 +258,8 @@ export interface HttpDeps {
     session: SessionRepo
     /** Agent-published artifacts and their revisions (artifacts.md §4). */
     artifact: import('../persistence/ports.js').ArtifactRepo
+    /** Folders of artifacts and the tree's closure (artifacts.md §15). */
+    artifactFolder: import('../persistence/ports.js').ArtifactFolderRepo
     /** Per-session token usage → the `/usage` dashboard aggregates. */
     sessionUsage: SessionUsageRepo
     /** Per-organization session policies a deployment-level service delivers (org-session-policy.md). */

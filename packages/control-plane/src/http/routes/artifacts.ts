@@ -1,4 +1,4 @@
-// Artifact reads, the Artifacts page, share management, deletion and forks (artifacts.md §6.3, §8.1, §8.3, §11.5, §11.7): an artifact the caller may not act on reads as 404.
+// Artifact and folder reads, the Artifacts page, sharing, moves, deletion and forks (artifacts.md §6.3, §8.1, §8.3, §11.5, §11.7, §15): what the caller may not act on reads as 404.
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import { z } from 'zod'
 import type { ZodTypeProvider } from '../plugins/zod.js'
@@ -7,16 +7,30 @@ import { orgOf, ctxOf } from '../rbac.js'
 import { isArtifactOwner, type ArtifactViewer } from '../../authorization/artifact-policy.js'
 import {
   ArtifactPermission,
+  MAX_FOLDER_DEPTH,
   artifactCan,
   artifactRoleOf,
+  moveRefusal,
   principalKey,
   sharingAfterAudienceWrite,
   withEntryRole,
   withoutEntry,
+  type ArtifactGrantRole,
   type ArtifactPermission as Permission,
-  type ArtifactPrincipal
+  type ArtifactPrincipal,
+  type GeneralAccessChange,
+  type SharingState
 } from '../../authorization/artifact-roles.js'
-import { artifactAccessSubjects, derivedAudience, isChatIdentity, sharingOf } from '../../artifacts/sharing.js'
+import {
+  artifactAccessSubjects,
+  derivedAudience,
+  isChatIdentity,
+  lostAccess,
+  sharingOf,
+  visibleFoldersAbove,
+  type LostGrant,
+  type SharedObjectRecord
+} from '../../artifacts/sharing.js'
 import { canView, canViewSession } from '../../authorization/policy.js'
 import { AgentId, DaemonId, SessionId } from '../../domain/ids.js'
 import { NoConnection } from '../../orchestrator/outbound.js'
@@ -24,12 +38,15 @@ import { NOTES_SOURCE_MEDIA_FEATURE, NOTES_SOURCE_READS_FEATURE } from '@agentco
 import { assembleNotesMedia, NotesMediaRefusal, notesMediaHeaders } from '../notes-media.js'
 import { artifactEditAction, editReopensSession } from '../../artifacts/edit.js'
 import { artifactKind } from '../../artifacts/kind.js'
-import { setGeneralAccess } from '../../artifacts/general-access.js'
+import { setFolderGeneralAccess, setGeneralAccess } from '../../artifacts/general-access.js'
 import { ArtifactRefusal } from '../../artifacts/service.js'
 import { signFiles } from '../../artifacts/sign-files.js'
 import type { ArtifactLink } from '../../artifacts/shares.js'
 import type {
   AgentRecord,
+  ArtifactFolderCursor,
+  ArtifactFolderRecord,
+  ArtifactFolderSharingRecord,
   ArtifactListFilter,
   ArtifactRecord,
   ArtifactRevisionRecord,
@@ -41,7 +58,17 @@ import { decodeArtifactCursor, encodeArtifactCursor } from '../../persistence/re
 import { makeSessionAccessResolver, type SessionAccessSubject } from '../session-access.js'
 import {
   ArtifactDto,
+  ArtifactFolderDto,
+  ArtifactFolderListQuery,
+  ArtifactFolderMoveDto,
+  ArtifactFolderPageDto,
+  ArtifactFolderParams,
   ArtifactListQuery,
+  ArtifactMoveDto,
+  CreateArtifactFolderBody,
+  MoveArtifactBody,
+  MoveArtifactFolderBody,
+  RenameArtifactFolderBody,
   NotesListQuery,
   NotesPageDto,
   NotesSourcePageDto,
@@ -79,6 +106,13 @@ import {
 import { Tag } from '../plugins/openapi.js'
 
 const notFound = { error: 'Not Found', statusCode: 404, message: 'artifact not found' }
+const folderNotFound = { error: 'Not Found', statusCode: 404, message: 'folder not found' }
+const tooDeep = {
+  error: 'Conflict',
+  statusCode: 409,
+  code: 'ARTIFACT_FOLDER_TOO_DEEP',
+  message: `folders nest at most ${MAX_FOLDER_DEPTH} levels deep`
+}
 const shareNotFound = { error: 'Not Found', statusCode: 404, message: 'share not found' }
 const revisionNotFound = { error: 'Not Found', statusCode: 404, message: 'revision not found' }
 // The source conversation cannot be read now; `details.reason` says why (notes.md §7.3).
@@ -114,6 +148,50 @@ function entryMediaType(revision: ArtifactRevisionRecord): string {
 
 const kindOf = (revision: ArtifactRevisionRecord) => artifactKind(entryMediaType(revision), revision.manifest.entry)
 
+/** The opaque folder list cursor: the last row's name and id, in the order folder lists page by. */
+function encodeFolderCursor(row: ArtifactFolderCursor): string {
+  return Buffer.from(JSON.stringify([row.name, row.id]), 'utf8').toString('base64url')
+}
+
+function decodeFolderCursor(cursor: string): ArtifactFolderCursor | null {
+  try {
+    const [name, id] = JSON.parse(Buffer.from(cursor, 'base64url').toString('utf8')) as [unknown, unknown]
+    return typeof name === 'string' && typeof id === 'string' && /^[0-9a-f-]{36}$/i.test(id) ? { name, id } : null
+  } catch {
+    return null
+  }
+}
+
+const folderRef = (folder: ArtifactFolderSharingRecord | undefined) =>
+  folder ? { id: folder.id, name: folder.name } : null
+
+/** An artifact or a folder as the shared sharing handlers act on it (artifacts.md §4.1: one set of sharing interfaces). */
+type Shared = ArtifactRecord | ArtifactFolderRecord
+
+interface Shareable<R extends Shared> {
+  noun: 'artifact' | 'folder'
+  notFound: typeof notFound
+  load(req: FastifyRequest, id: string): Promise<{ object: R; viewer: ArtifactViewer; canView: boolean } | null>
+  changeSharing(
+    orgId: string,
+    id: string,
+    change: (state: SharingState) => SharingState,
+    by?: string
+  ): Promise<R | null>
+  transfer(
+    orgId: string,
+    id: string,
+    from: string | null,
+    to: string
+  ): Promise<{ state: 'transferred'; object: R } | { state: 'changed' | 'not-on-list' | 'not-a-member' } | null>
+  generalAccess(
+    req: FastifyRequest,
+    object: R,
+    change: GeneralAccessChange
+  ): Promise<{ state: 'no-conversation' | 'link-unavailable' | 'gone' } | { state: 'set'; object: R }>
+  answer(req: FastifyRequest, reply: FastifyReply, object: R): Promise<FastifyReply>
+}
+
 function revisionSummary(revision: ArtifactRevisionRecord) {
   return {
     number: revision.number,
@@ -131,8 +209,8 @@ export function artifactRoutes(deps: HttpDeps) {
   return async function artifactRoutesPlugin(app: FastifyInstance): Promise<void> {
     const r = app.withTypeProvider<ZodTypeProvider>()
     const sessionAccess = makeSessionAccessResolver(deps)
-    const can = (permission: Permission, artifact: ArtifactRecord, viewer: ArtifactViewer) =>
-      artifactCan(permission, sharingOf(artifact), viewer)
+    const can = (permission: Permission, object: SharedObjectRecord, viewer: ArtifactViewer) =>
+      artifactCan(permission, sharingOf(object), viewer)
     const canViewArtifact = (artifact: ArtifactRecord, viewer: ArtifactViewer) =>
       can(ArtifactPermission.View, artifact, viewer)
 
@@ -151,9 +229,9 @@ export function artifactRoutes(deps: HttpDeps) {
       }
     }
 
-    /** The request's member as a viewer of `artifacts`. */
-    const viewerOf = (req: FastifyRequest, artifacts: readonly ArtifactRecord[]) =>
-      viewerFor(req, artifacts.flatMap(artifactAccessSubjects))
+    /** The request's member as a viewer of `objects`, artifacts or folders, and every folder above them. */
+    const viewerOf = (req: FastifyRequest, objects: readonly SharedObjectRecord[]) =>
+      viewerFor(req, objects.flatMap(artifactAccessSubjects))
 
     /** The request's member as a viewer of every audience the organization's artifacts were given, for a list read in SQL. */
     const orgViewerOf = async (req: FastifyRequest): Promise<ArtifactViewer> => {
@@ -256,10 +334,10 @@ export function artifactRoutes(deps: HttpDeps) {
     const agentNameOf = async (req: FastifyRequest, agentId: string, agents: EditLookups['agents']) =>
       (await memo(agents, agentId, () => deps.repos.agent.get(orgOf(req), AgentId(agentId))))?.name ?? null
 
-    /** The artifact's sharing as the share dialog reads it (artifacts.md §6.4). */
+    /** An artifact's or a folder's sharing as the share dialog reads it (artifacts.md §6.4). */
     const sharingDto = async (
       req: FastifyRequest,
-      artifact: ArtifactRecord,
+      artifact: SharedObjectRecord,
       owner: Awaited<ReturnType<typeof personOf>> | null,
       members: Members,
       agents: EditLookups['agents']
@@ -313,6 +391,7 @@ export function artifactRoutes(deps: HttpDeps) {
         viewerIsOwner: isArtifactOwner(artifact, viewer.identitySet),
         role: artifactRoleOf(sharingOf(artifact), viewer),
         sharing: await sharingDto(req, artifact, owner, members, agents),
+        folder: folderRef(visibleFoldersAbove(artifact, viewer)[0]),
         originSessionId: artifact.originSessionId,
         latestRevision: artifact.latestRevision,
         forkedFrom:
@@ -334,7 +413,8 @@ export function artifactRoutes(deps: HttpDeps) {
           transferOwnership: can(ArtifactPermission.TransferOwnership, artifact, viewer),
           setEditorsCanShare: can(ArtifactPermission.SetEditorsCanShare, artifact, viewer),
           delete: can(ArtifactPermission.Delete, artifact, viewer),
-          moderateLinks: can(ArtifactPermission.ModerateLink, artifact, viewer)
+          moderateLinks: can(ArtifactPermission.ModerateLink, artifact, viewer),
+          move: can(ArtifactPermission.Move, artifact, viewer)
         }
       }
     }
@@ -430,16 +510,23 @@ export function artifactRoutes(deps: HttpDeps) {
     const audienceWritable = (artifact: ArtifactRecord) =>
       artifact.visibility === 'private' || artifact.visibility === 'org'
 
-    /** A refused action: 403 to someone who can view the artifact, otherwise it does not exist for them. */
-    const refuse = (reply: FastifyReply, canView: boolean, code = 'ARTIFACT_SHARE_FORBIDDEN') =>
+    /** A refused action: 403 to someone who can view the artifact or folder, otherwise it does not exist for them. */
+    const refuse = (
+      reply: FastifyReply,
+      canView: boolean,
+      code = 'ARTIFACT_SHARE_FORBIDDEN',
+      noun: 'artifact' | 'folder' = 'artifact',
+      details?: Record<string, unknown>
+    ) =>
       canView
         ? reply.code(403).send({
             error: 'Forbidden',
             statusCode: 403,
             code,
-            message: 'your role on this artifact does not allow this'
+            message: `your role on this ${noun} does not allow this`,
+            ...(details ? { details } : {})
           })
-        : reply.code(404).send(notFound)
+        : reply.code(404).send(noun === 'artifact' ? notFound : folderNotFound)
 
     /** A sharing write's answer: `getArtifact`'s body while the caller can still view the artifact, else 204. */
     const sharingAnswer = async (req: FastifyRequest, reply: FastifyReply, artifact: ArtifactRecord) => {
@@ -448,10 +535,276 @@ export function artifactRoutes(deps: HttpDeps) {
       return reply.code(200).send(await artifactBody(req, artifact, viewer))
     }
 
-    /** Why `principal` cannot be put on the artifact's list, or null when it can (artifacts.md §6.4). */
+    /** A folder whether or not the caller can view it, with the caller as a viewer of it and every folder above. */
+    const managedFolder = async (
+      req: FastifyRequest,
+      folderId: string
+    ): Promise<{ folder: ArtifactFolderRecord; viewer: ArtifactViewer; canView: boolean } | null> => {
+      const folder = await deps.repos.artifactFolder.get(orgOf(req), folderId)
+      if (!folder) return null
+      const viewer = await viewerOf(req, [folder])
+      return { folder, viewer, canView: can(ArtifactPermission.View, folder, viewer) }
+    }
+
+    /** `getArtifactFolder`'s body (artifacts.md §15). */
+    const folderBody = async (
+      req: FastifyRequest,
+      folder: ArtifactFolderRecord,
+      viewer: ArtifactViewer,
+      members: Members = new Map(),
+      agents: EditLookups['agents'] = new Map()
+    ) => {
+      const owner = folder.ownerIdentity ? await personOf(req, folder.ownerIdentity, members) : null
+      return {
+        id: folder.id,
+        name: folder.name,
+        path: visibleFoldersAbove(folder, viewer)
+          .reverse()
+          .map((above) => folderRef(above)!),
+        owner,
+        viewerIsOwner: isArtifactOwner(folder, viewer.identitySet),
+        role: artifactRoleOf(sharingOf(folder), viewer),
+        sharing: await sharingDto(req, folder, owner, members, agents),
+        createdAt: folder.createdAt.toISOString(),
+        updatedAt: folder.updatedAt.toISOString(),
+        permissions: {
+          addTo: can(ArtifactPermission.AddTo, folder, viewer),
+          rename: can(ArtifactPermission.Rename, folder, viewer),
+          share: can(ArtifactPermission.Share, folder, viewer),
+          move: can(ArtifactPermission.Move, folder, viewer),
+          transferOwnership: can(ArtifactPermission.TransferOwnership, folder, viewer),
+          setEditorsCanShare: can(ArtifactPermission.SetEditorsCanShare, folder, viewer),
+          delete: can(ArtifactPermission.Delete, folder, viewer)
+        }
+      }
+    }
+
+    /** A folder write's answer: `getArtifactFolder`'s body while the caller can still view it, else 204. */
+    const folderAnswer = async (req: FastifyRequest, reply: FastifyReply, folder: ArtifactFolderRecord) => {
+      const viewer = await viewerOf(req, [folder])
+      if (!can(ArtifactPermission.View, folder, viewer)) return reply.code(204).send(null)
+      return reply.code(200).send(await folderBody(req, folder, viewer))
+    }
+
+    const artifactShareable: Shareable<ArtifactRecord> = {
+      noun: 'artifact',
+      notFound,
+      load: async (req, id) => {
+        const found = await managed(req, id)
+        return found && { object: found.artifact, viewer: found.viewer, canView: found.canView }
+      },
+      changeSharing: (orgId, id, change, by) => deps.repos.artifact.changeSharing(orgId, id, change, by),
+      transfer: async (orgId, id, from, to) => {
+        const result = await deps.repos.artifact.transferOwnership(orgId, id, from, to)
+        return result?.state === 'transferred' ? { state: 'transferred', object: result.artifact } : result
+      },
+      generalAccess: async (req, artifact, change) => {
+        const result = await setGeneralAccess(
+          { artifacts: deps.repos.artifact, shares: deps.artifactShares },
+          orgOf(req),
+          artifact,
+          change,
+          `user:${ctxOf(req).userId}`
+        )
+        return result.state === 'set' ? { state: 'set', object: result.artifact } : result
+      },
+      answer: sharingAnswer
+    }
+
+    const folderShareable: Shareable<ArtifactFolderRecord> = {
+      noun: 'folder',
+      notFound: folderNotFound,
+      load: async (req, id) => {
+        const found = await managedFolder(req, id)
+        return found && { object: found.folder, viewer: found.viewer, canView: found.canView }
+      },
+      changeSharing: (orgId, id, change, by) => deps.repos.artifactFolder.changeSharing(orgId, id, change, by),
+      transfer: async (orgId, id, from, to) => {
+        const result = await deps.repos.artifactFolder.transferOwnership(orgId, id, from, to)
+        return result?.state === 'transferred' ? { state: 'transferred', object: result.folder } : result
+      },
+      generalAccess: async (req, folder, change) => {
+        const result = await setFolderGeneralAccess(deps.repos.artifactFolder, orgOf(req), folder, change)
+        return result.state === 'set' ? { state: 'set', object: result.folder } : result
+      },
+      answer: folderAnswer
+    }
+
+    /** The handlers the artifact and folder sharing routes share (artifacts.md §6.4). */
+    const sharingHandlers = <R extends Shared>(s: Shareable<R>) => ({
+      setAccess: async (
+        req: FastifyRequest,
+        reply: FastifyReply,
+        id: string,
+        body: { principal: ArtifactPrincipal; role: ArtifactGrantRole }
+      ) => {
+        const found = await s.load(req, id)
+        if (!found) return reply.code(404).send(s.notFound)
+        const { object, viewer, canView } = found
+        if (!can(ArtifactPermission.Share, object, viewer)) return refuse(reply, canView, undefined, s.noun)
+        const { principal, role } = body
+        const reason = await principalRefusal(req, object, principal)
+        if (reason !== null) {
+          return reply.code(400).send({
+            error: 'Bad Request',
+            statusCode: 400,
+            code: 'ARTIFACT_ACCESS_PRINCIPAL_INVALID',
+            message: `this person or group cannot be put on the ${s.noun}’s list`,
+            details: { reason }
+          })
+        }
+        const key = principalKey(principal)
+        const changed = await s.changeSharing(
+          orgOf(req),
+          object.id,
+          (state) =>
+            // An agent's editors entry removed meanwhile is not brought back.
+            principal.kind === 'agentEditors' && !state.entries.some((entry) => principalKey(entry.principal) === key)
+              ? state
+              : { ...state, entries: withEntryRole(state.entries, { principal, role }) },
+          `user:${ctxOf(req).userId}`
+        )
+        if (!changed) return reply.code(404).send(s.notFound)
+        return s.answer(req, reply, changed)
+      },
+      removeAccess: async (req: FastifyRequest, reply: FastifyReply, id: string, key: string) => {
+        const found = await s.load(req, id)
+        if (!found) return reply.code(404).send(s.notFound)
+        const { object, viewer, canView } = found
+        if (!can(ArtifactPermission.Share, object, viewer)) return refuse(reply, canView, undefined, s.noun)
+        const changed = await s.changeSharing(orgOf(req), object.id, (state) => ({
+          ...state,
+          entries: withoutEntry(state.entries, key)
+        }))
+        if (!changed) return reply.code(404).send(s.notFound)
+        return s.answer(req, reply, changed)
+      },
+      setGeneralAccess: async (req: FastifyRequest, reply: FastifyReply, id: string, change: GeneralAccessChange) => {
+        const found = await s.load(req, id)
+        if (!found) return reply.code(404).send(s.notFound)
+        const { object, viewer, canView } = found
+        if (!can(ArtifactPermission.Share, object, viewer)) return refuse(reply, canView, undefined, s.noun)
+        const result = await s.generalAccess(req, object, change)
+        if (result.state === 'no-conversation') {
+          return reply.code(409).send({
+            error: 'Conflict',
+            statusCode: 409,
+            code: 'ARTIFACT_NO_CONVERSATION',
+            message: `this ${s.noun} was not created in a conversation`
+          })
+        }
+        if (result.state === 'link-unavailable') {
+          return reply.code(409).send({
+            error: 'Conflict',
+            statusCode: 409,
+            code: 'ARTIFACT_FOLDER_LINK_UNAVAILABLE',
+            message: 'a folder cannot be opened by link yet'
+          })
+        }
+        if (result.state !== 'set') return reply.code(404).send(s.notFound)
+        return s.answer(req, reply, result.object)
+      },
+      setEditorsCanShare: async (req: FastifyRequest, reply: FastifyReply, id: string, enabled: boolean) => {
+        const found = await s.load(req, id)
+        if (!found) return reply.code(404).send(s.notFound)
+        const { object, viewer, canView } = found
+        if (!can(ArtifactPermission.SetEditorsCanShare, object, viewer)) {
+          return refuse(reply, canView, undefined, s.noun)
+        }
+        const changed = await s.changeSharing(orgOf(req), object.id, (state) => ({
+          ...state,
+          editorsCanShare: enabled
+        }))
+        if (!changed) return reply.code(404).send(s.notFound)
+        return s.answer(req, reply, changed)
+      },
+      transfer: async (req: FastifyRequest, reply: FastifyReply, id: string, userId: string) => {
+        const found = await s.load(req, id)
+        if (!found) return reply.code(404).send(s.notFound)
+        const { object, viewer, canView } = found
+        if (!can(ArtifactPermission.TransferOwnership, object, viewer)) {
+          return refuse(reply, canView, 'ARTIFACT_TRANSFER_FORBIDDEN', s.noun)
+        }
+        const to = `user:${userId}`
+        const invalid = (reason: string) =>
+          reply.code(409).send({
+            error: 'Conflict',
+            statusCode: 409,
+            code: 'ARTIFACT_TRANSFER_TARGET_INVALID',
+            message: `ownership goes only to a member already on the ${s.noun}’s list`,
+            details: { reason }
+          })
+        if (to === object.ownerIdentity) return invalid('already-owner')
+        const result = await s.transfer(orgOf(req), object.id, object.ownerIdentity, to)
+        if (!result) return reply.code(404).send(s.notFound)
+        if (result.state === 'changed') {
+          return reply.code(409).send({
+            error: 'Conflict',
+            statusCode: 409,
+            code: 'ARTIFACT_CHANGED',
+            message: `the ${s.noun}’s owner changed in the meantime; try again`
+          })
+        }
+        if (result.state !== 'transferred') return invalid(result.state)
+        return s.answer(req, reply, result.object)
+      }
+    })
+    const artifactSharing = sharingHandlers(artifactShareable)
+    const folderSharing = sharingHandlers(folderShareable)
+
+    /** A grant a move takes away, as the move routes answer it. */
+    const lostGrantDto = async (
+      req: FastifyRequest,
+      grant: LostGrant,
+      members: Members,
+      agents: EditLookups['agents']
+    ) => {
+      const { principal } = grant
+      const shown =
+        principal?.kind === 'identity'
+          ? { ...principal, person: await personOf(req, principal.identity, members) }
+          : principal?.kind === 'agentEditors'
+            ? { ...principal, agentName: await agentNameOf(req, principal.agentId, agents) }
+            : principal
+      return { ...grant, principal: shown }
+    }
+    const lostGrantsDto = (req: FastifyRequest, grants: readonly LostGrant[]) => {
+      const members: Members = new Map()
+      const agents: EditLookups['agents'] = new Map()
+      return Promise.all(grants.map((grant) => lostGrantDto(req, grant, members, agents)))
+    }
+
+    /** The destination of a move with the caller as a viewer of it; 404 when it does not exist or they cannot view it. */
+    const moveDestination = async (req: FastifyRequest, folderId: string | null) => {
+      if (folderId === null) return { folder: null }
+      const found = await managedFolder(req, folderId)
+      return found?.canView ? { folder: found.folder } : null
+    }
+
+    /** 403 `ARTIFACT_MOVE_FORBIDDEN` naming the end the caller lacks rights at (rule 11), or 404 when they cannot see the item. */
+    const refuseMove = (
+      reply: FastifyReply,
+      canView: boolean,
+      reason: 'item' | 'destination',
+      noun: 'artifact' | 'folder'
+    ) => refuse(reply, canView, 'ARTIFACT_MOVE_FORBIDDEN', noun, { reason })
+
+    /** A folder move's repository refusal as its answer. */
+    const moveFailure = (reply: FastifyReply, result: 'parent-gone' | 'cycle' | 'too-deep' | null) => {
+      if (result === 'too-deep') return reply.code(409).send(tooDeep)
+      if (result !== 'cycle') return reply.code(404).send(folderNotFound)
+      return reply.code(409).send({
+        error: 'Conflict',
+        statusCode: 409,
+        code: 'ARTIFACT_FOLDER_CYCLE',
+        message: 'a folder cannot be moved into itself or a folder in it'
+      })
+    }
+
+    /** Why `principal` cannot be put on the artifact's or folder's list, or null when it can (artifacts.md §6.4). */
     const principalRefusal = async (
       req: FastifyRequest,
-      artifact: ArtifactRecord,
+      artifact: Shared,
       principal: ArtifactPrincipal
     ): Promise<string | null> => {
       switch (principal.kind) {
@@ -651,10 +1004,10 @@ export function artifactRoutes(deps: HttpDeps) {
           tags: [Tag.Artifacts],
           summary: 'List the organization’s artifacts',
           description:
-            'Every artifact the caller can view, most recently updated first, each with `listSessionArtifacts`’s fields plus its `kind`, whether it has an active share and an active `public` one, and whether its originating session still exists and is visible to the caller. Another member’s Restricted artifact is never listed, even to an organization owner. `place` keeps one place of the Artifacts page (artifacts.md §11.5): `mine` is what the caller owns, with an organization owner also holding artifacts that have no owner; `shared` is what they do not own but have a role on through People with access (an entry naming them, the whole organization, a conversation they are in or an agent’s editors they belong to) or through Anyone in the conversation for a conversation they are in, and not what only the organization tier or a link opens; `org` is what has general access the organization and is listed on the Artifacts page. `scope=mine` remains for older clients as `place=mine`. Further filters: `agentId` keeps artifacts with a ready revision that agent produced; `type` keeps those whose latest entry opens as `page` (HTML), `document` (Markdown), `image`, `pdf`, `code` (any text, JSON, XML or source) or `other`; `publiclyShared=true` keeps those with an active `public` share. A `type` filter reads at most 400 artifacts per request, so its page may be shorter than `limit`, or empty, and still carry a `nextCursor`. Pass a page’s `nextCursor` back as `cursor` for older artifacts. The set of `kind` values may grow: a client shows one it does not know as `other`.',
+            'Every artifact the caller can view, most recently updated first, each with `listSessionArtifacts`’s fields plus its `kind`, whether it has an active share and an active `public` one, and whether its originating session still exists and is visible to the caller. Another member’s Restricted artifact is never listed, even to an organization owner. `place` keeps one place of the Artifacts page (artifacts.md §11.5): `mine` is what the caller owns, with an organization owner also holding artifacts that have no owner; `shared` is what they do not own but have a role on through People with access (an entry naming them, the whole organization, a conversation they are in or an agent’s editors they belong to) or through Anyone in the conversation for a conversation they are in, and not what only the organization tier or a link opens; `org` is what has general access the organization and is listed on the Artifacts page. `scope=mine` remains for older clients as `place=mine`. Further filters: `agentId` keeps artifacts with a ready revision that agent produced; `type` keeps those whose latest entry opens as `page` (HTML), `document` (Markdown), `image`, `pdf`, `code` (any text, JSON, XML or source) or `other`; `publiclyShared=true` keeps those with an active `public` share; `folderId` keeps those directly in that folder, which the caller must be able to view (else 404), and `root` those at their owner’s top level, so `place=mine&folderId=root` is My artifacts at the top level, beside `listArtifactFolders`’s `place=mine&parentId=root` (artifacts.md §15). A `type` filter reads at most 400 artifacts per request, so its page may be shorter than `limit`, or empty, and still carry a `nextCursor`. Pass a page’s `nextCursor` back as `cursor` for older artifacts. The set of `kind` values may grow: a client shows one it does not know as `other`.',
           operationId: 'listArtifacts',
           querystring: ArtifactListQuery,
-          response: { 200: OrgArtifactPageDto, 400: ErrorDto, 409: ErrorDto }
+          response: { 200: OrgArtifactPageDto, 400: ErrorDto, 404: ErrorDto, 409: ErrorDto }
         }
       },
       async (req, reply) => {
@@ -663,9 +1016,14 @@ export function artifactRoutes(deps: HttpDeps) {
         if (decoded === null) return reply.code(400).send(invalidCursor)
         const { limit, type } = req.query
         const place = req.query.place ?? (req.query.scope === 'mine' ? 'mine' : undefined)
+        const { folderId } = req.query
+        if (folderId !== undefined && folderId !== 'root' && !(await managedFolder(req, folderId))?.canView) {
+          return reply.code(404).send(folderNotFound)
+        }
         const viewer = await orgViewerOf(req)
         const filter: ArtifactListFilter = {
           ...(place ? { place } : {}),
+          ...(folderId !== undefined ? { folderId: folderId === 'root' ? null : folderId } : {}),
           ...(req.query.agentId ? { producedByAgentId: req.query.agentId } : {}),
           ...(req.query.publiclyShared ? { publiclyShared: true } : {}),
           // Notes are listed on their own page (notes.md §7.2).
@@ -1129,34 +1487,7 @@ export function artifactRoutes(deps: HttpDeps) {
       },
       async (req, reply) => {
         if (!deps.artifacts) return reply.code(409).send(notEnabled)
-        const found = await managed(req, req.params.artifactId)
-        if (!found) return reply.code(404).send(notFound)
-        const { artifact, viewer, canView } = found
-        if (!can(ArtifactPermission.Share, artifact, viewer)) return refuse(reply, canView)
-        const { principal, role } = req.body
-        const reason = await principalRefusal(req, artifact, principal)
-        if (reason !== null) {
-          return reply.code(400).send({
-            error: 'Bad Request',
-            statusCode: 400,
-            code: 'ARTIFACT_ACCESS_PRINCIPAL_INVALID',
-            message: 'this person or group cannot be put on the artifact’s list',
-            details: { reason }
-          })
-        }
-        const key = principalKey(principal)
-        const changed = await deps.repos.artifact.changeSharing(
-          orgOf(req),
-          artifact.id,
-          (state) =>
-            // An agent's editors entry removed meanwhile is not brought back.
-            principal.kind === 'agentEditors' && !state.entries.some((entry) => principalKey(entry.principal) === key)
-              ? state
-              : { ...state, entries: withEntryRole(state.entries, { principal, role }) },
-          `user:${ctxOf(req).userId}`
-        )
-        if (!changed) return reply.code(404).send(notFound)
-        return sharingAnswer(req, reply, changed)
+        return artifactSharing.setAccess(req, reply, req.params.artifactId, req.body)
       }
     )
 
@@ -1176,16 +1507,7 @@ export function artifactRoutes(deps: HttpDeps) {
       },
       async (req, reply) => {
         if (!deps.artifacts) return reply.code(409).send(notEnabled)
-        const found = await managed(req, req.params.artifactId)
-        if (!found) return reply.code(404).send(notFound)
-        const { artifact, viewer, canView } = found
-        if (!can(ArtifactPermission.Share, artifact, viewer)) return refuse(reply, canView)
-        const changed = await deps.repos.artifact.changeSharing(orgOf(req), artifact.id, (state) => ({
-          ...state,
-          entries: withoutEntry(state.entries, req.query.key)
-        }))
-        if (!changed) return reply.code(404).send(notFound)
-        return sharingAnswer(req, reply, changed)
+        return artifactSharing.removeAccess(req, reply, req.params.artifactId, req.query.key)
       }
     )
 
@@ -1205,27 +1527,7 @@ export function artifactRoutes(deps: HttpDeps) {
       },
       async (req, reply) => {
         if (!deps.artifacts) return reply.code(409).send(notEnabled)
-        const found = await managed(req, req.params.artifactId)
-        if (!found) return reply.code(404).send(notFound)
-        const { artifact, viewer, canView } = found
-        if (!can(ArtifactPermission.Share, artifact, viewer)) return refuse(reply, canView)
-        const result = await setGeneralAccess(
-          { artifacts: deps.repos.artifact, shares: deps.artifactShares },
-          orgOf(req),
-          artifact,
-          req.body,
-          `user:${ctxOf(req).userId}`
-        )
-        if (result.state === 'no-conversation') {
-          return reply.code(409).send({
-            error: 'Conflict',
-            statusCode: 409,
-            code: 'ARTIFACT_NO_CONVERSATION',
-            message: 'this artifact was not created in a conversation'
-          })
-        }
-        if (result.state === 'gone') return reply.code(404).send(notFound)
-        return sharingAnswer(req, reply, result.artifact)
+        return artifactSharing.setGeneralAccess(req, reply, req.params.artifactId, req.body)
       }
     )
 
@@ -1245,16 +1547,7 @@ export function artifactRoutes(deps: HttpDeps) {
       },
       async (req, reply) => {
         if (!deps.artifacts) return reply.code(409).send(notEnabled)
-        const found = await managed(req, req.params.artifactId)
-        if (!found) return reply.code(404).send(notFound)
-        const { artifact, viewer, canView } = found
-        if (!can(ArtifactPermission.SetEditorsCanShare, artifact, viewer)) return refuse(reply, canView)
-        const changed = await deps.repos.artifact.changeSharing(orgOf(req), artifact.id, (state) => ({
-          ...state,
-          editorsCanShare: req.body.enabled
-        }))
-        if (!changed) return reply.code(404).send(notFound)
-        return sharingAnswer(req, reply, changed)
+        return artifactSharing.setEditorsCanShare(req, reply, req.params.artifactId, req.body.enabled)
       }
     )
 
@@ -1274,34 +1567,7 @@ export function artifactRoutes(deps: HttpDeps) {
       },
       async (req, reply) => {
         if (!deps.artifacts) return reply.code(409).send(notEnabled)
-        const found = await managed(req, req.params.artifactId)
-        if (!found) return reply.code(404).send(notFound)
-        const { artifact, viewer, canView } = found
-        if (!can(ArtifactPermission.TransferOwnership, artifact, viewer)) {
-          return refuse(reply, canView, 'ARTIFACT_TRANSFER_FORBIDDEN')
-        }
-        const to = `user:${req.body.userId}`
-        const invalid = (reason: string) =>
-          reply.code(409).send({
-            error: 'Conflict',
-            statusCode: 409,
-            code: 'ARTIFACT_TRANSFER_TARGET_INVALID',
-            message: 'ownership goes only to a member already on the artifact’s list',
-            details: { reason }
-          })
-        if (to === artifact.ownerIdentity) return invalid('already-owner')
-        const result = await deps.repos.artifact.transferOwnership(orgOf(req), artifact.id, artifact.ownerIdentity, to)
-        if (!result) return reply.code(404).send(notFound)
-        if (result.state === 'changed') {
-          return reply.code(409).send({
-            error: 'Conflict',
-            statusCode: 409,
-            code: 'ARTIFACT_CHANGED',
-            message: 'the artifact’s owner changed in the meantime; try again'
-          })
-        }
-        if (result.state !== 'transferred') return invalid(result.state)
-        return sharingAnswer(req, reply, result.artifact)
+        return artifactSharing.transfer(req, reply, req.params.artifactId, req.body.userId)
       }
     )
 
@@ -1487,6 +1753,357 @@ export function artifactRoutes(deps: HttpDeps) {
         const revoked = await deps.artifactShares.revoke(orgOf(req), artifact.id, share.id)
         if (!revoked) return reply.code(404).send(shareNotFound)
         return reply.code(204).send(null)
+      }
+    )
+
+    r.post(
+      '/artifacts/:artifactId/move',
+      {
+        schema: {
+          tags: [Tag.Artifacts],
+          summary: 'Move an artifact into a folder or out of one',
+          description:
+            'Puts the artifact in `folderId`, or with null back at its owner’s top level, and answers who loses access: each People-with-access entry, general access tier and owner of a folder the artifact leaves that nothing on the artifact or at the destination still gives with at least that role, since what it got from a folder it leaves is gone (artifacts.md §6.1 rule 11). A move needs rights at both ends: the caller may move the artifact (its owner, or an editor while editors can share, a folder’s editors included) and edit the destination; nothing is moved otherwise and there are no shortcuts. `dryRun: true` checks the same and answers `losesAccess` without moving, for the console’s warning. Notes are never in folders. Returns `getArtifact`’s body after the move while the caller can still view the artifact. 403 `ARTIFACT_MOVE_FORBIDDEN` with `details.reason` `item` or `destination`; 404 when the caller cannot view the artifact, or `folder not found` when the destination does not exist or they cannot view it; 409 `ARTIFACT_NOTES_NOT_MOVABLE`.',
+          operationId: 'moveArtifact',
+          params: ArtifactParams,
+          body: MoveArtifactBody,
+          response: { 200: ArtifactMoveDto, 403: ErrorDto, 404: ErrorDto, 409: ErrorDto }
+        }
+      },
+      async (req, reply) => {
+        if (!deps.artifacts) return reply.code(409).send(notEnabled)
+        const found = await managed(req, req.params.artifactId)
+        if (!found) return reply.code(404).send(notFound)
+        const { artifact, canView } = found
+        if (!canView) return reply.code(404).send(notFound)
+        if (artifact.notesSource != null) {
+          return reply.code(409).send({
+            error: 'Conflict',
+            statusCode: 409,
+            code: 'ARTIFACT_NOTES_NOT_MOVABLE',
+            message: 'notes are never in folders'
+          })
+        }
+        const destination = await moveDestination(req, req.body.folderId)
+        if (!destination) return reply.code(404).send(folderNotFound)
+        const to = destination.folder
+        const viewer = await viewerOf(req, to ? [artifact, to] : [artifact])
+        const refusal = moveRefusal(sharingOf(artifact), to && sharingOf(to), viewer)
+        if (refusal) return refuseMove(reply, true, refusal, 'artifact')
+        const losesAccess = await lostGrantsDto(
+          req,
+          lostAccess(artifact, artifact.folders, to ? [to, ...to.folders] : [])
+        )
+        if (req.body.dryRun) return { dryRun: true, losesAccess, artifact: null }
+        const moved = await deps.repos.artifact.moveToFolder(orgOf(req), artifact.id, to?.id ?? null)
+        if (moved === null) return reply.code(404).send(notFound)
+        if (moved === 'folder-gone') return reply.code(404).send(folderNotFound)
+        const after = await viewerOf(req, [moved])
+        return {
+          dryRun: false,
+          losesAccess,
+          artifact: can(ArtifactPermission.View, moved, after) ? await artifactBody(req, moved, after) : null
+        }
+      }
+    )
+
+    r.post(
+      '/artifact-folders',
+      {
+        schema: {
+          tags: [Tag.Artifacts],
+          summary: 'Create a folder',
+          description:
+            'Creates a folder owned by the caller, at their top level or in `parentId`, which needs edit on that folder (artifacts.md §6.1 rule 10). Like a Google Drive folder it has its own owner, People with access and general access, Restricted with only the owner to start; what is in it gets what it gives, and a single item can give more, never less (rule 9). A folder made here belongs to no conversation, so Anyone in the conversation is not available on it (§15). Folders nest up to 20 levels. Returns `getArtifactFolder`’s body. 403 `ARTIFACT_FOLDER_ADD_FORBIDDEN` when the caller can only view `parentId`; 404 when it does not exist or they cannot view it; 409 `ARTIFACT_FOLDER_TOO_DEEP`.',
+          operationId: 'createArtifactFolder',
+          body: CreateArtifactFolderBody,
+          response: { 201: ArtifactFolderDto, 403: ErrorDto, 404: ErrorDto, 409: ErrorDto }
+        }
+      },
+      async (req, reply) => {
+        if (!deps.artifacts) return reply.code(409).send(notEnabled)
+        const parentId = req.body.parentId ?? null
+        if (parentId !== null) {
+          const parent = await managedFolder(req, parentId)
+          if (!parent?.canView) return reply.code(404).send(folderNotFound)
+          if (!can(ArtifactPermission.AddTo, parent.folder, parent.viewer)) {
+            return refuse(reply, true, 'ARTIFACT_FOLDER_ADD_FORBIDDEN', 'folder')
+          }
+        }
+        const created = await deps.repos.artifactFolder.create({
+          orgId: orgOf(req),
+          name: req.body.name,
+          ownerIdentity: `user:${ctxOf(req).userId}`,
+          parentId,
+          externalProvider: null,
+          externalScopeId: null
+        })
+        if (created === 'parent-gone') return reply.code(404).send(folderNotFound)
+        if (created === 'too-deep') return reply.code(409).send(tooDeep)
+        const viewer = await viewerOf(req, [created])
+        return reply.code(201).send(await folderBody(req, created, viewer))
+      }
+    )
+
+    r.get(
+      '/artifact-folders',
+      {
+        schema: {
+          tags: [Tag.Artifacts],
+          summary: 'List folders',
+          description:
+            'The folders the caller can view, by name. `parentId` keeps the folders directly in that folder, which the caller must be able to view (else 404), and `root` those at their owner’s top level. `place` keeps one place of the Artifacts page as `listArtifacts` does: `mine` what the caller owns, `shared` what names them on its list or through Anyone in the conversation and they do not own (a folder shared with them, not the folders in it), `org` what has general access the organization and is listed. My artifacts at the top level is `place=mine&parentId=root` here and in `listArtifacts`. A folder’s content is this list with its `parentId` and `listArtifacts` with its `folderId`. Pass a page’s `nextCursor` back as `cursor` for the next folders.',
+          operationId: 'listArtifactFolders',
+          querystring: ArtifactFolderListQuery,
+          response: { 200: ArtifactFolderPageDto, 400: ErrorDto, 404: ErrorDto, 409: ErrorDto }
+        }
+      },
+      async (req, reply) => {
+        if (!deps.artifacts) return reply.code(409).send(notEnabled)
+        const cursor = req.query.cursor ? decodeFolderCursor(req.query.cursor) : undefined
+        if (cursor === null) return reply.code(400).send(invalidCursor)
+        const { limit, place, parentId } = req.query
+        if (parentId !== undefined && parentId !== 'root' && !(await managedFolder(req, parentId))?.canView) {
+          return reply.code(404).send(folderNotFound)
+        }
+        const viewer = await orgViewerOf(req)
+        const rows = await deps.repos.artifactFolder.list(
+          viewer,
+          {
+            ...(place ? { place } : {}),
+            ...(parentId !== undefined ? { parentId: parentId === 'root' ? null : parentId } : {})
+          },
+          { limit: limit + 1, ...(cursor ? { cursor } : {}) }
+        )
+        const page = rows.slice(0, limit)
+        const members: Members = new Map()
+        const agents: EditLookups['agents'] = new Map()
+        const folders = await Promise.all(page.map((folder) => folderBody(req, folder, viewer, members, agents)))
+        const last = page.at(-1)
+        return { folders, nextCursor: rows.length > limit && last ? encodeFolderCursor(last) : null }
+      }
+    )
+
+    r.get(
+      '/artifact-folders/:folderId',
+      {
+        schema: {
+          tags: [Tag.Artifacts],
+          summary: 'Get a folder',
+          description:
+            'A folder’s name, owner, the caller’s `role`, its sharing as `getArtifact` shows an artifact’s, `permissions` (create in it or put things in it with `addTo`, rename, share, move, transfer ownership, switch editors’ sharing, delete) and `path`, the folders above it the caller can view, top first. The caller needs a role on it, which a folder above may give (artifacts.md §6.1 rule 9); anyone else gets 404.',
+          operationId: 'getArtifactFolder',
+          params: ArtifactFolderParams,
+          response: { 200: ArtifactFolderDto, 404: ErrorDto, 409: ErrorDto }
+        }
+      },
+      async (req, reply) => {
+        if (!deps.artifacts) return reply.code(409).send(notEnabled)
+        const found = await managedFolder(req, req.params.folderId)
+        if (!found?.canView) return reply.code(404).send(folderNotFound)
+        return await folderBody(req, found.folder, found.viewer)
+      }
+    )
+
+    r.patch(
+      '/artifact-folders/:folderId',
+      {
+        schema: {
+          tags: [Tag.Artifacts],
+          summary: 'Rename a folder',
+          description:
+            'Sets the folder’s name, for its owner and editors, including editors through a folder above. Returns `getArtifactFolder`’s body. 403 `ARTIFACT_FOLDER_UPDATE_FORBIDDEN` for a viewer; 404 when the caller cannot view the folder.',
+          operationId: 'renameArtifactFolder',
+          params: ArtifactFolderParams,
+          body: RenameArtifactFolderBody,
+          response: { 200: ArtifactFolderDto, 403: ErrorDto, 404: ErrorDto, 409: ErrorDto }
+        }
+      },
+      async (req, reply) => {
+        if (!deps.artifacts) return reply.code(409).send(notEnabled)
+        const found = await managedFolder(req, req.params.folderId)
+        if (!found) return reply.code(404).send(folderNotFound)
+        if (!can(ArtifactPermission.Rename, found.folder, found.viewer)) {
+          return refuse(reply, found.canView, 'ARTIFACT_FOLDER_UPDATE_FORBIDDEN', 'folder')
+        }
+        const renamed = await deps.repos.artifactFolder.rename(orgOf(req), found.folder.id, req.body.name)
+        if (!renamed) return reply.code(404).send(folderNotFound)
+        return await folderBody(req, renamed, found.viewer)
+      }
+    )
+
+    r.post(
+      '/artifact-folders/:folderId/move',
+      {
+        schema: {
+          tags: [Tag.Artifacts],
+          summary: 'Move a folder',
+          description:
+            'Puts the folder, with everything in it, in `parentId`, or with null back at its owner’s top level, and answers who loses access as `moveArtifact` does: grants of folders it leaves that nothing on the folder or at the destination still gives (artifacts.md §6.1 rule 11). The same rights at both ends apply: the caller may move the folder (its owner, or an editor while editors can share) and edit the destination. `dryRun: true` checks everything and answers `losesAccess` without moving. Returns `getArtifactFolder`’s body after the move while the caller can still view it. 403 `ARTIFACT_MOVE_FORBIDDEN` with `details.reason` `item` or `destination`; 404 when the caller cannot view the folder or the destination; 409 `ARTIFACT_FOLDER_CYCLE` for the folder itself or a folder in it, `ARTIFACT_FOLDER_TOO_DEEP` past 20 levels.',
+          operationId: 'moveArtifactFolder',
+          params: ArtifactFolderParams,
+          body: MoveArtifactFolderBody,
+          response: { 200: ArtifactFolderMoveDto, 403: ErrorDto, 404: ErrorDto, 409: ErrorDto }
+        }
+      },
+      async (req, reply) => {
+        if (!deps.artifacts) return reply.code(409).send(notEnabled)
+        const found = await managedFolder(req, req.params.folderId)
+        if (!found?.canView) return reply.code(404).send(folderNotFound)
+        const { folder } = found
+        const destination = await moveDestination(req, req.body.parentId)
+        if (!destination) return reply.code(404).send(folderNotFound)
+        const to = destination.folder
+        const viewer = await viewerOf(req, to ? [folder, to] : [folder])
+        const refusal = moveRefusal(sharingOf(folder), to && sharingOf(to), viewer)
+        if (refusal) return refuseMove(reply, true, refusal, 'folder')
+        // Checked here too so a dry run answers it; the repository checks again under the tree lock.
+        const checked = await deps.repos.artifactFolder.move(orgOf(req), folder.id, to?.id ?? null, true)
+        if (checked === null || typeof checked === 'string') return moveFailure(reply, checked)
+        const losesAccess = await lostGrantsDto(req, lostAccess(folder, folder.folders, to ? [to, ...to.folders] : []))
+        if (req.body.dryRun) return { dryRun: true, losesAccess, folder: null }
+        const moved = await deps.repos.artifactFolder.move(orgOf(req), folder.id, to?.id ?? null)
+        if (moved === null || typeof moved === 'string') return moveFailure(reply, moved)
+        const after = await viewerOf(req, [moved])
+        return {
+          dryRun: false,
+          losesAccess,
+          folder: can(ArtifactPermission.View, moved, after) ? await folderBody(req, moved, after) : null
+        }
+      }
+    )
+
+    r.delete(
+      '/artifact-folders/:folderId',
+      {
+        schema: {
+          tags: [Tag.Artifacts],
+          summary: 'Delete a folder',
+          description:
+            'Deletes only the folder, at once and for good: there is no trash, so nothing in it is deleted, and every artifact and folder that was directly in it goes back to its own owner’s top level, keeping what it gives itself and losing what the deleted folder gave (artifacts.md §15). Its owner and organization owners may delete it, the latter as moderation even without viewing it (D40). 403 `ARTIFACT_FOLDER_DELETE_FORBIDDEN` for anyone else who can view it; 404 when the caller cannot view it.',
+          operationId: 'deleteArtifactFolder',
+          params: ArtifactFolderParams,
+          response: { 204: z.null(), 403: ErrorDto, 404: ErrorDto, 409: ErrorDto }
+        }
+      },
+      async (req, reply) => {
+        if (!deps.artifacts) return reply.code(409).send(notEnabled)
+        const found = await managedFolder(req, req.params.folderId)
+        if (!found) return reply.code(404).send(folderNotFound)
+        if (!can(ArtifactPermission.Delete, found.folder, found.viewer)) {
+          return refuse(reply, found.canView, 'ARTIFACT_FOLDER_DELETE_FORBIDDEN', 'folder')
+        }
+        if (!(await deps.repos.artifactFolder.delete(orgOf(req), found.folder.id))) {
+          return reply.code(404).send(folderNotFound)
+        }
+        return reply.code(204).send(null)
+      }
+    )
+
+    r.put(
+      '/artifact-folders/:folderId/access',
+      {
+        schema: {
+          tags: [Tag.Artifacts],
+          summary: 'Add a person or group to a folder, or change their role',
+          description:
+            '`setArtifactAccess` for a folder: everything in the folder, and in the folders in it, gets the entry’s role too (artifacts.md §6.1 rule 9). Same principals, rights and errors; returns `getArtifactFolder`’s body, or 204 if the caller can no longer view the folder.',
+          operationId: 'setArtifactFolderAccess',
+          params: ArtifactFolderParams,
+          body: SetArtifactAccessBody,
+          response: {
+            200: ArtifactFolderDto,
+            204: z.null(),
+            400: ErrorDto,
+            403: ErrorDto,
+            404: ErrorDto,
+            409: ErrorDto
+          }
+        }
+      },
+      async (req, reply) => {
+        if (!deps.artifacts) return reply.code(409).send(notEnabled)
+        return folderSharing.setAccess(req, reply, req.params.folderId, req.body)
+      }
+    )
+
+    r.delete(
+      '/artifact-folders/:folderId/access',
+      {
+        schema: {
+          tags: [Tag.Artifacts],
+          summary: 'Remove a person or group from a folder',
+          description:
+            '`removeArtifactAccess` for a folder: what is in it loses what that entry gave, unless something else still gives it. Same rights and errors; returns `getArtifactFolder`’s body, or 204 if the caller can no longer view the folder.',
+          operationId: 'removeArtifactFolderAccess',
+          params: ArtifactFolderParams,
+          querystring: RemoveArtifactAccessQuery,
+          response: { 200: ArtifactFolderDto, 204: z.null(), 403: ErrorDto, 404: ErrorDto, 409: ErrorDto }
+        }
+      },
+      async (req, reply) => {
+        if (!deps.artifacts) return reply.code(409).send(notEnabled)
+        return folderSharing.removeAccess(req, reply, req.params.folderId, req.query.key)
+      }
+    )
+
+    r.put(
+      '/artifact-folders/:folderId/general-access',
+      {
+        schema: {
+          tags: [Tag.Artifacts],
+          summary: 'Set a folder’s general access',
+          description:
+            '`setArtifactGeneralAccess` for a folder, given to everything in it (artifacts.md §6.1 rule 9). `link` (Anyone with the link) waits for the folder’s public page and answers 409 `ARTIFACT_FOLDER_LINK_UNAVAILABLE`; `conversation` answers 409 `ARTIFACT_NO_CONVERSATION` for a folder made in the console, which belongs to no conversation (§15). Same rights and other errors; returns `getArtifactFolder`’s body, or 204 if the caller can no longer view the folder.',
+          operationId: 'setArtifactFolderGeneralAccess',
+          params: ArtifactFolderParams,
+          body: SetArtifactGeneralAccessBody,
+          response: { 200: ArtifactFolderDto, 204: z.null(), 403: ErrorDto, 404: ErrorDto, 409: ErrorDto }
+        }
+      },
+      async (req, reply) => {
+        if (!deps.artifacts) return reply.code(409).send(notEnabled)
+        return folderSharing.setGeneralAccess(req, reply, req.params.folderId, req.body)
+      }
+    )
+
+    r.put(
+      '/artifact-folders/:folderId/editors-can-share',
+      {
+        schema: {
+          tags: [Tag.Artifacts],
+          summary: 'Let editors share a folder, or stop them',
+          description:
+            '`setArtifactEditorsCanShare` for a folder: while off, its editors cannot change its list or general access or move it. What is in the folder keeps its own switch. Only the owner, or organization owners standing in for a missing owner. Returns `getArtifactFolder`’s body.',
+          operationId: 'setArtifactFolderEditorsCanShare',
+          params: ArtifactFolderParams,
+          body: SetArtifactEditorsCanShareBody,
+          response: { 200: ArtifactFolderDto, 204: z.null(), 403: ErrorDto, 404: ErrorDto, 409: ErrorDto }
+        }
+      },
+      async (req, reply) => {
+        if (!deps.artifacts) return reply.code(409).send(notEnabled)
+        return folderSharing.setEditorsCanShare(req, reply, req.params.folderId, req.body.enabled)
+      }
+    )
+
+    r.post(
+      '/artifact-folders/:folderId/transfer',
+      {
+        schema: {
+          tags: [Tag.Artifacts],
+          summary: 'Transfer a folder’s ownership',
+          description:
+            '`transferArtifactOwnership` for a folder: `userId`, a member already on its list, owns it at once and the previous owner stays on it as an editor. What is in the folder keeps its own owners (artifacts.md §15). Same rights and errors; returns `getArtifactFolder`’s body, or 204 if the caller can no longer view the folder.',
+          operationId: 'transferArtifactFolderOwnership',
+          params: ArtifactFolderParams,
+          body: TransferArtifactOwnershipBody,
+          response: { 200: ArtifactFolderDto, 204: z.null(), 403: ErrorDto, 404: ErrorDto, 409: ErrorDto }
+        }
+      },
+      async (req, reply) => {
+        if (!deps.artifacts) return reply.code(409).send(notEnabled)
+        return folderSharing.transfer(req, reply, req.params.folderId, req.body.userId)
       }
     )
 

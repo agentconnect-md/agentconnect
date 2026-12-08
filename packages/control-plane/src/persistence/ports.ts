@@ -1206,6 +1206,8 @@ export interface ArtifactListFilter {
   producedByAgentId?: string
   /** Only artifacts with an active `public` share. */
   publiclyShared?: boolean
+  /** Only artifacts directly in this folder; null keeps those at their owner's top level (§15). */
+  folderId?: string | null
   /** `false` leaves notes out; an object keeps notes only, of one kind when given (notes.md §7.2). */
   notes?: false | { kind?: 'group' | 'direct' }
 }
@@ -1273,6 +1275,8 @@ export interface ArtifactRepo {
   ): Promise<ArtifactRecord | null>
   /** §6.4's transfer under the row lock, while the owner is still `from` and `to` a member with an entry of their own; null when gone. */
   transferOwnership(orgId: string, id: string, from: string | null, to: string): Promise<ArtifactTransferResult | null>
+  /** Put the artifact in a folder of the organization, or at its owner's top level (null); the caller decided rule 11. */
+  moveToFolder(orgId: string, id: string, folderId: string | null): Promise<ArtifactRecord | 'folder-gone' | null>
   getRevision(orgId: string, artifactId: string, number: number): Promise<ArtifactRevisionRecord | null>
   /** Ready revisions, newest first. */
   listRevisions(orgId: string, artifactId: string): Promise<ArtifactRevisionRecord[]>
@@ -1378,11 +1382,55 @@ export interface NewArtifactFolder {
   sharing?: MigratedSharing
 }
 
+/** Which folders a list reads: children of one folder (null: the top level), within one place, or both. */
+export interface ArtifactFolderListQuery {
+  parentId?: string | null
+  place?: ArtifactPlace
+}
+
+/** A position in a folder list, which pages by name, then id. */
+export interface ArtifactFolderCursor {
+  name: string
+  id: string
+}
+
+export type ArtifactFolderTransferResult =
+  { state: 'transferred'; folder: ArtifactFolderRecord } | { state: 'changed' | 'not-on-list' | 'not-a-member' }
+
 /** Folders and the tree's closure (artifacts.md §15); every read carries the folders above, nearest first. */
 export interface ArtifactFolderRepo {
   /** `parent-gone` when the parent is not in the organization, `too-deep` past MAX_FOLDER_DEPTH levels. */
   create(folder: NewArtifactFolder): Promise<ArtifactFolderRecord | 'parent-gone' | 'too-deep'>
   get(orgId: string, id: string): Promise<ArtifactFolderRecord | null>
+  rename(orgId: string, id: string, name: string): Promise<ArtifactFolderRecord | null>
+  /** Into `parentId` or the top level, or only checked when `dryRun`; `cycle` into itself or a folder in it, `too-deep` past the cap; null when gone. */
+  move(
+    orgId: string,
+    id: string,
+    parentId: string | null,
+    dryRun?: boolean
+  ): Promise<ArtifactFolderRecord | 'parent-gone' | 'cycle' | 'too-deep' | null>
+  /** Deletes only the folder: what was directly in it goes to the top level (§15); null when gone. */
+  delete(orgId: string, id: string): Promise<{ artifacts: number; folders: number } | null>
+  /** The folders the viewer can view that match `query`, by name. */
+  list(
+    viewer: ArtifactViewer,
+    query: ArtifactFolderListQuery,
+    page: { limit: number; cursor?: ArtifactFolderCursor }
+  ): Promise<ArtifactFolderRecord[]>
+  /** As `ArtifactRepo.changeSharing`, for a folder, which has no link yet. */
+  changeSharing(
+    orgId: string,
+    id: string,
+    change: (state: SharingState) => SharingState,
+    byIdentity?: string
+  ): Promise<ArtifactFolderRecord | null>
+  transferOwnership(
+    orgId: string,
+    id: string,
+    from: string | null,
+    to: string
+  ): Promise<ArtifactFolderTransferResult | null>
 }
 
 /** A token minted for a new row or a reset: its hash, its sealed form and its tail. */
