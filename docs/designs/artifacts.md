@@ -7,7 +7,7 @@ yet built.
 Product decisions recorded 2026-11-24 and 2026-11-26 (§3); the open questions are in §13
 and the rollout in §14.
 
-**The sharing and folder model** (D30 to D35, decided 2026-12-07 and 2026-12-08) is designed
+**The sharing and folder model** (D30 to D40, decided 2026-12-07 and 2026-12-08) is designed
 and not yet implemented. It rewrites §6 (ownership and sharing), §7.2 to §7.4 (what an agent
 can do, and forks), §8.3 (share links) and §11.7 (editing with the agent), and adds folders
 (§15), the migration of existing artifacts (§16) and its phases (§14.1). Until its phases ship,
@@ -130,6 +130,11 @@ artifacts exist.
 | D33 | (2026-12-08) A chat identity not yet linked to an account is written `<im>:<uid>` and can be used once it is linked (§6.1)                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | D34 | (2026-12-08) General access gains the tier Anyone in the conversation, Viewer by default. A new artifact in a channel uses it to say "everyone else is a viewer", and its list holds only the owner (§6.2)                                                                                                                                                                                                                                                                                                                                                        |
 | D35 | (2026-12-08) Folders follow Google Drive (§15)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| D36 | (2026-12-08) The person a turn acts as is its initiator; when that cannot be determined, it is found by walking back from the session's initiator (§7.3). A new artifact in a session whose audience is the agent's editors is owned the same way, is Restricted, and has the agent's editors as a group at Editor on its list (§6.2; settles P17)                                                                                                                                                                                                                |
+| D37 | (2026-12-08) Reads are not bounded by the session's audience: an agent fetches and lists what the person it acts as can view, and the consequences are accepted (§7.3)                                                                                                                                                                                                                                                                                                                                                                                            |
+| D38 | (2026-12-08) The new rules and the migration go live as each phase ships, with no switch; the interval in which nobody can yet grant Editor is accepted (§14.1)                                                                                                                                                                                                                                                                                                                                                                                                   |
+| D39 | (2026-12-08) Organization owners look after a not-yet-linked owner's artifacts only with the rights that need no view; on a platform with no account linking, the gap is accepted for now (§6.2)                                                                                                                                                                                                                                                                                                                                                                  |
+| D40 | (2026-12-08) Organization owners keep deleting any member's artifact as moderation, an exception to "only the owner deletes" (§6.3; settles P18)                                                                                                                                                                                                                                                                                                                                                                                                                  |
 
 Also settled, with details in their sections: every file is read through a short-lived
 presigned URL fetched by the console, and nothing in the bucket is publicly readable (§5.2);
@@ -196,7 +201,8 @@ The details are settled in the implementing changes; this is the shape.
   list entries at migration (§16) and no longer used.
 - **People with access** (a new table): each row is an object (an artifact or a folder), who,
   and a role. Who is an identity (`user:<id>`, `<im>:<uid>`) or a group (the whole
-  organization, one channel scope, or one agent's editors; the last comes only from migration).
+  organization, one channel scope, or one agent's editors; the last comes from migration and
+  from an `editors` session, D36).
 - **Folder** (a new table): owner, parent, name, and the same general access fields and channel
   scope as an artifact.
 - **Links:** the existing `artifact_share` stays. The `latest` public row is the address of
@@ -419,8 +425,8 @@ framing, what that leaves open is limited to the artifact and its viewer:
 
 These are accepted for the first version with two mitigations: a `public` share page
 always frames the artifact with a "user-generated content" notice naming the source
-organization, and organization owners can turn off and reset any public link (§6.3); whether
-they can still delete any member's artifact is open (P18).
+organization, and organization owners can turn off and reset any public link and delete any
+artifact (§6.3, D40).
 
 ### 5.6 Concurrent updates
 
@@ -606,22 +612,33 @@ is linked ([session-visibility.md](session-visibility.md) §2).
 
 **Defaults for a new artifact:**
 
-| Where it is created                                                                                | Owner                           | General access                      | List           |
-| -------------------------------------------------------------------------------------------------- | ------------------------------- | ----------------------------------- | -------------- |
-| A private session; a headless cron or hook                                                         | The initiator (or the creator)  | Restricted                          | Only the owner |
-| A channel session (one with a recorded channel scope)                                              | The person who started the turn | Anyone in the conversation · Viewer | Only the owner |
-| An organization session (visible to the whole organization, such as a channel without member sync) | The person who started the turn | The organization · Viewer, listed   | Only the owner |
-| The initiator is a chat user who has not linked an account                                         | Their `<im>:<uid>`              | As the three rows above             | Only the owner |
+| Where it is created                                                                                                      | Owner                                                                       | General access                      | List                                                   |
+| ------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------- | ----------------------------------- | ------------------------------------------------------ |
+| A private session; a headless cron or hook                                                                               | The initiator (or the creator)                                              | Restricted                          | Only the owner                                         |
+| A channel session (one with a recorded channel scope)                                                                    | The person who started the turn                                             | Anyone in the conversation · Viewer | Only the owner                                         |
+| An organization session (visible to the whole organization, such as a channel without member sync)                       | The person who started the turn                                             | The organization · Viewer, listed   | Only the owner                                         |
+| A session whose audience is the agent's editors (such as a conversation a person outside the organization opens by mail) | Found from the session's initiator (§7.3), typically that person's identity | Restricted                          | The owner, and the agent's editors as a group · Editor |
+| The initiator is a chat user who has not linked an account                                                               | Their `<im>:<uid>`                                                          | As the three rows above             | Only the owner                                         |
 
 - In an organization session, Anyone in the conversation is the whole organization, the same as
   the organization tier, so the tier is not shown; in a private session it equals Restricted and
   is not shown either.
 - When the card appears in a channel, colleagues can open it with a click; to change it, the
   owner must make the tier Editor or add a person as an editor.
-- A `<im>:<uid>` owner can do nothing before linking; organization owners manage their artifacts
-  until then, and ownership takes effect by itself once they link.
-- A session whose audience is the agent's editors (such as a conversation a person outside the
-  organization opens by mail) has no row in this table yet: open question P17.
+- A `<im>:<uid>` owner can do nothing before linking, and ownership takes effect by itself once
+  they link. Until then organization owners look after their artifacts only with the rights that
+  need no view: turning links off, transferring ownership and deleting (D39, D40); they do not
+  open them, as they do not open a member's private session.
+- **A platform with no account linking** (Telegram and Discord today,
+  [session-visibility.md](session-visibility.md) §7): there a `<im>:<uid>` owner never takes
+  effect, so nobody there can have the agent fetch or revise an existing artifact, and each
+  request makes a new one. The gap is accepted until linking exists there (D39).
+- **An `editors` session** (D36, settling P17): the owner is found from the session's initiator
+  as for any turn, and is typically a person outside the organization who wrote in by mail,
+  recorded as an identity that is not linked and looked after by organization owners as above.
+  General access Restricted and the agent's editors as a group at Editor on the list keep the
+  people who can read that conversation able to reach its artifacts; this part follows the
+  proposal, which the owner did not object to but did not confirm explicitly.
 
 **The organization tier's "Listed on the Artifacts page" switch** matches Drive's difference,
 within an organization, between "can be found in search" and "only people with the link": when
@@ -636,7 +653,7 @@ above Viewer belongs only to a signed-in member.
 ### 6.3 Who can do what
 
 People act by the table in §6.1; agents act as the person who started the turn (§7.2).
-Organization owners keep two roles of their own:
+Organization owners keep three roles of their own:
 
 - **An artifact with no owner, and members who leave (D21):** as today, organization owners act
   as its owner, as a Workspace administrator takes over a departed user's files. When a member
@@ -645,9 +662,13 @@ Organization owners keep two roles of their own:
   is Anyone with the link, and every fixed-revision public link; an organization owner can turn
   them off and reset them, and cannot open private content through it.
 
+- **Deleting as moderation (D40):** an organization owner can delete any member's artifact
+  without opening it, as before this rewrite. This is a stated exception to "only the owner
+  deletes" (rules 5 and 12), comparable to an administrator's powers in Google Workspace. It is
+  also what keeps an organization at its size limit (§10.2) from depending on each owner to free
+  space.
+
 An organization owner sees no other member's Restricted artifact, as with private sessions.
-Whether they may still delete any member's artifact as moderation, as §6.3 allowed before this
-rewrite, is open (P18).
 
 ### 6.4 The share dialog
 
@@ -707,13 +728,13 @@ Share "Q4 sales dashboard"
 
 **What Google has and this version does not copy** (each can be added later without rework):
 
-| Not copied                                                                                                                                          | What happens instead                                                                                                                                | Cost of adding it later |
-| --------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------- |
-| Trash                                                                                                                                               | Deletion stays final (D13). By rules 5 and 12 only the owner can delete; nobody can delete someone else's things (for organization owners, see P18) | About 2 PRs             |
-| Requesting access                                                                                                                                   | Someone without access sees "No access" and who the owner is, and asks them directly                                                                | About 2 to 3 PRs        |
-| A notification email on sharing                                                                                                                     | No notification                                                                                                                                     | About 1 PR              |
-| Shared drives                                                                                                                                       | Not built (§15)                                                                                                                                     | A design of its own     |
-| Sharing with an email that has no account, access expiry, blocking download and copy, a folder's "Limited access", shortcuts, stars, folder colours | Not built                                                                                                                                           | Each added on its own   |
+| Not copied                                                                                                                                          | What happens instead                                                                                                                                             | Cost of adding it later |
+| --------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------- |
+| Trash                                                                                                                                               | Deletion stays final (D13). By rules 5 and 12 only the owner can delete; nobody can delete someone else's things, except organization owners as moderation (D40) | About 2 PRs             |
+| Requesting access                                                                                                                                   | Someone without access sees "No access" and who the owner is, and asks them directly                                                                             | About 2 to 3 PRs        |
+| A notification email on sharing                                                                                                                     | No notification                                                                                                                                                  | About 1 PR              |
+| Shared drives                                                                                                                                       | Not built (§15)                                                                                                                                                  | A design of its own     |
+| Sharing with an email that has no account, access expiry, blocking download and copy, a folder's "Limited access", shortcuts, stars, folder colours | Not built                                                                                                                                                        | Each added on its own   |
 
 ## 7. Agent tools
 
@@ -774,17 +795,48 @@ file the agent can read; the person asking is responsible (D19).
 
 ### 7.3 Whose authority
 
-Every tool acts with the authority of the person who started the turn, under §6.1, and a turn
-without one acts as the trigger's creator (§7.2). People and agents follow one rule set, so
-nothing a person may not do becomes possible by asking the agent. This matches **What people
-can do in chat** ([product-conventions.md](../product-conventions.md)): console permissions
-apply only where the product can tell who someone is.
+Every tool acts with the authority of one person, under §6.1 (D30, D36). People and agents
+follow one rule set, so nothing a person may not do becomes possible by asking the agent. This
+matches **What people can do in chat** ([product-conventions.md](../product-conventions.md)):
+console permissions apply only where the product can tell who someone is.
 
-Known risk: an agent steered by instructions hidden in content it read could publish or delete
-without the authorized person noticing. While the artifact is Anyone with the link, such a
-publish is public at once, not only visible inside the organization. These rules do not prevent
-that. If it becomes necessary, the tools can go through the existing tool approval (allow /
-approve / block); the first version does not.
+**Which person (D36).**
+
+1. The turn's initiator, as the daemon records it: the person whose message started the turn.
+   When other people's messages are folded into a running turn, the recorded initiator still
+   stands (see the known risks below).
+2. When a turn has no initiator that can be determined, such as a delegated task, an approved
+   proposal's run, an agent-to-agent call, a coordinator's batch of reports, or a tool call
+   between turns: the person who started the session. When that session was itself started by
+   another session or agent, as a delegated task or an agent-to-agent call is, the walk continues
+   to that session's initiator, upward until it reaches a person.
+3. A session a cron or hook started has the trigger's creator as its initiator.
+
+The person found may be a member, a not-yet-linked `<im>:<uid>`, or someone outside the
+organization; each holds exactly what §6.1 gives that identity.
+
+The walk reaches no person in three cases: a trigger whose creator was removed (its
+`createdByUserId` is cleared), the run of a schedule that has since been deleted, and a chain
+that passes through a session already purged. What such a turn acts as is open (P19).
+
+**Known risks, accepted (D36, D37):**
+
+- **Reads follow the person, not the session's audience.** In a session other people can see,
+  such as a channel, the agent can fetch the person's Restricted artifacts into the session's
+  outputs, quote them in its reply, and list the titles and links of everything the person can
+  view. The artifact, its card and its link stay restricted, but fetched files are ordinary
+  workspace files (D19): what lands in the session's outputs or in the reply is seen by everyone
+  who can see the session.
+- **Any agent holds the person's whole artifact authority for the turn:** reading everything they
+  can view, deleting what they own, making public what they can share. Unlike a Google
+  third-party app, whose scopes the user grants, there is no grant step.
+- **A folded message runs with the recorded initiator's rights,** so a viewer's request folded
+  into an editor's running turn is carried out with the editor's rights, or the reverse.
+- **Hidden instructions:** an agent steered by instructions hidden in content it read could
+  publish, delete or share without the person noticing; while an artifact is Anyone with the
+  link, such a publish is public at once. These rules do not prevent that. If it becomes
+  necessary, the tools can go through the existing tool approval (allow / approve / block); the
+  first version does not.
 
 ### 7.4 Forks
 
@@ -1137,12 +1189,11 @@ the loopback address with a locally trusted certificate.
 
 ## 13. Open questions
 
-| #   | Question                                                                                                                                                                                                                                                                | Proposal                                                                                                                                                                |
-| --- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| P1  | Manifest in the database or as an object in the bucket                                                                                                                                                                                                                  | The database. File counts are bounded, and paths, sizes and digests are metadata of the same kind `session_file_snapshot` holds                                         |
-| P5  | Whether the daemon also checks that the session fetched or published the base it names. The refusal tells the agent the latest number, so an agent can name it without merging (§5.6)                                                                                   | Not at first: the refusal tells the agent to fetch and reapply. Add the check if agents are seen skipping the merge                                                     |
-| P17 | What a new artifact created in a session whose audience is the agent's editors gets (such as a conversation a person outside the organization opens by mail); §6.2's defaults do not cover it, and the agent's editors group otherwise comes only from migration (§4.1) | As the migration does for an `editors` artifact (§16): no owner, so organization owners act as owner (D21); Restricted; the agent's editors group as Editor on the list |
-| P18 | Whether organization owners can still delete any member's artifact as moderation, as they could before D31. Rules 5 and 12 let only the owner delete; an organization at its size limit (§10.2) would then depend on each owner to free space                           | The design as written: no; organization owners keep turning off and resetting public links (§6.3) and act as owner only for artifacts with no owner (D21)               |
+| #   | Question                                                                                                                                                                              | Proposal                                                                                                                                           |
+| --- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| P1  | Manifest in the database or as an object in the bucket                                                                                                                                | The database. File counts are bounded, and paths, sizes and digests are metadata of the same kind `session_file_snapshot` holds                    |
+| P5  | Whether the daemon also checks that the session fetched or published the base it names. The refusal tells the agent the latest number, so an agent can name it without merging (§5.6) | Not at first: the refusal tells the agent to fetch and reapply. Add the check if agents are seen skipping the merge                                |
+| P19 | What a turn acts as when the walk of §7.3 reaches no person: a trigger whose creator was removed, the run of a deleted schedule, a chain through a purged session                     | As today (P10): it may publish a new artifact, which has no owner and is looked after by organization owners (D21), and is refused everything else |
 
 ### 13.1 Settled: P2, the content domain in current engines
 
@@ -1253,6 +1304,22 @@ the person pick an agent they can use as the fork's producer (P15); such a fork 
 person who clicked, visible only to them (P16). An older revision is forked, never edited, for
 everyone.
 
+### 13.8 Settled: P17, P18 and the review of the sharing model
+
+The owner decided on 2026-12-08, on points raised in the review of the sharing model:
+
+- **Whose authority (D36):** when the specific person cannot be determined, look from the
+  session's initiator; §7.3 writes the walk out, and P19 records the cases it does not reach.
+- **P17 (D36):** a new artifact in an `editors` session is owned by the person found the same
+  way. Restricted, with the agent's editors at Editor on the list, follows the proposal; the
+  owner did not object to it, and did not confirm that part explicitly.
+- **Reads (D37):** accepted as written; §7.3 lists the consequences.
+- **Between phases (D38):** no switch; the interval is accepted, since nothing important is
+  stored as artifacts yet.
+- **An unlinked owner (D39):** organization owners hold only the rights that need no view; the
+  gap on platforms with no account linking is accepted for now.
+- **P18 (D40):** organization owners keep deleting any member's artifact as moderation.
+
 ## 14. Rollout
 
 Each step can be verified on its own:
@@ -1279,11 +1346,17 @@ for no later step.
 
 The sharing model is built and released first, folders second. PR counts are estimates.
 
+There is no switch: the new rules and the migration go live as each phase ships (D38). Between
+phase 1 and the share dialog, a colleague's change in a channel is refused and the owner has no
+dialog yet to grant Editor; the owner accepted that interval on 2026-12-08, since nothing
+important is stored as artifacts yet. The web dialog therefore follows the CP directly, to keep
+the interval short.
+
 | Phase | Scope                                                                                                                                                                                                                                                                                                                                                               | PRs (estimate) |
 | ----- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------- |
 | 1     | CP: owner, the list (with `<im>:<uid>` entries that take effect once linked), general access and the "editors can share" switch; the migration; the new decision; the sharing interfaces                                                                                                                                                                            | 3 to 4         |
-| 2     | Agent side: every tool decides by the initiator's identity; the automatic fork and "only the agent that published it" are removed; the explanation when refused                                                                                                                                                                                                     | 1 to 2         |
-| 3     | Web: the share dialog (§6.4), the Artifacts page's My artifacts / Shared with me / Organization, the new conditions for the Fork and Edit buttons                                                                                                                                                                                                                   | 3              |
+| 2     | Web: the share dialog (§6.4), the Artifacts page's My artifacts / Shared with me / Organization, the new conditions for the Fork and Edit buttons                                                                                                                                                                                                                   | 3              |
+| 3     | Agent side: every tool decides by the initiator's identity; the automatic fork and "only the agent that published it" are removed; the explanation when refused                                                                                                                                                                                                     | 1 to 2         |
 | 4     | Mobile app: the share panel                                                                                                                                                                                                                                                                                                                                         | 2              |
 | 5     | Docs: this document's §3, §4, §6, §7, §8.3, §11 and §13 brought to what shipped, and D4, which a Restricted artifact in a shared session no longer meets as written; product-conventions; [notes.md](notes.md) §5; [mobile-artifacts.md](mobile-artifacts.md) S1's `permissions`; `.oss-scanner/threat_model.md`'s artifact invariants; the agent tool descriptions | 1              |
 | 6     | Folders, CP: the table, inheritance with no depth limit, creating, putting in and moving out, deleting a folder                                                                                                                                                                                                                                                     | 3              |
@@ -1404,7 +1477,10 @@ Compared with the released v2.19.0 and the v2.20.0 release candidates:
   the initiator, no longer on the session's audience.
 - Chat users who have not linked an account can today have the agent fetch a channel's
   artifacts, and from now on have to link first; the artifacts they create are ownerless today
-  and from now on belong to their chat identity.
+  and from now on belong to their chat identity. Organization owners can open such an artifact
+  today and from now on cannot; they turn its links off, transfer it and delete it (D39). On a
+  platform with no account linking, such as Telegram or Discord, the agent cannot fetch or
+  revise an existing artifact for anyone there (§6.2).
 - The private / organization switch and the old share dialog become §6.4's one dialog; the
   meaning of `canRevise`, `whoCanOpen` and `forkedFrom` in the agent tools' results changes
   with them.
