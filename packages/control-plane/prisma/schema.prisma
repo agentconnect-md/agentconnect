@@ -65,98 +65,98 @@ model DeploymentSecret {
 // ───────────────────────────────────────────────────────────────────────────
 
 model Org {
-  id                     String          @id @default(cuid())
+  id                       String          @id @default(cuid())
   // Optional display name; when absent the console falls back to `slug`.
-  name                   String?
-  slug                   String          @unique
+  name                     String?
+  slug                     String          @unique
   // Immutable provenance: the user credited with creating the org — what the creation quota counts.
-  createdByUserId        String?
+  createdByUserId          String?
   // Console avatar descriptor (protocol AgentIcon): {kind:'runtime'} | {kind:'glyph',glyph,color}
   // | {kind:'image'}. Null ⇒ generated default (glyph plate keyed off the org id). An `image`
   // icon's bytes live in the object store (docs/designs/icon-uploads.md), served by GET
   // /v1/orgs/:id/icon. Org icons are console-only — never fed to Slack.
-  icon                   Json?           @db.JsonB
+  icon                     Json?           @db.JsonB
   // Applied to both call directions when a new agent does not explicitly choose
   // a policy. Existing agents keep their persisted directional policies.
-  defaultAgentVisibility AgentCallPolicy @default(all)
+  defaultAgentVisibility   AgentCallPolicy @default(all)
   // Seeds Daemon.autoUpgrade when a new org daemon row is created; existing daemons keep their own switch.
-  defaultDaemonAutoUpgrade Boolean       @default(false)
+  defaultDaemonAutoUpgrade Boolean         @default(false)
   // Console onboarding wizard done — set once by an owner (finish OR skip); entering
   // an org with this false (as owner) opens the wizard instead of the console.
-  onboardingCompleted    Boolean         @default(false)
+  onboardingCompleted      Boolean         @default(false)
   // Getting-started tutorial position: how many checklist steps this org has passed
   // (completed or skipped via Next). Monotonic, advanced by the console drawer.
-  gettingStartedStep     Int             @default(0)
+  gettingStartedStep       Int             @default(0)
   // Leave conversation titles out of mobile push notifications (mobile-push.md §5.3).
-  pushHideTitles         Boolean         @default(false)
-  createdAt              DateTime        @default(now()) @db.Timestamptz(6)
-  updatedAt              DateTime        @updatedAt @db.Timestamptz(6)
+  pushHideTitles           Boolean         @default(false)
+  createdAt                DateTime        @default(now()) @db.Timestamptz(6)
+  updatedAt                DateTime        @updatedAt @db.Timestamptz(6)
 
-  createdBy                 User?                         @relation("OrgCreatedBy", fields: [createdByUserId], references: [id], onDelete: SetNull)
-  members                   Membership[]
-  daemons                   Daemon[]
-  agents                    Agent[]
-  memberSets                MemberSet[]
-  crons                     CronDef[]
-  hooks                     HookDef[]
-  codeHostRepositories      CodeHostRepository[]
-  codeHostTrustedActors     CodeHostTrustedActor[]
-  providerKeys              ProviderKey[]
-  apiKeys                   ApiKey[]
-  integrations              Integration[]
-  bots                      Bot[]
-  githubInstallations       GithubInstallation[]
-  githubApps                GithubApp[]
-  gitlabConnections         GitlabConnection[]
-  gitlabProjectBindings     GitlabProjectBinding[]
-  gitlabAgentAccounts       GitlabAgentAccount[]
-  giteaConnections          GiteaConnection[]
-  giteaRepositoryBindings   GiteaRepositoryBinding[]
-  azureDevOpsConnections    AzureDevOpsConnection[]
-  azureDevOpsBindings       AzureDevOpsRepositoryBinding[]
-  slackUserConfigs          SlackUserConfig[]
-  linearTokens              LinearToken[]
-  inviteLink                OrgInviteLink?
+  createdBy                  User?                          @relation("OrgCreatedBy", fields: [createdByUserId], references: [id], onDelete: SetNull)
+  members                    Membership[]
+  daemons                    Daemon[]
+  agents                     Agent[]
+  memberSets                 MemberSet[]
+  crons                      CronDef[]
+  hooks                      HookDef[]
+  codeHostRepositories       CodeHostRepository[]
+  codeHostTrustedActors      CodeHostTrustedActor[]
+  providerKeys               ProviderKey[]
+  apiKeys                    ApiKey[]
+  integrations               Integration[]
+  bots                       Bot[]
+  githubInstallations        GithubInstallation[]
+  githubApps                 GithubApp[]
+  gitlabConnections          GitlabConnection[]
+  gitlabProjectBindings      GitlabProjectBinding[]
+  gitlabAgentAccounts        GitlabAgentAccount[]
+  giteaConnections           GiteaConnection[]
+  giteaRepositoryBindings    GiteaRepositoryBinding[]
+  azureDevOpsConnections     AzureDevOpsConnection[]
+  azureDevOpsBindings        AzureDevOpsRepositoryBinding[]
+  slackUserConfigs           SlackUserConfig[]
+  linearTokens               LinearToken[]
+  inviteLink                 OrgInviteLink?
   // How new members arrive: invite | domain (an address on a verified domain joins on sign-in; organization-sso.md §4.3).
-  memberSource              String          @default("invite")
-  domains                   OrgDomain[]
-  ssoConnection             OrgSsoConnection?
-  ssoJoins                  OrgSsoJoin[]
-  mcpProviders              McpProvider[]
-  skillSources              SkillSource[]
-  decisions                 Decision[]
-  botDecisionRoutings       BotDecisionRouting[]
-  codeHostDecisionRoutings  CodeHostDecisionRouting[]
-  memoryPluginInstallations MemoryPluginInstallation[]
-  externalMemoryConnections ExternalMemoryConnection[]
-  webchatConversations      WebchatConversation[]
-  webchatMcpDelegations     WebchatMcpDelegation[]
-  presetAgents              PresetAgent[]
-  organizationKnowledge     OrganizationKnowledge[]
-  organizationRecord        OrganizationRecord?
-  peopleOptOuts             OrganizationPeopleOptOut[]
-  managedSkills             ManagedSkill[]
-  organizationSuggestions   OrganizationSuggestion[]
-  externalScopes            ExternalScope[]
-  sessionExternalAccess     SessionExternalAccessPolicy[]
-  environmentEntries        OrganizationEnvironmentEntry[]
-  dutyGroups                DutyGroup[]
-  codeHostReviewLeases      CodeHostReviewLease[]
-  codeHostReviewOutcomes    CodeHostReviewAttemptOutcome[]
-  agentMemoryFiles          AgentMemoryFile[]
-  agentMemoryMutations      AgentMemoryMutation[]
+  memberSource               String                         @default("invite")
+  domains                    OrgDomain[]
+  ssoConnection              OrgSsoConnection?
+  ssoJoins                   OrgSsoJoin[]
+  mcpProviders               McpProvider[]
+  skillSources               SkillSource[]
+  decisions                  Decision[]
+  botDecisionRoutings        BotDecisionRouting[]
+  codeHostDecisionRoutings   CodeHostDecisionRouting[]
+  memoryPluginInstallations  MemoryPluginInstallation[]
+  externalMemoryConnections  ExternalMemoryConnection[]
+  webchatConversations       WebchatConversation[]
+  webchatMcpDelegations      WebchatMcpDelegation[]
+  presetAgents               PresetAgent[]
+  organizationKnowledge      OrganizationKnowledge[]
+  organizationRecord         OrganizationRecord?
+  peopleOptOuts              OrganizationPeopleOptOut[]
+  managedSkills              ManagedSkill[]
+  organizationSuggestions    OrganizationSuggestion[]
+  externalScopes             ExternalScope[]
+  sessionExternalAccess      SessionExternalAccessPolicy[]
+  environmentEntries         OrganizationEnvironmentEntry[]
+  dutyGroups                 DutyGroup[]
+  codeHostReviewLeases       CodeHostReviewLease[]
+  codeHostReviewOutcomes     CodeHostReviewAttemptOutcome[]
+  agentMemoryFiles           AgentMemoryFile[]
+  agentMemoryMutations       AgentMemoryMutation[]
   agentMemoryStoreOperations AgentMemoryStoreOperation[]
-  agentMemoryHistory        AgentMemoryHistory[]
-  computers                 Computer[]
-  computerRegistrations     ComputerRegistration[]
-  computerSettings          ComputerOrgSettings?
-  sessionPolicy             OrgSessionPolicy?
-  sessionMonths             OrgSessionMonth[]
-  sessionAdmissions         OrgSessionAdmission[]
-  pushDevices               PushDevice[]
-  deviceLinks               DeviceLink[]
-  pushNotices               PushNotice[]
-  pushFarewells             PushFarewell[]
+  agentMemoryHistory         AgentMemoryHistory[]
+  computers                  Computer[]
+  computerRegistrations      ComputerRegistration[]
+  computerSettings           ComputerOrgSettings?
+  sessionPolicy              OrgSessionPolicy?
+  sessionMonths              OrgSessionMonth[]
+  sessionAdmissions          OrgSessionAdmission[]
+  pushDevices                PushDevice[]
+  deviceLinks                DeviceLink[]
+  pushNotices                PushNotice[]
+  pushFarewells              PushFarewell[]
 
   @@index([createdByUserId])
   @@map("org")
@@ -169,8 +169,8 @@ model ProviderKey {
   value     String
   endpoint  String?
   headers   ProviderKeyHeader[]
-  updatedAt DateTime @updatedAt @db.Timestamptz(6)
-  org       Org      @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  updatedAt DateTime            @updatedAt @db.Timestamptz(6)
+  org       Org                 @relation(fields: [orgId], references: [id], onDelete: Cascade)
 
   @@id([orgId, provider])
   @@map("provider_key")
@@ -221,7 +221,7 @@ model User {
   createdAt               DateTime  @default(now()) @db.Timestamptz(6)
 
   memberships                      Membership[]
-  createdOrgs                       Org[]                      @relation("OrgCreatedBy")
+  createdOrgs                      Org[]                               @relation("OrgCreatedBy")
   apiKeys                          ApiKey[]
   sessionReadStates                SessionReadState[]
   pushDevices                      PushDevice[]
@@ -229,38 +229,38 @@ model User {
   pushFarewells                    PushFarewell[]
   appDevices                       AppDevice[]
   deviceLinks                      DeviceLink[]
-  createdAgents                    Agent[]                    @relation("AgentCreatedBy")
-  modifiedAgents                   Agent[]                    @relation("AgentModifiedBy")
+  createdAgents                    Agent[]                             @relation("AgentCreatedBy")
+  modifiedAgents                   Agent[]                             @relation("AgentModifiedBy")
   createdIntegrations              Integration[]
   createdBots                      Bot[]
-  createdMcpProviders              McpProvider[]              @relation("McpProviderCreatedBy")
-  createdDecisions                 Decision[]                 @relation("DecisionCreatedBy")
-  createdBotDecisionRoutings       BotDecisionRouting[]       @relation("BotDecisionRoutingCreatedBy")
-  createdCodeHostDecisionRoutings  CodeHostDecisionRouting[]  @relation("CodeHostDecisionRoutingCreatedBy")
-  updatedCodeHostDecisionRoutings  CodeHostDecisionRouting[]  @relation("CodeHostDecisionRoutingUpdatedBy")
-  createdSkillSources              SkillSource[]              @relation("SkillSourceCreatedBy")
-  createdMemoryPluginInstallations MemoryPluginInstallation[] @relation("MemoryPluginInstallationCreatedBy")
-  createdExternalMemoryConnections ExternalMemoryConnection[] @relation("ExternalMemoryConnectionCreatedBy")
-  createdDaemons                   Daemon[]                   @relation("DaemonCreatedBy")
-  modifiedDaemons                  Daemon[]                   @relation("DaemonModifiedBy")
-  createdCrons                     CronDef[]                  @relation("CronCreatedBy")
-  modifiedCrons                    CronDef[]                  @relation("CronModifiedBy")
-  createdHooks                     HookDef[]                  @relation("HookCreatedBy")
-  modifiedHooks                    HookDef[]                  @relation("HookModifiedBy")
-  addedTrustedActors               CodeHostTrustedActor[]     @relation("CodeHostTrustedActorAddedBy")
-  createdRepoAuths                 AgentRepoAuthorization[]   @relation("AgentRepoAuthCreatedBy")
-  attestedRepoAuths                AgentRepoAuthorization[]   @relation("AgentRepoAuthAttestedBy")
-  attestedWorkspaces               Agent[]                    @relation("AgentWorkspaceAttestedBy")
-  createdInstallationAuths         AgentInstallationAuthorization[] @relation("AgentInstallationAuthCreatedBy")
-  gitlabConnections                GitlabConnection[]         @relation("GitlabConnectionUser")
+  createdMcpProviders              McpProvider[]                       @relation("McpProviderCreatedBy")
+  createdDecisions                 Decision[]                          @relation("DecisionCreatedBy")
+  createdBotDecisionRoutings       BotDecisionRouting[]                @relation("BotDecisionRoutingCreatedBy")
+  createdCodeHostDecisionRoutings  CodeHostDecisionRouting[]           @relation("CodeHostDecisionRoutingCreatedBy")
+  updatedCodeHostDecisionRoutings  CodeHostDecisionRouting[]           @relation("CodeHostDecisionRoutingUpdatedBy")
+  createdSkillSources              SkillSource[]                       @relation("SkillSourceCreatedBy")
+  createdMemoryPluginInstallations MemoryPluginInstallation[]          @relation("MemoryPluginInstallationCreatedBy")
+  createdExternalMemoryConnections ExternalMemoryConnection[]          @relation("ExternalMemoryConnectionCreatedBy")
+  createdDaemons                   Daemon[]                            @relation("DaemonCreatedBy")
+  modifiedDaemons                  Daemon[]                            @relation("DaemonModifiedBy")
+  createdCrons                     CronDef[]                           @relation("CronCreatedBy")
+  modifiedCrons                    CronDef[]                           @relation("CronModifiedBy")
+  createdHooks                     HookDef[]                           @relation("HookCreatedBy")
+  modifiedHooks                    HookDef[]                           @relation("HookModifiedBy")
+  addedTrustedActors               CodeHostTrustedActor[]              @relation("CodeHostTrustedActorAddedBy")
+  createdRepoAuths                 AgentRepoAuthorization[]            @relation("AgentRepoAuthCreatedBy")
+  attestedRepoAuths                AgentRepoAuthorization[]            @relation("AgentRepoAuthAttestedBy")
+  attestedWorkspaces               Agent[]                             @relation("AgentWorkspaceAttestedBy")
+  createdInstallationAuths         AgentInstallationAuthorization[]    @relation("AgentInstallationAuthCreatedBy")
+  gitlabConnections                GitlabConnection[]                  @relation("GitlabConnectionUser")
   githubRepoIdentity               GithubRepoIdentity?
   githubRepoIdentityState          GithubRepoIdentityState?
-  azureDevOpsUserIdentities         AzureDevOpsUserIdentity[]
-  azureDevOpsUserIdentityState      AzureDevOpsUserIdentityState?
-  giteaConnections                 GiteaConnection[]          @relation("GiteaConnectionCreatedBy")
-  azureDevOpsConnections           AzureDevOpsConnection[]    @relation("AzureDevOpsConnectionCreatedBy")
+  azureDevOpsUserIdentities        AzureDevOpsUserIdentity[]
+  azureDevOpsUserIdentityState     AzureDevOpsUserIdentityState?
+  giteaConnections                 GiteaConnection[]                   @relation("GiteaConnectionCreatedBy")
+  azureDevOpsConnections           AzureDevOpsConnection[]             @relation("AzureDevOpsConnectionCreatedBy")
   slackConfigs                     SlackUserConfig[]
-  createdInviteLinks               OrgInviteLink[]            @relation("OrgInviteLinkCreatedBy")
+  createdInviteLinks               OrgInviteLink[]                     @relation("OrgInviteLinkCreatedBy")
   inviteRedemptions                OrgInviteRedemption[]
   ssoJoins                         OrgSsoJoin[]
   webchatConversations             WebchatConversation[]
@@ -268,8 +268,8 @@ model User {
   createdEnvironmentEntries        OrganizationEnvironmentEntry[]      @relation("OrgEnvCreatedBy")
   modifiedEnvironmentEntries       OrganizationEnvironmentEntry[]      @relation("OrgEnvModifiedBy")
   authorizedEnvironmentAssignments OrganizationEnvironmentAssignment[] @relation("OrgEnvAuthorizedBy")
-  ownedComputers                   Computer[]                 @relation("ComputerOwner")
-  computerRegistrations            ComputerRegistration[]     @relation("ComputerRegistrationCreatedBy")
+  ownedComputers                   Computer[]                          @relation("ComputerOwner")
+  computerRegistrations            ComputerRegistration[]              @relation("ComputerRegistrationCreatedBy")
 
   @@map("app_user")
 }
@@ -418,18 +418,18 @@ enum AgentKnowledgeScope {
 }
 
 model Membership {
-  id             String    @id @default(cuid())
-  orgId          String
-  userId         String
-  role           OrgRole   @default(collaborator)
+  id                  String            @id @default(cuid())
+  orgId               String
+  userId              String
+  role                OrgRole           @default(collaborator)
   // When this user joined THIS org — not their account signup. The console's
   // "joined" column reads it, and removal picks the ownership-transfer
   // recipient by it (resource-visibility.md §8.2). Pre-existing rows were
   // backfilled from the cuid embedded in `id`, which is that same instant.
-  createdAt      DateTime  @default(now()) @db.Timestamptz(6)
+  createdAt           DateTime          @default(now()) @db.Timestamptz(6)
   // The last time THIS user selected THIS org in the console. Nullable keeps
   // existing memberships in their original insertion order until a choice is made.
-  lastSelectedAt DateTime? @db.Timestamptz(6)
+  lastSelectedAt      DateTime?         @db.Timestamptz(6)
   // Set while the member is suspended: the row and what it owns stay, and every access check reads the member as absent.
   suspendedAt         DateTime?         @db.Timestamptz(6)
   // Who suspended it, so that only the same side lifts it.
@@ -617,27 +617,27 @@ enum HealthState {
 }
 
 model Daemon {
-  id            String  @id @db.Uuid // AuthReq.daemonId (wire UUID)
-  orgId         String? // null only for an install-wide pool member shared by every org
-  host          String? // RegisterReq.host (display)
-  name          String? // human-assigned display name (set via the console, never by the daemon)
-  agentVersion  String?
-  machineId     String? @db.Uuid // 🅼 AuthReq.machineId (stored, stub-enforced)
-  tokenFp       String? // `id` of the authenticating ApiKey (audit; written by upsertOnAuth)
+  id              String    @id @db.Uuid // AuthReq.daemonId (wire UUID)
+  orgId           String? // null only for an install-wide pool member shared by every org
+  host            String? // RegisterReq.host (display)
+  name            String? // human-assigned display name (set via the console, never by the daemon)
+  agentVersion    String?
+  machineId       String?   @db.Uuid // 🅼 AuthReq.machineId (stored, stub-enforced)
+  tokenFp         String? // `id` of the authenticating ApiKey (audit; written by upsertOnAuth)
   /// The Kubernetes ServiceAccount subject TokenReview reports; pool members share it and are unique by the reviewed Pod UID.
   clusterIdentity String?
   clusterPodUid   String?
-  attestationFp String? // 🅼 last accepted attestation digest
-  capabilities  Json    @default("{}") @db.JsonB // {platforms[],runtimes[],acp,features[]}
+  attestationFp   String? // 🅼 last accepted attestation digest
+  capabilities    Json      @default("{}") @db.JsonB // {platforms[],runtimes[],acp,features[]}
   /// Rollout generation a pool member reported on register (RegisterReq.generation, the pod-template
   /// hash). Only the newest live generation of a set claims vacated duty groups; null never excludes.
   generation      String?
   generationSince DateTime? @db.Timestamptz(6) // when this row first reported its current generation
-  bootId        String? @db.Uuid // RegisterReq.bootId of the process that last registered; null for an older daemon
-  mcpServers    Json    @default("[]") @db.JsonB // facts/daemon-runtimes MCP-server list (FactsMcpServer[] = {name,transport}); replaced whole per frame
-  maxAgents     Int     @default(0)
+  bootId          String?   @db.Uuid // RegisterReq.bootId of the process that last registered; null for an older daemon
+  mcpServers      Json      @default("[]") @db.JsonB // facts/daemon-runtimes MCP-server list (FactsMcpServer[] = {name,transport}); replaced whole per frame
+  maxAgents       Int       @default(0)
 
-  createdByUserId String? // WebUI user who provisioned the daemon (immutable audit; null for CLI/self-registered). Surfaced in the console "Created" row.
+  createdByUserId   String? // WebUI user who provisioned the daemon (immutable audit; null for CLI/self-registered). Surfaced in the console "Created" row.
   approvalStatus    DaemonApprovalStatus @default(pending)
   approvalRevision  Int                  @default(0)
   approvalSource    String?
@@ -657,11 +657,11 @@ model Daemon {
 
   // ── console-set daemon settings ──
   // How long a finished session's row and transcript stay on the daemon ('never' | '<n>d'); the CP only stores and delivers it.
-  sessionRetention   String @default("90d")
+  sessionRetention   String  @default("90d")
   // How long a finished session's workspace, sandbox and runtime home stay, never past its row; delivered the same way.
-  workspaceRetention String @default("7d")
+  workspaceRetention String  @default("7d")
   // Auto-upgrade switch (daemon-auto-upgrade.md §3): delivered like sessionRetention; the daemon picks the moment.
-  autoUpgrade      Boolean @default(false)
+  autoUpgrade        Boolean @default(false)
 
   // ── fencing root ──
   sessionEpoch BigInt @default(0) @db.BigInt // bumped each successful (re)auth
@@ -685,18 +685,18 @@ model Daemon {
   createdAt DateTime @default(now()) @db.Timestamptz(6)
   updatedAt DateTime @updatedAt @db.Timestamptz(6)
 
-  org                   Org?                   @relation(fields: [orgId], references: [id], onDelete: Restrict)
-  createdBy             User?                  @relation("DaemonCreatedBy", fields: [createdByUserId], references: [id], onDelete: SetNull)
-  lastModifiedBy        User?                  @relation("DaemonModifiedBy", fields: [lastModifiedByUserId], references: [id], onDelete: SetNull)
-  agents                Agent[]
-  assignments           Assignment[]
-  leases                SecretLease[]
-  launches              AgentLaunch[]
-  runtimeProfiles       RuntimeProfile[]
-  apiKeys               ApiKey[]
-  sessions              SessionMeta[]
-  lifecycleOps          DaemonLifecycleOp[]
-  setMembership         MemberSetMember?
+  org             Org?                @relation(fields: [orgId], references: [id], onDelete: Restrict)
+  createdBy       User?               @relation("DaemonCreatedBy", fields: [createdByUserId], references: [id], onDelete: SetNull)
+  lastModifiedBy  User?               @relation("DaemonModifiedBy", fields: [lastModifiedByUserId], references: [id], onDelete: SetNull)
+  agents          Agent[]
+  assignments     Assignment[]
+  leases          SecretLease[]
+  launches        AgentLaunch[]
+  runtimeProfiles RuntimeProfile[]
+  apiKeys         ApiKey[]
+  sessions        SessionMeta[]
+  lifecycleOps    DaemonLifecycleOp[]
+  setMembership   MemberSetMember?
 
   @@unique([clusterIdentity, clusterPodUid], map: "daemon_cluster_identity_pod_key")
   @@index([orgId])
@@ -736,28 +736,28 @@ enum DaemonLifecycleOpTrigger {
 }
 
 model DaemonLifecycleOp {
-  id            String                  @id @default(cuid())
-  daemonId      String                  @db.Uuid
+  id            String                   @id @default(cuid())
+  daemonId      String                   @db.Uuid
   op            DaemonLifecycleOpType
   trigger       DaemonLifecycleOpTrigger @default(manual)
   targetVersion String? // the version to reach (upgrade only); null for restart
   initiator     String? // app_user.id that commanded it; null under devAuth / system
-  status        DaemonLifecycleOpStatus @default(pending)
+  status        DaemonLifecycleOpStatus  @default(pending)
   phase         String? // daemon-reported preparing or restarting; absent for unreported operations
   // The daemon `sessionEpoch` at command-send time. The op only settles on a READY
   // whose epoch is STRICTLY GREATER (the daemon re-authed after draining + relaunching),
   // so a coincidental reconnect at the same epoch can never close it.
-  commandEpoch  BigInt                  @default(0) @db.BigInt
+  commandEpoch  BigInt                   @default(0) @db.BigInt
   // The daemon boot a restart was sent to: the op settles only once a different boot registers. Null: the epoch gate alone.
-  commandBootId String?                 @db.Uuid
+  commandBootId String?                  @db.Uuid
   // Set when the daemon ACKs `accepted:true` (the op is "armed"). A READY before this
   // must NOT settle the op — the command hadn't been accepted/executed yet.
-  acceptedAt    DateTime?               @db.Timestamptz(6)
-  startedAt     DateTime                @default(now()) @db.Timestamptz(6)
-  deadline      DateTime                @db.Timestamptz(6) // drain+relaunch budget; a lapse closes the op `failed`
+  acceptedAt    DateTime?                @db.Timestamptz(6)
+  startedAt     DateTime                 @default(now()) @db.Timestamptz(6)
+  deadline      DateTime                 @db.Timestamptz(6) // drain+relaunch budget; a lapse closes the op `failed`
   outcome       String? // short closure detail (decline reason / "version mismatch" / "expired")
-  settledAt     DateTime?               @db.Timestamptz(6) // when it left `pending`
-  createdAt     DateTime                @default(now()) @db.Timestamptz(6)
+  settledAt     DateTime?                @db.Timestamptz(6) // when it left `pending`
+  createdAt     DateTime                 @default(now()) @db.Timestamptz(6)
 
   daemon Daemon @relation(fields: [daemonId], references: [id], onDelete: Cascade)
 
@@ -797,10 +797,10 @@ model ApiKey {
   computerId    String?       @db.Uuid // set iff principalType=computer
   userId        String? // set iff principalType=user or oauth
 
-  hash            String   @unique // HMAC-SHA256(secret, pepper) hex — NEVER plaintext; the unique lookup key
+  hash            String           @unique // HMAC-SHA256(secret, pepper) hex — NEVER plaintext; the unique lookup key
   displayTail     String // "…a2b1" (non-secret) for the console
   name            String? // human label ("ci-runner-east")
-  scopes          String[] @default([]) // daemon/user/relay keys use []; oauth keys carry granted mcp:* scopes
+  scopes          String[]         @default([]) // daemon/user/relay keys use []; oauth keys carry granted mcp:* scopes
   permission      ApiKeyPermission @default(full) // enforced by humanAuth for user keys; daemon/relay/oauth keys stay `full`
   allAgents       Boolean          @default(false) // agent selection for an agent-level permission: every agent, else the `agents` rows (none ⇒ no agent)
   createdByUserId String? // operator who minted it (audit)
@@ -913,18 +913,18 @@ model OAuthCode {
 // client). Refresh tokens rotate on every use; the previous generation stays valid
 // for one more use (workers-oauth-provider's fix for the lost-response deadlock).
 model OAuthGrant {
-  id          String    @id @default(cuid())
-  userId      String
-  orgId       String
-  clientId    String
-  scopes      String[]  @default([])
-  resource    String?
-  rtHash      String?   @unique // current refresh-token hash (rotating)
-  prevRtHash  String? // previous generation — still redeemable once
-  rtExpiresAt DateTime? @db.Timestamptz(6) // refresh inactivity expiry (default 30d, slid on use)
-  createdAt   DateTime  @default(now()) @db.Timestamptz(6)
-  lastUsedAt  DateTime? @db.Timestamptz(6)
-  revokedAt   DateTime? @db.Timestamptz(6) // "disconnect" — also cascade-revokes its access tokens
+  id                 String     @id @default(cuid())
+  userId             String
+  orgId              String
+  clientId           String
+  scopes             String[]   @default([])
+  resource           String?
+  rtHash             String?    @unique // current refresh-token hash (rotating)
+  prevRtHash         String? // previous generation — still redeemable once
+  rtExpiresAt        DateTime?  @db.Timestamptz(6) // refresh inactivity expiry (default 30d, slid on use)
+  createdAt          DateTime   @default(now()) @db.Timestamptz(6)
+  lastUsedAt         DateTime?  @db.Timestamptz(6)
+  revokedAt          DateTime?  @db.Timestamptz(6) // "disconnect" — also cascade-revokes its access tokens
   // Set only on a console-approved device sign-in (mobile-devices-qr-login.md §5.3).
   deviceId           String?    @db.Uuid
   method             String? // qr | browser | switch
@@ -1076,12 +1076,12 @@ enum AgentStatus {
 /// the partial unique index `member_set_cross_org_key` (migration-only; Prisma cannot express it)
 /// enforces.
 model MemberSet {
-  id        String   @id @db.Uuid
-  orgId     String? // NULL = cross-org (the install-wide pool), never "unassigned"
-  name      String
+  id             String   @id @db.Uuid
+  orgId          String? // NULL = cross-org (the install-wide pool), never "unassigned"
+  name           String
   /// An organization owner's consent to spread its agents' sessions across members (session-executors.md §10); each machine's `sandbox.share` is the other half.
-  spreadSessions Boolean @default(false)
-  createdAt DateTime @default(now()) @db.Timestamptz(6)
+  spreadSessions Boolean  @default(false)
+  createdAt      DateTime @default(now()) @db.Timestamptz(6)
 
   org      Org?              @relation(fields: [orgId], references: [id], onDelete: Cascade)
   members  MemberSetMember[]
@@ -1117,88 +1117,88 @@ enum AgentPlacementKind {
 }
 
 model Agent {
-  id                    String             @id @db.Uuid // wire UUID across route/*, agent/*, event/session
-  orgId                 String
-  name                  String // slug — lowercase [a-z0-9-]; unique per org; the daemon-facing handle
-  displayName           String? // human-readable original ("Acme Network Bot"); the console derives the slug from it
+  id                           String               @id @db.Uuid // wire UUID across route/*, agent/*, event/session
+  orgId                        String
+  name                         String // slug — lowercase [a-z0-9-]; unique per org; the daemon-facing handle
+  displayName                  String? // human-readable original ("Acme Network Bot"); the console derives the slug from it
   // Console avatar descriptor (protocol AgentIcon): {kind:'runtime'} | {kind:'glyph',glyph,color} |
   // {kind:'image',url}. Null ⇒ legacy default = the runtime mark. New agents are created with a
   // random glyph+color. Rendered by GET /v1/agents/:id/icon and used as the Slack per-message icon_url.
-  icon                  Json?              @db.JsonB
-  description           String? // system prompt seed → AgentLaunch.spec.description; daemon appends to standing prompt
+  icon                         Json?                @db.JsonB
+  description                  String? // system prompt seed → AgentLaunch.spec.description; daemon appends to standing prompt
   // Nullable = "deferred exec config" (preset-agents.md §3.2): an agent may exist
   // UNPLACED with no runtime chosen yet; the invariant moves to placement, which
   // requires one. When set it must be in Daemon.capabilities.runtimes.
-  runtime               String?
-  status                AgentStatus        @default(inactive)
+  runtime                      String?
+  status                       AgentStatus          @default(inactive)
   // Placement is a TARGET, not only a member id. `daemon` (the default, so every pre-existing row
   // keeps meaning what it meant) resolves through `daemonId`; `set` resolves through `setId`, the
   // install-wide pool being the org-less set. Only domain/placement.ts reads the triple.
-  placementKind         AgentPlacementKind @default(daemon)
-  daemonId              String?            @db.Uuid // the `daemon`-kind ref: 1 agent : 1 machine (null until placed)
-  setId                 String?            @db.Uuid // the `set`-kind ref, null for a `daemon` placement as daemonId is for a `set` one
+  placementKind                AgentPlacementKind   @default(daemon)
+  daemonId                     String?              @db.Uuid // the `daemon`-kind ref: 1 agent : 1 machine (null until placed)
+  setId                        String?              @db.Uuid // the `set`-kind ref, null for a `daemon` placement as daemonId is for a `set` one
   // When the placement above last CHANGED, written by `settlePlacementChange` in the same
   // transaction as the columns. The pool's orphan reconciler has no other trustworthy clock for a
   // departure: a claim's admission stamp dates its last USE, and a stamp the sweep writes itself
   // cannot see a round trip that happened between two of its runs (k8s-daemon-pool.md §4).
-  placementChangedAt    DateTime           @default(now()) @db.Timestamptz(6)
+  placementChangedAt           DateTime             @default(now()) @db.Timestamptz(6)
   // ── workspace (inline; §3.5) — daemon-generated path ──
-  workspaceMode         WorkspaceMode      @default(scratch)
-  workspaceIsolation    WorkspaceIsolation @default(shared)
-  gitRepo               String? // git mode: FULL cloneable address, e.g. https://github.com/acme/infra
-  gitBranch             String?            @default("main")
-  agentDir              String? // git mode: subdir within the repo (repo-root if null)
+  workspaceMode                WorkspaceMode        @default(scratch)
+  workspaceIsolation           WorkspaceIsolation   @default(shared)
+  gitRepo                      String? // git mode: FULL cloneable address, e.g. https://github.com/acme/infra
+  gitBranch                    String?              @default("main")
+  agentDir                     String? // git mode: subdir within the repo (repo-root if null)
   // Who vouches for the git workspace's repository (git-workspace-model.md §4):
   // 'github' | 'gitlab' | null. Null ⇒ anonymous clone. Kept explicit rather than
   // derived because `workspaceRepoId` is shared between GitHub's repo id and
   // GitLab's project id, so provider cannot be reconstructed from the columns.
-  gitCredentialProvider String?
+  gitCredentialProvider        String?
   // github credential (docs/designs/github-app-git-credentials.md).
   // `installationId` = GithubInstallation.id picked at create time — a PROVENANCE
   // HINT only, deliberately NO relation/FK: minting re-resolves the live
   // installation by repo owner every time, so an uninstall→reinstall (new GitHub
   // installation id) self-heals without touching agents. Null ⇒ anonymous git.
-  installationId        String?
+  installationId               String?
   // The host's numeric repository/project id for the workspace repo. Unlike
   // gitRepo, this survives rename and is the authority for repo-scoped effects;
   // `gitCredentialProvider` qualifies which host numbered it.
   // Nullable for pre-migration/anonymous workspaces and lazily repairable.
-  workspaceRepoId       BigInt?
+  workspaceRepoId              BigInt?
   // The connection whose identity serves an `azure-devops` workspace (azure-devops-integration.md §3.2); null for every other host.
-  workspaceConnectionId String?            @db.Uuid
+  workspaceConnectionId        String?              @db.Uuid
   // The member who last authorized the Azure workspace's repository and tier; older workspaces must be saved again.
-  workspaceAttestedByUserId String?
+  workspaceAttestedByUserId    String?
   // The organization GitHub App this agent works through (GithubApp.id), one agent per App. Null ⇒ the built-in App.
-  githubAppId           String?            @unique @db.Uuid
-  gitAccess             GitAccess          @default(write) // ceiling for minted tokens; meaningful only with a credential provider
-  capabilities          String[]           @default([]) // → AgentLaunch.activeCapabilities
-  permissions           Json               @default("{}") @db.JsonB // {policy:"ask",autoApprove:[...]}
-  runtimeOverrides      Json?              @db.JsonB // {model, reasoningEffort, outputMode, fastMode, env{K:V}, mcpServers[], skills[]} — NO secret values (those live in agent_secret)
-  assistantMode         Json?              @db.JsonB // protocol AssistantModePolicy (assistant-mode.md §5.1); null ⇒ never configured, off
-  assistantOnboarding   Json?              @db.JsonB // protocol AssistantOnboarding (assistant-mode.md §5.15): the first switch-on, written once and never cleared
-  managedSkills         String[]           @default([]) // centrally accepted managed_skill ids, explicitly enabled
-  createdByUserId       String? // WebUI user who created the agent (immutable audit; null for daemon/CLI-created). Surfaced in the console "Created" row.
+  githubAppId                  String?              @unique @db.Uuid
+  gitAccess                    GitAccess            @default(write) // ceiling for minted tokens; meaningful only with a credential provider
+  capabilities                 String[]             @default([]) // → AgentLaunch.activeCapabilities
+  permissions                  Json                 @default("{}") @db.JsonB // {policy:"ask",autoApprove:[...]}
+  runtimeOverrides             Json?                @db.JsonB // {model, reasoningEffort, outputMode, fastMode, env{K:V}, mcpServers[], skills[]} — NO secret values (those live in agent_secret)
+  assistantMode                Json?                @db.JsonB // protocol AssistantModePolicy (assistant-mode.md §5.1); null ⇒ never configured, off
+  assistantOnboarding          Json?                @db.JsonB // protocol AssistantOnboarding (assistant-mode.md §5.15): the first switch-on, written once and never cleared
+  managedSkills                String[]             @default([]) // centrally accepted managed_skill ids, explicitly enabled
+  createdByUserId              String? // WebUI user who created the agent (immutable audit; null for daemon/CLI-created). Surfaced in the console "Created" row.
   // Last-modification audit (human edits only): stamped on create + PATCH. Kept
   // separate from `updatedAt`, which also bumps on system writes (e.g. placement).
-  lastModifiedByUserId  String? // WebUI user who last edited the agent (null ⇒ never edited by a human)
-  lastModifiedAt        DateTime           @default(now()) @db.Timestamptz(6) // defaults to createdAt; app-bumped on each PATCH
+  lastModifiedByUserId         String? // WebUI user who last edited the agent (null ⇒ never edited by a human)
+  lastModifiedAt               DateTime             @default(now()) @db.Timestamptz(6) // defaults to createdAt; app-bumped on each PATCH
   // ── visibility / sharing (docs/designs/resource-visibility.md) ──
-  visibility            ResourceVisibility @default(org) // 'org' = all members; 'restricted' = the complete sharedWith audience
-  sharedWith            String[]           @default([]) // complete app_user.id audience when visibility='restricted'
+  visibility                   ResourceVisibility   @default(org) // 'org' = all members; 'restricted' = the complete sharedWith audience
+  sharedWith                   String[]             @default([]) // complete app_user.id audience when visibility='restricted'
   // ── inbound agent-call policy (UI: Agent visibility) ──
-  callPolicy            AgentCallPolicy    @default(all) // 'all' = any org peer agent may call this as a sub-agent
-  allowedCallerAgentIds String[]           @default([]) // agent.id set used when callPolicy='selected'
+  callPolicy                   AgentCallPolicy      @default(all) // 'all' = any org peer agent may call this as a sub-agent
+  allowedCallerAgentIds        String[]             @default([]) // agent.id set used when callPolicy='selected'
   // ── outbound agent-call policy (UI: Agent visibility) ──
-  outboundPolicy        AgentCallPolicy    @default(all) // 'all' = this agent may discover/call any otherwise-callable org peer
-  allowedTargetAgentIds String[]           @default([]) // agent.id set used when outboundPolicy='selected'
-  introduceOnJoin       Boolean            @default(false) // #536: self-introduce to peers on a genuine channel join
-  autoPublishKnowledge  Boolean            @default(false) // its knowledge suggestions are published without review; only an owner turns it on (organization-knowledge.md §16.2)
-  knowledgeScope        AgentKnowledgeScope @default(all) // 'selected' ⇒ it reads only the entries in knowledgeEntryIds, besides those naming it (organization-knowledge.md §17)
-  knowledgeEntryIds     String[]           @default([]) // organization_knowledge ids chosen for it; kept but not read under 'all'
+  outboundPolicy               AgentCallPolicy      @default(all) // 'all' = this agent may discover/call any otherwise-callable org peer
+  allowedTargetAgentIds        String[]             @default([]) // agent.id set used when outboundPolicy='selected'
+  introduceOnJoin              Boolean              @default(false) // #536: self-introduce to peers on a genuine channel join
+  autoPublishKnowledge         Boolean              @default(false) // its knowledge suggestions are published without review; only an owner turns it on (organization-knowledge.md §16.2)
+  knowledgeScope               AgentKnowledgeScope  @default(all) // 'selected' ⇒ it reads only the entries in knowledgeEntryIds, besides those naming it (organization-knowledge.md §17)
+  knowledgeEntryIds            String[]             @default([]) // organization_knowledge ids chosen for it; kept but not read under 'all'
   // What a new room or group DM of its installs starts at; null ⇒ the platform default (Auto where the daemon reads it, else Mention).
-  newConversationMode   NewConversationMode?
+  newConversationMode          NewConversationMode?
   // The strategy slug sessions run in (session-executors.md §5).
-  execution             String             @default("host")
+  execution                    String               @default("host")
   // The evaluator the per-session repository selector asks (multi-repository-workspaces.md decision 15); both set or both null.
   repositorySelectorProviderId String?
   repositorySelectorModel      String?
@@ -1208,19 +1208,19 @@ model Agent {
   // writer, so there is ONE ordering domain per agent rather than competing
   // revisions per feature area. The daemon refuses a snapshot older than the
   // greatest it applied, which is what makes full-map env/secret replacement safe.
-  configRevision        BigInt             @default(0)
-  createdAt             DateTime           @default(now()) @db.Timestamptz(6)
-  updatedAt             DateTime           @updatedAt @db.Timestamptz(6)
+  configRevision               BigInt               @default(0)
+  createdAt                    DateTime             @default(now()) @db.Timestamptz(6)
+  updatedAt                    DateTime             @updatedAt @db.Timestamptz(6)
 
-  org                   Org                        @relation(fields: [orgId], references: [id], onDelete: Cascade)
-  githubApp             GithubApp?                 @relation(fields: [githubAppId], references: [id], onDelete: SetNull)
+  org                   Org                              @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  githubApp             GithubApp?                       @relation(fields: [githubAppId], references: [id], onDelete: SetNull)
   // Enforced only when both columns are set (MATCH SIMPLE), so it binds Azure DevOps rows alone; a referenced binding cannot go.
-  azureDevOpsWorkspace  AzureDevOpsRepositoryBinding? @relation("AzureDevOpsWorkspace", fields: [workspaceConnectionId, workspaceRepoId], references: [connectionId, identityId], onDelete: NoAction, onUpdate: NoAction)
-  daemon                Daemon?                    @relation(fields: [daemonId], references: [id], onDelete: SetNull)
-  set                   MemberSet?                 @relation(fields: [setId], references: [id], onDelete: SetNull)
-  createdBy             User?                      @relation("AgentCreatedBy", fields: [createdByUserId], references: [id], onDelete: SetNull)
-  lastModifiedBy        User?                      @relation("AgentModifiedBy", fields: [lastModifiedByUserId], references: [id], onDelete: SetNull)
-  workspaceAttestedBy   User?                      @relation("AgentWorkspaceAttestedBy", fields: [workspaceAttestedByUserId], references: [id], onDelete: SetNull)
+  azureDevOpsWorkspace  AzureDevOpsRepositoryBinding?    @relation("AzureDevOpsWorkspace", fields: [workspaceConnectionId, workspaceRepoId], references: [connectionId, identityId], onDelete: NoAction, onUpdate: NoAction)
+  daemon                Daemon?                          @relation(fields: [daemonId], references: [id], onDelete: SetNull)
+  set                   MemberSet?                       @relation(fields: [setId], references: [id], onDelete: SetNull)
+  createdBy             User?                            @relation("AgentCreatedBy", fields: [createdByUserId], references: [id], onDelete: SetNull)
+  lastModifiedBy        User?                            @relation("AgentModifiedBy", fields: [lastModifiedByUserId], references: [id], onDelete: SetNull)
+  workspaceAttestedBy   User?                            @relation("AgentWorkspaceAttestedBy", fields: [workspaceAttestedByUserId], references: [id], onDelete: SetNull)
   assignments           Assignment[]
   launches              AgentLaunch[]
   sessions              SessionMeta[]
@@ -1242,16 +1242,16 @@ model Agent {
   apiEntries            AgentApiEntry[]
 
   organizationEnvironmentAssignments OrganizationEnvironmentAssignment[]
-  memoryFiles           AgentMemoryFile[]
-  memoryMutations       AgentMemoryMutation[]
-  memoryStoreOperations AgentMemoryStoreOperation[]
-  memoryHistory         AgentMemoryHistory[]
-  hostedHookRoutings    CodeHostDecisionRouting[]
-  followUpWatches       FollowUpWatch[]
-  capabilityRequests    CapabilityRequest[]
-  researchedRecords     OrganizationRecord[] @relation("OrganizationRecordResearch")
-  mcpToolPolicies       AgentMcpToolPolicy[]
-  mcpGrants             McpGrant[]
+  memoryFiles                        AgentMemoryFile[]
+  memoryMutations                    AgentMemoryMutation[]
+  memoryStoreOperations              AgentMemoryStoreOperation[]
+  memoryHistory                      AgentMemoryHistory[]
+  hostedHookRoutings                 CodeHostDecisionRouting[]
+  followUpWatches                    FollowUpWatch[]
+  capabilityRequests                 CapabilityRequest[]
+  researchedRecords                  OrganizationRecord[]                @relation("OrganizationRecordResearch")
+  mcpToolPolicies                    AgentMcpToolPolicy[]
+  mcpGrants                          McpGrant[]
 
   @@unique([orgId, name]) // slug is unique within an org
   // Referenced by the composite assignment FK: a binding cannot name an agent in
@@ -1362,31 +1362,31 @@ enum RepoMaterialization {
 /// self-heals. Rows are mutable (add/remove) — the workspace-immutability
 /// convention is untouched.
 model AgentRepoAuthorization {
-  id String @id @default(uuid()) @db.Uuid
-  agentId String @db.Uuid
+  id                   String                @id @default(uuid()) @db.Uuid
+  agentId              String                @db.Uuid
   /// 'github' | 'gitlab' — TEXT with the closed-set guard at the application layer,
   /// matching CodeHostRepository. The two hosts number their repositories
   /// independently, so identity is (provider, repoId), never repoId alone.
-  provider String @default("github")
-  repoId BigInt // numeric repository/project id — the match key
-  repoFullName String // "owner/repo" or "group/subgroup/project" — display + case-insensitive fast-path; refreshed on rename detection
-  access RepoAccess
-  materialize RepoMaterialization @default(always) // projected beside the entry; a change re-projects the spec
-  createdByUserId String? // audit: who authorized (the identity-assertion subject)
-  createdAt DateTime @default(now()) @db.Timestamptz(6)
+  provider             String                @default("github")
+  repoId               BigInt // numeric repository/project id — the match key
+  repoFullName         String // "owner/repo" or "group/subgroup/project" — display + case-insensitive fast-path; refreshed on rename detection
+  access               RepoAccess
+  materialize          RepoMaterialization   @default(always) // projected beside the entry; a change re-projects the spec
+  createdByUserId      String? // audit: who authorized (the identity-assertion subject)
+  createdAt            DateTime              @default(now()) @db.Timestamptz(6)
   /// Who vouched for the current tier: the creator, or whoever last raised it; re-attestation re-checks this member.
-  attestedByUserId String?
+  attestedByUserId     String?
   /// When re-attestation last examined the row (null = never); the sweep takes the oldest first.
-  attestationCheckedAt DateTime? @db.Timestamptz(6)
+  attestationCheckedAt DateTime?             @db.Timestamptz(6)
   /// Set while the attester fails the access check; the grant is not honored meanwhile.
-  staleSince DateTime? @db.Timestamptz(6)
-  staleReason RepoGrantStaleReason?
+  staleSince           DateTime?             @db.Timestamptz(6)
+  staleReason          RepoGrantStaleReason?
   /// The connection whose identity serves an `azure-devops` grant (azure-devops-integration.md §3.2); null for every other host.
-  connectionId String? @db.Uuid
+  connectionId         String?               @db.Uuid
 
-  agent      Agent @relation(fields: [agentId], references: [id], onDelete: Cascade)
-  createdBy  User? @relation("AgentRepoAuthCreatedBy", fields: [createdByUserId], references: [id], onDelete: SetNull)
-  attestedBy User? @relation("AgentRepoAuthAttestedBy", fields: [attestedByUserId], references: [id], onDelete: SetNull)
+  agent              Agent                         @relation(fields: [agentId], references: [id], onDelete: Cascade)
+  createdBy          User?                         @relation("AgentRepoAuthCreatedBy", fields: [createdByUserId], references: [id], onDelete: SetNull)
+  attestedBy         User?                         @relation("AgentRepoAuthAttestedBy", fields: [attestedByUserId], references: [id], onDelete: SetNull)
   /// Enforced only when `connectionId` is set, so it binds Azure DevOps rows alone; a referenced binding cannot go.
   azureDevOpsBinding AzureDevOpsRepositoryBinding? @relation("AzureDevOpsGrant", fields: [connectionId, repoId], references: [connectionId, identityId], onDelete: NoAction, onUpdate: NoAction)
 
@@ -1460,23 +1460,23 @@ model CodeHostRepository {
 /// silently, and release requires provider-verified cleanup, never elapsed time.
 /// GitHub keeps its existing installation claim; only GitLab rows live here in v1.
 model CodeHostRepositoryClaim {
-  id         String   @id @default(uuid()) @db.Uuid
-  provider   String
-  externalId BigInt
-  orgId      String // owning organization — soft reference, see above
-  bindingRef String?  @db.Uuid // owning provider binding (e.g. GitlabProjectBinding), soft reference
-  generation BigInt   @default(1) // incremented on ownership transfer
-  state      String // provisioning | active | transferring | cleanup_pending — app-layer closed set
+  id           String    @id @default(uuid()) @db.Uuid
+  provider     String
+  externalId   BigInt
+  orgId        String // owning organization — soft reference, see above
+  bindingRef   String?   @db.Uuid // owning provider binding (e.g. GitlabProjectBinding), soft reference
+  generation   BigInt    @default(1) // incremented on ownership transfer
+  state        String // provisioning | active | transferring | cleanup_pending — app-layer closed set
   // Metadata-only cleanup facts (external ids, never secrets) preserved when the
   // owning binding disappears before external cleanup completed (§10.2/§19.4).
-  tombstone  Json?
+  tombstone    Json?
   // §10.2 mutual exclusion: an EXCLUSIVE run-owned provisioning lease. Acquired
   // CAS-style before any provider write; cleanup refuses while it is live; only
   // the owning run releases it, and only expiry lets another run reclaim.
   opOwner      String?
   opLeaseUntil DateTime? @db.Timestamptz(6)
-  createdAt  DateTime @default(now()) @db.Timestamptz(6)
-  updatedAt  DateTime @updatedAt @db.Timestamptz(6)
+  createdAt    DateTime  @default(now()) @db.Timestamptz(6)
+  updatedAt    DateTime  @updatedAt @db.Timestamptz(6)
 
   @@unique([provider, externalId])
   @@index([orgId])
@@ -1526,13 +1526,13 @@ enum AssignmentState {
 }
 
 model Assignment {
-  id          String   @id @default(cuid())
+  id          String  @id @default(cuid())
   platform    String
   channel     String
   thread      String?
-  threadKey   String   @default(dbgenerated("(COALESCE(thread, ''::text))")) // STORED generated col, added in migration SQL (§3.13); read-only
-  agentId     String   @db.Uuid
-  daemonId    String?  @db.Uuid // null while released/unplaced
+  threadKey   String  @default(dbgenerated("(COALESCE(thread, ''::text))")) // STORED generated col, added in migration SQL (§3.13); read-only
+  agentId     String  @db.Uuid
+  daemonId    String? @db.Uuid // null while released/unplaced
   workspaceId String // opaque scope id on the wire (RouteAssign.workspaceId); now = agentId (workspace is inline)
 
   // ── fencing ──
@@ -2109,13 +2109,13 @@ model ExternalScope {
 // Organization/provider policy. Missing is never interpreted as disabled: the
 // ingest transaction ensures this row before creating a supported candidate.
 model SessionExternalAccessPolicy {
-  orgId           String
-  provider        String
-  state           ExternalAccessPolicyState @default(disabled)
-  currentRev      BigInt                    @default(0) @db.BigInt
-  readFenceRev    BigInt?                   @db.BigInt
-  createdAt       DateTime                  @default(now()) @db.Timestamptz(6)
-  updatedAt       DateTime                  @updatedAt @db.Timestamptz(6)
+  orgId        String
+  provider     String
+  state        ExternalAccessPolicyState @default(disabled)
+  currentRev   BigInt                    @default(0) @db.BigInt
+  readFenceRev BigInt?                   @db.BigInt
+  createdAt    DateTime                  @default(now()) @db.Timestamptz(6)
+  updatedAt    DateTime                  @updatedAt @db.Timestamptz(6)
 
   org Org @relation(fields: [orgId], references: [id], onDelete: Cascade)
 
@@ -2562,7 +2562,7 @@ model CronRun {
   orgId      String
   startedAt  DateTime      @db.Timestamptz(6) // CronReport.firedAt
   status     CronRunStatus @default(running)
-  durationMs Float?       @db.DoublePrecision
+  durationMs Float?        @db.DoublePrecision
   sessionId  String? // ACP session id (console deep-link); null while running / on legacy reports
   reason     String? // short failure text (status "failed")
   createdAt  DateTime      @default(now()) @db.Timestamptz(6)
@@ -2863,7 +2863,7 @@ model HookReviewProjection {
 model CodeHostReviewLease {
   id                       String    @id @default(uuid()) @db.Uuid
   orgId                    String
-  provider                 String    // 'gitlab' today — app-layer closed set (protocol code-host.ts)
+  provider                 String // 'gitlab' today — app-layer closed set (protocol code-host.ts)
   projectExternalId        BigInt
   mergeRequestIid          Int
   serviceAccountExternalId BigInt
@@ -2916,14 +2916,14 @@ model CodeHostReviewOperation {
   attemptId          String    @db.Uuid
   fence              BigInt
   ordinal            Int
-  kind               String    // draft_create / draft_delete / bulk_publish / approval
-  method             String    // POST / PUT / PATCH / DELETE
-  target             String    // bounded request path — body-free by construction
+  kind               String // draft_create / draft_delete / bulk_publish / approval
+  method             String // POST / PUT / PATCH / DELETE
+  target             String // bounded request path — body-free by construction
   state              String    @default("issued") // issued / request_started / settled / ambiguous / unused
   startToken         String?   @db.Uuid
   responseStatus     Int?
   responseExternalId String?
-  resultCode         String?   // short normalized code; provider error text never lands here
+  resultCode         String? // short normalized code; provider error text never lands here
   issuedAt           DateTime  @default(now()) @db.Timestamptz(6)
   startedAt          DateTime? @db.Timestamptz(6)
   // Set the first time this record was classified ambiguous and retained after a
@@ -3002,12 +3002,12 @@ model CodeHostRunProjection {
   headSha         String
   projectionEpoch BigInt
 
-  generation         BigInt  @default(1)
+  generation         BigInt    @default(1)
   currentDeliveryKey String?
   // Relay ingest / report time of the delivery that owns the row; an older edge never takes it back.
   currentRunAt       DateTime? @db.Timestamptz(6)
   // The hidden stable marker the daemon reconciles its note by; stable across generations.
-  externalId         String  @unique
+  externalId         String    @unique
   noteId             String?
 
   desiredState  String
@@ -3022,9 +3022,9 @@ model CodeHostRunProjection {
   completedAt DateTime? @db.Timestamptz(6)
 
   // ACP session behind the ordinary authenticated Console link; never a token-bearing URL.
-  sessionId       String?
+  sessionId             String?
   // Purge fence copied from the project binding: a stale effect lease loses against a newer epoch.
-  credentialEpoch BigInt  @default(1)
+  credentialEpoch       BigInt  @default(1)
   // The complete §17.2 placement fence, stored verbatim so the desired frame echoes exactly the
   // accepted dispatch tuple. Any member missing ⇒ the row is not dispatchable (fail closed).
   configRevision        BigInt?
@@ -3126,18 +3126,18 @@ model BotCredentialObservation {
 // ───────────────────────────────────────────────────────────────────────────
 
 model Bot {
-  id                    String         @id @db.Uuid
-  orgId                 String
-  platform              String         @default("slack")
-  name                  String // Slack app / display name
-  prebuilt              Boolean        @default(false) // provisioned by AgentConnect, not a console user
-  slackAppId            String? // Slack app id (A…), parsed from the pasted xapp token — deep-links the console to api.slack.com/apps/{id}. Public metadata, NOT secret material.
+  id                     String         @id @db.Uuid
+  orgId                  String
+  platform               String         @default("slack")
+  name                   String // Slack app / display name
+  prebuilt               Boolean        @default(false) // provisioned by AgentConnect, not a console user
+  slackAppId             String? // Slack app id (A…), parsed from the pasted xapp token — deep-links the console to api.slack.com/apps/{id}. Public metadata, NOT secret material.
   // Slack workspace id ("T…", == Events API `team_id`), persisted by the platform
   // (distributed) app's OAuth callback. Load-bearing for relay demux: every install
   // of a distributed app shares one app id + signing secret, so only the composite
   // (slackAppId, teamId) identifies a workspace's Bot. NULL for legacy /
   // single-workspace bots. Public metadata, NOT secret material.
-  teamId                String?
+  teamId                 String?
   // Slack's own copies of the identity pair below, kept because each is read for
   // its own reason: `slackAppId` is the console's deep-link to
   // api.slack.com/apps/{id}, and `teamId` rides `rc/bot-assign` to the relay,
@@ -3148,21 +3148,21 @@ model Bot {
   // Slack fills this from auth.test/OAuth for every bot kind. It is deliberately
   // separate from teamId, whose non-null value marks a distributed platform-app
   // install and participates in relay demux/admission behavior.
-  workspaceId           String?
-  workspaceName         String?
+  workspaceId            String?
+  workspaceName          String?
   // Slack bot user id ("U…"/"B…"), from the OAuth exchange (`bot_user_id`). Saves
   // the relay an auth.test round-trip and backs echo suppression. Public metadata.
-  botUserId             String?
+  botUserId              String?
   // Stamped when the workspace uninstalled the app or revoked its tokens
   // (`app_uninstalled` / `tokens_revoked` via rc/bot-revoked). A revoked bot is
   // dead credential-wise; a platform-app re-install clears it (fresh token).
-  revokedAt             DateTime?      @db.Timestamptz(6)
+  revokedAt              DateTime?      @db.Timestamptz(6)
   // How the revocation above was learned: the lifecycle reason, `event` or `probe`, and the platform's own code; cleared with it.
-  revokedReason         String?
-  revokedEvidence       String?
-  revokedCode           String?
+  revokedReason          String?
+  revokedEvidence        String?
+  revokedCode            String?
   // Some relay's latest probe rejected the CURRENT credential ambiguously (first seen, newest code), aggregated from `bot_credential_observation`; a mark only, never a revocation.
-  credentialRejectedAt  DateTime?      @db.Timestamptz(6)
+  credentialRejectedAt   DateTime?      @db.Timestamptz(6)
   credentialRejectedCode String?
   // Install GENERATION of the bot's CURRENT credential. Slack does not guarantee
   // the ordering of `app_uninstalled` / `tokens_revoked`, so a delayed event from
@@ -3172,8 +3172,8 @@ model Bot {
   // echoed through rc/bot-assign → rc/bot-revoked so revocation can CAS on it, and
   // the timestamp lets the CP reject an event that HAPPENED before the credential
   // it would kill (the case where the relay already holds the newer assignment).
-  credentialRevision    Int            @default(1)
-  credentialInstalledAt DateTime?      @db.Timestamptz(6)
+  credentialRevision     Int            @default(1)
+  credentialInstalledAt  DateTime?      @db.Timestamptz(6)
   // Bot scopes Slack REPORTED as granted for the current credential — the
   // `x-oauth-scopes` header observed when an install/refresh verified the token.
   // Empty means "never observed" (Slack omits the header at times), NEVER
@@ -3181,7 +3181,7 @@ model Bot {
   // Advisory capability metadata — reads pick a credential that provably holds a
   // scope (e.g. the session-access workspace checker needs `users:read`); it is
   // never an authorization fence by itself.
-  grantedScopes         String[]       @default([])
+  grantedScopes          String[]       @default([])
   // ── generic bot demux identity (integration-plugin-architecture.md D6/§11) ──
   // The platform's app-scoped id plus its tenant scope — the row's identity.
   // `BotRepo.getByExternalIdentity` is the only lookup and the composite unique
@@ -3189,8 +3189,8 @@ model Bot {
   // fills these from `(slackAppId, teamId)`. NULL means no app identity was
   // captured (a pasted-token Slack install), and Postgres keeps those distinct; a
   // tenantless platform writes the '-' sentinel instead.
-  externalAppId         String?
-  externalTenantId      String?
+  externalAppId          String?
+  externalTenantId       String?
   // Per-platform public row metadata, written by `projectBotIdentity` and read
   // back into the record's named fields at the repository seam. Never demux
   // identity (that is the pair above), never secret material.
@@ -3203,36 +3203,36 @@ model Bot {
   //     the gateway it came from.
   // A platform adds a key here instead of a column, which is the whole point:
   // the fifth platform costs a registry line, not a migration.
-  platformConfig        Json?
+  platformConfig         Json?
   // Shared-bot opt-in (shared-bot-relay.md §4.1). false ⇒ classic 1-bot:1-agent
   // (daemon owns the whole socket, zero behaviour change). true ⇒ the bot's
   // INBOUND migrates to a relay and it may serve MULTIPLE agents (one Integration
   // row per agent). Per-bot, not per-install — a uniform rule, no mode switching.
-  shareable             Boolean        @default(false)
+  shareable              Boolean        @default(false)
   // IM ingress transport. `socket` means the daemon owns the platform's outbound
   // long connection (Slack Socket Mode or Feishu WSClient). `http` means the relay
   // receives callbacks and the daemon gets a send-only spec. This is the
   // direct-vs-shared axis; `shareable` is the multi-agent-within-http sub-flag.
-  transport             SlackTransport @default(socket)
-  createdByUserId       String? // WebUI user who registered it (audit)
-  lastUsedAt            DateTime?      @db.Timestamptz(6) // stamped when its integration is removed
-  lastAgentName         String? // agent the bot was last freed from (console display hint)
-  createdAt             DateTime       @default(now()) @db.Timestamptz(6)
-  updatedAt             DateTime       @updatedAt @db.Timestamptz(6)
+  transport              SlackTransport @default(socket)
+  createdByUserId        String? // WebUI user who registered it (audit)
+  lastUsedAt             DateTime?      @db.Timestamptz(6) // stamped when its integration is removed
+  lastAgentName          String? // agent the bot was last freed from (console display hint)
+  createdAt              DateTime       @default(now()) @db.Timestamptz(6)
+  updatedAt              DateTime       @updatedAt @db.Timestamptz(6)
 
-  org          Org           @relation(fields: [orgId], references: [id], onDelete: Cascade)
-  createdBy    User?         @relation(fields: [createdByUserId], references: [id], onDelete: SetNull)
-  secret       BotSecret?
+  org                    Org                        @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  createdBy              User?                      @relation(fields: [createdByUserId], references: [id], onDelete: SetNull)
+  secret                 BotSecret?
   // A shareable bot backs MANY installs (one per agent); a classic bot backs ≤1.
   // The 1-install cap for classic bots is enforced in the install route, not by a
   // unique FK (dropped so shared bots can fan out).
-  integrations Integration[]
+  integrations           Integration[]
   credentialObservations BotCredentialObservation[]
   // The bot-owned By decision router (decisions.md §6.2); at most one per bot.
-  decisionRouting BotDecisionRouting?
+  decisionRouting        BotDecisionRouting?
   // Places its platform found external; they outlive every integration (resource-visibility.md §14.9).
-  externalPlaces BotExternalPlace[]
-  channelSenders BotChannelSender[]
+  externalPlaces         BotExternalPlace[]
+  channelSenders         BotChannelSender[]
 
   // One Bot per external app identity per platform — the relay demux fence, and
   // cross-org global because a workspace binds to exactly one org. A row that
@@ -3327,24 +3327,24 @@ enum IntegrationStatus {
 }
 
 model Integration {
-  id                        String            @id @db.Uuid // IntegrationSpec.integrationId
-  orgId                     String
-  agentId                   String            @db.Uuid // owner ⇒ delivery daemon (agent.daemonId)
+  id                             String            @id @db.Uuid // IntegrationSpec.integrationId
+  orgId                          String
+  agentId                        String            @db.Uuid // owner ⇒ delivery daemon (agent.daemonId)
   // The identity this install runs as. NO @unique: a shareable bot fans out to
   // one Integration row per agent (shared-bot-relay.md §4.1). A classic
   // (non-shareable) bot is still capped at ≤1 install by the create route.
-  botId                     String            @db.Uuid
-  platform                  String            @default("slack")
-  name                      String // Slack app / display name (mirrors bot.name at install time)
-  status                    IntegrationStatus @default(active)
+  botId                          String            @db.Uuid
+  platform                       String            @default("slack")
+  name                           String // Slack app / display name (mirrors bot.name at install time)
+  status                         IntegrationStatus @default(active)
   // Credential generation whose uninstall/token-revocation flipped this row.
   // Null for active rows and user-freed rows (which are deleted, not revoked).
-  revokedCredentialRevision Int?
-  mattermostWebsocketRepliesOnly Boolean @default(false)
-  feishuRegion              String? // Feishu/Lark open-platform gateway: 'feishu' (open.feishu.cn) | 'lark' (open.larksuite.com). NULL ⇒ 'feishu' (default / non-feishu integrations). Public config, NOT secret.
-  createdByUserId           String? // WebUI user who installed it (audit)
-  createdAt                 DateTime          @default(now()) @db.Timestamptz(6)
-  updatedAt                 DateTime          @updatedAt @db.Timestamptz(6)
+  revokedCredentialRevision      Int?
+  mattermostWebsocketRepliesOnly Boolean           @default(false)
+  feishuRegion                   String? // Feishu/Lark open-platform gateway: 'feishu' (open.feishu.cn) | 'lark' (open.larksuite.com). NULL ⇒ 'feishu' (default / non-feishu integrations). Public config, NOT secret.
+  createdByUserId                String? // WebUI user who installed it (audit)
+  createdAt                      DateTime          @default(now()) @db.Timestamptz(6)
+  updatedAt                      DateTime          @updatedAt @db.Timestamptz(6)
 
   org             Org                  @relation(fields: [orgId], references: [id], onDelete: Cascade)
   agent           Agent                @relation(fields: [agentId], references: [id], onDelete: Cascade)
@@ -3402,62 +3402,62 @@ enum ConversationKind {
 // The operator's per-conversation trigger survives both forms. Channel id/name are
 // control metadata — never message content (§1/§12).
 model IntegrationChannel {
-  integrationId String           @db.Uuid
-  channelId     String // platform conversation id (Slack "C…" / DM "D…")
-  name          String? // "#deploys" without the hash (or DM counterpart); null if lookup failed
+  integrationId       String             @db.Uuid
+  channelId           String // platform conversation id (Slack "C…" / DM "D…")
+  name                String? // "#deploys" without the hash (or DM counterpart); null if lookup failed
   // Enclosing space the conversation lives in — a Discord guild. One bot spans several
   // servers, each with its own "#general", so the console needs it to tell the rows
   // apart. `spaceId` (the guild snowflake) is the identity — two guilds may share a
   // name — and `space` is the display label. Null on single-container platforms, on DM
   // rows, and until the daemon resolves them.
-  spaceId       String?
-  space         String?
+  spaceId             String?
+  space               String?
   // The conversation's own display glyph and tint, where the platform gives it one — a Linear
   // team's icon (a provider icon name or an emoji) and hex color. Null on every other platform.
-  icon          String?
-  color         String?
+  icon                String?
+  color               String?
   // The conversation's short platform handle and the page it opens there — a Linear team's key
   // and its team URL. Display metadata like the pair above; null on every other platform.
-  key           String?
-  url           String?
-  isPrivate     Boolean          @default(false)
-  kind          ConversationKind @default(channel)
-  isCodeSession Boolean          @default(false)
+  key                 String?
+  url                 String?
+  isPrivate           Boolean            @default(false)
+  kind                ConversationKind   @default(channel)
+  isCodeSession       Boolean            @default(false)
   // The 1:1 DM counterpart's platform member id (resource-visibility.md §14.8). Control
   // metadata of the same class as `name` — it says WHO the row is with, which is what
   // lets a private agent's DM follow that person's linked console identity instead of
   // defaulting Off. Null on channels, on group DMs, and on rows reported before §14.8.
-  dmUserId      String?
+  dmUserId            String?
   // Relay-backed shared-bot rows repeat the effective trigger across each active
   // integration so deleting the canonical owner does not discard conversation state.
   // Classic integrations keep their trigger per integration.
-  trigger       ChannelTrigger   @default(mention)
+  trigger             ChannelTrigger     @default(mention)
   // Which session a message here joins (channel-session-mode.md). Replicated across a
   // shared bot's sibling rows like `trigger`, so deleting the canonical owner keeps it.
   // No `chosen` twin: unlike a stored Off, the default is never mistaken for a decision.
-  sessionMode   ChannelSessionMode @default(createNew)
+  sessionMode         ChannelSessionMode @default(createNew)
   // Bot sender ids whose posts activate no agent here; every other bot's reach an Any-message agent. Replicated across sibling rows like `trigger`.
-  blockedBotSenders String[]     @default([])
+  blockedBotSenders   String[]           @default([])
   // True once a HUMAN chose this conversation's trigger (resource-visibility.md §14.8).
   // A stored Off is otherwise indistinguishable from a default nobody has decided yet,
   // and the two need opposite treatment: §14.8's catch-up may open a defaulted row and
   // must never reopen one an editor deliberately closed.
-  triggerChosen Boolean          @default(false)
+  triggerChosen       Boolean            @default(false)
   // Per-conversation default/owning agent for a SHARED bot (shared-bot-relay.md §10.1
   // conversation ownership — the primary disambiguation path). Exactly one active
   // integration row per shared conversation carries the owner; sibling rows are null.
   // Irrelevant for a classic integration, where its agent is the only target.
-  agentId       String?          @db.Uuid
+  agentId             String?            @db.Uuid
   // The By decision consumer (a gate or the bot's router); present exactly when trigger is decision (DB CHECK).
   decisionBinding     Json?
   // Denormalized gate Decision id (null for a router): blocks deleting a used Decision and indexes usages.
-  decisionId          String?  @db.Uuid
+  decisionId          String?            @db.Uuid
   // A Decision edit invalidated this gate; a router's review state lives on BotDecisionRouting instead.
-  decisionNeedsReview Boolean  @default(false)
+  decisionNeedsReview Boolean            @default(false)
   // Why the platform detected this place as external (`PlaceExternalReason`, assistant-mode.md §5.3); null is internal.
   externalReason      String?
-  firstSeenAt   DateTime         @default(now()) @db.Timestamptz(6)
-  updatedAt     DateTime         @updatedAt @db.Timestamptz(6)
+  firstSeenAt         DateTime           @default(now()) @db.Timestamptz(6)
+  updatedAt           DateTime           @updatedAt @db.Timestamptz(6)
 
   integration Integration @relation(fields: [integrationId], references: [id], onDelete: Cascade)
   decision    Decision?   @relation(fields: [decisionId], references: [id], onDelete: Restrict)
@@ -3949,28 +3949,28 @@ model GithubInstallState {
 /// (project discovery, provisioning); never a runtime credential. `state` is
 /// TEXT with the app-layer closed set: connected | reauth_required | disconnected.
 model GitlabConnection {
-  id              String    @id @default(uuid()) @db.Uuid
-  orgId           String
-  userId          String? // the AgentConnect user who connected; null after user deletion
-  gitlabUserId    BigInt // numeric GitLab.com user id — the stable identity
-  gitlabUsername  String // display only, refreshed on sync
-  scopes          String[]  @default([])
-  accessExpiresAt DateTime? @db.Timestamptz(6) // access-token expiry (observability; refresh is authoritative)
-  state           String
+  id                String    @id @default(uuid()) @db.Uuid
+  orgId             String
+  userId            String? // the AgentConnect user who connected; null after user deletion
+  gitlabUserId      BigInt // numeric GitLab.com user id — the stable identity
+  gitlabUsername    String // display only, refreshed on sync
+  scopes            String[]  @default([])
+  accessExpiresAt   DateTime? @db.Timestamptz(6) // access-token expiry (observability; refresh is authoritative)
+  state             String
   // Refresh single-writer (§9.3): one process claims the lease, refreshes, and
   // commits both sealed tokens under a tokenVersion CAS; others reload.
-  tokenVersion    BigInt    @default(1)
+  tokenVersion      BigInt    @default(1)
   refreshLeaseOwner String?
   refreshLeaseUntil DateTime? @db.Timestamptz(6)
-  lastSyncAt      DateTime? @db.Timestamptz(6)
-  createdAt       DateTime  @default(now()) @db.Timestamptz(6)
-  updatedAt       DateTime  @updatedAt @db.Timestamptz(6)
+  lastSyncAt        DateTime? @db.Timestamptz(6)
+  createdAt         DateTime  @default(now()) @db.Timestamptz(6)
+  updatedAt         DateTime  @updatedAt @db.Timestamptz(6)
 
-  org    Org                     @relation(fields: [orgId], references: [id], onDelete: Cascade)
-  user   User?                   @relation("GitlabConnectionUser", fields: [userId], references: [id], onDelete: SetNull)
-  secret GitlabConnectionSecret?
-  installedBindings GitlabProjectBinding[] @relation("GitlabBindingInstaller")
-  administeredAccounts GitlabAgentAccount[] @relation("GitlabAccountAdministrator")
+  org                  Org                     @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  user                 User?                   @relation("GitlabConnectionUser", fields: [userId], references: [id], onDelete: SetNull)
+  secret               GitlabConnectionSecret?
+  installedBindings    GitlabProjectBinding[]  @relation("GitlabBindingInstaller")
+  administeredAccounts GitlabAgentAccount[]    @relation("GitlabAccountAdministrator")
 
   @@unique([orgId, gitlabUserId])
   @@index([orgId])
@@ -3995,30 +3995,30 @@ model GitlabConnectionSecret {
 /// closed set: provisioning | ready | admin_degraded | runtime_degraded |
 /// cleanup_pending — never collapsed into one connected boolean (§8.2).
 model GitlabProjectBinding {
-  id                     String    @id @default(uuid()) @db.Uuid
-  orgId                  String
-  projectId              BigInt // numeric GitLab.com project id — the match key
-  projectPath            String // current namespaced path — display only, refreshed by the reconciler
-  defaultBranch          String?
+  id                    String    @id @default(uuid()) @db.Uuid
+  orgId                 String
+  projectId             BigInt // numeric GitLab.com project id — the match key
+  projectPath           String // current namespaced path — display only, refreshed by the reconciler
+  defaultBranch         String?
   // The OAuth connection currently responsible for administration (§7.1); a
   // different Maintainer/Owner may explicitly take over. SetNull on removal —
   // the binding then reads admin_degraded, never silently transfers.
-  installerConnectionId  String?   @db.Uuid
-  webhookId              BigInt? // the one AgentConnect-managed project webhook (§10.3)
-  desiredEventsHash      String? // hash of the enabled-hook event union the webhook was last converged to
-  credentialEpoch        BigInt    @default(1) // purge fence: bumped on rotation/revocation/disconnect
+  installerConnectionId String?   @db.Uuid
+  webhookId             BigInt? // the one AgentConnect-managed project webhook (§10.3)
+  desiredEventsHash     String? // hash of the enabled-hook event union the webhook was last converged to
+  credentialEpoch       BigInt    @default(1) // purge fence: bumped on rotation/revocation/disconnect
   // A convergence that lost a fence wrote nothing, so this is the only record
   // that one is still owed. Neutral, not a degraded state: the binding keeps
   // whatever it was, and a sweep re-drives it — including after a restart.
-  convergeOwedAt         DateTime? @db.Timestamptz(6)
-  state                  String
-  stateReason            String? // bounded normalized repair category for degraded states
-  createdAt              DateTime  @default(now()) @db.Timestamptz(6)
-  updatedAt              DateTime  @updatedAt @db.Timestamptz(6)
+  convergeOwedAt        DateTime? @db.Timestamptz(6)
+  state                 String
+  stateReason           String? // bounded normalized repair category for degraded states
+  createdAt             DateTime  @default(now()) @db.Timestamptz(6)
+  updatedAt             DateTime  @updatedAt @db.Timestamptz(6)
 
-  org         Org               @relation(fields: [orgId], references: [id], onDelete: Cascade)
-  installer   GitlabConnection? @relation("GitlabBindingInstaller", fields: [installerConnectionId], references: [id], onDelete: SetNull)
-  memberships GitlabAccountMembership[]
+  org           Org                       @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  installer     GitlabConnection?         @relation("GitlabBindingInstaller", fields: [installerConnectionId], references: [id], onDelete: SetNull)
+  memberships   GitlabAccountMembership[]
   webhookSecret GitlabWebhookSecret?
 
   @@unique([orgId, projectId])
@@ -4101,15 +4101,15 @@ model GitlabAccountMembership {
 /// exclusively through its secret store. Keyed by the ISSUING ACCOUNT (§8.2):
 /// PATs are per agent account, not per project.
 model GitlabProjectCredential {
-  id                String    @id @default(uuid()) @db.Uuid
-  accountId         String    @db.Uuid
+  id                String   @id @default(uuid()) @db.Uuid
+  accountId         String   @db.Uuid
   purpose           String // read | git_write | effect — app-layer closed set
   externalTokenId   BigInt // provider PAT id — the revocation/rotation handle
-  scopes            String[]  @default([])
-  providerExpiresAt DateTime  @db.Timestamptz(6)
-  generation        BigInt    @default(1) // rotation counter; the active row is the (account, purpose) row
-  createdAt         DateTime  @default(now()) @db.Timestamptz(6)
-  updatedAt         DateTime  @updatedAt @db.Timestamptz(6)
+  scopes            String[] @default([])
+  providerExpiresAt DateTime @db.Timestamptz(6)
+  generation        BigInt   @default(1) // rotation counter; the active row is the (account, purpose) row
+  createdAt         DateTime @default(now()) @db.Timestamptz(6)
+  updatedAt         DateTime @updatedAt @db.Timestamptz(6)
 
   account GitlabAgentAccount             @relation(fields: [accountId], references: [id], onDelete: Cascade)
   secret  GitlabProjectCredentialSecret?
@@ -4588,20 +4588,20 @@ model McpProviderOauthSecret {
 // exactly once at `begin`, and the expected issuer is recorded BEFORE the redirect so the
 // RFC 9207 `iss` check has an authentic value to compare against.
 model McpProviderOauthState {
-  nonce          String   @id // random 128-bit, base64url
-  mcpProviderId  String   @db.Uuid
-  orgId          String
-  userId         String
-  browserHash    String? // sha256 of the begin-hop browser cookie nonce; null until begin
-  returnPath     String // allowlisted local console path for the final redirect
-  verifier       String // sealed PKCE verifier (SecretCipher representation)
-  expectedIssuer String // recorded pre-redirect; the RFC 9207 comparison target
+  nonce           String   @id // random 128-bit, base64url
+  mcpProviderId   String   @db.Uuid
+  orgId           String
+  userId          String
+  browserHash     String? // sha256 of the begin-hop browser cookie nonce; null until begin
+  returnPath      String // allowlisted local console path for the final redirect
+  verifier        String // sealed PKCE verifier (SecretCipher representation)
+  expectedIssuer  String // recorded pre-redirect; the RFC 9207 comparison target
   // The mcp_provider_oauth.tokenVersion this funnel started at. Disconnect and a re-prepare
   // both advance that version, so a callback arriving after either one no longer matches and
   // cannot resurrect a grant the operator has revoked or replaced.
   expectedVersion BigInt
-  expiresAt      DateTime @db.Timestamptz(6)
-  createdAt      DateTime @default(now()) @db.Timestamptz(6)
+  expiresAt       DateTime @db.Timestamptz(6)
+  createdAt       DateTime @default(now()) @db.Timestamptz(6)
 
   @@index([expiresAt])
   @@map("mcp_provider_oauth_state")
@@ -4619,23 +4619,23 @@ model McpProviderOauthState {
 // agent's runtimeOverrides JSON bag. The CP resolves those into self-contained
 // AgentSpec.skills entries when it assembles the spec (agentSpecAssembler).
 model SkillSource {
-  id              String             @id @default(uuid()) @db.Uuid
-  orgId           String
-  name            String // reference key; the agent enable-list keys on it. @@unique([orgId, name])
-  source          String // bounded GitHub acquisition input; the CLI sees only a local snapshot
-  githubRepoId    BigInt? // nullable for migration; unbound rows never project to AgentSpec
-  ref             String? // optional branch/tag/commit; composed into the source (design §5)
-  subDir          String? // optional repo-relative install dir
-  skills          String[]           @default([]) // empty ⇒ install every skill; else only these (passed as -s)
-  private         Boolean            @default(false) // legacy mirror of credentialProvider = 'github', still written for older replicas and daemons
+  id                 String             @id @default(uuid()) @db.Uuid
+  orgId              String
+  name               String // reference key; the agent enable-list keys on it. @@unique([orgId, name])
+  source             String // bounded GitHub acquisition input; the CLI sees only a local snapshot
+  githubRepoId       BigInt? // nullable for migration; unbound rows never project to AgentSpec
+  ref                String? // optional branch/tag/commit; composed into the source (design §5)
+  subDir             String? // optional repo-relative install dir
+  skills             String[]           @default([]) // empty ⇒ install every skill; else only these (passed as -s)
+  private            Boolean            @default(false) // legacy mirror of credentialProvider = 'github', still written for older replicas and daemons
   // Who vouches (source-cache.md §11): the CodeHostRepository reference of a credentialed source; null ⇒ anonymous.
   credentialProvider String? // 'github' | 'gitlab' — app-layer closed set
   credentialRepoId   BigInt? // that provider's numeric repository/project id
-  visibility      ResourceVisibility @default(org)
-  sharedWith      String[]           @default([]) // complete app_user.id audience when visibility='restricted'
-  createdByUserId String?
-  createdAt       DateTime           @default(now()) @db.Timestamptz(6)
-  updatedAt       DateTime           @updatedAt @db.Timestamptz(6)
+  visibility         ResourceVisibility @default(org)
+  sharedWith         String[]           @default([]) // complete app_user.id audience when visibility='restricted'
+  createdByUserId    String?
+  createdAt          DateTime           @default(now()) @db.Timestamptz(6)
+  updatedAt          DateTime           @updatedAt @db.Timestamptz(6)
 
   org       Org   @relation(fields: [orgId], references: [id], onDelete: Cascade)
   createdBy User? @relation("SkillSourceCreatedBy", fields: [createdByUserId], references: [id], onDelete: SetNull)
@@ -4812,20 +4812,20 @@ model OrganizationKnowledge {
 }
 
 model OrganizationKnowledgeRevision {
-  knowledgeId       String                     @db.Uuid
+  knowledgeId       String                           @db.Uuid
   revision          Int
-  content           String                     @db.Text
-  summary           String?                    @db.Text
-  tags              String[]                   @default([])
+  content           String                           @db.Text
+  summary           String?                          @db.Text
+  tags              String[]                         @default([])
   digest            String
   source            OrganizationArtifactSource
-  sourceAgentId     String?                    @db.Uuid
+  sourceAgentId     String?                          @db.Uuid
   sourceDreamId     String?
-  sourceCandidateId String?                    @db.Uuid
-  sourceSessionIds  String[]                   @default([])
+  sourceCandidateId String?                          @db.Uuid
+  sourceSessionIds  String[]                         @default([])
   createdByUserId   String?
   reviewedByUserId  String?
-  createdAt         DateTime                   @default(now()) @db.Timestamptz(6)
+  createdAt         DateTime                         @default(now()) @db.Timestamptz(6)
   writerKind        OrganizationKnowledgeWriterKind? // set on `source: agent`
 
   knowledge OrganizationKnowledge @relation(fields: [knowledgeId], references: [id], onDelete: Cascade)
@@ -5051,11 +5051,11 @@ model ExternalMemoryGrant {
 /// fencing always reads (holder, term) together and a row-level SetNull would
 /// vacate without a term bump.
 model DutyGroup {
-  id        String    @id @db.Uuid
-  orgId     String
-  holder    String?   @db.Uuid // member (daemon) the group is granted to; null ⇒ never claimed or released
-  term      BigInt    @default(0) // monotonic per group; bumped on EVERY grant/re-grant — the fencing token
-  expiresAt DateTime? @db.Timestamptz(6) // renewal horizon written by the granter; past ⇒ vacant and grantable
+  id              String    @id @db.Uuid
+  orgId           String
+  holder          String?   @db.Uuid // member (daemon) the group is granted to; null ⇒ never claimed or released
+  term            BigInt    @default(0) // monotonic per group; bumped on EVERY grant/re-grant — the fencing token
+  expiresAt       DateTime? @db.Timestamptz(6) // renewal horizon written by the granter; past ⇒ vacant and grantable
   // WHICH hold the member has reported in its heartbeat digest — a grant is applied daemon-side
   // only after its install succeeded (#972), so the digest is the proof it is serving. Scoped to
   // the exact grant it proves: confirmed ⟺ `confirmedTerm = term AND confirmedHolder = holder`.
@@ -5065,9 +5065,9 @@ model DutyGroup {
   // waits for it; delivery and `duty/fetch` deliberately do not (a member must receive its bundle
   // to become confirmed at all).
   confirmedTerm   BigInt?
-  confirmedHolder String? @db.Uuid
-  createdAt DateTime  @default(now()) @db.Timestamptz(6)
-  updatedAt DateTime  @updatedAt @db.Timestamptz(6)
+  confirmedHolder String?   @db.Uuid
+  createdAt       DateTime  @default(now()) @db.Timestamptz(6)
+  updatedAt       DateTime  @updatedAt @db.Timestamptz(6)
 
   org     Org               @relation(fields: [orgId], references: [id], onDelete: Cascade)
   members DutyGroupMember[]
@@ -5154,14 +5154,15 @@ model AgentMemoryHistory {
 
 // The reply to each `memory/store` write sent with an operation id, so a re-send across a CP handoff is answered, not re-applied.
 model AgentMemoryStoreOperation {
-  agentId String @db.Uuid
-  operationId String @db.Uuid
-  orgId String
+  agentId     String   @db.Uuid
+  operationId String   @db.Uuid
+  orgId       String
   requestHash String
-  reply Json
-  createdAt DateTime @db.Timestamptz(3)
-  agent Agent @relation(fields: [agentId], references: [id], onDelete: Cascade)
-  org Org @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  reply       Json
+  createdAt   DateTime @db.Timestamptz(3)
+  agent       Agent    @relation(fields: [agentId], references: [id], onDelete: Cascade)
+  org         Org      @relation(fields: [orgId], references: [id], onDelete: Cascade)
+
   @@id([agentId, operationId])
   @@index([createdAt])
   @@index([orgId])
@@ -5170,17 +5171,18 @@ model AgentMemoryStoreOperation {
 
 // Durable, body-free receipts; history retention cannot erase whether a mutation already committed.
 model AgentMemoryMutation {
-  agentId String @db.Uuid
-  operationId String @db.Uuid
-  orgId String
-  root String
-  requestHash String
-  source String
-  sourceTurnId String? @db.Uuid
-  committedAt DateTime @db.Timestamptz(3)
-  receipt Json
-  agent Agent @relation(fields: [agentId], references: [id], onDelete: Cascade)
-  org Org @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  agentId      String   @db.Uuid
+  operationId  String   @db.Uuid
+  orgId        String
+  root         String
+  requestHash  String
+  source       String
+  sourceTurnId String?  @db.Uuid
+  committedAt  DateTime @db.Timestamptz(3)
+  receipt      Json
+  agent        Agent    @relation(fields: [agentId], references: [id], onDelete: Cascade)
+  org          Org      @relation(fields: [orgId], references: [id], onDelete: Cascade)
+
   @@id([agentId, operationId])
   @@index([agentId, root, committedAt])
   @@index([agentId, sourceTurnId])
@@ -5189,21 +5191,21 @@ model AgentMemoryMutation {
 }
 
 model Decision {
-  id              String             @id @default(uuid()) @db.Uuid
-  orgId           String
-  name            String
-  providerId      String
-  model           String
-  question        Json
-  visibility      ResourceVisibility @default(org)
-  sharedWith      String[]           @default([])
-  createdByUserId String?
-  createdAt       DateTime           @default(now()) @db.Timestamptz(6)
-  updatedAt       DateTime           @updatedAt @db.Timestamptz(6)
-  org             Org                @relation(fields: [orgId], references: [id], onDelete: Cascade)
-  createdBy       User?              @relation("DecisionCreatedBy", fields: [createdByUserId], references: [id], onDelete: SetNull)
-  channelBindings IntegrationChannel[]
-  routings        BotDecisionRouting[]
+  id               String                    @id @default(uuid()) @db.Uuid
+  orgId            String
+  name             String
+  providerId       String
+  model            String
+  question         Json
+  visibility       ResourceVisibility        @default(org)
+  sharedWith       String[]                  @default([])
+  createdByUserId  String?
+  createdAt        DateTime                  @default(now()) @db.Timestamptz(6)
+  updatedAt        DateTime                  @updatedAt @db.Timestamptz(6)
+  org              Org                       @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  createdBy        User?                     @relation("DecisionCreatedBy", fields: [createdByUserId], references: [id], onDelete: SetNull)
+  channelBindings  IntegrationChannel[]
+  routings         BotDecisionRouting[]
   codeHostRoutings CodeHostDecisionRouting[]
 
   @@index([orgId])
@@ -5239,32 +5241,32 @@ model BotDecisionRouting {
 
 // Decision routing across the agents watching one GitHub repository (code-host-decisions.md §3): one per org, repo and subject family.
 model CodeHostDecisionRouting {
-  id                String    @id @default(uuid()) @db.Uuid
+  id                String   @id @default(uuid()) @db.Uuid
   orgId             String
-  provider          String    @default("github")
+  provider          String   @default("github")
   repoId            BigInt // the hook rows' numeric repository id (rename-proof)
   repoFullName      String
   family            String // 'issues' | 'pull_request' (DB CHECK)
   // Paused keeps the configuration; the scope's hooks fire unrouted meanwhile.
-  enabled           Boolean   @default(true)
-  decisionId        String    @db.Uuid
+  enabled           Boolean  @default(true)
+  decisionId        String   @db.Uuid
   // Ordered SharedBotDecisionRouting rules and its Otherwise action, stored verbatim.
   rules             Json
   otherwise         Json
-  steps             Json      @default("[]")
+  steps             Json     @default("[]")
   // A Decision edit invalidated a rule; only a routing save clears it, and the scope holds meanwhile.
-  needsReview       Boolean   @default(false)
+  needsReview       Boolean  @default(false)
   // The member hosting evaluation (§3.2); persisted so its AgentSpec.hookRoutings moves only with a configRevision bump.
-  evaluationAgentId String?   @db.Uuid
+  evaluationAgentId String?  @db.Uuid
   createdByUserId   String?
   updatedByUserId   String?
-  createdAt         DateTime  @default(now()) @db.Timestamptz(6)
-  updatedAt         DateTime  @updatedAt @db.Timestamptz(6)
-  org               Org       @relation(fields: [orgId], references: [id], onDelete: Cascade)
-  decision          Decision  @relation(fields: [decisionId], references: [id], onDelete: Restrict)
-  evaluationAgent   Agent?    @relation(fields: [evaluationAgentId], references: [id], onDelete: SetNull)
-  createdBy         User?     @relation("CodeHostDecisionRoutingCreatedBy", fields: [createdByUserId], references: [id], onDelete: SetNull)
-  updatedBy         User?     @relation("CodeHostDecisionRoutingUpdatedBy", fields: [updatedByUserId], references: [id], onDelete: SetNull)
+  createdAt         DateTime @default(now()) @db.Timestamptz(6)
+  updatedAt         DateTime @updatedAt @db.Timestamptz(6)
+  org               Org      @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  decision          Decision @relation(fields: [decisionId], references: [id], onDelete: Restrict)
+  evaluationAgent   Agent?   @relation(fields: [evaluationAgentId], references: [id], onDelete: SetNull)
+  createdBy         User?    @relation("CodeHostDecisionRoutingCreatedBy", fields: [createdByUserId], references: [id], onDelete: SetNull)
+  updatedBy         User?    @relation("CodeHostDecisionRoutingUpdatedBy", fields: [updatedByUserId], references: [id], onDelete: SetNull)
 
   @@unique([orgId, provider, repoId, family])
   @@index([decisionId])
@@ -5274,12 +5276,12 @@ model CodeHostDecisionRouting {
 
 // A console file-transfer upload ticket (source-cache-file-transfer.md §3), shared so any CP replica can answer `transfer/sign`.
 model TransferUploadTicket {
-  id        String   @id @db.Uuid
-  daemonId  String   @db.Uuid
+  id        String    @id @db.Uuid
+  daemonId  String    @db.Uuid
   objectKey String
   size      BigInt
   // Set and compared with database time, so replicas with skewed clocks agree.
-  expiresAt DateTime @db.Timestamptz(6)
+  expiresAt DateTime  @db.Timestamptz(6)
   // A begun upload's poll scope; null on a single-shot ticket.
   agentId   String?
   path      String?
@@ -5347,51 +5349,51 @@ enum ComputerAgentAccess {
 }
 
 model Computer {
-  id                   String             @id @db.Uuid
+  id                   String              @id @db.Uuid
   orgId                String
   name                 String
   // The registrant; their desktop, so only they may change who controls it (computer-use.md §4.1).
   ownerUserId          String
-  kind                 ComputerKind       @default(self_hosted)
-  isolation            ComputerIsolation  @default(none)
+  kind                 ComputerKind        @default(self_hosted)
+  isolation            ComputerIsolation   @default(none)
   os                   ComputerOs
   osVersion            String
   session              ComputerSession
   // Durable lifecycle marker; live states arrive with the Computer channel heartbeat.
-  status               ComputerStatus     @default(offline)
-  capabilities         Json               @default("{}") @db.JsonB
+  status               ComputerStatus      @default(offline)
+  capabilities         Json                @default("{}") @db.JsonB
   // The last `doctor` report from the Computer channel heartbeat; never screen content.
-  doctor               Json?              @db.JsonB
+  doctor               Json?               @db.JsonB
   desktopDaemonVersion String
   driverVersion        String
   // ComputerPolicy (computer-use.md §4.1), validated by the domain schema on every write.
-  policy               Json               @db.JsonB
+  policy               Json                @db.JsonB
   // Agent access (§4.1): none by default, the agents in accessAgentIds when selected, or every agent of the org.
   agentAccess          ComputerAgentAccess @default(none)
-  accessAgentIds       String[]           @default([])
-  visibility           ResourceVisibility @default(org)
-  sharedWith           String[]           @default([])
-  lastSeenAt           DateTime?          @db.Timestamptz(6)
-  revokedAt            DateTime?          @db.Timestamptz(6)
+  accessAgentIds       String[]            @default([])
+  visibility           ResourceVisibility  @default(org)
+  sharedWith           String[]            @default([])
+  lastSeenAt           DateTime?           @db.Timestamptz(6)
+  revokedAt            DateTime?           @db.Timestamptz(6)
   // A console Stop: agents are refused and the desktop held paused until someone resumes it there (computer-use.md §6).
-  stoppedAt            DateTime?          @db.Timestamptz(6)
+  stoppedAt            DateTime?           @db.Timestamptz(6)
   stoppedByUserId      String?
   // Managed only (computer-use.md §15.1): the allocation mode, the agent a per-agent or ephemeral one was made for, and an ephemeral one's session.
   allocation           ComputerAllocation?
-  ownerAgentId         String?            @db.Uuid
+  ownerAgentId         String?             @db.Uuid
   poolSessionId        String?
   // The pool controller's own phase: provisioning, registering, awake, sleeping, waking or reclaiming.
   poolPhase            String?
-  poolPhaseAt          DateTime?          @db.Timestamptz(6)
+  poolPhaseAt          DateTime?           @db.Timestamptz(6)
   // The last lease, grant, viewer or allocation activity; idle detection sleeps or reclaims from it.
-  poolActiveAt         DateTime?          @db.Timestamptz(6)
+  poolActiveAt         DateTime?           @db.Timestamptz(6)
   poolError            String?
   // Desktop time is metered up to here (computer-use.md §15.5); each sweep moves it forward with a compare-and-set.
-  poolMeteredAt        DateTime?          @db.Timestamptz(6)
+  poolMeteredAt        DateTime?           @db.Timestamptz(6)
   // The agent desktops its last heartbeat reported (computer-use.md §3.9); null while agents share one desktop.
-  desktops             Json?              @db.JsonB
-  createdAt            DateTime           @default(now()) @db.Timestamptz(6)
-  updatedAt            DateTime           @updatedAt @db.Timestamptz(6)
+  desktops             Json?               @db.JsonB
+  createdAt            DateTime            @default(now()) @db.Timestamptz(6)
+  updatedAt            DateTime            @updatedAt @db.Timestamptz(6)
 
   org           Org                    @relation(fields: [orgId], references: [id], onDelete: Cascade)
   owner         User                   @relation("ComputerOwner", fields: [ownerUserId], references: [id], onDelete: Cascade)
@@ -5412,23 +5414,23 @@ model Computer {
 
 // The one control lease a Computer may have (computer-use.md §4.4); the row exists only while a session holds it or is barred.
 model ComputerLease {
-  computerId String   @db.Uuid
+  computerId String    @db.Uuid
   // The agent desktop it covers, keyed by that agent's id (computer-use.md §3.9); empty for the main desktop.
-  desktop    String   @default("")
+  desktop    String    @default("")
   orgId      String
   // A fresh id per acquisition, so a late release or report of an earlier lease cannot end a later one.
-  leaseId    String   @db.Uuid
+  leaseId    String    @db.Uuid
   sessionId  String
-  agentId    String   @db.Uuid
+  agentId    String    @db.Uuid
   // Display hint for `computer_busy`, captured at acquire.
   agentName  String?
   // The agent daemon that took the lease; its heartbeats renew `renewedAt`. No FK: a deleted daemon just stops renewing.
-  daemonId   String?  @db.Uuid
-  acquiredAt DateTime @db.Timestamptz(3)
-  lastUsedAt DateTime @db.Timestamptz(3)
-  renewedAt  DateTime @db.Timestamptz(3)
+  daemonId   String?   @db.Uuid
+  acquiredAt DateTime  @db.Timestamptz(3)
+  lastUsedAt DateTime  @db.Timestamptz(3)
+  renewedAt  DateTime  @db.Timestamptz(3)
   // The daemon-clock time of the session's latest acquire: a turn end stamped earlier does not release the lease.
-  turnAt     DateTime @db.Timestamptz(3)
+  turnAt     DateTime  @db.Timestamptz(3)
   // Set when the lease hit leaseMaxSeconds: the row then holds nothing and bars its session until its turn ends.
   spentAt    DateTime? @db.Timestamptz(3)
 
@@ -5498,21 +5500,21 @@ model ComputerAudit {
 
 /// A short-lived, one-time token a desktop daemon exchanges for its Computer API key (computer-use.md §3.6).
 model ComputerRegistration {
-  id              String    @id @default(uuid()) @db.Uuid
+  id              String             @id @default(uuid()) @db.Uuid
   orgId           String
   createdByUserId String
   // HMAC-SHA256(secret, pepper) hex, like api_key.hash; the plaintext is shown once.
-  hash            String    @unique
+  hash            String             @unique
   displayTail     String
   // Optional console-chosen name; the desktop daemon's hostname is used otherwise.
   name            String?
   // The console visibility the new Computer takes at the exchange, intersected with current members then.
   visibility      ResourceVisibility @default(restricted)
   sharedWith      String[]           @default([])
-  expiresAt       DateTime  @db.Timestamptz(6)
-  consumedAt      DateTime? @db.Timestamptz(6)
-  computerId      String?   @db.Uuid
-  createdAt       DateTime  @default(now()) @db.Timestamptz(6)
+  expiresAt       DateTime           @db.Timestamptz(6)
+  consumedAt      DateTime?          @db.Timestamptz(6)
+  computerId      String?            @db.Uuid
+  createdAt       DateTime           @default(now()) @db.Timestamptz(6)
 
   org       Org       @relation(fields: [orgId], references: [id], onDelete: Cascade)
   createdBy User      @relation("ComputerRegistrationCreatedBy", fields: [createdByUserId], references: [id], onDelete: Cascade)
@@ -5581,43 +5583,50 @@ enum ArtifactRevisionState {
 
 // An agent-published deliverable (artifacts.md §4): metadata only, the bytes live in the transfer bucket.
 model Artifact {
-  id                   String            @id @db.Uuid
+  id                   String                @id @db.Uuid
   // No foreign keys: the rows outlive the organization, session, agent and scope so the reaper still finds the objects.
   orgId                String
-  title                String            @db.Text
+  title                String                @db.Text
   // session-visibility.md §2 form; null means organization owners manage it (artifacts.md §6.1).
   ownerIdentity        String?
   // Copied from the session at creation and never followed (artifacts.md §6.2); private with no owner is organization owners only.
   visibility           SessionVisibility
   // The copied source scope, set exactly when visibility is external (a CHECK in the migration).
   externalProvider     String?
-  externalScopeId      String?           @db.Uuid
+  externalScopeId      String?               @db.Uuid
   // The agent whose editors are the audience, set exactly when visibility is editors (a CHECK in the migration).
-  editorsAgentId       String?           @db.Uuid
+  editorsAgentId       String?               @db.Uuid
   // The session it was created in; a back link only, which may dangle after a purge.
   originSessionId      String?
   // The agent that produced revision 1, the one that may change it (artifacts.md §7.2); kept after that revision is pruned.
-  producedByAgentId    String?           @db.Uuid
+  producedByAgentId    String?               @db.Uuid
   // The newest ready revision's number; 0 until the first revision is ready.
-  latestRevision       Int               @default(0)
+  latestRevision       Int                   @default(0)
   // The highest number ever allocated, so a removed unfinished revision's number and prefix are never reused (§5.6).
-  revisionCounter      Int               @default(0)
+  revisionCounter      Int                   @default(0)
   // The artifact this one was forked from and the revision the fork was built on (artifacts.md §7.4); no foreign key, so it may dangle.
-  forkedFromArtifactId String?           @db.Uuid
+  forkedFromArtifactId String?               @db.Uuid
   forkedFromRevision   Int?
   // Notes (notes.md §5): the agent, the bot's integration, the conversation and its kind; all null otherwise.
-  notesAgentId         String?           @db.Uuid
-  notesIntegrationId   String?           @db.Uuid
+  notesAgentId         String?               @db.Uuid
+  notesIntegrationId   String?               @db.Uuid
   notesConversationId  String?
   notesKind            String?
-  createdAt            DateTime          @default(now()) @db.Timestamptz(3)
-  updatedAt            DateTime          @default(now()) @db.Timestamptz(3)
+  // General access (artifacts.md §6.2): its tier and the role the last three tiers give.
+  generalAccess        ArtifactGeneralAccess @default(restricted)
+  generalAccessRole    ArtifactRole          @default(viewer)
+  // The organization tier's "Listed on the Artifacts page" switch (§6.2).
+  listed               Boolean               @default(false)
+  // "Editors can change permissions and share", which only the owner switches (§6.1 rule 5).
+  editorsCanShare      Boolean               @default(true)
+  createdAt            DateTime              @default(now()) @db.Timestamptz(3)
+  updatedAt            DateTime              @default(now()) @db.Timestamptz(3)
 
   revisions ArtifactRevision[]
   shares    ArtifactShare[]
+  access    ArtifactAccess[]
 
   @@unique([orgId, notesAgentId, notesIntegrationId, notesConversationId], map: "artifact_notes_source_key")
-
   @@index([orgId, updatedAt(sort: Desc), id(sort: Desc)])
   @@index([orgId, externalProvider, externalScopeId])
   @@index([orgId, editorsAgentId])
@@ -5669,6 +5678,53 @@ model ArtifactRevision {
   @@map("artifact_revision")
 }
 
+enum ArtifactGeneralAccess {
+  restricted // only the owner and the people on the list
+  conversation // the current members of the conversation it was created in
+  organization // every member of the organization
+  link // anyone with the link
+}
+
+enum ArtifactRole {
+  viewer
+  editor
+}
+
+enum ArtifactAccessPrincipal {
+  identity // one person: `user:<id>` or a not-yet-linked `<im>:<uid>`
+  organization // the whole organization
+  conversation // one conversation's current members
+  agent_editors // whoever can edit one agent; from migration and `editors` sessions (D36)
+}
+
+// One People-with-access entry (artifacts.md §4.1, §6.1): who and the role they get.
+model ArtifactAccess {
+  id                String                  @id @db.Uuid
+  orgId             String
+  artifactId        String                  @db.Uuid
+  principal         ArtifactAccessPrincipal
+  // Set for `identity` only.
+  identity          String?
+  // Set for `conversation` only.
+  externalProvider  String?
+  externalScopeId   String?                 @db.Uuid
+  // Set for `agent_editors` only.
+  agentId           String?                 @db.Uuid
+  // The principal as one string, unique per artifact, so a principal holds one entry.
+  principalKey      String
+  role              ArtifactRole
+  createdByIdentity String?
+  createdAt         DateTime                @default(now()) @db.Timestamptz(3)
+
+  artifact Artifact @relation(fields: [artifactId], references: [id], onDelete: Cascade)
+
+  @@unique([artifactId, principalKey])
+  @@index([orgId, identity])
+  @@index([orgId, externalProvider, externalScopeId])
+  @@index([orgId, agentId])
+  @@map("artifact_access")
+}
+
 enum ArtifactShareAudience {
   public // anyone with the link
   org // signed-in members of the artifact's organization
@@ -5681,27 +5737,27 @@ enum ArtifactShareKind {
 
 // An artifact's links (artifacts.md §4, §8.3): one per artifact, kind and revision, live or off, under partial unique indexes in the migration (non-legacy rows only).
 model ArtifactShare {
-  id                String                      @id @db.Uuid
+  id                String                @id @db.Uuid
   orgId             String
-  artifactId        String                      @db.Uuid
+  artifactId        String                @db.Uuid
   kind              ArtifactShareKind
   // Set for a `revision` link, null for `latest`; a newer revision never moves it.
   revisionNumber    Int?
   // Peppered HMAC of the link token, for lookups.
-  tokenHash         String                      @unique
+  tokenHash         String                @unique
   // The token sealed through the secret cipher under the organization's scope, so it can be shown again; null for a legacy link.
   sealedToken       String?
   displayTail       String
   audience          ArtifactShareAudience
   // Made before D27: its token was never stored, so it can be turned off but never on, copied or reset.
-  legacy            Boolean                     @default(false)
+  legacy            Boolean               @default(false)
   // session-visibility.md §2 form of the member who created the row; kept for audit.
   createdByIdentity String
   // The member who last turned it on or switched its audience; they may turn it off (§6.3).
   enabledByIdentity String
-  createdAt         DateTime                    @default(now()) @db.Timestamptz(3)
-  updatedAt         DateTime                    @default(now()) @db.Timestamptz(3)
-  revokedAt         DateTime?                   @db.Timestamptz(3)
+  createdAt         DateTime              @default(now()) @db.Timestamptz(3)
+  updatedAt         DateTime              @default(now()) @db.Timestamptz(3)
+  revokedAt         DateTime?             @db.Timestamptz(3)
 
   artifact      Artifact                    @relation(fields: [artifactId], references: [id], onDelete: Cascade)
   retiredTokens ArtifactShareRetiredToken[]
