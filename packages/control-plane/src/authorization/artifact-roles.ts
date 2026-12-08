@@ -281,3 +281,62 @@ export function sharingAfterAudienceWrite(state: SharingState, audience: 'privat
   }
   return { ...state, generalAccess: 'restricted', generalAccessRole: 'viewer', listed: false }
 }
+
+/** `entries` with `entry` added, or its role set to `entry.role` (§6.4: the share dialog sets a role, up or down). */
+export function withEntryRole(
+  entries: readonly ArtifactAccessEntry[],
+  entry: ArtifactAccessEntry
+): ArtifactAccessEntry[] {
+  const key = principalKey(entry.principal)
+  const at = entries.findIndex((existing) => principalKey(existing.principal) === key)
+  if (at < 0) return [...entries, entry]
+  return entries.map((existing, i) => (i === at ? { ...existing, role: entry.role } : existing))
+}
+
+/** `entries` without the one whose principal key is `key`. */
+export function withoutEntry(entries: readonly ArtifactAccessEntry[], key: string): ArtifactAccessEntry[] {
+  return entries.filter((entry) => principalKey(entry.principal) !== key)
+}
+
+/** What a new client asks general access to be (§6.2). */
+export interface GeneralAccessChange {
+  tier: ArtifactGeneralAccess
+  role: ArtifactGrantRole
+  listed: boolean
+}
+
+/** General access set as asked: Restricted carries no role, and only the organization tier can be listed (§6.2). */
+export function withGeneralAccess(state: SharingState, change: GeneralAccessChange): SharingState {
+  return {
+    ...state,
+    generalAccess: change.tier,
+    generalAccessRole: change.tier === 'restricted' ? 'viewer' : change.role,
+    listed: change.tier === 'organization' && change.listed
+  }
+}
+
+/** §6.4's transfer: the new owner leaves the list and the old one, when there was one, stays on it as an Editor. */
+export function entriesAfterTransfer(
+  entries: readonly ArtifactAccessEntry[],
+  from: string | null,
+  to: string
+): ArtifactAccessEntry[] {
+  const rest = withoutEntry(entries, principalKey({ kind: 'identity', identity: to }))
+  return from === null ? rest : withEntryRole(rest, { principal: { kind: 'identity', identity: from }, role: 'editor' })
+}
+
+/** Whether two sharing states are the same, so a write that changes nothing can be skipped. */
+export function sameSharing(a: SharingState, b: SharingState): boolean {
+  const roles = (entries: readonly ArtifactAccessEntry[]) =>
+    entries
+      .map((entry) => `${principalKey(entry.principal)}=${entry.role}`)
+      .sort()
+      .join('\u0000')
+  return (
+    a.generalAccess === b.generalAccess &&
+    a.generalAccessRole === b.generalAccessRole &&
+    a.listed === b.listed &&
+    a.editorsCanShare === b.editorsCanShare &&
+    roles(a.entries) === roles(b.entries)
+  )
+}

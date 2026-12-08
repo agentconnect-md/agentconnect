@@ -163,6 +163,20 @@ export class ArtifactShareService {
     return share
   }
 
+  /** Anyone with the link was chosen: the `latest` link turned on, or switched, to `public`; general access was set first, so following it changes nothing. */
+  async latestPublic(orgId: string, artifactId: string, enabledByIdentity: string): Promise<ArtifactTurnOnResult> {
+    const target = { kind: 'latest' } as const
+    const on = await this.turnOn({ orgId, artifactId, target, audience: 'public', enabledByIdentity, mayTurnOn: true })
+    if (on.state !== 'live' || on.share.audience === 'public') return on
+    const share = await this.setAudience(orgId, artifactId, on.share.id, 'public', enabledByIdentity)
+    return share ? { ...on, share } : on
+  }
+
+  /** Turns the live `latest` links off, except those of `keep`, after general access was set, so it is not moved again (§8.3). */
+  async turnOffLatest(orgId: string, artifactId: string, keep?: ArtifactShareAudience): Promise<number> {
+    return this.deps.shares.revokeLatest(orgId, artifactId, new Date(this.deps.clock.now()), keep)
+  }
+
   /** Moves general access with a `latest` link that was just turned on, switched or turned off. */
   private async followLatest(share: ArtifactShareRecord): Promise<void> {
     if (share.kind !== 'latest' || !this.deps.latestLinkChanged) return

@@ -149,6 +149,14 @@ export class PgArtifactShareRepo implements ArtifactShareRepo {
     return this.get(orgId, artifactId, id)
   }
 
+  async revokeLatest(orgId: string, artifactId: string, at: Date, keep?: ArtifactShareAudience): Promise<number> {
+    const { count } = await this.db.artifactShare.updateMany({
+      where: { orgId, artifactId, kind: 'latest', revokedAt: null, ...(keep ? { audience: { not: keep } } : {}) },
+      data: { revokedAt: at, updatedAt: at }
+    })
+    return count
+  }
+
   async reset(
     orgId: string,
     artifactId: string,

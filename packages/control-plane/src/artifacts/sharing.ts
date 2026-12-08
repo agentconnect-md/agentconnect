@@ -73,3 +73,11 @@ export function derivedAudience(artifact: ArtifactRecord): {
   if (editors) return { visibility: 'editors', externalProvider: null, editorsAgentId: editors.agentId }
   return { visibility: 'private', externalProvider: null, editorsAgentId: null }
 }
+
+// A platform name, then at least a workspace and a user id; segments hold no colon or whitespace (session-visibility.md §2).
+const CHAT_IDENTITY = /^[a-z][a-z0-9_-]*(?::[^:\s]+){2,}$/
+
+/** Whether `identity` has the shape of a chat identity, `<platform>:<workspace>:<uid>`; a `user:` identity is a member, not one. */
+export function isChatIdentity(identity: string): boolean {
+  return identity.length <= 512 && !identity.startsWith('user:') && CHAT_IDENTITY.test(identity)
+}

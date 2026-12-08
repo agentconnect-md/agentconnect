@@ -1201,6 +1201,10 @@ export interface ArtifactPublishLimits {
   orgBytesLimit: number | null
 }
 
+/** A transfer's outcome: done, or why not (the owner changed, or `to` is not on the list or not a member). */
+export type ArtifactTransferResult =
+  { state: 'transferred'; artifact: ArtifactRecord } | { state: 'changed' | 'not-on-list' | 'not-a-member' }
+
 export interface ArtifactRepo {
   /** Create an artifact with pending revision 1; a replayed key returns what that agent recorded under it. */
   create(
@@ -1233,12 +1237,15 @@ export interface ArtifactRepo {
   /** Under the artifact's row lock, mark a pending revision ready or close it when a newer one got there first (§5.6); null when gone. */
   markReady(orgId: string, artifactId: string, number: number): Promise<ArtifactCompletion | null>
   get(orgId: string, id: string): Promise<ArtifactRecord | null>
-  /** Apply `change` to the artifact's sharing under its row lock, given its live `latest` link's audience then (§4.1); null when gone. */
+  /** Apply `change` under the row lock, given the live `latest` link's audience then (§4.1); writes nothing for no change; null when gone. */
   changeSharing(
     orgId: string,
     id: string,
-    change: (state: SharingState, latestLink: ArtifactShareAudience | null) => SharingState
+    change: (state: SharingState, latestLink: ArtifactShareAudience | null) => SharingState,
+    byIdentity?: string
   ): Promise<ArtifactRecord | null>
+  /** §6.4's transfer under the row lock, while the owner is still `from` and `to` a member with an entry of their own; null when gone. */
+  transferOwnership(orgId: string, id: string, from: string | null, to: string): Promise<ArtifactTransferResult | null>
   getRevision(orgId: string, artifactId: string, number: number): Promise<ArtifactRevisionRecord | null>
   /** Ready revisions, newest first. */
   listRevisions(orgId: string, artifactId: string): Promise<ArtifactRevisionRecord[]>
@@ -1379,6 +1386,8 @@ export interface ArtifactShareRepo {
   ): Promise<ArtifactShareRecord | null>
   /** Turn off once; an off link keeps its first `revokedAt`, and null means no such link. */
   revoke(orgId: string, artifactId: string, id: string, at: Date): Promise<ArtifactShareRecord | null>
+  /** Turn off every live `latest` link of the artifact, legacy ones included, except those of `keep`; how many were turned off. */
+  revokeLatest(orgId: string, artifactId: string, at: Date, keep?: ArtifactShareAudience): Promise<number>
   /** Give a non-legacy link a new token, retiring the old one's hash; `legacy` for a legacy link, null when there is none. */
   reset(
     orgId: string,

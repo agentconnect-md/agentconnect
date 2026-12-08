@@ -31,7 +31,7 @@ interface Row {
   originSessionId: string | null
   originSessionVisible: boolean
   shared: { any: boolean; public: boolean }
-  permissions: { rename: boolean; changeAudience: boolean; sharePublic: boolean; revokeShares: boolean }
+  permissions: Record<string, boolean>
   latest: { number: number; totalBytes: number; entryMediaType: string; producedBy: { agentId: string; name: string } }
 }
 
@@ -157,7 +157,13 @@ describe('organization artifact list', () => {
       rename: true,
       changeAudience: false,
       sharePublic: true,
-      revokeShares: true
+      revokeShares: true,
+      share: true,
+      // It has no owner, so organization owners act as its owner (D21).
+      transferOwnership: true,
+      setEditorsCanShare: true,
+      delete: true,
+      moderateLinks: true
     })
     expect(ownerRows.get(ownerless.artifactId)?.permissions).toMatchObject({ rename: true, changeAudience: true })
   })
@@ -184,14 +190,25 @@ describe('organization artifact list', () => {
       return (res.json().artifacts as Row[]).map((row) => row.permissions)
     }
 
-    const all = { rename: true, changeAudience: true, sharePublic: true, revokeShares: true }
-    const none = { rename: false, changeAudience: false, sharePublic: false, revokeShares: false }
+    const all = {
+      rename: true,
+      changeAudience: true,
+      sharePublic: true,
+      revokeShares: true,
+      share: true,
+      transferOwnership: true,
+      setEditorsCanShare: true,
+      delete: true,
+      moderateLinks: true
+    }
+    const none = Object.fromEntries(Object.keys(all).map((key) => [key, false]))
+    const moderates = { revokeShares: true, delete: true, moderateLinks: true }
     for (const [userId, artifact, sessionId, expected] of [
       [dana, danaOrg, org.sessionId, all],
       // The organization views a new artifact of an organization session (§6.2).
       [erin, danaOrg, org.sessionId, none],
-      // An organization owner is one more viewer there, who moderates links (§6.3).
-      [DEFAULT_OWNER_ID, danaOrg, org.sessionId, { ...none, revokeShares: true }],
+      // An organization owner is one more viewer there, who moderates links and deletes (§6.3, D40).
+      [DEFAULT_OWNER_ID, danaOrg, org.sessionId, { ...none, ...moderates }],
       [DEFAULT_OWNER_ID, editorsArtifact, editors.sessionId, { ...all, changeAudience: false }]
     ] as const) {
       const listed = (await listAs(userId, h.service)).artifacts.find((row) => row.id === artifact.artifactId)

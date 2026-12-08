@@ -8,10 +8,16 @@ import { isArtifactOwner, type ArtifactViewer } from '../../authorization/artifa
 import {
   ArtifactPermission,
   artifactCan,
+  artifactRoleOf,
+  principalKey,
   sharingAfterAudienceWrite,
-  type ArtifactPermission as Permission
+  withEntryRole,
+  withGeneralAccess,
+  withoutEntry,
+  type ArtifactPermission as Permission,
+  type ArtifactPrincipal
 } from '../../authorization/artifact-roles.js'
-import { artifactAccessSubjects, derivedAudience, sharingOf } from '../../artifacts/sharing.js'
+import { artifactAccessSubjects, derivedAudience, isChatIdentity, sharingOf } from '../../artifacts/sharing.js'
 import { canView, canViewSession } from '../../authorization/policy.js'
 import { AgentId, DaemonId, SessionId } from '../../domain/ids.js'
 import { NoConnection } from '../../orchestrator/outbound.js'
@@ -60,6 +66,11 @@ import {
   CreateArtifactShareBody,
   CreatedArtifactShareDto,
   ErrorDto,
+  RemoveArtifactAccessQuery,
+  SetArtifactAccessBody,
+  SetArtifactEditorsCanShareBody,
+  SetArtifactGeneralAccessBody,
+  TransferArtifactOwnershipBody,
   UpdateArtifactShareBody,
   SessionArtifactListQuery,
   SessionArtifactPageDto,
@@ -226,13 +237,71 @@ export function artifactRoutes(deps: HttpDeps) {
       return new Map(sources.filter((source) => canViewArtifact(source, viewer)).map((s) => [s.id, s.title]))
     }
 
+    /** Agent and session rows one request reads for the Edit button, memoized across its artifacts. */
+    interface EditLookups {
+      agents: Map<string, Promise<AgentRecord | null>>
+      sessions: Map<string, Promise<SessionMetaRecord | null>>
+    }
+    const newLookups = (): EditLookups => ({ agents: new Map(), sessions: new Map() })
+    const memo = <T>(cache: Map<string, Promise<T>>, key: string, load: () => Promise<T>): Promise<T> => {
+      let found = cache.get(key)
+      if (!found) {
+        found = load()
+        cache.set(key, found)
+      }
+      return found
+    }
+
+    /** The agent's name for an agent's-editors entry, memoized across one request; null once it was deleted. */
+    const agentNameOf = async (req: FastifyRequest, agentId: string, agents: EditLookups['agents']) =>
+      (await memo(agents, agentId, () => deps.repos.agent.get(orgOf(req), AgentId(agentId))))?.name ?? null
+
+    /** The artifact's sharing as the share dialog reads it (artifacts.md §6.4). */
+    const sharingDto = async (
+      req: FastifyRequest,
+      artifact: ArtifactRecord,
+      owner: Awaited<ReturnType<typeof personOf>> | null,
+      members: Members,
+      agents: EditLookups['agents']
+    ) => ({
+      owner,
+      generalAccess: { tier: artifact.generalAccess, role: artifact.generalAccessRole, listed: artifact.listed },
+      editorsCanShare: artifact.editorsCanShare,
+      conversation:
+        artifact.externalProvider !== null && artifact.externalScopeId !== null
+          ? { provider: artifact.externalProvider, scopeId: artifact.externalScopeId }
+          : null,
+      entries: await Promise.all(
+        artifact.accessEntries.map(async ({ principal, role }) => {
+          const key = principalKey(principal)
+          switch (principal.kind) {
+            case 'identity':
+              return {
+                key,
+                role,
+                principal: { ...principal, person: await personOf(req, principal.identity, members) }
+              }
+            case 'agentEditors':
+              return {
+                key,
+                role,
+                principal: { ...principal, agentName: await agentNameOf(req, principal.agentId, agents) }
+              }
+            default:
+              return { key, role, principal }
+          }
+        })
+      )
+    })
+
     /** `getArtifact`'s fields other than the revision list; `sources` holds the fork source titles the caller may see. */
     const summaryOf = async (
       req: FastifyRequest,
       artifact: ArtifactRecord,
       viewer: ArtifactViewer,
       sources: ReadonlyMap<string, string>,
-      members: Members = new Map()
+      members: Members = new Map(),
+      agents: EditLookups['agents'] = new Map()
     ) => {
       const owner = artifact.ownerIdentity ? await personOf(req, artifact.ownerIdentity, members) : null
       const { forkedFromArtifactId, forkedFromRevision } = artifact
@@ -242,6 +311,8 @@ export function artifactRoutes(deps: HttpDeps) {
         audience: derivedAudience(artifact),
         owner,
         viewerIsOwner: isArtifactOwner(artifact, viewer.identitySet),
+        role: artifactRoleOf(sharingOf(artifact), viewer),
+        sharing: await sharingDto(req, artifact, owner, members, agents),
         originSessionId: artifact.originSessionId,
         latestRevision: artifact.latestRevision,
         forkedFrom:
@@ -258,24 +329,14 @@ export function artifactRoutes(deps: HttpDeps) {
           rename: can(ArtifactPermission.Rename, artifact, viewer),
           changeAudience: audienceWritable(artifact) && can(ArtifactPermission.Share, artifact, viewer),
           sharePublic: can(ArtifactPermission.Share, artifact, viewer),
-          revokeShares: can(ArtifactPermission.ModerateLink, artifact, viewer)
+          revokeShares: can(ArtifactPermission.ModerateLink, artifact, viewer),
+          share: can(ArtifactPermission.Share, artifact, viewer),
+          transferOwnership: can(ArtifactPermission.TransferOwnership, artifact, viewer),
+          setEditorsCanShare: can(ArtifactPermission.SetEditorsCanShare, artifact, viewer),
+          delete: can(ArtifactPermission.Delete, artifact, viewer),
+          moderateLinks: can(ArtifactPermission.ModerateLink, artifact, viewer)
         }
       }
-    }
-
-    /** Agent and session rows one request reads for the Edit button, memoized across its artifacts. */
-    interface EditLookups {
-      agents: Map<string, Promise<AgentRecord | null>>
-      sessions: Map<string, Promise<SessionMetaRecord | null>>
-    }
-    const newLookups = (): EditLookups => ({ agents: new Map(), sessions: new Map() })
-    const memo = <T>(cache: Map<string, Promise<T>>, key: string, load: () => Promise<T>): Promise<T> => {
-      let found = cache.get(key)
-      if (!found) {
-        found = load()
-        cache.set(key, found)
-      }
-      return found
     }
 
     /** The Edit with agent button on the latest revision (§11.7): the CP decides D28 and the agent, the console the revision shown. */
@@ -314,14 +375,17 @@ export function artifactRoutes(deps: HttpDeps) {
 
     /** `getArtifact`'s body: the summary, the Edit button and the ready revisions. */
     const artifactBody = async (req: FastifyRequest, artifact: ArtifactRecord, viewer: ArtifactViewer) => {
+      const lookups = newLookups()
       const [summary, revisions] = await Promise.all([
-        forkSourceTitles(req, [artifact]).then((sources) => summaryOf(req, artifact, viewer, sources)),
+        forkSourceTitles(req, [artifact]).then((sources) =>
+          summaryOf(req, artifact, viewer, sources, new Map(), lookups.agents)
+        ),
         deps.repos.artifact.listRevisions(orgOf(req), artifact.id)
       ])
       const latest = revisions.find((revision) => revision.number === artifact.latestRevision)
       return {
         ...summary,
-        edit: await editOf(req, artifact, viewer, latest, newLookups()),
+        edit: await editOf(req, artifact, viewer, latest, lookups),
         notes: artifact.notesSource != null,
         notesSource: artifact.notesSource
           ? {
@@ -375,6 +439,44 @@ export function artifactRoutes(deps: HttpDeps) {
             message: 'your role on this artifact does not allow this'
           })
         : reply.code(404).send(notFound)
+
+    /** A sharing write's answer: `getArtifact`'s body while the caller can still view the artifact, else 204. */
+    const sharingAnswer = async (req: FastifyRequest, reply: FastifyReply, artifact: ArtifactRecord) => {
+      const viewer = await viewerOf(req, [artifact])
+      if (!canViewArtifact(artifact, viewer)) return reply.code(204).send(null)
+      return reply.code(200).send(await artifactBody(req, artifact, viewer))
+    }
+
+    /** Why `principal` cannot be put on the artifact's list, or null when it can (artifacts.md §6.4). */
+    const principalRefusal = async (
+      req: FastifyRequest,
+      artifact: ArtifactRecord,
+      principal: ArtifactPrincipal
+    ): Promise<string | null> => {
+      switch (principal.kind) {
+        case 'identity': {
+          if (principal.identity === artifact.ownerIdentity) return 'owner'
+          if (!principal.identity.startsWith('user:'))
+            return isChatIdentity(principal.identity) ? null : 'identity-shape'
+          const userId = principal.identity.slice('user:'.length)
+          return userId && (await deps.repos.user.activeMember(orgOf(req), userId)) ? null : 'not-a-member'
+        }
+        case 'organization':
+          return null
+        case 'conversation': {
+          const [scope] = await deps.repos.session.getExternalScopes([principal.scopeId])
+          const exists =
+            scope?.orgId === orgOf(req) && scope.provider === principal.provider && scope.revokedAt === null
+          return exists ? null : 'unknown-conversation'
+        }
+        case 'agentEditors': {
+          const key = principalKey(principal)
+          return artifact.accessEntries.some((entry) => principalKey(entry.principal) === key)
+            ? null
+            : 'agent-editors-fixed'
+        }
+      }
+    }
 
     /** Which origin sessions still exist and the caller can view, for the Artifacts page's back link. */
     const visibleSessions = async (req: FastifyRequest, ids: readonly string[]): Promise<Set<string>> => {
@@ -609,7 +711,7 @@ export function artifactRoutes(deps: HttpDeps) {
         const lookups = newLookups()
         const artifacts = await Promise.all(
           picked.map(async ({ artifact, latest }) => ({
-            ...(await summaryOf(req, artifact, viewer, sources, members)),
+            ...(await summaryOf(req, artifact, viewer, sources, members, lookups.agents)),
             edit: await editOf(req, artifact, viewer, latest, lookups),
             latest: revisionSummary(latest),
             kind: kindOf(latest),
@@ -751,7 +853,7 @@ export function artifactRoutes(deps: HttpDeps) {
           tags: [Tag.Artifacts],
           summary: 'Get an artifact',
           description:
-            'An artifact’s title, owner, audience and ready revisions, newest first, each with its entry file, size and the agent that produced it. `permissions` says which of rename, audience change, `public` sharing and revoking any link (and deleting) the caller may do (artifacts.md §6.3); revoking a link one turned on oneself is allowed beyond `revokeShares`. A fork names in `forkedFrom` the artifact it was made from and the revision it was built on, with that artifact’s title only when the caller can view it. The caller must be an organization member in the artifact’s audience; anything else, including an artifact whose first revision is not ready yet, is not found. Every artifact route answers 409 `ARTIFACTS_NOT_ENABLED` on a deployment without a transfer bucket and a content domain.',
+            'An artifact’s title, owner, audience and ready revisions, newest first, each with its entry file, size and the agent that produced it. `role` is the caller’s role (`owner`, `editor`, `viewer`), and `sharing` the owner, general access, whether editors can share, the conversation Anyone in the conversation refers to, and People with access (artifacts.md §6.1, §6.4). `permissions` says what the caller may do: rename, change the list and general access (`share`), transfer ownership, switch editors’ sharing, delete and turn links off or reset them (`moderateLinks`); `changeAudience`, `sharePublic` and `revokeShares` remain for older clients. A fork names in `forkedFrom` the artifact it was made from and the revision it was built on, with that artifact’s title only when the caller can view it. The caller must be an organization member in the artifact’s audience; anything else, including an artifact whose first revision is not ready yet, is not found. Every artifact route answers 409 `ARTIFACTS_NOT_ENABLED` on a deployment without a transfer bucket and a content domain.',
           operationId: 'getArtifact',
           params: ArtifactParams,
           response: { 200: ArtifactDto, 404: ErrorDto, 409: ErrorDto }
@@ -800,7 +902,7 @@ export function artifactRoutes(deps: HttpDeps) {
         const listed = await Promise.all(
           shown.map(async (artifact) => {
             const [summary, latest] = await Promise.all([
-              summaryOf(req, artifact, viewer, sources, members),
+              summaryOf(req, artifact, viewer, sources, members, lookups.agents),
               deps.repos.artifact.getRevision(orgOf(req), artifact.id, artifact.latestRevision)
             ])
             if (latest?.state !== 'ready') return null
@@ -1006,6 +1108,210 @@ export function artifactRoutes(deps: HttpDeps) {
           // A repeated click answers with the agent its first click picked.
           agentId: forked.artifact.producedByAgentId ?? agent!.id
         })
+      }
+    )
+
+    r.put(
+      '/artifacts/:artifactId/access',
+      {
+        schema: {
+          tags: [Tag.Artifacts],
+          summary: 'Add a person or group to an artifact, or change their role',
+          description:
+            'Puts one entry on the artifact’s People with access with `role`, or sets the role of the entry already there, up or down (artifacts.md §6.1, §6.4). The principal is an identity, `user:<id>` for an organization member or `<platform>:<workspace>:<uid>` for a chat identity that takes effect once linked (checked by shape only); the whole organization; or one conversation scope of the organization. An agent’s editors cannot be added, only an existing entry’s role changed. For whoever may share: the owner, or an editor while editors can share. Answers `getArtifact`’s body, or 204 when the caller can no longer view the artifact. 400 `ARTIFACT_ACCESS_PRINCIPAL_INVALID` with `details.reason` (`owner`, `not-a-member`, `identity-shape`, `unknown-conversation`, `agent-editors-fixed`); 403 `ARTIFACT_SHARE_FORBIDDEN` for anyone else who can view the artifact; 404 when the caller cannot view it.',
+          operationId: 'setArtifactAccess',
+          params: ArtifactParams,
+          body: SetArtifactAccessBody,
+          response: { 200: ArtifactDto, 204: z.null(), 400: ErrorDto, 403: ErrorDto, 404: ErrorDto, 409: ErrorDto }
+        }
+      },
+      async (req, reply) => {
+        if (!deps.artifacts) return reply.code(409).send(notEnabled)
+        const found = await managed(req, req.params.artifactId)
+        if (!found) return reply.code(404).send(notFound)
+        const { artifact, viewer, canView } = found
+        if (!can(ArtifactPermission.Share, artifact, viewer)) return refuse(reply, canView)
+        const { principal, role } = req.body
+        const reason = await principalRefusal(req, artifact, principal)
+        if (reason !== null) {
+          return reply.code(400).send({
+            error: 'Bad Request',
+            statusCode: 400,
+            code: 'ARTIFACT_ACCESS_PRINCIPAL_INVALID',
+            message: 'this person or group cannot be put on the artifact’s list',
+            details: { reason }
+          })
+        }
+        const key = principalKey(principal)
+        const changed = await deps.repos.artifact.changeSharing(
+          orgOf(req),
+          artifact.id,
+          (state) =>
+            // An agent's editors entry removed meanwhile is not brought back.
+            principal.kind === 'agentEditors' && !state.entries.some((entry) => principalKey(entry.principal) === key)
+              ? state
+              : { ...state, entries: withEntryRole(state.entries, { principal, role }) },
+          `user:${ctxOf(req).userId}`
+        )
+        if (!changed) return reply.code(404).send(notFound)
+        return sharingAnswer(req, reply, changed)
+      }
+    )
+
+    r.delete(
+      '/artifacts/:artifactId/access',
+      {
+        schema: {
+          tags: [Tag.Artifacts],
+          summary: 'Remove a person or group from an artifact',
+          description:
+            'Removes the People-with-access entry `key` names, as `getArtifact` lists it under `sharing.entries` (artifacts.md §6.4); removing one that is not there succeeds again. The owner is not on the list and stays the owner. For whoever may share: the owner, or an editor while editors can share. Answers `getArtifact`’s body, or 204 when the caller can no longer view the artifact. 403 `ARTIFACT_SHARE_FORBIDDEN` for anyone else who can view the artifact; 404 when the caller cannot view it.',
+          operationId: 'removeArtifactAccess',
+          params: ArtifactParams,
+          querystring: RemoveArtifactAccessQuery,
+          response: { 200: ArtifactDto, 204: z.null(), 403: ErrorDto, 404: ErrorDto, 409: ErrorDto }
+        }
+      },
+      async (req, reply) => {
+        if (!deps.artifacts) return reply.code(409).send(notEnabled)
+        const found = await managed(req, req.params.artifactId)
+        if (!found) return reply.code(404).send(notFound)
+        const { artifact, viewer, canView } = found
+        if (!can(ArtifactPermission.Share, artifact, viewer)) return refuse(reply, canView)
+        const changed = await deps.repos.artifact.changeSharing(orgOf(req), artifact.id, (state) => ({
+          ...state,
+          entries: withoutEntry(state.entries, req.query.key)
+        }))
+        if (!changed) return reply.code(404).send(notFound)
+        return sharingAnswer(req, reply, changed)
+      }
+    )
+
+    r.put(
+      '/artifacts/:artifactId/general-access',
+      {
+        schema: {
+          tags: [Tag.Artifacts],
+          summary: 'Set an artifact’s general access',
+          description:
+            'Sets general access to `restricted`, `conversation` (Anyone in the conversation: the members of the conversation the artifact was created in), `organization` or `link` (Anyone with the link), with the role the last three give; `listed` (on the Artifacts page) is kept for `organization` only (artifacts.md §6.2). `link` turns the artifact’s `latest` link on as `public`, or switches it to `public`, at the address it had before; leaving `link` turns that link off, and a tier other than `organization` also turns off a `latest` link an older client made `org` (§8.3). Applied as asked. For whoever may share: the owner, or an editor while editors can share. Answers `getArtifact`’s body, or 204 when the caller can no longer view the artifact. 403 `ARTIFACT_SHARE_FORBIDDEN` for anyone else who can view the artifact; 404 when the caller cannot view it; 409 `ARTIFACT_NO_CONVERSATION` for `conversation` on an artifact that was not created in one.',
+          operationId: 'setArtifactGeneralAccess',
+          params: ArtifactParams,
+          body: SetArtifactGeneralAccessBody,
+          response: { 200: ArtifactDto, 204: z.null(), 403: ErrorDto, 404: ErrorDto, 409: ErrorDto }
+        }
+      },
+      async (req, reply) => {
+        if (!deps.artifacts) return reply.code(409).send(notEnabled)
+        const found = await managed(req, req.params.artifactId)
+        if (!found) return reply.code(404).send(notFound)
+        const { artifact, viewer, canView } = found
+        if (!can(ArtifactPermission.Share, artifact, viewer)) return refuse(reply, canView)
+        if (
+          req.body.tier === 'conversation' &&
+          (artifact.externalProvider === null || artifact.externalScopeId === null)
+        ) {
+          return reply.code(409).send({
+            error: 'Conflict',
+            statusCode: 409,
+            code: 'ARTIFACT_NO_CONVERSATION',
+            message: 'this artifact was not created in a conversation'
+          })
+        }
+        // General access first, then the link, so the link following general access finds nothing to change.
+        const changed = await deps.repos.artifact.changeSharing(orgOf(req), artifact.id, (state) =>
+          withGeneralAccess(state, req.body)
+        )
+        if (!changed) return reply.code(404).send(notFound)
+        if (req.body.tier === 'link') {
+          const on = await deps.artifactShares.latestPublic(orgOf(req), artifact.id, `user:${ctxOf(req).userId}`)
+          if (on.state !== 'live') return reply.code(404).send(notFound)
+        } else {
+          await deps.artifactShares.turnOffLatest(
+            orgOf(req),
+            artifact.id,
+            req.body.tier === 'organization' ? 'org' : undefined
+          )
+        }
+        const now = await deps.repos.artifact.get(orgOf(req), artifact.id)
+        if (!now) return reply.code(404).send(notFound)
+        return sharingAnswer(req, reply, now)
+      }
+    )
+
+    r.put(
+      '/artifacts/:artifactId/editors-can-share',
+      {
+        schema: {
+          tags: [Tag.Artifacts],
+          summary: 'Let editors share an artifact, or stop them',
+          description:
+            'Switches "Editors can change permissions and share" (artifacts.md §6.1 rule 5): while it is on, editors change People with access, general access and links as the owner does. For the owner only, or organization owners standing in for a missing owner. Answers `getArtifact`’s body. 403 `ARTIFACT_SHARE_FORBIDDEN` for anyone else who can view the artifact; 404 when the caller cannot view it.',
+          operationId: 'setArtifactEditorsCanShare',
+          params: ArtifactParams,
+          body: SetArtifactEditorsCanShareBody,
+          response: { 200: ArtifactDto, 204: z.null(), 403: ErrorDto, 404: ErrorDto, 409: ErrorDto }
+        }
+      },
+      async (req, reply) => {
+        if (!deps.artifacts) return reply.code(409).send(notEnabled)
+        const found = await managed(req, req.params.artifactId)
+        if (!found) return reply.code(404).send(notFound)
+        const { artifact, viewer, canView } = found
+        if (!can(ArtifactPermission.SetEditorsCanShare, artifact, viewer)) return refuse(reply, canView)
+        const changed = await deps.repos.artifact.changeSharing(orgOf(req), artifact.id, (state) => ({
+          ...state,
+          editorsCanShare: req.body.enabled
+        }))
+        if (!changed) return reply.code(404).send(notFound)
+        return sharingAnswer(req, reply, changed)
+      }
+    )
+
+    r.post(
+      '/artifacts/:artifactId/transfer',
+      {
+        schema: {
+          tags: [Tag.Artifacts],
+          summary: 'Transfer an artifact’s ownership',
+          description:
+            'Makes `userId`, an organization member with an entry of their own on People with access, the owner at once: their entry leaves the list and the old owner stays on it as an editor (artifacts.md §6.4). For the owner; organization owners may also transfer an artifact with no owner or whose owner is a chat identity not yet linked, without viewing it (D39). Answers `getArtifact`’s body, or 204 when the caller cannot view the artifact afterwards. 403 `ARTIFACT_TRANSFER_FORBIDDEN` for anyone else who can view the artifact; 404 when the caller cannot view it; 409 `ARTIFACT_TRANSFER_TARGET_INVALID` with `details.reason` (`already-owner`, `not-on-list`, `not-a-member`), and `ARTIFACT_CHANGED` when the owner changed meanwhile, to be retried.',
+          operationId: 'transferArtifactOwnership',
+          params: ArtifactParams,
+          body: TransferArtifactOwnershipBody,
+          response: { 200: ArtifactDto, 204: z.null(), 403: ErrorDto, 404: ErrorDto, 409: ErrorDto }
+        }
+      },
+      async (req, reply) => {
+        if (!deps.artifacts) return reply.code(409).send(notEnabled)
+        const found = await managed(req, req.params.artifactId)
+        if (!found) return reply.code(404).send(notFound)
+        const { artifact, viewer, canView } = found
+        if (!can(ArtifactPermission.TransferOwnership, artifact, viewer)) {
+          return refuse(reply, canView, 'ARTIFACT_TRANSFER_FORBIDDEN')
+        }
+        const to = `user:${req.body.userId}`
+        const invalid = (reason: string) =>
+          reply.code(409).send({
+            error: 'Conflict',
+            statusCode: 409,
+            code: 'ARTIFACT_TRANSFER_TARGET_INVALID',
+            message: 'ownership goes only to a member already on the artifact’s list',
+            details: { reason }
+          })
+        if (to === artifact.ownerIdentity) return invalid('already-owner')
+        const result = await deps.repos.artifact.transferOwnership(orgOf(req), artifact.id, artifact.ownerIdentity, to)
+        if (!result) return reply.code(404).send(notFound)
+        if (result.state === 'changed') {
+          return reply.code(409).send({
+            error: 'Conflict',
+            statusCode: 409,
+            code: 'ARTIFACT_CHANGED',
+            message: 'the artifact’s owner changed meanwhile; try again'
+          })
+        }
+        if (result.state !== 'transferred') return invalid(result.state)
+        return sharingAnswer(req, reply, result.artifact)
       }
     )
 
