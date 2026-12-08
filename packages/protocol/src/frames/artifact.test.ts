@@ -20,6 +20,8 @@ import {
   ArtifactDeleteReq,
   ArtifactStaleBase,
   ArtifactCannotChange,
+  ArtifactShareResult,
+  ARTIFACT_SHARING_FEATURE,
   ARTIFACT_STALE_PATHS_MAX,
   artifactPathProblem,
   buildEnvelope,
@@ -250,6 +252,37 @@ describe('artifact share frames', () => {
     expect(ArtifactShareReq.safeParse({ ...share, kind: 'revision', revision: 2 }).success).toBe(true)
     expect(ArtifactShareReq.safeParse({ ...latest, revision: 2 }).success).toBe(false)
     expect(ArtifactShareReq.safeParse({ ...share, kind: 'pinned' }).success).toBe(false)
+  })
+
+  it('sets general access with no link, or asks for a link with an audience', () => {
+    expect(ARTIFACT_SHARING_FEATURE).toBe('artifact-sharing-v1')
+    const { audience: _audience, ...bare } = share
+    const general = { ...bare, generalAccess: { tier: 'link', role: 'viewer', listed: false } }
+    const decoded = decodeEnvelope(encode(buildEnvelope('artifact/share', general)))
+    expect(decoded.ok && decoded.frame.payload).toEqual(general)
+    expect(ArtifactShareReq.safeParse({ ...general, audience: 'public' }).success).toBe(false)
+    expect(ArtifactShareReq.safeParse({ ...general, revision: 2 }).success).toBe(false)
+    expect(ArtifactShareReq.safeParse({ ...general, kind: 'latest' }).success).toBe(false)
+    expect(ArtifactShareReq.safeParse(bare).success).toBe(false)
+    expect(
+      ArtifactShareReq.safeParse({ ...bare, generalAccess: { tier: 'everyone', role: 'viewer', listed: false } })
+        .success
+    ).toBe(false)
+    const access = {
+      owner: 'member',
+      generalAccess: { tier: 'link', role: 'viewer', listed: false },
+      entries: 0,
+      public: true
+    }
+    const answered = { artifactId: ARTIFACT, title: 'Q3 report', access, linkPath: `/acme/artifacts/${ARTIFACT}` }
+    expect(ArtifactShareResult.safeParse(answered).success).toBe(true)
+    expect(ArtifactShareResult.safeParse({ ...answered, access: { ...access, owner: 'someone' } }).success).toBe(false)
+  })
+
+  it('names a viewer’s owner and a turn tied to no person', () => {
+    expect(ArtifactCannotChange.safeParse({ who: 'viewer', ownerName: 'Ana Example' }).success).toBe(true)
+    expect(ArtifactCannotChange.safeParse({ who: 'nobody' }).success).toBe(true)
+    expect(ArtifactRefusalReason.safeParse('no-conversation').success).toBe(true)
   })
 
   it('resets a link by id and answers the new address, or answers a link turned off', () => {

@@ -53,6 +53,7 @@ function setup() {
     fetch: vi.fn(async () => ({})),
     list: vi.fn(async () => ({ artifacts: [] })),
     share: vi.fn(async () => ({ shareId })),
+    setGeneralAccess: vi.fn(async () => ({ artifactId })),
     unshare: vi.fn(async () => ({ shareId })),
     delete: vi.fn(async () => ({ artifactId })),
     fileDownload: vi.fn()
@@ -90,6 +91,16 @@ describe('artifact/* handlers', () => {
     const latest = frameOf('artifact/share', { ...share.payload, kind: 'latest' })
     await handleArtifactShare(latest, c, deps)
     expect(artifacts.share).toHaveBeenLastCalledWith(orgId, latest.payload)
+    // General access rides the share frame too (artifact-sharing-v1), to its own method.
+    const { audience: _audience, ...bare } = share.payload as Record<string, unknown>
+    const general = frameOf('artifact/share', {
+      ...bare,
+      generalAccess: { tier: 'link', role: 'viewer', listed: false }
+    })
+    await handleArtifactShare(general, c, deps)
+    expect(artifacts.setGeneralAccess).toHaveBeenCalledWith(orgId, general.payload)
+    expect(artifacts.share).not.toHaveBeenCalledWith(orgId, general.payload)
+    expect(conn.replyTo).toHaveBeenLastCalledWith(general, 'artifact/share/ok', { artifactId })
     const reset = frameOf('artifact/unshare', { ...unshare.payload, reset: true })
     await handleArtifactUnshare(reset, c, deps)
     expect(artifacts.unshare).toHaveBeenLastCalledWith(orgId, reset.payload)

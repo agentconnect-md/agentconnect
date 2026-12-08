@@ -1,4 +1,4 @@
-// The artifact tools (artifacts.md §7): publish, fetch and list toward `artifacts-v1` (an update's base toward `artifact-base-v1`), share and unshare toward `artifact-shares-v1` (D27 links toward `artifact-links-v2`), delete toward `artifact-delete-v1`, fork wording toward `artifact-fork-v1`.
+// The artifact tools (artifacts.md §7): publish, fetch and list toward `artifacts-v1` (an update's base toward `artifact-base-v1`), share and unshare toward `artifact-shares-v1` (D27 links toward `artifact-links-v2`, general access toward `artifact-sharing-v1`), delete toward `artifact-delete-v1`.
 import { createHash } from 'node:crypto'
 import { WireError } from '@agentconnect.md/connection'
 import {
@@ -8,12 +8,14 @@ import {
   ArtifactCannotChange,
   ArtifactStaleBase,
   formatArtifactMarker,
+  type ArtifactAccessSummary,
   type ArtifactAudienceSummary,
   type ArtifactDeleteOk,
   type ArtifactDeleteReq,
   type ArtifactFetchOk,
   type ArtifactFetchReq,
   type ArtifactForkedFrom,
+  type ArtifactGeneralAccessOk,
   type ArtifactInitiator,
   type ArtifactListOk,
   type ArtifactListReq,
@@ -80,14 +82,18 @@ export interface ArtifactPort {
   deleteServed(): boolean
   /** Whether it also checks an update's `baseRevision` or `replace` (artifacts.md §5.6). */
   baseServed(): boolean
-  /** Whether it forks another member's update and refuses others as `cannot-change` (artifacts.md §7.4). */
+  /** Whether it may answer an update with `forkedFrom`, as a CP before `artifact-sharing-v1` did (artifacts.md §16.2). */
   forkServed(): boolean
+  /** Whether it takes `generalAccess` on a share and reports `access` and `role` (artifacts.md §7.2). */
+  sharingServed(): boolean
   turn(ctx: SessionContext): Promise<ArtifactTurn | undefined>
   begin(req: ArtifactPublishBeginReq): Promise<ArtifactPublishBeginOk>
   complete(req: ArtifactPublishCompleteReq): Promise<ArtifactPublishCompleteOk>
   fetch(req: ArtifactFetchReq): Promise<ArtifactFetchOk>
   list(req: ArtifactListReq): Promise<ArtifactListOk>
   share(req: ArtifactShareReq): Promise<ArtifactShareOk>
+  /** A share with `generalAccess`, only toward a CP with `artifact-sharing-v1`. */
+  generalAccess(req: ArtifactShareReq): Promise<ArtifactGeneralAccessOk>
   unshare(req: ArtifactUnshareReq): Promise<ArtifactUnshareOk>
   delete(req: ArtifactDeleteReq): Promise<ArtifactDeleteOk>
   network(): TransferNetwork
@@ -158,11 +164,24 @@ export const LIST_ARTIFACTS_ARGS = z.object({
 
 export const SHARE_ARTIFACT_ARGS = z.object({
   artifactId: ARTIFACT_ID,
-  audience: z.enum(['public', 'org'], 'argument audience must be "org" or "public"'),
+  audience: z.enum(['public', 'org'], 'argument audience must be "org" or "public"').optional(),
   revision: z
     .number('argument revision must be a number')
     .int()
     .positive('argument revision must be 1 or more')
+    .optional(),
+  generalAccess: z
+    .object(
+      {
+        tier: z.enum(
+          ['restricted', 'conversation', 'organization', 'link'],
+          'argument generalAccess.tier must be "restricted", "conversation", "organization" or "link"'
+        ),
+        role: z.enum(['viewer', 'editor'], 'argument generalAccess.role must be "viewer" or "editor"').optional(),
+        listed: z.boolean('argument generalAccess.listed must be true or false').optional()
+      },
+      'argument generalAccess must be an object with a tier'
+    )
     .optional()
 })
 
@@ -183,17 +202,20 @@ export const PUBLISH_ARTIFACT_TOOL: ToolDescriptor = {
     'deck, a spreadsheet or source. Publish the original file as it is: the console previews what it can, an Office ' +
     'file approximately, and Download always gives the original. Use it ' +
     'when the person should open the result or come back to it later; use shareFile to drop a file into this ' +
-    'conversation instead. To change something you published, edit the files and publish again with its ' +
+    'conversation instead. To change an artifact, edit the files and publish again with its ' +
     '`artifactId` and the `baseRevision` your files were built on (the revision you fetched or last published): ' +
     'that adds a revision rather than a near-duplicate, and is refused if a newer revision got there first, so ' +
     'no change is lost. Pass `replace: true` instead only when your files are meant to stand in for the current ' +
-    'revision without building on it, such as a report regenerated from scratch. You act for the person who started ' +
-    'this turn: an update lands only when they may change the artifact (an organization member who can view it, or ' +
-    'an organization owner). Another member’s update is published as a new artifact of theirs, a fork, and the ' +
-    'result’s `forkedFrom` and `notice` say so; someone outside the organization, an unlinked chat account, or a ' +
-    'schedule or hook whose creator may not change it is refused. The result’s `link` is what you give the ' +
+    'revision without building on it, such as a report regenerated from scratch. You act as the person who started ' +
+    'this turn (a schedule or hook as the person who set it up), with exactly what they may do: a new artifact ' +
+    'becomes theirs, and a new revision lands only when they own the artifact or can edit it, whichever agent ' +
+    'published it before. Someone who can only view it is refused and nothing is published; the refusal says ' +
+    'whom they ask for edit access. A chat account not linked to an AgentConnect account can publish new ' +
+    'artifacts but not change existing ones. The result’s `link` is what you give the ' +
     'person: put it in your reply, because publishing posts nothing to a chat platform. Tell them who can open it, ' +
-    'from `whoCanOpen`, and who sees this revision through live share links, from `shareLinksNotice` when present. ' +
+    'from `whoCanOpen`; when the artifact is public (`public: true`, Anyone with the link), say so plainly, since ' +
+    'anyone holding its link sees this revision at once. Also say who sees it through live share links, from ' +
+    '`shareLinksNotice` when present. ' +
     'A directory publishes every file in it as one revision and needs `entry`, the file that ' +
     'opens first. The console shows the entry file alone, so make an HTML page self-contained (inline styles, ' +
     'scripts and images). Empty files, links and special files are refused.',
@@ -220,8 +242,8 @@ export const PUBLISH_ARTIFACT_TOOL: ToolDescriptor = {
       artifactId: {
         type: 'string',
         description:
-          'Publish a new revision of an artifact you published (from an earlier result or listArtifacts). Needs ' +
-          '`baseRevision` or `replace`.'
+          'Publish a new revision of an existing artifact (from an earlier result or listArtifacts) that the person ' +
+          'who started this turn can edit. Needs `baseRevision` or `replace`.'
       },
       baseRevision: {
         type: 'integer',
@@ -244,7 +266,8 @@ export const PUBLISH_ARTIFACT_TOOL: ToolDescriptor = {
 export const FETCH_ARTIFACT_TOOL: ToolDescriptor = {
   name: 'fetchArtifact',
   description:
-    'Download one revision of an artifact into your session outputs to keep working on it, for example after its ' +
+    'Download one revision of an artifact the person who started this turn can open into your session outputs to ' +
+    'keep working on it, for example after its ' +
     'workspace was cleaned up, or to reapply your change on a newer revision after publishArtifact was refused. ' +
     'Each revision lands in a `files:outputs/…-r<revision>` directory of its own, so fetching another revision ' +
     'never touches files you are working on; fetching the same revision again replaces its directory. Defaults ' +
@@ -262,17 +285,19 @@ export const FETCH_ARTIFACT_TOOL: ToolDescriptor = {
 export const LIST_ARTIFACTS_TOOL: ToolDescriptor = {
   name: 'listArtifacts',
   description:
-    'List the artifacts this conversation can reach, most recently updated first, with each one’s latest revision, ' +
-    'whether you may publish new revisions of it (`canRevise`) and its live share links (`shares`, when sharing is ' +
-    'offered): each with its `kind` (`latest` always opens the newest revision, `revision` stays on one), its ' +
-    '`audience` and the revision it opens now. Pass the returned `nextCursor` for the next page.',
+    'List the artifacts the person who started this turn can open, most recently updated first, with each one’s ' +
+    'latest revision, their `role` on it (owner, editor or viewer, where reported), whether you may publish new ' +
+    'revisions of it for them (`canRevise`), who can open it (`generalAccess`, and `public` when anyone with the ' +
+    'link can) and its live share links (`shares`, when sharing is offered): each with its `kind` (`latest` always ' +
+    'opens the newest revision, `revision` stays on one), its `audience` and the revision it opens now. Pass the ' +
+    'returned `nextCursor` for the next page.',
   inputSchema: obj({ cursor: { type: 'string', description: 'The previous page’s `nextCursor`.' } })
 }
 
 export const SHARE_ARTIFACT_TOOL: ToolDescriptor = {
   name: 'shareArtifact',
   description:
-    'Get the share link of an artifact you published, so people outside this conversation can open it. Each ' +
+    'Get the share link of an artifact, so people outside this conversation can open it. Each ' +
     'artifact has one latest link, which always opens its newest revision, including revisions published later: ' +
     'omit `revision` for it. Pass `revision` only when the person needs a fixed version, such as one sent for ' +
     'sign-off: each revision has one link of its own that stays on it. Sharing again returns the same link, so give ' +
@@ -281,12 +306,12 @@ export const SHARE_ARTIFACT_TOOL: ToolDescriptor = {
     '"public" only when the person asks for it, and tell them that anyone with the link can open it, that copies ' +
     'already downloaded cannot be recalled, and, for the latest link, that everyone holding it also sees each later ' +
     'revision as soon as it is published. A link that is already live keeps its own audience, and the result says ' +
-    'when that differs from what you asked; only the artifact’s owner can switch it, in the console. You act for ' +
-    'the person who started this turn: turning a link on as public needs the artifact’s owner or an organization ' +
-    'owner, and a guest or a chat account not linked to a console member cannot share at all.',
+    'when that differs from what you asked; it is switched in the console’s Share dialog. You act as the person ' +
+    'who started this turn: only someone who may share the artifact (its owner, or an editor while the owner lets ' +
+    'editors share) can turn a link on, and a chat account not linked to an AgentConnect account cannot share at all.',
   inputSchema: obj(
     {
-      artifactId: { type: 'string', description: 'An artifact you published, from publishArtifact or listArtifacts.' },
+      artifactId: { type: 'string', description: 'An artifact, from publishArtifact or listArtifacts.' },
       audience: {
         type: 'string',
         enum: ['org', 'public'],
@@ -303,17 +328,74 @@ export const SHARE_ARTIFACT_TOOL: ToolDescriptor = {
   )
 }
 
+/** The share tool toward a CP with `artifact-sharing-v1`: general access, or a link fixed to one revision (artifacts.md §7.1, §7.2). */
+export const SHARE_ARTIFACT_ACCESS_TOOL: ToolDescriptor = {
+  name: 'shareArtifact',
+  description:
+    'Change who can open an artifact, or get a link fixed to one of its revisions. You act as the person who ' +
+    'started this turn: only the artifact’s owner, or an editor while the owner lets editors share, may do either. ' +
+    'Pass `generalAccess` to set who can open it, as the Share dialog in the console does. `tier` is "restricted" ' +
+    '(only its owner and the people on its list), "conversation" (the members of the conversation it was created ' +
+    'in; only for an artifact created in one), "organization" (every member of the organization; `listed: true` ' +
+    'also lists it on the Artifacts page) or "link" (Anyone with the link: public, so anyone holding the link opens ' +
+    'it without signing in). Every tier but "restricted" gives a `role`: "viewer" (default) can open it, "editor" ' +
+    'can also have an agent change it. "link" turns on the artifact’s public link, which always opens its newest ' +
+    'revision, including every revision published later; leaving "link" turns that link off, and choosing it again ' +
+    'brings the same address back. Choose "link" only when the person asks to make it public, and tell them that ' +
+    'anyone with the link can open it, that each later revision is public as soon as it is published, and that ' +
+    'copies already downloaded cannot be recalled. Pass `revision` with `audience` instead only when the person ' +
+    'needs a fixed version, such as one sent for sign-off: that revision’s own link stays on it, "org" admitting ' +
+    'signed-in members and "public" anyone with the link; sharing it again returns the same link. The result says ' +
+    'who can open the artifact now (`whoCanOpen`) and the `link` to give.',
+  inputSchema: obj(
+    {
+      artifactId: { type: 'string', description: 'An artifact, from publishArtifact or listArtifacts.' },
+      generalAccess: {
+        type: 'object',
+        description: 'Who can open the artifact; leave out `revision` and `audience` with it.',
+        properties: {
+          tier: { type: 'string', enum: ['restricted', 'conversation', 'organization', 'link'] },
+          role: {
+            type: 'string',
+            enum: ['viewer', 'editor'],
+            description: 'For every tier but "restricted"; default "viewer".'
+          },
+          listed: {
+            type: 'boolean',
+            description: 'For "organization": also list it on the Artifacts page; default false.'
+          }
+        },
+        required: ['tier'],
+        additionalProperties: false
+      },
+      revision: {
+        type: 'integer',
+        minimum: 1,
+        description: 'For a link fixed to that revision, with `audience`.'
+      },
+      audience: {
+        type: 'string',
+        enum: ['org', 'public'],
+        description:
+          'With `revision`: "org" for signed-in organization members, "public" for anyone with the link; a live link keeps its own.'
+      }
+    },
+    ['artifactId']
+  )
+}
+
 export const UNSHARE_ARTIFACT_TOOL: ToolDescriptor = {
   name: 'unshareArtifact',
   description:
-    'Turn one share link of an artifact you published off, or with `reset: true` give it a new address. A link ' +
+    'Turn one share link of an artifact off, or with `reset: true` give it a new address. A link ' +
     'turned off stops opening at once, and sharing the same artifact or revision again brings the same address ' +
     'back. Reset a link whose address leaked: the old address stops opening at once, and the link keeps its kind, ' +
     'audience and on or off state under a new address. Copies people already downloaded are never recalled. Pass ' +
     'the `shareId` from shareArtifact or from the artifact’s `shares` in listArtifacts; to find the link someone ' +
-    'pastes, match its last characters against `displayTail`. You act for the person who started this turn: the ' +
-    'artifact’s owner, an organization owner, or whoever last turned the link on may turn it off; only the owner or ' +
-    'an organization owner may reset it. A link made before links could be shown again can only be turned off.',
+    'pastes, match its last characters against `displayTail`. Turning off the latest link of a public artifact ' +
+    '(Anyone with the link) also makes it Restricted. You act as the person who started this turn: whoever may ' +
+    'share the artifact (its owner, or an editor while the owner lets editors share) or an organization owner may ' +
+    'turn a link off or reset it. A link made before links could be shown again can only be turned off.',
   inputSchema: obj(
     {
       artifactId: { type: 'string', description: 'The shared artifact.' },
@@ -332,15 +414,15 @@ export const DELETE_ARTIFACT_ARGS = z.object({ artifactId: ARTIFACT_ID })
 export const DELETE_ARTIFACT_TOOL: ToolDescriptor = {
   name: 'deleteArtifact',
   description:
-    'Delete an artifact you published, for good: every revision, its stored files and every share link to it go at ' +
+    'Delete an artifact, for good: every revision, its stored files and every share link to it go at ' +
     'once, its links stop opening, and it cannot be recovered. Copies people already downloaded are not recalled. ' +
     'Use it only when the person clearly asks to delete that artifact, and confirm which one (by its title from ' +
-    'listArtifacts) when there is any doubt; to stop a share link only, use unshareArtifact instead. You act for ' +
+    'listArtifacts) when there is any doubt; to stop a share link only, use unshareArtifact instead. You act as ' +
     'the person who started this turn: only the artifact’s owner or an organization owner may delete it, and a ' +
-    'guest or a chat account not linked to a console member cannot delete at all.',
+    'chat account not linked to an AgentConnect account cannot delete at all.',
   inputSchema: obj(
     {
-      artifactId: { type: 'string', description: 'An artifact you published, from publishArtifact or listArtifacts.' }
+      artifactId: { type: 'string', description: 'An artifact, from publishArtifact or listArtifacts.' }
     },
     ['artifactId']
   )
@@ -348,6 +430,7 @@ export const DELETE_ARTIFACT_TOOL: ToolDescriptor = {
 
 export const ARTIFACT_TOOLS: ToolDescriptor[] = [PUBLISH_ARTIFACT_TOOL, FETCH_ARTIFACT_TOOL, LIST_ARTIFACTS_TOOL]
 export const ARTIFACT_SHARE_TOOLS: ToolDescriptor[] = [SHARE_ARTIFACT_TOOL, UNSHARE_ARTIFACT_TOOL]
+export const ARTIFACT_SHARING_TOOLS: ToolDescriptor[] = [SHARE_ARTIFACT_ACCESS_TOOL, UNSHARE_ARTIFACT_TOOL]
 export const ARTIFACT_DELETE_TOOLS: ToolDescriptor[] = [DELETE_ARTIFACT_TOOL]
 
 const narrowed = (thread: string): boolean =>
@@ -358,12 +441,13 @@ export function artifactToolsFor(
   served: boolean,
   at: { thread: string },
   sharesServed = false,
-  deleteServed = false
+  deleteServed = false,
+  sharingServed = false
 ): ToolDescriptor[] {
   if (!served || narrowed(at.thread)) return []
   return [
     ...ARTIFACT_TOOLS,
-    ...(sharesServed ? ARTIFACT_SHARE_TOOLS : []),
+    ...(sharesServed ? (sharingServed ? ARTIFACT_SHARING_TOOLS : ARTIFACT_SHARE_TOOLS) : []),
     ...(deleteServed ? ARTIFACT_DELETE_TOOLS : [])
   ]
 }
@@ -440,29 +524,70 @@ function staleBaseText(name: string, err: WireError): string {
 
 type Refusal = (name: string, err: WireError) => string
 
-/** The `cannot-change` refusal (artifacts.md §7.4), worded by whose update it turned away. */
+const LINK_HINT =
+  'linking their chat account to their AgentConnect account (in the console, under Sign-in methods in their Profile)'
+
+/** The `cannot-change` refusal (artifacts.md §7.2), worded by whose update it turned away. */
 function cannotChangeText(name: string, err: WireError): string {
   const parsed = ArtifactCannotChange.safeParse(err.details ?? {})
   const who = parsed.success ? parsed.data.who : undefined
   if (who !== 'trigger-creator' && err.retryable)
-    return `${name}: the control plane could not confirm who started this turn, so nothing was published or changed. Try again.`
+    return `${name}: the control plane could not confirm who started this turn, so nothing was published. Try again.`
+  if (who === 'viewer') {
+    const owner = parsed.success && parsed.data.ownerName ? `its owner ${parsed.data.ownerName}` : 'its owner'
+    return (
+      `${name}: the person who started this turn can only view this artifact, so nothing was published. Tell them: ` +
+      `"You can only view it; to change it, ${owner} has to give you edit access."`
+    )
+  }
   if (who === 'unlinked')
     return (
-      `${name}: the person who started this turn has not linked their chat account to a member of the organization, ` +
-      'so they cannot change artifacts; nothing was published or changed. Tell them that linking their chat account ' +
-      'in the AgentConnect console lets them.'
+      `${name}: the person who started this turn has not linked their chat account, so the agent cannot change ` +
+      `existing artifacts for them; nothing was published. Tell them that ${LINK_HINT} lets them reach the ` +
+      'artifacts they can open and change the ones they can edit; new artifacts can be published for them meanwhile.'
     )
   if (who === 'non-member')
     return (
-      `${name}: only members of the organization who can view this artifact may change it, and the person who ` +
-      'started this turn is not one; nothing was published or changed.'
+      `${name}: only people who can edit this artifact may change it, and the person who started this turn is not a ` +
+      'member of the organization; nothing was published.'
+    )
+  if (who === 'nobody')
+    return (
+      `${name}: this turn cannot be tied to a person (whoever started it is gone, or the conversation it came from ` +
+      'was deleted), and the agent acts on artifacts only for a person, so nothing was published.'
     )
   if (who === 'trigger-creator')
     return (
-      `${name}: this scheduled task or hook acts as the person who set it up, and that person can no longer change ` +
-      'this artifact (they cannot view it, or have left the organization); nothing was published.'
+      `${name}: this scheduled task or hook acts as the person who set it up, and that person has left the ` +
+      'organization or cannot change this artifact; nothing was published.'
     )
   return `${name}: the person who started this turn may not change this artifact (${err.message}); nothing was published.`
+}
+
+/** The `no-member-authority` refusal (artifacts.md §7.2, §7.3): who could not be acted for, from a CP's `who`, else its message. */
+function noAuthorityText(name: string, err: WireError): string {
+  if (err.retryable)
+    return `${name}: the control plane could not confirm who started this turn; nothing changed. Try again.`
+  const parsed = ArtifactCannotChange.safeParse(err.details ?? {})
+  switch (parsed.success ? parsed.data.who : undefined) {
+    case 'unlinked':
+      return (
+        `${name}: the person who started this turn has not linked their chat account, so the agent cannot reach ` +
+        `existing artifacts for them. Tell them that ${LINK_HINT} lets it reach the artifacts they can open; new ` +
+        'artifacts can be published for them meanwhile.'
+      )
+    case 'non-member':
+      return `${name}: the person who started this turn is not a member of the organization, so the agent cannot reach existing artifacts for them.`
+    case 'trigger-creator':
+      return `${name}: this scheduled task or hook acts as the person who set it up, who has left the organization, so it cannot reach existing artifacts.`
+    case 'nobody':
+      return `${name}: this turn cannot be tied to a person, and the agent acts on artifacts only for a person, so it cannot use them here.`
+    default:
+      return (
+        `${name}: the agent cannot do this for the person who started this turn (${err.message}). A member can do ` +
+        `it from the artifact in the console; someone not yet recognized can try again after ${LINK_HINT}.`
+      )
+  }
 }
 
 /** What each `ArtifactRefusalReason` tells the agent; the CP's own message follows where it adds detail. */
@@ -476,13 +601,11 @@ const REFUSALS: Record<string, Refusal> = {
   'session-denied': (name) =>
     `${name}: this session may not use artifacts (it belongs to another agent, or its content was deleted).`,
   'not-found': (name) =>
-    `${name}: no such artifact or revision that this conversation can reach. listArtifacts shows the ones it can.`,
-  'not-producer': (name) =>
+    `${name}: no such artifact or revision that the person who started this turn can open. listArtifacts shows the ones they can.`,
+  'not-producer': (name, err) =>
     name === 'publishArtifact'
-      ? `${name}: you can publish revisions only of artifacts you created. Leave out artifactId to publish this as a new artifact.`
-      : name === 'deleteArtifact'
-        ? `${name}: you can delete only artifacts you created; a person can delete it from the artifact in the console.`
-        : `${name}: you can share and unshare only artifacts you created; a person can do it from the artifact in the console.`,
+      ? `${name}: this artifact cannot be changed from this conversation (${err.message}); nothing was published. Leave out artifactId to publish this as a new artifact.`
+      : `${name}: this artifact cannot be changed from this conversation (${err.message}); a person can do it from the artifact in the console.`,
   'too-large': (name, err) => `${name}: a file is over this deployment’s size limit (${err.message}).`,
   'revision-limit': (name, err) =>
     `${name}: ${err.message}; nothing was published. Publish fewer or smaller files, for example only what the page needs.`,
@@ -505,13 +628,13 @@ const REFUSALS: Record<string, Refusal> = {
       'nothing was published. Publish again.'
     )
   },
-  'no-member-authority': (name) =>
-    `${name}: only an organization member can ${name === 'deleteArtifact' ? 'delete' : 'share or unshare'}, and the person who started this turn is not one ` +
-    'AgentConnect recognizes (a guest, a chat account not linked to a console member, or a schedule without a ' +
-    'member owner). A member can do it from the artifact in the console, or link their chat account and ask again.',
+  'no-member-authority': noAuthorityText,
   'share-forbidden': (name, err) =>
-    `${name}: the person who started this turn may not do this (${err.message}). An "org" share is open to anyone ` +
-    'who can view the artifact.',
+    `${name}: the person who started this turn may not share this artifact (${err.message}). Nothing changed; ` +
+    'tell them to ask its owner.',
+  'no-conversation': (name) =>
+    `${name}: this artifact was not created in a conversation, so "conversation" is not available for it; nothing ` +
+    'changed. Choose "organization" or "restricted", or add people from the artifact’s Share dialog in the console.',
   'revision-not-ready': (name) =>
     `${name}: that revision is still uploading. Share it once publishArtifact has finished, or omit revision.`,
   'share-not-found': (name) =>
@@ -528,8 +651,8 @@ const REFUSALS: Record<string, Refusal> = {
 /** shareArtifact's refusals where its own case says more: a revision that aged out (artifacts.md §8.3). */
 const SHARE_REFUSALS: Record<string, Refusal> = {
   'not-found': (name) =>
-    `${name}: no such artifact or revision that this conversation can reach, or that revision is no longer kept ` +
-    'and cannot be shared again. listArtifacts shows the ones it can; omit `revision` for the latest link.'
+    `${name}: no such artifact or revision that the person who started this turn can open, or that revision is no ` +
+    'longer kept and cannot be shared again. listArtifacts shows the ones they can; omit `revision` for the latest link.'
 }
 
 /** unshareArtifact's refusals for turning a link off. */
@@ -541,9 +664,8 @@ const UNSHARE_REFUSALS: Record<string, Refusal> = {
 /** unshareArtifact's refusals for a reset. */
 const RESET_REFUSALS: Record<string, Refusal> = {
   'share-forbidden': (name, err) =>
-    `${name}: only the artifact’s owner or an organization owner may reset a link, and the person who started this ` +
-    `turn is neither (${err.message}). Nothing changed; the owner can reset it from the artifact’s Share dialog in ` +
-    'the console. Whoever last turned the link on may still turn it off, with unshareArtifact without `reset`.'
+    `${name}: the person who started this turn may not reset this link (${err.message}). Nothing changed; the ` +
+    'artifact’s owner can reset it from its Share dialog in the console.'
 }
 
 /** A CP call whose refusal becomes a sentence the agent can act on; `own` overrides a reason for this call. */
@@ -594,6 +716,48 @@ export function whoCanOpen(audience: ArtifactAudienceSummary): string {
   return audience.owned || audience.visibility === 'private'
     ? who
     : `${who} It has no owner, so organization owners manage it.`
+}
+
+/** Who can open the artifact now under the sharing model, in words the agent can repeat (artifacts.md §6.2, §7.2). */
+export function whoCanOpenAccess(access: ArtifactAccessSummary): string {
+  const { tier, role, listed } = access.generalAccess
+  const can = role === 'editor' ? 'can open it and have an agent change it' : 'can open it'
+  const listedOnes = `${access.entries} ${access.entries === 1 ? 'person or group' : 'people or groups'} on its list`
+  const owner =
+    access.owner === 'member'
+      ? access.ownerName
+        ? `It belongs to ${access.ownerName}.`
+        : 'It belongs to the person it was made for.'
+      : access.owner === 'unlinked'
+        ? 'It belongs to a chat account not yet linked to an AgentConnect account, which can use it once linked.'
+        : 'It has no owner, so organization owners manage it.'
+  const parts = [owner]
+  switch (tier) {
+    case 'restricted':
+      parts.push(access.entries ? `Only its owner and the ${listedOnes} can open it.` : 'Only its owner can open it.')
+      break
+    case 'conversation':
+      parts.push(
+        `Members of the ${access.conversationProvider ? platformLabel(access.conversationProvider) : 'chat'} conversation it was created in ${can}.`
+      )
+      break
+    case 'organization':
+      parts.push(
+        `Every member of the organization ${can}${listed ? '; it is listed on the Artifacts page' : ' with its link; it is not listed on the Artifacts page'}.`
+      )
+      break
+    case 'link':
+      parts.push(
+        'It is public (Anyone with the link): anyone holding its link can open it without signing in, and sees every ' +
+          'revision as soon as it is published.' +
+          (role === 'editor' ? ' Organization members with the link can also have an agent change it.' : '')
+      )
+      break
+  }
+  if (access.public && tier !== 'link')
+    parts.push('It is public through a folder it is in: anyone with that folder’s link can open it without signing in.')
+  if (tier !== 'restricted' && access.entries) parts.push(`The ${listedOnes} can open it too.`)
+  return parts.join(' ')
 }
 
 const PUT_CONCURRENCY = 4
@@ -745,7 +909,7 @@ export const publishArtifact: ToolHandler<ArtifactToolDeps> = async (ctx, args, 
     )
   }
 
-  // A fork is revision 1 of the person's own artifact, so the title and base notices do not apply (artifacts.md §7.4).
+  // Only a CP before `artifact-sharing-v1` answers an update with a new artifact; its title and base notices do not apply.
   const forkedFrom = port.forkServed()
     ? (published.forkedFrom ?? (begun.state === 'pending' ? begun.forkedFrom : undefined))
     : undefined
@@ -783,7 +947,8 @@ export const publishArtifact: ToolHandler<ArtifactToolDeps> = async (ctx, args, 
     link,
     ...(forkedFrom ? { forkedFrom } : {}),
     audience: published.audience,
-    whoCanOpen: whoCanOpen(published.audience),
+    ...(published.access ? { generalAccess: published.access.generalAccess, public: published.access.public } : {}),
+    whoCanOpen: published.access ? whoCanOpenAccess(published.access) : whoCanOpen(published.audience),
     ...(published.links
       ? {
           shareLinks: published.links.map(linkView),
@@ -797,13 +962,13 @@ export const publishArtifact: ToolHandler<ArtifactToolDeps> = async (ctx, args, 
   }
 }
 
-/** What a fork's result tells the agent to pass on: whose artifact it is now and how to change the original (artifacts.md §7.4). */
+/** An older CP's answer to an update as a new artifact of the person's (`forkedFrom`): what the agent passes on. */
 function forkNotice(source: ArtifactForkedFrom, fork: ArtifactPublished, link: string): string {
   const original = source.title ? `"${source.title}"` : 'the artifact'
   return (
     `The person who started this turn may not change ${original}, so these files were published as a new artifact ` +
     `of theirs: "${fork.title}", revision ${fork.revision}, ${link}. The original and its links are unchanged; to ` +
-    'change the original, ask someone who can view it. Tell the person so, and publish later changes to this new ' +
+    'change the original, they need edit access from its owner. Tell the person so, and publish later changes to this new ' +
     `artifact with its \`artifactId\` and \`baseRevision: ${fork.revision}\`.`
   )
 }
@@ -818,7 +983,8 @@ export const fetchArtifact: ToolHandler<ArtifactToolDeps> = async (ctx, args, de
       sessionId: turn.sessionId,
       artifactId: a.artifactId,
       ...(a.revision !== undefined ? { revision: a.revision } : {}),
-      network: port.network()
+      network: port.network(),
+      ...(turn.initiator ? { initiator: turn.initiator } : {})
     })
   )
   const urls = new Map(got.downloads.map((d) => [d.path, d.url]))
@@ -866,7 +1032,12 @@ export const listArtifacts: ToolHandler<ArtifactToolDeps> = async (ctx, args, de
   const port = portFor(ctx, deps, 'listArtifacts')
   const turn = await turnFor(ctx, port, 'listArtifacts')
   const page = await cp('listArtifacts', () =>
-    port.list({ agentId: ctx.agentId, sessionId: turn.sessionId, ...(a.cursor ? { cursor: a.cursor } : {}) })
+    port.list({
+      agentId: ctx.agentId,
+      sessionId: turn.sessionId,
+      ...(a.cursor ? { cursor: a.cursor } : {}),
+      ...(turn.initiator ? { initiator: turn.initiator } : {})
+    })
   )
   return {
     artifacts: page.artifacts.map((item) => ({
@@ -878,7 +1049,10 @@ export const listArtifacts: ToolHandler<ArtifactToolDeps> = async (ctx, args, de
       files: item.latest.fileCount,
       bytes: item.latest.totalBytes,
       visibility: item.audience.visibility,
-      canRevise: item.producedByAgent,
+      ...(item.access ? { generalAccess: item.access.generalAccess, public: item.access.public } : {}),
+      ...(item.role ? { role: item.role } : {}),
+      // The person's role decides where the CP reports it (§7.2); an older CP only says whether this agent published it.
+      canRevise: item.role ? item.role !== 'viewer' : item.producedByAgent,
       updatedAt: item.updatedAt,
       ...(item.shares ? { shares: item.shares.map(linkView) } : {})
     })),
@@ -945,14 +1119,72 @@ const audienceWords = (audience: ArtifactShareAudience): string =>
 function audienceKeptNotice(asked: ArtifactShareAudience, got: ArtifactShareAudience): string {
   return (
     `You asked for "${asked}", but this link was already live and stays ${audienceWords(got)}: sharing again never ` +
-    'changes a live link’s audience. Only the artifact’s owner, or an organization owner who can view it, can ' +
-    'switch it, from the artifact’s Share dialog in the console. Tell the person plainly who this link admits.'
+    'changes a live link’s audience. Whoever may share the artifact can switch it, from the artifact’s Share ' +
+    'dialog in the console. Tell the person plainly who this link admits.'
   )
+}
+
+/** shareArtifact with `generalAccess`: who can open the artifact now and the address to give (artifacts.md §6.4, §7.2). */
+async function shareGeneralAccess(
+  ctx: SessionContext,
+  port: ArtifactPort,
+  artifactId: string,
+  asked: NonNullable<z.infer<typeof SHARE_ARTIFACT_ARGS>['generalAccess']>
+) {
+  const turn = await turnFor(ctx, port, 'shareArtifact')
+  const set = await cp('shareArtifact', () =>
+    port.generalAccess({
+      agentId: ctx.agentId,
+      sessionId: turn.sessionId,
+      artifactId,
+      generalAccess: { tier: asked.tier, role: asked.role ?? 'viewer', listed: asked.listed ?? false },
+      ...(turn.initiator ? { initiator: turn.initiator } : {})
+    })
+  )
+  const pub = set.publicLink
+  return {
+    artifactId: set.artifactId,
+    title: set.title,
+    generalAccess: set.access.generalAccess,
+    public: set.access.public,
+    link: pub ? (pub.link ?? pub.linkPath) : (set.link ?? set.linkPath),
+    ...(pub ? { shareId: pub.shareId, displayTail: pub.displayTail, turnedOn: pub.turnedOn } : {}),
+    whoCanOpen: whoCanOpenAccess(set.access),
+    notice: pub
+      ? pub.turnedOn
+        ? 'The artifact is now public: anyone with `link` can open it without signing in, and sees each revision ' +
+          'published later as soon as it is ready. Copies already downloaded cannot be recalled. Tell the person so.'
+        : 'The artifact was already public; `link` is the same public address as before.'
+      : 'Give `link`, the artifact’s console address: it opens for the people `whoCanOpen` names once they sign in.'
+  }
 }
 
 export const shareArtifact: ToolHandler<ArtifactToolDeps> = async (ctx, args, deps) => {
   const a = parseArgs(SHARE_ARTIFACT_ARGS, args)
   const port = portFor(ctx, deps, 'shareArtifact', 'shares')
+  // General access toward a CP that takes it; links as before (artifacts.md §7.1).
+  const sharing = port.sharingServed()
+  if (a.generalAccess) {
+    if (!sharing)
+      throw new Error(
+        'shareArtifact: this control plane cannot change who can open an artifact yet; nothing changed. Pass ' +
+          '`audience` to share a link, or tell the person to change it in the artifact’s Share dialog in the console.'
+      )
+    if (a.revision !== undefined || a.audience !== undefined)
+      throw new Error(
+        'shareArtifact: pass `generalAccess` to change who can open the artifact, or `revision` with `audience` for ' +
+          'a link fixed to one revision, not both; nothing changed.'
+      )
+    return shareGeneralAccess(ctx, port, a.artifactId, a.generalAccess)
+  }
+  if (sharing && a.revision === undefined)
+    throw new Error(
+      'shareArtifact: pass `generalAccess` to change who can open the artifact (`tier: "link"` makes it public, ' +
+        'with its public link), or `revision` with `audience` for a link fixed to one revision; nothing changed.'
+    )
+  if (a.audience === undefined)
+    throw new Error('shareArtifact: argument audience must be "org" or "public"; nothing changed.')
+  const audience = a.audience
   const turn = await turnFor(ctx, port, 'shareArtifact')
   // D27 names the kind; an older CP gets the request it always did (artifacts.md §8.3).
   const links = port.linksServed()
@@ -966,7 +1198,7 @@ export const shareArtifact: ToolHandler<ArtifactToolDeps> = async (ctx, args, de
         artifactId: a.artifactId,
         ...(kind ? { kind } : {}),
         ...(a.revision !== undefined ? { revision: a.revision } : {}),
-        audience: a.audience,
+        audience,
         ...(turn.initiator ? { initiator: turn.initiator } : {})
       }),
     SHARE_REFUSALS
@@ -993,7 +1225,7 @@ export const shareArtifact: ToolHandler<ArtifactToolDeps> = async (ctx, args, de
       ? 'This request turned the link on. If it was on before, it has the same address again, so anyone who kept it can open it again.'
       : 'The link was already live; this is the same link as before.',
     whoCanOpen: whoCanOpenShare(shared.audience, { kind: linkKind, revision: shared.revision }),
-    ...(shared.audience !== a.audience ? { notice: audienceKeptNotice(a.audience, shared.audience) } : {})
+    ...(shared.audience !== audience ? { notice: audienceKeptNotice(audience, shared.audience) } : {})
   }
 }
 

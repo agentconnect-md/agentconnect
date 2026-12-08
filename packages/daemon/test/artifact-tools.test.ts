@@ -2,10 +2,17 @@
 import { createHash } from 'node:crypto'
 import { describe, expect, it } from 'vitest'
 import { WireError } from '@agentconnect.md/connection'
-import { parseArtifactMarker, type ArtifactPublishBeginReq, type ArtifactShareSummary } from '@agentconnect.md/protocol'
+import {
+  parseArtifactMarker,
+  type ArtifactAccessSummary,
+  type ArtifactPublishBeginReq,
+  type ArtifactShareReq,
+  type ArtifactShareSummary
+} from '@agentconnect.md/protocol'
 import {
   ARTIFACT_DELETE_TOOLS,
   ARTIFACT_SHARE_TOOLS,
+  ARTIFACT_SHARING_TOOLS,
   ARTIFACT_TOOLS,
   artifactToolsFor,
   deleteArtifact,
@@ -16,8 +23,11 @@ import {
   PUBLISH_ARTIFACT_TOOL,
   shareArtifact,
   shareLinksNotice,
+  SHARE_ARTIFACT_ACCESS_TOOL,
+  SHARE_ARTIFACT_TOOL,
   unshareArtifact,
   whoCanOpen,
+  whoCanOpenAccess,
   type ArtifactPort
 } from '../src/mcp/ops/artifacts.js'
 import { PutObjectError } from '../src/source-cache/put-object.js'
@@ -29,6 +39,14 @@ import { fakeTree, type FakeNode } from './artifact-tree-support.js'
 const ARTIFACT = '0f8fad5b-d9cb-469f-a165-70867728950e'
 const SHARE = '7d444840-9dc0-41d0-8a3c-3a7b3e6f5b01'
 const sha = (bytes: Buffer | string): string => createHash('sha256').update(bytes).digest('hex')
+const failure = async (call: unknown): Promise<Error> => {
+  try {
+    await call
+  } catch (err) {
+    return err as Error
+  }
+  throw new Error('expected a refusal')
+}
 
 const ctx = (thread = 'T1'): SessionContext => ({
   agentId: '11111111-1111-4111-8111-111111111111',
@@ -62,6 +80,7 @@ function harness(root: FakeNode, overrides: Partial<ArtifactPort> = {}) {
     deleteServed: () => true,
     baseServed: () => true,
     forkServed: () => true,
+    sharingServed: () => false,
     turn: async () => ({ sessionId: 'session-1', turn: 'msg-1', initiator: { kind: 'console', userId: 'user-1' } }),
     begin: async (req) => {
       begins.push(req)
@@ -86,6 +105,9 @@ function harness(root: FakeNode, overrides: Partial<ArtifactPort> = {}) {
     },
     list: async () => ({ artifacts: [] }),
     share: async () => {
+      throw new Error('unused')
+    },
+    generalAccess: async () => {
       throw new Error('unused')
     },
     unshare: async () => {
@@ -285,8 +307,11 @@ describe('publishArtifact', () => {
       ['transfer-unavailable', /artifact storage is unavailable right now.*use shareFile/],
       ['session-unknown', /does not know this session yet/],
       ['session-denied', /may not use artifacts/],
-      ['not-found', /no such artifact or revision that this conversation can reach/],
-      ['not-producer', /only of artifacts you created\. Leave out artifactId/],
+      ['not-found', /no such artifact or revision that the person who started this turn can open/],
+      [
+        'not-producer',
+        /cannot be changed from this conversation \(boom\); nothing was published\. Leave out artifactId/
+      ],
       ['too-large', /over this deployment’s size limit \(boom\)/],
       ['revision-limit', /publishArtifact: boom; nothing was published\. Publish fewer or smaller files/],
       ['org-limit', /publishArtifact: boom; nothing was published, and nothing already published was removed/],
@@ -549,8 +574,8 @@ describe('publishArtifact fork', () => {
     expect(result.notice).toBe(
       'The person who started this turn may not change "Q3 report", so these files were published as a new ' +
         `artifact of theirs: "Q3 report", revision 1, https://console.example.test/example-org/artifacts/${FORK}?revision=1. ` +
-        'The original and its links are unchanged; to change the original, ask someone who can view it. Tell the ' +
-        'person so, and publish later changes to this new artifact with its `artifactId` and `baseRevision: 1`.'
+        'The original and its links are unchanged; to change the original, they need edit access from its owner. ' +
+        'Tell the person so, and publish later changes to this new artifact with its `artifactId` and `baseRevision: 1`.'
     )
     expect(result.notice).not.toMatch(/keeps the artifact’s title/)
   })
@@ -587,32 +612,50 @@ describe('publishArtifact fork', () => {
     expect(result.notice).not.toMatch(/new artifact of theirs/)
   })
 
-  it('words each cannot-change refusal by whose update it turned away', async () => {
+  it('words each cannot-change refusal by whose update it turned away, with no fork anywhere', async () => {
     const cases: [Record<string, unknown>, boolean, string][] = [
+      [
+        { who: 'viewer', ownerName: 'Ana Example' },
+        false,
+        'publishArtifact: the person who started this turn can only view this artifact, so nothing was published. ' +
+          'Tell them: "You can only view it; to change it, its owner Ana Example has to give you edit access."'
+      ],
+      [
+        { who: 'viewer' },
+        false,
+        'publishArtifact: the person who started this turn can only view this artifact, so nothing was published. ' +
+          'Tell them: "You can only view it; to change it, its owner has to give you edit access."'
+      ],
       [
         { who: 'unlinked' },
         false,
-        'publishArtifact: the person who started this turn has not linked their chat account to a member of the ' +
-          'organization, so they cannot change artifacts; nothing was published or changed. Tell them that linking ' +
-          'their chat account in the AgentConnect console lets them.'
+        'publishArtifact: the person who started this turn has not linked their chat account, so the agent cannot ' +
+          'change existing artifacts for them; nothing was published. Tell them that linking their chat account to ' +
+          'their AgentConnect account (in the console, under Sign-in methods in their Profile) lets them reach the ' +
+          'artifacts they can open and change the ones they can edit; new artifacts can be published for them meanwhile.'
       ],
       [
         { who: 'non-member' },
         false,
-        'publishArtifact: only members of the organization who can view this artifact may change it, and the person ' +
-          'who started this turn is not one; nothing was published or changed.'
+        'publishArtifact: only people who can edit this artifact may change it, and the person who started this turn ' +
+          'is not a member of the organization; nothing was published.'
+      ],
+      [
+        { who: 'nobody' },
+        false,
+        'publishArtifact: this turn cannot be tied to a person (whoever started it is gone, or the conversation it ' +
+          'came from was deleted), and the agent acts on artifacts only for a person, so nothing was published.'
       ],
       [
         { who: 'non-member' },
         true,
-        'publishArtifact: the control plane could not confirm who started this turn, so nothing was published or ' +
-          'changed. Try again.'
+        'publishArtifact: the control plane could not confirm who started this turn, so nothing was published. Try again.'
       ],
       [
         { who: 'trigger-creator' },
         false,
-        'publishArtifact: this scheduled task or hook acts as the person who set it up, and that person can no ' +
-          'longer change this artifact (they cannot view it, or have left the organization); nothing was published.'
+        'publishArtifact: this scheduled task or hook acts as the person who set it up, and that person has left the ' +
+          'organization or cannot change this artifact; nothing was published.'
       ],
       [
         {},
@@ -626,17 +669,30 @@ describe('publishArtifact fork', () => {
           throw new WireError('SCOPE_DENIED', 'boom', retryable, { reason: 'cannot-change', ...details })
         }
       })
-      await expect(publishArtifact(ctx(), update, h.deps)).rejects.toThrow(text)
+      const err = await failure(publishArtifact(ctx(), update, h.deps))
+      expect(err.message).toBe(text)
+      expect(err.message).not.toMatch(/fork/i)
       expect(h.puts).toHaveLength(0)
     }
   })
 
-  it('says who may update in the tool description and the guide', async () => {
+  it('says who may update in the tool description and the guide, and promises no fork', async () => {
     const description = ARTIFACT_TOOLS.find((t) => t.name === 'publishArtifact')!.description
-    expect(description).toMatch(/an update lands only when they may change the artifact/)
-    expect(description).toMatch(/`forkedFrom`/)
+    expect(description).toMatch(/You act as the person who started this turn/)
+    expect(description).toMatch(/a new revision lands only when they own the artifact or can edit it, whichever agent/)
+    expect(description).toMatch(/Someone who can only view it is refused and nothing is published/)
+    expect(description).toMatch(/when the artifact is public \(`public: true`, Anyone with the link\), say so plainly/)
     const guide = (await getToolGuide(ctx(), { tool: 'publishArtifact' }, {})) as { rules: string[] }
-    expect(guide.rules.join(' ')).toMatch(/a fork whose result carries `forkedFrom`/)
+    expect(guide.rules.join(' ')).toMatch(/A viewer’s update is refused and nothing is published/)
+    for (const text of [
+      ...[...ARTIFACT_TOOLS, ...ARTIFACT_SHARE_TOOLS, ...ARTIFACT_SHARING_TOOLS, ...ARTIFACT_DELETE_TOOLS].map(
+        (t) => t.description
+      ),
+      guide.rules.join(' ')
+    ]) {
+      expect(text).not.toMatch(/fork/i)
+      expect(text).not.toMatch(/you published|you created/)
+    }
   })
 })
 
@@ -781,7 +837,14 @@ describe('listArtifacts', () => {
       }
     })
     const result = await listArtifacts(ctx(), { cursor: 'page-1' }, h.deps)
-    expect(asked).toEqual([{ agentId: ctx().agentId, sessionId: 'session-1', cursor: 'page-1' }])
+    expect(asked).toEqual([
+      {
+        agentId: ctx().agentId,
+        sessionId: 'session-1',
+        cursor: 'page-1',
+        initiator: { kind: 'console', userId: 'user-1' }
+      }
+    ])
     expect(result).toEqual({
       artifacts: [
         {
@@ -924,7 +987,7 @@ describe('shareArtifact', () => {
     expect(kept).toMatchObject({
       audience: 'org',
       notice: expect.stringMatching(
-        /You asked for "public", but this link was already live and stays organization members only.*Only the artifact’s owner.*in the console/
+        /You asked for "public", but this link was already live and stays organization members only.*Whoever may share the artifact.*in the console/
       )
     })
     const wide = harness('x', { share: async () => shareOk({ audience: 'public', turnedOn: false }) })
@@ -983,10 +1046,10 @@ describe('shareArtifact', () => {
 
   it('maps the share refusals to sentences the agent can act on', async () => {
     const cases: [string, RegExp][] = [
-      ['no-member-authority', /only an organization member can share or unshare/],
-      ['share-forbidden', /may not do this \(boom\)\. An "org" share is open/],
+      ['no-member-authority', /cannot do this for the person who started this turn \(boom\)/],
+      ['share-forbidden', /may not share this artifact \(boom\)\. Nothing changed; tell them to ask its owner\./],
       ['revision-not-ready', /still uploading/],
-      ['not-producer', /share and unshare only artifacts you created/],
+      ['not-producer', /cannot be changed from this conversation \(boom\)/],
       [
         'not-found',
         /or that revision is no longer kept and cannot be shared again.*omit `revision` for the latest link/
@@ -1125,9 +1188,9 @@ describe('unshareArtifact', () => {
     const cases: [boolean, string, RegExp][] = [
       [false, 'share-not-found', /no such share on this artifact/],
       [false, 'share-forbidden', /may not turn this link off \(boom\)\. Nothing changed\./],
-      [true, 'share-forbidden', /only the artifact’s owner or an organization owner may reset a link.*\(boom\)/],
+      [true, 'share-forbidden', /may not reset this link \(boom\)\. Nothing changed/],
       [true, 'share-legacy', /made before links could be shown again, so it cannot be reset.*can only be turned off/],
-      [true, 'no-member-authority', /only an organization member can share or unshare/]
+      [true, 'no-member-authority', /cannot do this for the person who started this turn \(boom\)/]
     ]
     for (const [reset, reason, pattern] of cases) {
       const h = harness('x', {
@@ -1212,10 +1275,10 @@ describe('deleteArtifact', () => {
 
   it('maps the delete refusals to sentences the agent can act on', async () => {
     const cases: [string, RegExp][] = [
-      ['no-member-authority', /only an organization member can delete/],
+      ['no-member-authority', /cannot do this for the person who started this turn \(boom\)/],
       ['delete-forbidden', /only the artifact’s owner or an organization owner may delete it.*Nothing was deleted/],
-      ['not-producer', /you can delete only artifacts you created/],
-      ['not-found', /no such artifact or revision that this conversation can reach/]
+      ['not-producer', /cannot be changed from this conversation/],
+      ['not-found', /no such artifact or revision that the person who started this turn can open/]
     ]
     for (const [reason, pattern] of cases) {
       const h = harness('x', {
@@ -1340,5 +1403,316 @@ describe('whoCanOpen', () => {
     expect(whoCanOpen({ visibility: 'editors', owned: false })).toMatch(
       /People who can edit this agent can open it\. It has no owner, so organization owners manage it\./
     )
+  })
+})
+
+describe('the person the turn acts as (artifacts.md §7.2, §7.3)', () => {
+  const initiator = { kind: 'chat', integrationId: '44444444-4444-4444-8444-444444444444', memberId: 'U1' } as const
+  const turn = async () => ({ sessionId: 'session-1', turn: 'msg-1', initiator })
+
+  it('names the turn’s initiator on fetch and list, and leaves it out when the daemon has none', async () => {
+    const asked: unknown[] = []
+    const h = harness('x', {
+      turn,
+      fetch: async (req) => {
+        asked.push(req)
+        throw new WireError('SCOPE_DENIED', 'gone', false, { reason: 'not-found' })
+      },
+      list: async (req) => {
+        asked.push(req)
+        return { artifacts: [] }
+      }
+    })
+    await expect(fetchArtifact(ctx(), { artifactId: ARTIFACT }, h.deps)).rejects.toThrow(/not-found|no such artifact/)
+    await listArtifacts(ctx(), {}, h.deps)
+    expect(asked).toEqual([
+      { agentId: ctx().agentId, sessionId: 'session-1', artifactId: ARTIFACT, network: 'public', initiator },
+      { agentId: ctx().agentId, sessionId: 'session-1', initiator }
+    ])
+    // With no initiator the CP walks from the session's initiator (D36).
+    const bare: unknown[] = []
+    const none = harness('x', {
+      turn: async () => ({ sessionId: 'session-1', turn: 'msg-1' }),
+      list: async (req) => {
+        bare.push(req)
+        return { artifacts: [] }
+      }
+    })
+    await listArtifacts(ctx(), {}, none.deps)
+    expect(bare).toEqual([{ agentId: ctx().agentId, sessionId: 'session-1' }])
+  })
+
+  it('words each no-member-authority refusal by who it turned away, falling back on the CP’s message', async () => {
+    const cases: [Record<string, unknown>, boolean, RegExp][] = [
+      [
+        { who: 'unlinked' },
+        false,
+        /has not linked their chat account, so the agent cannot reach existing artifacts.*Sign-in methods/
+      ],
+      [
+        { who: 'non-member' },
+        false,
+        /is not a member of the organization, so the agent cannot reach existing artifacts/
+      ],
+      [{ who: 'trigger-creator' }, false, /acts as the person who set it up, who has left the organization/],
+      [
+        { who: 'nobody' },
+        false,
+        /this turn cannot be tied to a person, and the agent acts on artifacts only for a person/
+      ],
+      [{}, true, /could not confirm who started this turn; nothing changed\. Try again\./],
+      [{}, false, /cannot do this for the person who started this turn \(boom\)/]
+    ]
+    for (const [details, retryable, pattern] of cases) {
+      const h = harness('x', {
+        list: async () => {
+          throw new WireError('SCOPE_DENIED', 'boom', retryable, { reason: 'no-member-authority', ...details })
+        }
+      })
+      const err = await failure(listArtifacts(ctx(), {}, h.deps))
+      expect(err.message).toMatch(pattern)
+      expect(err.message).toMatch(/^listArtifacts: /)
+    }
+  })
+
+  it('takes canRevise from the person’s role where the CP reports it, and shows general access', async () => {
+    const access: ArtifactAccessSummary = {
+      owner: 'member',
+      generalAccess: { tier: 'link', role: 'viewer', listed: false },
+      entries: 0,
+      public: true
+    }
+    const h = harness('x', {
+      list: async () => ({
+        artifacts: [
+          { ...listEntry([]), producedByAgent: true, role: 'viewer' as const, access },
+          { ...listEntry([]), artifactId: SHARE, producedByAgent: false, role: 'editor' as const, access }
+        ]
+      })
+    })
+    const page = (await listArtifacts(ctx(), {}, h.deps)) as { artifacts: Record<string, unknown>[] }
+    expect(page.artifacts.map((a) => [a.role, a.canRevise, a.public, a.generalAccess])).toEqual([
+      ['viewer', false, true, access.generalAccess],
+      ['editor', true, true, access.generalAccess]
+    ])
+  })
+})
+
+describe('whoCanOpenAccess', () => {
+  const access = (over: Partial<ArtifactAccessSummary> = {}): ArtifactAccessSummary => ({
+    owner: 'member',
+    ownerName: 'Ana Example',
+    generalAccess: { tier: 'restricted', role: 'viewer', listed: false },
+    entries: 0,
+    public: false,
+    ...over
+  })
+
+  it('names the owner and each tier, and says plainly when it is public', () => {
+    expect(whoCanOpenAccess(access())).toBe('It belongs to Ana Example. Only its owner can open it.')
+    expect(whoCanOpenAccess(access({ entries: 2 }))).toBe(
+      'It belongs to Ana Example. Only its owner and the 2 people or groups on its list can open it.'
+    )
+    expect(
+      whoCanOpenAccess(
+        access({
+          generalAccess: { tier: 'conversation', role: 'editor', listed: false },
+          conversationProvider: 'slack'
+        })
+      )
+    ).toBe(
+      'It belongs to Ana Example. Members of the Slack conversation it was created in can open it and have an agent change it.'
+    )
+    expect(
+      whoCanOpenAccess(access({ generalAccess: { tier: 'organization', role: 'viewer', listed: true }, entries: 1 }))
+    ).toBe(
+      'It belongs to Ana Example. Every member of the organization can open it; it is listed on the Artifacts page. ' +
+        'The 1 person or group on its list can open it too.'
+    )
+    expect(
+      whoCanOpenAccess(access({ generalAccess: { tier: 'link', role: 'viewer', listed: false }, public: true }))
+    ).toBe(
+      'It belongs to Ana Example. It is public (Anyone with the link): anyone holding its link can open it without ' +
+        'signing in, and sees every revision as soon as it is published.'
+    )
+    expect(whoCanOpenAccess(access({ owner: 'unlinked', ownerName: undefined, public: true }))).toBe(
+      'It belongs to a chat account not yet linked to an AgentConnect account, which can use it once linked. Only ' +
+        'its owner can open it. It is public through a folder it is in: anyone with that folder’s link can open it ' +
+        'without signing in.'
+    )
+    expect(whoCanOpenAccess(access({ owner: 'none', ownerName: undefined }))).toMatch(
+      /^It has no owner, so organization owners manage it\./
+    )
+  })
+
+  it('tells the agent who can open a published artifact from the CP’s access, and that it is public', async () => {
+    const pub = access({ generalAccess: { tier: 'link', role: 'viewer', listed: false }, public: true })
+    const h = harness('# notes', { complete: async () => ({ ...published(), access: pub }) })
+    const result = (await publishArtifact(ctx(), { path: 'notes.md', title: 'Notes' }, h.deps)) as Record<
+      string,
+      unknown
+    >
+    expect(result).toMatchObject({
+      generalAccess: pub.generalAccess,
+      public: true,
+      whoCanOpen: expect.stringMatching(/^It belongs to Ana Example\. It is public \(Anyone with the link\)/)
+    })
+    // An older CP's result keeps the audience wording.
+    const older = harness('# notes')
+    expect(await publishArtifact(ctx(), { path: 'notes.md', title: 'Notes' }, older.deps)).toMatchObject({
+      whoCanOpen: 'Every member of the organization can open it.'
+    })
+  })
+})
+
+describe('shareArtifact general access (artifact-sharing-v1)', () => {
+  const answer = (over: Record<string, unknown> = {}) => ({
+    artifactId: ARTIFACT,
+    title: 'Q3 report',
+    access: {
+      owner: 'member' as const,
+      ownerName: 'Ana Example',
+      generalAccess: { tier: 'organization' as const, role: 'editor' as const, listed: true },
+      entries: 0,
+      public: false
+    },
+    linkPath: `/example-org/artifacts/${ARTIFACT}`,
+    link: `https://console.example.test/example-org/artifacts/${ARTIFACT}`,
+    ...over
+  })
+
+  it('offers generalAccess only toward a CP that advertises it', () => {
+    const legacy = artifactToolsFor(true, { thread: 'T1' }, true, true).find((t) => t.name === 'shareArtifact')!
+    const current = artifactToolsFor(true, { thread: 'T1' }, true, true, true).find((t) => t.name === 'shareArtifact')!
+    expect(legacy).toBe(SHARE_ARTIFACT_TOOL)
+    expect(current).toBe(SHARE_ARTIFACT_ACCESS_TOOL)
+    expect(JSON.stringify(legacy.inputSchema)).not.toMatch(/generalAccess/)
+    expect(current.inputSchema).toMatchObject({ properties: { generalAccess: { required: ['tier'] } } })
+    expect(current.inputSchema).toMatchObject({ required: ['artifactId'] })
+    expect(current.description).toMatch(/"link" \(Anyone with the link: public/)
+    expect(current.description).toMatch(/only the artifact’s owner, or an editor while the owner lets editors share/)
+  })
+
+  it('sets general access as the turn’s person and gives the console address', async () => {
+    const asked: ArtifactShareReq[] = []
+    const h = harness('x', {
+      sharingServed: () => true,
+      generalAccess: async (req) => {
+        asked.push(req)
+        return answer()
+      }
+    })
+    const result = await shareArtifact(
+      ctx(),
+      { artifactId: ARTIFACT, generalAccess: { tier: 'organization', role: 'editor', listed: true } },
+      h.deps
+    )
+    expect(asked).toEqual([
+      {
+        agentId: ctx().agentId,
+        sessionId: 'session-1',
+        artifactId: ARTIFACT,
+        generalAccess: { tier: 'organization', role: 'editor', listed: true },
+        initiator: { kind: 'console', userId: 'user-1' }
+      }
+    ])
+    expect(result).toEqual({
+      artifactId: ARTIFACT,
+      title: 'Q3 report',
+      generalAccess: { tier: 'organization', role: 'editor', listed: true },
+      public: false,
+      link: `https://console.example.test/example-org/artifacts/${ARTIFACT}`,
+      whoCanOpen:
+        'It belongs to Ana Example. Every member of the organization can open it and have an agent change it; it ' +
+        'is listed on the Artifacts page.',
+      notice: expect.stringMatching(/the artifact’s console address/)
+    })
+  })
+
+  it('defaults the role and listing, and gives the public address under Anyone with the link', async () => {
+    const asked: ArtifactShareReq[] = []
+    const publicLink = {
+      shareId: LATEST_SHARE,
+      displayTail: 'abcdef',
+      linkPath: '/share/token-abcdef',
+      link: 'https://console.example.test/share/token-abcdef',
+      turnedOn: true
+    }
+    const h = harness('x', {
+      sharingServed: () => true,
+      generalAccess: async (req) => {
+        asked.push(req)
+        return answer({
+          access: { ...answer().access, generalAccess: { tier: 'link', role: 'viewer', listed: false }, public: true },
+          publicLink
+        })
+      }
+    })
+    const result = (await shareArtifact(
+      ctx(),
+      { artifactId: ARTIFACT, generalAccess: { tier: 'link' } },
+      h.deps
+    )) as Record<string, unknown>
+    expect(asked[0]!.generalAccess).toEqual({ tier: 'link', role: 'viewer', listed: false })
+    expect(result).toMatchObject({
+      public: true,
+      link: publicLink.link,
+      shareId: LATEST_SHARE,
+      displayTail: 'abcdef',
+      turnedOn: true,
+      whoCanOpen: expect.stringMatching(/It is public \(Anyone with the link\)/),
+      notice: expect.stringMatching(/^The artifact is now public: anyone with `link` can open it without signing in/)
+    })
+  })
+
+  it('refuses general access toward an older CP, a mix with a link, and a latest link under the new model', async () => {
+    const older = harness('x')
+    await expect(
+      shareArtifact(ctx(), { artifactId: ARTIFACT, generalAccess: { tier: 'link' } }, older.deps)
+    ).rejects.toThrow(/this control plane cannot change who can open an artifact yet; nothing changed/)
+    const h = harness('x', { sharingServed: () => true })
+    await expect(
+      shareArtifact(ctx(), { artifactId: ARTIFACT, generalAccess: { tier: 'link' }, audience: 'public' }, h.deps)
+    ).rejects.toThrow(/not both; nothing changed/)
+    await expect(shareArtifact(ctx(), { artifactId: ARTIFACT, audience: 'public' }, h.deps)).rejects.toThrow(
+      /pass `generalAccess` to change who can open the artifact \(`tier: "link"` makes it public/
+    )
+    await expect(
+      shareArtifact(ctx(), { artifactId: ARTIFACT, generalAccess: { tier: 'everyone' } }, h.deps)
+    ).rejects.toThrow(/generalAccess.tier must be "restricted", "conversation", "organization" or "link"/)
+    // A revision link still works as before.
+    const pinned = harness('x', {
+      sharingServed: () => true,
+      share: async (req) => {
+        expect(req).toMatchObject({ kind: 'revision', revision: 2, audience: 'org' })
+        return shareOk({ shareId: SHARE, kind: 'revision', revision: 2, turnedOn: false })
+      }
+    })
+    expect(
+      await shareArtifact(ctx(), { artifactId: ARTIFACT, revision: 2, audience: 'org' }, pinned.deps)
+    ).toMatchObject({ kind: 'revision', revision: 2 })
+  })
+
+  it('maps the general access refusals', async () => {
+    const cases: [string, RegExp, Record<string, unknown>?][] = [
+      ['share-forbidden', /may not share this artifact \(boom\)\. Nothing changed; tell them to ask its owner\./],
+      [
+        'no-conversation',
+        /was not created in a conversation, so "conversation" is not available for it; nothing changed/
+      ],
+      ['no-member-authority', /has not linked their chat account/, { who: 'unlinked' }],
+      ['not-found', /that the person who started this turn can open/]
+    ]
+    for (const [reason, pattern, extra] of cases) {
+      const h = harness('x', {
+        sharingServed: () => true,
+        generalAccess: async () => {
+          throw new WireError('SCOPE_DENIED', 'boom', false, { reason, ...extra })
+        }
+      })
+      await expect(
+        shareArtifact(ctx(), { artifactId: ARTIFACT, generalAccess: { tier: 'organization' } }, h.deps)
+      ).rejects.toThrow(pattern)
+    }
   })
 })

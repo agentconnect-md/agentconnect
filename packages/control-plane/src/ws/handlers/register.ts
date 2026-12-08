@@ -30,6 +30,7 @@ import {
   ARTIFACT_DELETE_FEATURE,
   ARTIFACT_BASE_FEATURE,
   ARTIFACT_FORK_FEATURE,
+  ARTIFACT_SHARING_FEATURE,
   ARTIFACT_LINKS_FEATURE,
   MEMORY_TRANSACTION_V1_FEATURE,
   PROVIDER_CREDENTIALS_V1_FEATURE,
@@ -215,7 +216,7 @@ export const handleRegister: Handler = async (frame, conn, deps) => {
       WEBCHAT_IMAGES_FEATURE,
       // agent-authored-attachments.md §4.1: this CP signs `session/file/put` and keeps snapshots for their session.
       ...(deps.sessionFiles ? [SESSION_FILE_SNAPSHOT_FEATURE] : []),
-      // artifacts.md §5.3, §5.6, §7.1, §7.4, §8.3: publish (base check, forks), fetch, list, share and unshare (D27 links, reset), delete.
+      // artifacts.md §5.3, §5.6, §6.2, §7, §8.3: publish (base check), fetch, list, share and unshare (D27 links, reset, general access), delete.
       ...(deps.artifacts
         ? [
             ARTIFACTS_FEATURE,
@@ -223,7 +224,8 @@ export const handleRegister: Handler = async (frame, conn, deps) => {
             ARTIFACT_DELETE_FEATURE,
             ARTIFACT_BASE_FEATURE,
             ARTIFACT_LINKS_FEATURE,
-            ARTIFACT_FORK_FEATURE
+            ARTIFACT_FORK_FEATURE,
+            ARTIFACT_SHARING_FEATURE
           ]
         : []),
       // webchat-preset-agentconnect-mcp.md §5.3: this CP slides an active remote MCP grant's expiry in place.
