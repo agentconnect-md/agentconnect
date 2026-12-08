@@ -386,7 +386,7 @@ import { McpOauthRefresher } from './mcp-oauth/refresher.js'
 import { guardedRequest } from './net/guarded-fetch.js'
 import type { Dial } from './mcp-oauth/discovery.js'
 import { replayMemoryConnectionsTo, syncMemoryConnectionsToDaemons } from './orchestrator/memoryConnectionReplay.js'
-import { relayHttpOrigin } from './orchestrator/mcpProvider.js'
+import { relayProxyBase } from './orchestrator/mcpProvider.js'
 import { CollabRoutesService } from './orchestrator/collabRoutes.service.js'
 import { DutyLeaseService, DUTY_LEASE_DEFAULTS } from './orchestrator/dutyLease.js'
 import { registerPoolMetrics } from './observability/pool-metrics.js'
@@ -1647,6 +1647,7 @@ export function buildContainer(
       providers: repos.mcpProvider,
       grants: repos.mcpGrant,
       relayRoster,
+      publicRelayUrl: config.PUBLIC_RELAY_URL,
       policies: repos.agentMcpToolPolicy,
       catalogs: repos.mcpToolCatalog,
       mintAgentGrant: mintMcpAgentGrant
@@ -1656,7 +1657,8 @@ export function buildContainer(
       installations: repos.memoryPluginInstallation,
       secrets: repos.externalMemoryConnectionSecret,
       grants: repos.externalMemoryGrant,
-      relayRoster
+      relayRoster,
+      publicRelayUrl: config.PUBLIC_RELAY_URL
     },
     control: sender,
     hooks: hookService,
@@ -1701,6 +1703,7 @@ export function buildContainer(
         providers: repos.mcpProvider,
         grants: repos.mcpGrant,
         relayRoster,
+        publicRelayUrl: config.PUBLIC_RELAY_URL,
         policies: repos.agentMcpToolPolicy,
         catalogs: repos.mcpToolCatalog,
         mintAgentGrant: mintMcpAgentGrant
@@ -1710,7 +1713,8 @@ export function buildContainer(
         installations: repos.memoryPluginInstallation,
         secrets: repos.externalMemoryConnectionSecret,
         grants: repos.externalMemoryGrant,
-        relayRoster
+        relayRoster,
+        publicRelayUrl: config.PUBLIC_RELAY_URL
       },
       // The duty half of the reconcile roster: pinned-to-me ∪ held-by-me.
       duties: repos.dutyGroup,
@@ -3488,7 +3492,7 @@ export function buildContainer(
       await httpBot.reconcileAll().catch((err) => http.log.error({ err }, 'relay sweep: HTTP-bot reconcile failed'))
       const selected = (await relayRoster.entries())[0]
       if (selected) {
-        await syncMemoryConnectionsToDaemons(relayHttpOrigin(selected.url), {
+        await syncMemoryConnectionsToDaemons(relayProxyBase(selected.url, config.PUBLIC_RELAY_URL), {
           connections: repos.externalMemoryConnection,
           installations: repos.memoryPluginInstallation,
           secrets: repos.externalMemoryConnectionSecret,
@@ -4423,7 +4427,7 @@ export function buildContainer(
           )
           const selected = (await relayRoster.entries())[0]
           if (!selected) return
-          await syncMemoryConnectionsToDaemons(relayHttpOrigin(selected.url), {
+          await syncMemoryConnectionsToDaemons(relayProxyBase(selected.url, config.PUBLIC_RELAY_URL), {
             ...memoryDeps,
             agents: repos.agent,
             delivery: agentDelivery,

@@ -8,7 +8,7 @@ import {
   currentMcpGrant,
   mcpAgentDef,
   mcpProxyDef,
-  relayHttpOrigin,
+  relayProxyBase,
   type GrantView
 } from '../orchestrator/mcpProvider.js'
 import { grantCustodyFor } from '../orchestrator/mcpAgentGrants.js'
@@ -35,7 +35,7 @@ export function makeMcpDefSync(deps: HttpDeps, log?: Log): McpDefSync {
   const relayBaseUrl = async (): Promise<string | null> => {
     const alive = await deps.repos.relay.listAlive(new Date(Date.now() - (deps.config.RELAY_STALE_MS ?? 0)))
     const url = alive[0]?.daemonUrl
-    return url ? relayHttpOrigin(url) : null
+    return url ? relayProxyBase(url, deps.config.PUBLIC_RELAY_URL) : null
   }
   // One daemon's send; offline converges on its next register, and an error is never logged with its grant-bearing payload.
   const send = async (daemonId: string, fn: () => Promise<void>): Promise<void> => {

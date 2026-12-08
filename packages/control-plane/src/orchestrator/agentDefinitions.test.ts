@@ -66,6 +66,15 @@ describe('mcpDefsForAgents — the MCP half of an agent set’s definitions', ()
     })
   })
 
+  it('keeps the path prefix of PUBLIC_RELAY_URL in the proxy url', async () => {
+    const specs = await mcpDefsForAgents(
+      [agent(ORG_A, { mcpServers: ['docs'] })],
+      { ...mcpDeps([provider(ORG_A, 'docs')]), publicRelayUrl: 'https://host.example.test/relay' },
+      []
+    )
+    expect(specs[0]!.url).toBe('https://host.example.test/relay/mcp/p-11111111-1111-4111-8111-111111111111-docs')
+  })
+
   it('resolves each agent’s names in ITS OWN org — a mixed roster is not one flat name set', async () => {
     // The roster union spans orgs on an install-wide member, so the reference set
     // is per-org: a name one org enables must never resolve against another's
@@ -328,6 +337,26 @@ describe('memoryDefsForAgents — the external-memory half', () => {
 
   it('an agent bound to a DIFFERENT connection pulls nothing for this one', async () => {
     expect(await memoryDefsForAgents([bound(OTHER_CONNECTION)], memoryDeps())).toEqual([])
+  })
+
+  it('keeps the path prefix of PUBLIC_RELAY_URL in a remote connection’s relay url', async () => {
+    const specs = await memoryDefsForAgents(
+      [bound(CONNECTION)],
+      memoryDeps({
+        publicRelayUrl: 'https://host.example.test/relay',
+        installations: {
+          get: async () => ({
+            id: INSTALLATION,
+            pluginId: 'ai.example.memory',
+            transport: 'streamable-http',
+            endpoint: 'https://plugin.example.test/mcp',
+            expectedManifestDigest: `sha256:${'a'.repeat(64)}`,
+            secretHeaders: []
+          })
+        }
+      } as unknown as MemoryDefinitionDeps)
+    )
+    expect(specs[0]).toMatchObject({ relayUrl: `https://host.example.test/relay/memory/${CONNECTION}` })
   })
 
   it('an agent with no external binding reads no connection at all', async () => {

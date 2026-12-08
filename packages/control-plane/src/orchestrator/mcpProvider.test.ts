@@ -10,7 +10,7 @@ import {
   mcpBinding,
   mcpAgentDef,
   blockedUpstreamUrl,
-  relayHttpOrigin
+  relayProxyBase
 } from './mcpProvider.js'
 import { relayToolPolicy } from './mcpToolPolicy.js'
 
@@ -33,21 +33,37 @@ describe('mintGrantKey', () => {
   })
 })
 
-describe('relayHttpOrigin', () => {
-  it('normalizes the relay rd/* WS url to an HTTP(S) origin and drops the path', () => {
-    expect(relayHttpOrigin('wss://relay-0.example:8443/api/v1/relays/ws')).toBe('https://relay-0.example:8443')
-    expect(relayHttpOrigin('ws://localhost:8080/rd')).toBe('http://localhost:8080')
-    expect(relayHttpOrigin('https://relay.example')).toBe('https://relay.example')
+describe('relayProxyBase', () => {
+  it('falls back to the dial url as an HTTP(S) origin, dropping its per-instance path', () => {
+    expect(relayProxyBase('wss://relay-0.example:8443/api/v1/relays/ws')).toBe('https://relay-0.example:8443')
+    expect(relayProxyBase('ws://localhost:8080/rd')).toBe('http://localhost:8080')
+    expect(relayProxyBase('https://relay.example')).toBe('https://relay.example')
+  })
+
+  it('prefers PUBLIC_RELAY_URL and keeps its path prefix', () => {
+    expect(relayProxyBase('wss://host.example.test/relay', 'https://host.example.test/relay/')).toBe(
+      'https://host.example.test/relay'
+    )
+    expect(relayProxyBase('wss://relay.example.test/relays/3', 'https://relay.example.test')).toBe(
+      'https://relay.example.test'
+    )
+    expect(relayProxyBase('ws://localhost:8090', 'ws://localhost:8090')).toBe('http://localhost:8090')
   })
 
   it('produces an http-scheme proxy url when fed a wss relay (the transport bug)', () => {
     const def = mcpProxyDef(
       provider,
       { key: 'oct_k', createdAt: new Date(0) },
-      relayHttpOrigin('wss://relay.example/rd')
+      relayProxyBase('wss://relay.example/rd')
     )
     expect(def.url).toBe('https://relay.example/mcp/a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d')
     expect(def.transport).toBe('http')
+  })
+
+  it('keeps a prefixed relay path in the proxy url', () => {
+    const base = relayProxyBase('wss://host.example.test/relay', 'https://host.example.test/relay')
+    const def = mcpProxyDef(provider, { key: 'oct_k', createdAt: new Date(0) }, base)
+    expect(def.url).toBe('https://host.example.test/relay/mcp/a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d')
   })
 })
 
