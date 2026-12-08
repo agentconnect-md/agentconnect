@@ -214,15 +214,20 @@ describe('ArtifactsView states', () => {
     expect(container.querySelector('[data-testid="artifacts-not-enabled"]')).toBeTruthy()
   })
 
-  it('shows the empty state, and the filtered empty state with a way back', async () => {
+  it('shows each place’s empty state, and the filtered empty state with a way back that keeps the place', async () => {
     api.listArtifacts.mockResolvedValue(page([]))
     await renderView()
     expect(state()).toBe('empty')
+    expect(container.textContent).toContain('No artifacts of yours yet')
+    await renderView('place=shared')
+    expect(container.textContent).toContain('Nothing shared with you yet')
+    await renderView('place=org')
+    expect(container.textContent).toContain('Nothing listed for the organization')
 
-    await renderView('scope=mine')
+    await renderView('place=shared&type=page')
     expect(state()).toBe('no-matches')
     await click(container.querySelector('[data-artifacts-state="no-matches"] button'))
-    expect(nav.replace).toHaveBeenCalledWith('/acme/artifacts', { scroll: false })
+    expect(nav.replace).toHaveBeenCalledWith('/acme/artifacts?place=shared', { scroll: false })
   })
 
   it('shows a failure with a retry', async () => {
@@ -232,6 +237,39 @@ describe('ArtifactsView states', () => {
     api.listArtifacts.mockResolvedValue(page([row(1)]))
     await click(container.querySelector('[data-artifacts-state="failed"] button'))
     expect(rowIds()).toEqual([id(1)])
+  })
+})
+
+describe('ArtifactsView places (artifacts.md §11.5)', () => {
+  const places = (nav: 'rail' | 'tabs') =>
+    [...container.querySelectorAll(`[data-artifact-places="${nav}"] [data-artifact-place]`)].map((el) => [
+      el.getAttribute('data-artifact-place'),
+      el.textContent,
+      el.getAttribute('aria-current')
+    ])
+
+  it('shows My artifacts, Shared with me and Organization as a rail and as phone tabs, marking the current one', async () => {
+    api.listArtifacts.mockResolvedValue(page([row(1)]))
+    await renderView('place=shared')
+    const expected = [
+      ['mine', 'My artifacts', null],
+      ['shared', 'Shared with me', 'page'],
+      ['org', 'Organization', null]
+    ]
+    expect(places('rail')).toEqual(expected)
+    expect(places('tabs')).toEqual(expected)
+    expect(container.querySelector('[data-scope]')).toBeNull()
+    await click(container.querySelector('[data-artifact-places="tabs"] [data-artifact-place="mine"]'))
+    expect(nav.replace).toHaveBeenLastCalledWith('/acme/artifacts', { scroll: false })
+  })
+
+  it('adds Public links for an organization owner', async () => {
+    env.role = 'owner'
+    api.listArtifacts.mockResolvedValue(page([row(1)]))
+    await renderView('place=org')
+    expect(places('rail').map(([place]) => place)).toEqual(['mine', 'shared', 'org', 'public'])
+    await click(container.querySelector('[data-artifact-places="rail"] [data-artifact-place="public"]'))
+    expect(nav.replace).toHaveBeenLastCalledWith('/acme/artifacts?tab=public&place=org', { scroll: false })
   })
 })
 
@@ -258,20 +296,23 @@ describe('ArtifactsView list', () => {
     expect(first!.querySelector('a')?.getAttribute('href')).toBe(`/acme/artifacts/${id(1)}`)
   })
 
-  it('passes the URL’s filters to the list route', async () => {
+  it('passes the URL’s place and filters to the list route, and opens on My artifacts', async () => {
     api.listArtifacts.mockResolvedValue(page([row(1)]))
-    await renderView(`scope=mine&agent=${AGENT}&type=page&public=1`)
+    await renderView(`place=shared&agent=${AGENT}&type=page&public=1`)
     expect(api.listArtifacts).toHaveBeenCalledWith(
-      { scope: 'mine', agentId: AGENT, type: 'page', publiclyShared: true },
+      { place: 'shared', agentId: AGENT, type: 'page', publiclyShared: true },
       { orgId: 'org-1', limit: 25 }
     )
+    api.listArtifacts.mockClear()
+    await renderView()
+    expect(api.listArtifacts).toHaveBeenCalledWith({ place: 'mine' }, { orgId: 'org-1', limit: 25 })
   })
 
-  it('writes a filter change to the URL', async () => {
+  it('writes a place or filter change to the URL, keeping the other', async () => {
     api.listArtifacts.mockResolvedValue(page([row(1)]))
     await renderView('type=page')
-    await click(container.querySelector('[data-scope="mine"]'))
-    expect(nav.replace).toHaveBeenLastCalledWith('/acme/artifacts?scope=mine&type=page', { scroll: false })
+    await click(container.querySelector('[data-artifact-places="rail"] [data-artifact-place="org"]'))
+    expect(nav.replace).toHaveBeenLastCalledWith('/acme/artifacts?place=org&type=page', { scroll: false })
     await click(container.querySelector('[data-filter="public"]'))
     expect(nav.replace).toHaveBeenLastCalledWith('/acme/artifacts?type=page&public=1', { scroll: false })
   })
@@ -380,7 +421,42 @@ describe('ArtifactsView Edit with agent (artifacts.md §11.7)', () => {
     expect(nav.push).toHaveBeenCalledWith(`/acme/sessions/pg_${AGENT}_new?artifact=${id(1)}`)
   })
 
-  it('forks with a picked agent when the producing agent was deleted, then opens the fork beside a new chat', async () => {
+  it('keeps Edit for an editor whose producing agent was deleted, and opens a new chat with the agent they pick', async () => {
+    api.listArtifacts.mockResolvedValue(
+      page([row(1, { edit: { action: 'edit', reason: 'agent-deleted', agentId: null, session: null } })])
+    )
+    await renderView()
+    const items = await openMenu('[data-artifact-row]')
+    expect(actionKeys(items)).toEqual(['open', 'edit', 'revisions', 'share'])
+    await click(items.find((el) => el.getAttribute('data-action') === 'edit'))
+    const dialog = document.body.querySelector('[data-artifact-dialog="edit-agent"]')!
+    expect(dialog.textContent).toContain('The agent that created this artifact was deleted')
+    const confirm = [...dialog.querySelectorAll('.modalfoot button')].find((el) => el.textContent === 'Open chat')!
+    expect((confirm as HTMLButtonElement).disabled).toBe(true)
+    await click(dialog.querySelector(`[data-pick-agent="${AGENT}"]`))
+    await click(confirm)
+    expect(api.createArtifactFork).not.toHaveBeenCalled()
+    expect(pg.setInput).toHaveBeenCalledWith(`pg_${AGENT}_new`, `Update artifact \`${id(1)}\` (latest revision r2): `)
+    expect(nav.push).toHaveBeenCalledWith(`/acme/sessions/pg_${AGENT}_new?artifact=${id(1)}`)
+  })
+
+  it('picks an agent for Edit when the default one is not in the person’s roster', async () => {
+    const elsewhere = {
+      action: 'edit' as const,
+      reason: null,
+      agentId: '9f9f9f9f-0000-4000-8000-000000000000',
+      session: null
+    }
+    api.listArtifacts.mockResolvedValue(page([row(1, { edit: elsewhere })]))
+    await renderView()
+    await click((await openMenu('[data-artifact-row]')).find((el) => el.getAttribute('data-action') === 'edit'))
+    expect(document.body.querySelector('[data-artifact-dialog="edit-agent"]')!.textContent).toContain(
+      'You can’t use the agent that created this artifact'
+    )
+    expect(pg.open).not.toHaveBeenCalled()
+  })
+
+  it('gives a viewer Fork, with a picked agent when the producing agent was deleted, then opens the fork beside a new chat', async () => {
     api.listArtifacts.mockResolvedValue(
       page([row(1, { edit: { action: 'fork', reason: 'agent-deleted', agentId: null, session: null } })])
     )
@@ -396,10 +472,10 @@ describe('ArtifactsView Edit with agent (artifacts.md §11.7)', () => {
     expect(fork?.textContent).toBe('Fork')
     await click(fork)
     const dialog = document.body.querySelector('[data-artifact-dialog="fork"]')!
-    expect(dialog.textContent).toContain('The agent that created this artifact was deleted')
+    expect(dialog.textContent).toContain('You can’t edit this artifact')
     const confirm = [...dialog.querySelectorAll('.modalfoot button')].find((el) => el.textContent === 'Fork')!
     expect((confirm as HTMLButtonElement).disabled).toBe(true)
-    await click(dialog.querySelector(`[data-fork-agent="${AGENT}"]`))
+    await click(dialog.querySelector(`[data-pick-agent="${AGENT}"]`))
     await click(confirm)
     await settle()
     expect(api.createArtifactFork).toHaveBeenCalledWith(id(1), {
@@ -440,7 +516,7 @@ describe('ArtifactsView public links', () => {
   it('hides the public-links tab from anyone but an organization owner', async () => {
     api.listArtifacts.mockResolvedValue(page([row(1)]))
     await renderView('tab=public')
-    expect(container.querySelector('[data-artifacts-tab]')).toBeNull()
+    expect(container.querySelector('[data-artifact-place="public"]')).toBeNull()
     expect(api.listOrgArtifactShares).not.toHaveBeenCalled()
     expect(rowIds()).toEqual([id(1)])
   })
@@ -450,7 +526,11 @@ describe('ArtifactsView public links', () => {
     api.listOrgArtifactShares.mockResolvedValue({ shares: [share(1, false), share(2, true)], nextCursor: null })
     api.revokeArtifactShare.mockResolvedValue(undefined)
     await renderView('tab=public')
-    expect(container.querySelector('[data-artifacts-tab="public"]')?.className).toContain('on')
+    expect(
+      container
+        .querySelector('[data-artifact-places="rail"] [data-artifact-place="public"]')
+        ?.getAttribute('aria-current')
+    ).toBe('page')
     const [hidden, visible] = [...container.querySelectorAll('[data-public-share]')]
     expect(hidden!.textContent).toContain('Shared 1')
     expect(hidden!.textContent).toContain('Organization owners')

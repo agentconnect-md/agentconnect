@@ -1,7 +1,7 @@
 'use client'
 
-// The Artifacts page (`/artifacts`, artifacts.md §6.3, §11.5): every artifact the viewer can open, and organization owners' public links.
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
+// The Artifacts page (`/artifacts`, artifacts.md §6.3, §11.5): My artifacts, Shared with me, Organization, and organization owners' public links.
+import { Fragment, useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
 import Link from 'next/link'
 import { useRouter, useSearchParams } from 'next/navigation'
 import useSWRInfinite from 'swr/infinite'
@@ -31,12 +31,14 @@ import {
   artifactsContentDomain,
   type ArtifactDto,
   type ArtifactKind,
+  type ArtifactPlace,
   type OrgArtifactDto,
   type OrgArtifactShareDto
 } from '@/lib/artifact'
 import {
   ARTIFACT_KINDS,
   ARTIFACT_MODERATION_FORBIDDEN,
+  ARTIFACT_PLACES,
   ARTIFACTS_PAGE_SIZE,
   artifactFilterKey,
   artifactFiltersActive,
@@ -44,6 +46,7 @@ import {
   artifactRowActions,
   artifactSharedState,
   artifactsPageQuery,
+  clearedArtifactFilters,
   followNextPage,
   moderatedSharePath,
   moderationActions,
@@ -132,34 +135,82 @@ export default function ArtifactsView() {
       <div className="mb-4 flex min-h-[34px] items-center gap-4 max-desktop:hidden">
         <p className="psub mt-0 flex-1">{t('description')}</p>
       </div>
-      {isOrgOwner && (
-        <div className="mb-3 flex items-center gap-3 border-b border-(--border-subtle) max-desktop:mx-4">
-          <button
-            type="button"
-            className={tab === 'artifacts' ? 'tab on' : 'tab'}
-            aria-pressed={tab === 'artifacts'}
-            data-artifacts-tab="artifacts"
-            onClick={() => navigate(filters, 'artifacts')}
-          >
-            {t('tabs.artifacts')}
-          </button>
-          <button
-            type="button"
-            className={tab === 'public' ? 'tab on' : 'tab'}
-            aria-pressed={tab === 'public'}
-            data-artifacts-tab="public"
-            onClick={() => navigate(filters, 'public')}
-          >
-            {t('tabs.public')}
-          </button>
+      <div className="desktop:grid desktop:grid-cols-[180px_minmax(0,1fr)] desktop:items-start desktop:gap-6">
+        <ArtifactPlaces
+          current={tab === 'public' ? 'public' : filters.place}
+          withPublic={isOrgOwner}
+          onPlace={(place) =>
+            place === 'public' ? navigate(filters, 'public') : navigate({ ...filters, place }, 'artifacts')
+          }
+        />
+        <div className="min-w-0">
+          {tab === 'public' ? (
+            <PublicShares />
+          ) : (
+            <ArtifactList filters={filters} onFilters={(next) => navigate(next, 'artifacts')} />
+          )}
         </div>
-      )}
-      {tab === 'public' ? (
-        <PublicShares />
-      ) : (
-        <ArtifactList filters={filters} onFilters={(next) => navigate(next, 'artifacts')} />
-      )}
+      </div>
     </div>
+  )
+}
+
+type PlaceNav = ArtifactPlace | 'public'
+
+/** The page's places: a rail on the left on a desktop, a tab strip on a phone; organization owners also get Public links. */
+function ArtifactPlaces({
+  current,
+  withPublic,
+  onPlace
+}: {
+  current: PlaceNav
+  withPublic: boolean
+  onPlace: (place: PlaceNav) => void
+}) {
+  const t = useTranslations('Artifacts.manage.places')
+  const icons: Record<PlaceNav, string> = { mine: 'user', shared: 'users', org: 'building', public: 'globe' }
+  const places: PlaceNav[] = withPublic ? [...ARTIFACT_PLACES, 'public'] : [...ARTIFACT_PLACES]
+  return (
+    <>
+      <nav aria-label={t('label')} className="hidden flex-col gap-[2px] desktop:flex" data-artifact-places="rail">
+        {places.map((place) => (
+          <Fragment key={place}>
+            {place === 'public' && <div className="my-2 border-t border-(--border-subtle)" />}
+            <button
+              type="button"
+              aria-current={current === place ? 'page' : undefined}
+              data-artifact-place={place}
+              className={current === place ? 'fopt on min-h-[34px]' : 'fopt min-h-[34px]'}
+              onClick={() => onPlace(place)}
+            >
+              <Icon name={icons[place]} size={15} color="var(--text-tertiary)" />
+              <span className="min-w-0 flex-1 truncate">{t(place)}</span>
+            </button>
+          </Fragment>
+        ))}
+      </nav>
+      {/* Phone: the same strip as Settings' tabs, full-bleed and scrollable. */}
+      <nav
+        aria-label={t('label')}
+        data-artifact-places="tabs"
+        className="-mt-3 mb-3 flex gap-6 overflow-x-auto border-b border-(--border-default) bg-(--surface-card) px-4 [-webkit-overflow-scrolling:touch] desktop:hidden"
+      >
+        {places.map((place) => (
+          <button
+            key={place}
+            type="button"
+            aria-current={current === place ? 'page' : undefined}
+            data-artifact-place={place}
+            className={`${current === place ? 'tab on' : 'tab'} -mb-px mr-0 flex-none whitespace-nowrap border-solid border-b-2 px-0 pt-3 pb-[10px] text-[14px] ${
+              current === place ? 'border-b-(--brand) after:hidden' : 'border-b-transparent text-(--text-tertiary)'
+            }`}
+            onClick={() => onPlace(place)}
+          >
+            {t(place)}
+          </button>
+        ))}
+      </nav>
+    </>
   )
 }
 
@@ -315,17 +366,13 @@ function ArtifactListBody({
         active ? (
           <StateCard icon="funnel-x" title={t('noMatches.title')} state="no-matches">
             <StateText>{t('noMatches.description')}</StateText>
-            <Button
-              variant="secondary"
-              size="sm"
-              onClick={() => onFilters({ scope: 'org', agentId: null, type: null, publiclyShared: false })}
-            >
+            <Button variant="secondary" size="sm" onClick={() => onFilters(clearedArtifactFilters(filters.place))}>
               {t('clearFilters')}
             </Button>
           </StateCard>
         ) : (
-          <StateCard icon="shapes" title={t('empty.title')} state="empty">
-            <StateText>{t('empty.description')}</StateText>
+          <StateCard icon="shapes" title={t(`empty.${filters.place}.title`)} state="empty">
+            <StateText>{t(`empty.${filters.place}.description`)}</StateText>
           </StateCard>
         )
       ) : (
@@ -529,7 +576,7 @@ function ArtifactFilters({
   const t = useTranslations('Artifacts.manage')
   const { agents } = useConsoleData()
   const active = artifactFiltersActive(filters)
-  const cleared: ArtifactsPageFilters = { scope: 'org', agentId: null, type: null, publiclyShared: false }
+  const cleared = clearedArtifactFilters(filters.place)
   const agentOptions: FilterOption[] = [
     { v: 'all', label: t('allAgents'), icon: 'bot' },
     ...agents.map((agent) => ({ v: agent.id, label: agentLabel(agent) })).sort((a, b) => a.label.localeCompare(b.label))
@@ -541,17 +588,12 @@ function ArtifactFilters({
     { v: 'all', label: t('allTypes'), icon: 'shapes' },
     ...ARTIFACT_KINDS.map((kind) => ({ v: kind, label: t(`types.${kind}`), icon: ARTIFACT_KIND_ICON[kind] }))
   ]
-  const scopeOptions: FilterOption[] = [
-    { v: 'org', label: t('scope.org') },
-    { v: 'mine', label: t('scope.mine') }
-  ]
   const publicOptions: FilterOption[] = [
     { v: 'any', label: t('publicAny') },
     { v: 'public', label: t('publiclyShared') }
   ]
   const setAgent = (v: string) => onFilters({ ...filters, agentId: v === 'all' ? null : v })
   const setType = (v: string) => onFilters({ ...filters, type: v === 'all' ? null : (v as ArtifactKind) })
-  const setScope = (v: string) => onFilters({ ...filters, scope: v === 'mine' ? 'mine' : 'org' })
   const setPublic = (on: boolean) => onFilters({ ...filters, publiclyShared: on })
 
   // Phone: the app bar's filter button opens a sheet of pill rows, as on Sessions.
@@ -572,7 +614,6 @@ function ArtifactFilters({
   }, [sheet])
 
   const chips = [
-    filters.scope === 'mine' && { key: 'scope', label: t('scope.mine'), clear: () => setScope('org') },
     filters.agentId && {
       key: 'agent',
       label: agentOptions.find((o) => o.v === filters.agentId)?.label ?? '',
@@ -585,20 +626,6 @@ function ArtifactFilters({
   return (
     <>
       <div className="mb-4 hidden flex-wrap items-center gap-[10px] desktop:flex" data-artifacts-filters="">
-        <div className="pillbar" role="group" aria-label={t('scope.label')}>
-          {scopeOptions.map((option) => (
-            <button
-              key={option.v}
-              type="button"
-              className={filters.scope === option.v ? 'pill on' : 'pill'}
-              aria-pressed={filters.scope === option.v}
-              data-scope={option.v}
-              onClick={() => setScope(option.v)}
-            >
-              {option.label}
-            </button>
-          ))}
-        </div>
         <FilterMenu
           label={t('agent')}
           value={filters.agentId ?? 'all'}
@@ -676,8 +703,13 @@ function ArtifactFilters({
                 </button>
               )}
             </div>
-            <PillRow first label={t('scope.label')} options={scopeOptions} value={filters.scope} onPick={setScope} />
-            <PillRow label={t('agent')} options={agentOptions} value={filters.agentId ?? 'all'} onPick={setAgent} />
+            <PillRow
+              first
+              label={t('agent')}
+              options={agentOptions}
+              value={filters.agentId ?? 'all'}
+              onPick={setAgent}
+            />
             <PillRow label={t('type')} options={typeOptions} value={filters.type ?? 'all'} onPick={setType} />
             <PillRow
               label={t('sharing')}

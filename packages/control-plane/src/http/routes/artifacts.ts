@@ -339,7 +339,7 @@ export function artifactRoutes(deps: HttpDeps) {
       }
     }
 
-    /** The Edit with agent button on the latest revision (§11.7): the CP decides D28 and the agent, the console the revision shown. */
+    /** The Edit with agent button on the latest revision (§11.7): the CP decides the role and the agent, the console the revision shown. */
     const editOf = async (
       req: FastifyRequest,
       artifact: ArtifactRecord,
@@ -359,12 +359,13 @@ export function artifactRoutes(deps: HttpDeps) {
         agent: !agent ? 'deleted' : canView(agent, ctxOf(req)) ? 'usable' : 'unavailable'
       })
       const agentId = action === 'none' || reason !== null ? null : (producerId as string)
-      if (action !== 'edit') return { action, reason, agentId, session: null }
+      // With no default agent the person picks one, so no session of the producing agent is reopened.
+      if (action !== 'edit' || agentId === null) return { action, reason, agentId, session: null }
       const sessionId = latest?.producedInSessionId
       const session = sessionId
         ? await memo(lookups.sessions, sessionId, () => deps.repos.session.get(orgOf(req), SessionId(sessionId)))
         : null
-      const reopens = session !== null && editReopensSession(session, agentId!, viewer.identitySet)
+      const reopens = session !== null && editReopensSession(session, agentId, viewer.identitySet)
       return {
         action,
         reason,
@@ -650,7 +651,7 @@ export function artifactRoutes(deps: HttpDeps) {
           tags: [Tag.Artifacts],
           summary: 'List the organization’s artifacts',
           description:
-            'Every artifact the caller can view, most recently updated first, each with `listSessionArtifacts`’s fields plus its `kind`, whether it has an active share and an active `public` one, and whether its originating session still exists and is visible to the caller. Another member’s private artifact is never listed, even to an organization owner. Filters: `scope=mine` keeps what the caller owns; `agentId` keeps artifacts with a ready revision that agent produced; `type` keeps those whose latest entry opens as `page` (HTML), `document` (Markdown), `image`, `pdf`, `code` (any text, JSON, XML or source) or `other`; `publiclyShared=true` keeps those with an active `public` share. A `type` filter reads at most 400 artifacts per request, so its page may be shorter than `limit`, or empty, and still carry a `nextCursor`. Pass a page’s `nextCursor` back as `cursor` for older artifacts. The set of `kind` values may grow: a client shows one it does not know as `other`.',
+            'Every artifact the caller can view, most recently updated first, each with `listSessionArtifacts`’s fields plus its `kind`, whether it has an active share and an active `public` one, and whether its originating session still exists and is visible to the caller. Another member’s Restricted artifact is never listed, even to an organization owner. `place` keeps one place of the Artifacts page (artifacts.md §11.5): `mine` is what the caller owns, with an organization owner also holding artifacts that have no owner; `shared` is what they do not own but have a role on through People with access (an entry naming them, the whole organization, a conversation they are in or an agent’s editors they belong to) or through Anyone in the conversation for a conversation they are in, and not what only the organization tier or a link opens; `org` is what has general access the organization and is listed on the Artifacts page. `scope=mine` remains for older clients as `place=mine`. Further filters: `agentId` keeps artifacts with a ready revision that agent produced; `type` keeps those whose latest entry opens as `page` (HTML), `document` (Markdown), `image`, `pdf`, `code` (any text, JSON, XML or source) or `other`; `publiclyShared=true` keeps those with an active `public` share. A `type` filter reads at most 400 artifacts per request, so its page may be shorter than `limit`, or empty, and still carry a `nextCursor`. Pass a page’s `nextCursor` back as `cursor` for older artifacts. The set of `kind` values may grow: a client shows one it does not know as `other`.',
           operationId: 'listArtifacts',
           querystring: ArtifactListQuery,
           response: { 200: OrgArtifactPageDto, 400: ErrorDto, 409: ErrorDto }
@@ -661,9 +662,10 @@ export function artifactRoutes(deps: HttpDeps) {
         const decoded = req.query.cursor ? decodeArtifactCursor(req.query.cursor) : undefined
         if (decoded === null) return reply.code(400).send(invalidCursor)
         const { limit, type } = req.query
+        const place = req.query.place ?? (req.query.scope === 'mine' ? 'mine' : undefined)
         const viewer = await orgViewerOf(req)
         const filter: ArtifactListFilter = {
-          ...(req.query.scope === 'mine' ? { ownerIdentities: [...viewer.identitySet] } : {}),
+          ...(place ? { place } : {}),
           ...(req.query.agentId ? { producedByAgentId: req.query.agentId } : {}),
           ...(req.query.publiclyShared ? { publiclyShared: true } : {}),
           // Notes are listed on their own page (notes.md §7.2).
@@ -853,7 +855,7 @@ export function artifactRoutes(deps: HttpDeps) {
           tags: [Tag.Artifacts],
           summary: 'Get an artifact',
           description:
-            'An artifact’s title, owner, audience and ready revisions, newest first, each with its entry file, size and the agent that produced it. `role` is the caller’s role (`owner`, `editor`, `viewer`), and `sharing` the owner, general access, whether editors can share, the conversation Anyone in the conversation refers to, and People with access (artifacts.md §6.1, §6.4). `permissions` says what the caller may do: rename, change the list and general access (`share`), transfer ownership, switch editors’ sharing, delete and turn links off or reset them (`moderateLinks`); `changeAudience`, `sharePublic` and `revokeShares` remain for older clients. A fork names in `forkedFrom` the artifact it was made from and the revision it was built on, with that artifact’s title only when the caller can view it. The caller must be an organization member in the artifact’s audience; anything else, including an artifact whose first revision is not ready yet, is not found. Every artifact route answers 409 `ARTIFACTS_NOT_ENABLED` on a deployment without a transfer bucket and a content domain.',
+            'An artifact’s title, owner, audience and ready revisions, newest first, each with its entry file, size and the agent that produced it. `role` is the caller’s role (`owner`, `editor`, `viewer`), and `sharing` the owner, general access, whether editors can share, the conversation Anyone in the conversation refers to, and People with access (artifacts.md §6.1, §6.4). `permissions` says what the caller may do: rename, change the list and general access (`share`), transfer ownership, switch editors’ sharing, delete and turn links off or reset them (`moderateLinks`); `changeAudience`, `sharePublic` and `revokeShares` remain for older clients. A fork names in `forkedFrom` the artifact it was made from and the revision it was built on, with that artifact’s title only when the caller can view it. `edit` is the Edit with agent button on the latest revision (artifacts.md §11.7): `action` is `edit` for the owner and editors, `fork` for viewers and `none` for anyone else; `agentId` is the producing agent, or null with `reason` (`agent-deleted`, `agent-unavailable`) when the caller must pick an agent they can use; `session` is the caller’s own web conversation to reopen for Edit, or null for a new one. The caller must be an organization member in the artifact’s audience; anything else, including an artifact whose first revision is not ready yet, is not found. Every artifact route answers 409 `ARTIFACTS_NOT_ENABLED` on a deployment without a transfer bucket and a content domain.',
           operationId: 'getArtifact',
           params: ArtifactParams,
           response: { 200: ArtifactDto, 404: ErrorDto, 409: ErrorDto }
@@ -1007,7 +1009,7 @@ export function artifactRoutes(deps: HttpDeps) {
           tags: [Tag.Artifacts],
           summary: 'Fork an artifact revision',
           description:
-            'Copies one ready revision into a new artifact owned by the caller and visible only to them, whose `forkedFrom` names the source and revision, for the Fork button of the Artifacts page and the standalone page. The files are copied inside the bucket and checked against the manifest before revision 1 is ready, so the answer carries a fork that opens. Anyone who can view the artifact may fork it; anyone else gets 404. The fork’s producer is the source’s producing agent; when that agent was deleted or the caller cannot use it (`edit.reason` on the reads), `agentId` must name an agent the caller can use, and otherwise may only repeat the producer. Repeating `idempotencyKey` returns the same fork with 200, and finishes a copy an earlier request left. Answers `getArtifact`’s body for the fork, its console `linkPath` and the `agentId` to open a session with. 400 `ARTIFACT_FORK_AGENT_FIXED` for another agent than an available producer, `ARTIFACT_FORK_AGENT_INVALID` for an agent that does not exist or the caller cannot use; 404 when the revision is not ready or kept, and `ARTIFACT_FORK_SOURCE_GONE` when the artifact or revision was deleted before the fork was ready (the fork is removed); 409 `ARTIFACT_FORK_AGENT_REQUIRED` with `details.reason` when an agent must be picked, `ARTIFACT_ORG_LIMIT` with the limit and bytes in use, `ARTIFACT_IDEMPOTENCY_CONFLICT` for a key that made another fork; 503 `ARTIFACT_FORK_COPY_FAILED` when the copy failed, to retry with the same key.',
+            'Copies one ready revision into a new artifact owned by the caller, with general access Restricted and only the caller with access, whose `forkedFrom` names the source and revision, for the Fork button of the Artifacts page and the standalone page. The files are copied inside the bucket and checked against the manifest before revision 1 is ready, so the answer carries a fork that opens. Anyone who can view the artifact may fork it; anyone else gets 404. The fork’s producer is the source’s producing agent; when that agent was deleted or the caller cannot use it (`edit.reason` on the reads), `agentId` must name an agent the caller can use, and otherwise may only repeat the producer. Repeating `idempotencyKey` returns the same fork with 200, and finishes a copy an earlier request left. Answers `getArtifact`’s body for the fork, its console `linkPath` and the `agentId` to open a session with. 400 `ARTIFACT_FORK_AGENT_FIXED` for another agent than an available producer, `ARTIFACT_FORK_AGENT_INVALID` for an agent that does not exist or the caller cannot use; 404 when the revision is not ready or kept, and `ARTIFACT_FORK_SOURCE_GONE` when the artifact or revision was deleted before the fork was ready (the fork is removed); 409 `ARTIFACT_FORK_AGENT_REQUIRED` with `details.reason` when an agent must be picked, `ARTIFACT_ORG_LIMIT` with the limit and bytes in use, `ARTIFACT_IDEMPOTENCY_CONFLICT` for a key that made another fork; 503 `ARTIFACT_FORK_COPY_FAILED` when the copy failed, to retry with the same key.',
           operationId: 'createArtifactFork',
           params: ArtifactParams,
           body: CreateArtifactForkBody,

@@ -110,12 +110,12 @@ describe('ArtifactForkDialog', () => {
 
   it('asks for an agent the person can use, sorted by name, before forking', async () => {
     api.fork.mockResolvedValue(forked)
-    await open('agent-unavailable', null)
-    expect(dialog().textContent).toContain('You can’t use the agent that created this artifact')
-    const names = [...dialog().querySelectorAll('[data-fork-agent]')].map((el) => el.textContent)
+    await open('no-change', null)
+    expect(dialog().textContent).toContain('You can’t edit this artifact')
+    const names = [...dialog().querySelectorAll('[data-pick-agent]')].map((el) => el.textContent)
     expect(names).toEqual(['Atlas', 'Hermes'])
     expect(confirmButton().disabled).toBe(true)
-    await click(dialog().querySelector(`[data-fork-agent="${HERMES}"]`))
+    await click(dialog().querySelector(`[data-pick-agent="${HERMES}"]`))
     await click(confirmButton())
     expect(api.fork).toHaveBeenCalledWith(ID, { revision: 2, agentId: HERMES, idempotencyKey: expect.any(String) })
   })

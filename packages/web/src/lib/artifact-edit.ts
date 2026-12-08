@@ -3,12 +3,16 @@ import { ApiError } from './api'
 import { ARTIFACTS_NOT_ENABLED, type ArtifactEdit } from './artifact'
 import { writeArtifactViewer } from './artifact-viewer-url'
 
-/** Why the button is Fork: an older revision is shown, the producing agent is gone or not the person's to use, or they may not change it. */
-export type ArtifactForkReason = 'older' | 'agent-deleted' | 'agent-unavailable' | 'no-change'
+/** Why the button is Fork: an older revision is shown, or the person only views the artifact (§11.7). */
+export type ArtifactForkReason = 'older' | 'no-change'
+
+/** Why Edit has no default agent: the producing agent was deleted, or the person cannot use it. */
+export type ArtifactEditPickReason = 'agent-deleted' | 'agent-unavailable'
 
 export type ArtifactEditButton =
   | { kind: 'none' }
-  | { kind: 'edit'; agentId: string; session: ArtifactEdit['session'] }
+  /** `agentId` null means the person picks the agent to edit with, for `reason`. */
+  | { kind: 'edit'; agentId: string | null; reason: ArtifactEditPickReason | null; session: ArtifactEdit['session'] }
   /** `agentId` null means the person picks the fork's agent. */
   | { kind: 'fork'; reason: ArtifactForkReason; agentId: string | null }
 
@@ -16,10 +20,10 @@ export type ArtifactEditButton =
 export function artifactEditButton(edit: ArtifactEdit, latestRevision: number, shown: number): ArtifactEditButton {
   if (edit.action === 'none') return { kind: 'none' }
   if (shown < latestRevision) return { kind: 'fork', reason: 'older', agentId: edit.agentId }
-  if (edit.action === 'fork') return { kind: 'fork', reason: edit.reason ?? 'no-change', agentId: edit.agentId }
-  // An Edit verdict always names its agent; without one the person picks, as for a deleted agent.
-  if (!edit.agentId) return { kind: 'fork', reason: 'agent-unavailable', agentId: null }
-  return { kind: 'edit', agentId: edit.agentId, session: edit.session }
+  if (edit.action === 'fork') return { kind: 'fork', reason: 'no-change', agentId: edit.agentId }
+  // An editor whose producing agent is gone or not theirs still edits, with an agent they pick.
+  if (!edit.agentId) return { kind: 'edit', agentId: null, reason: edit.reason ?? 'agent-unavailable', session: null }
+  return { kind: 'edit', agentId: edit.agentId, reason: null, session: edit.session }
 }
 
 /** The composer's text for a new session, from the id and revision number only, never from a title or link text. */

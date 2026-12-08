@@ -9024,18 +9024,23 @@
       "edit": "让 Agent 修改",
       "fork": "派生",
       "prompt": "更新 Artifact `{id}`（最新修订版本 r{revision}）：",
-      "agentMissing": "暂时无法使用此 Agent，请稍后重试。",
       "forkDialog": {
         "title": "派生“{title}”？",
         "older": "旧修订版本无法直接修改，将基于修订版本 {number} 派生一个归你所有、仅你可见的副本。",
-        "agent-deleted": "创建此 Artifact 的 Agent 已被删除，因此无法修改。将基于修订版本 {number} 派生一个归你所有、仅你可见的副本。",
-        "agent-unavailable": "你无法使用创建此 Artifact 的 Agent，因此无法直接修改。将基于修订版本 {number} 派生一个归你所有、仅你可见的副本。",
         "no-change": "你无法修改此 Artifact，将基于修订版本 {number} 派生一个归你所有、仅你可见的副本。",
         "opensWith": "副本将在与 {agent} 的新对话旁打开。",
         "opensBeside": "副本将在对应 Agent 的新对话旁打开。",
         "pick": "选择处理此副本的 Agent",
         "noAgents": "当前没有可用于处理此副本的 Agent。",
         "forking": "正在派生…"
+      },
+      "editDialog": {
+        "title": "让 Agent 修改“{title}”",
+        "agent-deleted": "创建此 Artifact 的 Agent 已被删除，请选择另一个 Agent 来修改它。",
+        "agent-unavailable": "你无法使用创建此 Artifact 的 Agent，请选择另一个 Agent 来修改它。",
+        "pick": "选择 Agent",
+        "noAgents": "当前没有可用于修改它的 Agent。",
+        "open": "打开对话"
       },
       "errors": {
         "agentRequired": "你无法使用此 Artifact 的 Agent，请选择一个 Agent 来处理此副本。",
@@ -9071,14 +9076,12 @@
     },
     "manage": {
       "description": "Agent 发布且你可以打开的所有 Artifact。可在此分享、重命名、更改可见范围或删除。",
-      "tabs": {
-        "artifacts": "Artifact",
-        "public": "公开链接"
-      },
-      "scope": {
-        "label": "显示",
+      "places": {
+        "label": "Artifact",
+        "mine": "我的 Artifact",
+        "shared": "与我共享",
         "org": "组织",
-        "mine": "我的"
+        "public": "公开链接"
       },
       "agent": "Agent",
       "allAgents": "所有 Agent",
@@ -9122,8 +9125,18 @@
         "none": "未分享"
       },
       "empty": {
-        "title": "还没有 Artifact",
-        "description": "Agent 发布页面、文档或文件后，会显示在这里。"
+        "mine": {
+          "title": "你还没有 Artifact",
+          "description": "Agent 为你发布页面、文档或文件后，会显示在这里。"
+        },
+        "shared": {
+          "title": "还没有与你共享的 Artifact",
+          "description": "与你、或与你所在的群组或对话共享的 Artifact 会显示在这里。"
+        },
+        "org": {
+          "title": "组织中还没有列出的 Artifact",
+          "description": "与整个组织共享并在此页面列出的 Artifact 会显示在这里。"
+        }
       },
       "noMatches": {
         "title": "没有符合筛选条件的 Artifact",
