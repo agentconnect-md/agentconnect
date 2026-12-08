@@ -137,6 +137,7 @@ vi.mock('@/lib/data-context', () => ({
     memberSets: [],
     orgSetIds: new Set<string>(),
     members: [],
+    serviceAccounts: [],
     sessionActivityVersionById: {},
     sessionStreamGeneration: 0,
     revalidateSessionLists: () => {}
@@ -208,6 +209,8 @@ const detail = (ownsConversation: boolean): SessionDetailDto =>
     id: 'session-1',
     parentSession: null,
     childSessions: [],
+    sharedWith: [],
+    ownerUserId: null,
     agentId: 'agent-1',
     platform: 'webchat',
     channel: 'conv-1',
@@ -402,7 +405,7 @@ describe('the one-line session header', () => {
   })
 
   it.each(['desktop', 'compact'])(
-    'shares from the %s header with the original audience cards and a primary copy action',
+    'shares from the %s header with the general access choice and a primary copy action',
     async (layout) => {
       wire.detail = { ...detail(true), visibility: 'org', canChangeVisibility: true }
       const matchMedia = window.matchMedia
@@ -416,10 +419,11 @@ describe('the one-line session header', () => {
       const dialog = container!.ownerDocument.querySelector('[data-share-dialog]')!
       expect(header()!.contains(dialog)).toBe(false)
       expect(dialog.textContent).toContain('Share “Usage report”')
-      expect(dialog.textContent).toContain('Who can see it')
-      const choices = [...dialog.querySelectorAll('[role="radio"]')]
-      expect(choices.map((choice) => choice.textContent?.slice(0, 7))).toEqual(['Everyon', 'Private'])
-      expect(choices[0]!.getAttribute('aria-checked')).toBe('true')
+      expect(dialog.querySelector('[aria-label="Add people"]')).not.toBeNull()
+      expect(dialog.textContent).toContain('General access')
+      const access = dialog.querySelector<HTMLButtonElement>('[data-share-access-trigger]')!
+      expect(access.textContent).toBe('Everyone')
+      expect(access.getAttribute('aria-haspopup')).toBe('menu')
       expect(dialog.textContent).toContain('Copy link')
       expect(dialog.textContent).not.toContain('Done')
       await act(async () => dialog.querySelector<HTMLButtonElement>('[aria-label="Close"]')!.click())

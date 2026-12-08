@@ -93,7 +93,11 @@ describe('a private session shared with named members', () => {
     expect(await canRead(reader, sessionId)).toBe(true)
     expect(await canRead(outsider, sessionId)).toBe(false)
     const detail = (await appAs(member).app.inject({ method: 'GET', url: `${ORG}/sessions/${sessionId}` })).json()
-    expect(detail).toMatchObject({ sharedWith: [member, reader].sort(), canChangeVisibility: false })
+    expect(detail).toMatchObject({
+      sharedWith: [member, reader].sort(),
+      ownerUserId: owner,
+      canChangeVisibility: false
+    })
 
     // Omitted, the stored list is kept.
     expect((await setAudience(owner, sessionId, { visibility: 'private' })).json()).toMatchObject({

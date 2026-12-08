@@ -249,12 +249,18 @@ describe('session routes × viewer identity', () => {
     try {
       const res = await app.inject({ method: 'GET', url: '/sessions/sess-1' })
       expect(res.statusCode).toBe(200)
-      const body = res.json() as { agentName: string; visibility: string; canChangeVisibility: boolean }
+      const body = res.json() as {
+        agentName: string
+        visibility: string
+        canChangeVisibility: boolean
+        ownerUserId: string | null
+      }
       expect(body.agentName).toBe('hidden-agent')
       expect(body.visibility).toBe('private')
-      // Identity match also grants §4.3 re-classification, exactly like a
-      // `user:<id>`-owned row.
+      // Identity match also grants §4.3 re-classification, exactly like a `user:<id>`-owned row.
       expect(body.canChangeVisibility).toBe(true)
+      // An owner known only by a chat account names no console member.
+      expect(body.ownerUserId).toBeNull()
     } finally {
       await app.close()
     }

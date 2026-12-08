@@ -141,6 +141,7 @@ vi.mock('@/lib/data-context', () => ({
     bots: [],
     orgSetIds: new Set<string>(),
     members: [],
+    serviceAccounts: [],
     sessionActivityVersionById: {},
     sessionStreamGeneration: 0,
     revalidateSessionLists: () => {}

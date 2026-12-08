@@ -1264,7 +1264,14 @@
       "placeMembers": "{provider} 中 {place} 的成员",
       "copyLink": "复制链接",
       "linkCopied": "链接已复制",
-      "copyFailed": "未能复制，请选中链接并手动复制。"
+      "copyFailed": "未能复制，请选中链接并手动复制。",
+      "addPeople": "添加成员",
+      "peopleWithAccess": "有访问权限的人",
+      "owner": "所有者",
+      "you": "{name}（你）",
+      "remove": "移除{name}",
+      "generalAccess": "访问范围",
+      "restricted": "受限"
     }
   },
   "Shell": {

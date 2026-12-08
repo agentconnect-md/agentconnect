@@ -746,6 +746,10 @@ export interface SessionDetailDto {
   scheduleAudience?: ScheduleAudience
   visibilityState?: 'pending' | 'applied' | null
   canChangeVisibility?: boolean | null
+  /** Members a direct private session is shared with beside its owner; stored, not in effect, while `org`. */
+  sharedWith: string[]
+  /** The member who owns the session when its recorded owner is a console identity; null otherwise. */
+  ownerUserId: string | null
   /** Server-computed continuation gate (webchat-cross-integration-continuation.md
    *  §6.5): whether THIS caller may continue the session from the console
    *  composer. Absent on a CP that predates the feature (⇒ read-only). */
@@ -2947,6 +2951,7 @@ export interface SessionVisibilityResultDto {
   id: string
   visibility: SessionVisibility
   visibilityRev: number
+  sharedWith: string[]
   state: 'pending' | 'applied'
 }
 
@@ -2955,10 +2960,13 @@ export interface SessionVisibilityResultDto {
 // DTO); invisible sessions 404 — never 403 (no existence oracle).
 export async function putSessionVisibility(
   sessionId: string,
-  visibility: MutableSessionVisibility
+  visibility: MutableSessionVisibility,
+  // The full member list; omitted, the stored list stays.
+  sharedWith?: string[]
 ): Promise<SessionVisibilityResultDto> {
   return apiPut<SessionVisibilityResultDto>(`${orgBase()}/sessions/${encodeURIComponent(sessionId)}/visibility`, {
-    visibility
+    visibility,
+    ...(sharedWith ? { sharedWith } : {})
   })
 }
 
