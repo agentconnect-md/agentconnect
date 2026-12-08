@@ -1,6 +1,6 @@
 'use client'
 
-// The standalone artifact page (artifacts.md §8.2, §11.2): `?revision=` pins what is shown and `?path=` the site page, so a reload keeps both.
+// The standalone artifact page (artifacts.md §8.2, §11.2–§11.3), laid out like a session: `?revision=` pins what is shown and `?path=` the site page.
 import { useCallback, useEffect, type ReactNode } from 'react'
 import useSWR from 'swr'
 import { useParams, usePathname, useRouter, useSearchParams } from 'next/navigation'
@@ -22,10 +22,13 @@ import { LoadingState } from '@/components/marks'
 import { Icon } from '@/components/ui'
 import { ArtifactViewer, type ArtifactViewerParts } from '@/components/console/artifact/ArtifactViewer'
 import { ArtifactEditHeaderButton } from '@/components/console/artifact/ArtifactEdit'
+import { ArtifactDetails } from '@/components/console/artifact/ArtifactDetails'
+import { ArtifactForkOf } from '@/components/console/artifact/ArtifactForkOf'
+import { ArtifactPageColumn, HEADER_CHIP } from '@/components/console/artifact/ArtifactPageColumn'
 import { useFollowLatest } from '@/components/console/artifact/useFollowLatest'
 import { readViewerPath, VIEWER_PATH_PARAM } from '@/lib/artifact-content/viewer-path'
 
-/** `frame` fills the box a containing page gives it and draws its own header; alone it sizes itself to the viewport. */
+/** `frame` replaces the page's own header column with a containing page's (the notes page). */
 export default function ArtifactView({
   frame
 }: {
@@ -128,15 +131,28 @@ export default function ArtifactView({
   }
 
   const { shown, missing } = shownRevision(artifact, requested)
+  const producer = artifact.revisions.find((r) => r.number === shown)?.producedBy.agentId
+  const page = (parts: ArtifactViewerParts) =>
+    frame ? (
+      frame(artifact, parts)
+    ) : (
+      <ArtifactPageColumn
+        title={artifact.title}
+        chip={
+          artifact.forkedFrom ? (
+            <span className={HEADER_CHIP}>
+              <ArtifactForkOf forkedFrom={artifact.forkedFrom} />
+            </span>
+          ) : null
+        }
+        {...(producer ? { agentId: producer } : {})}
+        parts={parts}
+        docked={false}
+      />
+    )
 
   return (
-    <div
-      className={
-        frame
-          ? 'flex h-full w-full flex-col'
-          : 'mx-auto flex h-[calc(100dvh-60px)] max-w-[1180px] flex-col max-desktop:h-[calc(100dvh-80px-env(safe-area-inset-bottom,0px))]'
-      }
-    >
+    <div className="flex h-full w-full flex-col">
       <ArtifactViewer
         artifact={artifact}
         revision={shown}
@@ -150,7 +166,8 @@ export default function ArtifactView({
         updatedTo={follow.updatedTo}
         onDismissUpdated={follow.dismiss}
         edit={<ArtifactEditHeaderButton artifact={artifact} revision={shown} />}
-        {...(frame ? { frame: (parts: ArtifactViewerParts) => frame(artifact, parts) } : {})}
+        {...(frame ? {} : { details: <ArtifactDetails artifact={artifact} revision={shown} /> })}
+        frame={page}
       />
     </div>
   )

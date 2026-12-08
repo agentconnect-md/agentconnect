@@ -337,10 +337,12 @@ export function ArtifactEditHeaderButton({ artifact, revision }: { artifact: Art
           {...(chosen.kind === 'fork' || (chosen.kind === 'edit' && !chosen.agentId)
             ? { ariaHasPopup: 'dialog' as const }
             : {})}
+          ariaLabel={label.label}
           onClick={() => edit.begin(artifact, revision)}
         >
           <Icon name={label.icon} size={14} />
-          {label.label}
+          {/* A phone's header keeps only the icon, as it does for the actions beside it. */}
+          <span className="max-desktop:hidden">{label.label}</span>
         </Button>
       </span>
       {edit.dialog}

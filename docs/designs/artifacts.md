@@ -1111,6 +1111,12 @@ keeps its composer:
 - Header: back to the list, title, revision menu, Share, Download, Full screen.
 - More menu: rename, delete, for those allowed.
 - Info line: the producing agent, who has access, the update time.
+- The standalone page is laid out like a session's, as the notes page is (notes.md §7.3): one
+  header bar with the title, a fork's source as a chip, the producing agent's card, Edit with
+  agent, the revision menu, Details, Share and Download, borderless as the session header's.
+  Details holds the info line: who has access, the update time, the live links, and the
+  producing agent when the console does not know it. The body runs edge to edge below the bar,
+  with no card. On the phone the app bar carries the title.
 - Share dialog: §6.4's dialog, the same for an artifact and a folder; the fixed-revision links
   and the older links made before D27 are listed apart in it.
 

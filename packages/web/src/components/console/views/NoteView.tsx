@@ -4,31 +4,15 @@
 import { useState } from 'react'
 import { useParams } from 'next/navigation'
 import { useTranslations } from 'next-intl'
-import { HeaderPeople } from '@/components/console/HeaderPeople'
 import { NotesSource, useNotesSource } from '@/components/console/notes/NotesSource'
 import { SessionDock, type DockTab } from '@/components/console/dock/SessionDock'
 import ArtifactView from '@/components/console/views/ArtifactView'
+import { ArtifactPageColumn, HEADER_CHIP } from '@/components/console/artifact/ArtifactPageColumn'
 import type { ArtifactViewerParts } from '@/components/console/artifact/ArtifactViewer'
-import { AgentIconView, PlatformMark } from '@/components/marks'
+import { PlatformMark } from '@/components/marks'
 import { type ArtifactDto, artifactsContentDomain } from '@/lib/artifact'
-import { agentLabel } from '@/lib/data'
 import { useConsoleData } from '@/lib/data-context'
-import { useOrgs } from '@/lib/org-context'
 import { useIsMobile } from '@/lib/use-is-mobile'
-
-// The session detail page's header chip and bar.
-const HEADER_CHIP =
-  'inline-flex h-6 min-w-0 flex-[0_1_auto] items-center gap-1 rounded-[6px] px-[7px] font-sans text-[12px] font-medium leading-normal text-(--text-secondary)'
-// On desktop the header's divider runs from the nav's edge, continuing the nav's own line at 52px, as a session page's does.
-const HEADER_RULE =
-  'desktop:before:pointer-events-none desktop:before:absolute desktop:before:top-[17px] desktop:before:-left-[30px] desktop:before:h-px desktop:before:bg-(--border-subtle)'
-// It stops at the dock's column, and reaches the page's edge where the dock is a drawer or is not drawn.
-const RULE_TO_DOCK = 'desktop:before:right-0 desktop:max-wide:before:-right-[30px]'
-const RULE_TO_PAGE = 'desktop:before:-right-[30px]'
-const HEADER_BAR =
-  'relative flex min-w-0 flex-none items-center gap-2 px-4 max-desktop:border-b max-desktop:border-(--border-subtle) max-desktop:bg-(--surface-card) max-desktop:py-[9px] desktop:h-[52px] desktop:-mt-[34px] desktop:pl-0'
-// Where the dock is a drawer, its fixed Panels toggle sits over the bar's right end, so the bar leaves it room.
-const HEADER_BAR_DOCKED = `${HEADER_BAR} desktop:max-wide:pr-11`
 
 export default function NoteView() {
   const { id } = useParams<{ id: string }>()
@@ -53,15 +37,13 @@ function NotePage({
   const tabs: DockTab[] = [{ key: 'conversation', label: t('page.view.conversation'), icon: 'messages-square' }]
 
   const notes = (
-    <div
-      data-notes-column=""
-      className={`relative flex h-full min-h-0 min-w-0 flex-1 flex-col ${HEADER_RULE} ${pane ? RULE_TO_DOCK : RULE_TO_PAGE}`}
-    >
-      <NoteHeader artifact={artifact} actions={parts.actions} docked={pane} />
-      {parts.notices}
-      <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-(--surface-card)">{parts.body}</div>
-      {parts.dialog}
-    </div>
+    <ArtifactPageColumn
+      title={artifact.title}
+      chip={<NotesKindChip artifact={artifact} />}
+      {...(artifact.notesSource ? { agentId: artifact.notesSource.agentId } : {})}
+      parts={parts}
+      docked={pane}
+    />
   )
 
   // A phone has no dock: the two switch in place.
@@ -100,61 +82,20 @@ function NotePage({
   )
 }
 
-function NoteHeader({
-  artifact,
-  actions,
-  docked
-}: {
-  artifact: ArtifactDto
-  actions: ArtifactViewerParts['actions']
-  /** Whether the page draws the dock beside the notes. */
-  docked: boolean
-}) {
+function NotesKindChip({ artifact }: { artifact: ArtifactDto }) {
   const t = useTranslations('Notes')
-  const { integrations, agents } = useConsoleData()
-  const { orgPath } = useOrgs()
+  const { integrations } = useConsoleData()
   const source = artifact.notesSource
-  const platform = source ? integrations.find((i) => i.id === source.integrationId)?.platform : undefined
-  const agent = source ? agents.find((a) => a.id === source.agentId) : undefined
-  const agentName = agent ? agentLabel(agent) : artifact.revisions[0]?.producedBy.name
+  if (!source) return null
+  const platform = integrations.find((i) => i.id === source.integrationId)?.platform
   return (
-    <div data-notes-header="" className={docked ? HEADER_BAR_DOCKED : HEADER_BAR}>
-      {/* The mobile app bar carries the title, as on a session page. */}
-      <div className="hidden min-w-0 items-center gap-2 desktop:flex">
-        <h1
-          title={artifact.title}
-          className="m-0 min-w-0 truncate font-sans text-[17px] font-semibold leading-normal tracking-[-.01em] text-(--text-primary)"
-        >
-          {artifact.title}
-        </h1>
-        {source ? (
-          <span data-notes-kind={source.kind} className={HEADER_CHIP}>
-            {platform ? (
-              <span className="imark h-[14px] w-[14px] flex-none rounded-xs">
-                <PlatformMark platform={platform} />
-              </span>
-            ) : null}
-            <span className="truncate">{t(`kind.${source.kind}`)}</span>
-          </span>
-        ) : null}
-      </div>
-      <span className="flex-1" />
-      {agent ? (
-        <HeaderPeople
-          agents={[
-            {
-              agentId: agent.id,
-              label: agentName ?? agent.id,
-              href: orgPath(`/agents/${agent.id}`),
-              avatar: <AgentIconView icon={agent.icon} runtime={agent.runtime} size={18} />
-            }
-          ]}
-          focusAgentId={agent.id}
-          onFocusChange={() => undefined}
-          people={[]}
-        />
+    <span data-notes-kind={source.kind} className={HEADER_CHIP}>
+      {platform ? (
+        <span className="imark h-[14px] w-[14px] flex-none rounded-xs">
+          <PlatformMark platform={platform} />
+        </span>
       ) : null}
-      <div className="flex flex-none items-center gap-2">{actions}</div>
-    </div>
+      <span className="truncate">{t(`kind.${source.kind}`)}</span>
+    </span>
   )
 }

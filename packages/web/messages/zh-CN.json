@@ -8867,7 +8867,13 @@
       "viewSource": "源文本",
       "previewTooLarge": "超过 {limit} 的预览上限",
       "siteFallback": "此浏览器无法在这里加载该网站的其余页面，因此仅显示首页。下载后可查看所有页面。",
-      "share": "分享"
+      "share": "分享",
+      "details": "详情",
+      "detailsTitle": "Artifact 详情",
+      "detailAgent": "Agent",
+      "detailAccess": "访问权限",
+      "detailUpdated": "更新于",
+      "detailLinks": "链接"
     },
     "page": {
       "kind": "ARTIFACT",
