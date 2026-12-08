@@ -1218,20 +1218,17 @@ export function artifactRoutes(deps: HttpDeps) {
             message: 'this artifact was not created in a conversation'
           })
         }
-        // General access first, then the link, so the link following general access finds nothing to change.
+        // General access first, then the link; each link change acts on general access as it stands under the lock (§8.3).
         const changed = await deps.repos.artifact.changeSharing(orgOf(req), artifact.id, (state) =>
           withGeneralAccess(state, req.body)
         )
         if (!changed) return reply.code(404).send(notFound)
         if (req.body.tier === 'link') {
+          // A later change that left the link meanwhile wins; this request then answers the artifact as it is.
           const on = await deps.artifactShares.latestPublic(orgOf(req), artifact.id, `user:${ctxOf(req).userId}`)
-          if (on.state !== 'live') return reply.code(404).send(notFound)
+          if (on.state === 'gone') return reply.code(404).send(notFound)
         } else {
-          await deps.artifactShares.turnOffLatest(
-            orgOf(req),
-            artifact.id,
-            req.body.tier === 'organization' ? 'org' : undefined
-          )
+          await deps.artifactShares.turnOffLatest(orgOf(req), artifact.id)
         }
         const now = await deps.repos.artifact.get(orgOf(req), artifact.id)
         if (!now) return reply.code(404).send(notFound)

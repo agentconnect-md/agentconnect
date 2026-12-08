@@ -5,6 +5,12 @@ import { prisma } from '../setup.db.js'
 import { buildHttpApp, type HttpApp } from '../fakes/build-http.js'
 import { agentAndSession, harness, makeUser, publish } from '../fixtures/artifacts.js'
 import { DEFAULT_ORG_ID, DEFAULT_OWNER_ID } from '../../prisma/seed.js'
+import { TEST_API_KEY_PEPPER, TEST_SEALING_CIPHER } from '../fakes/build-http.js'
+import { ArtifactShareCodec, ArtifactShareService, generalAccessFollowsLatestLink } from '../../src/artifacts/shares.js'
+import { PgArtifactRepo } from '../../src/persistence/repositories/artifact.repo.js'
+import { PgArtifactShareRepo } from '../../src/persistence/repositories/artifact-share.repo.js'
+import type { SharingState } from '../../src/authorization/artifact-roles.js'
+import { systemClock } from '../../src/domain/clock.js'
 
 const ORG = `/api/v1/orgs/${DEFAULT_ORG_ID}`
 
@@ -366,5 +372,49 @@ describe('Anyone with the link and the latest link (artifacts.md §8.3)', () => 
     const restricted = await put(dana, 'general-access', { tier: 'restricted' })
     expect(restricted.json().sharing.generalAccess.tier).toBe('restricted')
     expect((await latestShares(artifactId))[0]!.revokedAt).not.toBeNull()
+  })
+})
+
+describe('general access and its link under racing changes (artifacts.md §8.3)', () => {
+  const shares = () =>
+    new ArtifactShareService({
+      shares: new PgArtifactShareRepo(prisma),
+      codec: new ArtifactShareCodec(TEST_API_KEY_PEPPER),
+      cipher: TEST_SEALING_CIPHER,
+      clock: systemClock,
+      latestLinkChanged: generalAccessFollowsLatestLink(new PgArtifactRepo(prisma))
+    })
+  const tier = (generalAccess: 'restricted' | 'link') => (state: SharingState) => ({ ...state, generalAccess })
+  const latest = (artifactId: string) =>
+    prisma.artifactShare.findFirst({ where: { artifactId, kind: 'latest' }, select: { revokedAt: true } })
+
+  it('keeps the link of a later Anyone with the link when an earlier Restricted turns links off late', async () => {
+    const h = harness()
+    const { agent, sessionId } = await agentAndSession()
+    const { artifactId } = await publish(h, agent, sessionId)
+    const repo = new PgArtifactRepo(prisma)
+    const service = shares()
+    // A writes Restricted and pauses; B writes the link tier and turns the link on; A's turn-off then lands.
+    await repo.changeSharing(DEFAULT_ORG_ID, artifactId, tier('restricted'))
+    await repo.changeSharing(DEFAULT_ORG_ID, artifactId, tier('link'))
+    expect((await service.latestPublic(DEFAULT_ORG_ID, artifactId, `user:${DEFAULT_OWNER_ID}`)).state).toBe('live')
+    expect(await service.turnOffLatest(DEFAULT_ORG_ID, artifactId)).toBe(0)
+    expect((await prisma.artifact.findUniqueOrThrow({ where: { id: artifactId } })).generalAccess).toBe('link')
+    expect((await latest(artifactId))?.revokedAt).toBeNull()
+  })
+
+  it('turns no link on for an earlier Anyone with the link once a later Restricted has landed', async () => {
+    const h = harness()
+    const { agent, sessionId } = await agentAndSession()
+    const { artifactId } = await publish(h, agent, sessionId)
+    const repo = new PgArtifactRepo(prisma)
+    const service = shares()
+    // B writes the link tier and pauses; A writes Restricted and turns links off; B's turn-on then lands.
+    await repo.changeSharing(DEFAULT_ORG_ID, artifactId, tier('link'))
+    await repo.changeSharing(DEFAULT_ORG_ID, artifactId, tier('restricted'))
+    await service.turnOffLatest(DEFAULT_ORG_ID, artifactId)
+    expect((await service.latestPublic(DEFAULT_ORG_ID, artifactId, `user:${DEFAULT_OWNER_ID}`)).state).toBe('forbidden')
+    expect((await prisma.artifact.findUniqueOrThrow({ where: { id: artifactId } })).generalAccess).toBe('restricted')
+    expect(await latest(artifactId)).toBeNull()
   })
 })

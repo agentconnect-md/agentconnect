@@ -47,10 +47,13 @@ export class PgArtifactShareRepo implements ArtifactShareRepo {
   async turnOn(input: ArtifactShareTurnOn): Promise<ArtifactShareTurnOnResult> {
     return withAmbientTx(this.db, async (tx) => {
       // The share lock waits out a retention sweep holding the row, so the revision read below sees its outcome.
-      const locked = await tx.$queryRaw<Array<{ latestRevision: number }>>`
-        SELECT "latestRevision" FROM "artifact"
+      const locked = await tx.$queryRaw<Array<{ latestRevision: number; generalAccess: string }>>`
+        SELECT "latestRevision", "generalAccess"::text AS "generalAccess" FROM "artifact"
         WHERE "id" = ${input.artifactId}::uuid AND "orgId" = ${input.orgId} FOR SHARE`
       const latestRevision = locked[0]?.latestRevision
+      // A sharing change that chose the link acts only while general access still says so, so racing changes agree (§8.3).
+      const linkTier = locked[0]?.generalAccess === 'link'
+      const mayTurnOn = input.forLinkTier ? linkTier : input.mayTurnOn
       if (latestRevision === undefined || latestRevision === 0) return { state: 'gone' }
       if (input.target.kind === 'revision') {
         const ready = await tx.artifactRevision.count({
@@ -60,8 +63,18 @@ export class PgArtifactShareRepo implements ArtifactShareRepo {
       }
       const where = { ...targetWhere(input.artifactId, input.target), orgId: input.orgId }
       const current = await tx.artifactShare.findFirst({ where })
-      if (current?.revokedAt === null) return { state: 'live', share: toShare(current), turnedOn: false }
-      if (!input.mayTurnOn) return { state: 'forbidden' }
+      if (current?.revokedAt === null) {
+        if (!input.forLinkTier || !linkTier || current.audience === 'public') {
+          return { state: 'live', share: toShare(current), turnedOn: false }
+        }
+        // An older client's `org` link becomes the public one, in the same lock as the check.
+        const switched = await tx.artifactShare.update({
+          where: { id: current.id },
+          data: { audience: 'public', enabledByIdentity: input.enabledByIdentity, updatedAt: new Date() }
+        })
+        return { state: 'live', share: toShare(switched), turnedOn: false }
+      }
+      if (!mayTurnOn) return { state: 'forbidden' }
       const at = new Date()
       if (current) {
         // A concurrent turn-on that got there first wins, and its audience stands.
@@ -149,12 +162,20 @@ export class PgArtifactShareRepo implements ArtifactShareRepo {
     return this.get(orgId, artifactId, id)
   }
 
-  async revokeLatest(orgId: string, artifactId: string, at: Date, keep?: ArtifactShareAudience): Promise<number> {
-    const { count } = await this.db.artifactShare.updateMany({
-      where: { orgId, artifactId, kind: 'latest', revokedAt: null, ...(keep ? { audience: { not: keep } } : {}) },
-      data: { revokedAt: at, updatedAt: at }
+  async revokeLatestForTier(orgId: string, artifactId: string, at: Date): Promise<number> {
+    return withAmbientTx(this.db, async (tx) => {
+      const locked = await tx.$queryRaw<Array<{ generalAccess: string }>>`
+        SELECT "generalAccess"::text AS "generalAccess" FROM "artifact"
+        WHERE "id" = ${artifactId}::uuid AND "orgId" = ${orgId} FOR SHARE`
+      const tier = locked[0]?.generalAccess
+      if (tier === undefined || tier === 'link') return 0
+      const keep = tier === 'organization' ? { audience: { not: 'org' as const } } : {}
+      const { count } = await tx.artifactShare.updateMany({
+        where: { orgId, artifactId, kind: 'latest', revokedAt: null, ...keep },
+        data: { revokedAt: at, updatedAt: at }
+      })
+      return count
     })
-    return count
   }
 
   async reset(

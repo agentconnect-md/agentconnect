@@ -1355,6 +1355,8 @@ export interface ArtifactShareTurnOn {
   mayTurnOn: boolean
   /** The token a new row gets; absent, a missing row answers `needs-token`. */
   fresh?: ArtifactShareToken
+  /** General access chose Anyone with the link: turn on, or switch to `public`, only while it still says so under the lock (§8.3). */
+  forLinkTier?: boolean
 }
 
 export type ArtifactShareTurnOnResult =
@@ -1387,7 +1389,8 @@ export interface ArtifactShareRepo {
   /** Turn off once; an off link keeps its first `revokedAt`, and null means no such link. */
   revoke(orgId: string, artifactId: string, id: string, at: Date): Promise<ArtifactShareRecord | null>
   /** Turn off every live `latest` link of the artifact, legacy ones included, except those of `keep`; how many were turned off. */
-  revokeLatest(orgId: string, artifactId: string, at: Date, keep?: ArtifactShareAudience): Promise<number>
+  /** Turn the `latest` link off as general access says now, read under the artifact's lock: none under Anyone with the link, `org` kept under the organization. */
+  revokeLatestForTier(orgId: string, artifactId: string, at: Date): Promise<number>
   /** Give a non-legacy link a new token, retiring the old one's hash; `legacy` for a legacy link, null when there is none. */
   reset(
     orgId: string,
