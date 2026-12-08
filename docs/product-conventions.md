@@ -978,8 +978,9 @@ owner alone switches "Editors can change permissions and share". **Copy link** c
 console address, or the public share page under Anyone with the link. Links fixed to one
 revision, an older members link to the latest revision, and links made before links could be
 shown again are listed apart under "Fixed-revision links", where whoever may share makes a
-link to the shown revision for members or anyone, and links can be copied, turned off and
-reset (older ones only turned off). Someone who may not share sees who has access and Copy
+link to the shown revision for members or anyone, switches a revision link between members
+and anyone (with the public notice first), and links can be copied, turned off and reset
+(older ones only turned off). Someone who may not share sees who has access and Copy
 link, with no controls. On a phone the dialog is a bottom sheet.
 The viewer's info line and the conversation card name each live link's kind and audience,
 never its address. A share page names "Latest revision (rN)" or "Revision N", and reloads

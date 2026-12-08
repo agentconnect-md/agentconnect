@@ -12,6 +12,7 @@ const api = vi.hoisted(() => ({
   create: vi.fn(),
   revoke: vi.fn(),
   reset: vi.fn(),
+  update: vi.fn(),
   setAccess: vi.fn(),
   removeAccess: vi.fn(),
   setGeneral: vi.fn(),
@@ -26,6 +27,7 @@ vi.mock(import('@/lib/api'), async (importOriginal) => ({
   createArtifactShare: api.create,
   revokeArtifactShare: api.revoke,
   resetArtifactShare: api.reset,
+  updateArtifactShare: api.update,
   setArtifactAccess: api.setAccess,
   removeArtifactAccess: api.removeAccess,
   setArtifactGeneralAccess: api.setGeneral,
@@ -490,6 +492,38 @@ describe('fixed-revision links (artifacts.md §8.3)', () => {
     await click(button('Turn off', row))
     await click(button('Turn off', confirmBox()!))
     expect(api.revoke).toHaveBeenCalledWith(ID, 'share-r2')
+  })
+
+  it('switches a revision link to anyone after the public notice, and back to members at once', async () => {
+    const r2 = link('share-r2')
+    api.list.mockResolvedValue([r2, link('org-latest', { kind: 'latest', revision: null })])
+    api.update.mockResolvedValueOnce({ ...r2, audience: 'public' })
+    await open(artifactAs('sharingEditor'), { revision: 2, newest: false })
+    const row = () => dialog().querySelector<HTMLElement>('[data-artifact-share="share-r2"]')!
+    // A members latest link made before D31 is only turned off or reset here.
+    expect(
+      button('Make public', dialog().querySelector<HTMLElement>('[data-artifact-share="org-latest"]')!)
+    ).toBeUndefined()
+    await click(button('Make public', row()))
+    expect(api.update).not.toHaveBeenCalled()
+    expect(confirmBox()?.dataset.artifactShareConfirm).toBe('public')
+    expect(confirmBox()?.textContent).toContain('Copies already downloaded can’t be recalled')
+    await click(button('Make public', confirmBox()!))
+    expect(api.update).toHaveBeenLastCalledWith(ID, 'share-r2', 'public')
+    expect(row().textContent).toContain('Revision 2 · Anyone with the link')
+    api.update.mockResolvedValueOnce(r2)
+    await click(button('Members only', row()))
+    expect(api.update).toHaveBeenLastCalledWith(ID, 'share-r2', 'org')
+    expect(row().textContent).toContain('Revision 2 · Members of Example Org')
+  })
+
+  it('offers no audience switch to someone who cannot share', async () => {
+    who.userId = 'u-cleo'
+    api.list.mockResolvedValue([link('share-r2')])
+    await open(artifactAs('viewer'), { revision: 2, newest: false })
+    const row = dialog().querySelector<HTMLElement>('[data-artifact-share="share-r2"]')!
+    expect(button('Make public', row)).toBeUndefined()
+    expect(button('Copy', row)).toBeDefined()
   })
 
   it('makes a link to the shown revision, open from the start on an older one', async () => {

@@ -5,7 +5,7 @@ import { useEffect, useId, useState, type ReactNode } from 'react'
 import { useFormatter, useTranslations } from 'next-intl'
 import { Button, Icon } from '@/components/ui'
 import { Spinner } from '@/components/marks'
-import { ApiError, createArtifactShare, resetArtifactShare, revokeArtifactShare } from '@/lib/api'
+import { ApiError, createArtifactShare, resetArtifactShare, revokeArtifactShare, updateArtifactShare } from '@/lib/api'
 import { platformLabel } from '@/lib/platform-labels'
 import type { ArtifactShareAudience, ArtifactShareDto, ArtifactSharePerson } from '@/lib/artifact'
 import {
@@ -21,7 +21,7 @@ import {
   type ShareViewer
 } from '@/lib/artifact-share'
 
-type Pending = { kind: 'off' | 'reset'; shareId: string } | null
+type Pending = { kind: 'off' | 'reset' | 'public'; shareId: string } | null
 type Shares = readonly ArtifactShareDto[]
 
 const HINT = 'font-sans text-[12.5px] font-normal leading-normal text-(--text-secondary)'
@@ -111,6 +111,11 @@ export function ArtifactRevisionLinks({
       const updated = await resetArtifactShare(artifactId, link.id)
       onShares((list) => upsertShare(list, updated))
     })
+  const switchAudience = (link: ArtifactShareDto, next: ArtifactShareAudience) =>
+    runOn(link, async () => {
+      const updated = await updateArtifactShare(artifactId, link.id, next)
+      onShares((list) => upsertShare(list, updated))
+    })
 
   const audienceLabel = (value: ArtifactShareAudience) =>
     value === 'public' ? t('linkAudience.public') : t('linkAudience.org', { org: orgName })
@@ -126,6 +131,24 @@ export function ArtifactRevisionLinks({
 
   const confirmBox = (link: ArtifactShareDto) => {
     if (pending?.shareId !== link.id) return null
+    // §8.3: before a revision link goes public, copies already downloaded can't be recalled.
+    if (pending.kind === 'public')
+      return (
+        <div
+          data-artifact-share-confirm="public"
+          className="flex flex-col gap-2 rounded-md bg-(--surface-sunken) px-3 py-2"
+        >
+          <PublicNotice>{t('recallRevision')}</PublicNotice>
+          <div className="flex justify-end gap-2">
+            <Button variant="ghost" size="xs" onClick={() => setPending(null)}>
+              {t('confirm.cancel')}
+            </Button>
+            <Button variant="primary" size="xs" onClick={() => void switchAudience(link, 'public')}>
+              {t('makePublic')}
+            </Button>
+          </div>
+        </div>
+      )
     const body =
       pending.kind === 'reset' ? t('resetConfirm') : link.legacy ? t('turnOffLegacyConfirm') : t('turnOffConfirm')
     return (
@@ -160,6 +183,20 @@ export function ArtifactRevisionLinks({
     return (
       <>
         {busy ? <Spinner size={14} /> : null}
+        {canShare && link.kind === 'revision' && !link.legacy ? (
+          <Button
+            variant="ghost"
+            size="xs"
+            disabled={busy}
+            onClick={() =>
+              link.audience === 'org'
+                ? setPending({ kind: 'public', shareId: link.id })
+                : void switchAudience(link, 'org')
+            }
+          >
+            {link.audience === 'org' ? t('makePublic') : t('makeMembers')}
+          </Button>
+        ) : null}
         {canResetShare(viewer, link) ? (
           <Button
             variant="ghost"
