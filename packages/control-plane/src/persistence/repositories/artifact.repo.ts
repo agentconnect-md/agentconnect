@@ -1,7 +1,12 @@
 // PgArtifactRepo — artifacts and their revisions (artifacts.md §4); metadata only, the bytes live in the transfer bucket.
 import { randomUUID } from 'node:crypto'
 import { SOURCE_CACHE_GRACE_SECONDS } from '@agentconnect.md/object-store'
-import type { Artifact, ArtifactAccess, ArtifactDeletion, ArtifactRevision } from '../../generated/prisma/client.js'
+import type {
+  ArtifactAccess,
+  ArtifactDeletion,
+  ArtifactFolder,
+  ArtifactRevision
+} from '../../generated/prisma/client.js'
 import { Prisma } from '../../generated/prisma/client.js'
 import type {
   ArtifactAudience,
@@ -11,6 +16,7 @@ import type {
   ArtifactVisibility
 } from '../../authorization/artifact-policy.js'
 import {
+  MAX_FOLDER_DEPTH,
   entriesAfterTransfer,
   migratedSharing,
   principalKey,
@@ -19,7 +25,6 @@ import {
   type ArtifactAccessEntry,
   type ArtifactPlace,
   type ArtifactPrincipal,
-  type ArtifactSharing,
   type SharingState
 } from '../../authorization/artifact-roles.js'
 import { withAmbientTx, type PrismaLike } from '../prisma.js'
@@ -28,6 +33,7 @@ import type {
   ArtifactChange,
   ArtifactCompletion,
   ArtifactDeletionRecord,
+  ArtifactFolderSharingRecord,
   ArtifactListFilter,
   ArtifactManifest,
   ArtifactPageQuery,
@@ -88,11 +94,47 @@ async function holdOrgTotal(tx: PrismaLike, orgId: string, bytes: number, limits
 
 const manifestBytes = (manifest: ArtifactManifest): number => manifest.files.reduce((sum, file) => sum + file.bytes, 0)
 
-/** An artifact row with its People-with-access entries, as every artifact read loads it. */
-export type ArtifactRow = Artifact & { access: ArtifactAccess[] }
+/** A folder's own entries, as every read of a folder chain loads them. */
+export const FOLDER_ACCESS = {
+  access: { orderBy: { createdAt: 'asc' } }
+} as const satisfies Prisma.ArtifactFolderInclude
 
-/** The relation every artifact read includes, so decisions always see the list (artifacts.md §4.1). */
-export const WITH_ACCESS = { access: { orderBy: { createdAt: 'asc' } } } as const satisfies Prisma.ArtifactInclude
+/** The closure rows naming the folders above, nearest first, each with its own entries (§15). */
+export const CHAIN_ROWS = {
+  orderBy: { depth: 'asc' },
+  include: { ancestor: { include: FOLDER_ACCESS } }
+} as const satisfies Prisma.ArtifactFolderPathFindManyArgs
+
+/** The relations every artifact read includes, so decisions always see the list and the folders above (artifacts.md §4.1). */
+export const WITH_ACCESS = {
+  access: { orderBy: { createdAt: 'asc' } },
+  // The artifact's own folder is at depth 0 of its closure, so the chain is depths 0 to MAX_FOLDER_DEPTH - 1.
+  folder: { include: { ancestry: { ...CHAIN_ROWS, where: { depth: { lt: MAX_FOLDER_DEPTH } } } } }
+} as const satisfies Prisma.ArtifactInclude
+
+/** An artifact row with its People-with-access entries and folder chain, as every artifact read loads it. */
+export type ArtifactRow = Prisma.ArtifactGetPayload<{ include: typeof WITH_ACCESS }>
+
+/** A folder row with its own entries, as a chain carries it. */
+export function toFolderSharing(row: ArtifactFolder & { access: ArtifactAccess[] }): ArtifactFolderSharingRecord {
+  return {
+    id: row.id,
+    orgId: row.orgId,
+    name: row.name,
+    ownerIdentity: row.ownerIdentity,
+    generalAccess: row.generalAccess,
+    generalAccessRole: row.generalAccessRole,
+    listed: row.listed,
+    editorsCanShare: row.editorsCanShare,
+    externalProvider: row.externalProvider,
+    externalScopeId: row.externalScopeId,
+    accessEntries: entriesOf(row.access)
+  }
+}
+
+/** Closure rows as the chain of folders above, nearest first. */
+export const chainOf = (rows: ReadonlyArray<{ ancestor: ArtifactFolder & { access: ArtifactAccess[] } }>) =>
+  rows.map((row) => toFolderSharing(row.ancestor))
 
 export function toArtifact(row: ArtifactRow): ArtifactRecord {
   return {
@@ -104,6 +146,8 @@ export function toArtifact(row: ArtifactRow): ArtifactRecord {
     listed: row.listed,
     editorsCanShare: row.editorsCanShare,
     accessEntries: entriesOf(row.access),
+    folderId: row.folderId,
+    folders: row.folder ? chainOf(row.folder.ancestry) : [],
     ownerIdentity: row.ownerIdentity,
     // The column shares the session tier enum, but creation never stores `schedule` (artifactAudienceFromSession).
     visibility: row.visibility as ArtifactVisibility,
@@ -252,6 +296,8 @@ export async function recordOrgArtifactDeletions(
     ON CONFLICT ("id") DO NOTHING`
   // Revisions and shares cascade, so no link of the organization's artifacts opens from here on.
   await tx.artifact.deleteMany({ where: { orgId } })
+  // Folders hold no bytes; their entries and closure rows cascade.
+  await tx.artifactFolder.deleteMany({ where: { orgId } })
   return recorded
 }
 
@@ -305,8 +351,11 @@ function entriesIncludingWhere(viewer: ArtifactViewer): Prisma.ArtifactAccessWhe
   return entries
 }
 
+/** A filter that reads the same on an artifact and on a folder, whose sharing columns share names. */
+type SharedWhere = Prisma.ArtifactWhereInput & Prisma.ArtifactFolderWhereInput
+
 /** Anyone in the conversation, for a conversation the viewer is in; null when they are in none. */
-function conversationTierWhere(viewer: ArtifactViewer): Prisma.ArtifactWhereInput | null {
+function conversationTierWhere(viewer: ArtifactViewer): SharedWhere | null {
   const conversations = conversationsOf(viewer)
   if (!conversations) return null
   return {
@@ -316,37 +365,58 @@ function conversationTierWhere(viewer: ArtifactViewer): Prisma.ArtifactWhereInpu
   }
 }
 
-/** The SQL projection of `artifactRoleOf(...) !== null`; the real-Postgres test holds the two to the same truth table. */
-export function artifactRoleViewWhere(viewer: ArtifactViewer): Prisma.ArtifactWhereInput {
+/** What gives the viewer a role on an artifact or folder by itself, without the folders above: `roleWithin`'s own sources and D21. */
+function ownRoleArms(viewer: ArtifactViewer): SharedWhere[] {
   const identities = [...viewer.identitySet]
-  const arms: Prisma.ArtifactWhereInput[] = [{ generalAccess: 'organization' }]
+  const arms: SharedWhere[] = [{ generalAccess: 'organization' }]
   if (identities.length > 0) arms.push({ ownerIdentity: { in: identities } })
-  // A missing owner's stand-in sees a Restricted artifact; a wider one only through the arms below (D21).
+  // A missing owner's stand-in sees a Restricted object; a wider one only through the arms below (D21).
   if (viewer.principal.role === 'owner') arms.push({ ownerIdentity: null, generalAccess: 'restricted' })
   const tier = conversationTierWhere(viewer)
   if (tier) arms.push(tier)
   arms.push({ access: { some: { OR: entriesIncludingWhere(viewer) } } })
-  return { orgId: viewer.orgId, OR: arms }
+  return arms
 }
 
-/** The SQL projection of `artifactInPlace`, within what the viewer can view; the real-Postgres test holds the two together. */
-export function artifactPlaceWhere(viewer: ArtifactViewer, place: ArtifactPlace): Prisma.ArtifactWhereInput {
+/** Closure rows from `from` to the cap whose ancestor gives the viewer a role by itself (rule 9 within MAX_FOLDER_DEPTH). */
+function inheritedWhere(viewer: ArtifactViewer, from: 0 | 1): Prisma.ArtifactFolderPathListRelationFilter {
+  return {
+    some: { depth: { gte: from, lt: from + MAX_FOLDER_DEPTH }, ancestor: { is: { OR: ownRoleArms(viewer) } } }
+  }
+}
+
+/** The SQL projection of `artifactRoleOf(...) !== null`; the real-Postgres test holds the two to the same truth table. */
+export function artifactRoleViewWhere(viewer: ArtifactViewer): Prisma.ArtifactWhereInput {
+  // Any one source anywhere in the chain gives a role, so a role exists exactly when one arm holds on the item or a folder above.
+  return {
+    orgId: viewer.orgId,
+    OR: [...ownRoleArms(viewer), { folder: { is: { ancestry: inheritedWhere(viewer, 0) } } }]
+  }
+}
+
+/** The SQL projection of `artifactRoleOf(...) !== null` on a folder, its chain starting at its parent. */
+export function folderRoleViewWhere(viewer: ArtifactViewer): Prisma.ArtifactFolderWhereInput {
+  return { orgId: viewer.orgId, OR: [...ownRoleArms(viewer), { ancestry: inheritedWhere(viewer, 1) }] }
+}
+
+/** A place's own condition (§11.5); `mine` is the owner's role, so it holds only within the object's view predicate. */
+function placeCondition(viewer: ArtifactViewer, place: ArtifactPlace): SharedWhere {
   const identities = [...viewer.identitySet]
   const orgOwner = viewer.principal.role === 'owner'
-  // Owner is the owner's role, or an organization owner's for a missing owner, wherever they can view it (D21).
-  const owned: Prisma.ArtifactWhereInput[] = []
-  if (identities.length > 0) owned.push({ ownerIdentity: { in: identities } })
-  if (orgOwner) owned.push({ ownerIdentity: null })
-  const mine: Prisma.ArtifactWhereInput = owned.length > 0 ? { OR: owned } : { id: { in: [] } }
   switch (place) {
-    case 'mine':
-      return { AND: [artifactRoleViewWhere(viewer), mine] }
+    case 'mine': {
+      // Owner is the owner's role, or an organization owner's for a missing owner, wherever they can view it (D21).
+      const owned: SharedWhere[] = []
+      if (identities.length > 0) owned.push({ ownerIdentity: { in: identities } })
+      if (orgOwner) owned.push({ ownerIdentity: null })
+      return owned.length > 0 ? { OR: owned } : { id: { in: [] } }
+    }
     case 'shared': {
       const tier = conversationTierWhere(viewer)
-      const through: Prisma.ArtifactWhereInput[] = [{ access: { some: { OR: entriesIncludingWhere(viewer) } } }]
+      const through: SharedWhere[] = [{ access: { some: { OR: entriesIncludingWhere(viewer) } } }]
       if (tier) through.push(tier)
       // NOT on a nullable column drops its nulls in SQL, so a missing owner is kept explicitly where it is not mine.
-      const notOwned: Prisma.ArtifactWhereInput =
+      const notOwned: SharedWhere =
         identities.length === 0 ? {} : { OR: [{ ownerIdentity: null }, { NOT: { ownerIdentity: { in: identities } } }] }
       return {
         orgId: viewer.orgId,
@@ -358,33 +428,16 @@ export function artifactPlaceWhere(viewer: ArtifactViewer, place: ArtifactPlace)
   }
 }
 
-/** An artifact row with its People-with-access entries as `ArtifactSharing`; the caller says whether the owner is a member. */
-export function toArtifactSharing(
-  row: Pick<
-    Artifact,
-    | 'orgId'
-    | 'ownerIdentity'
-    | 'generalAccess'
-    | 'generalAccessRole'
-    | 'listed'
-    | 'editorsCanShare'
-    | 'externalProvider'
-    | 'externalScopeId'
-  > & { access: ArtifactAccess[] },
-  ownerIsMember: boolean
-): ArtifactSharing {
-  return {
-    orgId: row.orgId,
-    ownerIdentity: row.ownerIdentity,
-    ownerIsMember,
-    generalAccess: row.generalAccess,
-    generalAccessRole: row.generalAccessRole,
-    listed: row.listed,
-    editorsCanShare: row.editorsCanShare,
-    externalProvider: row.externalProvider,
-    externalScopeId: row.externalScopeId,
-    entries: entriesOf(row.access)
-  }
+/** The SQL projection of `artifactInPlace`, within what the viewer can view; the real-Postgres test holds the two together. */
+export function artifactPlaceWhere(viewer: ArtifactViewer, place: ArtifactPlace): Prisma.ArtifactWhereInput {
+  const own = placeCondition(viewer, place)
+  return place === 'mine' ? { AND: [artifactRoleViewWhere(viewer), own] } : own
+}
+
+/** `artifactPlaceWhere` for folders. */
+export function folderPlaceWhere(viewer: ArtifactViewer, place: ArtifactPlace): Prisma.ArtifactFolderWhereInput {
+  const own = placeCondition(viewer, place)
+  return place === 'mine' ? { AND: [folderRoleViewWhere(viewer), own] } : own
 }
 
 /** An entry as `artifact_access` columns, for a nested create under its artifact. */
@@ -409,7 +462,7 @@ export function accessRowOf(orgId: string, entry: ArtifactAccessEntry, createdBy
 }
 
 /** `artifact_access` rows as the role function's entries. */
-function entriesOf(rows: readonly ArtifactAccess[]): ArtifactAccessEntry[] {
+export function entriesOf(rows: readonly ArtifactAccess[]): ArtifactAccessEntry[] {
   return rows.flatMap((entry) => {
     const principal = toPrincipal(entry)
     return principal ? [{ principal, role: entry.role }] : []
@@ -1003,9 +1056,14 @@ export class PgArtifactRepo implements ArtifactRepo {
   }
 
   async audienceKeys(orgId: string): Promise<ArtifactAudienceKeys> {
-    // The scopes and agents general access and the lists name, so a list read in SQL has every provider answer it needs.
-    const [conversations, scopeEntries, agentEntries] = await Promise.all([
+    // The scopes and agents general access and the lists name, folders' included, so a list read in SQL has every provider answer it needs.
+    const [conversations, folderConversations, scopeEntries, agentEntries] = await Promise.all([
       this.db.artifact.findMany({
+        where: { orgId, generalAccess: 'conversation', externalScopeId: { not: null } },
+        select: { externalScopeId: true },
+        distinct: ['externalScopeId']
+      }),
+      this.db.artifactFolder.findMany({
         where: { orgId, generalAccess: 'conversation', externalScopeId: { not: null } },
         select: { externalScopeId: true },
         distinct: ['externalScopeId']
@@ -1021,7 +1079,7 @@ export class PgArtifactRepo implements ArtifactRepo {
         distinct: ['agentId']
       })
     ])
-    const scopes = [...conversations, ...scopeEntries].flatMap((row) =>
+    const scopes = [...conversations, ...folderConversations, ...scopeEntries].flatMap((row) =>
       row.externalScopeId ? [row.externalScopeId] : []
     )
     return {

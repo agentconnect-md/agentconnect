@@ -401,11 +401,10 @@ async function removeMembershipTx(
   // Their phones stop hearing about this organization (mobile-push.md §4.3); pending deliveries cascade.
   await tx.pushDevice.deleteMany({ where: { orgId, userId } })
   await tx.pushNotice.deleteMany({ where: { orgId, userId } })
-  // Their artifacts pass to organization owners for good (artifacts.md §6.3); coming back does not restore them.
-  await tx.artifact.updateMany({
-    where: { orgId, ownerIdentity: { in: [`user:${userId}`, ...linkedIdentities] } },
-    data: { ownerIdentity: null }
-  })
+  // Their artifacts and folders pass to organization owners for good (artifacts.md §6.3); coming back does not restore them.
+  const owned = { orgId, ownerIdentity: { in: [`user:${userId}`, ...linkedIdentities] } }
+  await tx.artifact.updateMany({ where: owned, data: { ownerIdentity: null } })
+  await tx.artifactFolder.updateMany({ where: owned, data: { ownerIdentity: null } })
   // A membership-delete trigger ends GitLab OAuth authority (§9.4) on every removal path.
   await tx.membership.delete({ where: { orgId_userId: { orgId, userId } } })
   return { computerAgents, removedIntegrationIds, closedDirectMessages }
@@ -999,8 +998,9 @@ export class PgUserRepo implements UserRepo {
       if (!row) return
       // Recorded with the delete so a still-live bearer cannot re-provision the account on another replica.
       if (row.oidcSubject) await new PgUserRepo(tx).recordDeletedIdentity(row.oidcSubject, cutoffAt, expiresAt)
-      // A membership this cascade removes skipped `removeMember`, so its artifacts pass to organization owners here.
+      // A membership this cascade removes skipped `removeMember`, so its artifacts and folders pass to organization owners here.
       await tx.artifact.updateMany({ where: { ownerIdentity: `user:${userId}` }, data: { ownerIdentity: null } })
+      await tx.artifactFolder.updateMany({ where: { ownerIdentity: `user:${userId}` }, data: { ownerIdentity: null } })
       await tx.user.delete({ where: { id: userId } })
     })
   }
