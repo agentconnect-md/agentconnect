@@ -21,7 +21,7 @@ import {
   type ChatRoute
 } from './agent-chat-route.js'
 import { RELAY_AG_UI_CHAT_PATH } from './ag-ui-encoder.js'
-import { APPROVAL_TOOL_NAME, ASK_TOOL_NAME } from './chat-stream-encoder.js'
+import { APPROVAL_TOOL_NAME, ASK_TOOL_NAME, CHAT_STREAM_ERROR } from './chat-stream-encoder.js'
 import { WebchatRouter } from './webchat-router.js'
 import { WebchatVerdictCache } from './webchat-verdict-cache.js'
 import type { RelayDaemonConnection } from './relay-daemon-connection.js'
@@ -391,7 +391,22 @@ describe('POST /ai-sdk/agents/:agentId/chat', () => {
     const h = await start({ online: false })
     const res = await post(h, turnBody())
     expect(res.status).toBe(503)
+    expect(res.headers.get('retry-after')).toBe('5')
     expect(await res.json()).toMatchObject({ reason: 'no_agent' })
+  })
+
+  it('asks for a retry only where the agent is briefly unavailable, not where it needs a person', async () => {
+    const h = await start()
+    for (const [reason, retryAfter] of [
+      ['draining', '5'],
+      ['session_quota_unavailable', '5'],
+      ['paused', null]
+    ] as const) {
+      h.daemon.ack = (m) => ({ msgId: m.msgId, accepted: false, reason })
+      const res = await post(h, turnBody())
+      expect(res.status).toBe(503)
+      expect(res.headers.get('retry-after')).toBe(retryAfter)
+    }
   })
 
   it('ends the stream with an error and frees the slot when the daemon link drops', async () => {
@@ -663,19 +678,23 @@ describe('POST /ag-ui/agents/:agentId/chat', () => {
     agent.addMessage({ id: 'u1', role: 'user', content: text })
     const started: Array<{ threadId: string; runId: string }> = []
     const errors: string[] = []
+    const codes: Array<string | undefined> = []
     const done = agent
       .runAgent(
         { runId: 'run-1' },
         {
           onRunStartedEvent: ({ event }) => void started.push({ threadId: event.threadId, runId: event.runId }),
-          onRunErrorEvent: ({ event }) => void errors.push(event.message)
+          onRunErrorEvent: ({ event }) => {
+            errors.push(event.message)
+            codes.push(event.code)
+          }
         }
       )
       .then(
         () => undefined,
         (e: unknown) => void errors.push(e instanceof Error ? e.message : String(e))
       )
-    return { agent, started, errors, done }
+    return { agent, started, errors, codes, done }
   }
 
   const agUiBody = (threadId?: string) => ({
@@ -775,7 +794,22 @@ describe('POST /ag-ui/agents/:agentId/chat', () => {
     h.daemon.drop()
     await run.done
     expect(run.errors[0]).toBe('the agent daemon disconnected')
+    expect(run.codes).toEqual([CHAT_STREAM_ERROR.daemonDisconnected])
     expect(run.agent.messages.filter((m) => m.role === 'assistant')).toMatchObject([{ content: 'partial' }])
+  })
+
+  it('names an idle turn and a relay shutting down in the run error code', async () => {
+    const idle = await start({ idleMs: 50 })
+    const quiet = agUiRun(idle)
+    await quiet.done
+    expect(quiet).toMatchObject({ errors: ['the agent stopped responding'], codes: [CHAT_STREAM_ERROR.idleTimeout] })
+
+    const h = await start()
+    const run = agUiRun(h)
+    await vi.waitFor(() => expect(run.started).toHaveLength(1))
+    route!.closeAll('the relay is restarting')
+    await run.done
+    expect(run).toMatchObject({ errors: ['the relay is restarting'], codes: [CHAT_STREAM_ERROR.relayShutdown] })
   })
 })
 

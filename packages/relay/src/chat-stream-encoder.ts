@@ -1,6 +1,19 @@
 // Encoders from one turn's `rd/chat` output to a chat wire protocol; the AI SDK UI message stream is the first (shared-bot-relay.md §10.4).
 import type { AgentApiProtocol, WebchatDone, WebchatOutput } from '@agentconnect.md/protocol'
 
+/** Why a stream ended in error, as a machine code where the protocol carries one. */
+export const CHAT_STREAM_ERROR = {
+  /** The agent's turn failed; the message is its reason. */
+  turnFailed: 'turn_failed',
+  /** The daemon link that admitted the turn dropped; the turn may still finish into the transcript. */
+  daemonDisconnected: 'daemon_disconnected',
+  /** The turn produced nothing for the idle timeout, and the relay asked the daemon to cancel it. */
+  idleTimeout: 'idle_timeout',
+  /** The relay is shutting down; the turn keeps running into the transcript. */
+  relayShutdown: 'relay_shutdown'
+} as const
+export type ChatStreamErrorCode = (typeof CHAT_STREAM_ERROR)[keyof typeof CHAT_STREAM_ERROR]
+
 /** One turn's encoder: each call returns the wire text to write, possibly empty. */
 export interface ChatStreamEncoder {
   /** The response headers of this protocol. */
@@ -10,8 +23,8 @@ export interface ChatStreamEncoder {
   output(output: WebchatOutput): string
   /** The turn's terminal `done`; the stream ends after it. */
   done(done: WebchatDone): string
-  /** The turn ended without a `done` (the daemon link dropped); the stream ends after it. */
-  fail(message: string): string
+  /** The stream ends without the turn's `done`, for the reason `code` names. */
+  fail(message: string, code: ChatStreamErrorCode): string
   /** A no-op the client ignores, keeping idle intermediaries from closing a silent turn. */
   keepalive(): string
   /** Set once the stream handed the caller a question and ended; the turn waits for the next request's answer. */
