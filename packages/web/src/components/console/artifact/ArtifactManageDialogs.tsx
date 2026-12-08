@@ -1,6 +1,6 @@
 'use client'
 
-// The Artifacts page's dialogs (artifacts.md §6.3, §11.5): rename, audience change, revisions, delete, and revoking or resetting a moderated link.
+// The Artifacts page's dialogs (artifacts.md §6.3, §11.5): rename, revisions, delete, and revoking or resetting a moderated link.
 import { useId, useState, type ReactNode } from 'react'
 import Link from 'next/link'
 import useSWR from 'swr'
@@ -160,104 +160,6 @@ export function RenameArtifactDialog({
           />
         </label>
       </form>
-      <DialogError message={error} />
-    </DialogFrame>
-  )
-}
-
-export function ArtifactAudienceDialog({
-  artifact,
-  onDone,
-  onClose
-}: {
-  artifact: Pick<OrgArtifactDto, 'id' | 'title' | 'audience' | 'owner'>
-  onDone: () => void
-  onClose: () => void
-}) {
-  const t = useTranslations('Artifacts.manage')
-  const refusal = useRefusal()
-  const { activeOrg } = useOrgs()
-  const orgName = activeOrg?.name || activeOrg?.slug || ''
-  const current = artifact.audience.visibility === 'org' ? 'org' : 'private'
-  const [audience, setAudience] = useState<'private' | 'org'>(current)
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-  const save = async () => {
-    if (busy || audience === current) return
-    setBusy(true)
-    setError(null)
-    try {
-      await updateArtifact(artifact.id, { audience })
-      onDone()
-      onClose()
-    } catch (e) {
-      setError(refusal(e))
-    } finally {
-      setBusy(false)
-    }
-  }
-  const choice = (value: 'private' | 'org', icon: string, label: string, hint: string) => (
-    <button
-      key={value}
-      type="button"
-      role="radio"
-      aria-checked={audience === value}
-      disabled={busy}
-      data-audience={value}
-      className={`flex w-full cursor-pointer items-center gap-3 rounded-[10px] border px-4 py-3 text-left transition-colors disabled:cursor-default ${
-        audience === value
-          ? 'border-(--border-strong) bg-(--surface-hover)'
-          : 'border-(--border-default) bg-(--surface-card) hover:border-(--border-strong)'
-      }`}
-      onClick={() => setAudience(value)}
-    >
-      <span className="flex h-9 w-9 flex-none items-center justify-center rounded-full bg-(--surface-card) shadow-(--shadow-xs)">
-        <Icon name={icon} size={17} color="var(--text-secondary)" />
-      </span>
-      <span className="min-w-0 flex-1">
-        <span className="block font-sans text-[14px] font-semibold leading-normal text-(--text-primary)">{label}</span>
-        <span className="mt-[2px] block font-sans text-[13px] font-normal leading-normal text-(--text-secondary)">
-          {hint}
-        </span>
-      </span>
-      {audience === value ? <Icon name="check" size={15} color="var(--text-secondary)" /> : null}
-    </button>
-  )
-  return (
-    <DialogFrame
-      title={t('audienceDialog.title', { title: artifact.title })}
-      busy={busy}
-      onClose={onClose}
-      testId="audience"
-      footer={
-        <>
-          <div className="flex-1" />
-          <Button variant="ghost" disabled={busy} onClick={onClose}>
-            {t('actions.cancel')}
-          </Button>
-          <Button disabled={busy || audience === current} onClick={() => void save()}>
-            {busy ? t('saving') : t('save')}
-          </Button>
-        </>
-      }
-    >
-      <div role="radiogroup" aria-label={t('actions.audience')} className="flex flex-col gap-2">
-        {choice(
-          'private',
-          'lock',
-          t('audienceDialog.private'),
-          artifact.owner ? t('audienceDialog.privateHint') : t('audienceDialog.privateHintOwners')
-        )}
-        {choice(
-          'org',
-          'users',
-          t('audienceDialog.org', { org: orgName }),
-          t('audienceDialog.orgHint', { org: orgName })
-        )}
-      </div>
-      <p className="mt-3 mb-0 font-sans text-[12.5px] font-normal leading-[1.5] text-(--text-tertiary)">
-        {t('audienceDialog.sharesKept')}
-      </p>
       <DialogError message={error} />
     </DialogFrame>
   )

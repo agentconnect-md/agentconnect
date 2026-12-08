@@ -21,8 +21,28 @@ import {
 
 const AGENT = '0b6d1d55-5f43-4c8e-9a51-2f0a8f5b1c3d'
 const params = (query: string) => new URLSearchParams(query)
-const none = { rename: false, changeAudience: false, sharePublic: false, revokeShares: false }
-const all = { rename: true, changeAudience: true, sharePublic: true, revokeShares: true }
+const none = {
+  rename: false,
+  changeAudience: false,
+  sharePublic: false,
+  revokeShares: false,
+  share: false,
+  transferOwnership: false,
+  setEditorsCanShare: false,
+  delete: false,
+  moderateLinks: false
+}
+const all = {
+  rename: true,
+  changeAudience: true,
+  sharePublic: true,
+  revokeShares: true,
+  share: true,
+  transferOwnership: true,
+  setEditorsCanShare: true,
+  delete: true,
+  moderateLinks: true
+}
 const row = (
   over: Partial<Pick<OrgArtifactDto, 'originSessionVisible' | 'permissions' | 'audience'>> = {}
 ): Pick<OrgArtifactDto, 'originSessionVisible' | 'permissions' | 'audience'> => ({
@@ -143,7 +163,6 @@ describe('row actions', () => {
       share: true,
       session: false,
       rename: false,
-      audience: 'hidden',
       delete: false
     })
   })
@@ -152,26 +171,14 @@ describe('row actions', () => {
     expect(artifactRowActions(row({ originSessionVisible: true })).session).toBe(true)
   })
 
-  it('gives the owner rename, audience and delete', () => {
+  it('gives the owner rename and delete', () => {
     const actions = artifactRowActions(row({ permissions: all }))
-    expect(actions).toMatchObject({ rename: true, audience: 'allowed', delete: true })
-  })
-
-  it('explains a fixed audience to someone who could otherwise change it', () => {
-    for (const visibility of ['external', 'editors'] as const) {
-      const fixed = row({
-        permissions: { ...all, changeAudience: false },
-        audience: { visibility, externalProvider: visibility === 'external' ? 'slack' : null, editorsAgentId: null }
-      })
-      expect(artifactRowActions(fixed).audience).toBe('fixed')
-    }
-    const member = row({ audience: { visibility: 'external', externalProvider: 'slack', editorsAgentId: null } })
-    expect(artifactRowActions(member).audience).toBe('hidden')
+    expect(actions).toMatchObject({ rename: true, delete: true })
   })
 
   it('lets an organization owner delete what they cannot rename', () => {
     const actions = artifactRowActions(row({ permissions: { ...none, revokeShares: true } }))
-    expect(actions).toMatchObject({ rename: false, audience: 'hidden', delete: true })
+    expect(actions).toMatchObject({ rename: false, delete: true })
   })
 
   it('opens a moderated share only for a viewer of the artifact, and resets only a non-legacy one', () => {

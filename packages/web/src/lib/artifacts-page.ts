@@ -135,30 +135,26 @@ export function artifactOwnerLabel(owner: ArtifactDto['owner'], viewerIsOwner = 
   return { kind: 'unknown' }
 }
 
-/** The row actions the caller gets; an audience copied from an `external` or `editors` session is `fixed`. */
+/** The row actions the caller gets; who has access changes in the Share dialog (artifacts.md §6.4). */
 export interface ArtifactRowActions {
   open: true
   revisions: true
   share: true
   session: boolean
   rename: boolean
-  audience: 'allowed' | 'fixed' | 'hidden'
   delete: boolean
 }
 
 export function artifactRowActions(
-  row: Pick<OrgArtifactDto, 'originSessionVisible' | 'permissions' | 'audience'>
+  row: Pick<OrgArtifactDto, 'originSessionVisible' | 'permissions'>
 ): ArtifactRowActions {
   const { permissions } = row
-  const fixed = row.audience.visibility === 'external' || row.audience.visibility === 'editors'
   return {
     open: true,
     revisions: true,
     share: true,
     session: row.originSessionVisible,
     rename: permissions.rename,
-    // The rename right is the audience right minus the audience's kind, so a renamer of a fixed artifact is told why.
-    audience: permissions.changeAudience ? 'allowed' : permissions.rename && fixed ? 'fixed' : 'hidden',
     delete: permissions.revokeShares
   }
 }

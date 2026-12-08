@@ -17,7 +17,6 @@ import { useAudienceLabel } from '@/components/console/artifact/ArtifactViewer'
 import { ArtifactRowMenu, type RowMenuItem } from '@/components/console/artifact/ArtifactRowMenu'
 import { useArtifactEdit, useArtifactEditLabel } from '@/components/console/artifact/ArtifactEdit'
 import {
-  ArtifactAudienceDialog,
   ArtifactRevisionsDialog,
   DeleteArtifactDialog,
   RenameArtifactDialog,
@@ -223,7 +222,7 @@ function StateText({ children }: { children: ReactNode }) {
 }
 
 type Dialog =
-  | { kind: 'rename' | 'audience' | 'delete' | 'revisions' | 'share'; row: OrgArtifactDto }
+  | { kind: 'rename' | 'delete' | 'revisions' | 'share'; row: OrgArtifactDto }
   | { kind: 'revoke' | 'reset'; share: OrgArtifactShareDto }
   | { kind: 'deleteModerated'; share: OrgArtifactShareDto }
   | null
@@ -274,7 +273,7 @@ function ArtifactListBody({
 
   const itemsFor = (row: OrgArtifactDto): RowMenuItem[] => {
     const can = artifactRowActions(row)
-    const open = (kind: 'rename' | 'audience' | 'delete' | 'revisions' | 'share') => () => setDialog({ kind, row })
+    const open = (kind: 'rename' | 'delete' | 'revisions' | 'share') => () => setDialog({ kind, row })
     const items: RowMenuItem[] = [
       { key: 'open', label: t('actions.open'), icon: 'external-link', href: orgPath(artifactPath(row.id)) }
     ]
@@ -294,14 +293,6 @@ function ArtifactListBody({
         href: orgPath(`/sessions/${encodeURIComponent(row.originSessionId)}`)
       })
     if (can.rename) items.push({ key: 'rename', label: t('actions.rename'), icon: 'pencil', onSelect: open('rename') })
-    if (can.audience !== 'hidden')
-      items.push({
-        key: 'audience',
-        label: t('actions.audience'),
-        icon: 'users',
-        onSelect: open('audience'),
-        ...(can.audience === 'fixed' ? { disabled: true, hint: t('actions.audienceFixed') } : {})
-      })
     if (can.delete)
       items.push({ key: 'delete', label: t('actions.delete'), icon: 'trash', danger: true, onSelect: open('delete') })
     return items
@@ -380,9 +371,6 @@ function ArtifactListBody({
       {dialog?.kind === 'rename' && (
         <RenameArtifactDialog artifact={dialog.row} onDone={refresh} onClose={() => setDialog(null)} />
       )}
-      {dialog?.kind === 'audience' && (
-        <ArtifactAudienceDialog artifact={dialog.row} onDone={refresh} onClose={() => setDialog(null)} />
-      )}
       {dialog?.kind === 'delete' && (
         <DeleteArtifactDialog artifact={dialog.row} onDone={refresh} onClose={() => setDialog(null)} />
       )}
@@ -396,7 +384,7 @@ function ArtifactListBody({
           newest
           onClose={() => {
             setDialog(null)
-            // A link turned on or off there changes the Shared column.
+            // A change of access or links there changes the row.
             refresh()
           }}
         />

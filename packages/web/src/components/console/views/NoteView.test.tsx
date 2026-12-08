@@ -81,7 +81,25 @@ const NOTES: ArtifactDto = {
   audience: { visibility: 'private', externalProvider: null, editorsAgentId: null },
   owner: null,
   viewerIsOwner: false,
-  permissions: { rename: true, changeAudience: true, sharePublic: true, revokeShares: true },
+  role: 'viewer',
+  sharing: {
+    owner: null,
+    generalAccess: { tier: 'organization', role: 'viewer', listed: true },
+    editorsCanShare: true,
+    conversation: null,
+    entries: []
+  },
+  permissions: {
+    rename: true,
+    changeAudience: true,
+    sharePublic: true,
+    revokeShares: true,
+    share: true,
+    transferOwnership: true,
+    setEditorsCanShare: true,
+    delete: true,
+    moderateLinks: true
+  },
   originSessionId: 'session-1',
   latestRevision: 1,
   forkedFrom: null,

@@ -33,12 +33,62 @@ export interface ArtifactEdit {
   session: { id: string; conversationId: string } | null
 }
 
-/** What the caller may do with an artifact (artifacts.md §6.3); `revokeShares` is also the right to reset links and delete. */
+/** What the caller may do with an artifact (artifacts.md §6.1, §6.3); `revokeShares` is also the right to reset links and delete. */
 export interface ArtifactPermissions {
   rename: boolean
   changeAudience: boolean
   sharePublic: boolean
   revokeShares: boolean
+  /** Change People with access and general access. */
+  share: boolean
+  transferOwnership: boolean
+  /** Switch "Editors can change permissions and share". */
+  setEditorsCanShare: boolean
+  delete: boolean
+  /** Turn links off and reset them. */
+  moderateLinks: boolean
+}
+
+/** A person as the artifact routes show one; `userId` is null for someone known only by a chat identity. */
+export interface ArtifactPerson {
+  userId: string | null
+  displayName: string | null
+  email: string | null
+  platform: string | null
+}
+
+/** The caller's role on an artifact (artifacts.md §6.1). */
+export type ArtifactRole = 'owner' | 'editor' | 'viewer'
+/** The role an entry or general access grants. */
+export type ArtifactGrantRole = 'viewer' | 'editor'
+/** General access (artifacts.md §6.2); `conversation` is Anyone in the conversation, `link` Anyone with the link. */
+export type ArtifactGeneralAccessTier = 'restricted' | 'conversation' | 'organization' | 'link'
+
+/** A People-with-access principal as a request names it (artifacts.md §6.4). */
+export type ArtifactPrincipal =
+  | { kind: 'identity'; identity: string }
+  | { kind: 'organization' }
+  | { kind: 'conversation'; provider: string; scopeId: string }
+  | { kind: 'agentEditors'; agentId: string }
+
+/** One People-with-access entry; `key` names it to `removeArtifactAccess`. */
+export interface ArtifactAccessEntry {
+  key: string
+  principal:
+    | { kind: 'identity'; identity: string; person: ArtifactPerson }
+    | { kind: 'organization' }
+    | { kind: 'conversation'; provider: string; scopeId: string }
+    | { kind: 'agentEditors'; agentId: string; agentName: string | null }
+  role: ArtifactGrantRole
+}
+
+/** The artifact's owner, general access, the editors-can-share switch, its recorded conversation and People with access. */
+export interface ArtifactSharing {
+  owner: ArtifactPerson | null
+  generalAccess: { tier: ArtifactGeneralAccessTier; role: ArtifactGrantRole; listed: boolean }
+  editorsCanShare: boolean
+  conversation: { provider: string; scopeId: string } | null
+  entries: ArtifactAccessEntry[]
 }
 
 /** `GET /artifacts/:artifactId`; revisions are the ready ones, newest first. */
@@ -46,8 +96,10 @@ export interface ArtifactDto {
   id: string
   title: string
   audience: { visibility: ArtifactVisibility; externalProvider: string | null; editorsAgentId: string | null }
-  owner: { userId: string | null; displayName: string | null; email: string | null; platform: string | null } | null
+  owner: ArtifactPerson | null
   viewerIsOwner: boolean
+  role: ArtifactRole | null
+  sharing: ArtifactSharing
   originSessionId: string | null
   latestRevision: number
   /** Null unless a fork (artifacts.md §7.4); `title` only when the caller can view the source. */

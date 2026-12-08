@@ -53,8 +53,28 @@ Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
 
 const AGENT = '0b6d1d55-5f43-4c8e-9a51-2f0a8f5b1c3d'
 const id = (n: number) => `1c7e2e66-6a54-4d9f-8b62-${String(n).padStart(12, '0')}`
-const none = { rename: false, changeAudience: false, sharePublic: false, revokeShares: false }
-const all = { rename: true, changeAudience: true, sharePublic: true, revokeShares: true }
+const none = {
+  rename: false,
+  changeAudience: false,
+  sharePublic: false,
+  revokeShares: false,
+  share: false,
+  transferOwnership: false,
+  setEditorsCanShare: false,
+  delete: false,
+  moderateLinks: false
+}
+const all = {
+  rename: true,
+  changeAudience: true,
+  sharePublic: true,
+  revokeShares: true,
+  share: true,
+  transferOwnership: true,
+  setEditorsCanShare: true,
+  delete: true,
+  moderateLinks: true
+}
 
 function row(n: number, over: Partial<OrgArtifactDto> = {}): OrgArtifactDto {
   return {
@@ -63,6 +83,14 @@ function row(n: number, over: Partial<OrgArtifactDto> = {}): OrgArtifactDto {
     audience: { visibility: 'org', externalProvider: null, editorsAgentId: null },
     owner: { userId: 'user-2', displayName: 'Grace', email: null, platform: null },
     viewerIsOwner: false,
+    role: 'viewer',
+    sharing: {
+      owner: null,
+      generalAccess: { tier: 'organization', role: 'viewer', listed: true },
+      editorsCanShare: true,
+      conversation: null,
+      entries: []
+    },
     originSessionId: 'session-1',
     originSessionVisible: false,
     latestRevision: 2,
@@ -277,31 +305,16 @@ describe('ArtifactsView row actions', () => {
     expect(actionKeys(await openMenu('[data-artifact-row]'))).toEqual(['open', 'revisions', 'share'])
   })
 
-  it('gives the owner the session link, rename, audience and delete', async () => {
+  it('gives the owner the session link, rename and delete', async () => {
     api.listArtifacts.mockResolvedValue(
       page([row(1, { viewerIsOwner: true, permissions: all, originSessionVisible: true })])
     )
     await renderView()
     const items = await openMenu('[data-artifact-row]')
-    expect(actionKeys(items)).toEqual(['open', 'revisions', 'share', 'session', 'rename', 'audience', 'delete'])
+    expect(actionKeys(items)).toEqual(['open', 'revisions', 'share', 'session', 'rename', 'delete'])
     expect(items.find((el) => el.getAttribute('data-action') === 'session')?.getAttribute('href')).toBe(
       '/acme/sessions/session-1'
     )
-  })
-
-  it('shows a fixed audience as unavailable, with the reason', async () => {
-    api.listArtifacts.mockResolvedValue(
-      page([
-        row(1, {
-          permissions: { ...all, changeAudience: false },
-          audience: { visibility: 'external', externalProvider: 'slack', editorsAgentId: null }
-        })
-      ])
-    )
-    await renderView()
-    const audience = (await openMenu('[data-artifact-row]')).find((el) => el.getAttribute('data-action') === 'audience')
-    expect((audience as HTMLButtonElement).disabled).toBe(true)
-    expect(audience!.textContent).toContain('can’t be changed')
   })
 
   it('renames and re-reads the list', async () => {
@@ -324,24 +337,6 @@ describe('ArtifactsView row actions', () => {
     )
     expect(api.updateArtifact).toHaveBeenCalledWith(id(1), { title: 'Launch plan' })
     expect(api.listArtifacts.mock.calls.length).toBeGreaterThan(calls)
-  })
-
-  it('changes the audience to the organization', async () => {
-    api.listArtifacts.mockResolvedValue(
-      page([
-        row(1, { permissions: all, audience: { visibility: 'private', externalProvider: null, editorsAgentId: null } })
-      ])
-    )
-    api.updateArtifact.mockResolvedValue({})
-    await renderView()
-    await click((await openMenu('[data-artifact-row]')).find((el) => el.getAttribute('data-action') === 'audience'))
-    await click(document.body.querySelector('[data-audience="org"]'))
-    await click(
-      [...document.body.querySelectorAll('[data-artifact-dialog="audience"] .modalfoot button')].find(
-        (el) => el.textContent === 'Save'
-      )
-    )
-    expect(api.updateArtifact).toHaveBeenCalledWith(id(1), { audience: 'org' })
   })
 
   it('confirms a delete as final before deleting', async () => {
