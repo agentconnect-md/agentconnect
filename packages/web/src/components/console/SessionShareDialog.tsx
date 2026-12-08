@@ -482,9 +482,9 @@ function DirectAudience({
         <div id={accessId} className={SECTION_TITLE}>
           {t('generalAccess')}
         </div>
-        <div data-share-access={current.value} className="flex min-w-0 items-center gap-3">
-          <span className="flex h-9 w-9 flex-none items-center justify-center rounded-full bg-(--surface-card) shadow-(--shadow-xs)">
-            <Icon name={current.icon} size={17} color="var(--text-secondary)" />
+        <div data-share-access={current.value} className="flex min-h-11 min-w-0 items-center gap-3">
+          <span className="flex h-8 w-8 flex-none items-center justify-center rounded-full bg-(--surface-active)">
+            <Icon name={current.icon} size={16} color="var(--text-secondary)" />
           </span>
           {editable ? (
             <AccessMenu
@@ -550,7 +550,7 @@ function AccessMenu({
             // aria-disabled keeps focus on the button while a save runs, so it can return here after a pick.
             aria-disabled={busy}
             data-share-access-trigger=""
-            className={`inline-flex min-w-0 items-center gap-[6px] rounded-md border-0 bg-transparent px-2 py-[5px] font-sans text-[14px] font-semibold leading-normal text-(--text-primary) focus-visible:shadow-(--focus-ring) focus-visible:outline-none ${
+            className={`-ml-2 inline-flex min-w-0 items-center gap-[6px] rounded-md border-0 bg-transparent px-2 py-[5px] font-sans text-[14px] font-semibold leading-normal text-(--text-primary) focus-visible:shadow-(--focus-ring) focus-visible:outline-none ${
               busy ? 'cursor-default opacity-60' : 'cursor-pointer hover:bg-(--surface-hover)'
             }`}
             onClick={() => {
