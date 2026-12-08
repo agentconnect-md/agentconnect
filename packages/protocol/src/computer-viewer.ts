@@ -122,6 +122,13 @@ export interface BrowserViewerStatus {
 export const COMPUTER_BROWSER_FRAME_HEADER_BYTES = 12
 export const COMPUTER_BROWSER_FRAME_CHUNK_BYTES = 16 * 1024
 
+/** The desktop's last word on a viewer DataChannel before it closes the session; the viewer reconnects or ends. */
+export const ComputerViewerClosed = z.object({
+  type: z.literal('closed'),
+  reason: z.enum(['token', 'heartbeat', 'transport', 'unanswered', 'stopped'])
+})
+export type ComputerViewerClosed = z.infer<typeof ComputerViewerClosed>
+
 /** A fresh viewer token sent over the DataChannel before the old one lapses; the session closes without one. */
 export const ComputerViewerRenewal = z.object({ type: z.literal('auth'), token: z.string().min(1).max(4096) })
 export type ComputerViewerRenewal = z.infer<typeof ComputerViewerRenewal>

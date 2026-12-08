@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import {
   BrowserFrameAssembler,
+  ComputerViewerClosed,
   COMPUTER_BROWSER_FRAME_CHUNK_BYTES,
   COMPUTER_VIEWER_LADDER_TIMEOUTS_MS,
   COMPUTER_VIEWER_RENEW_RETRY_MS,
@@ -128,5 +129,13 @@ describe('shared viewer vectors', () => {
       }
       expect(frames, c.name).toEqual(c.frames)
     }
+  })
+})
+
+describe('ComputerViewerClosed', () => {
+  it('names why the desktop closed a viewer session', () => {
+    expect(ComputerViewerClosed.parse({ type: 'closed', reason: 'token' })).toEqual({ type: 'closed', reason: 'token' })
+    expect(ComputerViewerClosed.safeParse({ type: 'closed', reason: 'other' }).success).toBe(false)
+    expect(ComputerViewerClosed.safeParse({ seq: 1, ok: true }).success).toBe(false)
   })
 })

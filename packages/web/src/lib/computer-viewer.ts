@@ -1,6 +1,7 @@
 // The console's Computer viewer (computer-use.md §7, §10): signaling via the relay; media direct or hole-punched, then TURN, then screenshots.
 import {
   BrowserFrameAssembler,
+  ComputerViewerClosed,
   COMPUTER_VIEWER_LADDER_TIMEOUTS_MS,
   computerViewerBase,
   COMPUTER_VIEWER_RENEW_RETRY_MS,
@@ -88,6 +89,10 @@ const LABELS: Record<Transport, string> = { direct: 'Direct', stun: 'Peer to pee
 const CANDIDATE_POLL_MS = 300
 const STATUS_INTERVAL_MS = 2000
 const PING_INTERVAL_MS = 2000
+// A live peer whose desktop answers no ping for this long is treated as gone.
+const SILENT_PEER_MS = 10_000
+// Desktop video is a continuous stream; this long without a received byte means an older desktop dropped the session (#4730).
+const STALLED_VIDEO_MS = 10_000
 const FRAME_INTERVAL_MS = 200
 const BROWSER_FRAME_INTERVAL_MS = 67
 const STATS_INTERVAL_MS = 1000
@@ -124,6 +129,8 @@ export class ComputerViewerSession {
   private stopped = false
   private inputChain: Promise<unknown> = Promise.resolve()
   private statsSample: StatsSample | null = null
+  // When the live video last received bytes; 0 until its first stats sample.
+  private videoAt = 0
   // The screenshot fallback's own counters, read by the same sampler.
   private shots = { bytes: 0, frames: 0, latencyMs: null as number | null }
   private readonly fetchImpl: typeof fetch
@@ -434,7 +441,7 @@ export class ComputerViewerSession {
       if (video) video.srcObject = event.streams[0] ?? new MediaStream([event.track])
     }
     pc.ondatachannel = (event) => {
-      if (this.pc === pc) this.attachChannel(event.channel)
+      if (this.pc === pc) this.attachChannel(event.channel, pc)
       else event.channel.close()
     }
     // Only a peer that once connected starts recovery; a failed attempt just fails its own ladder step.
@@ -457,8 +464,7 @@ export class ComputerViewerSession {
           this.state.phase === 'live' &&
           ['failed', 'closed', 'disconnected'].includes(pc.connectionState)
         ) {
-          this.closePeer()
-          if (!this.stopped) void this.connectMedia()
+          this.peerLost(pc)
         }
       }
     })
@@ -510,14 +516,26 @@ export class ComputerViewerSession {
     }
   }
 
-  private attachChannel(channel: RTCDataChannel): void {
+  /** A live peer is gone (dropped, closed by the desktop, or silent): fall back and walk the ladder again. */
+  private peerLost(pc: RTCPeerConnection): void {
+    if (this.pc !== pc || this.stopped) return
+    this.closePeer()
+    void this.connectMedia()
+  }
+
+  private attachChannel(channel: RTCDataChannel, pc: RTCPeerConnection): void {
     // A ping would keep a stopped viewer's desktop session alive.
     if (this.stopped) return channel.close()
     this.channel = channel
     channel.binaryType = 'arraybuffer'
     const frames = new BrowserFrameAssembler()
     let pingAt = 0
+    let pongAt = this.now()
     const ping = setInterval(() => {
+      // The desktop answers every ping; a live session that stopped answering is gone, whatever ICE says (#4730).
+      if (this.channel === channel && this.state.phase === 'live' && this.now() - pongAt > SILENT_PEER_MS) {
+        return this.peerLost(pc)
+      }
       if (channel.readyState === 'open') {
         pingAt = this.now()
         channel.send('ping')
@@ -533,12 +551,16 @@ export class ComputerViewerSession {
         return
       }
       if (event.data === 'pong') {
+        pongAt = this.now()
         if (this.deps.browser && pingAt !== 0) this.shots.latencyMs = this.now() - pingAt
         return
       }
       if (typeof event.data !== 'string') return
       try {
-        const reply = JSON.parse(event.data) as { seq: number; ok: boolean; error?: string }
+        const parsed: unknown = JSON.parse(event.data)
+        // The desktop closed this session: reconnect now rather than sit on a frozen picture.
+        if (ComputerViewerClosed.safeParse(parsed).success) return this.peerLost(pc)
+        const reply = parsed as { seq: number; ok: boolean; error?: string }
         const done = this.pending.get(reply.seq)
         if (done) {
           this.pending.delete(reply.seq)
@@ -550,11 +572,14 @@ export class ComputerViewerSession {
     }
     channel.onclose = () => {
       clearInterval(ping)
-      if (this.channel === channel) this.channel = null
+      const current = this.channel === channel
+      if (current) this.channel = null
       for (const [id, done] of this.pending) {
         this.pending.delete(id)
         done({ ok: false, error: 'viewer connection closed' })
       }
+      // The desktop closed the session's channel while the peer still looked up.
+      if (current && this.state.phase === 'live') this.peerLost(pc)
     }
   }
 
@@ -563,6 +588,7 @@ export class ComputerViewerSession {
     this.pc = null
     this.channel = null
     this.statsSample = null
+    this.videoAt = 0
     if (pc) {
       pc.onconnectionstatechange = null
       pc.close()
@@ -620,6 +646,13 @@ export class ComputerViewerSession {
       // The peer changed while its stats were read: this sample belongs to no stream.
       if (!reports || this.pc !== pc) return
       next = mediaStats(reports, this.statsSample, at)
+      // An older desktop keeps answering pings for a session it closed, but its video stops: that ends the peer too.
+      if (this.statsSample && next.sample.bytes > this.statsSample.bytes) this.videoAt = at
+      else if (this.videoAt === 0) this.videoAt = at
+      if (at - this.videoAt > STALLED_VIDEO_MS) {
+        this.videoAt = 0
+        return this.peerLost(pc)
+      }
     }
     if (!next) return
     this.statsSample = next.sample

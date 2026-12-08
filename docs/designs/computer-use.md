@@ -1875,7 +1875,12 @@ Control Plane, which only issues credentials:
   watches but cannot take over. It lives 120 s (never past its key), so the browser asks again at half-life and hands
   the new token to the desktop over the DataChannel (`{ type: 'auth', token }`); the desktop re-checks every session's
   token every 2 s and closes the stream once it lapses, so a removed member or a lost CP ends a viewing within one
-  lifetime. 409 for a revoked or offline Computer, 503 without a relay. A device grant (an OAuth client a member
+  lifetime. Closing a session (token lapse, no heartbeat for 10 s, ICE `failed`) sends `{ type: 'closed', reason }` on
+  its DataChannel, closes the channel, then the peer; a closed session ignores whatever still arrives, so it neither
+  answers `ping` nor applies input even when its transport outlived the close (#4730). ICE `disconnected` alone does not
+  close a session: it can recover, and the heartbeat ends one that went quiet. Viewers replace a live peer on that
+  notice, on the channel closing, after 10 s without a `pong`, and for desktop video after 10 s without a received
+  byte (the last covers older desktops, which keep answering pings for a session they closed). 409 for a revoked or offline Computer, 503 without a relay. A device grant (an OAuth client a member
   approved as a device, normally the mobile app) is the one non-interactive credential the route admits, only with
   `mode=view`, which always mints `view` and leaves an entry in the Computer's audit
   (`interactiveOnly: { appDevice: 'view' }`, mobile-computer-viewer.md §2.2).

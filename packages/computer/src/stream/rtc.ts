@@ -14,6 +14,7 @@ import {
   COMPUTER_BROWSER_FRAME_HEADER_BYTES,
   ComputerViewerRenewal,
   type ComputerViewerCandidate,
+  type ComputerViewerClosed,
   type ComputerViewerOfferRequest,
   type ComputerViewerTransport
 } from '@agentconnect.md/protocol/computer'
@@ -62,6 +63,8 @@ interface Session {
   held?: CandidateInit[]
   connected?: boolean
   unsubscribe?: () => void
+  // The viewer's DataChannel, told and closed when the session ends (agentconnect #4730).
+  channel?: RTCDataChannel
 }
 
 const MAX_SESSIONS = 4
@@ -95,10 +98,10 @@ export class RtcSessions {
       for (const session of [...this.sessions.values()]) {
         if (Date.now() - session.lastSeen > SILENCE_TIMEOUT_MS && session.pc.connectionState !== 'new') {
           this.options.log(`viewer ${session.principal.client}: no heartbeat, closing WebRTC session`)
-          this.close(session.id)
+          this.close(session.id, 'heartbeat')
         } else if (session.principal.valid && !session.principal.valid()) {
           this.options.log(`viewer ${session.principal.client}: viewer token lapsed, closing WebRTC session`)
-          this.close(session.id)
+          this.close(session.id, 'token')
         }
       }
     }, 2000)
@@ -181,8 +184,11 @@ export class RtcSessions {
     const track = offer.browser ? undefined : new MediaStreamTrack({ kind: 'video' })
     if (track) pc.addTransceiver(track, { direction: 'sendonly' })
     const channel = pc.createDataChannel('input')
+    session.channel = channel
     let replies = Promise.resolve()
     channel.onMessage.subscribe((data) => {
+      // A closed session answers nothing and applies nothing, even when its transport outlived the close.
+      if (!this.sessions.has(session.id)) return
       session.lastSeen = Date.now()
       if (data.toString() === 'ping') return channel.send('pong')
       // Strictly in order: a click must not overtake the move or keys before it.
@@ -221,10 +227,11 @@ export class RtcSessions {
         this.options.log(`viewer ${client()}: WebRTC connected (${transport}${selectedPairType(pc)})`)
         if (track) session.unsubscribe ??= this.options.stream.subscribe(continuous(track))
       }
-      if (state === 'failed' || state === 'closed' || state === 'disconnected') this.close(session.id)
+      // `disconnected` can recover, and pings that still arrive prove it did; the heartbeat ends a session that went quiet.
+      if (state === 'failed' || state === 'closed') this.close(session.id, 'transport')
     })
     setTimeout(() => {
-      if (pc.connectionState === 'new') this.close(session.id)
+      if (pc.connectionState === 'new') this.close(session.id, 'unanswered')
     }, ANSWER_TIMEOUT_MS).unref()
 
     await pc.setLocalDescription(await pc.createOffer())
@@ -248,7 +255,7 @@ export class RtcSessions {
     }
     const sdp = pc.localDescription!.sdp
     if (transport === 'turn' && !sdp.split('\r\n').some((line) => / typ relay/.test(line))) {
-      this.close(session.id)
+      this.close(session.id, 'transport')
       throw new Error('the TURN server gave no relay candidate')
     }
     const advertise = this.options.advertiseAddress
@@ -321,11 +328,21 @@ export class RtcSessions {
     }
   }
 
-  close(id: string): void {
+  close(id: string, reason: ComputerViewerClosed['reason'] = 'stopped'): void {
     const session = this.sessions.get(id)
     if (!session) return
     this.sessions.delete(id)
     session.unsubscribe?.()
+    // Tell the viewer and close its channel first: `pc.close()` alone may not reach a transport ICE thinks is down.
+    const channel = session.channel
+    if (channel?.readyState === 'open') {
+      try {
+        channel.send(JSON.stringify({ type: 'closed', reason } satisfies ComputerViewerClosed))
+        channel.close()
+      } catch {
+        // The transport is gone already; the peer close below is all that is left.
+      }
+    }
     // A full-ICE session that never connected says why: each side's candidates and how far each pair's checks got.
     if (session.transport !== 'direct' && !session.connected) {
       this.options.log(
@@ -333,7 +350,7 @@ export class RtcSessions {
       )
     }
     void session.pc.close().catch(() => undefined)
-    this.options.log(`viewer ${session.principal.client}: WebRTC session closed`)
+    this.options.log(`viewer ${session.principal.client}: WebRTC session closed (${reason})`)
   }
 
   closeAll(): void {

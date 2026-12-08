@@ -1,7 +1,7 @@
 // WebRTC between the desktop's RtcSessions and a werift peer standing in for the browser: direct, hole-punched, and through TURN.
 import { createHmac } from 'node:crypto'
 import { createSocket } from 'node:dgram'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { RTCPeerConnection, type RTCDataChannel } from 'werift'
 import type { ComputerIceServer } from '@agentconnect.md/protocol/computer'
 import { startStunServer } from '../../../relay/src/stun-server.js'
@@ -196,6 +196,49 @@ describe('viewer WebRTC', () => {
     await browser(rtc, { client: 'console:u1', control: true, valid: () => valid }, { hostAddress: '127.0.0.1' })
     valid = false
     await expect.poll(() => rtc.size(), { timeout: 5000 }).toBe(0)
+  }, 30_000)
+
+  // agentconnect #4730: werift's close may not reach a transport ICE thinks is down, so the session must stop on its own.
+  it('a session the desktop closes answers nothing, applies nothing, and tells the viewer, even if its transport survives', async () => {
+    let valid = true
+    const texts: string[] = []
+    const { rtc, messages } = sessions()
+    const { channel, request } = await browser(
+      rtc,
+      { client: 'console:u1', control: true, valid: () => valid },
+      { hostAddress: '127.0.0.1' },
+      [],
+      (data) => {
+        if (!Buffer.isBuffer(data)) texts.push(data.toString())
+      }
+    )
+    channel.send('ping')
+    await expect.poll(() => texts.filter((t) => t === 'pong').length).toBe(1)
+    let channelClosed = false
+    channel.stateChanged.subscribe((state) => {
+      if (state === 'closed') channelClosed = true
+    })
+    // The close happens, but the peer connection's own close does nothing: the transport outlives it.
+    const peerClose = vi.spyOn(RTCPeerConnection.prototype, 'close').mockResolvedValue(undefined)
+    try {
+      valid = false
+      await expect.poll(() => rtc.size(), { timeout: 5000 }).toBe(0)
+      await expect
+        .poll(() => texts.some((t) => t === '{"type":"closed","reason":"token"}'), { timeout: 5000 })
+        .toBe(true)
+      await expect.poll(() => channelClosed, { timeout: 5000 }).toBe(true)
+    } finally {
+      peerClose.mockRestore()
+    }
+    // Whatever still gets through is ignored: no pong, and no input applied.
+    const pongs = texts.filter((t) => t === 'pong').length
+    if (channel.readyState === 'open') {
+      channel.send('ping')
+      void request({ input: { type: 'key', keys: ['escape'] } })
+    }
+    await new Promise((resolve) => setTimeout(resolve, 1000))
+    expect(texts.filter((t) => t === 'pong').length).toBe(pongs)
+    expect(messages).toEqual([])
   }, 30_000)
 
   it('hole-punches with full ICE through a STUN server, trickling candidates both ways', async () => {

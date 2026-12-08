@@ -42,6 +42,8 @@ function grant(over: Partial<ComputerViewerGrantDto> = {}): ComputerViewerGrantD
 class FakeChannel {
   readyState = 'open'
   sent: string[] = []
+  // Answers each ping as a live desktop does.
+  autoPong = false
   onmessage: ((event: MessageEvent) => void) | null = null
   onclose: (() => void) | null = null
   close() {
@@ -50,7 +52,10 @@ class FakeChannel {
   }
   send(data: string) {
     this.sent.push(data)
-    if (data === 'ping') return
+    if (data === 'ping') {
+      if (this.autoPong) queueMicrotask(() => this.onmessage?.({ data: 'pong' } as MessageEvent))
+      return
+    }
     const { seq } = JSON.parse(data) as { seq: number }
     queueMicrotask(() => this.onmessage?.({ data: JSON.stringify({ seq, ok: true, result: null }) } as MessageEvent))
   }
@@ -180,6 +185,7 @@ function open(opts: {
   createPeer: (c: RTCConfiguration) => RTCPeerConnection
   desktop?: string
   browser?: { maxWidth: number; maxHeight: number }
+  now?: () => number
 }) {
   const states: ViewerState[] = []
   const grants = vi.fn(async () => opts.grant ?? grant())
@@ -191,7 +197,8 @@ function open(opts: {
     onState: (s) => states.push(s),
     video: () => null,
     fetch: opts.fetch,
-    createPeer: opts.createPeer
+    createPeer: opts.createPeer,
+    ...(opts.now ? { now: opts.now } : {})
   })
   sessions.push(session)
   return { session, states, grants }
@@ -508,6 +515,70 @@ describe('ComputerViewerSession', () => {
       { transport: 'turn' }
     ])
     expect(created.map((c) => c.closed)).toEqual([true, true, false])
+  })
+
+  // agentconnect #4730: a session the desktop closed must not leave the viewer on a frozen picture.
+  describe('when the desktop ends a live session', () => {
+    afterEach(() => vi.useRealTimers())
+
+    it('walks the ladder again when the desktop says it closed the session', async () => {
+      const { fetchImpl } = relayFetch()
+      const { created, createPeer } = peers(() => 'connected')
+      const { session } = open({ fetch: fetchImpl, createPeer })
+      await session.start()
+      expect(session.snapshot().path).toBe('direct')
+      created[0]!.channel.onmessage?.({ data: '{"type":"closed","reason":"token"}' } as MessageEvent)
+      await vi.waitFor(() => expect(created).toHaveLength(2))
+      expect(created[0]!.closed).toBe(true)
+      await vi.waitFor(() => expect(session.snapshot()).toMatchObject({ phase: 'live', path: 'direct' }))
+    })
+
+    it('walks the ladder again when the desktop closes the DataChannel', async () => {
+      const { fetchImpl } = relayFetch()
+      const { created, createPeer } = peers(() => 'connected')
+      const { session } = open({ fetch: fetchImpl, createPeer })
+      await session.start()
+      created[0]!.channel.close()
+      await vi.waitFor(() => expect(created).toHaveLength(2))
+      expect(created[0]!.closed).toBe(true)
+    })
+
+    it('replaces a live peer whose desktop stopped answering pings, while ICE still says connected', async () => {
+      vi.useFakeTimers()
+      const { fetchImpl } = relayFetch()
+      const { created, createPeer } = peers(() => 'connected')
+      const { session } = open({ fetch: fetchImpl, createPeer, now: () => Date.now() })
+      const started = session.start()
+      await vi.advanceTimersByTimeAsync(100)
+      await started
+      created[0]!.channel.autoPong = true
+      await vi.advanceTimersByTimeAsync(20_000)
+      expect(created).toHaveLength(1)
+      created[0]!.channel.autoPong = false
+      await vi.advanceTimersByTimeAsync(13_000)
+      expect(created.length).toBeGreaterThanOrEqual(2)
+      expect(created[0]!.closed).toBe(true)
+    })
+
+    it('replaces a live video peer whose stream stalled, as an older desktop that still answers pings leaves it', async () => {
+      vi.useFakeTimers()
+      const { fetchImpl } = relayFetch()
+      // The stats never move: no byte has arrived since the first sample.
+      const stalled = new Map<string, object>([
+        ['V', { id: 'V', type: 'inbound-rtp', kind: 'video', bytesReceived: 5000, framesDecoded: 10 }]
+      ])
+      const { created, createPeer } = peers(() => 'connected', undefined, stalled)
+      const { session } = open({ fetch: fetchImpl, createPeer, now: () => Date.now() })
+      const started = session.start()
+      await vi.advanceTimersByTimeAsync(100)
+      await started
+      created[0]!.channel.autoPong = true
+      await vi.advanceTimersByTimeAsync(8_000)
+      expect(created).toHaveLength(1)
+      await vi.advanceTimersByTimeAsync(5_000)
+      expect(created.length).toBeGreaterThanOrEqual(2)
+      expect(created[0]!.closed).toBe(true)
+    })
   })
 
   it('closes a peer that connects after the viewer was stopped mid-ladder, without pinging', async () => {
