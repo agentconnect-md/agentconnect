@@ -835,10 +835,15 @@ daemon refuses a turn whose `origin` it does not know as `unsupported`.
 **Turn admission:**
 
 - The relay allows one turn in flight per conversation. A second POST for the
-  same conversation answers 409. This is correctness, not a rate bound: the daemon never queues
-  a webchat turn, it steers a second message into the live turn or refuses
-  `busy` (#1847), so a forwarded second POST would land inside the first turn
-  and get no stream of its own.
+  same conversation answers 409. This is correctness, not a rate bound: a second
+  webchat turn the daemon took would be steered into the live turn or queued
+  behind it (#1847), and get no stream of its own.
+- The relay's table is per instance, and a turn can land on any instance, so the
+  daemon applies the same rule to every API turn: it refuses `busy` while
+  another turn on the session is still being admitted, has not sent its `done`,
+  or is queued. A turn that has sent its `done` but is still finalizing does not
+  count, because a caller may send its next turn as soon as it reads the end;
+  that next turn waits behind the finalization.
 - The slot is held until the daemon's `done` for that turn, not until the HTTP
   response ends. Closing the HTTP stream does not cancel the turn; the AI
   SDK's `stop()` aborts only the fetch, and the turn finishes into the session
@@ -872,8 +877,8 @@ daemon refuses a turn whose `origin` it does not know as `unsupported`.
   `private`, owned by that user. The conversation records the key that opened
   it, and the console shows that key's name as the session's source, where a
   console conversation reads Playground.
-- The admission bound above is per relay instance, not a global cap. There is
-  no per-key request limit; personal keys are unlimited on every route, and
+- The admission bound above is one turn per conversation, not a request rate.
+  There is no per-key request limit; personal keys are unlimited on every route, and
   this route is no exception. Per-visitor limits belong to the same-origin route.
 - Usage is metered on the agent, as for any other turn.
 - The key adds no tool restriction. An agent behind a public proxy receives

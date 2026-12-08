@@ -159,6 +159,8 @@ export class WebchatTransport {
   private readonly webchatStreams = new Map<string, WebchatTurnStream>()
   /** Steer-only admissions still awaiting their verdict, by stream key — a reconnect copy joins them. */
   private readonly pendingSteerAdmissions = new Map<string, Promise<WebchatAck>>()
+  /** API turns still admitting, by session key, so a concurrent one sees them before the gate holds them. */
+  private readonly apiAdmissions = new Map<string, symbol>()
 
   private readonly application: ChatSessionApplication
   private readonly continuation: ChatSessionContinuation
@@ -246,6 +248,12 @@ export class WebchatTransport {
       }
       return { accepted: false, turnId, reason: 'busy' }
     }
+    // An API run never lands inside another on its session, whichever relay instance sent it (shared-bot-relay.md §10.4).
+    let releaseApiAdmission: (() => void) | undefined
+    if (apiProtocol !== undefined && !steer) {
+      releaseApiAdmission = this.claimApiAdmission(result.turn.sessionKey)
+      if (!releaseApiAdmission) return { accepted: false, turnId, reason: 'busy' }
+    }
     // A coordinator follows the agent's own settings and has no workspace (auto-session-mode.md §5.4).
     const coordinated = result.turn.coordinated === true
     const initialRuntime =
@@ -264,7 +272,14 @@ export class WebchatTransport {
     if (result.turn.answersIn !== undefined) stream.thread = result.turn.answersIn
     if (apiProtocol !== undefined) stream.apiProtocol = apiProtocol
     const recorded = this.application.recordAdmission(result.turn, request)
-    if (recorded) await recorded
+    if (recorded) {
+      try {
+        await recorded
+      } catch (err) {
+        releaseApiAdmission?.()
+        throw err
+      }
+    }
     if (steer) {
       const verdict = this.dispatchSteerOnly(targetAgentId, msg, stream)
       this.pendingSteerAdmissions.set(streamKey, verdict)
@@ -274,11 +289,31 @@ export class WebchatTransport {
         this.pendingSteerAdmissions.delete(streamKey)
       }
     }
-    void this.host.dispatch(targetAgentId, msg, undefined, stream).catch((err) => {
-      if (!(err instanceof LifecycleCleanupBlockedError))
-        this.host.error(`webchat dispatch failed for agent "${targetAgentId}": ${formatErr(err)}`)
-    })
+    const dispatched = releaseApiAdmission
+      ? this.host.dispatch(targetAgentId, msg, undefined, stream, undefined, { onAdmission: releaseApiAdmission })
+      : this.host.dispatch(targetAgentId, msg, undefined, stream)
+    void dispatched
+      .catch((err) => {
+        if (!(err instanceof LifecycleCleanupBlockedError))
+          this.host.error(`webchat dispatch failed for agent "${targetAgentId}": ${formatErr(err)}`)
+      })
+      .finally(() => releaseApiAdmission?.())
     return { accepted: true, turnId }
+  }
+
+  /** Claim a session for an API turn, or undefined while another is admitting, running before its `done`, or queued there. */
+  private claimApiAdmission(key: string): (() => void) | undefined {
+    if (this.apiAdmissions.has(key)) return undefined
+    const queued = this.host.serialQueue().get(key) ?? []
+    if (queued.some((entry) => entry.webchat?.doneSent !== true)) return undefined
+    // The gate outlives its head's `done` while that turn finalizes, and a caller who read the `done` may send the next turn.
+    const head = this.host.activeGateEntries().get(key)
+    if (this.host.inflight().has(key) && head?.webchat?.doneSent !== true) return undefined
+    const token = Symbol(key)
+    this.apiAdmissions.set(key, token)
+    return () => {
+      if (this.apiAdmissions.get(key) === token) this.apiAdmissions.delete(key)
+    }
   }
 
   private streamEndedSteered(stream: WebchatTurnStream): boolean {
