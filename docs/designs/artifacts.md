@@ -7,6 +7,12 @@ yet built.
 Product decisions recorded 2026-11-24 and 2026-11-26 (§3); the open questions are in §13
 and the rollout in §14.
 
+**The sharing and folder model** (D30 to D40, decided 2026-12-07 and 2026-12-08) is designed
+and not yet implemented. It rewrites §6 (ownership and sharing), §7.2 to §7.4 (what an agent
+can do, and forks), §8.3 (share links) and §11.7 (editing with the agent), and adds folders
+(§15), the migration of existing artifacts (§16) and its phases (§14.1). Until its phases ship,
+the shipped behaviour is the one D10, D11, D28 and D29 describe; §16.2 lists what changes.
+
 **Builds on:** [agent-authored-attachments.md](agent-authored-attachments.md) (`shareFile`
 and the session snapshot), [source-cache-file-transfer.md](source-cache-file-transfer.md)
 (the transfer bucket and its trust model),
@@ -62,7 +68,8 @@ the console, the agent revises on request, and anyone with access can share.
 | Session outputs | Working files a session produced (`files/<leaf>/outputs/`)                             | The session; reclaimed with its workspace (7 days by default)           |
 | Artifact        | An explicitly published deliverable with revisions, rendered in the console, shareable | A person or the organization; kept until deleted                        |
 
-- An **artifact** has a title, an owner and an audience. Its identity is not a file path.
+- An **artifact** has a title, an owner, a list of people with access and a general access
+  setting (§6), and may sit in a folder (§15). Its identity is not a file path.
 - A **revision** is the complete content of one publication and never changes. Changing an
   artifact means appending a revision.
 - **Outputs are the draft, the artifact is the publication.** The agent works in
@@ -86,43 +93,55 @@ artifacts exist.
 
 ## 3. Decisions
 
-| #   | Decision                                                                                                                                                                                                                                                                                                                                                                                                                                        |
-| --- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| D1  | Interactive pages made of many files are supported                                                                                                                                                                                                                                                                                                                                                                                              |
-| D2  | Artifacts require a wildcard content domain on a registrable domain of its own; without one the feature is off. The managed service provides one (§5.5, §12)                                                                                                                                                                                                                                                                                    |
-| D3  | An agent can always revise the artifacts it produced                                                                                                                                                                                                                                                                                                                                                                                            |
-| D4  | Inside a session, a person can always view and download its artifacts in the console                                                                                                                                                                                                                                                                                                                                                            |
-| D5  | An artifact is shared as one link that follows its latest revision, or one revision as a link of its own (D27); a link's audience is `public` (anyone with the link) or `org` (signed-in members), and it can be turned off                                                                                                                                                                                                                     |
-| D6  | An artifact link the agent writes anywhere opens through the console, after sign-in and the artifact's access check                                                                                                                                                                                                                                                                                                                             |
-| D7  | A file uploaded to a chat platform belongs to that platform and is out of scope                                                                                                                                                                                                                                                                                                                                                                 |
-| D8  | Agents also get tools to delete, share and unshare                                                                                                                                                                                                                                                                                                                                                                                              |
-| D9  | An artifact belongs to a person, not to the agent, and survives the agent's deletion; every revision records the agent that produced it                                                                                                                                                                                                                                                                                                         |
-| D10 | An artifact from a private session belongs to that person; one from a non-private session is visible to whoever can see that session, always within the organization                                                                                                                                                                                                                                                                            |
-| D11 | A headless cron or hook makes artifacts private to the person who set it up; one with a target conversation follows that session's audience                                                                                                                                                                                                                                                                                                     |
-| D12 | Old revisions are kept for the session retention window; the latest revision is always kept, and so is every revision with a live link of its own                                                                                                                                                                                                                                                                                               |
-| D13 | Deletion is immediate and final                                                                                                                                                                                                                                                                                                                                                                                                                 |
-| D14 | The console has a top-level Artifacts page                                                                                                                                                                                                                                                                                                                                                                                                      |
-| D15 | The first version added no rendering library; previews now use the libraries of [artifact-file-preview.md](artifact-file-preview.md), loaded only inside the content frame (§9)                                                                                                                                                                                                                                                                 |
-| D16 | The share page shows the artifact only; changing a link's audience keeps the link; a revision link stays on its revision                                                                                                                                                                                                                                                                                                                        |
-| D17 | `shareFile` stays as it is                                                                                                                                                                                                                                                                                                                                                                                                                      |
-| D18 | No organization-wide switch for public sharing                                                                                                                                                                                                                                                                                                                                                                                                  |
-| D19 | A revision may be appended from a session whose audience is narrower than the artifact's, by someone who may change the artifact (D28); the person asking for it is responsible                                                                                                                                                                                                                                                                 |
-| D20 | Artifact pages may make outbound requests; isolation comes from the content domain and the sandboxed frame (§5.5)                                                                                                                                                                                                                                                                                                                               |
-| D21 | When a member leaves the organization, their artifacts pass to the organization owners                                                                                                                                                                                                                                                                                                                                                          |
-| D22 | The viewer has three places: the right dock, the left conversation pane, and a standalone page; it opens on the side opposite the card (§11.2)                                                                                                                                                                                                                                                                                                  |
-| D23 | On desktop, the viewer opens by itself when the agent publishes in the session being watched                                                                                                                                                                                                                                                                                                                                                    |
-| D24 | Rollout in five steps (§14)                                                                                                                                                                                                                                                                                                                                                                                                                     |
-| D25 | An update names the revision it was built on; one built on a superseded revision is refused, and the agent merges and publishes again (§5.6)                                                                                                                                                                                                                                                                                                    |
-| D26 | The content domain is served by the existing web service, which answers only the shim and its service worker on that domain; there is no separate artifact server. The console's viewer files reach a revision origin over its port, not from the web service                                                                                                                                                                                   |
-| D27 | Sharing gives the artifact's one latest link by default; sharing while viewing an older revision gives that revision's one link. Each link is copied at any time and switched between `org` and `public`; turning a link off and sharing again brings the same link back (2026-11-30, replaces one link per share)                                                                                                                              |
-| D28 | An update lands on the artifact only when the person behind the turn may change it: an organization member who can view it, or an organization owner. Another member's update becomes a fork, an artifact of their own that records its source; a non-member's or an unlinked sender's update fails; a cron or hook run counts as its creator. The original and its links are untouched (§7.4; 2026-11-30)                                      |
-| D29 | The Artifacts page and the standalone page offer "Edit with agent" to someone who can view the artifact: it opens the producing agent on the latest revision, in the last session when the person may continue it, else in a new web session. On an older revision, or when the producing agent is deleted or unavailable to the person, it is Fork: a confirmation, then the fork is made and opened beside a chat session (§11.7; 2026-11-30) |
+| #   | Decision                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| --- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| D1  | Interactive pages made of many files are supported                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| D2  | Artifacts require a wildcard content domain on a registrable domain of its own; without one the feature is off. The managed service provides one (§5.5, §12)                                                                                                                                                                                                                                                                                                                                                                                                      |
+| D3  | An agent can always revise the artifacts it produced. **Superseded by D30 (2026-12-07)**                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| D4  | Inside a session, a person can always view and download its artifacts in the console                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| D5  | An artifact is shared as one link that follows its latest revision, or one revision as a link of its own (D27); a link's audience is `public` (anyone with the link) or `org` (signed-in members), and it can be turned off. **The `latest` link is superseded by D31:** it is the address of Anyone with the link (§8.3); revision links are unchanged                                                                                                                                                                                                           |
+| D6  | An artifact link the agent writes anywhere opens through the console, after sign-in and the artifact's access check                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| D7  | A file uploaded to a chat platform belongs to that platform and is out of scope                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| D8  | Agents also get tools to delete, share and unshare                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| D9  | An artifact belongs to a person, not to the agent, and survives the agent's deletion; every revision records the agent that produced it                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| D10 | An artifact from a private session belongs to that person; one from a non-private session is visible to whoever can see that session, always within the organization. **Superseded by D31, D32 and D34**                                                                                                                                                                                                                                                                                                                                                          |
+| D11 | A headless cron or hook makes artifacts private to the person who set it up; one with a target conversation follows that session's audience. **Superseded by D31 and D34** (§6.2)                                                                                                                                                                                                                                                                                                                                                                                 |
+| D12 | Old revisions are kept for the session retention window; the latest revision is always kept, and so is every revision with a live link of its own                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| D13 | Deletion is immediate and final                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| D14 | The console has a top-level Artifacts page                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| D15 | The first version added no rendering library; previews now use the libraries of [artifact-file-preview.md](artifact-file-preview.md), loaded only inside the content frame (§9)                                                                                                                                                                                                                                                                                                                                                                                   |
+| D16 | The share page shows the artifact only; changing a link's audience keeps the link; a revision link stays on its revision                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| D17 | `shareFile` stays as it is                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| D18 | No organization-wide switch for public sharing                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| D19 | A revision may be appended from a session whose audience is narrower than the artifact's, by someone who may change the artifact (D28; since D30, an editor or the owner, §6.1); the person asking for it is responsible                                                                                                                                                                                                                                                                                                                                          |
+| D20 | Artifact pages may make outbound requests; isolation comes from the content domain and the sandboxed frame (§5.5)                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| D21 | When a member leaves the organization, their artifacts pass to the organization owners                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| D22 | The viewer has three places: the right dock, the left conversation pane, and a standalone page; it opens on the side opposite the card (§11.2)                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| D23 | On desktop, the viewer opens by itself when the agent publishes in the session being watched                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| D24 | Rollout in five steps (§14)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| D25 | An update names the revision it was built on; one built on a superseded revision is refused, and the agent merges and publishes again (§5.6)                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| D26 | The content domain is served by the existing web service, which answers only the shim and its service worker on that domain; there is no separate artifact server. The console's viewer files reach a revision origin over its port, not from the web service                                                                                                                                                                                                                                                                                                     |
+| D27 | Sharing gives the artifact's one latest link by default; sharing while viewing an older revision gives that revision's one link. Each link is copied at any time and switched between `org` and `public`; turning a link off and sharing again brings the same link back (2026-11-30, replaces one link per share). **The `latest` link is superseded by D31:** it is turned on and off through general access (§8.3); revision links are unchanged                                                                                                               |
+| D28 | An update lands on the artifact only when the person behind the turn may change it: an organization member who can view it, or an organization owner. Another member's update becomes a fork, an artifact of their own that records its source; a non-member's or an unlinked sender's update fails; a cron or hook run counts as its creator. The original and its links are untouched (§7.4; 2026-11-30). **Superseded by D30 and D31:** an update from someone who is not an editor or the owner is refused, and nothing forks by itself (§7.4)                |
+| D29 | The Artifacts page and the standalone page offer "Edit with agent" to someone who can view the artifact: it opens the producing agent on the latest revision, in the last session when the person may continue it, else in a new web session. On an older revision, or when the producing agent is deleted or unavailable to the person, it is Fork: a confirmation, then the fork is made and opened beside a chat session (§11.7; 2026-11-30). **Superseded by D30 and D31:** Edit with agent is for the owner and editors, with any agent they can use (§11.7) |
+| D30 | (2026-12-07) An agent has no permissions of its own; when it changes an artifact, the permissions of the person who started the turn apply (§7.2)                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| D31 | (2026-12-08) The permission model discussed until then is set aside and sharing is designed from scratch the Google Docs way: one owner, a list of people with access, and one general access per file: Restricted, the organization, or Anyone with the link, the last two with a choice of role (§6)                                                                                                                                                                                                                                                            |
+| D32 | (2026-12-08) An artifact or folder created in a channel conversation is owned by the person who created it; everyone else is a viewer (§6.2)                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| D33 | (2026-12-08) A chat identity not yet linked to an account is written `<im>:<uid>` and can be used once it is linked (§6.1)                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| D34 | (2026-12-08) General access gains the tier Anyone in the conversation, Viewer by default. A new artifact in a channel uses it to say "everyone else is a viewer", and its list holds only the owner (§6.2)                                                                                                                                                                                                                                                                                                                                                        |
+| D35 | (2026-12-08) Folders follow Google Drive (§15)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| D36 | (2026-12-08) The person a turn acts as is its initiator; when that cannot be determined, it is found by walking back from the session's initiator (§7.3). A new artifact in a session whose audience is the agent's editors is owned the same way, is Restricted, and has the agent's editors as a group at Editor on its list (§6.2; settles P17)                                                                                                                                                                                                                |
+| D37 | (2026-12-08) Reads are not bounded by the session's audience: an agent fetches and lists what the person it acts as can view, and the consequences are accepted (§7.3)                                                                                                                                                                                                                                                                                                                                                                                            |
+| D38 | (2026-12-08) The new rules and the migration go live as each phase ships, with no switch; the interval in which nobody can yet grant Editor is accepted (§14.1)                                                                                                                                                                                                                                                                                                                                                                                                   |
+| D39 | (2026-12-08) Organization owners look after a not-yet-linked owner's artifacts only with the rights that need no view; on a platform with no account linking, the gap is accepted for now (§6.2)                                                                                                                                                                                                                                                                                                                                                                  |
+| D40 | (2026-12-08) Organization owners keep deleting any member's artifact as moderation, an exception to "only the owner deletes" (§6.3; settles P18)                                                                                                                                                                                                                                                                                                                                                                                                                  |
 
 Also settled, with details in their sections: every file is read through a short-lived
 presigned URL fetched by the console, and nothing in the bucket is publicly readable (§5.2);
-the feature requires an object store and a content domain (§12); an agent's link pins its revision (§8.2); the audience is
-copied from the session at creation (§6.2); agent tools change and delete only that agent's
-artifacts (§7.2); an over-limit publish is refused rather than evicting old content (§10.2);
+the feature requires an object store and a content domain (§12); an agent's link pins its revision (§8.2); the conversation
+behind Anyone in the conversation is recorded at creation (§6.2; before D34 the session's
+audience was copied); an agent acts as the person who started the turn, not only on its own
+artifacts (§7.2, D30); an over-limit publish is refused rather than evicting old content (§10.2);
 a multi-file download is zipped in the browser (§8.1).
 
 ## 4. Data model
@@ -131,16 +150,16 @@ The Control Plane stores metadata only, never file bytes.
 
 **Artifact**
 
-| Field                                        | Meaning                                                                                         |
-| -------------------------------------------- | ----------------------------------------------------------------------------------------------- |
-| `id`, `orgId`                                | Belongs to one organization                                                                     |
-| `title`                                      | Given at publication; may be renamed                                                            |
-| `ownerIdentity`                              | The owner as a namespaced identity, as `session_meta.ownerIdentity` (§6.1); nullable            |
-| `visibility`, audience scope                 | `private`, `org`, `external` with its recorded source scope, or `editors` with its agent (§6.2) |
-| `originSessionId`                            | The session it was created in; used for the back link only, and may dangle after a purge        |
-| `latestRevision`                             | Number of the newest ready revision; it only moves forward (§5.6)                               |
-| `producedByAgentId`                          | The agent that created it, the one that may change it (§7.2); kept after revision 1 is pruned   |
-| `forkedFromArtifactId`, `forkedFromRevision` | For a fork, its source and the revision it was built on (§7.4); the source may since be gone    |
+| Field                                        | Meaning                                                                                                                                                                                                           |
+| -------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `id`, `orgId`                                | Belongs to one organization                                                                                                                                                                                       |
+| `title`                                      | Given at publication; may be renamed                                                                                                                                                                              |
+| `ownerIdentity`                              | The owner as a namespaced identity, as `session_meta.ownerIdentity` (§6.1): `user:<id>` or `<im>:<uid>`; null means organization owners act as owner (D21)                                                        |
+| `visibility`, audience scope                 | `private`, `org`, `external` with its recorded source scope, or `editors` with its agent. Replaced by general access and list entries at migration (§16) and unused after; the recorded source scope stays (§4.1) |
+| `originSessionId`                            | The session it was created in; used for the back link only, and may dangle after a purge                                                                                                                          |
+| `latestRevision`                             | Number of the newest ready revision; it only moves forward (§5.6)                                                                                                                                                 |
+| `producedByAgentId`                          | The agent that created it, which Edit with agent opens by default (§11.7); kept after revision 1 is pruned                                                                                                        |
+| `forkedFromArtifactId`, `forkedFromRevision` | For a fork, its source and the revision it was built on (§7.4); the source may since be gone                                                                                                                      |
 
 **Revision**
 
@@ -169,6 +188,43 @@ The shape [session-visibility.md](session-visibility.md) §8 reserved for share-
 | `enabledByIdentity`, `createdAt`, `revokedAt` | Who last turned it on; `revokedAt` set means off. "Public" is the existence of a live `public` link, not a state on the artifact                           |
 
 Where the manifest is stored is open question P1.
+
+### 4.1 Sharing and folders (D31 to D35)
+
+The details are settled in the implementing changes; this is the shape.
+
+- **The artifact row** keeps `ownerIdentity` (`user:<id>` or `<im>:<uid>`; null means
+  organization owners act as owner). It gains the general access tier and its role, "listed on
+  the Artifacts page", "editors can share", and `folderId`. The channel scope recorded at
+  creation (`externalProvider`, `externalScopeId`) stays: it is the conversation Anyone in the
+  conversation refers to. `visibility` and `editorsAgentId` are replaced by the new fields and
+  list entries at migration (§16) and no longer used.
+- **People with access** (a new table): each row is an object (an artifact or a folder), who,
+  and a role. Who is an identity (`user:<id>`, `<im>:<uid>`) or a group (the whole
+  organization, one channel scope, or one agent's editors; the last comes from migration and
+  from an `editors` session, D36).
+- **Folder** (a new table): owner, parent, name, and the same general access fields and channel
+  scope as an artifact.
+- **Links:** the existing `artifact_share` stays. The `latest` public row is the address of
+  Anyone with the link; revision rows are unchanged; a folder's public address is a new row of
+  the same shape.
+- **The decision:** one pure function gives a person's role on an object (the highest of §6.1's
+  sources). It replaces the audience check and the session comparison used before D30; list queries use
+  the same rule in SQL, and tests keep the two aligned; that test is an acceptance item of
+  §14.1's phase 1.
+- **Interfaces:** read and write an object's list and general access, and transfer ownership;
+  create, rename, move and delete a folder; list by My artifacts, Shared with me and
+  Organization, and by folder; a read-only interface for a folder's public page. Artifacts and
+  folders share one set of sharing interfaces.
+- **Compatibility:** the CP applies the new rules to every daemon and app version. The old
+  `audience` field is still returned, derived from the new fields, and an old client that
+  writes it is mapped to the matching tier. The agent tools' new parameters sit behind a new CP
+  feature, and an older daemon does not offer them.
+- **Settled in the implementing phases:** the role an old client's write of `org` maps to, and
+  that the derived `audience` never reads narrower than the truth; what an organization owner's
+  "turn off" on the public-links review page sets general access to; what deleting a folder does
+  with its subfolders; which channels can be added to a list as a group, and whether the person
+  adding one must be in it.
 
 ## 5. Storage and the byte path
 
@@ -369,14 +425,14 @@ framing, what that leaves open is limited to the artifact and its viewer:
 
 These are accepted for the first version with two mitigations: a `public` share page
 always frames the artifact with a "user-generated content" notice naming the source
-organization, and organization owners can revoke any public share and delete any artifact
-(§6.3).
+organization, and organization owners can turn off and reset any public link and delete any
+artifact (§6.3, D40).
 
 ### 5.6 Concurrent updates
 
-People never edit an artifact's content, and only the agent that produced an artifact
-appends to it (§7.2). That agent serves many sessions, though, so two of them can fetch the
-same revision, change it separately and publish. Revisions are immutable, so no bytes are
+People never edit an artifact's content; only an agent acting for its owner or an editor
+appends to it (§7.2). Agents serve many sessions and people, though, so two sessions can fetch
+the same revision, change it separately and publish. Revisions are immutable, so no bytes are
 overwritten either way. What can be lost is a change: without a rule, the later revision
 becomes the latest without the other session's work, and nobody is told. So an update
 states what it was built on (D25).
@@ -436,7 +492,8 @@ what its change meant.
   more after those URLs have expired.
 - **Limits.** A pending revision's bytes count toward the organization total from step 3,
   so concurrent publishes cannot pass the limit together.
-- **Title and audience.** These are single fields changed by people; the last write wins.
+- **Title and sharing.** The title, the list and general access are changed by people; the
+  last write wins.
 
 **Compatibility.** The base and the replace mark travel in the publish frame behind a CP
 feature of their own, `artifact-base-v1`, so a daemon sends them only to a CP that checks
@@ -453,101 +510,246 @@ older than this rule sends.
 - _Server-side copies of unchanged files_ would save upload bandwidth, not correctness. It
   can be added later by having step 3 return PUTs only for the files that changed.
 
-## 6. Ownership and audience
+## 6. Ownership and sharing
 
-### 6.1 At creation
+This section was rewritten for D30 to D35 (2026-12-08). Sharing copies Google Docs, and
+folders (§15) copy Google Drive's My Drive: one owner, one list and one general access, and an
+agent is an app that acts for a person.
 
-The owner is a namespaced identity, the same form as a session's `ownerIdentity`
-([session-visibility.md](session-visibility.md) §2): `user:<id>` for a console user, or the
-platform tuple for an IM sender.
+Until this rewrite, access was decided by an audience copied from the session at creation
+(private, the organization, a channel's members, or an agent's editors), which could later only
+be switched between private and the organization. Share links were a separate set of rules;
+anyone who could view an artifact could have the agent change it, and an update from someone
+who could not was saved as a fork by itself; and what an agent could reach was a comparison of
+session audiences. Each rule held on its own, but together they were hard to explain, and there
+was no way to group artifacts.
 
-**Owner rights belong only to an organization member.** An owner identity grants §6.3's
-owner rights to a viewer whose identity set contains it, and an identity set is only ever
-built for a signed-in member. So an IM sender who has not linked a console identity yet
-holds no rights until they link, exactly as they cannot see their private sessions until
-then; and an identity the product cannot place in the organization (an outside mail
-sender, a guest or Slack Connect user) never holds them.
+**Goals**
 
-| The session that produced it               | Owner                                   | Audience                                               |
-| ------------------------------------------ | --------------------------------------- | ------------------------------------------------------ |
-| A private session                          | The session's `ownerIdentity`           | The owner only                                         |
-| A non-private session started by a member  | The identity that started the turn      | The session's audience, within the organization        |
-| An `editors` session                       | None (its owner identity is provenance) | The recorded agent's editors                           |
-| A cron or hook with a target conversation  | `user:<createdByUserId>` of the trigger | The session's audience, within the organization        |
-| A headless cron or hook                    | `user:<createdByUserId>` of the trigger | The owner only                                         |
-| Any of the above whose identity is unknown | None                                    | The session's audience; managed by organization owners |
+1. Replace those rules with a model most people already know: Google Docs' owner, roles, list
+   and general access.
+2. Copy what can be copied, without improving it. Only what this product has and Google does
+   not is designed separately, and is marked as such (§6.5).
+3. Add folders with the same model, behaving as Google Drive's folders do.
+4. After migration, an existing artifact still allows as much as possible of what it allows
+   today.
 
-- A trigger's owner is always its creator, never its last editor. `CronDef` and `HookDef`
-  both carry `createdByUserId`, nullable and cleared when the user is removed; both mark
-  a headless trigger by a null target channel.
-- A headless trigger whose creator is unknown has no audience to copy, so its artifacts
-  are visible to organization owners only.
-- A non-private session started by someone who is not a member (a guest in an `external`
-  channel, an unlinked sender) records that identity as provenance only; the artifact has
-  no owner and is managed by organization owners.
-- An artifact always belongs to one organization and its viewers must be members; a
-  `public` share is the only exception.
+**Not in scope:** a trash, requesting access, shared drives and comments (§6.5 says what happens
+instead and what adding each later costs).
 
-### 6.2 The audience is copied, not followed
+### 6.1 The model
 
-A session's audience is one of `private`, `org`, `external` (viewers who currently have
-access to the source scope recorded at creation, such as a Slack channel's members) or
-`editors` (whoever can currently edit the owning agent). Session rows are purged on the
-retention schedule.
+1. Each artifact has **one owner**: the person who started the turn that created it. Ownership
+   can be transferred to someone on the list.
+2. Everyone else has one of two roles: **Viewer** (view, download, make a copy) and **Editor**
+   (also has the agent change the content, renames, and by default shares).
+3. **People with access:** a list of people or groups, each entry with a role. A chat identity
+   not yet linked to an account is written `<im>:<uid>`; it can be put on the list first and
+   takes effect once linked.
+4. **General access** is one of four: **Restricted** (only the people on the list), **Anyone in
+   the conversation**, **the organization**, and **Anyone with the link**; the last three also
+   pick Viewer or Editor.
+5. The owner can turn off "Editors can change permissions and share". Only the owner can delete
+   and transfer ownership.
+6. **An agent is what a third-party app is in Google:** it acts as the person who started the
+   turn, can do what that person can, and which agent is used makes no difference.
+7. A new artifact belongs to the person who created it. One created in a channel conversation
+   gets the general access "Anyone in the conversation · Viewer" by default, with only the owner
+   on the list; one created in a private session is Restricted.
+8. **A folder is like an artifact:** it has its own owner, list and general access, and uses the
+   same share dialog.
+9. What is in a folder gets what the folder grants. A single item can grant more than its folder,
+   never less.
+10. Someone who can edit a folder can create in it, put things in, organize them and move them
+    out. Whoever creates something owns it; the folder's owner does not become its owner, but can
+    edit it.
+11. A move needs rights at both ends: edit on what is moved, and edit on the destination folder.
+    Once moved, what it got from the old folder is gone, replaced by what the new folder grants.
+12. Only the owner can delete their own things. A folder's editor can only move someone else's
+    item out of the folder, and it goes back to its owner's top level.
 
-An artifact's latest revision is kept forever and its session is not, so access cannot be
-answered by asking who can see the session now. At creation the session's rule is copied
-onto the artifact: `external` together with its recorded source scope, `editors` together
-with its agent. From then on the artifact decides alone; a later change to the session's
-visibility does not touch it.
+Rules 1 to 6 and 8 to 12 are copied from Google. Anyone in the conversation in rule 4, rule 7,
+and the second half of rule 3 are this product's own.
 
-`editors` is evaluated live against the recorded agent's edit grants, as for sessions. If
-that agent is deleted, the audience becomes the organization owners; it never widens to
-`org`.
+**A person's role on an artifact** is the highest of: whether they are its owner; their own
+entry on the list, or the entry of a group they belong to; what general access gives them; and
+what each folder above it gives them, worked out the same way.
+
+| Can                                                                           | Viewer | Editor                           | Owner |
+| ----------------------------------------------------------------------------- | ------ | -------------------------------- | ----- |
+| View, download, see revisions, make a copy (Fork)                             | ✔      | ✔                                | ✔     |
+| Have the agent publish a new revision (Edit with agent), rename               |        | ✔                                | ✔     |
+| Change the list and general access, move                                      |        | ✔, unless the owner turns it off | ✔     |
+| Delete, transfer ownership, switch "Editors can change permissions and share" |        |                                  | ✔     |
+
+An identity grants these rights only to a viewer whose identity set contains it, and an
+identity set is only ever built for a signed-in member, so `<im>:<uid>` holds nothing until it
+is linked ([session-visibility.md](session-visibility.md) §2).
+
+### 6.2 General access
+
+| Tier                       | Who can open it                                                                             | Role             | In Google?                    |
+| -------------------------- | ------------------------------------------------------------------------------------------- | ---------------- | ----------------------------- |
+| Restricted                 | Only the owner and the people on the list                                                   | None             | Yes                           |
+| Anyone in the conversation | The people in the conversation it was created in, such as a Slack channel's current members | Viewer or Editor | **No**, added by this product |
+| The organization           | Any member of the organization. With a switch, "Listed on the Artifacts page"               | Viewer or Editor | Yes ("your organization")     |
+| Anyone with the link       | Anyone, without signing in                                                                  | Viewer or Editor | Yes                           |
+
+**What Anyone in the conversation means exactly:**
+
+- **The people in the conversation it was created in, not the session record.** The scope is
+  recorded at creation and decided live against the channel's **current** members: someone who
+  joins later can open it, someone who leaves cannot. Purging the session record does not affect
+  it. This is exactly what today's channel-scoped audience (`external`) does; the tier only gives
+  it a name.
+- **Its role can be changed.** It is Viewer by default; when the owner makes it Editor, everyone
+  in the channel can have the agent change the artifact.
+- **It appears only on an artifact or folder that has such a conversation,** and cannot be
+  pointed at another conversation.
+- **People in the conversation who have not linked an account:** the tier goes by membership and
+  does not list people. An unlinked person cannot be recognized before linking and sees nothing;
+  once linked, and while still in the channel, the tier covers them as it covers everyone else.
+
+**Defaults for a new artifact:**
+
+| Where it is created                                                                                                      | Owner                                                                       | General access                      | List                                                   |
+| ------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------- | ----------------------------------- | ------------------------------------------------------ |
+| A private session; a headless cron or hook                                                                               | The initiator (or the creator)                                              | Restricted                          | Only the owner                                         |
+| A channel session (one with a recorded channel scope)                                                                    | The person who started the turn                                             | Anyone in the conversation · Viewer | Only the owner                                         |
+| An organization session (visible to the whole organization, such as a channel without member sync)                       | The person who started the turn                                             | The organization · Viewer, listed   | Only the owner                                         |
+| A session whose audience is the agent's editors (such as a conversation a person outside the organization opens by mail) | Found from the session's initiator (§7.3), typically that person's identity | Restricted                          | The owner, and the agent's editors as a group · Editor |
+| The initiator is a chat user who has not linked an account                                                               | Their `<im>:<uid>`                                                          | As the three rows above             | Only the owner                                         |
+
+- In an organization session, Anyone in the conversation is the whole organization, the same as
+  the organization tier, so the tier is not shown; in a private session it equals Restricted and
+  is not shown either.
+- When the card appears in a channel, colleagues can open it with a click; to change it, the
+  owner must make the tier Editor or add a person as an editor.
+- A `<im>:<uid>` owner can do nothing before linking, and ownership takes effect by itself once
+  they link. Until then organization owners look after their artifacts only with the rights that
+  need no view: turning links off, transferring ownership and deleting (D39, D40); they do not
+  open them, as they do not open a member's private session.
+- **A platform with no account linking** (Telegram and Discord today,
+  [session-visibility.md](session-visibility.md) §7): there a `<im>:<uid>` owner never takes
+  effect, so nobody there can have the agent fetch or revise an existing artifact, and each
+  request makes a new one. The gap is accepted until linking exists there (D39).
+- **An `editors` session** (D36, settling P17): the owner is found from the session's initiator
+  as for any turn, and is typically a person outside the organization who wrote in by mail,
+  recorded as an identity that is not linked and looked after by organization owners as above.
+  General access Restricted and the agent's editors as a group at Editor on the list keep the
+  people who can read that conversation able to reach its artifacts; this part follows the
+  proposal, which the owner did not object to but did not confirm explicitly.
+
+**The organization tier's "Listed on the Artifacts page" switch** matches Drive's difference,
+within an organization, between "can be found in search" and "only people with the link": when
+it is on, the artifact appears in every member's Artifacts page under Organization, as an
+organization-visible artifact does today; when it is off, a member needs the address to open
+it.
+
+**"Anyone with the link · Editor"** means here: an organization member with the link can edit;
+someone outside the organization has no agent to use, so in practice can only view. A role
+above Viewer belongs only to a signed-in member.
 
 ### 6.3 Who can do what
 
-| Action                                                                                                             | Who                                                                       |
-| ------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------- |
-| View, download                                                                                                     | Organization members in the audience                                      |
-| Turn on a link as `org`, copy a link                                                                               | Anyone who can view                                                       |
-| Make a link `public`, switch a link's audience, rename, change the artifact's audience between `private` and `org` | The owner; organization owners, only on an artifact they can view         |
-| Turn a link off, reset a link, delete                                                                              | The owner and organization owners, including without viewing the artifact |
-| Turn off a link they turned on                                                                                     | The member who last turned it on, including without viewing the artifact  |
-| Fork from the Artifacts page or the standalone page (§11.7)                                                        | Anyone who can view                                                       |
+People act by the table in §6.1; agents act as the person who started the turn (§7.2).
+Organization owners keep three roles of their own:
 
-An organization owner sees no other member's private artifact, as with private sessions,
-and cannot widen it or share it publicly, since either would let them read it. They keep
-moderation: they see every active public share's metadata (title, owner, share time) in
-the Artifacts page and can revoke a share or delete an artifact without opening it. An
-artifact with no owner is managed by organization owners within the same limit.
+- **An artifact with no owner, and members who leave (D21):** as today, organization owners act
+  as its owner, as a Workspace administrator takes over a departed user's files. When a member
+  leaves the organization, their artifacts pass to the organization owners.
+- **The public-links review page:** kept. It lists every artifact and folder whose general access
+  is Anyone with the link, and every fixed-revision public link; an organization owner can turn
+  them off and reset them, and cannot open private content through it.
 
-Turning a link off only narrows access, so the member who last turned it on may always turn
-it off, even after the artifact was narrowed away from them; switching its audience stays with
-the owner, and the owner's switch makes them the one who last turned it on. Copying a link needs a view of the artifact, so an organization owner who
-moderates a link without viewing cannot copy it. Forking from the console (§11.7) needs a view
-too: a fork is a copy its maker owns and may share publicly, where on the source a viewer may
-only turn on an `org` link; downloading and republishing already allow the same (D19).
+- **Deleting as moderation (D40):** an organization owner can delete any member's artifact
+  without opening it, as before this rewrite. This is a stated exception to "only the owner
+  deletes" (rules 5 and 12), comparable to an administrator's powers in Google Workspace. It is
+  also what keeps an organization at its size limit (§10.2) from depending on each owner to free
+  space.
 
-When a member leaves the organization, their artifacts pass to the organization owners:
-the owner is cleared, and the private ones become visible to and manageable by organization
-owners. This deliberately differs from a private session, whose orphaned transcript no one
-sees: an artifact is a deliverable the organization may still need, not a conversation.
+An organization owner sees no other member's Restricted artifact, as with private sessions.
+
+### 6.4 The share dialog
+
+```
+Share "Q4 sales dashboard"
+┌──────────────────────────────────────────────────────────────────┐
+│ Add people or groups …                                [Viewer ▾] │
+├──────────────────────────────────────────────────────────────────┤
+│ People with access                                               │
+│   Ana (you)                                                Owner │
+│   Ben                                                   Editor ▾ │  ← menu: Viewer / Editor / Transfer ownership / Remove
+│   slack:U04ABCD (not linked; takes effect once linked)  Viewer ▾ │
+├──────────────────────────────────────────────────────────────────┤
+│ General access                                                   │
+│   Anyone in the conversation ▾  #launch members       [Viewer ▾] │  ← Restricted / Anyone in the conversation / Organization / Anyone with the link
+│   (the last three pick Viewer / Editor on the right)             │
+├──────────────────────────────────────────────────────────────────┤
+│ [Copy link]  ⚙ Editors can change permissions and share ☑        │
+│              Fixed-revision links (1)                            │
+└──────────────────────────────────────────────────────────────────┘
+```
+
+- It maps one to one onto Google's dialog: the list above, general access and its role below,
+  with one extra tier, Anyone in the conversation. Artifacts and folders use the same dialog. It
+  replaces today's private / organization switch and the current share dialog.
+- **Who can be added to the list:** organization members; groups (the whole organization, one
+  channel's members); and chat users who have not linked yet, shown as `<im>:<uid>` with "takes
+  effect once linked". People outside the organization cannot be added; they can only view
+  through Anyone with the link.
+- **Copy link:** with Restricted, Anyone in the conversation or the organization, it is the
+  console address, which needs a sign-in; with Anyone with the link, it is the public share
+  page's address, which does not. The public address can be reset (§6.5).
+- **Transfer ownership:** only to an organization member already on the list; it takes effect at
+  once, and the old owner becomes an editor.
+- On an item in a folder, inherited entries are shown greyed out with the folder they come from;
+  trying to lower one says "change it on the folder" (rule 9).
+- Someone without access who opens an address sees "No access" and who the owner is. There is no
+  request-access button (§6.5).
+
+### 6.5 Copied from Google, and different here
+
+**What this product has and Google does not:**
+
+| Here                                                                   | How it lands                                                                                                                                                                                                   |
+| ---------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| No comments                                                            | No Commenter role, only Viewer and Editor. Once there are comments, adding the role is one more value                                                                                                          |
+| Content is created and changed by an agent                             | "Edit" means having the agent publish a new revision (§7.2)                                                                                                                                                    |
+| Created in a conversation, often a shared channel                      | General access has one more tier, Anyone in the conversation (§6.2)                                                                                                                                            |
+| People in chat with no linked account; people outside the organization | Unlinked people are written `<im>:<uid>`, can be on the list or be the owner, and take effect once linked. People outside the organization can only view through Anyone with the link                          |
+| Revisions, and links fixed to one revision                             | The revision menu is unchanged, and viewers see it too. Fixed-revision links are kept as they are, listed apart in the share dialog and managed by whoever can share                                           |
+| The public address and "Reset"                                         | Anyone with the link uses the existing `latest` public link, at the same address. Reset (a new address, the old one stops working) is kept                                                                     |
+| The Fork button                                                        | It is Google's "Make a copy": anyone who can view may, the copy is theirs, and it is Restricted. "Someone else's update is saved as a fork by itself" is removed                                               |
+| The Edit with agent button                                             | This product's "Open to edit". For the owner and editors; it uses the agent that first published the artifact by default, and another can be picked. "Fork only once the agent is deleted" is removed          |
+| Artifacts with no owner, members who leave (D21)                       | Kept as today: organization owners act as owner, as a Workspace administrator takes over a departed user's files                                                                                               |
+| The organization owners' public-links review page                      | Kept: it lists every artifact and folder whose general access is Anyone with the link, and every fixed-revision public link; they can be turned off and reset, and private content cannot be opened through it |
+| Notes (the summaries a session files)                                  | Unchanged, under their own rules, and never in folders                                                                                                                                                         |
+
+**What Google has and this version does not copy** (each can be added later without rework):
+
+| Not copied                                                                                                                                          | What happens instead                                                                                                                                             | Cost of adding it later |
+| --------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------- |
+| Trash                                                                                                                                               | Deletion stays final (D13). By rules 5 and 12 only the owner can delete; nobody can delete someone else's things, except organization owners as moderation (D40) | About 2 PRs             |
+| Requesting access                                                                                                                                   | Someone without access sees "No access" and who the owner is, and asks them directly                                                                             | About 2 to 3 PRs        |
+| A notification email on sharing                                                                                                                     | No notification                                                                                                                                                  | About 1 PR              |
+| Shared drives                                                                                                                                       | Not built (§15)                                                                                                                                                  | A design of its own     |
+| Sharing with an email that has no account, access expiry, blocking download and copy, a folder's "Limited access", shortcuts, stars, folder colours | Not built                                                                                                                                                        | Each added on its own   |
 
 ## 7. Agent tools
 
 ### 7.1 Six tools
 
-| Tool    | Input                                                                                                                                              | Effect                                                                                                                          |
-| ------- | -------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
-| Publish | Path (file or directory), title, entry file for a directory, optional artifact id; with an artifact id, the base revision or a replace mark (§5.6) | Creates an artifact, or appends a revision to the given one. Returns the id, revision number, console link and current audience |
-| Fetch   | Artifact id, optional revision                                                                                                                     | Puts that revision's files into a directory of its own under the session's `outputs/`, and returns its number and path          |
-| List    | None                                                                                                                                               | The artifacts the agent may see, with their latest revision                                                                     |
-| Delete  | Artifact id                                                                                                                                        | Deletes the artifact: every revision, its bytes and its shares                                                                  |
-| Share   | Artifact id, optional revision, audience                                                                                                           | Turns on the artifact's latest link, or the revision's link, with that audience, and returns it                                 |
-| Unshare | Artifact id, share id, optional reset                                                                                                              | Turns one link off                                                                                                              |
+| Tool    | Input                                                                                                                                              | Effect                                                                                                                                    |
+| ------- | -------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| Publish | Path (file or directory), title, entry file for a directory, optional artifact id; with an artifact id, the base revision or a replace mark (§5.6) | Creates an artifact, or appends a revision to the given one. Returns the id, revision number, console link and who can open it            |
+| Fetch   | Artifact id, optional revision                                                                                                                     | Puts that revision's files into a directory of its own under the session's `outputs/`, and returns its number and path                    |
+| List    | None                                                                                                                                               | The artifacts the person who started the turn can see, with their latest revision                                                         |
+| Delete  | Artifact id                                                                                                                                        | Deletes the artifact: every revision, its bytes and its shares                                                                            |
+| Share   | Artifact id, optional revision, audience                                                                                                           | Changes the general access, whose Anyone with the link is the `latest` link, or turns on the revision's link, and returns the link (§7.2) |
+| Unshare | Artifact id, share id, optional reset                                                                                                              | Turns one link off                                                                                                                        |
 
-Fetch is what makes "the agent can always revise" hold: workspaces are reclaimed, and the
+Fetch is what lets an agent keep revising: workspaces are reclaimed, and the
 stored copy is the reliable source. Each fetched revision gets its own directory,
 `outputs/<title>-<id>-r<n>/` (the title made path-safe, the id's first eight characters,
 then the revision number), so fetching a newer revision to merge with leaves the agent's
@@ -556,114 +758,96 @@ every file has arrived. An update without a base or a replace mark is refused by
 before anything uploads, and the refusal of a stale base tells the agent which revision to
 fetch, which files changed and that it publishes again with that revision as the base.
 
-Share without a revision returns the artifact's latest link, and with one returns that
-revision's link. It turns an off or new link on with the audience asked for, under §6.3; it
-never changes a live link's audience, and returns the link with the audience it has. Unshare
+Share without a revision changes the artifact's general access, and with one returns that
+revision's link, turning an off or new one on with the audience asked for; it never changes a
+live revision link's audience. Who may do either is §7.2's table. Unshare
 with the reset option gives the link a new address and leaves it on (P7). List carries each artifact's live links by id, kind, revision, audience and the
 token's last characters, so the agent can unshare a link someone pastes.
 
-### 7.2 What an agent can reach
+### 7.2 The agent acts as the person
 
-One agent often serves many people, so its reach is bounded twice:
+Rewritten for D30 and D31 (2026-12-08). **Rule 6: an agent acts as the person who started the
+turn.** A cron or hook run counts as its creator. The agent itself is on no list, and "only the
+agent that first published it can change it" is removed: any agent the initiator can use is the
+same.
 
-- **It sees only artifacts the current session's whole audience may see.** Otherwise anyone
-  could ask the agent in their own session to fetch an artifact made in someone else's
-  private session. As a comparison of audiences: a `private` session reaches what its owner
-  can view; an `org` session reaches `org` artifacts; an `editors` session reaches `org`
-  artifacts and `editors` artifacts of the same agent; an `external` session, whose audience
-  may include non-members, reaches only artifacts with the same `external` scope.
-- **It changes and deletes only artifacts recorded as its producer.** After the agent is deleted its
-  artifacts remain; people view, share and delete them as before, but no agent can append
-  to them.
+| Tool                                                   | Needs the initiator to be                                                                            |
+| ------------------------------------------------------ | ---------------------------------------------------------------------------------------------------- |
+| `publishArtifact`, new                                 | Anyone. The new artifact is theirs, with the defaults of §6.2                                        |
+| `publishArtifact`, appending a revision                | An editor or the owner                                                                               |
+| `fetchArtifact`, `listArtifacts`                       | A viewer or more. The list is what they can see, no longer a comparison with the session's audience  |
+| `shareArtifact`, `unshareArtifact`                     | The owner, or an editor while "can share" is on. They change general access or a fixed-revision link |
+| `deleteArtifact`                                       | The owner                                                                                            |
+| Publishing into a folder, creating and listing folders | Edit on that folder; the list is the folders they can see (§15)                                      |
 
-Fetch is where this boundary ends: once fetched, the files are ordinary workspace files,
-and the agent can `shareFile` them into any conversation it is in. That is accepted, as for
-every other file the agent can read; the person asking is responsible (D19).
+- **When refused,** the agent says why, for example "You can only view it; to change it, its
+  owner X has to give you edit access." Nothing is saved as a fork by itself any more.
+- **A turn started by a chat user who has not linked an account** can create (the artifact is
+  their `<im>:<uid>`'s), and can neither read nor change anything that already exists until they
+  link.
+- The publish result still tells the agent who can open the artifact now, for it to pass on; it
+  says so explicitly when the artifact, or a folder it is in, is Anyone with the link.
+- The concurrency rule for appending a revision (§5.6) is unchanged.
 
-Appending a revision does not depend on the session's audience (D19): a person may ask for
-an update to an organization-wide artifact from a private session. It does depend on who
-asks: an update lands only when the person behind the turn may change the artifact, and
-otherwise becomes a fork when another member asked, or fails when a non-member or an
-unlinked sender asked (§7.4). The publish result
-reports the artifact's current audience and every live link with its audience, so the agent
-can tell the person who will see the new revision, including anyone outside the
-organization through a public `latest` link (§8.3).
+Fetch is where this boundary ends: once fetched, the files are ordinary workspace files, and the
+agent can `shareFile` them into any conversation it is in. That is accepted, as for every other
+file the agent can read; the person asking is responsible (D19).
 
 ### 7.3 Whose authority
 
-Delete, share and unshare act with the authority of the identity that started the turn,
-under §6.3; a turn without one acts as the trigger's creator. That authority exists only
-when the identity resolves to an organization member (§6.1). A turn started by a
-non-member or an unlinked sender may publish and fetch, which are the agent's own work,
-but cannot share, unshare or delete. This matches **What people can do in chat**
-([product-conventions.md](../product-conventions.md)): console permissions apply only where
-the product can tell who someone is. People and agents follow one rule set, so nothing a
-person may not do becomes possible by asking the agent. Changing an artifact follows D28
-(§7.4): a member who can view it may change it, and so decides what its `latest` link shows,
-public or not, a consequence the owner accepted on 2026-11-30.
+Every tool acts with the authority of one person, under §6.1 (D30, D36). People and agents
+follow one rule set, so nothing a person may not do becomes possible by asking the agent. This
+matches **What people can do in chat** ([product-conventions.md](../product-conventions.md)):
+console permissions apply only where the product can tell who someone is.
 
-Known risk: an agent steered by instructions hidden in content it read could publish or
-delete without the authorized person noticing. With a public `latest` link live, such a
-publish is public at once, not only visible inside the organization. These rules do not prevent that. If it
-becomes necessary, the three tools can go through the existing tool approval
-(allow / approve / block); the first version does not.
+**Which person (D36).**
+
+1. The turn's initiator, as the daemon records it: the person whose message started the turn.
+   When other people's messages are folded into a running turn, the recorded initiator still
+   stands (see the known risks below).
+2. When a turn has no initiator that can be determined, such as a delegated task, an approved
+   proposal's run, an agent-to-agent call, a coordinator's batch of reports, or a tool call
+   between turns: the person who started the session. When that session was itself started by
+   another session or agent, as a delegated task or an agent-to-agent call is, the walk continues
+   to that session's initiator, upward until it reaches a person.
+3. A session a cron or hook started has the trigger's creator as its initiator.
+
+The person found may be a member, a not-yet-linked `<im>:<uid>`, or someone outside the
+organization; each holds exactly what §6.1 gives that identity.
+
+The walk reaches no person in three cases: a trigger whose creator was removed (its
+`createdByUserId` is cleared), the run of a schedule that has since been deleted, and a chain
+that passes through a session already purged. What such a turn acts as is open (P19).
+
+**Known risks, accepted (D36, D37):**
+
+- **Reads follow the person, not the session's audience.** In a session other people can see,
+  such as a channel, the agent can fetch the person's Restricted artifacts into the session's
+  outputs, quote them in its reply, and list the titles and links of everything the person can
+  view. The artifact, its card and its link stay restricted, but fetched files are ordinary
+  workspace files (D19): what lands in the session's outputs or in the reply is seen by everyone
+  who can see the session.
+- **Any agent holds the person's whole artifact authority for the turn:** reading everything they
+  can view, deleting what they own, making public what they can share. Unlike a Google
+  third-party app, whose scopes the user grants, there is no grant step.
+- **A folded message runs with the recorded initiator's rights,** so a viewer's request folded
+  into an editor's running turn is carried out with the editor's rights, or the reverse.
+- **Hidden instructions:** an agent steered by instructions hidden in content it read could
+  publish, delete or share without the person noticing; while an artifact is Anyone with the
+  link, such a publish is public at once. These rules do not prevent that. If it becomes
+  necessary, the tools can go through the existing tool approval (allow / approve / block); the
+  first version does not.
 
 ### 7.4 Forks
 
-An update from someone who may not change the artifact does not become one of its revisions
-(D28). The owner chose this on 2026-11-30 so that a live `latest` link, public or not, moves
-only with the work of people who may change the artifact.
+Rewritten for D30 and D31 (2026-12-08). A fork is Google's "Make a copy": anyone who can view an
+artifact may make one, the copy belongs to them, and it is Restricted. It records
+`forkedFromArtifactId` and `forkedFromRevision`; nothing else carries over: no links, no other
+revisions. The Fork button makes one at the click (§11.7).
 
-- **Who may change an artifact:** an organization member who can view it, and organization
-  owners. A cron or hook run counts as its creator: its update is the creator's own change
-  and never forks. When that creator may not change the artifact (they cannot view it,
-  or have left the organization so the trigger has no creator), the update is refused and the
-  publish result tells the agent why; nothing forks (P10).
-- **Non-members and unlinked senders cannot update an artifact**, in a channel conversation
-  or anywhere else. Their update fails with an error saying the artifact cannot be changed:
-  no fork is made, since a fork would have no owner to give it to, and the original is
-  untouched. The publish result tells the agent that only organization members who can view
-  the artifact may change it, so it can tell the person. The case is always detectable: a
-  chat turn carries its sender's platform identity, which the CP resolves to a member or not
-  as it does for sharing (§7.3); a bot or app sender is not a member, and a chat turn whose
-  daemon sends no initiator is treated as a non-member's. This settles updates only; a new artifact
-  they publish stays as §6.1 describes, ownerless and managed by organization owners, since
-  the owner's answer did not cover it.
-- **A shared channel conversation is collaboration among members.** A shared channel
-  conversation is a session bound to a chat channel, not a direct message, whose audience is
-  not private: the organization, or an `external` scope for a channel shared with outsiders
-  (§6.1). The artifacts it produces take that audience, so every member who can see the
-  conversation can view and change them; their updates go straight in and never fork (the
-  owner, 2026-11-30). It is no exception for anyone else: a turn there from a non-member or an
-  unlinked sender fails as above (P11).
-- **Every update follows the rule**, whether or not the artifact has a live link.
-- **A fork** is a new artifact whose revision 1 is the files of that publish. Its owner and
-  audience follow §6.1 for the session and turn that published it, as for any new artifact.
-  It records `forkedFromArtifactId` and `forkedFromRevision`, the revision the update was
-  built on; nothing else carries over: no links, no other revisions.
-- **It happens by itself.** The publish result tells the agent that the person may not change
-  the artifact and that the files were published as a new artifact of theirs, with its link;
-  the conversation card and the Artifacts page show "Fork of" with the source's title when the
-  viewer may see it.
-- **The base rule does not apply.** A fork is revision 1 of a new artifact, so its base is
-  recorded as its source and never compared (§5.6).
-- **The original is untouched.** Its revisions, latest revision and links stay as they were.
-
-v2.19.0 lets the producing agent update an artifact from any session that reaches it. With
-D28, such an update becomes a fork when it comes from another member, and fails when it comes
-from a non-member, an unlinked sender, or a trigger whose creator may not change the artifact;
-no stored data changes.
-
-**On the wire.** The CP decides at step 3, when the revision would take its number, and
-completion does not decide again: a change to the artifact's audience or to the person's
-membership while the files upload does not stop it, like any audience change (§5.6), and a
-retried begin is answered from what its key recorded, a fork included. A fork's begin and
-completion results describe its revision 1 and carry `forkedFrom` (the source's id, the
-revision and its title). A refusal is an `error` reply whose `details.reason` is
-`cannot-change`, with `details.who` naming `non-member`, `unlinked` or `trigger-creator`
-for the daemon to word. A CP that does this advertises `artifact-fork-v1`; it applies the
-rule to every daemon, and one older than it shows a fork as a new artifact at revision 1 and
-a refusal by the CP's message.
+"Someone else's update is saved as a fork by itself" (D28) is removed: an update from someone
+who is not an editor or the owner is refused, and the agent says why (§7.2). Forks that already
+exist are ordinary artifacts (§16).
 
 ## 8. Opening and sharing
 
@@ -673,14 +857,15 @@ by the console itself, after the access check.
 ### 8.1 In a session
 
 - Each publication leaves a card in the conversation; opening it opens the viewer (§11).
-- Every open asks the CP to check the artifact's audience, then hands out byte addresses.
+- Every open asks the CP to check the person's role on the artifact (§6.1), then hands out
+  byte addresses.
   The bytes are in the bucket, so an artifact opens while the daemon is offline.
 - A multi-file revision's addresses are signed in one request for up to 200 manifest paths,
   member or share link alike, and reused until shortly before they expire; one file whose
   address expired or was refused is signed again alone
   ([mobile-artifacts.md](mobile-artifacts.md) S2). So a page already open keeps loading the
   revision's files for up to a signed URL's lifetime (30 minutes by default) after its link
-  is turned off or its audience narrowed; the next open is refused at once.
+  is turned off or its access narrowed; the next open is refused at once.
 - A single file downloads as itself; a multi-file revision is fetched by manifest and
   zipped in the browser.
 
@@ -696,37 +881,42 @@ newer one exists the viewer offers to switch.
 
 ### 8.3 Share links
 
-- **Two kinds of link (D27).** An artifact has at most one live `latest` link, which opens
-  the newest ready revision at the time it is opened, and at most one live link per revision,
-  which stays on that revision. Sharing gives the `latest` link unless the person has switched
-  the viewer to an older revision; sharing while viewing the newest revision gives the
-  `latest` link, and the dialog also offers that revision's own link for someone who needs a
-  fixed version, such as one sent for sign-off.
-- **One link each, copied at any time.** Sharing again returns the same link. The dialog
-  switches its audience; it never mints a second link of the same kind.
+Rewritten for D31 (2026-12-08): the `latest` link is now general access, and revision links stay
+as they were.
+
+- **Anyone with the link is the `latest` link.** An artifact has at most one live `latest` link,
+  which opens the newest ready revision at the time it is opened. It is live while the
+  artifact's general access is Anyone with the link, with that tier's role, and it keeps the
+  address an existing public `latest` link already had. Copy link gives this public address
+  under Anyone with the link and the console address under every other tier (§6.4).
+- **Fixed-revision links are kept as they are.** An artifact has at most one live link per
+  revision, which stays on that revision, `public` or `org`, for someone who needs a fixed
+  version, such as one sent for sign-off. The share dialog lists them apart, and whoever can
+  share manages them (§6.1).
+- **`org` `latest` links made before this rewrite** keep their address and keep working (§16);
+  the share dialog no longer makes one.
 - `public`: anyone with the link. It is served by a read-only route outside every
   organization path (the `/orgs/:orgId` subtree answers non-members 404, so public reads
   cannot live there), returns the link's revision only, and sends `X-Robots-Tag: noindex`.
 - `org`: sign-in, then an organization membership check, then the same page.
 - The share page shows the artifact: title, content, download, and "Latest revision" or
   "Revision N". It shows no session, conversation or workspace.
-- Switching a link's audience keeps the link.
 - **Off and on.** Turning a link off stops it at once (410) for every new read; a page already
-  open keeps the addresses it was given until they expire (§8.1). Sharing the same artifact or
-  revision again turns that link back on, with the same address, as the owner chose. Turning
-  on takes the artifact's row lock, as creation does; an off revision link no longer protects
-  its revision (§10.1), so turning it on after that revision aged out is refused.
-- **Reset link** (P7). The owner and organization owners can reset a link: it gets a new
-  address at once, the old address answers 410, and the link keeps its kind, revision and
-  audience. Agents reset through Unshare's reset option, with the same authority.
-- **Who moves a `latest` link.** A live `latest` link, public or not, shows each revision as
-  soon as it is ready, and only people who may change the artifact add revisions (D28, §7.4):
-  members who can view it and organization owners. The publish result and the conversation
-  card name every live link and its audience, so the agent and the people in the session can
-  see what became public.
-- Before a link becomes `public`, the dialog says that copies already downloaded cannot be
-  recalled, and for a `latest` link that everyone holding it will see each revision published
-  after it, as soon as it is published.
+  open keeps the addresses it was given until they expire (§8.1). Turning the same link back
+  on, or choosing Anyone with the link again, brings back the same address. Turning on takes
+  the artifact's row lock, as creation does; an off revision link no longer protects its
+  revision (§10.1), so turning it on after that revision aged out is refused.
+- **Reset link** (P7). Whoever can share, and organization owners from the public-links review
+  page (§6.3), can reset a link: it gets a new address at once, the old address answers 410,
+  and the link keeps its kind, revision and audience. Agents reset through Unshare's reset
+  option, with the same authority.
+- **Who moves a `latest` link.** A live `latest` link shows each revision as soon as it is
+  ready, and only the owner and editors add revisions (§6.1, §7.2). The publish result and the
+  conversation card say when the artifact, or a folder it is in, is Anyone with the link, so
+  the agent and the people in the session can see what became public.
+- Before an artifact becomes Anyone with the link, or a revision link becomes `public`, the
+  dialog says that copies already downloaded cannot be recalled, and for the `latest` link that
+  everyone holding it will see each revision published after it, as soon as it is published.
 - Someone viewing a public share may also be signed in to the console, so HTML runs on the
   content domain on the share page too (§5.5).
 - **Links made before D27** keep working on their revision. Their token was never stored, so
@@ -882,10 +1072,9 @@ keeps its composer:
 
 - Header: back to the list, title, revision menu, Share, Download, Full screen.
 - More menu: rename, delete, for those allowed.
-- Info line: the producing agent, the audience, the update time.
-- Share dialog: the link it gives (the artifact's latest link, or the shown revision's link
-  when an older revision is shown), its audience switch, Copy, and Turn off; below it, the
-  artifact's other live links and the older links made before D27.
+- Info line: the producing agent, who has access, the update time.
+- Share dialog: §6.4's dialog, the same for an artifact and a folder; the fixed-revision links
+  and the older links made before D27 are listed apart in it.
 
 ### 11.4 Switching revisions
 
@@ -897,81 +1086,79 @@ keeps its composer:
 
 ### 11.5 The Artifacts page
 
-- Lists every artifact the viewer can see.
+- The Artifacts page is My Drive (§15). Its left side has three places: **My artifacts** (the
+  folder tree I own and my top-level artifacts), **Shared with me** (where I am on the list, or a
+  conversation or group I am in can see it) and **Organization** (general access is the
+  organization and listed, today's organization list).
 - Columns: title, type, producing agent, owner, last update, size, shared or not.
-- Filters: mine or the organization's, by agent, by type, and publicly shared.
-- Row actions: open, revisions, share and revoke, delete.
+- Filters: by agent, by type, and publicly shared; they work inside a folder as well.
+- Row actions: open, revisions, share, move, delete, each for those allowed (§6.1).
 - A link back to the originating session while it exists and is visible.
 
 ### 11.6 Screens and states for design
 
-| Screen                  | Where                                               | States                                                                                                                                                                               |
-| ----------------------- | --------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Artifact card           | The main conversation; a task thread in the dock    | Latest; newer revision available; deleted; no access; icons for page, document, slides, spreadsheet, image, PDF, code and other file; phone width                                    |
-| Artifacts tab list      | The right dock                                      | With content; empty; link to the Artifacts page                                                                                                                                      |
-| Viewer in the dock      | The right dock                                      | Header and info line; revision menu open; More menu; how the actions collapse at the dock's 380px minimum                                                                            |
-| Viewer in the left pane | The left pane, task thread kept in the dock         | As above, wide                                                                                                                                                                       |
-| Viewer body             | Both of the above and the standalone page           | Page (sandboxed frame); Markdown; image; PDF; DOCX and PPTX under their notice; a table, with the source switch for CSV and TSV; source; download-only file; loading; failed to load |
-| Viewer notices          | As above                                            | "Updated to vN"; viewing an older revision with a newer one available; zipping a multi-file download                                                                                 |
-| Standalone page         | An agent's link, Full screen, phone, Artifacts page | Desktop and phone; no access; revision aged out so the latest opened; deleted                                                                                                        |
-| Share dialog            | The viewer; the Artifacts page                      | Latest or revision link; switching the audience; copying; turning off and on; other and older links; not allowed to go `public`; the notices                                         |
-| Share page              | `public` and `org` links                            | Artifact, title and download; the user-generated-content banner with the source organization; revoked link; an `org` link opened by a non-member                                     |
-| Artifacts page          | The console's main navigation                       | List and filters; empty; row actions; delete confirmation stating it is final; phone                                                                                                 |
+| Screen                  | Where                                               | States                                                                                                                                                                                                                                                                                                    |
+| ----------------------- | --------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Artifact card           | The main conversation; a task thread in the dock    | Latest; newer revision available; deleted; no access; icons for page, document, slides, spreadsheet, image, PDF, code and other file; phone width                                                                                                                                                         |
+| Artifacts tab list      | The right dock                                      | With content; empty; link to the Artifacts page                                                                                                                                                                                                                                                           |
+| Viewer in the dock      | The right dock                                      | Header and info line; revision menu open; More menu; how the actions collapse at the dock's 380px minimum                                                                                                                                                                                                 |
+| Viewer in the left pane | The left pane, task thread kept in the dock         | As above, wide                                                                                                                                                                                                                                                                                            |
+| Viewer body             | Both of the above and the standalone page           | Page (sandboxed frame); Markdown; image; PDF; DOCX and PPTX under their notice; a table, with the source switch for CSV and TSV; source; download-only file; loading; failed to load                                                                                                                      |
+| Viewer notices          | As above                                            | "Updated to vN"; viewing an older revision with a newer one available; zipping a multi-file download                                                                                                                                                                                                      |
+| Standalone page         | An agent's link, Full screen, phone, Artifacts page | Desktop and phone; no access; revision aged out so the latest opened; deleted                                                                                                                                                                                                                             |
+| Share dialog            | The viewer; the Artifacts page; a folder            | The list with its role menus and an unlinked `<im>:<uid>` entry; the four general access tiers and their role; inherited entries greyed out with their folder; transfer ownership; "Editors can change permissions and share"; copying; fixed-revision and older links; not allowed to share; the notices |
+| Share page              | `public` and `org` links                            | Artifact, title and download; the user-generated-content banner with the source organization; revoked link; an `org` link opened by a non-member                                                                                                                                                          |
+| Artifacts page          | The console's main navigation                       | List and filters; empty; row actions; delete confirmation stating it is final; phone                                                                                                                                                                                                                      |
 
 ### 11.7 Editing with the agent
 
-The owner asked for this on 2026-11-30 (D29). The button sits on each row of the Artifacts
-page and in the standalone page's header; the in-session viewer does not need it.
+The owner asked for this on 2026-11-30 (D29), and it was rewritten for D30 and D31 on
+2026-12-08. The button sits on each row of the Artifacts page and in the standalone page's
+header; the in-session viewer does not need it.
 
-- **Who sees which button.** Only someone who can view the artifact sees either button; an
-  organization owner looking at a moderation row they cannot view sees neither, since a fork
-  would be a read §6.3 forbids. Among viewers, the button is "Edit with agent" for someone who
-  may change the artifact (D28) and can use its producing agent. It is Fork on an older
-  revision, for everyone, since an update always builds on the latest revision (§5.6); when
-  the producing agent was deleted; and when the person cannot use the producing agent, as an
-  agent may be shared with only some members. Every viewer may change an artifact (D28), so
-  the "you may not change it" confirmation appears only in those cases. The CP sends with each
-  artifact whether the person may edit, fork or neither, so the console does not restate D28.
-- **Which session.** The producing agent, working on the latest revision. Edit opens the
-  session that published the latest revision only when the person may continue it: their own
-  web conversation, or a session the console lets them continue (`canContinueSession`). Seeing
-  a session is not enough, since a web conversation has one human owner and continuing a
-  chat-platform session is a right of its own. Everything else opens a new web session with
-  the producing agent: someone else's conversation, a chat-platform conversation (Edit never
-  posts through the bot into a channel or thread), a cron or hook run, a task, a session
-  between agents, or one that no longer exists (P12).
+- **Who sees which button.** Edit with agent is this product's "Open to edit": it is for the
+  owner and editors. It opens the agent that first published the artifact by default, and the
+  person can pick another agent they can use, since any agent acts as them (§7.2). "Fork only
+  once the producing agent is deleted" is removed: with that agent deleted or unavailable to the
+  person, they pick another. A viewer gets Fork, Google's "Make a copy" (§7.4). On an older
+  revision it is Fork for everyone, since an update always builds on the latest revision
+  (§5.6). Someone who cannot view the artifact sees neither. The CP sends with each artifact
+  whether the person may edit, fork or neither, so the console does not restate §6.1.
+- **Which session.** The chosen agent, working on the latest revision. Edit opens the session
+  that published the latest revision only when the person may continue it and it is with the
+  chosen agent: their own web conversation, or a session the console lets them continue
+  (`canContinueSession`). Seeing a session is not enough, since a web conversation has one human
+  owner and continuing a chat-platform session is a right of its own. Everything else opens a
+  new web session with the chosen agent: someone else's conversation, a chat-platform
+  conversation (Edit never posts through the bot into a channel or thread), a cron or hook run,
+  a task, a session between agents, or one that no longer exists (P12).
 - **A new session** opens with the composer filled in, not sent, naming the artifact and its
   latest revision. The console builds the text from the artifact id and revision number,
-  never from free text in a link or from the title as an instruction, so the person adds what to change; the agent fetches the latest revision
-  and publishes with it as the base (§5.6, §7.1).
-- **Fork.** As the session opens, a confirmation says the person may not change the artifact,
-  or that an older revision cannot be changed, and that it will be forked. On confirming, the
-  fork is made at once, before any agent turn: a new artifact whose revision 1 is the revision
-  shown, recording its source (§7.4). Its files are copied inside the bucket, so the bytes
-  never pass through the CP and no agent has to fetch and republish them (P14). The copy goes
-  through the publish states: a pending revision, the copies, a check against the manifest,
-  then ready. The organization limit is checked under its lock first, a copy that never
-  finishes is cleaned up like an unfinished publish (§10.1), the source revision is held
-  against retention while it is copied (a deletion still wins at once, D13, and the fork fails), and the copies carry the `ac-cache=live`
-  tag. Each click carries an idempotency key, so a repeated click returns the same fork. A
-  fork made this way has no publishing session or daemon (§4). It belongs to
-  the person who clicked and only they can see it, until they widen it (P16). Its producer is
-  the source's producing agent, so that agent may publish to it; the fork opens beside a chat
-  session with it.
-- **A deleted or unavailable producing agent.** When the producing agent was deleted, or the
-  person cannot use it, the button is Fork and the person picks an agent they can use, which
-  becomes the fork's producer (P15); the CP checks the picked agent.
+  never from free text in a link or from the title as an instruction, so the person adds what
+  to change; the agent fetches the latest revision and publishes with it as the base (§5.6,
+  §7.1).
+- **Fork.** A confirmation says a copy will be made. On confirming, the fork is made at once,
+  before any agent turn: a new artifact whose revision 1 is the revision shown, recording its
+  source (§7.4). Its files are copied inside the bucket, so the bytes never pass through the CP
+  and no agent has to fetch and republish them (P14). The copy goes through the publish states:
+  a pending revision, the copies, a check against the manifest, then ready. The organization
+  limit is checked under its lock first, a copy that never finishes is cleaned up like an
+  unfinished publish (§10.1), the source revision is held against retention while it is copied
+  (a deletion still wins at once, D13, and the fork fails), and the copies carry the
+  `ac-cache=live` tag. Each click carries an idempotency key, so a repeated click returns the
+  same fork. A fork made this way has no publishing session or daemon (§4). It belongs to the
+  person who clicked and is Restricted (§7.4). It records the source's producing agent as its
+  producer, or the agent the person picks when that one was deleted or is unavailable to them
+  (P15), and opens beside a chat session with it.
 - **Not on share pages.** A share page offers no Fork (P13); the button lives only on the
   Artifacts page and the standalone page.
 
 **On the wire.** `getArtifact`, `listArtifacts` and `listSessionArtifacts` carry `edit` for the
-latest revision: `action` (`edit`, `fork` or `none`), `reason` (`agent-deleted` or
-`agent-unavailable`) when the agent makes it Fork, `agentId` (null when the person must pick
-one) and, for Edit, `session`, the conversation to reopen or null for a new web session. The
-console turns Edit into Fork for an older revision itself, from `latestRevision`. Using an
-agent is `resource.view` on it, as minting a webchat token is. Of the sessions
-`canContinueSession` admits, P12 and the list above leave only the person's own top-level web
-conversation with the producing agent, so that is the one session Edit reopens. The fork is
+latest revision: `action` (`edit`, `fork` or `none`), the default `agentId` (null when the
+person must pick one) and, for Edit, `session`, the conversation to reopen or null for a new web
+session; the rest of its shape is settled in the implementing change (§14.1). The console turns
+Edit into Fork for an older revision itself, from `latestRevision`. Using an agent is
+`resource.view` on it, as minting a webchat token is. The fork is
 `POST /orgs/:orgId/artifacts/:artifactId/forks` with the revision shown, an `agentId` when one
 must be picked, and an idempotency key scoped to the person. Its revision 1 records no session,
 no daemon and so no retention, as §10.1 keeps a revision with neither; a pending fork holds its
@@ -1002,10 +1189,11 @@ the loopback address with a locally trusted certificate.
 
 ## 13. Open questions
 
-| #   | Question                                                                                                                                                                              | Proposal                                                                                                                        |
-| --- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
-| P1  | Manifest in the database or as an object in the bucket                                                                                                                                | The database. File counts are bounded, and paths, sizes and digests are metadata of the same kind `session_file_snapshot` holds |
-| P5  | Whether the daemon also checks that the session fetched or published the base it names. The refusal tells the agent the latest number, so an agent can name it without merging (§5.6) | Not at first: the refusal tells the agent to fetch and reapply. Add the check if agents are seen skipping the merge             |
+| #   | Question                                                                                                                                                                              | Proposal                                                                                                                                           |
+| --- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| P1  | Manifest in the database or as an object in the bucket                                                                                                                                | The database. File counts are bounded, and paths, sizes and digests are metadata of the same kind `session_file_snapshot` holds                    |
+| P5  | Whether the daemon also checks that the session fetched or published the base it names. The refusal tells the agent the latest number, so an agent can name it without merging (§5.6) | Not at first: the refusal tells the agent to fetch and reapply. Add the check if agents are seen skipping the merge                                |
+| P19 | What a turn acts as when the walk of §7.3 reaches no person: a trigger whose creator was removed, the run of a deleted schedule, a chain through a purged session                     | As today (P10): it may publish a new artifact, which has no owner and is looked after by organization owners (D21), and is refused everything else |
 
 ### 13.1 Settled: P2, the content domain in current engines
 
@@ -1091,6 +1279,8 @@ resets through Unshare's reset option (§7.1, §8.3).
 
 ### 13.6 Settled: P8 to P11, who may update an artifact
 
+Superseded by D30 and D31 on 2026-12-08 (§7.2, §7.4); kept as the record of what shipped.
+
 The owner decided on 2026-11-30 that people who may change an artifact publish to it directly
 and everyone else forks it (D28, §7.4): "may change" means an organization member who can view
 the artifact, or an organization owner; the rule applies to every update; a fork is created by
@@ -1104,12 +1294,31 @@ everywhere.
 
 ### 13.7 Settled: P12 to P16, editing with the agent
 
+The Fork for someone who may not change the artifact is superseded by D30 and D31 on
+2026-12-08 (§11.7); P12 to P16 still hold.
+
 The owner decided on 2026-11-30, as proposed except P13: a chat-platform or expired last
 session opens a new web session (P12); share pages offer no Fork (P13); a fork made at the
 click copies its files inside the bucket (P14); with the producing agent deleted, Fork lets
 the person pick an agent they can use as the fork's producer (P15); such a fork belongs to the
 person who clicked, visible only to them (P16). An older revision is forked, never edited, for
 everyone.
+
+### 13.8 Settled: P17, P18 and the review of the sharing model
+
+The owner decided on 2026-12-08, on points raised in the review of the sharing model:
+
+- **Whose authority (D36):** when the specific person cannot be determined, look from the
+  session's initiator; §7.3 writes the walk out, and P19 records the cases it does not reach.
+- **P17 (D36):** a new artifact in an `editors` session is owned by the person found the same
+  way. Restricted, with the agent's editors at Editor on the list, follows the proposal; the
+  owner did not object to it, and did not confirm that part explicitly.
+- **Reads (D37):** accepted as written; §7.3 lists the consequences.
+- **Between phases (D38):** no switch; the interval is accepted, since nothing important is
+  stored as artifacts yet.
+- **An unlinked owner (D39):** organization owners hold only the rights that need no view; the
+  gap on platforms with no account linking is accepted for now.
+- **P18 (D40):** organization owners keep deleting any member's artifact as moderation.
 
 ## 14. Rollout
 
@@ -1132,3 +1341,177 @@ and management do not block using artifacts.
 Steps 1 to 4 shipped before §5.6 was in place: there, two concurrent updates both succeed
 and the higher number is the latest. The base revision check follows as its own change and waits
 for no later step.
+
+### 14.1 The sharing and folder model
+
+The sharing model is built and released first, folders second. PR counts are estimates.
+
+There is no switch: the new rules and the migration go live as each phase ships (D38). Between
+phase 1 and the share dialog, a colleague's change in a channel is refused and the owner has no
+dialog yet to grant Editor; the owner accepted that interval on 2026-12-08, since nothing
+important is stored as artifacts yet. The web dialog therefore follows the CP directly, to keep
+the interval short.
+
+| Phase | Scope                                                                                                                                                                                                                                                                                                                                                               | PRs (estimate) |
+| ----- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------- |
+| 1     | CP: owner, the list (with `<im>:<uid>` entries that take effect once linked), general access and the "editors can share" switch; the migration; the new decision; the sharing interfaces                                                                                                                                                                            | 3 to 4         |
+| 2     | Web: the share dialog (§6.4), the Artifacts page's My artifacts / Shared with me / Organization, the new conditions for the Fork and Edit buttons                                                                                                                                                                                                                   | 3              |
+| 3     | Agent side: every tool decides by the initiator's identity; the automatic fork and "only the agent that published it" are removed; the explanation when refused                                                                                                                                                                                                     | 1 to 2         |
+| 4     | Mobile app: the share panel                                                                                                                                                                                                                                                                                                                                         | 2              |
+| 5     | Docs: this document's §3, §4, §6, §7, §8.3, §11 and §13 brought to what shipped, and D4, which a Restricted artifact in a shared session no longer meets as written; product-conventions; [notes.md](notes.md) §5; [mobile-artifacts.md](mobile-artifacts.md) S1's `permissions`; `.oss-scanner/threat_model.md`'s artifact invariants; the agent tool descriptions | 1              |
+| 6     | Folders, CP: the table, inheritance with no depth limit, creating, putting in and moving out, deleting a folder                                                                                                                                                                                                                                                     | 3              |
+| 7     | Folders, web: the folder tree and view, moving; the share dialog is reused as it is                                                                                                                                                                                                                                                                                 | 3 to 4         |
+| 8     | A folder's public address and share page; the agent publishing into a folder, creating and listing folders                                                                                                                                                                                                                                                          | 3              |
+
+**The sharing model is five phases, about ten to twelve PRs; folders are three phases, about
+ten; about twenty-two in all.** A trash, requesting access and folders in the mobile app are not
+included. Each phase is verified on the test environment after it merges, against the acceptance
+items listed in the tracking issue when work starts.
+
+## 15. Folders
+
+Folders are the second step (D35). They behave as Google Drive's My Drive. The table lists
+Drive's behaviour, whether it was checked against Google's help pages (§17), and what happens
+here.
+
+| Drive's behaviour                                                                                                                                                  | Checked | Here                                                                                                                                                                |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A folder is the same kind of thing as a file: it has an owner, a list and general access, uses the same share dialog, and has the same roles                       | Yes     | Copied (rule 8)                                                                                                                                                     |
+| Sharing a folder gives the files and subfolders in it the same access                                                                                              | Yes     | Copied (rule 9), live                                                                                                                                               |
+| A single file cannot grant less than the folder above it; to be stricter, it has to be moved to another folder                                                     | Yes     | Copied                                                                                                                                                              |
+| A single file can grant more than its folder: it can be shared with people outside the folder's list                                                               | No      | Copied                                                                                                                                                              |
+| Access to a file without access to its folder: the file appears in Shared with me, and the folder is not visible                                                   | No      | Copied: the artifact appears in Shared with me, without the folder's name or breadcrumbs                                                                            |
+| A file you create or upload is yours, even in someone else's folder; transferring a folder's ownership does not take the files in it                               | Yes     | Copied (rule 10). The person who started the turn is the owner                                                                                                      |
+| A folder's owner can edit what others created in it (inherited)                                                                                                    | No      | Copied (rule 10)                                                                                                                                                    |
+| A folder's editors can open, edit and move any file in it and add new ones; by default they can also share                                                         | Yes     | Copied                                                                                                                                                              |
+| Someone with only view access cannot add to a folder or move things out of it                                                                                      | No      | Copied                                                                                                                                                              |
+| A move needs rights at both ends; without them nothing moves and a shortcut is made at the destination; moving into a folder in My Drive needs edit on it          | Yes     | Rights at both ends copied (rule 11); **no shortcuts**: without the rights, the move is refused with the reason                                                     |
+| A move is a move, not a copy; access inherited from the old folder does not come along, access given to the file directly stays                                    | Yes\*   | Copied (rule 11). Before a move, the person is told "these people will lose access"                                                                                 |
+| Once the owner turns off "Editors can change permissions and share", editors cannot move it                                                                        | No      | Copied: a move changes who has access, so it counts as changing permissions                                                                                         |
+| You cannot delete a file that is not yours; removing someone else's file from a shared folder returns it to its owner's My Drive, and only the owner can undo that | Yes     | Copied (rule 12): it returns to its owner's top level                                                                                                               |
+| An owner's deletion goes to the trash first, and is permanent after 30 days; until then others can still open it                                                   | Yes     | **The trash is not copied:** deletion stays final (D13). Once there is a trash, this is copied                                                                      |
+| Deleting a folder: the folder and what in it is yours go to the trash together; other people's files go back to their owners                                       | No      | **Different:** with no trash, deleting a folder deletes only the folder itself; none of the artifacts in it is deleted, and each goes back to its owner's top level |
+| An owner leaves the organization: an administrator can transfer their files to someone else in bulk                                                                | Yes     | Kept as today (D21): organization owners act as owner and can transfer it to someone else                                                                           |
+| Nesting has no limit (there is a very deep technical cap)                                                                                                          | No      | Copied: no product limit on depth, only a protective cap of 20 levels                                                                                               |
+| A folder whose general access is Anyone with the link: whoever holds the link can open the folder and everything in it, with the chosen role                       | Yes     | Copied: it opens the folder's share page, with the list, subfolders, viewing and download                                                                           |
+| Shared with me: files and folders others shared with you, and files shared by link that you opened                                                                 | Yes     | The first half copied; "opened by link" is not recorded or listed                                                                                                   |
+| Shortcuts, stars, folder colours (only for yourself), descriptions, search inside a folder                                                                         | Yes     | **None copied.** An artifact is in only one folder; the existing filters work inside a folder                                                                       |
+| A folder's "Limited access" (not inheriting from above), access expiry                                                                                             | Yes     | Not copied                                                                                                                                                          |
+
+\* The help page states this for moves into a shared drive; moves between folders in My Drive
+are handled the same way.
+
+**Shared drives are out of scope.** They differ from the above in that what is in one belongs to
+the drive (the team), not its creator, and stays when a member leaves; access is one of five
+member levels (Manager, Content manager, Contributor, Commenter, Viewer), not an owner per file;
+and only managers can delete for good and move things out. A shared drive amounts to "a folder
+the organization owns", and would be designed on its own if wanted.
+
+**This product's own:**
+
+- **Agents and folders:** publishing into a folder needs the initiator to have edit on the
+  folder; the new artifact belongs to the initiator and gets what the folder grants. An agent
+  can create a folder for the initiator, and lists the folders the initiator can see. When an
+  artifact cannot be put in a folder, it is published at the top level as usual and the agent
+  says why; publishing never fails because of a folder.
+- **Anyone in the conversation on a folder:** only a folder an agent created in a channel session
+  has this tier, with "Anyone in the conversation · Viewer" by default. A folder created in the
+  console belongs to no conversation, does not have the tier, and is Restricted by default.
+- **Created in a channel and published into a folder:** it gets both: its own default general
+  access (rule 7), and what the folder grants.
+- **The Artifacts page is My Drive** (§11.5). A folder's address is `?folder=<id>`.
+- **A folder's share page:** a folder whose general access is Anyone with the link has a page
+  that needs no sign-in, with the same viewer as an artifact's share page, and no Fork.
+- **The mobile app:** the share panel comes with the first step; folders wait for a later
+  phase, and the app's lists stay as they are until then.
+
+## 16. Existing artifacts
+
+### 16.1 The migration
+
+The principle: within what Google's model allows, whatever can be done today can still be done
+after migration. There is one migration, and every organization switches at the same time.
+
+| Today                                                                                | After migration                                                                                                                                                                                                                                                         |
+| ------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| The owner                                                                            | The owner, unchanged                                                                                                                                                                                                                                                    |
+| Private                                                                              | Restricted                                                                                                                                                                                                                                                              |
+| Visible to the organization (members can view it and have the agent change it today) | General access: the organization · **Editor**, listed on the Artifacts page; with "Editors can change permissions and share" turned off, since members cannot make it public today                                                                                      |
+| Channel-scoped (`external`)                                                          | General access: Anyone in the conversation · **Editor** (channel members can view and change it today), with editor sharing turned off likewise                                                                                                                         |
+| The `editors` audience (an agent's editors); no owner                                | That group on the list · Editor; one with no owner is still managed by organization owners                                                                                                                                                                              |
+| A live `latest` public link                                                          | General access: Anyone with the link · Viewer, at the same address. General access holds only one tier, so if the artifact was visible to the organization or channel-scoped, "the whole organization" or "this channel's members" goes on the list as a group · Editor |
+| A live `org` `latest` link                                                           | General access: the organization · Viewer, not listed on the Artifacts page, at the same address. If the artifact was visible to the organization or channel-scoped, it is merged by the rules below the table                                                          |
+| Fixed-revision links, revisions, fork relations                                      | Kept as they are. An existing fork is an ordinary artifact                                                                                                                                                                                                              |
+
+**When one artifact matches both an audience row and a link row,** they are merged by the
+principle above: everything each person can do today is kept; general access holds only one
+tier, so it takes the widest; an audience that is narrower but has a higher role goes on the
+list as a group. The live `latest` public link row is already written that way. A live `org`
+`latest` link follows the same approach:
+
+- **It was private:** the row in the table, the organization · Viewer, not listed on the
+  Artifacts page.
+- **It was visible to the organization:** the scope is the same, so the higher role is taken:
+  the organization · **Editor**, listed on the Artifacts page; the link keeps its address and
+  still opens.
+- **It was channel-scoped:** general access takes the wider tier, the organization · Viewer, not
+  listed on the Artifacts page, at the same address; "this channel's members" goes on the list
+  as a group · Editor.
+
+"Editors can change permissions and share", turned off by the audience row, stays off.
+
+### 16.2 Shipped behaviour that changes
+
+Compared with the released v2.19.0 and the v2.20.0 release candidates:
+
+- A new artifact: today the other people in the conversation can view it and have the agent
+  change it; from now on, by default they can only view it (rule 7). Existing artifacts are not
+  affected (§16.1).
+- A viewer asking the agent to change an artifact: today it sometimes lands directly and is
+  sometimes saved as a fork by itself; from now on it is refused, and the agent says the person
+  can only view it.
+- Editors can share by default, including making it public; today only the owner can make it
+  public. For migrated artifacts the switch is off.
+- Editors can rename; today only the owner can.
+- Any agent can make changes for someone with edit access; what an agent can fetch depends on
+  the initiator, no longer on the session's audience.
+- Chat users who have not linked an account can today have the agent fetch a channel's
+  artifacts, and from now on have to link first; the artifacts they create are ownerless today
+  and from now on belong to their chat identity. Organization owners can open such an artifact
+  today and from now on cannot; they turn its links off, transfer it and delete it (D39). On a
+  platform with no account linking, such as Telegram or Discord, the agent cannot fetch or
+  revise an existing artifact for anyone there (§6.2).
+- The private / organization switch and the old share dialog become §6.4's one dialog; the
+  meaning of `canRevise`, `whoCanOpen` and `forkedFrom` in the agent tools' results changes
+  with them.
+
+## 17. Sources on the Google side
+
+Google's help pages read on 2026-12-08:
+[Share files and folders](https://support.google.com/drive/answer/2494822),
+[Organize files](https://support.google.com/drive/answer/2375091),
+[Delete files](https://support.google.com/drive/answer/2375102),
+[Transfer ownership](https://support.google.com/drive/answer/2494892),
+[Shared with me](https://support.google.com/drive/answer/2375057),
+[Shortcuts](https://support.google.com/drive/answer/9700156), three pages on shared drives
+([access](https://support.google.com/a/users/answer/12380484),
+[adding files](https://support.google.com/a/users/answer/9310154),
+[moving in](https://support.google.com/drive/answer/13045066)), and the
+[Drive API's roles](https://developers.google.com/drive/api/guides/ref-roles).
+
+**Checked on those pages:** the three roles and what each can do; editors can share by default
+and the owner can turn that off; the three general access tiers and their choice of role;
+folder inheritance, and "a single file cannot grant less than its folder"; "a file you create or
+upload is yours", and transferring a folder does not take the files in it; ownership can be
+transferred only to someone it is already shared with; "you cannot delete a file that is not
+yours", and a file removed from a shared folder goes back to its owner; the trash and its 30
+days; a move needs rights at both ends, and moving into a folder needs edit on it;
+administrators can transfer a departed user's files; people who join a chat space after it was
+shared get access by themselves; Shared with me, shortcuts, stars and folder colours; shared
+drives' ownership and member levels.
+
+**Not checked on those pages, taken from general knowledge:** the rows of §15's table marked
+"No"; a third-party app acts as the user, within the scopes the user granted; the
+organization's "can be found in search" switch (the Drive API's `allowFileDiscovery`); the
+request-access flow. If one of them affects a choice before it is implemented, it should be
+checked again.
