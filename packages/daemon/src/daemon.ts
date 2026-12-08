@@ -21199,6 +21199,9 @@ export class Daemon {
         await this.webchatTransport.handleWebchatCancel(msg.chatId, msg.agentId)
         await this.waitForSafetyDrain(msg.agentId)
       }
+      // A busy session refuses the turn before its gate spends an evaluation on it; the transport's claim stays the authority.
+      if (msg.targetSessionId === undefined && this.webchatTransport.apiTurnBusy(contentKey))
+        return { msgId: msg.msgId, accepted: false, reason: 'busy' }
       if (!(await this.admitApiTurn(msg.agentId, protocol.data, op.text, msg.msgId, op.user)))
         return { msgId: msg.msgId, accepted: false, reason: 'declined' }
     }

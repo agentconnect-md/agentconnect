@@ -78,6 +78,7 @@ async function start(steering: boolean, opts: { holdFirst?: boolean } = {}) {
   })
   daemons.push(daemon)
   await daemon.start()
+  const gate = vi.spyOn(daemon as any, 'admitApiTurn')
   const chat = vi.fn()
   let seq = 0
   const turn = (turnId: string, text: string) =>
@@ -99,21 +100,19 @@ async function start(steering: boolean, opts: { holdFirst?: boolean } = {}) {
       .filter((e) => e.kind === 'output' && e.output.turnId === turnId && e.output.event?.kind === 'message')
       .map((e) => e.output.event.text)
       .join('')
-  return { turn, chat, events, done, text, prompts, steer, releaseFirst }
+  return { turn, chat, events, done, text, prompts, steer, gate, releaseFirst }
 }
 
 describe('an API turn while another runs on its session', () => {
   for (const steering of [true, false]) {
     it(`is refused busy rather than ${steering ? 'steered into the live turn' : 'queued behind it'}`, async () => {
-      const { turn, events, done, prompts, steer, releaseFirst } = await start(steering)
+      const { turn, events, done, prompts, steer, gate, releaseFirst } = await start(steering)
       expect(await turn(FIRST, 'First question')).toMatchObject({ accepted: true, turnId: FIRST })
       await vi.waitFor(() => expect(prompts).toHaveLength(1))
 
-      expect(await turn(SECOND, 'Second question')).toMatchObject({
-        accepted: false,
-        turnId: SECOND,
-        reason: 'busy'
-      })
+      expect(await turn(SECOND, 'Second question')).toMatchObject({ accepted: false, reason: 'busy' })
+      // Refused before its Decision gate, which spends no evaluation on it.
+      expect(gate).toHaveBeenCalledTimes(1)
       expect(steer).not.toHaveBeenCalled()
       expect(events().some((e) => (e.kind === 'output' ? e.output.turnId : e.done.turnId) === SECOND)).toBe(false)
 

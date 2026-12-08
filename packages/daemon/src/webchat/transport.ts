@@ -301,14 +301,19 @@ export class WebchatTransport {
     return { accepted: true, turnId }
   }
 
-  /** Claim a session for an API turn, or undefined while another is admitting, running before its `done`, or queued there. */
-  private claimApiAdmission(key: string): (() => void) | undefined {
-    if (this.apiAdmissions.has(key)) return undefined
+  /** Whether an API turn would land inside another on this session: one admitting, running before its `done`, or queued there. */
+  apiTurnBusy(key: string): boolean {
+    if (this.apiAdmissions.has(key)) return true
     const queued = this.host.serialQueue().get(key) ?? []
-    if (queued.some((entry) => entry.webchat?.doneSent !== true)) return undefined
+    if (queued.some((entry) => entry.webchat?.doneSent !== true)) return true
     // The gate outlives its head's `done` while that turn finalizes, and a caller who read the `done` may send the next turn.
     const head = this.host.activeGateEntries().get(key)
-    if (this.host.inflight().has(key) && head?.webchat?.doneSent !== true) return undefined
+    return this.host.inflight().has(key) && head?.webchat?.doneSent !== true
+  }
+
+  /** Claim a session for an API turn, or undefined while it is busy. */
+  private claimApiAdmission(key: string): (() => void) | undefined {
+    if (this.apiTurnBusy(key)) return undefined
     const token = Symbol(key)
     this.apiAdmissions.set(key, token)
     return () => {
