@@ -113,6 +113,7 @@ export function harness(
       latestLinkChanged: generalAccessFollowsLatestLink(new PgArtifactRepo(prisma)),
       folderLinkChanged: generalAccessFollowsFolderLink(new PgArtifactFolderRepo(prisma))
     }),
+    folders: new PgArtifactFolderRepo(prisma),
     webAppUrl: 'https://console.example.test',
     uploadUrlSeconds: 900,
     now: () => clock.now,

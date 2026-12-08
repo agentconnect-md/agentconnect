@@ -1142,6 +1142,8 @@ export interface NewArtifact extends ArtifactAudience {
   forkedFrom?: { artifactId: string; revision: number }
   /** Its general access and list; absent, the audience's §16.1 mapping, which keeps what the audience allowed. */
   sharing?: MigratedSharing
+  /** The folder it is published into; a folder gone by then leaves it at its owner's top level (§15). */
+  folderId?: string | null
 }
 
 /** A revision to record as pending; its size and file count come from the manifest. */

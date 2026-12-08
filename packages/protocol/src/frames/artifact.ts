@@ -17,6 +17,8 @@ export const ARTIFACT_LINKS_FEATURE = 'artifact-links-v2'
 export const ARTIFACT_FORK_FEATURE = 'artifact-fork-v1'
 /** This CP takes `generalAccess` on `artifact/share` and reports `access` and `role` on its results (artifacts.md §6.2, §7.2). */
 export const ARTIFACT_SHARING_FEATURE = 'artifact-sharing-v1'
+/** This CP takes `folderId` on a publish's begin and reports where it went, and answers `artifact/folder/create|list` (artifacts.md §7.2, §15). */
+export const ARTIFACT_FOLDERS_FEATURE = 'artifact-folders-v1'
 
 /** Files one revision may hold (artifacts.md §10.2). */
 export const ARTIFACT_MAX_FILES = 200
@@ -29,6 +31,8 @@ export const ARTIFACT_SEGMENT_MAX_BYTES = 255
 export const ARTIFACT_TITLE_MAX = 200
 /** Artifacts one `artifact/list` page holds at most. */
 export const ARTIFACT_LIST_PAGE_MAX = 25
+/** Folders one `artifact/folder/list` page holds at most. */
+export const ARTIFACT_FOLDER_LIST_PAGE_MAX = 50
 /** Live links one list entry or publish result carries at most, newest first. */
 export const ARTIFACT_LIST_SHARES_MAX = 20
 /** Paths one `stale-base` refusal lists at most, across added, changed and removed (artifacts.md §5.6). */
@@ -213,10 +217,44 @@ export const ArtifactAccessSummary = z.object({
   conversationProvider: z.string().min(1).max(64).optional(),
   /** People and groups on the list besides the owner. */
   entries: z.number().int().nonnegative(),
-  /** Anyone with the link opens it without signing in, through its own general access or, once folders exist, a folder's. */
+  /** Anyone with the link opens it without signing in, through its own general access or a folder's above it. */
   public: z.boolean()
 })
 export type ArtifactAccessSummary = z.infer<typeof ArtifactAccessSummary>
+
+/** Why a publish's `folderId` was not used: no folder the person can view, only a view of it, no member behind the turn, or deleted meanwhile (§15). */
+export const ArtifactFolderPlacementRefusal = z.enum(['not-found', 'cannot-add', 'no-member-authority', 'folder-gone'])
+export type ArtifactFolderPlacementRefusal = z.infer<typeof ArtifactFolderPlacementRefusal>
+
+/** Where a publish that named a folder went: into it, or to the person's top level with why (§15: publishing never fails because of a folder). */
+export const ArtifactFolderPlacement = z.discriminatedUnion('placed', [
+  z.object({ placed: z.literal(true), folderId: z.string().uuid(), name: ArtifactTitle }),
+  z.object({
+    placed: z.literal(false),
+    folderId: z.string().uuid(),
+    reason: z.string().min(1).max(64),
+    /** The CP's words for the agent to pass on. */
+    message: z.string().min(1).max(512)
+  })
+])
+export type ArtifactFolderPlacement = z.infer<typeof ArtifactFolderPlacement>
+
+/** A folder as the agent sees it (artifacts.md §15): who can open it, the person's role and its console address. */
+export const ArtifactFolderSummary = z.object({
+  folderId: z.string().uuid(),
+  name: ArtifactTitle,
+  /** The folder it is in, when the person can view it; absent at the top level or when they cannot. */
+  parentId: z.string().uuid().optional(),
+  /** The names of the folders above it the person can view, top first. */
+  path: z.array(ArtifactTitle).max(20),
+  role: ArtifactRole,
+  access: ArtifactAccessSummary,
+  /** The console page, `/<org slug>/artifacts?folder=<id>`, which needs a sign-in. */
+  linkPath: z.string().min(1).max(512),
+  link: z.string().url().optional(),
+  updatedAt: z.string().datetime()
+})
+export type ArtifactFolderSummary = z.infer<typeof ArtifactFolderSummary>
 
 export const ArtifactShareAudience = z.enum(['public', 'org'])
 export type ArtifactShareAudience = z.infer<typeof ArtifactShareAudience>
@@ -300,9 +338,14 @@ export const ArtifactPublishBeginReq = z
     /** An update built on this revision, accepted only while it is the latest (§5.6); send only to a CP with `artifact-base-v1`. */
     baseRevision: z.number().int().positive().optional(),
     /** An update meant to stand in for the latest, with no base compared; an update with neither is one too, as older daemons send. */
-    replace: z.literal(true).optional()
+    replace: z.literal(true).optional(),
+    /** A new artifact's folder, which needs the person's edit on it; send only to a CP with `artifact-folders-v1` (§15). */
+    folderId: z.string().uuid().optional()
   })
   .superRefine((req, ctx) => {
+    if (req.folderId !== undefined && req.artifactId !== undefined) {
+      ctx.addIssue({ code: 'custom', message: 'a folder is chosen only for a new artifact', path: ['folderId'] })
+    }
     if (req.baseRevision !== undefined && req.replace) {
       ctx.addIssue({ code: 'custom', message: 'name a base revision or replace, not both', path: ['replace'] })
     }
@@ -323,9 +366,11 @@ export const ArtifactPublishBeginOk = z.discriminatedUnion('state', [
     /** When the PUTs stop being accepted, epoch milliseconds. */
     expiresAt: z.number().int(),
     /** Set by a CP with `artifact-fork-v1` only, when this pending revision 1 forks the artifact the update named; upload to `artifactId` as usual. */
-    forkedFrom: ArtifactForkedFrom.optional()
+    forkedFrom: ArtifactForkedFrom.optional(),
+    /** For a begin that named `folderId`: whether the new artifact went into it, and why not (§15). */
+    folder: ArtifactFolderPlacement.optional()
   }),
-  ArtifactPublished.extend({ state: z.literal('ready') })
+  ArtifactPublished.extend({ state: z.literal('ready'), folder: ArtifactFolderPlacement.optional() })
 ])
 export type ArtifactPublishBeginOk = z.infer<typeof ArtifactPublishBeginOk>
 
@@ -578,6 +623,37 @@ export const ArtifactDeleteOk = z.object({
 })
 export type ArtifactDeleteOk = z.infer<typeof ArtifactDeleteOk>
 
+/** D→C REQ: create a folder for the person the turn acts as, at their top level or in `parentId` (artifacts.md §15). */
+export const ArtifactFolderCreateReq = z.object({
+  agentId: z.string().uuid(),
+  sessionId: z.string().min(1).max(200),
+  name: ArtifactTitle,
+  /** A folder the person can edit; absent, their top level. */
+  parentId: z.string().uuid().optional(),
+  initiator: ArtifactInitiator.optional()
+})
+export type ArtifactFolderCreateReq = z.infer<typeof ArtifactFolderCreateReq>
+
+/** C→D REP: the new folder, owned by the person, with the default general access of where it was created (§15). */
+export const ArtifactFolderCreateOk = ArtifactFolderSummary
+export type ArtifactFolderCreateOk = z.infer<typeof ArtifactFolderCreateOk>
+
+/** D→C REQ: one page of the folders the person can view, by name; `parentId` keeps those directly in one folder, `root` the top-level ones. */
+export const ArtifactFolderListReq = z.object({
+  agentId: z.string().uuid(),
+  sessionId: z.string().min(1).max(200),
+  parentId: z.union([z.string().uuid(), z.literal('root')]).optional(),
+  cursor: z.string().min(1).max(512).optional(),
+  initiator: ArtifactInitiator.optional()
+})
+export type ArtifactFolderListReq = z.infer<typeof ArtifactFolderListReq>
+
+export const ArtifactFolderListOk = z.object({
+  folders: z.array(ArtifactFolderSummary).max(ARTIFACT_FOLDER_LIST_PAGE_MAX),
+  nextCursor: z.string().min(1).max(512).optional()
+})
+export type ArtifactFolderListOk = z.infer<typeof ArtifactFolderListOk>
+
 /** `details.reason` of an `error` reply to an artifact frame; a string on the wire so a newer CP's reason still parses. */
 export const ArtifactRefusalReason = z.enum([
   /** The deployment does not offer artifacts: it has no transfer bucket or no content domain (artifacts.md §12). */
@@ -623,7 +699,11 @@ export const ArtifactRefusalReason = z.enum([
   /** `conversation` general access on an artifact that was not created in a conversation (§6.2). */
   'no-conversation',
   /** A notes run published something other than one Markdown file (notes.md §5). */
-  'notes-format'
+  'notes-format',
+  /** The person can only view the folder a new folder was asked in; creating in it needs edit (§15). */
+  'folder-add-forbidden',
+  /** A new folder would nest deeper than folders may (§15). */
+  'folder-too-deep'
 ])
 export type ArtifactRefusalReason = z.infer<typeof ArtifactRefusalReason>
 

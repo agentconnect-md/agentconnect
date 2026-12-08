@@ -15,11 +15,14 @@ import {
   ARTIFACT_SHARING_TOOLS,
   ARTIFACT_TOOLS,
   artifactToolsFor,
+  createArtifactFolder,
   deleteArtifact,
   fetchArtifact,
+  listArtifactFolders,
   listArtifacts,
   NOTES_IMAGE_REFUSAL,
   publishArtifact,
+  PUBLISH_ARTIFACT_FOLDER_TOOL,
   PUBLISH_ARTIFACT_TOOL,
   shareArtifact,
   shareLinksNotice,
@@ -81,6 +84,7 @@ function harness(root: FakeNode, overrides: Partial<ArtifactPort> = {}) {
     baseServed: () => true,
     forkServed: () => true,
     sharingServed: () => false,
+    foldersServed: () => false,
     turn: async () => ({ sessionId: 'session-1', turn: 'msg-1', initiator: { kind: 'console', userId: 'user-1' } }),
     begin: async (req) => {
       begins.push(req)
@@ -114,6 +118,12 @@ function harness(root: FakeNode, overrides: Partial<ArtifactPort> = {}) {
       throw new Error('unused')
     },
     delete: async () => {
+      throw new Error('unused')
+    },
+    createFolder: async () => {
+      throw new Error('unused')
+    },
+    listFolders: async () => {
       throw new Error('unused')
     },
     network: () => 'public',
@@ -1728,5 +1738,191 @@ describe('shareArtifact general access (artifact-sharing-v1)', () => {
         shareArtifact(ctx(), { artifactId: ARTIFACT, generalAccess: { tier: 'organization' } }, h.deps)
       ).rejects.toThrow(pattern)
     }
+  })
+})
+
+describe('artifact folders (artifact-folders-v1, artifacts.md §15)', () => {
+  const FOLDER = '3f2504e0-4f89-41d3-9a0c-0305e82c3301'
+  const access: ArtifactAccessSummary = {
+    owner: 'member',
+    ownerName: 'Dana',
+    generalAccess: { tier: 'conversation', role: 'viewer', listed: false },
+    conversationProvider: 'slack',
+    entries: 0,
+    public: false
+  }
+  const summary = (role: 'owner' | 'editor' | 'viewer' = 'owner') => ({
+    folderId: FOLDER,
+    name: 'Launch',
+    path: [],
+    role,
+    access,
+    linkPath: `/example-org/artifacts?folder=${FOLDER}`,
+    link: `https://console.example.test/example-org/artifacts?folder=${FOLDER}`,
+    updatedAt: '2026-12-08T10:00:00.000Z'
+  })
+  const withFolders = (overrides: Partial<ArtifactPort> = {}) =>
+    harness({ 'index.html': '<p>hi</p>' }, { foldersServed: () => true, ...overrides })
+
+  it('offers the folder tools and publishArtifact’s folderId only toward a CP that serves them', () => {
+    const names = (tools: { name: string }[]) => tools.map((t) => t.name)
+    const without = artifactToolsFor(true, { thread: 'T1' }, true, true, true)
+    expect(names(without)).not.toContain('createArtifactFolder')
+    expect(JSON.stringify(without.find((t) => t.name === 'publishArtifact'))).not.toContain('folderId')
+    const served = artifactToolsFor(true, { thread: 'T1' }, true, true, true, true)
+    expect(names(served)).toEqual(expect.arrayContaining(['listArtifactFolders', 'createArtifactFolder']))
+    expect(served.find((t) => t.name === 'publishArtifact')).toBe(PUBLISH_ARTIFACT_FOLDER_TOOL)
+    expect(JSON.stringify(PUBLISH_ARTIFACT_FOLDER_TOOL.inputSchema)).toContain('folderId')
+    expect(artifactToolsFor(true, { thread: checkCoordinate('d1') }, true, true, true, true)).toEqual([])
+  })
+
+  it('publishes into a folder, sending folderId, and says where it went', async () => {
+    const h = withFolders({
+      begin: async (req) => {
+        h.begins.push(req)
+        return {
+          state: 'pending',
+          artifactId: ARTIFACT,
+          revision: 1,
+          uploads: req.manifest.files.map((f) => ({
+            path: f.path,
+            url: `https://store.example.test/${f.path}`,
+            headers: {}
+          })),
+          expiresAt: 0,
+          folder: { placed: true, folderId: FOLDER, name: 'Launch' }
+        }
+      }
+    })
+    const result = (await publishArtifact(
+      ctx(),
+      { path: 'index.html', title: 'Q3 report', folderId: FOLDER.toUpperCase() },
+      h.deps
+    )) as Record<string, unknown>
+    expect(h.begins[0]).toMatchObject({ folderId: FOLDER })
+    expect(result).toMatchObject({ folder: { folderId: FOLDER, name: 'Launch' } })
+    expect(result).not.toHaveProperty('folderNotice')
+  })
+
+  it('reports a publish left at the top level with the control plane’s reason', async () => {
+    const h = withFolders({
+      begin: async (req) => ({
+        state: 'pending',
+        artifactId: ARTIFACT,
+        revision: 1,
+        uploads: req.manifest.files.map((f) => ({
+          path: f.path,
+          url: `https://store.example.test/${f.path}`,
+          headers: {}
+        })),
+        expiresAt: 0,
+        folder: {
+          placed: false,
+          folderId: FOLDER,
+          reason: 'cannot-add',
+          message: 'the person who started this turn can only view the folder "Launch"'
+        }
+      })
+    })
+    const result = (await publishArtifact(
+      ctx(),
+      { path: 'index.html', title: 'Q3 report', folderId: FOLDER },
+      h.deps
+    )) as {
+      folder: unknown
+      folderNotice: string
+    }
+    expect(result.folder).toBeNull()
+    expect(result.folderNotice).toMatch(/published at the top level/)
+    expect(result.folderNotice).toMatch(/can only view the folder "Launch"/)
+  })
+
+  it('refuses folderId on an update or toward a CP without folders, before anything uploads', async () => {
+    const update = withFolders()
+    const onUpdate = await failure(
+      publishArtifact(
+        ctx(),
+        { path: 'index.html', artifactId: ARTIFACT, baseRevision: 1, folderId: FOLDER },
+        update.deps
+      )
+    )
+    expect(onUpdate.message).toMatch(/applies only to a new artifact/)
+    const older = harness({ 'index.html': '<p>hi</p>' })
+    const unserved = await failure(
+      publishArtifact(ctx(), { path: 'index.html', title: 'Q3', folderId: FOLDER }, older.deps)
+    )
+    expect(unserved.message).toMatch(/folders are not available/)
+    expect(update.begins).toEqual([])
+    expect(older.begins).toEqual([])
+    expect(
+      await failure(publishArtifact(ctx(), { path: 'index.html', title: 'Q3', folderId: 'x' }, older.deps))
+    ).toHaveProperty('message', expect.stringMatching(/folderId must be a folder id/))
+  })
+
+  it('creates and lists folders as the turn’s person, and words refusals', async () => {
+    const creates: unknown[] = []
+    const lists: unknown[] = []
+    const h = withFolders({
+      createFolder: async (req) => {
+        creates.push(req)
+        return summary()
+      },
+      listFolders: async (req) => {
+        lists.push(req)
+        return { folders: [summary('viewer')], nextCursor: 'next' }
+      }
+    })
+    const created = (await createArtifactFolder(ctx(), { name: ' Launch ', parentId: FOLDER }, h.deps)) as Record<
+      string,
+      unknown
+    >
+    expect(creates[0]).toMatchObject({
+      name: 'Launch',
+      parentId: FOLDER,
+      initiator: { kind: 'console', userId: 'user-1' }
+    })
+    expect(created).toMatchObject({
+      folderId: FOLDER,
+      role: 'owner',
+      canAddTo: true,
+      link: expect.stringContaining('?folder=')
+    })
+    expect(created.whoCanOpen).toMatch(/Members of the Slack conversation/)
+    const listed = (await listArtifactFolders(ctx(), { parentId: 'root' }, h.deps)) as {
+      folders: Array<Record<string, unknown>>
+      nextCursor: string
+    }
+    expect(lists[0]).toMatchObject({ parentId: 'root' })
+    expect(listed).toMatchObject({ folders: [{ role: 'viewer', canAddTo: false }], nextCursor: 'next' })
+    const refused = withFolders({
+      createFolder: async () => {
+        throw new WireError('SCOPE_DENIED', 'the person can only view the folder "Launch"', false, {
+          reason: 'folder-add-forbidden'
+        })
+      },
+      listFolders: async () => {
+        throw new WireError('SCOPE_DENIED', 'no such folder', false, { reason: 'not-found' })
+      }
+    })
+    expect((await failure(createArtifactFolder(ctx(), { name: 'x', parentId: FOLDER }, refused.deps))).message).toMatch(
+      /can only view the folder "Launch"; nothing was created/
+    )
+    expect((await failure(listArtifactFolders(ctx(), { parentId: FOLDER }, refused.deps))).message).toMatch(
+      /no such folder that the person who started this turn can open/
+    )
+    const off = harness({ 'index.html': '<p>hi</p>' })
+    expect((await failure(listArtifactFolders(ctx(), {}, off.deps))).message).toMatch(/not available/)
+  })
+
+  it('explains folders in the tool guide only where they are offered', async () => {
+    const tools = artifactToolsFor(true, { thread: 'T1' }, true, true, true, true)
+    const guide = (await getToolGuide({ ...ctx(), tools }, { tool: 'publishArtifact' }, {})) as {
+      rules: string[]
+      examples: Array<{ arguments: Record<string, unknown> }>
+    }
+    expect(guide.rules.some((rule) => rule.startsWith('Folders work as in Google Drive'))).toBe(true)
+    expect(guide.examples.some((example) => 'folderId' in example.arguments)).toBe(true)
+    const plain = (await getToolGuide(ctx(), { tool: 'publishArtifact' }, {})) as { rules: string[] }
+    expect(plain.rules.some((rule) => rule.startsWith('Folders'))).toBe(false)
   })
 })

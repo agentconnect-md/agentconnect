@@ -370,7 +370,7 @@ export function sendMessageGuide(
 }
 
 /** When to publish an artifact rather than share a file, and how revisions, links and fetches work (artifacts.md §2.1, §7). */
-export function artifactGuide(offered: boolean): Record<string, unknown> {
+export function artifactGuide(offered: boolean, foldersOffered = false): Record<string, unknown> {
   return {
     tool: 'publishArtifact',
     ...(offered ? {} : { availability: 'Unavailable here: this session is not offered the artifact tools.' }),
@@ -419,7 +419,18 @@ export function artifactGuide(offered: boolean): Record<string, unknown> {
         'downloaded copies cannot be recalled. unshareArtifact turns a link off, and sharing again brings the same ' +
         'address back; with `reset: true` it gives a leaked link a new address.',
       'Where offered, deleteArtifact removes an artifact for good — every revision, its files and its share links — ' +
-        'so use it only when the person asks to delete it; only its owner or an organization owner may.'
+        'so use it only when the person asks to delete it; only its owner or an organization owner may.',
+      ...(foldersOffered
+        ? [
+            'Folders work as in Google Drive: what is in a folder can be opened by everyone the folder is shared with, ' +
+              'and a folder whose general access is Anyone with the link opens publicly with everything in it. ' +
+              'listArtifactFolders shows the folders the person can open and whether they can add to each ' +
+              '(`canAddTo`); createArtifactFolder makes one for them, which in a channel the conversation’s members ' +
+              'can open as viewers. Publish a new artifact into one with `folderId`: it stays the person’s and needs ' +
+              'their edit on the folder. When it cannot go in, it is published at their top level anyway and ' +
+              '`folderNotice` says why; tell them. A new revision stays where the artifact is.'
+          ]
+        : [])
     ],
     examples: [
       {
@@ -438,6 +449,18 @@ export function artifactGuide(offered: boolean): Record<string, unknown> {
           baseRevision: 3
         }
       },
+      ...(foldersOffered
+        ? [
+            {
+              use: 'Publish a new report into a folder from listArtifactFolders',
+              arguments: {
+                path: 'files:outputs/q3-report.html',
+                title: 'Q3 revenue report',
+                folderId: '00000000-0000-4000-8000-000000000002'
+              }
+            }
+          ]
+        : []),
       {
         use: 'Replace the latest revision with a report regenerated from scratch',
         arguments: {
@@ -452,6 +475,10 @@ export function artifactGuide(offered: boolean): Record<string, unknown> {
 
 export const getToolGuide: ToolHandler<TaskReachDeps> = async (ctx, args, deps) => {
   const { tool, action } = parseArgs(GET_TOOL_GUIDE_ARGS, args)
-  if (tool === 'publishArtifact') return artifactGuide(ctx.tools.some((t) => t.name === 'publishArtifact'))
+  if (tool === 'publishArtifact')
+    return artifactGuide(
+      ctx.tools.some((t) => t.name === 'publishArtifact'),
+      ctx.tools.some((t) => t.name === 'createArtifactFolder')
+    )
   return sendMessageGuide(ctx, action, await taskReachOf(ctx, deps))
 }

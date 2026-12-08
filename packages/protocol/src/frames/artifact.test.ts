@@ -22,6 +22,10 @@ import {
   ArtifactCannotChange,
   ArtifactShareResult,
   ARTIFACT_SHARING_FEATURE,
+  ARTIFACT_FOLDERS_FEATURE,
+  ArtifactFolderCreateReq,
+  ArtifactFolderListReq,
+  ArtifactFolderSummary,
   ARTIFACT_STALE_PATHS_MAX,
   artifactPathProblem,
   buildEnvelope,
@@ -421,6 +425,69 @@ describe('artifact delete frames', () => {
     expect(ArtifactDeleteOk.safeParse(ok).success).toBe(true)
     expect(ArtifactDeleteOk.safeParse({ ...ok, deletedAt: 'yesterday' }).success).toBe(false)
     expect(ArtifactRefusalReason.safeParse('delete-forbidden').success).toBe(true)
+  })
+})
+
+describe('artifact folder frames (artifacts.md §15)', () => {
+  const FOLDER = '33333333-3333-4333-8333-333333333333'
+  const base = { agentId: AGENT, sessionId: 'webchat:s1', initiator: { kind: 'console', userId: 'u-1' } } as const
+
+  it('registers create and list, and names its feature', () => {
+    expect(ARTIFACT_FOLDERS_FEATURE).toBe('artifact-folders-v1')
+    for (const type of ['artifact/folder/create', 'artifact/folder/list']) {
+      expect(isFrameType(type)).toBe(true)
+      expect(isFrameType(`${type}/ok`)).toBe(true)
+    }
+    const create = { ...base, name: 'Launch', parentId: FOLDER }
+    const decoded = decodeEnvelope(encode(buildEnvelope('artifact/folder/create', create)))
+    expect(decoded.ok && decoded.frame.payload).toEqual(create)
+    expect(ArtifactFolderCreateReq.safeParse({ ...base, name: ' ' }).success).toBe(false)
+    expect(ArtifactFolderListReq.safeParse({ ...base, parentId: 'root' }).success).toBe(true)
+    expect(ArtifactFolderListReq.safeParse({ ...base, parentId: 'top' }).success).toBe(false)
+  })
+
+  it('takes a folder only for a new artifact, and reports where the publish went', () => {
+    const begin = {
+      agentId: AGENT,
+      sessionId: 'webchat:s1',
+      title: 'Report',
+      manifest: { entry: 'index.html', files: [file('index.html')] },
+      idempotencyKey: 'publish-0001',
+      network: 'cluster',
+      folderId: FOLDER
+    }
+    expect(ArtifactPublishBeginReq.safeParse(begin).success).toBe(true)
+    expect(ArtifactPublishBeginReq.safeParse({ ...begin, artifactId: ARTIFACT, replace: true }).success).toBe(false)
+    const pending = {
+      state: 'pending',
+      artifactId: ARTIFACT,
+      revision: 1,
+      uploads: [],
+      expiresAt: 1,
+      folder: { placed: false, folderId: FOLDER, reason: 'cannot-add', message: 'you can only view it' }
+    }
+    expect(ArtifactPublishBeginOk.safeParse(pending).success).toBe(true)
+    const placed = { ...pending, folder: { placed: true, folderId: FOLDER, name: 'Launch' } }
+    expect(ArtifactPublishBeginOk.safeParse(placed).success).toBe(true)
+  })
+
+  it('summarizes a folder with its access and console address', () => {
+    const summary = {
+      folderId: FOLDER,
+      name: 'Launch',
+      path: [],
+      role: 'owner',
+      access: {
+        owner: 'member',
+        generalAccess: { tier: 'conversation', role: 'viewer', listed: false },
+        conversationProvider: 'slack',
+        entries: 0,
+        public: false
+      },
+      linkPath: `/acme/artifacts?folder=${FOLDER}`,
+      updatedAt: '2026-12-08T10:00:00.000Z'
+    }
+    expect(ArtifactFolderSummary.safeParse(summary).success).toBe(true)
   })
 })
 

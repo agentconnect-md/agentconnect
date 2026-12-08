@@ -226,6 +226,8 @@ export function artifactIdempotencyKey(parts: {
   title?: string
   /** The base sent with the update, or `replace`; absent when neither travels (artifacts.md §5.6). */
   base?: number | 'replace'
+  /** A new artifact's folder, so another folder is another publication (artifacts.md §15). */
+  folderId?: string
   manifest: ArtifactManifest
 }): string {
   const files = [...parts.manifest.files].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0))
@@ -239,7 +241,8 @@ export function artifactIdempotencyKey(parts: {
         parts.title ?? null,
         parts.manifest.entry,
         files.map((f) => [f.path, f.sha256, f.bytes, f.mediaType]),
-        ...(parts.base !== undefined ? [parts.base] : [])
+        ...(parts.base !== undefined ? [parts.base] : []),
+        ...(parts.folderId !== undefined ? [{ folderId: parts.folderId }] : [])
       ])
     )
     .digest('hex')

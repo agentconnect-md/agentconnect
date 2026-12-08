@@ -192,8 +192,13 @@ import {
   ARTIFACT_LINKS_FEATURE,
   ARTIFACT_FORK_FEATURE,
   ARTIFACT_SHARING_FEATURE,
+  ARTIFACT_FOLDERS_FEATURE,
   type ArtifactDeleteOk,
   type ArtifactDeleteReq,
+  type ArtifactFolderCreateOk,
+  type ArtifactFolderCreateReq,
+  type ArtifactFolderListOk,
+  type ArtifactFolderListReq,
   type ArtifactFetchOk,
   type ArtifactFetchReq,
   type ArtifactGeneralAccessOk,
@@ -1383,6 +1388,11 @@ export class CpClient {
     return this.supportsArtifactShares() && this.supportsServerFeature(ARTIFACT_SHARING_FEATURE)
   }
 
+  /** Whether the connected CP takes a publish's `folderId` and answers the folder frames; the folder tools are offered only then. */
+  supportsArtifactFolders(): boolean {
+    return this.supportsArtifacts() && this.supportsServerFeature(ARTIFACT_FOLDERS_FEATURE)
+  }
+
   /** Record a pending revision and presign one PUT per file, or the ready result a replayed key reached. */
   async beginArtifactPublish(payload: ArtifactPublishBeginReq, orgId?: string): Promise<ArtifactPublishBeginOk> {
     return (await this.artifactRequest('artifact/publish/begin', payload, orgId)) as ArtifactPublishBeginOk
@@ -1429,6 +1439,16 @@ export class CpClient {
     return (await this.artifactRequest('artifact/delete', payload, orgId)) as ArtifactDeleteOk
   }
 
+  /** A folder for the turn's person (artifacts.md §15). */
+  async createArtifactFolder(payload: ArtifactFolderCreateReq, orgId?: string): Promise<ArtifactFolderCreateOk> {
+    return (await this.artifactRequest('artifact/folder/create', payload, orgId)) as ArtifactFolderCreateOk
+  }
+
+  /** One page of the folders the turn's person can view. */
+  async listArtifactFolders(payload: ArtifactFolderListReq, orgId?: string): Promise<ArtifactFolderListOk> {
+    return (await this.artifactRequest('artifact/folder/list', payload, orgId)) as ArtifactFolderListOk
+  }
+
   /** An `artifact/*` request to a CP that advertised its feature; a refusal rejects with its `details.reason`. */
   private async artifactRequest(
     type:
@@ -1438,7 +1458,9 @@ export class CpClient {
       | 'artifact/list'
       | 'artifact/share'
       | 'artifact/unshare'
-      | 'artifact/delete',
+      | 'artifact/delete'
+      | 'artifact/folder/create'
+      | 'artifact/folder/list',
     payload:
       | ArtifactPublishBeginReq
       | ArtifactPublishCompleteReq
@@ -1446,7 +1468,9 @@ export class CpClient {
       | ArtifactListReq
       | ArtifactShareReq
       | ArtifactUnshareReq
-      | ArtifactDeleteReq,
+      | ArtifactDeleteReq
+      | ArtifactFolderCreateReq
+      | ArtifactFolderListReq,
     orgId?: string
   ): Promise<unknown> {
     this.requireReady(type)
@@ -1455,7 +1479,9 @@ export class CpClient {
         ? ARTIFACT_SHARES_FEATURE
         : type === 'artifact/delete'
           ? ARTIFACT_DELETE_FEATURE
-          : ARTIFACTS_FEATURE
+          : type === 'artifact/folder/create' || type === 'artifact/folder/list'
+            ? ARTIFACT_FOLDERS_FEATURE
+            : ARTIFACTS_FEATURE
     if (!this.supportsServerFeature(feature)) {
       throw new WireError('UNKNOWN_FRAME', `this control plane does not answer ${type}`, false)
     }

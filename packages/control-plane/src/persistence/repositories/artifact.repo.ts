@@ -726,6 +726,13 @@ export class PgArtifactRepo implements ArtifactRepo {
     const id = randomUUID()
     await holdOrgTotal(tx, artifact.orgId, manifestBytes(revision.manifest), limits)
     const sharing = artifact.sharing ?? migratedSharing(artifact, null)
+    // A share lock keeps the folder until this commits; one deleted meanwhile leaves the artifact at the top level (§15).
+    let folderId: string | null = null
+    if (artifact.folderId) {
+      const held = await tx.$queryRaw<Array<{ id: string }>>`
+        SELECT "id" FROM "artifact_folder" WHERE "id" = ${artifact.folderId}::uuid AND "orgId" = ${artifact.orgId} FOR SHARE`
+      folderId = held[0]?.id ?? null
+    }
     const created = await tx.artifact.create({
       include: WITH_ACCESS,
       data: {
@@ -747,6 +754,7 @@ export class PgArtifactRepo implements ArtifactRepo {
         revisionCounter: 1,
         forkedFromArtifactId: artifact.forkedFrom?.artifactId ?? null,
         forkedFromRevision: artifact.forkedFrom?.revision ?? null,
+        folderId,
         ...(artifact.notesSource
           ? {
               ...notesWhere(artifact.notesSource),

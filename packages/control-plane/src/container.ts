@@ -1290,6 +1290,7 @@ export function buildContainer(
               bot: repos.bot
             }),
           shares: artifactShares,
+          folders: repos.artifactFolder,
           // The total a deployment-level service delivers with the org's session policy (org-session-policy.md).
           orgBytesLimit: (orgId) => repos.orgSessionPolicy.artifactBytesLimit(orgId),
           // Lazy over `httpDeps` (assigned below): a share uses the member's identities as the console resolves them.

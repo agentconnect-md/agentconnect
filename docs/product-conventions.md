@@ -1218,6 +1218,19 @@ person the turn acts as can open, with their role on each.
   deletion, the session gets `deleteArtifact`. Its description says the deletion removes
   every revision, the files and every share link and cannot be undone. Only the owner or an
   organization owner may delete.
+- **Folders, for the person.** Toward a control plane that serves folders
+  (`artifact-folders-v1`), the session also gets `listArtifactFolders`, the folders the person
+  can open with their role on each, who can open it and its console link, and
+  `createArtifactFolder`, which makes one that is theirs, at their top level or in a folder they
+  can edit. A folder the agent makes in a channel is open to that conversation's members as
+  viewers, and one made elsewhere follows where it was made as a new artifact does; a folder
+  made in the console is Restricted. `publishArtifact` takes a `folderId` for a new artifact:
+  it goes in only when the person can edit the folder, stays theirs and gets what the folder
+  grants. When it cannot go in, because the person only views the folder, cannot see it or is
+  not a linked member, it is published at their top level anyway and the result says why, for
+  the agent to pass on; publishing never fails because of a folder. The result says when the
+  artifact is public through a folder it is in. Toward an older control plane neither tool is
+  offered and `publishArtifact` has no `folderId`.
 
 ## Self-authored channel roots
 
