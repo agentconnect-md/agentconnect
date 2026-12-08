@@ -95,7 +95,10 @@ describe('organization artifact list', () => {
     const ownerless = await publish(h, orphan.agent, orphan.sessionId)
     // Widened by Dana from her private session: Erin sees the artifact but not the session it came from.
     const widened = await publish(h, priv.agent, priv.sessionId)
-    await prisma.artifact.update({ where: { id: widened.artifactId }, data: { visibility: 'org' } })
+    await prisma.artifact.update({
+      where: { id: widened.artifactId },
+      data: { visibility: 'org', generalAccess: 'organization', generalAccessRole: 'editor', listed: true }
+    })
     // An origin session that has been purged.
     const purged = await publish(h, org.agent, org.sessionId)
     await prisma.artifact.update({
@@ -125,7 +128,8 @@ describe('organization artifact list', () => {
       originSessionId: org.sessionId,
       originSessionVisible: true,
       shared: { any: true, public: true },
-      permissions: { rename: false, changeAudience: false, sharePublic: false, revokeShares: false },
+      // An organization-visible artifact migrates to the organization as editors, who rename but do not share (§16.1).
+      permissions: { rename: true, changeAudience: false, sharePublic: false, revokeShares: false },
       latest: {
         number: 1,
         entryMediaType: 'text/markdown',
@@ -182,8 +186,9 @@ describe('organization artifact list', () => {
     const none = { rename: false, changeAudience: false, sharePublic: false, revokeShares: false }
     for (const [userId, artifact, sessionId, expected] of [
       [dana, danaOrg, org.sessionId, all],
-      [erin, danaOrg, org.sessionId, none],
-      [DEFAULT_OWNER_ID, danaOrg, org.sessionId, all],
+      [erin, danaOrg, org.sessionId, { ...none, rename: true }],
+      // An organization owner is one more member there: an editor who may not share, who moderates links (§6.3).
+      [DEFAULT_OWNER_ID, danaOrg, org.sessionId, { ...none, rename: true, revokeShares: true }],
       [DEFAULT_OWNER_ID, editorsArtifact, editors.sessionId, { ...all, changeAudience: false }]
     ] as const) {
       const listed = (await listAs(userId, h.service)).artifacts.find((row) => row.id === artifact.artifactId)
@@ -298,7 +303,7 @@ describe('artifact rename and audience change', () => {
   const patch = (userId: string, service: Service, artifactId: string, payload: object) =>
     appAs(userId, service).inject({ method: 'PATCH', url: `${ORG}/artifacts/${artifactId}`, payload })
 
-  it('lets the owner, and an organization owner who can view, rename and move between private and org', async () => {
+  it('lets the owner move between private and org, and editors rename (§6.1)', async () => {
     const h = harness()
     const dana = await makeUser(`patch-dana-${randomUUID()}`, 'collaborator')
     const erin = await makeUser(`patch-erin-${randomUUID()}`, 'collaborator')
@@ -321,23 +326,24 @@ describe('artifact rename and audience change', () => {
     expect((await patch(DEFAULT_OWNER_ID, h.service, danaPrivate.artifactId, { audience: 'org' })).statusCode).toBe(404)
     expect((await patch(erin, h.service, danaPrivate.artifactId, { title: 'x' })).statusCode).toBe(404)
 
-    // Dana widens it, keeping its share; Erin now sees it but still may not change it.
+    // Dana widens it, keeping its share; Erin now edits it, so she renames it but may not change who has access.
     const shareId = await share(dana, h.service, danaPrivate.artifactId, 'public')
     const widened = await patch(dana, h.service, danaPrivate.artifactId, { audience: 'org', title: 'Q3 final' })
     expect(widened.json()).toMatchObject({ title: 'Q3 final', audience: { visibility: 'org' } })
     expect(await idsOf(erin, h.service)).toContain(danaPrivate.artifactId)
-    const forbidden = await patch(erin, h.service, danaPrivate.artifactId, { title: 'mine now' })
+    expect((await patch(erin, h.service, danaPrivate.artifactId, { title: 'Q3 final v2' })).statusCode).toBe(200)
+    const forbidden = await patch(erin, h.service, danaPrivate.artifactId, { audience: 'private' })
     expect(forbidden.statusCode).toBe(403)
     expect(forbidden.json()).toMatchObject({ code: 'ARTIFACT_UPDATE_FORBIDDEN' })
-    expect((await patch(erin, h.service, danaPrivate.artifactId, { audience: 'private' })).statusCode).toBe(403)
     expect(await prisma.artifactShare.findUniqueOrThrow({ where: { id: shareId } })).toMatchObject({
       audience: 'public',
       revokedAt: null
     })
 
-    // An organization owner who can view an org artifact renames it and narrows it, which hides it from them.
+    // An organization owner edits an org artifact like any member but does not narrow it; its owner does, which hides it.
     expect((await patch(DEFAULT_OWNER_ID, h.service, danaOrg.artifactId, { title: 'Moderated' })).statusCode).toBe(200)
-    expect((await patch(DEFAULT_OWNER_ID, h.service, danaOrg.artifactId, { audience: 'private' })).statusCode).toBe(200)
+    expect((await patch(DEFAULT_OWNER_ID, h.service, danaOrg.artifactId, { audience: 'private' })).statusCode).toBe(403)
+    expect((await patch(dana, h.service, danaOrg.artifactId, { audience: 'private' })).statusCode).toBe(200)
     expect(await idsOf(DEFAULT_OWNER_ID, h.service)).not.toContain(danaOrg.artifactId)
     expect((await patch(DEFAULT_OWNER_ID, h.service, danaOrg.artifactId, { audience: 'org' })).statusCode).toBe(404)
     expect((await patch(dana, h.service, danaOrg.artifactId, { audience: 'org' })).statusCode).toBe(200)
@@ -367,8 +373,9 @@ describe('artifact rename and audience change', () => {
     expect((await patch(DEFAULT_OWNER_ID, h.service, ownerless.artifactId, { audience: 'org' })).statusCode).toBe(200)
     expect(await idsOf(erin, h.service)).toContain(ownerless.artifactId)
 
-    // Erin edits the agent so she views the artifact, but she does not own it.
-    expect((await patch(erin, h.service, editorsArtifact.artifactId, { title: 'x' })).statusCode).toBe(403)
+    // Erin edits the agent, so she is an editor of the artifact: she renames it but may not change who has access.
+    expect((await patch(erin, h.service, editorsArtifact.artifactId, { title: 'x' })).statusCode).toBe(200)
+    expect((await patch(erin, h.service, editorsArtifact.artifactId, { audience: 'org' })).statusCode).toBe(409)
     expect(
       (await patch(DEFAULT_OWNER_ID, h.service, editorsArtifact.artifactId, { title: 'Renamed' })).statusCode
     ).toBe(200)
@@ -395,7 +402,8 @@ describe('public share moderation', () => {
     await publish(h, org.agent, org.sessionId, { artifactId: orgArtifact.artifactId })
 
     const hidden = await share(dana, h.service, danaPrivate.artifactId, 'public', null)
-    const visible = await share(erin, h.service, orgArtifact.artifactId, 'org')
+    // Only those who may share turn a link on (§6.1); the organization's members edit this one but may not share it.
+    const visible = await share(dana, h.service, orgArtifact.artifactId, 'org')
     const publicOrg = await share(dana, h.service, orgArtifact.artifactId, 'public', null)
     const revoked = await share(dana, h.service, orgArtifact.artifactId, 'public', 2)
     await appAs(dana, h.service).inject({

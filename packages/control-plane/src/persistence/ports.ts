@@ -115,6 +115,13 @@ import type {
   ArtifactReachSession,
   ArtifactViewer
 } from '../authorization/artifact-policy.js'
+import type {
+  ArtifactAccessEntry,
+  ArtifactGeneralAccess,
+  ArtifactGrantRole,
+  MigratedSharing,
+  SharingState
+} from '../authorization/artifact-roles.js'
 import type { RevisionRetentionFacts, UnfinishedRevisionFacts } from '../artifacts/retention.js'
 import type { ApiKeyPermission } from '../domain/api-key-permission.js'
 import type { DutyMemberKey, DutyReconcilePlan, DutyEdge, AgentSeed } from '../domain/duty.js'
@@ -1057,6 +1064,12 @@ export type ArtifactRevisionState = 'pending' | 'ready' | 'closed'
 export interface ArtifactRecord extends ArtifactAudience {
   id: string
   title: string
+  /** General access and People with access (artifacts.md §4.1). */
+  generalAccess: ArtifactGeneralAccess
+  generalAccessRole: ArtifactGrantRole
+  listed: boolean
+  editorsCanShare: boolean
+  accessEntries: readonly ArtifactAccessEntry[]
   originSessionId: string | null
   /** The agent that produced revision 1, which alone may change the artifact (§7.2); null only for a row with no revision. */
   producedByAgentId: string | null
@@ -1098,6 +1111,8 @@ export interface NewArtifact extends ArtifactAudience {
   originSessionId: string | null
   /** Set for a fork: its source and the revision the update was built on (§7.4). */
   forkedFrom?: { artifactId: string; revision: number }
+  /** Its general access and list; absent, the audience's §16.1 mapping, which keeps what the audience allowed. */
+  sharing?: MigratedSharing
 }
 
 /** A revision to record as pending; its size and file count come from the manifest. */
@@ -1218,6 +1233,12 @@ export interface ArtifactRepo {
   /** Under the artifact's row lock, mark a pending revision ready or close it when a newer one got there first (§5.6); null when gone. */
   markReady(orgId: string, artifactId: string, number: number): Promise<ArtifactCompletion | null>
   get(orgId: string, id: string): Promise<ArtifactRecord | null>
+  /** Apply `change` to the artifact's sharing under its row lock, given its live `latest` link's audience then (§4.1); null when gone. */
+  changeSharing(
+    orgId: string,
+    id: string,
+    change: (state: SharingState, latestLink: ArtifactShareAudience | null) => SharingState
+  ): Promise<ArtifactRecord | null>
   getRevision(orgId: string, artifactId: string, number: number): Promise<ArtifactRevisionRecord | null>
   /** Ready revisions, newest first. */
   listRevisions(orgId: string, artifactId: string): Promise<ArtifactRevisionRecord[]>

@@ -4,14 +4,14 @@ import { z } from 'zod'
 import type { ZodTypeProvider } from '../plugins/zod.js'
 import type { HttpDeps } from '../deps.js'
 import { orgOf, ctxOf } from '../rbac.js'
+import { isArtifactOwner, type ArtifactViewer } from '../../authorization/artifact-policy.js'
 import {
-  ArtifactAction,
-  canActOnArtifact,
-  canRevokeArtifactShare,
-  canViewArtifact,
-  isArtifactOwner,
-  type ArtifactViewer
-} from '../../authorization/artifact-policy.js'
+  ArtifactPermission,
+  artifactCan,
+  sharingAfterAudienceWrite,
+  type ArtifactPermission as Permission
+} from '../../authorization/artifact-roles.js'
+import { artifactAccessSubjects, derivedAudience, sharingOf } from '../../artifacts/sharing.js'
 import { canView, canViewSession } from '../../authorization/policy.js'
 import { AgentId, DaemonId, SessionId } from '../../domain/ids.js'
 import { NoConnection } from '../../orchestrator/outbound.js'
@@ -120,6 +120,10 @@ export function artifactRoutes(deps: HttpDeps) {
   return async function artifactRoutesPlugin(app: FastifyInstance): Promise<void> {
     const r = app.withTypeProvider<ZodTypeProvider>()
     const sessionAccess = makeSessionAccessResolver(deps)
+    const can = (permission: Permission, artifact: ArtifactRecord, viewer: ArtifactViewer) =>
+      artifactCan(permission, sharingOf(artifact), viewer)
+    const canViewArtifact = (artifact: ArtifactRecord, viewer: ArtifactViewer) =>
+      can(ArtifactPermission.View, artifact, viewer)
 
     /** The request's member as a viewer of these audiences; the session resolver answers the same external and editors questions for a copied audience. */
     const viewerFor = async (
@@ -138,15 +142,7 @@ export function artifactRoutes(deps: HttpDeps) {
 
     /** The request's member as a viewer of `artifacts`. */
     const viewerOf = (req: FastifyRequest, artifacts: readonly ArtifactRecord[]) =>
-      viewerFor(
-        req,
-        artifacts.map((artifact) => ({
-          visibility: artifact.visibility,
-          externalProvider: artifact.externalProvider,
-          externalScopeId: artifact.externalScopeId,
-          ...(artifact.editorsAgentId ? { agentId: artifact.editorsAgentId } : {})
-        }))
-      )
+      viewerFor(req, artifacts.flatMap(artifactAccessSubjects))
 
     /** The request's member as a viewer of every audience the organization's artifacts were given, for a list read in SQL. */
     const orgViewerOf = async (req: FastifyRequest): Promise<ArtifactViewer> => {
@@ -243,11 +239,7 @@ export function artifactRoutes(deps: HttpDeps) {
       return {
         id: artifact.id,
         title: artifact.title,
-        audience: {
-          visibility: artifact.visibility,
-          externalProvider: artifact.externalProvider,
-          editorsAgentId: artifact.editorsAgentId
-        },
+        audience: derivedAudience(artifact),
         owner,
         viewerIsOwner: isArtifactOwner(artifact, viewer.identitySet),
         originSessionId: artifact.originSessionId,
@@ -263,10 +255,10 @@ export function artifactRoutes(deps: HttpDeps) {
         createdAt: artifact.createdAt.toISOString(),
         updatedAt: artifact.updatedAt.toISOString(),
         permissions: {
-          rename: canActOnArtifact(ArtifactAction.Rename, artifact, viewer),
-          changeAudience: canActOnArtifact(ArtifactAction.ChangeAudience, artifact, viewer),
-          sharePublic: canActOnArtifact(ArtifactAction.SharePublic, artifact, viewer),
-          revokeShares: canActOnArtifact(ArtifactAction.RevokeShare, artifact, viewer)
+          rename: can(ArtifactPermission.Rename, artifact, viewer),
+          changeAudience: audienceWritable(artifact) && can(ArtifactPermission.Share, artifact, viewer),
+          sharePublic: can(ArtifactPermission.Share, artifact, viewer),
+          revokeShares: can(ArtifactPermission.ModerateLink, artifact, viewer)
         }
       }
     }
@@ -302,7 +294,7 @@ export function artifactRoutes(deps: HttpDeps) {
       if (artifact.notesSource != null) return { action: 'none' as const, reason: null, agentId: null, session: null }
       const { action, reason } = artifactEditAction({
         canView: canViewArtifact(artifact, viewer),
-        mayChange: canActOnArtifact(ArtifactAction.Update, artifact, viewer),
+        mayChange: can(ArtifactPermission.Update, artifact, viewer),
         agent: !agent ? 'deleted' : canView(agent, ctxOf(req)) ? 'usable' : 'unavailable'
       })
       const agentId = action === 'none' || reason !== null ? null : (producerId as string)
@@ -369,6 +361,10 @@ export function artifactRoutes(deps: HttpDeps) {
       return { artifact, viewer, canView: canViewArtifact(artifact, viewer) }
     }
 
+    /** An older client may move only a `private` or `org` audience, as before (§4.1 Compatibility). */
+    const audienceWritable = (artifact: ArtifactRecord) =>
+      artifact.visibility === 'private' || artifact.visibility === 'org'
+
     /** A refused action: 403 to someone who can view the artifact, otherwise it does not exist for them. */
     const refuse = (reply: FastifyReply, canView: boolean, code = 'ARTIFACT_SHARE_FORBIDDEN') =>
       canView
@@ -376,7 +372,7 @@ export function artifactRoutes(deps: HttpDeps) {
             error: 'Forbidden',
             statusCode: 403,
             code,
-            message: 'only the artifact’s owner or an organization owner can do this'
+            message: 'your role on this artifact does not allow this'
           })
         : reply.code(404).send(notFound)
 
@@ -635,7 +631,7 @@ export function artifactRoutes(deps: HttpDeps) {
           tags: [Tag.Artifacts],
           summary: 'Rename an artifact or change its audience',
           description:
-            'Sets the title, moves the audience between `private` and `org`, or both, and answers `getArtifact`’s body. The artifact’s owner may do either, and so may an organization owner on an artifact they can view; existing shares are left as they are. An audience copied from an `external` or `editors` session cannot be changed: 409 `ARTIFACT_AUDIENCE_FIXED`, and nothing is applied. 403 `ARTIFACT_UPDATE_FORBIDDEN` for anyone else who can view the artifact; 404 when the caller cannot view it; 409 `ARTIFACT_CHANGED` when its owner or audience changed while the request was decided, to be retried.',
+            'Sets the title, moves the audience between `private` and `org`, or both, and answers `getArtifact`’s body. Renaming is for the owner and editors; moving the audience is for whoever may share (the owner, or an editor while editors can share), and moves general access with it: `org` makes the organization editors, `private` makes it Restricted (artifacts.md §4.1, §6.1). Existing shares are left as they are. An audience copied from an `external` or `editors` session cannot be changed: 409 `ARTIFACT_AUDIENCE_FIXED`, and nothing is applied. 403 `ARTIFACT_UPDATE_FORBIDDEN` for anyone else who can view the artifact, for each change they may not make; 404 when the caller cannot view it; 409 `ARTIFACT_CHANGED` when its owner or audience changed while the request was decided, to be retried.',
           operationId: 'updateArtifact',
           params: ArtifactParams,
           body: UpdateArtifactBody,
@@ -647,11 +643,14 @@ export function artifactRoutes(deps: HttpDeps) {
         const found = await managed(req, req.params.artifactId)
         if (!found) return reply.code(404).send(notFound)
         const { artifact, viewer, canView } = found
-        if (!canActOnArtifact(ArtifactAction.Rename, artifact, viewer)) {
+        const { title, audience } = req.body
+        if (title !== undefined && !can(ArtifactPermission.Rename, artifact, viewer)) {
           return refuse(reply, canView, 'ARTIFACT_UPDATE_FORBIDDEN')
         }
-        const { title, audience } = req.body
-        if (audience !== undefined && !canActOnArtifact(ArtifactAction.ChangeAudience, artifact, viewer)) {
+        if (audience !== undefined && !can(ArtifactPermission.Share, artifact, viewer)) {
+          return refuse(reply, canView, 'ARTIFACT_UPDATE_FORBIDDEN')
+        }
+        if (audience !== undefined && !audienceWritable(artifact)) {
           return reply.code(409).send({
             error: 'Conflict',
             statusCode: 409,
@@ -666,7 +665,14 @@ export function artifactRoutes(deps: HttpDeps) {
           { visibility: artifact.visibility, ownerIdentity: artifact.ownerIdentity },
           { ...(title !== undefined ? { title } : {}), ...(audience !== undefined ? { visibility: audience } : {}) }
         )
-        if (!updated) {
+        // An older client's audience write moves general access the same way (§4.1 Compatibility).
+        const changed =
+          updated && audience !== undefined
+            ? await deps.repos.artifact.changeSharing(orgOf(req), artifact.id, (state) =>
+                sharingAfterAudienceWrite(state, audience)
+              )
+            : updated
+        if (!changed) {
           if (!(await deps.repos.artifact.get(orgOf(req), artifact.id))) return reply.code(404).send(notFound)
           return reply.code(409).send({
             error: 'Conflict',
@@ -675,7 +681,7 @@ export function artifactRoutes(deps: HttpDeps) {
             message: 'the artifact’s owner or audience changed meanwhile; try again'
           })
         }
-        return await artifactBody(req, updated, viewer)
+        return await artifactBody(req, changed, viewer)
       }
     )
 
@@ -1010,7 +1016,7 @@ export function artifactRoutes(deps: HttpDeps) {
           tags: [Tag.Artifacts],
           summary: 'Turn on or get an artifact link',
           description:
-            'Returns the artifact’s `latest` link, which opens the newest ready revision whenever it is opened, or with `revision` that revision’s own link, which stays on it. An artifact has one link of each, so this returns the same link every time, address included: 200 when it was already live, with the audience it has, which this never changes (switch it through `updateArtifactShare`); 201 when this request turned it on, a new link or one that was off, with the requested audience and the same address it had before. Anyone who can view the artifact may get a live link and turn one on as `org`; turning one on as `public` is for the artifact’s owner, or an organization owner who can view it. 403 `ARTIFACT_SHARE_FORBIDDEN` when the caller can view the artifact but may not turn the link on with this audience; 404 when they cannot view it, or the revision does not exist or is no longer kept; 409 `ARTIFACT_REVISION_NOT_READY` while the revision is still uploading.',
+            'Returns the artifact’s `latest` link, which opens the newest ready revision whenever it is opened, or with `revision` that revision’s own link, which stays on it. An artifact has one link of each, so this returns the same link every time, address included: 200 when it was already live, with the audience it has, which this never changes (switch it through `updateArtifactShare`); 201 when this request turned it on, a new link or one that was off, with the requested audience and the same address it had before. Anyone who can view the artifact may get a live link; turning one on is for whoever may share (the owner, or an editor while editors can share; artifacts.md §6.1). Turning the `latest` link on moves general access with it: `public` is Anyone with the link, `org` the organization, unlisted (§8.3). 403 `ARTIFACT_SHARE_FORBIDDEN` when the caller can view the artifact but may not turn the link on with this audience; 404 when they cannot view it, or the revision does not exist or is no longer kept; 409 `ARTIFACT_REVISION_NOT_READY` while the revision is still uploading.',
           operationId: 'createArtifactShare',
           params: ArtifactParams,
           body: CreateArtifactShareBody,
@@ -1050,7 +1056,7 @@ export function artifactRoutes(deps: HttpDeps) {
           target,
           audience: req.body.audience,
           enabledByIdentity: `user:${ctxOf(req).userId}`,
-          mayTurnOn: req.body.audience === 'org' || canActOnArtifact(ArtifactAction.SharePublic, artifact, viewer)
+          mayTurnOn: can(ArtifactPermission.Share, artifact, viewer)
         })
         if (outcome.state === 'gone') return reply.code(404).send(revisionNotFound)
         if (outcome.state === 'forbidden') return refuse(reply, canView)
@@ -1078,7 +1084,7 @@ export function artifactRoutes(deps: HttpDeps) {
         const found = await managed(req, req.params.artifactId)
         if (!found) return reply.code(404).send(notFound)
         const { artifact, viewer, canView } = found
-        if (!canView && !canActOnArtifact(ArtifactAction.RevokeShare, artifact, viewer)) {
+        if (!canView && !can(ArtifactPermission.ModerateLink, artifact, viewer)) {
           return reply.code(404).send(notFound)
         }
         const members: Members = new Map()
@@ -1094,7 +1100,7 @@ export function artifactRoutes(deps: HttpDeps) {
           tags: [Tag.Artifacts],
           summary: 'Switch a link’s audience',
           description:
-            'Moves a live link between `public` and `org`; the address stays the same, and the caller becomes the one who last turned it on. Only the artifact’s owner, or an organization owner who can view it, may do this. 403 `ARTIFACT_SHARE_FORBIDDEN` for anyone else who can view the artifact; 404 when the caller cannot view it, or the link does not exist or is off.',
+            'Moves a live link between `public` and `org`; the address stays the same, and the caller becomes the one who last turned it on. For whoever may share (artifacts.md §6.1); the `latest` link moves general access with it. 403 `ARTIFACT_SHARE_FORBIDDEN` for anyone else who can view the artifact; 404 when the caller cannot view it, or the link does not exist or is off.',
           operationId: 'updateArtifactShare',
           params: ArtifactShareParams,
           body: UpdateArtifactShareBody,
@@ -1106,7 +1112,7 @@ export function artifactRoutes(deps: HttpDeps) {
         const found = await managed(req, req.params.artifactId)
         if (!found) return reply.code(404).send(notFound)
         const { artifact, viewer, canView } = found
-        if (!canActOnArtifact(ArtifactAction.SharePublic, artifact, viewer)) return refuse(reply, canView)
+        if (!can(ArtifactPermission.Share, artifact, viewer)) return refuse(reply, canView)
         const share = await deps.artifactShares.setAudience(
           orgOf(req),
           artifact.id,
@@ -1126,7 +1132,7 @@ export function artifactRoutes(deps: HttpDeps) {
           tags: [Tag.Artifacts],
           summary: 'Reset a link',
           description:
-            'Gives a link a new address at once, for one that leaked: the old address answers 410 `ARTIFACT_SHARE_REVOKED` from then on, and the link keeps its kind, revision, audience and whether it is on. The artifact’s owner and organization owners may reset, including an organization owner who cannot view the artifact, who then gets no address back. 403 `ARTIFACT_SHARE_FORBIDDEN` for anyone else who can view the artifact; 404 when the caller cannot view it or the link does not exist; 409 `ARTIFACT_SHARE_LEGACY` for a link made before one link per kind, whose address was never stored: turn it off instead.',
+            'Gives a link a new address at once, for one that leaked: the old address answers 410 `ARTIFACT_SHARE_REVOKED` from then on, and the link keeps its kind, revision, audience and whether it is on. Whoever may share, and organization owners, may reset, including an organization owner who cannot view the artifact, who then gets no address back. 403 `ARTIFACT_SHARE_FORBIDDEN` for anyone else who can view the artifact; 404 when the caller cannot view it or the link does not exist; 409 `ARTIFACT_SHARE_LEGACY` for a link made before one link per kind, whose address was never stored: turn it off instead.',
           operationId: 'resetArtifactShare',
           params: ArtifactShareParams,
           response: { 200: ArtifactShareDto, 403: ErrorDto, 404: ErrorDto, 409: ErrorDto }
@@ -1139,10 +1145,10 @@ export function artifactRoutes(deps: HttpDeps) {
         const { artifact, viewer, canView } = found
         const share = await deps.artifactShares.get(orgOf(req), artifact.id, req.params.shareId)
         if (!share) {
-          const manages = canView || canActOnArtifact(ArtifactAction.ResetShare, artifact, viewer)
+          const manages = canView || can(ArtifactPermission.ModerateLink, artifact, viewer)
           return reply.code(404).send(manages ? shareNotFound : notFound)
         }
-        if (!canActOnArtifact(ArtifactAction.ResetShare, artifact, viewer)) return refuse(reply, canView)
+        if (!can(ArtifactPermission.ModerateLink, artifact, viewer)) return refuse(reply, canView)
         const reset = await deps.artifactShares.reset(orgOf(req), artifact.id, share.id)
         if (reset === null) return reply.code(404).send(shareNotFound)
         if (reset === 'legacy') {
@@ -1164,7 +1170,7 @@ export function artifactRoutes(deps: HttpDeps) {
           tags: [Tag.Artifacts],
           summary: 'Turn a link off',
           description:
-            'Turns a link off; the next read of the link answers 410 `ARTIFACT_SHARE_REVOKED`. Turning it on again through `createArtifactShare` brings back the same address, except for a legacy link, which stays off. The artifact’s owner and organization owners may turn a link off, including an organization owner who cannot view the artifact, and so may the member who last turned it on. Turning off a link that is off succeeds again. 403 `ARTIFACT_SHARE_FORBIDDEN` for anyone else who can view the artifact; 404 when the caller cannot view it or the link does not exist.',
+            'Turns a link off; the next read of the link answers 410 `ARTIFACT_SHARE_REVOKED`. Turning it on again through `createArtifactShare` brings back the same address, except for a legacy link, which stays off. Whoever may share, and organization owners, may turn a link off, including an organization owner who cannot view the artifact; turning the `latest` link off leaves general access Restricted when the link gave it (§8.3). Turning off a link that is off succeeds again. 403 `ARTIFACT_SHARE_FORBIDDEN` for anyone else who can view the artifact; 404 when the caller cannot view it or the link does not exist.',
           operationId: 'revokeArtifactShare',
           params: ArtifactShareParams,
           response: { 204: z.null(), 403: ErrorDto, 404: ErrorDto, 409: ErrorDto }
@@ -1178,10 +1184,10 @@ export function artifactRoutes(deps: HttpDeps) {
         const share = await deps.artifactShares.get(orgOf(req), artifact.id, req.params.shareId)
         // Someone who can neither view nor manage the artifact learns nothing about it, not even that a share is missing.
         if (!share) {
-          const manages = canView || canActOnArtifact(ArtifactAction.RevokeShare, artifact, viewer)
+          const manages = canView || can(ArtifactPermission.ModerateLink, artifact, viewer)
           return reply.code(404).send(manages ? shareNotFound : notFound)
         }
-        if (!canRevokeArtifactShare(artifact, share, viewer)) return refuse(reply, canView)
+        if (!can(ArtifactPermission.ModerateLink, artifact, viewer)) return refuse(reply, canView)
         const revoked = await deps.artifactShares.revoke(orgOf(req), artifact.id, share.id)
         if (!revoked) return reply.code(404).send(shareNotFound)
         return reply.code(204).send(null)
@@ -1207,7 +1213,7 @@ export function artifactRoutes(deps: HttpDeps) {
         const found = await managed(req, req.params.artifactId)
         if (!found) return reply.code(404).send(notFound)
         const { artifact, viewer, canView } = found
-        if (!canActOnArtifact(ArtifactAction.Delete, artifact, viewer)) {
+        if (!can(ArtifactPermission.Delete, artifact, viewer)) {
           return canView
             ? reply.code(403).send({
                 error: 'Forbidden',
