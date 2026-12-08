@@ -8907,6 +8907,7 @@
       "youAlone": "You",
       "orgOwners": "Organization owners",
       "orgOwnersHint": "This artifact has no owner, so organization owners manage it.",
+      "orgOwnersHintFolder": "This folder has no owner, so organization owners manage it.",
       "notLinked": "Takes effect once linked",
       "platformUser": "{platform} user",
       "organization": "Everyone in {org}",
@@ -8916,6 +8917,8 @@
       "deletedAgent": "a deleted agent",
       "agentEditorsHint": "Everyone who can edit this agent",
       "inherited": "From {folder}",
+      "changeOnFolder": "This access comes from {folder}. Change it on the folder.",
+      "folderHint": "Everything in this folder, and in the folders in it, gets the access given here.",
       "role": {
         "viewer": "Viewer",
         "editor": "Editor"
@@ -8982,6 +8985,7 @@
         "changed": "The owner changed in the meantime. Try again.",
         "noConversation": "This artifact wasn’t created in a conversation.",
         "gone": "This artifact or link is no longer available.",
+        "folderGone": "This folder no longer exists, or you can no longer open it.",
         "notReady": "This revision is still uploading. Try again in a moment.",
         "legacyReset": "This link was created before links could be reset. Turn it off instead.",
         "failed": "Something went wrong. Try again."
@@ -9220,6 +9224,78 @@
         },
         "loadFailed": "Public links couldn’t be loaded. Try again later.",
         "forbidden": "Only organization owners can see the organization’s public links."
+      }
+    },
+    "folders": {
+      "new": "New folder",
+      "type": "Folder",
+      "breadcrumbs": "Folder path",
+      "inFolder": "In {folder}",
+      "moreFolders": "Show more folders",
+      "openFailed": "This folder doesn’t exist, or you can’t open it.",
+      "backTo": "Back to {place}",
+      "empty": {
+        "title": "This folder is empty",
+        "description": "Move artifacts or folders here with Move to…, or create a folder."
+      },
+      "cancel": "Cancel",
+      "nameLabel": "Name",
+      "actions": {
+        "move": "Move to…"
+      },
+      "create": {
+        "title": "New folder",
+        "action": "Create",
+        "creating": "Creating…"
+      },
+      "rename": {
+        "title": "Rename folder",
+        "action": "Save",
+        "saving": "Saving…"
+      },
+      "delete": {
+        "title": "Delete the folder “{name}”?",
+        "body": "This deletes only the folder, at once and for good. Nothing in it is deleted: each artifact and folder in it goes back to its owner’s top level, and loses the access this folder gave it.",
+        "confirm": "Delete folder",
+        "deleting": "Deleting…"
+      },
+      "errors": {
+        "addForbidden": "You can only view this folder, so you can’t add to it.",
+        "deleteForbidden": "Only the folder’s owner or an organization owner can delete it.",
+        "tooDeep": "Folders can be nested at most 20 levels deep.",
+        "forbidden": "Your role on this folder doesn’t allow this.",
+        "gone": "This folder no longer exists, or you can no longer open it.",
+        "failed": "Something went wrong. Try again."
+      },
+      "move": {
+        "title": "Move “{title}”",
+        "topMine": "My artifacts (top level)",
+        "topOwner": "Its owner’s top level",
+        "search": "Search folders",
+        "destinations": "Where to move it",
+        "none": "No folders you can add to.",
+        "more": "Load more folders",
+        "loadFailed": "Folders couldn’t be loaded. Try again later.",
+        "action": "Move",
+        "moving": "Moving…",
+        "confirm": "Move anyway",
+        "back": "Choose another place",
+        "losesAccess": "These people will lose access:",
+        "lostLine": "{who} · {role} · from {folder}",
+        "editor": "Editor",
+        "viewer": "Viewer",
+        "conversationTier": "Anyone in the folder’s conversation",
+        "someone": "Someone",
+        "folderOwner": "{name}, the folder’s owner",
+        "refused": {
+          "item": "You can’t move this. Only its owner can, or an editor while editors can share.",
+          "destination": "You can’t move anything into that folder. You need to be its owner or an editor.",
+          "gone": "That folder no longer exists, or you can no longer open it.",
+          "cycle": "A folder can’t be moved into itself or a folder inside it.",
+          "tooDeep": "Folders can be nested at most 20 levels deep.",
+          "notes": "Notes can’t be put in folders.",
+          "failed": "Something went wrong. Try again."
+        }
       }
     }
   },

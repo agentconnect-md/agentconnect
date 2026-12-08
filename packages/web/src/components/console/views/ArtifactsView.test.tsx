@@ -4,7 +4,7 @@ import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { SWRConfig } from 'swr'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { OrgArtifactDto, OrgArtifactPageDto, OrgArtifactShareDto } from '@/lib/artifact'
+import type { ArtifactFolderDto, OrgArtifactDto, OrgArtifactPageDto, OrgArtifactShareDto } from '@/lib/artifact'
 
 const api = vi.hoisted(() => ({
   listArtifacts: vi.fn(),
@@ -14,7 +14,14 @@ const api = vi.hoisted(() => ({
   revokeArtifactShare: vi.fn(),
   resetArtifactShare: vi.fn(),
   getArtifact: vi.fn(),
-  createArtifactFork: vi.fn()
+  createArtifactFork: vi.fn(),
+  listArtifactFolders: vi.fn(),
+  getArtifactFolder: vi.fn(),
+  createArtifactFolder: vi.fn(),
+  renameArtifactFolder: vi.fn(),
+  deleteArtifactFolder: vi.fn(),
+  moveArtifact: vi.fn(),
+  moveArtifactFolder: vi.fn()
 }))
 const nav = vi.hoisted(() => ({ search: '', replace: vi.fn(), push: vi.fn() }))
 const pg = vi.hoisted(() => ({ open: vi.fn(), setInput: vi.fn() }))
@@ -40,7 +47,7 @@ vi.mock('@/lib/org-context', () => ({
   })
 }))
 vi.mock('@/lib/data-context', () => ({
-  useConsoleData: () => ({ agents: [{ id: AGENT, name: 'atlas', displayName: 'Atlas' }] })
+  useConsoleData: () => ({ agents: [{ id: AGENT, name: 'atlas', displayName: 'Atlas' }], members: [] })
 }))
 vi.mock('@/lib/profile', () => ({ useProfile: () => ({ me: { userId: 'user-1' } }) }))
 vi.mock('@/lib/use-is-mobile', () => ({ useIsMobile: () => env.mobile }))
@@ -182,6 +189,7 @@ const actionKeys = (items: Element[]) => items.map((el) => el.getAttribute('data
 
 beforeEach(() => {
   for (const fn of Object.values(api)) fn.mockReset()
+  api.listArtifactFolders.mockResolvedValue({ folders: [], nextCursor: null })
   nav.replace.mockReset()
   nav.push.mockReset()
   pg.open.mockReset().mockImplementation((agent: { id: string }) => `pg_${agent.id}_new`)
@@ -305,7 +313,7 @@ describe('ArtifactsView list', () => {
     )
     api.listArtifacts.mockClear()
     await renderView()
-    expect(api.listArtifacts).toHaveBeenCalledWith({ place: 'mine' }, { orgId: 'org-1', limit: 25 })
+    expect(api.listArtifacts).toHaveBeenCalledWith({ place: 'mine', folderId: 'root' }, { orgId: 'org-1', limit: 25 })
   })
 
   it('writes a place or filter change to the URL, keeping the other', async () => {
@@ -580,5 +588,316 @@ describe('ArtifactsView public links', () => {
     api.listOrgArtifactShares.mockResolvedValue({ shares: [], nextCursor: null })
     await renderView('tab=public')
     expect(state()).toBe('empty')
+  })
+})
+
+describe('ArtifactsView folders (artifacts.md §15)', () => {
+  const F = (n: number) => `2d9e4f10-7a3b-4c5d-8e6f-${String(n).padStart(12, '0')}`
+  const noFolderRights = {
+    addTo: false,
+    rename: false,
+    share: false,
+    move: false,
+    transferOwnership: false,
+    setEditorsCanShare: false,
+    delete: false
+  }
+  const ownFolderRights = {
+    addTo: true,
+    rename: true,
+    share: true,
+    move: true,
+    transferOwnership: true,
+    setEditorsCanShare: true,
+    delete: true
+  }
+  function folder(n: number, over: Partial<ArtifactFolderDto> = {}): ArtifactFolderDto {
+    return {
+      id: F(n),
+      name: `Folder ${n}`,
+      path: [],
+      owner: { userId: 'user-1', displayName: 'Ada', email: null, platform: null },
+      viewerIsOwner: true,
+      role: 'owner',
+      sharing: {
+        owner: { userId: 'user-1', displayName: 'Ada', email: null, platform: null },
+        generalAccess: { tier: 'restricted', role: 'viewer', listed: false },
+        editorsCanShare: true,
+        conversation: null,
+        entries: []
+      },
+      createdAt: '2026-12-01T00:00:00.000Z',
+      updatedAt: new Date(Date.now() - 60_000).toISOString(),
+      permissions: ownFolderRights,
+      ...over
+    }
+  }
+  const folderRows = () =>
+    [...container.querySelectorAll('[data-artifact-folder-row]')].map((el) =>
+      el.getAttribute('data-artifact-folder-row')
+    )
+  const crumbs = () =>
+    [...container.querySelectorAll('[data-artifact-breadcrumbs] [data-crumb]')].map((el) => el.textContent)
+  const type = async (input: HTMLInputElement, value: string) => {
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!
+      setter.call(input, value)
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+  }
+  const button = (root: ParentNode, text: string) =>
+    [...root.querySelectorAll('button')].find((el) => el.textContent?.trim() === text)
+
+  it('shows My artifacts as my top-level folders, then my top-level artifacts, each folder opening by its address', async () => {
+    api.listArtifactFolders.mockResolvedValue({ folders: [folder(1)], nextCursor: null })
+    api.listArtifacts.mockResolvedValue(page([row(1)]))
+    await renderView()
+    expect(api.listArtifactFolders).toHaveBeenCalledWith(
+      { parentId: 'root', place: 'mine' },
+      { orgId: 'org-1', limit: 100 }
+    )
+    expect(api.listArtifacts).toHaveBeenCalledWith({ place: 'mine', folderId: 'root' }, { orgId: 'org-1', limit: 25 })
+    expect(folderRows()).toEqual([F(1)])
+    expect(rowIds()).toEqual([id(1)])
+    expect(container.querySelector(`[data-artifact-folder-row="${F(1)}"] a`)?.getAttribute('href')).toBe(
+      `/acme/artifacts?place=mine&folder=${F(1)}`
+    )
+    // No breadcrumbs at the top level, but New folder.
+    expect(container.querySelector('[data-artifact-breadcrumbs]')).toBeNull()
+    expect(container.querySelector('[data-artifact-new-folder]')).toBeTruthy()
+  })
+
+  it('opens a folder with breadcrumbs, lists everything in it, and keeps the filters working inside it', async () => {
+    api.getArtifactFolder.mockResolvedValue(folder(2, { path: [{ id: F(1), name: 'Folder 1' }] }))
+    api.listArtifactFolders.mockResolvedValue({ folders: [folder(3)], nextCursor: null })
+    api.listArtifacts.mockResolvedValue(page([row(1)]))
+    await renderView(`place=mine&folder=${F(2)}`)
+    expect(api.listArtifacts).toHaveBeenCalledWith({ folderId: F(2) }, { orgId: 'org-1', limit: 25 })
+    expect(api.listArtifactFolders).toHaveBeenCalledWith({ parentId: F(2) }, { orgId: 'org-1', limit: 100 })
+    expect(crumbs()).toEqual(['My artifacts', 'Folder 1', 'Folder 2'])
+    expect(container.querySelector(`[data-crumb="${F(1)}"]`)?.getAttribute('href')).toBe(
+      `/acme/artifacts?place=mine&folder=${F(1)}`
+    )
+    expect(folderRows()).toEqual([F(3)])
+
+    api.listArtifactFolders.mockClear()
+    await renderView(`place=mine&folder=${F(2)}&type=page`)
+    expect(api.listArtifacts).toHaveBeenLastCalledWith({ folderId: F(2), type: 'page' }, { orgId: 'org-1', limit: 25 })
+    // A filter narrows the artifacts; folders have no type, so none are listed.
+    expect(api.listArtifactFolders).not.toHaveBeenCalled()
+  })
+
+  it('shows a shared folder whose parent the viewer cannot see without folder crumbs above it, under Shared with me', async () => {
+    api.getArtifactFolder.mockResolvedValue(
+      folder(5, { viewerIsOwner: false, role: 'viewer', permissions: noFolderRights })
+    )
+    api.listArtifacts.mockResolvedValue(page([]))
+    await renderView(`folder=${F(5)}`)
+    expect(crumbs()).toEqual(['Shared with me', 'Folder 5'])
+    expect(
+      container
+        .querySelector('[data-artifact-places="rail"] [aria-current="page"]')
+        ?.getAttribute('data-artifact-place')
+    ).toBe('shared')
+    expect(state()).toBe('empty-folder')
+    // A viewer cannot add to it.
+    expect(container.querySelector('[data-artifact-new-folder]')).toBeNull()
+  })
+
+  it('lists shared folders in Shared with me, and names an artifact’s folder only when the viewer can see it', async () => {
+    api.listArtifactFolders.mockResolvedValue({ folders: [folder(6, { viewerIsOwner: false })], nextCursor: null })
+    api.listArtifacts.mockResolvedValue(
+      page([row(1, { folder: { id: F(6), name: 'Launch' } }), row(2, { folder: null })])
+    )
+    await renderView('place=shared')
+    expect(api.listArtifactFolders).toHaveBeenCalledWith({ place: 'shared' }, { orgId: 'org-1', limit: 100 })
+    expect(container.querySelector(`[data-artifact-row="${id(1)}"] [data-artifact-row-folder]`)?.textContent).toBe(
+      'In Launch'
+    )
+    expect(container.querySelector(`[data-artifact-row="${id(2)}"] [data-artifact-row-folder]`)).toBeNull()
+  })
+
+  it('says a folder that cannot be opened is not there, with a way back', async () => {
+    api.getArtifactFolder.mockRejectedValue(new ApiError('folder not found', 404))
+    api.listArtifacts.mockResolvedValue(page([]))
+    await renderView(`place=mine&folder=${F(9)}`)
+    expect(state()).toBe('folder-failed')
+  })
+
+  it('creates a folder in the open folder', async () => {
+    api.getArtifactFolder.mockResolvedValue(folder(2))
+    api.listArtifacts.mockResolvedValue(page([]))
+    api.createArtifactFolder.mockResolvedValue(folder(7))
+    await renderView(`place=mine&folder=${F(2)}`)
+    await click(container.querySelector('[data-artifact-new-folder] button'))
+    const dialog = document.body.querySelector('[data-artifact-dialog="create-folder"]')!
+    await type(dialog.querySelector('input')!, '  Q4 reports ')
+    const calls = api.listArtifactFolders.mock.calls.length
+    await click(button(dialog, 'Create'))
+    expect(api.createArtifactFolder).toHaveBeenCalledWith({ name: 'Q4 reports', parentId: F(2) })
+    expect(api.listArtifactFolders.mock.calls.length).toBeGreaterThan(calls)
+  })
+
+  it('renames a folder, and offers delete only to whom the CP allows, saying its content goes back to its owners', async () => {
+    api.listArtifactFolders.mockResolvedValue({
+      folders: [folder(1), folder(2, { permissions: { ...ownFolderRights, delete: false } })],
+      nextCursor: null
+    })
+    api.listArtifacts.mockResolvedValue(page([]))
+    api.renameArtifactFolder.mockResolvedValue(folder(1, { name: 'Renamed' }))
+    api.deleteArtifactFolder.mockResolvedValue(undefined)
+    await renderView()
+    expect(actionKeys(await openMenu(`[data-artifact-folder-row="${F(2)}"]`))).toEqual([
+      'open',
+      'share',
+      'move',
+      'rename'
+    ])
+    await click(container.querySelector(`[data-artifact-folder-row="${F(2)}"] [data-artifact-actions]`))
+    const items = await openMenu(`[data-artifact-folder-row="${F(1)}"]`)
+    expect(actionKeys(items)).toEqual(['open', 'share', 'move', 'rename', 'delete'])
+    await click(items.find((el) => el.getAttribute('data-action') === 'rename'))
+    const rename = document.body.querySelector('[data-artifact-dialog="rename-folder"]')!
+    await type(rename.querySelector('input')!, 'Renamed')
+    await click(button(rename, 'Save'))
+    expect(api.renameArtifactFolder).toHaveBeenCalledWith(F(1), 'Renamed')
+
+    await click(
+      (await openMenu(`[data-artifact-folder-row="${F(1)}"]`)).find((el) => el.getAttribute('data-action') === 'delete')
+    )
+    const dialog = document.body.querySelector('[role="dialog"]')!
+    expect(dialog.textContent).toContain('deletes only the folder')
+    expect(dialog.textContent).toContain('goes back to its owner’s top level')
+    expect(api.deleteArtifactFolder).not.toHaveBeenCalled()
+    await click(button(dialog, 'Delete folder'))
+    expect(api.deleteArtifactFolder).toHaveBeenCalledWith(F(1))
+  })
+
+  it('moves an artifact after a dry run says who loses access', async () => {
+    const target = folder(4, { name: 'Archive', path: [{ id: F(1), name: 'Team' }] })
+    api.listArtifactFolders.mockImplementation(async (filters: { parentId?: string; place?: string }) =>
+      filters.place || filters.parentId
+        ? { folders: [], nextCursor: null }
+        : { folders: [target, folder(8, { name: 'Read only', permissions: noFolderRights })], nextCursor: null }
+    )
+    api.listArtifacts.mockResolvedValue(
+      page([row(1, { folder: { id: F(2), name: 'Launch' }, permissions: { ...all, move: true } })])
+    )
+    api.moveArtifact.mockImplementation(async (_id: string, input: { dryRun: boolean }) => ({
+      dryRun: input.dryRun,
+      losesAccess: [
+        {
+          folder: { id: F(2), name: 'Launch' },
+          source: 'entry',
+          principal: {
+            kind: 'identity',
+            identity: 'user:user-3',
+            person: { userId: 'user-3', displayName: 'Ben', email: null, platform: null }
+          },
+          tier: null,
+          role: 'editor'
+        },
+        {
+          folder: { id: F(2), name: 'Launch' },
+          source: 'generalAccess',
+          principal: null,
+          tier: 'organization',
+          role: 'viewer'
+        }
+      ],
+      artifact: null
+    }))
+    await renderView('place=shared')
+    await click(
+      (await openMenu(`[data-artifact-row="${id(1)}"]`)).find((el) => el.getAttribute('data-action') === 'move')
+    )
+    const dialog = document.body.querySelector('[data-artifact-dialog="move"]')!
+    // Only folders the person can add to, beside the top level.
+    expect(
+      [...dialog.querySelectorAll('[data-move-destination]')].map((el) => el.getAttribute('data-move-destination'))
+    ).toEqual(['top', F(4)])
+    expect(dialog.querySelector(`[data-move-destination="${F(4)}"]`)?.textContent).toContain('Team')
+    await click(dialog.querySelector(`[data-move-destination="${F(4)}"]`))
+    await click(dialog.querySelector('[data-move-submit] button'))
+    expect(api.moveArtifact).toHaveBeenCalledTimes(1)
+    expect(api.moveArtifact).toHaveBeenCalledWith(id(1), { folderId: F(4), dryRun: true })
+    const warning = dialog.querySelector('[data-move-warning]')!
+    expect(warning.textContent).toContain('These people will lose access:')
+    expect(warning.textContent).toContain('Ben · Editor · from Launch')
+    expect(warning.textContent).toContain('Everyone in Acme · Viewer · from Launch')
+    await click(dialog.querySelector('[data-move-confirm] button'))
+    expect(api.moveArtifact).toHaveBeenLastCalledWith(id(1), { folderId: F(4), dryRun: false })
+    expect(document.body.querySelector('[data-artifact-dialog="move"]')).toBeNull()
+  })
+
+  it('moves at once when no one loses access, and shows why a move was refused', async () => {
+    api.listArtifactFolders.mockImplementation(async (filters: { parentId?: string; place?: string }) =>
+      filters.place || filters.parentId
+        ? { folders: [folder(1)], nextCursor: null }
+        : { folders: [folder(1), folder(4)], nextCursor: null }
+    )
+    api.listArtifacts.mockResolvedValue(page([]))
+    api.moveArtifactFolder.mockRejectedValueOnce(
+      new ApiError('no', 403, 'ARTIFACT_MOVE_FORBIDDEN', { details: { reason: 'destination' } })
+    )
+    await renderView()
+    await click(
+      (await openMenu(`[data-artifact-folder-row="${F(1)}"]`)).find((el) => el.getAttribute('data-action') === 'move')
+    )
+    const dialog = document.body.querySelector('[data-artifact-dialog="move"]')!
+    // A folder is never offered as a place inside itself, and it is already at the top level.
+    expect(
+      [...dialog.querySelectorAll('[data-move-destination]')].map((el) => el.getAttribute('data-move-destination'))
+    ).toEqual([F(4)])
+    await click(dialog.querySelector(`[data-move-destination="${F(4)}"]`))
+    await click(dialog.querySelector('[data-move-submit] button'))
+    expect(dialog.querySelector('[data-move-refused]')?.getAttribute('data-move-refused')).toBe('destination')
+    expect(dialog.textContent).toContain('You need to be its owner or an editor')
+
+    api.moveArtifactFolder.mockResolvedValue({ dryRun: true, losesAccess: [], folder: null })
+    await click(dialog.querySelector('[data-move-submit] button'))
+    expect(api.moveArtifactFolder.mock.calls.map(([, input]) => input)).toEqual([
+      { parentId: F(4), dryRun: true },
+      { parentId: F(4), dryRun: true },
+      { parentId: F(4), dryRun: false }
+    ])
+    expect(document.body.querySelector('[data-artifact-dialog="move"]')).toBeNull()
+  })
+
+  it('offers the top level for a folder whose parent the person cannot see', async () => {
+    // Shared with me lists a folder of theirs whose parent is hidden: its path is empty, yet it is not at the top level.
+    api.listArtifactFolders.mockImplementation(async (filters: { parentId?: string; place?: string }) =>
+      filters.place === 'shared'
+        ? { folders: [folder(5, { path: [] })], nextCursor: null }
+        : { folders: [folder(4)], nextCursor: null }
+    )
+    api.listArtifacts.mockResolvedValue(page([]))
+    await renderView('place=shared')
+    await click(
+      (await openMenu(`[data-artifact-folder-row="${F(5)}"]`)).find((el) => el.getAttribute('data-action') === 'move')
+    )
+    const dialog = document.body.querySelector('[data-artifact-dialog="move"]')!
+    expect(
+      [...dialog.querySelectorAll('[data-move-destination]')].map((el) => el.getAttribute('data-move-destination'))
+    ).toEqual(['top', F(4)])
+  })
+
+  it('keeps folders, breadcrumbs and New folder on a phone', async () => {
+    env.mobile = true
+    api.getArtifactFolder.mockResolvedValue(folder(2, { path: [{ id: F(1), name: 'Folder 1' }] }))
+    api.listArtifactFolders.mockResolvedValue({ folders: [folder(3)], nextCursor: null })
+    api.listArtifacts.mockResolvedValue(page([]))
+    await renderView(`place=mine&folder=${F(2)}`)
+    expect(crumbs()).toEqual(['My artifacts', 'Folder 1', 'Folder 2'])
+    expect(folderRows()).toEqual([F(3)])
+    expect(container.querySelector('[data-artifact-new-folder]')).toBeTruthy()
+    // The open folder's own actions open in the bottom sheet.
+    await click(container.querySelector('[data-artifact-folder-bar] [data-artifact-actions]'))
+    expect(actionKeys([...container.querySelectorAll('[data-artifact-actions-sheet] [data-action]')])).toEqual([
+      'share',
+      'move',
+      'rename',
+      'delete'
+    ])
   })
 })

@@ -5,7 +5,13 @@ import { createRoot, type Root } from 'react-dom/client'
 import { SWRConfig } from 'swr'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { MemberDto } from '@/lib/api'
-import type { ArtifactDto, ArtifactPermissions, ArtifactShareDto, ArtifactSharing } from '@/lib/artifact'
+import type {
+  ArtifactDto,
+  ArtifactFolderDto,
+  ArtifactPermissions,
+  ArtifactShareDto,
+  ArtifactSharing
+} from '@/lib/artifact'
 
 const api = vi.hoisted(() => ({
   list: vi.fn(),
@@ -17,7 +23,10 @@ const api = vi.hoisted(() => ({
   removeAccess: vi.fn(),
   setGeneral: vi.fn(),
   setEditors: vi.fn(),
-  transfer: vi.fn()
+  transfer: vi.fn(),
+  getFolder: vi.fn(),
+  setFolderAccess: vi.fn(),
+  setFolderGeneral: vi.fn()
 }))
 const who = vi.hoisted(() => ({ userId: 'u-ana' }))
 
@@ -32,7 +41,10 @@ vi.mock(import('@/lib/api'), async (importOriginal) => ({
   removeArtifactAccess: api.removeAccess,
   setArtifactGeneralAccess: api.setGeneral,
   setArtifactEditorsCanShare: api.setEditors,
-  transferArtifactOwnership: api.transfer
+  transferArtifactOwnership: api.transfer,
+  getArtifactFolder: api.getFolder,
+  setArtifactFolderAccess: api.setFolderAccess,
+  setArtifactFolderGeneralAccess: api.setFolderGeneral
 }))
 vi.mock('@/lib/org-context', () => ({
   useOrgs: () => ({
@@ -58,7 +70,7 @@ vi.mock('@/lib/data-context', () => ({
 }))
 
 import { ApiError } from '@/lib/api'
-import { ArtifactShareDialog, type SharedArtifact } from './ArtifactShareDialog'
+import { ArtifactShareDialog, FolderShareDialog, type SharedArtifact } from './ArtifactShareDialog'
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
 
@@ -542,5 +554,140 @@ describe('fixed-revision links (artifacts.md §8.3)', () => {
     who.userId = 'u-cleo'
     await open(artifactAs('viewer'), { revision: 2, newest: false })
     expect(dialog().querySelector('[data-artifact-share-fixed]')).toBeNull()
+  })
+})
+
+describe('folders (artifacts.md §6.1 rules 8 and 9, §6.4)', () => {
+  const FOLDER = '2d9e4f10-7a3b-4c5d-8e6f-112233445566'
+  const PARENT = '2d9e4f10-7a3b-4c5d-8e6f-665544332211'
+  const folderOf = (over: Partial<ArtifactFolderDto> = {}): ArtifactFolderDto => ({
+    id: FOLDER,
+    name: 'Launch',
+    path: [],
+    owner: person('u-dan', 'Dan'),
+    viewerIsOwner: false,
+    role: 'editor',
+    sharing: sharingOf({ owner: person('u-dan', 'Dan'), entries: [] }),
+    createdAt: '2026-12-01T00:00:00.000Z',
+    updatedAt: '2026-12-01T00:00:00.000Z',
+    permissions: {
+      addTo: true,
+      rename: true,
+      share: true,
+      move: true,
+      transferOwnership: false,
+      setEditorsCanShare: false,
+      delete: false
+    },
+    ...over
+  })
+  const cleoEntry = {
+    key: 'identity:user:u-cleo',
+    role: 'editor' as const,
+    principal: { kind: 'identity' as const, identity: 'user:u-cleo', person: person('u-cleo', 'Cleo') }
+  }
+
+  it('shows what the folder gives greyed with its name, raises a role here, and says a lower one changes on the folder', async () => {
+    api.getFolder.mockResolvedValue(
+      folderOf({
+        sharing: sharingOf({
+          owner: person('u-dan', 'Dan'),
+          entries: [cleoEntry, { ...benEntry, role: 'viewer' }],
+          generalAccess: { tier: 'organization', role: 'viewer', listed: true }
+        })
+      })
+    )
+    const artifact = { ...artifactAs('owner', { entries: [benEntry] }), folder: { id: FOLDER, name: 'Launch' } }
+    api.setAccess.mockResolvedValue(answer(artifact, {}))
+    await open(artifact)
+    expect(api.getFolder).toHaveBeenCalledWith(FOLDER)
+    // Ben's own Editor entry gives more than the folder's Viewer, so it stays his own row.
+    expect(entry(benEntry.key).querySelector('[data-share-inherited]')).toBeNull()
+    for (const key of ['identity:user:u-cleo', 'identity:user:u-dan']) {
+      expect(entry(key).querySelector('[data-share-inherited]')).not.toBeNull()
+      expect(entry(key).textContent).toContain('From Launch')
+    }
+    expect(entry('identity:user:u-dan').textContent).toContain('Editor')
+    const general = dialog().querySelector('[data-share-inherited-general]')!
+    expect(general.textContent).toContain('Everyone in Example Org')
+    expect(general.textContent).toContain('From Launch')
+
+    await pick(menu('role', entry(cleoEntry.key)), 'viewer')
+    expect(api.setAccess).not.toHaveBeenCalled()
+    expect(entry(cleoEntry.key).querySelector('[data-share-held-by-folder]')?.textContent).toBe(
+      'This access comes from Launch. Change it on the folder.'
+    )
+  })
+
+  it('raises an inherited viewer to editor on the item, and keeps general access the folder gives', async () => {
+    api.getFolder.mockResolvedValue(
+      folderOf({
+        sharing: sharingOf({
+          owner: person('u-dan', 'Dan'),
+          entries: [{ ...cleoEntry, role: 'viewer' }],
+          generalAccess: { tier: 'organization', role: 'viewer', listed: true }
+        })
+      })
+    )
+    const artifact = {
+      ...artifactAs('owner', { entries: [], generalAccess: { tier: 'organization', role: 'viewer', listed: true } }),
+      folder: { id: FOLDER, name: 'Launch' }
+    }
+    api.setAccess.mockResolvedValue(answer(artifact, { entries: [cleoEntry] }))
+    await open(artifact)
+    await pick(menu('role', entry(cleoEntry.key)), 'editor')
+    expect(api.setAccess).toHaveBeenCalledWith(ID, {
+      principal: { kind: 'identity', identity: 'user:u-cleo' },
+      role: 'editor'
+    })
+    // Restricting the item changes nothing while the folder gives the organization access.
+    await pick(menu('tier'), 'restricted')
+    expect(confirmBox()).toBeNull()
+    expect(api.setGeneral).not.toHaveBeenCalled()
+    expect(dialog().querySelector('[data-share-held-by-folder="general"]')?.textContent).toContain(
+      'Change it on the folder.'
+    )
+  })
+
+  it('shares a folder through the folder routes, with what its parent gives, and no link of its own yet', async () => {
+    api.getFolder.mockResolvedValue(
+      folderOf({
+        id: PARENT,
+        name: 'Team',
+        sharing: sharingOf({ owner: person('u-dan', 'Dan'), entries: [cleoEntry] })
+      })
+    )
+    const folder = folderOf({ path: [{ id: PARENT, name: 'Team' }] })
+    api.setFolderAccess.mockResolvedValue({ ...folder, sharing: { ...folder.sharing, entries: [benEntry] } })
+    await act(async () => {
+      root.render(
+        <SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}>
+          <FolderShareDialog folder={folder} onClose={onClose} />
+        </SWRConfig>
+      )
+    })
+    await settle()
+    expect(dialog().dataset.shareKind).toBe('folder')
+    expect(dialog().textContent).toContain('Share “Launch”')
+    expect(api.getFolder).toHaveBeenCalledWith(PARENT)
+    expect(api.list).not.toHaveBeenCalled()
+    expect(entry(cleoEntry.key).textContent).toContain('From Team')
+    expect(dialog().querySelector('[data-share-folder-hint]')).not.toBeNull()
+    await click(menu('tier'))
+    expect(
+      [...document.querySelectorAll<HTMLElement>('[data-share-choice]')].map((el) => el.dataset.shareChoice)
+    ).toEqual(['restricted', 'organization'])
+    await click(menu('tier'))
+    await type('ben')
+    await click(options()[0])
+    expect(api.setFolderAccess).toHaveBeenCalledWith(FOLDER, {
+      principal: { kind: 'identity', identity: 'user:u-ben' },
+      role: 'viewer'
+    })
+    expect(api.setAccess).not.toHaveBeenCalled()
+    await click(copyLink())
+    expect(navigator.clipboard.writeText).toHaveBeenCalledWith(
+      `${window.location.origin}/example/artifacts?folder=${FOLDER}`
+    )
   })
 })

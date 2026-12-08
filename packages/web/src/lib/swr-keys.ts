@@ -43,6 +43,13 @@ export const consoleKeys = {
   /** One page of the Artifacts page's list under `filters` (`artifactFilterKey`); an empty cursor is the first page. */
   orgArtifacts: (orgId: string | null | undefined, filters: string, cursor: string) =>
     consoleKey(orgId, 'org-artifacts', filters, cursor),
+  /** One page of the Artifacts page's folders: `parent` is a folder id, `root`, or empty, and `place` a place or empty. */
+  artifactFolders: (orgId: string | null | undefined, parent: string, place: string, cursor: string) =>
+    consoleKey(orgId, 'artifact-folders', parent, place, cursor),
+  /** One folder's metadata, for the Artifacts page's breadcrumbs and its Share dialog. */
+  artifactFolder: (orgId: string | null | undefined, id: string) => consoleKey(orgId, 'artifact-folder', id),
+  /** The folders above one folder, nearest first, for what a Share dialog shows as inherited. */
+  artifactFolderChain: (orgId: string | null | undefined, id: string) => consoleKey(orgId, 'artifact-folder-chain', id),
   /** One page of the organization's notes, by filter and cursor. */
   orgNotes: (orgId: string | null | undefined, kind: string, cursor: string) =>
     consoleKey(orgId, 'org-notes', kind, cursor),

@@ -1,9 +1,10 @@
 'use client'
 
-// The Artifacts page (`/artifacts`, artifacts.md §6.3, §11.5): My artifacts, Shared with me, Organization, and organization owners' public links.
+// The Artifacts page (`/artifacts`, artifacts.md §6.3, §11.5, §15): My artifacts as a folder tree, Shared with me, Organization, and organization owners' public links.
 import { Fragment, useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
 import Link from 'next/link'
 import { useRouter, useSearchParams } from 'next/navigation'
+import useSWR, { useSWRConfig } from 'swr'
 import useSWRInfinite from 'swr/infinite'
 import { useFormatter, useTranslations } from 'next-intl'
 import { Button, Icon } from '@/components/ui'
@@ -12,7 +13,14 @@ import { AnchoredFlyout } from '@/components/ui/AnchoredFlyout'
 import { useMobileFilterSlot } from '@/components/console/Shell'
 import { formatFileSize } from '@/components/console/FileBrowser'
 import { ArtifactForkOf } from '@/components/console/artifact/ArtifactForkOf'
-import { ArtifactShareDialog } from '@/components/console/artifact/ArtifactShareDialog'
+import { ArtifactShareDialog, FolderShareDialog } from '@/components/console/artifact/ArtifactShareDialog'
+import {
+  CreateFolderDialog,
+  DeleteFolderDialog,
+  MoveDialog,
+  RenameFolderDialog,
+  type MoveSubject
+} from '@/components/console/artifact/ArtifactFolderDialogs'
 import { useAudienceLabel } from '@/components/console/artifact/ArtifactViewer'
 import { ArtifactRowMenu, type RowMenuItem } from '@/components/console/artifact/ArtifactRowMenu'
 import { useArtifactEdit, useArtifactEditLabel } from '@/components/console/artifact/ArtifactEdit'
@@ -23,13 +31,14 @@ import {
   ResetPublicShareDialog,
   RevokePublicShareDialog
 } from '@/components/console/artifact/ArtifactManageDialogs'
-import { ApiError, listArtifacts, listOrgArtifactShares } from '@/lib/api'
+import { ApiError, getArtifactFolder, listArtifactFolders, listArtifacts, listOrgArtifactShares } from '@/lib/api'
 import {
   ARTIFACT_KIND_ICON,
   ARTIFACTS_NOT_ENABLED,
   artifactPath,
   artifactsContentDomain,
   type ArtifactDto,
+  type ArtifactFolderDto,
   type ArtifactKind,
   type ArtifactPlace,
   type OrgArtifactDto,
@@ -42,11 +51,15 @@ import {
   ARTIFACTS_PAGE_SIZE,
   artifactFilterKey,
   artifactFiltersActive,
+  artifactFolderListFilters,
   artifactOwnerLabel,
   artifactRowActions,
   artifactSharedState,
   artifactsPageQuery,
   clearedArtifactFilters,
+  folderPlace,
+  folderRowActions,
+  folderSharedState,
   followNextPage,
   moderatedSharePath,
   moderationActions,
@@ -110,6 +123,20 @@ function usePagedRows<T extends { id: string }>(
   }
 }
 
+/** The open folder's read, for its breadcrumbs, its actions and the place it belongs to. */
+function useOpenFolder(folderId: string | null) {
+  const { activeOrg } = useOrgs()
+  return useSWR(
+    folderId ? consoleKeys.artifactFolder(activeOrg?.id, folderId) : null,
+    ([, , , id]) => getArtifactFolder(id),
+    {
+      revalidateOnFocus: false,
+      shouldRetryOnError: (err) => !(err instanceof ApiError && [403, 404, 409].includes(err.status))
+    }
+  )
+}
+type OpenFolder = ReturnType<typeof useOpenFolder>
+
 export default function ArtifactsView() {
   const t = useTranslations('Artifacts.manage')
   const params = useSearchParams()
@@ -119,7 +146,13 @@ export default function ArtifactsView() {
   const enabled = artifactsContentDomain() !== undefined
   const isOrgOwner = myRole === 'owner'
   const tab: ArtifactsPageTab = isOrgOwner ? readArtifactsTab(params) : 'artifacts'
-  const filters = readArtifactFilters(params)
+  const read = readArtifactFilters(params)
+  // The open folder; a link without a place names the place from the folder (§15).
+  const folder = useOpenFolder(tab === 'artifacts' && enabled ? read.folderId : null)
+  const filters: ArtifactsPageFilters = {
+    ...read,
+    place: folderPlace(params.get('place') === null ? null : read.place, folder.data)
+  }
   const navigate = useCallback(
     (next: ArtifactsPageFilters, nextTab: ArtifactsPageTab) => {
       const query = artifactsPageQuery(next, nextTab)
@@ -140,14 +173,16 @@ export default function ArtifactsView() {
           current={tab === 'public' ? 'public' : filters.place}
           withPublic={isOrgOwner}
           onPlace={(place) =>
-            place === 'public' ? navigate(filters, 'public') : navigate({ ...filters, place }, 'artifacts')
+            place === 'public'
+              ? navigate({ ...filters, folderId: null }, 'public')
+              : navigate({ ...filters, place, folderId: null }, 'artifacts')
           }
         />
         <div className="min-w-0">
           {tab === 'public' ? (
             <PublicShares />
           ) : (
-            <ArtifactList filters={filters} onFilters={(next) => navigate(next, 'artifacts')} />
+            <ArtifactList filters={filters} folder={folder} onFilters={(next) => navigate(next, 'artifacts')} />
           )}
         </div>
       </div>
@@ -274,6 +309,9 @@ function StateText({ children }: { children: ReactNode }) {
 
 type Dialog =
   | { kind: 'rename' | 'delete' | 'revisions' | 'share'; row: OrgArtifactDto }
+  | { kind: 'shareFolder' | 'renameFolder' | 'deleteFolder'; folder: ArtifactFolderDto }
+  | { kind: 'move'; subject: MoveSubject }
+  | { kind: 'createFolder' }
   | { kind: 'revoke' | 'reset'; share: OrgArtifactShareDto }
   | { kind: 'deleteModerated'; share: OrgArtifactShareDto }
   | null
@@ -282,27 +320,37 @@ const GRID = 'grid-cols-[minmax(0,2.4fr)_.8fr_1.1fr_1.1fr_.9fr_.7fr_.9fr_32px] g
 
 function ArtifactList({
   filters,
+  folder,
   onFilters
 }: {
   filters: ArtifactsPageFilters
+  folder: OpenFolder
   onFilters: (next: ArtifactsPageFilters) => void
 }) {
   const filterKey = artifactFilterKey(filters)
-  // A new filter set starts over at one page.
-  return <ArtifactListBody key={filterKey} filters={filters} filterKey={filterKey} onFilters={onFilters} />
+  // A new filter set or folder starts over at one page.
+  return (
+    <ArtifactListBody key={filterKey} filters={filters} filterKey={filterKey} folder={folder} onFilters={onFilters} />
+  )
 }
+
+const FOLDER_PAGE_SIZE = 100
 
 function ArtifactListBody({
   filters,
   filterKey,
+  folder,
   onFilters
 }: {
   filters: ArtifactsPageFilters
   filterKey: string
+  folder: OpenFolder
   onFilters: (next: ArtifactsPageFilters) => void
 }) {
   const t = useTranslations('Artifacts.manage')
+  const tf = useTranslations('Artifacts.folders')
   const { activeOrg, orgPath } = useOrgs()
+  const { mutate } = useSWRConfig()
   const [dialog, setDialog] = useState<Dialog>(null)
   const editor = useArtifactEdit()
   const editLabel = useArtifactEditLabel()
@@ -317,14 +365,109 @@ function ArtifactListBody({
       return { rows: page.artifacts, nextCursor: page.nextCursor }
     }
   )
-  const refresh = () => void list.mutate()
   const active = artifactFiltersActive(filters)
+  // Folders have no agent or type, so a filter shows only the artifacts it matches.
+  const folderQuery = artifactFolderListFilters(filters)
+  const folders = usePagedRows<ArtifactFolderDto>(
+    (cursor) =>
+      active
+        ? null
+        : consoleKeys.artifactFolders(activeOrg?.id, folderQuery.parentId ?? '', folderQuery.place ?? '', cursor),
+    async ([, orgId, , parent, place, cursor]) => {
+      const page = await listArtifactFolders(
+        {
+          ...(parent ? { parentId: parent } : {}),
+          ...(place ? { place: place as ArtifactsPageFilters['place'] } : {})
+        },
+        { orgId, limit: FOLDER_PAGE_SIZE, ...(cursor ? { cursor } : {}) }
+      )
+      return { rows: page.folders, nextCursor: page.nextCursor }
+    }
+  )
+  const open = filters.folderId ? folder.data : undefined
+  const refresh = () => {
+    void list.mutate()
+    void folders.mutate()
+    // A folder's name, place or sharing shows in its breadcrumbs and in what Share dialogs inherit.
+    void mutate((key) => Array.isArray(key) && (key[2] === 'artifact-folder' || key[2] === 'artifact-folder-chain'))
+  }
+  const pageHref = (next: ArtifactsPageFilters) => {
+    const query = artifactsPageQuery(next)
+    return orgPath(query ? `/artifacts?${query}` : '/artifacts')
+  }
+  const folderHref = (id: string | null) => pageHref({ ...filters, folderId: id })
 
   if (list.error instanceof ApiError && list.error.code === ARTIFACTS_NOT_ENABLED) return <NotEnabled />
+  if (filters.folderId && folder.error !== undefined)
+    return (
+      <StateCard icon="folder-x" title={tf('openFailed')} state="folder-failed" warn>
+        <Link className="font-medium text-(--text-link)" href={pageHref(clearedArtifactFilters(filters.place))}>
+          {tf('backTo', { place: t(`places.${filters.place}`) })}
+        </Link>
+      </StateCard>
+    )
+
+  // New folder: anyone at their own top level, and in a folder they can add to (rule 10).
+  const canCreate = filters.folderId ? open?.permissions.addTo === true : filters.place === 'mine'
+  // Only My artifacts' own top level is known to be the top level; elsewhere a hidden folder above reads as unknown.
+  const atMineRoot = filters.place === 'mine' && !filters.folderId
+  const moveSubjectOf = (row: OrgArtifactDto): MoveSubject => ({
+    kind: 'artifact',
+    id: row.id,
+    folderId: row.folder?.id ?? filters.folderId ?? (atMineRoot ? null : undefined),
+    title: row.title,
+    viewerIsOwner: row.viewerIsOwner
+  })
+  const folderItems = (target: ArtifactFolderDto, here: boolean): RowMenuItem[] => {
+    const can = folderRowActions(target)
+    const items: RowMenuItem[] = here
+      ? []
+      : [{ key: 'open', label: t('actions.open'), icon: 'folder-open', href: folderHref(target.id) }]
+    items.push({
+      key: 'share',
+      label: t('actions.share'),
+      icon: 'share',
+      onSelect: () => setDialog({ kind: 'shareFolder', folder: target })
+    })
+    if (can.move)
+      items.push({
+        key: 'move',
+        label: tf('actions.move'),
+        icon: 'folder-input',
+        onSelect: () =>
+          setDialog({
+            kind: 'move',
+            subject: {
+              kind: 'folder',
+              id: target.id,
+              parentId:
+                target.path.at(-1)?.id ?? (here ? undefined : (filters.folderId ?? (atMineRoot ? null : undefined))),
+              title: target.name,
+              viewerIsOwner: target.viewerIsOwner
+            }
+          })
+      })
+    if (can.rename)
+      items.push({
+        key: 'rename',
+        label: t('actions.rename'),
+        icon: 'pencil',
+        onSelect: () => setDialog({ kind: 'renameFolder', folder: target })
+      })
+    if (can.delete)
+      items.push({
+        key: 'delete',
+        label: t('actions.delete'),
+        icon: 'trash',
+        danger: true,
+        onSelect: () => setDialog({ kind: 'deleteFolder', folder: target })
+      })
+    return items
+  }
 
   const itemsFor = (row: OrgArtifactDto): RowMenuItem[] => {
     const can = artifactRowActions(row)
-    const open = (kind: 'rename' | 'delete' | 'revisions' | 'share') => () => setDialog({ kind, row })
+    const show = (kind: 'rename' | 'delete' | 'revisions' | 'share') => () => setDialog({ kind, row })
     const items: RowMenuItem[] = [
       { key: 'open', label: t('actions.open'), icon: 'external-link', href: orgPath(artifactPath(row.id)) }
     ]
@@ -333,8 +476,8 @@ function ArtifactListBody({
     const edit = editLabel(chosen)
     if (edit) items.push({ key: chosen.kind, ...edit, onSelect: () => editor.begin(row, row.latest.number) })
     items.push(
-      { key: 'revisions', label: t('actions.revisions'), icon: 'clock-arrow-left', onSelect: open('revisions') },
-      { key: 'share', label: t('actions.share'), icon: 'share', onSelect: open('share') }
+      { key: 'revisions', label: t('actions.revisions'), icon: 'clock-arrow-left', onSelect: show('revisions') },
+      { key: 'share', label: t('actions.share'), icon: 'share', onSelect: show('share') }
     )
     if (can.session && row.originSessionId)
       items.push({
@@ -343,32 +486,59 @@ function ArtifactListBody({
         icon: 'messages-square',
         href: orgPath(`/sessions/${encodeURIComponent(row.originSessionId)}`)
       })
-    if (can.rename) items.push({ key: 'rename', label: t('actions.rename'), icon: 'pencil', onSelect: open('rename') })
+    if (can.move)
+      items.push({
+        key: 'move',
+        label: tf('actions.move'),
+        icon: 'folder-input',
+        onSelect: () => setDialog({ kind: 'move', subject: moveSubjectOf(row) })
+      })
+    if (can.rename) items.push({ key: 'rename', label: t('actions.rename'), icon: 'pencil', onSelect: show('rename') })
     if (can.delete)
-      items.push({ key: 'delete', label: t('actions.delete'), icon: 'trash', danger: true, onSelect: open('delete') })
+      items.push({ key: 'delete', label: t('actions.delete'), icon: 'trash', danger: true, onSelect: show('delete') })
     return items
   }
 
+  const loading = list.loading || folders.loading || (filters.folderId !== null && folder.data === undefined)
+  const empty = list.rows.length === 0 && folders.rows.length === 0
+
   return (
     <>
+      <FolderBar
+        filters={filters}
+        folder={open}
+        rootHref={pageHref({ ...filters, folderId: null })}
+        folderHref={folderHref}
+        canCreate={canCreate}
+        items={open ? folderItems(open, true) : []}
+        onCreate={() => setDialog({ kind: 'createFolder' })}
+      />
       <ArtifactFilters filters={filters} onFilters={onFilters} />
-      {list.loading ? (
+      {loading ? (
         <div className="card max-desktop:mx-4">
           <LoadingState size={22} padding={28} />
         </div>
-      ) : list.rows.length === 0 && list.error !== undefined ? (
+      ) : empty && (list.error !== undefined || folders.error !== undefined) ? (
         <StateCard icon="triangle-exclamation-point" title={t('loadFailed')} state="failed" warn>
           <Button variant="secondary" size="sm" onClick={refresh}>
             {t('retry')}
           </Button>
         </StateCard>
-      ) : list.rows.length === 0 ? (
+      ) : empty ? (
         active ? (
           <StateCard icon="funnel-x" title={t('noMatches.title')} state="no-matches">
             <StateText>{t('noMatches.description')}</StateText>
-            <Button variant="secondary" size="sm" onClick={() => onFilters(clearedArtifactFilters(filters.place))}>
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => onFilters(clearedArtifactFilters(filters.place, filters.folderId))}
+            >
               {t('clearFilters')}
             </Button>
+          </StateCard>
+        ) : filters.folderId ? (
+          <StateCard icon="folder-open" title={tf('empty.title')} state="empty-folder">
+            <StateText>{tf('empty.description')}</StateText>
           </StateCard>
         ) : (
           <StateCard icon="shapes" title={t(`empty.${filters.place}.title`)} state="empty">
@@ -391,11 +561,39 @@ function ArtifactListBody({
               <span>{t('columns.shared')}</span>
               <span />
             </div>
+            {folders.rows.map((row, index) => (
+              <FolderRow
+                key={row.id}
+                folder={row}
+                href={folderHref(row.id)}
+                first={index === 0}
+                items={folderItems(row, false)}
+              />
+            ))}
             {list.rows.map((row, index) => (
-              <ArtifactRow key={row.id} row={row} first={index === 0} items={itemsFor(row)} />
+              <ArtifactRow
+                key={row.id}
+                row={row}
+                first={index === 0 && folders.rows.length === 0}
+                inFolderView={filters.folderId !== null || filters.place === 'mine'}
+                items={itemsFor(row)}
+              />
             ))}
           </div>
-          {list.error !== undefined ? (
+          {folders.more || folders.loadingMore ? (
+            <div className="mt-3 flex justify-center max-desktop:px-4">
+              <button
+                type="button"
+                className="lnk text-[12px]"
+                data-artifact-folders-more=""
+                disabled={folders.loadingMore}
+                onClick={folders.loadMore}
+              >
+                {folders.loadingMore ? t('loadingMore') : tf('moreFolders')}
+              </button>
+            </div>
+          ) : null}
+          {list.error !== undefined || folders.error !== undefined ? (
             <div role="alert" className="mt-3 text-center font-sans text-[12.5px] text-(--status-error)">
               {t('loadFailed')}
             </div>
@@ -436,7 +634,187 @@ function ArtifactListBody({
           }}
         />
       )}
+      {dialog?.kind === 'shareFolder' && (
+        <FolderShareDialog
+          folder={dialog.folder}
+          onClose={() => {
+            setDialog(null)
+            refresh()
+          }}
+        />
+      )}
+      {dialog?.kind === 'createFolder' && (
+        <CreateFolderDialog parentId={filters.folderId} onDone={refresh} onClose={() => setDialog(null)} />
+      )}
+      {dialog?.kind === 'renameFolder' && (
+        <RenameFolderDialog folder={dialog.folder} onDone={refresh} onClose={() => setDialog(null)} />
+      )}
+      {dialog?.kind === 'deleteFolder' && (
+        <DeleteFolderDialog
+          folder={dialog.folder}
+          onDone={() => {
+            // Deleting the open folder goes up to where it was.
+            if (dialog.folder.id === filters.folderId)
+              onFilters({ ...filters, folderId: dialog.folder.path.at(-1)?.id ?? null })
+            refresh()
+          }}
+          onClose={() => setDialog(null)}
+        />
+      )}
+      {dialog?.kind === 'move' && <MoveDialog item={dialog.subject} onDone={refresh} onClose={() => setDialog(null)} />}
     </>
+  )
+}
+
+/** Above the list: where the person is (breadcrumbs inside a folder), the open folder's actions and New folder. */
+function FolderBar({
+  filters,
+  folder,
+  rootHref,
+  folderHref,
+  canCreate,
+  items,
+  onCreate
+}: {
+  filters: ArtifactsPageFilters
+  folder: ArtifactFolderDto | undefined
+  rootHref: string
+  folderHref: (id: string) => string
+  canCreate: boolean
+  items: RowMenuItem[]
+  onCreate: () => void
+}) {
+  const t = useTranslations('Artifacts.manage')
+  const tf = useTranslations('Artifacts.folders')
+  if (!folder && !canCreate) return null
+  return (
+    <div className="mb-3 flex min-h-[34px] min-w-0 items-center gap-2 max-desktop:mx-4" data-artifact-folder-bar="">
+      {folder ? (
+        // A folder whose parent the person cannot see has no folder crumbs above it (§15).
+        <nav
+          aria-label={tf('breadcrumbs')}
+          data-artifact-breadcrumbs=""
+          className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto font-sans text-[13px] leading-normal [scrollbar-width:none]"
+        >
+          <Link
+            href={rootHref}
+            data-crumb="root"
+            className="flex-none text-(--text-secondary) no-underline hover:text-(--text-primary)"
+          >
+            {t(`places.${filters.place}`)}
+          </Link>
+          {folder.path.map((above) => (
+            <Fragment key={above.id}>
+              <Icon name="chevron-right" size={13} color="var(--text-tertiary)" className="flex-none" />
+              <Link
+                href={folderHref(above.id)}
+                data-crumb={above.id}
+                className="max-w-[160px] flex-none truncate text-(--text-secondary) no-underline hover:text-(--text-primary)"
+              >
+                {above.name}
+              </Link>
+            </Fragment>
+          ))}
+          <Icon name="chevron-right" size={13} color="var(--text-tertiary)" className="flex-none" />
+          <span
+            aria-current="page"
+            data-crumb="current"
+            className="min-w-0 truncate font-semibold text-(--text-primary)"
+          >
+            {folder.name}
+          </span>
+        </nav>
+      ) : (
+        <div className="flex-1" />
+      )}
+      {folder && items.length > 0 ? <ArtifactRowMenu title={folder.name} items={items} /> : null}
+      {canCreate ? (
+        <span className="flex flex-none" data-artifact-new-folder="">
+          <Button variant="secondary" size="sm" onClick={onCreate}>
+            <Icon name="folder-plus" size={14} />
+            {tf('new')}
+          </Button>
+        </span>
+      ) : null}
+    </div>
+  )
+}
+
+function FolderRow({
+  folder,
+  href,
+  first,
+  items
+}: {
+  folder: ArtifactFolderDto
+  href: string
+  first: boolean
+  items: RowMenuItem[]
+}) {
+  const t = useTranslations('Artifacts.manage')
+  const tf = useTranslations('Artifacts.folders')
+  const ownerName = useOwnerName()
+  const updated = useUpdatedLabel()
+  const shared = folderSharedState(folder)
+  return (
+    <div
+      data-artifact-folder-row={folder.id}
+      className={`row ${GRID} items-center max-desktop:flex max-desktop:min-h-18 max-desktop:gap-3 max-desktop:border-b-0 max-desktop:bg-(--surface-card) max-desktop:px-4 max-desktop:py-3 ${
+        first ? '' : 'max-desktop:border-t max-desktop:border-(--border-subtle)'
+      }`}
+    >
+      <Link
+        href={href}
+        className="flex min-w-0 items-center gap-[10px] text-(--text-primary) no-underline max-desktop:flex-1"
+      >
+        <span className="flex h-8 w-8 flex-none items-center justify-center rounded-md border border-(--border-subtle) bg-(--surface-sunken)">
+          <Icon name="folder" size={16} color="var(--text-tertiary)" />
+        </span>
+        <span className="min-w-0 flex-1">
+          <span className="block truncate font-sans text-[13px] font-semibold leading-normal max-desktop:text-[14px]">
+            {folder.name}
+          </span>
+          <span className="block truncate font-sans text-[11.5px] font-normal leading-normal text-(--text-tertiary) desktop:hidden">
+            {[tf('type'), ownerName(folder.owner, folder.viewerIsOwner), updated(folder.updatedAt)].join(' · ')}
+          </span>
+        </span>
+      </Link>
+      <span className="hidden truncate font-sans text-[12px] text-(--text-secondary) desktop:block">{tf('type')}</span>
+      <span className="hidden text-[12px] text-(--text-tertiary) desktop:block">—</span>
+      <span className="hidden truncate font-sans text-[12px] text-(--text-secondary) desktop:block">
+        {ownerName(folder.owner, folder.viewerIsOwner)}
+      </span>
+      <span
+        title={new Date(folder.updatedAt).toLocaleString()}
+        className="hidden truncate font-sans text-[12px] text-(--text-secondary) desktop:block"
+      >
+        {updated(folder.updatedAt)}
+      </span>
+      <span className="hidden text-[12px] text-(--text-tertiary) desktop:block">—</span>
+      <span className="hidden min-w-0 desktop:block">
+        <SharedBadge shared={shared} />
+      </span>
+      {shared !== 'none' && (
+        <span className="flex-none desktop:hidden" title={shared === 'public' ? t('shared.public') : t('shared.org')}>
+          <Icon name={shared === 'public' ? 'globe' : 'users'} size={15} color="var(--text-tertiary)" />
+        </span>
+      )}
+      <span className="flex justify-end">
+        <ArtifactRowMenu title={folder.name} items={items} />
+      </span>
+    </div>
+  )
+}
+
+function SharedBadge({ shared }: { shared: 'public' | 'org' | 'none' }) {
+  const t = useTranslations('Artifacts.manage')
+  return shared === 'none' ? (
+    <span className="font-sans text-[12px] text-(--text-tertiary)">{t('shared.none')}</span>
+  ) : (
+    <span className="inline-flex items-center gap-[5px] font-sans text-[12px] font-medium leading-normal text-(--text-secondary)">
+      <Icon name={shared === 'public' ? 'globe' : 'users'} size={13} color="var(--text-tertiary)" />
+      {shared === 'public' ? t('shared.public') : t('shared.org')}
+    </span>
   )
 }
 
@@ -470,7 +848,18 @@ function useUpdatedLabel(): (iso: string) => string {
   }
 }
 
-function ArtifactRow({ row, first, items }: { row: OrgArtifactDto; first: boolean; items: RowMenuItem[] }) {
+function ArtifactRow({
+  row,
+  first,
+  inFolderView,
+  items
+}: {
+  row: OrgArtifactDto
+  first: boolean
+  /** Inside a folder or at My artifacts' top level the row's place is the page's; elsewhere it names its folder. */
+  inFolderView: boolean
+  items: RowMenuItem[]
+}) {
   const t = useTranslations('Artifacts.manage')
   const { orgPath } = useOrgs()
   const audienceLabel = useAudienceLabel()
@@ -480,16 +869,10 @@ function ArtifactRow({ row, first, items }: { row: OrgArtifactDto; first: boolea
   const href = orgPath(artifactPath(row.id))
   const tCard = useTranslations('Artifacts.card')
   const files = row.latest.fileCount > 1 ? tCard('files', { count: row.latest.fileCount }) : null
+  const tf = useTranslations('Artifacts.folders')
   const when = new Date(row.updatedAt).toLocaleString()
-  const sharedBadge =
-    shared === 'none' ? (
-      <span className="font-sans text-[12px] text-(--text-tertiary)">{t('shared.none')}</span>
-    ) : (
-      <span className="inline-flex items-center gap-[5px] font-sans text-[12px] font-medium leading-normal text-(--text-secondary)">
-        <Icon name={shared === 'public' ? 'globe' : 'users'} size={13} color="var(--text-tertiary)" />
-        {shared === 'public' ? t('shared.public') : t('shared.org')}
-      </span>
-    )
+  // Only a folder the viewer can see is named; one they cannot see is left out (§15).
+  const folderName = !inFolderView && row.folder ? row.folder.name : null
   return (
     <div
       data-artifact-row={row.id}
@@ -510,6 +893,15 @@ function ArtifactRow({ row, first, items }: { row: OrgArtifactDto; first: boolea
             {row.title}
           </span>
           {/* The row is a link already, so the source's title is not one. */}
+          {folderName ? (
+            <span
+              data-artifact-row-folder=""
+              className="flex min-w-0 items-center gap-1 font-sans text-[11.5px] font-normal leading-normal text-(--text-tertiary)"
+            >
+              <Icon name="folder" size={11} className="flex-none" />
+              <span className="truncate">{tf('inFolder', { folder: folderName })}</span>
+            </span>
+          ) : null}
           {row.forkedFrom ? (
             <span className="flex min-w-0 font-sans text-[11.5px] font-normal leading-normal text-(--text-tertiary)">
               <ArtifactForkOf forkedFrom={row.forkedFrom} link={false} />
@@ -550,7 +942,9 @@ function ArtifactRow({ row, first, items }: { row: OrgArtifactDto; first: boolea
           </span>
         ) : null}
       </span>
-      <span className="hidden min-w-0 desktop:block">{sharedBadge}</span>
+      <span className="hidden min-w-0 desktop:block">
+        <SharedBadge shared={shared} />
+      </span>
       {/* Phone: the shared state sits beside the menu. */}
       {shared !== 'none' && (
         <span className="flex-none desktop:hidden" title={shared === 'public' ? t('shared.public') : t('shared.org')}>
