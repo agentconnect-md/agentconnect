@@ -82,7 +82,7 @@ export function principalIncludes(principal: ArtifactPrincipal, viewer: Artifact
   }
 }
 
-/** What general access gives the viewer; every viewer here is a signed-in member, and the console address is the link. */
+/** What general access gives a signed-in member; Anyone with the link needs the link itself, so the console's id alone gives nothing. */
 function generalAccessRoleFor(sharing: ArtifactSharing, viewer: ArtifactViewer): ArtifactGrantRole | null {
   switch (sharing.generalAccess) {
     case 'restricted':
@@ -92,8 +92,9 @@ function generalAccessRoleFor(sharing: ArtifactSharing, viewer: ArtifactViewer):
         ? sharing.generalAccessRole
         : null
     case 'organization':
-    case 'link':
       return sharing.generalAccessRole
+    case 'link':
+      return null
   }
 }
 

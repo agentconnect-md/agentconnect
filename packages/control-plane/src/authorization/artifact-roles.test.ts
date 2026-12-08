@@ -116,6 +116,12 @@ const cases: Array<[string, ArtifactSharing, Partial<Record<ViewerName, Artifact
     sharing({ generalAccess: 'organization', generalAccessRole: 'editor' }),
     { alice: 'owner', bob: 'editor', vera: 'editor', olga: 'editor' }
   ],
+  // The link is the token, which a member presents on the share page; the artifact id alone is not the link.
+  [
+    'Anyone with the link · Editor',
+    sharing({ generalAccess: 'link', generalAccessRole: 'editor' }),
+    { alice: 'owner' }
+  ],
   [
     'Anyone with the link · Viewer, the organization as editor on the list',
     sharing({ generalAccess: 'link', entries: [{ principal: { kind: 'organization' }, role: 'editor' }] }),

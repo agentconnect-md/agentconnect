@@ -260,7 +260,7 @@ export function artifactRoleViewWhere(viewer: ArtifactViewer): Prisma.ArtifactWh
   const providers = viewer.externalAccess?.policies.map((policy) => policy.provider) ?? []
   const scopes = viewer.externalAccess?.allowedScopes.map((scope) => scope.id) ?? []
   const inConversation = providers.length > 0 && scopes.length > 0
-  const arms: Prisma.ArtifactWhereInput[] = [{ generalAccess: { in: ['organization', 'link'] } }]
+  const arms: Prisma.ArtifactWhereInput[] = [{ generalAccess: 'organization' }]
   if (identities.length > 0) arms.push({ ownerIdentity: { in: identities } })
   if (orgOwner) arms.push({ ownerIdentity: null })
   if (inConversation) {
