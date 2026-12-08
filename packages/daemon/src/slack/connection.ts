@@ -782,6 +782,7 @@ export type AppLike = {
     }
     users: {
       info: (a: unknown) => Promise<{ user?: SlackUserResult }>
+      lookupByEmail: (a: { email: string }) => Promise<{ user?: SlackUserResult }>
       // users.conversations — channels the AUTHED BOT is a member of (not the
       // workspace-wide conversations.list). Needs channels:read / groups:read.
       conversations: (a: unknown) => Promise<{
@@ -3295,6 +3296,17 @@ export class SlackConnection implements PlatformConnection {
   async getUserProfile(user: string): Promise<PlatformUserProfile> {
     const res = await this.app.client.users.info({ user })
     return slackUserProfile(res.user ?? {}, user)
+  }
+
+  /** `users.lookupByEmail` (needs `users:read.email`); Slack's `users_not_found` is no match, not a failure. */
+  async lookupUserByEmail(email: string): Promise<PlatformUserProfile | undefined> {
+    try {
+      const res = await this.app.client.users.lookupByEmail({ email })
+      return res.user ? slackUserProfile(res.user, res.user.id ?? '') : undefined
+    } catch (err) {
+      if (slackApiErrorCode(err) === 'users_not_found') return undefined
+      throw this.toolFailure(err, 'looking up a user by email')
+    }
   }
 
   /** A bot's name and icon by its `B…` id, which `users.info` cannot read. */

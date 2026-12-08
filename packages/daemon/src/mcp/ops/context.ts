@@ -152,6 +152,8 @@ export interface MessageGateway {
   /** The id of the one channel `listChannels` names `channel`; undefined for an id or a name it cannot pin to one channel. */
   resolveChannelName?(channel: string): Promise<string | undefined>
   getUserProfile(user: string): Promise<PlatformUserProfile>
+  /** The person with this work email, or undefined when none; offered where the platform declares `userEmailLookup`. */
+  lookupUserByEmail?(email: string): Promise<PlatformUserProfile | undefined>
   /** Read one bounded page from the conversation bound to the current session. */
   getChannelHistory?(channel: string, options?: PlatformChannelHistoryOptions): Promise<PlatformChannelHistoryPage>
   /** Whether `channel` names an archived conversation: read as a private one, never posted to. */

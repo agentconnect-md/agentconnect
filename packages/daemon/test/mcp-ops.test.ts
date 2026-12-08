@@ -2338,7 +2338,7 @@ describe('executeTool: reactions', () => {
   })
 })
 
-describe('executeTool: getUserProfile directory fields', () => {
+describe('executeTool: directory reads', () => {
   /** A full member asking in a conversation confirmed internal, unless a test says otherwise. */
   function directoryDeps(gw: MessageGateway, over: Partial<OpsDeps> = {}): OpsDeps {
     return { ...deps(gw).deps, targetExternal: async () => false, ...over }
@@ -2375,6 +2375,61 @@ describe('executeTool: getUserProfile directory fields', () => {
     )
     expect(res).toEqual({ platform: 'slack', id: 'U7', name: 'ada', withheld: expect.stringMatching(/left out/) })
   })
+
+  it('looks up the member with that email, lower-cased before the lookup', async () => {
+    const lookupUserByEmail = vi.fn(async () => ({ id: 'U7', realName: 'Ada Example', statusText: 'On holiday' }))
+    const d = directoryDeps(fakeGateway({ lookupUserByEmail }))
+
+    const res = await executeTool(ctx, 'lookupUserByEmail', { email: 'Ada@Example.com' }, d)
+
+    expect(lookupUserByEmail).toHaveBeenCalledWith('ada@example.com')
+    expect(res).toEqual({
+      platform: 'slack',
+      found: true,
+      user: { id: 'U7', realName: 'Ada Example', statusText: 'On holiday' }
+    })
+  })
+
+  it('answers found: false when no member has the email', async () => {
+    const d = directoryDeps(fakeGateway({ lookupUserByEmail: vi.fn(async () => undefined) }))
+    expect(await executeTool(ctx, 'lookupUserByEmail', { email: 'nobody@example.com' }, d)).toEqual({
+      platform: 'slack',
+      found: false
+    })
+  })
+
+  it('refuses something that is not an email before calling the platform', async () => {
+    const lookupUserByEmail = vi.fn(async () => undefined)
+    const d = directoryDeps(fakeGateway({ lookupUserByEmail }))
+    await expect(executeTool(ctx, 'lookupUserByEmail', { email: 'Ada Example' }, d)).rejects.toThrow(
+      /must be an email address/
+    )
+    expect(lookupUserByEmail).not.toHaveBeenCalled()
+  })
+
+  it('refuses an email lookup on a connection that does not offer it', async () => {
+    const d = directoryDeps(fakeGateway())
+    await expect(executeTool(ctx, 'lookupUserByEmail', { email: 'ada@example.com' }, d)).rejects.toThrow(
+      /email lookup is unavailable/
+    )
+  })
+
+  it.each([
+    ['a guest or an outsider is asking', guest],
+    ['no person is behind the turn', { readAskers: async () => ({ people: [], nobody: true }) }],
+    ['the conversation is shared with another organization', { targetExternal: async () => true }],
+    ['the share cannot be confirmed', { targetExternal: undefined }]
+  ] satisfies [string, Partial<OpsDeps>][])(
+    'refuses an email lookup before the platform call when %s',
+    async (_why, over) => {
+      const lookupUserByEmail = vi.fn(async () => ({ id: 'U7' }))
+      const d = directoryDeps(fakeGateway({ lookupUserByEmail }), over)
+      await expect(executeTool(ctx, 'lookupUserByEmail', { email: 'ada@example.com' }, d)).rejects.toThrow(
+        /full members of this workspace.*Nothing was looked up/
+      )
+      expect(lookupUserByEmail).not.toHaveBeenCalled()
+    }
+  )
 
   it('answers a name-only profile read for anyone, with no note', async () => {
     const d = directoryDeps(fakeGateway(), guest)
