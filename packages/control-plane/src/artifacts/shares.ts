@@ -72,15 +72,16 @@ export interface ArtifactShareServiceDeps {
   clock: Clock
   webAppUrl?: string
   /** General access follows the `latest` link's audience, or null once it is off (artifacts.md §8.3). */
-  latestLinkChanged?: (orgId: string, artifactId: string, audience: ArtifactShareAudience | null) => Promise<unknown>
+  latestLinkChanged?: (orgId: string, artifactId: string) => Promise<unknown>
 }
 
 /** `latestLinkChanged` over the artifact repo: general access follows an older client's `latest` link. */
 export function generalAccessFollowsLatestLink(
   artifacts: Pick<ArtifactRepo, 'changeSharing'>
 ): NonNullable<ArtifactShareServiceDeps['latestLinkChanged']> {
-  return (orgId, artifactId, audience) =>
-    artifacts.changeSharing(orgId, artifactId, (state) => sharingAfterLatestLink(state, audience))
+  // The link's state is read under the artifact's lock, so callbacks of racing requests converge on the last one.
+  return (orgId, artifactId) =>
+    artifacts.changeSharing(orgId, artifactId, (state, latestLink) => sharingAfterLatestLink(state, latestLink))
 }
 
 export class ArtifactShareService {
@@ -165,7 +166,7 @@ export class ArtifactShareService {
   /** Moves general access with a `latest` link that was just turned on, switched or turned off. */
   private async followLatest(share: ArtifactShareRecord): Promise<void> {
     if (share.kind !== 'latest' || !this.deps.latestLinkChanged) return
-    await this.deps.latestLinkChanged(share.orgId, share.artifactId, share.revokedAt === null ? share.audience : null)
+    await this.deps.latestLinkChanged(share.orgId, share.artifactId)
   }
 
   /** A new address on the same row, live or off as it was; the old one answers 410 (P7). */

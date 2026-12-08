@@ -17,7 +17,8 @@ import {
   publish
 } from '../fixtures/artifacts.js'
 import { ArtifactRefusal } from '../../src/artifacts/service.js'
-import { ArtifactShareCodec } from '../../src/artifacts/shares.js'
+import { ArtifactShareCodec, generalAccessFollowsLatestLink } from '../../src/artifacts/shares.js'
+import { PgArtifactRepo } from '../../src/persistence/repositories/artifact.repo.js'
 import { attachmentDisposition } from '../../src/file-transfer/transfer.js'
 import { PgUserRepo } from '../../src/persistence/index.js'
 import type { CronRecord } from '../../src/persistence/ports.js'
@@ -1049,5 +1050,19 @@ describe('agent share tools', () => {
     expect((await refusal(h.service.share(DEFAULT_ORG_ID, { ...base, revision: 2 }))).reason).toBe('revision-not-ready')
     expect((await refusal(h.service.share(DEFAULT_ORG_ID, { ...base, revision: 9 }))).reason).toBe('not-found')
     expect((await h.service.share(DEFAULT_ORG_ID, base)).revision).toBe(1)
+  })
+})
+
+describe('general access following the latest link (artifacts.md §8.3)', () => {
+  it('converges on the link as it stands, so a delayed follow-up never restores access after a revocation', async () => {
+    const { h, dana, privateArtifact } = await fixtures()
+    const p = privateArtifact.artifactId
+    const app = appAs(dana.userId, h.service)
+    const { id } = (await app.inject({ method: 'POST', url: shares(p), payload: { audience: 'org' } })).json()
+    expect((await prisma.artifact.findUniqueOrThrow({ where: { id: p } })).generalAccess).toBe('organization')
+    expect((await app.inject({ method: 'DELETE', url: `${shares(p)}/${id}` })).statusCode).toBe(204)
+    // The turn-on request's follow-up arriving late reads the link as it is now: off, so access stays Restricted.
+    await generalAccessFollowsLatestLink(new PgArtifactRepo(prisma))(DEFAULT_ORG_ID, p)
+    expect((await prisma.artifact.findUniqueOrThrow({ where: { id: p } })).generalAccess).toBe('restricted')
   })
 })

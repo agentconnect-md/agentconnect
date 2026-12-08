@@ -1233,11 +1233,11 @@ export interface ArtifactRepo {
   /** Under the artifact's row lock, mark a pending revision ready or close it when a newer one got there first (§5.6); null when gone. */
   markReady(orgId: string, artifactId: string, number: number): Promise<ArtifactCompletion | null>
   get(orgId: string, id: string): Promise<ArtifactRecord | null>
-  /** Apply `change` to the artifact's sharing under its row lock (artifacts.md §4.1); null when the artifact is gone. */
+  /** Apply `change` to the artifact's sharing under its row lock, given its live `latest` link's audience then (§4.1); null when gone. */
   changeSharing(
     orgId: string,
     id: string,
-    change: (state: SharingState) => SharingState
+    change: (state: SharingState, latestLink: ArtifactShareAudience | null) => SharingState
   ): Promise<ArtifactRecord | null>
   getRevision(orgId: string, artifactId: string, number: number): Promise<ArtifactRevisionRecord | null>
   /** Ready revisions, newest first. */

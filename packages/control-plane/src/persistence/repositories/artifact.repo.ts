@@ -34,6 +34,7 @@ import type {
   ArtifactRepo,
   ArtifactRevisionKey,
   ArtifactRevisionRecord,
+  ArtifactShareAudience,
   NewArtifact,
   NewArtifactRevision
 } from '../ports.js'
@@ -956,23 +957,31 @@ export class PgArtifactRepo implements ArtifactRepo {
   async changeSharing(
     orgId: string,
     id: string,
-    change: (state: SharingState) => SharingState
+    change: (state: SharingState, latestLink: ArtifactShareAudience | null) => SharingState
   ): Promise<ArtifactRecord | null> {
     return withAmbientTx(this.db, async (tx) => {
       const locked = await tx.$queryRaw<Array<{ id: string }>>`
         SELECT "id" FROM "artifact" WHERE "id" = ${id}::uuid AND "orgId" = ${orgId} FOR UPDATE`
       if (locked.length === 0) return null
       const row = await tx.artifact.findUniqueOrThrow({ where: { id }, include: WITH_ACCESS })
-      const current = toArtifact(row)
-      const next = change({
-        generalAccess: current.generalAccess,
-        generalAccessRole: current.generalAccessRole,
-        listed: current.listed,
-        editorsCanShare: current.editorsCanShare,
-        entries: current.accessEntries,
-        externalProvider: current.externalProvider,
-        externalScopeId: current.externalScopeId
+      // The `latest` link as it stands now, read under the lock, so a delayed caller never acts on a link already changed.
+      const link = await tx.artifactShare.findFirst({
+        where: { artifactId: id, kind: 'latest', legacy: false },
+        select: { audience: true, revokedAt: true }
       })
+      const current = toArtifact(row)
+      const next = change(
+        {
+          generalAccess: current.generalAccess,
+          generalAccessRole: current.generalAccessRole,
+          listed: current.listed,
+          editorsCanShare: current.editorsCanShare,
+          entries: current.accessEntries,
+          externalProvider: current.externalProvider,
+          externalScopeId: current.externalScopeId
+        },
+        link && link.revokedAt === null ? link.audience : null
+      )
       const nextKeys = new Map(next.entries.map((entry) => [principalKey(entry.principal), entry]))
       const stale = row.access.filter((entry) => !nextKeys.has(entry.principalKey)).map((entry) => entry.id)
       if (stale.length > 0) await tx.artifactAccess.deleteMany({ where: { id: { in: stale } } })
