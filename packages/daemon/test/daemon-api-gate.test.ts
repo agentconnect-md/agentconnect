@@ -93,6 +93,8 @@ async function start() {
       answer: { type: 'boolean', value, probability: value ? 0.9 : 0.1 }
     } satisfies DecisionEvaluation)
   let seq = 0
+  const chat = vi.fn()
+  const ended = () => chat.mock.calls.filter(([e]) => e.kind === 'done').length
   const turn = (over: { origin?: string; targetSessionId?: string } = {}) =>
     internal.dispatchRelayOp(
       {
@@ -109,9 +111,9 @@ async function start() {
           ...(over.origin ? { origin: over.origin } : {})
         }
       },
-      vi.fn()
+      chat
     )
-  return { internal, prompted, evaluate, answer, turn }
+  return { internal, prompted, evaluate, answer, turn, ended }
 }
 
 describe('API turn Decision gate', () => {
@@ -142,9 +144,11 @@ describe('API turn Decision gate', () => {
   })
 
   it('admits an API turn its gate matches, or whose evaluation is unavailable', async () => {
-    const { evaluate, answer, turn } = await start()
+    const { evaluate, answer, turn, ended } = await start()
     answer(true)
     expect(await turn({ origin: 'ai-sdk-ui' })).toMatchObject({ accepted: true })
+    // An API caller's next turn waits for the run it started to end.
+    await vi.waitFor(() => expect(ended()).toBe(1))
     evaluate.mockResolvedValue({ status: 'unavailable', reason: 'provider' })
     expect(await turn({ origin: 'ai-sdk-ui' })).toMatchObject({ accepted: true })
   })

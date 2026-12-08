@@ -46,7 +46,7 @@ const DEFAULT_TURN_IDLE_TIMEOUT_MS = 30 * 60_000
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
-/** One turn in flight per conversation on this instance: the daemon steers or refuses a second, so it must not reach it. */
+/** One turn in flight per conversation on this instance; the daemon refuses one that reaches it through another instance. */
 export class ChatTurnAdmission {
   private readonly inFlight = new Set<string>()
 

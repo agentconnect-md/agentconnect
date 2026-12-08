@@ -10,6 +10,7 @@ import {
   type WebchatHost,
   type WebchatReplyConnection
 } from '../src/webchat/transport.js'
+import type { WebchatSink } from '../src/webchat/types.js'
 import { memoryStoreDatabase, openTestStore } from './store-support.js'
 
 const agentId = 'bot-a'
@@ -19,6 +20,25 @@ const opened: LocalStore[] = []
 afterEach(async () => {
   await Promise.all(opened.splice(0).map((store) => store.close()))
 })
+
+// An AG-UI turn as the relay sends it: text only, no post, runtime, mentions or files.
+const apiTurn = (transport: WebchatTransport, sink: WebchatSink, turnId: string) =>
+  transport.dispatchWebchatTurn(
+    agentId,
+    conversationId,
+    'hello',
+    author,
+    sink,
+    turnId,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    'ag-ui'
+  )
 
 async function fixture() {
   const store = await openTestStore({ database: memoryStoreDatabase() })
@@ -170,6 +190,47 @@ describe('shared chat application with the legacy adapter', () => {
       accepted: false,
       reason: 'stream_not_found'
     })
+  })
+
+  it('admits no API turn while another is admitting, running before its done, or queued on the session', async () => {
+    const f = await fixture()
+    const key = sessionKey('webchat', conversationId, `webchat:${conversationId}`, agentId)
+    const inflight = new Set<string>()
+    const gate = new Map<string, any>()
+    const queue = new Map<string, any[]>()
+    const transport = new WebchatTransport(
+      { ...f.host, inflight: () => inflight, activeGateEntries: () => gate, serialQueue: () => queue },
+      f.application
+    )
+    // Each dispatch stays in flight, as a turn does, so only the admission verdict frees the session.
+    vi.mocked(f.host.dispatch).mockImplementation(() => new Promise(() => {}))
+    const api = (turnId: string) => apiTurn(transport, f.sink, turnId)
+    const admitted = (call: number) => vi.mocked(f.host.dispatch).mock.calls[call]![5]!.onAdmission!
+    await expect(api('t1')).resolves.toEqual({ accepted: true, turnId: 't1' })
+    await expect(api('t2')).resolves.toMatchObject({ accepted: false, reason: 'busy' })
+    // Admitted: the gate holds the session before its head reports done.
+    inflight.add(key)
+    await admitted(0)({ accepted: true })
+    await expect(api('t3')).resolves.toMatchObject({ accepted: false, reason: 'busy' })
+    gate.set(key, { webchat: { doneSent: false } })
+    await expect(api('t4')).resolves.toMatchObject({ accepted: false, reason: 'busy' })
+    // The caller read the head's done while the gate still finalizes it, so the next turn goes in.
+    gate.set(key, { webchat: { doneSent: true } })
+    await expect(api('t5')).resolves.toEqual({ accepted: true, turnId: 't5' })
+    queue.set(key, [{ webchat: { doneSent: false } }])
+    await admitted(1)({ accepted: true })
+    await expect(api('t6')).resolves.toMatchObject({ accepted: false, reason: 'busy' })
+    expect(f.host.dispatch).toHaveBeenCalledTimes(2)
+  })
+
+  it('frees the session for API turns when a dispatch fails before admission', async () => {
+    const { host, application } = await fixture()
+    const transport = new WebchatTransport(host, application)
+    const api = (turnId: string) => apiTurn(transport, { output: vi.fn(), done: vi.fn() }, turnId)
+    vi.mocked(host.dispatch).mockRejectedValueOnce(new Error('dispatch failed'))
+    await expect(api('t1')).resolves.toMatchObject({ accepted: true })
+    await vi.waitFor(() => expect(host.error).toHaveBeenCalled())
+    await expect(api('t2')).resolves.toEqual({ accepted: true, turnId: 't2' })
   })
 
   it('rechecks the shared queue synchronously at admission and starts no dispatch when full', async () => {
