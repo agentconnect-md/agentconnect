@@ -1,7 +1,12 @@
 // Publish limits (artifacts.md §5.6, §10.2): per-revision caps and the organization total, pending revisions included.
 import { randomUUID } from 'node:crypto'
 import { describe, expect, it, vi } from 'vitest'
-import { ARTIFACT_MAX_BYTES, ARTIFACT_MAX_FILES, type ArtifactManifest } from '@agentconnect.md/protocol'
+import {
+  ARTIFACT_MAX_BYTES,
+  ARTIFACT_MAX_FILES,
+  type ArtifactManifest,
+  type ArtifactPublishBeginOk
+} from '@agentconnect.md/protocol'
 import { prisma } from '../setup.db.js'
 import { agentAndSession, harness, ORG_OWNER, hex } from '../fixtures/artifacts.js'
 import { ArtifactRefusal } from '../../src/artifacts/service.js'
@@ -48,6 +53,17 @@ const begin = (
     idempotencyKey: extra.idempotencyKey ?? `key-${randomUUID()}`,
     network: 'cluster'
   })
+
+/** Upload and complete a begun revision, so an update has a ready revision to build on. */
+const ready = async (h: ReturnType<typeof harness>, agent: AgentRecord, begun: ArtifactPublishBeginOk) => {
+  if (begun.state !== 'pending') throw new Error('expected pending')
+  h.upload(begun)
+  await h.service.complete(DEFAULT_ORG_ID, {
+    agentId: agent.id,
+    artifactId: begun.artifactId,
+    revision: begun.revision
+  })
+}
 
 const refusal = async (p: Promise<unknown>) => {
   const err = await p.catch((e: unknown) => e)
@@ -109,7 +125,8 @@ describe('organization total', () => {
       'the organization’s artifacts may hold at most 1000 bytes; 600 bytes are in use and this revision adds 401 bytes'
     )
     expect(over.details).toEqual({ limit: 1000, used: 600, bytes: 401 })
-    // An append to an existing artifact is held to the same total.
+    // An append to an existing artifact is held to the same total, once its first revision is ready to build on.
+    await ready(h, agent, first)
     const append = await refusal(begin(h, agent, sessionId, sized(401), { artifactId: first.artifactId }))
     expect(append.reason).toBe('org-limit')
 
@@ -149,6 +166,7 @@ describe('organization total', () => {
     await setLimit(1000)
     const first = await begin(h, agent, sessionId, sized(700))
     if (first.state !== 'pending') throw new Error('expected pending')
+    await ready(h, agent, first)
     expect((await refusal(begin(h, agent, sessionId, sized(400), { artifactId: first.artifactId }))).reason).toBe(
       'org-limit'
     )

@@ -32,17 +32,19 @@ import {
 } from '@agentconnect.md/protocol'
 import { SOURCE_CACHE_GRACE_SECONDS } from '@agentconnect.md/object-store'
 import {
-  agentCanReachArtifact,
   isNotesOfRun,
-  ArtifactAction,
   artifactAudienceFromSession,
-  canActOnArtifact,
-  canRevokeArtifactShare,
-  type ArtifactAudience,
   type ArtifactInitiator,
   type ArtifactReachSession,
   type ArtifactViewer
 } from '../authorization/artifact-policy.js'
+import {
+  ArtifactPermission,
+  artifactCan,
+  migratedSharing,
+  type MigratedSharing
+} from '../authorization/artifact-roles.js'
+import { artifactAccessSubjects, derivedAudience, sharingOf, type ArtifactAccessSubject } from './sharing.js'
 import { canEdit } from '../authorization/policy.js'
 import { AgentId, CronId, HookId, OrgId, SessionId } from '../domain/ids.js'
 import {
@@ -78,6 +80,7 @@ import type {
   ArtifactShareTarget,
   CronRepo,
   HookRepo,
+  OrgMemberRole,
   OrgRepo,
   SessionMetaRecord,
   SessionRepo,
@@ -114,33 +117,52 @@ export class ArtifactRefusal extends Error {
   }
 }
 
-/** `initiatorOf`'s answer; `unlinked` and `lookupFailed` say why a chat sender resolved to no member. */
-interface ResolvedInitiator {
-  initiator: ArtifactInitiator
+/** The person a turn acts as (artifacts.md §7.3, D30, D36): a member, an identity that is not one, nobody, or a notes run. */
+interface TurnPerson {
+  kind: 'member' | 'identity' | 'nobody' | 'notes'
+  userId?: string
+  role?: OrgMemberRole
+  /** The owner a new artifact gets: `user:<id>`, or a chat identity not linked to a member (D33). */
+  identity?: string
+  /** A chat sender with no linked member, who reaches nothing that exists until they link (§7.2). */
+  unlinked?: boolean
+  /** Set when a cron or hook acts as its creator; `headless` when it has no target conversation. */
+  trigger?: { createdByUserId: string | null; headless: boolean }
+  /** The identity lookup failed, so nothing is decided and the agent may try again. */
+  lookupFailed?: boolean
+  /** What the revision records as the turn's initiator. */
   initiatedBy: string | null
-  unlinked?: true
-  lookupFailed?: true
 }
 
-/** How an update lands under D28 (§7.4): on the artifact, as the person's fork, or not at all. */
-type UpdateAuthority = 'direct' | 'fork' | { refused: ArtifactCannotChangeWho; retryable: boolean }
+const nobody: TurnPerson = { kind: 'nobody', initiatedBy: null }
+/** Parent sessions D36's walk follows at most, past any real nesting of tasks and agent calls. */
+const SESSION_WALK_MAX = 8
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+/** Triggers no person stands behind (session-visibility.md). */
+const AUTOMATION_PREFIXES = ['dream:']
 
 const CANNOT_CHANGE: Record<ArtifactCannotChangeWho, string> = {
   'non-member':
-    'only organization members who can view this artifact may change it, and the person who started this turn is not one (a guest, a bot, or someone outside the organization); nothing was published and no fork was made',
+    'only organization members who can edit this artifact may change it, and the person who started this turn is not one (a guest, a bot, or someone outside the organization), or this turn cannot be tied to a person; nothing was published',
   unlinked:
-    'only organization members who can view this artifact may change it, and the person who started this turn has not linked their chat account to a console member; nothing was published and no fork was made',
+    'the person who started this turn has not linked their chat account to a member of the organization, so they cannot change artifacts until they link it; nothing was published',
   'trigger-creator':
-    'this schedule or hook acts as its creator, who cannot view this artifact or has left the organization; nothing was published and no fork was made'
+    'this schedule or hook acts as the person who set it up, who can no longer change this artifact or has left the organization; nothing was published',
+  viewer: 'the person who started this turn can only view this artifact; nothing was published'
 }
 
-const cannotChange = ({ refused, retryable }: Exclude<UpdateAuthority, string>) =>
+const cannotChange = (
+  { refused, retryable }: { refused: ArtifactCannotChangeWho; retryable: boolean },
+  ownerName: string | null = null
+) =>
   new ArtifactRefusal(
     'cannot-change',
     'SCOPE_DENIED',
     retryable
       ? 'the control plane could not tell who started this turn, so the update was not published; try again'
-      : CANNOT_CHANGE[refused],
+      : refused === 'viewer'
+        ? `${CANNOT_CHANGE.viewer}. To change it, ${ownerName ? `its owner, ${ownerName},` : 'its owner'} has to give them edit access`
+        : CANNOT_CHANGE[refused],
     retryable,
     { who: refused }
   )
@@ -154,11 +176,11 @@ const sourceGone = () =>
   })
 const shareNotFound = () => new ArtifactRefusal('share-not-found', 'SCOPE_DENIED', 'no such share on this artifact')
 
-/** A member's identities and provider decisions for one artifact, as the console resolves them for that member. */
+/** A member's identities and the provider decisions `subjects` need, as the console resolves them for that member. */
 export type ArtifactMemberAccess = (
   orgId: string,
   principal: ViewCtx,
-  artifact: ArtifactAudience
+  subjects: readonly ArtifactAccessSubject[]
 ) => Promise<Pick<ArtifactViewer, 'identitySet' | 'externalAccess' | 'editableAgentIds'>>
 
 /** A fork made at the click (artifacts.md §11.7); the caller has checked that `userId` views `source` and may use `agent`. */
@@ -189,6 +211,8 @@ export interface ArtifactServiceDeps {
   orgs: Pick<OrgRepo, 'slugById'>
   /** Resolves a chat member to the console member who linked it; absent leaves every chat initiator a non-member. */
   readAccess?: ReadAccessResolver
+  /** A chat member as the namespaced identity `<platform>:<tenant>:<member>` (session-visibility.md §2), or null. */
+  chatIdentity?: (agentId: string, integrationId: string, memberId: string) => Promise<string | null>
   /** Share links; absent refuses `artifact/share|unshare` as not enabled and lists no shares. */
   shares?: ArtifactShareService
   /** Absent gives a member only their `user:` identity, no `external` access, and edit rights read here. */
@@ -247,11 +271,12 @@ const canonicalManifest = (manifest: ArtifactManifest): string =>
     files: manifest.files.map((f) => [f.path, f.sha256, f.bytes, f.mediaType])
   })
 
-export function audienceSummary(artifact: ArtifactAudience): ArtifactAudienceSummary {
+export function audienceSummary(artifact: ArtifactRecord): ArtifactAudienceSummary {
+  const derived = derivedAudience(artifact)
   return {
-    visibility: artifact.visibility,
-    ...(artifact.visibility === 'external' && artifact.externalProvider
-      ? { externalProvider: artifact.externalProvider }
+    visibility: derived.visibility,
+    ...(derived.visibility === 'external' && derived.externalProvider
+      ? { externalProvider: derived.externalProvider }
       : {}),
     owned: artifact.ownerIdentity !== null
   }
@@ -302,6 +327,43 @@ function decodeCursor(cursor: string | undefined): { updatedAt: Date; id: string
   return decoded
 }
 
+/** The person as the old audience rules took a turn's initiator, for the audience columns that still record the origin. */
+function legacyInitiatorOf(person: TurnPerson): ArtifactInitiator {
+  if (person.kind === 'notes') return { kind: 'notes' }
+  if (person.trigger) return { kind: 'trigger', ...person.trigger }
+  if (person.kind === 'member' && person.userId) return { kind: 'member', userId: person.userId }
+  return { kind: 'nonMember' }
+}
+
+/** §6.2: a new artifact's general access and list by where it was created; the owner alone is on the list. */
+export function defaultSharing(session: SessionMetaRecord, person: Pick<TurnPerson, 'trigger'>): MigratedSharing {
+  const restricted: MigratedSharing = {
+    generalAccess: 'restricted',
+    generalAccessRole: 'viewer',
+    listed: false,
+    editorsCanShare: true,
+    entries: []
+  }
+  if (person.trigger?.headless) return restricted
+  switch (session.visibility) {
+    case 'private':
+    case 'schedule':
+      return restricted
+    case 'editors':
+      // D36: the agent's editors keep reaching what is made in a conversation they can read.
+      return {
+        ...restricted,
+        entries: [{ principal: { kind: 'agentEditors', agentId: session.agentId }, role: 'editor' }]
+      }
+    case 'org':
+      return { ...restricted, generalAccess: 'organization', listed: true }
+    case 'external':
+      return session.externalResolution === 'settled' && session.externalProvider && session.externalScopeId
+        ? { ...restricted, generalAccess: 'conversation' }
+        : restricted
+  }
+}
+
 export function createArtifactService(deps: ArtifactServiceDeps): ArtifactService {
   const { transfer, artifacts } = deps
   const now = deps.now ?? Date.now
@@ -344,47 +406,40 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
     return session
   }
 
-  /** A private session's owner as a member (§7.2); only a `user:` owner is resolved here, a platform identity reaches nothing. */
-  const sessionOwner = async (
-    session: SessionMetaRecord,
-    editorsAgentIds: readonly string[]
-  ): Promise<ArtifactViewer | undefined> => {
-    const owner = session.ownerIdentity
-    if (session.visibility !== 'private' || !owner?.startsWith('user:')) return undefined
-    const userId = owner.slice('user:'.length)
-    const member = await deps.users.activeMember(session.orgId, userId)
-    if (!member) return undefined
-    const principal = { userId, role: member.role }
-    const agents = await Promise.all(
-      [...new Set(editorsAgentIds)].map((id) => deps.agents.get(OrgId(session.orgId), AgentId(id)))
-    )
-    const editableAgentIds = new Set(agents.flatMap((a) => (a && canEdit(a, principal) ? [a.id as string] : [])))
-    return { orgId: session.orgId, principal, identitySet: new Set([owner]), editableAgentIds }
-  }
-
-  const reaches = async (artifact: ArtifactRecord, session: SessionMetaRecord): Promise<boolean> => {
-    const owner = await sessionOwner(session, artifact.editorsAgentId ? [artifact.editorsAgentId] : [])
-    return agentCanReachArtifact(artifact, reachSessionOf(session), owner)
-  }
-
-  /** Who started the turn, as §6.1 needs it, the identity the revision records, and why a chat sender is no member. */
-  const initiatorOf = async (
+  /** A member who may act now, or nobody; `trigger` marks a cron or hook's creator (§7.3). */
+  const memberPerson = async (
     orgId: string,
-    agentId: string,
-    initiator: WireInitiator | undefined
-  ): Promise<ResolvedInitiator> => {
-    const nonMember = { initiator: { kind: 'nonMember' } as const, initiatedBy: null }
-    switch (initiator?.kind) {
-      case undefined:
-        return nonMember
-      case 'console': {
-        const member = await deps.users.activeMember(orgId, initiator.userId)
-        return member
-          ? { initiator: { kind: 'member', userId: member.userId }, initiatedBy: `user:${member.userId}` }
-          : nonMember
-      }
+    userId: string | null,
+    extra: Pick<TurnPerson, 'trigger' | 'initiatedBy'>
+  ): Promise<TurnPerson> => {
+    const member = userId ? await deps.users.activeMember(orgId, userId) : null
+    return member && userId
+      ? { kind: 'member', userId, role: member.role, identity: `user:${userId}`, ...extra }
+      : { kind: 'nobody', ...extra }
+  }
+
+  /** A cron's or hook's creator as the person its run acts as; an unknown trigger or a removed creator is nobody (D41). */
+  const triggerPerson = async (
+    orgId: string,
+    found: { createdByUserId: string | null; targetChannel: string | null } | null,
+    initiatedBy: string
+  ): Promise<TurnPerson> =>
+    memberPerson(orgId, found?.createdByUserId ?? null, {
+      trigger: {
+        createdByUserId: found?.createdByUserId ?? null,
+        headless: found ? found.targetChannel === null : true
+      },
+      initiatedBy
+    })
+
+  /** The person the daemon named as the turn's initiator (§7.3). */
+  const personOfInitiator = async (orgId: string, agentId: string, initiator: WireInitiator): Promise<TurnPerson> => {
+    switch (initiator.kind) {
+      case 'console':
+        return memberPerson(orgId, initiator.userId, { initiatedBy: `user:${initiator.userId}` })
       case 'chat': {
-        if (!deps.readAccess) return nonMember
+        const identity = (await deps.chatIdentity?.(agentId, initiator.integrationId, initiator.memberId)) ?? null
+        if (!deps.readAccess) return identity ? { kind: 'identity', identity, initiatedBy: identity } : nobody
         try {
           const answer = await deps.readAccess(
             {
@@ -395,37 +450,146 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
             orgId
           )
           if (answer.asker === 'linked' && answer.consoleUserId) {
-            return {
-              initiator: { kind: 'member', userId: answer.consoleUserId },
-              initiatedBy: `user:${answer.consoleUserId}`
-            }
+            return memberPerson(orgId, answer.consoleUserId, { initiatedBy: `user:${answer.consoleUserId}` })
           }
-          return answer.asker === 'unlinked' ? { ...nonMember, unlinked: true } : nonMember
+          const unlinked = answer.asker === 'unlinked'
+          return identity ? { kind: 'identity', identity, unlinked, initiatedBy: identity } : { ...nobody, unlinked }
         } catch (err) {
-          // An identity lookup that fails gives no owner rather than failing the publish.
+          // An identity lookup that fails decides nothing; the agent may try again.
           deps.log?.warn({ err, agentId }, 'artifact initiator lookup failed')
-          return { ...nonMember, lookupFailed: true }
+          return { ...nobody, lookupFailed: true }
         }
       }
       case 'cron': {
         const cron = (await deps.crons.listForAgent(AgentId(agentId))).find(
           (c) => c.id === CronId(initiator.cronId) && c.orgId === orgId
         )
-        // An unknown trigger has no conversation to copy and no creator: organization owners only.
-        const trigger = cron
-          ? { createdByUserId: cron.createdByUserId, headless: cron.targetChannel === null }
-          : { createdByUserId: null, headless: true }
-        return { initiator: { kind: 'trigger', ...trigger }, initiatedBy: `cron:${initiator.cronId}` }
+        return triggerPerson(orgId, cron ?? null, `cron:${initiator.cronId}`)
       }
       case 'hook': {
         const hook = await deps.hooks.get(OrgId(orgId), HookId(initiator.hookId))
-        const trigger =
-          hook && hook.agentId === agentId
-            ? { createdByUserId: hook.createdByUserId, headless: hook.targetChannel === null }
-            : { createdByUserId: null, headless: true }
-        return { initiator: { kind: 'trigger', ...trigger }, initiatedBy: `hook:${initiator.hookId}` }
+        return triggerPerson(orgId, hook && hook.agentId === agentId ? hook : null, `hook:${initiator.hookId}`)
       }
     }
+  }
+
+  /** D36's walk: the session's initiator, through the parent session a task or another agent's call came from, up to a person. */
+  const personOfSession = async (session: SessionMetaRecord, depth = 0): Promise<TurnPerson> => {
+    const orgId = session.orgId
+    if (depth > SESSION_WALK_MAX) return nobody
+    const triggeredBy = session.triggeredBy ?? ''
+    const cronId = session.cronId ?? (triggeredBy.startsWith('cron:') ? triggeredBy.slice('cron:'.length) : null)
+    if (cronId) return triggerPerson(orgId, await deps.crons.get(OrgId(orgId), CronId(cronId)), `cron:${cronId}`)
+    if (triggeredBy.startsWith('hook:')) {
+      const hookId = triggeredBy.slice('hook:'.length)
+      return triggerPerson(orgId, await deps.hooks.get(OrgId(orgId), HookId(hookId)), `hook:${hookId}`)
+    }
+    const parentId = session.taskParentSessionId ?? (UUID_RE.test(triggeredBy) ? session.parentSessionId : null)
+    if (parentId) {
+      // A parent gone or already purged leaves the chain with no person (D41).
+      const parent = await deps.sessions.get(OrgId(orgId), SessionId(parentId))
+      return parent && !parent.contentPurgedAt ? personOfSession(parent, depth + 1) : nobody
+    }
+    const owner = session.ownerIdentity
+    if (!owner || AUTOMATION_PREFIXES.some((prefix) => triggeredBy.startsWith(prefix))) return nobody
+    if (owner.startsWith('user:')) {
+      const person = await memberPerson(orgId, owner.slice('user:'.length), { initiatedBy: owner })
+      return person.kind === 'member' ? person : { kind: 'identity', identity: owner, initiatedBy: owner }
+    }
+    return { kind: 'identity', identity: owner, unlinked: true, initiatedBy: owner }
+  }
+
+  /** The person a turn acts as (D30, D36): the daemon's initiator, else the walk from the session; a notes run is its own kind. */
+  const personOfTurn = async (
+    orgId: string,
+    agentId: string,
+    session: SessionMetaRecord,
+    initiator: WireInitiator | undefined
+  ): Promise<TurnPerson> => {
+    if (session.notesSource) return { kind: 'notes', initiatedBy: null }
+    return initiator ? personOfInitiator(orgId, agentId, initiator) : personOfSession(session)
+  }
+
+  /** A member as a viewer of what `subjects` name, with the identities and provider decisions they need. */
+  const memberViewer = async (
+    orgId: string,
+    principal: ViewCtx,
+    subjects: readonly ArtifactAccessSubject[]
+  ): Promise<ArtifactViewer> => {
+    if (deps.memberAccess) return { orgId, principal, ...(await deps.memberAccess(orgId, principal, subjects)) }
+    const agentIds = [...new Set(subjects.flatMap((s) => (s.visibility === 'editors' ? [s.agentId] : [])))]
+    const agents = await Promise.all(agentIds.map((id) => deps.agents.get(OrgId(orgId), AgentId(id))))
+    const editableAgentIds = new Set(agents.flatMap((a) => (a && canEdit(a, principal) ? [a.id as string] : [])))
+    return { orgId, principal, identitySet: new Set([`user:${principal.userId}`]), editableAgentIds }
+  }
+
+  /** The person as a viewer of `artifact`; null for anyone but a member, who can reach nothing that exists (§7.2). */
+  const viewerOf = async (person: TurnPerson, artifact: ArtifactRecord): Promise<ArtifactViewer | null> =>
+    person.kind === 'member' && person.userId && person.role
+      ? memberViewer(artifact.orgId, { userId: person.userId, role: person.role }, artifactAccessSubjects(artifact))
+      : null
+
+  /** Why someone who is not a member gets nothing that already exists (§7.2), worded for the agent to pass on. */
+  const noAuthority = (person: TurnPerson, verb: string) => {
+    if (person.lookupFailed) {
+      return new ArtifactRefusal(
+        'no-member-authority',
+        'SCOPE_DENIED',
+        'the control plane could not tell who started this turn; try again',
+        true
+      )
+    }
+    const why =
+      person.kind === 'notes'
+        ? 'a notes run reaches only its own notes'
+        : person.unlinked
+          ? 'the person who started this turn has not linked their chat account to a member of the organization, and can create new artifacts but not reach existing ones until they link'
+          : person.trigger
+            ? 'this schedule or hook acts as the person who set it up, who has left the organization'
+            : person.kind === 'nobody'
+              ? 'this turn cannot be tied to a person, so it reaches no artifact'
+              : 'the person who started this turn is not a member of the organization'
+    return new ArtifactRefusal('no-member-authority', 'SCOPE_DENIED', `cannot ${verb}: ${why}`)
+  }
+
+  /** An existing artifact the person can view, or act on by `without` without a view (D39, D40); anything else is absent or refused. */
+  const viewable = async (
+    orgId: string,
+    artifactId: string,
+    person: TurnPerson,
+    verb: string,
+    without?: ArtifactPermission
+  ): Promise<{ artifact: ArtifactRecord; viewer: ArtifactViewer; canView: boolean }> => {
+    if (person.kind !== 'member') throw noAuthority(person, verb)
+    const artifact = await artifacts.get(orgId, artifactId)
+    if (!artifact || artifact.latestRevision === 0) throw notFound()
+    const viewer = await viewerOf(person, artifact)
+    if (!viewer) throw notFound()
+    const canView = artifactCan(ArtifactPermission.View, sharingOf(artifact), viewer)
+    if (!canView && !(without && artifactCan(without, sharingOf(artifact), viewer))) throw notFound()
+    return { artifact, viewer, canView }
+  }
+
+  /** Why the person may not append to `artifact`, for the `cannot-change` refusal (§7.2); null when they may. */
+  const updateRefusal = async (person: TurnPerson, artifact: ArtifactRecord): Promise<ArtifactRefusal | null> => {
+    if (person.lookupFailed) return cannotChange({ refused: 'non-member', retryable: true })
+    if (person.kind === 'member') {
+      const viewer = await viewerOf(person, artifact)
+      const sharing = sharingOf(artifact)
+      if (viewer && artifactCan(ArtifactPermission.Update, sharing, viewer)) return null
+      if (!viewer || !artifactCan(ArtifactPermission.View, sharing, viewer)) return notFound()
+      return cannotChange({ refused: 'viewer', retryable: false }, await ownerNameOf(artifact))
+    }
+    if (person.trigger) return cannotChange({ refused: 'trigger-creator', retryable: false })
+    return cannotChange({ refused: person.unlinked ? 'unlinked' : 'non-member', retryable: false })
+  }
+
+  /** The owner's display name for a refusal, so the agent can say whom to ask (§7.2). */
+  const ownerNameOf = async (artifact: ArtifactRecord): Promise<string | null> => {
+    const owner = artifact.ownerIdentity
+    if (!owner?.startsWith('user:')) return null
+    const member = await deps.users.activeMember(artifact.orgId, owner.slice('user:'.length))
+    return member?.displayName ?? member?.email ?? null
   }
 
   const requireShares = (): ArtifactShareService => {
@@ -433,76 +597,6 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
       throw new ArtifactRefusal('not-enabled', 'SCOPE_DENIED', 'this deployment does not offer artifact share links')
     return deps.shares
   }
-
-  /** §7.2 for a change: an artifact the session reaches and this agent produced. */
-  const ownArtifact = async (
-    orgId: string,
-    agentId: string,
-    artifactId: string,
-    session: SessionMetaRecord,
-    verb = 'shares'
-  ): Promise<ArtifactRecord> => {
-    const artifact = await artifacts.get(orgId, artifactId)
-    if (!artifact || artifact.latestRevision === 0 || !(await reaches(artifact, session))) throw notFound()
-    if (artifact.producedByAgentId !== agentId)
-      throw new ArtifactRefusal('not-producer', 'SCOPE_DENIED', `an agent ${verb} only the artifacts it produced`)
-    return artifact
-  }
-
-  /** A member as a viewer of `artifact`, with the identities and provider decisions its audience needs. */
-  const memberViewer = async (orgId: string, principal: ViewCtx, artifact: ArtifactRecord): Promise<ArtifactViewer> => {
-    if (deps.memberAccess) return { orgId, principal, ...(await deps.memberAccess(orgId, principal, artifact)) }
-    const editors = artifact.editorsAgentId
-      ? await deps.agents.get(OrgId(orgId), AgentId(artifact.editorsAgentId))
-      : null
-    const editableAgentIds = new Set(editors && canEdit(editors, principal) ? [editors.id as string] : [])
-    return { orgId, principal, identitySet: new Set([`user:${principal.userId}`]), editableAgentIds }
-  }
-
-  /** §7.3: the initiator, or a trigger's creator, as a viewer of `artifact` — only while they are an organization member. */
-  const memberAuthority = async (
-    orgId: string,
-    agentId: string,
-    initiator: WireInitiator | undefined,
-    artifact: ArtifactRecord
-  ): Promise<ArtifactViewer> => {
-    const { initiator: resolved } = await initiatorOf(orgId, agentId, initiator)
-    const userId =
-      resolved.kind === 'member' ? resolved.userId : resolved.kind === 'trigger' ? resolved.createdByUserId : null
-    const member = userId ? await deps.users.activeMember(orgId, userId) : null
-    if (!userId || !member) {
-      throw new ArtifactRefusal(
-        'no-member-authority',
-        'SCOPE_DENIED',
-        'only a turn started by an organization member, or a trigger a member set up, may share, unshare or delete'
-      )
-    }
-    return await memberViewer(orgId, { userId, role: member.role }, artifact)
-  }
-
-  /** D28 (§7.4): an update lands for someone who may change the artifact, forks for another member, and is refused otherwise. */
-  const updateAuthority = async (
-    orgId: string,
-    resolved: ResolvedInitiator,
-    artifact: ArtifactRecord
-  ): Promise<UpdateAuthority> => {
-    const { initiator } = resolved
-    // A notes run revises only its own notes, decided before this (notes.md §5).
-    if (initiator.kind === 'notes') return { refused: 'non-member', retryable: false }
-    if (initiator.kind === 'nonMember') {
-      return { refused: resolved.unlinked ? 'unlinked' : 'non-member', retryable: resolved.lookupFailed === true }
-    }
-    // A cron or hook run counts as its creator, who must still be a member.
-    const userId = initiator.kind === 'member' ? initiator.userId : initiator.createdByUserId
-    const member = userId ? await deps.users.activeMember(orgId, userId) : null
-    if (userId && member) {
-      const viewer = await memberViewer(orgId, { userId, role: member.role }, artifact)
-      if (canActOnArtifact(ArtifactAction.Update, artifact, viewer)) return 'direct'
-    }
-    if (initiator.kind === 'trigger') return { refused: 'trigger-creator', retryable: false }
-    return member ? 'fork' : { refused: 'non-member', retryable: false }
-  }
-
   /** The source of a fork's revision 1, as the publish result reports it; undefined for anything else. */
   const forkedFromOf = async (
     artifact: ArtifactRecord,
@@ -635,10 +729,8 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
         throw new ArtifactRefusal('notes-format', 'BAD_PAYLOAD', 'notes are one Markdown file')
       }
       // A notes run has no person behind it and publishes as its own kind (notes.md §5).
-      const resolved: ResolvedInitiator = session.notesSource
-        ? { initiator: { kind: 'notes' }, initiatedBy: null }
-        : await initiatorOf(orgId, agent.id, req.initiator)
-      const { initiator, initiatedBy } = resolved
+      const person = await personOfTurn(orgId, agent.id, session, req.initiator)
+      const { initiatedBy } = person
       const revision = {
         manifest: req.manifest,
         storageMode: 'signed' as const,
@@ -656,26 +748,33 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
       }
 
       const limits = { orgBytesLimit: (await deps.orgBytesLimit?.(orgId)) ?? null }
-      // A schedule's run publishes by its schedule's setting as it stands now (session-visibility.md §4.6).
-      const scheduleEveryone =
-        session.visibility === 'schedule' &&
-        session.cronId !== null &&
-        (await deps.crons.get(OrgId(orgId), CronId(session.cronId)))?.visibility === 'org'
-      // §6.1 for this session and turn, for a new artifact and a fork alike.
-      const create = (title: string, forkedFrom?: { artifactId: string; revision: number }) =>
-        artifacts.create(
+      // A new artifact belongs to the turn's person, with §6.2's defaults for where it was created (D32, D34, D36).
+      const create = (title: string) => {
+        // D41: a turn that cannot be tied to a person publishes nothing, a new artifact included.
+        if (person.kind === 'nobody') {
+          throw cannotChange({
+            refused: person.trigger ? 'trigger-creator' : 'non-member',
+            retryable: !!person.lookupFailed
+          })
+        }
+        // The old audience columns still describe where it came from; sharing decides who has access.
+        const legacy = artifactAudienceFromSession(
+          { ...reachSessionOf(session), ownerIdentity: session.ownerIdentity },
+          legacyInitiatorOf(person)
+        )
+        const notes = person.kind === 'notes'
+        return artifacts.create(
           {
-            ...artifactAudienceFromSession(
-              { ...reachSessionOf(session), ownerIdentity: session.ownerIdentity, scheduleEveryone },
-              initiator
-            ),
+            ...legacy,
+            ownerIdentity: notes ? legacy.ownerIdentity : (person.identity ?? null),
+            sharing: notes ? migratedSharing(legacy, null) : defaultSharing(session, person),
             title,
-            originSessionId: req.sessionId,
-            ...(forkedFrom ? { forkedFrom } : {})
+            originSessionId: req.sessionId
           },
           revision,
           limits
         )
+      }
       let result
       try {
         // A notes run that names no artifact replaces its source's notes when they exist, so a conversation keeps one document.
@@ -690,12 +789,11 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
             throw new ArtifactRefusal('title-required', 'BAD_PAYLOAD', 'a new artifact needs a title')
           result = await create(req.title)
         } else {
-          // Reach first, so an artifact the session may not see reads as absent rather than as someone else's.
+          // Any agent the person uses may change what they may edit (D30); notes keep their own run (notes.md §5).
           const artifact = await artifacts.get(orgId, req.artifactId)
-          if (!artifact || !(await reaches(artifact, session))) throw notFound()
-          if (artifact.producedByAgentId !== agent.id) {
-            throw new ArtifactRefusal('not-producer', 'SCOPE_DENIED', 'an agent revises only the artifacts it produced')
-          }
+          if (!artifact || artifact.latestRevision === 0) throw notFound()
+          // A notes run reaches only its own notes, so anything else reads as absent to it, as on fetch (notes.md §5).
+          if (person.kind === 'notes' && !isNotesOfRun(artifact, reachSessionOf(session))) throw notFound()
           // Notes change only through their own conversation's notes run, which always may (notes.md §5).
           if (artifact.notesSource && !isNotesOfRun(artifact, reachSessionOf(session))) {
             throw new ArtifactRefusal(
@@ -710,18 +808,11 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
             result = await artifacts.appendRevision(orgId, artifact.id, revision, limits)
             if (!result) throw notFound()
           } else if (!result) {
-            const authority = await updateAuthority(orgId, resolved, artifact)
-            if (authority === 'direct') {
-              result = await artifacts.appendRevision(orgId, artifact.id, revision, limits)
-              if (!result) throw notFound()
-            } else if (authority === 'fork') {
-              // The base rule does not apply to a fork: its base is recorded as its source, never compared.
-              const base = req.baseRevision ?? artifact.latestRevision
-              if (artifact.latestRevision === 0 || base > artifact.latestRevision) throw notFound()
-              result = await create(req.title ?? artifact.title, { artifactId: artifact.id, revision: base })
-            } else {
-              throw cannotChange(authority)
-            }
+            // An editor's or the owner's update lands; anyone else is told why, and nothing forks by itself (§7.4).
+            const refused = await updateRefusal(person, artifact)
+            if (refused) throw refused
+            result = await artifacts.appendRevision(orgId, artifact.id, revision, limits)
+            if (!result) throw notFound()
           }
         }
       } catch (err) {
@@ -849,8 +940,14 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
     async fetch(orgId, req) {
       const bucket = requireTransfer()
       const session = await agentSession(orgId, req.agentId, req.sessionId)
-      const artifact = await artifacts.get(orgId, req.artifactId)
-      if (!artifact || artifact.latestRevision === 0 || !(await reaches(artifact, session))) throw notFound()
+      const person = await personOfTurn(orgId, req.agentId, session, req.initiator)
+      // A notes run reads its own notes and nothing else (notes.md §5); anyone else reads what their role lets them (D37).
+      const artifact =
+        person.kind === 'notes'
+          ? await artifacts.get(orgId, req.artifactId)
+          : (await viewable(orgId, req.artifactId, person, 'fetch artifacts')).artifact
+      if (!artifact || artifact.latestRevision === 0) throw notFound()
+      if (person.kind === 'notes' && !isNotesOfRun(artifact, reachSessionOf(session))) throw notFound()
       const revision = await artifacts.getRevision(orgId, artifact.id, req.revision ?? artifact.latestRevision)
       if (!revision || revision.state !== 'ready') throw notFound()
       try {
@@ -879,14 +976,30 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
     async list(orgId, req) {
       const session = await agentSession(orgId, req.agentId, req.sessionId)
       const cursor = decodeCursor(req.cursor)
-      // A private session's `editors` reach is listed for the session's own agent; fetch checks any agent exactly.
-      const owner = await sessionOwner(session, [session.agentId])
-      const rows = await artifacts.listReachable(reachSessionOf(session), owner, {
-        limit: ARTIFACT_LIST_PAGE_MAX + 1,
-        ...(cursor ? { cursor } : {})
-      })
-      const page = rows.slice(0, ARTIFACT_LIST_PAGE_MAX)
-      const entries = await mapLimited(page, HEAD_CONCURRENCY, async (row): Promise<ArtifactListEntry | null> => {
+      const person = await personOfTurn(orgId, req.agentId, session, req.initiator)
+      const page = { limit: ARTIFACT_LIST_PAGE_MAX + 1, ...(cursor ? { cursor } : {}) }
+      let rows: ArtifactRecord[] = []
+      if (person.kind === 'notes') rows = await artifacts.listReachable(reachSessionOf(session), undefined, page)
+      else if (person.kind === 'member' && person.userId && person.role) {
+        // What the person can see, as their console list shows it (D37).
+        const keys = await artifacts.audienceKeys(orgId)
+        const viewer = await memberViewer(orgId, { userId: person.userId, role: person.role }, [
+          ...keys.externalScopeIds.map((externalScopeId) => ({
+            visibility: 'external' as const,
+            externalProvider: null,
+            externalScopeId
+          })),
+          ...keys.editorsAgentIds.map((agentId) => ({
+            visibility: 'editors' as const,
+            externalProvider: null,
+            externalScopeId: null,
+            agentId
+          }))
+        ])
+        rows = await artifacts.listVisible(viewer, page)
+      } else if (person.lookupFailed) throw noAuthority(person, 'list artifacts')
+      const shown = rows.slice(0, ARTIFACT_LIST_PAGE_MAX)
+      const entries = await mapLimited(shown, HEAD_CONCURRENCY, async (row): Promise<ArtifactListEntry | null> => {
         const latest = await artifacts.getRevision(orgId, row.id, row.latestRevision)
         if (!latest) return null
         const entry = latest.manifest.files.find((f) => f.path === latest.manifest.entry)
@@ -909,7 +1022,7 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
           ...(shares ? { shares } : {})
         }
       })
-      const last = page.at(-1)
+      const last = shown.at(-1)
       return {
         artifacts: entries.filter((e): e is ArtifactListEntry => e !== null),
         ...(rows.length > ARTIFACT_LIST_PAGE_MAX && last ? { nextCursor: encodeArtifactCursor(last) } : {})
@@ -919,16 +1032,9 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
     async share(orgId, req) {
       const shares = requireShares()
       const session = await agentSession(orgId, req.agentId, req.sessionId)
-      const artifact = await ownArtifact(orgId, req.agentId, req.artifactId, session)
-      const viewer = await memberAuthority(orgId, req.agentId, req.initiator, artifact)
-      // Getting a link copies it, which needs a view of the artifact (§6.3).
-      if (!canActOnArtifact(ArtifactAction.ShareOrg, artifact, viewer)) {
-        throw new ArtifactRefusal(
-          'share-forbidden',
-          'SCOPE_DENIED',
-          'the person who started this turn cannot view this artifact'
-        )
-      }
+      const person = await personOfTurn(orgId, req.agentId, session, req.initiator)
+      // Getting a link copies it, which needs a view of the artifact (§6.4).
+      const { artifact, viewer } = await viewable(orgId, req.artifactId, person, 'share artifacts')
       // Without `kind`, an older daemon's request: the link of the named revision, or of the latest ready one.
       let target: ArtifactShareTarget = { kind: 'latest' }
       if (req.kind !== 'latest') {
@@ -944,15 +1050,15 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
         target,
         audience: req.audience,
         enabledByIdentity: `user:${viewer.principal.userId}`,
-        // A live link is returned as it is; turning one on as `public` is the owner's (§6.3).
-        mayTurnOn: req.audience === 'org' || canActOnArtifact(ArtifactAction.SharePublic, artifact, viewer)
+        // A live link is returned as it is; turning one on is for whoever may share (§6.1).
+        mayTurnOn: artifactCan(ArtifactPermission.Share, sharingOf(artifact), viewer)
       })
       if (outcome.state === 'gone') throw notFound()
       if (outcome.state === 'forbidden') {
         throw new ArtifactRefusal(
           'share-forbidden',
           'SCOPE_DENIED',
-          'only the artifact’s owner, or an organization owner who can view it, may share it publicly'
+          'the person who started this turn may not share this artifact: only its owner, or an editor while its owner lets editors share'
         )
       }
       return {
@@ -967,16 +1073,24 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
     async unshare(orgId, req) {
       const shares = requireShares()
       const session = await agentSession(orgId, req.agentId, req.sessionId)
-      const artifact = await ownArtifact(orgId, req.agentId, req.artifactId, session)
-      const viewer = await memberAuthority(orgId, req.agentId, req.initiator, artifact)
+      const person = await personOfTurn(orgId, req.agentId, session, req.initiator)
+      // An organization owner turns off and resets links of what they cannot view, as moderation (§6.3).
+      const { artifact, viewer, canView } = await viewable(
+        orgId,
+        req.artifactId,
+        person,
+        'turn links off',
+        ArtifactPermission.ModerateLink
+      )
+      const mayModerate = artifactCan(ArtifactPermission.ModerateLink, sharingOf(artifact), viewer)
       const share = await shares.get(orgId, artifact.id, req.shareId)
       if (!share) throw shareNotFound()
       if (req.reset) {
-        if (!canActOnArtifact(ArtifactAction.ResetShare, artifact, viewer)) {
+        if (!mayModerate) {
           throw new ArtifactRefusal(
             'share-forbidden',
             'SCOPE_DENIED',
-            'only the artifact’s owner or an organization owner may reset a link'
+            'only whoever may share this artifact, or an organization owner, may reset a link'
           )
         }
         const reset = await shares.reset(orgId, artifact.id, share.id)
@@ -989,7 +1103,8 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
           )
         }
         // Copying the new address needs a view of the artifact, as copying any link does (§6.3).
-        const link = canActOnArtifact(ArtifactAction.View, artifact, viewer) ? await shares.linkOf(reset) : null
+        // Copying the new address needs a view of the artifact, as copying any link does (§6.4).
+        const link = canView ? await shares.linkOf(reset) : null
         const { shareId, kind, revision, audience } = shareSummary(reset, artifact.latestRevision)
         return {
           shareId,
@@ -1004,11 +1119,11 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
           }
         }
       }
-      if (!canRevokeArtifactShare(artifact, share, viewer)) {
+      if (!mayModerate) {
         throw new ArtifactRefusal(
           'share-forbidden',
           'SCOPE_DENIED',
-          'only the artifact’s owner, an organization owner, or the person who last turned the link on may turn it off'
+          'only whoever may share this artifact, or an organization owner, may turn its links off'
         )
       }
       const revoked = await shares.revoke(orgId, artifact.id, share.id)
@@ -1025,13 +1140,20 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
 
     async delete(orgId, req) {
       const session = await agentSession(orgId, req.agentId, req.sessionId)
-      const artifact = await ownArtifact(orgId, req.agentId, req.artifactId, session, 'deletes')
-      const viewer = await memberAuthority(orgId, req.agentId, req.initiator, artifact)
-      if (!canActOnArtifact(ArtifactAction.Delete, artifact, viewer)) {
+      const person = await personOfTurn(orgId, req.agentId, session, req.initiator)
+      // Organization owners delete what they cannot view, as moderation (D40).
+      const { artifact, viewer } = await viewable(
+        orgId,
+        req.artifactId,
+        person,
+        'delete artifacts',
+        ArtifactPermission.Delete
+      )
+      if (!artifactCan(ArtifactPermission.Delete, sharingOf(artifact), viewer)) {
         throw new ArtifactRefusal(
           'delete-forbidden',
           'SCOPE_DENIED',
-          'only the artifact’s owner or an organization owner may delete it'
+          'only the artifact’s owner, or an organization owner, may delete it'
         )
       }
       const deleted = await deleteArtifact(orgId, artifact.id)

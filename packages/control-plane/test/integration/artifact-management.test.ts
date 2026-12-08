@@ -91,8 +91,10 @@ describe('organization artifact list', () => {
     })
     const editors = await agentAndSession({ visibility: 'editors', ownerIdentity: 'slack:T1:U1' })
     const editorsArtifact = await publish(h, editors.agent, editors.sessionId)
-    const orphan = await agentAndSession({ visibility: 'private' })
+    // Its owner left the organization, which clears the owner (D21).
+    const orphan = await agentAndSession({ visibility: 'private', ownerIdentity: `user:${erin}` })
     const ownerless = await publish(h, orphan.agent, orphan.sessionId)
+    await prisma.artifact.update({ where: { id: ownerless.artifactId }, data: { ownerIdentity: null } })
     // Widened by Dana from her private session: Erin sees the artifact but not the session it came from.
     const widened = await publish(h, priv.agent, priv.sessionId)
     await prisma.artifact.update({
@@ -128,8 +130,8 @@ describe('organization artifact list', () => {
       originSessionId: org.sessionId,
       originSessionVisible: true,
       shared: { any: true, public: true },
-      // An organization-visible artifact migrates to the organization as editors, who rename but do not share (§16.1).
-      permissions: { rename: true, changeAudience: false, sharePublic: false, revokeShares: false },
+      // A new artifact of an organization session gives the organization Viewer, so Erin neither renames nor shares (§6.2).
+      permissions: { rename: false, changeAudience: false, sharePublic: false, revokeShares: false },
       latest: {
         number: 1,
         entryMediaType: 'text/markdown',
@@ -186,9 +188,10 @@ describe('organization artifact list', () => {
     const none = { rename: false, changeAudience: false, sharePublic: false, revokeShares: false }
     for (const [userId, artifact, sessionId, expected] of [
       [dana, danaOrg, org.sessionId, all],
-      [erin, danaOrg, org.sessionId, { ...none, rename: true }],
-      // An organization owner is one more member there: an editor who may not share, who moderates links (§6.3).
-      [DEFAULT_OWNER_ID, danaOrg, org.sessionId, { ...none, rename: true, revokeShares: true }],
+      // The organization views a new artifact of an organization session (§6.2).
+      [erin, danaOrg, org.sessionId, none],
+      // An organization owner is one more viewer there, who moderates links (§6.3).
+      [DEFAULT_OWNER_ID, danaOrg, org.sessionId, { ...none, revokeShares: true }],
       [DEFAULT_OWNER_ID, editorsArtifact, editors.sessionId, { ...all, changeAudience: false }]
     ] as const) {
       const listed = (await listAs(userId, h.service)).artifacts.find((row) => row.id === artifact.artifactId)
@@ -211,7 +214,7 @@ describe('organization artifact list', () => {
         ['report.docx', 'docx', 'application/octet-stream']
       )
     })
-    const unowned = await publish(h, first.agent, first.sessionId, {
+    const ownersJson = await publish(h, first.agent, first.sessionId, {
       manifest: manifestOf(['data.json', '{}', 'application/json'])
     })
     // A Word document is a document by its name, whatever generic type it was published under.
@@ -241,16 +244,19 @@ describe('organization artifact list', () => {
     await share(dana, h.service, danaPage.artifactId, 'org')
 
     expect(await idsOf(dana, h.service, '?scope=mine')).toEqual(new Set([danaPage.artifactId, danaPdf.artifactId]))
-    expect(await idsOf(DEFAULT_OWNER_ID, h.service, '?scope=mine')).toEqual(new Set())
+    // What the organization owner's sessions published without naming anyone is theirs (D36).
+    expect(await idsOf(DEFAULT_OWNER_ID, h.service, '?scope=mine')).toEqual(
+      new Set([ownersJson, docx, archive, deck, sheet, revised].map((a) => a.artifactId))
+    )
     expect(await idsOf(dana, h.service, `?agentId=${first.agentId}`)).toEqual(
-      new Set([danaPage.artifactId, unowned.artifactId, revised.artifactId])
+      new Set([danaPage.artifactId, ownersJson.artifactId, revised.artifactId])
     )
     expect(await idsOf(dana, h.service, '?type=pdf')).toEqual(new Set([danaPdf.artifactId]))
     expect(await idsOf(dana, h.service, '?type=page')).toEqual(new Set([danaPage.artifactId]))
     expect(await idsOf(dana, h.service, '?type=document')).toEqual(new Set([revised.artifactId, docx.artifactId]))
     expect(await idsOf(dana, h.service, '?type=slides')).toEqual(new Set([deck.artifactId]))
     expect(await idsOf(dana, h.service, '?type=spreadsheet')).toEqual(new Set([sheet.artifactId]))
-    expect(await idsOf(dana, h.service, '?type=code')).toEqual(new Set([unowned.artifactId]))
+    expect(await idsOf(dana, h.service, '?type=code')).toEqual(new Set([ownersJson.artifactId]))
     expect(await idsOf(dana, h.service, '?type=other')).toEqual(new Set([archive.artifactId]))
     expect(await idsOf(dana, h.service, '?publiclyShared=true')).toEqual(new Set([danaPdf.artifactId]))
     expect(await idsOf(dana, h.service, `?scope=mine&agentId=${second.agentId}&publiclyShared=true`)).toEqual(
@@ -340,8 +346,8 @@ describe('artifact rename and audience change', () => {
       revokedAt: null
     })
 
-    // An organization owner edits an org artifact like any member but does not narrow it; its owner does, which hides it.
-    expect((await patch(DEFAULT_OWNER_ID, h.service, danaOrg.artifactId, { title: 'Moderated' })).statusCode).toBe(200)
+    // An organization owner views a new org artifact like any member, so neither renames nor narrows it; its owner does.
+    expect((await patch(DEFAULT_OWNER_ID, h.service, danaOrg.artifactId, { title: 'Moderated' })).statusCode).toBe(403)
     expect((await patch(DEFAULT_OWNER_ID, h.service, danaOrg.artifactId, { audience: 'private' })).statusCode).toBe(403)
     expect((await patch(dana, h.service, danaOrg.artifactId, { audience: 'private' })).statusCode).toBe(200)
     expect(await idsOf(DEFAULT_OWNER_ID, h.service)).not.toContain(danaOrg.artifactId)
@@ -364,8 +370,10 @@ describe('artifact rename and audience change', () => {
   it('manages an ownerless artifact through organization owners, and never moves an editors audience', async () => {
     const h = harness()
     const erin = await makeUser(`patch-editor-${randomUUID()}`, 'collaborator')
-    const orphan = await agentAndSession({ visibility: 'private' })
+    // Its owner left the organization, which clears the owner (D21).
+    const orphan = await agentAndSession({ visibility: 'private', ownerIdentity: `user:${erin}` })
     const ownerless = await publish(h, orphan.agent, orphan.sessionId)
+    await prisma.artifact.update({ where: { id: ownerless.artifactId }, data: { ownerIdentity: null } })
     const editors = await agentAndSession({ visibility: 'editors', ownerIdentity: 'slack:T1:U1' })
     const editorsArtifact = await publish(h, editors.agent, editors.sessionId)
 
@@ -398,8 +406,15 @@ describe('public share moderation', () => {
     const danaPrivate = await publish(h, priv.agent, priv.sessionId)
     const org = await agentAndSession()
     const orgArtifact = await publish(h, org.agent, org.sessionId, { initiator: { kind: 'console', userId: dana } })
-
-    await publish(h, org.agent, org.sessionId, { artifactId: orgArtifact.artifactId })
+    // As §16.1 migrates an organization-visible artifact, so the organization keeps its role once the link is public.
+    await prisma.artifact.update({
+      where: { id: orgArtifact.artifactId },
+      data: { generalAccessRole: 'editor', editorsCanShare: false }
+    })
+    await publish(h, org.agent, org.sessionId, {
+      artifactId: orgArtifact.artifactId,
+      initiator: { kind: 'console', userId: dana }
+    })
 
     const hidden = await share(dana, h.service, danaPrivate.artifactId, 'public', null)
     // Only those who may share turn a link on (§6.1); the organization's members edit this one but may not share it.

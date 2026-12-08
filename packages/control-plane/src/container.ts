@@ -275,7 +275,7 @@ import { HttpBotOrchestrator } from './orchestrator/httpBot.js'
 import { createSocketBotTenant } from './orchestrator/socketBotTenant.js'
 import { gatedDmSeeds, type GatedDmSeedResolver } from './orchestrator/linkedDm.js'
 import { resolveApprovalRoute, type ApprovalRouteResolver } from './orchestrator/approvalRoute.js'
-import { resolveReadAccess } from './orchestrator/readAccess.js'
+import { chatMemberIdentity, resolveReadAccess } from './orchestrator/readAccess.js'
 import { resolveEmailMembers } from './orchestrator/emailMembers.js'
 import { sessionsVisibleTo } from './http/read-access.js'
 import { convergeIntegrationGating } from './orchestrator/integrationPush.js'
@@ -1274,11 +1274,18 @@ export function buildContainer(
           readAccess: (req, expectedOrgId) =>
             wsDeps.readAccess?.(req, expectedOrgId) ??
             Promise.resolve({ asker: 'unidentifiable', visibleSessionIds: [] }),
+          // An unlinked sender owns what they publish under their chat identity (D33).
+          chatIdentity: (agentId, integrationId, memberId) =>
+            chatMemberIdentity(agentId, integrationId, memberId, {
+              integration: repos.integration,
+              platforms,
+              bot: repos.bot
+            }),
           shares: artifactShares,
           // The total a deployment-level service delivers with the org's session policy (org-session-policy.md).
           orgBytesLimit: (orgId) => repos.orgSessionPolicy.artifactBytesLimit(orgId),
           // Lazy over `httpDeps` (assigned below): a share uses the member's identities as the console resolves them.
-          memberAccess: async (orgId, principal, artifact) => {
+          memberAccess: async (orgId, principal, subjects) => {
             const oidcSubject = await repos.user.getOidcSubject(principal.userId)
             const access = await makeSessionAccessResolver(httpDeps).forPrincipal(
               {
@@ -1288,14 +1295,7 @@ export function buildContainer(
                 log: http.log,
                 ...(oidcSubject ? { oidcSubject } : {})
               },
-              [
-                {
-                  visibility: artifact.visibility,
-                  externalProvider: artifact.externalProvider,
-                  externalScopeId: artifact.externalScopeId,
-                  ...(artifact.editorsAgentId ? { agentId: artifact.editorsAgentId } : {})
-                }
-              ]
+              subjects
             )
             return {
               identitySet: access.identitySet,

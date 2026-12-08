@@ -3,8 +3,10 @@ import { randomUUID } from 'node:crypto'
 import { afterEach, describe, expect, it } from 'vitest'
 import { prisma } from '../setup.db.js'
 import { buildHttpApp, type HttpApp } from '../fakes/build-http.js'
+import type { ArtifactInitiator } from '@agentconnect.md/protocol'
 import {
   agentAndSession,
+  channelSession,
   harness,
   ORG_OWNER,
   makeUser,
@@ -15,7 +17,7 @@ import {
 } from '../fixtures/artifacts.js'
 import { ArtifactRefusal } from '../../src/artifacts/service.js'
 import { attachmentDisposition } from '../../src/file-transfer/transfer.js'
-import { PgArtifactRepo } from '../../src/persistence/index.js'
+import { PgArtifactRepo, PgUserRepo } from '../../src/persistence/index.js'
 import type { CronRecord } from '../../src/persistence/ports.js'
 import { DEFAULT_ORG_ID, DEFAULT_OWNER_ID } from '../../prisma/seed.js'
 
@@ -24,6 +26,12 @@ const opened: HttpApp[] = []
 afterEach(async () => {
   await Promise.all(opened.splice(0).map((a) => a.close()))
 })
+
+/** A member's name as a refusal words it. */
+const ownerName = async (userId: string) => {
+  const member = await new PgUserRepo(prisma).activeMember(DEFAULT_ORG_ID, userId)
+  return member?.displayName ?? member?.email
+}
 
 const refusal = async (p: Promise<unknown>) => {
   const err = await p.catch((e: unknown) => e)
@@ -84,7 +92,7 @@ describe('artifact publishing', () => {
       title: 'Q3 report',
       linkPath: expect.stringMatching(new RegExp(`/artifacts/${begun.artifactId}\\?revision=1$`)),
       link: expect.stringMatching(/^https:\/\/console\.example\.test\//),
-      audience: { visibility: 'org', owned: false }
+      audience: { visibility: 'org', owned: true }
     })
     // A repeated complete answers the same, and only the producing agent may complete.
     expect(
@@ -126,33 +134,72 @@ describe('artifact publishing', () => {
     expect(await prisma.artifactRevision.count({ where: { artifactId: first.artifactId } })).toBe(1)
   })
 
-  it('copies the owner and audience from the session and the initiator', async () => {
+  it('makes a new artifact the turn’s person’s, with §6.2’s defaults for each kind of session', async () => {
     const h = harness()
+    const repo = new PgArtifactRepo(prisma)
     const dana = await makeUser(`art-dana-${randomUUID()}`, 'collaborator')
+    const asDana = { initiator: { kind: 'console', userId: dana } } as const
+    const sharing = async (artifactId: string) => {
+      const row = await repo.get(DEFAULT_ORG_ID, artifactId)
+      return {
+        ownerIdentity: row?.ownerIdentity,
+        generalAccess: row?.generalAccess,
+        generalAccessRole: row?.generalAccessRole,
+        listed: row?.listed,
+        editorsCanShare: row?.editorsCanShare,
+        entries: row?.accessEntries
+      }
+    }
+    const restricted = {
+      ownerIdentity: `user:${dana}`,
+      generalAccess: 'restricted',
+      generalAccessRole: 'viewer',
+      listed: false,
+      editorsCanShare: true,
+      entries: []
+    }
+
+    // A private session: the walk from its initiator finds Dana, and only she has access.
     const priv = await agentAndSession({ visibility: 'private', ownerIdentity: `user:${dana}` })
-    expect((await publish(h, priv.agent, priv.sessionId)).audience).toEqual({ visibility: 'private', owned: true })
-
-    const org = await agentAndSession()
-    const byMember = await publish(h, org.agent, org.sessionId, { initiator: { kind: 'console', userId: dana } })
-    expect(byMember.audience).toEqual({ visibility: 'org', owned: true })
-    const row = await new PgArtifactRepo(prisma).get(DEFAULT_ORG_ID, byMember.artifactId)
-    expect(row?.ownerIdentity).toBe(`user:${dana}`)
-    const rev = await new PgArtifactRepo(prisma).getRevision(DEFAULT_ORG_ID, byMember.artifactId, 1)
+    const mine = await publish(h, priv.agent, priv.sessionId)
+    expect(mine.audience).toEqual({ visibility: 'private', owned: true })
+    expect(await sharing(mine.artifactId)).toEqual(restricted)
+    const rev = await repo.getRevision(DEFAULT_ORG_ID, mine.artifactId, 1)
     expect(rev?.initiatedBy).toBe(`user:${dana}`)
-    // A console id that is not a member is provenance only: no owner.
-    const byStranger = await publish(h, org.agent, org.sessionId, {
-      initiator: { kind: 'console', userId: randomUUID() }
-    })
-    expect(byStranger.audience).toEqual({ visibility: 'org', owned: false })
 
-    const editors = await agentAndSession({ visibility: 'editors', ownerIdentity: 'slack:T1:U1' })
-    expect((await publish(h, editors.agent, editors.sessionId)).audience).toEqual({
-      visibility: 'editors',
-      owned: false
+    // An organization session: the organization · Viewer, listed, whoever started the session.
+    const org = await agentAndSession()
+    const inOrg = await publish(h, org.agent, org.sessionId, asDana)
+    expect(inOrg.audience).toEqual({ visibility: 'org', owned: true })
+    expect(await sharing(inOrg.artifactId)).toEqual({ ...restricted, generalAccess: 'organization', listed: true })
+
+    // A channel session with a settled scope: Anyone in the conversation · Viewer, that conversation recorded.
+    const { sessionId: channel, scopeId } = await channelSession(org.agentId)
+    const inChannel = await publish(h, org.agent, channel, asDana)
+    expect(inChannel.audience).toEqual({ visibility: 'external', externalProvider: 'slack', owned: true })
+    expect(await sharing(inChannel.artifactId)).toEqual({ ...restricted, generalAccess: 'conversation' })
+    expect(await repo.get(DEFAULT_ORG_ID, inChannel.artifactId)).toMatchObject({
+      externalProvider: 'slack',
+      externalScopeId: scopeId
+    })
+
+    // A schedule's session is Restricted, as a headless run is.
+    const schedule = await newSession(org.agentId)
+    await prisma.sessionMeta.update({ where: { id: schedule }, data: { visibility: 'schedule' } })
+    expect(await sharing((await publish(h, org.agent, schedule, asDana)).artifactId)).toEqual(restricted)
+
+    // An `editors` session: owned by the identity found from its initiator, Restricted, the agent's editors at Editor.
+    const editors = await agentAndSession({ visibility: 'editors', ownerIdentity: 'email:example.test:guest' })
+    const byGuest = await publish(h, editors.agent, editors.sessionId)
+    expect(byGuest.audience).toEqual({ visibility: 'editors', owned: true })
+    expect(await sharing(byGuest.artifactId)).toEqual({
+      ...restricted,
+      ownerIdentity: 'email:example.test:guest',
+      entries: [{ principal: { kind: 'agentEditors', agentId: editors.agentId }, role: 'editor' }]
     })
   })
 
-  it('makes a headless cron’s artifact private to its creator, and an unknown trigger’s to organization owners', async () => {
+  it('makes a headless cron’s artifact Restricted to its creator, whatever the session', async () => {
     const creator = await makeUser(`art-cron-${randomUUID()}`, 'collaborator')
     const cronId = randomUUID()
     const h = harness([
@@ -161,43 +208,125 @@ describe('artifact publishing', () => {
     const { agent, sessionId } = await agentAndSession()
     const headless = await publish(h, agent, sessionId, { initiator: { kind: 'cron', cronId } })
     expect(headless.audience).toEqual({ visibility: 'private', owned: true })
-    expect((await new PgArtifactRepo(prisma).get(DEFAULT_ORG_ID, headless.artifactId))?.ownerIdentity).toBe(
-      `user:${creator}`
-    )
-    const unknown = await publish(h, agent, sessionId, { initiator: { kind: 'hook', hookId: randomUUID() } })
-    expect(unknown.audience).toEqual({ visibility: 'private', owned: false })
+    expect(await new PgArtifactRepo(prisma).get(DEFAULT_ORG_ID, headless.artifactId)).toMatchObject({
+      ownerIdentity: `user:${creator}`,
+      generalAccess: 'restricted',
+      accessEntries: []
+    })
   })
 
-  it('appends only for the agent that produced revision 1 and only where the session reaches the artifact', async () => {
+  it('publishes nothing, a new artifact included, for a turn the walk ties to no person (D41)', async () => {
+    const departedCron = randomUUID()
+    const h = harness([
+      { id: departedCron, orgId: DEFAULT_ORG_ID, targetChannel: null, createdByUserId: null } as unknown as CronRecord
+    ])
+    const dana = await makeUser(`art-d41-${randomUUID()}`, 'collaborator')
+    const { agent, agentId } = await agentAndSession()
+    const begin = (sessionId: string, initiator?: ArtifactInitiator) =>
+      h.service.begin(DEFAULT_ORG_ID, agent, {
+        agentId,
+        sessionId,
+        title: 'Nobody’s report',
+        manifest: manifestOf(['index.html', 'x']),
+        idempotencyKey: `d41-${randomUUID()}`,
+        network: 'cluster',
+        ...(initiator ? { initiator } : {})
+      })
+    const session = async (data: Record<string, unknown>, ownerIdentity: string | null = null) => {
+      const id = await newSession(agentId, { ownerIdentity })
+      await prisma.sessionMeta.update({ where: { id }, data })
+      return id
+    }
+    const purgedParent = await newSession(agentId, { ownerIdentity: `user:${dana}` })
+    await prisma.sessionMeta.update({ where: { id: purgedParent }, data: { contentPurgedAt: new Date(T0) } })
+    const cases: Array<[string, () => Promise<unknown>, string]> = [
+      ['a session with no owner and no initiator', async () => begin(await session({})), 'non-member'],
+      [
+        'a cron whose creator was removed',
+        async () => begin(await session({}), { kind: 'cron', cronId: departedCron }),
+        'trigger-creator'
+      ],
+      [
+        'the run of a deleted schedule',
+        async () => begin(await session({ triggeredBy: `cron:${randomUUID()}` })),
+        'trigger-creator'
+      ],
+      [
+        'a task whose parent is gone',
+        async () => begin(await session({ taskParentSessionId: `webchat:${randomUUID()}` })),
+        'non-member'
+      ],
+      [
+        'a task whose parent was purged',
+        async () => begin(await session({ taskParentSessionId: purgedParent })),
+        'non-member'
+      ],
+      [
+        'an automation no person stands behind',
+        async () => begin(await session({ triggeredBy: 'dream:nightly' }, `user:${dana}`)),
+        'non-member'
+      ]
+    ]
+    for (const [label, attempt, who] of cases) {
+      const err = (await attempt().catch((e: unknown) => e)) as ArtifactRefusal
+      expect(err, label).toBeInstanceOf(ArtifactRefusal)
+      expect([err.reason, err.code, err.retryable, err.details], label).toEqual([
+        'cannot-change',
+        'SCOPE_DENIED',
+        false,
+        { who }
+      ])
+    }
+    expect(await prisma.artifact.count({ where: { producedByAgentId: agentId } })).toBe(0)
+
+    // The same task under a live parent walks up to the parent's initiator.
+    const parent = await newSession(agentId, { ownerIdentity: `user:${dana}` })
+    const task = await session({ taskParentSessionId: parent })
+    const begun = await begin(task)
+    if (begun.state !== 'pending') throw new Error('expected pending')
+    expect((await new PgArtifactRepo(prisma).get(DEFAULT_ORG_ID, begun.artifactId))?.ownerIdentity).toBe(`user:${dana}`)
+  })
+
+  it('appends for whoever may edit it, through any agent and session, and tells a viewer whom to ask', async () => {
     const h = harness()
     const dana = await makeUser(`art-own-${randomUUID()}`, 'collaborator')
     const erin = await makeUser(`art-other-${randomUUID()}`, 'collaborator')
     const { agent, agentId, sessionId } = await agentAndSession()
+    // The organization owner's, at the organization · Viewer.
     const first = await publish(h, agent, sessionId)
 
-    // A later org session of the same agent appends revision 2.
+    // Its owner revises it from a later session of the same agent, and through another agent (D30).
     const later = await newSession(agentId)
     expect((await publish(h, agent, later, { artifactId: first.artifactId })).revision).toBe(2)
-    // D19: a private session reaches what its owner can view, so its owner may ask for revision 3.
-    const danaPrivate = await newSession(agentId, { visibility: 'private', ownerIdentity: `user:${dana}` })
-    const asDana = { kind: 'console', userId: dana } as const
-    expect((await publish(h, agent, danaPrivate, { artifactId: first.artifactId, initiator: asDana })).revision).toBe(3)
-
-    // Another agent reaches the org artifact but did not produce it.
     const other = await agentAndSession()
-    const notMine = await refusal(
-      h.service.begin(DEFAULT_ORG_ID, other.agent, {
-        agentId: other.agentId,
-        sessionId: other.sessionId,
+    expect(
+      await publish(h, other.agent, other.sessionId, { artifactId: first.artifactId, initiator: ORG_OWNER })
+    ).toMatchObject({ artifactId: first.artifactId, revision: 3 })
+    expect(
+      (await prisma.artifactRevision.findFirstOrThrow({ where: { artifactId: first.artifactId, number: 3 } }))
+        .producedByAgentId
+    ).toBe(other.agentId)
+
+    // Dana can only view it, from any session: refused with the owner named, and nothing forks.
+    const danaPrivate = await newSession(agentId, { visibility: 'private', ownerIdentity: `user:${dana}` })
+    const asViewer = await refusal(
+      h.service.begin(DEFAULT_ORG_ID, agent, {
+        agentId,
+        sessionId: danaPrivate,
         artifactId: first.artifactId,
+        baseRevision: 3,
         manifest: manifestOf(['index.html', 'x']),
-        idempotencyKey: 'other-agent-0001',
+        idempotencyKey: 'viewer-0001',
         network: 'cluster'
       })
     )
-    expect(notMine.reason).toBe('not-producer')
+    expect([asViewer.reason, asViewer.details]).toEqual(['cannot-change', { who: 'viewer' }])
+    expect(asViewer.message).toMatch(/can only view this artifact/)
+    expect(asViewer.message).toContain(`its owner, ${await ownerName(DEFAULT_OWNER_ID)},`)
+    expect(await prisma.artifact.count({ where: { forkedFromArtifactId: first.artifactId } })).toBe(0)
+    expect(await prisma.artifactRevision.count({ where: { artifactId: first.artifactId } })).toBe(3)
 
-    // Dana's private artifact is absent from Erin's private session, even for its producer.
+    // Dana's private artifact is absent for Erin whatever session asks, and reachable for Dana from Erin's (D37).
     const mine = await publish(h, agent, danaPrivate)
     const erinPrivate = await newSession(agentId, { visibility: 'private', ownerIdentity: `user:${erin}` })
     const unreachable = await refusal(
@@ -205,24 +334,23 @@ describe('artifact publishing', () => {
         agentId,
         sessionId: erinPrivate,
         artifactId: mine.artifactId,
+        baseRevision: 1,
         manifest: manifestOf(['index.html', 'x']),
         idempotencyKey: 'erin-private-0001',
         network: 'cluster'
       })
     )
     expect(unreachable.reason).toBe('not-found')
-    expect(
-      (
-        await refusal(
-          h.service.fetch(DEFAULT_ORG_ID, {
-            agentId,
-            sessionId: erinPrivate,
-            artifactId: mine.artifactId,
-            network: 'public'
-          })
-        )
-      ).reason
-    ).toBe('not-found')
+    const fetchFrom = (initiator?: ArtifactInitiator) =>
+      h.service.fetch(DEFAULT_ORG_ID, {
+        agentId,
+        sessionId: erinPrivate,
+        artifactId: mine.artifactId,
+        network: 'public',
+        ...(initiator ? { initiator } : {})
+      })
+    expect((await refusal(fetchFrom())).reason).toBe('not-found')
+    expect((await fetchFrom({ kind: 'console', userId: dana })).revision).toBe(1)
   })
 
   it('refuses a session of another agent, an unknown session as retryable, and a create without a title', async () => {
@@ -450,8 +578,10 @@ describe('artifact read routes', () => {
     const danas = await publish(h, priv.agent, priv.sessionId)
     const editors = await agentAndSession({ visibility: 'editors', ownerIdentity: 'slack:T1:U1' })
     const editorsArtifact = await publish(h, editors.agent, editors.sessionId)
-    const orphan = await agentAndSession({ visibility: 'private' })
+    // Its owner left the organization, which clears the owner (D21).
+    const orphan = await agentAndSession({ visibility: 'private', ownerIdentity: `user:${erin}` })
     const ownerless = await publish(h, orphan.agent, orphan.sessionId)
+    await prisma.artifact.update({ where: { id: ownerless.artifactId }, data: { ownerIdentity: null } })
     const pending = await h.service.begin(DEFAULT_ORG_ID, priv.agent, {
       agentId: priv.agent.id,
       sessionId: priv.sessionId,
@@ -533,7 +663,7 @@ describe('artifact read routes', () => {
       id: here.artifactId,
       title: 'Weekly report',
       audience: { visibility: 'org', externalProvider: null, editorsAgentId: null },
-      owner: null,
+      owner: { userId: DEFAULT_OWNER_ID },
       viewerIsOwner: false,
       originSessionId: sessionId,
       latestRevision: 2,

@@ -73,7 +73,7 @@ export async function resolveReadAccess(
 async function botTenant(
   agentId: string,
   integrationId: string,
-  deps: ReadAccessDeps
+  deps: Pick<ReadAccessDeps, 'integration' | 'platforms' | 'bot'>
 ): Promise<{ platform: string; tenant: string } | null> {
   const integration = (await deps.integration.activeForAgents([agentId])).find((i) => String(i.id) === integrationId)
   const tenantOf = integration ? deps.platforms.get(integration.platform)?.chatMemberTenant : undefined
@@ -81,6 +81,17 @@ async function botTenant(
   const bot = await deps.bot.get(OrgId(integration.orgId), integration.botId)
   const tenant = bot ? tenantOf(bot) : null
   return tenant ? { platform: integration.platform, tenant } : null
+}
+
+/** A chat member on the agent's bot as the namespaced identity `<platform>:<tenant>:<member>` (session-visibility.md §2), or null. */
+export async function chatMemberIdentity(
+  agentId: string,
+  integrationId: string,
+  memberId: string,
+  deps: Pick<ReadAccessDeps, 'integration' | 'platforms' | 'bot'>
+): Promise<string | null> {
+  const on = await botTenant(agentId, integrationId, deps)
+  return on ? `${on.platform}:${on.tenant}:${memberId}` : null
 }
 
 /** The member id this console user linked in that bot's tenant, null for none; two there cannot be told apart, so it throws. */

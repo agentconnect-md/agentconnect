@@ -105,7 +105,7 @@ async function member(role: 'owner' | 'collaborator' | 'viewer') {
 
 const bearer = async (sub: string) => ({ authorization: `Bearer ${await mintBearer(sub)}` })
 
-/** A private artifact owned by Dana and an `org` one she also owns, each with a ready revision 1. */
+/** A private artifact owned by Dana and an organization-visible one she also owns, each with a ready revision 1. */
 async function fixtures() {
   const h = harness()
   const dana = await member('collaborator')
@@ -116,6 +116,11 @@ async function fixtures() {
   const orgArtifact = await publish(h, org.agent, org.sessionId, {
     initiator: { kind: 'console', userId: dana.userId },
     manifest: manifestOf(['index.html', '<p>v1</p>'], ['img/chart.png', 'png', 'image/png'])
+  })
+  // As §16.1 migrates an organization-visible artifact: the organization · Editor, editors not sharing.
+  await prisma.artifact.update({
+    where: { id: orgArtifact.artifactId },
+    data: { generalAccessRole: 'editor', editorsCanShare: false }
   })
   return { h, dana, erin, privateArtifact, orgArtifact, org }
 }
@@ -851,12 +856,19 @@ describe('agent share tools', () => {
       })
     }
 
-    // Erin cannot turn a revision link on as public, but may as `org`; an older daemon's request gets the same link.
+    // Erin edits but may not share, so she turns no link on, whatever its audience (§6.1).
     const erinPinned = { ...base, kind: 'revision' as const, revision: 1, initiator: console_(erin.userId) }
-    expect((await refusal(h.service.share(DEFAULT_ORG_ID, { ...erinPinned, audience: 'public' }))).reason).toBe(
-      'share-forbidden'
-    )
-    const pinned = await h.service.share(DEFAULT_ORG_ID, { ...erinPinned, audience: 'org' })
+    for (const audience of ['public', 'org'] as const) {
+      expect((await refusal(h.service.share(DEFAULT_ORG_ID, { ...erinPinned, audience }))).reason).toBe(
+        'share-forbidden'
+      )
+    }
+    // Dana turns the revision's link on; an older daemon's request from Erin gets that live link.
+    const pinned = await h.service.share(DEFAULT_ORG_ID, {
+      ...erinPinned,
+      audience: 'org',
+      initiator: console_(dana.userId)
+    })
     expect(pinned).toMatchObject({ kind: 'revision', revision: 1, audience: 'org', turnedOn: true })
     const older = await h.service.share(DEFAULT_ORG_ID, {
       ...base,
@@ -876,18 +888,20 @@ describe('agent share tools', () => {
     expect(JSON.stringify(listed)).not.toContain(token)
 
     // The publish result names every live link and its audience, the latest link on the new revision.
-    const next = await publish(h, org.agent, org.sessionId, { artifactId })
+    const next = await publish(h, org.agent, org.sessionId, { artifactId, initiator: console_(dana.userId) })
     expect(next.links?.map((l) => [l.shareId, l.kind, l.revision, l.audience])).toEqual([
       [pinned.shareId, 'revision', 1, 'org'],
       [latest.shareId, 'latest', 2, 'public']
     ])
     expect(JSON.stringify(next)).not.toContain(token)
 
-    // Erin turns off her own link but not Dana's; Dana, the owner, turns hers off.
+    // Erin turns no link off; an organization owner does as moderation, and Dana, the owner, does.
     const unshare = (shareId: string, initiator: ArtifactInitiator) =>
       h.service.unshare(DEFAULT_ORG_ID, { ...base, shareId, initiator })
-    expect((await refusal(unshare(latest.shareId, console_(erin.userId)))).reason).toBe('share-forbidden')
-    expect(await unshare(pinned.shareId, console_(erin.userId))).toMatchObject({
+    for (const shareId of [latest.shareId, pinned.shareId]) {
+      expect((await refusal(unshare(shareId, console_(erin.userId)))).reason).toBe('share-forbidden')
+    }
+    expect(await unshare(pinned.shareId, ORG_OWNER)).toMatchObject({
       shareId: pinned.shareId,
       kind: 'revision',
       audience: 'org',
@@ -898,6 +912,8 @@ describe('agent share tools', () => {
     // Repeating it answers the first time; the link answers 410, and sharing again brings the same address.
     expect((await unshare(latest.shareId, console_(dana.userId))).revokedAt).toBe(revoked.revokedAt)
     expect((await anyone.inject({ method: 'POST', url: READ, payload: { token } })).statusCode).toBe(410)
+    // Once Dana lets editors share, Erin turns it back on, at the same address.
+    await prisma.artifact.update({ where: { id: artifactId }, data: { editorsCanShare: true } })
     const back = await h.service.share(DEFAULT_ORG_ID, {
       ...base,
       kind: 'latest',
@@ -908,7 +924,7 @@ describe('agent share tools', () => {
     expect((await refusal(unshare(randomUUID(), console_(dana.userId)))).reason).toBe('share-not-found')
   })
 
-  it('resets a link with the owner’s authority and refuses a legacy link', async () => {
+  it('resets a link for whoever may share, refuses a legacy link’s reset, and leaves turning it off to them too', async () => {
     const { h, dana, erin, orgArtifact, org } = await fixtures()
     const base = { agentId: org.agent.id, sessionId: org.sessionId, artifactId: orgArtifact.artifactId }
     const shared = await h.service.share(DEFAULT_ORG_ID, {
@@ -940,13 +956,19 @@ describe('agent share tools', () => {
 
     const legacy = await legacyLink(orgArtifact.artifactId, 'org', `user:${erin.userId}`)
     expect((await refusal(reset(legacy.id, dana.userId))).reason).toBe('share-legacy')
-    // A legacy link can still be turned off, by the member who turned it on.
-    expect(
-      await h.service.unshare(DEFAULT_ORG_ID, { ...base, shareId: legacy.id, initiator: console_(erin.userId) })
-    ).toMatchObject({ shareId: legacy.id, kind: 'revision', revision: 1, revokedAt: expect.any(String) })
+    // A legacy link can still be turned off, by whoever may share and not by the member who turned it on.
+    const turnOff = (userId: string) =>
+      h.service.unshare(DEFAULT_ORG_ID, { ...base, shareId: legacy.id, initiator: console_(userId) })
+    expect((await refusal(turnOff(erin.userId))).reason).toBe('share-forbidden')
+    expect(await turnOff(dana.userId)).toMatchObject({
+      shareId: legacy.id,
+      kind: 'revision',
+      revision: 1,
+      revokedAt: expect.any(String)
+    })
   })
 
-  it('refuses a turn without a member: a stranger, an unlinked sender, no initiator, or a trigger without a member creator', async () => {
+  it('refuses a turn without a member: a stranger, an unlinked sender, a session tied to no person, or a trigger without a member creator', async () => {
     const { h, dana, orgArtifact, org } = await fixtures()
     const base = {
       agentId: org.agent.id,
@@ -957,14 +979,14 @@ describe('agent share tools', () => {
     const { shareId } = await h.service.share(DEFAULT_ORG_ID, { ...base, initiator: console_(dana.userId) })
     const suspended = await member('collaborator')
     await prisma.membership.updateMany({ where: { userId: suspended.userId }, data: { suspendedAt: new Date() } })
-    for (const initiator of [
-      console_(randomUUID()),
-      console_(suspended.userId),
-      { kind: 'chat', integrationId: randomUUID(), memberId: 'U-unlinked' } as const,
-      { kind: 'hook', hookId: randomUUID() } as const,
-      undefined
+    const ownerless = await newSession(org.agent.id, { ownerIdentity: null })
+    for (const extra of [
+      { initiator: console_(randomUUID()) },
+      { initiator: console_(suspended.userId) },
+      { initiator: { kind: 'chat', integrationId: randomUUID(), memberId: 'U-unlinked' } as const },
+      { initiator: { kind: 'hook', hookId: randomUUID() } as const },
+      { sessionId: ownerless }
     ]) {
-      const extra = initiator ? { initiator } : {}
       expect((await refusal(h.service.share(DEFAULT_ORG_ID, { ...base, ...extra }))).reason).toBe('no-member-authority')
       const { audience: _audience, ...unshareBase } = base
       expect((await refusal(h.service.unshare(DEFAULT_ORG_ID, { ...unshareBase, shareId, ...extra }))).reason).toBe(
@@ -998,50 +1020,37 @@ describe('agent share tools', () => {
     ).toBe('no-member-authority')
   })
 
-  it('reaches only what the agent produced and the session may see, and only a ready revision', async () => {
+  it('acts for the person through any agent and session, reaches only what they can view, and only a ready revision', async () => {
     const { h, dana, erin, privateArtifact, orgArtifact, org } = await fixtures()
     const as = { initiator: console_(dana.userId), audience: 'org' as const }
 
-    // Another agent's session reaches the org artifact but did not produce it.
+    // Another agent, which did not produce it, shares it for its owner (D30).
     const other = await agentAndSession()
-    expect(
-      (
-        await refusal(
-          h.service.share(DEFAULT_ORG_ID, {
-            agentId: other.agentId,
-            sessionId: other.sessionId,
-            artifactId: orgArtifact.artifactId,
-            ...as
-          })
-        )
-      ).reason
-    ).toBe('not-producer')
+    const byOther = await h.service.share(DEFAULT_ORG_ID, {
+      agentId: other.agentId,
+      sessionId: other.sessionId,
+      artifactId: orgArtifact.artifactId,
+      ...as
+    })
+    expect(byOther).toMatchObject({ artifactId: orgArtifact.artifactId, kind: 'revision', turnedOn: true })
+    await allOff(orgArtifact.artifactId)
 
-    // Dana's private artifact is absent from Erin's private session of its own agent.
+    // Dana's private artifact is absent for Erin, whose session it is, and reachable for Dana's turn there (D37).
     const priv = await prisma.artifactRevision.findFirstOrThrow({ where: { artifactId: privateArtifact.artifactId } })
     const erinPrivate = await newSession(priv.producedByAgentId, {
       visibility: 'private',
       ownerIdentity: `user:${erin.userId}`
     })
-    expect(
-      (
-        await refusal(
-          h.service.share(DEFAULT_ORG_ID, {
-            agentId: priv.producedByAgentId,
-            sessionId: erinPrivate,
-            artifactId: privateArtifact.artifactId,
-            ...as
-          })
-        )
-      ).reason
-    ).toBe('not-found')
+    const inErins = { agentId: priv.producedByAgentId, sessionId: erinPrivate, artifactId: privateArtifact.artifactId }
+    expect((await refusal(h.service.share(DEFAULT_ORG_ID, { ...inErins, audience: 'org' }))).reason).toBe('not-found')
+    expect((await h.service.share(DEFAULT_ORG_ID, { ...inErins, ...as })).turnedOn).toBe(true)
 
     // A pending revision is refused until it completes; one that does not exist is not found.
     await h.service.begin(DEFAULT_ORG_ID, org.agent, {
       agentId: org.agent.id,
       sessionId: org.sessionId,
       artifactId: orgArtifact.artifactId,
-      initiator: ORG_OWNER,
+      initiator: console_(dana.userId),
       manifest: manifestOf(['index.html', '<p>v2</p>']),
       idempotencyKey: `pending-${randomUUID()}`,
       network: 'cluster'

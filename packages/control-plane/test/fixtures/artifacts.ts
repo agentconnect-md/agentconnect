@@ -24,7 +24,7 @@ import { TEST_API_KEY_PEPPER, TEST_SEALING_CIPHER } from '../fakes/build-http.js
 
 export const T0 = Date.parse('2026-11-25T10:00:00.000Z')
 
-/** The seeded organization owner, who may update any artifact (artifacts.md §7.4). */
+/** The seeded organization owner, who starts every fixture session and so owns what it publishes without an initiator (D36). */
 export const ORG_OWNER = { kind: 'console', userId: DEFAULT_OWNER_ID } as const
 
 export const hex = (text: string) => createHash('sha256').update(text).digest('hex')
@@ -134,7 +134,7 @@ export async function makeUser(sub: string, role: OrgMemberRole): Promise<string
 }
 
 export async function agentAndSession(
-  opts: { visibility?: 'org' | 'private' | 'editors'; ownerIdentity?: string } = {}
+  opts: { visibility?: 'org' | 'private' | 'editors'; ownerIdentity?: string | null } = {}
 ) {
   const daemonId = await seedDaemon(prisma, randomUUID())
   const agentId = await seedAgent(prisma, randomUUID(), { daemonId })
@@ -143,16 +143,47 @@ export async function agentAndSession(
   return { agent, agentId, sessionId, daemonId }
 }
 
+/** A session someone started, as every real one is (D36); `ownerIdentity: null` seeds one tied to no person. */
 export const newSession = (
   agentId: string,
-  opts: { visibility?: 'org' | 'private' | 'editors'; ownerIdentity?: string } = {}
-) =>
-  seedSessionMeta(prisma, `webchat:${randomUUID()}`, agentId, {
+  opts: { visibility?: 'org' | 'private' | 'editors'; ownerIdentity?: string | null } = {}
+) => {
+  const ownerIdentity = opts.ownerIdentity === undefined ? `user:${DEFAULT_OWNER_ID}` : opts.ownerIdentity
+  return seedSessionMeta(prisma, `webchat:${randomUUID()}`, agentId, {
     visibility: opts.visibility ?? 'org',
-    ...(opts.ownerIdentity ? { ownerIdentity: opts.ownerIdentity } : {})
+    ...(ownerIdentity ? { ownerIdentity } : {})
   })
+}
 
-/** Begin, upload and complete one revision; an update without an initiator comes from the organization owner. */
+/** A Slack channel conversation shared with outsiders: an `external` session of a settled scope. */
+export async function channelSession(
+  agentId: string,
+  opts: { ownerIdentity?: string | null } = {}
+): Promise<{ sessionId: string; scopeId: string }> {
+  const scope = await prisma.externalScope.create({
+    data: {
+      orgId: DEFAULT_ORG_ID,
+      provider: 'slack',
+      realmKey: 'T-EXAMPLE',
+      resourceKind: 'channel',
+      resourceKey: `C-${randomUUID()}`
+    }
+  })
+  const sessionId = await newSession(agentId, opts)
+  await prisma.sessionMeta.update({
+    where: { id: sessionId },
+    data: {
+      visibility: 'external',
+      externalProvider: 'slack',
+      externalScopeId: scope.id,
+      externalResolution: 'settled',
+      classifiedPolicyRev: 1n
+    }
+  })
+  return { sessionId, scopeId: scope.id }
+}
+
+/** Begin, upload and complete one revision; an update without an initiator comes from the organization owner, who must be able to edit it. */
 export async function publish(
   h: ReturnType<typeof harness>,
   agent: AgentRecord,

@@ -148,38 +148,22 @@ describe('the retention sweep', () => {
     expect((await app.inject({ method: 'POST', url: READ, payload: { token } })).statusCode).toBe(410)
   })
 
-  it('keeps the creating agent the producer once revision 1 is gone, and still refuses another agent', async () => {
+  it('keeps the creating agent the producer once revision 1 is gone, and lets any agent act for its owner', async () => {
     const { h, org, id } = await threeRevisions()
     expect(await h.service.prune()).toBe(1)
     expect(await numbers(id)).toEqual([2, 3])
     const owner = { kind: 'console' as const, userId: DEFAULT_OWNER_ID }
-    const base = { agentId: org.agentId, sessionId: org.sessionId, artifactId: id, initiator: owner }
 
+    // Another agent revises, shares and deletes it for its owner (D30); the artifact keeps its producer.
     const other = await agentAndSession()
-    const refused = (p: Promise<unknown>) =>
-      p.then(
-        () => null,
-        (err: { reason?: string }) => err.reason
-      )
-    expect(
-      await refused(
-        h.service.begin(DEFAULT_ORG_ID, other.agent, {
-          agentId: other.agentId,
-          sessionId: other.sessionId,
-          artifactId: id,
-          manifest: manifestOf(['index.html', 'x']),
-          idempotencyKey: `key-${randomUUID()}`,
-          network: 'cluster'
-        })
-      )
-    ).toBe('not-producer')
-    const othersBase = { ...base, agentId: other.agentId, sessionId: other.sessionId }
-    expect(await refused(h.service.share(DEFAULT_ORG_ID, { ...othersBase, audience: 'org' }))).toBe('not-producer')
-    expect(await refused(h.service.delete(DEFAULT_ORG_ID, othersBase))).toBe('not-producer')
-
-    expect((await publish(h, org.agent, org.sessionId, { artifactId: id })).revision).toBe(4)
-    const listed = await h.service.list(DEFAULT_ORG_ID, { agentId: org.agentId, sessionId: org.sessionId })
-    expect(listed.artifacts.find((a) => a.artifactId === id)?.producedByAgent).toBe(true)
+    const base = { agentId: other.agentId, sessionId: other.sessionId, artifactId: id, initiator: owner }
+    expect((await publish(h, other.agent, other.sessionId, { artifactId: id, initiator: owner })).revision).toBe(4)
+    expect(await prisma.artifact.findUniqueOrThrow({ where: { id } })).toMatchObject({ producedByAgentId: org.agentId })
+    const producedBy = async (agentId: string, sessionId: string) =>
+      (await h.service.list(DEFAULT_ORG_ID, { agentId, sessionId })).artifacts.find((a) => a.artifactId === id)
+        ?.producedByAgent
+    expect(await producedBy(org.agentId, org.sessionId)).toBe(true)
+    expect(await producedBy(other.agentId, other.sessionId)).toBe(false)
     const shared = await h.service.share(DEFAULT_ORG_ID, { ...base, audience: 'org' })
     expect(shared.revision).toBe(4)
     await h.service.unshare(DEFAULT_ORG_ID, { ...base, shareId: shared.shareId })
