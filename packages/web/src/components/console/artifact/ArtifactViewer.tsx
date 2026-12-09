@@ -74,7 +74,7 @@ function RevisionMenu({
         title={t('revision', { number: shown })}
         onClick={() => setOpen((v) => !v)}
       >
-        <Icon name="history" size={15} />
+        <Icon name="clock-arrow-left" size={15} />
       </button>
       {open && (
         <>
