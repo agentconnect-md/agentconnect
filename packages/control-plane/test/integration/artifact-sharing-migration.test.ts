@@ -1,4 +1,4 @@
-// The sharing backfill (artifacts.md §16.1) against `migratedSharing`: every audience with every live latest link.
+// The sharing backfill (artifacts.md §16.1) followed by D42–D44's migration against `migratedSharing`: every audience with every live latest link.
 import { randomUUID } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
@@ -8,9 +8,13 @@ import { DEFAULT_ORG_ID } from '../../prisma/seed.js'
 import { toArtifact, WITH_ACCESS } from '../../src/persistence/repositories/artifact.repo.js'
 import { migratedSharing, type LegacyArtifactAudience } from '../../src/authorization/artifact-roles.js'
 
-const MIGRATION = fileURLToPath(
-  new URL('../../prisma/migrations/20270308000000_artifact_sharing_backfill/migration.sql', import.meta.url)
-)
+const migration = (name: string) =>
+  fileURLToPath(new URL(`../../prisma/migrations/${name}/migration.sql`, import.meta.url))
+// The historical backfill still writes the pre-D42 values; the later migration brings them to what the code gives today.
+const MIGRATIONS = [
+  migration('20270308000000_artifact_sharing_backfill'),
+  migration('20270311000000_artifact_editors_cannot_share')
+]
 const AGENT = 'a1a1a1a1-1111-4111-8111-111111111111'
 const SCOPE = '51515151-1111-4111-8111-111111111111'
 
@@ -48,7 +52,7 @@ async function seed(audience: LegacyArtifactAudience, link: 'public' | 'org' | n
 }
 
 describe('artifact sharing backfill', () => {
-  it('gives every artifact what migratedSharing gives it, and ignores a link that is off', async () => {
+  it('leaves every artifact where migratedSharing puts it once both migrations ran, and ignores a link that is off', async () => {
     const cases: Array<{ id: string; audience: LegacyArtifactAudience; link: 'public' | 'org' | null }> = []
     for (const audience of Object.values(audiences)) {
       for (const link of links) {
@@ -56,10 +60,12 @@ describe('artifact sharing backfill', () => {
         if (link) cases.push({ id: await seed(audience, link, true), audience, link: null })
       }
     }
-    const sql = await readFile(MIGRATION, 'utf8')
-    // Each statement runs again on the migrated test database; the backfill is idempotent.
-    for (const statement of sql.split(/;\s*\n/).filter((part) => part.replace(/--.*$/gm, '').trim())) {
-      await prisma.$executeRawUnsafe(statement)
+    // Each statement runs again on the migrated test database; both migrations are idempotent.
+    for (const file of MIGRATIONS) {
+      const sql = await readFile(file, 'utf8')
+      for (const statement of sql.split(/;\s*\n/).filter((part) => part.replace(/--.*$/gm, '').trim())) {
+        await prisma.$executeRawUnsafe(statement)
+      }
     }
     for (const { id, audience, link } of cases) {
       const row = await prisma.artifact.findUniqueOrThrow({ where: { id }, include: WITH_ACCESS })
@@ -77,9 +83,12 @@ describe('artifact sharing backfill', () => {
         link,
         generalAccess: expected.generalAccess,
         generalAccessRole: expected.generalAccessRole,
-        listed: expected.listed,
-        editorsCanShare: expected.editorsCanShare
+        // Nothing is unlisted (D43): the stored flag follows the tier, which is what every read reports.
+        listed: expected.generalAccess === 'organization',
+        editorsCanShare: false
       })
+      expect(expected.editorsCanShare).toBe(false)
+      // The organization and a conversation are never on the list (D44); only an agent's editors are.
       expect(accessEntries).toEqual(expected.entries)
       expect(row.ownerIdentity).toBe('user:alice')
     }

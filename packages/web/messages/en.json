@@ -8940,11 +8940,7 @@
         "link": "Anyone with the link can open it, without signing in."
       },
       "tierRole": "Role for general access",
-      "listed": "Listed on the Artifacts page",
-      "listedHint": "Members can find it under Organization. When off, they need the link.",
-      "editorsCanShare": "Editors can change permissions and share",
-      "editorsCanShareOwner": "Only the owner can change this.",
-      "readOnly": "Only the owner, and editors the owner allows, can change who has access.",
+      "readOnly": "Only the owner can change who has access.",
       "copyLink": "Copy link",
       "copy": "Copy",
       "copied": "Copied",
@@ -9288,7 +9284,7 @@
         "someone": "Someone",
         "folderOwner": "{name}, the folder’s owner",
         "refused": {
-          "item": "You can’t move this. Only its owner can, or an editor while editors can share.",
+          "item": "You can’t move this. Only its owner or an editor can.",
           "destination": "You can’t move anything into that folder. You need to be its owner or an editor.",
           "gone": "That folder no longer exists, or you can no longer open it.",
           "cycle": "A folder can’t be moved into itself or a folder inside it.",

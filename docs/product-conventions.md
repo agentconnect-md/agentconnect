@@ -950,10 +950,9 @@ The **Artifacts** page in the console's navigation, shown only where artifacts a
 has three places ([artifacts.md](designs/artifacts.md) §11.5), a list on the left on a desktop
 and tabs on a phone: **My artifacts** (what the viewer owns; for organization owners also what
 has no owner), where the page opens; **Shared with me** (what someone else owns that names the
-viewer, the whole organization, a conversation they are in or an agent's editors they belong
-to, or that anyone in a conversation they are in can open); and **Organization** (what is shared
-with the whole organization and listed on the page). An artifact the viewer only reached by its
-link, or one shared with the organization but not listed, is in none of them. Each place lists
+viewer or an agent's editors they belong to, or that anyone in a conversation they are in can
+open); and **Organization** (what is shared with the whole organization). An artifact the viewer
+only reached by its link is in none of them. Each place lists
 its artifacts most recently updated first, with type, producing agent, owner, last update, size
 and whether it has a public or members link. An artifact whose owner left the organization
 names organization owners as its owner. The place (`?place=shared`, `?place=org`) and the
@@ -990,19 +989,19 @@ A refused move says which end is missing (the item, or edit on the destination),
 folder cannot go inside itself or past 20 levels; there are no shortcuts.
 
 The **Share** dialog ([artifacts.md](designs/artifacts.md) §6.4) is the same from the viewer
-and an Artifacts page row. **Add people or groups** finds organization members and offers the
-whole organization and, when the artifact records one, the conversation it was created in; a
+and an Artifacts page row. **Add people or groups** finds organization members (the organization
+and the conversation an artifact was made in are General access choices, not list rows); a
 typed `<platform>:<workspace>:<uid>` adds a chat user who has not linked an account, shown with
 "Takes effect once linked". A Viewer or Editor picker sits beside it. **People with access**
 lists the owner ("(you)" for the caller), then each entry with a menu of Viewer, Editor,
 **Transfer ownership** (owner only, and only on a member's own entry) and **Remove**; an agent's
 editors appear under the agent's name and can be re-roled or removed but not added. **General
 access** picks Restricted, Anyone in the conversation (only when one is recorded), the
-organization (with the "Listed on the Artifacts page" switch) or Anyone with the link, with a
+organization or Anyone with the link, with a
 Viewer or Editor picker beside the last three. Narrowing it, or removing an entry, first says
 who loses access; going Anyone with the link first says downloaded copies cannot be recalled
-and that everyone holding the link sees each later revision as soon as it is published. The
-owner alone switches "Editors can change permissions and share". **Copy link** copies the
+and that everyone holding the link sees each later revision as soon as it is published. Only the
+owner changes the list and general access; everyone else sees them read-only. **Copy link** copies the
 console address, or the public share page under Anyone with the link. Links fixed to one
 revision, an older members link to the latest revision, and links made before links could be
 shown again are listed apart under "Fixed-revision links", where whoever may share makes a
@@ -1175,11 +1174,10 @@ person the turn acts as can open, with their role on each.
   unknown session, an artifact the person cannot open, an oversized file, an incomplete
   upload and a stale base each get their own sentence.
 - **Sharing is the Share dialog.** Toward a control plane that also serves share links, the
-  session gets `shareArtifact` and `unshareArtifact`, which only the artifact's owner, or an
-  editor while the owner lets editors share, may use. Toward a control plane that takes
+  session gets `shareArtifact` and `unshareArtifact`, which only the artifact's owner may use. Toward a control plane that takes
   general access (`artifact-sharing-v1`), `shareArtifact` sets it as the console's Share
   dialog does: Restricted, Anyone in the conversation (only for an artifact made in one),
-  the organization (optionally listed on the Artifacts page) or Anyone with the link, with
+  the organization or Anyone with the link, with
   Viewer or Editor for the last three. Anyone with the link turns on the artifact's public
   link, which opens its newest revision; leaving it turns that link off, and choosing it
   again brings the same address back. The result says who can open the artifact now and

@@ -122,7 +122,7 @@ describe('organization artifact list', () => {
     )
 
     await share(dana, h.service, danaOrg.artifactId, 'public')
-    await share(erin, h.service, widened.artifactId, 'org')
+    await share(dana, h.service, widened.artifactId, 'org')
     const rows = new Map((await listAs(erin, h.service)).artifacts.map((row) => [row.id, row]))
     expect(rows.get(danaOrg.artifactId)).toMatchObject({
       title: 'Weekly report',
@@ -154,13 +154,13 @@ describe('organization artifact list', () => {
       permissions: { rename: true, changeAudience: true, sharePublic: true, revokeShares: true }
     })
     const ownerRows = new Map((await listAs(DEFAULT_OWNER_ID, h.service)).artifacts.map((row) => [row.id, row]))
-    // An organization owner edits it as one of the agent's editors, and cannot move an editors audience.
+    // An organization owner edits it as one of the agent's editors, so never shares it (D42), but moderates its links.
     expect(ownerRows.get(editorsArtifact.artifactId)?.permissions).toEqual({
       rename: true,
       changeAudience: false,
-      sharePublic: true,
+      sharePublic: false,
       revokeShares: true,
-      share: true,
+      share: false,
       // Its owner is the outside sender who opened the session, not yet linked, so organization owners transfer it (D36, D39).
       transferOwnership: true,
       setEditorsCanShare: false,
@@ -200,7 +200,7 @@ describe('organization artifact list', () => {
       revokeShares: true,
       share: true,
       transferOwnership: true,
-      setEditorsCanShare: true,
+      setEditorsCanShare: false,
       delete: true,
       moderateLinks: true,
       move: true
@@ -217,7 +217,7 @@ describe('organization artifact list', () => {
         DEFAULT_OWNER_ID,
         editorsArtifact,
         editors.sessionId,
-        { ...all, changeAudience: false, setEditorsCanShare: false }
+        { ...all, changeAudience: false, sharePublic: false, share: false }
       ]
     ] as const) {
       const listed = (await listAs(userId, h.service)).artifacts.find((row) => row.id === artifact.artifactId)
@@ -235,7 +235,7 @@ describe('organization artifact list', () => {
     const priv = await agentAndSession({ visibility: 'private', ownerIdentity: `user:${dana}` })
     const org = await agentAndSession()
     const initiator = { kind: 'console', userId: dana } as const
-    // An organization session's artifact is the organization's, listed (§6.2).
+    // An organization session's artifact is the organization's, on the Organization place (§6.2).
     const listed = (await publish(h, org.agent, org.sessionId, { initiator })).artifactId
     const named = (await publish(h, priv.agent, priv.sessionId)).artifactId
     const unlisted = (await publish(h, priv.agent, priv.sessionId)).artifactId
@@ -256,14 +256,20 @@ describe('organization artifact list', () => {
     expect(await idsOf(dana, h.service, '?scope=mine')).toEqual(danas)
     expect(await idsOf(dana, h.service, '?scope=org&place=mine')).toEqual(danas)
     expect(await idsOf(dana, h.service, '?place=shared')).toEqual(new Set())
-    expect(await idsOf(dana, h.service, '?place=org')).toEqual(new Set([listed]))
-    // Erin is on one list; an unlisted organization tier opens for her but is in no place, and a bare link not even that.
+    // Nothing is unlisted (D43): an organization tier asked for as unlisted is on the Organization place too.
+    expect((await prisma.artifact.findUniqueOrThrow({ where: { id: unlisted } })).listed).toBe(true)
+    expect(await idsOf(dana, h.service, '?place=org')).toEqual(new Set([listed, unlisted]))
+    // So is a row stored unlisted before D43.
+    await prisma.artifact.update({ where: { id: unlisted }, data: { listed: false } })
+    expect(await idsOf(dana, h.service, '?place=org')).toEqual(new Set([listed, unlisted]))
+    // Erin is on one list and sees the organization tier; a bare link opens nothing by id.
     expect(await idsOf(erin, h.service)).toEqual(new Set([listed, named, unlisted]))
     expect(await idsOf(erin, h.service, '?place=mine')).toEqual(new Set())
     expect(await idsOf(erin, h.service, '?place=shared')).toEqual(new Set([named]))
-    expect(await idsOf(erin, h.service, '?place=org')).toEqual(new Set([listed]))
+    expect(await idsOf(erin, h.service, '?place=org')).toEqual(new Set([listed, unlisted]))
     // The other filters work inside a place.
-    expect(await idsOf(erin, h.service, `?place=org&agentId=${priv.agentId}`)).toEqual(new Set())
+    expect(await idsOf(erin, h.service, `?place=org&agentId=${priv.agentId}`)).toEqual(new Set([unlisted]))
+    expect(await idsOf(erin, h.service, `?place=org&agentId=${org.agentId}`)).toEqual(new Set([listed]))
     expect(await idsOf(erin, h.service, `?place=shared&agentId=${priv.agentId}&type=page`)).toEqual(new Set([named]))
     const bad = await appAs(erin, h.service).inject({ method: 'GET', url: `${ORG}/artifacts?place=everything` })
     expect(bad.statusCode).toBe(400)
@@ -449,13 +455,26 @@ describe('artifact rename and audience change', () => {
     expect((await patch(DEFAULT_OWNER_ID, h.service, ownerless.artifactId, { audience: 'org' })).statusCode).toBe(200)
     expect(await idsOf(erin, h.service)).toContain(ownerless.artifactId)
 
-    // Erin edits the agent, so she is an editor of the artifact: she renames it but may not change who has access.
+    // Erin edits the agent, so she is an editor of the artifact: she renames it but may not change who has access (D42).
     expect((await patch(erin, h.service, editorsArtifact.artifactId, { title: 'x' })).statusCode).toBe(200)
-    expect((await patch(erin, h.service, editorsArtifact.artifactId, { audience: 'org' })).statusCode).toBe(409)
+    const editorAudience = await patch(erin, h.service, editorsArtifact.artifactId, { audience: 'org' })
+    expect(editorAudience.json()).toMatchObject({ statusCode: 403, code: 'ARTIFACT_UPDATE_FORBIDDEN' })
     expect(
       (await patch(DEFAULT_OWNER_ID, h.service, editorsArtifact.artifactId, { title: 'Renamed' })).statusCode
     ).toBe(200)
-    const fixed = await patch(DEFAULT_OWNER_ID, h.service, editorsArtifact.artifactId, { audience: 'org', title: 'No' })
+    // An organization owner is one of its editors too, so the audience is refused and nothing is applied.
+    const asEditor = await patch(DEFAULT_OWNER_ID, h.service, editorsArtifact.artifactId, {
+      audience: 'org',
+      title: 'No'
+    })
+    expect(asEditor.json()).toMatchObject({ statusCode: 403, code: 'ARTIFACT_UPDATE_FORBIDDEN' })
+    expect(await prisma.artifact.findUniqueOrThrow({ where: { id: editorsArtifact.artifactId } })).toMatchObject({
+      title: 'Renamed',
+      visibility: 'editors'
+    })
+    // Its owner, once a member, still cannot move an editors audience.
+    await prisma.artifact.update({ where: { id: editorsArtifact.artifactId }, data: { ownerIdentity: `user:${erin}` } })
+    const fixed = await patch(erin, h.service, editorsArtifact.artifactId, { audience: 'org', title: 'No' })
     expect(fixed.statusCode).toBe(409)
     expect(fixed.json()).toMatchObject({ code: 'ARTIFACT_AUDIENCE_FIXED' })
     expect(await prisma.artifact.findUniqueOrThrow({ where: { id: editorsArtifact.artifactId } })).toMatchObject({
@@ -474,11 +493,8 @@ describe('public share moderation', () => {
     const danaPrivate = await publish(h, priv.agent, priv.sessionId)
     const org = await agentAndSession()
     const orgArtifact = await publish(h, org.agent, org.sessionId, { initiator: { kind: 'console', userId: dana } })
-    // As §16.1 migrates an organization-visible artifact, so the organization keeps its role once the link is public.
-    await prisma.artifact.update({
-      where: { id: orgArtifact.artifactId },
-      data: { generalAccessRole: 'editor', editorsCanShare: false }
-    })
+    // As §16.1 migrates an organization-visible artifact: the organization edits it, and its members never share it.
+    await prisma.artifact.update({ where: { id: orgArtifact.artifactId }, data: { generalAccessRole: 'editor' } })
     await publish(h, org.agent, org.sessionId, {
       artifactId: orgArtifact.artifactId,
       initiator: { kind: 'console', userId: dana }
@@ -488,6 +504,13 @@ describe('public share moderation', () => {
     // Only those who may share turn a link on (§6.1); the organization's members edit this one but may not share it.
     const visible = await share(dana, h.service, orgArtifact.artifactId, 'org')
     const publicOrg = await share(dana, h.service, orgArtifact.artifactId, 'public', null)
+    // The public latest link makes it Anyone with the link, one choice (D44): the organization owner views it only from the list.
+    const listedOwner = await appAs(dana, h.service).inject({
+      method: 'PUT',
+      url: `${ORG}/artifacts/${orgArtifact.artifactId}/access`,
+      payload: { principal: { kind: 'identity', identity: `user:${DEFAULT_OWNER_ID}` }, role: 'viewer' }
+    })
+    expect(listedOwner.json().sharing.generalAccess.tier).toBe('link')
     const revoked = await share(dana, h.service, orgArtifact.artifactId, 'public', 2)
     await appAs(dana, h.service).inject({
       method: 'DELETE',

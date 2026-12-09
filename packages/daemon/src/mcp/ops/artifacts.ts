@@ -307,8 +307,8 @@ export const SHARE_ARTIFACT_TOOL: ToolDescriptor = {
     'already downloaded cannot be recalled, and, for the latest link, that everyone holding it also sees each later ' +
     'revision as soon as it is published. A link that is already live keeps its own audience, and the result says ' +
     'when that differs from what you asked; it is switched in the console’s Share dialog. You act as the person ' +
-    'who started this turn: only someone who may share the artifact (its owner, or an editor while the owner lets ' +
-    'editors share) can turn a link on, and a chat account not linked to an AgentConnect account cannot share at all.',
+    'who started this turn: only the artifact’s owner can turn a link on (editors never share), ' +
+    'and a chat account not linked to an AgentConnect account cannot share at all.',
   inputSchema: obj(
     {
       artifactId: { type: 'string', description: 'An artifact, from publishArtifact or listArtifacts.' },
@@ -333,7 +333,7 @@ export const SHARE_ARTIFACT_ACCESS_TOOL: ToolDescriptor = {
   name: 'shareArtifact',
   description:
     'Change who can open an artifact, or get a link fixed to one of its revisions. You act as the person who ' +
-    'started this turn: only the artifact’s owner, or an editor while the owner lets editors share, may do either. ' +
+    'started this turn: only the artifact’s owner may do either; editors never share. ' +
     'Pass `generalAccess` to set who can open it, as the Share dialog in the console does. `tier` is "restricted" ' +
     '(only its owner and the people on its list), "conversation" (the members of the conversation it was created ' +
     'in; only for an artifact created in one), "organization" (every member of the organization; `listed: true` ' +
@@ -394,7 +394,7 @@ export const UNSHARE_ARTIFACT_TOOL: ToolDescriptor = {
     'the `shareId` from shareArtifact or from the artifact’s `shares` in listArtifacts; to find the link someone ' +
     'pastes, match its last characters against `displayTail`. Turning off the latest link of a public artifact ' +
     '(Anyone with the link) also makes it Restricted. You act as the person who started this turn: whoever may ' +
-    'share the artifact (its owner, or an editor while the owner lets editors share) or an organization owner may ' +
+    'share the artifact (its owner) or an organization owner may ' +
     'turn a link off or reset it. A link made before links could be shown again can only be turned off.',
   inputSchema: obj(
     {

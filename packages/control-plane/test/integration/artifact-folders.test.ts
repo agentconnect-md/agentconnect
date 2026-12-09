@@ -119,7 +119,7 @@ describe('folders: creating and what a folder gives (rules 8 to 10)', () => {
     expect(await role(erin, vics)).toBe('viewer')
   })
 
-  it('renames for editors, transfers only the folder, and keeps editors from sharing when switched off', async () => {
+  it('renames for editors, transfers only the folder, and never lets editors share (D42)', async () => {
     const { dana, erin, vic, call, artifactOf, folderOf, share, moveArtifact } = await fixtures()
     const top = await folderOf(dana, 'Launch')
     expect((await share(dana, `/artifact-folders/${top}`, erin, 'editor')).statusCode).toBe(200)
@@ -130,11 +130,14 @@ describe('folders: creating and what a folder gives (rules 8 to 10)', () => {
     expect((await call(vic, 'PATCH', `/artifact-folders/${top}`, { name: 'x' })).json()).toMatchObject({
       code: 'ARTIFACT_FOLDER_UPDATE_FORBIDDEN'
     })
-    const switchOff = await call(dana, 'PUT', `/artifact-folders/${top}/editors-can-share`, { enabled: false })
-    expect(switchOff.statusCode).toBe(200)
     expect((await share(erin, `/artifact-folders/${top}`, erin, 'viewer')).json()).toMatchObject({
       code: 'ARTIFACT_SHARE_FORBIDDEN'
     })
+    const switchOn = await call(dana, 'PUT', `/artifact-folders/${top}/editors-can-share`, { enabled: true })
+    expect(switchOn.json()).toMatchObject({ statusCode: 409, code: 'ARTIFACT_EDITORS_CANNOT_SHARE' })
+    expect(
+      (await call(erin, 'PUT', `/artifact-folders/${top}/general-access`, { tier: 'organization' })).json()
+    ).toMatchObject({ code: 'ARTIFACT_SHARE_FORBIDDEN' })
     const danas = await artifactOf(dana)
     expect((await moveArtifact(dana, danas, top)).statusCode).toBe(200)
     const transfer = await call(dana, 'POST', `/artifact-folders/${top}/transfer`, { userId: erin })
@@ -172,16 +175,27 @@ describe('folders: moves need rights at both ends (rule 11)', () => {
     expect(await folderIdOf(vics)).toBe(erinsFolder)
     expect((await moveArtifact(erin, vics, null)).statusCode).toBe(200)
     expect(await folderIdOf(vics)).toBeNull()
-    // With editors' sharing off on the item, the folder's editors and its owner cannot move it (§15).
+    // The folder's editors and its owner move the item though they never share it (D42).
     expect((await moveArtifact(vic, vics, danasFolder)).statusCode).toBe(200)
-    expect((await call(vic, 'PUT', `/artifacts/${vics}/editors-can-share`, { enabled: false })).statusCode).toBe(200)
     for (const userId of [erin, dana]) {
-      expect((await moveArtifact(userId, vics, null)).json()).toMatchObject({
-        code: 'ARTIFACT_MOVE_FORBIDDEN',
-        details: { reason: 'item' }
+      expect((await call(userId, 'GET', `/artifacts/${vics}`)).json()).toMatchObject({
+        role: 'editor',
+        permissions: { move: true, share: false }
       })
+      const shared = await call(userId, 'PUT', `/artifacts/${vics}/general-access`, { tier: 'organization' })
+      expect(shared.json()).toMatchObject({ code: 'ARTIFACT_SHARE_FORBIDDEN' })
+      expect((await moveArtifact(userId, vics, null)).statusCode).toBe(200)
+      expect(await folderIdOf(vics)).toBeNull()
+      expect((await moveArtifact(vic, vics, danasFolder)).statusCode).toBe(200)
     }
     expect(await folderIdOf(vics)).toBe(danasFolder)
+    // A viewer of the item still cannot move it.
+    expect((await moveArtifact(vic, vics, null)).statusCode).toBe(200)
+    expect((await share(vic, `/artifacts/${vics}`, erin, 'viewer')).statusCode).toBe(200)
+    expect((await moveArtifact(erin, vics, erinsFolder)).json()).toMatchObject({
+      code: 'ARTIFACT_MOVE_FORBIDDEN',
+      details: { reason: 'item' }
+    })
   })
 
   it('answers who loses access, with a dry run that moves nothing, and takes away what the old folder gave', async () => {
@@ -328,14 +342,18 @@ describe('folders: the Artifacts page’s places (§11.5, §15)', () => {
     }
     expect((await call(olga, 'GET', `/artifacts?folderId=${top}`)).statusCode).toBe(404)
     expect((await call(olga, 'GET', `/artifact-folders?parentId=${top}`)).statusCode).toBe(404)
-    // Shared with me holds the folder shared with Erin, not what is in it; Organization holds listed folders.
+    // Shared with me holds the folder shared with Erin, not what is in it; Organization holds organization-tier folders (D43).
     expect(await folders(erin, 'place=shared')).toEqual([top])
     expect(await artifacts(erin, 'place=shared')).toEqual([])
     const listed = await call(dana, 'PUT', `/artifact-folders/${sub}/general-access`, {
       tier: 'organization',
-      listed: true
+      listed: false
     })
     expect(listed.statusCode).toBe(200)
+    expect(listed.json().sharing.generalAccess).toMatchObject({ tier: 'organization', listed: true })
+    expect(await folders(olga, 'place=org')).toEqual([sub])
+    // A row stored unlisted before D43 is listed all the same.
+    await prisma.artifactFolder.update({ where: { id: sub }, data: { listed: false } })
     expect(await folders(olga, 'place=org')).toEqual([sub])
     expect(await artifacts(olga, `folderId=${sub}`)).toEqual([])
   })

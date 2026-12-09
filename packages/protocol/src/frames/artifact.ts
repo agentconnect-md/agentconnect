@@ -606,7 +606,7 @@ export const ArtifactRefusalReason = z.enum([
   'incomplete',
   /** The turn's person is not a member who may reach what exists; `details` are `ArtifactCannotChange` from a CP with `artifact-sharing-v1` (§7.2, §7.3). */
   'no-member-authority',
-  /** The person may not share the artifact: only its owner, or an editor while editors can share (§6.1). */
+  /** The person may not share the artifact: only its owner shares (§6.1, D42). */
   'share-forbidden',
   /** The revision is still uploading. */
   'revision-not-ready',

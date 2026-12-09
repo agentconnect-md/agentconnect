@@ -414,7 +414,7 @@ export function artifactGuide(offered: boolean): Record<string, unknown> {
         'started the turn can open, with each artifact’s latest revision and their role on it. Both follow the ' +
         'person, not this conversation: what you fetch into the session or quote in a reply is seen by everyone in it.',
       'Where offered, shareArtifact changes who can open an artifact (`generalAccess`), or gives a link fixed to one ' +
-        'revision (`revision` with `audience`). Only the owner, or an editor while the owner lets editors share, may. ' +
+        'revision (`revision` with `audience`). Only the owner may; editors never share. ' +
         'Choose Anyone with the link only when asked: anyone with the link opens every later revision too, and ' +
         'downloaded copies cannot be recalled. unshareArtifact turns a link off, and sharing again brings the same ' +
         'address back; with `reset: true` it gives a leaked link a new address.',

@@ -424,7 +424,7 @@ function placeCondition(viewer: ArtifactViewer, place: ArtifactPlace): SharedWhe
       }
     }
     case 'org':
-      return { orgId: viewer.orgId, generalAccess: 'organization', listed: true }
+      return { orgId: viewer.orgId, generalAccess: 'organization' }
   }
 }
 
