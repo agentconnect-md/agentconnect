@@ -6413,6 +6413,8 @@ export interface EmailAddressCheckDto {
   address: string | null
   available: boolean
   reason: EmailAddressNameReason | null
+  /** False when the organization's plan does not include Email; absent from an older Control Plane. */
+  included?: boolean
 }
 export async function checkEmailAddressName(orgId: string, name?: string): Promise<EmailAddressCheckDto> {
   const query = name === undefined ? '' : `?name=${encodeURIComponent(name)}`
@@ -6671,6 +6673,8 @@ export interface OrgSsoStateDto {
   connection: OrgSsoConnectionDto | null
   /** Owner view of an active connection: whether this session could enforce it now, or what stands in the way. */
   enforce?: 'ready' | 'outside_domains' | 'sign_in_required'
+  /** False when the organization's plan does not include single sign-on; absent from an older Control Plane. */
+  included?: boolean
 }
 
 export type OrgSsoDomainCheck = 'ok' | 'not_found' | 'mismatch' | 'lookup_failed'

@@ -5929,6 +5929,8 @@ model OrgSessionPolicy {
   enforce              Boolean  @default(false)
   // Bytes the org's artifacts may hold across ready and pending revisions; null is no limit (artifacts.md §10.2).
   artifactBytesLimit   BigInt?
+  // The feature names the organization may use, a JSON array of strings; null leaves every feature available.
+  features             Json?    @db.JsonB
   updatedAt            DateTime @updatedAt @db.Timestamptz(6)
 
   org Org @relation(fields: [orgId], references: [id], onDelete: Cascade)

@@ -13,7 +13,9 @@ const mocks = vi.hoisted(() => ({
   check: vi.fn<(orgId: string, name: string | undefined, mockMode: boolean) => Promise<EmailAddressCheckDto>>()
 }))
 
-vi.mock('@/lib/org-context', () => ({ useOrgs: () => ({ activeOrg: { id: 'org-a' } }) }))
+vi.mock('@/lib/org-context', () => ({
+  useOrgs: () => ({ activeOrg: { id: 'org-a' }, orgPath: (path: string) => `/acme${path}` })
+}))
 vi.mock('./api', () => ({ emailApi: { check: mocks.check, offered: vi.fn() } }))
 vi.mock('@/lib/data-context', () => ({
   useConsoleData: () => ({ members: [{ userId: 'member-2', name: 'Ada', email: 'ada@example.test' }] })
@@ -135,6 +137,17 @@ describe('EmailWizardBody', () => {
     expect(status()).toBe(message)
     expect(input().getAttribute('aria-invalid')).toBe('true')
     expect(primary('Create')?.disabled).toBe(true)
+  })
+
+  it('offers no address and links the plans when the plan does not include Email', async () => {
+    mocks.check.mockImplementation(async (_orgId, name) => ({ ...answer(name), included: false }))
+    const state = await render()
+    expect(host.querySelector('input')).toBeNull()
+    expect(status()).toBe("Your plan doesn't include agent email.")
+    const link = host.querySelector('a')!
+    expect(link.getAttribute('href')).toBe('/acme/billing')
+    await act(async () => link.click())
+    expect(state.close).toHaveBeenCalled()
   })
 
   it('checks the lower-cased name once typing pauses, not on every keystroke', async () => {

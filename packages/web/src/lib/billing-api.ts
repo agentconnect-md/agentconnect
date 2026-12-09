@@ -283,6 +283,8 @@ export interface BillingPlanOption extends BillingPlanRef {
   multiplier: number | null
   /** Null ⇒ unlimited. */
   retentionDays: number | null
+  /** Product features of the option's tier (e.g. `organizationSso`); absent from an older service, which lists none. */
+  features?: string[]
   /** Checkout, upgrade or scheduling can sell it now. */
   purchasable: boolean
   /** The org is on exactly this published option. */
@@ -631,6 +633,9 @@ export function assertPlans(body: unknown): asserts body is BillingPlans {
     if (o.trialDays != null && !(isFiniteNumber(o.trialDays) && o.trialDays > 0)) delete o.trialDays
     if (o.trialGrantMicro !== undefined && !(isFiniteNumber(o.trialGrantMicro) && o.trialGrantMicro >= 0))
       delete o.trialGrantMicro
+    // A malformed feature list drops to none: the cards only lose a line.
+    if (o.features !== undefined && !(Array.isArray(o.features) && o.features.every((f) => typeof f === 'string')))
+      delete o.features
   }
 }
 

@@ -112,6 +112,7 @@ import { PlaintextSecretCipher, type SecretCipher } from '../../src/secrets/ciph
 import { runWithSharedTx, withSharedTxRouting } from '../../src/persistence/ambient-tx.js'
 import { AgentSpecAssembler } from '../../src/orchestrator/agentSpecAssembler.js'
 import { DaemonRegistryService } from '../../src/registry/registryService.js'
+import { OrgFeature, orgFeatures } from '../../src/registry/orgFeatures.js'
 import { DaemonAuthService } from '../../src/registry/authService.js'
 import { ApiKeyCodec } from '../../src/registry/apiKey.js'
 import { ApiKeyService } from '../../src/registry/apiKeyService.js'
@@ -860,6 +861,8 @@ export function buildHttpApp(
         resolve: async () => ({ allowedScopes: [], degraded: false })
       }
     ],
+    // As the composition root reads it: the plan features in the organization's session policy.
+    orgFeatures: orgFeatures(new PgOrgSessionPolicyRepo(prisma)),
     ...coreOverrides,
     remoteGrantAuth,
     internalInvocationAuth
@@ -1161,13 +1164,15 @@ export function buildHttpApp(
     createEmailCpProvider({
       ...(platformStubs.emailMailDomain ? { mailDomain: platformStubs.emailMailDomain } : {}),
       addresses: emailAddresses,
+      included: (orgId) => deps.orgFeatures?.has(orgId, OrgFeature.Email) ?? Promise.resolve(true),
       memberByVerifiedEmail: (orgId, email) => deps.repos.user.memberByVerifiedEmail(orgId, email),
       verifiedEmailHolders: (orgId, email) => deps.repos.user.verifiedEmailHolders(orgId, email),
       activeMember: (orgId, userId) => deps.repos.user.activeMember(orgId, userId),
       installRoutes: [
         emailAddressRoutes({
           ...(platformStubs.emailMailDomain ? { mailDomain: platformStubs.emailMailDomain } : {}),
-          addresses: emailAddresses
+          addresses: emailAddresses,
+          included: (orgId) => deps.orgFeatures?.has(orgId, OrgFeature.Email) ?? Promise.resolve(true)
         }),
         emailSettingsRoutes(deps)
       ]

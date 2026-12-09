@@ -6,14 +6,15 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { SWRConfig } from 'swr'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { EmailSettingsDto, EmailSettingsInput, MemberDto } from '@/lib/api'
+import type { EmailAddressCheckDto, EmailSettingsDto, EmailSettingsInput, MemberDto } from '@/lib/api'
 import type { Agent, IntegrationRow } from '@/lib/data'
 
 const mocks = vi.hoisted(() => ({
   settings: vi.fn<(orgId: string, integrationId: string) => Promise<EmailSettingsDto>>(),
   saveSettings:
     vi.fn<(orgId: string, integrationId: string, settings: EmailSettingsInput) => Promise<EmailSettingsDto>>(),
-  canEdit: true
+  canEdit: true,
+  check: vi.fn<() => Promise<EmailAddressCheckDto>>()
 }))
 
 const MEMBERS = [
@@ -28,7 +29,9 @@ vi.mock('@/lib/data-context', () => ({
     getAgent: (id: string) => ({ id, name: 'helper', canEdit: mocks.canEdit }) as unknown as Agent
   })
 }))
-vi.mock('./api', () => ({ emailApi: { settings: mocks.settings, saveSettings: mocks.saveSettings } }))
+vi.mock('./api', () => ({
+  emailApi: { settings: mocks.settings, saveSettings: mocks.saveSettings, check: mocks.check }
+}))
 
 import { EmailSettingsButton, EmailSettingsStatus } from './settings'
 
@@ -97,6 +100,8 @@ beforeEach(() => {
         : { kind: input.outsideSessions.kind }
   }))
   mocks.canEdit = true
+  mocks.check.mockReset()
+  mocks.check.mockResolvedValue({ mailDomain: 'mail.example.test', address: null, available: false, reason: null })
   host = document.createElement('div')
   document.body.append(host)
   root = createRoot(host)
@@ -132,6 +137,18 @@ describe('an email address’s status line', () => {
   it('says outside mail is refused while the picked member is gone', async () => {
     await render({ whoMayWrite: 'anyone', outsideSessions: { kind: 'member', userId: 'user-left', active: false } })
     expect(status()).toBe('Accepts mail from anyone · External mail: nobody can view it, so it’s refused')
+  })
+
+  it('says mail is refused while the plan does not include Email', async () => {
+    mocks.check.mockResolvedValue({
+      mailDomain: 'mail.example.test',
+      address: null,
+      available: false,
+      reason: null,
+      included: false
+    })
+    await render(MEMBERS_ONLY)
+    expect(status()).toBe("Your plan doesn't include agent email, so mail to this address is refused")
   })
 })
 

@@ -761,6 +761,17 @@ describe('HttpBotOrchestrator — attributed route compilation (§10)', () => {
     })
   })
 
+  it('releases a bot whose platform answers asynchronously that the relay may not host it, and replays nothing', async () => {
+    const refusing = buildCpPlatformRegistry([
+      { ...createSlackCpProvider({}), relayAssignable: async () => false } as CpPlatformProvider
+    ])
+    await makeOrch(refusing).syncBot(BOT)
+    expect(ch.sends.filter((s) => s.type === 'rc/bot-assign')).toEqual([])
+    const fresh = new FakeChannel('77777777-7777-4777-8777-777777777777')
+    await makeOrch(refusing).replayTo(fresh)
+    expect(fresh.sends.filter((s) => s.type === 'rc/bot-assign')).toEqual([])
+  })
+
   it('keeps an unbound installation available for Home, replays it, and restores routing on reconnect', async () => {
     const orch = makeOrch()
     integrations = []

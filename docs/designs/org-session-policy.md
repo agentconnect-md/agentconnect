@@ -19,8 +19,10 @@ set: `enforce` and the install switch govern the session limit only.
 | `historyRetentionDays` | integer ≥ 1, null | Days hosted session history is kept; `null` means this policy does not bound it. |
 | `enforce`              | boolean           | `false` counts only and never refuses; `true` refuses new sessions at the limit. |
 | `artifactBytesLimit`   | integer ≥ 0, null | Bytes the organization's artifacts may hold; `null` or omitted is no limit.      |
+| `features`             | names, null       | The [features](#features) the organization may use; `null` or omitted is all.    |
 
-An organization with no row has no policy: no limit, no retention bound, nothing enforced.
+An organization with no row has no policy: no limit, no retention bound, nothing enforced, every
+feature available.
 
 ## Who writes it
 
@@ -34,7 +36,7 @@ server's org standing ([key-server.md](key-server.md) §1, §2.3) and managed co
 
 `PUT /api/v1/internal/orgs/{orgId}/session-policy` with `Authorization: Bearer <credential>` and
 a strict JSON body of the fields above (unknown keys are refused); `artifactBytesLimit` may be
-omitted, which stores no limit. The route is hidden from the OpenAPI document and sits outside
+omitted, which stores no limit, and `features` may be omitted, which leaves features ungoverned. The route is hidden from the OpenAPI document and sits outside
 the organization subtree and human sign-in.
 
 | Answer | When                                                                   |
@@ -274,6 +276,35 @@ before its acknowledgement, so the HTTP request is answered `429` for `session_l
 hook run ends `failed` with the reason as its completion reason; a scheduled task, a delegation and
 any other caller of the turn receive the turn's failure with the same text. A memory dream skips
 the run ([memory-dreaming.md](memory-dreaming.md)).
+
+## Features
+
+`features` lists the product features the organization may use, at most 32 names of the form
+`[a-z][A-Za-z0-9]*`. The writer decides which features each of its plans includes; the Control
+Plane acts on two names and stores any other without acting on it:
+
+| Name              | What it governs                                                                                               |
+| ----------------- | ------------------------------------------------------------------------------------------------------------- |
+| `organizationSso` | Setting up and turning on an organization's single sign-on ([organization-sso.md](organization-sso.md) §4.6). |
+| `email`           | Agent email addresses ([email-integration.md](email-integration.md) §3.2).                                    |
+
+`null` or an omitted list governs nothing, so a deployment without a policy writer offers every
+feature. An empty list includes none.
+
+A feature the list leaves out is refused where it would be set up or turned on, with 403
+`FEATURE_NOT_INCLUDED` and `details.feature` naming it; turning it off, removing it and reading it
+are never refused. The organization's own reads carry `included`, so the console can say why
+instead of offering a step that fails.
+
+**Withdrawal.** After a delivery at or above the stored revision, the Control Plane settles what
+the list no longer includes. An active single sign-on connection is deactivated by the deployment
+(a null actor in the audit) and a `domain` member source returns to `invite`; the connection's
+settings and the verified domains are kept, so an owner activates again once the feature is back.
+An email address keeps its row; its bot is re-synced, the relay stops hosting it, so inbound mail
+is refused as for an unknown address, and the daemon is sent no spec for it, so the agent sends
+nothing. When the list includes `email` again, delivery resumes on the same re-sync. A settle that
+fails is logged and does not fail the delivery: an hourly pass settles every organization with an
+active connection again, and a redelivery of the same revision settles again.
 
 ## History retention
 

@@ -224,6 +224,57 @@ describe('PUT /internal/orgs/:orgId/session-policy — delivery', () => {
     expect(await new PgOrgSessionPolicyRepo(prisma).artifactBytesLimit('org-without-policy')).toBeNull()
   })
 
+  it('stores the features a delivery lists, an empty list as none, and an omitted one as ungoverned', async () => {
+    const repo = new PgOrgSessionPolicyRepo(prisma)
+    await withApp(config, async (app) => {
+      for (const features of [
+        ['Email'],
+        ['organization-sso'],
+        'email',
+        Array.from({ length: 33 }, (_, i) => `f${i}`)
+      ]) {
+        expect((await put(app, DEF_ORG, policy(1, { features }))).statusCode).toBe(400)
+      }
+      expect((await put(app, DEF_ORG, policy(1, { features: ['email', 'email', 'organizationSso'] }))).statusCode).toBe(
+        200
+      )
+      expect(await repo.features(DEF_ORG)).toEqual(['email', 'organizationSso'])
+      // A stale revision leaves the stored list alone.
+      expect((await put(app, DEF_ORG, policy(1, { features: [] }))).statusCode).toBe(200)
+      expect(await repo.features(DEF_ORG)).toEqual(['email', 'organizationSso'])
+      expect((await put(app, DEF_ORG, policy(2, { features: [] }))).statusCode).toBe(200)
+      expect(await repo.features(DEF_ORG)).toEqual([])
+      expect((await put(app, DEF_ORG, policy(3))).statusCode).toBe(200)
+      expect(await repo.features(DEF_ORG)).toBeNull()
+    })
+    expect(await repo.features('org-without-policy')).toBeNull()
+  })
+
+  it('settles the features on a delivery at the stored revision or above, and a failed settle still answers it', async () => {
+    const settled: string[] = []
+    let fail = false
+    const settleOrgFeatures = async (orgId: string) => {
+      settled.push(orgId)
+      if (fail) throw new Error('identity service unreachable')
+    }
+    const { app, close } = buildHttpApp(prisma, config, undefined, undefined, { settleOrgFeatures })
+    try {
+      expect((await put(app, DEF_ORG, policy(2, { features: ['email'] }))).statusCode).toBe(200)
+      expect(settled).toEqual([DEF_ORG])
+      // A lower revision changes nothing and settles nothing; a redelivery of the stored one settles again.
+      expect((await put(app, DEF_ORG, policy(1, { features: [] }))).statusCode).toBe(200)
+      expect(settled).toEqual([DEF_ORG])
+      expect((await put(app, DEF_ORG, policy(2, { features: ['email'] }))).statusCode).toBe(200)
+      expect(settled).toEqual([DEF_ORG, DEF_ORG])
+      fail = true
+      const res = await put(app, DEF_ORG, policy(3, { features: [] }))
+      expect(res.json()).toEqual({ appliedRevision: 3 })
+      expect(settled).toEqual([DEF_ORG, DEF_ORG, DEF_ORG])
+    } finally {
+      await close()
+    }
+  })
+
   it('deletes the policy with its organization', async () => {
     const orgId = 'org-session-policy-cascade'
     await prisma.org.create({ data: { id: orgId, slug: orgId } })

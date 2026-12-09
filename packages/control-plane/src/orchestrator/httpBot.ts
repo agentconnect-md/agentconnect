@@ -299,7 +299,7 @@ export class HttpBotOrchestrator {
       }
       return
     }
-    if (!this.relayHosted(bot)) {
+    if (!(await this.relayHosted(bot))) {
       await this.unassign(bot)
       return
     }
@@ -402,7 +402,7 @@ export class HttpBotOrchestrator {
    */
   async syncRoutes(botId: string): Promise<void> {
     const bot = await this.bots.getUnscoped(BotId(botId))
-    if (!bot || !this.relayHosted(bot)) return this.syncBot(botId)
+    if (!bot || !(await this.relayHosted(bot))) return this.syncBot(botId)
     if (this.relayReg.all().length === 0) return this.syncBot(botId) // nobody connected → defer
     const compiled = await this.compile(bot)
     if (!compiled) return this.unassign(bot)
@@ -595,7 +595,7 @@ export class HttpBotOrchestrator {
     }
     const bots = await this.bots.listHttpActive(this.unboundIngressPlatforms())
     for (const bot of bots) {
-      if (!this.relayHosted(bot)) continue
+      if (!(await this.relayHosted(bot))) continue
       const compiled = await this.compile(bot)
       if (!compiled) continue
       const secret = await this.botSecret.get(bot.orgId, bot.id)
@@ -1896,11 +1896,11 @@ export class HttpBotOrchestrator {
   }
 
   /** An installed HTTP bot its platform lets the relay host; any other is released. */
-  private relayHosted(bot: BotRecord): boolean {
+  private async relayHosted(bot: BotRecord): Promise<boolean> {
     if (bot.transport !== 'http' || bot.revokedAt) return false
     const provider = this.platforms.get(bot.platform)
     if (bot.agentIds.length === 0 && !provider?.retainUnboundIngress) return false
-    return provider?.relayAssignable?.(bot) !== false
+    return (await provider?.relayAssignable?.(bot)) !== false
   }
 
   private unboundIngressPlatforms(): string[] {

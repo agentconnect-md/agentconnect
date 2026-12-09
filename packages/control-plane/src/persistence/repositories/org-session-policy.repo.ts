@@ -37,14 +37,16 @@ export class PgOrgSessionPolicyRepo implements OrgSessionPolicyRepo {
 
   async apply(orgId: string, policy: OrgSessionPolicyInput): Promise<number | null> {
     // One statement under the row lock: a higher revision replaces every field, any other keeps the row; no org row ⇒ no insert.
+    const features = policy.features ? JSON.stringify([...new Set(policy.features)]) : null
     const rows = await this.db.$queryRaw<Array<{ revision: number }>>`
       INSERT INTO "org_session_policy" AS p
-        ("orgId", "revision", "monthlySessionLimit", "historyRetentionDays", "enforce", "artifactBytesLimit", "updatedAt")
-      SELECT o."id", ${policy.revision}::int, ${policy.monthlySessionLimit}::int, ${policy.historyRetentionDays}::int, ${policy.enforce}::boolean, ${policy.artifactBytesLimit ?? null}::bigint, CURRENT_TIMESTAMP
+        ("orgId", "revision", "monthlySessionLimit", "historyRetentionDays", "enforce", "artifactBytesLimit", "features", "updatedAt")
+      SELECT o."id", ${policy.revision}::int, ${policy.monthlySessionLimit}::int, ${policy.historyRetentionDays}::int, ${policy.enforce}::boolean, ${policy.artifactBytesLimit ?? null}::bigint, ${features}::jsonb, CURRENT_TIMESTAMP
       FROM "org" o WHERE o."id" = ${orgId}
       ON CONFLICT ("orgId") DO UPDATE SET
         "monthlySessionLimit" = CASE WHEN p."revision" < EXCLUDED."revision" THEN EXCLUDED."monthlySessionLimit" ELSE p."monthlySessionLimit" END,
         "artifactBytesLimit" = CASE WHEN p."revision" < EXCLUDED."revision" THEN EXCLUDED."artifactBytesLimit" ELSE p."artifactBytesLimit" END,
+        "features" = CASE WHEN p."revision" < EXCLUDED."revision" THEN EXCLUDED."features" ELSE p."features" END,
         "historyRetentionDays" = CASE WHEN p."revision" < EXCLUDED."revision" THEN EXCLUDED."historyRetentionDays" ELSE p."historyRetentionDays" END,
         "enforce" = CASE WHEN p."revision" < EXCLUDED."revision" THEN EXCLUDED."enforce" ELSE p."enforce" END,
         "updatedAt" = CASE WHEN p."revision" < EXCLUDED."revision" THEN EXCLUDED."updatedAt" ELSE p."updatedAt" END,
@@ -129,6 +131,13 @@ export class PgOrgSessionPolicyRepo implements OrgSessionPolicyRepo {
       SELECT "artifactBytesLimit" AS "limit" FROM "org_session_policy" WHERE "orgId" = ${orgId}`
     const limit = rows[0]?.limit
     return limit === null || limit === undefined ? null : Number(limit)
+  }
+
+  async features(orgId: string): Promise<readonly string[] | null> {
+    const rows = await this.db.$queryRaw<Array<{ features: unknown }>>`
+      SELECT "features" FROM "org_session_policy" WHERE "orgId" = ${orgId}`
+    const stored = rows[0]?.features
+    return Array.isArray(stored) ? stored.filter((name): name is string => typeof name === 'string') : null
   }
 
   async historyRetention(orgIds: readonly string[]): Promise<OrgHistoryRetentionRow[]> {

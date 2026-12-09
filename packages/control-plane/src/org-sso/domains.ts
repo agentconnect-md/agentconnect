@@ -107,7 +107,11 @@ export class OrgSsoDomainService {
   }
 
   /** `no_domain`: joining by domain needs a verified domain. */
-  setMemberSource(orgId: string, source: OrgMemberSource, actorUserId: string): Promise<OrgMemberSource | 'no_domain'> {
+  setMemberSource(
+    orgId: string,
+    source: OrgMemberSource,
+    actorUserId: string | null
+  ): Promise<OrgMemberSource | 'no_domain'> {
     return this.domains.setMemberSource(orgId, source, actorUserId)
   }
 

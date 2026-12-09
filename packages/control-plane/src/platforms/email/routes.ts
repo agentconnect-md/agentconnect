@@ -10,6 +10,8 @@ export interface EmailRouteSeams {
   /** The deployment's mail domain; absent ⇒ Email is not offered. */
   mailDomain?: string
   addresses: Pick<EmailAddressRepo, 'taken'>
+  /** Whether the organization's plan includes Email; absent ⇒ every organization's does. */
+  included?: (orgId: string) => Promise<boolean>
 }
 
 const EmailAddressQuery = z.object({
@@ -26,7 +28,12 @@ const EmailAddressDto = z.object({
   reason: z
     .enum(['not_configured', 'length', 'characters', 'reserved', 'taken'])
     .nullable()
-    .describe('Why a given name is unavailable; `taken` covers an address in use and one used before.')
+    .describe('Why a given name is unavailable; `taken` covers an address in use and one used before.'),
+  included: z
+    .boolean()
+    .describe(
+      'Whether the organization’s plan includes Email; when false an address cannot be created, and existing ones receive and send nothing.'
+    )
 })
 
 export function emailAddressRoutes(email: EmailRouteSeams) {
@@ -38,7 +45,7 @@ export function emailAddressRoutes(email: EmailRouteSeams) {
           tags: [Tag.Integrations],
           summary: 'Check an email address name',
           description:
-            'The mail domain this deployment gives agents addresses on, or null when Email is not set up. With a `name`, also whether an Email integration can take it: a name is 3 to 40 lower-case letters, digits, dots and hyphens, role names such as `postmaster` are reserved, and an address is unique in the deployment and never issued twice, so one that any organization uses or used before is taken.',
+            'The mail domain this deployment gives agents addresses on, or null when Email is not set up, and whether the organization’s plan includes Email. With a `name`, also whether an Email integration can take it: a name is 3 to 40 lower-case letters, digits, dots and hyphens, role names such as `postmaster` are reserved, and an address is unique in the deployment and never issued twice, so one that any organization uses or used before is taken.',
           operationId: 'checkEmailAddressName',
           querystring: EmailAddressQuery,
           response: { 200: EmailAddressDto }
@@ -46,11 +53,19 @@ export function emailAddressRoutes(email: EmailRouteSeams) {
       },
       async (req) => {
         const mailDomain = email.mailDomain ?? null
-        if (req.query.name === undefined) return { mailDomain, address: null, available: false, reason: null }
+        const orgId = req.orgCtx?.orgId
+        const included = !email.included || !orgId || (await email.included(orgId))
+        if (req.query.name === undefined) return { mailDomain, address: null, available: false, reason: null, included }
         const named = emailAddressFor(req.query.name, email.mailDomain)
-        if (!named.ok) return { mailDomain, address: null, available: false, reason: named.reason }
+        if (!named.ok) return { mailDomain, address: null, available: false, reason: named.reason, included }
         const taken = await email.addresses.taken(named.address)
-        return { mailDomain, address: named.address, available: !taken, reason: taken ? ('taken' as const) : null }
+        return {
+          mailDomain,
+          address: named.address,
+          available: !taken,
+          reason: taken ? ('taken' as const) : null,
+          included
+        }
       }
     )
   }

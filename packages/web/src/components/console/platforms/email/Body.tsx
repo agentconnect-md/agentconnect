@@ -1,6 +1,7 @@
 // No 'use client' here: rendered only inside ModalProvider's tree (the client boundary).
 
 import { useEffect, useRef, useState } from 'react'
+import Link from 'next/link'
 import { useTranslations } from 'next-intl'
 import useSWR from 'swr'
 import { Button, Icon } from '@/components/ui'
@@ -49,6 +50,8 @@ function useNameCheck(name: string, mockMode: boolean) {
   const current = settled === name && !check.isLoading
   return {
     mailDomain: domain.data?.mailDomain ?? check.data?.mailDomain ?? null,
+    // Only an explicit false withholds the pane; an older Control Plane omits the flag.
+    included: domain.data?.included !== false,
     answer: current ? (check.data ?? null) : null,
     failed: current && check.error !== undefined
   }
@@ -66,9 +69,10 @@ export function EmailWizardBody({ agent, host }: { agent: Agent; host: WizardHos
     memberId: ''
   })
   const { members } = useConsoleData()
+  const { orgPath } = useOrgs()
   const busy = useRef(false)
   const name = input.trim().toLowerCase()
-  const { mailDomain, answer, failed } = useNameCheck(name, host.mockMode)
+  const { mailDomain, included, answer, failed } = useNameCheck(name, host.mockMode)
   const address = answer?.available ? answer.address : null
   // Members is the default the Control Plane applies, so only Anyone is sent, with its outside-sessions choice.
   const anyone = draft.whoMayWrite === 'anyone'
@@ -110,6 +114,21 @@ export function EmailWizardBody({ agent, host }: { agent: Agent; host: WizardHos
         </p>
         <div className="flex justify-end">
           <Button onClick={host.close}>{t('done')}</Button>
+        </div>
+      </div>
+    )
+  }
+
+  if (!included) {
+    return (
+      <div className="mb-4 flex flex-col gap-3" data-email-not-included="true">
+        <p role="status" className="m-0 font-sans text-[12.5px] font-normal leading-[1.5] text-(--text-tertiary)">
+          {t('notIncluded')}
+        </p>
+        <div className="flex justify-end">
+          <Link className="dsbtn dsbtn-secondary no-underline" href={orgPath('/billing')} onClick={host.close}>
+            {t('changePlan')}
+          </Link>
         </div>
       </div>
     )

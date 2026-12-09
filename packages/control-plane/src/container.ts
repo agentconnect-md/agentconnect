@@ -321,6 +321,13 @@ import { OrgInviteLinkCodec } from './registry/orgInviteLink.js'
 import { OrgInviteLinkService } from './registry/orgInviteLinkService.js'
 import { OrgSsoDomainService } from './org-sso/domains.js'
 import { OrgSsoSweeper } from './org-sso/sweeper.js'
+import {
+  OrgFeature,
+  orgFeatures,
+  settleOrgFeatures,
+  settleOrgSso,
+  type OrgFeatureSettleDeps
+} from './registry/orgFeatures.js'
 import { OrgSsoConnectionService } from './org-sso/connections.js'
 import { OrgSsoAdmission } from './org-sso/admission.js'
 import { verifyingConnectorId } from './http/email-verification.js'
@@ -2763,6 +2770,29 @@ export function buildContainer(
         log: orgSsoWarn
       })
     : undefined
+  // The features each organization's session policy includes, and what a change of them withdraws.
+  const planFeatures = orgFeatures(repos.orgSessionPolicy)
+  const featureSettleDeps: OrgFeatureSettleDeps = {
+    features: planFeatures,
+    bots: repos.bot,
+    syncBot: (botId) => httpBot.syncBot(botId),
+    ...(orgSsoDomains ? { ssoDomains: orgSsoDomains } : {}),
+    ...(orgSsoConnections ? { ssoConnections: orgSsoConnections } : {})
+  }
+  // Re-settles active SSO hourly, so a withdrawal that failed when its policy arrived still converges.
+  const orgSsoPlanSweeper = orgSsoConnections
+    ? new OrgSsoSweeper({
+        name: 'plan',
+        sweep: async () => {
+          const orgIds = new Set((await repos.orgSsoConnection.listActiveDomains()).map((row) => row.orgId))
+          for (const orgId of orgIds) await settleOrgSso(featureSettleDeps, orgId)
+        },
+        firstDelayMs: 10 * 60_000,
+        intervalMs: 60 * 60_000,
+        clock,
+        log: orgSsoWarn
+      })
+    : undefined
   const githubUserAuthz =
     github && logtoIdentity
       ? new GithubUserAuthzService({
@@ -3120,6 +3150,8 @@ export function buildContainer(
     ...(orgSsoDomains ? { orgSsoDomains } : {}),
     ...(orgSsoConnections ? { orgSsoConnections } : {}),
     ...(orgSsoAdmission ? { orgSsoAdmission } : {}),
+    orgFeatures: planFeatures,
+    settleOrgFeatures: (orgId) => settleOrgFeatures(featureSettleDeps, orgId),
     verifyingSsoConnectorId: verifyingConnectorId(opts.deploymentConfig?.values.logto?.ssoConnector),
     ...(orgSsoLookup ? { orgSsoLookup } : {}),
     ...(orgSsoMembership ? { orgSsoMembership } : {}),
@@ -3875,13 +3907,15 @@ export function buildContainer(
     createEmailCpProvider({
       ...(emailDeployment ? { mailDomain: emailDeployment.mailDomain } : {}),
       addresses: repos.emailAddress,
+      included: (orgId) => planFeatures.has(orgId, OrgFeature.Email),
       memberByVerifiedEmail: (orgId, email) => repos.user.memberByVerifiedEmail(orgId, email),
       verifiedEmailHolders: (orgId, email) => repos.user.verifiedEmailHolders(orgId, email),
       activeMember: (orgId, userId) => repos.user.activeMember(orgId, userId),
       installRoutes: [
         emailAddressRoutes({
           ...(emailDeployment ? { mailDomain: emailDeployment.mailDomain } : {}),
-          addresses: repos.emailAddress
+          addresses: repos.emailAddress,
+          included: (orgId) => planFeatures.has(orgId, OrgFeature.Email)
         }),
         emailSettingsRoutes(httpDeps)
       ]
@@ -4761,6 +4795,7 @@ export function buildContainer(
       azureDevOpsHookSweeper.start()
       orgDomainSweeper?.start()
       orgSsoTestSweeper?.start()
+      orgSsoPlanSweeper?.start()
       // §3.5: the deployment secret moves only across a restart, so one pass at boot re-stamps it.
       void azureDevOpsConnectionService
         .reconcileDeploymentSecret()
@@ -4811,6 +4846,7 @@ export function buildContainer(
       azureDevOpsHookSweeper.stop()
       orgDomainSweeper?.stop()
       orgSsoTestSweeper?.stop()
+      orgSsoPlanSweeper?.stop()
       installationDoorbell?.stop()
       for (const reaper of pendingInstallReapers) reaper.stop()
       relaySweeper.stop()

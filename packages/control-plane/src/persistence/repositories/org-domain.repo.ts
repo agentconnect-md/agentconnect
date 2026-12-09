@@ -147,7 +147,11 @@ export class PgOrgDomainRepo implements OrgDomainRepo {
     return org?.memberSource === 'domain' ? 'domain' : 'invite'
   }
 
-  setMemberSource(orgId: string, source: OrgMemberSource, actorUserId: string): Promise<OrgMemberSource | 'no_domain'> {
+  setMemberSource(
+    orgId: string,
+    source: OrgMemberSource,
+    actorUserId: string | null
+  ): Promise<OrgMemberSource | 'no_domain'> {
     return this.inTransaction(async (tx) => {
       if (source === 'domain' && (await tx.orgDomain.count({ where: { orgId, verifiedAt: { not: null } } })) === 0) {
         return 'no_domain' as const

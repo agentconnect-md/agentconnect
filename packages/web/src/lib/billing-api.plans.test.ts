@@ -240,6 +240,17 @@ describe('assertPlans', () => {
     }
   })
 
+  it('keeps a feature list, reads absent as none, and drops a malformed one', () => {
+    const body: unknown = { options: [{ ...OPTION, features: ['email', 'organizationSso'] }, { ...OPTION }] }
+    assertPlans(body)
+    expect(body.options.map((o) => o.features)).toEqual([['email', 'organizationSso'], undefined])
+    for (const features of ['email', [1], null]) {
+      const malformed: { options: Record<string, unknown>[] } = { options: [{ ...OPTION, features }] }
+      expect(() => assertPlans(malformed)).not.toThrow()
+      expect(malformed.options[0]).not.toHaveProperty('features')
+    }
+  })
+
   it('refuses an unknown sales mode or a missing flag', () => {
     expect(() => assertPlans({ options: [{ ...OPTION, salesMode: 'auction' }] })).toThrow(BillingShapeError)
     expect(() => assertPlans({ options: [{ ...OPTION, current: undefined }] })).toThrow(BillingShapeError)

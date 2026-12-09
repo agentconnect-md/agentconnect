@@ -276,7 +276,7 @@ export class OrgSsoConnectionService {
   }
 
   /** Lifts the restriction on the organization's domains, an open test window's and the enforcement included; people already linked can still sign in through the connection. */
-  async deactivate(orgId: string, actorUserId: string): Promise<OrgSsoConnectionView | null> {
+  async deactivate(orgId: string, actorUserId: string | null): Promise<OrgSsoConnectionView | null> {
     const { connections, clock } = this.deps
     const row = await connections.deactivate(orgId, new Date(clock.now()), actorUserId)
     if (!row) return null

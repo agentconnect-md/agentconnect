@@ -145,7 +145,7 @@ export class PgOrgSsoConnectionRepo implements OrgSsoConnectionRepo {
     })
   }
 
-  deactivate(orgId: string, at: Date, actorUserId: string): Promise<OrgSsoConnectionRecord | null> {
+  deactivate(orgId: string, at: Date, actorUserId: string | null): Promise<OrgSsoConnectionRecord | null> {
     return this.inTransaction(async (tx) => {
       const current = await tx.orgSsoConnection.findUnique({ where: { orgId } })
       if (!current) return null

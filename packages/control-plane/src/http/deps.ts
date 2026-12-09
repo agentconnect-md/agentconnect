@@ -131,6 +131,7 @@ import type { DaemonReleaseResolver } from '../registry/daemonRelease.js'
 import type { WebchatTokenService } from '../registry/webchatToken.js'
 import type { OrgInviteLinkService } from '../registry/orgInviteLinkService.js'
 import type { OrgSsoDomainService } from '../org-sso/domains.js'
+import type { OrgFeatures } from '../registry/orgFeatures.js'
 import type { OrgSsoConnectionService } from '../org-sso/connections.js'
 import type { OrgSsoAdmission } from '../org-sso/admission.js'
 import type { OrgSsoSignInLookup } from '../org-sso/lookup.js'
@@ -538,6 +539,10 @@ export interface HttpDeps {
   webchatTokens: WebchatTokenService
   /** One fixed seven-day collaborator invite link per organization. */
   inviteLinks: OrgInviteLinkService
+  /** Which features each organization's session policy includes; absent ⇒ every feature is available. */
+  orgFeatures?: OrgFeatures
+  /** Withdraws what an organization's newly applied policy no longer includes (org-session-policy.md, Features). */
+  settleOrgFeatures?: (orgId: string) => Promise<void>
   /** Organization SSO domains; present only on a deployment that declares organization SSO, and its routes mount with it. */
   orgSsoDomains?: OrgSsoDomainService
   /** Organization SSO connections; present when the deployment also has the identity service's Management API. */

@@ -641,7 +641,8 @@ describe('organization SSO connection', () => {
     expect((await app.inject({ method: 'GET', url: SSO })).json()).toEqual({
       domains: [],
       memberSource: 'invite',
-      connection: null
+      connection: null,
+      included: true
     })
     expect((await app.inject({ method: 'DELETE', url: `/api/v1/admin/sso/domains/${domainId}` })).statusCode).toBe(404)
   })

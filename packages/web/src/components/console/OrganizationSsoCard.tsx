@@ -3,6 +3,7 @@
 // An organization's domains and single sign-on (organization-sso.md §4.1, §4.3): the Domains and Connection cards, and the New members card.
 
 import { useEffect, useState, type ReactNode } from 'react'
+import Link from 'next/link'
 import { usePathname } from 'next/navigation'
 import { useTranslations } from 'next-intl'
 import useSWR from 'swr'
@@ -31,6 +32,7 @@ import {
 import { currentUser, loginWithSso } from '@/lib/auth'
 import { writeFlowState } from '@/lib/flow-state'
 import { canStashSsoTest, clearSsoTest, refusalDetail, stashSsoTest } from '@/lib/organization-sso'
+import { useOrgs } from '@/lib/org-context'
 import { consoleKeys } from '@/lib/swr-keys'
 
 const ROW = 'border-b border-(--border-subtle) px-4 py-3 last:border-b-0'
@@ -340,6 +342,7 @@ const strong = (chunks: ReactNode) => <b className="font-semibold text-(--text-p
 export function OrganizationSsoCard({ orgId, isOwner }: { orgId: string; isOwner: boolean }) {
   const t = useTranslations('Settings.sso')
   const pathname = usePathname()
+  const { orgPath } = useOrgs()
   const {
     data: state,
     error: loadError,
@@ -372,6 +375,8 @@ export function OrganizationSsoCard({ orgId, isOwner }: { orgId: string; isOwner
   const connection = state?.connection ?? null
   const verified = domains.filter((domain) => domain.status === 'verified')
   const active = connection?.status === 'active' && !connection.needsConfiguration
+  // A Control Plane that predates plan features omits the flag; only an explicit false withholds setup.
+  const included = state?.included !== false
 
   const setProblem = (id: string, problem: DomainProblem | null) =>
     setProblems((current) => {
@@ -472,7 +477,7 @@ export function OrganizationSsoCard({ orgId, isOwner }: { orgId: string; isOwner
       <div className="card mt-[18px]" id="single-sign-on">
         <div className="cardhead justify-between">
           <span className="cardtitle">{t('domains')}</span>
-          {isOwner && state && (
+          {isOwner && state && included && (
             <Button variant="secondary" size="xs" onClick={() => open({ kind: 'addDomain' })}>
               <Icon name="plus" size={14} />
               {t('addDomain.open')}
@@ -480,6 +485,20 @@ export function OrganizationSsoCard({ orgId, isOwner }: { orgId: string; isOwner
           )}
         </div>
 
+        {state && !included && (
+          <div className={ROW} data-sso-not-included="true">
+            <div className={LINE}>
+              <span className={MUTED}>{t('notIncluded')}</span>
+              {isOwner && (
+                <span className="ml-auto flex items-center gap-2">
+                  <Link className="dsbtn xs dsbtn-secondary no-underline" href={orgPath('/billing')}>
+                    {t('changePlan')}
+                  </Link>
+                </span>
+              )}
+            </div>
+          </div>
+        )}
         {state === undefined && !loadError ? (
           <LoadingState size={22} padding={20} />
         ) : state === undefined ? (
@@ -528,7 +547,7 @@ export function OrganizationSsoCard({ orgId, isOwner }: { orgId: string; isOwner
             <div className={ROW}>
               <div className={LINE}>
                 <span className={MUTED}>{t('noConnection')}</span>
-                {isOwner && (
+                {isOwner && included && (
                   <span className="ml-auto flex items-center gap-2">
                     <Button size="xs" onClick={() => open({ kind: 'connection' })}>
                       {t('setUpConnection')}

@@ -185,7 +185,13 @@ describe('an Email integration from POST /integrations', () => {
     expect(res.json().code).toBe('EMAIL_NOT_CONFIGURED')
     expect(await prisma.bot.count()).toBe(0)
     expect(await prisma.emailAddress.count()).toBe(0)
-    expect(await check(app)).toEqual({ mailDomain: null, address: null, available: false, reason: null })
+    expect(await check(app)).toEqual({
+      mailDomain: null,
+      address: null,
+      available: false,
+      reason: null,
+      included: true
+    })
     expect(await check(app, 'helper')).toMatchObject({ available: false, reason: 'not_configured' })
   })
 
@@ -202,8 +208,20 @@ describe('GET /integrations/email/address', () => {
   it('names the mail domain and says whether a name is free, without taking it', async () => {
     const { app } = harness()
 
-    expect(await check(app)).toEqual({ mailDomain: DOMAIN, address: null, available: false, reason: null })
-    expect(await check(app, 'Helper')).toEqual({ mailDomain: DOMAIN, address: ADDRESS, available: true, reason: null })
+    expect(await check(app)).toEqual({
+      mailDomain: DOMAIN,
+      address: null,
+      available: false,
+      reason: null,
+      included: true
+    })
+    expect(await check(app, 'Helper')).toEqual({
+      mailDomain: DOMAIN,
+      address: ADDRESS,
+      available: true,
+      reason: null,
+      included: true
+    })
     expect(await check(app, 'postmaster')).toMatchObject({ address: null, available: false, reason: 'reserved' })
     expect(await check(app, 'a b')).toMatchObject({ available: false, reason: 'characters' })
     expect(await check(app, 'ab')).toMatchObject({ available: false, reason: 'length' })
@@ -219,7 +237,28 @@ describe('GET /integrations/email/address', () => {
       mailDomain: DOMAIN,
       address: ADDRESS,
       available: false,
-      reason: 'taken'
+      reason: 'taken',
+      included: true
     })
+  })
+
+  it('says the plan lacks Email, and a create claims nothing, while the session policy leaves it out', async () => {
+    const agentId = await placedAgent()
+    const { app } = harness()
+    await prisma.orgSessionPolicy.create({
+      data: {
+        orgId: DEFAULT_ORG_ID,
+        revision: 1,
+        monthlySessionLimit: null,
+        historyRetentionDays: null,
+        enforce: false,
+        features: []
+      }
+    })
+    expect(await check(app)).toMatchObject({ mailDomain: DOMAIN, included: false })
+    const res = await install(app, agentId)
+    expect(res.statusCode).toBe(403)
+    expect(res.json()).toMatchObject({ code: 'FEATURE_NOT_INCLUDED', details: { feature: 'email' } })
+    expect(await prisma.emailAddress.count()).toBe(0)
   })
 })

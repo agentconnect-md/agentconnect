@@ -18,7 +18,18 @@ export const SessionPolicyBody = z
     historyRetentionDays: z.number().int().min(1).max(INT4_MAX).nullable(),
     enforce: z.boolean(),
     // Bytes the org's artifacts may hold (artifacts.md §10.2); omitted or null is no limit, and `enforce` does not gate it.
-    artifactBytesLimit: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).nullable().optional()
+    artifactBytesLimit: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).nullable().optional(),
+    // The feature names the org may use; omitted or null leaves every feature available, and an unknown name is kept and ignored.
+    features: z
+      .array(
+        z
+          .string()
+          .max(64)
+          .regex(/^[a-z][A-Za-z0-9]*$/)
+      )
+      .max(32)
+      .nullable()
+      .optional()
   })
   .strict()
 
@@ -81,6 +92,10 @@ export function internalSessionPolicyRoutes(deps: HttpDeps) {
             },
             req.params.orgId
           ).catch((err: unknown) => req.log.warn({ err }, 'session policy: history retention push failed'))
+          // A feature the org lost is withdrawn now; a failure is retried by the periodic pass, or by the next revision.
+          await deps
+            .settleOrgFeatures?.(req.params.orgId)
+            .catch((err: unknown) => req.log.warn({ err }, 'session policy: settling features failed'))
         }
         return { appliedRevision }
       }

@@ -3856,6 +3856,8 @@ export interface OrgSessionPolicyInput {
   enforce: boolean
   /** Bytes the org's artifacts may hold across ready and pending revisions; absent or null is no limit (artifacts.md §10.2). */
   artifactBytesLimit?: number | null
+  /** The feature names the org may use; absent or null leaves every feature available (org-session-policy.md, Features). */
+  features?: readonly string[] | null
 }
 
 /** Sessions an org started this UTC month beside its policy, read in one statement at `asOf` (org-session-policy.md). */
@@ -3897,6 +3899,8 @@ export interface OrgSessionPolicyRepo {
   historyRetention(orgIds: readonly string[]): Promise<OrgHistoryRetentionRow[]>
   /** The org's artifact total in bytes; null without a policy or a limit (artifacts.md §10.2). */
   artifactBytesLimit(orgId: string): Promise<number | null>
+  /** The feature names the org's policy includes; null without a policy or when it leaves features ungoverned. */
+  features(orgId: string): Promise<readonly string[] | null>
 }
 
 /** One org's stored history retention and the policy revision it came with; null days is unlimited. */
@@ -10217,8 +10221,12 @@ export interface OrgDomainRepo {
   /** Delete + audit. False means the id is not in that organization. Releasing the last verified domain returns the member source to `invite`. */
   release(orgId: string, id: string, actorUserId: string): Promise<boolean>
   memberSource(orgId: string): Promise<OrgMemberSource>
-  /** Set + audit. `no_domain`: `domain` needs a verified domain. */
-  setMemberSource(orgId: string, source: OrgMemberSource, actorUserId: string): Promise<OrgMemberSource | 'no_domain'>
+  /** Set + audit; a null actor is the deployment withdrawing a feature. `no_domain`: `domain` needs a verified domain. */
+  setMemberSource(
+    orgId: string,
+    source: OrgMemberSource,
+    actorUserId: string | null
+  ): Promise<OrgMemberSource | 'no_domain'>
   /** System tier: the organization that verified this domain and takes its addresses as members, or null. */
   findJoinableOrg(domain: string): Promise<string | null>
   /** System tier: verified rows whose last check is older than `before`, least recently checked first. */
@@ -10271,8 +10279,8 @@ export interface OrgSsoConnectionRepo {
   enforce(orgId: string, at: Date, actorUserId: string): Promise<OrgSsoConnectionRecord | null>
   /** Null when the organization has no connection. */
   stopEnforcing(orgId: string, actorUserId: string): Promise<OrgSsoConnectionRecord | null>
-  /** Also ends an open test window at `at`, since it binds the same domains, and the enforcement; null when the organization has no connection. */
-  deactivate(orgId: string, at: Date, actorUserId: string): Promise<OrgSsoConnectionRecord | null>
+  /** Also ends an open test window and the enforcement; a null actor is the deployment withdrawing the feature; null when there is no connection. */
+  deactivate(orgId: string, at: Date, actorUserId: string | null): Promise<OrgSsoConnectionRecord | null>
   /** Delete + audit; null when the organization has no connection. */
   remove(orgId: string, actorUserId: string): Promise<OrgSsoConnectionRecord | null>
   /** System tier: the connections that own these identity-service connectors. */
