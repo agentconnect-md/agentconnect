@@ -934,7 +934,7 @@ describe('ArtifactsView folders (artifacts.md §15)', () => {
     )
     const dialog = document.body.querySelector('[role="dialog"]')!
     expect(dialog.textContent).toContain('deletes only the folder')
-    expect(dialog.textContent).toContain('goes back to its owner’s top level')
+    expect(dialog.textContent).toContain('moves back to its owner’s top level')
     expect(api.deleteArtifactFolder).not.toHaveBeenCalled()
     await click(button(dialog, 'Delete folder'))
     expect(api.deleteArtifactFolder).toHaveBeenCalledWith(F(1))
