@@ -95,7 +95,7 @@ const artifact = (latest: number, kept: number[]): ArtifactDto => ({
   forkedFrom: null,
   createdAt: '2026-11-25T10:00:00.000Z',
   updatedAt: '2026-11-25T10:00:00.000Z',
-  edit: { action: 'none', reason: null, agentId: null },
+  edit: { action: 'none', reason: null, agentId: null, session: null },
   revisions: kept.map((n) => revision(n))
 })
 

@@ -12,22 +12,39 @@ const edit = (over: Partial<ArtifactEdit> = {}): ArtifactEdit => ({
   action: 'edit',
   reason: null,
   agentId: AGENT,
+  session: null,
   ...over
 })
 
 describe('artifactEditButton', () => {
-  it('is a new session on the latest revision, with the producing agent', () => {
-    expect(artifactEditButton(edit(), 3, 3)).toEqual({ kind: 'edit', agentId: AGENT, reason: null })
+  it('is Open session on the latest revision, carrying the session to return to or none for a new one', () => {
+    const session = { id: 'session-1', conversationId: 'conv-1' }
+    expect(artifactEditButton(edit({ session }), 3, 3)).toEqual({ kind: 'edit', agentId: AGENT, reason: null, session })
+    expect(artifactEditButton(edit(), 3, 3)).toEqual({ kind: 'edit', agentId: AGENT, reason: null, session: null })
   })
 
-  it('stays Edit with a picker when the producing agent is gone or not the editor’s to use', () => {
+  it('stays Open session with a picker when the producing agent is gone or not the editor’s to use', () => {
     for (const reason of ['agent-deleted', 'agent-unavailable'] as const) {
       expect(artifactEditButton(edit({ reason, agentId: null }), 3, 3)).toEqual({
         kind: 'edit',
         agentId: null,
-        reason
+        reason,
+        session: null
       })
     }
+    // The person's own conversation may be with another agent, so it is still returned to.
+    const session = { id: 'session-1', conversationId: 'conv-1' }
+    expect(artifactEditButton(edit({ reason: 'agent-deleted', agentId: null, session }), 3, 3)).toEqual({
+      kind: 'edit',
+      agentId: null,
+      reason: 'agent-deleted',
+      session
+    })
+  })
+
+  it('is Fork on an older revision even with a session to return to', () => {
+    const session = { id: 'session-1', conversationId: 'conv-1' }
+    expect(artifactEditButton(edit({ session }), 3, 2)).toEqual({ kind: 'fork', reason: 'older', agentId: AGENT })
   })
 
   it('is Fork on an older revision for everyone, with the producing agent', () => {

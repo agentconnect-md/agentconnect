@@ -476,7 +476,7 @@ function ArtifactListBody({
     const items: RowMenuItem[] = [
       { key: 'open', label: t('actions.open'), icon: 'external-link', href: orgPath(artifactPath(row.id)) }
     ]
-    // A row shows the latest revision, so it is New session or the CP's Fork (§11.7).
+    // A row shows the latest revision, so it is Open session or the CP's Fork (§11.7).
     const chosen = editor.button(row, row.latest.number)
     const edit = editLabel(chosen)
     if (edit) items.push({ key: chosen.kind, ...edit, onSelect: () => editor.begin(row, row.latest.number) })

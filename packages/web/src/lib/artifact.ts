@@ -22,7 +22,7 @@ export interface ArtifactRevisionSummary {
 
 export type ArtifactVisibility = 'private' | 'org' | 'external' | 'editors'
 
-/** The Edit with agent button on the latest revision (artifacts.md §11.7, D29); the console makes an older revision Fork itself. */
+/** The Open session or Fork button on the latest revision (artifacts.md §11.7, D29, D49); the console makes an older revision Fork itself. */
 export interface ArtifactEdit {
   /** `edit` for the owner and editors, `fork` for viewers, `none` without a view. */
   action: 'edit' | 'fork' | 'none'
@@ -30,6 +30,8 @@ export interface ArtifactEdit {
   reason: 'agent-deleted' | 'agent-unavailable' | null
   /** The agent to open a session with and a fork's producer; null when one must be picked. */
   agentId: string | null
+  /** For `edit`: the person's own web conversation to return to; null starts a new web session. */
+  session: { id: string; conversationId: string } | null
 }
 
 /** What the caller may do with an artifact (artifacts.md §6.1, §6.3); `revokeShares` is also the right to reset links and delete. */

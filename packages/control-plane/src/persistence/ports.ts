@@ -1338,6 +1338,12 @@ export interface ArtifactRepo {
     orgId: string,
     artifacts: ReadonlyArray<Pick<ArtifactRecord, 'id' | 'latestRevision'>>
   ): Promise<ArtifactRevisionRecord[]>
+  /** Ready revisions of these artifacts that one of `identities` started in a session, newest first (§11.7, D49). */
+  revisionsInitiatedBy(
+    orgId: string,
+    artifactIds: readonly string[],
+    identities: Iterable<string>
+  ): Promise<ArtifactRevisionRecord[]>
   /** Artifacts with a ready revision an agent in `session` can reach (`agentCanReachArtifact`). */
   listReachable(
     session: ArtifactReachSession,

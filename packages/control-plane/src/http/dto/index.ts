@@ -5600,15 +5600,15 @@ export const ArtifactRevisionSummaryDto = z.object({
   producedInSessionId: z.string().nullable(),
   createdAt: z.string()
 })
-/** The Edit button for the caller on the latest revision (artifacts.md §11.7, D29); an older revision is always Fork. */
+/** The Open session or Fork button for the caller on the latest revision (artifacts.md §11.7, D29, D49); an older revision is always Fork. */
 export const ArtifactEditDto = z.object({
-  /** `edit` (owner and editors) opens a new web session on the latest revision; `fork` (viewers) copies the revision shown into an artifact of the caller's; `none` offers neither. */
+  /** `edit` (owner and editors) is Open session on the latest revision; `fork` (viewers) copies the revision shown into an artifact of the caller's; `none` offers neither. */
   action: z.enum(['edit', 'fork', 'none']),
   /** Why `agentId` is null for Edit or Fork: the producing agent was deleted, or the caller cannot use it, so they pick one. */
   reason: z.enum(['agent-deleted', 'agent-unavailable']).nullable(),
   /** The agent to open a session with, and a fork's producer; null when the caller must pick one, or for `none`. */
   agentId: z.string().nullable(),
-  /** Always null since 2026-12-09: Edit opens a new web session with `agentId` and never reopens one; kept for clients that read it. */
+  /** For `edit`: the caller's own web conversation of the newest revision they started, a task's climbed to its conversation; null opens a new web session with `agentId`. */
   session: z.object({ id: z.string(), conversationId: z.string() }).nullable()
 })
 /** A person as the artifact routes show one; `userId` is null for someone known only by a platform identity. */

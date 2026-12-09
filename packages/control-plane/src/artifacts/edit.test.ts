@@ -1,5 +1,25 @@
 import { describe, expect, it } from 'vitest'
-import { artifactEditAction } from './edit.js'
+import { artifactEditAction, sessionToReturnTo, type ReturnSessionFacts, type ReturnSessionLoaders } from './edit.js'
+
+const ME = new Set(['user:me', 'slack:T1:U1'])
+const conversation = (id: string, over: Partial<ReturnSessionFacts> = {}): ReturnSessionFacts => ({
+  id,
+  agentId: 'agent-1',
+  platform: 'webchat',
+  channel: `conversation-${id}`,
+  thread: null,
+  parentSessionId: null,
+  taskParentSessionId: null,
+  ownerIdentity: 'user:me',
+  contentPurgedAt: null,
+  ...over
+})
+const loaders = (sessions: ReturnSessionFacts[], unusable: string[] = []): ReturnSessionLoaders => ({
+  session: async (id) => sessions.find((session) => session.id === id) ?? null,
+  agentUsable: async (agentId) => !unusable.includes(agentId)
+})
+const mine = (sessionId: string | null) => ({ initiatedBy: 'user:me', producedInSessionId: sessionId })
+const returnTo = (id: string) => ({ id, conversationId: `conversation-${id}` })
 
 describe('artifactEditAction (artifacts.md §11.7)', () => {
   it('offers nothing without a view, whatever else holds', () => {
@@ -37,5 +57,76 @@ describe('artifactEditAction (artifacts.md §11.7)', () => {
       action: 'fork',
       reason: 'agent-unavailable'
     })
+  })
+})
+
+describe('sessionToReturnTo (D49)', () => {
+  it('returns to the caller’s own web conversation', async () => {
+    expect(await sessionToReturnTo([mine('s1')], ME, loaders([conversation('s1')]))).toEqual(returnTo('s1'))
+  })
+
+  it('starts a new session when the conversation’s content was purged', async () => {
+    const purged = conversation('s1', { contentPurgedAt: new Date() })
+    expect(await sessionToReturnTo([mine('s1')], ME, loaders([purged]))).toBeNull()
+  })
+
+  it('never returns to someone else’s session or a revision someone else started', async () => {
+    const theirs = conversation('s1', { ownerIdentity: 'user:someone-else' })
+    expect(await sessionToReturnTo([mine('s1')], ME, loaders([theirs]))).toBeNull()
+    expect(await sessionToReturnTo([mine('s1')], ME, loaders([{ ...theirs, ownerIdentity: null }]))).toBeNull()
+    const started = { initiatedBy: 'user:someone-else', producedInSessionId: 's1' }
+    expect(await sessionToReturnTo([started], ME, loaders([conversation('s1')]))).toBeNull()
+  })
+
+  it('never returns to a chat-platform or other non-web session, even one the caller started', async () => {
+    for (const platform of ['slack', 'hook', null]) {
+      const session = conversation('s1', { platform, ownerIdentity: 'slack:T1:U1' })
+      expect(await sessionToReturnTo([mine('s1')], ME, loaders([session]))).toBeNull()
+    }
+    expect(await sessionToReturnTo([mine('s1')], ME, loaders([conversation('s1', { channel: null })]))).toBeNull()
+  })
+
+  it('climbs from a task thread, a sub-session or background work to the conversation it belongs to', async () => {
+    const parent = conversation('parent')
+    const nested = [
+      conversation('task', { taskParentSessionId: 'parent', ownerIdentity: null }),
+      conversation('child', { parentSessionId: 'parent', platform: 'a2a', channel: null }),
+      conversation('work', { parentSessionId: 'parent', thread: 'subsession:task-1' }),
+      // A task of a task climbs all the way up.
+      conversation('deep', { taskParentSessionId: 'task' })
+    ]
+    for (const { id } of nested) {
+      expect(await sessionToReturnTo([mine(id)], ME, loaders([parent, ...nested]))).toEqual(returnTo('parent'))
+    }
+    // The conversation it climbs to must be one the caller can continue, too.
+    const theirs = { ...parent, ownerIdentity: 'user:someone-else' }
+    expect(await sessionToReturnTo([mine('task')], ME, loaders([theirs, ...nested]))).toBeNull()
+    // A missing link, background work with no parent, or a cycle starts a new session.
+    expect(await sessionToReturnTo([mine('task')], ME, loaders(nested))).toBeNull()
+    const orphan = conversation('orphan', { thread: 'subsession:task-2' })
+    expect(await sessionToReturnTo([mine('orphan')], ME, loaders([orphan]))).toBeNull()
+    const loop = [conversation('a', { taskParentSessionId: 'b' }), conversation('b', { taskParentSessionId: 'a' })]
+    expect(await sessionToReturnTo([mine('a')], ME, loaders(loop))).toBeNull()
+  })
+
+  it('takes the newest eligible revision, skipping newer ones that lead nowhere', async () => {
+    const sessions = [conversation('old'), conversation('older'), conversation('slack', { platform: 'slack' })]
+    const revisions = [
+      // A restore or a fork made at the click has no session; someone else's turn is not the caller's.
+      mine(null),
+      { initiatedBy: 'user:someone-else', producedInSessionId: 'old' },
+      mine('slack'),
+      mine('gone'),
+      mine('old'),
+      mine('older')
+    ]
+    expect(await sessionToReturnTo(revisions, ME, loaders(sessions))).toEqual(returnTo('old'))
+  })
+
+  it('skips a conversation whose agent the caller can no longer use', async () => {
+    const sessions = [conversation('new', { agentId: 'agent-2' }), conversation('old')]
+    expect(await sessionToReturnTo([mine('new'), mine('old')], ME, loaders(sessions, ['agent-2']))).toEqual(
+      returnTo('old')
+    )
   })
 })
