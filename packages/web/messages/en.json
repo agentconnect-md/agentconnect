@@ -9089,7 +9089,6 @@
       "places": {
         "mine": "My artifacts",
         "shared": "Shared with me",
-        "org": "Organization",
         "public": "Public links"
       },
       "place": "Location",
@@ -9142,11 +9141,7 @@
         },
         "shared": {
           "title": "Nothing shared with you yet",
-          "description": "Artifacts shared with you, or with a group or conversation you’re in, appear here."
-        },
-        "org": {
-          "title": "Nothing listed for the organization",
-          "description": "Artifacts shared with the whole organization and listed on this page appear here."
+          "description": "Artifacts shared with you, with a group or conversation you’re in, or with the whole organization appear here."
         }
       },
       "noMatches": {

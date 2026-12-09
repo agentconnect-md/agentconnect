@@ -9089,7 +9089,6 @@
       "places": {
         "mine": "我的 Artifact",
         "shared": "与我共享",
-        "org": "组织",
         "public": "公开链接"
       },
       "place": "位置",
@@ -9142,11 +9141,7 @@
         },
         "shared": {
           "title": "还没有与你共享的 Artifact",
-          "description": "与你、或与你所在的群组或对话共享的 Artifact 会显示在这里。"
-        },
-        "org": {
-          "title": "组织中还没有列出的 Artifact",
-          "description": "与整个组织共享并在此页面列出的 Artifact 会显示在这里。"
+          "description": "与你、你所在的群组或对话、或整个组织共享的 Artifact 会显示在这里。"
         }
       },
       "noMatches": {

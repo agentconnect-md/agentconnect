@@ -34,12 +34,15 @@ export const ARTIFACT_KINDS: readonly ArtifactKind[] = [
   'other'
 ]
 
+/** The page's places: the list route's `org` is not one, since Shared with me holds the organization tier (D47). */
+export type ArtifactsPagePlace = Exclude<ArtifactPlace, 'org'>
+
 /** The places in the order the page shows them; My artifacts is where the page opens, as Drive opens on My Drive. */
-export const ARTIFACT_PLACES: readonly ArtifactPlace[] = ['mine', 'shared', 'org']
+export const ARTIFACT_PLACES: readonly ArtifactsPagePlace[] = ['mine', 'shared']
 
 export interface ArtifactsPageFilters {
   /** The place, not a filter: clearing filters keeps it. */
-  place: ArtifactPlace
+  place: ArtifactsPagePlace
   /** The open folder (`?folder=`), null at the place's top level; not a filter either. */
   folderId: string | null
   agentId: string | null
@@ -56,7 +59,7 @@ export function rowKind(kind: string): ArtifactKind {
   return isKind(kind) ? kind : 'other'
 }
 
-const isPlace = (value: string | null): value is ArtifactPlace =>
+const isPlace = (value: string | null): value is ArtifactsPagePlace =>
   value !== null && (ARTIFACT_PLACES as readonly string[]).includes(value)
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
@@ -116,7 +119,10 @@ export function artifactFiltersActive(filters: ArtifactsPageFilters): boolean {
 }
 
 /** The same place and folder with every filter cleared. */
-export function clearedArtifactFilters(place: ArtifactPlace, folderId: string | null = null): ArtifactsPageFilters {
+export function clearedArtifactFilters(
+  place: ArtifactsPagePlace,
+  folderId: string | null = null
+): ArtifactsPageFilters {
   return { place, folderId, agentId: null, type: null }
 }
 
@@ -135,7 +141,10 @@ export function artifactFolderPath(folderId: string): string {
 }
 
 /** The place a folder link without one opens under: My artifacts for one's own folder, else Shared with me. */
-export function folderPlace(given: ArtifactPlace | null, folder: Pick<ArtifactFolderDto, 'viewerIsOwner'> | undefined) {
+export function folderPlace(
+  given: ArtifactsPagePlace | null,
+  folder: Pick<ArtifactFolderDto, 'viewerIsOwner'> | undefined
+): ArtifactsPagePlace {
   if (given) return given
   return folder && !folder.viewerIsOwner ? 'shared' : 'mine'
 }

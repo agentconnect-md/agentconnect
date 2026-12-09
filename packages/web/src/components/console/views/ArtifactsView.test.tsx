@@ -49,6 +49,7 @@ vi.mock('@/components/console/PlaygroundProvider', () => ({
   usePlayground: () => ({ openPlayground: pg.open, setPgInput: pg.setInput })
 }))
 vi.mock('@/lib/org-context', () => ({
+  orgColor: () => '#5b6cff',
   useOrgs: () => ({
     activeOrg: { id: 'org-1', name: 'Acme', slug: 'acme' },
     myRole: env.role,
@@ -249,8 +250,6 @@ describe('ArtifactsView states', () => {
     expect(container.textContent).toContain('No artifacts of yours yet')
     await renderView('place=shared')
     expect(container.textContent).toContain('Nothing shared with you yet')
-    await renderView('place=org')
-    expect(container.textContent).toContain('Nothing listed for the organization')
 
     await renderView('place=shared&type=page')
     expect(state()).toBe('no-matches')
@@ -269,7 +268,7 @@ describe('ArtifactsView states', () => {
 })
 
 describe('ArtifactsView places (artifacts.md §11.5)', () => {
-  it('picks My artifacts, Shared with me or Organization from the filter row’s first menu, with no rail', async () => {
+  it('picks My artifacts or Shared with me from the filter row’s first menu, with no rail', async () => {
     api.listArtifacts.mockResolvedValue(page([row(1)]))
     await renderView('place=shared')
     expect(container.querySelector('[data-artifact-places]')).toBeNull()
@@ -277,10 +276,9 @@ describe('ArtifactsView places (artifacts.md §11.5)', () => {
     await click(container.querySelector('[data-filter="place"]'))
     expect(placeOptions()).toEqual([
       ['mine', 'My artifacts', 'false'],
-      ['shared', 'Shared with me', 'true'],
-      ['org', 'Organization', 'false']
+      ['shared', 'Shared with me', 'true']
     ])
-    // Three places need no search box.
+    // Two places need no search box.
     expect(container.querySelector('[data-artifacts-filters] [role="listbox"] input')).toBeNull()
     expect(container.querySelector('[data-scope]')).toBeNull()
     await click(container.querySelector('[data-artifacts-filters] [data-option="mine"]'))
@@ -290,16 +288,16 @@ describe('ArtifactsView places (artifacts.md §11.5)', () => {
   it('adds Public links for an organization owner', async () => {
     env.role = 'owner'
     api.listArtifacts.mockResolvedValue(page([row(1)]))
-    await renderView('place=org')
+    await renderView('place=shared')
     await click(container.querySelector('[data-filter="place"]'))
-    expect(placeOptions().map(([place]) => place)).toEqual(['mine', 'shared', 'org', 'public'])
+    expect(placeOptions().map(([place]) => place)).toEqual(['mine', 'shared', 'public'])
     await click(container.querySelector('[data-artifacts-filters] [data-option="public"]'))
-    expect(nav.replace).toHaveBeenLastCalledWith('/acme/artifacts?tab=public&place=org', { scroll: false })
+    expect(nav.replace).toHaveBeenLastCalledWith('/acme/artifacts?tab=public&place=shared', { scroll: false })
   })
 })
 
 describe('ArtifactsView list', () => {
-  it('draws every column, naming organization owners for an ownerless artifact', async () => {
+  it('draws every column, naming the organization for an ownerless artifact', async () => {
     api.listArtifacts.mockResolvedValue(
       page([
         row(1, { shared: { any: true, public: true }, latest: { ...row(1).latest, fileCount: 3, totalBytes: 4096 } }),
@@ -318,14 +316,13 @@ describe('ArtifactsView list', () => {
     // The row leaves out the revision number and the audience.
     expect(first!.textContent).not.toContain('r2 ·')
     expect(second!.textContent).toContain('PDF')
-    expect(second!.textContent).toContain('Organization owners')
+    expect(second!.textContent).toContain('Acme')
     expect(second!.textContent).toContain('Not shared')
     expect(first!.querySelector('a')?.getAttribute('href')).toBe(`/acme/artifacts/${id(1)}`)
     // Agent and owner cells carry a mark before the name, as Sessions and the Share dialog do.
     expect(first!.querySelector('[data-agent-cell]')?.textContent).toBe('Atlas')
-    expect([...second!.querySelectorAll('[data-person-cell]')].map((el) => el.textContent)).toEqual([
-      'Organization owners'
-    ])
+    // An ownerless artifact is the organization's: its mark (here its initial) and its name.
+    expect([...second!.querySelectorAll('[data-person-cell]')].map((el) => el.textContent)).toEqual(['AAcme'])
   })
 
   it('names an agent no longer in the roster by its recorded name', async () => {
@@ -351,8 +348,8 @@ describe('ArtifactsView list', () => {
     api.listArtifacts.mockResolvedValue(page([row(1)]))
     await renderView('type=page')
     await click(container.querySelector('[data-filter="place"]'))
-    await click(container.querySelector('[data-artifacts-filters] [data-option="org"]'))
-    expect(nav.replace).toHaveBeenLastCalledWith('/acme/artifacts?place=org&type=page', { scroll: false })
+    await click(container.querySelector('[data-artifacts-filters] [data-option="shared"]'))
+    expect(nav.replace).toHaveBeenLastCalledWith('/acme/artifacts?place=shared&type=page', { scroll: false })
     await click(container.querySelector('[data-filter="agent"]'))
     await click(container.querySelector(`[data-artifacts-filters] [data-option="${AGENT}"]`))
     expect(nav.replace).toHaveBeenLastCalledWith(`/acme/artifacts?agent=${AGENT}&type=page`, { scroll: false })
@@ -579,7 +576,7 @@ describe('ArtifactsView public links', () => {
     api.listArtifacts.mockResolvedValue(page([row(1)]))
     await renderView('tab=public')
     await click(container.querySelector('[data-filter="place"]'))
-    expect(placeOptions().map(([place]) => place)).toEqual(['mine', 'shared', 'org'])
+    expect(placeOptions().map(([place]) => place)).toEqual(['mine', 'shared'])
     expect(api.listOrgArtifactShares).not.toHaveBeenCalled()
     expect(rowIds()).toEqual([id(1)])
   })
@@ -594,7 +591,7 @@ describe('ArtifactsView public links', () => {
     expect(container.querySelector('[data-filter="agent"]')).toBeNull()
     const [hidden, visible] = [...container.querySelectorAll('[data-public-share]')]
     expect(hidden!.textContent).toContain('Shared 1')
-    expect(hidden!.textContent).toContain('Organization owners')
+    expect(hidden!.textContent).toContain('Acme')
     expect(hidden!.textContent).toContain('Grace')
     expect(hidden!.querySelector('a')).toBeNull()
     expect(visible!.querySelector('a')?.getAttribute('href')).toBe(`/acme/artifacts/${id(2)}?revision=1`)

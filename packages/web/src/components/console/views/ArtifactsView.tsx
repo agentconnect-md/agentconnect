@@ -8,7 +8,7 @@ import useSWR, { useSWRConfig } from 'swr'
 import useSWRInfinite from 'swr/infinite'
 import { useFormatter, useTranslations } from 'next-intl'
 import { Button, Icon } from '@/components/ui'
-import { AgentIconView, LoadingState } from '@/components/marks'
+import { AgentIconView, LoadingState, OrgIconView } from '@/components/marks'
 import { useMobileFilterSlot } from '@/components/console/Shell'
 import { FilterSelect, type FilterOption } from '@/components/console/FilterSelect'
 import { AgentCell } from '@/components/console/AgentCell'
@@ -51,7 +51,6 @@ import {
   type ArtifactFolderDto,
   type ArtifactKind,
   type ArtifactPerson,
-  type ArtifactPlace,
   type OrgArtifactDto,
   type OrgArtifactFolderShareDto,
   type OrgArtifactShareDto
@@ -81,11 +80,12 @@ import {
   readArtifactsTab,
   uniqueRows,
   type ArtifactsPageFilters,
+  type ArtifactsPagePlace,
   type ArtifactsPageTab
 } from '@/lib/artifacts-page'
 import { agentLabel } from '@/lib/data'
 import { useConsoleData } from '@/lib/data-context'
-import { useOrgs } from '@/lib/org-context'
+import { orgColor, useOrgs } from '@/lib/org-context'
 import { platformLabel } from '@/lib/platform-labels'
 import { consoleKeys } from '@/lib/swr-keys'
 
@@ -207,11 +207,11 @@ export default function ArtifactsView() {
   )
 }
 
-type PlaceNav = ArtifactPlace | 'public'
+type PlaceNav = ArtifactsPagePlace | 'public'
 /** Where the page looks: one of its places, or organization owners' Public links (§11.5). */
 type Places = { current: PlaceNav; withPublic: boolean; onPlace: (place: PlaceNav) => void }
 
-const PLACE_ICON: Record<PlaceNav, string> = { mine: 'user', shared: 'users', org: 'building', public: 'globe' }
+const PLACE_ICON: Record<PlaceNav, string> = { mine: 'user', shared: 'users', public: 'globe' }
 
 function usePlaceOptions(places: Places): { options: FilterOption[]; publicLinks: FilterOption[] } {
   const t = useTranslations('Artifacts.manage.places')
@@ -829,15 +829,25 @@ function TypeCell({ icon, label }: { icon: string; label: string }) {
   )
 }
 
-/** A person column as the Share dialog marks people: a member's avatar, else a round mark; no owner is organization owners. */
+/** A person column as the Share dialog marks people: a member's avatar, else a round mark; no owner is the organization's. */
 function PersonCell({ person, name }: { person: ArtifactPerson | null; name: string }) {
   const { members } = useConsoleData()
+  const { activeOrg } = useOrgs()
   const member = person?.userId ? members.find((m) => m.userId === person.userId) : undefined
   const icon = !person ? 'shield' : !person.userId && person.platform ? 'message-circle' : 'user'
   return (
     <span className="hidden min-w-0 items-center gap-2 desktop:flex" data-person-cell="">
       {member ? (
         <ShareAvatar member={member} account={false} size={20} fontSize={8.5} />
+      ) : !person && activeOrg ? (
+        <OrgIconView
+          icon={activeOrg.icon}
+          iconUrl={activeOrg.iconUrl}
+          label={name}
+          fallbackColor={orgColor(activeOrg.id)}
+          size={20}
+          className="rounded-[5px] text-[10px]"
+        />
       ) : (
         <span className="flex h-5 w-5 flex-none items-center justify-center rounded-full bg-(--surface-active)">
           <Icon name={icon} size={12} color="var(--text-secondary)" />
@@ -851,13 +861,15 @@ function PersonCell({ person, name }: { person: ArtifactPerson | null; name: str
 /** The Owner column's words. */
 function useOwnerName(): (owner: ArtifactDto['owner'], viewerIsOwner?: boolean) => string {
   const t = useTranslations('Artifacts.manage.owner')
+  const { activeOrg } = useOrgs()
   return (owner, viewerIsOwner) => {
     const label = artifactOwnerLabel(owner, viewerIsOwner)
     switch (label.kind) {
       case 'you':
         return t('you')
       case 'orgOwners':
-        return t('orgOwners')
+        // Organization owners hold an ownerless item for the organization, so it reads as the organization's (D21).
+        return activeOrg ? (activeOrg.name ?? activeOrg.slug) : t('orgOwners')
       case 'name':
         return label.name
       case 'platform':

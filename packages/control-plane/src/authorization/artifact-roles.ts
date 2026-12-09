@@ -137,7 +137,7 @@ const inheritedRole = (role: ArtifactRole | null): ArtifactGrantRole | null => (
 /** The Artifacts page's places (§11.5): My artifacts, Shared with me, Organization. */
 export type ArtifactPlace = 'mine' | 'shared' | 'org'
 
-/** Whether an artifact or folder is in one of the viewer's places; Shared with me is what names the viewer itself, never what a folder above gives (§15). */
+/** Whether an artifact or folder is in one of the viewer's places; Shared with me is what its own access gives the viewer, never what a folder above gives (§15). */
 export function artifactInPlace(place: ArtifactPlace, sharing: ArtifactSharing, viewer: ArtifactViewer): boolean {
   if (sharing.orgId !== viewer.orgId) return false
   // Entries give at most Editor, so Owner is the owner's alone, or organization owners' for a missing owner, as an administrator's (D21).
@@ -146,9 +146,11 @@ export function artifactInPlace(place: ArtifactPlace, sharing: ArtifactSharing, 
     case 'mine':
       return mine
     case 'shared':
+      // D47: the organization tier is in Shared with me too, so the page has no Organization place of its own.
       return (
         !mine &&
-        (sharing.entries.some((entry) => principalIncludes(entry.principal, viewer)) ||
+        (sharing.generalAccess === 'organization' ||
+          sharing.entries.some((entry) => principalIncludes(entry.principal, viewer)) ||
           (sharing.generalAccess === 'conversation' &&
             externalScopeIsAllowed(sharing.externalProvider, sharing.externalScopeId, viewer.externalAccess)))
       )

@@ -359,6 +359,16 @@ describe('folders (artifacts.md §6.1 rules 8 to 12, §15)', () => {
     }
     expect(artifactInPlace('org', sharing({ generalAccess: 'organization' }), viewers.mallory)).toBe(false)
   })
+
+  it('lists the organization tier in Shared with me too, unless it is the viewer’s own (D47)', () => {
+    const veraOrg = sharing({ ownerIdentity: 'user:vera', generalAccess: 'organization' })
+    expect(artifactInPlace('shared', veraOrg, viewers.bob)).toBe(true)
+    expect(artifactInPlace('shared', veraOrg, viewers.vera)).toBe(false)
+    expect(artifactInPlace('shared', veraOrg, viewers.mallory)).toBe(false)
+    // An item gets there by its own general access, not an organization-wide folder above it (§15).
+    const inOrgFolder = sharing({ ownerIdentity: 'user:vera', folders: [veraOrg] })
+    expect(artifactInPlace('shared', inOrgFolder, viewers.bob)).toBe(false)
+  })
 })
 
 describe('migratedSharing (artifacts.md §16.1)', () => {

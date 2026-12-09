@@ -284,12 +284,15 @@ describe('organization artifact list', () => {
     // Erin is on one list and sees the organization tier; a bare link opens nothing by id.
     expect(await idsOf(erin, h.service)).toEqual(new Set([listed, named, unlisted]))
     expect(await idsOf(erin, h.service, '?place=mine')).toEqual(new Set())
-    expect(await idsOf(erin, h.service, '?place=shared')).toEqual(new Set([named]))
+    // Shared with me holds the organization tier she does not own as well (D47).
+    expect(await idsOf(erin, h.service, '?place=shared')).toEqual(new Set([listed, named, unlisted]))
     expect(await idsOf(erin, h.service, '?place=org')).toEqual(new Set([listed, unlisted]))
     // The other filters work inside a place.
     expect(await idsOf(erin, h.service, `?place=org&agentId=${priv.agentId}`)).toEqual(new Set([unlisted]))
     expect(await idsOf(erin, h.service, `?place=org&agentId=${org.agentId}`)).toEqual(new Set([listed]))
-    expect(await idsOf(erin, h.service, `?place=shared&agentId=${priv.agentId}&type=page`)).toEqual(new Set([named]))
+    expect(await idsOf(erin, h.service, `?place=shared&agentId=${priv.agentId}&type=page`)).toEqual(
+      new Set([named, unlisted])
+    )
     const bad = await appAs(erin, h.service).inject({ method: 'GET', url: `${ORG}/artifacts?place=everything` })
     expect(bad.statusCode).toBe(400)
   })
