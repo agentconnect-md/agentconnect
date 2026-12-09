@@ -268,14 +268,14 @@ export function ChatWithPicker({
                             type="button"
                             data-picker-remove={a.id}
                             aria-label={t('removeAgent', { agent: a.label })}
-                            className={`${CHIP} border-transparent bg-transparent text-(--text-tertiary) group-hover:border-(--border-default) group-hover:bg-(--surface-card) group-hover:text-(--text-secondary) group-focus-within:border-(--border-default) group-focus-within:bg-(--surface-card)`}
+                            className={`${CHIP} border-transparent bg-transparent text-(--text-tertiary) group-hover:border-(--border-default) group-hover:bg-(--surface-card) group-hover:text-(--text-secondary) group-has-focus-visible:border-(--border-default) group-has-focus-visible:bg-(--surface-card)`}
                             onClick={() => onToggleAgent(a.id)}
                           >
-                            <span className="inline-flex items-center gap-[3px] group-focus-within:hidden group-hover:hidden [@media(hover:none)]:hidden">
+                            <span className="inline-flex items-center gap-[3px] group-has-focus-visible:hidden group-hover:hidden [@media(hover:none)]:hidden">
                               <Icon name="check" size={12} />
                               {t('added')}
                             </span>
-                            <span className="hidden group-focus-within:inline group-hover:inline [@media(hover:none)]:inline">
+                            <span className="hidden group-has-focus-visible:inline group-hover:inline [@media(hover:none)]:inline">
                               {t('remove')}
                             </span>
                           </button>
@@ -284,7 +284,7 @@ export function ChatWithPicker({
                             type="button"
                             data-picker-add={a.id}
                             aria-label={t('addAgent', { agent: a.label })}
-                            className={`${CHIP} border-(--border-default) bg-(--surface-card) text-(--text-secondary) opacity-0 group-focus-within:opacity-100 group-hover:opacity-100 hover:border-(--border-strong) hover:text-(--text-primary) [@media(hover:none)]:opacity-100`}
+                            className={`${CHIP} border-(--border-default) bg-(--surface-card) text-(--text-secondary) opacity-0 group-has-focus-visible:opacity-100 group-hover:opacity-100 hover:border-(--border-strong) hover:text-(--text-primary) [@media(hover:none)]:opacity-100`}
                             onClick={() => onToggleAgent(a.id)}
                           >
                             <Icon name="plus" size={12} />
@@ -297,16 +297,20 @@ export function ChatWithPicker({
                 : visiblePeople.map((p) => {
                     const on = pickedIds.includes(p.member.userId)
                     const name = memberDisplayName(p.member)
+                    const toggle = () => onTogglePerson(p.member.userId)
                     return (
-                      <li key={p.member.userId}>
+                      <li
+                        key={p.member.userId}
+                        className="group flex items-center rounded-md hover:bg-(--surface-hover)"
+                      >
                         <button
                           type="button"
                           data-picker-row
                           data-picker-person={p.member.userId}
                           aria-pressed={on}
                           title={p.cantUse ? t('cantUseAgent', { person: name, agent: p.cantUse }) : undefined}
-                          className={`${ROW_BUTTON} w-full hover:bg-(--surface-hover)`}
-                          onClick={() => onTogglePerson(p.member.userId)}
+                          className={ROW_BUTTON}
+                          onClick={toggle}
                         >
                           <ShareAvatar member={p.member} account={p.account} size={18} fontSize={8} />
                           <span className="min-w-0 flex-1 truncate">{name}</span>
@@ -317,10 +321,46 @@ export function ChatWithPicker({
                               color="var(--status-paused)"
                               className="flex-none"
                             />
-                          ) : on ? (
-                            <Icon name="check" size={14} color="var(--brand)" className="flex-none" />
                           ) : null}
                         </button>
+                        {p.cantUse ? (
+                          <button
+                            type="button"
+                            data-picker-person-remove={p.member.userId}
+                            aria-label={t('removePerson', { person: name })}
+                            className={`${CHIP} border-(--border-default) bg-(--surface-card) text-(--text-secondary) hover:border-(--border-strong) hover:text-(--text-primary)`}
+                            onClick={toggle}
+                          >
+                            {t('remove')}
+                          </button>
+                        ) : on ? (
+                          <button
+                            type="button"
+                            data-picker-person-remove={p.member.userId}
+                            aria-label={t('removePerson', { person: name })}
+                            className={`${CHIP} border-transparent bg-transparent text-(--text-tertiary) group-hover:border-(--border-default) group-hover:bg-(--surface-card) group-hover:text-(--text-secondary) group-has-focus-visible:border-(--border-default) group-has-focus-visible:bg-(--surface-card)`}
+                            onClick={toggle}
+                          >
+                            <span className="inline-flex items-center gap-[3px] group-has-focus-visible:hidden group-hover:hidden [@media(hover:none)]:hidden">
+                              <Icon name="check" size={12} />
+                              {t('added')}
+                            </span>
+                            <span className="hidden group-has-focus-visible:inline group-hover:inline [@media(hover:none)]:inline">
+                              {t('remove')}
+                            </span>
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            data-picker-person-add={p.member.userId}
+                            aria-label={t('addPerson', { person: name })}
+                            className={`${CHIP} border-(--border-default) bg-(--surface-card) text-(--text-secondary) opacity-0 group-has-focus-visible:opacity-100 group-hover:opacity-100 hover:border-(--border-strong) hover:text-(--text-primary) [@media(hover:none)]:opacity-100`}
+                            onClick={toggle}
+                          >
+                            <Icon name="plus" size={12} />
+                            {t('add')}
+                          </button>
+                        )}
                       </li>
                     )
                   })}

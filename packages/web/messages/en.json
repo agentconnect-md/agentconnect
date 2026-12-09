@@ -1870,6 +1870,7 @@
       "cantUseAgent": "{person} can’t use {agent}.",
       "cantUseAgents": "{people} can’t use every agent in this conversation.",
       "removePerson": "Remove {person}",
+      "addPerson": "Add {person}",
       "removeThem": "Remove them",
       "searchAgents": "Search agents…",
       "model": "Model",

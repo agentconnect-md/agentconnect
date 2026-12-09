@@ -1870,6 +1870,7 @@
       "cantUseAgent": "{person} 无法使用 {agent}。",
       "cantUseAgents": "{people} 无法使用此对话中的所有 Agent。",
       "removePerson": "移除 {person}",
+      "addPerson": "添加 {person}",
       "removeThem": "全部移除",
       "searchAgents": "搜索 Agent…",
       "model": "模型",
