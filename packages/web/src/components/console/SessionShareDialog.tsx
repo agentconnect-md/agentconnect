@@ -1,14 +1,16 @@
 'use client'
 
-import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 'react'
+import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { useTranslations } from 'next-intl'
-import { Button, Icon } from '@/components/ui'
+import { Icon } from '@/components/ui'
 import { AnchoredFlyout } from '@/components/ui/AnchoredFlyout'
 import { PlatformMark, Spinner } from '@/components/marks'
 import { Dialog } from '@/components/ui/Dialog'
 import { useSessionVisibilityChange } from '@/components/console/SessionVisibilityControl'
+import { ShareFooter } from '@/components/console/ShareFooter'
 import { ShareAvatar, useSharePool } from '@/components/console/VisibilityField'
+import { GroupMark } from '@/components/console/artifact/ArtifactShareAdd'
 import { useConsoleData } from '@/lib/data-context'
 import {
   memberDisplayName,
@@ -53,6 +55,7 @@ interface ShareDialogProps {
 
 const SECTION_TITLE = 'font-sans text-[14px] font-semibold leading-normal text-(--text-primary)'
 const ERROR = 'font-sans text-[12px] font-normal leading-normal text-(--status-error)'
+const EMAIL = 'block truncate font-sans text-[11.5px] leading-normal text-(--text-tertiary)'
 
 function providerName(provider: string | null | undefined, region: 'feishu' | 'lark' | null | undefined): string {
   if (provider === 'slack') return 'Slack'
@@ -71,64 +74,18 @@ function addable(
   return pool.filter((m) => m.userId !== ownerUserId && !listed.includes(m.userId) && memberCanUseAgent(m, agent))
 }
 
-// Keep success feedback mounted after the dialog closes, including in task threads.
 export function SessionShareDialog({ open, ...props }: ShareDialogProps & { open: boolean }) {
-  const t = useTranslations('Sessions.share')
-  const [copied, setCopied] = useState<number | null>(null)
-  useEffect(() => {
-    if (!copied) return
-    const timer = setTimeout(() => setCopied(null), 3000)
-    return () => clearTimeout(timer)
-  }, [copied])
-
-  if (!open && !copied) return null
+  if (!open) return null
   // Escape the header or side panel's stacking context on every share entry point.
-  return createPortal(
-    <>
-      {open ? (
-        <ShareDialogContent
-          {...props}
-          onCopied={() => {
-            setCopied(Date.now())
-            props.onClose()
-          }}
-        />
-      ) : null}
-      {copied ? (
-        <div
-          role="status"
-          className="pointer-events-none fixed bottom-6 left-1/2 z-50 flex max-w-[calc(100vw-32px)] -translate-x-1/2 items-center gap-2 rounded-md border border-(--border-default) bg-(--surface-card) px-4 py-3 font-sans text-[13px] font-medium leading-normal text-(--text-primary) shadow-(--shadow-md)"
-        >
-          <Icon name="check" size={15} />
-          {t('linkCopied')}
-        </div>
-      ) : null}
-    </>,
-    document.body
-  )
+  return createPortal(<ShareDialogContent {...props} />, document.body)
 }
 
-function ShareDialogContent({
-  title,
-  place,
-  platform,
-  link,
-  visibility,
-  onClose,
-  onCopied
-}: ShareDialogProps & { onCopied: () => void }) {
+function ShareDialogContent({ title, place, platform, link, visibility, onClose }: ShareDialogProps) {
   const t = useTranslations('Sessions.share')
   const tv = useTranslations('Sessions.visibility')
   const titleId = useId()
-  const [copying, setCopying] = useState(false)
-  const [manualLink, setManualLink] = useState<string | null>(null)
-  const active = useRef(true)
-  useEffect(() => {
-    active.current = true
-    return () => {
-      active.current = false
-    }
-  }, [])
+  const [manualLink, setManualLink] = useState(false)
+  const absoluteLink = new URL(link, window.location.href).href
   const effective: SessionVisibility = visibility?.visibility ?? 'org'
   const change = useSessionVisibilityChange({
     sessionId: visibility?.sessionId ?? '',
@@ -137,137 +94,60 @@ function ShareDialogContent({
   })
   // A direct session's audience is its owner, the members on its list, and everyone while `org`.
   const direct = !!visibility && (effective === 'private' || effective === 'org') && !visibility.externalProvider
-  const card = (opts: {
-    key: string
-    mark: React.ReactNode
-    label: string
-    description: string
-    selected: boolean
-    onPick?: () => void
-  }) => {
-    const body = (
-      <>
-        <span className="flex h-9 w-9 flex-none items-center justify-center rounded-full bg-(--surface-card) shadow-(--shadow-xs)">
-          {opts.mark}
-        </span>
-        <span className="min-w-0 flex-1">
-          <span className="block font-sans text-[14px] font-semibold leading-normal text-(--text-primary)">
-            {opts.label}
-          </span>
-          <span className="mt-[2px] block font-sans text-[13px] font-normal leading-[1.5] text-(--text-secondary)">
-            {opts.description}
-          </span>
-        </span>
-        {visibility?.state === 'pending' && opts.selected ? <Spinner size={12} /> : null}
-      </>
-    )
-    const cls = `flex w-full items-center gap-3 rounded-[10px] border px-4 py-3 text-left ${
-      opts.selected ? 'border-(--border-strong) bg-(--surface-hover)' : 'border-(--border-default) bg-(--surface-card)'
-    }`
-    return opts.onPick ? (
-      <button
-        key={opts.key}
-        type="button"
-        role="radio"
-        aria-checked={opts.selected}
-        disabled={change.busy}
-        className={`${cls} cursor-pointer transition-colors hover:border-(--border-strong) disabled:cursor-default`}
-        onClick={opts.onPick}
-      >
-        {body}
-      </button>
-    ) : (
-      <div key={opts.key} data-share-audience="" className={cls}>
-        {body}
-      </div>
-    )
-  }
 
-  const audience = () => {
+  /** The one audience of a session no one changes here: a provider's, the agent's editors, a schedule's, or a provider-bound tier. */
+  const fixedAudience = (): { value: string; mark: ReactNode; label: string; hint: string } | null => {
     if (!visibility) return null
     if (effective === 'external') {
       const provider = providerName(visibility.externalProvider, visibility.feishuRegion)
-      const description =
-        visibility.externalResolution === 'settled'
-          ? visibility.externalProvider === 'github'
-            ? tv('repoAccess')
-            : visibility.externalProvider === 'slack'
-              ? tv('channelAccess')
-              : tv('conversationAccess')
-          : tv('accessUnverified', { provider })
-      return card({
-        key: 'external',
+      return {
+        value: 'external',
         mark: (
-          <span className="flex h-[18px] w-[18px] items-center justify-center">
-            <PlatformMark platform={platform} fillPct={100} />
+          <span className="flex h-8 w-8 flex-none items-center justify-center rounded-full bg-(--surface-active)">
+            <span className="flex h-[18px] w-[18px] items-center justify-center">
+              <PlatformMark platform={platform} fillPct={100} />
+            </span>
           </span>
         ),
         label: place ? t('placeMembers', { place, provider }) : tv('externalMembers', { provider }),
-        description,
-        selected: true
-      })
+        hint:
+          visibility.externalResolution !== 'settled'
+            ? t('accessHint.unverified', { provider })
+            : visibility.externalProvider === 'github'
+              ? t('accessHint.repository')
+              : visibility.externalProvider === 'slack'
+                ? t('accessHint.channel')
+                : t('accessHint.conversation')
+      }
     }
-    // The agent's editors hold it, not a choice anyone makes, so it reads as the one audience.
     if (effective === 'editors') {
-      return card({
-        key: 'editors',
-        mark: <Icon name="lock" size={17} color="var(--text-secondary)" />,
+      return {
+        value: 'editors',
+        mark: <GroupMark icon="lock" size={32} />,
         label: tv('editors'),
-        description: tv('editorsTitle'),
-        selected: true
-      })
+        hint: t('accessHint.editors')
+      }
     }
-    // A schedule's audience changes on the schedule, never here; one with no schedule left is organization owners'.
+    // A schedule's audience changes on the schedule; one with no schedule left is organization owners'.
     if (effective === 'schedule') {
       const selected = visibility.scheduleAudience === 'selected'
-      return card({
-        key: 'schedule',
-        mark: <Icon name="lock" size={17} color="var(--text-secondary)" />,
+      return {
+        value: 'schedule',
+        mark: <GroupMark icon="lock" size={32} />,
         label: selected ? tv('schedule') : tv('owners'),
-        description: selected ? tv('scheduleTitle') : tv('ownersTitle'),
-        selected: true
-      })
-    }
-    const choices: { value: MutableSessionVisibility; icon: string; label: string; description: string }[] = [
-      { value: 'org', icon: 'globe', label: tv('everyone'), description: tv('everyoneTitle') },
-      { value: 'private', icon: 'lock', label: tv('private'), description: tv('privateTitle') }
-    ]
-    // The owner picks between the two; anyone else reads the one that holds.
-    const shown = visibility.canChange && !visibility.loading ? choices : choices.filter((c) => c.value === effective)
-    return (
-      <div
-        role={visibility.canChange ? 'radiogroup' : undefined}
-        aria-labelledby={`${titleId}-who`}
-        className="flex flex-col gap-2"
-      >
-        {shown.map((choice) =>
-          card({
-            key: choice.value,
-            mark: <Icon name={choice.icon} size={17} color="var(--text-secondary)" />,
-            label: choice.label,
-            description: choice.description,
-            selected: choice.value === effective,
-            ...(visibility.canChange && !visibility.loading ? { onPick: () => change.pick(choice.value) } : {})
-          })
-        )}
-      </div>
-    )
-  }
-
-  const onCopy = async () => {
-    setCopying(true)
-    const absoluteLink = new URL(link, window.location.href).href
-    try {
-      await navigator.clipboard.writeText(absoluteLink)
-    } catch {
-      if (active.current) {
-        setManualLink(absoluteLink)
-        setCopying(false)
+        hint: selected ? t('accessHint.schedule') : t('accessHint.owners')
       }
-      return
     }
-    if (active.current) onCopied()
+    return effective === 'private'
+      ? {
+          value: 'private',
+          mark: <GroupMark icon="lock" size={32} />,
+          label: tv('private'),
+          hint: t('accessHint.private')
+        }
+      : { value: 'org', mark: <GroupMark icon="globe" size={32} />, label: tv('everyone'), hint: t('accessHint.org') }
   }
+  const fixed = direct ? null : fixedAudience()
 
   return (
     <>
@@ -280,25 +160,23 @@ function ShareDialogContent({
             <Icon name="x" size={16} />
           </button>
         </div>
-        <div className={`modalbody flex flex-col ${direct ? 'gap-5' : 'gap-2'}`}>
+        <div className="modalbody flex flex-col gap-5">
           {visibility && direct ? (
             <DirectAudience
               visibility={visibility}
               effective={effective === 'private' ? 'private' : 'org'}
               change={change}
             />
-          ) : visibility ? (
-            <>
-              <div id={`${titleId}-who`} className={SECTION_TITLE}>
-                {t('whoCanSee')}
-              </div>
-              {audience()}
-              {change.error && !change.confirming ? (
-                <div role="alert" className={ERROR}>
-                  {change.error}
-                </div>
-              ) : null}
-            </>
+          ) : visibility && fixed ? (
+            <GeneralAccess
+              id={`${titleId}-access`}
+              value={fixed.value}
+              mark={fixed.mark}
+              hint={fixed.hint}
+              error={change.error && !change.confirming ? change.error : null}
+            >
+              <AccessLabel label={fixed.label} pending={visibility.state === 'pending'} />
+            </GeneralAccess>
           ) : null}
           {manualLink ? (
             <div className="flex flex-col gap-2">
@@ -308,7 +186,7 @@ function ShareDialogContent({
               <textarea
                 className="inp w-full resize-none font-mono text-[12px]"
                 aria-label={t('copyLink')}
-                value={manualLink}
+                value={absoluteLink}
                 readOnly
                 rows={3}
                 autoFocus
@@ -317,19 +195,68 @@ function ShareDialogContent({
             </div>
           ) : null}
         </div>
-        <div className="modalfoot justify-end">
-          <Button
-            variant="primary"
-            disabled={copying || change.busy || change.confirming}
-            onClick={() => void onCopy()}
-          >
-            {copying ? <Spinner size={15} /> : <Icon name="link" size={15} />}
-            {t('copyLink')}
-          </Button>
-        </div>
+        <ShareFooter
+          link={absoluteLink}
+          labels={{ copyLink: t('copyLink'), copied: t('copied'), done: t('done') }}
+          onCopyFailed={() => setManualLink(true)}
+          onDone={onClose}
+        />
       </Dialog>
       {change.confirmDialog(visibility?.nativeMemory ?? false)}
     </>
+  )
+}
+
+/** General access: the audience's mark, its name or the owner's menu, and one line on who can open the session. */
+function GeneralAccess({
+  id,
+  value,
+  mark,
+  hint,
+  error,
+  children
+}: {
+  id: string
+  value: string
+  mark: ReactNode
+  hint: string
+  error: string | null
+  children: ReactNode
+}) {
+  const t = useTranslations('Sessions.share')
+  return (
+    <section className="flex flex-col gap-2" aria-labelledby={id}>
+      <div id={id} className={SECTION_TITLE}>
+        {t('generalAccess')}
+      </div>
+      <div data-share-access={value} className="flex min-h-11 min-w-0 items-start gap-3">
+        {mark}
+        <div className="min-w-0 flex-1">
+          {children}
+          <div
+            data-share-access-hint=""
+            className="font-sans text-[12px] font-normal leading-normal text-(--text-tertiary)"
+          >
+            {hint}
+          </div>
+        </div>
+      </div>
+      {error ? (
+        <div role="alert" className={ERROR}>
+          {error}
+        </div>
+      ) : null}
+    </section>
+  )
+}
+
+/** The audience's name where the reader cannot change it. */
+function AccessLabel({ label, pending }: { label: string; pending: boolean }) {
+  return (
+    <span className="flex min-w-0 items-center gap-2 font-sans text-[14px] font-semibold leading-normal text-(--text-primary)">
+      <span className="truncate">{label}</span>
+      {pending ? <Spinner size={11} /> : null}
+    </span>
   )
 }
 
@@ -396,7 +323,7 @@ function DirectAudience({
         <span className="block truncate font-sans text-[13px] font-medium leading-normal text-(--text-primary)">
           {nameOf(m)}
         </span>
-        {m.email ? <span className="mono block truncate text-[11px] text-(--text-tertiary)">{m.email}</span> : null}
+        {m.email ? <span className={EMAIL}>{m.email}</span> : null}
       </span>
       {end}
     </li>
@@ -468,36 +395,26 @@ function DirectAudience({
           {error}
         </div>
       ) : null}
-      <section className="flex flex-col gap-2" aria-labelledby={accessId}>
-        <div id={accessId} className={SECTION_TITLE}>
-          {t('generalAccess')}
-        </div>
-        <div data-share-access={current.value} className="flex min-h-11 min-w-0 items-center gap-3">
-          <span className="flex h-8 w-8 flex-none items-center justify-center rounded-full bg-(--surface-active)">
-            <Icon name={current.icon} size={16} color="var(--text-secondary)" />
-          </span>
-          {editable ? (
-            <AccessMenu
-              choices={choices}
-              current={current}
-              labelledBy={accessId}
-              busy={busy}
-              pending={visibility.state === 'pending'}
-              onPick={change.pick}
-            />
-          ) : (
-            <span className="flex min-w-0 items-center gap-2 font-sans text-[14px] font-semibold leading-normal text-(--text-primary)">
-              <span className="truncate">{current.label}</span>
-              {visibility.state === 'pending' ? <Spinner size={11} /> : null}
-            </span>
-          )}
-        </div>
-        {change.error && !change.confirming ? (
-          <div role="alert" className={ERROR}>
-            {change.error}
-          </div>
-        ) : null}
-      </section>
+      <GeneralAccess
+        id={accessId}
+        value={current.value}
+        mark={<GroupMark icon={current.icon} size={32} />}
+        hint={effective === 'private' ? t('accessHint.restricted') : t('accessHint.org')}
+        error={change.error && !change.confirming ? change.error : null}
+      >
+        {editable ? (
+          <AccessMenu
+            choices={choices}
+            current={current}
+            labelledBy={accessId}
+            busy={busy}
+            pending={visibility.state === 'pending'}
+            onPick={change.pick}
+          />
+        ) : (
+          <AccessLabel label={current.label} pending={visibility.state === 'pending'} />
+        )}
+      </GeneralAccess>
     </>
   )
 }
@@ -765,7 +682,7 @@ function AddPeople({
                     <span className="truncate font-sans text-[12.5px] font-medium leading-normal text-(--text-primary)">
                       {memberDisplayName(m)}
                     </span>
-                    <span className="mono truncate text-[11px] text-(--text-tertiary)">
+                    <span className="truncate font-sans text-[11px] leading-normal text-(--text-tertiary)">
                       {m.email ?? (accountIds.has(m.userId) ? tc('serviceAccount') : m.role)}
                     </span>
                   </span>

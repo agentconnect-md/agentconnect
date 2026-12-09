@@ -1265,10 +1265,10 @@
       "share": "分享",
       "title": "分享“{title}”",
       "close": "关闭",
-      "whoCanSee": "谁可以看到",
       "placeMembers": "{provider} 中 {place} 的成员",
       "copyLink": "复制链接",
-      "linkCopied": "链接已复制",
+      "copied": "已复制",
+      "done": "完成",
       "copyFailed": "未能复制，请选中链接并手动复制。",
       "addPeople": "添加成员",
       "peopleWithAccess": "有权访问的人",
@@ -1276,7 +1276,19 @@
       "you": "{name}（你）",
       "remove": "移除 {name}",
       "generalAccess": "常规访问权限",
-      "restricted": "受限"
+      "restricted": "受限",
+      "accessHint": {
+        "restricted": "只有有权访问的人可以打开。",
+        "org": "组织内的任何成员都可以打开。",
+        "private": "只有你可以打开。",
+        "editors": "只有可编辑此 Agent 的成员可以打开。",
+        "schedule": "只有可查看此定时任务的成员可以打开。",
+        "owners": "只有组织所有者可以打开。",
+        "repository": "能访问该仓库的人都可以打开。",
+        "channel": "能访问该频道的人都可以打开。",
+        "conversation": "能访问该对话的人都可以打开。",
+        "unverified": "无法验证 {provider} 访问权限，因此保持隐藏。"
+      }
     }
   },
   "Shell": {

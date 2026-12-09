@@ -1,13 +1,14 @@
 'use client'
 
 // The Share dialog (artifacts.md §6.4): People with access, general access and Copy link; folders use it too.
-import { useEffect, useId, useMemo, useState, type ReactNode } from 'react'
+import { useId, useMemo, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import useSWR, { useSWRConfig } from 'swr'
 import { useTranslations } from 'next-intl'
 import { isCodeHostProvider } from '@agentconnect.md/protocol/code-host'
 import { Button, Icon } from '@/components/ui'
 import { Dialog } from '@/components/ui/Dialog'
+import { ShareFooter } from '@/components/console/ShareFooter'
 import { ShareAvatar } from '@/components/console/VisibilityField'
 import {
   ApiError,
@@ -153,7 +154,6 @@ function ShareDialogContent({ subject, onClose }: { subject: Subject; onClose: (
   const [held, setHeld] = useState<Held | null>(null)
   const [addRole, setAddRole] = useState<ArtifactGrantRole>('viewer')
   const [manualCopy, setManualCopy] = useState(false)
-  const { copied, copy } = useCopy(() => setManualCopy(true))
 
   // An artifact's links; a folder has one, the public address Anyone with the link turns on (§15).
   const sharesKey = isArtifact ? consoleKeys.artifactShares(activeOrg?.id, item.id) : null
@@ -722,21 +722,12 @@ function ShareDialogContent({ subject, onClose }: { subject: Subject; onClose: (
           </div>
         ) : null}
       </div>
-      <div className="modalfoot">
-        <Button
-          variant="secondary"
-          disabled={!address}
-          className="flex-none"
-          onClick={() => (address ? void copy(address) : undefined)}
-        >
-          <Icon name={copied ? 'check' : 'link'} size={15} />
-          {copied ? t('copied') : t('copyLink')}
-        </Button>
-        <div className="flex-1" />
-        <Button variant="primary" onClick={onClose}>
-          {t('done')}
-        </Button>
-      </div>
+      <ShareFooter
+        link={address}
+        labels={{ copyLink: t('copyLink'), copied: t('copied'), done: t('done') }}
+        onCopyFailed={() => setManualCopy(true)}
+        onDone={onClose}
+      />
     </Dialog>
   )
 }
@@ -830,25 +821,6 @@ function PublicNotice({ children }: { children: ReactNode }) {
       <span className="flex min-w-0 flex-col gap-1">{children}</span>
     </div>
   )
-}
-
-/** Copy to the clipboard, saying "Copied" for two seconds; `onFail` lets the caller show the address to copy by hand. */
-function useCopy(onFail?: () => void) {
-  const [copied, setCopied] = useState(false)
-  useEffect(() => {
-    if (!copied) return
-    const timer = setTimeout(() => setCopied(false), 2000)
-    return () => clearTimeout(timer)
-  }, [copied])
-  const copy = async (link: string) => {
-    try {
-      await navigator.clipboard.writeText(link)
-      setCopied(true)
-    } catch {
-      onFail?.()
-    }
-  }
-  return { copied, copy }
 }
 
 /** The address to select and copy by hand where the clipboard refuses. */
