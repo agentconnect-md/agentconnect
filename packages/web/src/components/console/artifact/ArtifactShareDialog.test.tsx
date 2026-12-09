@@ -83,6 +83,12 @@ const benEntry = {
   role: 'editor' as const,
   principal: { kind: 'identity' as const, identity: 'user:u-ben', person: person('u-ben', 'Ben') }
 }
+/** Ana's own entry, for an organization owner standing in for a missing owner. */
+const anaEntry = {
+  key: 'identity:user:u-ana',
+  role: 'editor' as const,
+  principal: { kind: 'identity' as const, identity: 'user:u-ana', person: person('u-ana', 'Ana') }
+}
 const chatEntry = {
   key: 'identity:slack:T01:U04ABCD',
   role: 'viewer' as const,
@@ -185,7 +191,11 @@ const menu = (name: string, scope: ParentNode = dialog()) =>
 const field = () => dialog().querySelector<HTMLInputElement>('input[role="combobox"]')
 const options = () => [...dialog().querySelectorAll<HTMLElement>('[role="listbox"]:not([hidden]) [role="option"]')]
 const copyLink = () => dialog().querySelector<HTMLButtonElement>('.modalfoot button')
-const confirmBox = () => dialog().querySelector<HTMLElement>('[data-artifact-share-confirm]')
+/** The confirmation stacked over the Share dialog (D50). */
+const confirmation = () =>
+  document.querySelector('[data-artifact-share-confirm]')?.closest<HTMLElement>('[role="dialog"]') ?? null
+/** A button of that confirmation. */
+const confirmButton = (text: string) => button(text, confirmation()!)
 async function click(target: HTMLElement | null | undefined) {
   expect(target).toBeTruthy()
   await act(async () => target!.click())
@@ -319,7 +329,7 @@ describe('People with access (artifacts.md §6.4)', () => {
     expect(entry(chatEntry.key).textContent).toContain('Takes effect once linked')
   })
 
-  it('changes an entry’s role and removes one only after saying who loses access', async () => {
+  it('changes an entry’s role, and removes someone else at once (D50)', async () => {
     const artifact = artifactAs('owner')
     api.setAccess.mockResolvedValue(answer(artifact, { entries: [{ ...benEntry, role: 'viewer' }, chatEntry] }))
     api.removeAccess.mockResolvedValue(answer(artifact, { entries: [chatEntry] }))
@@ -331,11 +341,35 @@ describe('People with access (artifacts.md §6.4)', () => {
     })
     expect(menu('role', entry(benEntry.key))?.dataset.shareValue).toBe('viewer')
     await pick(menu('role', entry(benEntry.key)), 'remove')
-    expect(api.removeAccess).not.toHaveBeenCalled()
-    expect(confirmBox()?.textContent).toContain('Ben will lose the access this entry gives')
-    await click(button('Remove', confirmBox()!))
+    expect(confirmation()).toBeNull()
     expect(api.removeAccess).toHaveBeenCalledWith(ID, benEntry.key)
     expect(dialog().querySelector(`[data-share-entry="${benEntry.key}"]`)).toBeNull()
+  })
+
+  it('asks before you remove yourself, in one sentence (D50)', async () => {
+    // An organization owner standing in for a missing owner, with an entry of their own.
+    const artifact = { ...artifactAs('owner', { owner: null, entries: [anaEntry, benEntry] }), viewerIsOwner: false }
+    api.removeAccess.mockResolvedValue(undefined)
+    await open(artifact)
+    await pick(menu('role', entry(anaEntry.key)), 'remove')
+    expect(api.removeAccess).not.toHaveBeenCalled()
+    expect(confirmation()?.querySelector('[data-artifact-share-confirm="removeSelf"]')).not.toBeNull()
+    expect(confirmation()?.textContent).toContain('Remove yourself?')
+    expect(confirmation()?.textContent).toContain('You’ll lose access to this artifact.')
+    expect(confirmButton('Remove')?.className).toContain('dsbtn-danger')
+    // Escape closes the confirmation alone, and nothing is removed.
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+    })
+    await settle()
+    expect(confirmation()).toBeNull()
+    expect(onClose).not.toHaveBeenCalled()
+    expect(api.removeAccess).not.toHaveBeenCalled()
+    await pick(menu('role', entry(anaEntry.key)), 'remove')
+    await click(confirmButton('Remove'))
+    expect(api.removeAccess).toHaveBeenCalledWith(ID, anaEntry.key)
+    // Without access the caller can no longer view it, so the dialog closes.
+    expect(onClose).toHaveBeenCalled()
   })
 
   it('names an agent’s editors and lets them be re-roled or removed, never made owner', async () => {
@@ -358,11 +392,24 @@ describe('People with access (artifacts.md §6.4)', () => {
     await click(menu('role', entry(chatEntry.key)))
     expect(document.querySelector('[data-share-action="transfer"]')).toBeNull()
     await pick(menu('role', entry(benEntry.key)), 'transfer')
-    expect(confirmBox()?.textContent).toContain('Make Ben the owner?')
-    await click(button('Transfer', confirmBox()!))
+    expect(api.transfer).not.toHaveBeenCalled()
+    expect(confirmation()?.textContent).toContain('Make Ben the owner?')
+    expect(confirmation()?.textContent).toContain('You’ll stay on as an editor.')
+    expect(confirmButton('Transfer')?.className).toContain('dsbtn-primary')
+    await click(confirmButton('Transfer'))
+    expect(confirmation()).toBeNull()
     expect(api.transfer).toHaveBeenCalledWith(ID, 'u-ben')
     expect(entry('owner').textContent).toContain('Ben')
     expect(entry('owner').textContent).not.toContain('(you)')
+  })
+
+  it('words the transfer for an organization owner standing in for a missing owner', async () => {
+    const artifact = { ...artifactAs('owner', { owner: null }), viewerIsOwner: false }
+    await open(artifact)
+    await pick(menu('role', entry(benEntry.key)), 'transfer')
+    expect(confirmation()?.textContent).toContain('Make Ben the owner?')
+    expect(confirmation()?.textContent).toContain('They’ll decide who has access.')
+    expect(confirmation()?.textContent).not.toContain('editor')
   })
 
   it('closes when the caller can no longer view the artifact after a change', async () => {
@@ -409,31 +456,31 @@ describe('general access (artifacts.md §6.2)', () => {
     const conversation = { tier: 'conversation' as const, role: 'editor' as const, listed: false }
     api.setGeneral.mockResolvedValueOnce(answer(artifact, { generalAccess: conversation }))
     await pick(menu('tier'), 'conversation')
-    await click(button('Change access', confirmBox()!))
     expect(api.setGeneral).toHaveBeenLastCalledWith(ID, conversation)
   })
 
-  it('says who loses access before narrowing', async () => {
+  it.each([
+    ['the organization to the conversation', 'organization' as const, 'conversation' as const],
+    ['the organization to Restricted', 'organization' as const, 'restricted' as const],
+    ['Anyone with the link to Restricted', 'link' as const, 'restricted' as const]
+  ])('narrows from %s at once, with no confirmation (D50)', async (_, from, to) => {
     const artifact = artifactAs('owner', {
       conversation: { provider: 'slack', scopeId: SCOPE },
-      generalAccess: { tier: 'organization', role: 'editor', listed: true }
+      generalAccess: { tier: from, role: 'viewer', listed: from === 'organization' }
     })
-    api.setGeneral.mockResolvedValue(
-      answer(artifact, { generalAccess: { tier: 'conversation', role: 'editor', listed: false } })
+    api.list.mockResolvedValue(
+      from === 'link' ? [link('latest', { kind: 'latest', revision: null, audience: 'public' })] : []
     )
+    const next = { tier: to, role: 'viewer' as const, listed: false }
+    api.setGeneral.mockResolvedValue(answer(artifact, { generalAccess: next }))
     await open(artifact)
-    await pick(menu('tier'), 'conversation')
-    expect(api.setGeneral).not.toHaveBeenCalled()
-    expect(confirmBox()?.dataset.artifactShareConfirm).toBe('narrow')
-    expect(confirmBox()?.textContent).toContain(
-      'Members of Example Org who aren’t in the Slack conversation or on the list will lose access.'
-    )
-    await click(button('Change access', confirmBox()!))
-    expect(api.setGeneral).toHaveBeenCalledWith(ID, { tier: 'conversation', role: 'editor', listed: false })
-    expect(menu('tier')?.dataset.shareValue).toBe('conversation')
+    await pick(menu('tier'), to)
+    expect(confirmation()).toBeNull()
+    expect(api.setGeneral).toHaveBeenCalledWith(ID, next)
+    expect(menu('tier')?.dataset.shareValue).toBe(to)
   })
 
-  it('warns before Anyone with the link, then copies the public share page', async () => {
+  it('asks once before Anyone with the link, then copies the public share page', async () => {
     const artifact = artifactAs('owner')
     const publicLatest = link('latest', { kind: 'latest', revision: null, audience: 'public' })
     api.setGeneral.mockResolvedValue(
@@ -445,25 +492,24 @@ describe('general access (artifacts.md §6.2)', () => {
     expect(copyLink()?.textContent).toBe('Copied')
     await pick(menu('tier'), 'link')
     expect(api.setGeneral).not.toHaveBeenCalled()
-    expect(confirmBox()?.dataset.artifactShareConfirm).toBe('public')
-    expect(confirmBox()?.textContent).toContain('Copies already downloaded can’t be recalled')
-    expect(confirmBox()?.querySelector('[data-artifact-share-latest-notice]')).not.toBeNull()
+    expect(confirmation()?.querySelector('[data-artifact-share-confirm="public"]')?.textContent).toBe(
+      'They won’t need to sign in.'
+    )
+    expect(confirmation()?.textContent).toContain('Share with anyone who has the link?')
+    expect(confirmButton('Share')?.className).toContain('dsbtn-primary')
+    // Cancel changes nothing and hands focus back to the menu it came from.
+    await click(confirmButton('Cancel'))
+    expect(confirmation()).toBeNull()
+    expect(api.setGeneral).not.toHaveBeenCalled()
+    expect(document.activeElement).toBe(menu('tier'))
+    await pick(menu('tier'), 'link')
     api.list.mockResolvedValue([publicLatest])
-    await click(button('Share with anyone', confirmBox()!))
+    await click(confirmButton('Share'))
     expect(api.setGeneral).toHaveBeenCalledWith(ID, { tier: 'link', role: 'viewer', listed: false })
     await click(copyLink())
     expect(navigator.clipboard.writeText).toHaveBeenLastCalledWith(publicLatest.link)
     // The public latest link is general access, never a row of its own.
     expect(dialog().querySelector(`[data-artifact-share="${publicLatest.id}"]`)).toBeNull()
-  })
-
-  it('says the public link stops when leaving Anyone with the link', async () => {
-    const artifact = artifactAs('owner', { generalAccess: { tier: 'link', role: 'viewer', listed: false } })
-    api.list.mockResolvedValue([link('latest', { kind: 'latest', revision: null, audience: 'public' })])
-    await open(artifact)
-    await pick(menu('tier'), 'restricted')
-    expect(confirmBox()?.textContent).toContain('Anyone with the link who isn’t on the list will lose access.')
-    expect(confirmBox()?.textContent).toContain('The public link stops working.')
   })
 })
 
@@ -571,7 +617,7 @@ describe('folders (artifacts.md §6.1 rules 8 and 9, §6.4)', () => {
     })
     // Restricting the item changes nothing while the folder gives the organization access.
     await pick(menu('tier'), 'restricted')
-    expect(confirmBox()).toBeNull()
+    expect(confirmation()).toBeNull()
     expect(api.setGeneral).not.toHaveBeenCalled()
     expect(dialog().querySelector('[data-share-held-by-folder="general"]')?.textContent).toContain(
       'Change it on the folder.'
@@ -628,6 +674,26 @@ describe('folders (artifacts.md §6.1 rules 8 and 9, §6.4)', () => {
     expect(dialog().querySelector('[data-artifact-share-editors]')).toBeNull()
   })
 
+  it('asks before you remove yourself from a folder, naming the folder', async () => {
+    const folder = folderOf({
+      owner: null,
+      role: 'owner',
+      sharing: sharingOf({ owner: null, entries: [anaEntry] }),
+      permissions: { ...folderOf().permissions, share: true, transferOwnership: true }
+    })
+    await act(async () => {
+      root.render(
+        <SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}>
+          <FolderShareDialog folder={folder} onClose={onClose} />
+        </SWRConfig>
+      )
+    })
+    await settle()
+    await pick(menu('role', entry(anaEntry.key)), 'remove')
+    expect(confirmation()?.textContent).toContain('You’ll lose access to this folder.')
+    expect(api.removeAccess).not.toHaveBeenCalled()
+  })
+
   it('shows a folder’s editor who has access, read-only', async () => {
     who.userId = 'u-cleo'
     api.getFolder.mockResolvedValue(folderOf())
@@ -648,7 +714,7 @@ describe('folders (artifacts.md §6.1 rules 8 and 9, §6.4)', () => {
     expect(dialog().querySelector('[role="switch"]')).toBeNull()
   })
 
-  it('makes a folder Anyone with the link after the public notice, then copies its public page', async () => {
+  it('makes a folder Anyone with the link after its one question, then copies its public page', async () => {
     // Only the owner shares (D42): Ana owns this folder.
     const folder = folderOf({
       owner: person('u-ana', 'Ana'),
@@ -695,9 +761,9 @@ describe('folders (artifacts.md §6.1 rules 8 and 9, §6.4)', () => {
     expect(api.folderLinks).toHaveBeenCalledWith(FOLDER)
     await pick(menu('tier'), 'link')
     expect(api.setFolderGeneral).not.toHaveBeenCalled()
-    expect(confirmBox()?.textContent).toContain('everything in this folder')
+    expect(confirmation()?.textContent).toContain('Share with anyone who has the link?')
     api.folderLinks.mockResolvedValue([address])
-    await click(button('Share with anyone', confirmBox()!))
+    await click(confirmButton('Share'))
     expect(api.setFolderGeneral).toHaveBeenCalledWith(FOLDER, { tier: 'link', role: 'viewer', listed: false })
     expect(api.setGeneral).not.toHaveBeenCalled()
     await click(copyLink())

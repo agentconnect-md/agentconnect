@@ -44,6 +44,7 @@ export function ShareMenu<T extends string>({
   onPick: (value: T) => void
 }) {
   const valueId = useId()
+  const triggerRef = useRef<HTMLButtonElement>(null)
   const current = choices.find((choice) => choice.value === value)
   return (
     <AnchoredFlyout
@@ -56,6 +57,7 @@ export function ShareMenu<T extends string>({
         <>
           {busy ? <Spinner size={12} /> : null}
           <button
+            ref={triggerRef}
             type="button"
             aria-label={`${label}: ${current?.label ?? value}`}
             aria-haspopup="menu"
@@ -98,12 +100,14 @@ export function ShareMenu<T extends string>({
           value={value}
           onDismiss={() => close(true)}
           onPick={(next) => {
-            close(true)
+            // Back on the trigger before a pick can open a confirmation, which then hands focus back here.
+            triggerRef.current?.focus()
+            close()
             if (next !== value) onPick(next)
           }}
           onAction={(action) => {
-            // An action opens a confirmation, which takes focus instead of the trigger.
-            close(false)
+            triggerRef.current?.focus()
+            close()
             action.onSelect()
           }}
         />

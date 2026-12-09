@@ -8986,28 +8986,23 @@
       "linkUnavailable": "无法读取公开链接，请稍后重试。",
       "done": "完成",
       "confirm": {
-        "remove": "{name} 将失去此条目授予的访问权限，除非常规访问权限仍允许其访问。",
-        "removeSelf": "你将失去此条目授予的访问权限，之后可能无法再打开此工件。",
-        "transfer": "将 {name} 设为所有者？此操作立即生效，你将作为编辑者保留在列表中。",
-        "transferOther": "将 {name} 设为所有者？此操作立即生效。",
-        "lose": {
-          "conversationToRestricted": "{place} 会话中不在列表上的成员将失去访问权限。",
-          "organizationToRestricted": "{org} 中不在列表上的成员将失去访问权限。",
-          "organizationToConversation": "{org} 中既不在 {place} 会话中也不在列表上的成员将失去访问权限。",
-          "linkToRestricted": "拥有链接但不在列表上的人将失去访问权限。",
-          "linkToConversation": "拥有链接但既不在 {place} 会话中也不在列表上的人将失去访问权限。",
-          "linkToOrganization": "{org} 以外拥有链接的人将失去访问权限。"
+        "public": {
+          "title": "分享给任何拥有链接的人？",
+          "body": "对方无需登录即可打开。",
+          "action": "分享"
         },
-        "linkStops": "公开链接将失效。再次选择“任何拥有链接的人”会恢复相同的地址。",
-        "recall": "任何拥有链接的人都可以打开并下载此工件。即使之后更改此设置，已下载的副本也无法收回。",
-        "latest": "拥有此链接的人还会在后续修订版本发布后立即看到新版本。",
-        "goPublic": "分享给任何人",
-        "narrow": "更改访问权限",
-        "removeAction": "移除",
-        "transferAction": "转让",
-        "cancel": "取消",
-        "recallFolder": "任何拥有链接的人都能打开并下载这个文件夹中的全部内容，包括之后放进来的内容。已下载的副本无法收回，即使之后更改此设置。",
-        "latestFolder": "任何拥有链接的人也会在其中内容的新修订发布后立即看到。"
+        "transfer": {
+          "title": "将 {name} 设为所有者？",
+          "body": "你将继续作为编辑者。",
+          "bodyOther": "之后由对方决定谁可以访问。",
+          "action": "转让"
+        },
+        "removeSelf": {
+          "title": "移除自己？",
+          "body": "你将无法再访问此工件。",
+          "bodyFolder": "你将无法再访问此文件夹。",
+          "action": "移除"
+        }
       },
       "errors": {
         "forbidden": "你在此工件上的角色不允许此操作。",

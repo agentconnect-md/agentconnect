@@ -428,8 +428,7 @@ open, share, Edit with agent, rename, delete.
 └──────────────────────────────────────────┘
 ```
 
-The two warnings before switching to `public` (downloaded copies cannot be recalled; a `latest` link shows every later
-revision live) show as on web.
+Switching to `public` asks first in one sentence, as on web (artifacts.md D50).
 
 ### 5.2 Mac
 
