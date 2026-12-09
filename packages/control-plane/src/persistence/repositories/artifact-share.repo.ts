@@ -321,7 +321,7 @@ export class PgArtifactShareRepo implements ArtifactShareRepo {
     enabledByIdentity: string
   ): Promise<ArtifactShareRecord | null> {
     const updated = await this.db.artifactShare.updateManyAndReturn({
-      where: { id, orgId, artifactId, revokedAt: null },
+      where: { id, orgId, artifactId, kind: 'latest', revokedAt: null },
       data: { audience, enabledByIdentity, updatedAt: new Date() }
     })
     return updated[0] ? toShare(updated[0]) : null

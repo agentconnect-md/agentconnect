@@ -85,7 +85,7 @@ export function ArtifactShareDialog({ artifact, onClose }: { artifact: SharedArt
   )
 }
 
-/** The same dialog for a folder: what is in it gets what it gives (rule 9); it has no links of its own yet. */
+/** The same dialog for a folder: what is in it gets what it gives (rule 9), including its public link. */
 export function FolderShareDialog({ folder, onClose }: { folder: SharedFolder; onClose: () => void }) {
   return createPortal(
     <ShareDialogContent subject={{ kind: 'folder', value: folder }} onClose={onClose} />,

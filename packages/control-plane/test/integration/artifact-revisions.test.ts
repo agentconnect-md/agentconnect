@@ -154,6 +154,29 @@ describe('no link fixed to one revision (D45)', () => {
     expect(listed.json().shares.map((s: { id: string }) => s.id)).toEqual([latest.id])
   })
 
+  it('cannot reset or change the audience of an old revision link, even before migration', async () => {
+    const { h, dana, agent, sessionId, id } = await danasArtifact()
+    const pinned = await linkRow(id, 'revision')
+    const app = appAs(dana, h)
+    const path = `${ORG}/artifacts/${id}/shares/${pinned.id}`
+    expect((await app.inject({ method: 'PATCH', url: path, payload: { audience: 'org' } })).statusCode).toBe(404)
+    expect((await app.inject({ method: 'POST', url: `${path}/reset` })).statusCode).toBe(404)
+    const err = await h.service
+      .unshare(DEFAULT_ORG_ID, {
+        agentId: agent.id,
+        sessionId,
+        artifactId: id,
+        shareId: pinned.id,
+        reset: true,
+        initiator: { kind: 'console', userId: dana }
+      })
+      .catch((e: unknown) => e)
+    expect(err).toBeInstanceOf(ArtifactRefusal)
+    expect((err as ArtifactRefusal).reason).toBe('share-not-found')
+    expect((await prisma.artifactShare.findUniqueOrThrow({ where: { id: pinned.id } })).audience).toBe('public')
+    expect(await prisma.artifactShareRetiredToken.count({ where: { shareId: pinned.id } })).toBe(0)
+  })
+
   it('lists only latest links on the organization owners’ public-links review', async () => {
     const { h, id } = await danasArtifact()
     await linkRow(id, 'revision')

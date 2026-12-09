@@ -267,6 +267,8 @@ export class ArtifactShareService {
 
   /** A new address on the same row, live or off as it was; the old one answers 410 (P7). */
   async reset(orgId: string, artifactId: string, shareId: string): Promise<ArtifactShareRecord | 'legacy' | null> {
+    const share = await this.deps.shares.get(orgId, artifactId, shareId)
+    if (!share || share.kind !== 'latest') return null
     const fresh = await this.freshToken(orgId)
     return this.deps.shares.reset(orgId, artifactId, shareId, fresh, new Date(this.deps.clock.now()))
   }

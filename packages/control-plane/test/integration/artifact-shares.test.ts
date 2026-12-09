@@ -483,7 +483,7 @@ describe('artifact link management', () => {
     expect((await app.inject({ method: 'GET', url: shares(o) })).json().shares).toEqual([])
     // It can still be turned off, never reset.
     const reset = await app.inject({ method: 'POST', url: `${shares(o)}/${legacy.id}/reset` })
-    expect(reset.json()).toMatchObject({ code: 'ARTIFACT_SHARE_LEGACY' })
+    expect(reset.statusCode).toBe(404)
     expect((await app.inject({ method: 'DELETE', url: `${shares(o)}/${legacy.id}` })).statusCode).toBe(204)
   })
 
@@ -910,7 +910,7 @@ describe('agent share tools', () => {
     expect(await read(done.reset!.linkPath!)).toBe(200)
 
     const legacy = await legacyLink(orgArtifact.artifactId, 'org', `user:${erin.userId}`)
-    expect((await refusal(reset(legacy.id, dana.userId))).reason).toBe('share-legacy')
+    expect((await refusal(reset(legacy.id, dana.userId))).reason).toBe('share-not-found')
     // A legacy link can still be turned off, by whoever may share and not by the member who turned it on.
     const turnOff = (userId: string) =>
       h.service.unshare(DEFAULT_ORG_ID, { ...base, shareId: legacy.id, initiator: console_(userId) })
