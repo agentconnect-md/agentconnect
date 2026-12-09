@@ -102,21 +102,36 @@ describe('Restore this revision (artifacts.md D46)', () => {
     expect(container.querySelector('[data-artifact-restore-confirm]')).toBeNull()
   })
 
-  it('says a newer revision got there first, and repeats a failed click with the same key', async () => {
+  it('asks for a new confirmation after a stale restore, with a new key and the new base', async () => {
     api.restore.mockRejectedValueOnce(
       new ApiError('stale', 409, 'ARTIFACT_STALE_BASE', { details: { latest: { revision: 5 } } })
     )
-    api.restore.mockRejectedValueOnce(new ApiError('copy', 503, 'ARTIFACT_RESTORE_COPY_FAILED'))
     await render()
     await click(button('Restore this revision'))
     await click(button('Restore'))
     expect(container.querySelector('[role="alert"]')!.textContent).toBe(
       'Revision 5 was published in the meantime. Look at it before restoring.'
     )
+    expect(container.querySelector('[data-artifact-restore-confirm]')).toBeNull()
+    await render({ latest: 5 })
+    await click(button('Restore this revision'))
+    api.restore.mockResolvedValueOnce({ id: ID, latestRevision: 6, restoredRevision: 6 })
+    await click(button('Restore'))
+    const [first, second] = api.restore.mock.calls.map((call) => call[2])
+    expect(second.baseRevision).toBe(5)
+    expect(second.idempotencyKey).not.toBe(first.idempotencyKey)
+    expect(onRestored).toHaveBeenCalledWith(6)
+  })
+
+  it('retries a failed copy with the same request even after the latest revision changes', async () => {
+    api.restore.mockRejectedValue(new ApiError('copy', 503, 'ARTIFACT_RESTORE_COPY_FAILED'))
+    await render()
+    await click(button('Restore this revision'))
     await click(button('Restore'))
     expect(container.querySelector('[role="alert"]')!.textContent).toBe('Couldn’t restore this revision. Try again.')
-    const [first, second] = api.restore.mock.calls.map((call) => call[2].idempotencyKey)
-    expect(first).toBe(second)
+    await render({ latest: 5 })
+    await click(button('Restore'))
+    expect(api.restore.mock.calls[1]).toEqual(api.restore.mock.calls[0])
     expect(onRestored).not.toHaveBeenCalled()
     await click(button('Cancel'))
     expect(container.querySelector('[data-artifact-restore-confirm]')).toBeNull()

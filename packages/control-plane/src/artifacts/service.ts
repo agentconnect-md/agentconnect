@@ -1689,9 +1689,12 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
         if (target.state === 'ready') return done(result.artifact)
         // A repeated click finishes what an earlier one left, and restarts its cleanup clock (§10.1).
         if (!(await artifacts.touchUploads(orgId, artifact.id, target.number, new Date(now())))) {
-          const settled = await artifacts.get(orgId, artifact.id)
-          if (settled && settled.latestRevision >= target.number) return done(settled)
-          throw notFound()
+          const settled = await artifacts.markReady(orgId, artifact.id, target.number)
+          if (!settled) throw notFound()
+          if (settled.state === 'closed') {
+            throw await staleBase(orgId, artifact.id, settled.artifact.latestRevision, baseRevision)
+          }
+          return done(settled.artifact)
         }
       }
       try {

@@ -27,7 +27,7 @@ export function RestoreRevision({
   const { activeOrg } = useOrgs()
   const { mutate } = useSWRConfig()
   // One key per confirmation, so a repeated click returns the same revision.
-  const [confirming, setConfirming] = useState<{ key: string } | null>(null)
+  const [confirming, setConfirming] = useState<{ key: string; revision: number; baseRevision: number } | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   if (!artifact.permissions.restore || revision >= artifact.latestRevision) return null
@@ -44,14 +44,14 @@ export function RestoreRevision({
     return t('restoreFailed')
   }
 
-  const restore = async (key: string) => {
+  const restore = async (confirmed: NonNullable<typeof confirming>) => {
     if (busy) return
     setBusy(true)
     setError(null)
     try {
-      const restored = await restoreArtifactRevision(artifact.id, revision, {
-        baseRevision: artifact.latestRevision,
-        idempotencyKey: key
+      const restored = await restoreArtifactRevision(artifact.id, confirmed.revision, {
+        baseRevision: confirmed.baseRevision,
+        idempotencyKey: confirmed.key
       })
       const { restoredRevision, ...body } = restored
       await mutate(consoleKeys.artifact(activeOrg?.id, artifact.id), body, { revalidate: false })
@@ -61,6 +61,7 @@ export function RestoreRevision({
       setError(refusal(e))
       // A newer revision or a lost view is read again, so the notice and the menu match the artifact.
       if (e instanceof ApiError && (e.status === 404 || e.code === 'ARTIFACT_STALE_BASE')) {
+        setConfirming(null)
         void mutate(consoleKeys.artifact(activeOrg?.id, artifact.id))
       }
     } finally {
@@ -77,7 +78,7 @@ export function RestoreRevision({
           data-artifact-restore=""
           onClick={() => {
             setError(null)
-            setConfirming({ key: `restore-${crypto.randomUUID()}` })
+            setConfirming({ key: `restore-${crypto.randomUUID()}`, revision, baseRevision: artifact.latestRevision })
           }}
         >
           {t('restore')}
@@ -95,7 +96,9 @@ export function RestoreRevision({
       data-artifact-restore-confirm=""
       className="flex w-full flex-col gap-2 rounded-md bg-(--surface-card) px-3 py-2"
     >
-      <span className={HINT}>{t('restoreConfirm', { number: revision, latest: artifact.latestRevision })}</span>
+      <span className={HINT}>
+        {t('restoreConfirm', { number: confirming.revision, latest: confirming.baseRevision })}
+      </span>
       {error ? (
         <span role="alert" className="font-sans text-[12px] font-normal leading-normal text-(--status-error)">
           {error}
@@ -105,7 +108,7 @@ export function RestoreRevision({
         <Button variant="ghost" size="xs" disabled={busy} onClick={() => setConfirming(null)}>
           {t('restoreCancel')}
         </Button>
-        <Button variant="primary" size="xs" disabled={busy} onClick={() => void restore(confirming.key)}>
+        <Button variant="primary" size="xs" disabled={busy} onClick={() => void restore(confirming)}>
           {busy ? <Spinner size={12} /> : null}
           {t('restoreAction')}
         </Button>

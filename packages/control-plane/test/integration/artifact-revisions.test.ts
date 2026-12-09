@@ -1,7 +1,7 @@
 // Revisions are viewed and restored, never linked on their own (artifacts.md D45, D46), against real Postgres.
 import { randomUUID } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { prisma } from '../setup.db.js'
 import { buildHttpApp, TEST_API_KEY_PEPPER, TEST_SEALING_CIPHER, type HttpApp } from '../fakes/build-http.js'
 import { seedSessionMeta } from '../fixtures/seed.js'
@@ -234,7 +234,8 @@ describe('restoring a revision (D46)', () => {
       h.bucket.beforeCopy = undefined
       await publish(h, agent, sessionId, { artifactId: id, initiator: { kind: 'console', userId: dana } })
     }
-    const raced = await restoreAs(dana, h, id, 1, { baseRevision: 2 })
+    const idempotencyKey = `click-${randomUUID()}`
+    const raced = await restoreAs(dana, h, id, 1, { baseRevision: 2, idempotencyKey })
     expect(raced.statusCode).toBe(409)
     expect(raced.json()).toMatchObject({ code: 'ARTIFACT_STALE_BASE', details: { latest: { revision: 4 } } })
     const rows = await revisions(id)
@@ -245,6 +246,32 @@ describe('restoring a revision (D46)', () => {
       [4, 'ready']
     ])
     expect((await prisma.artifact.findUniqueOrThrow({ where: { id } })).latestRevision).toBe(4)
+    const retry = await restoreAs(dana, h, id, 1, { baseRevision: 2, idempotencyKey })
+    expect(retry.statusCode).toBe(409)
+    expect(retry.json()).toMatchObject({ code: 'ARTIFACT_STALE_BASE', details: { latest: { revision: 4 } } })
+  })
+
+  it('does not report a closed restore as successful when another request settles it during replay', async () => {
+    const repo = new PgArtifactRepo(prisma)
+    const h = harness([], repo)
+    const { dana, agent, sessionId, id } = await danasArtifact(h)
+    const idempotencyKey = `click-${randomUUID()}`
+    h.bucket.failCopies = true
+    expect((await restoreAs(dana, h, id, 1, { baseRevision: 2, idempotencyKey })).statusCode).toBe(503)
+    h.bucket.failCopies = false
+    const touch = repo.touchUploads.bind(repo)
+    const spy = vi.spyOn(repo, 'touchUploads').mockImplementationOnce(async (...args) => {
+      await publish(h, agent, sessionId, { artifactId: id, initiator: { kind: 'console', userId: dana } })
+      await repo.markReady(DEFAULT_ORG_ID, id, 3)
+      return touch(...args)
+    })
+    try {
+      const retry = await restoreAs(dana, h, id, 1, { baseRevision: 2, idempotencyKey })
+      expect(retry.statusCode).toBe(409)
+      expect(retry.json()).toMatchObject({ code: 'ARTIFACT_STALE_BASE', details: { latest: { revision: 4 } } })
+    } finally {
+      spy.mockRestore()
+    }
   })
 
   it('answers a repeated click with the same revision and refuses its key for another restore', async () => {
