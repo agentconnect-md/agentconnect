@@ -325,6 +325,18 @@ describe('ArtifactsView list', () => {
     expect([...second!.querySelectorAll('[data-person-cell]')].map((el) => el.textContent)).toEqual(['AAcme'])
   })
 
+  it('opens a row from anywhere but its own controls, as the console’s other lists do', async () => {
+    api.listArtifacts.mockResolvedValue(page([row(1)]))
+    await renderView()
+    const first = container.querySelector<HTMLElement>('[data-artifact-row]')!
+    expect(first.classList.contains('click')).toBe(true)
+    await act(async () => first.querySelector<HTMLElement>('[data-agent-cell]')!.click())
+    expect(nav.push).toHaveBeenCalledExactlyOnceWith(`/acme/artifacts/${id(1)}`)
+    nav.push.mockReset()
+    await act(async () => first.querySelector<HTMLButtonElement>('button[aria-haspopup="menu"]')!.click())
+    expect(nav.push).not.toHaveBeenCalled()
+  })
+
   it('names an agent no longer in the roster by its recorded name', async () => {
     const gone = { agentId: '5d2f4e11-0c9a-4b7e-8f31-6a1d2c3b4e5f', name: 'retired-bot' }
     api.listArtifacts.mockResolvedValue(page([row(1, { latest: { ...row(1).latest, producedBy: gone } })]))
