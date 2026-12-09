@@ -2779,13 +2779,16 @@ export function buildContainer(
     ...(orgSsoDomains ? { ssoDomains: orgSsoDomains } : {}),
     ...(orgSsoConnections ? { ssoConnections: orgSsoConnections } : {})
   }
-  // Re-settles active SSO hourly, so a withdrawal that failed when its policy arrived still converges.
-  const orgSsoPlanSweeper = orgSsoConnections
+  // Re-settles every org still using SSO hourly, so a withdrawal that failed when its policy arrived still converges.
+  const orgSsoPlanSweeper = orgSsoDomains
     ? new OrgSsoSweeper({
         name: 'plan',
         sweep: async () => {
-          const orgIds = new Set((await repos.orgSsoConnection.listActiveDomains()).map((row) => row.orgId))
-          for (const orgId of orgIds) await settleOrgSso(featureSettleDeps, orgId)
+          for (const orgId of await repos.orgDomain.listOrgsUsingSso()) {
+            await settleOrgSso(featureSettleDeps, orgId).catch((err: unknown) =>
+              orgSsoWarn.warn({ err, orgId }, 'org sso: plan withdrawal failed; retrying next pass')
+            )
+          }
         },
         firstDelayMs: 10 * 60_000,
         intervalMs: 60 * 60_000,

@@ -276,12 +276,21 @@ export class OrgSsoConnectionService {
   }
 
   /** Lifts the restriction on the organization's domains, an open test window's and the enforcement included; people already linked can still sign in through the connection. */
-  async deactivate(orgId: string, actorUserId: string | null): Promise<OrgSsoConnectionView | null> {
+  async deactivate(orgId: string, actorUserId: string): Promise<OrgSsoConnectionView | null> {
     const { connections, clock } = this.deps
     const row = await connections.deactivate(orgId, new Date(clock.now()), actorUserId)
     if (!row) return null
     await this.settle(row)
     return this.view(row)
+  }
+
+  /** The deployment deactivates for a plan without the feature; the domains are unbound first, so a failure leaves the row active for the next pass. */
+  async withdraw(orgId: string): Promise<void> {
+    const { connections, idp, clock } = this.deps
+    const row = await connections.getForOrg(orgId)
+    if (!row || row.activatedAt === null) return
+    await idp.setDomains(row.logtoConnectorId, [])
+    await connections.deactivate(orgId, new Date(clock.now()), null)
   }
 
   /** Delete the connector, and with it every identity it established, then the row. */

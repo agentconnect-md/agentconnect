@@ -767,6 +767,12 @@ describe('HttpBotOrchestrator — attributed route compilation (§10)', () => {
     ])
     await makeOrch(refusing).syncBot(BOT)
     expect(ch.sends.filter((s) => s.type === 'rc/bot-assign')).toEqual([])
+    expect(ch.sends.filter((s) => s.type === 'rc/bot-unassign')).toHaveLength(1)
+    // The send-only specs leave the daemons too, so the agent cannot send through a row that serves nothing.
+    const active = integrations.filter((i) => i.status === 'active').map((i) => i.id)
+    expect(active.length).toBeGreaterThan(0)
+    expect([...new Set(removals.map((r) => r.integrationId))].sort()).toEqual([...active].sort())
+    expect(upserts).toEqual([])
     const fresh = new FakeChannel('77777777-7777-4777-8777-777777777777')
     await makeOrch(refusing).replayTo(fresh)
     expect(fresh.sends.filter((s) => s.type === 'rc/bot-assign')).toEqual([])

@@ -185,7 +185,7 @@ organization may take an address. Without it, a create answers 403
 
 An address the organization already holds keeps its row while the feature is out. The
 relay is not given it, so inbound mail is refused as for an address that does not exist,
-and the daemon is sent no spec for it, so the agent sends nothing from it. The agent's
+and its send-only spec is removed from the daemons, so the agent sends nothing from it. The agent's
 card says the plan lacks Email. When a policy that includes the feature arrives, the
 address is assigned again and works as before, with nothing for the owner to do.
 

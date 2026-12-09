@@ -297,14 +297,18 @@ are never refused. The organization's own reads carry `included`, so the console
 instead of offering a step that fails.
 
 **Withdrawal.** After a delivery at or above the stored revision, the Control Plane settles what
-the list no longer includes. An active single sign-on connection is deactivated by the deployment
-(a null actor in the audit) and a `domain` member source returns to `invite`; the connection's
-settings and the verified domains are kept, so an owner activates again once the feature is back.
-An email address keeps its row; its bot is re-synced, the relay stops hosting it, so inbound mail
-is refused as for an unknown address, and the daemon is sent no spec for it, so the agent sends
-nothing. When the list includes `email` again, delivery resumes on the same re-sync. A settle that
-fails is logged and does not fail the delivery: an hourly pass settles every organization with an
-active connection again, and a redelivery of the same revision settles again.
+the list no longer includes, as the deployment (a null actor in the audit). For single sign-on, a
+`domain` member source returns to `invite` first, a local write, so joining by domain stops even
+while the identity service is down; then the connection's domains are unbound at the identity
+service, and only after that is the row deactivated, so a failure leaves the row active. The
+connection's settings and the verified domains are kept, so an owner activates again once the
+feature is back. An email address keeps its row; its bot is re-synced, the relay stops hosting it,
+so inbound mail is refused as for an unknown address, and its send-only specs are removed from the
+daemons, so the agent sends nothing. When the list includes `email` again, the same re-sync
+assigns the address and delivers the specs. The single sign-on and bot steps run independently.
+A settle that fails is logged and does not fail the delivery: an hourly pass settles again every
+organization with an active connection or a `domain` member source, and a redelivery of the same
+revision settles again.
 
 ## History retention
 

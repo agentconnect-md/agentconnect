@@ -445,12 +445,13 @@ connection or a domain, and the deployment administrator's recovery paths stay o
 `GET /` carries `included`, and the console says the plan lacks the feature in place of
 the setup actions.
 
-When a policy without the feature arrives, the Control Plane deactivates an active
-connection as the deployment and returns a `domain` member source to `invite`. Members
-keep their accounts and sign in as their identities allow once the domains are unbound
-(§4.1); the connection's settings and the verified domains are kept, so an owner whose
-plan includes the feature again activates and enforces again without setting anything
-up.
+When a policy without the feature arrives, the Control Plane, as the deployment, returns
+a `domain` member source to `invite`, unbinds the connection's domains at the identity
+service, and only then deactivates the row, so an identity service that is down leaves the
+connection active for the hourly pass to withdraw again. Members keep their accounts and
+sign in as their identities allow once the domains are unbound (§4.1); the connection's
+settings and the verified domains are kept, so an owner whose plan includes the feature
+again activates and enforces again without setting anything up.
 
 ## 5. What must hold for an organization's connection
 

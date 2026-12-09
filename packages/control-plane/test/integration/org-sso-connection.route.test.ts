@@ -15,6 +15,7 @@ import { ORG_SSO_LOOKUP_TTL_MS, OrgSsoSignInLookup } from '../../src/org-sso/loo
 import { OrgSsoMembership } from '../../src/org-sso/membership.js'
 import { OrganizationMemberSource } from '../../src/org-sso/member-source.js'
 import { DEFAULT_ORG_ID, DEFAULT_OWNER_ID } from '../../prisma/seed.js'
+import { orgFeatures, settleOrgSso } from '../../src/registry/orgFeatures.js'
 import { PgUserRepo } from '../../src/persistence/repositories/user.repo.js'
 
 const SSO = `/api/v1/orgs/${DEFAULT_ORG_ID}/sso`
@@ -523,6 +524,52 @@ describe('organization SSO connection', () => {
     await post(app, `${SSO}/connection/test`)
     expect((await post(app, `${SSO}/connection/deactivate`)).json()).toMatchObject({ status: 'tested' })
     expect(idp.only().domains).toEqual([])
+  })
+
+  it('withdraws for a plan without single sign-on, stopping domain joins first and keeping the row active until the identity service unbinds', async () => {
+    const app = start()
+    await verifiedDomain(app, 'example.test')
+    await save(app)
+    await passTest(app)
+    expect((await post(app, `${SSO}/connection/activate`)).statusCode).toBe(200)
+    const toDomain = await app.inject({
+      method: 'PUT',
+      url: `${SSO}/member-source`,
+      payload: { memberSource: 'domain' }
+    })
+    expect(toDomain.statusCode).toBe(200)
+    const repo = new PgOrgDomainRepo(prisma)
+    expect(await repo.listOrgsUsingSso()).toEqual([DEFAULT_ORG_ID])
+    const settle = {
+      features: orgFeatures({ features: async () => [] }),
+      bots: { listForOrg: async () => [] },
+      syncBot: async () => undefined,
+      ssoDomains: domains,
+      ssoConnections: connections
+    }
+
+    idp.down = true
+    await expect(settleOrgSso(settle, DEFAULT_ORG_ID)).rejects.toThrow()
+    expect(await repo.memberSource(DEFAULT_ORG_ID)).toBe('invite')
+    expect((await prisma.orgSsoConnection.findFirst())?.activatedAt).not.toBeNull()
+    expect(idp.only().domains).toEqual(['example.test'])
+    // Still active, so the hourly pass selects it again.
+    expect(await repo.listOrgsUsingSso()).toEqual([DEFAULT_ORG_ID])
+
+    idp.down = false
+    await settleOrgSso(settle, DEFAULT_ORG_ID)
+    expect(idp.only().domains).toEqual([])
+    expect(await prisma.orgSsoConnection.findFirst()).toMatchObject({ activatedAt: null, enforcedAt: null })
+    expect(await repo.listOrgsUsingSso()).toEqual([])
+    // The settings and the verified domain stay for an owner whose plan includes it again.
+    expect(idp.only().config).not.toBeNull()
+    expect(await prisma.orgDomain.count({ where: { verifiedAt: { not: null } } })).toBe(1)
+    const audit = await prisma.auditEvent.findMany({
+      where: { kind: 'org_sso_change' },
+      orderBy: { id: 'desc' },
+      take: 2
+    })
+    expect(audit.map((event) => event.actorUserId)).toEqual([null, null])
   })
 
   it('activates only a tested connection whose domains still resolve, and binds them', async () => {

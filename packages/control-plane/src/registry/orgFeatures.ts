@@ -32,21 +32,27 @@ export interface OrgFeatureSettleDeps {
   /** Re-offers one relay-hosted bot, which its platform may now release or assign. */
   syncBot(botId: string): Promise<void>
   ssoDomains?: Pick<OrgSsoDomainService, 'memberSource' | 'setMemberSource'>
-  ssoConnections?: Pick<OrgSsoConnectionService, 'deactivate'>
+  ssoConnections?: Pick<OrgSsoConnectionService, 'withdraw'>
 }
 
 /** Withdraws organization SSO from an org that no longer includes it; its settings and verified domains stay. */
 export async function settleOrgSso(deps: OrgFeatureSettleDeps, orgId: string): Promise<void> {
   if (!deps.ssoDomains || (await deps.features.has(orgId, OrgFeature.OrganizationSso))) return
-  await deps.ssoConnections?.deactivate(orgId, null)
+  // The member source is a local write, so joining by domain stops even while the identity service is down.
   if ((await deps.ssoDomains.memberSource(orgId)) === 'domain')
     await deps.ssoDomains.setMemberSource(orgId, 'invite', null)
+  await deps.ssoConnections?.withdraw(orgId)
 }
 
 /** After a policy applies: withdraw organization SSO if it left, and re-offer every relay-hosted bot, whose platform may gate it on a feature. */
 export async function settleOrgFeatures(deps: OrgFeatureSettleDeps, orgId: string): Promise<void> {
-  await settleOrgSso(deps, orgId)
+  // A failed SSO withdrawal still lets the bots settle; it is reported after them.
+  const sso = await settleOrgSso(deps, orgId).then(
+    () => null,
+    (err: unknown) => ({ err })
+  )
   for (const bot of await deps.bots.listForOrg(OrgId(orgId))) {
     if (bot.transport === 'http') await deps.syncBot(bot.id)
   }
+  if (sso) throw sso.err
 }

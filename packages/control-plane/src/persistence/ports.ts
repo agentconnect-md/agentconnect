@@ -10229,6 +10229,8 @@ export interface OrgDomainRepo {
   ): Promise<OrgMemberSource | 'no_domain'>
   /** System tier: the organization that verified this domain and takes its addresses as members, or null. */
   findJoinableOrg(domain: string): Promise<string | null>
+  /** System tier: organizations with an active connection or joining by domain, the ones a plan withdrawal still has to reach. */
+  listOrgsUsingSso(): Promise<string[]>
   /** System tier: verified rows whose last check is older than `before`, least recently checked first. */
   listDueForRecheck(before: Date, limit: number): Promise<OrgDomainRecord[]>
   /** System tier: drop pending claims past their expiry. */

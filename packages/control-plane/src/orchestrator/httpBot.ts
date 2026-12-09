@@ -299,8 +299,11 @@ export class HttpBotOrchestrator {
       }
       return
     }
-    if (!(await this.relayHosted(bot))) {
+    const hosting = await this.relayHosting(bot)
+    if (hosting !== 'hosted') {
       await this.unassign(bot)
+      // An installed row its platform now refuses serves nothing: its send-only specs leave the daemons too.
+      if (hosting === 'refused') await this.pullSpecs(bot)
       return
     }
     const compiled = await this.compile(bot)
@@ -1897,10 +1900,27 @@ export class HttpBotOrchestrator {
 
   /** An installed HTTP bot its platform lets the relay host; any other is released. */
   private async relayHosted(bot: BotRecord): Promise<boolean> {
-    if (bot.transport !== 'http' || bot.revokedAt) return false
+    return (await this.relayHosting(bot)) === 'hosted'
+  }
+
+  /** `refused`: an installed HTTP row its platform will not let the relay host now. */
+  private async relayHosting(bot: BotRecord): Promise<'hosted' | 'ineligible' | 'refused'> {
+    if (bot.transport !== 'http' || bot.revokedAt) return 'ineligible'
     const provider = this.platforms.get(bot.platform)
-    if (bot.agentIds.length === 0 && !provider?.retainUnboundIngress) return false
-    return (await provider?.relayAssignable?.(bot)) !== false
+    if (bot.agentIds.length === 0 && !provider?.retainUnboundIngress) return 'ineligible'
+    return (await provider?.relayAssignable?.(bot)) === false ? 'refused' : 'hosted'
+  }
+
+  /** Remove the bot's send-only specs from every daemon serving its installs; an offline daemon drops them at its next register. */
+  private async pullSpecs(bot: BotRecord): Promise<void> {
+    for (const integration of await this.integrations.listForBot(bot.id)) {
+      const agent = await this.agents.getUnscoped(integration.agentId)
+      if (!agent) continue
+      await this.agentDelivery.integrationRemove(agent, integration.id, integration.orgId, (err) => {
+        if (!(err instanceof NoConnection)) throw err
+        this.log.debug?.({ integrationId: integration.id }, 'http-bot: spec removal skipped — daemon offline')
+      })
+    }
   }
 
   private unboundIngressPlatforms(): string[] {

@@ -4,7 +4,7 @@ import { orgFeatures, settleOrgFeatures, settleOrgSso, type OrgFeatureSettleDeps
 
 const listed = (features: readonly string[] | null) => orgFeatures({ features: async () => features })
 
-function deps(features: readonly string[] | null, memberSource: 'invite' | 'domain' = 'domain') {
+function deps(features: readonly string[] | null, memberSource: 'invite' | 'domain' = 'domain', idpDown = false) {
   const calls: unknown[][] = []
   const settle: OrgFeatureSettleDeps = {
     features: listed(features),
@@ -21,7 +21,10 @@ function deps(features: readonly string[] | null, memberSource: 'invite' | 'doma
       setMemberSource: vi.fn(async (...args: unknown[]) => void calls.push(['setMemberSource', ...args])) as never
     },
     ssoConnections: {
-      deactivate: vi.fn(async (...args: unknown[]) => void calls.push(['deactivate', ...args])) as never
+      withdraw: vi.fn(async (orgId: string) => {
+        if (idpDown) throw new Error('identity service unreachable')
+        calls.push(['withdraw', orgId])
+      })
     }
   }
   return { settle, calls }
@@ -36,13 +39,19 @@ describe('organization features', () => {
     expect(await listed(['email']).has('org-1', 'organizationSso')).toBe(false)
   })
 
-  it('deactivates single sign-on and stops domain joins when the plan drops it, as the deployment', async () => {
+  it('stops domain joins, then withdraws the connection, when the plan drops single sign-on', async () => {
     const { settle, calls } = deps(['email'])
     await settleOrgSso(settle, 'org-1')
     expect(calls).toEqual([
-      ['deactivate', 'org-1', null],
-      ['setMemberSource', 'org-1', 'invite', null]
+      ['setMemberSource', 'org-1', 'invite', null],
+      ['withdraw', 'org-1']
     ])
+  })
+
+  it('stops domain joins even when the identity service refuses the withdrawal, which the next pass retries', async () => {
+    const { settle, calls } = deps(['email'], 'domain', true)
+    await expect(settleOrgSso(settle, 'org-1')).rejects.toThrow('identity service unreachable')
+    expect(calls).toEqual([['setMemberSource', 'org-1', 'invite', null]])
   })
 
   it('leaves single sign-on alone while the plan includes it, and an invite-only org’s member source alone', async () => {
@@ -51,12 +60,18 @@ describe('organization features', () => {
     expect(kept.calls).toEqual([])
     const invite = deps([], 'invite')
     await settleOrgSso(invite.settle, 'org-1')
-    expect(invite.calls).toEqual([['deactivate', 'org-1', null]])
+    expect(invite.calls).toEqual([['withdraw', 'org-1']])
   })
 
   it('re-syncs the organization’s HTTP bots after settling, so their platforms re-read the plan', async () => {
     const { settle, calls } = deps(['organizationSso'])
     await settleOrgFeatures(settle, 'org-1')
+    expect(calls).toEqual([['syncBot', 'bot-http']])
+  })
+
+  it('re-syncs the bots even when the SSO withdrawal fails, then reports the failure', async () => {
+    const { settle, calls } = deps([], 'invite', true)
+    await expect(settleOrgFeatures(settle, 'org-1')).rejects.toThrow('identity service unreachable')
     expect(calls).toEqual([['syncBot', 'bot-http']])
   })
 })

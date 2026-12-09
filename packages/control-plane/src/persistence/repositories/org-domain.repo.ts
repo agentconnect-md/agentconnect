@@ -183,6 +183,14 @@ export class PgOrgDomainRepo implements OrgDomainRepo {
     return row?.orgId ?? null
   }
 
+  async listOrgsUsingSso(): Promise<string[]> {
+    const rows = await this.db.org.findMany({
+      where: { OR: [{ memberSource: 'domain' }, { ssoConnection: { activatedAt: { not: null } } }] },
+      select: { id: true }
+    })
+    return rows.map((row) => row.id)
+  }
+
   listDueForRecheck(before: Date, limit: number): Promise<OrgDomainRecord[]> {
     return this.db.orgDomain.findMany({
       where: { verifiedAt: { not: null }, OR: [{ lastCheckedAt: null }, { lastCheckedAt: { lt: before } }] },
