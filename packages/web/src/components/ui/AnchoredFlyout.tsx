@@ -106,7 +106,9 @@ export function AnchoredFlyout({
     if (!open) return
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'Escape') return
+      // Stopped as well as prevented: a passive listener registered here first makes `preventDefault` a no-op for every later one.
       event.preventDefault()
+      event.stopPropagation()
       close(true)
     }
     const onScroll = (event: Event) => {
