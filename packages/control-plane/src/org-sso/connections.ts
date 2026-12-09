@@ -284,6 +284,15 @@ export class OrgSsoConnectionService {
     return this.view(row)
   }
 
+  /** The deployment deactivates for a plan without the feature; the domains are unbound first, so a failure leaves the row active for the next pass. */
+  async withdraw(orgId: string): Promise<void> {
+    const { connections, idp, clock } = this.deps
+    const row = await connections.getForOrg(orgId)
+    if (!row || row.activatedAt === null) return
+    await idp.setDomains(row.logtoConnectorId, [])
+    await connections.deactivate(orgId, new Date(clock.now()), null)
+  }
+
   /** Delete the connector, and with it every identity it established, then the row. */
   async remove(orgId: string, actorUserId: string): Promise<boolean> {
     const { connections, idp } = this.deps

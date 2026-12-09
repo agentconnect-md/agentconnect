@@ -201,11 +201,33 @@ describe('the Email provider (email-integration.md §3)', () => {
     const stale = bot('helper@old.example.test')
     for (const provider of [createEmailCpProvider({ mailDomain: DOMAIN }), createEmailCpProvider()]) {
       expect(await provider.projectIntegrationConfig(integration, stale, core, emailSecrets())).toBeUndefined()
-      expect(provider.relayAssignable!(stale)).toBe(false)
+      expect(await provider.relayAssignable!(stale)).toBe(false)
     }
-    expect(createEmailCpProvider({ mailDomain: DOMAIN }).relayAssignable!(bot(`helper@${DOMAIN}`))).toBe(true)
+    expect(await createEmailCpProvider({ mailDomain: DOMAIN }).relayAssignable!(bot(`helper@${DOMAIN}`))).toBe(true)
     // A suffix match alone is not the domain.
-    expect(createEmailCpProvider({ mailDomain: DOMAIN }).relayAssignable!(bot(`helper@evil-${DOMAIN}`))).toBe(false)
+    expect(await createEmailCpProvider({ mailDomain: DOMAIN }).relayAssignable!(bot(`helper@evil-${DOMAIN}`))).toBe(
+      false
+    )
+  })
+
+  it('keeps the address but delivers nothing, and claims nothing new, while the plan lacks Email', async () => {
+    const addresses = ledger()
+    const included = vi.fn(async (orgId: string) => orgId !== 'org-1')
+    const provider = createEmailCpProvider({ mailDomain: DOMAIN, addresses, included })
+    const served = bot(`helper@${DOMAIN}`)
+    expect(await provider.relayAssignable!(served)).toBe(false)
+    expect(await provider.projectIntegrationConfig(integration, served, core, emailSecrets())).toBeUndefined()
+    expect(await provider.validateConfig({ name: 'helper' }, 'http', { orgId: 'org-1' })).toMatchObject({
+      ok: false,
+      status: 403,
+      code: 'FEATURE_NOT_INCLUDED',
+      details: { feature: 'email' }
+    })
+    expect(addresses.claim).not.toHaveBeenCalled()
+    // Another organization's plan includes it.
+    expect(await provider.relayAssignable!({ ...served, orgId: 'org-2' } as BotRecord)).toBe(true)
+    expect(await provider.validateConfig({ name: 'helper' }, 'http', { orgId: 'org-2' })).toMatchObject({ ok: true })
+    expect(included).toHaveBeenCalledWith('org-1')
   })
 
   it('owns a conversation by the member whose verified sign-in email the sender is', async () => {

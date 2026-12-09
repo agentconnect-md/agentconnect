@@ -104,12 +104,28 @@ export interface EmailCpProviderDeps {
   activeMember?: UserRepo['activeMember']
   /** The name-availability route, pre-bound by the composition root. */
   installRoutes?: FastifyPluginAsync[]
+  /** Whether the organization's plan includes Email; absent ⇒ every organization's does. */
+  included?: (orgId: string) => Promise<boolean>
+}
+
+/** The refusal when the organization's plan does not include Email; its addresses stop receiving and sending until it does again. */
+export const EMAIL_NOT_INCLUDED: Omit<CpConfigRefusal, 'ok'> = {
+  status: 403,
+  code: 'FEATURE_NOT_INCLUDED',
+  message: 'The organization’s plan does not include Email.',
+  details: { feature: 'email' }
 }
 
 export function createEmailCpProvider(deps: EmailCpProviderDeps = {}): CpPlatformProvider<EmailCreateCredentials> {
   // A row whose address is on another domain than the one the deployment serves now receives and sends nothing.
   const served = (bot: Pick<BotRecord, 'externalAppId'>): string | undefined =>
     deps.mailDomain && bot.externalAppId?.endsWith(`@${deps.mailDomain}`) ? bot.externalAppId : undefined
+  // An address of an organization whose plan lacks Email keeps its row but receives and sends nothing.
+  const included = async (orgId: string): Promise<boolean> => (await deps.included?.(orgId)) ?? true
+  const live = async (bot: Pick<BotRecord, 'externalAppId' | 'orgId'>): Promise<string | undefined> => {
+    const address = served(bot)
+    return address && (await included(bot.orgId)) ? address : undefined
+  }
   // The one member an address is a verified sign-in email of; an address several members hold names none.
   const memberByAddress = async (orgId: string, sender: string): Promise<string | null> => {
     const address = canonicalEmailAddress(sender)
@@ -127,6 +143,7 @@ export function createEmailCpProvider(deps: EmailCpProviderDeps = {}): CpPlatfor
     async validateConfig(credentials, _transport, context) {
       const named = emailAddressFor(credentials.name, deps.addresses ? deps.mailDomain : undefined)
       if (!named.ok) return { ok: false, ...REFUSALS[named.reason] }
+      if (context && !(await included(context.orgId))) return { ok: false, ...EMAIL_NOT_INCLUDED }
       // A picked member is checked before the claim, so a refused pick leaves the name free.
       const outside = credentials.outsideSessions
       if (outside?.kind === 'member' && !(context && (await deps.activeMember?.(context.orgId, outside.userId))))
@@ -182,7 +199,7 @@ export function createEmailCpProvider(deps: EmailCpProviderDeps = {}): CpPlatfor
     // Removing the integration deletes the row, and a row an agent's deletion left behind is never installed again (§3).
     releasesFreedBot: () => true,
     reuseRefusal: () => EMAIL_REUSE_MESSAGE,
-    relayAssignable: (bot) => served(bot) !== undefined,
+    relayAssignable: async (bot) => (await live(bot)) !== undefined,
 
     // The sender's address is the platform identity, matched only against a verified sign-in email of the bot's organization (§4, §5.3).
     async dmOwnerMember(bot, sender) {
@@ -211,7 +228,7 @@ export function createEmailCpProvider(deps: EmailCpProviderDeps = {}): CpPlatfor
     },
 
     async projectIntegrationConfig(_integration, bot): Promise<IntegrationEmailConfig | undefined> {
-      const address = served(bot)
+      const address = await live(bot)
       if (!address) return undefined
       // Who may write rides the spec, so a change reaches the daemon and drops the answers it holds (§4.1).
       const { whoMayWrite } = emailAddressSettings(bot)

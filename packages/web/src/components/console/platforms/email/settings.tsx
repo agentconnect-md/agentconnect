@@ -6,7 +6,13 @@ import useSWR from 'swr'
 import { FieldSelect } from '@/components/console/FieldSelect'
 import { Dialog } from '@/components/ui/Dialog'
 import { Button, Icon } from '@/components/ui'
-import { memberDisplayName, type EmailSettingsDto, type EmailSettingsInput, type MemberDto } from '@/lib/api'
+import {
+  memberDisplayName,
+  type EmailAddressCheckDto,
+  type EmailSettingsDto,
+  type EmailSettingsInput,
+  type MemberDto
+} from '@/lib/api'
 import { MOCK_MODE, type IntegrationRow } from '@/lib/data'
 import { useConsoleData } from '@/lib/data-context'
 import { useOrgs } from '@/lib/org-context'
@@ -47,20 +53,29 @@ export function EmailSettingsStatus({ integration, padX }: { integration: Integr
   const t = useTranslations('Platforms.email.settings.status')
   const { members } = useConsoleData()
   const { data } = useEmailSettings(integration)
+  const orgId = useOrgs().activeOrg?.id
+  // The wizard's domain read, shared by key: whether the organization's plan still includes Email.
+  const { data: plan } = useSWR<EmailAddressCheckDto>(
+    !MOCK_MODE && orgId ? consoleKeys.emailAddress(orgId, '') : null,
+    () => emailApi.check(orgId ?? '', undefined, false),
+    { revalidateOnFocus: false, shouldRetryOnError: false }
+  )
   if (!data) return null
   const member = members.find((candidate) => candidate.userId === pickedMember(data))
   const line =
-    data.whoMayWrite === 'members'
-      ? t('members')
-      : data.outsideSessions.kind === 'editors'
-        ? t('anyoneEditors')
-        : data.outsideSessions.kind === 'org'
-          ? t('anyoneOrg')
-          : pickedMember(data) === NOBODY
-            ? t('anyoneNobody')
-            : member
-              ? t('anyoneMember', { name: memberDisplayName(member) })
-              : t('anyoneSomeMember')
+    plan?.included === false
+      ? t('notIncluded')
+      : data.whoMayWrite === 'members'
+        ? t('members')
+        : data.outsideSessions.kind === 'editors'
+          ? t('anyoneEditors')
+          : data.outsideSessions.kind === 'org'
+            ? t('anyoneOrg')
+            : pickedMember(data) === NOBODY
+              ? t('anyoneNobody')
+              : member
+                ? t('anyoneMember', { name: memberDisplayName(member) })
+                : t('anyoneSomeMember')
   return (
     <p
       className="m-0 font-sans text-[12.5px] font-normal leading-[1.5] text-(--text-secondary)"

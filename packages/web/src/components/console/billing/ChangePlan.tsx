@@ -53,6 +53,32 @@ export function planTiers(plans: BillingPlans): PlanTier[] {
   return tiers
 }
 
+/** The features the console can name, in the order a card lists them; the service may send others, which are not shown. */
+export const PLAN_FEATURES = ['email', 'organizationSso', 'scim', 'auditLog'] as const
+export type PlanFeature = (typeof PLAN_FEATURES)[number]
+
+function featuresOf(options: BillingPlanOption[]): PlanFeature[] {
+  const listed = new Set(options.flatMap((o) => o.features ?? []))
+  return PLAN_FEATURES.filter((f) => listed.has(f))
+}
+
+/** What each tier's card lists: a lower tier whose features it all has is named instead of repeated. */
+export function tierFeatureLines(tiers: PlanTier[]): Map<string, { includes: string | null; added: PlanFeature[] }> {
+  const lines = new Map<string, { includes: string | null; added: PlanFeature[] }>()
+  let previous: { tierName: string; features: PlanFeature[] } | null = null
+  for (const tier of tiers) {
+    const own = featuresOf(tier.options)
+    const base =
+      previous && previous.features.length > 0 && previous.features.every((f) => own.includes(f)) ? previous : null
+    lines.set(tier.tierId, {
+      includes: base?.tierName ?? null,
+      added: own.filter((f) => !base?.features.includes(f))
+    })
+    previous = { tierName: tier.tierName, features: own }
+  }
+  return lines
+}
+
 /** A tier, and the option of it; a contact-sales tier has none to pick. */
 export interface PlanTarget {
   tierId: string
@@ -596,6 +622,7 @@ export function ChangePlanDialog({
     const historyText = (days: number | null) => (days === null ? t('historyUnlimited') : t('historyDays', { days }))
     const catalogReady = !!plans && !catalog.error
     const paused = catalogReady && salesPaused(plans)
+    const featureLines = tierFeatureLines(tiers)
 
     body = (
       <>
@@ -619,6 +646,7 @@ export function ChangePlanDialog({
             <div role="group" aria-label={t('title')} className="grid grid-cols-2 gap-3 desktop:grid-cols-4">
               {tiers.map((x) => {
                 const custom = x.salesMode === 'contact_sales'
+                const line = featureLines.get(x.tierId)
                 const current = x.options.some((o) => isCurrent(sub, o))
                 const offer = x.options.map((o) => trialOffer(sub, o)).find((d) => d !== null)
                 const prices = x.options.map((o) => o.priceCents ?? 0)
@@ -636,7 +664,7 @@ export function ChangePlanDialog({
                     data-plan-tier={x.tierId}
                     aria-pressed={x.tierId === target.tierId}
                     ref={x.tierId === target.tierId ? selectedTierCard : undefined}
-                    className={`${CHOICE} flex flex-col gap-3 rounded-lg p-3 desktop:p-4`}
+                    className={`${CHOICE} row-span-4 grid grid-rows-subgrid gap-3 rounded-lg p-3 desktop:p-4`}
                     onClick={() => pickTier(x)}
                   >
                     <span className="flex w-full items-start justify-between gap-2">
@@ -679,7 +707,7 @@ export function ChangePlanDialog({
                       )}
                       <span className="whitespace-nowrap">{custom ? t('byContract') : t('perMonth')}</span>
                     </span>
-                    <span className="mt-auto text-[12px] leading-4 font-medium text-(--text-secondary)">
+                    <span className="text-[12px] leading-4 font-medium text-(--text-secondary)">
                       {custom
                         ? t('customSessions')
                         : t('sessions', {
@@ -691,7 +719,14 @@ export function ChangePlanDialog({
                     </span>
                     <span className="grid w-full gap-1 border-t border-(--border-subtle) pt-2 text-[11px] leading-4 text-(--text-secondary)">
                       <span>{custom ? t('customCredits') : creditText(x.options.map((o) => o.grantMicro))}</span>
-                      <span>{custom ? t('orgSso') : historyText(x.options[0]!.retentionDays)}</span>
+                      <span>{historyText(x.options[0]!.retentionDays)}</span>
+                      {line?.includes && <span>{t('features.includes', { plan: line.includes })}</span>}
+                      {line?.added.map((f) => (
+                        <span key={f} data-plan-feature={f} className="flex items-center gap-1.5 text-(--text-primary)">
+                          <Icon name="check" size={12} color="var(--status-online-text)" className="flex-none" />
+                          {t(`features.${f}`)}
+                        </span>
+                      ))}
                     </span>
                   </button>
                 )
@@ -709,10 +744,13 @@ export function ChangePlanDialog({
             <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
               <h3 className="text-[13px] leading-4 font-semibold">{t('details', { plan: tier.tierName })}</h3>
               <span className="text-[12px] leading-4 text-(--text-secondary)">
-                {t('detailSummary', {
-                  credits: creditText([option.grantMicro]),
-                  history: historyText(option.retentionDays)
-                })}
+                {[
+                  t('detailSummary', {
+                    credits: creditText([option.grantMicro]),
+                    history: historyText(option.retentionDays)
+                  }),
+                  ...featuresOf([option]).map((f) => t(`features.${f}`))
+                ].join(' · ')}
               </span>
             </div>
             {tier.options.length > 1 && (

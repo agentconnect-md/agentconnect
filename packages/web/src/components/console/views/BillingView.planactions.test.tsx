@@ -29,7 +29,14 @@ const CATALOG = {
       retentionDays: 7,
       purchasable: false
     }),
-    option({ tierId: 'pro', tierName: 'Pro', priceCents: 4000, grantMicro: 40_000_000, sessionLimit: 5000 }),
+    option({
+      tierId: 'pro',
+      tierName: 'Pro',
+      priceCents: 4000,
+      grantMicro: 40_000_000,
+      sessionLimit: 5000,
+      features: ['email']
+    }),
     option({
       tierId: 'pro',
       tierName: 'Pro',
@@ -38,9 +45,17 @@ const CATALOG = {
       priceCents: 5000,
       grantMicro: 40_000_000,
       sessionLimit: 10000,
-      multiplier: 2
+      multiplier: 2,
+      features: ['email']
     }),
-    option({ tierId: 'max', tierName: 'Max', priceCents: 10000, grantMicro: 100_000_000, sessionLimit: 20000 }),
+    option({
+      tierId: 'max',
+      tierName: 'Max',
+      priceCents: 10000,
+      grantMicro: 100_000_000,
+      sessionLimit: 20000,
+      features: ['organizationSso', 'email', 'futureFeature']
+    }),
     option({
       tierId: 'business',
       tierName: 'Business',
@@ -48,7 +63,8 @@ const CATALOG = {
       priceCents: null,
       grantMicro: 0,
       sessionLimit: 50000,
-      purchasable: false
+      purchasable: false,
+      features: ['auditLog', 'scim', 'organizationSso', 'email']
     })
   ]
 }
@@ -278,11 +294,21 @@ describe('Change plan: choose', () => {
     const tiers = [...dialog()!.querySelectorAll('[data-plan-tier]')]
     expect(tiers.map((x) => x.getAttribute('data-plan-tier'))).toEqual(['free', 'pro', 'max', 'business'])
     expect(tiers[0]!.textContent).toBe('Free$0/ mo1K sessionsTop-ups only7-day history')
-    expect(tiers[1]!.textContent).toBe('ProCurrentFrom $40/ mo5K–10K sessions$40 credits / moUnlimited history')
-    expect(tiers[3]!.textContent).toBe('BusinessCustomby contractCustom sessionsCustom creditsOrg SSO')
+    expect(tiers[1]!.textContent).toBe(
+      'ProCurrentFrom $40/ mo5K–10K sessions$40 credits / moUnlimited historyAgent email'
+    )
+    expect(tiers[3]!.textContent).toBe(
+      'BusinessCustomby contractCustom sessionsCustom creditsUnlimited historyEverything in Max, plus:SCIM provisioningAudit logs'
+    )
+    // A tier names the one below it instead of repeating its features; a name the console does not know is not shown.
+    const listed = tiers.map((x) =>
+      [...x.querySelectorAll('[data-plan-feature]')].map((f) => f.getAttribute('data-plan-feature'))
+    )
+    expect(listed).toEqual([[], ['email'], ['organizationSso'], ['scim', 'auditLog']])
+    expect(tiers[2]!.textContent).toContain('Everything in Pro, plus:Single sign-on')
     expect(buttonIn(dialog()!, 'Compare details')).toBeUndefined()
     expect(pressed('data-plan-tier')).toEqual(['pro'])
-    expect(dialog()!.textContent).toContain('Pro details$40 credits / mo · Unlimited history')
+    expect(dialog()!.textContent).toContain('Pro details$40 credits / mo · Unlimited history · Agent email')
     const options = [...dialog()!.querySelectorAll('[data-plan-option]')].map((o) => o.textContent)
     expect(options).toEqual(['5,000 sessions$40 / mo · current', '10,000 sessions$50 / mo'])
     expect(buttonIn(dialog()!, 'Review change')!.disabled).toBe(true)
@@ -300,7 +326,7 @@ describe('Change plan: choose', () => {
     await render('billing,subscriptions', { HELP_SUPPORT_URL: 'https://support.example.test/sales' })
     await openChangePlan()
     await click(dialog()!.querySelector('[data-plan-tier="business"]'))
-    expect(dialog()!.textContent).toContain('Priced by contract — session limit, credits, retention and org SSO.')
+    expect(dialog()!.textContent).toContain('Priced by contract — session limit, credits and retention.')
     expect(dialog()!.querySelector('[data-plan-option]')).toBeNull()
     const contact = [...dialog()!.querySelectorAll('a')].find((a) => a.textContent === 'Contact us')!
     expect(contact.getAttribute('href')).toBe('https://support.example.test/sales')

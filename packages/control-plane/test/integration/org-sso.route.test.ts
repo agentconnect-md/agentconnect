@@ -101,7 +101,7 @@ describe('organization SSO domains', () => {
     try {
       const res = await app.http.inject({ method: 'GET', url: SSO })
       expect(res.statusCode).toBe(200)
-      expect(res.json()).toEqual({ domains: [], memberSource: 'invite', connection: null })
+      expect(res.json()).toEqual({ domains: [], memberSource: 'invite', connection: null, included: true })
     } finally {
       await app.shutdown()
     }
@@ -240,6 +240,36 @@ describe('organization SSO domains', () => {
     const renewed = await add(app, 'example.test')
     expect(renewed.statusCode).toBe(201)
     expect((renewed.json() as DomainBody).record.value).not.toBe(body.record.value)
+  })
+
+  it('refuses setting up single sign-on while the plan lacks it, and still lets an owner take it down', async () => {
+    const verified = await add(declared(), 'kept.example.test')
+    publish(verified.json() as DomainBody)
+    expect(
+      (await running!.app.inject({ method: 'POST', url: `${SSO}/domains/${verified.json().id}/verify` })).statusCode
+    ).toBe(200)
+    await running!.close()
+    running = buildHttpApp(prisma, undefined, undefined, undefined, {
+      orgSsoDomains: service,
+      orgFeatures: { has: async (_orgId, feature) => feature !== 'organizationSso' }
+    })
+    const app = running.app
+    expect((await app.inject({ method: 'GET', url: SSO })).json()).toMatchObject({ included: false })
+    const refused = await add(app, 'other.example.test')
+    expect(refused.statusCode).toBe(403)
+    expect(refused.json()).toMatchObject({ code: 'FEATURE_NOT_INCLUDED', details: { feature: 'organizationSso' } })
+    const toDomain = await app.inject({
+      method: 'PUT',
+      url: `${SSO}/member-source`,
+      payload: { memberSource: 'domain' }
+    })
+    expect(toDomain.statusCode).toBe(403)
+    expect(
+      (await app.inject({ method: 'PUT', url: `${SSO}/member-source`, payload: { memberSource: 'invite' } })).statusCode
+    ).toBe(200)
+    expect(
+      (await app.inject({ method: 'DELETE', url: `${SSO}/domains/${verified.json().id}` })).statusCode
+    ).toBeLessThan(300)
   })
 
   it('caps the domains one organization may hold', async () => {

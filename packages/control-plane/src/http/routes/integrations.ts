@@ -216,10 +216,11 @@ export function integrationRoutes(deps: HttpDeps) {
     // A provider's `validateConfig` refusal (§9), sent verbatim with its `code` where the platform defines one.
     const sendConfigRefusal = (reply: FastifyReply, refusal: CpConfigRefusal) =>
       reply.code(refusal.status).send({
-        error: { 400: 'Bad Request', 409: 'Conflict', 503: 'Service Unavailable' }[refusal.status],
+        error: { 400: 'Bad Request', 403: 'Forbidden', 409: 'Conflict', 503: 'Service Unavailable' }[refusal.status],
         statusCode: refusal.status,
         ...(refusal.code ? { code: refusal.code } : {}),
-        message: refusal.message
+        message: refusal.message,
+        ...(refusal.details ? { details: refusal.details } : {})
       })
 
     r.post(

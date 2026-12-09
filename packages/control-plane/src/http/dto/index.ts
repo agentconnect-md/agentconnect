@@ -3341,7 +3341,9 @@ export const OrgSsoStateDto = z.object({
   memberSource: OrgMemberSourceDto,
   connection: OrgSsoConnectionDto.nullable(),
   /** Owner view of an active connection: whether this caller could enforce it now, or what stands in the way. */
-  enforce: z.enum(['ready', 'outside_domains', 'sign_in_required']).optional()
+  enforce: z.enum(['ready', 'outside_domains', 'sign_in_required']).optional(),
+  /** Whether the organization's plan includes single sign-on; false ⇒ setting it up is refused and any connection stays inactive. */
+  included: z.boolean()
 })
 
 /** The client secret is forwarded to the identity service and not kept here; an OIDC save may leave it out to keep the stored one when the issuer is unchanged. */

@@ -433,6 +433,26 @@ member, on every request:
   session through the connection, so the precondition is usually met where the
   connection was set up.
 
+### 4.6 Plan availability
+
+Where the organization's session policy lists its features, single sign-on is the
+feature `organizationSso` ([org-session-policy.md](org-session-policy.md#features));
+with no list, every organization may use it. Without it, the steps that set single sign-on
+up or turn it on answer 403 `FEATURE_NOT_INCLUDED`: adding or verifying a domain, saving
+the connection or its service-provider values, the test sign-in, activating, enforcing,
+and choosing the `domain` member source. Deactivating, stopping enforcement, removing the
+connection or a domain, and the deployment administrator's recovery paths stay open.
+`GET /` carries `included`, and the console says the plan lacks the feature in place of
+the setup actions.
+
+When a policy without the feature arrives, the Control Plane, as the deployment, returns
+a `domain` member source to `invite`, unbinds the connection's domains at the identity
+service, and only then deactivates the row, so an identity service that is down leaves the
+connection active for the hourly pass to withdraw again. Members keep their accounts and
+sign in as their identities allow once the domains are unbound (§4.1); the connection's
+settings and the verified domains are kept, so an owner whose plan includes the feature
+again activates and enforces again without setting anything up.
+
 ## 5. What must hold for an organization's connection
 
 An organization owner chooses the identity provider, so on a shared deployment the
@@ -513,6 +533,9 @@ Outside the organization subtree:
   `POST /admin/orgs/:orgId/sso/connection/stop-enforcing` and
   `DELETE /admin/sso/domains/:id`: a deployment `ADMIN`'s recovery paths (§4.1, §4.5).
 - `POST /sign-in/lookup`: anonymous (§4.2).
+
+Every route the plan gates (§4.6) may answer 403 `FEATURE_NOT_INCLUDED`, and `GET /`
+carries `included`.
 
 `/runtime-config` gains one boolean, `auth.organizationSso`, so the login page knows to
 offer the SSO page.

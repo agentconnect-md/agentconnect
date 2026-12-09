@@ -162,9 +162,10 @@ export interface CpTenantName {
 /** A `validateConfig` refusal the create route sends verbatim: 400 a definitive rejection, 409 an app the deployment itself owns, 503 an unreachable provider; `code` is what the console switches copy on. */
 export interface CpConfigRefusal {
   ok: false
-  status: 400 | 409 | 503
+  status: 400 | 403 | 409 | 503
   code?: string
   message: string
+  details?: Record<string, unknown>
 }
 
 export type CpConfigValidation = { ok: true; identity: CpValidatedIdentity } | CpConfigRefusal
@@ -563,7 +564,7 @@ export interface CpPlatformProvider<TCredentials = unknown> {
   boundMemberUserId?(bot: BotRecord): string | null
 
   /** Whether an HTTP row may take a relay assignment now; false ⇒ core releases it and replays nothing for it. Absent ⇒ every row may. */
-  relayAssignable?(bot: BotRecord): boolean
+  relayAssignable?(bot: BotRecord): boolean | Promise<boolean>
 
   // Keep installation UI and lifecycle ingress alive without an agent binding or placement.
   retainUnboundIngress?: boolean

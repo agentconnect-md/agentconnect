@@ -42,6 +42,7 @@ vi.mock('@/lib/auth', () => ({
   loginWithSso: mocks.loginWithSso
 }))
 vi.mock('next/navigation', () => ({ usePathname: () => '/acme/settings' }))
+vi.mock('@/lib/org-context', () => ({ useOrgs: () => ({ orgPath: (path: string) => `/acme${path}` }) }))
 
 import { DeploymentMemberSourceCard, OrganizationMemberSourceCard, OrganizationSsoCard } from './OrganizationSsoCard'
 
@@ -157,6 +158,21 @@ describe('organization single sign-on card', () => {
 
     await render({ domains: [], connection: null }, false)
     expect(host.innerHTML).toBe('')
+  })
+
+  it('withholds setup and links the plans when the plan does not include single sign-on', async () => {
+    await render({ domains: [domain('acme.example')], connection: null, included: false })
+    expect(host.querySelector('[data-sso-not-included]')!.textContent).toContain(
+      "Your plan doesn't include single sign-on."
+    )
+    expect(host.querySelector('a')!.getAttribute('href')).toBe('/acme/billing')
+    // A verified domain still shows, and its removal, but nothing that sets single sign-on up.
+    expect(buttons(host)).not.toContain('Add domain')
+    expect(buttons(host)).not.toContain('Set up connection')
+
+    await render({ domains: [domain('acme.example')], connection: null, included: false }, false)
+    expect(host.textContent).toContain("Your plan doesn't include single sign-on.")
+    expect(host.querySelector('a')).toBeNull()
   })
 
   it('shows the DNS record of a pending domain and what a failed verify found', async () => {

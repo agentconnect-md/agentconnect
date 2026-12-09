@@ -32,9 +32,13 @@ import { LogtoApiError } from '../../github/logto-identity.js'
 import { MAX_DOMAINS_PER_ORG, type OrgDomainView } from '../../org-sso/domains.js'
 import type { OrgSsoConnectionView } from '../../org-sso/connections.js'
 import { OrgSsoIdpRejected } from '../../org-sso/idp.js'
+import { featureNotIncluded, OrgFeature } from '../../registry/orgFeatures.js'
 
 // These routes decide how an organization's people authenticate.
 const config = { interactiveOnly: true }
+
+/** What the setup routes add to their description: they need the feature in the organization's plan. */
+const PLAN = ' Refused with 403 `FEATURE_NOT_INCLUDED` when the organization’s plan does not include single sign-on.'
 
 function toDto(view: OrgDomainView): OrgSsoDomainDtoT {
   return {
@@ -115,6 +119,15 @@ export function orgSsoRoutes(deps: HttpDeps) {
     if (!domains) return
     const connections = deps.orgSsoConnections
     const r = app.withTypeProvider<ZodTypeProvider>()
+    const included = async (orgId: string) =>
+      !deps.orgFeatures || (await deps.orgFeatures.has(orgId, OrgFeature.OrganizationSso))
+    // Setting up or turning on refuses an org whose plan lacks the feature; turning off and removing never do.
+    const denyNotIncluded = async (req: FastifyRequest, reply: FastifyReply): Promise<boolean> => {
+      if (await included(req.orgCtx!.orgId)) return false
+      const message = 'the organization’s plan does not include single sign-on'
+      void reply.code(403).send(featureNotIncluded(OrgFeature.OrganizationSso, message))
+      return true
+    }
 
     r.get(
       '/sso',
@@ -124,7 +137,7 @@ export function orgSsoRoutes(deps: HttpDeps) {
           tags: [Tag.Organizations],
           summary: 'Get the organization single sign-on setup',
           description:
-            'Any member. An owner gets the domains the organization has claimed for single sign-on, each with the DNS TXT record that proves control of it, and the organization’s connection with the values to enter at the identity provider and the saved settings read back from the identity service (the client secret only as `hasClientSecret`); `needsConfiguration` reports a connector gone from the identity service, and `enforce` whether the caller could enforce an active connection now. Other members get the verified domains and the connection without its settings.',
+            'Any member. An owner gets the domains the organization has claimed for single sign-on, each with the DNS TXT record that proves control of it, and the organization’s connection with the values to enter at the identity provider and the saved settings read back from the identity service (the client secret only as `hasClientSecret`); `needsConfiguration` reports a connector gone from the identity service, and `enforce` whether the caller could enforce an active connection now. Other members get the verified domains and the connection without its settings. `included` says whether the organization’s plan includes single sign-on: without it the setup routes are refused, and a connection the plan stopped including was deactivated with its settings and domains kept.',
           operationId: 'getOrganizationSso',
           response: { 200: OrgSsoStateDto, 401: ErrorDto, 403: ErrorDto, 503: ErrorDto }
         }
@@ -146,7 +159,8 @@ export function orgSsoRoutes(deps: HttpDeps) {
             domains: (owner ? listed : listed.filter((domain) => domain.status === 'verified')).map(toDto),
             memberSource: await domains.memberSource(orgId),
             connection: connection ? connectionDto(connection) : null,
-            ...(enforce ? { enforce } : {})
+            ...(enforce ? { enforce } : {}),
+            included: await included(orgId)
           }
         })
       }
@@ -160,7 +174,7 @@ export function orgSsoRoutes(deps: HttpDeps) {
           tags: [Tag.Organizations],
           summary: 'Set how new members join the organization',
           description:
-            'Owner-only. `invite` admits new members by invitation only. `domain` also makes an account whose address is on one of the organization’s verified domains a collaborator when it signs in, once: an owner’s later removal stands. `domain` needs a verified domain, and releasing the last one returns the organization to `invite`.',
+            'Owner-only. `invite` admits new members by invitation only. `domain` also makes an account whose address is on one of the organization’s verified domains a collaborator when it signs in, once: an owner’s later removal stands. `domain` needs a verified domain, and releasing the last one returns the organization to `invite`. `domain` is refused with 403 `FEATURE_NOT_INCLUDED` when the organization’s plan does not include single sign-on, and an organization whose plan stops including it returns to `invite`.',
           operationId: 'setOrganizationMemberSource',
           body: PutOrgMemberSourceBody,
           response: { 200: OrgMemberSourceStateDto, 401: ErrorDto, 403: ErrorDto, 409: ErrorDto }
@@ -168,6 +182,7 @@ export function orgSsoRoutes(deps: HttpDeps) {
       },
       async (req, reply) => {
         if (denyNonOwner(req, reply)) return
+        if (req.body.memberSource === 'domain' && (await denyNotIncluded(req, reply))) return
         const result = await domains.setMemberSource(req.orgCtx!.orgId, req.body.memberSource, req.principal!.userId)
         if (result === 'no_domain') return domainRequired(reply)
         return { memberSource: result }
@@ -182,7 +197,8 @@ export function orgSsoRoutes(deps: HttpDeps) {
           tags: [Tag.Organizations],
           summary: 'Add a single sign-on domain',
           description:
-            'Owner-only. Starts a claim on an email domain and returns the DNS TXT record to publish. The claim lapses after seven days unless verified. Adding a domain the organization already has returns the existing entry.',
+            'Owner-only. Starts a claim on an email domain and returns the DNS TXT record to publish. The claim lapses after seven days unless verified. Adding a domain the organization already has returns the existing entry.' +
+            PLAN,
           operationId: 'addOrganizationSsoDomain',
           body: AddOrgSsoDomainBody,
           response: {
@@ -198,6 +214,7 @@ export function orgSsoRoutes(deps: HttpDeps) {
       },
       async (req, reply) => {
         if (denyNonOwner(req, reply)) return
+        if (await denyNotIncluded(req, reply)) return
         const result = await domains.add(req.orgCtx!.orgId, req.body.domain, req.principal!.userId)
         if (result === 'invalid') {
           return reply.code(400).send({ error: 'Bad Request', statusCode: 400, message: 'not an email domain' })
@@ -223,7 +240,8 @@ export function orgSsoRoutes(deps: HttpDeps) {
           tags: [Tag.Organizations],
           summary: 'Verify a single sign-on domain',
           description:
-            'Owner-only. Resolves the domain’s TXT record now and reports what it found. A pending domain becomes verified when the record carries the challenge; a verified domain is checked again and stays verified.',
+            'Owner-only. Resolves the domain’s TXT record now and reports what it found. A pending domain becomes verified when the record carries the challenge; a verified domain is checked again and stays verified.' +
+            PLAN,
           operationId: 'verifyOrganizationSsoDomain',
           params: IdParam,
           response: {
@@ -238,6 +256,7 @@ export function orgSsoRoutes(deps: HttpDeps) {
       },
       async (req, reply) => {
         if (denyNonOwner(req, reply)) return
+        if (await denyNotIncluded(req, reply)) return
         const { orgId } = req.orgCtx!
         const userId = req.principal!.userId
         return withIdp(reply, async () => {
@@ -294,7 +313,8 @@ export function orgSsoRoutes(deps: HttpDeps) {
           tags: [Tag.Organizations],
           summary: 'Create or change the single sign-on connection',
           description:
-            'Owner-only. Saves the identity provider settings for the organization’s one connection and returns the values to enter at the identity provider. The settings take effect at once, also on an active connection, and the connection reads as untested until a test sign-in succeeds again. The client secret is forwarded to the identity service and not kept; an OIDC save may leave it out to keep the stored secret, which is refused with `SSO_CLIENT_SECRET_REQUIRED` when the issuer changed or no secret is stored. A SAML save carries a metadata URL or a metadata document. The protocol is fixed while the connection exists (409 `SSO_PROTOCOL_MISMATCH`): remove the connection to change it.',
+            'Owner-only. Saves the identity provider settings for the organization’s one connection and returns the values to enter at the identity provider. The settings take effect at once, also on an active connection, and the connection reads as untested until a test sign-in succeeds again. The client secret is forwarded to the identity service and not kept; an OIDC save may leave it out to keep the stored secret, which is refused with `SSO_CLIENT_SECRET_REQUIRED` when the issuer changed or no secret is stored. A SAML save carries a metadata URL or a metadata document. The protocol is fixed while the connection exists (409 `SSO_PROTOCOL_MISMATCH`): remove the connection to change it.' +
+            PLAN,
           operationId: 'putOrganizationSsoConnection',
           body: PutOrgSsoConnectionBody,
           response: {
@@ -309,6 +329,7 @@ export function orgSsoRoutes(deps: HttpDeps) {
       },
       async (req, reply) => {
         if (denyNonOwner(req, reply)) return
+        if (await denyNotIncluded(req, reply)) return
         const body = req.body
         if (body.protocol === 'saml' && (body.metadataUrl === undefined) === (body.metadata === undefined)) {
           return reply.code(400).send({
@@ -339,7 +360,8 @@ export function orgSsoRoutes(deps: HttpDeps) {
           tags: [Tag.Organizations],
           summary: 'Get the service-provider values before saving',
           description:
-            'Owner-only. Creates the organization’s connector in the identity service when it does not exist yet and returns the values to enter at the identity provider for the protocol, so they can be registered before the first save. The connection itself does not change. Refused with `SSO_PROTOCOL_MISMATCH` when the organization has a connection of the other protocol.',
+            'Owner-only. Creates the organization’s connector in the identity service when it does not exist yet and returns the values to enter at the identity provider for the protocol, so they can be registered before the first save. The connection itself does not change. Refused with `SSO_PROTOCOL_MISMATCH` when the organization has a connection of the other protocol.' +
+            PLAN,
           operationId: 'prepareOrganizationSsoConnection',
           body: OrgSsoServiceProviderBody,
           response: {
@@ -354,6 +376,7 @@ export function orgSsoRoutes(deps: HttpDeps) {
       },
       async (req, reply) => {
         if (denyNonOwner(req, reply)) return
+        if (await denyNotIncluded(req, reply)) return
         const { orgId } = req.orgCtx!
         return withIdp(reply, async () => {
           const result = await connections.prepare(orgId, req.body.protocol)
@@ -373,13 +396,15 @@ export function orgSsoRoutes(deps: HttpDeps) {
           tags: [Tag.Organizations],
           summary: 'Start a test sign-in',
           description:
-            'Owner-only. Opens a ten-minute test window and returns a one-time nonce and the connector to start a sign-in against. While the window is open the organization’s verified domains sign in only through the connection, as they do once it is active. Refused without a verified domain.',
+            'Owner-only. Opens a ten-minute test window and returns a one-time nonce and the connector to start a sign-in against. While the window is open the organization’s verified domains sign in only through the connection, as they do once it is active. Refused without a verified domain.' +
+            PLAN,
           operationId: 'startOrganizationSsoTest',
           response: { 200: OrgSsoTestDto, 401: ErrorDto, 403: ErrorDto, 404: ErrorDto, 409: ErrorDto, 503: ErrorDto }
         }
       },
       async (req, reply) => {
         if (denyNonOwner(req, reply)) return
+        if (await denyNotIncluded(req, reply)) return
         const { orgId } = req.orgCtx!
         return withIdp(reply, async () => {
           const result = await connections.startTest(orgId)
@@ -399,7 +424,8 @@ export function orgSsoRoutes(deps: HttpDeps) {
           tags: [Tag.Organizations],
           summary: 'Activate the single sign-on connection',
           description:
-            'Owner-only. From this moment addresses in the organization’s verified domains sign in only through the connection. Requires a successful test sign-in since the settings last changed, and resolves every verified domain’s DNS record again first; activation is refused when one no longer carries its challenge.',
+            'Owner-only. From this moment addresses in the organization’s verified domains sign in only through the connection. Requires a successful test sign-in since the settings last changed, and resolves every verified domain’s DNS record again first; activation is refused when one no longer carries its challenge.' +
+            PLAN,
           operationId: 'activateOrganizationSsoConnection',
           response: {
             200: OrgSsoConnectionDto,
@@ -413,6 +439,7 @@ export function orgSsoRoutes(deps: HttpDeps) {
       },
       async (req, reply) => {
         if (denyNonOwner(req, reply)) return
+        if (await denyNotIncluded(req, reply)) return
         const { orgId } = req.orgCtx!
         const userId = req.principal!.userId
         return withIdp(reply, async () => {
@@ -464,7 +491,8 @@ export function orgSsoRoutes(deps: HttpDeps) {
           tags: [Tag.Organizations],
           summary: 'Enforce the single sign-on connection',
           description:
-            'Owner-only. From now on every member, owners included, opens the organization only from a session signed in through the connection; a member whose address is outside the verified domains cannot sign in through it and loses access while it is enforced. The connection must be active (409 `SSO_NOT_ACTIVE`) and a test sign-in must have passed since its settings last changed (409 `SSO_CONNECTION_UNTESTED`); the caller’s own address must be in the verified domains (409 `SSO_ENFORCER_OUTSIDE_DOMAINS`) and the caller must be signed in through the connection now (409 `SSO_SIGN_IN_REQUIRED`), which shows an owner gets in under the rule. Changing the settings stops enforcing. A deployment administrator can stop enforcing when the identity provider breaks.',
+            'Owner-only. From now on every member, owners included, opens the organization only from a session signed in through the connection; a member whose address is outside the verified domains cannot sign in through it and loses access while it is enforced. The connection must be active (409 `SSO_NOT_ACTIVE`) and a test sign-in must have passed since its settings last changed (409 `SSO_CONNECTION_UNTESTED`); the caller’s own address must be in the verified domains (409 `SSO_ENFORCER_OUTSIDE_DOMAINS`) and the caller must be signed in through the connection now (409 `SSO_SIGN_IN_REQUIRED`), which shows an owner gets in under the rule. Changing the settings stops enforcing. A deployment administrator can stop enforcing when the identity provider breaks.' +
+            PLAN,
           operationId: 'enforceOrganizationSsoConnection',
           response: {
             200: OrgSsoConnectionDto,
@@ -478,6 +506,7 @@ export function orgSsoRoutes(deps: HttpDeps) {
       },
       async (req, reply) => {
         if (denyNonOwner(req, reply)) return
+        if (await denyNotIncluded(req, reply)) return
         const { orgId } = req.orgCtx!
         return withIdp(reply, async () => {
           const outcome = await connections.enforce(orgId, req.principal!.userId, {
