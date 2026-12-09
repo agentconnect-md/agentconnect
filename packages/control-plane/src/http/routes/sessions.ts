@@ -140,6 +140,12 @@ const SessionFilterQueryDto = z.object({
   integration: z.enum([...SESSION_PLATFORM_IDS, ...CODE_HOST_PROVIDERS]).optional(),
   channel: z.string().optional(),
   triggeredBy: z.string().optional(),
+  mine: z
+    .enum(['true'])
+    .optional()
+    .describe(
+      'Only the sessions the caller started or that are shared with them by name. Takes the place of `triggeredBy`.'
+    ),
   githubRepoId: z
     .string()
     .regex(/^[1-9]\d*$/)
@@ -1001,7 +1007,9 @@ export function sessionRoutes(deps: HttpDeps) {
           req.query,
           true
         )
-        const triggeredBy = await triggeredByFilter(deps, orgOf(req), req.query.triggeredBy)
+        // `mine` reads the caller's own sessions and those shared with them, the home's My chats.
+        const mine = req.query.mine === 'true'
+        const triggeredBy = await triggeredByFilter(deps, orgOf(req), mine ? ctxOf(req).userId : req.query.triggeredBy)
         // A multi-agent request narrows to the qualifying CONVERSATIONS and then
         // reads facets off every member row the caller can see, rather than only
         // the selected agents' rows: a facet answers "what else can I narrow by",
@@ -1014,6 +1022,7 @@ export function sessionRoutes(deps: HttpDeps) {
           ...(req.query.integration ? { integration: req.query.integration } : {}),
           ...(req.query.channel ? { channel: req.query.channel } : {}),
           ...(triggeredBy ? { triggeredBy } : {}),
+          ...(mine ? { orSharedWith: ctxOf(req).userId } : {}),
           ...(req.query.tasks === 'exclude' ? { excludeSubsessions: true } : {}),
           ...(req.query.dreams === 'exclude' ? { excludeDreams: true } : {}),
           codeHostHookIds,
@@ -1101,7 +1110,9 @@ export function sessionRoutes(deps: HttpDeps) {
           req.query,
           false
         )
-        const triggeredBy = await triggeredByFilter(deps, orgOf(req), req.query.triggeredBy)
+        // `mine` reads the caller's own sessions and those shared with them, the home's My chats.
+        const mine = req.query.mine === 'true'
+        const triggeredBy = await triggeredByFilter(deps, orgOf(req), mine ? ctxOf(req).userId : req.query.triggeredBy)
         // Two or more selected agents ask for the threads they SHARE. The rows stay
         // scoped to those agents (`agentIds`), so `?agentId=a` keeps returning
         // exactly what it always did. Every branch below reads this one binding —
@@ -1121,6 +1132,7 @@ export function sessionRoutes(deps: HttpDeps) {
           ...(req.query.integration ? { integration: req.query.integration } : {}),
           ...(req.query.channel ? { channel: req.query.channel } : {}),
           ...(triggeredBy ? { triggeredBy } : {}),
+          ...(mine ? { orSharedWith: ctxOf(req).userId } : {}),
           ...(req.query.activityState ? { activityState: req.query.activityState } : {}),
           ...(req.query.tasks === 'exclude' ? { excludeSubsessions: true } : {}),
           ...(req.query.dreams === 'exclude' ? { excludeDreams: true } : {}),

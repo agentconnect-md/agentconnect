@@ -661,6 +661,8 @@ export interface SessionListFilters {
   integration?: string
   channel?: string
   triggeredBy?: string
+  /** Only the caller's own sessions and those shared with them by name; takes the place of `triggeredBy`. */
+  mine?: boolean
   githubRepoId?: string
   /** Leave tasks (delegated tasks, follow-ups and approved proposals) out of the rows, the total and the facets. */
   excludeTasks?: boolean
@@ -2909,6 +2911,7 @@ function appendSessionFilters(q: URLSearchParams, filters: SessionListFilters): 
   if (filters.integration) q.set('integration', filters.integration)
   if (filters.channel) q.set('channel', filters.channel)
   if (filters.triggeredBy) q.set('triggeredBy', filters.triggeredBy)
+  if (filters.mine) q.set('mine', 'true')
   if (filters.githubRepoId) q.set('githubRepoId', filters.githubRepoId)
   if (filters.excludeTasks) q.set('tasks', 'exclude')
   if (filters.excludeDreams) q.set('dreams', 'exclude')
