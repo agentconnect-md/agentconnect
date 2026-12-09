@@ -1,12 +1,14 @@
 'use client'
 
-// The standalone page's Details popover (artifacts.md §11.3), drawn as a session header's: who can see the artifact, the revision's time, its live links.
+// The standalone page's Details popover (artifacts.md §11.3), drawn as a session header's: the session it was created in, who can see it, the revision's time, its live links.
 import { useId, type ReactNode } from 'react'
+import Link from 'next/link'
 import { useFormatter, useTranslations } from 'next-intl'
 import { Icon } from '@/components/ui'
 import { useHeaderPopover } from '@/components/console/header-popover'
 import type { ArtifactDto } from '@/lib/artifact'
 import { useConsoleData } from '@/lib/data-context'
+import { useOrgs } from '@/lib/org-context'
 import { ArtifactLinksSummary, useArtifactLinks } from './ArtifactLinks'
 import { useAudienceLabel } from './ArtifactViewer'
 
@@ -18,12 +20,25 @@ export function ArtifactDetails({ artifact, revision }: { artifact: ArtifactDto;
   const format = useFormatter()
   const audienceLabel = useAudienceLabel()
   const { agents } = useConsoleData()
+  const { orgPath } = useOrgs()
   const links = useArtifactLinks(artifact.id)
   const { ref, open, setPresence, toggleTap } = useHeaderPopover()
   const panelId = useId()
   const summary = artifact.revisions.find((r) => r.number === revision)
 
   const rows: { key: string; icon: string; label: string; value: ReactNode; title?: string }[] = []
+  // The session it was created in, while that session exists and the person can open it.
+  if (artifact.originSessionId && artifact.originSessionVisible)
+    rows.push({
+      key: 'origin',
+      icon: 'messages-square',
+      label: t('detailOrigin'),
+      value: (
+        <Link className="lnk" href={orgPath(`/sessions/${encodeURIComponent(artifact.originSessionId)}`)}>
+          {t('detailOriginLink')}
+        </Link>
+      )
+    })
   // The header shows the card of an agent the console knows; any other is named here.
   if (summary && !agents.some((a) => a.id === summary.producedBy.agentId))
     rows.push({ key: 'agent', icon: 'bot', label: t('detailAgent'), value: summary.producedBy.name })

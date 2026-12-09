@@ -187,24 +187,18 @@ export function artifactOwnerLabel(owner: ArtifactDto['owner'], viewerIsOwner = 
 /** The row actions the caller gets; who has access changes in the Share dialog (artifacts.md §6.4). */
 export interface ArtifactRowActions {
   open: true
-  revisions: true
   share: true
-  session: boolean
   rename: boolean
   /** Move to…, which checks the destination when it runs (rule 11). */
   move: boolean
   delete: boolean
 }
 
-export function artifactRowActions(
-  row: Pick<OrgArtifactDto, 'originSessionVisible' | 'permissions'>
-): ArtifactRowActions {
+export function artifactRowActions(row: Pick<OrgArtifactDto, 'permissions'>): ArtifactRowActions {
   const { permissions } = row
   return {
     open: true,
-    revisions: true,
     share: true,
-    session: row.originSessionVisible,
     rename: permissions.rename,
     move: permissions.move === true,
     delete: permissions.revokeShares

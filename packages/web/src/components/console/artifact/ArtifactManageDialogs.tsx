@@ -1,31 +1,21 @@
 'use client'
 
-// The Artifacts page's dialogs (artifacts.md §6.3, §11.5): rename, revisions, delete, and revoking or resetting a moderated link.
+// The Artifacts page's dialogs (artifacts.md §6.3, §11.5): rename, delete, and revoking or resetting a moderated link.
 import { useId, useState, type ReactNode } from 'react'
-import Link from 'next/link'
-import useSWR from 'swr'
-import { useFormatter, useTranslations } from 'next-intl'
+import { useTranslations } from 'next-intl'
 import { Button, Icon } from '@/components/ui'
-import { Spinner } from '@/components/marks'
 import { Dialog } from '@/components/ui/Dialog'
 import { ConfirmationDialog } from '@/components/console/ConfirmationDialog'
-import { formatFileSize } from '@/components/console/FileBrowser'
 import {
   ApiError,
   deleteArtifact,
-  getArtifact,
   resetArtifactFolderShare,
   resetArtifactShare,
   revokeArtifactFolderShare,
   revokeArtifactShare,
   updateArtifact
 } from '@/lib/api'
-import {
-  artifactPath,
-  type OrgArtifactDto,
-  type OrgArtifactFolderShareDto,
-  type OrgArtifactShareDto
-} from '@/lib/artifact'
+import { type OrgArtifactDto, type OrgArtifactFolderShareDto, type OrgArtifactShareDto } from '@/lib/artifact'
 import {
   ARTIFACT_TITLE_MAX,
   ARTIFACT_AUDIENCE_FIXED,
@@ -34,8 +24,6 @@ import {
   ARTIFACT_UPDATE_FORBIDDEN
 } from '@/lib/artifacts-page'
 import { ARTIFACT_SHARE_LEGACY } from '@/lib/artifact-share'
-import { useOrgs } from '@/lib/org-context'
-import { consoleKeys } from '@/lib/swr-keys'
 
 /** The refusal a dialog shows for a failed management call. */
 function useRefusal(): (error: unknown) => string {
@@ -406,67 +394,5 @@ export function ResetPublicFolderDialog({
     >
       <span data-artifact-dialog="reset-folder">{t('public.resetFolderBody', { name: share.folder.name })}</span>
     </ConfirmationDialog>
-  )
-}
-
-export function ArtifactRevisionsDialog({
-  artifact,
-  onClose
-}: {
-  artifact: Pick<OrgArtifactDto, 'id' | 'title'>
-  onClose: () => void
-}) {
-  const t = useTranslations('Artifacts.manage')
-  const format = useFormatter()
-  const { activeOrg, orgPath } = useOrgs()
-  const read = useSWR(consoleKeys.artifact(activeOrg?.id, artifact.id), ([, , , id]) => getArtifact(id), {
-    revalidateOnFocus: false
-  })
-  const revisions = read.data?.revisions
-  return (
-    <DialogFrame title={t('revisionsDialog.title', { title: artifact.title })} onClose={onClose} testId="revisions">
-      {revisions === undefined ? (
-        read.error ? (
-          <div role="alert" className="font-sans text-[12.5px] font-normal leading-normal text-(--status-error)">
-            {t('revisionsDialog.loadFailed')}
-          </div>
-        ) : (
-          <div className="flex justify-center py-4" aria-busy="true">
-            <Spinner size={18} />
-          </div>
-        )
-      ) : (
-        <ul className="m-0 flex list-none flex-col divide-y divide-(--border-subtle) rounded-[10px] border border-(--border-default) p-0">
-          {revisions.map((revision, index) => (
-            <li key={revision.number}>
-              <Link
-                href={orgPath(artifactPath(artifact.id, revision.number))}
-                data-artifact-revision={revision.number}
-                className="flex items-center gap-3 px-3 py-[10px] text-(--text-primary) no-underline transition-colors hover:bg-(--surface-hover)"
-              >
-                <span className="min-w-0 flex-1">
-                  <span className="flex items-center gap-2 font-sans text-[13px] font-medium leading-normal">
-                    {t('revisionsDialog.revision', { number: revision.number })}
-                    {index === 0 ? (
-                      <span className="badge bg-(--surface-sunken) text-[10.5px] text-(--text-secondary)">
-                        {t('revisionsDialog.latest')}
-                      </span>
-                    ) : null}
-                  </span>
-                  <span className="block truncate font-sans text-[12px] font-normal leading-normal text-(--text-tertiary)">
-                    {t('revisionsDialog.meta', {
-                      date: format.dateTime(new Date(revision.createdAt), { dateStyle: 'medium', timeStyle: 'short' }),
-                      agent: revision.producedBy.name,
-                      size: formatFileSize(revision.totalBytes)
-                    })}
-                  </span>
-                </span>
-                <Icon name="chevron-right" size={15} color="var(--text-tertiary)" />
-              </Link>
-            </li>
-          ))}
-        </ul>
-      )}
-    </DialogFrame>
   )
 }

@@ -93,11 +93,12 @@ const ARTIFACT: ArtifactDto = {
     moderateLinks: true
   },
   originSessionId: 'session-1',
+  originSessionVisible: true,
   latestRevision: 3,
   forkedFrom: null,
   createdAt: '2026-11-21T10:00:00.000Z',
   updatedAt: '2026-11-23T10:00:00.000Z',
-  edit: { action: 'edit', reason: null, agentId: AGENT, session: null },
+  edit: { action: 'edit', reason: null, agentId: AGENT },
   revisions: [summary(3, 'Atlas'), summary(2, 'Hermes')]
 }
 
@@ -210,6 +211,21 @@ describe('ArtifactView', () => {
       expect(detail('updated')).not.toBeNull()
       expect(detail('agent')).toBeNull()
       expect(detail('links')).toBeNull()
+    })
+
+    it('links first in Details to the session it was created in', async () => {
+      await renderView('')
+      const rows = [...header().querySelectorAll('[data-artifact-detail]')]
+      expect(rows[0]?.getAttribute('data-artifact-detail')).toBe('origin')
+      expect(rows[0]?.textContent).toContain('Created in')
+      expect(rows[0]?.querySelector('a')?.getAttribute('href')).toBe('/acme/sessions/session-1')
+    })
+
+    it('leaves the session out of Details once it is gone or the person cannot open it', async () => {
+      api.getArtifact.mockResolvedValue({ ...ARTIFACT, originSessionVisible: false })
+      await renderView('')
+      expect(detail('origin')).toBeNull()
+      expect(detail('access')).not.toBeNull()
     })
 
     it('names in Details an agent the console does not know, for the revision shown', async () => {
@@ -362,7 +378,7 @@ describe('ArtifactView', () => {
     })
   })
 
-  describe('Edit with agent and Fork (artifacts.md §11.7)', () => {
+  describe('New session and Fork (artifacts.md §11.7)', () => {
     const editButton = () => container.querySelector('[data-artifact-edit]')
     const clickEdit = async () => {
       await act(async () => {
@@ -371,26 +387,16 @@ describe('ArtifactView', () => {
       await settle()
     }
 
-    it('offers Edit on the latest revision and opens a new session with the composer filled in, not sent', async () => {
+    it('offers New session on the latest revision and opens one with the composer filled in, not sent', async () => {
       await renderView('')
       expect(editButton()?.getAttribute('data-artifact-edit')).toBe('edit')
-      expect(editButton()!.textContent).toBe('Edit with agent')
+      expect(editButton()!.textContent).toBe('New session')
+      expect(editButton()!.querySelector('button')!.getAttribute('aria-label')).toBe('New session with Atlas')
       await clickEdit()
       const text = `Update artifact \`${ID}\` (latest revision r3): `
       expect(pg.setInput).toHaveBeenCalledWith(`pg_${AGENT}_new`, text)
       expect(sessionStorage.getItem(`ac.composerDraft.pg:${AGENT}`)).toBe(text)
       expect(nav.push).toHaveBeenCalledWith(`/acme/sessions/pg_${AGENT}_new?artifact=${ID}`)
-    })
-
-    it('reopens the person’s own conversation when the CP names it', async () => {
-      api.getArtifact.mockResolvedValue({
-        ...ARTIFACT,
-        edit: { ...ARTIFACT.edit, session: { id: 'webchat-session-1', conversationId: 'conv-1' } }
-      })
-      await renderView('')
-      await clickEdit()
-      expect(pg.open).not.toHaveBeenCalled()
-      expect(nav.push).toHaveBeenCalledWith(`/acme/sessions/webchat-session-1?artifact=${ID}`)
     })
 
     it('makes an older revision Fork, saying it cannot be changed', async () => {
@@ -399,14 +405,14 @@ describe('ArtifactView', () => {
       await clickEdit()
       const dialog = document.body.querySelector('[data-artifact-dialog="fork"]')!
       expect(dialog.textContent).toContain('Older revisions can’t be edited. This will fork revision 2')
-      expect(dialog.textContent).toContain('It will open alongside a new chat with Atlas.')
+      expect(dialog.textContent).toContain('It will open alongside a new session with Atlas.')
       expect(dialog.querySelector('[role="radiogroup"]')).toBeNull()
     })
 
     it('shows neither button to someone the CP gives none', async () => {
       api.getArtifact.mockResolvedValue({
         ...ARTIFACT,
-        edit: { action: 'none', reason: null, agentId: null, session: null }
+        edit: { action: 'none', reason: null, agentId: null }
       })
       await renderView('revision=2')
       expect(editButton()).toBeNull()

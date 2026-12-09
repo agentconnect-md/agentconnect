@@ -1,4 +1,4 @@
-// Edit with agent and Fork (artifacts.md §11.7, D29): which button a shown revision gets, the composer text, and fork refusals.
+// New session and Fork (artifacts.md §11.7, D29): which button a shown revision gets, the composer text, and fork refusals.
 import { ApiError } from './api'
 import { ARTIFACTS_NOT_ENABLED, type ArtifactEdit } from './artifact'
 import { writeArtifactViewer } from './artifact-viewer-url'
@@ -11,8 +11,8 @@ export type ArtifactEditPickReason = 'agent-deleted' | 'agent-unavailable'
 
 export type ArtifactEditButton =
   | { kind: 'none' }
-  /** `agentId` null means the person picks the agent to edit with, for `reason`. */
-  | { kind: 'edit'; agentId: string | null; reason: ArtifactEditPickReason | null; session: ArtifactEdit['session'] }
+  /** A new session; `agentId` null means the person picks its agent, for `reason`. */
+  | { kind: 'edit'; agentId: string | null; reason: ArtifactEditPickReason | null }
   /** `agentId` null means the person picks the fork's agent. */
   | { kind: 'fork'; reason: ArtifactForkReason; agentId: string | null }
 
@@ -22,8 +22,8 @@ export function artifactEditButton(edit: ArtifactEdit, latestRevision: number, s
   if (shown < latestRevision) return { kind: 'fork', reason: 'older', agentId: edit.agentId }
   if (edit.action === 'fork') return { kind: 'fork', reason: 'no-change', agentId: edit.agentId }
   // An editor whose producing agent is gone or not theirs still edits, with an agent they pick.
-  if (!edit.agentId) return { kind: 'edit', agentId: null, reason: edit.reason ?? 'agent-unavailable', session: null }
-  return { kind: 'edit', agentId: edit.agentId, reason: null, session: edit.session }
+  if (!edit.agentId) return { kind: 'edit', agentId: null, reason: edit.reason ?? 'agent-unavailable' }
+  return { kind: 'edit', agentId: edit.agentId, reason: null }
 }
 
 /** The composer's text for a new session, from the id and revision number only, never from a title or link text. */
@@ -34,7 +34,7 @@ export function artifactEditPrompt(
   return t('prompt', { id: artifact.id, revision: artifact.latestRevision })
 }
 
-/** The session page that opens for Edit or a fork; on a desktop it names the artifact, so the viewer opens in the dock beside the chat. */
+/** The session page that opens for a new session or a fork; on a desktop it names the artifact, so the viewer opens in the dock beside it. */
 export function artifactChatPath(sessionId: string, artifactId: string, beside: boolean): string {
   const path = `/sessions/${encodeURIComponent(sessionId)}`
   if (!beside) return path

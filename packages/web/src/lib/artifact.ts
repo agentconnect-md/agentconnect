@@ -30,8 +30,6 @@ export interface ArtifactEdit {
   reason: 'agent-deleted' | 'agent-unavailable' | null
   /** The agent to open a session with and a fork's producer; null when one must be picked. */
   agentId: string | null
-  /** For `edit`: the person's own web conversation to reopen; null opens a new web session. */
-  session: { id: string; conversationId: string } | null
 }
 
 /** What the caller may do with an artifact (artifacts.md §6.1, §6.3); `revokeShares` is also the right to reset links and delete. */
@@ -108,6 +106,8 @@ export interface ArtifactDto {
   /** The folder it is in when the caller can view that folder (artifacts.md §15); absent from a control plane before folders. */
   folder?: ArtifactFolderRef | null
   originSessionId: string | null
+  /** Whether the originating session still exists and the caller can open it. */
+  originSessionVisible: boolean
   latestRevision: number
   /** Null unless a fork (artifacts.md §7.4); `title` only when the caller can view the source. */
   forkedFrom: { artifactId: string; revision: number; title: string | null } | null
@@ -134,7 +134,10 @@ export interface ArtifactRestoreDto extends ArtifactDto {
 }
 
 /** One row of `GET /sessions/:sessionId/artifacts`: the artifact with its latest ready revision. */
-export interface SessionArtifactDto extends Omit<ArtifactDto, 'revisions' | 'notes' | 'notesSource'> {
+export interface SessionArtifactDto extends Omit<
+  ArtifactDto,
+  'revisions' | 'notes' | 'notesSource' | 'originSessionVisible'
+> {
   latest: ArtifactRevisionSummary
 }
 

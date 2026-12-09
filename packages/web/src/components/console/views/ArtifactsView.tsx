@@ -26,7 +26,6 @@ import {
 import { ArtifactRowMenu, type RowMenuItem } from '@/components/console/artifact/ArtifactRowMenu'
 import { useArtifactEdit, useArtifactEditLabel } from '@/components/console/artifact/ArtifactEdit'
 import {
-  ArtifactRevisionsDialog,
   DeleteArtifactDialog,
   RenameArtifactDialog,
   ResetPublicFolderDialog,
@@ -293,7 +292,7 @@ function StateText({ children }: { children: ReactNode }) {
 }
 
 type Dialog =
-  | { kind: 'rename' | 'delete' | 'revisions' | 'share'; row: OrgArtifactDto }
+  | { kind: 'rename' | 'delete' | 'share'; row: OrgArtifactDto }
   | { kind: 'shareFolder' | 'renameFolder' | 'deleteFolder'; folder: ArtifactFolderDto }
   | { kind: 'move'; subject: MoveSubject }
   | { kind: 'createFolder' }
@@ -473,25 +472,15 @@ function ArtifactListBody({
 
   const itemsFor = (row: OrgArtifactDto): RowMenuItem[] => {
     const can = artifactRowActions(row)
-    const show = (kind: 'rename' | 'delete' | 'revisions' | 'share') => () => setDialog({ kind, row })
+    const show = (kind: 'rename' | 'delete' | 'share') => () => setDialog({ kind, row })
     const items: RowMenuItem[] = [
       { key: 'open', label: t('actions.open'), icon: 'external-link', href: orgPath(artifactPath(row.id)) }
     ]
-    // A row shows the latest revision, so it is Edit or the CP's Fork (§11.7).
+    // A row shows the latest revision, so it is New session or the CP's Fork (§11.7).
     const chosen = editor.button(row, row.latest.number)
     const edit = editLabel(chosen)
     if (edit) items.push({ key: chosen.kind, ...edit, onSelect: () => editor.begin(row, row.latest.number) })
-    items.push(
-      { key: 'revisions', label: t('actions.revisions'), icon: 'clock-arrow-left', onSelect: show('revisions') },
-      { key: 'share', label: t('actions.share'), icon: 'share', onSelect: show('share') }
-    )
-    if (can.session && row.originSessionId)
-      items.push({
-        key: 'session',
-        label: t('actions.session'),
-        icon: 'messages-square',
-        href: orgPath(`/sessions/${encodeURIComponent(row.originSessionId)}`)
-      })
+    items.push({ key: 'share', label: t('actions.share'), icon: 'share', onSelect: show('share') })
     if (can.move)
       items.push({
         key: 'move',
@@ -638,9 +627,6 @@ function ArtifactListBody({
       )}
       {dialog?.kind === 'delete' && (
         <DeleteArtifactDialog artifact={dialog.row} onDone={refresh} onClose={() => setDialog(null)} />
-      )}
-      {dialog?.kind === 'revisions' && (
-        <ArtifactRevisionsDialog artifact={dialog.row} onClose={() => setDialog(null)} />
       )}
       {dialog?.kind === 'share' && (
         <ArtifactShareDialog
@@ -1280,7 +1266,7 @@ function PublicShares() {
             {list.rows.map((share, index) => {
               const can = moderationActions(share)
               const when = format.dateTime(new Date(share.updatedAt), { dateStyle: 'medium' })
-              const linkKind = share.revision === null ? t('revisionsDialog.latest') : `r${share.revision}`
+              const linkKind = share.revision === null ? t('public.latest') : `r${share.revision}`
               const title = (
                 <span className="min-w-0 flex-1">
                   <span className="flex min-w-0 items-center gap-[6px]">

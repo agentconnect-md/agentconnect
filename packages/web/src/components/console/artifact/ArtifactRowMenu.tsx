@@ -13,6 +13,8 @@ export interface RowMenuItem {
   key: string
   label: string
   icon: string
+  /** The accessible name when it says more than `label`. */
+  ariaLabel?: string
   /** A link item navigates; otherwise `onSelect` runs once the menu closes. */
   href?: string
   onSelect?: () => void
@@ -117,6 +119,7 @@ export function ArtifactRowMenu({ title, items }: { title: string; items: RowMen
               role="menuitem"
               disabled={item.disabled}
               aria-disabled={item.disabled}
+              aria-label={item.ariaLabel}
               className={item.disabled ? `${cls} items-start cursor-default opacity-60 hover:bg-transparent` : cls}
               data-action={item.key}
               onClick={() => {
@@ -158,6 +161,7 @@ function SheetItem({ item, close }: { item: RowMenuItem; close: () => void }) {
       type="button"
       role="menuitem"
       disabled={item.disabled}
+      aria-label={item.ariaLabel}
       className={item.disabled ? 'msheet-row opacity-60' : 'msheet-row'}
       data-action={item.key}
       onClick={() => {

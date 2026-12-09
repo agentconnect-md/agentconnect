@@ -36,7 +36,7 @@ import { AgentId, DaemonId, SessionId } from '../../domain/ids.js'
 import { NoConnection } from '../../orchestrator/outbound.js'
 import { NOTES_SOURCE_MEDIA_FEATURE, NOTES_SOURCE_READS_FEATURE } from '@agentconnect.md/protocol'
 import { assembleNotesMedia, NotesMediaRefusal, notesMediaHeaders } from '../notes-media.js'
-import { artifactEditAction, editReopensSession } from '../../artifacts/edit.js'
+import { artifactEditAction } from '../../artifacts/edit.js'
 import { artifactKind } from '../../artifacts/kind.js'
 import { setFolderGeneralAccess, setGeneralAccess } from '../../artifacts/general-access.js'
 import { ArtifactRefusal } from '../../artifacts/service.js'
@@ -51,8 +51,7 @@ import type {
   ArtifactListFilter,
   ArtifactRecord,
   ArtifactRevisionRecord,
-  ArtifactShareRecord,
-  SessionMetaRecord
+  ArtifactShareRecord
 } from '../../persistence/ports.js'
 import { decodeArtifactCursor, encodeArtifactCursor } from '../../persistence/repositories/artifact.repo.js'
 import { makeSessionAccessResolver, type SessionAccessSubject } from '../session-access.js'
@@ -329,12 +328,11 @@ export function artifactRoutes(deps: HttpDeps) {
       return new Map(sources.filter((source) => canViewArtifact(source, viewer)).map((s) => [s.id, s.title]))
     }
 
-    /** Agent and session rows one request reads for the Edit button, memoized across its artifacts. */
+    /** Agent rows one request reads for the Edit button, memoized across its artifacts. */
     interface EditLookups {
       agents: Map<string, Promise<AgentRecord | null>>
-      sessions: Map<string, Promise<SessionMetaRecord | null>>
     }
-    const newLookups = (): EditLookups => ({ agents: new Map(), sessions: new Map() })
+    const newLookups = (): EditLookups => ({ agents: new Map() })
     const memo = <T>(cache: Map<string, Promise<T>>, key: string, load: () => Promise<T>): Promise<T> => {
       let found = cache.get(key)
       if (!found) {
@@ -442,12 +440,11 @@ export function artifactRoutes(deps: HttpDeps) {
       }
     }
 
-    /** The Edit with agent button on the latest revision (§11.7): the CP decides the role and the agent, the console the revision shown. */
+    /** The Edit button on the latest revision (§11.7): the CP decides the role and the agent, the console the revision shown. */
     const editOf = async (
       req: FastifyRequest,
       artifact: ArtifactRecord,
       viewer: ArtifactViewer,
-      latest: ArtifactRevisionRecord | undefined,
       lookups: EditLookups
     ) => {
       const producerId = artifact.producedByAgentId
@@ -462,34 +459,25 @@ export function artifactRoutes(deps: HttpDeps) {
         agent: !agent ? 'deleted' : canView(agent, ctxOf(req)) ? 'usable' : 'unavailable'
       })
       const agentId = action === 'none' || reason !== null ? null : (producerId as string)
-      // With no default agent the person picks one, so no session of the producing agent is reopened.
-      if (action !== 'edit' || agentId === null) return { action, reason, agentId, session: null }
-      const sessionId = latest?.producedInSessionId
-      const session = sessionId
-        ? await memo(lookups.sessions, sessionId, () => deps.repos.session.get(orgOf(req), SessionId(sessionId)))
-        : null
-      const reopens = session !== null && editReopensSession(session, agentId, viewer.identitySet)
-      return {
-        action,
-        reason,
-        agentId,
-        session: reopens ? { id: session.id as string, conversationId: session.channel! } : null
-      }
+      // Edit always opens a new web session (2026-12-09), so no session is ever named to reopen.
+      return { action, reason, agentId, session: null }
     }
 
-    /** `getArtifact`'s body: the summary, the Edit button and the ready revisions. */
+    /** `getArtifact`'s body: the summary, whether the originating session is visible, the Edit button and the ready revisions. */
     const artifactBody = async (req: FastifyRequest, artifact: ArtifactRecord, viewer: ArtifactViewer) => {
       const lookups = newLookups()
-      const [summary, revisions] = await Promise.all([
+      const origin = artifact.originSessionId
+      const [summary, revisions, originSessionVisible] = await Promise.all([
         forkSourceTitles(req, [artifact]).then((sources) =>
           summaryOf(req, artifact, viewer, sources, new Map(), lookups.agents)
         ),
-        deps.repos.artifact.listRevisions(orgOf(req), artifact.id)
+        deps.repos.artifact.listRevisions(orgOf(req), artifact.id),
+        origin !== null ? sessionVisible(req, origin) : false
       ])
-      const latest = revisions.find((revision) => revision.number === artifact.latestRevision)
       return {
         ...summary,
-        edit: await editOf(req, artifact, viewer, latest, lookups),
+        originSessionVisible,
+        edit: await editOf(req, artifact, viewer, lookups),
         notes: artifact.notesSource != null,
         notesSource: artifact.notesSource
           ? {
@@ -1090,7 +1078,7 @@ export function artifactRoutes(deps: HttpDeps) {
         const artifacts = await Promise.all(
           picked.map(async ({ artifact, latest }) => ({
             ...(await summaryOf(req, artifact, viewer, sources, members, lookups.agents)),
-            edit: await editOf(req, artifact, viewer, latest, lookups),
+            edit: await editOf(req, artifact, viewer, lookups),
             latest: revisionSummary(latest),
             kind: kindOf(latest),
             shared: {
@@ -1288,7 +1276,7 @@ export function artifactRoutes(deps: HttpDeps) {
             if (latest?.state !== 'ready') return null
             return {
               ...summary,
-              edit: await editOf(req, artifact, viewer, latest, lookups),
+              edit: await editOf(req, artifact, viewer, lookups),
               latest: revisionSummary(latest)
             }
           })
