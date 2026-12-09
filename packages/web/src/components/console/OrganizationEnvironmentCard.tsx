@@ -42,7 +42,7 @@ import type { Agent } from '@/lib/data'
 import { Button, Icon } from '@/components/ui'
 import { ConfirmationDialog } from '@/components/console/ConfirmationDialog'
 import { LoadingState } from '@/components/marks'
-import { Scrim } from '@/components/console/Scrim'
+import { Dialog } from '@/components/ui/Dialog'
 
 /** Same rule as the CP's ENV_VAR_NAME, so a bad name fails inline, not as a 400. */
 const ENV_KEY = /^[A-Za-z_][A-Za-z0-9_]*$/
@@ -374,12 +374,12 @@ function EntrySheet({
   }
 
   return (
-    <Scrim onEscape={busy ? undefined : onClose}>
-      <div
-        className="modal max-w-[560px]"
-        role="dialog"
-        aria-modal="true"
-        aria-label={editing ? t('editEntry') : t('addEntry')}
+    <>
+      <Dialog
+        onClose={onClose}
+        busy={busy}
+        className="max-w-[560px]"
+        ariaLabel={editing ? t('editEntry') : t('addEntry')}
       >
         <div className="modalhead">
           <span className="flex-1 font-sans text-[16px] font-semibold leading-normal">
@@ -551,7 +551,7 @@ function EntrySheet({
             {busy ? t('saving') : editing ? t('save') : t('add')}
           </Button>
         </div>
-      </div>
+      </Dialog>
 
       {pendingConfirm && (
         <ConfirmationDialog
@@ -569,6 +569,6 @@ function EntrySheet({
           <RunningProcessNote />
         </ConfirmationDialog>
       )}
-    </Scrim>
+    </>
   )
 }

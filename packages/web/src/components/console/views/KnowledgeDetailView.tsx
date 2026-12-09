@@ -51,7 +51,7 @@ import {
   type AgentVisibilityValue
 } from '@/components/console/VisibilityField'
 import { ConfirmationDialog } from '@/components/console/ConfirmationDialog'
-import { Scrim } from '@/components/console/Scrim'
+import { Dialog } from '@/components/ui/Dialog'
 import { LoadingState } from '@/components/marks'
 import { Button, Icon } from '@/components/ui'
 
@@ -121,29 +121,27 @@ function VisibilityEditor({
     }
   }
   return (
-    <Scrim onEscape={busy ? undefined : onClose} onClick={busy ? undefined : onClose}>
-      <div className="modal max-w-[620px]" role="dialog" aria-modal="true" onClick={(e) => e.stopPropagation()}>
-        <div className="modalhead">
-          <span className="flex-1 font-sans text-[16px] font-semibold leading-normal">{title}</span>
-          <button type="button" className="iconbtn" onClick={onClose} aria-label={t('close')}>
-            <Icon name="x" size={16} />
-          </button>
-        </div>
-        <div className="modalbody">
-          <AgentVisibilityField value={value} onChange={setValue} disabled={busy} />
-          {error && <div className="mt-2 font-sans text-[12px] text-(--status-error)">{error}</div>}
-        </div>
-        <div className="modalfoot">
-          <div className="flex-1" />
-          <Button variant="ghost" onClick={onClose}>
-            {t('cancel')}
-          </Button>
-          <Button variant="primary" disabled={busy} onClick={() => void save()}>
-            {busy ? t('saving') : t('save')}
-          </Button>
-        </div>
+    <Dialog onClose={onClose} busy={busy} dismissOnBackdrop className="max-w-[620px]">
+      <div className="modalhead">
+        <span className="flex-1 font-sans text-[16px] font-semibold leading-normal">{title}</span>
+        <button type="button" className="iconbtn" onClick={onClose} aria-label={t('close')}>
+          <Icon name="x" size={16} />
+        </button>
       </div>
-    </Scrim>
+      <div className="modalbody">
+        <AgentVisibilityField value={value} onChange={setValue} disabled={busy} />
+        {error && <div className="mt-2 font-sans text-[12px] text-(--status-error)">{error}</div>}
+      </div>
+      <div className="modalfoot">
+        <div className="flex-1" />
+        <Button variant="ghost" onClick={onClose}>
+          {t('cancel')}
+        </Button>
+        <Button variant="primary" disabled={busy} onClick={() => void save()}>
+          {busy ? t('saving') : t('save')}
+        </Button>
+      </div>
+    </Dialog>
   )
 }
 

@@ -7,7 +7,7 @@ import { useFormatter, useLocale, useTranslations } from 'next-intl'
 import { Button, Icon } from '@/components/ui'
 import { SQUARE_MARK_FILL_PCT } from '@/components/mark-box'
 import { AzureDevOpsMark, LoadingState } from '@/components/marks'
-import { Scrim } from '@/components/console/Scrim'
+import { Dialog } from '@/components/ui/Dialog'
 import { CODE_HOST_PROJECTION } from '@/lib/code-hosts'
 import { docsPageUrl } from '@/lib/help-links'
 import { useOrgs } from '@/lib/org-context'
@@ -484,37 +484,35 @@ export default function AzureDevOpsCard({ canWrite }: { canWrite: boolean }) {
         ))}
 
       {rotating && (
-        <Scrim onEscape={() => setRotating(null)} onClick={() => setRotating(null)}>
-          <div className="modal" data-azure-devops-rotate={rotating.id} onClick={(event) => event.stopPropagation()}>
-            <div className="modalhead">
-              <span className="flex h-[30px] w-[30px] flex-none items-center justify-center rounded-[7px] bg-(--surface-sunken)">
-                <Icon name="key-round" size={16} />
-              </span>
-              <span className="flex-1 font-sans text-[16px] font-semibold leading-normal">{t('rotateTitle')}</span>
-              <button className="iconbtn" onClick={() => setRotating(null)} aria-label={t('close')}>
-                <Icon name="x" size={16} />
-              </button>
-            </div>
-            <div className="modalbody">
-              <p className="m-0 font-sans text-[13.5px] font-normal leading-[1.6] text-(--text-secondary)">
-                {t('rotateBody', { repo: rotating.repoPath })}
-              </p>
-            </div>
-            <div className="modalfoot">
-              <div className="flex-1" />
-              <Button variant="ghost" onClick={() => setRotating(null)}>
-                {t('cancel')}
-              </Button>
-              <Button
-                onClick={() => void rotate(rotating)}
-                className={busy === 'rotate' ? 'pointer-events-none opacity-50' : undefined}
-              >
-                <Icon name="refresh-cw" size={15} />
-                {busy === 'rotate' ? t('working') : t('rotate')}
-              </Button>
-            </div>
+        <Dialog onClose={() => setRotating(null)} dismissOnBackdrop data-azure-devops-rotate={rotating.id}>
+          <div className="modalhead">
+            <span className="flex h-[30px] w-[30px] flex-none items-center justify-center rounded-[7px] bg-(--surface-sunken)">
+              <Icon name="key-round" size={16} />
+            </span>
+            <span className="flex-1 font-sans text-[16px] font-semibold leading-normal">{t('rotateTitle')}</span>
+            <button className="iconbtn" onClick={() => setRotating(null)} aria-label={t('close')}>
+              <Icon name="x" size={16} />
+            </button>
           </div>
-        </Scrim>
+          <div className="modalbody">
+            <p className="m-0 font-sans text-[13.5px] font-normal leading-[1.6] text-(--text-secondary)">
+              {t('rotateBody', { repo: rotating.repoPath })}
+            </p>
+          </div>
+          <div className="modalfoot">
+            <div className="flex-1" />
+            <Button variant="ghost" onClick={() => setRotating(null)}>
+              {t('cancel')}
+            </Button>
+            <Button
+              onClick={() => void rotate(rotating)}
+              className={busy === 'rotate' ? 'pointer-events-none opacity-50' : undefined}
+            >
+              <Icon name="refresh-cw" size={15} />
+              {busy === 'rotate' ? t('working') : t('rotate')}
+            </Button>
+          </div>
+        </Dialog>
       )}
 
       {notice && (
@@ -529,40 +527,38 @@ export default function AzureDevOpsCard({ canWrite }: { canWrite: boolean }) {
       )}
 
       {disconnecting && connection && (
-        <Scrim onEscape={() => setDisconnecting(false)} onClick={() => setDisconnecting(false)}>
-          <div className="modal" onClick={(event) => event.stopPropagation()}>
-            <div className="modalhead">
-              <span className="flex h-[30px] w-[30px] flex-none items-center justify-center rounded-[7px] bg-(--status-error-soft)">
-                <span className="flex h-4 w-4 items-center justify-center">
-                  <AzureDevOpsMark fillPct={100} />
-                </span>
+        <Dialog onClose={() => setDisconnecting(false)} dismissOnBackdrop>
+          <div className="modalhead">
+            <span className="flex h-[30px] w-[30px] flex-none items-center justify-center rounded-[7px] bg-(--status-error-soft)">
+              <span className="flex h-4 w-4 items-center justify-center">
+                <AzureDevOpsMark fillPct={100} />
               </span>
-              <span className="flex-1 font-sans text-[16px] font-semibold leading-normal">{t('disconnectTitle')}</span>
-              <button className="iconbtn" onClick={() => setDisconnecting(false)} aria-label={t('close')}>
-                <Icon name="x" size={16} />
-              </button>
-            </div>
-            <div className="modalbody">
-              <p className="m-0 font-sans text-[13.5px] font-normal leading-[1.6] text-(--text-secondary)">
-                {t('disconnectBody', { organization: connection.organization })}
-              </p>
-            </div>
-            <div className="modalfoot">
-              <div className="flex-1" />
-              <Button variant="ghost" onClick={() => setDisconnecting(false)}>
-                {t('cancel')}
-              </Button>
-              <Button
-                variant="danger"
-                onClick={() => void disconnect(connection)}
-                className={busy === 'disconnect' ? 'pointer-events-none opacity-50' : undefined}
-              >
-                <Icon name="unplug" size={15} />
-                {busy === 'disconnect' ? t('working') : t('disconnect')}
-              </Button>
-            </div>
+            </span>
+            <span className="flex-1 font-sans text-[16px] font-semibold leading-normal">{t('disconnectTitle')}</span>
+            <button className="iconbtn" onClick={() => setDisconnecting(false)} aria-label={t('close')}>
+              <Icon name="x" size={16} />
+            </button>
           </div>
-        </Scrim>
+          <div className="modalbody">
+            <p className="m-0 font-sans text-[13.5px] font-normal leading-[1.6] text-(--text-secondary)">
+              {t('disconnectBody', { organization: connection.organization })}
+            </p>
+          </div>
+          <div className="modalfoot">
+            <div className="flex-1" />
+            <Button variant="ghost" onClick={() => setDisconnecting(false)}>
+              {t('cancel')}
+            </Button>
+            <Button
+              variant="danger"
+              onClick={() => void disconnect(connection)}
+              className={busy === 'disconnect' ? 'pointer-events-none opacity-50' : undefined}
+            >
+              <Icon name="unplug" size={15} />
+              {busy === 'disconnect' ? t('working') : t('disconnect')}
+            </Button>
+          </div>
+        </Dialog>
       )}
     </div>
   )

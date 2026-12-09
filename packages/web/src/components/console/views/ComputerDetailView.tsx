@@ -21,7 +21,7 @@ import { useOrgs } from '@/lib/org-context'
 import { NotFound } from '@/components/console/NotFound'
 import { useCrumbSlot } from '@/components/console/Shell'
 import { ConfirmationDialog } from '@/components/console/ConfirmationDialog'
-import { Scrim } from '@/components/console/Scrim'
+import { Dialog } from '@/components/ui/Dialog'
 import { VisibilityField, VisibilityValue, sameSharing, type SharingValue } from '@/components/console/VisibilityField'
 import { useAgentName, useMemberName } from '@/components/console/computer-members'
 import { ComputerActivityCard, ComputerDoctorCard } from '@/components/console/ComputerCards'
@@ -526,41 +526,39 @@ function VisibilityDialog({
     }
   }
   return (
-    <Scrim onEscape={saving ? undefined : onClose}>
-      <div className="modal max-w-[520px]" role="dialog" aria-modal="true" aria-labelledby={titleId}>
-        <div className="modalhead">
-          <span className="flex h-[30px] w-[30px] flex-none items-center justify-center rounded-[7px] border border-(--border-subtle) bg-(--surface-sunken)">
-            <Icon name="monitor" size={17} color="var(--brand)" />
-          </span>
-          <span id={titleId} className="flex-1 font-sans text-[16px] font-semibold leading-normal">
-            {t('title')}
-          </span>
-          <button type="button" className="iconbtn" aria-label={t('cancel')} disabled={saving} onClick={onClose}>
-            <Icon name="x" size={16} />
-          </button>
-        </div>
-        <div className="modalbody">
-          <p className="m-0 font-sans text-[13px] font-normal leading-[1.55] text-(--text-secondary)">
-            {t('description')}
-          </p>
-          <VisibilityField value={sharing} onChange={setSharing} disabled={saving} />
-          {error && (
-            <div role="alert" className="mt-[10px] font-sans text-[12px] leading-[1.5] text-(--status-error)">
-              {error}
-            </div>
-          )}
-        </div>
-        <div className="modalfoot">
-          <div className="flex-1" />
-          <Button variant="ghost" disabled={saving} onClick={onClose}>
-            {t('cancel')}
-          </Button>
-          <Button variant="primary" disabled={saving} onClick={() => void save()}>
-            {saving ? t('saving') : t('save')}
-          </Button>
-        </div>
+    <Dialog onClose={onClose} busy={saving} className="max-w-[520px]" aria-labelledby={titleId}>
+      <div className="modalhead">
+        <span className="flex h-[30px] w-[30px] flex-none items-center justify-center rounded-[7px] border border-(--border-subtle) bg-(--surface-sunken)">
+          <Icon name="monitor" size={17} color="var(--brand)" />
+        </span>
+        <span id={titleId} className="flex-1 font-sans text-[16px] font-semibold leading-normal">
+          {t('title')}
+        </span>
+        <button type="button" className="iconbtn" aria-label={t('cancel')} disabled={saving} onClick={onClose}>
+          <Icon name="x" size={16} />
+        </button>
       </div>
-    </Scrim>
+      <div className="modalbody">
+        <p className="m-0 font-sans text-[13px] font-normal leading-[1.55] text-(--text-secondary)">
+          {t('description')}
+        </p>
+        <VisibilityField value={sharing} onChange={setSharing} disabled={saving} />
+        {error && (
+          <div role="alert" className="mt-[10px] font-sans text-[12px] leading-[1.5] text-(--status-error)">
+            {error}
+          </div>
+        )}
+      </div>
+      <div className="modalfoot">
+        <div className="flex-1" />
+        <Button variant="ghost" disabled={saving} onClick={onClose}>
+          {t('cancel')}
+        </Button>
+        <Button variant="primary" disabled={saving} onClick={() => void save()}>
+          {saving ? t('saving') : t('save')}
+        </Button>
+      </div>
+    </Dialog>
   )
 }
 

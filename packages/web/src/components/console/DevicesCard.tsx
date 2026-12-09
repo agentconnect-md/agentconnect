@@ -17,7 +17,7 @@ import {
   type OrgDto
 } from '@/lib/api'
 import { profileKeys } from '@/lib/swr-keys'
-import { Scrim } from '@/components/console/Scrim'
+import { Dialog } from '@/components/ui/Dialog'
 import { ConfirmationDialog } from '@/components/console/ConfirmationDialog'
 import { useModal } from '@/components/console/ModalProvider'
 import {
@@ -235,54 +235,52 @@ function RenameDeviceModal({
     }
   }
   return (
-    <Scrim onEscape={busy ? undefined : onClose}>
-      <div className="modal max-w-[440px]" role="dialog" aria-modal="true" aria-label={t('renameTitle')}>
-        <div className="modalhead">
-          <span className="flex h-[30px] w-[30px] flex-none items-center justify-center rounded-[7px] bg-(--brand-soft)">
-            <Icon name="pencil" size={16} color="var(--brand)" />
-          </span>
-          <span className="flex-1 font-sans text-[16px] font-semibold leading-normal">{t('renameTitle')}</span>
-          <button type="button" className="iconbtn" aria-label={t('cancel')} disabled={busy} onClick={onClose}>
-            <Icon name="x" size={16} />
-          </button>
-        </div>
-        <form
-          onSubmit={(e) => {
-            e.preventDefault()
-            void save()
-          }}
-        >
-          <div className="modalbody">
-            <label className="flex flex-col gap-[6px]">
-              <span className="fldlbl">{t('nameLabel')}</span>
-              <input
-                className="inp placeholder:text-(--text-tertiary)"
-                value={name}
-                maxLength={64}
-                autoFocus
-                onChange={(e) => setName(e.target.value)}
-              />
-            </label>
-            {err && (
-              <div
-                className="mt-[10px] font-sans text-[12px] font-normal leading-[1.5] text-(--status-error)"
-                role="alert"
-              >
-                {err}
-              </div>
-            )}
-          </div>
-          <div className="modalfoot">
-            <div className="flex-1" />
-            <Button variant="ghost" disabled={busy} onClick={onClose}>
-              {t('cancel')}
-            </Button>
-            <Button type="submit" variant="primary" disabled={busy || !trimmed}>
-              {busy ? t('saving') : t('save')}
-            </Button>
-          </div>
-        </form>
+    <Dialog onClose={onClose} busy={busy} className="max-w-[440px]" ariaLabel={t('renameTitle')}>
+      <div className="modalhead">
+        <span className="flex h-[30px] w-[30px] flex-none items-center justify-center rounded-[7px] bg-(--brand-soft)">
+          <Icon name="pencil" size={16} color="var(--brand)" />
+        </span>
+        <span className="flex-1 font-sans text-[16px] font-semibold leading-normal">{t('renameTitle')}</span>
+        <button type="button" className="iconbtn" aria-label={t('cancel')} disabled={busy} onClick={onClose}>
+          <Icon name="x" size={16} />
+        </button>
       </div>
-    </Scrim>
+      <form
+        onSubmit={(e) => {
+          e.preventDefault()
+          void save()
+        }}
+      >
+        <div className="modalbody">
+          <label className="flex flex-col gap-[6px]">
+            <span className="fldlbl">{t('nameLabel')}</span>
+            <input
+              className="inp placeholder:text-(--text-tertiary)"
+              value={name}
+              maxLength={64}
+              autoFocus
+              onChange={(e) => setName(e.target.value)}
+            />
+          </label>
+          {err && (
+            <div
+              className="mt-[10px] font-sans text-[12px] font-normal leading-[1.5] text-(--status-error)"
+              role="alert"
+            >
+              {err}
+            </div>
+          )}
+        </div>
+        <div className="modalfoot">
+          <div className="flex-1" />
+          <Button variant="ghost" disabled={busy} onClick={onClose}>
+            {t('cancel')}
+          </Button>
+          <Button type="submit" variant="primary" disabled={busy || !trimmed}>
+            {busy ? t('saving') : t('save')}
+          </Button>
+        </div>
+      </form>
+    </Dialog>
   )
 }

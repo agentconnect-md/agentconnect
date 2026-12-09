@@ -26,7 +26,7 @@ import { SkillMark, SkillSourceLine, ToolTile, ToolTileGrid } from '@/components
 import { GithubMark, LoadingState } from '@/components/marks'
 import { Button, Icon, Toggle } from '@/components/ui'
 import { useTranslations } from 'next-intl'
-import { Scrim } from '@/components/console/Scrim'
+import { Dialog } from '@/components/ui/Dialog'
 
 /** Split a comma/whitespace-separated skill filter into a clean string[]. */
 function parseSkills(raw: string): string[] {
@@ -204,39 +204,29 @@ export function SkillSourcesCard({ canWrite, canManage }: { canWrite: boolean; c
       )}
 
       {browsing && (
-        <Scrim onEscape={() => setBrowsing(false)}>
-          <div className="modal">
-            <InstallRegistrySkillModal existing={skillSources} onClose={() => setBrowsing(false)} />
-          </div>
-        </Scrim>
+        <Dialog onClose={() => setBrowsing(false)}>
+          <InstallRegistrySkillModal existing={skillSources} onClose={() => setBrowsing(false)} />
+        </Dialog>
       )}
       {creating && (
-        <Scrim onEscape={() => setCreating(false)}>
-          <div className="modal">
-            <CreateSkillSourceModal onClose={() => setCreating(false)} />
-          </div>
-        </Scrim>
+        <Dialog onClose={() => setCreating(false)}>
+          <CreateSkillSourceModal onClose={() => setCreating(false)} />
+        </Dialog>
       )}
       {creatingGit && (
-        <Scrim onEscape={() => setCreatingGit(false)}>
-          <div className="modal">
-            <CreateGitUrlSkillSourceModal onClose={() => setCreatingGit(false)} />
-          </div>
-        </Scrim>
+        <Dialog onClose={() => setCreatingGit(false)}>
+          <CreateGitUrlSkillSourceModal onClose={() => setCreatingGit(false)} />
+        </Dialog>
       )}
       {editing && (
-        <Scrim onEscape={() => setEditing(null)}>
-          <div className="modal">
-            <EditSkillSourceModal source={editing} onClose={() => setEditing(null)} />
-          </div>
-        </Scrim>
+        <Dialog onClose={() => setEditing(null)}>
+          <EditSkillSourceModal source={editing} onClose={() => setEditing(null)} />
+        </Dialog>
       )}
       {deleting && (
-        <Scrim onEscape={() => setDeleting(null)}>
-          <div className="modal">
-            <DeleteSkillSourceModal source={deleting} onClose={() => setDeleting(null)} />
-          </div>
-        </Scrim>
+        <Dialog onClose={() => setDeleting(null)}>
+          <DeleteSkillSourceModal source={deleting} onClose={() => setDeleting(null)} />
+        </Dialog>
       )}
     </div>
   )

@@ -130,9 +130,12 @@ describe('Dialog', () => {
     expect(onClose).not.toHaveBeenCalled()
     render(
       <Dialog onClose={onClose} dismissOnBackdrop>
-        body
+        <button>inside</button>
       </Dialog>
     )
+    // A keyboard-activated button clicks with no press before it.
+    act(() => dialog().querySelector('button')!.click())
+    expect(onClose).not.toHaveBeenCalled()
     clickBackdrop()
     expect(onClose).toHaveBeenCalledTimes(1)
   })

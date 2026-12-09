@@ -6,7 +6,7 @@ import Link from 'next/link'
 import { AgentIconView } from '@/components/marks'
 import { GithubAppLogo } from './GithubAppLogo'
 import { useConsoleData } from '@/lib/data-context'
-import { Scrim } from '@/components/console/Scrim'
+import { Dialog } from '@/components/ui/Dialog'
 import UninstallGithubInstallationModal from '@/components/console/modals/UninstallGithubInstallationModal'
 import { deleteGithubApp, fetchGithubApps, githubAppPageUrl, type GithubOrgAppDto } from '@/lib/api'
 import { useOrgs } from '@/lib/org-context'
@@ -208,18 +208,16 @@ export function GithubOrgApps({ canWrite, isOwner }: { canWrite: boolean; isOwne
         )
       })}
       {uninstalling && (
-        <Scrim onEscape={() => setUninstalling(null)} onClick={() => setUninstalling(null)}>
-          <div className="modal" onClick={(e) => e.stopPropagation()}>
-            <UninstallGithubInstallationModal
-              installation={uninstalling}
-              onClose={() => setUninstalling(null)}
-              onUninstalled={() => {
-                setUninstalling(null)
-                void mutate()
-              }}
-            />
-          </div>
-        </Scrim>
+        <Dialog onClose={() => setUninstalling(null)} dismissOnBackdrop>
+          <UninstallGithubInstallationModal
+            installation={uninstalling}
+            onClose={() => setUninstalling(null)}
+            onUninstalled={() => {
+              setUninstalling(null)
+              void mutate()
+            }}
+          />
+        </Dialog>
       )}
       {deleting && (
         <DeleteGithubAppDialog
@@ -262,47 +260,36 @@ function DeleteGithubAppDialog({
   }
 
   return (
-    <Scrim onEscape={busy ? undefined : onClose} onClick={busy ? undefined : onClose}>
-      <div
-        className="modal max-w-[460px]"
-        role="dialog"
-        aria-modal="true"
-        aria-label={t('deleteTitle')}
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="modalhead">
-          <span className="flex-1 font-sans text-[16px] font-semibold leading-normal">{t('deleteTitle')}</span>
-          <button type="button" className="iconbtn" aria-label={t('close')} disabled={busy} onClick={onClose}>
-            <Icon name="x" size={16} />
-          </button>
-        </div>
-        <div className="modalbody">
-          <p className="m-0 font-sans text-[13.5px] font-normal leading-[1.6] text-(--text-secondary)">
-            {t.rich('deleteBody', { slug: () => <span className="mono text-(--text-primary)">{app.slug}</span> })}
-          </p>
-          {err && (
-            <div
-              role="alert"
-              className="mt-[10px] font-sans text-[12px] font-normal leading-[1.5] text-(--status-error)"
-            >
-              {err}
-            </div>
-          )}
-        </div>
-        <div className="modalfoot">
-          <div className="flex-1" />
-          <Button variant="ghost" onClick={onClose}>
-            {t('cancel')}
-          </Button>
-          <Button
-            variant="danger"
-            onClick={() => void remove()}
-            className={busy ? 'pointer-events-none opacity-50' : undefined}
-          >
-            {busy ? t('deleting') : t('deleteConfirm')}
-          </Button>
-        </div>
+    <Dialog onClose={onClose} busy={busy} dismissOnBackdrop className="max-w-[460px]" ariaLabel={t('deleteTitle')}>
+      <div className="modalhead">
+        <span className="flex-1 font-sans text-[16px] font-semibold leading-normal">{t('deleteTitle')}</span>
+        <button type="button" className="iconbtn" aria-label={t('close')} disabled={busy} onClick={onClose}>
+          <Icon name="x" size={16} />
+        </button>
       </div>
-    </Scrim>
+      <div className="modalbody">
+        <p className="m-0 font-sans text-[13.5px] font-normal leading-[1.6] text-(--text-secondary)">
+          {t.rich('deleteBody', { slug: () => <span className="mono text-(--text-primary)">{app.slug}</span> })}
+        </p>
+        {err && (
+          <div role="alert" className="mt-[10px] font-sans text-[12px] font-normal leading-[1.5] text-(--status-error)">
+            {err}
+          </div>
+        )}
+      </div>
+      <div className="modalfoot">
+        <div className="flex-1" />
+        <Button variant="ghost" onClick={onClose}>
+          {t('cancel')}
+        </Button>
+        <Button
+          variant="danger"
+          onClick={() => void remove()}
+          className={busy ? 'pointer-events-none opacity-50' : undefined}
+        >
+          {busy ? t('deleting') : t('deleteConfirm')}
+        </Button>
+      </div>
+    </Dialog>
   )
 }

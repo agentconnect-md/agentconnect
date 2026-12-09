@@ -7,7 +7,7 @@ import useSWR, { useSWRConfig } from 'swr'
 import { useTranslations } from 'next-intl'
 import { isCodeHostProvider } from '@agentconnect.md/protocol/code-host'
 import { Button, Icon } from '@/components/ui'
-import { Scrim } from '@/components/console/Scrim'
+import { Dialog } from '@/components/ui/Dialog'
 import { ShareAvatar } from '@/components/console/VisibilityField'
 import {
   ApiError,
@@ -593,154 +593,151 @@ function ShareDialogContent({ subject, onClose }: { subject: Subject; onClose: (
     ) : null
 
   return (
-    <Scrim onEscape={onClose}>
-      <div
-        className="modal max-w-[560px]"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby={titleId}
-        data-artifact-share-dialog=""
-        data-share-kind={current.kind}
-        data-share-editable={canShare ? 'true' : 'false'}
-      >
-        <div className="modalhead">
-          <span id={titleId} className="min-w-0 flex-1 truncate font-sans text-[18px] font-semibold leading-normal">
-            {t('title', { title })}
-          </span>
-          <button type="button" className="iconbtn" aria-label={t('close')} title={t('close')} onClick={onClose}>
-            <Icon name="x" size={16} />
-          </button>
-        </div>
-        <div className="modalbody flex flex-col gap-5">
-          {canShare ? (
-            <AddPeople
-              options={addOptions}
-              listed={listed}
-              role={addRole}
-              busy={busy !== null}
-              onRole={setAddRole}
-              onPick={(principal) => void addTo(principal)}
-            />
-          ) : (
-            <p data-artifact-share-readonly="" className={`m-0 ${HINT}`}>
-              {t('readOnly')}
+    <Dialog
+      onClose={onClose}
+      className="max-w-[560px]"
+      aria-labelledby={titleId}
+      data-artifact-share-dialog=""
+      data-share-kind={current.kind}
+      data-share-editable={canShare ? 'true' : 'false'}
+    >
+      <div className="modalhead">
+        <span id={titleId} className="min-w-0 flex-1 truncate font-sans text-[18px] font-semibold leading-normal">
+          {t('title', { title })}
+        </span>
+        <button type="button" className="iconbtn" aria-label={t('close')} title={t('close')} onClick={onClose}>
+          <Icon name="x" size={16} />
+        </button>
+      </div>
+      <div className="modalbody flex flex-col gap-5">
+        {canShare ? (
+          <AddPeople
+            options={addOptions}
+            listed={listed}
+            role={addRole}
+            busy={busy !== null}
+            onRole={setAddRole}
+            onPick={(principal) => void addTo(principal)}
+          />
+        ) : (
+          <p data-artifact-share-readonly="" className={`m-0 ${HINT}`}>
+            {t('readOnly')}
+          </p>
+        )}
+        <section className="flex flex-col gap-1" aria-labelledby={`${titleId}-people`}>
+          <div id={`${titleId}-people`} className={SECTION_TITLE}>
+            {t('peopleWithAccess')}
+          </div>
+          <ul className="m-0 flex list-none flex-col p-0" aria-labelledby={`${titleId}-people`}>
+            {ownerRow}
+            {rows.map((row) => (row.kind === 'own' ? entryRow(row.entry) : inheritedRow(row.inherited)))}
+          </ul>
+          {!isArtifact ? (
+            <p data-share-folder-hint="" className="m-0 font-sans text-[12px] leading-normal text-(--text-tertiary)">
+              {t('folderHint')}
             </p>
-          )}
-          <section className="flex flex-col gap-1" aria-labelledby={`${titleId}-people`}>
-            <div id={`${titleId}-people`} className={SECTION_TITLE}>
-              {t('peopleWithAccess')}
-            </div>
-            <ul className="m-0 flex list-none flex-col p-0" aria-labelledby={`${titleId}-people`}>
-              {ownerRow}
-              {rows.map((row) => (row.kind === 'own' ? entryRow(row.entry) : inheritedRow(row.inherited)))}
-            </ul>
-            {!isArtifact ? (
-              <p data-share-folder-hint="" className="m-0 font-sans text-[12px] leading-normal text-(--text-tertiary)">
-                {t('folderHint')}
-              </p>
-            ) : null}
-            {errorAt('people')}
-          </section>
-          <section
-            className="flex flex-col gap-2"
-            aria-labelledby={`${titleId}-access`}
-            data-share-general={general.tier}
-          >
-            <div id={`${titleId}-access`} className={SECTION_TITLE}>
-              {t('generalAccess')}
-            </div>
-            <div className="flex min-h-11 min-w-0 items-start gap-3">
-              <GroupMark icon={tierIcon(general.tier)} size={32} />
-              <div className="min-w-0 flex-1">
-                {canShare ? (
-                  <ShareMenu
-                    label={t('generalAccess')}
-                    value={general.tier}
-                    choices={generalAccessTiers(sharing).map((tier) => ({
-                      value: tier,
-                      label: tierLabel(tier)
-                    }))}
-                    busy={busy === 'general'}
-                    strong
-                    align="start"
-                    width={280}
-                    testId="tier"
-                    onPick={pickTier}
-                  />
-                ) : (
-                  <div className="truncate font-sans text-[14px] font-semibold leading-normal text-(--text-primary)">
-                    {tierLabel(general.tier)}
-                  </div>
-                )}
-                <div className="font-sans text-[12px] font-normal leading-normal text-(--text-tertiary)">
-                  {tierHint(general.tier)}
+          ) : null}
+          {errorAt('people')}
+        </section>
+        <section
+          className="flex flex-col gap-2"
+          aria-labelledby={`${titleId}-access`}
+          data-share-general={general.tier}
+        >
+          <div id={`${titleId}-access`} className={SECTION_TITLE}>
+            {t('generalAccess')}
+          </div>
+          <div className="flex min-h-11 min-w-0 items-start gap-3">
+            <GroupMark icon={tierIcon(general.tier)} size={32} />
+            <div className="min-w-0 flex-1">
+              {canShare ? (
+                <ShareMenu
+                  label={t('generalAccess')}
+                  value={general.tier}
+                  choices={generalAccessTiers(sharing).map((tier) => ({
+                    value: tier,
+                    label: tierLabel(tier)
+                  }))}
+                  busy={busy === 'general'}
+                  strong
+                  align="start"
+                  width={280}
+                  testId="tier"
+                  onPick={pickTier}
+                />
+              ) : (
+                <div className="truncate font-sans text-[14px] font-semibold leading-normal text-(--text-primary)">
+                  {tierLabel(general.tier)}
                 </div>
+              )}
+              <div className="font-sans text-[12px] font-normal leading-normal text-(--text-tertiary)">
+                {tierHint(general.tier)}
               </div>
-              {general.tier !== 'restricted' ? (
-                canShare ? (
-                  <ShareMenu
-                    label={t('tierRole')}
-                    value={general.role}
-                    choices={roleChoices}
-                    testId="tier-role"
-                    onPick={pickTierRole}
-                  />
-                ) : (
-                  <span className={`${ROLE_TEXT} pt-[6px]`}>
-                    {general.role === 'editor' ? t('role.editor') : t('role.viewer')}
-                  </span>
-                )
-              ) : null}
             </div>
-            {fromFolder ? (
-              <div data-share-inherited-general={fromFolder.tier} className="flex min-h-11 min-w-0 items-center gap-3">
-                <span className="flex min-w-0 flex-1 items-center gap-3 opacity-60">
-                  <GroupMark icon={tierIcon(fromFolder.tier)} size={32} />
-                  <span className="min-w-0 flex-1">
-                    <span className="block truncate font-sans text-[13px] font-medium leading-normal text-(--text-primary)">
-                      {tierLabel(fromFolder.tier, fromFolder.conversation)}
-                    </span>
-                    <span className="block truncate font-sans text-[11.5px] leading-normal text-(--text-tertiary)">
-                      {t('inherited', { folder: fromFolder.folder.name })}
-                    </span>
+            {general.tier !== 'restricted' ? (
+              canShare ? (
+                <ShareMenu
+                  label={t('tierRole')}
+                  value={general.role}
+                  choices={roleChoices}
+                  testId="tier-role"
+                  onPick={pickTierRole}
+                />
+              ) : (
+                <span className={`${ROLE_TEXT} pt-[6px]`}>
+                  {general.role === 'editor' ? t('role.editor') : t('role.viewer')}
+                </span>
+              )
+            ) : null}
+          </div>
+          {fromFolder ? (
+            <div data-share-inherited-general={fromFolder.tier} className="flex min-h-11 min-w-0 items-center gap-3">
+              <span className="flex min-w-0 flex-1 items-center gap-3 opacity-60">
+                <GroupMark icon={tierIcon(fromFolder.tier)} size={32} />
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate font-sans text-[13px] font-medium leading-normal text-(--text-primary)">
+                    {tierLabel(fromFolder.tier, fromFolder.conversation)}
+                  </span>
+                  <span className="block truncate font-sans text-[11.5px] leading-normal text-(--text-tertiary)">
+                    {t('inherited', { folder: fromFolder.folder.name })}
                   </span>
                 </span>
-                <span className={ROLE_TEXT}>{fromFolder.role === 'editor' ? t('role.editor') : t('role.viewer')}</span>
-              </div>
-            ) : null}
-            {heldNote('general')}
-            {accessConfirm}
-            {errorAt('access')}
-          </section>
-          {list.error ? (
-            <div role="alert" className={ERROR}>
-              {t('listFailed')}
+              </span>
+              <span className={ROLE_TEXT}>{fromFolder.role === 'editor' ? t('role.editor') : t('role.viewer')}</span>
             </div>
           ) : null}
-          {manualCopy && address ? <ManualCopy link={address} /> : null}
-          {general.tier === 'link' && !address && linksRead ? (
-            <div role="alert" className={ERROR}>
-              {t('linkUnavailable')}
-            </div>
-          ) : null}
-        </div>
-        <div className="modalfoot">
-          <Button
-            variant="secondary"
-            disabled={!address}
-            className="flex-none"
-            onClick={() => (address ? void copy(address) : undefined)}
-          >
-            <Icon name={copied ? 'check' : 'link'} size={15} />
-            {copied ? t('copied') : t('copyLink')}
-          </Button>
-          <div className="flex-1" />
-          <Button variant="primary" onClick={onClose}>
-            {t('done')}
-          </Button>
-        </div>
+          {heldNote('general')}
+          {accessConfirm}
+          {errorAt('access')}
+        </section>
+        {list.error ? (
+          <div role="alert" className={ERROR}>
+            {t('listFailed')}
+          </div>
+        ) : null}
+        {manualCopy && address ? <ManualCopy link={address} /> : null}
+        {general.tier === 'link' && !address && linksRead ? (
+          <div role="alert" className={ERROR}>
+            {t('linkUnavailable')}
+          </div>
+        ) : null}
       </div>
-    </Scrim>
+      <div className="modalfoot">
+        <Button
+          variant="secondary"
+          disabled={!address}
+          className="flex-none"
+          onClick={() => (address ? void copy(address) : undefined)}
+        >
+          <Icon name={copied ? 'check' : 'link'} size={15} />
+          {copied ? t('copied') : t('copyLink')}
+        </Button>
+        <div className="flex-1" />
+        <Button variant="primary" onClick={onClose}>
+          {t('done')}
+        </Button>
+      </div>
+    </Dialog>
   )
 }
 

@@ -3,7 +3,7 @@
 import { useId, useState } from 'react'
 import { useTranslations } from 'next-intl'
 import { Button, Icon } from '@/components/ui'
-import { Scrim } from '@/components/console/Scrim'
+import { Dialog } from '@/components/ui/Dialog'
 import { addOrgSsoDomain, ApiError } from '@/lib/api'
 
 // A hostname with at least one dot; the Control Plane has the final say.
@@ -56,12 +56,9 @@ export default function OrgSsoDomainModal({
   }
 
   return (
-    <Scrim onEscape={busy ? undefined : onClose}>
+    <Dialog onClose={onClose} busy={busy} className="max-w-[460px]" aria-labelledby={titleId}>
       <form
-        className="modal max-w-[460px]"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby={titleId}
+        className="contents"
         onSubmit={(event) => {
           event.preventDefault()
           void submit()
@@ -115,6 +112,6 @@ export default function OrgSsoDomainModal({
           </Button>
         </div>
       </form>
-    </Scrim>
+    </Dialog>
   )
 }

@@ -22,7 +22,7 @@ import {
   type ServiceAccountRole
 } from '@/lib/api'
 import { consoleKeys } from '@/lib/swr-keys'
-import { Scrim } from '@/components/console/Scrim'
+import { Dialog } from '@/components/ui/Dialog'
 
 const ROLES: ServiceAccountRole[] = ['collaborator', 'viewer']
 const NAME_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/
@@ -88,23 +88,14 @@ export function ServiceAccountsCard({ org }: { org: OrgDto }) {
       )}
 
       {creating && (
-        <Scrim onEscape={() => setCreating(false)}>
-          <div className="modal">
-            <ServiceAccountFormModal orgId={org.id} onClose={() => setCreating(false)} onSaved={reload} />
-          </div>
-        </Scrim>
+        <Dialog onClose={() => setCreating(false)}>
+          <ServiceAccountFormModal orgId={org.id} onClose={() => setCreating(false)} onSaved={reload} />
+        </Dialog>
       )}
       {editing && (
-        <Scrim onEscape={() => setEditing(null)}>
-          <div className="modal">
-            <ServiceAccountFormModal
-              orgId={org.id}
-              editing={editing}
-              onClose={() => setEditing(null)}
-              onSaved={reload}
-            />
-          </div>
-        </Scrim>
+        <Dialog onClose={() => setEditing(null)}>
+          <ServiceAccountFormModal orgId={org.id} editing={editing} onClose={() => setEditing(null)} onSaved={reload} />
+        </Dialog>
       )}
       {keysFor && <ServiceAccountKeysModal org={org} account={keysFor} onClose={() => setKeysFor(null)} />}
     </div>
@@ -273,29 +264,27 @@ function ServiceAccountKeysModal({
   const api = serviceAccountKeysApi(org.id, account.userId)
   const source = { swrKey: consoleKeys.serviceAccountKeys(org.id, account.userId), ...api, serviceAccount: true }
   return (
-    <Scrim onEscape={onClose}>
-      <div className="modal">
-        <div className="modalhead">
-          <span className="flex-1 font-sans text-[16px] font-semibold leading-normal">
-            {t('keysTitle', { name: account.displayName })}
-          </span>
-          <button className="iconbtn" onClick={onClose}>
-            <Icon name="x" size={16} />
-          </button>
-        </div>
-        <div className="modalbody">
-          <ApiKeysCard
-            orgs={[org]}
-            defaultOrgId={org.id}
-            scopeOrgId={org.id}
-            defaultName={account.name}
-            mobile={mobile}
-            embedded
-            title={t('keys')}
-            source={source}
-          />
-        </div>
+    <Dialog onClose={onClose}>
+      <div className="modalhead">
+        <span className="flex-1 font-sans text-[16px] font-semibold leading-normal">
+          {t('keysTitle', { name: account.displayName })}
+        </span>
+        <button className="iconbtn" onClick={onClose}>
+          <Icon name="x" size={16} />
+        </button>
       </div>
-    </Scrim>
+      <div className="modalbody">
+        <ApiKeysCard
+          orgs={[org]}
+          defaultOrgId={org.id}
+          scopeOrgId={org.id}
+          defaultName={account.name}
+          mobile={mobile}
+          embedded
+          title={t('keys')}
+          source={source}
+        />
+      </div>
+    </Dialog>
   )
 }

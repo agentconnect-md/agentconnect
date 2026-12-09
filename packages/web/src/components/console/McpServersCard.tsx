@@ -37,7 +37,7 @@ import { AnchoredFlyout } from '@/components/ui/AnchoredFlyout'
 import { LoadingState } from '@/components/marks'
 import { Button, Icon } from '@/components/ui'
 import { useTranslations } from 'next-intl'
-import { Scrim } from '@/components/console/Scrim'
+import { Dialog } from '@/components/ui/Dialog'
 
 export function McpServersCard({ canWrite }: { canWrite: boolean }) {
   const t = useTranslations('Tools')
@@ -156,36 +156,28 @@ export function McpServersCard({ canWrite }: { canWrite: boolean }) {
       )}
 
       {creating && (
-        <Scrim onEscape={() => setCreating(false)}>
-          <div className="modal">
-            <CreateMcpProviderModal onClose={() => setCreating(false)} />
-          </div>
-        </Scrim>
+        <Dialog onClose={() => setCreating(false)}>
+          <CreateMcpProviderModal onClose={() => setCreating(false)} />
+        </Dialog>
       )}
       {editing && (
-        <Scrim onEscape={() => setEditing(null)}>
-          <div className="modal">
-            {editing.kind === 'open_connector' ? (
-              <EditConnectorModal provider={editing} onClose={() => setEditing(null)} />
-            ) : (
-              <EditMcpProviderModal provider={editing} onClose={() => setEditing(null)} />
-            )}
-          </div>
-        </Scrim>
+        <Dialog onClose={() => setEditing(null)}>
+          {editing.kind === 'open_connector' ? (
+            <EditConnectorModal provider={editing} onClose={() => setEditing(null)} />
+          ) : (
+            <EditMcpProviderModal provider={editing} onClose={() => setEditing(null)} />
+          )}
+        </Dialog>
       )}
       {deleting && (
-        <Scrim onEscape={() => setDeleting(null)}>
-          <div className="modal">
-            <DeleteMcpProviderModal provider={deleting} onClose={() => setDeleting(null)} />
-          </div>
-        </Scrim>
+        <Dialog onClose={() => setDeleting(null)}>
+          <DeleteMcpProviderModal provider={deleting} onClose={() => setDeleting(null)} />
+        </Dialog>
       )}
       {addingConnectors && (
-        <Scrim onEscape={() => setAddingConnectors(false)}>
-          <div className="modal max-w-[920px]">
-            <ConnectorsModal onClose={() => setAddingConnectors(false)} />
-          </div>
-        </Scrim>
+        <Dialog onClose={() => setAddingConnectors(false)} className="max-w-[920px]">
+          <ConnectorsModal onClose={() => setAddingConnectors(false)} />
+        </Dialog>
       )}
     </div>
   )

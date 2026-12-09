@@ -44,7 +44,7 @@ import {
   type GitlabOrgAccountDto,
   type GitlabProjectBindingDto
 } from '@/lib/api'
-import { Scrim } from '@/components/console/Scrim'
+import { Dialog } from '@/components/ui/Dialog'
 
 /** Machine-readable CP refusals the card says better itself (all takeover, today). */
 const REFUSAL: Record<string, string> = {
@@ -783,86 +783,76 @@ export default function GitlabCard({ canWrite }: { canWrite: boolean }) {
       )}
 
       {pending && (
-        <Scrim onEscape={() => setPending(null)} onClick={() => setPending(null)}>
-          <div className="modal" onClick={(e) => e.stopPropagation()}>
-            <ConfirmGitlab
-              title={pending.remove ? ct('removeConnection') : ct('disconnectGitlab')}
-              body={
-                pending.remove
-                  ? ct('removeConnectionBody', { username: pending.target.gitlabUsername })
-                  : ct('disconnectConnectionBody', { username: pending.target.gitlabUsername })
-              }
-              verb={pending.remove ? ct('remove') : ct('disconnect')}
-              icon={pending.remove ? 'trash' : 'unplug'}
-              busy={busyId === pending.target.id}
-              onClose={() => setPending(null)}
-              onConfirm={() => release(pending.target)}
-            />
-          </div>
-        </Scrim>
+        <Dialog onClose={() => setPending(null)} dismissOnBackdrop>
+          <ConfirmGitlab
+            title={pending.remove ? ct('removeConnection') : ct('disconnectGitlab')}
+            body={
+              pending.remove
+                ? ct('removeConnectionBody', { username: pending.target.gitlabUsername })
+                : ct('disconnectConnectionBody', { username: pending.target.gitlabUsername })
+            }
+            verb={pending.remove ? ct('remove') : ct('disconnect')}
+            icon={pending.remove ? 'trash' : 'unplug'}
+            busy={busyId === pending.target.id}
+            onClose={() => setPending(null)}
+            onConfirm={() => release(pending.target)}
+          />
+        </Dialog>
       )}
 
       {taking && (
-        <Scrim onEscape={() => setTaking(null)} onClick={() => setTaking(null)}>
-          <div className="modal" onClick={(e) => e.stopPropagation()}>
-            <ConfirmGitlab
-              title={ct('takeOverProject')}
-              body={ct('takeOverProjectBody', { project: taking.projectPath })}
-              verb={ct('takeOver')}
-              icon="key-round"
-              busy={busyId === taking.id}
-              danger={false}
-              onClose={() => setTaking(null)}
-              onConfirm={() => takeOver(taking)}
-            />
-          </div>
-        </Scrim>
+        <Dialog onClose={() => setTaking(null)} dismissOnBackdrop>
+          <ConfirmGitlab
+            title={ct('takeOverProject')}
+            body={ct('takeOverProjectBody', { project: taking.projectPath })}
+            verb={ct('takeOver')}
+            icon="key-round"
+            busy={busyId === taking.id}
+            danger={false}
+            onClose={() => setTaking(null)}
+            onConfirm={() => takeOver(taking)}
+          />
+        </Dialog>
       )}
 
       {takingBot && (
-        <Scrim onEscape={() => setTakingBot(null)} onClick={() => setTakingBot(null)}>
-          <div className="modal" onClick={(e) => e.stopPropagation()}>
-            <ConfirmGitlab
-              title={ct('takeOverProjectAdministration')}
-              body={ct('takeOverBotBody', { count: takingBot.bindingIds.length, name: takingBot.name })}
-              verb={ct('takeOver')}
-              icon="key-round"
-              busy={busyId === takingBot.bindingIds.join(',')}
-              danger={false}
-              onClose={() => setTakingBot(null)}
-              onConfirm={() => takeOverBot(takingBot.bindingIds)}
-            />
-          </div>
-        </Scrim>
+        <Dialog onClose={() => setTakingBot(null)} dismissOnBackdrop>
+          <ConfirmGitlab
+            title={ct('takeOverProjectAdministration')}
+            body={ct('takeOverBotBody', { count: takingBot.bindingIds.length, name: takingBot.name })}
+            verb={ct('takeOver')}
+            icon="key-round"
+            busy={busyId === takingBot.bindingIds.join(',')}
+            danger={false}
+            onClose={() => setTakingBot(null)}
+            onConfirm={() => takeOverBot(takingBot.bindingIds)}
+          />
+        </Dialog>
       )}
 
       {blocked && (
-        <Scrim onEscape={() => setBlocked(null)} onClick={() => setBlocked(null)}>
-          <div className="modal" onClick={(e) => e.stopPropagation()}>
-            <ConfirmGitlab
-              title={ct('removeProject')}
-              body={ct('cannotRemoveProject', { project: blocked.projectPath })}
-              busy={false}
-              onClose={() => setBlocked(null)}
-            />
-          </div>
-        </Scrim>
+        <Dialog onClose={() => setBlocked(null)} dismissOnBackdrop>
+          <ConfirmGitlab
+            title={ct('removeProject')}
+            body={ct('cannotRemoveProject', { project: blocked.projectPath })}
+            busy={false}
+            onClose={() => setBlocked(null)}
+          />
+        </Dialog>
       )}
 
       {removing && (
-        <Scrim onEscape={() => setRemoving(null)} onClick={() => setRemoving(null)}>
-          <div className="modal" onClick={(e) => e.stopPropagation()}>
-            <ConfirmGitlab
-              title={ct('removeProject')}
-              body={ct('removeProjectBody', { project: removing.projectPath })}
-              verb={ct('remove')}
-              icon="trash"
-              busy={busyId === removing.id}
-              onClose={() => setRemoving(null)}
-              onConfirm={() => remove(removing)}
-            />
-          </div>
-        </Scrim>
+        <Dialog onClose={() => setRemoving(null)} dismissOnBackdrop>
+          <ConfirmGitlab
+            title={ct('removeProject')}
+            body={ct('removeProjectBody', { project: removing.projectPath })}
+            verb={ct('remove')}
+            icon="trash"
+            busy={busyId === removing.id}
+            onClose={() => setRemoving(null)}
+            onConfirm={() => remove(removing)}
+          />
+        </Dialog>
       )}
     </div>
   )

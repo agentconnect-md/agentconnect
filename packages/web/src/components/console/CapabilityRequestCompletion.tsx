@@ -28,7 +28,7 @@ import { agentCapabilitySource, agentDaemonLabel } from '@/lib/data'
 import { useOrgs } from '@/lib/org-context'
 import { capabilityProviderId, grantNamesRepository, splitSkillRef } from '@/lib/capability-requests'
 import { Button } from '@/components/ui'
-import { Scrim } from '@/components/console/Scrim'
+import { Dialog } from '@/components/ui/Dialog'
 import { useModal } from '@/components/console/ModalProvider'
 import { AgentToolsCard } from '@/components/console/AgentToolsCard'
 import { AgentSkillsCard } from '@/components/console/AgentSkillsCard'
@@ -122,22 +122,20 @@ function CronCompletion({ request, onSettled }: CompletionProps) {
       </div>
       {status}
       {open && (
-        <Scrim onEscape={() => setOpen(false)}>
-          <div className="modal">
-            <AddCronModal
-              cron={existing ?? null}
-              prefill={{
-                agentId: request.agentId,
-                ...(want.name ? { name: want.name } : {}),
-                schedule: want.schedule,
-                ...(want.timezone ? { timezone: want.timezone } : {}),
-                trigger: want.trigger
-              }}
-              onSaved={(cronId) => void settle({ cronId })}
-              onClose={() => setOpen(false)}
-            />
-          </div>
-        </Scrim>
+        <Dialog onClose={() => setOpen(false)}>
+          <AddCronModal
+            cron={existing ?? null}
+            prefill={{
+              agentId: request.agentId,
+              ...(want.name ? { name: want.name } : {}),
+              schedule: want.schedule,
+              ...(want.timezone ? { timezone: want.timezone } : {}),
+              trigger: want.trigger
+            }}
+            onSaved={(cronId) => void settle({ cronId })}
+            onClose={() => setOpen(false)}
+          />
+        </Dialog>
       )}
     </div>
   )
@@ -165,17 +163,15 @@ function SettingsAndTools({ request, onSettled }: CompletionProps) {
         </div>
         {status}
         {dialog === 'settings' && agent && (
-          <Scrim onEscape={closeDialog}>
-            <div className="modal desktop:max-w-[830px]">
-              <EditAgentModal
-                agent={agent}
-                focusSection="runtime"
-                prefill={request.want as CapabilitySettingsWant}
-                onSaved={() => void settle()}
-                onClose={closeDialog}
-              />
-            </div>
-          </Scrim>
+          <Dialog onClose={closeDialog} className="desktop:max-w-[830px]">
+            <EditAgentModal
+              agent={agent}
+              focusSection="runtime"
+              prefill={request.want as CapabilitySettingsWant}
+              onSaved={() => void settle()}
+              onClose={closeDialog}
+            />
+          </Dialog>
         )}
       </div>
     )
@@ -283,17 +279,15 @@ function SettingsAndTools({ request, onSettled }: CompletionProps) {
         </div>
       )}
       {dialog === 'registry' && (
-        <Scrim onEscape={closeDialog}>
-          <div className="modal desktop:max-w-[700px]">
-            <InstallRegistrySkillModal
-              existing={skillSources}
-              initialQuery={skill || source}
-              onClose={closeDialog}
-              onCreated={installed}
-              onFailed={(reason) => setError(reason)}
-            />
-          </div>
-        </Scrim>
+        <Dialog onClose={closeDialog} className="desktop:max-w-[700px]">
+          <InstallRegistrySkillModal
+            existing={skillSources}
+            initialQuery={skill || source}
+            onClose={closeDialog}
+            onCreated={installed}
+            onFailed={(reason) => setError(reason)}
+          />
+        </Dialog>
       )}
     </div>
   )
@@ -345,24 +339,22 @@ function RepositoryCompletion({ request, onSettled }: CompletionProps) {
       </div>
       {status}
       {dialog && agent && grants && (
-        <Scrim onEscape={() => setDialog(false)}>
-          <div className="modal">
-            <AddAgentRepoModal
-              agent={agent}
-              workspaceRepo={null}
-              authorized={grants}
-              initialProvider={want.provider}
-              {...(want.provider === 'github' ? { initialRepo: want.repository } : { initialSearch: want.repository })}
-              initialAccess={want.access}
-              onClose={() => setDialog(false)}
-              onCreated={(row) => {
-                setDialog(false)
-                setGrants([...grants, row])
-                void settle()
-              }}
-            />
-          </div>
-        </Scrim>
+        <Dialog onClose={() => setDialog(false)}>
+          <AddAgentRepoModal
+            agent={agent}
+            workspaceRepo={null}
+            authorized={grants}
+            initialProvider={want.provider}
+            {...(want.provider === 'github' ? { initialRepo: want.repository } : { initialSearch: want.repository })}
+            initialAccess={want.access}
+            onClose={() => setDialog(false)}
+            onCreated={(row) => {
+              setDialog(false)
+              setGrants([...grants, row])
+              void settle()
+            }}
+          />
+        </Dialog>
       )}
     </div>
   )
@@ -527,16 +519,14 @@ function SecretCompletion({ request, onSettled }: CompletionProps) {
       </div>
       {status}
       {dialog && (
-        <Scrim onEscape={() => setDialog(false)}>
-          <div className="modal">
-            <EditMcpProviderModal
-              provider={provider}
-              requestedHeader={want.name}
-              onSaved={() => void settle()}
-              onClose={() => setDialog(false)}
-            />
-          </div>
-        </Scrim>
+        <Dialog onClose={() => setDialog(false)}>
+          <EditMcpProviderModal
+            provider={provider}
+            requestedHeader={want.name}
+            onSaved={() => void settle()}
+            onClose={() => setDialog(false)}
+          />
+        </Dialog>
       )}
     </div>
   )

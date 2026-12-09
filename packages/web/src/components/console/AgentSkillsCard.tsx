@@ -24,7 +24,7 @@ import { CreateGitUrlSkillSourceModal, CreateSkillSourceModal } from '@/componen
 import { isTrustedByUrl } from '@/lib/skill-source'
 import { SkillMark, SkillSourceLine } from '@/components/console/ToolTile'
 import { Button, Icon, Toggle } from '@/components/ui'
-import { Scrim } from '@/components/console/Scrim'
+import { Dialog } from '@/components/ui/Dialog'
 
 // The agent's skill roster (shared-skills.md): whole or per-skill Git source refs plus managed bundles, each Source with its latest install failure.
 
@@ -462,29 +462,23 @@ export function AgentSkillsCard({
       )}
 
       {browsing && (
-        <Scrim onEscape={() => setBrowsing(false)}>
-          <div className="modal">
-            <InstallRegistrySkillModal
-              existing={skillSources}
-              onClose={() => setBrowsing(false)}
-              onCreated={enableCreated}
-            />
-          </div>
-        </Scrim>
+        <Dialog onClose={() => setBrowsing(false)}>
+          <InstallRegistrySkillModal
+            existing={skillSources}
+            onClose={() => setBrowsing(false)}
+            onCreated={enableCreated}
+          />
+        </Dialog>
       )}
       {creating && (
-        <Scrim onEscape={() => setCreating(false)}>
-          <div className="modal">
-            <CreateSkillSourceModal onClose={() => setCreating(false)} onCreated={enableCreated} />
-          </div>
-        </Scrim>
+        <Dialog onClose={() => setCreating(false)}>
+          <CreateSkillSourceModal onClose={() => setCreating(false)} onCreated={enableCreated} />
+        </Dialog>
       )}
       {creatingGit && (
-        <Scrim onEscape={() => setCreatingGit(false)}>
-          <div className="modal">
-            <CreateGitUrlSkillSourceModal onClose={() => setCreatingGit(false)} onCreated={enableCreated} />
-          </div>
-        </Scrim>
+        <Dialog onClose={() => setCreatingGit(false)}>
+          <CreateGitUrlSkillSourceModal onClose={() => setCreatingGit(false)} onCreated={enableCreated} />
+        </Dialog>
       )}
     </div>
   )

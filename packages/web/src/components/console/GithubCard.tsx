@@ -15,7 +15,7 @@ import {
   type GithubInstallationDto
 } from '@/lib/api'
 import UninstallGithubInstallationModal from '@/components/console/modals/UninstallGithubInstallationModal'
-import { Scrim } from '@/components/console/Scrim'
+import { Dialog } from '@/components/ui/Dialog'
 import { GithubAppRow, GithubOrgApps, INSTALLATION_ROW, InstallAppButton } from '@/components/console/GithubOrgApps'
 import { consoleKeys } from '@/lib/swr-keys'
 
@@ -213,18 +213,16 @@ export default function GithubCard({ canWrite, isOwner }: { canWrite: boolean; i
         <div className="px-4 py-2 font-sans text-[12px] font-normal leading-normal text-(--status-error)">{err}</div>
       )}
       {uninstalling && (
-        <Scrim onEscape={() => setUninstalling(null)} onClick={() => setUninstalling(null)}>
-          <div className="modal" onClick={(e) => e.stopPropagation()}>
-            <UninstallGithubInstallationModal
-              installation={uninstalling}
-              onClose={() => setUninstalling(null)}
-              onUninstalled={(id) => {
-                setInstalls((current) => current.filter((installation) => installation.id !== id))
-                setUninstalling(null)
-              }}
-            />
-          </div>
-        </Scrim>
+        <Dialog onClose={() => setUninstalling(null)} dismissOnBackdrop>
+          <UninstallGithubInstallationModal
+            installation={uninstalling}
+            onClose={() => setUninstalling(null)}
+            onUninstalled={(id) => {
+              setInstalls((current) => current.filter((installation) => installation.id !== id))
+              setUninstalling(null)
+            }}
+          />
+        </Dialog>
       )}
     </div>
   )
