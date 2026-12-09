@@ -72,7 +72,14 @@ import { ConnectionClosed } from '../../ws/registry.js'
 import { sessionContentReaders } from '../../domain/session-content.js'
 import { visibilityStateOf } from '../../orchestrator/visibilityPush.js'
 import type { PullRequestView } from '../../github/pull-request-view.service.js'
-import type { ConversationCoordinate, ConversationKey, CronRecord, SessionMetaRecord } from '../../persistence/ports.js'
+import type {
+  ConversationCoordinate,
+  ConversationKey,
+  CronRecord,
+  SessionMetaRecord,
+  SessionKind
+} from '../../persistence/ports.js'
+import { SESSION_KINDS } from '../../persistence/ports.js'
 import { GithubApiError } from '../../github/api.js'
 import { GitCredDeniedError } from '../../github/service.js'
 import { ProtocolError } from '../../domain/errors.js'
@@ -150,17 +157,11 @@ const SessionFilterQueryDto = z.object({
     .string()
     .regex(/^[1-9]\d*$/)
     .optional(),
-  tasks: z
-    .enum(['include', 'exclude'])
+  kind: z
+    .union([z.enum(SESSION_KINDS), z.array(z.enum(SESSION_KINDS)).min(1)])
     .optional()
     .describe(
-      'Whether tasks are listed: the delegated tasks, follow-ups (including getting-to-know tasks) and approved proposals that run on a `subsession:` thread of the session they belong to, and the threaded tasks a session currently owns. `include` (the default) lists them like any other session; `exclude` leaves them out of the rows, the totals and every facet.'
-    ),
-  dreams: z
-    .enum(['include', 'exclude'])
-    .optional()
-    .describe(
-      'Whether memory dream sessions are listed: the isolated sessions that execute a memory dream. `include` (the default) lists them like any other session; `exclude` leaves them out of the rows, the totals and every facet.'
+      'Repeatable. Only the sessions of these kinds, in the rows, the totals and every facet: `conversation`, `task` (the delegated tasks, follow-ups (including getting-to-know tasks) and approved proposals that run on a `subsession:` thread of the session they belong to, and the threaded tasks a session currently owns) and `dream` (the isolated sessions that execute a memory dream). Unset lists every kind.'
     )
 })
 
@@ -186,6 +187,13 @@ type HookSessionMetadata = {
   kind: HookKind
   name: string
   repoId: bigint | null
+}
+
+/** The kind filter as a de-duplicated list, or undefined when it is unset. */
+function requestedKinds(query: z.infer<typeof SessionFilterQueryDto>): SessionKind[] | undefined {
+  const raw = query.kind
+  if (raw === undefined) return undefined
+  return [...new Set(Array.isArray(raw) ? raw : [raw])]
 }
 
 /** The agent filter as a de-duplicated list, whichever form it arrived in. One id
@@ -987,7 +995,7 @@ export function sessionRoutes(deps: HttpDeps) {
           tags: [Tag.Sessions],
           summary: 'List session filter facets',
           description:
-            'Lists each distinct session filter facet after applying every other active filter visible to the caller. `tasks=exclude` leaves tasks out of every facet, and `dreams=exclude` memory dream sessions, as they do on `listSessions`.',
+            'Lists each distinct session filter facet after applying every other active filter visible to the caller. `kind` narrows every facet to those kinds of session, as it does on `listSessions`.',
           operationId: 'listSessionFacets',
           querystring: SessionFilterQueryDto,
           response: { 200: SessionFacetsDto }
@@ -1009,6 +1017,7 @@ export function sessionRoutes(deps: HttpDeps) {
         )
         // `mine` reads the caller's own sessions and those shared with them, the home's My chats.
         const mine = req.query.mine === 'true'
+        const kinds = requestedKinds(req.query)
         const triggeredBy = await triggeredByFilter(deps, orgOf(req), mine ? ctxOf(req).userId : req.query.triggeredBy)
         // A multi-agent request narrows to the qualifying CONVERSATIONS and then
         // reads facets off every member row the caller can see, rather than only
@@ -1023,8 +1032,7 @@ export function sessionRoutes(deps: HttpDeps) {
           ...(req.query.channel ? { channel: req.query.channel } : {}),
           ...(triggeredBy ? { triggeredBy } : {}),
           ...(mine ? { orSharedWith: ctxOf(req).userId } : {}),
-          ...(req.query.tasks === 'exclude' ? { excludeSubsessions: true } : {}),
-          ...(req.query.dreams === 'exclude' ? { excludeDreams: true } : {}),
+          ...(kinds ? { kinds } : {}),
           codeHostHookIds,
           ...(repoHookIds ? { hookTriggerIds: repoHookIds } : {}),
           ...(repoInstallation ? { hookTriggerInstallationChannel: repoInstallation } : {})
@@ -1054,8 +1062,8 @@ export function sessionRoutes(deps: HttpDeps) {
             'daemon-local. Returns one row per CONVERSATION by default (merged-conversation-view.md §5.2) — sessions ' +
             'sharing a thread group into `conversations`, each carrying its current member sessions. `view=flat` ' +
             'returns the raw `sessions` rows (the pre-grouped shape); `conversationKey` resolves one conversation’s ' +
-            'members directly. `tasks=exclude` leaves tasks (delegated tasks, follow-ups (including getting-to-know tasks) ' +
-            'and approved proposals) out of the page and its total; `dreams=exclude` does the same for memory dream sessions.',
+            'members directly. `kind` (repeatable: `conversation`, `task`, `dream`) keeps only those kinds of session in ' +
+            'the page and its total.',
           operationId: 'listSessions',
           querystring: SessionQueryDto,
           response: { 200: SessionListPageDto, 400: ErrorDto }
@@ -1112,6 +1120,7 @@ export function sessionRoutes(deps: HttpDeps) {
         )
         // `mine` reads the caller's own sessions and those shared with them, the home's My chats.
         const mine = req.query.mine === 'true'
+        const kinds = requestedKinds(req.query)
         const triggeredBy = await triggeredByFilter(deps, orgOf(req), mine ? ctxOf(req).userId : req.query.triggeredBy)
         // Two or more selected agents ask for the threads they SHARE. The rows stay
         // scoped to those agents (`agentIds`), so `?agentId=a` keeps returning
@@ -1134,8 +1143,7 @@ export function sessionRoutes(deps: HttpDeps) {
           ...(triggeredBy ? { triggeredBy } : {}),
           ...(mine ? { orSharedWith: ctxOf(req).userId } : {}),
           ...(req.query.activityState ? { activityState: req.query.activityState } : {}),
-          ...(req.query.tasks === 'exclude' ? { excludeSubsessions: true } : {}),
-          ...(req.query.dreams === 'exclude' ? { excludeDreams: true } : {}),
+          ...(kinds ? { kinds } : {}),
           ...(Object.keys(codeHostHookIds).length > 0 ? { codeHostHookIds } : {}),
           ...(repoHookIds ? { hookTriggerIds: repoHookIds } : {}),
           ...(repoInstallation ? { hookTriggerInstallationChannel: repoInstallation } : {}),

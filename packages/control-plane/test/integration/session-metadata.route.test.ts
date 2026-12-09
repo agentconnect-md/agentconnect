@@ -352,7 +352,7 @@ describe('event/session sync → SessionMeta → GET /sessions/:id', () => {
     expect((childRes.json() as { childSessions: unknown[] }).childSessions).toEqual([])
   })
 
-  it('marks a task among the links and leaves tasks out of the list, its total and its facets on request', async () => {
+  it('marks a task among the links and lists only the asked kinds, in the list, its total and its facets', async () => {
     // A threaded task runs in its own platform thread; the session that owns it now is what makes it a task.
     await seedDaemon(prisma, DAEMON)
     await seedAgent(prisma, AGENT, { daemonId: DAEMON })
@@ -424,26 +424,30 @@ describe('event/session sync → SessionMeta → GET /sessions/:id', () => {
     const flatAll = await list('view=flat')
     expect(flatAll.sessions?.map((row) => row.sessionId).sort()).toEqual([called, conversation, task, threaded].sort())
     expect(flatAll.total).toBe(4)
-    const flatReal = await list('view=flat&tasks=exclude')
+    const flatReal = await list('view=flat&kind=conversation')
     expect(flatReal.sessions?.map((row) => row.sessionId).sort()).toEqual([called, conversation].sort())
     expect(flatReal.total).toBe(2)
-    const grouped = await list('tasks=exclude')
+    const grouped = await list('kind=conversation')
     expect(grouped.conversations?.flatMap((c) => c.sessions.map((row) => row.sessionId)).sort()).toEqual(
       [called, conversation].sort()
     )
     expect(grouped.total).toBe(2)
-    expect((await list('tasks=include&view=flat')).total).toBe(4)
+    const tasksOnly = await list('view=flat&kind=task')
+    expect(tasksOnly.sessions?.map((row) => row.sessionId).sort()).toEqual([task, threaded].sort())
+    expect(tasksOnly.total).toBe(2)
+    expect((await list('kind=conversation&kind=task&view=flat')).total).toBe(4)
 
     const facets = async (query: string) =>
       (await running!.app.inject({ method: 'GET', url: `${ORG}/sessions/facets?${query}` })).json() as {
         channels: Array<{ value: string }>
       }
     expect((await facets('')).channels.map((c) => c.value)).toContain('conv-task')
-    expect((await facets('tasks=exclude')).channels.map((c) => c.value)).not.toContain('conv-task')
-    expect((await running.app.inject({ method: 'GET', url: `${ORG}/sessions?tasks=sometimes` })).statusCode).toBe(400)
+    expect((await facets('kind=conversation')).channels.map((c) => c.value)).not.toContain('conv-task')
+    expect((await facets('kind=task')).channels.map((c) => c.value)).toContain('conv-task')
+    expect((await running.app.inject({ method: 'GET', url: `${ORG}/sessions?kind=sometimes` })).statusCode).toBe(400)
   })
 
-  it('leaves memory dream sessions out of the list, its total and its facets on request', async () => {
+  it('lists memory dream sessions alone, with conversations or not at all, in the list, its total and its facets', async () => {
     await seedDaemon(prisma, DAEMON)
     await seedAgent(prisma, AGENT, { daemonId: DAEMON })
     running = buildHttpApp(prisma)
@@ -478,21 +482,24 @@ describe('event/session sync → SessionMeta → GET /sessions/:id', () => {
     const flatAll = await list('view=flat')
     expect(flatAll.sessions?.map((row) => row.sessionId).sort()).toEqual([conversation, dream].sort())
     expect(flatAll.total).toBe(2)
-    const flatReal = await list('view=flat&dreams=exclude')
+    const flatReal = await list('view=flat&kind=conversation')
     expect(flatReal.sessions?.map((row) => row.sessionId)).toEqual([conversation])
     expect(flatReal.total).toBe(1)
-    const grouped = await list('dreams=exclude')
+    const grouped = await list('kind=conversation&kind=task')
     expect(grouped.conversations?.flatMap((c) => c.sessions.map((row) => row.sessionId))).toEqual([conversation])
     expect(grouped.total).toBe(1)
-    expect((await list('dreams=include&view=flat')).total).toBe(2)
+    const dreamsOnly = await list('view=flat&kind=dream')
+    expect(dreamsOnly.sessions?.map((row) => row.sessionId)).toEqual([dream])
+    expect(dreamsOnly.total).toBe(1)
+    expect((await list('kind=dream&kind=conversation&view=flat')).total).toBe(2)
 
     const facets = async (query: string) =>
       (await running!.app.inject({ method: 'GET', url: `${ORG}/sessions/facets?${query}` })).json() as {
         integrations: string[]
       }
     expect((await facets('')).integrations).toContain('dream')
-    expect((await facets('dreams=exclude')).integrations).toEqual(['slack'])
-    expect((await running.app.inject({ method: 'GET', url: `${ORG}/sessions?dreams=sometimes` })).statusCode).toBe(400)
+    expect((await facets('kind=conversation')).integrations).toEqual(['slack'])
+    expect((await facets('kind=dream')).integrations).toEqual(['dream'])
   })
 
   it('stores a Slack-path session (non-UUID ACP id, no launchId) and serves it', async () => {

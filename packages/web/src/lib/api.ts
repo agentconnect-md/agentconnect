@@ -653,6 +653,10 @@ export interface SessionListPageDto {
   accessIssues?: SessionAccessIssue[]
 }
 
+/** What a session is to a list: a conversation, a task (delegated task, follow-up or approved proposal), or a memory dream. */
+export const SESSION_KINDS = ['conversation', 'task', 'dream'] as const
+export type SessionKind = (typeof SESSION_KINDS)[number]
+
 export interface SessionListFilters {
   /** One agent scopes to that agent's sessions; several ask for the conversations
    *  all of them took part in, and return each of their sessions in those threads. */
@@ -664,10 +668,8 @@ export interface SessionListFilters {
   /** Only the caller's own sessions and those shared with them by name; takes the place of `triggeredBy`. */
   mine?: boolean
   githubRepoId?: string
-  /** Leave tasks (delegated tasks, follow-ups and approved proposals) out of the rows, the total and the facets. */
-  excludeTasks?: boolean
-  /** Leave memory dream sessions out of the rows, the total and the facets. */
-  excludeDreams?: boolean
+  /** Only these kinds of session in the rows, the total and the facets; unset lists every kind. */
+  kinds?: readonly SessionKind[]
 }
 
 export interface SessionFacets {
@@ -2913,8 +2915,7 @@ function appendSessionFilters(q: URLSearchParams, filters: SessionListFilters): 
   if (filters.triggeredBy) q.set('triggeredBy', filters.triggeredBy)
   if (filters.mine) q.set('mine', 'true')
   if (filters.githubRepoId) q.set('githubRepoId', filters.githubRepoId)
-  if (filters.excludeTasks) q.set('tasks', 'exclude')
-  if (filters.excludeDreams) q.set('dreams', 'exclude')
+  for (const kind of filters.kinds ?? []) q.append('kind', kind)
 }
 
 export async function fetchSessionFacets(orgId?: string, filters: SessionListFilters = {}): Promise<SessionFacets> {

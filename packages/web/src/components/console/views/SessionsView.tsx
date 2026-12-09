@@ -25,7 +25,14 @@ import {
   type Agent,
   type Session
 } from '@/lib/data'
-import { fmtDate, memberDisplayName, type HookKind, type MemberDto, type SessionListFilters } from '@/lib/api'
+import {
+  fmtDate,
+  memberDisplayName,
+  type HookKind,
+  type MemberDto,
+  type SessionKind,
+  type SessionListFilters
+} from '@/lib/api'
 import {
   githubRepoIdFromSessionTriggerFilter,
   sessionSenderLabel,
@@ -40,12 +47,11 @@ import { useUnnamedLabel } from '@/components/console/platforms/unnamed-label'
 import { useSessionFacets } from '@/lib/use-session-facets'
 import { useSessionList } from '@/lib/use-session-list'
 import {
+  isDefaultSessionKinds,
   isFlatSessionView,
+  sessionListKinds,
   sessionListSearchParams,
-  showsDreams,
-  showsTasks,
-  withShowDreams,
-  withShowTasks
+  withSessionListKinds
 } from '@/lib/session-list-view'
 import { useProfile } from '@/lib/profile'
 import { usePlayground } from '@/components/console/PlaygroundProvider'
@@ -66,6 +72,12 @@ import { useOrgs } from '@/lib/org-context'
 
 type FilterKey = 'agent' | 'integration' | 'channel' | 'trigger'
 const DEMO_AGENT_IDS = new Set(AGENTS.map((agent) => agent.id))
+
+/** What a row is to the Type filter: a task, a memory dream, or a conversation. */
+function sessionKindOf(session: Session): SessionKind {
+  if (session.subsession) return 'task'
+  return session.platform === 'dream' ? 'dream' : 'conversation'
+}
 
 // Avatar initials for a person trigger — strip a leading @, then first letters of
 // the first two words (or the first two chars of a single token).
@@ -173,10 +185,8 @@ export default function SessionsView() {
   const fTrigger = params.get('trigger') ?? 'all'
   const fTriggerKey = fTrigger === 'all' ? 'all' : personKey(fTrigger)
   const flatView = isFlatSessionView(params)
-  // Tasks (delegated tasks, follow-ups, approved proposals) belong to a session, so the list hides them unless asked.
-  const showTasks = showsTasks(params)
-  // A memory dream's execution session is housekeeping, reachable from the agent's Dreams panel, so the list hides it unless asked.
-  const showDreams = showsDreams(params)
+  // Conversations by default: a task belongs to its session and a memory dream is housekeeping, so each is listed only when ticked.
+  const kinds = useMemo(() => sessionListKinds(params), [params])
   const fGithubRepoId = githubRepoIdFromSessionTriggerFilter(fTrigger)
   const sessionFilters = {
     ...(fAgent !== 'all' ? { agentId: fAgent } : {}),
@@ -187,8 +197,7 @@ export default function SessionsView() {
         ? { channel: fChannel }
         : {}),
     ...(fGithubRepoId ? { githubRepoId: fGithubRepoId } : fTrigger !== 'all' ? { triggeredBy: fTrigger } : {}),
-    ...(showTasks ? {} : { excludeTasks: true }),
-    ...(showDreams ? {} : { excludeDreams: true })
+    kinds
   } satisfies SessionListFilters
   const sessionList = useSessionList(activeOrg?.id, sessionFilters, { grouped: !flatView })
   const { data: sessionFacets = baseSessionFacets } = useSessionFacets(activeOrg?.id, sessionFilters, baseSessionFacets)
@@ -204,9 +213,8 @@ export default function SessionsView() {
       (excluded === 'trigger' ||
         fTriggerKey === 'all' ||
         (!!session.triggeredBy && personKey(session.triggeredBy) === fTriggerKey)) &&
-      (showTasks || !session.subsession) &&
-      (showDreams || session.platform !== 'dream'),
-    [fAgent, fChannel, fInt, fTriggerKey, personKey, showDreams, showTasks]
+      kinds.includes(sessionKindOf(session)),
+    [fAgent, fChannel, fInt, fTriggerKey, kinds, personKey]
   )
   const localSourceSessions = useMemo(() => [...pgSessionList, ...demoSessions], [demoSessions, pgSessionList])
   const localSessions = useMemo(
@@ -272,19 +280,21 @@ export default function SessionsView() {
     },
     [params, router, orgPath]
   )
-  const setShowTasks = useCallback(
-    (on: boolean) => {
-      const qs = withShowTasks(new URLSearchParams(params.toString()), on).toString()
+  const setKinds = useCallback(
+    (next: readonly SessionKind[]) => {
+      const qs = withSessionListKinds(new URLSearchParams(params.toString()), next).toString()
       router.replace(orgPath(qs ? `/sessions?${qs}` : '/sessions'))
     },
     [params, router, orgPath]
   )
-  const setShowDreams = useCallback(
-    (on: boolean) => {
-      const qs = withShowDreams(new URLSearchParams(params.toString()), on).toString()
-      router.replace(orgPath(qs ? `/sessions?${qs}` : '/sessions'))
+  // The last ticked kind stays ticked, so the list always shows something.
+  const toggleKind = useCallback(
+    (v: string) => {
+      const kind = v as SessionKind
+      if (!kinds.includes(kind)) setKinds([...kinds, kind])
+      else if (kinds.length > 1) setKinds(kinds.filter((k) => k !== kind))
     },
-    [params, router, orgPath]
+    [kinds, setKinds]
   )
 
   const cols = 'grid-cols-[2.3fr_1.1fr_1.4fr_.9fr_.8fr_28px] gap-3'
@@ -452,6 +462,22 @@ export default function SessionsView() {
     )
   }
 
+  const kindOpts: FilterOption[] = [
+    { v: 'conversation', label: t('typeConversations'), face: catFace('message-square') },
+    { v: 'task', label: t('typeTasks'), face: catFace('list-checks') },
+    { v: 'dream', label: t('typeDreams'), face: catFace('moon') }
+  ]
+  const kindShort: Record<SessionKind, string> = {
+    conversation: t('typeConversationsShort'),
+    task: t('typeTasksShort'),
+    dream: t('typeDreamsShort')
+  }
+  // One kind reads as its own name; several as the first's name, then the others in short.
+  const kindsLabel = [
+    kindOpts.find((o) => o.v === kinds[0])?.label ?? '',
+    ...kinds.slice(1).map((kind) => kindShort[kind])
+  ].join(t('typeSeparator'))
+  const kindsFace = kinds.length === 1 ? kindOpts.find((o) => o.v === kinds[0])?.face : catFace('layers')
   const agentOpts: FilterOption[] = [
     { v: 'all', label: t('allAgents'), face: catFace('bot') },
     ...agents
@@ -562,8 +588,7 @@ export default function SessionsView() {
     fInt === 'all' &&
     fChannel === 'all' &&
     fTrigger === 'all' &&
-    !showTasks &&
-    !showDreams
+    isDefaultSessionKinds(kinds)
   )
   const initialLoading = sessionList.isLoading && sessions.length === 0
   const showEmpty = totalCount === 0 && filtered.length === 0 && !initialLoading
@@ -576,9 +601,8 @@ export default function SessionsView() {
     fInt !== 'all' && { key: 'integration' as const, label: platName(fInt) },
     fChannel !== 'all' && { key: 'channel' as const, label: labelOf(channelOpts, fChannel) },
     fTrigger !== 'all' && { key: 'trigger' as const, label: labelOf(triggerFlat, fTriggerOption) },
-    showTasks && { key: 'tasks' as const, label: t('showTasks') },
-    showDreams && { key: 'dreams' as const, label: t('showDreams') }
-  ].filter((c): c is { key: FilterKey | 'tasks' | 'dreams'; label: string } => Boolean(c))
+    !isDefaultSessionKinds(kinds) && { key: 'type' as const, label: kindsLabel }
+  ].filter((c): c is { key: FilterKey | 'type'; label: string } => Boolean(c))
 
   // ── Mobile filter ─────────────────────────────────────────────────────────
   // Mobile matches the design's own filter: a bottom SHEET with pill chips per
@@ -679,38 +703,14 @@ export default function SessionsView() {
           placeholder={t('filterTriggers')}
           ariaLabel={t('filterTriggersLabel')}
         />
-        <button
-          type="button"
-          className={showTasks ? 'selbtn on' : 'selbtn'}
-          aria-pressed={showTasks}
-          data-show-tasks=""
-          onClick={() => setShowTasks(!showTasks)}
-        >
-          <span className="flex h-[18px] w-[18px] flex-none items-center justify-center">
-            <Icon
-              name={showTasks ? 'square-check' : 'square'}
-              size={14}
-              color={showTasks ? 'var(--brand)' : 'var(--text-tertiary)'}
-            />
-          </span>
-          <span className="lbl">{t('showTasks')}</span>
-        </button>
-        <button
-          type="button"
-          className={showDreams ? 'selbtn on' : 'selbtn'}
-          aria-pressed={showDreams}
-          data-show-dreams=""
-          onClick={() => setShowDreams(!showDreams)}
-        >
-          <span className="flex h-[18px] w-[18px] flex-none items-center justify-center">
-            <Icon
-              name={showDreams ? 'square-check' : 'square'}
-              size={14}
-              color={showDreams ? 'var(--brand)' : 'var(--text-tertiary)'}
-            />
-          </span>
-          <span className="lbl">{t('showDreams')}</span>
-        </button>
+        <FilterMultiSelect
+          values={kinds}
+          onToggle={toggleKind}
+          options={kindOpts}
+          face={kindsFace}
+          label={kindsLabel}
+          ariaLabel={t('filterTypesLabel')}
+        />
         <span className="mono ml-auto text-[12px] text-(--text-tertiary)">{countLabel}</span>
         {filtActive && (
           <button className="lnk text-(--text-tertiary)" onClick={() => router.replace(orgPath('/sessions'))}>
@@ -732,13 +732,7 @@ export default function SessionsView() {
                 role="button"
                 tabIndex={0}
                 aria-label={t('clearFilter', { filter: t(c.key) })}
-                onClick={() =>
-                  c.key === 'tasks'
-                    ? setShowTasks(false)
-                    : c.key === 'dreams'
-                      ? setShowDreams(false)
-                      : setFilter(c.key, 'all')
-                }
+                onClick={() => (c.key === 'type' ? setKinds(['conversation']) : setFilter(c.key, 'all'))}
                 className="inline-flex h-[18px] w-[18px] cursor-pointer items-center justify-center text-(--text-tertiary)"
               >
                 <Icon name="x" size={11} />
@@ -962,24 +956,7 @@ export default function SessionsView() {
               value={fTriggerOption}
               onPick={(v) => setFilter('trigger', v)}
             />
-            <PillSection
-              label={t('tasks')}
-              options={[
-                { v: 'hide', label: t('hideTasks') },
-                { v: 'show', label: t('showTasks') }
-              ]}
-              value={showTasks ? 'show' : 'hide'}
-              onPick={(v) => setShowTasks(v === 'show')}
-            />
-            <PillSection
-              label={t('dreams')}
-              options={[
-                { v: 'hide', label: t('hideDreams') },
-                { v: 'show', label: t('showDreams') }
-              ]}
-              value={showDreams ? 'show' : 'hide'}
-              onPick={(v) => setShowDreams(v === 'show')}
-            />
+            <PillSection label={t('type')} options={kindOpts} value={kinds} onPick={toggleKind} />
             <button
               className="mt-[18px] flex h-[46px] w-full items-center justify-center rounded-[10px] border-0 bg-(--brand) font-sans text-[14px] font-semibold leading-normal text-white"
               onClick={closeSheet}
@@ -1019,15 +996,25 @@ function FilterOpt({
   option,
   selected,
   mono,
+  locked,
   onPick
 }: {
   option: FilterOption
   selected: boolean
   mono?: boolean
+  /** Ticked and the only one left, so a multi-select cannot drop it. */
+  locked?: boolean
   onPick: () => void
 }) {
   return (
-    <button type="button" role="option" aria-selected={selected} className="fopt" onClick={onPick}>
+    <button
+      type="button"
+      role="option"
+      aria-selected={selected}
+      aria-disabled={locked || undefined}
+      className="fopt"
+      onClick={onPick}
+    >
       <span className="flex h-5 w-5 flex-none items-center justify-center">{option.face}</span>
       <span className={`min-w-0 flex-1 truncate ${mono ? 'font-mono' : ''}`}>{option.label}</span>
       {option.rightFace && (
@@ -1128,6 +1115,66 @@ function FilterSelect({
   )
 }
 
+// Desktop multi-select filter: the same button and menu as FilterSelect, but a pick ticks or unticks and the menu stays open.
+function FilterMultiSelect({
+  values,
+  onToggle,
+  options,
+  face,
+  label,
+  ariaLabel
+}: {
+  values: readonly string[]
+  onToggle: (v: string) => void
+  options: FilterOption[]
+  face: ReactNode
+  label: string
+  ariaLabel: string
+}) {
+  const [open, setOpen] = useState(false)
+  useEffect(() => {
+    if (!open) return
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpen(false)
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [open])
+  return (
+    <div className="relative">
+      <button
+        type="button"
+        className={open ? 'selbtn on' : 'selbtn'}
+        aria-label={ariaLabel}
+        aria-expanded={open}
+        onClick={() => setOpen((v) => !v)}
+      >
+        <span className="flex h-[18px] w-[18px] flex-none items-center justify-center">{face}</span>
+        <span className="lbl max-w-[210px]">{label}</span>
+      </button>
+      {open && (
+        <>
+          <div className="fscrim" onClick={() => setOpen(false)} />
+          <div className="fmenu" role="listbox" aria-multiselectable="true" aria-label={ariaLabel}>
+            {options.map((o) => {
+              const on = values.includes(o.v)
+              return (
+                <FilterOpt
+                  key={o.v}
+                  option={o}
+                  selected={on}
+                  locked={on && values.length === 1}
+                  onPick={() => onToggle(o.v)}
+                />
+              )
+            })}
+          </div>
+        </>
+      )}
+    </div>
+  )
+}
+
 // One section of the mobile filter sheet — an uppercase label over a horizontally
 // scrollable row of pill chips (selected = brand fill). Every non-"All" pill leads
 // with its mark: agent mark, platform mark (integration/channel), a round initials
@@ -1142,7 +1189,8 @@ function PillSection({
 }: {
   label: string
   options: FilterOption[]
-  value: string
+  /** A list makes the section multi-select: every listed option is on. */
+  value: string | readonly string[]
   onPick: (v: string) => void
   mono?: boolean
   first?: boolean
@@ -1157,7 +1205,7 @@ function PillSection({
       </div>
       <div className="-mx-4 flex flex-nowrap gap-2 overflow-x-auto px-4 pb-[2px] [scrollbar-width:none]">
         {options.map((o) => {
-          const on = o.v === value
+          const on = typeof value === 'string' ? o.v === value : value.includes(o.v)
           const mark = o.v !== 'all' ? (o.pillFace ?? o.face) : null
           // The round person avatar sits tighter to the pill's leading edge.
           const tightLeft = o.kind === 'person'

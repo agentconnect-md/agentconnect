@@ -522,12 +522,12 @@ describe.each([
     expect(text()).toContain('Add files')
   })
 
-  it('keeps tasks out of the Sessions rail, as All sessions does by default', async () => {
+  it('keeps tasks out of the Sessions rail', async () => {
     spies.listFilters.length = 0
     await open(SLACK)
 
     expect(spies.listFilters.length).toBeGreaterThan(0)
-    for (const filters of spies.listFilters) expect(filters).toMatchObject({ excludeTasks: true })
+    for (const filters of spies.listFilters) expect(filters).toMatchObject({ kinds: ['conversation', 'dream'] })
   })
 
   it('carries no task header, even with a session that started it', async () => {

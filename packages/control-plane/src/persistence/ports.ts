@@ -2658,6 +2658,10 @@ export interface SessionQuery {
   cursor?: { activityMs: number; startedMs: number; id: string }
 }
 
+/** What a session row is to a list: a conversation, a task (a `subsession:` thread or a session-owned threaded task), or a memory dream (the `dream` platform). */
+export const SESSION_KINDS = ['conversation', 'task', 'dream'] as const
+export type SessionKind = (typeof SESSION_KINDS)[number]
+
 export interface SessionFilterQuery extends SessionQuery {
   integration?: Platform | CodeHostProvider
   /** Rows started by any of these senders — one person's ids, e.g. a member's user id and email. */
@@ -2666,10 +2670,8 @@ export interface SessionFilterQuery extends SessionQuery {
   orSharedWith?: string
   /** Live wait state (slack-approval-dm.md §7) — the console bell asks for `awaiting_permission`. */
   activityState?: ActivityState
-  /** Leave out tasks: rows whose thread is a `subsession:` coordinate. */
-  excludeSubsessions?: boolean
-  /** Leave out memory dream sessions: rows on the `dream` session-identity platform. */
-  excludeDreams?: boolean
+  /** Only rows of these kinds; unset lists every kind. */
+  kinds?: readonly SessionKind[]
   /** Code-host hook ids keyed by provider: each provider is promoted out of the generic
    *  hook bucket into its own integration, and `integration: 'hook'` excludes them all.
    *  Keyed rather than one field per host, so a new provider needs no new field here. */

@@ -525,10 +525,9 @@ export default function HomeView() {
     } catch {}
   }
   const mine = recentScope === 'mine'
-  // Recent leaves tasks and memory dream sessions out, as All sessions does; the shared window keeps them for lookups by id and search.
+  // Recent lists conversations only, as All sessions does by default; the shared window keeps the rest for lookups by id and search.
   const { sessions: recentRows, isLoading: recentRowsLoading } = useSessionList(MOCK_MODE ? null : activeOrg?.id, {
-    excludeTasks: true,
-    excludeDreams: true,
+    kinds: ['conversation'],
     ...(mine ? { platform: 'webchat', mine: true } : {})
   })
   // ponytail: unread floats within the loaded page only; an `unread` list filter on the CP if one ever hides past row 50.

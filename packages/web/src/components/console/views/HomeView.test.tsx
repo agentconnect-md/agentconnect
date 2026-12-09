@@ -82,16 +82,13 @@ vi.mock('next/link', () => ({
 vi.mock('@/lib/org-context', () => ({
   useOrgs: () => ({ orgPath: (p: string) => `/acme${p}`, activeOrg: { id: 'org-1' } })
 }))
-// Answers as the Control Plane does: `tasks=exclude` leaves the `subsession` rows out, `dreams=exclude` the `dream` platform's.
+// Answers as the Control Plane does: `kind` keeps only those kinds, a `subsession` row a task and a `dream` platform's a dream.
 vi.mock('@/lib/use-session-list', () => ({
-  useSessionList: (
-    orgId: string | null | undefined,
-    filters: { excludeTasks?: boolean; excludeDreams?: boolean } = {}
-  ) => {
+  useSessionList: (orgId: string | null | undefined, filters: { kinds?: readonly string[] } = {}) => {
+    const kindOf = (row: { subsession?: boolean; platform?: string }) =>
+      row.subsession ? 'task' : row.platform === 'dream' ? 'dream' : 'conversation'
     const sessions = orgId
-      ? mocks.sessionRows.filter(
-          (row) => !(filters.excludeTasks && row.subsession) && !(filters.excludeDreams && row.platform === 'dream')
-        )
+      ? mocks.sessionRows.filter((row) => !filters.kinds || filters.kinds.includes(kindOf(row)))
       : []
     return { sessions, total: sessions.length, isLoading: false }
   }

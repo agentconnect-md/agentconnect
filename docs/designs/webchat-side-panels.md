@@ -124,7 +124,7 @@ sessions here: a session's tasks live in its Tasks tab, so they are left out of
 both the list and Related. That includes a coordinator's threaded tasks, which run
 in their own platform thread rather than on a `subsession:` one. The CP counts a
 session as a task when some session owns it as one (`taskParentSessionId`), both in
-a relation's `subsession` flag and in the list's `tasks=exclude`.
+a relation's `subsession` flag and in the list's `kind=task`.
 
 ### 3.2 Files — ships today, needs a narrow variant
 

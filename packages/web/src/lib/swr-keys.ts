@@ -162,8 +162,7 @@ export const consoleKeys = {
     triggeredBy: string,
     githubRepoId: string,
     view: string,
-    tasks: string,
-    dreams: string,
+    kinds: string,
     mine = ''
   ) =>
     consoleKey(
@@ -178,8 +177,7 @@ export const consoleKeys = {
       triggeredBy,
       githubRepoId,
       view,
-      tasks,
-      dreams,
+      kinds,
       mine
     ),
   sessionFacets: (
@@ -190,21 +188,8 @@ export const consoleKeys = {
     channel: string,
     triggeredBy: string,
     githubRepoId: string,
-    tasks = '',
-    dreams = ''
-  ) =>
-    consoleKey(
-      orgId,
-      'session-facets',
-      agentId,
-      integration,
-      platform,
-      channel,
-      triggeredBy,
-      githubRepoId,
-      tasks,
-      dreams
-    ),
+    kinds = ''
+  ) => consoleKey(orgId, 'session-facets', agentId, integration, platform, channel, triggeredBy, githubRepoId, kinds),
   sessionDetail: (orgId: string | null | undefined, sessionId: string | null | undefined) =>
     sessionId ? consoleKey(orgId, 'session-detail', sessionId) : null,
   cronRuns: (orgId: string | null | undefined, cronId: string) => consoleKey(orgId, 'cron-runs', cronId),

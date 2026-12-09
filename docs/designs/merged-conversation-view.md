@@ -249,12 +249,12 @@ itself hidden (a hidden parent is indistinguishable from no parent); the
 grouped list and the merged page both hold to it (§7).
 
 Tasks, sessions on a `subsession:` coordinate that belong to an owning session, are
-left out of the list by default and reached from their owning session's Tasks tab.
-A "Show tasks" filter, kept in the URL like the other filters, brings them back. The
-CP applies it as an additive `SessionListFilters` field and list query parameter,
-so paging stays correct; hiding rows in the browser would leave short pages.
-Memory dream sessions are left out the same way, behind a "Show dreams"
-filter and a `dreams=exclude` query parameter.
+left out of the list by default and reached from their owning session's Tasks tab;
+memory dream sessions are left out the same way. A multi-select Type filter, kept in
+the URL like the other filters, lists any mix of conversations, tasks and dreams. The
+CP applies it as a `kinds` `SessionListFilters` field and a repeatable `kind` list
+query parameter, so paging stays correct; hiding rows in the browser would leave
+short pages.
 
 ### 5.3 Routes and cross-links
 

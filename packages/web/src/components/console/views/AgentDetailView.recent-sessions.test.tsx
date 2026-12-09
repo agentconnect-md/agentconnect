@@ -34,10 +34,12 @@ vi.mock('@/lib/org-context', () => ({
 }))
 vi.mock('@/components/console/PlaygroundProvider', () => ({ usePlayground: () => ({ openPlayground: vi.fn() }) }))
 vi.mock('@/components/console/ModalProvider', () => ({ useModal: () => ({ openModal: vi.fn() }) }))
-// Answers as the Control Plane does: `tasks=exclude` leaves the `subsession` rows out of the rows and the total.
+// Answers as the Control Plane does: a `kind` list without `task` leaves the `subsession` rows out of the rows and the total.
 vi.mock('@/lib/use-session-list', () => ({
-  useSessionList: (orgId: string | null | undefined, filters: { excludeTasks?: boolean } = {}) => {
-    const sessions = orgId ? mocks.rows.filter((r) => !(filters.excludeTasks && r.subsession)) : []
+  useSessionList: (orgId: string | null | undefined, filters: { kinds?: readonly string[] } = {}) => {
+    const sessions = orgId
+      ? mocks.rows.filter((r) => !(r.subsession && filters.kinds && !filters.kinds.includes('task')))
+      : []
     return { sessions, total: sessions.length, isLoading: false }
   }
 }))
