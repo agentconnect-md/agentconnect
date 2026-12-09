@@ -243,7 +243,7 @@ describe('ArtifactView', () => {
   it('switches revisions from the menu, which lists each with its agent, and writes the choice to the URL', async () => {
     await renderView('revision=3')
     const menuButton = container.querySelector<HTMLButtonElement>('button[aria-haspopup="menu"]')!
-    expect(menuButton.textContent).toContain('r3')
+    expect(menuButton.title).toBe('Revision 3')
     await act(async () => menuButton.click())
     const items = [...container.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]')]
     expect(items.map((i) => i.textContent)).toEqual([

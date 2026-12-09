@@ -70,7 +70,7 @@ describe('artifactEditPrompt', () => {
     const en = createTranslator({ locale: 'en', messages: english, namespace: 'Artifacts.edit' })
     const zh = createTranslator({ locale: 'zh-CN', messages: chinese, namespace: 'Artifacts.edit' })
     expect(artifactEditPrompt(en, artifact)).toBe(`Update artifact \`${ID}\` (latest revision r4): `)
-    expect(artifactEditPrompt(zh, artifact)).toBe(`更新 Artifact \`${ID}\`（最新修订版本 r4）：`)
+    expect(artifactEditPrompt(zh, artifact)).toBe(`更新工件 \`${ID}\`（最新修订版本 r4）：`)
   })
 })
 

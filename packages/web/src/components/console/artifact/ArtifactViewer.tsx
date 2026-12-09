@@ -65,31 +65,17 @@ function RevisionMenu({
   const [open, setOpen] = useState(false)
   return (
     <div className="relative flex-none">
-      {quiet ? (
-        <button
-          type="button"
-          aria-haspopup="menu"
-          aria-expanded={open}
-          aria-label={t('revisions')}
-          className="flex h-[26px] flex-none cursor-pointer items-center gap-[2px] rounded-[6px] border-0 bg-transparent px-[6px] font-sans text-[12.5px] font-medium leading-normal text-(--text-secondary) transition-colors hover:bg-(--surface-hover) hover:text-(--text-primary)"
-          onClick={() => setOpen((v) => !v)}
-        >
-          {t('revisionShort', { number: shown })}
-          <Icon name="chevron-down" size={14} />
-        </button>
-      ) : (
-        <Button
-          variant="secondary"
-          size="sm"
-          ariaHasPopup="menu"
-          ariaExpanded={open}
-          ariaLabel={t('revisions')}
-          onClick={() => setOpen((v) => !v)}
-        >
-          {t('revisionShort', { number: shown })}
-          <Icon name="chevron-down" size={14} />
-        </Button>
-      )}
+      <button
+        type="button"
+        className={quiet ? HEADER_ICON_BTN : 'iconbtn flex-none'}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        aria-label={t('revisions')}
+        title={t('revision', { number: shown })}
+        onClick={() => setOpen((v) => !v)}
+      >
+        <Icon name="clock-arrow-left" size={15} />
+      </button>
       {open && (
         <>
           <div onClick={() => setOpen(false)} className="fixed inset-0 z-45" />
