@@ -2052,8 +2052,12 @@ export default function SessionDetailView() {
       localizedDockTabs
         // A coordinator never touches files, git or a computer, so its panel keeps Tasks, then Sessions and Artifacts.
         .filter((tab) => !coordinatorPage || tab.key === 'sessions' || tab.key === 'tasks' || tab.key === 'artifacts')
-        // Artifacts only where the deployment offers them (artifacts.md §12).
-        .filter((tab) => tab.key !== 'artifacts' || artifactsEnabled)
+        // Artifacts only where the deployment offers them (artifacts.md §12), and dropped once settled with no artifact and no open viewer.
+        .filter(
+          (tab) =>
+            tab.key !== 'artifacts' ||
+            (artifactsEnabled && artifactsTabStatus(dockArtifactOpen, artifactsListStatus) !== 'empty')
+        )
         // A task's page is its own work: its Files, Git, Tasks and Computer, without the agent's session list.
         .filter((tab) => !taskOwnPage || tab.key !== 'sessions')
         .sort((a, b) => (coordinatorPage ? Number(b.key === 'tasks') - Number(a.key === 'tasks') : 0))
@@ -2101,15 +2105,10 @@ export default function SessionDetailView() {
                         ...(tasksVerdict.running ? { badge: tasksVerdict.running } : {})
                       }
                     : tab.key === 'artifacts'
-                      ? {
-                          ...tab,
-                          status: artifactsTabStatus(dockArtifactOpen, artifactsListStatus),
-                          emptyLabel: artifactListT('empty')
-                        }
+                      ? { ...tab, status: artifactsTabStatus(dockArtifactOpen, artifactsListStatus) }
                       : tab
         ),
     [
-      artifactListT,
       artifactsEnabled,
       artifactsListStatus,
       computerIds.length,
