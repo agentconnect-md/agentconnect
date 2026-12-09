@@ -44,7 +44,6 @@ export interface ArtifactsPageFilters {
   folderId: string | null
   agentId: string | null
   type: ArtifactKind | null
-  publiclyShared: boolean
 }
 
 export type ArtifactsPageTab = 'artifacts' | 'public'
@@ -72,8 +71,7 @@ export function readArtifactFilters(params: Pick<URLSearchParams, 'get'>): Artif
     place: isPlace(place) ? place : 'mine',
     folderId: folder && UUID.test(folder) ? folder : null,
     agentId: agent && /^[0-9a-f-]{36}$/i.test(agent) ? agent : null,
-    type: isKind(type) ? type : null,
-    publiclyShared: params.get('public') === '1'
+    type: isKind(type) ? type : null
   }
 }
 
@@ -90,7 +88,6 @@ export function artifactsPageQuery(filters: ArtifactsPageFilters, tab: Artifacts
   if (filters.folderId) q.set('folder', filters.folderId)
   if (filters.agentId) q.set('agent', filters.agentId)
   if (filters.type) q.set('type', filters.type)
-  if (filters.publiclyShared) q.set('public', '1')
   return q.toString()
 }
 
@@ -109,19 +106,18 @@ export function parseArtifactFilterKey(key: string): ArtifactListFilters {
         ? { place: 'mine', folderId: 'root' }
         : { place: filters.place }),
     ...(filters.agentId ? { agentId: filters.agentId } : {}),
-    ...(filters.type ? { type: filters.type } : {}),
-    ...(filters.publiclyShared ? { publiclyShared: true } : {})
+    ...(filters.type ? { type: filters.type } : {})
   }
 }
 
 /** Whether a filter narrows the place; the place itself is not one. */
 export function artifactFiltersActive(filters: ArtifactsPageFilters): boolean {
-  return filters.agentId !== null || filters.type !== null || filters.publiclyShared
+  return filters.agentId !== null || filters.type !== null
 }
 
 /** The same place and folder with every filter cleared. */
 export function clearedArtifactFilters(place: ArtifactPlace, folderId: string | null = null): ArtifactsPageFilters {
-  return { place, folderId, agentId: null, type: null, publiclyShared: false }
+  return { place, folderId, agentId: null, type: null }
 }
 
 /** The folder list beside the artifacts: a folder's subfolders, my top-level folders, or the folders in a place. */

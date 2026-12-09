@@ -56,7 +56,10 @@ vi.mock('@/lib/org-context', () => ({
   })
 }))
 vi.mock('@/lib/data-context', () => ({
-  useConsoleData: () => ({ agents: [{ id: AGENT, name: 'atlas', displayName: 'Atlas' }], members: [] })
+  useConsoleData: () => ({
+    agents: [{ id: AGENT, name: 'atlas', displayName: 'Atlas', runtime: 'claude' }],
+    members: []
+  })
 }))
 vi.mock('@/lib/profile', () => ({ useProfile: () => ({ me: { userId: 'user-1' } }) }))
 vi.mock('@/lib/use-is-mobile', () => ({ useIsMobile: () => env.mobile }))
@@ -308,6 +311,8 @@ describe('ArtifactsView list', () => {
     expect(first!.textContent).toContain('4.0 KB')
     expect(first!.textContent).toContain('3 files')
     expect(first!.textContent).toContain('Public link')
+    // The row leaves out the revision number and the audience.
+    expect(first!.textContent).not.toContain('r2 ·')
     expect(second!.textContent).toContain('PDF')
     expect(second!.textContent).toContain('Organization owners')
     expect(second!.textContent).toContain('Not shared')
@@ -316,9 +321,9 @@ describe('ArtifactsView list', () => {
 
   it('passes the URL’s place and filters to the list route, and opens on My artifacts', async () => {
     api.listArtifacts.mockResolvedValue(page([row(1)]))
-    await renderView(`place=shared&agent=${AGENT}&type=page&public=1`)
+    await renderView(`place=shared&agent=${AGENT}&type=page`)
     expect(api.listArtifacts).toHaveBeenCalledWith(
-      { place: 'shared', agentId: AGENT, type: 'page', publiclyShared: true },
+      { place: 'shared', agentId: AGENT, type: 'page' },
       { orgId: 'org-1', limit: 25 }
     )
     api.listArtifacts.mockClear()
@@ -331,8 +336,30 @@ describe('ArtifactsView list', () => {
     await renderView('type=page')
     await click(container.querySelector('[data-artifact-places="rail"] [data-artifact-place="org"]'))
     expect(nav.replace).toHaveBeenLastCalledWith('/acme/artifacts?place=org&type=page', { scroll: false })
-    await click(container.querySelector('[data-filter="public"]'))
-    expect(nav.replace).toHaveBeenLastCalledWith('/acme/artifacts?type=page&public=1', { scroll: false })
+    await click(container.querySelector('[data-filter="agent"]'))
+    await click(container.querySelector(`[data-artifacts-filters] [data-option="${AGENT}"]`))
+    expect(nav.replace).toHaveBeenLastCalledWith(`/acme/artifacts?agent=${AGENT}&type=page`, { scroll: false })
+  })
+
+  it('narrows the agent menu as the person types', async () => {
+    api.listArtifacts.mockResolvedValue(page([row(1)]))
+    await renderView()
+    await click(container.querySelector('[data-filter="agent"]'))
+    const menu = container.querySelector('[data-artifacts-filters] [role="listbox"]')!
+    const shown = () => [...menu.querySelectorAll('[data-option]')].map((el) => el.getAttribute('data-option'))
+    const search = async (value: string) => {
+      const input = menu.querySelector('input')!
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value)
+        input.dispatchEvent(new Event('input', { bubbles: true }))
+      })
+    }
+    expect(shown()).toEqual(['all', AGENT])
+    await search('atl')
+    expect(shown()).toEqual([AGENT])
+    await search('zzz')
+    expect(shown()).toEqual([])
+    expect(menu.textContent).toContain('No matches')
   })
 
   it('follows short filtered pages until it has rows, then loads more on request', async () => {
@@ -725,9 +752,9 @@ describe('ArtifactsView folders (artifacts.md §15)', () => {
     expect(container.querySelector(`[data-artifact-folder-row="${F(1)}"] a`)?.getAttribute('href')).toBe(
       `/acme/artifacts?place=mine&folder=${F(1)}`
     )
-    // No breadcrumbs at the top level, but New folder.
-    expect(container.querySelector('[data-artifact-breadcrumbs]')).toBeNull()
-    expect(container.querySelector('[data-artifact-new-folder]')).toBeTruthy()
+    // No breadcrumbs at the top level, and New folder sits in the filter row rather than a row of its own.
+    expect(container.querySelector('[data-artifact-folder-bar]')).toBeNull()
+    expect(container.querySelector('[data-artifacts-filters] [data-artifact-new-folder]')).toBeTruthy()
   })
 
   it('opens a folder with breadcrumbs, lists everything in it, and keeps the filters working inside it', async () => {
@@ -741,6 +768,9 @@ describe('ArtifactsView folders (artifacts.md §15)', () => {
     expect(container.querySelector(`[data-crumb="${F(1)}"]`)?.getAttribute('href')).toBe(
       `/acme/artifacts?place=mine&folder=${F(1)}`
     )
+    // Inside a folder New folder stays beside the breadcrumbs.
+    expect(container.querySelector('[data-artifact-folder-bar] [data-artifact-new-folder]')).toBeTruthy()
+    expect(container.querySelector('[data-artifacts-filters] [data-artifact-new-folder]')).toBeNull()
     expect(folderRows()).toEqual([F(3)])
 
     api.listArtifactFolders.mockClear()

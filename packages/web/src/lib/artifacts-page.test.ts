@@ -96,7 +96,7 @@ const row = (
 describe('places and filters in the page URL', () => {
   it('opens on My artifacts with no filter, and keeps the defaults out of the URL', () => {
     const filters = readArtifactFilters(params(''))
-    expect(filters).toEqual({ place: 'mine', folderId: null, agentId: null, type: null, publiclyShared: false })
+    expect(filters).toEqual({ place: 'mine', folderId: null, agentId: null, type: null })
     expect(artifactsPageQuery(filters)).toBe('')
     expect(artifactFiltersActive(filters)).toBe(false)
   })
@@ -118,8 +118,7 @@ describe('places and filters in the page URL', () => {
       place: 'shared' as const,
       folderId: null,
       agentId: AGENT,
-      type: 'pdf' as const,
-      publiclyShared: true
+      type: 'pdf' as const
     }
     const query = artifactsPageQuery(filters, 'public')
     expect(readArtifactFilters(params(query))).toEqual(filters)
@@ -129,8 +128,7 @@ describe('places and filters in the page URL', () => {
       place: 'shared',
       folderId: null,
       agentId: null,
-      type: null,
-      publiclyShared: false
+      type: null
     })
   })
 
@@ -139,8 +137,7 @@ describe('places and filters in the page URL', () => {
       place: 'mine',
       folderId: null,
       agentId: null,
-      type: null,
-      publiclyShared: false
+      type: null
     })
     expect(readArtifactsTab(params('tab=other'))).toBe('artifacts')
   })
@@ -152,10 +149,8 @@ describe('places and filters in the page URL', () => {
       folderId: 'root'
     })
     expect(
-      parseArtifactFilterKey(
-        artifactFilterKey({ place: 'org', folderId: null, agentId: AGENT, type: 'page', publiclyShared: true })
-      )
-    ).toEqual({ place: 'org', agentId: AGENT, type: 'page', publiclyShared: true })
+      parseArtifactFilterKey(artifactFilterKey({ place: 'org', folderId: null, agentId: AGENT, type: 'page' }))
+    ).toEqual({ place: 'org', agentId: AGENT, type: 'page' })
   })
 
   it('keeps an open folder with its place, and lists everything in it whatever the place', () => {

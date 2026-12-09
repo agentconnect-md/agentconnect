@@ -1173,7 +1173,8 @@ keeps its composer:
   conversation or group I am in can see it) and **Organization** (general access is the
   organization and listed, today's organization list).
 - Columns: title, type, producing agent, owner, last update, size, shared or not.
-- Filters: by agent, by type, and publicly shared; they work inside a folder as well.
+- Filters: by agent and by type, each a searchable menu; they work inside a folder as well.
+  Publicly shared links have their own place, Public links, for organization owners.
 - Row actions: open, revisions, share, move, delete, each for those allowed (§6.1).
 - A link back to the originating session while it exists and is visible.
 

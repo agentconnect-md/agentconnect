@@ -431,6 +431,9 @@
       "waiting": "Waiting",
       "done": "Finished",
       "failed": "Failed"
+    },
+    "filterMenu": {
+      "noMatches": "No matches"
     }
   },
   "Profile": {
@@ -884,8 +887,7 @@
       "typeTasksShort": "tasks",
       "typeDreamsShort": "dreams",
       "typeSeparator": ", ",
-      "all": "All",
-      "noMatchesShort": "No matches"
+      "all": "All"
     },
     "coordinator": {
       "label": "Coordinator",
@@ -9084,7 +9086,6 @@
       "loadingMore": "Loading…"
     },
     "manage": {
-      "description": "Artifacts your agents published that you can open. Share, rename, change who can see them, or delete them.",
       "places": {
         "label": "Artifacts",
         "mine": "My artifacts",
@@ -9096,6 +9097,10 @@
       "allAgents": "All agents",
       "type": "Type",
       "allTypes": "All types",
+      "filterAgents": "Filter agents…",
+      "filterAgentsLabel": "Filter agents",
+      "filterTypes": "Filter types…",
+      "filterTypesLabel": "Filter types",
       "types": {
         "page": "Page",
         "document": "Document",
@@ -9106,9 +9111,6 @@
         "code": "Code",
         "other": "File"
       },
-      "sharing": "Sharing",
-      "publicAny": "Any",
-      "publiclyShared": "Publicly shared",
       "clearFilters": "Clear filters",
       "clearFilter": "Remove the {filter} filter",
       "filterTitle": "Filter artifacts",

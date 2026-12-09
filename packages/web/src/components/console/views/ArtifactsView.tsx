@@ -8,9 +8,9 @@ import useSWR, { useSWRConfig } from 'swr'
 import useSWRInfinite from 'swr/infinite'
 import { useFormatter, useTranslations } from 'next-intl'
 import { Button, Icon } from '@/components/ui'
-import { LoadingState } from '@/components/marks'
-import { AnchoredFlyout } from '@/components/ui/AnchoredFlyout'
+import { AgentIconView, LoadingState } from '@/components/marks'
 import { useMobileFilterSlot } from '@/components/console/Shell'
+import { FilterSelect, type FilterOption } from '@/components/console/FilterSelect'
 import { formatFileSize } from '@/components/console/FileBrowser'
 import { ArtifactForkOf } from '@/components/console/artifact/ArtifactForkOf'
 import { ArtifactShareDialog, FolderShareDialog } from '@/components/console/artifact/ArtifactShareDialog'
@@ -21,7 +21,6 @@ import {
   RenameFolderDialog,
   type MoveSubject
 } from '@/components/console/artifact/ArtifactFolderDialogs'
-import { useAudienceLabel } from '@/components/console/artifact/ArtifactViewer'
 import { ArtifactRowMenu, type RowMenuItem } from '@/components/console/artifact/ArtifactRowMenu'
 import { useArtifactEdit, useArtifactEditLabel } from '@/components/console/artifact/ArtifactEdit'
 import {
@@ -148,7 +147,6 @@ function useOpenFolder(folderId: string | null) {
 type OpenFolder = ReturnType<typeof useOpenFolder>
 
 export default function ArtifactsView() {
-  const t = useTranslations('Artifacts.manage')
   const params = useSearchParams()
   const router = useRouter()
   const { myRole, orgPath } = useOrgs()
@@ -175,9 +173,6 @@ export default function ArtifactsView() {
 
   return (
     <div className="wrap max-desktop:pt-3 max-desktop:pb-24">
-      <div className="mb-4 flex min-h-[34px] items-center gap-4 max-desktop:hidden">
-        <p className="psub mt-0 flex-1">{t('description')}</p>
-      </div>
       <div className="desktop:grid desktop:grid-cols-[180px_minmax(0,1fr)] desktop:items-start desktop:gap-6">
         <ArtifactPlaces
           current={tab === 'public' ? 'public' : filters.place}
@@ -524,19 +519,29 @@ function ArtifactListBody({
 
   const loading = list.loading || folders.loading || (filters.folderId !== null && folder.data === undefined)
   const empty = list.rows.length === 0 && folders.rows.length === 0
+  const newFolder = canCreate ? (
+    <span className="flex flex-none" data-artifact-new-folder="">
+      <Button variant="secondary" size="sm" onClick={() => setDialog({ kind: 'createFolder' })}>
+        <Icon name="folder-plus" size={14} />
+        {tf('new')}
+      </Button>
+    </span>
+  ) : null
 
   return (
     <>
-      <FolderBar
-        filters={filters}
-        folder={open}
-        rootHref={pageHref({ ...filters, folderId: null })}
-        folderHref={folderHref}
-        canCreate={canCreate}
-        items={open ? folderItems(open, true) : []}
-        onCreate={() => setDialog({ kind: 'createFolder' })}
-      />
-      <ArtifactFilters filters={filters} onFilters={onFilters} />
+      {open ? (
+        <FolderBar
+          filters={filters}
+          folder={open}
+          rootHref={pageHref({ ...filters, folderId: null })}
+          folderHref={folderHref}
+          items={folderItems(open, true)}
+          newFolder={newFolder}
+        />
+      ) : null}
+      {/* At a place's top level New folder shares the filter row, so it takes no row of its own. */}
+      <ArtifactFilters filters={filters} onFilters={onFilters} action={filters.folderId ? null : newFolder} />
       {loading ? (
         <div className="card max-desktop:mx-4">
           <LoadingState size={22} padding={28} />
@@ -687,76 +692,58 @@ function ArtifactListBody({
   )
 }
 
-/** Above the list: where the person is (breadcrumbs inside a folder), the open folder's actions and New folder. */
+/** Above the list in an open folder: its breadcrumbs, its actions and New folder. */
 function FolderBar({
   filters,
   folder,
   rootHref,
   folderHref,
-  canCreate,
   items,
-  onCreate
+  newFolder
 }: {
   filters: ArtifactsPageFilters
-  folder: ArtifactFolderDto | undefined
+  folder: ArtifactFolderDto
   rootHref: string
   folderHref: (id: string) => string
-  canCreate: boolean
   items: RowMenuItem[]
-  onCreate: () => void
+  newFolder: ReactNode
 }) {
   const t = useTranslations('Artifacts.manage')
   const tf = useTranslations('Artifacts.folders')
-  if (!folder && !canCreate) return null
   return (
     <div className="mb-3 flex min-h-[34px] min-w-0 items-center gap-2 max-desktop:mx-4" data-artifact-folder-bar="">
-      {folder ? (
-        // A folder whose parent the person cannot see has no folder crumbs above it (§15).
-        <nav
-          aria-label={tf('breadcrumbs')}
-          data-artifact-breadcrumbs=""
-          className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto font-sans text-[13px] leading-normal [scrollbar-width:none]"
+      {/* A folder whose parent the person cannot see has no folder crumbs above it (§15). */}
+      <nav
+        aria-label={tf('breadcrumbs')}
+        data-artifact-breadcrumbs=""
+        className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto font-sans text-[13px] leading-normal [scrollbar-width:none]"
+      >
+        <Link
+          href={rootHref}
+          data-crumb="root"
+          className="flex-none text-(--text-secondary) no-underline hover:text-(--text-primary)"
         >
-          <Link
-            href={rootHref}
-            data-crumb="root"
-            className="flex-none text-(--text-secondary) no-underline hover:text-(--text-primary)"
-          >
-            {t(`places.${filters.place}`)}
-          </Link>
-          {folder.path.map((above) => (
-            <Fragment key={above.id}>
-              <Icon name="chevron-right" size={13} color="var(--text-tertiary)" className="flex-none" />
-              <Link
-                href={folderHref(above.id)}
-                data-crumb={above.id}
-                className="max-w-[160px] flex-none truncate text-(--text-secondary) no-underline hover:text-(--text-primary)"
-              >
-                {above.name}
-              </Link>
-            </Fragment>
-          ))}
-          <Icon name="chevron-right" size={13} color="var(--text-tertiary)" className="flex-none" />
-          <span
-            aria-current="page"
-            data-crumb="current"
-            className="min-w-0 truncate font-semibold text-(--text-primary)"
-          >
-            {folder.name}
-          </span>
-        </nav>
-      ) : (
-        <div className="flex-1" />
-      )}
-      {folder && items.length > 0 ? <ArtifactRowMenu title={folder.name} items={items} /> : null}
-      {canCreate ? (
-        <span className="flex flex-none" data-artifact-new-folder="">
-          <Button variant="secondary" size="sm" onClick={onCreate}>
-            <Icon name="folder-plus" size={14} />
-            {tf('new')}
-          </Button>
+          {t(`places.${filters.place}`)}
+        </Link>
+        {folder.path.map((above) => (
+          <Fragment key={above.id}>
+            <Icon name="chevron-right" size={13} color="var(--text-tertiary)" className="flex-none" />
+            <Link
+              href={folderHref(above.id)}
+              data-crumb={above.id}
+              className="max-w-[160px] flex-none truncate text-(--text-secondary) no-underline hover:text-(--text-primary)"
+            >
+              {above.name}
+            </Link>
+          </Fragment>
+        ))}
+        <Icon name="chevron-right" size={13} color="var(--text-tertiary)" className="flex-none" />
+        <span aria-current="page" data-crumb="current" className="min-w-0 truncate font-semibold text-(--text-primary)">
+          {folder.name}
         </span>
-      ) : null}
+      </nav>
+      {items.length > 0 ? <ArtifactRowMenu title={folder.name} items={items} /> : null}
+      {newFolder}
     </div>
   )
 }
@@ -883,7 +870,6 @@ function ArtifactRow({
 }) {
   const t = useTranslations('Artifacts.manage')
   const { orgPath } = useOrgs()
-  const audienceLabel = useAudienceLabel()
   const ownerName = useOwnerName()
   const updated = useUpdatedLabel()
   const shared = artifactSharedState(row)
@@ -936,9 +922,6 @@ function ArtifactRow({
               .filter(Boolean)
               .join(' · ')}
           </span>
-          <span className="block truncate font-mono text-[11px] font-normal leading-normal text-(--text-tertiary) max-desktop:hidden">
-            {`r${row.latest.number} · ${audienceLabel(row.audience)}`}
-          </span>
         </span>
       </Link>
       <span className="hidden truncate font-sans text-[12px] text-(--text-secondary) desktop:block">
@@ -979,37 +962,41 @@ function ArtifactRow({
   )
 }
 
-type FilterOption = { v: string; label: string; icon?: string }
+const catFace = (name: string) => <Icon name={name} size={15} color="var(--text-tertiary)" />
 
 function ArtifactFilters({
   filters,
-  onFilters
+  onFilters,
+  action
 }: {
   filters: ArtifactsPageFilters
   onFilters: (next: ArtifactsPageFilters) => void
+  /** New folder at a place's top level, at the row's end; on a phone it is all the row shows. */
+  action: ReactNode
 }) {
   const t = useTranslations('Artifacts.manage')
   const { agents } = useConsoleData()
   const active = artifactFiltersActive(filters)
   const cleared = clearedArtifactFilters(filters.place)
   const agentOptions: FilterOption[] = [
-    { v: 'all', label: t('allAgents'), icon: 'bot' },
-    ...agents.map((agent) => ({ v: agent.id, label: agentLabel(agent) })).sort((a, b) => a.label.localeCompare(b.label))
+    { v: 'all', label: t('allAgents'), face: catFace('bot') },
+    ...agents
+      .map((agent) => ({
+        v: agent.id,
+        label: agentLabel(agent),
+        face: <AgentIconView icon={agent.icon} runtime={agent.runtime} size={18} />
+      }))
+      .sort((a, b) => a.label.localeCompare(b.label))
   ]
   // An agent named by the URL but no longer in the roster still reads as selected.
   if (filters.agentId && !agentOptions.some((option) => option.v === filters.agentId))
-    agentOptions.push({ v: filters.agentId, label: filters.agentId.slice(0, 8) })
+    agentOptions.push({ v: filters.agentId, label: filters.agentId.slice(0, 8), face: catFace('bot') })
   const typeOptions: FilterOption[] = [
-    { v: 'all', label: t('allTypes'), icon: 'shapes' },
-    ...ARTIFACT_KINDS.map((kind) => ({ v: kind, label: t(`types.${kind}`), icon: ARTIFACT_KIND_ICON[kind] }))
-  ]
-  const publicOptions: FilterOption[] = [
-    { v: 'any', label: t('publicAny') },
-    { v: 'public', label: t('publiclyShared') }
+    { v: 'all', label: t('allTypes'), face: catFace('shapes') },
+    ...ARTIFACT_KINDS.map((kind) => ({ v: kind, label: t(`types.${kind}`), face: catFace(ARTIFACT_KIND_ICON[kind]) }))
   ]
   const setAgent = (v: string) => onFilters({ ...filters, agentId: v === 'all' ? null : v })
   const setType = (v: string) => onFilters({ ...filters, type: v === 'all' ? null : (v as ArtifactKind) })
-  const setPublic = (on: boolean) => onFilters({ ...filters, publiclyShared: on })
 
   // Phone: the app bar's filter button opens a sheet of pill rows, as on Sessions.
   const { register } = useMobileFilterSlot()
@@ -1034,49 +1021,40 @@ function ArtifactFilters({
       label: agentOptions.find((o) => o.v === filters.agentId)?.label ?? '',
       clear: () => setAgent('all')
     },
-    filters.type && { key: 'type', label: t(`types.${filters.type}`), clear: () => setType('all') },
-    filters.publiclyShared && { key: 'public', label: t('publiclyShared'), clear: () => setPublic(false) }
+    filters.type && { key: 'type', label: t(`types.${filters.type}`), clear: () => setType('all') }
   ].filter((chip): chip is { key: string; label: string; clear: () => void } => Boolean(chip))
 
   return (
     <>
-      <div className="mb-4 hidden flex-wrap items-center gap-[10px] desktop:flex" data-artifacts-filters="">
-        <FilterMenu
-          label={t('agent')}
-          value={filters.agentId ?? 'all'}
-          options={agentOptions}
-          onPick={setAgent}
-          testId="agent"
-        />
-        <FilterMenu
-          label={t('type')}
-          value={filters.type ?? 'all'}
-          options={typeOptions}
-          onPick={setType}
-          testId="type"
-        />
-        <button
-          type="button"
-          className={filters.publiclyShared ? 'selbtn on' : 'selbtn'}
-          aria-pressed={filters.publiclyShared}
-          data-filter="public"
-          onClick={() => setPublic(!filters.publiclyShared)}
-        >
-          <span className="flex h-[18px] w-[18px] flex-none items-center justify-center">
-            <Icon
-              name={filters.publiclyShared ? 'square-check' : 'square'}
-              size={14}
-              color={filters.publiclyShared ? 'var(--brand)' : 'var(--text-tertiary)'}
-            />
-          </span>
-          <span className="lbl">{t('publiclyShared')}</span>
-        </button>
-        {active && (
-          <button type="button" className="lnk ml-auto text-(--text-tertiary)" onClick={() => onFilters(cleared)}>
-            <Icon name="x" size={13} />
-            {t('clearFilters')}
-          </button>
-        )}
+      <div
+        className={`mb-4 items-center gap-[10px] max-desktop:mx-4 max-desktop:mb-3 ${action ? 'flex' : 'hidden desktop:flex'}`}
+        data-artifacts-filters=""
+      >
+        <div className="hidden min-w-0 flex-1 flex-wrap items-center gap-[10px] desktop:flex">
+          <FilterSelect
+            value={filters.agentId ?? 'all'}
+            onChange={setAgent}
+            options={agentOptions}
+            placeholder={t('filterAgents')}
+            ariaLabel={t('filterAgentsLabel')}
+            testId="agent"
+          />
+          <FilterSelect
+            value={filters.type ?? 'all'}
+            onChange={setType}
+            options={typeOptions}
+            placeholder={t('filterTypes')}
+            ariaLabel={t('filterTypesLabel')}
+            testId="type"
+          />
+          {active && (
+            <button type="button" className="lnk ml-auto text-(--text-tertiary)" onClick={() => onFilters(cleared)}>
+              <Icon name="x" size={13} />
+              {t('clearFilters')}
+            </button>
+          )}
+        </div>
+        {action ? <span className="ml-auto flex flex-none">{action}</span> : null}
       </div>
       {chips.length > 0 && (
         <div className="mb-2 flex items-center gap-2 overflow-x-auto border-b border-(--border-subtle) px-4 py-[10px] desktop:hidden [scrollbar-width:none]">
@@ -1126,12 +1104,6 @@ function ArtifactFilters({
               onPick={setAgent}
             />
             <PillRow label={t('type')} options={typeOptions} value={filters.type ?? 'all'} onPick={setType} />
-            <PillRow
-              label={t('sharing')}
-              options={publicOptions}
-              value={filters.publiclyShared ? 'public' : 'any'}
-              onPick={(v) => setPublic(v === 'public')}
-            />
             <button
               type="button"
               className="mt-[18px] flex h-[46px] w-full items-center justify-center rounded-[10px] border-0 bg-(--brand) font-sans text-[14px] font-semibold leading-normal text-white"
@@ -1146,69 +1118,6 @@ function ArtifactFilters({
         </div>
       )}
     </>
-  )
-}
-
-function FilterMenu({
-  label,
-  value,
-  options,
-  onPick,
-  testId
-}: {
-  label: string
-  value: string
-  options: FilterOption[]
-  onPick: (v: string) => void
-  testId: string
-}) {
-  const selected = options.find((option) => option.v === value) ?? options[0]!
-  return (
-    <AnchoredFlyout
-      ariaLabel={label}
-      width={240}
-      align="start"
-      estimatedHeight={Math.min(320, options.length * 36 + 12)}
-      className="max-h-[320px]"
-      triggerClassName="flex"
-      trigger={({ open, toggle }) => (
-        <button
-          type="button"
-          className={open ? 'selbtn on' : 'selbtn'}
-          aria-haspopup="menu"
-          aria-expanded={open}
-          aria-label={`${label}: ${selected.label}`}
-          data-filter={testId}
-          onClick={toggle}
-        >
-          <span className="flex h-[18px] w-[18px] flex-none items-center justify-center">
-            <Icon name={selected.icon ?? 'bot'} size={15} color="var(--text-tertiary)" />
-          </span>
-          <span className="lbl">{selected.label}</span>
-        </button>
-      )}
-    >
-      {({ close }) =>
-        options.map((option) => (
-          <button
-            key={option.v}
-            type="button"
-            role="menuitemradio"
-            aria-checked={option.v === value}
-            className="dmi"
-            data-option={option.v}
-            onClick={() => {
-              close(true)
-              if (option.v !== value) onPick(option.v)
-            }}
-          >
-            {option.icon ? <Icon name={option.icon} size={15} /> : <span className="w-[15px] flex-none" />}
-            <span className="min-w-0 flex-1 truncate">{option.label}</span>
-            {option.v === value && <Icon name="check" size={14} color="var(--brand)" />}
-          </button>
-        ))
-      }
-    </AnchoredFlyout>
   )
 }
 
