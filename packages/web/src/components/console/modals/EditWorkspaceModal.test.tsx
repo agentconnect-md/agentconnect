@@ -156,12 +156,28 @@ describe('EditWorkspaceModal repository access toggle', () => {
       row({ stale: { since: '2026-09-20T00:00:00.000Z', reason: 'identity_unlinked' } }),
       row({ id: 'repo-auth-2', repoFullName: 'example-org/second', stale: null })
     ])
-    const badges = Array.from(document.querySelectorAll<HTMLElement>('span[title]')).filter((el) =>
+    const badges = Array.from(document.querySelectorAll<HTMLElement>('button[title]')).filter((el) =>
       el.textContent?.includes('Suspended')
     )
     expect(badges).toHaveLength(1)
-    expect(badges[0]?.title).toBe('The member who authorized it no longer has a linked account for this provider')
+    expect(badges[0]?.title).toBe(
+      'The member who authorized it no longer has a linked account for this provider\nAuthorize again as you'
+    )
     expect(badges[0]?.parentElement?.textContent).toContain('example-org/example-repo')
+  })
+
+  it('authorizes a suspended row again at its own tier from its badge', async () => {
+    const suspended = row({ access: 'write', stale: { since: '2026-09-20T00:00:00.000Z', reason: 'access_lost' } })
+    mocks.updateAgentRepo.mockResolvedValueOnce(row({ access: 'write', stale: null }))
+    const onAuthorizedChange = await render([suspended])
+
+    await act(async () =>
+      document.querySelector<HTMLButtonElement>('button[aria-label="Suspended · Authorize again as you"]')?.click()
+    )
+
+    expect(mocks.updateAgentRepo).toHaveBeenCalledWith('agent-a', 'repo-auth-1', { access: 'write' })
+    expect(onAuthorizedChange).toHaveBeenLastCalledWith([row({ access: 'write', stale: null })])
+    expect(document.body.textContent).not.toContain('Suspended')
   })
 
   it('links a row its installation no longer reaches to that installation on GitHub, and no other suspended row', async () => {

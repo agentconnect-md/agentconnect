@@ -168,7 +168,7 @@ export const githubCodeHostProvider: CodeHostProviderModule = {
     repositoryPath: async () => undefined
   },
 
-  /** Raising the tier re-checks the CALLER's own GitHub permission on the repository. */
+  /** Raising the tier, or attesting a suspended grant again, re-checks the CALLER's own GitHub permission on the repository. */
   async upgradeRepoAuthorization({ deps, req, reply, orgId, agent, row, access, toDto, specChanged }) {
     const [owner, repo] = row.repoFullName.split('/')
     const installation = owner
@@ -216,7 +216,10 @@ export const githubCodeHostProvider: CodeHostProviderModule = {
           agentId: agent.id,
           ...(req.principal ? { actorUserId: req.principal.userId } : {}),
           frameType: 'gitcred/grant',
-          message: `repo ${updated.repoFullName} authorization upgraded (${row.access} → ${updated.access})`,
+          message:
+            row.access === updated.access
+              ? `repo ${updated.repoFullName} authorization attested again at ${updated.access}`
+              : `repo ${updated.repoFullName} authorization upgraded (${row.access} → ${updated.access})`,
           details: {
             repoAuthId: updated.id,
             repoFullName: updated.repoFullName,

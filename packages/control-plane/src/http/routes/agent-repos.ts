@@ -451,7 +451,7 @@ export function agentRepoRoutes(deps: HttpDeps) {
           tags: [Tag.Agents],
           summary: 'List an agent’s repository authorizations',
           description:
-            'Explicit code-host repository grants for this agent, each with its access tier and `materialize` choice (`always` clones it as a secondary workspace root, `on-demand` grants credentials only). An App-backed workspace repo is implicit and not listed; scratch workspaces may grant any covered repository, while a manual GitHub workspace may explicitly grant only its own repo for review/check effects. A GitHub grant whose authorizer no longer passes the periodic access re-check is listed with `stale` and is not honored until it passes again or is raised by a member who holds the access. Gated by the agent’s visibility.',
+            'Explicit code-host repository grants for this agent, each with its access tier and `materialize` choice (`always` clones it as a secondary workspace root, `on-demand` grants credentials only). An App-backed workspace repo is implicit and not listed; scratch workspaces may grant any covered repository, while a manual GitHub workspace may explicitly grant only its own repo for review/check effects. A GitHub grant whose authorizer no longer passes the periodic access re-check is listed with `stale` and is not honored until it passes again or a member who holds the access raises it or sends its own tier again. Gated by the agent’s visibility.',
           operationId: 'listAgentRepoAuthorizations',
           params: z.object({ agentId: z.string() }),
           response: { 200: AgentRepoAuthListDto, 404: ErrorDto }
@@ -655,7 +655,7 @@ export function agentRepoRoutes(deps: HttpDeps) {
           tags: [Tag.Agents],
           summary: 'Update a repository authorization',
           description:
-            'Raise an existing repository grant to a stronger access tier after re-checking the provider’s authorization requirements, change how the repository is materialized (`materialize`: `always`, `decision` or `on-demand`; `decision` needs the agent’s `repositorySelector` and daemons serving the agent that advertise `repo-selector-v1`, else 409 with `REPOSITORY_SELECTOR_MISSING` or `DAEMON_FEATURE_MISSING`), or both. At least one field is required. Downgrades still require revoke and reauthorize so review-check cleanup remains explicit; `materialize` moves freely and re-projects the agent’s spec. Raising a GitHub or Azure DevOps grant makes the caller its attester, which also honors a `stale` grant again.',
+            'Raise an existing repository grant to a stronger access tier after re-checking the provider’s authorization requirements, change how the repository is materialized (`materialize`: `always`, `decision` or `on-demand`; `decision` needs the agent’s `repositorySelector` and daemons serving the agent that advertise `repo-selector-v1`, else 409 with `REPOSITORY_SELECTOR_MISSING` or `DAEMON_FEATURE_MISSING`), or both. At least one field is required. Downgrades still require revoke and reauthorize so review-check cleanup remains explicit; `materialize` moves freely and re-projects the agent’s spec. Raising a GitHub or Azure DevOps grant makes the caller its attester, which also honors a `stale` grant again; on a `stale` grant, sending its own `access` does the same without changing the tier.',
           operationId: 'updateAgentRepoAuthorization',
           params: AgentRepoAuthParam,
           body: UpdateAgentRepoAuthBody,
@@ -689,8 +689,8 @@ export function agentRepoRoutes(deps: HttpDeps) {
         }
         let dto = toDto(row)
         let reproject = false
-        // Access first, so a denied tier leaves the row untouched; what raising a tier means is the host's.
-        if (req.body.access !== undefined && req.body.access !== row.access) {
+        // Access first, so a denied tier leaves the row untouched; a suspended row's own tier attests the caller again.
+        if (req.body.access !== undefined && (req.body.access !== row.access || row.stale)) {
           const upgraded = await codeHosts[row.provider].upgradeRepoAuthorization({
             deps,
             req,

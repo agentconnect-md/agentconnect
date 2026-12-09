@@ -2519,6 +2519,7 @@
         "accessFor": "{name} 的访问权限",
         "lowerAccessRevoke": "要降低权限，请撤销后重新授权",
         "grantSuspended": "已暂停",
+        "grantReauthorize": "以你的身份重新授权",
         "grantSuspendedReason": {
           "access_lost": "授权它的成员已没有这个仓库权限",
           "identity_unlinked": "授权它的成员已不再关联对应的平台账号",
