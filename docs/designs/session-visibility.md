@@ -501,9 +501,12 @@ its owner's child sessions.
 For direct sessions, an explicit change sets `visibilitySource = 'explicit'`, which pins the row
 against any later automatic reclassification (§4.5). **Tightening cascades to
 descendants** (§4.5); the CP also notifies the owning daemon of the new
-effective state (§5.1). The response/UI must surface the memory caveat from
-§5.1: tightening stops future capture but does not scrub what agent memory
-already distilled while the session was org-visible.
+effective state (§5.1). Tightening stops future capture but does not scrub what
+agent memory already distilled while the session was org-visible (§5.1). The
+response reports `pending` until the daemons acknowledge. Since 2026-12-09 the
+console changes visibility at once in both directions, with no confirmation and
+no memory caveat in the flow: the owner can change it back, and only changes a
+person cannot undo themselves ask first (artifacts.md D50).
 
 ### 4.4 Web API launch provenance
 
@@ -1036,10 +1039,10 @@ conversation.
 **Already-captured memory is not scrubbed.** Distilled memory cannot be
 reliably attributed back to source turns, so tightening a session stops
 _future_ capture but does not retract what was distilled while it was
-org-visible. This is a stated product caveat, surfaced in the §4.3 flow —
-the guarantee is "private hides the transcript at CP commit and stops
-feeding shared memory once every affected daemon has acked (`applied`)",
-not retroactive amnesia.
+org-visible. This is a stated product caveat, though the §4.3 flow no longer
+shows it (2026-12-09) — the guarantee is "private hides the transcript at CP
+commit and stops feeding shared memory once every affected daemon has acked
+(`applied`)", not retroactive amnesia.
 
 A conversation shared with another organization, or holding a known guest, uses a
 place layer of its own, never the shared one; so does any group whose platform

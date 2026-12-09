@@ -3,11 +3,10 @@
 // directive off avoids Next's "props must be serializable" entry-file check on
 // the onChanged callback.
 
-// Session visibility badge, and for its owner a private/org toggle whose tightening confirms the memory caveat (session-visibility.md §4.3, §6).
+// Session visibility badge, and for its owner a private/org toggle that applies at once (session-visibility.md §4.3, §6).
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react'
 import { Icon } from '@/components/ui'
 import { Spinner } from '@/components/marks'
-import { ConfirmationDialog } from '@/components/console/ConfirmationDialog'
 import {
   putSessionVisibility,
   type MutableSessionVisibility,
@@ -54,7 +53,7 @@ export function SessionVisibilityControl({
   const t = useTranslations('Sessions.visibility')
   const effective: SessionVisibility = visibility ?? 'org'
   const change = useSessionVisibilityChange({ sessionId, effective, onChanged })
-  const { busy, error, confirming } = change
+  const { busy, error } = change
   const [open, setOpen] = useState(false)
   const wrapRef = useRef<HTMLSpanElement>(null)
   const triggerRef = useRef<HTMLButtonElement>(null)
@@ -282,17 +281,16 @@ export function SessionVisibilityControl({
           </div>
         )}
       </span>
-      {error && !confirming && (
+      {error && (
         <span role="alert" className="font-sans text-[11.5px] font-normal leading-normal text-(--status-error)">
           {error}
         </span>
       )}
-      {change.confirmDialog(nativeMemory)}
     </span>
   )
 }
 
-/** Changing a session's visibility: widening applies at once, tightening asks first with the memory caveat. */
+/** Changing a session's visibility: either way applies at once, since the owner can change it back (§4.3). */
 export function useSessionVisibilityChange({
   sessionId,
   effective,
@@ -302,8 +300,6 @@ export function useSessionVisibilityChange({
   effective: SessionVisibility
   onChanged: (next: { visibility: SessionVisibility; state: 'pending' | 'applied'; sharedWith: string[] }) => void
 }) {
-  const t = useTranslations('Sessions.visibility')
-  const [confirming, setConfirming] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
@@ -312,7 +308,6 @@ export function useSessionVisibilityChange({
     setError(null)
     try {
       const result = await putSessionVisibility(sessionId, next)
-      setConfirming(false)
       onChanged({ visibility: result.visibility, state: result.state, sharedWith: result.sharedWith })
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e))
@@ -322,29 +317,8 @@ export function useSessionVisibilityChange({
   }
 
   const pick = (next: MutableSessionVisibility) => {
-    if (busy || next === effective) return
-    setError(null)
-    // Tightening surfaces the memory caveat first; widening never cascades and applies immediately.
-    if (next === 'private') setConfirming(true)
-    else void apply('org')
+    if (!busy && next !== effective) void apply(next)
   }
 
-  const confirmDialog = (nativeMemory: boolean) =>
-    confirming ? (
-      <ConfirmationDialog
-        title={t('makePrivateTitle')}
-        confirmLabel={t('makePrivate')}
-        busy={busy}
-        error={error}
-        onConfirm={() => void apply('private')}
-        onClose={() => {
-          setConfirming(false)
-          setError(null)
-        }}
-      >
-        {nativeMemory ? <>{t('nativeMemoryWarning')}</> : <>{t('managedMemoryWarning')}</>}
-      </ConfirmationDialog>
-    ) : null
-
-  return { busy, error, confirming, pick, confirmDialog }
+  return { busy, error, pick }
 }

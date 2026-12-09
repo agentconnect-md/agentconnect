@@ -913,11 +913,7 @@
       "accessUnverified": "Couldn’t verify {provider} access, so this session stays hidden.",
       "waiting": "Waiting for the daemon to confirm the change",
       "waitingWithMemory": "Waiting for the daemon to confirm. Memory capture stops once it acknowledges.",
-      "sessionVisibility": "Session visibility",
-      "makePrivateTitle": "Make this session private?",
-      "makePrivate": "Make private",
-      "nativeMemoryWarning": "Making this session private hides the transcript from other members right away. It doesn’t affect agent memory, since this runtime’s built-in memory has no per-session controls. Things the agent learns here may still appear in other sessions.",
-      "managedMemoryWarning": "Making this session private hides the transcript immediately and stops it from updating shared agent memory once the daemon confirms. Anything the agent already learned while it was visible to everyone stays in memory."
+      "sessionVisibility": "Session visibility"
     },
     "detail": {
       "fast": "fast",

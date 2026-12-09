@@ -34,7 +34,6 @@ export interface ShareVisibility {
   feishuRegion?: 'feishu' | 'lark' | null
   /** Who a `schedule` session's schedule shows it to. */
   scheduleAudience?: ScheduleAudience | null
-  nativeMemory?: boolean
   /** Members a direct session is shared with beside its owner; absent until its detail is read. */
   sharedWith?: string[]
   /** The member who owns the session, when its owner is a console member. */
@@ -150,60 +149,57 @@ function ShareDialogContent({ title, place, platform, link, visibility, onClose 
   const fixed = direct ? null : fixedAudience()
 
   return (
-    <>
-      <Dialog onClose={onClose} className="max-w-[520px]" aria-labelledby={titleId} data-share-dialog="">
-        <div className="modalhead">
-          <span id={titleId} className="min-w-0 flex-1 truncate font-sans text-[18px] font-semibold leading-normal">
-            {t('title', { title })}
-          </span>
-          <button type="button" className="iconbtn" aria-label={t('close')} onClick={onClose}>
-            <Icon name="x" size={16} />
-          </button>
-        </div>
-        <div className="modalbody flex flex-col gap-5">
-          {visibility && direct ? (
-            <DirectAudience
-              visibility={visibility}
-              effective={effective === 'private' ? 'private' : 'org'}
-              change={change}
+    <Dialog onClose={onClose} className="max-w-[520px]" aria-labelledby={titleId} data-share-dialog="">
+      <div className="modalhead">
+        <span id={titleId} className="min-w-0 flex-1 truncate font-sans text-[18px] font-semibold leading-normal">
+          {t('title', { title })}
+        </span>
+        <button type="button" className="iconbtn" aria-label={t('close')} onClick={onClose}>
+          <Icon name="x" size={16} />
+        </button>
+      </div>
+      <div className="modalbody flex flex-col gap-5">
+        {visibility && direct ? (
+          <DirectAudience
+            visibility={visibility}
+            effective={effective === 'private' ? 'private' : 'org'}
+            change={change}
+          />
+        ) : visibility && fixed ? (
+          <GeneralAccess
+            id={`${titleId}-access`}
+            value={fixed.value}
+            mark={fixed.mark}
+            hint={fixed.hint}
+            error={change.error}
+          >
+            <AccessLabel label={fixed.label} pending={visibility.state === 'pending'} />
+          </GeneralAccess>
+        ) : null}
+        {manualLink ? (
+          <div className="flex flex-col gap-2">
+            <p role="alert" className="font-sans text-[12px] font-normal leading-normal text-(--text-secondary)">
+              {t('copyFailed')}
+            </p>
+            <textarea
+              className="inp w-full resize-none font-mono text-[12px]"
+              aria-label={t('copyLink')}
+              value={absoluteLink}
+              readOnly
+              rows={3}
+              autoFocus
+              onFocus={(event) => event.currentTarget.select()}
             />
-          ) : visibility && fixed ? (
-            <GeneralAccess
-              id={`${titleId}-access`}
-              value={fixed.value}
-              mark={fixed.mark}
-              hint={fixed.hint}
-              error={change.error && !change.confirming ? change.error : null}
-            >
-              <AccessLabel label={fixed.label} pending={visibility.state === 'pending'} />
-            </GeneralAccess>
-          ) : null}
-          {manualLink ? (
-            <div className="flex flex-col gap-2">
-              <p role="alert" className="font-sans text-[12px] font-normal leading-normal text-(--text-secondary)">
-                {t('copyFailed')}
-              </p>
-              <textarea
-                className="inp w-full resize-none font-mono text-[12px]"
-                aria-label={t('copyLink')}
-                value={absoluteLink}
-                readOnly
-                rows={3}
-                autoFocus
-                onFocus={(event) => event.currentTarget.select()}
-              />
-            </div>
-          ) : null}
-        </div>
-        <ShareFooter
-          link={absoluteLink}
-          labels={{ copyLink: t('copyLink'), copied: t('copied'), done: t('done') }}
-          onCopyFailed={() => setManualLink(true)}
-          onDone={onClose}
-        />
-      </Dialog>
-      {change.confirmDialog(visibility?.nativeMemory ?? false)}
-    </>
+          </div>
+        ) : null}
+      </div>
+      <ShareFooter
+        link={absoluteLink}
+        labels={{ copyLink: t('copyLink'), copied: t('copied'), done: t('done') }}
+        onCopyFailed={() => setManualLink(true)}
+        onDone={onClose}
+      />
+    </Dialog>
   )
 }
 
@@ -400,7 +396,7 @@ function DirectAudience({
         value={current.value}
         mark={<GroupMark icon={current.icon} size={32} />}
         hint={effective === 'private' ? t('accessHint.restricted') : t('accessHint.org')}
-        error={change.error && !change.confirming ? change.error : null}
+        error={change.error}
       >
         {editable ? (
           <AccessMenu
@@ -490,8 +486,7 @@ function AccessMenu({
           current={current.value}
           onDismiss={() => close(true)}
           onPick={(value) => {
-            // Restricting opens its confirmation, which takes focus instead of the button.
-            close(value === current.value || value !== 'private')
+            close(true)
             if (value !== current.value) onPick(value)
           }}
         />
