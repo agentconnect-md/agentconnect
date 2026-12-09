@@ -330,6 +330,10 @@ describe('Change plan: an immediate upgrade', () => {
     expect(step()).toBe('review')
     expect(mocks.quote).toHaveBeenLastCalledWith('org_example', { tierId: 'pro', optionId: 'double' })
     expect(dialog()!.querySelector('.modalhead')!.textContent).toContain('Review upgrade')
+    // Escape on the review is its Back button.
+    await act(async () => void window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', cancelable: true })))
+    expect(step()).toBe('choose')
+    await click(buttonIn(dialog()!, 'Review change'))
     expect(dialog()!.textContent).toContain('Current planPro Standard')
     expect(dialog()!.textContent).toContain('New planPro ×2')
     expect(rows()).toEqual([

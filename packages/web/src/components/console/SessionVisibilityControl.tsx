@@ -190,12 +190,6 @@ export function SessionVisibilityControl({
     requestAnimationFrame(() => triggerRef.current?.focus())
   }
   const moveFocus = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (event.key === 'Escape') {
-      event.preventDefault()
-      event.stopPropagation()
-      closeAndFocus()
-      return
-    }
     if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return
     event.preventDefault()
     const options = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]'))
@@ -211,11 +205,18 @@ export function SessionVisibilityControl({
 
   return (
     <span className="inline-flex items-center gap-[6px]">
-      {/* Positioned only on desktop: on mobile the trigger sits mid-header, so a
-        300px menu anchored to it runs off the left screen edge — un-positioning
-        the wrapper lets the menu anchor to the (relative) mobile header row and
-        align to its right gutter instead, like the Details dialog. */}
-      <span ref={wrapRef} className="inline-flex flex-none desktop:relative">
+      {/* Positioned only on desktop: on mobile the menu anchors to the header row, or it would run off the left edge. */}
+      <span
+        ref={wrapRef}
+        className="inline-flex flex-none desktop:relative"
+        // On the wrapper, not the menu: opening by click leaves focus on the trigger, and Escape there must not reach the dialog around it.
+        onKeyDown={(event) => {
+          if (!open || event.key !== 'Escape') return
+          event.preventDefault()
+          event.stopPropagation()
+          closeAndFocus()
+        }}
+      >
         <button
           ref={triggerRef}
           type="button"

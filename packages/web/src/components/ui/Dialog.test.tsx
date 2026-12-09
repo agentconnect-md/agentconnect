@@ -52,6 +52,38 @@ describe('Dialog', () => {
     expect(dialog().querySelector('.iconbtn')?.getAttribute('aria-label')).toBe('Close')
   })
 
+  it('is named by a hand-written head, following it when a step replaces the head', async () => {
+    const head = (title: string) => (
+      <Dialog onClose={() => {}}>
+        <div className="modalhead" key={title}>
+          <button aria-label="Back" />
+          <span>{title}</span>
+          <button aria-label="Close" />
+        </div>
+      </Dialog>
+    )
+    const name = () => document.getElementById(dialog().getAttribute('aria-labelledby')!)?.textContent
+    render(head('Edit agent'))
+    expect(name()).toBe('Edit agent')
+    render(head('Add repository'))
+    await act(() => new Promise((resolve) => setTimeout(resolve)))
+    expect(name()).toBe('Add repository')
+  })
+
+  it('hands focus back to the opener that is still there after one step replaced another', async () => {
+    const step = (name: string) => (
+      <Dialog onClose={() => {}} key={name}>
+        <button autoFocus>{name}</button>
+      </Dialog>
+    )
+    // Each step settles before the next, as it does between clicks: the replaced dialog's own hand-back has already run.
+    for (const ui of [step('workspace'), step('repository'), step('workspace again'), null]) {
+      render(ui)
+      await act(() => new Promise((resolve) => setTimeout(resolve)))
+    }
+    expect(document.activeElement).toBe(opener)
+  })
+
   it('takes focus on open, on the dialog rather than its first button, and hands it back on close', async () => {
     render(
       <Dialog onClose={() => {}}>

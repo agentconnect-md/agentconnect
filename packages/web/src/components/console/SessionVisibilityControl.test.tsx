@@ -122,6 +122,22 @@ describe('SessionVisibilityControl — tighten confirmation', () => {
     )
   })
 
+  it('closes its menu on Escape from the trigger without letting the key reach a dialog around it', async () => {
+    container = document.createElement('div')
+    document.body.append(container)
+    root = createRoot(container)
+    await act(async () => {
+      root?.render(<SessionVisibilityControl sessionId="acp-1" visibility="org" canChange onChanged={() => {}} />)
+    })
+    const trigger = container.querySelector<HTMLButtonElement>('[aria-haspopup="menu"]')!
+    await act(async () => trigger.click())
+    expect(container.querySelector('[role="menu"]')).toBeTruthy()
+    const escape = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+    await act(async () => void trigger.dispatchEvent(escape))
+    expect(container.querySelector('[role="menu"]')).toBeNull()
+    expect(escape.defaultPrevented).toBe(true)
+  })
+
   it('promises the memory boundary on an ordinary (gated) agent', async () => {
     const text = await openTightenDialog(false)
     expect(text).toContain('stops it from updating shared agent memory')
