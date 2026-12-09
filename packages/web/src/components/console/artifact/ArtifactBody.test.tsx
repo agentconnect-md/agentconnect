@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 // @vitest-environment-options {"settings":{"enableIframePageLoading":true,"navigation":{"disableChildFrameNavigation":true}}}
 
-import { act } from 'react'
+import { act, Profiler } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ArtifactManifestFile, ArtifactRevisionDto } from '@/lib/artifact'
@@ -57,6 +57,14 @@ function revisionOf(entry: string, files: Record<string, [string, string]>): Art
 let container: HTMLDivElement
 let root: ReturnType<typeof createRoot>
 let objectUrls = 0
+
+function deferred<T>() {
+  let resolve!: (value: T) => void
+  const promise = new Promise<T>((done) => {
+    resolve = done
+  })
+  return { promise, resolve }
+}
 
 async function settle() {
   for (let i = 0; i < 5; i++)
@@ -116,6 +124,63 @@ afterEach(() => {
 })
 
 describe('ArtifactBody', () => {
+  it.each(['artifact', 'revision'] as const)(
+    'never commits the previous file’s error when the %s changes',
+    async (changed) => {
+      const errors: boolean[] = []
+      const render = async (number: number) => {
+        const revision = {
+          ...revisionOf('notes.txt', { 'notes.txt': ['text/plain', 'notes'] }),
+          number: changed === 'revision' ? number : 1
+        }
+        const artifactId = changed === 'artifact' && number === 2 ? 'another-artifact' : ID
+        await act(async () =>
+          root.render(
+            <Profiler id="body" onRender={() => errors.push(container.textContent!.includes('couldn’t be loaded'))}>
+              <ArtifactBody artifactId={artifactId} revision={revision} title="Notes" download={null} />
+            </Profiler>
+          )
+        )
+        await settle()
+      }
+      bytes.fetch.mockRejectedValue(new Error('unavailable'))
+      await render(1)
+      expect(container.querySelector('[role="alert"]')).not.toBeNull()
+      errors.length = 0
+      const pending = deferred<Blob>()
+      bytes.fetch.mockReturnValue(pending.promise)
+      await render(2)
+      expect(errors).not.toContain(true)
+      expect(container.querySelector('[aria-busy="true"]')).not.toBeNull()
+      await act(async () => pending.resolve(new Blob(['replacement'], { type: 'text/plain' })))
+      await settle()
+      expect(container.querySelector('pre code')!.textContent).toBe('replacement')
+      expect(errors).not.toContain(true)
+    }
+  )
+
+  it('ignores a late successful read from an artifact that has been replaced', async () => {
+    const old = deferred<Blob>()
+    const next = deferred<Blob>()
+    bytes.fetch.mockReturnValueOnce(old.promise).mockReturnValueOnce(next.promise)
+    const revision = revisionOf('notes.txt', { 'notes.txt': ['text/plain', 'notes'] })
+    const render = async (artifactId: string) => {
+      await act(async () =>
+        root.render(<ArtifactBody artifactId={artifactId} revision={revision} title="Notes" download={null} />)
+      )
+      await settle()
+    }
+    await render(ID)
+    await render('another-artifact')
+    await act(async () => old.resolve(new Blob(['stale'], { type: 'text/plain' })))
+    await settle()
+    expect(container.querySelector('[aria-busy="true"]')).not.toBeNull()
+    expect(container.textContent).not.toContain('stale')
+    await act(async () => next.resolve(new Blob(['current'], { type: 'text/plain' })))
+    await settle()
+    expect(container.querySelector('pre code')!.textContent).toBe('current')
+  })
+
   it('runs a page as srcdoc in a frame with only allow-scripts and no injected policy', async () => {
     const html = '<!doctype html><html><body><script>fetch("https://api.example.test")</script>Hi</body></html>'
     await renderBody('index.html', { 'index.html': ['text/html', html] })

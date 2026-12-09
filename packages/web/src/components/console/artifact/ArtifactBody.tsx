@@ -64,25 +64,32 @@ export type ArtifactBodyRevision = Pick<ArtifactRevisionDto, 'number' | 'manifes
 
 /** The entry file's bytes, fetched again whenever the revision changes. */
 function useEntryBlob(fileUrl: ArtifactFileUrl, file: ArtifactManifestFile | undefined): Loaded {
-  const [loaded, setLoaded] = useState<Loaded>({ status: 'loading' })
   const path = file?.path
   const mediaType = file?.mediaType
+  const request = useMemo(() => ({ fileUrl, path, mediaType }), [fileUrl, path, mediaType])
+  const [loaded, setLoaded] = useState<{ request: typeof request; value: Loaded }>({
+    request,
+    value: { status: 'loading' }
+  })
   useEffect(() => {
+    const { fileUrl, path, mediaType } = request
+    const controller = new AbortController()
+    const settle = (value: Loaded) => {
+      if (!controller.signal.aborted) setLoaded({ request, value })
+    }
     if (!path || !mediaType) {
-      setLoaded({ status: 'failed' })
+      settle({ status: 'failed' })
       return
     }
-    const controller = new AbortController()
-    setLoaded({ status: 'loading' })
+    settle({ status: 'loading' })
     fetchArtifactFile(fileUrl, { path, mediaType }, controller.signal).then(
-      (blob) => setLoaded({ status: 'ready', blob }),
-      () => {
-        if (!controller.signal.aborted) setLoaded({ status: 'failed' })
-      }
+      (blob) => settle({ status: 'ready', blob }),
+      () => settle({ status: 'failed' })
     )
     return () => controller.abort()
-  }, [fileUrl, path, mediaType])
-  return loaded
+  }, [request])
+  // A new request is pending on its first render, before the effect can reset the previous result.
+  return loaded.request === request ? loaded.value : { status: 'loading' }
 }
 
 /** A URL for a loaded blob, revoked when the blob changes or the view goes. */
