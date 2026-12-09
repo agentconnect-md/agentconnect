@@ -1,7 +1,7 @@
 'use client'
 
 // The Artifacts page (`/artifacts`, artifacts.md §6.3, §11.5, §15): My artifacts as a folder tree, Shared with me, Organization, and organization owners' public links.
-import { Fragment, useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
+import { Fragment, useCallback, useEffect, useMemo, useState, type MouseEvent, type ReactNode } from 'react'
 import Link from 'next/link'
 import { useRouter, useSearchParams } from 'next/navigation'
 import useSWR, { useSWRConfig } from 'swr'
@@ -726,6 +726,29 @@ function FolderBar({
   )
 }
 
+/** A row opens like the console's other lists: a click anywhere but its own controls follows its link. */
+function rowOpen(href: string | null, router: { push: (href: string) => void }) {
+  if (!href) return { click: '', handlers: {} }
+  // A dialog the row menu opens bubbles through React from outside the row, and selecting text is not a click.
+  const ignored = (e: MouseEvent<HTMLDivElement>) =>
+    !e.currentTarget.contains(e.target as Node) ||
+    (e.target as Element).closest('a, button, input, [role="menu"], [role="menuitem"]') !== null ||
+    Boolean(window.getSelection()?.toString())
+  return {
+    click: 'click',
+    handlers: {
+      onClick: (e: MouseEvent<HTMLDivElement>) => {
+        if (e.defaultPrevented || ignored(e)) return
+        if (e.metaKey || e.ctrlKey) window.open(href, '_blank', 'noopener')
+        else router.push(href)
+      },
+      onAuxClick: (e: MouseEvent<HTMLDivElement>) => {
+        if (e.button === 1 && !ignored(e)) window.open(href, '_blank', 'noopener')
+      }
+    }
+  }
+}
+
 function FolderRow({
   folder,
   href,
@@ -740,10 +763,12 @@ function FolderRow({
   const tf = useTranslations('Artifacts.folders')
   const ownerName = useOwnerName()
   const updated = useUpdatedLabel()
+  const open = rowOpen(href, useRouter())
   return (
     <div
       data-artifact-folder-row={folder.id}
-      className={`row ${GRID} items-center max-desktop:flex max-desktop:min-h-18 max-desktop:gap-3 max-desktop:border-b-0 max-desktop:bg-(--surface-card) max-desktop:px-4 max-desktop:py-3 ${
+      {...open.handlers}
+      className={`row ${open.click} ${GRID} items-center max-desktop:flex max-desktop:min-h-18 max-desktop:gap-3 max-desktop:border-b-0 max-desktop:bg-(--surface-card) max-desktop:px-4 max-desktop:py-3 ${
         first ? '' : 'max-desktop:border-t max-desktop:border-(--border-subtle)'
       }`}
     >
@@ -871,6 +896,7 @@ function ArtifactRow({
   const producer = agents.find((agent) => agent.id === row.latest.producedBy.agentId)
   const producerName = producer ? agentLabel(producer) : row.latest.producedBy.name
   const href = orgPath(artifactPath(row.id))
+  const open = rowOpen(href, useRouter())
   const tCard = useTranslations('Artifacts.card')
   const files = row.latest.fileCount > 1 ? tCard('files', { count: row.latest.fileCount }) : null
   const tf = useTranslations('Artifacts.folders')
@@ -880,7 +906,8 @@ function ArtifactRow({
   return (
     <div
       data-artifact-row={row.id}
-      className={`row ${GRID} items-center max-desktop:flex max-desktop:min-h-18 max-desktop:gap-3 max-desktop:border-b-0 max-desktop:bg-(--surface-card) max-desktop:px-4 max-desktop:py-3 ${
+      {...open.handlers}
+      className={`row ${open.click} ${GRID} items-center max-desktop:flex max-desktop:min-h-18 max-desktop:gap-3 max-desktop:border-b-0 max-desktop:bg-(--surface-card) max-desktop:px-4 max-desktop:py-3 ${
         first ? '' : 'max-desktop:border-t max-desktop:border-(--border-subtle)'
       }`}
     >
@@ -1167,6 +1194,7 @@ function PublicShares() {
   const format = useFormatter()
   const { activeOrg, orgPath } = useOrgs()
   const ownerName = useOwnerName()
+  const router = useRouter()
   const [dialog, setDialog] = useState<Dialog>(null)
   const list = usePagedRows<OrgArtifactShareDto>(
     (cursor) => consoleKeys.orgArtifactShares(activeOrg?.id, cursor),
@@ -1290,11 +1318,13 @@ function PublicShares() {
                   </span>
                 </span>
               )
+              const open = rowOpen(can.open ? orgPath(moderatedSharePath(share)) : null, router)
               return (
                 <div
                   key={share.id}
                   data-public-share={share.id}
-                  className={`row ${SHARE_GRID} items-center max-desktop:flex max-desktop:min-h-18 max-desktop:gap-3 max-desktop:border-b-0 max-desktop:bg-(--surface-card) max-desktop:px-4 max-desktop:py-3 ${
+                  {...open.handlers}
+                  className={`row ${open.click} ${SHARE_GRID} items-center max-desktop:flex max-desktop:min-h-18 max-desktop:gap-3 max-desktop:border-b-0 max-desktop:bg-(--surface-card) max-desktop:px-4 max-desktop:py-3 ${
                     index === 0 ? '' : 'max-desktop:border-t max-desktop:border-(--border-subtle)'
                   }`}
                 >
@@ -1373,6 +1403,7 @@ function PublicFolders() {
   const format = useFormatter()
   const { activeOrg, orgPath } = useOrgs()
   const ownerName = useOwnerName()
+  const router = useRouter()
   const [dialog, setDialog] = useState<{ kind: 'revoke' | 'reset'; share: OrgArtifactFolderShareDto } | null>(null)
   const list = usePagedRows<OrgArtifactFolderShareDto>(
     (cursor) => consoleKeys.orgArtifactFolderShares(activeOrg?.id, cursor),
@@ -1461,11 +1492,13 @@ function PublicFolders() {
                   <Icon name="folder" size={16} color="var(--text-tertiary)" />
                 </span>
               )
+              const open = rowOpen(share.folder.viewerCanView ? orgPath(folderPath(share)) : null, router)
               return (
                 <div
                   key={share.id}
                   data-public-folder={share.folder.id}
-                  className={`row ${FOLDER_GRID} items-center max-desktop:flex max-desktop:min-h-18 max-desktop:gap-3 max-desktop:border-b-0 max-desktop:bg-(--surface-card) max-desktop:px-4 max-desktop:py-3 ${
+                  {...open.handlers}
+                  className={`row ${open.click} ${FOLDER_GRID} items-center max-desktop:flex max-desktop:min-h-18 max-desktop:gap-3 max-desktop:border-b-0 max-desktop:bg-(--surface-card) max-desktop:px-4 max-desktop:py-3 ${
                     index === 0 ? '' : 'max-desktop:border-t max-desktop:border-(--border-subtle)'
                   }`}
                 >
