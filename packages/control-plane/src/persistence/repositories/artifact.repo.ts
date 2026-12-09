@@ -128,7 +128,8 @@ export function toFolderSharing(row: ArtifactFolder & { access: ArtifactAccess[]
     editorsCanShare: row.editorsCanShare,
     externalProvider: row.externalProvider,
     externalScopeId: row.externalScopeId,
-    accessEntries: entriesOf(row.access)
+    accessEntries: entriesOf(row.access),
+    kind: row.kind
   }
 }
 

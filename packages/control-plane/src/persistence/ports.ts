@@ -1074,6 +1074,8 @@ export interface ArtifactFolderSharingRecord {
   externalProvider: string | null
   externalScopeId: string | null
   accessEntries: readonly ArtifactAccessEntry[]
+  /** `notes` for the organization's Notes folder, which can only be viewed (notes.md D12); null for any other folder. */
+  kind?: string | null
 }
 
 /** A folder of artifacts (artifacts.md §15) with the folders above it, nearest first. */

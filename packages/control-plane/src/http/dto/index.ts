@@ -5821,6 +5821,8 @@ export const ArtifactFolderDto = z.object({
   role: z.enum(['owner', 'editor', 'viewer']).nullable(),
   /** As an artifact's; `link` general access is reserved for the folder's public page and cannot be set yet. */
   sharing: ArtifactSharingDto,
+  /** `notes` for the organization's Notes folder, which can only be viewed: every permission but viewing is false (notes.md D12). */
+  kind: z.enum(['notes']).nullable(),
   createdAt: z.string(),
   updatedAt: z.string(),
   permissions: z.object({

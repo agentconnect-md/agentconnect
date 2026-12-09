@@ -423,6 +423,16 @@ function ArtifactListBody({
     const items: RowMenuItem[] = here
       ? []
       : [{ key: 'open', label: t('actions.open'), icon: 'folder-open', href: folderHref(target.id) }]
+    // The product keeps the Notes folder, so it offers only a link to it (notes.md D12).
+    if (target.kind === 'notes') {
+      items.push({
+        key: 'copyLink',
+        label: tf('actions.copyLink'),
+        icon: 'link',
+        onSelect: () => void navigator.clipboard?.writeText(`${window.location.origin}${folderHref(target.id)}`)
+      })
+      return items
+    }
     items.push({
       key: 'share',
       label: t('actions.share'),

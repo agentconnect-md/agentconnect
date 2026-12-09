@@ -728,7 +728,7 @@ Share "Q4 sales dashboard"
 | The Edit with agent button                                             | This product's "Open to edit". For the owner and editors; it uses the agent that first published the artifact by default, and another can be picked. "Fork only once the agent is deleted" is removed          |
 | Artifacts with no owner, members who leave (D21)                       | Kept as today: organization owners act as owner, as a Workspace administrator takes over a departed user's files                                                                                               |
 | The organization owners' public-links review page                      | Kept: it lists every artifact and folder whose general access is Anyone with the link, and every fixed-revision public link; they can be turned off and reset, and private content cannot be opened through it |
-| Notes (the summaries a session files)                                  | Under their own rules, filed into the organization's Notes folder and not moved out of it ([notes.md](notes.md) D12)                                                                                           |
+| Notes (the summaries a session files)                                  | Under their own rules, filed into the organization's Notes folder, which can only be viewed, and not moved out of it ([notes.md](notes.md) D12)                                                                |
 
 **What Google has and this version does not copy** (each can be added later without rework):
 

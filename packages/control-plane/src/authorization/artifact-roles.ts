@@ -41,6 +41,8 @@ export interface OwnSharing {
   externalProvider: string | null
   externalScopeId: string | null
   entries: readonly ArtifactAccessEntry[]
+  /** The Notes folder, kept by the product: it can be viewed and nothing else (notes.md D12). */
+  fixed?: boolean
 }
 
 /** An artifact's or a folder's sharing with the folders above it, nearest first; empty at its owner's top level (§6.1 rule 9). */
@@ -182,6 +184,7 @@ export type ArtifactPermission = (typeof ArtifactPermission)[keyof typeof Artifa
 export function artifactCan(permission: ArtifactPermission, sharing: ArtifactSharing, viewer: ArtifactViewer): boolean {
   if (sharing.orgId !== viewer.orgId) return false
   const role = artifactRoleOf(sharing, viewer)
+  if (sharing.fixed && permission !== ArtifactPermission.View) return false
   const orgOwner = viewer.principal.role === 'owner'
   const canShare = role === 'owner' || (role === 'editor' && sharing.editorsCanShare)
   switch (permission) {

@@ -566,6 +566,7 @@ export function artifactRoutes(deps: HttpDeps) {
         viewerIsOwner: isArtifactOwner(folder, viewer.identitySet),
         role: artifactRoleOf(sharingOf(folder), viewer),
         sharing: await sharingDto(req, folder, owner, members, agents),
+        kind: folder.kind === 'notes' ? ('notes' as const) : null,
         createdAt: folder.createdAt.toISOString(),
         updatedAt: folder.updatedAt.toISOString(),
         permissions: {

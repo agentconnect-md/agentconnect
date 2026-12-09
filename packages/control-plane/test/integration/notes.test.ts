@@ -211,6 +211,41 @@ describe('the notes list (notes.md §7.2)', () => {
     expect(listed).toMatchObject({ permissions: { move: false } })
     expect(inFolder.artifacts.find((a) => a.id === ordinary.artifactId)).toBeUndefined()
 
+    // The product keeps the Notes folder: an organization owner views it, and changes nothing about it (D12).
+    const at = (method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE', url: string, payload?: object) =>
+      owner.inject({ method, url: `${ORG}${url}`, ...(payload ? { payload } : {}) })
+    expect((await at('GET', `/artifact-folders/${folder.id}`)).json()).toMatchObject({
+      kind: 'notes',
+      permissions: {
+        addTo: false,
+        rename: false,
+        share: false,
+        move: false,
+        transferOwnership: false,
+        setEditorsCanShare: false,
+        delete: false
+      }
+    })
+    expect((await at('DELETE', `/artifact-folders/${folder.id}`)).json()).toMatchObject({
+      code: 'ARTIFACT_FOLDER_DELETE_FORBIDDEN'
+    })
+    expect((await at('PATCH', `/artifact-folders/${folder.id}`, { name: 'Renamed' })).json()).toMatchObject({
+      code: 'ARTIFACT_FOLDER_UPDATE_FORBIDDEN'
+    })
+    expect(
+      (await at('PUT', `/artifact-folders/${folder.id}/general-access`, { tier: 'organization' })).statusCode
+    ).toBe(403)
+    expect((await at('POST', '/artifact-folders', { name: 'Inside', parentId: folder.id })).json()).toMatchObject({
+      code: 'ARTIFACT_FOLDER_ADD_FORBIDDEN'
+    })
+    expect((await at('POST', `/artifacts/${ordinary.artifactId}/move`, { folderId: folder.id })).statusCode).toBe(403)
+    expect(await prisma.artifactFolder.findUniqueOrThrow({ where: { id: folder.id } })).toMatchObject({
+      name: 'Notes',
+      generalAccess: 'restricted'
+    })
+    // An ordinary folder's own listing still reports kind null.
+    expect(mine.folders.every((f) => f.id === folder.id || (f as { kind?: string | null }).kind === null)).toBe(true)
+
     // Notes are organization owners' only.
     const dana = await makeUser(`notes-dana-${randomUUID()}`, 'collaborator')
     const asDana = (
