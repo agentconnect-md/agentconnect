@@ -3,7 +3,7 @@
 // A frame gets a window but never navigates, so nothing reaches the network; a stub stands in for the shim.
 
 import { MessageChannel as NodeChannel, MessagePort as NodePort } from 'node:worker_threads'
-import { act } from 'react'
+import { act, Profiler } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ArtifactManifestFile, ArtifactRevisionDto } from '@/lib/artifact'
@@ -119,6 +119,49 @@ afterEach(() => {
 })
 
 describe('ArtifactSite', () => {
+  it('shows loading instead of a stale fallback error when its file server changes', async () => {
+    const errors: boolean[] = []
+    const renderSite = async () => {
+      await act(async () =>
+        root.render(
+          <Profiler id="site" onRender={() => errors.push(container.querySelector('[role="alert"]') !== null)}>
+            <ArtifactSite
+              artifactId={ID}
+              revision={revision()}
+              title="Site"
+              domain={DOMAIN}
+              download={null}
+              fileUrl={FILE_URL}
+            />
+          </Profiler>
+        )
+      )
+      await flush()
+    }
+    bytes.fetch.mockRejectedValue(new Error('unavailable'))
+    await renderSite()
+    const frame = container.querySelector('iframe')!
+    Object.defineProperty(frame, 'contentWindow', { configurable: true, get: () => shim })
+    fromShim({ t: 'unsupported', reason: 'no-service-worker' })
+    await flush()
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain('couldn’t be loaded')
+
+    let resolve!: (blob: Blob) => void
+    bytes.fetch.mockReturnValue(
+      new Promise<Blob>((done) => {
+        resolve = done
+      })
+    )
+    errors.length = 0
+    await renderSite()
+    expect(container.querySelector('[aria-busy="true"]')).not.toBeNull()
+    expect(errors).not.toContain(true)
+    await act(async () => resolve(new Blob(['<h1>Recovered</h1>'], { type: 'text/html' })))
+    await flush()
+    expect(container.querySelector('iframe')!.getAttribute('srcdoc')).toBe('<h1>Recovered</h1>')
+    expect(errors).not.toContain(true)
+  })
+
   it('frames the revision’s shim on its own origin with only scripts and same-origin', async () => {
     const frame = await render()
     expect(frame.getAttribute('src')).toBe(`${ORIGIN}/__ac/shim`)
