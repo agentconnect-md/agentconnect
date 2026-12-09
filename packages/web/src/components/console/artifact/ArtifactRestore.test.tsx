@@ -110,7 +110,7 @@ describe('Restore this revision (artifacts.md D46)', () => {
     await click(button('Restore this revision'))
     await click(button('Restore'))
     expect(container.querySelector('[role="alert"]')!.textContent).toBe(
-      'Revision 5 was published in the meantime. Look at it before restoring.'
+      'Revision 5 was published in the meantime. Review it before restoring.'
     )
     expect(container.querySelector('[data-artifact-restore-confirm]')).toBeNull()
     await render({ latest: 5 })

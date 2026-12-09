@@ -161,7 +161,7 @@ const SessionFilterQueryDto = z.object({
     .union([z.enum(SESSION_KINDS), z.array(z.enum(SESSION_KINDS)).min(1)])
     .optional()
     .describe(
-      'Repeatable. Only the sessions of these kinds, in the rows, the totals and every facet: `conversation`, `task` (the delegated tasks, follow-ups (including getting-to-know tasks) and approved proposals that run on a `subsession:` thread of the session they belong to, and the threaded tasks a session currently owns) and `dream` (the isolated sessions that execute a memory dream). Unset lists every kind.'
+      'Repeatable. Filters rows, totals, and facets to the given session kinds: `conversation`, `task` (delegated tasks, follow-ups including getting-to-know tasks, approved proposals, and threaded tasks), and `dream` (isolated memory dream sessions). Omit to include all kinds.'
     )
 })
 
