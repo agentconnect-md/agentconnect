@@ -98,7 +98,7 @@ const ARTIFACT: ArtifactDto = {
   forkedFrom: null,
   createdAt: '2026-11-21T10:00:00.000Z',
   updatedAt: '2026-11-23T10:00:00.000Z',
-  edit: { action: 'edit', reason: null, agentId: AGENT },
+  edit: { action: 'edit', reason: null, agentId: AGENT, session: null },
   revisions: [summary(3, 'Atlas'), summary(2, 'Hermes')]
 }
 
@@ -378,7 +378,7 @@ describe('ArtifactView', () => {
     })
   })
 
-  describe('New session and Fork (artifacts.md §11.7)', () => {
+  describe('Open session and Fork (artifacts.md §11.7)', () => {
     const editButton = () => container.querySelector('[data-artifact-edit]')
     const clickEdit = async () => {
       await act(async () => {
@@ -387,16 +387,32 @@ describe('ArtifactView', () => {
       await settle()
     }
 
-    it('offers New session on the latest revision and opens one with the composer filled in, not sent', async () => {
+    it('offers Open session on the latest revision and, with nothing to return to, opens a new one with the composer filled in, not sent', async () => {
       await renderView('')
       expect(editButton()?.getAttribute('data-artifact-edit')).toBe('edit')
-      expect(editButton()!.textContent).toBe('New session')
-      expect(editButton()!.querySelector('button')!.getAttribute('aria-label')).toBe('New session with Atlas')
+      expect(editButton()!.textContent).toBe('Open session')
+      expect(editButton()!.querySelector('button')!.getAttribute('aria-label')).toBe('Open session')
+      // The Sessions entry's icon.
+      expect(editButton()!.querySelector('svg.lucide-messages-square')).not.toBeNull()
       await clickEdit()
       const text = `Update artifact \`${ID}\` (latest revision r3): `
       expect(pg.setInput).toHaveBeenCalledWith(`pg_${AGENT}_new`, text)
       expect(sessionStorage.getItem(`ac.composerDraft.pg:${AGENT}`)).toBe(text)
       expect(nav.push).toHaveBeenCalledWith(`/acme/sessions/pg_${AGENT}_new?artifact=${ID}`)
+    })
+
+    it('returns to the person’s own conversation with the artifact beside it, leaving its composer alone', async () => {
+      api.getArtifact.mockResolvedValue({
+        ...ARTIFACT,
+        edit: { action: 'edit', reason: null, agentId: AGENT, session: { id: 'pg_mine', conversationId: 'conv-1' } }
+      })
+      await renderView('')
+      expect(editButton()!.textContent).toBe('Open session')
+      await clickEdit()
+      expect(nav.push).toHaveBeenCalledWith(`/acme/sessions/pg_mine?artifact=${ID}`)
+      expect(pg.open).not.toHaveBeenCalled()
+      expect(pg.setInput).not.toHaveBeenCalled()
+      expect(document.body.querySelector('[data-artifact-dialog]')).toBeNull()
     })
 
     it('makes an older revision Fork, saying it cannot be changed', async () => {
@@ -412,7 +428,7 @@ describe('ArtifactView', () => {
     it('shows neither button to someone the CP gives none', async () => {
       api.getArtifact.mockResolvedValue({
         ...ARTIFACT,
-        edit: { action: 'none', reason: null, agentId: null }
+        edit: { action: 'none', reason: null, agentId: null, session: null }
       })
       await renderView('revision=2')
       expect(editButton()).toBeNull()

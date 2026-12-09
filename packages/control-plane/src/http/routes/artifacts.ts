@@ -36,7 +36,7 @@ import { AgentId, DaemonId, SessionId } from '../../domain/ids.js'
 import { NoConnection } from '../../orchestrator/outbound.js'
 import { NOTES_SOURCE_MEDIA_FEATURE, NOTES_SOURCE_READS_FEATURE } from '@agentconnect.md/protocol'
 import { assembleNotesMedia, NotesMediaRefusal, notesMediaHeaders } from '../notes-media.js'
-import { artifactEditAction } from '../../artifacts/edit.js'
+import { artifactEditAction, sessionToReturnTo } from '../../artifacts/edit.js'
 import { artifactKind } from '../../artifacts/kind.js'
 import { setFolderGeneralAccess, setGeneralAccess } from '../../artifacts/general-access.js'
 import { ArtifactRefusal } from '../../artifacts/service.js'
@@ -51,7 +51,8 @@ import type {
   ArtifactListFilter,
   ArtifactRecord,
   ArtifactRevisionRecord,
-  ArtifactShareRecord
+  ArtifactShareRecord,
+  SessionMetaRecord
 } from '../../persistence/ports.js'
 import { decodeArtifactCursor, encodeArtifactCursor } from '../../persistence/repositories/artifact.repo.js'
 import { makeSessionAccessResolver, type SessionAccessSubject } from '../session-access.js'
@@ -328,11 +329,12 @@ export function artifactRoutes(deps: HttpDeps) {
       return new Map(sources.filter((source) => canViewArtifact(source, viewer)).map((s) => [s.id, s.title]))
     }
 
-    /** Agent rows one request reads for the Edit button, memoized across its artifacts. */
+    /** Agent and session rows one request reads for the Edit button, memoized across its artifacts. */
     interface EditLookups {
       agents: Map<string, Promise<AgentRecord | null>>
+      sessions: Map<string, Promise<SessionMetaRecord | null>>
     }
-    const newLookups = (): EditLookups => ({ agents: new Map() })
+    const newLookups = (): EditLookups => ({ agents: new Map(), sessions: new Map() })
     const memo = <T>(cache: Map<string, Promise<T>>, key: string, load: () => Promise<T>): Promise<T> => {
       let found = cache.get(key)
       if (!found) {
@@ -440,17 +442,20 @@ export function artifactRoutes(deps: HttpDeps) {
       }
     }
 
-    /** The Edit button on the latest revision (§11.7): the CP decides the role and the agent, the console the revision shown. */
+    /** The agent row for the Edit button, memoized across one request; null once it was deleted. */
+    const agentRow = (req: FastifyRequest, agentId: string, lookups: EditLookups) =>
+      memo(lookups.agents, agentId, () => deps.repos.agent.get(orgOf(req), AgentId(agentId)))
+
+    /** The Edit button on the latest revision (§11.7), and for Edit the session to return to from `revisions`, the artifact's newest first. */
     const editOf = async (
       req: FastifyRequest,
       artifact: ArtifactRecord,
       viewer: ArtifactViewer,
+      revisions: readonly ArtifactRevisionRecord[],
       lookups: EditLookups
     ) => {
       const producerId = artifact.producedByAgentId
-      const agent = producerId
-        ? await memo(lookups.agents, producerId, () => deps.repos.agent.get(orgOf(req), AgentId(producerId)))
-        : null
+      const agent = producerId ? await agentRow(req, producerId, lookups) : null
       // Notes are kept by their notes run alone, so a person is offered neither Edit nor Fork (notes.md §5).
       if (artifact.notesSource != null) return { action: 'none' as const, reason: null, agentId: null, session: null }
       const { action, reason } = artifactEditAction({
@@ -459,8 +464,28 @@ export function artifactRoutes(deps: HttpDeps) {
         agent: !agent ? 'deleted' : canView(agent, ctxOf(req)) ? 'usable' : 'unavailable'
       })
       const agentId = action === 'none' || reason !== null ? null : (producerId as string)
-      // Edit always opens a new web session (2026-12-09), so no session is ever named to reopen.
-      return { action, reason, agentId, session: null }
+      if (action !== 'edit') return { action, reason, agentId, session: null }
+      // D49: the person's own last conversation on the artifact, whatever agent it is with; none starts a new one.
+      const session = await sessionToReturnTo(revisions, viewer.identitySet, {
+        session: (id) => memo(lookups.sessions, id, () => deps.repos.session.get(orgOf(req), SessionId(id))),
+        agentUsable: async (id) => {
+          const used = await agentRow(req, id, lookups)
+          return used !== null && canView(used, ctxOf(req))
+        }
+      })
+      return { action, reason, agentId, session }
+    }
+
+    /** The viewer's own revisions of each artifact, newest first, for the Edit button's session (D49). */
+    const ownRevisions = async (req: FastifyRequest, artifacts: readonly ArtifactRecord[], viewer: ArtifactViewer) => {
+      const rows = await deps.repos.artifact.revisionsInitiatedBy(
+        orgOf(req),
+        artifacts.map((artifact) => artifact.id),
+        viewer.identitySet
+      )
+      const byArtifact = new Map<string, ArtifactRevisionRecord[]>()
+      for (const row of rows) byArtifact.set(row.artifactId, [...(byArtifact.get(row.artifactId) ?? []), row])
+      return (artifactId: string) => byArtifact.get(artifactId) ?? []
     }
 
     /** `getArtifact`'s body: the summary, whether the originating session is visible, the Edit button and the ready revisions. */
@@ -477,7 +502,7 @@ export function artifactRoutes(deps: HttpDeps) {
       return {
         ...summary,
         originSessionVisible,
-        edit: await editOf(req, artifact, viewer, lookups),
+        edit: await editOf(req, artifact, viewer, revisions, lookups),
         notes: artifact.notesSource != null,
         notesSource: artifact.notesSource
           ? {
@@ -1062,7 +1087,7 @@ export function artifactRoutes(deps: HttpDeps) {
           cursor = { updatedAt: last.updatedAt, id: last.id }
         }
         const ids = picked.map(({ artifact }) => artifact.id)
-        const [audiences, sessions, sources] = await Promise.all([
+        const [audiences, sessions, sources, own] = await Promise.all([
           deps.artifactShares.activeAudiences(orgOf(req), ids),
           visibleSessions(
             req,
@@ -1071,6 +1096,11 @@ export function artifactRoutes(deps: HttpDeps) {
           forkSourceTitles(
             req,
             picked.map(({ artifact }) => artifact)
+          ),
+          ownRevisions(
+            req,
+            picked.map(({ artifact }) => artifact),
+            viewer
           )
         ])
         const members: Members = new Map()
@@ -1078,7 +1108,7 @@ export function artifactRoutes(deps: HttpDeps) {
         const artifacts = await Promise.all(
           picked.map(async ({ artifact, latest }) => ({
             ...(await summaryOf(req, artifact, viewer, sources, members, lookups.agents)),
-            edit: await editOf(req, artifact, viewer, lookups),
+            edit: await editOf(req, artifact, viewer, own(artifact.id), lookups),
             latest: revisionSummary(latest),
             kind: kindOf(latest),
             shared: {
@@ -1221,7 +1251,7 @@ export function artifactRoutes(deps: HttpDeps) {
           tags: [Tag.Artifacts],
           summary: 'Get an artifact',
           description:
-            'An artifact’s title, owner, audience and ready revisions, newest first, each with its entry file, size and the agent that produced it. `role` is the caller’s role (`owner`, `editor`, `viewer`), and `sharing` the owner, general access, whether editors can share, the conversation Anyone in the conversation refers to, and People with access (artifacts.md §6.1, §6.4). `permissions` says what the caller may do: rename, change the list and general access (`share`), transfer ownership, switch editors’ sharing, delete, turn links off or reset them (`moderateLinks`) and restore an older revision (`restore`); `changeAudience`, `sharePublic` and `revokeShares` remain for older clients. A fork names in `forkedFrom` the artifact it was made from and the revision it was built on, with that artifact’s title only when the caller can view it. `edit` is the Edit with agent button on the latest revision (artifacts.md §11.7): `action` is `edit` for the owner and editors, `fork` for viewers and `none` for anyone else; `agentId` is the producing agent, or null with `reason` (`agent-deleted`, `agent-unavailable`) when the caller must pick an agent they can use; `session` is the caller’s own web conversation to reopen for Edit, or null for a new one. The caller must be an organization member in the artifact’s audience; anything else, including an artifact whose first revision is not ready yet, is not found. Every artifact route answers 409 `ARTIFACTS_NOT_ENABLED` on a deployment without a transfer bucket and a content domain.',
+            'An artifact’s title, owner, audience and ready revisions, newest first, each with its entry file, size and the agent that produced it. `role` is the caller’s role (`owner`, `editor`, `viewer`), and `sharing` the owner, general access, whether editors can share, the conversation Anyone in the conversation refers to, and People with access (artifacts.md §6.1, §6.4). `permissions` says what the caller may do: rename, change the list and general access (`share`), transfer ownership, switch editors’ sharing, delete, turn links off or reset them (`moderateLinks`) and restore an older revision (`restore`); `changeAudience`, `sharePublic` and `revokeShares` remain for older clients. A fork names in `forkedFrom` the artifact it was made from and the revision it was built on, with that artifact’s title only when the caller can view it. `edit` is the Open session or Fork button on the latest revision (artifacts.md §11.7): `action` is `edit` (Open session) for the owner and editors, `fork` for viewers and `none` for anyone else; `agentId` is the producing agent, or null with `reason` (`agent-deleted`, `agent-unavailable`) when the caller must pick an agent they can use; `session` is, for `edit`, the caller’s own web conversation of the newest revision they started, a task climbed to the conversation it belongs to, while they can continue it, or null to start a new one. The caller must be an organization member in the artifact’s audience; anything else, including an artifact whose first revision is not ready yet, is not found. Every artifact route answers 409 `ARTIFACTS_NOT_ENABLED` on a deployment without a transfer bucket and a content domain.',
           operationId: 'getArtifact',
           params: ArtifactParams,
           response: { 200: ArtifactDto, 404: ErrorDto, 409: ErrorDto }
@@ -1264,7 +1294,7 @@ export function artifactRoutes(deps: HttpDeps) {
         const page = rows.slice(0, limit)
         const viewer = await viewerOf(req, page)
         const shown = page.filter((artifact) => canViewArtifact(artifact, viewer))
-        const sources = await forkSourceTitles(req, shown)
+        const [sources, own] = await Promise.all([forkSourceTitles(req, shown), ownRevisions(req, shown, viewer)])
         const members: Members = new Map()
         const lookups = newLookups()
         const listed = await Promise.all(
@@ -1276,7 +1306,7 @@ export function artifactRoutes(deps: HttpDeps) {
             if (latest?.state !== 'ready') return null
             return {
               ...summary,
-              edit: await editOf(req, artifact, viewer, lookups),
+              edit: await editOf(req, artifact, viewer, own(artifact.id), lookups),
               latest: revisionSummary(latest)
             }
           })

@@ -9039,8 +9039,7 @@
       "ofHidden": "Fork of an artifact you can’t open"
     },
     "edit": {
-      "newSession": "New session",
-      "newSessionWith": "New session with {agent}",
+      "openSession": "Open session",
       "fork": "Fork",
       "prompt": "Update artifact `{id}` (latest revision r{revision}): ",
       "forkDialog": {

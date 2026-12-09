@@ -106,7 +106,7 @@ const NOTES: ArtifactDto = {
   forkedFrom: null,
   createdAt: '2026-12-01T10:00:00.000Z',
   updatedAt: '2026-12-01T10:00:00.000Z',
-  edit: { action: 'none', reason: null, agentId: null },
+  edit: { action: 'none', reason: null, agentId: null, session: null },
   revisions: [summary]
 }
 
@@ -165,19 +165,19 @@ describe('the notes page', () => {
     expect(header.querySelector('h1')?.textContent).toBe('Example group')
     expect(header.querySelector('[data-notes-kind="group"]')?.textContent).toContain('Group')
     expect(header.querySelector('[data-header-people]')?.getAttribute('aria-label')).toContain('Scribe')
-    expect(header.textContent).not.toMatch(/Private|Updated|Fork|New session|Share|Download/)
+    expect(header.textContent).not.toMatch(/Private|Updated|Fork|Open session|Share|Download/)
     expect(header.querySelector('button[aria-label="Share"]')).not.toBeNull()
     expect(header.querySelector('button[aria-label="Download"]')).not.toBeNull()
   })
 
-  it('offers New session when the Control Plane answers edit, and never Fork', async () => {
+  it('offers Open session when the Control Plane answers edit, and never Fork', async () => {
     api.getArtifact.mockResolvedValue({
       ...NOTES,
-      edit: { action: 'edit', reason: null, agentId: AGENT }
+      edit: { action: 'edit', reason: null, agentId: AGENT, session: null }
     })
     await render()
     const header = container.querySelector('[data-artifact-header]')!
-    expect(header.textContent).toContain('New session')
+    expect(header.textContent).toContain('Open session')
     expect(header.textContent).not.toContain('Fork')
   })
 

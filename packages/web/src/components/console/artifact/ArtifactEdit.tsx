@@ -1,6 +1,6 @@
 'use client'
 
-// New session and Fork on the Artifacts page and the standalone page (artifacts.md §11.7, D29); share pages never offer either.
+// Open session and Fork on the Artifacts page and the standalone page (artifacts.md §11.7, D29, D49); share pages never offer either.
 import { useMemo, useState, type ReactNode } from 'react'
 import { useRouter } from 'next/navigation'
 import { useTranslations } from 'next-intl'
@@ -29,28 +29,21 @@ import { DialogError, DialogFrame } from './ArtifactManageDialogs'
 /** What the button needs of an artifact: the CP's verdict on its latest revision. */
 export type ArtifactEditSubject = Pick<ArtifactDto, 'id' | 'title' | 'latestRevision' | 'edit'>
 
-/** A button's label, icon and accessible name, or null where neither button shows; New session names its agent as the dock's does. */
-export function useArtifactEditLabel(): (
-  button: ArtifactEditButton
-) => { label: string; icon: string; ariaLabel: string } | null {
+/** A button's label and icon, or null where neither button shows; Open session has the Sessions entry's icon. */
+export function useArtifactEditLabel(): (button: ArtifactEditButton) => { label: string; icon: string } | null {
   const t = useTranslations('Artifacts.edit')
-  const { agents } = useConsoleData()
   return (button) => {
     if (button.kind === 'none') return null
-    if (button.kind === 'fork') return { label: t('fork'), icon: 'git-fork', ariaLabel: t('fork') }
-    const agent = button.agentId ? agents.find((a) => a.id === button.agentId) : undefined
-    return {
-      label: t('newSession'),
-      icon: 'plus',
-      ariaLabel: agent ? t('newSessionWith', { agent: agentLabel(agent) }) : t('newSession')
-    }
+    return button.kind === 'edit'
+      ? { label: t('openSession'), icon: 'messages-square' }
+      : { label: t('fork'), icon: 'git-fork' }
   }
 }
 
 type Forking = { subject: ArtifactEditSubject; revision: number; reason: ArtifactForkReason; agentId: string | null }
 type Picking = { subject: ArtifactEditSubject; reason: ArtifactEditPickReason }
 
-/** Starts a new session or a Fork for an artifact at a shown revision, and renders the fork confirmation or agent picker it may need. */
+/** Starts Open session or a Fork for an artifact at a shown revision, and renders the fork confirmation or agent picker it may need. */
 export function useArtifactEdit(): {
   button: (subject: ArtifactEditSubject, revision: number) => ArtifactEditButton
   begin: (subject: ArtifactEditSubject, revision: number) => void
@@ -82,6 +75,11 @@ export function useArtifactEdit(): {
     if (chosen.kind === 'none') return
     if (chosen.kind === 'fork') {
       setForking({ subject, revision, reason: chosen.reason, agentId: chosen.agentId })
+      return
+    }
+    // D49: back to the person's own last conversation on it, its composer as they left it.
+    if (chosen.session) {
+      router.push(orgPath(artifactChatPath(chosen.session.id, subject.id, !isMobile)))
       return
     }
     const agent = chosen.agentId ? agents.find((a) => a.id === chosen.agentId) : undefined
@@ -339,10 +337,10 @@ export function ArtifactEditHeaderButton({ artifact, revision }: { artifact: Art
         <Button
           variant="secondary"
           size="sm"
-          {...(chosen.kind === 'fork' || (chosen.kind === 'edit' && !chosen.agentId)
+          {...(chosen.kind === 'fork' || (chosen.kind === 'edit' && !chosen.session && !chosen.agentId)
             ? { ariaHasPopup: 'dialog' as const }
             : {})}
-          ariaLabel={label.ariaLabel}
+          ariaLabel={label.label}
           onClick={() => edit.begin(artifact, revision)}
         >
           <Icon name={label.icon} size={14} />

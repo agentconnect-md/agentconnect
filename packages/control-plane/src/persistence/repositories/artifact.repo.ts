@@ -1187,6 +1187,26 @@ export class PgArtifactRepo implements ArtifactRepo {
     return rows.map(toRevision)
   }
 
+  async revisionsInitiatedBy(
+    orgId: string,
+    artifactIds: readonly string[],
+    identities: Iterable<string>
+  ): Promise<ArtifactRevisionRecord[]> {
+    const initiators = [...identities]
+    if (artifactIds.length === 0 || initiators.length === 0) return []
+    const rows = await this.db.artifactRevision.findMany({
+      where: {
+        artifact: { orgId },
+        artifactId: { in: [...artifactIds] },
+        state: 'ready',
+        initiatedBy: { in: initiators },
+        producedInSessionId: { not: null }
+      },
+      orderBy: { number: 'desc' }
+    })
+    return rows.map(toRevision)
+  }
+
   async listReachable(
     session: ArtifactReachSession,
     sessionOwner: ArtifactViewer | undefined,

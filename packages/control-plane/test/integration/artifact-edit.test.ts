@@ -1,4 +1,4 @@
-// Editing with the agent (artifacts.md §11.7, D29): the button state on the reads, and the fork made at the click.
+// Editing with the agent (artifacts.md §11.7, D29, D49): the button state on the reads, and the fork made at the click.
 import { randomUUID } from 'node:crypto'
 import { afterEach, describe, expect, it } from 'vitest'
 import { prisma } from '../setup.db.js'
@@ -62,15 +62,16 @@ const forkAs = (
 const agentRecord = async (agentId: string) =>
   (await new PgAgentRepo(prisma).get(OrgId(DEFAULT_ORG_ID), AgentId(agentId))) as AgentRecord
 
-/** A web conversation session of `agentId`; its channel is the conversation id. */
-async function webSession(agentId: string, opts: { owner: string; visibility?: 'org' | 'private' }) {
-  const sessionId = await seedSessionMeta(prisma, `webchat:${randomUUID()}`, agentId, {
+/** A web conversation session of `agentId`, or another platform's; the conversation id is its channel. */
+async function webSession(agentId: string, opts: { owner: string; visibility?: 'org' | 'private'; platform?: string }) {
+  const conversationId = randomUUID()
+  const sessionId = await seedSessionMeta(prisma, `${opts.platform ?? 'webchat'}:${randomUUID()}`, agentId, {
     visibility: opts.visibility ?? 'org',
     ownerIdentity: opts.owner,
-    platform: 'webchat',
-    channel: randomUUID()
+    platform: opts.platform ?? 'webchat',
+    channel: conversationId
   })
-  return { sessionId }
+  return { sessionId, conversationId }
 }
 
 /** Dana's organization-wide artifact, published twice from her own web conversation. */
@@ -89,26 +90,76 @@ async function danasArtifact(h: Harness = harness()) {
   return { h, dana, erin, agent, agentId, daemonId, web, id }
 }
 
-describe('the Edit button', () => {
-  it('gives the owner Edit with no session to reopen, a viewer Fork, and an editor Edit', async () => {
-    const { h, dana, erin, agentId, web, id } = await danasArtifact()
-    const edit = { action: 'edit', reason: null, agentId, session: null }
-    // Edit always opens a new web session, even from the owner's own web conversation (2026-12-09).
-    expect(await editOf(dana, h, id)).toEqual(edit)
+describe('the Open session button', () => {
+  it('returns the owner and an editor to their own web conversations, and offers a viewer Fork', async () => {
+    const { h, dana, erin, agent, agentId, web, id } = await danasArtifact()
+    const danas = {
+      action: 'edit',
+      reason: null,
+      agentId,
+      session: { id: web.sessionId, conversationId: web.conversationId }
+    }
+    expect(await editOf(dana, h, id)).toEqual(danas)
     // Erin views it through the organization tier, so she may only make a copy (§7.4).
     expect((await editOf(erin, h, id)).action).toBe('fork')
     await new PgArtifactRepo(prisma).changeSharing(DEFAULT_ORG_ID, id, (state) => ({
       ...state,
       entries: withEntry(state.entries, { principal: { kind: 'identity', identity: `user:${erin}` }, role: 'editor' })
     }))
-    expect(await editOf(erin, h, id)).toEqual(edit)
+    // She started no revision, so she gets a new session: someone else's conversation is never returned to.
+    const fresh = { action: 'edit', reason: null, agentId, session: null }
+    expect(await editOf(erin, h, id)).toEqual(fresh)
 
     // The Artifacts page row and the session's own list carry the same field.
     const list = await appAs(dana, h).inject({ method: 'GET', url: `${ORG}/artifacts` })
     const row = (list.json().artifacts as Array<{ id: string; edit: Edit }>).find((a) => a.id === id)
-    expect(row?.edit).toEqual(edit)
-    const inSession = await appAs(erin, h).inject({ method: 'GET', url: `${ORG}/sessions/${web.sessionId}/artifacts` })
-    expect(inSession.json().artifacts[0].edit).toEqual(edit)
+    expect(row?.edit).toEqual(danas)
+    const sessionList = `${ORG}/sessions/${web.sessionId}/artifacts`
+    expect((await appAs(dana, h).inject({ method: 'GET', url: sessionList })).json().artifacts[0].edit).toEqual(danas)
+    expect((await appAs(erin, h).inject({ method: 'GET', url: sessionList })).json().artifacts[0].edit).toEqual(fresh)
+
+    // Once Erin publishes from her own conversation she returns there, and Dana still to hers.
+    const erins = await webSession(agentId, { owner: `user:${erin}` })
+    await publish(h, agent, erins.sessionId, { artifactId: id, initiator: { kind: 'console', userId: erin } })
+    expect((await editOf(erin, h, id)).session).toEqual({ id: erins.sessionId, conversationId: erins.conversationId })
+    expect(await editOf(dana, h, id)).toEqual(danas)
+  })
+
+  it('starts a new session from a chat-platform, purged or deleted conversation', async () => {
+    const h = harness()
+    const dana = await makeUser(`edit-chat-${randomUUID()}`, 'collaborator')
+    const { agent, agentId } = await agentAndSession()
+    const initiator = { kind: 'console', userId: dana } as const
+    const sessions = [
+      // Open session never posts through the bot into a channel or thread, whoever started it.
+      await webSession(agentId, { owner: `user:${dana}`, platform: 'slack' }),
+      await webSession(agentId, { owner: `user:${dana}` }),
+      await webSession(agentId, { owner: `user:${dana}` })
+    ]
+    const published = []
+    for (const { sessionId } of sessions) published.push((await publish(h, agent, sessionId, { initiator })).artifactId)
+    await prisma.sessionMeta.update({
+      where: { id: sessions[1]!.sessionId },
+      data: { contentPurgedAt: new Date(), contentPurgedReason: 'retention' }
+    })
+    await prisma.sessionMeta.delete({ where: { id: sessions[2]!.sessionId } })
+    for (const artifactId of published) {
+      expect(await editOf(dana, h, artifactId)).toEqual({ action: 'edit', reason: null, agentId, session: null })
+    }
+  })
+
+  it('returns from a task thread to the conversation it was started from', async () => {
+    const h = harness()
+    const dana = await makeUser(`edit-task-${randomUUID()}`, 'collaborator')
+    const { agent, agentId } = await agentAndSession()
+    const web = await webSession(agentId, { owner: `user:${dana}` })
+    const task = await webSession(agentId, { owner: `user:${dana}` })
+    await prisma.sessionMeta.update({ where: { id: task.sessionId }, data: { taskParentSessionId: web.sessionId } })
+    const { artifactId } = await publish(h, agent, task.sessionId, { initiator: { kind: 'console', userId: dana } })
+    expect((await editOf(dana, h, artifactId)).session).toEqual({
+      id: web.sessionId,
+      conversationId: web.conversationId
+    })
   })
 
   it('says on the read whether the originating session exists and the caller can view it', async () => {

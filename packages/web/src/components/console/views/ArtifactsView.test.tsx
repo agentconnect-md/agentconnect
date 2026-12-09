@@ -117,7 +117,7 @@ function row(n: number, over: Partial<OrgArtifactDto> = {}): OrgArtifactDto {
     forkedFrom: null,
     createdAt: '2026-11-20T10:00:00.000Z',
     updatedAt: new Date(Date.now() - 5 * 60_000).toISOString(),
-    edit: { action: 'none', reason: null, agentId: null },
+    edit: { action: 'none', reason: null, agentId: null, session: null },
     latest: {
       number: 2,
       entry: 'index.html',
@@ -463,25 +463,46 @@ describe('ArtifactsView row actions', () => {
   })
 })
 
-describe('ArtifactsView New session (artifacts.md §11.7)', () => {
-  const editable = { action: 'edit' as const, reason: null, agentId: AGENT }
+describe('ArtifactsView Open session (artifacts.md §11.7)', () => {
+  const editable = { action: 'edit' as const, reason: null, agentId: AGENT, session: null }
 
-  it('puts New session after Open and opens a new session with the composer filled in', async () => {
+  it('puts Open session after Open and, with nothing to return to, opens a new session with the composer filled in', async () => {
     api.listArtifacts.mockResolvedValue(page([row(1, { edit: editable })]))
     await renderView()
     const items = await openMenu('[data-artifact-row]')
     expect(actionKeys(items)).toEqual(['open', 'edit', 'share'])
     const item = items.find((el) => el.getAttribute('data-action') === 'edit')
-    expect(item?.textContent).toBe('New session')
-    expect(item?.getAttribute('aria-label')).toBe('New session with Atlas')
+    expect(item?.textContent).toBe('Open session')
+    expect(item?.querySelector('svg.lucide-messages-square')).not.toBeNull()
     await click(item)
     expect(pg.setInput).toHaveBeenCalledWith(`pg_${AGENT}_new`, `Update artifact \`${id(1)}\` (latest revision r2): `)
     expect(nav.push).toHaveBeenCalledWith(`/acme/sessions/pg_${AGENT}_new?artifact=${id(1)}`)
   })
 
-  it('keeps New session for an editor whose producing agent was deleted, and opens it with the agent they pick', async () => {
+  it('returns to the person’s own conversation with the artifact beside it, leaving its composer alone', async () => {
+    const session = { id: 'pg_mine', conversationId: 'conv-1' }
+    api.listArtifacts.mockResolvedValue(page([row(1, { edit: { ...editable, session } })]))
+    await renderView()
+    await click((await openMenu('[data-artifact-row]')).find((el) => el.getAttribute('data-action') === 'edit'))
+    expect(nav.push).toHaveBeenCalledWith(`/acme/sessions/pg_mine?artifact=${id(1)}`)
+    expect(pg.open).not.toHaveBeenCalled()
+    expect(pg.setInput).not.toHaveBeenCalled()
+  })
+
+  it('returns to the person’s own conversation even when the producing agent was deleted', async () => {
+    const session = { id: 'pg_mine', conversationId: 'conv-1' }
     api.listArtifacts.mockResolvedValue(
-      page([row(1, { edit: { action: 'edit', reason: 'agent-deleted', agentId: null } })])
+      page([row(1, { edit: { action: 'edit', reason: 'agent-deleted', agentId: null, session } })])
+    )
+    await renderView()
+    await click((await openMenu('[data-artifact-row]')).find((el) => el.getAttribute('data-action') === 'edit'))
+    expect(document.body.querySelector('[data-artifact-dialog="edit-agent"]')).toBeNull()
+    expect(nav.push).toHaveBeenCalledWith(`/acme/sessions/pg_mine?artifact=${id(1)}`)
+  })
+
+  it('keeps Open session for an editor whose producing agent was deleted, and opens a new one with the agent they pick', async () => {
+    api.listArtifacts.mockResolvedValue(
+      page([row(1, { edit: { action: 'edit', reason: 'agent-deleted', agentId: null, session: null } })])
     )
     await renderView()
     const items = await openMenu('[data-artifact-row]')
@@ -498,8 +519,13 @@ describe('ArtifactsView New session (artifacts.md §11.7)', () => {
     expect(nav.push).toHaveBeenCalledWith(`/acme/sessions/pg_${AGENT}_new?artifact=${id(1)}`)
   })
 
-  it('picks an agent for New session when the default one is not in the person’s roster', async () => {
-    const elsewhere = { action: 'edit' as const, reason: null, agentId: '9f9f9f9f-0000-4000-8000-000000000000' }
+  it('picks an agent for a new session when the default one is not in the person’s roster', async () => {
+    const elsewhere = {
+      action: 'edit' as const,
+      reason: null,
+      agentId: '9f9f9f9f-0000-4000-8000-000000000000',
+      session: null
+    }
     api.listArtifacts.mockResolvedValue(page([row(1, { edit: elsewhere })]))
     await renderView()
     await click((await openMenu('[data-artifact-row]')).find((el) => el.getAttribute('data-action') === 'edit'))
@@ -511,7 +537,7 @@ describe('ArtifactsView New session (artifacts.md §11.7)', () => {
 
   it('gives a viewer Fork, with a picked agent when the producing agent was deleted, then opens the fork beside a new chat', async () => {
     api.listArtifacts.mockResolvedValue(
-      page([row(1, { edit: { action: 'fork', reason: 'agent-deleted', agentId: null } })])
+      page([row(1, { edit: { action: 'fork', reason: 'agent-deleted', agentId: null, session: null } })])
     )
     api.createArtifactFork.mockResolvedValue({
       ...row(7),
@@ -540,7 +566,7 @@ describe('ArtifactsView New session (artifacts.md §11.7)', () => {
     expect(nav.push).toHaveBeenCalledWith(`/acme/sessions/pg_${AGENT}_new?artifact=${id(7)}`)
   })
 
-  it('offers New session in the phone’s bottom sheet and opens it without the dock', async () => {
+  it('offers Open session in the phone’s bottom sheet and opens it without the dock', async () => {
     env.mobile = true
     api.listArtifacts.mockResolvedValue(page([row(1, { edit: editable })]))
     await renderView()

@@ -20,8 +20,10 @@ not yet built. §6.6 records the rules settled while building it.
 editors restore an earlier revision as the new latest (§8.3, §11.4).
 
 **Simpler actions** (D48, decided 2026-12-09): Edit with agent became New session, which always
-opens a new web session; the session an artifact was created in moved to Details, and the
-Artifacts page's row menu lost Revisions and Open session (§11.3, §11.5, §11.7).
+opened a new web session; the session an artifact was created in moved to Details, and the
+Artifacts page's row menu lost Revisions and its link to that session (§11.3, §11.5, §11.7).
+**Open session** (D49, decided the same day) replaces New session: it returns the person to
+their own last session on the artifact and starts a new one only when there is none (§11.7).
 
 **Builds on:** [agent-authored-attachments.md](agent-authored-attachments.md) (`shareFile`
 and the session snapshot), [source-cache-file-transfer.md](source-cache-file-transfer.md)
@@ -153,7 +155,8 @@ artifacts exist.
 | D45 | (2026-12-09) No link stays on one revision: sharing always shows the latest revision. Creating or turning on a revision link is refused, and a migration turned every revision link off, those made before D27 included. Revisions are kept to be viewed and restored, never shared on their own (§8.3); supersedes D5's and D27's revision links, D16's "a revision link stays on its revision" and D12's "every revision with a live link of its own"                                                                                                           |
 | D46 | (2026-12-09) The owner and editors restore an earlier revision: a new latest revision whose content is that revision's, copied inside the bucket like the fork made at the click, with the latest revision as its base (§5.6, §11.4). Viewers still see every kept revision in the revision menu                                                                                                                                                                                                                                                                  |
 | D47 | (2026-12-09) The Artifacts page has two places, My artifacts and Shared with me. Shared with me also holds what the organization tier gives a member and is not theirs, so where something is found does not depend on how it reached the person; their own organization-wide items stay in My artifacts. The list route keeps `place=org` for the organization tier alone, and an ownerless item names the organization (§11.5)                                                                                                                                  |
-| D48 | (2026-12-09) The owner and editors get one action, New session: it always opens a new web session with the producing agent, or one they pick, its composer filled in, and never reopens a session (amends P12). The session an artifact was created in is provenance and moves to Details; the Artifacts page's row menu drops Revisions and Open session (§11.3, §11.5, §11.7)                                                                                                                                                                                   |
+| D48 | (2026-12-09) The owner and editors get one action, New session: it always opens a new web session with the producing agent, or one they pick, its composer filled in, and never reopens a session (amends P12). The session an artifact was created in is provenance and moves to Details; the Artifacts page's row menu drops Revisions and Open session (§11.3, §11.5, §11.7). **The action is amended by D49:** it is Open session and returns to the person's own last session                                                                                |
+| D49 | (2026-12-09) The owner and editors' one action is Open session, with the Sessions entry's icon. It returns the person to their own last session on the artifact: the web conversation of the newest revision they started, a task thread, sub-session or background work climbed to its conversation, while they own it and can continue it. Only with none does it start a new web session as D48's did. People expect to continue where they last worked on an artifact; there is no second action for a new session (amends D48 and P12; §11.7)                |
 
 Also settled, with details in their sections: every file is read through a short-lived
 presigned URL fetched by the console, and nothing in the bucket is publicly readable (§5.2);
@@ -177,7 +180,7 @@ The Control Plane stores metadata only, never file bytes.
 | `visibility`, audience scope                 | `private`, `org`, `external` with its recorded source scope, or `editors` with its agent. Replaced by general access and list entries at migration (§16) and unused after; the recorded source scope stays (§4.1) |
 | `originSessionId`                            | The session it was created in; used for the back link only, and may dangle after a purge                                                                                                                          |
 | `latestRevision`                             | Number of the newest ready revision; it only moves forward (§5.6)                                                                                                                                                 |
-| `producedByAgentId`                          | The agent that created it, which New session opens by default (§11.7); kept after revision 1 is pruned                                                                                                            |
+| `producedByAgentId`                          | The agent that created it, which Open session starts a new session with by default (§11.7); kept after revision 1 is pruned                                                                                       |
 | `forkedFromArtifactId`, `forkedFromRevision` | For a fork, its source and the revision it was built on (§7.4); the source may since be gone                                                                                                                      |
 
 **Revision**
@@ -598,12 +601,12 @@ the second half of rule 3, and rule 5's editors who never share (D42) are this p
 entry on the list, or the entry of a group they belong to; what general access gives them; and
 what each folder above it gives them, worked out the same way.
 
-| Can                                                                                             | Viewer | Editor | Owner |
-| ----------------------------------------------------------------------------------------------- | ------ | ------ | ----- |
-| View, download, see revisions, make a copy (Fork)                                               | ✔      | ✔      | ✔     |
-| Have the agent publish a new revision (via New session), restore a revision (D46), rename, move |        | ✔      | ✔     |
-| Change the list and general access, turn links on (D42)                                         |        |        | ✔     |
-| Delete, transfer ownership                                                                      |        |        | ✔     |
+| Can                                                                                              | Viewer | Editor | Owner |
+| ------------------------------------------------------------------------------------------------ | ------ | ------ | ----- |
+| View, download, see revisions, make a copy (Fork)                                                | ✔      | ✔      | ✔     |
+| Have the agent publish a new revision (via Open session), restore a revision (D46), rename, move |        | ✔      | ✔     |
+| Change the list and general access, turn links on (D42)                                          |        |        | ✔     |
+| Delete, transfer ownership                                                                       |        |        | ✔     |
 
 An identity grants these rights only to a viewer whose identity set contains it, and an
 identity set is only ever built for a signed-in member, so `<im>:<uid>` holds nothing until it
@@ -744,7 +747,7 @@ Share "Q4 sales dashboard"
 | Revisions                                                              | The revision menu is unchanged, and viewers see it too. The owner and editors restore an earlier revision as the new latest (D46), as Google's version history does. There is no link to one revision (D45): a link always opens the latest |
 | The public address and "Reset"                                         | Anyone with the link uses the existing `latest` public link, at the same address. Reset (a new address, the old one stops working) is kept                                                                                                  |
 | The Fork button                                                        | It is Google's "Make a copy": anyone who can view may, the copy is theirs, and it is Restricted. "Someone else's update is saved as a fork by itself" is removed                                                                            |
-| The New session button                                                 | This product's "Open to edit". For the owner and editors; it uses the agent that first published the artifact by default, and another can be picked. "Fork only once the agent is deleted" is removed                                       |
+| The Open session button                                                | This product's "Open to edit". For the owner and editors: their own last session on it, else a new one with the agent that first published it by default, or one they pick. "Fork only once the agent is deleted" is removed                |
 | Artifacts with no owner, members who leave (D21)                       | Kept as today: organization owners act as owner, as a Workspace administrator takes over a departed user's files                                                                                                                            |
 | The organization owners' public-links review page                      | Kept: it lists every artifact and folder whose general access is Anyone with the link; they can be turned off and reset, and private content cannot be opened through it                                                                    |
 | Notes (the summaries a session files)                                  | Under their own rules, filed into the organization's Notes folder, which can only be viewed, and not moved out of it ([notes.md](notes.md) D12)                                                                                             |
@@ -787,8 +790,8 @@ Rules the implementation settled where the sections above leave the detail open 
   organization tier and is not theirs, never through a bare link (D47). The list route's
   `place=org` is the organization tier alone, which the page no longer shows as a place. The
   page opens on My artifacts.
-- **New session** stays offered when the producing agent is deleted or unavailable, with no
-  agent named, so the person picks one; viewers get Fork.
+- **Open session** stays offered when the producing agent is deleted or unavailable, with no
+  agent named, so the person picks one for a new session; viewers get Fork.
 - **A folder an agent creates** gets the defaults a new artifact gets in that kind of session
   (§6.2): this follows from D32, which treats artifacts and folders made in a conversation
   alike, rather than being a new decision. §15 already fixes the channel case (Anyone in the
@@ -1139,7 +1142,7 @@ keeps its composer:
 - More menu: rename, delete, for those allowed.
 - Info line: the producing agent, who has access, the update time.
 - The standalone page is laid out like a session's, as the notes page is (notes.md §7.3): one
-  header bar with the title, a fork's source as a chip, the producing agent's card, New session
+  header bar with the title, a fork's source as a chip, the producing agent's card, Open session
   (§11.7), the revision menu, Details, Share and Download, borderless as the session header's.
   Details holds the info line: first, Created in, a link to the session the artifact was created
   in while that session exists and the person can open it (`getArtifact`'s
@@ -1188,10 +1191,10 @@ keeps its composer:
   the Share dialog; an ownerless item names the organization, with its icon. There is no Shared
   column (2026-12-09): who can open an item is the Share dialog's to show.
 - Filters: by agent and by type, each a searchable menu; they work inside a folder as well.
-- Row actions: open, New session or Fork (§11.7), share, move, rename, delete, each for those
+- Row actions: open, Open session or Fork (§11.7), share, move, rename, delete, each for those
   allowed (§6.1). Since 2026-12-09 (D48) there is no Revisions item, since the viewer's revision
-  menu lists them (§11.4), and no Open session item: the link back to the originating session is
-  Details' Created in (§11.3).
+  menu lists them (§11.4), and no item for the originating session: the link back to it is
+  Details' Created in (§11.3). Open session (D49) goes to the person's own last session instead.
 
 ### 11.6 Screens and states for design
 
@@ -1211,30 +1214,38 @@ keeps its composer:
 ### 11.7 Editing with the agent
 
 The owner asked for this on 2026-11-30 (D29), and it was rewritten for D30 and D31 on
-2026-12-08 and simplified on 2026-12-09 (D48). The button sits on each row of the Artifacts page
-and in the standalone page's header, with the same label and icon in both; the in-session viewer
-does not need it.
+2026-12-08, simplified on 2026-12-09 (D48) and given back its session the same day (D49). The
+button sits on each row of the Artifacts page and in the standalone page's header, with the same
+label and icon in both; the in-session viewer does not need it.
 
-- **Who sees which button.** New session is this product's "Open to edit": it is for the owner
-  and editors. It is named, with the `plus` icon, as the dock's New session button is, and "New
-  session with" the agent is its accessible name. It opens the agent that first published the
-  artifact by default, and the person can pick another agent they can use, since any agent acts
-  as them (§7.2). "Fork only once the producing agent is deleted" is removed: with that agent
-  deleted or unavailable to the person, they pick another. A viewer gets Fork, Google's "Make a
-  copy" (§7.4). On an older revision it is Fork for everyone, since an update always builds on
-  the latest revision (§5.6). Someone who cannot view the artifact sees neither. The CP sends
-  with each artifact whether the person may edit, fork or neither, so the console does not
-  restate §6.1.
-- **Always a new session (D48).** The chosen agent, working on the latest revision, in a new
-  web session, every time. Until 2026-12-09 the button reopened the session that published the
-  latest revision when it was the person's own web conversation with that agent, and otherwise
-  opened a new one, so where a click landed depended on history the person could not see; it
-  never reopens a session now. It never posts through the bot into a channel or thread.
-- **A new session** opens with the composer filled in, not sent, naming the artifact and its
-  latest revision. The console builds the text from the artifact id and revision number,
-  never from free text in a link or from the title as an instruction, so the person adds what
-  to change; the agent fetches the latest revision and publishes with it as the base (§5.6,
-  §7.1).
+- **Who sees which button.** Open session is this product's "Open to edit": it is for the owner
+  and editors. It has the `messages-square` icon, the Sessions entry's in the sidebar. With no
+  session to return to it starts one with the agent that first published the artifact by
+  default, and the person can pick another agent they can use, since any agent acts as them
+  (§7.2). "Fork only once the producing agent is deleted" is removed: with that agent deleted or
+  unavailable to the person, they pick another. A viewer gets Fork, Google's "Make a copy"
+  (§7.4). On an older revision it is Fork for everyone, since an update always builds on the
+  latest revision (§5.6). Someone who cannot view the artifact sees neither. The CP sends with
+  each artifact whether the person may edit, fork or neither, so the console does not restate
+  §6.1.
+- **Back to the person's own session (D49).** People expect to continue where they last worked
+  on an artifact. The CP walks the artifact's ready revisions, newest first, and takes the first
+  whose `initiatedBy` is one of the person's identities and whose `producedInSessionId` leads to
+  a session they can continue: a `webchat` session with a conversation, its content not purged,
+  owned by them, whose agent they may still use. A task thread, a sub-session or background work
+  (`taskParentSessionId`, `parentSessionId`, a background coordinate) is climbed to the top-level
+  conversation it belongs to, and the same checks apply there, so an artifact an agent published
+  from a task the person started returns them to their conversation. That conversation may be
+  with another agent than the producing one. The console opens it with the artifact beside it
+  and leaves its composer as it is. Someone else's session, a channel or thread on a chat
+  platform, and a purged or deleted conversation are never returned to; it never posts through
+  the bot into a channel or thread. From D48 until D49 the button always started a new session;
+  before D48 it looked only at the latest revision and never climbed from a task.
+- **A new session**, when there is none to return to, opens with the composer filled in, not
+  sent, naming the artifact and its latest revision. The console builds the text from the
+  artifact id and revision number, never from free text in a link or from the title as an
+  instruction, so the person adds what to change; the agent fetches the latest revision and
+  publishes with it as the base (§5.6, §7.1).
 - **Fork.** A confirmation says a copy will be made. On confirming, the fork is made at once,
   before any agent turn: a new artifact whose revision 1 is the revision shown, recording its
   source (§7.4). Its files are copied inside the bucket, so the bytes never pass through the CP
@@ -1253,15 +1264,17 @@ does not need it.
 
 **On the wire.** `getArtifact`, `listArtifacts` and `listSessionArtifacts` carry `edit` for the
 latest revision: `action` (`edit`, `fork` or `none`), the default `agentId` (null when the
-person must pick one) and `session`, always null since D48 and kept because the mobile app's
-design reads it ([mobile-artifacts.md](mobile-artifacts.md)), so a client that still does opens
-a new session. The console turns Edit into Fork for an older revision itself, from
-`latestRevision`. Using an agent is `resource.view` on it, as minting a webchat token is. The
-fork is `POST /orgs/:orgId/artifacts/:artifactId/forks` with the revision shown, an `agentId`
-when one must be picked, and an idempotency key scoped to the person. Its revision 1 records no
-session, no daemon and so no retention, as §10.1 keeps a revision with neither; a pending fork
-holds its source revision against the retention pass, and completion fails once the source is
-gone.
+person must pick one) and, for `edit`, `session`: the conversation to return to as `id` and
+`conversationId`, or null to start a new one. It was always null from D48 to D49 and has the
+shape it had before D48, so the mobile app's design reads it unchanged
+([mobile-artifacts.md](mobile-artifacts.md)). A session can come with no default agent, when
+the person's own conversation is with another agent than a deleted or unavailable producer.
+The console turns Edit into Fork for an older revision itself, from `latestRevision`. Using an
+agent is `resource.view` on it, as minting a webchat token is. The fork is
+`POST /orgs/:orgId/artifacts/:artifactId/forks` with the revision shown, an `agentId` when one
+must be picked, and an idempotency key scoped to the person. Its revision 1 records no session,
+no daemon and so no retention, as §10.1 keeps a revision with neither; a pending fork holds its
+source revision against the retention pass, and completion fails once the source is gone.
 
 ## 12. Deployment requirements
 
@@ -1393,9 +1406,12 @@ everywhere.
 ### 13.7 Settled: P12 to P16, editing with the agent
 
 The Fork for someone who may not change the artifact is superseded by D30 and D31 on
-2026-12-08 (§11.7); P13 to P16 still hold. P12 is amended by D48 on 2026-12-09: Edit, now named
-New session, never reopens a session, the person's own web conversation included, and always
-opens a new web session (§11.7).
+2026-12-08 (§11.7); P13 to P16 still hold. P12 was amended by D48 on 2026-12-09, so that Edit,
+then named New session, always opened a new web session, and again by D49 the same day: Open
+session returns the person to their own last session on the artifact, the web conversation of
+the newest revision they started, climbed from a task to its conversation, and starts a new web
+session only when there is none. A chat-platform or purged last session still never counts
+(§11.7).
 
 The owner decided on 2026-11-30, as proposed except P13: a chat-platform or expired last
 session opens a new web session (P12); share pages offer no Fork (P13); a fork made at the
