@@ -9,7 +9,7 @@ import useSWR from 'swr'
 import { Avatar, Button, Icon } from '@/components/ui'
 import { GithubAppLogo } from './GithubAppLogo'
 import { FieldSelect, type FieldSelectOption } from '@/components/console/FieldSelect'
-import { Scrim } from '@/components/console/Scrim'
+import { Dialog } from '@/components/ui/Dialog'
 import {
   ApiError,
   fetchBuiltinGithubApp,
@@ -184,162 +184,158 @@ export function GithubAppDialog({
   const installUrl = chosenSlug ? `https://github.com/apps/${encodeURIComponent(chosenSlug)}/installations/new` : null
 
   return (
-    <Scrim onEscape={busy ? undefined : onClose}>
-      <div className="modal max-w-[520px]" role="dialog" aria-modal="true" aria-label={t('title')}>
-        <div className="modalhead">
-          <span className="flex-1 font-sans text-[16px] font-semibold leading-normal">{t('title')}</span>
-          <button type="button" className="iconbtn" aria-label={t('close')} disabled={busy} onClick={onClose}>
-            <Icon name="x" size={16} />
-          </button>
-        </div>
-        <div className="modalbody flex flex-col gap-3">
-          <FieldSelect ariaLabel={t('title')} value={choice} options={options} onChange={setChoice} disabled={busy} />
-          {choice === CREATE && (
-            <>
+    <Dialog onClose={onClose} busy={busy} className="max-w-[520px]" ariaLabel={t('title')}>
+      <div className="modalhead">
+        <span className="flex-1 font-sans text-[16px] font-semibold leading-normal">{t('title')}</span>
+        <button type="button" className="iconbtn" aria-label={t('close')} disabled={busy} onClick={onClose}>
+          <Icon name="x" size={16} />
+        </button>
+      </div>
+      <div className="modalbody flex flex-col gap-3">
+        <FieldSelect ariaLabel={t('title')} value={choice} options={options} onChange={setChoice} disabled={busy} />
+        {choice === CREATE && (
+          <>
+            <div className="flex flex-col gap-2">
+              <span className="font-sans text-[12px] font-medium leading-normal">{t('owner')}</span>
+              <FieldSelect
+                ariaLabel={t('owner')}
+                value={owner}
+                options={[
+                  {
+                    value: '',
+                    label: owners?.personal ?? t('personalAccount'),
+                    icon: owners ? (
+                      <Avatar
+                        src={`https://github.com/${encodeURIComponent(owners.personal)}.png?size=40`}
+                        initials={owners.personal.slice(0, 2).toUpperCase()}
+                        size={20}
+                      />
+                    ) : (
+                      <Icon name="user" size={20} />
+                    ),
+                    ...(owners ? { tag: t('personalAccount') } : {})
+                  },
+                  ...(owners?.organizations ?? []).map((login) => ({
+                    value: login,
+                    label: login,
+                    icon: (
+                      <Avatar
+                        src={`https://github.com/${encodeURIComponent(login)}.png?size=40`}
+                        initials={login.slice(0, 2).toUpperCase()}
+                        size={20}
+                      />
+                    ),
+                    tag: t('organization')
+                  })),
+                  { value: MANUAL_OWNER, label: t('manualOrganization'), icon: <Icon name="pencil" size={20} /> }
+                ]}
+                onChange={setOwner}
+                disabled={busy}
+              />
+            </div>
+            {owner === MANUAL_OWNER && (
               <div className="flex flex-col gap-2">
-                <span className="font-sans text-[12px] font-medium leading-normal">{t('owner')}</span>
-                <FieldSelect
-                  ariaLabel={t('owner')}
-                  value={owner}
-                  options={[
-                    {
-                      value: '',
-                      label: owners?.personal ?? t('personalAccount'),
-                      icon: owners ? (
-                        <Avatar
-                          src={`https://github.com/${encodeURIComponent(owners.personal)}.png?size=40`}
-                          initials={owners.personal.slice(0, 2).toUpperCase()}
-                          size={20}
-                        />
-                      ) : (
-                        <Icon name="user" size={20} />
-                      ),
-                      ...(owners ? { tag: t('personalAccount') } : {})
-                    },
-                    ...(owners?.organizations ?? []).map((login) => ({
-                      value: login,
-                      label: login,
-                      icon: (
-                        <Avatar
-                          src={`https://github.com/${encodeURIComponent(login)}.png?size=40`}
-                          initials={login.slice(0, 2).toUpperCase()}
-                          size={20}
-                        />
-                      ),
-                      tag: t('organization')
-                    })),
-                    { value: MANUAL_OWNER, label: t('manualOrganization'), icon: <Icon name="pencil" size={20} /> }
-                  ]}
-                  onChange={setOwner}
+                <label htmlFor={organizationInputId} className="font-sans text-[12px] font-medium leading-normal">
+                  {t('organizationName')}
+                </label>
+                <input
+                  id={organizationInputId}
+                  className="inp w-full"
+                  value={manualOrganization}
+                  onChange={(event) => setManualOrganization(event.target.value)}
+                  placeholder="example-org"
+                  autoCapitalize="none"
+                  spellCheck={false}
                   disabled={busy}
                 />
               </div>
-              {owner === MANUAL_OWNER && (
-                <div className="flex flex-col gap-2">
-                  <label htmlFor={organizationInputId} className="font-sans text-[12px] font-medium leading-normal">
-                    {t('organizationName')}
-                  </label>
-                  <input
-                    id={organizationInputId}
-                    className="inp w-full"
-                    value={manualOrganization}
-                    onChange={(event) => setManualOrganization(event.target.value)}
-                    placeholder="example-org"
-                    autoCapitalize="none"
-                    spellCheck={false}
-                    disabled={busy}
-                  />
-                </div>
-              )}
-              <Button variant="secondary" disabled={busy} onClick={() => void loadOwners()}>
-                {loadingOwners ? t('loadingAccounts') : owners ? t('reloadAccounts') : t('loadAccounts')}
-              </Button>
-              {owners && (
-                <span className="font-sans text-[12px] font-normal leading-normal text-(--text-tertiary)">
-                  {owners.organizations.length === 0 ? t('noOrganizations') : t('organizationPermission')}
-                </span>
-              )}
-              <span className="font-sans text-[12px] font-normal leading-normal text-(--text-tertiary)">
-                {t('publicApp')}
-              </span>
-            </>
-          )}
-          {checking && (
-            <div className="flex flex-col gap-[6px]">
-              {coverage === undefined && !coverageError ? (
-                <span className="font-sans text-[12.5px] font-normal leading-normal text-(--text-tertiary)">
-                  {t('checking')}
-                </span>
-              ) : coverageError ? (
-                <span className="font-sans text-[12.5px] font-normal leading-normal text-(--status-error)">
-                  {coverageError instanceof Error ? coverageError.message : String(coverageError)}
-                </span>
-              ) : (
-                coverage!.map((item) => (
-                  <div key={`${item.kind}:${item.target}`} className="flex min-w-0 items-center gap-2">
-                    <Icon
-                      name={item.covered ? 'check' : 'x'}
-                      size={14}
-                      color={item.covered ? 'var(--status-online)' : 'var(--status-error)'}
-                    />
-                    <span className="mono min-w-0 truncate text-[12.5px] text-(--text-primary)">{item.target}</span>
-                    <span className="flex-none font-sans text-[12px] font-normal leading-normal text-(--text-tertiary)">
-                      {kindLabel(item)}
-                    </span>
-                    <span className="flex-1" />
-                    {!item.covered && installUrl && (
-                      <a
-                        className="flex-none font-sans text-[12px] font-medium leading-normal text-(--text-secondary) hover:text-(--text-primary)"
-                        href={installUrl}
-                        target="_blank"
-                        rel="noreferrer"
-                      >
-                        {t('addOnGithub')}
-                      </a>
-                    )}
-                  </div>
-                ))
-              )}
-            </div>
-          )}
-          {error && (
-            <div role="alert" className="font-sans text-[12px] font-normal leading-[1.5] text-(--status-error)">
-              {error}
-            </div>
-          )}
-        </div>
-        <div className="modalfoot">
-          <div className="flex-1" />
-          {checking && uncovered.length > 0 && (
-            <Button variant="ghost" onClick={() => void recheck()}>
-              {t('checkAgain')}
+            )}
+            <Button variant="secondary" disabled={busy} onClick={() => void loadOwners()}>
+              {loadingOwners ? t('loadingAccounts') : owners ? t('reloadAccounts') : t('loadAccounts')}
             </Button>
-          )}
-          <Button variant="ghost" onClick={onClose}>
-            {t('cancel')}
+            {owners && (
+              <span className="font-sans text-[12px] font-normal leading-normal text-(--text-tertiary)">
+                {owners.organizations.length === 0 ? t('noOrganizations') : t('organizationPermission')}
+              </span>
+            )}
+            <span className="font-sans text-[12px] font-normal leading-normal text-(--text-tertiary)">
+              {t('publicApp')}
+            </span>
+          </>
+        )}
+        {checking && (
+          <div className="flex flex-col gap-[6px]">
+            {coverage === undefined && !coverageError ? (
+              <span className="font-sans text-[12.5px] font-normal leading-normal text-(--text-tertiary)">
+                {t('checking')}
+              </span>
+            ) : coverageError ? (
+              <span className="font-sans text-[12.5px] font-normal leading-normal text-(--status-error)">
+                {coverageError instanceof Error ? coverageError.message : String(coverageError)}
+              </span>
+            ) : (
+              coverage!.map((item) => (
+                <div key={`${item.kind}:${item.target}`} className="flex min-w-0 items-center gap-2">
+                  <Icon
+                    name={item.covered ? 'check' : 'x'}
+                    size={14}
+                    color={item.covered ? 'var(--status-online)' : 'var(--status-error)'}
+                  />
+                  <span className="mono min-w-0 truncate text-[12.5px] text-(--text-primary)">{item.target}</span>
+                  <span className="flex-none font-sans text-[12px] font-normal leading-normal text-(--text-tertiary)">
+                    {kindLabel(item)}
+                  </span>
+                  <span className="flex-1" />
+                  {!item.covered && installUrl && (
+                    <a
+                      className="flex-none font-sans text-[12px] font-medium leading-normal text-(--text-secondary) hover:text-(--text-primary)"
+                      href={installUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                    >
+                      {t('addOnGithub')}
+                    </a>
+                  )}
+                </div>
+              ))
+            )}
+          </div>
+        )}
+        {error && (
+          <div role="alert" className="font-sans text-[12px] font-normal leading-[1.5] text-(--status-error)">
+            {error}
+          </div>
+        )}
+      </div>
+      <div className="modalfoot">
+        <div className="flex-1" />
+        {checking && uncovered.length > 0 && (
+          <Button variant="ghost" onClick={() => void recheck()}>
+            {t('checkAgain')}
           </Button>
-          {choice === CREATE ? (
+        )}
+        <Button variant="ghost" onClick={onClose}>
+          {t('cancel')}
+        </Button>
+        {choice === CREATE ? (
+          <Button
+            onClick={() => void proceed()}
+            disabled={busy || (organization !== null && !/^[a-z\d](?:[a-z\d]|-(?=[a-z\d])){0,38}$/i.test(organization))}
+          >
+            {busy ? t('opening') : t('continueOnGithub')}
+          </Button>
+        ) : (
+          checking && (
             <Button
               onClick={() => void proceed()}
-              disabled={
-                busy || (organization !== null && !/^[a-z\d](?:[a-z\d]|-(?=[a-z\d])){0,38}$/i.test(organization))
-              }
+              disabled={coverage === undefined || uncovered.length > 0}
+              className={busy ? 'pointer-events-none opacity-50' : undefined}
             >
-              {busy ? t('opening') : t('continueOnGithub')}
+              {busy ? t('switching') : t('switch')}
             </Button>
-          ) : (
-            checking && (
-              <Button
-                onClick={() => void proceed()}
-                disabled={coverage === undefined || uncovered.length > 0}
-                className={busy ? 'pointer-events-none opacity-50' : undefined}
-              >
-                {busy ? t('switching') : t('switch')}
-              </Button>
-            )
-          )}
-        </div>
+          )
+        )}
       </div>
-    </Scrim>
+    </Dialog>
   )
 }

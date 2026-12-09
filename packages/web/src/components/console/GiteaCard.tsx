@@ -44,7 +44,7 @@ import {
   type GiteaRepositoryBindingDto,
   type GiteaRepositoryDto
 } from '@/lib/api'
-import { Scrim } from '@/components/console/Scrim'
+import { Dialog } from '@/components/ui/Dialog'
 
 /** Machine-readable CP refusals the card says better itself; everything else is surfaced verbatim. */
 const REFUSAL: Record<string, string> = {
@@ -624,113 +624,107 @@ export default function GiteaCard({ canWrite }: { canWrite: boolean }) {
       )}
 
       {picking && connection !== null && (
-        <Scrim onEscape={() => setPicking(false)} onClick={() => setPicking(false)}>
-          <div className="modal" onClick={(event) => event.stopPropagation()}>
-            <div className="modalhead">
-              <span className="flex h-[30px] w-[30px] flex-none items-center justify-center rounded-[7px] bg-(--surface-active)">
-                <span className="flex h-4 w-4 items-center justify-center">
-                  <GiteaMark />
-                </span>
+        <Dialog onClose={() => setPicking(false)} dismissOnBackdrop>
+          <div className="modalhead">
+            <span className="flex h-[30px] w-[30px] flex-none items-center justify-center rounded-[7px] bg-(--surface-active)">
+              <span className="flex h-4 w-4 items-center justify-center">
+                <GiteaMark />
               </span>
-              <span className="flex-1 font-sans text-[16px] font-semibold leading-normal">{ct('addRepository')}</span>
-              <button className="iconbtn" onClick={() => setPicking(false)} aria-label={ct('close')}>
-                <Icon name="x" size={16} />
-              </button>
+            </span>
+            <span className="flex-1 font-sans text-[16px] font-semibold leading-normal">{ct('addRepository')}</span>
+            <button className="iconbtn" onClick={() => setPicking(false)} aria-label={ct('close')}>
+              <Icon name="x" size={16} />
+            </button>
+          </div>
+          <div className="modalbody">
+            <div className="fld">
+              <span className="fldlbl">{ct('repository')}</span>
+              <input
+                className="fsearch h-10 rounded-md px-3 font-sans text-[13px] font-medium leading-normal"
+                value={query}
+                onChange={(event) => setQuery(event.target.value)}
+                placeholder={ct('searchRepositories')}
+                aria-label={ct('searchRepositoriesAria')}
+                autoFocus
+              />
             </div>
-            <div className="modalbody">
-              <div className="fld">
-                <span className="fldlbl">{ct('repository')}</span>
-                <input
-                  className="fsearch h-10 rounded-md px-3 font-sans text-[13px] font-medium leading-normal"
-                  value={query}
-                  onChange={(event) => setQuery(event.target.value)}
-                  placeholder={ct('searchRepositories')}
-                  aria-label={ct('searchRepositoriesAria')}
-                  autoFocus
-                />
-              </div>
-              <div className="mt-2 max-h-[320px] overflow-y-auto">
-                {candidates === null ? (
-                  <LoadingState size={20} padding={16} />
-                ) : offers.length === 0 ? (
-                  <div className="fnohit">
-                    {query.trim()
-                      ? ct('noRepositoryMatch', { query })
-                      : ct('noAdminRepository', { username: connection.botUsername })}
-                  </div>
-                ) : (
-                  offers.map((choice) => (
-                    <button
-                      key={choice.repoId}
-                      type="button"
-                      data-gitea-candidate={choice.repoId}
-                      className="fopt min-h-[46px] items-center gap-3 px-2 py-2"
-                      disabled={busyId === choice.repoId}
-                      onClick={() => void add(choice)}
-                    >
-                      <Icon
-                        name={choice.private ? 'lock' : 'book-bookmark'}
-                        size={16}
-                        color="var(--text-tertiary)"
-                        className="flex-none"
-                      />
-                      <span className="flex min-w-0 flex-1 flex-col items-start gap-[2px] overflow-hidden">
-                        <span
-                          className="block w-full min-w-0 truncate font-mono text-[12.5px] font-semibold leading-normal text-(--text-primary)"
-                          title={choice.repoPath}
-                        >
-                          {choice.repoPath}
-                        </span>
-                        <span className="block w-full min-w-0 truncate font-sans text-[12px] font-normal leading-normal text-(--text-tertiary)">
-                          {busyId === choice.repoId
-                            ? ct('installing')
-                            : choice.defaultBranch
-                              ? ct('defaultBranch', { branch: choice.defaultBranch })
-                              : ct('noDefaultBranch')}
-                        </span>
+            <div className="mt-2 max-h-[320px] overflow-y-auto">
+              {candidates === null ? (
+                <LoadingState size={20} padding={16} />
+              ) : offers.length === 0 ? (
+                <div className="fnohit">
+                  {query.trim()
+                    ? ct('noRepositoryMatch', { query })
+                    : ct('noAdminRepository', { username: connection.botUsername })}
+                </div>
+              ) : (
+                offers.map((choice) => (
+                  <button
+                    key={choice.repoId}
+                    type="button"
+                    data-gitea-candidate={choice.repoId}
+                    className="fopt min-h-[46px] items-center gap-3 px-2 py-2"
+                    disabled={busyId === choice.repoId}
+                    onClick={() => void add(choice)}
+                  >
+                    <Icon
+                      name={choice.private ? 'lock' : 'book-bookmark'}
+                      size={16}
+                      color="var(--text-tertiary)"
+                      className="flex-none"
+                    />
+                    <span className="flex min-w-0 flex-1 flex-col items-start gap-[2px] overflow-hidden">
+                      <span
+                        className="block w-full min-w-0 truncate font-mono text-[12.5px] font-semibold leading-normal text-(--text-primary)"
+                        title={choice.repoPath}
+                      >
+                        {choice.repoPath}
                       </span>
-                    </button>
-                  ))
-                )}
-              </div>
-              {err && (
-                <div className="mt-2 font-sans text-[12px] font-normal leading-[1.5] text-(--status-error)">{err}</div>
+                      <span className="block w-full min-w-0 truncate font-sans text-[12px] font-normal leading-normal text-(--text-tertiary)">
+                        {busyId === choice.repoId
+                          ? ct('installing')
+                          : choice.defaultBranch
+                            ? ct('defaultBranch', { branch: choice.defaultBranch })
+                            : ct('noDefaultBranch')}
+                      </span>
+                    </span>
+                  </button>
+                ))
               )}
             </div>
+            {err && (
+              <div className="mt-2 font-sans text-[12px] font-normal leading-[1.5] text-(--status-error)">{err}</div>
+            )}
           </div>
-        </Scrim>
+        </Dialog>
       )}
 
       {disconnecting && (
-        <Scrim onEscape={() => setDisconnecting(null)} onClick={() => setDisconnecting(null)}>
-          <div className="modal" onClick={(event) => event.stopPropagation()}>
-            <ConfirmGitea
-              title={ct('disconnectGitea')}
-              body={ct('disconnectBody', { username: disconnecting.botUsername })}
-              verb={ct('disconnect')}
-              icon="unplug"
-              busy={busyId === 'connection'}
-              onClose={() => setDisconnecting(null)}
-              onConfirm={() => void disconnect(disconnecting)}
-            />
-          </div>
-        </Scrim>
+        <Dialog onClose={() => setDisconnecting(null)} dismissOnBackdrop>
+          <ConfirmGitea
+            title={ct('disconnectGitea')}
+            body={ct('disconnectBody', { username: disconnecting.botUsername })}
+            verb={ct('disconnect')}
+            icon="unplug"
+            busy={busyId === 'connection'}
+            onClose={() => setDisconnecting(null)}
+            onConfirm={() => void disconnect(disconnecting)}
+          />
+        </Dialog>
       )}
 
       {pending && (
-        <Scrim onEscape={() => setPending(null)} onClick={() => setPending(null)}>
-          <div className="modal" onClick={(event) => event.stopPropagation()}>
-            <ConfirmGitea
-              title={ct('removeRepositoryTitle')}
-              body={ct('removeRepositoryBody', { repo: pending.repoPath })}
-              verb={ct('remove')}
-              icon="trash"
-              busy={busyId === pending.id}
-              onClose={() => setPending(null)}
-              onConfirm={() => void remove(pending)}
-            />
-          </div>
-        </Scrim>
+        <Dialog onClose={() => setPending(null)} dismissOnBackdrop>
+          <ConfirmGitea
+            title={ct('removeRepositoryTitle')}
+            body={ct('removeRepositoryBody', { repo: pending.repoPath })}
+            verb={ct('remove')}
+            icon="trash"
+            busy={busyId === pending.id}
+            onClose={() => setPending(null)}
+            onConfirm={() => void remove(pending)}
+          />
+        </Dialog>
       )}
     </div>
   )

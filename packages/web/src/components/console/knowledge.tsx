@@ -18,7 +18,7 @@ import { useConsoleData } from '@/lib/data-context'
 import { useOrgs } from '@/lib/org-context'
 import { useProfile } from '@/lib/profile'
 import { Button, Icon } from '@/components/ui'
-import { Scrim } from '@/components/console/Scrim'
+import { Dialog } from '@/components/ui/Dialog'
 
 export function TagChips({ values, max }: { values: string[]; max?: number }) {
   if (!values.length) return null
@@ -190,73 +190,65 @@ export function KnowledgeEditor({
   }
 
   return (
-    <Scrim onEscape={busy ? undefined : dismiss} onClick={dismiss}>
-      <div
-        className="modal max-w-[780px]"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby={titleId}
-        onClick={(event) => event.stopPropagation()}
-      >
-        <div className="modalhead">
-          <span className="flex h-[30px] w-[30px] flex-none items-center justify-center rounded-[7px] bg-(--brand-soft)">
-            <Icon name="book-open" size={16} color="var(--brand)" />
-          </span>
-          <span id={titleId} className="flex-1 font-sans text-[16px] font-semibold leading-normal">
-            {record ? t('revisionTitle', { value: record.currentRevision + 1 }) : t('createTitle')}
-          </span>
-          <button type="button" className="iconbtn" onClick={dismiss} aria-label={t('close')}>
-            <Icon name="x" size={16} />
-          </button>
-        </div>
-        <div className="modalbody grid grid-cols-1 gap-3 desktop:grid-cols-2">
-          <label className="fld">
-            <span className="fldlbl">{t('title')}</span>
-            <input className="inp" value={title} maxLength={128} onChange={(event) => setTitle(event.target.value)} />
-          </label>
-          <label className="fld">
-            <span className="fldlbl">{t('tags')}</span>
-            <input
-              className="inp mn"
-              placeholder={t('tagsPlaceholder')}
-              value={tags}
-              onChange={(event) => setTags(event.target.value)}
-            />
-          </label>
-          <label className="fld desktop:col-span-2">
-            <span className="fldlbl">{t('summary')}</span>
-            <input
-              className="inp"
-              value={summary}
-              maxLength={1024}
-              onChange={(event) => setSummary(event.target.value)}
-            />
-          </label>
-          <label className="fld desktop:col-span-2">
-            <span className="fldlbl">{t('content')}</span>
-            <textarea
-              className="inp mn min-h-[300px] resize-y py-3"
-              value={content}
-              onChange={(event) => setContent(event.target.value)}
-            />
-          </label>
-          {!record && (
-            <div className="desktop:col-span-2">
-              <AgentVisibilityField value={readers} onChange={setReaders} disabled={busy} />
-            </div>
-          )}
-          {error && <div className="font-sans text-[12px] text-(--status-error) desktop:col-span-2">{error}</div>}
-        </div>
-        <div className="modalfoot">
-          <div className="flex-1" />
-          <Button variant="ghost" onClick={dismiss}>
-            {t('cancel')}
-          </Button>
-          <Button variant="primary" disabled={busy || !ready} onClick={() => void save()}>
-            {busy ? t('publishing') : t('publish')}
-          </Button>
-        </div>
+    <Dialog onClose={dismiss} busy={busy} dismissOnBackdrop className="max-w-[780px]" aria-labelledby={titleId}>
+      <div className="modalhead">
+        <span className="flex h-[30px] w-[30px] flex-none items-center justify-center rounded-[7px] bg-(--brand-soft)">
+          <Icon name="book-open" size={16} color="var(--brand)" />
+        </span>
+        <span id={titleId} className="flex-1 font-sans text-[16px] font-semibold leading-normal">
+          {record ? t('revisionTitle', { value: record.currentRevision + 1 }) : t('createTitle')}
+        </span>
+        <button type="button" className="iconbtn" onClick={dismiss} aria-label={t('close')}>
+          <Icon name="x" size={16} />
+        </button>
       </div>
-    </Scrim>
+      <div className="modalbody grid grid-cols-1 gap-3 desktop:grid-cols-2">
+        <label className="fld">
+          <span className="fldlbl">{t('title')}</span>
+          <input className="inp" value={title} maxLength={128} onChange={(event) => setTitle(event.target.value)} />
+        </label>
+        <label className="fld">
+          <span className="fldlbl">{t('tags')}</span>
+          <input
+            className="inp mn"
+            placeholder={t('tagsPlaceholder')}
+            value={tags}
+            onChange={(event) => setTags(event.target.value)}
+          />
+        </label>
+        <label className="fld desktop:col-span-2">
+          <span className="fldlbl">{t('summary')}</span>
+          <input
+            className="inp"
+            value={summary}
+            maxLength={1024}
+            onChange={(event) => setSummary(event.target.value)}
+          />
+        </label>
+        <label className="fld desktop:col-span-2">
+          <span className="fldlbl">{t('content')}</span>
+          <textarea
+            className="inp mn min-h-[300px] resize-y py-3"
+            value={content}
+            onChange={(event) => setContent(event.target.value)}
+          />
+        </label>
+        {!record && (
+          <div className="desktop:col-span-2">
+            <AgentVisibilityField value={readers} onChange={setReaders} disabled={busy} />
+          </div>
+        )}
+        {error && <div className="font-sans text-[12px] text-(--status-error) desktop:col-span-2">{error}</div>}
+      </div>
+      <div className="modalfoot">
+        <div className="flex-1" />
+        <Button variant="ghost" onClick={dismiss}>
+          {t('cancel')}
+        </Button>
+        <Button variant="primary" disabled={busy || !ready} onClick={() => void save()}>
+          {busy ? t('publishing') : t('publish')}
+        </Button>
+      </div>
+    </Dialog>
   )
 }

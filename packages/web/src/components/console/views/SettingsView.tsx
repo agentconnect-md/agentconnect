@@ -55,7 +55,7 @@ import {
 import { organizationSsoEnabled } from '@/lib/organization-sso'
 import { resolveSettingsTab, settingsTabHref, settingsTabs, type SettingsTab } from '@/lib/settings-tabs'
 import { ServiceAccountsCard } from '@/components/console/ServiceAccountsCard'
-import { Scrim } from '@/components/console/Scrim'
+import { Dialog } from '@/components/ui/Dialog'
 
 // A session-access row is a platform name and its switch. What the switch does is
 // said once, in the card header — restating it per row ("People with Slack access"
@@ -1045,24 +1045,20 @@ export default function SettingsView() {
       {tab === 'sso' && activeOrg && <OrganizationSsoCard orgId={activeOrg.id} isOwner={isOwner} />}
 
       {inviting && (
-        <Scrim onEscape={() => setInviting(false)} onClick={() => setInviting(false)}>
-          <div className="modal" onClick={(e) => e.stopPropagation()}>
-            <InviteMembersModal onClose={() => setInviting(false)} onAdded={onMembersChanged} />
-          </div>
-        </Scrim>
+        <Dialog onClose={() => setInviting(false)} dismissOnBackdrop>
+          <InviteMembersModal onClose={() => setInviting(false)} onAdded={onMembersChanged} />
+        </Dialog>
       )}
       {editing && (
-        <Scrim onEscape={() => setEditing(null)} onClick={() => setEditing(null)}>
-          <div className="modal" onClick={(e) => e.stopPropagation()}>
-            <EditMemberModal
-              member={editing}
-              canEditRole={isOwner}
-              onLeave={editing.isCurrentUser ? () => leaveOrg(editing.userId) : undefined}
-              onClose={() => setEditing(null)}
-              onChanged={onMembersChanged}
-            />
-          </div>
-        </Scrim>
+        <Dialog onClose={() => setEditing(null)} dismissOnBackdrop>
+          <EditMemberModal
+            member={editing}
+            canEditRole={isOwner}
+            onLeave={editing.isCurrentUser ? () => leaveOrg(editing.userId) : undefined}
+            onClose={() => setEditing(null)}
+            onChanged={onMembersChanged}
+          />
+        </Dialog>
       )}
     </div>
   )

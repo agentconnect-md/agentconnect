@@ -23,7 +23,7 @@ import { useConsoleData } from '@/lib/data-context'
 import type { WebBotSettingsFragments } from '../contract'
 import { linearApi } from './api'
 import { useLinearConnect } from './connect'
-import { Scrim } from '@/components/console/Scrim'
+import { Dialog } from '@/components/ui/Dialog'
 
 interface LinearCardState {
   /** The workspace whose reconnect round trip is open, if any. */
@@ -239,11 +239,9 @@ function LinearCardNotice({ bot }: { bot: BotDto }) {
         </div>
       )}
       {disconnecting && (
-        <Scrim onEscape={() => card.askDisconnect(null)} onClick={() => card.askDisconnect(null)}>
-          <div className="modal" onClick={(e) => e.stopPropagation()}>
-            <DisconnectWorkspaceModal bot={bot} onClose={() => card.askDisconnect(null)} />
-          </div>
-        </Scrim>
+        <Dialog onClose={() => card.askDisconnect(null)} dismissOnBackdrop>
+          <DisconnectWorkspaceModal bot={bot} onClose={() => card.askDisconnect(null)} />
+        </Dialog>
       )}
     </>
   )

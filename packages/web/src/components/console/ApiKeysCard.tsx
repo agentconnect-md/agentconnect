@@ -25,7 +25,7 @@ import {
   type OrgDto
 } from '@/lib/api'
 import { consoleKeys, profileKeys } from '@/lib/swr-keys'
-import { Scrim } from '@/components/console/Scrim'
+import { Dialog } from '@/components/ui/Dialog'
 
 /** Where the card reads and writes keys; the default is the caller's own `/me/keys`. */
 export interface ApiKeySource {
@@ -241,50 +241,42 @@ export default function ApiKeysCard({
   const dialogs = (
     <>
       {creating && (
-        <Scrim onEscape={() => setCreating(false)}>
-          <div className="modal">
-            <ApiKeyFormModal
-              source={source}
-              orgs={orgs}
-              defaultOrgId={defaultOrgId}
-              defaultName={defaultName}
-              onClose={() => setCreating(false)}
-              onSaved={reload}
-            />
-          </div>
-        </Scrim>
+        <Dialog onClose={() => setCreating(false)}>
+          <ApiKeyFormModal
+            source={source}
+            orgs={orgs}
+            defaultOrgId={defaultOrgId}
+            defaultName={defaultName}
+            onClose={() => setCreating(false)}
+            onSaved={reload}
+          />
+        </Dialog>
       )}
       {editing && (
-        <Scrim onEscape={() => setEditing(null)}>
-          <div className="modal">
-            <ApiKeyFormModal
-              source={source}
-              orgs={orgs}
-              editing={editing}
-              onClose={() => setEditing(null)}
-              onSaved={reload}
-            />
-          </div>
-        </Scrim>
+        <Dialog onClose={() => setEditing(null)}>
+          <ApiKeyFormModal
+            source={source}
+            orgs={orgs}
+            editing={editing}
+            onClose={() => setEditing(null)}
+            onSaved={reload}
+          />
+        </Dialog>
       )}
       {regenerating && (
-        <Scrim onEscape={() => setRegenerating(null)}>
-          <div className="modal">
-            <RegenerateApiKeyModal
-              source={source}
-              apiKey={regenerating}
-              onClose={() => setRegenerating(null)}
-              onRegenerated={reload}
-            />
-          </div>
-        </Scrim>
+        <Dialog onClose={() => setRegenerating(null)}>
+          <RegenerateApiKeyModal
+            source={source}
+            apiKey={regenerating}
+            onClose={() => setRegenerating(null)}
+            onRegenerated={reload}
+          />
+        </Dialog>
       )}
       {revoking && (
-        <Scrim onEscape={() => setRevoking(null)}>
-          <div className="modal">
-            <RevokeApiKeyModal source={source} apiKey={revoking} onClose={() => setRevoking(null)} onRevoked={reload} />
-          </div>
-        </Scrim>
+        <Dialog onClose={() => setRevoking(null)}>
+          <RevokeApiKeyModal source={source} apiKey={revoking} onClose={() => setRevoking(null)} onRevoked={reload} />
+        </Dialog>
       )}
     </>
   )

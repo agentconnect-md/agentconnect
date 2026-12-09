@@ -7,7 +7,7 @@ import useSWR from 'swr'
 import { useFormatter, useTranslations } from 'next-intl'
 import { Button, Icon } from '@/components/ui'
 import { Spinner } from '@/components/marks'
-import { Scrim } from '@/components/console/Scrim'
+import { Dialog } from '@/components/ui/Dialog'
 import { ConfirmationDialog } from '@/components/console/ConfirmationDialog'
 import { formatFileSize } from '@/components/console/FileBrowser'
 import {
@@ -69,26 +69,24 @@ export function DialogFrame({
   const t = useTranslations('Artifacts.manage')
   const titleId = useId()
   return (
-    <Scrim onEscape={busy ? undefined : onClose}>
-      <div
-        className="modal max-w-[480px]"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby={titleId}
-        data-artifact-dialog={testId}
-      >
-        <div className="modalhead">
-          <span id={titleId} className="min-w-0 flex-1 truncate font-sans text-[16px] font-semibold leading-normal">
-            {title}
-          </span>
-          <button type="button" className="iconbtn" aria-label={t('close')} disabled={busy} onClick={onClose}>
-            <Icon name="x" size={16} />
-          </button>
-        </div>
-        <div className="modalbody">{children}</div>
-        {footer ? <div className="modalfoot">{footer}</div> : null}
+    <Dialog
+      onClose={onClose}
+      busy={busy}
+      className="max-w-[480px]"
+      aria-labelledby={titleId}
+      data-artifact-dialog={testId}
+    >
+      <div className="modalhead">
+        <span id={titleId} className="min-w-0 flex-1 truncate font-sans text-[16px] font-semibold leading-normal">
+          {title}
+        </span>
+        <button type="button" className="iconbtn" aria-label={t('close')} disabled={busy} onClick={onClose}>
+          <Icon name="x" size={16} />
+        </button>
       </div>
-    </Scrim>
+      <div className="modalbody">{children}</div>
+      {footer ? <div className="modalfoot">{footer}</div> : null}
+    </Dialog>
   )
 }
 

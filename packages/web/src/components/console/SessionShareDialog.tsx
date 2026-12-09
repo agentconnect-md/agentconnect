@@ -6,7 +6,7 @@ import { useTranslations } from 'next-intl'
 import { Button, Icon } from '@/components/ui'
 import { AnchoredFlyout } from '@/components/ui/AnchoredFlyout'
 import { PlatformMark, Spinner } from '@/components/marks'
-import { Scrim } from '@/components/console/Scrim'
+import { Dialog } from '@/components/ui/Dialog'
 import { useSessionVisibilityChange } from '@/components/console/SessionVisibilityControl'
 import { ShareAvatar, useSharePool } from '@/components/console/VisibilityField'
 import { useConsoleData } from '@/lib/data-context'
@@ -270,14 +270,8 @@ function ShareDialogContent({
   }
 
   return (
-    <Scrim onEscape={onClose}>
-      <div
-        className="modal max-w-[520px]"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby={titleId}
-        data-share-dialog=""
-      >
+    <>
+      <Dialog onClose={onClose} className="max-w-[520px]" aria-labelledby={titleId} data-share-dialog="">
         <div className="modalhead">
           <span id={titleId} className="min-w-0 flex-1 truncate font-sans text-[18px] font-semibold leading-normal">
             {t('title', { title })}
@@ -333,9 +327,9 @@ function ShareDialogContent({
             {t('copyLink')}
           </Button>
         </div>
-      </div>
+      </Dialog>
       {change.confirmDialog(visibility?.nativeMemory ?? false)}
-    </Scrim>
+    </>
   )
 }
 

@@ -33,7 +33,7 @@ import {
   type SettingsField,
   type SettingsValues
 } from '@/components/console/memory-config-schema'
-import { Scrim } from '@/components/console/Scrim'
+import { Dialog } from '@/components/ui/Dialog'
 
 type CardTranslator = ReturnType<typeof useTranslations<'Knowledge.memoryConnections'>>
 type DialogTranslator = ReturnType<typeof useTranslations<'Knowledge.memoryConnections.dialog'>>
@@ -295,35 +295,31 @@ export function MemoryConnectionsCard({ canManage }: { canManage: boolean }) {
       )}
 
       {creating && (
-        <Scrim onEscape={() => setCreating(null)}>
-          <div className="modal max-w-[640px]">
-            <CreateMemoryConnectionModal
-              installations={installations}
-              knownSchemas={schemaByInstallation}
-              preselectedId={creating.installationId}
-              onClose={() => setCreating(null)}
-              onSaved={async () => {
-                await refresh()
-                setCreating(null)
-              }}
-            />
-          </div>
-        </Scrim>
+        <Dialog onClose={() => setCreating(null)} className="max-w-[640px]">
+          <CreateMemoryConnectionModal
+            installations={installations}
+            knownSchemas={schemaByInstallation}
+            preselectedId={creating.installationId}
+            onClose={() => setCreating(null)}
+            onSaved={async () => {
+              await refresh()
+              setCreating(null)
+            }}
+          />
+        </Dialog>
       )}
       {editing && (
-        <Scrim onEscape={() => setEditing(null)}>
-          <div className="modal max-w-[600px]">
-            <EditMemoryConnectionModal
-              connection={editing}
-              installation={installationById.get(editing.installationId)}
-              onClose={() => setEditing(null)}
-              onSaved={async () => {
-                await refresh()
-                setEditing(null)
-              }}
-            />
-          </div>
-        </Scrim>
+        <Dialog onClose={() => setEditing(null)} className="max-w-[600px]">
+          <EditMemoryConnectionModal
+            connection={editing}
+            installation={installationById.get(editing.installationId)}
+            onClose={() => setEditing(null)}
+            onSaved={async () => {
+              await refresh()
+              setEditing(null)
+            }}
+          />
+        </Dialog>
       )}
     </div>
   )

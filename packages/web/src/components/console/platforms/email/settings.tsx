@@ -4,7 +4,7 @@ import { useId, useState, type ReactNode } from 'react'
 import { useTranslations } from 'next-intl'
 import useSWR from 'swr'
 import { FieldSelect } from '@/components/console/FieldSelect'
-import { Scrim } from '@/components/console/Scrim'
+import { Dialog } from '@/components/ui/Dialog'
 import { Button, Icon } from '@/components/ui'
 import { memberDisplayName, type EmailSettingsDto, type EmailSettingsInput, type MemberDto } from '@/lib/api'
 import { MOCK_MODE, type IntegrationRow } from '@/lib/data'
@@ -268,37 +268,35 @@ function EmailSettingsDialog({
   }
 
   return (
-    <Scrim onEscape={saving ? undefined : onClose}>
-      <div className="modal max-w-[480px]" role="dialog" aria-modal="true" aria-labelledby={titleId}>
-        <div className="modalhead">
-          <span className="flex h-[30px] w-[30px] flex-none items-center justify-center rounded-[7px] bg-(--brand-soft)">
-            <Icon name="mail" size={16} color="var(--brand)" />
-          </span>
-          <span id={titleId} className="flex-1 font-sans text-[16px] font-semibold leading-normal">
-            {t('title')}
-          </span>
-          <button type="button" className="iconbtn" aria-label={actions('close')} disabled={saving} onClick={onClose}>
-            <Icon name="x" size={16} />
-          </button>
-        </div>
-        <div className="modalbody flex flex-col gap-[18px]">
-          <EmailSettingsChoices draft={draft} onChange={setDraft} members={members} memberGone={memberGone} />
-          {failed && (
-            <p role="alert" className="m-0 font-sans text-[12px] font-normal leading-[1.5] text-(--status-error)">
-              {t('failed')}
-            </p>
-          )}
-        </div>
-        <div className="modalfoot">
-          <div className="flex-1" />
-          <Button variant="ghost" disabled={saving} onClick={onClose}>
-            {actions('cancel')}
-          </Button>
-          <Button disabled={saving || (!unchanged && !outsideSessions)} onClick={() => void submit()}>
-            {saving ? t('saving') : actions('save')}
-          </Button>
-        </div>
+    <Dialog onClose={onClose} busy={saving} className="max-w-[480px]" aria-labelledby={titleId}>
+      <div className="modalhead">
+        <span className="flex h-[30px] w-[30px] flex-none items-center justify-center rounded-[7px] bg-(--brand-soft)">
+          <Icon name="mail" size={16} color="var(--brand)" />
+        </span>
+        <span id={titleId} className="flex-1 font-sans text-[16px] font-semibold leading-normal">
+          {t('title')}
+        </span>
+        <button type="button" className="iconbtn" aria-label={actions('close')} disabled={saving} onClick={onClose}>
+          <Icon name="x" size={16} />
+        </button>
       </div>
-    </Scrim>
+      <div className="modalbody flex flex-col gap-[18px]">
+        <EmailSettingsChoices draft={draft} onChange={setDraft} members={members} memberGone={memberGone} />
+        {failed && (
+          <p role="alert" className="m-0 font-sans text-[12px] font-normal leading-[1.5] text-(--status-error)">
+            {t('failed')}
+          </p>
+        )}
+      </div>
+      <div className="modalfoot">
+        <div className="flex-1" />
+        <Button variant="ghost" disabled={saving} onClick={onClose}>
+          {actions('cancel')}
+        </Button>
+        <Button disabled={saving || (!unchanged && !outsideSessions)} onClick={() => void submit()}>
+          {saving ? t('saving') : actions('save')}
+        </Button>
+      </div>
+    </Dialog>
   )
 }

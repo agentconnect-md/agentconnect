@@ -18,7 +18,7 @@ import { AttachedEmpty, AttachedNote, AttachedRow, AttachMenu } from '@/componen
 import { ConnectorsModal } from '@/components/console/ConnectorsModal'
 import { CreateMcpProviderModal, EditConnectorModal, EditMcpProviderModal } from '@/components/console/McpServersCard'
 import { ProviderMark, useConnectorIcons } from '@/components/console/ToolTile'
-import { Scrim } from '@/components/console/Scrim'
+import { Dialog } from '@/components/ui/Dialog'
 import {
   McpToolPermissionsPanel,
   type RuntimeApprovalGate,
@@ -248,45 +248,37 @@ export function AgentToolsCard({
       )}
 
       {creating && (
-        <Scrim onEscape={() => setCreating(false)}>
-          <div className="modal">
-            <CreateMcpProviderModal onClose={() => setCreating(false)} onCreated={attachCreated} />
-          </div>
-        </Scrim>
+        <Dialog onClose={() => setCreating(false)}>
+          <CreateMcpProviderModal onClose={() => setCreating(false)} onCreated={attachCreated} />
+        </Dialog>
       )}
       {editing && (
-        <Scrim onEscape={() => setEditing(null)}>
-          <div className="modal">
-            {editing.kind === 'open_connector' ? (
-              <EditConnectorModal provider={editing} onClose={() => setEditing(null)} />
-            ) : (
-              <EditMcpProviderModal provider={editing} onClose={() => setEditing(null)} />
-            )}
-          </div>
-        </Scrim>
+        <Dialog onClose={() => setEditing(null)}>
+          {editing.kind === 'open_connector' ? (
+            <EditConnectorModal provider={editing} onClose={() => setEditing(null)} />
+          ) : (
+            <EditMcpProviderModal provider={editing} onClose={() => setEditing(null)} />
+          )}
+        </Dialog>
       )}
       {permissionsFor && toolPolicies && (
-        <Scrim onEscape={() => setPermissionsFor(null)}>
-          <div className="modal max-w-[720px]" role="dialog" aria-label={tp('title')}>
-            <McpToolPermissionsPanel
-              agentId={agentId}
-              providerId={permissionsFor.id}
-              providerName={permissionsFor.name}
-              policy={toolPolicies.policies.find((p) => p.providerId === permissionsFor.id) ?? null}
-              compatibility={namedCompatibility(toolPolicies.compatibility, daemons)}
-              runtimeGate={runtimeGate}
-              onClose={() => setPermissionsFor(null)}
-              onSaved={loadToolPolicies}
-            />
-          </div>
-        </Scrim>
+        <Dialog onClose={() => setPermissionsFor(null)} className="max-w-[720px]" ariaLabel={tp('title')}>
+          <McpToolPermissionsPanel
+            agentId={agentId}
+            providerId={permissionsFor.id}
+            providerName={permissionsFor.name}
+            policy={toolPolicies.policies.find((p) => p.providerId === permissionsFor.id) ?? null}
+            compatibility={namedCompatibility(toolPolicies.compatibility, daemons)}
+            runtimeGate={runtimeGate}
+            onClose={() => setPermissionsFor(null)}
+            onSaved={loadToolPolicies}
+          />
+        </Dialog>
       )}
       {browsing && (
-        <Scrim onEscape={() => setBrowsing(false)}>
-          <div className="modal max-w-[920px]">
-            <ConnectorsModal onClose={() => setBrowsing(false)} onCreated={attachCreated} />
-          </div>
-        </Scrim>
+        <Dialog onClose={() => setBrowsing(false)} className="max-w-[920px]">
+          <ConnectorsModal onClose={() => setBrowsing(false)} onCreated={attachCreated} />
+        </Dialog>
       )}
     </div>
   )

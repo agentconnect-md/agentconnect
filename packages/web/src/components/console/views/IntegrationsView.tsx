@@ -61,7 +61,7 @@ import GithubCard from '@/components/console/GithubCard'
 import GiteaCard from '@/components/console/GiteaCard'
 import AzureDevOpsCard from '@/components/console/AzureDevOpsCard'
 import GitlabCard from '@/components/console/GitlabCard'
-import { Scrim } from '@/components/console/Scrim'
+import { Dialog } from '@/components/ui/Dialog'
 
 // The free-bot sub-line shows where the bot came from without repeating
 // historical usage metadata in the list row.
@@ -282,11 +282,9 @@ export default function IntegrationsView() {
       </Section>
 
       {deletingBot && (
-        <Scrim onEscape={() => setDeletingBot(null)} onClick={() => setDeletingBot(null)}>
-          <div className="modal" onClick={(e) => e.stopPropagation()}>
-            <DeleteBotModal bot={deletingBot} onClose={() => setDeletingBot(null)} />
-          </div>
-        </Scrim>
+        <Dialog onClose={() => setDeletingBot(null)} dismissOnBackdrop>
+          <DeleteBotModal bot={deletingBot} onClose={() => setDeletingBot(null)} />
+        </Dialog>
       )}
     </div>
   )

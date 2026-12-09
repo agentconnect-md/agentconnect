@@ -3,7 +3,7 @@
 import { useEffect, useId, useState, type ReactNode } from 'react'
 import { useTranslations } from 'next-intl'
 import { Button, Icon } from '@/components/ui'
-import { Scrim } from '@/components/console/Scrim'
+import { Dialog } from '@/components/ui/Dialog'
 import {
   ApiError,
   prepareOrgSsoConnection,
@@ -307,12 +307,9 @@ export default function OrgSsoConnectionModal({
   }
 
   return (
-    <Scrim onEscape={busy ? undefined : onClose}>
+    <Dialog onClose={onClose} busy={busy} aria-labelledby={titleId}>
       <form
-        className="modal"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby={titleId}
+        className="contents"
         onSubmit={(event) => {
           event.preventDefault()
           void save()
@@ -450,6 +447,6 @@ export default function OrgSsoConnectionModal({
           </Button>
         </div>
       </form>
-    </Scrim>
+    </Dialog>
   )
 }

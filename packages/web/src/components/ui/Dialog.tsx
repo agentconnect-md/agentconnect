@@ -29,7 +29,8 @@ export function Dialog({
   dismissOnBackdrop = false,
   className,
   ariaLabel,
-  children
+  children,
+  ...rest
 }: {
   onClose: () => void
   /** Swallows Escape and disables the header's close button while a request is under way. */
@@ -39,6 +40,9 @@ export function Dialog({
   className?: string
   /** Names a dialog that has no `DialogHeader`. */
   ariaLabel?: string
+  /** The id of a hand-written title, for a dialog that has no `DialogHeader` yet. */
+  'aria-labelledby'?: string
+  [data: `data-${string}`]: string | undefined
   children: ReactNode
 }) {
   const titleId = useId()
@@ -49,7 +53,11 @@ export function Dialog({
   const state = useMemo(() => ({ node, titleId, busy, onClose, setTitled }), [node, titleId, busy, onClose])
 
   return (
-    <Scrim onEscape={busy ? undefined : onClose} onClick={dismissOnBackdrop && !busy ? onClose : undefined}>
+    <Scrim
+      onEscape={busy ? undefined : onClose}
+      // Only a click on the backdrop itself: a keyboard-activated button inside bubbles a click with no press for Scrim to see.
+      onClick={dismissOnBackdrop && !busy ? (event) => event.target === event.currentTarget && onClose() : undefined}
+    >
       <FocusScope
         asChild
         trapped
@@ -70,6 +78,7 @@ export function Dialog({
           aria-modal="true"
           aria-label={ariaLabel}
           aria-labelledby={!ariaLabel && titled ? titleId : undefined}
+          {...rest}
           className={`modal outline-none ${className ?? ''}`}
         >
           <DialogContext.Provider value={state}>{children}</DialogContext.Provider>

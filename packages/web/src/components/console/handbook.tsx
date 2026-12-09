@@ -27,7 +27,7 @@ import { consoleKeys } from '@/lib/swr-keys'
 import { useOrgs } from '@/lib/org-context'
 import { PlatformMark } from '@/components/marks'
 import { Button, Icon } from '@/components/ui'
-import { Scrim } from '@/components/console/Scrim'
+import { Dialog } from '@/components/ui/Dialog'
 
 export type RecordKind = Exclude<KnowledgeKind, 'entry'>
 export const RECORD_KINDS: RecordKind[] = ['organization', 'channels', 'people']
@@ -639,40 +639,32 @@ export function RecordTextEditor({
     }
   }
   return (
-    <Scrim onEscape={busy ? undefined : onClose} onClick={busy ? undefined : onClose}>
-      <div
-        className="modal max-w-[780px]"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby={titleId}
-        onClick={(event) => event.stopPropagation()}
-      >
-        <div className="modalhead">
-          <span id={titleId} className="flex-1 font-sans text-[16px] font-semibold leading-normal">
-            {title}
-          </span>
-          <button type="button" className="iconbtn" onClick={onClose} aria-label={t('close')}>
-            <Icon name="x" size={16} />
-          </button>
-        </div>
-        <div className="modalbody">
-          <textarea
-            className="inp mn min-h-[280px] w-full resize-y py-3"
-            value={text}
-            onChange={(event) => setText(event.target.value)}
-          />
-          {error && <div className="mt-2 font-sans text-[12px] text-(--status-error)">{error}</div>}
-        </div>
-        <div className="modalfoot">
-          <div className="flex-1" />
-          <Button variant="ghost" onClick={onClose}>
-            {t('cancel')}
-          </Button>
-          <Button variant="primary" disabled={busy} onClick={() => void save()}>
-            {busy ? t('saving') : t('save')}
-          </Button>
-        </div>
+    <Dialog onClose={onClose} busy={busy} dismissOnBackdrop className="max-w-[780px]" aria-labelledby={titleId}>
+      <div className="modalhead">
+        <span id={titleId} className="flex-1 font-sans text-[16px] font-semibold leading-normal">
+          {title}
+        </span>
+        <button type="button" className="iconbtn" onClick={onClose} aria-label={t('close')}>
+          <Icon name="x" size={16} />
+        </button>
       </div>
-    </Scrim>
+      <div className="modalbody">
+        <textarea
+          className="inp mn min-h-[280px] w-full resize-y py-3"
+          value={text}
+          onChange={(event) => setText(event.target.value)}
+        />
+        {error && <div className="mt-2 font-sans text-[12px] text-(--status-error)">{error}</div>}
+      </div>
+      <div className="modalfoot">
+        <div className="flex-1" />
+        <Button variant="ghost" onClick={onClose}>
+          {t('cancel')}
+        </Button>
+        <Button variant="primary" disabled={busy} onClick={() => void save()}>
+          {busy ? t('saving') : t('save')}
+        </Button>
+      </div>
+    </Dialog>
   )
 }

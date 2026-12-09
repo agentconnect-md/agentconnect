@@ -40,7 +40,7 @@ import {
   type ServiceAccountDto,
   type UserApiKeyDto
 } from '@/lib/api'
-import { Scrim } from '@/components/console/Scrim'
+import { Dialog } from '@/components/ui/Dialog'
 import { AhpQuickstartDialog } from './AhpQuickstartDialog'
 
 const MOCK_RELAY_URL = 'https://relay.example.test'
@@ -333,20 +333,18 @@ function QuickstartDialog({
 
   if (creating) {
     return (
-      <Scrim onEscape={() => setCreating(false)}>
-        <div className="modal">
-          <ApiKeyFormModal
-            source={MY_KEYS}
-            orgs={activeOrg ? [activeOrg] : []}
-            defaultOrgId={orgId}
-            owners={owners}
-            defaultPermission="agent:chat"
-            defaultAgentIds={[agent.id]}
-            onClose={() => setCreating(false)}
-            onSaved={() => void mutate()}
-          />
-        </div>
-      </Scrim>
+      <Dialog onClose={() => setCreating(false)}>
+        <ApiKeyFormModal
+          source={MY_KEYS}
+          orgs={activeOrg ? [activeOrg] : []}
+          defaultOrgId={orgId}
+          owners={owners}
+          defaultPermission="agent:chat"
+          defaultAgentIds={[agent.id]}
+          onClose={() => setCreating(false)}
+          onSaved={() => void mutate()}
+        />
+      </Dialog>
     )
   }
 
@@ -365,105 +363,103 @@ function QuickstartDialog({
   )
 
   return (
-    <Scrim onEscape={onClose}>
-      <div className="modal max-w-[920px]" role="dialog" aria-modal="true" aria-label={t('quickstart')}>
-        <div className="modalhead">
-          <span className="flex h-[30px] w-[30px] flex-none items-center justify-center rounded-[7px] bg-(--brand-soft)">
-            <Icon name="code-xml" size={16} color="var(--brand)" />
-          </span>
-          <div className="min-w-0 flex-1">
-            <div className="font-sans text-[16px] font-semibold leading-normal">{t('quickstart')}</div>
-            <div className="mt-[1px] truncate font-sans text-[12px] font-normal leading-normal text-(--text-tertiary)">
-              {apiProtocolLabel(protocol)} · {agentLabel(agent)}
-            </div>
+    <Dialog onClose={onClose} className="max-w-[920px]" ariaLabel={t('quickstart')}>
+      <div className="modalhead">
+        <span className="flex h-[30px] w-[30px] flex-none items-center justify-center rounded-[7px] bg-(--brand-soft)">
+          <Icon name="code-xml" size={16} color="var(--brand)" />
+        </span>
+        <div className="min-w-0 flex-1">
+          <div className="font-sans text-[16px] font-semibold leading-normal">{t('quickstart')}</div>
+          <div className="mt-[1px] truncate font-sans text-[12px] font-normal leading-normal text-(--text-tertiary)">
+            {apiProtocolLabel(protocol)} · {agentLabel(agent)}
           </div>
-          {docsUrl && (
-            <a className="lnk flex-none text-[12px]" href={docsUrl} target="_blank" rel="noopener noreferrer">
-              {t('docs')}
-              <Icon name="arrow-up-right" size={12} />
-            </a>
-          )}
-          <button className="iconbtn" aria-label={t('close')} onClick={onClose}>
-            <Icon name="x" size={16} />
-          </button>
         </div>
-        <div className="modalbody flex flex-col gap-4">
-          {chatUrl && examples && (
-            <div className="flex flex-col gap-2">
-              <span className="fldlbl">{t('chatEndpoint')}</span>
-              {endpoint(t('chatEndpoint'), chatUrl)}
-              <div className="pillbar mt-2 self-start" role="tablist" aria-label={t('examples')}>
-                {QUICKSTART_TABS.map((id) => (
-                  <button
-                    key={id}
-                    type="button"
-                    role="tab"
-                    aria-selected={tab === id}
-                    className={`pill${tab === id ? ' on' : ''}`}
-                    onClick={() => setTab(id)}
-                  >
-                    {t(`tabs.${id}`)}
-                  </button>
-                ))}
-              </div>
-              {examples[tab].map(({ file, code }) => (
-                <div key={file} className="flex flex-col gap-2">
-                  <div className="flex items-center justify-between">
-                    <span className="mono text-[12px] text-(--text-secondary)">{file}</span>
-                    <button
-                      className="iconbtn"
-                      title={t('copy')}
-                      aria-label={`${t('copySnippet')}: ${file}`}
-                      onClick={() => void copy(file, code)}
-                    >
-                      <Icon name={copied === file ? 'check' : 'copy'} size={14} />
-                    </button>
-                  </div>
-                  <SnippetBlock code={code} file={file} />
-                </div>
+        {docsUrl && (
+          <a className="lnk flex-none text-[12px]" href={docsUrl} target="_blank" rel="noopener noreferrer">
+            {t('docs')}
+            <Icon name="arrow-up-right" size={12} />
+          </a>
+        )}
+        <button className="iconbtn" aria-label={t('close')} onClick={onClose}>
+          <Icon name="x" size={16} />
+        </button>
+      </div>
+      <div className="modalbody flex flex-col gap-4">
+        {chatUrl && examples && (
+          <div className="flex flex-col gap-2">
+            <span className="fldlbl">{t('chatEndpoint')}</span>
+            {endpoint(t('chatEndpoint'), chatUrl)}
+            <div className="pillbar mt-2 self-start" role="tablist" aria-label={t('examples')}>
+              {QUICKSTART_TABS.map((id) => (
+                <button
+                  key={id}
+                  type="button"
+                  role="tab"
+                  aria-selected={tab === id}
+                  className={`pill${tab === id ? ' on' : ''}`}
+                  onClick={() => setTab(id)}
+                >
+                  {t(`tabs.${id}`)}
+                </button>
               ))}
             </div>
-          )}
-          <div className="flex flex-col gap-2">
-            <div className="flex items-center justify-between">
-              <span className="fldlbl">{t('keys')}</span>
-              <Button variant="secondary" size="xs" onClick={() => setCreating(true)}>
-                <Icon name="plus" size={13} />
-                {t('createKey')}
-              </Button>
-            </div>
-            <div className="overflow-hidden rounded-md border border-(--border-subtle)">
-              {keys.length === 0 ? (
-                <div className="px-3 py-[9px] font-sans text-[12.5px] font-normal leading-normal text-(--text-tertiary)">
-                  {chatKeys === undefined && !MOCK_MODE ? t('keysLoading') : t('noKeys')}
-                </div>
-              ) : (
-                keys.map(({ key, owner: account }) => (
-                  <div
-                    key={key.id}
-                    className="flex items-center gap-[10px] border-b border-(--border-subtle) px-3 py-[8px] last:border-b-0"
+            {examples[tab].map(({ file, code }) => (
+              <div key={file} className="flex flex-col gap-2">
+                <div className="flex items-center justify-between">
+                  <span className="mono text-[12px] text-(--text-secondary)">{file}</span>
+                  <button
+                    className="iconbtn"
+                    title={t('copy')}
+                    aria-label={`${t('copySnippet')}: ${file}`}
+                    onClick={() => void copy(file, code)}
                   >
-                    <Icon name="key" size={13} color="var(--text-tertiary)" className="flex-none" />
-                    <span className="min-w-0 truncate font-sans text-[12.5px] font-medium leading-normal">
-                      {key.name ?? key.displayTail}
-                    </span>
-                    <span className="mono flex-none text-[11.5px] text-(--text-tertiary)">{key.displayTail}</span>
-                    <span className="min-w-0 flex-1 truncate text-right font-sans text-[11.5px] font-normal leading-normal text-(--text-tertiary)">
-                      {account ? account.displayName : t('me')} · {key.allAgents ? t('allAgents') : agentLabel(agent)}
-                    </span>
-                  </div>
-                ))
-              )}
-            </div>
+                    <Icon name={copied === file ? 'check' : 'copy'} size={14} />
+                  </button>
+                </div>
+                <SnippetBlock code={code} file={file} />
+              </div>
+            ))}
+          </div>
+        )}
+        <div className="flex flex-col gap-2">
+          <div className="flex items-center justify-between">
+            <span className="fldlbl">{t('keys')}</span>
+            <Button variant="secondary" size="xs" onClick={() => setCreating(true)}>
+              <Icon name="plus" size={13} />
+              {t('createKey')}
+            </Button>
+          </div>
+          <div className="overflow-hidden rounded-md border border-(--border-subtle)">
+            {keys.length === 0 ? (
+              <div className="px-3 py-[9px] font-sans text-[12.5px] font-normal leading-normal text-(--text-tertiary)">
+                {chatKeys === undefined && !MOCK_MODE ? t('keysLoading') : t('noKeys')}
+              </div>
+            ) : (
+              keys.map(({ key, owner: account }) => (
+                <div
+                  key={key.id}
+                  className="flex items-center gap-[10px] border-b border-(--border-subtle) px-3 py-[8px] last:border-b-0"
+                >
+                  <Icon name="key" size={13} color="var(--text-tertiary)" className="flex-none" />
+                  <span className="min-w-0 truncate font-sans text-[12.5px] font-medium leading-normal">
+                    {key.name ?? key.displayTail}
+                  </span>
+                  <span className="mono flex-none text-[11.5px] text-(--text-tertiary)">{key.displayTail}</span>
+                  <span className="min-w-0 flex-1 truncate text-right font-sans text-[11.5px] font-normal leading-normal text-(--text-tertiary)">
+                    {account ? account.displayName : t('me')} · {key.allAgents ? t('allAgents') : agentLabel(agent)}
+                  </span>
+                </div>
+              ))
+            )}
           </div>
         </div>
-        <div className="modalfoot">
-          <div className="flex-1" />
-          <Button variant="primary" onClick={onClose}>
-            {t('done')}
-          </Button>
-        </div>
       </div>
-    </Scrim>
+      <div className="modalfoot">
+        <div className="flex-1" />
+        <Button variant="primary" onClick={onClose}>
+          {t('done')}
+        </Button>
+      </div>
+    </Dialog>
   )
 }
