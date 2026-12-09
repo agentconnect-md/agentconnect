@@ -55,13 +55,15 @@ const Loading = () => (
 export function SharedFolderPage({ token: segment }: { token: string }) {
   const token = shareTokenOf(segment)
   const enabled = artifactsContentDomain() !== undefined
-  const [place, setPlace] = useState<Place>(() => placeOf(window.location.search))
+  // Null until mounted: the server renders this page too and has no address bar, so the query is read in an effect.
+  const [place, setPlace] = useState<Place | null>(null)
 
   // The browser's back and forward move between the folders and artifacts opened here.
   useEffect(() => {
-    const onPop = () => setPlace(placeOf(window.location.search))
-    window.addEventListener('popstate', onPop)
-    return () => window.removeEventListener('popstate', onPop)
+    const read = () => setPlace(placeOf(window.location.search))
+    read()
+    window.addEventListener('popstate', read)
+    return () => window.removeEventListener('popstate', read)
   }, [])
   const go = useCallback((next: Place) => {
     window.history.pushState(null, '', hrefOf(next))
@@ -69,6 +71,7 @@ export function SharedFolderPage({ token: segment }: { token: string }) {
     window.scrollTo?.(0, 0)
   }, [])
 
+  if (place === null) return <Loading />
   if (!enabled || !token) return <ShareProblem problem={enabled ? 'notFound' : 'notEnabled'} />
   if (place.artifactId)
     return <FolderArtifact key={place.artifactId} token={token} artifactId={place.artifactId} go={go} />
