@@ -74,25 +74,49 @@ const ACCESS_TOGGLE = [
 export function RepositoryGrantSuspendedBadge({
   reason,
   compact = false,
-  installationUrl
+  installationUrl,
+  onReauthorize,
+  disabled = false
 }: {
   reason: RepoGrantStaleReason
   compact?: boolean
   /** The installation's page on GitHub, linked only for a repository the installation no longer reaches. */
   installationUrl?: string
+  /** Attests the grant again as the viewer; a repository the installation no longer reaches needs GitHub first. */
+  onReauthorize?: () => void
+  disabled?: boolean
 }) {
   const t = useTranslations('Integrations.dialog.workspaceFields')
+  const why = t(`grantSuspendedReason.${reason}`)
+  const content = (
+    <>
+      <Icon name="triangle-exclamation-point" size={11} />
+      {!compact && t('grantSuspended')}
+    </>
+  )
   return (
     <>
-      <span
-        role={compact ? 'img' : undefined}
-        aria-label={compact ? t('grantSuspended') : undefined}
-        className="badge flex-none bg-(--status-paused-soft) text-(--amber-500)"
-        title={t(`grantSuspendedReason.${reason}`)}
-      >
-        <Icon name="triangle-exclamation-point" size={11} />
-        {!compact && t('grantSuspended')}
-      </span>
+      {onReauthorize && reason !== 'repository_unreachable' ? (
+        <button
+          type="button"
+          aria-label={`${t('grantSuspended')} · ${t('grantReauthorize')}`}
+          className="badge flex-none cursor-pointer bg-(--status-paused-soft) text-(--amber-500) disabled:cursor-default disabled:opacity-60"
+          title={`${why}\n${t('grantReauthorize')}`}
+          disabled={disabled}
+          onClick={onReauthorize}
+        >
+          {content}
+        </button>
+      ) : (
+        <span
+          role={compact ? 'img' : undefined}
+          aria-label={compact ? t('grantSuspended') : undefined}
+          className="badge flex-none bg-(--status-paused-soft) text-(--amber-500)"
+          title={why}
+        >
+          {content}
+        </span>
+      )}
       {reason === 'repository_unreachable' && installationUrl && (
         // Its own line under the name, indented past the host mark: beside the badge it squeezes the name out of a narrow row.
         <span className="order-last basis-full pl-[26px]">

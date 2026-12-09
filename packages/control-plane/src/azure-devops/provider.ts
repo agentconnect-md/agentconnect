@@ -113,7 +113,7 @@ async function deriveAzureDevOpsWorkspace(derivation: CodeHostWorkspaceDerivatio
   }
 }
 
-// Every increase rechecks the human; write additionally requires the application's Contribute permission.
+// Every increase, and every attestation of a suspended grant, rechecks the human; write also requires the application's Contribute permission.
 async function upgradeAzureDevOpsGrant(ctx: CodeHostRepoAuthorizationContext): Promise<AgentRepoAuthDtoT | undefined> {
   const { deps, req, reply, orgId, agent, row, access, toDto } = ctx
   const refused = (status: 403 | 404 | 409 | 429 | 502, message: string): undefined => {
@@ -154,7 +154,10 @@ async function upgradeAzureDevOpsGrant(ctx: CodeHostRepoAuthorizationContext): P
       agentId: agent.id,
       ...(req.principal ? { actorUserId: req.principal.userId } : {}),
       frameType: 'gitcred/grant',
-      message: `azure devops repository ${updated.repoFullName} authorization upgraded (${row.access} → ${updated.access})`,
+      message:
+        row.access === updated.access
+          ? `azure devops repository ${updated.repoFullName} authorization attested again at ${updated.access}`
+          : `azure devops repository ${updated.repoFullName} authorization upgraded (${row.access} → ${updated.access})`,
       details: {
         repoAuthId: updated.id,
         provider: 'azure-devops',

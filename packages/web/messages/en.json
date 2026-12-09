@@ -2519,6 +2519,7 @@
         "accessFor": "Access for {name}",
         "lowerAccessRevoke": "Revoke and authorize again to lower access",
         "grantSuspended": "Suspended",
+        "grantReauthorize": "Authorize again as you",
         "grantSuspendedReason": {
           "access_lost": "The member who authorized it no longer has this repository access",
           "identity_unlinked": "The member who authorized it no longer has a linked account for this provider",

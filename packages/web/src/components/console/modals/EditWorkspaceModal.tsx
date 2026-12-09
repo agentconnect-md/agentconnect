@@ -1419,6 +1419,10 @@ export default function EditWorkspaceModal({
                       <RepositoryGrantSuspendedBadge
                         reason={authorization.stale.reason}
                         installationUrl={installationUrlOf(authorization)}
+                        onReauthorize={() =>
+                          void edits.updateRepository(authorization, { access: authorization.access })
+                        }
+                        disabled={rowBusy}
                       />
                     )}
                     <RepositoryAccessToggle

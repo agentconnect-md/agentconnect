@@ -191,9 +191,9 @@ export class PgAgentRepoAuthorizationRepo implements AgentRepoAuthorizationRepo 
         SELECT "agentId", "staleSince" FROM "agent_repo_authorization" WHERE id = ${id}::uuid FOR UPDATE
       `)
       if (!before) return null
-      // The raiser vouched for the new tier, which covers every lower one, so a stale grant is honored again.
+      // The raiser vouches for the new tier and every lower one; a stale grant may also be vouched for at its own tier.
       const raised = await tx.agentRepoAuthorization.updateMany({
-        where: { id, access: { in: RAISABLE_FROM[access] } },
+        where: { id, OR: [{ access: { in: RAISABLE_FROM[access] } }, { access, staleSince: { not: null } }] },
         data: {
           access,
           attestedByUserId: attestation.userId,

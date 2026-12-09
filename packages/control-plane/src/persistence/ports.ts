@@ -6604,7 +6604,7 @@ export interface AgentRepoAuthorizationRepo {
   listForRepository(orgId: OrgId, provider: CodeHostProvider, repoId: bigint): Promise<AgentRepoAuthorizationRecord[]>
   /** Raise a grant's capability tier after the caller's GitHub access is re-checked; a tier at or above `access` is left as is. */
   updateAccess(id: string, access: RepoAccess): Promise<AgentRepoAuthorizationRecord | null>
-  /** Raise a grant under an attestation: the caller becomes the attester, and `restored` says this write honored a stale grant again. */
+  /** Raise a grant, or attest a stale one at its own tier: the caller becomes the attester, and `restored` says this write honored a stale grant again. */
   raiseAttested(
     id: string,
     access: RepoAccess,
