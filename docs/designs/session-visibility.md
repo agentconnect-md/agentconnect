@@ -1072,6 +1072,11 @@ the agent learned from it"); silence is not an option.
   "Everyone" (`org`); each change saves at once, and the list stays editable
   while `org`. Anyone else reads both. Every other session keeps its single
   read-only audience.
+- The home composer's Chat with picker names people before the first message,
+  offering only members who can use every agent picked. The new conversation
+  starts private as any webchat session does; once each of its sessions exists,
+  the console writes that list through §4.3 as its owner, waiting out the 404 a
+  row not yet ingested returns (webchat-multi-agents.md §9.1).
 - Settings exposes owner-only provider access-sync switches, disabled by
   default. Slack follows current channel access (workspace access for public
   channels; conversation membership for restricted audiences); Feishu/Lark

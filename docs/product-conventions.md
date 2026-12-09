@@ -2713,8 +2713,9 @@ can also see that Agent. Selecting the label scopes Session results; it grants n
 access.
 
 Platform direct messages, Playground and webchat conversations, and sessions launched
-through the Web API default to **private**: only their owner can see them — deliberately no
-role exception, org owners included. Channel sessions, group direct messages, and
+through the Web API default to **private**: only their owner, and the members the owner
+shares them with, can see them — deliberately no role exception, org owners included.
+Channel sessions, group direct messages, and
 automation-originated sessions (hook, dream, agent-to-agent) default to **org**,
 visible to every organization member, and so does the run of a schedule hand-authored in
 an agent's own configuration, which the console never sees. A run of a console schedule
