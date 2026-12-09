@@ -708,7 +708,22 @@ describe('folders (artifacts.md §6.1 rules 8 and 9, §6.4)', () => {
   })
 
   it('makes a folder Anyone with the link after the public notice, then copies its public page', async () => {
-    const folder = folderOf()
+    // Only the owner shares (D42): Ana owns this folder.
+    const folder = folderOf({
+      owner: person('u-ana', 'Ana'),
+      viewerIsOwner: true,
+      role: 'owner',
+      sharing: sharingOf({ owner: person('u-ana', 'Ana'), entries: [] }),
+      permissions: {
+        addTo: true,
+        rename: true,
+        share: true,
+        move: true,
+        transferOwnership: true,
+        setEditorsCanShare: false,
+        delete: true
+      }
+    })
     const address = {
       id: 'folder-share-1',
       folderId: FOLDER,
