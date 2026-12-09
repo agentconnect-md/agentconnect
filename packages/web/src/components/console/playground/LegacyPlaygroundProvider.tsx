@@ -83,6 +83,7 @@ import { createWebchatDeltaBuffer, type WebchatDeltaBuffer } from '@/lib/webchat
 import { createWebchatStallWatch, type WebchatStallWatch } from '@/lib/webchat-stall-watch'
 import { filesMarker, type ComposerFile } from '@/lib/webchat-file'
 import { WEBCHAT_UPLOADS_FEATURE } from '@/lib/shared-file'
+import { applyPendingShare } from '@/lib/session-share'
 import {
   newSessionNotice,
   newSessionVerdict,
@@ -1000,6 +1001,7 @@ export function PlaygroundProvider({ children }: { children: ReactNode }) {
       const perAgent = agentSessionIds.current.get(id) ?? new Map<string, string>()
       perAgent.set(agentId ?? '', st.sessionId)
       agentSessionIds.current.set(id, perAgent)
+      void applyPendingShare(id, st.sessionId)
     }
     setPgSessions((cur) => {
       const s = cur[id]
