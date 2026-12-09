@@ -162,6 +162,10 @@ async function click(el: Element | null | undefined) {
     await flush()
   })
 }
+/** The end-follow-up confirmation, portalled to the body, and its buttons by label. */
+const confirmDialog = () => document.querySelector<HTMLElement>('[role="dialog"]')
+const inDialog = (label: string) =>
+  Array.from(confirmDialog()?.querySelectorAll('button') ?? []).find((b) => b.textContent === label)
 
 const text = () => container?.textContent ?? ''
 const rows = () => Array.from(container?.querySelectorAll<HTMLElement>('[data-subsession-row]') ?? [])
@@ -534,16 +538,16 @@ describe('SubsessionsPanel', () => {
     await render()
     await click(actions('End')[0])
     expect(wire.stops).toEqual([])
-    const confirm = container?.querySelector('[role="group"]')
-    expect(confirm?.textContent).toContain('End this follow-up? The agent will stop checking.')
-    await click(Array.from(confirm?.querySelectorAll('button') ?? []).find((b) => b.textContent === 'Keep'))
-    expect(container?.querySelector('[role="group"]')).toBeNull()
+    expect(confirmDialog()?.textContent).toContain('End this follow-up?')
+    expect(confirmDialog()?.textContent).toContain('The agent will stop checking.')
+    await click(inDialog('Cancel'))
+    expect(confirmDialog()).toBeNull()
     expect(wire.stops).toEqual([])
 
     await click(actions('End')[0])
-    await click(container?.querySelector('[role="group"]')?.querySelector('button'))
+    await click(inDialog('End follow-up'))
     expect(wire.stops).toEqual([{ agentId: 'agent-a', sessionId: 'fu-waiting' }])
-    expect(container?.querySelector('[role="group"]')).toBeNull()
+    expect(confirmDialog()).toBeNull()
     // Ended, it waits behind the fold with what the End did.
     await unfold()
     expect(container?.querySelector('[data-subsession-stop]')?.textContent).toBe('Follow-up ended.')
@@ -560,7 +564,7 @@ describe('SubsessionsPanel', () => {
     wire.stopFailure = failure
     await render()
     await click(actions('End')[0])
-    await click(container?.querySelector('[role="group"]')?.querySelector('button'))
+    await click(inDialog('End follow-up'))
     expect(container?.querySelector('[data-subsession-stop]')?.textContent).toBe(notice)
   })
 
@@ -576,7 +580,7 @@ describe('SubsessionsPanel', () => {
       'Watch the waiting release\nNext check Oct 16, 9:00 AM\nThe release is published'
     )
     await click(actions('End')[0])
-    await click(container?.querySelector('[role="group"]')?.querySelector('button'))
+    await click(inDialog('End follow-up'))
     expect(wire.followUpStops).toEqual([{ agentId: 'agent-a', followUpId: 'item-1', parentSessionId: 'session-1' }])
     expect(wire.stops).toEqual([])
     await unfold()

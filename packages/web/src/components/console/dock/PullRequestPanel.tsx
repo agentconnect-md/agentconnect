@@ -8,6 +8,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { useTranslations } from 'next-intl'
 import { Spinner } from '@/components/marks'
 import { Icon } from '@/components/ui'
+import { ConfirmationDialog } from '@/components/console/ConfirmationDialog'
 import {
   ApiError,
   fetchSessionPullRequest,
@@ -378,12 +379,10 @@ export function PullRequestPanel({
       )
   }
 
-  // The direct merge's own in-flight/error state, kept apart from the auto-merge toggle's. Two presses:
-  // the first ARMS (reversible), the second (danger) actually merges — a one-click merge is irreversible,
-  // and the box's most prominent control must not spend it.
+  // The direct merge's own in-flight/error state, kept apart from the auto-merge toggle's; a merge can't be undone, so it asks first.
   const [mergeNow, setMergeNow] = useState<{ busy: boolean; err: string | null }>({ busy: false, err: null })
   const [mergeArmed, setMergeArmed] = useState(false)
-  // The head shown when Merge was armed: the confirm merges that commit or is refused, never a later push.
+  // The head shown when Merge was pressed: the confirmation merges that commit or is refused, never a later push.
   const mergeHead = useRef<string | null>(null)
   useEffect(() => {
     setMergeNow({ busy: false, err: null })
@@ -400,7 +399,7 @@ export function PullRequestPanel({
       },
       (e) => {
         setMergeNow({ busy: false, err: msg(e) })
-        // New commits: disarm and re-read, so the next Merge arms on the head then on screen.
+        // New commits: close the confirmation and re-read, so the next Merge asks about the head then on screen.
         if (e instanceof ApiError && e.code === 'PULL_REQUEST_HEAD_MOVED') {
           setMergeArmed(false)
           mergeHead.current = null
@@ -861,59 +860,28 @@ export function PullRequestPanel({
       {!view.degraded && view.state === 'open' && view.canMerge !== false ? (
         <div data-pr-merge="" className="flex flex-none flex-col gap-[6px] border-t border-(--border-subtle) px-3 py-2">
           <div className="flex items-center gap-2">
-            {mergeArmed ? (
-              <>
-                <button
-                  type="button"
-                  data-pr-merge-cancel=""
-                  className="dsbtn dsbtn-secondary sm flex-none disabled:pointer-events-none disabled:opacity-50"
-                  disabled={mergeNow.busy}
-                  title={t('keepOpen')}
-                  onClick={() => setMergeArmed(false)}
-                >
-                  {t('cancel')}
-                </button>
-                <button
-                  type="button"
-                  data-pr-merge-now=""
-                  className="dsbtn dsbtn-danger sm flex-none disabled:pointer-events-none disabled:opacity-50"
-                  disabled={!view.canArmAutoMerge || view.isDraft || mergeNow.busy}
-                  title={
-                    !view.canArmAutoMerge
-                      ? 'The owning agent’s repository access is below write tier, so merging is not available'
-                      : view.isDraft
-                        ? 'Draft pull requests can’t be merged'
-                        : 'Merge this pull request now (squash) — this cannot be undone'
-                  }
-                  onClick={doMerge}
-                >
-                  {mergeNow.busy ? <Spinner size={11} /> : <Icon name="git-merge" size={13} />}
-                  {t('confirmMerge')}
-                </button>
-              </>
-            ) : (
-              <button
-                type="button"
-                data-pr-merge-arm=""
-                className="dsbtn dsbtn-primary sm flex-none disabled:pointer-events-none disabled:opacity-50"
-                disabled={!view.canArmAutoMerge || view.isDraft === true}
-                title={
-                  !view.canArmAutoMerge
-                    ? 'The owning agent’s repository access is below write tier, so merging is not available'
-                    : view.isDraft
-                      ? 'Draft pull requests can’t be merged'
-                      : 'Merge this pull request now (squash)'
-                }
-                onClick={() => {
-                  mergeHead.current = view.headOid ?? null
-                  setMergeArmed(true)
-                }}
-              >
-                <Icon name="git-merge" size={13} />
-                {t('merge')}
-              </button>
-            )}
-            {mergeNow.err ? (
+            <button
+              type="button"
+              data-pr-merge-arm=""
+              className="dsbtn dsbtn-primary sm flex-none disabled:pointer-events-none disabled:opacity-50"
+              disabled={!view.canArmAutoMerge || view.isDraft === true}
+              title={
+                !view.canArmAutoMerge
+                  ? 'The owning agent’s repository access is below write tier, so merging is not available'
+                  : view.isDraft
+                    ? 'Draft pull requests can’t be merged'
+                    : 'Merge this pull request now (squash)'
+              }
+              onClick={() => {
+                mergeHead.current = view.headOid ?? null
+                setMergeNow({ busy: false, err: null })
+                setMergeArmed(true)
+              }}
+            >
+              <Icon name="git-merge" size={13} />
+              {t('merge')}
+            </button>
+            {mergeNow.err && !mergeArmed ? (
               <span
                 data-pr-merge-now-error=""
                 className="min-w-0 flex-1 font-sans text-[11px] font-normal leading-[1.4] text-(--status-error)"
@@ -922,6 +890,22 @@ export function PullRequestPanel({
               </span>
             ) : null}
           </div>
+          {mergeArmed ? (
+            <ConfirmationDialog
+              title={t('mergeConfirm.title')}
+              confirmLabel={t('merge')}
+              busy={mergeNow.busy}
+              busyLabel={t('mergeConfirm.merging')}
+              error={mergeNow.err}
+              onConfirm={doMerge}
+              onClose={() => {
+                setMergeArmed(false)
+                setMergeNow({ busy: false, err: null })
+              }}
+            >
+              <span data-pr-merge-confirm="">{t('mergeConfirm.body', { base: view.baseRef })}</span>
+            </ConfirmationDialog>
+          ) : null}
           {/* The box is armable in EVERY state a pull request can be in — running checks, requested
               changes, conflicts. That is the point of moving the watcher to the edge: GitHub's own
               auto-merge refused all of them, which is what made this control look broken. */}

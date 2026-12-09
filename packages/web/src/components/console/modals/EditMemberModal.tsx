@@ -5,6 +5,7 @@
 import { useEffect, useState } from 'react'
 import { useTranslations } from 'next-intl'
 import { Avatar, Button, Icon } from '@/components/ui'
+import { ConfirmationDialog } from '@/components/console/ConfirmationDialog'
 import {
   updateMemberRole,
   removeMember,
@@ -50,7 +51,7 @@ export default function EditMemberModal({
   const t = useTranslations('Settings.members.editDialog')
   const [role, setRole] = useState<MemberRole>(member.role)
   const [busy, setBusy] = useState(false)
-  const [removeArmed, setRemoveArmed] = useState(false)
+  const [asking, setAsking] = useState(false)
   const [err, setErr] = useState<string | null>(null)
   const [preview, setPreview] = useState<MemberRemovalPreviewDto | null>(null)
   const roleTiles = [
@@ -141,7 +142,6 @@ export default function EditMemberModal({
 
   const remove = async () => {
     if (busy) return
-    if (!removeArmed) return setRemoveArmed(true) // first click arms
     setBusy(true)
     setErr(null)
     try {
@@ -226,15 +226,18 @@ export default function EditMemberModal({
           <button
             disabled={member.lastOwner}
             title={member.lastOwner ? t('ownerRequired') : undefined}
-            onClick={() => void remove()}
-            className={`flex-none rounded-[7px] border border-[rgba(220,75,75,.4)] px-[11px] py-[6px] font-sans text-[12px] font-semibold leading-normal ${
-              removeArmed ? 'bg-(--status-error) text-white' : 'bg-(--surface-card) text-(--status-error)'
-            } ${member.lastOwner ? 'cursor-not-allowed opacity-55' : 'cursor-pointer'}`}
+            onClick={() => {
+              setErr(null)
+              setAsking(true)
+            }}
+            className={`flex-none rounded-[7px] border border-[rgba(220,75,75,.4)] bg-(--surface-card) px-[11px] py-[6px] font-sans text-[12px] font-semibold leading-normal text-(--status-error) ${
+              member.lastOwner ? 'cursor-not-allowed opacity-55' : 'cursor-pointer'
+            }`}
           >
-            {removeArmed ? (onLeave ? t('confirmLeave') : t('confirmRemove')) : onLeave ? t('leave') : t('remove')}
+            {onLeave ? t('leave') : t('remove')}
           </button>
         </div>
-        {err && (
+        {err && !asking && (
           <div className="mt-3 font-sans text-[12px] font-normal leading-normal text-(--status-error)">
             {t('changeFailed', { error: err })}
           </div>
@@ -247,6 +250,23 @@ export default function EditMemberModal({
         </Button>
         {canEditRole && <Button onClick={() => void save()}>{busy ? t('saving') : t('saveChanges')}</Button>}
       </div>
+      {asking && (
+        <ConfirmationDialog
+          title={onLeave ? t('confirm.leaveTitle') : t('confirm.removeTitle', { name: member.name })}
+          confirmLabel={onLeave ? t('leave') : t('remove')}
+          busy={busy}
+          busyLabel={onLeave ? t('leaving') : t('removing')}
+          error={err ? t('changeFailed', { error: err }) : null}
+          destructive
+          onConfirm={() => void remove()}
+          onClose={() => {
+            setAsking(false)
+            setErr(null)
+          }}
+        >
+          {onLeave ? t('confirm.leaveBody') : t('confirm.removeBody')}
+        </ConfirmationDialog>
+      )}
     </>
   )
 }

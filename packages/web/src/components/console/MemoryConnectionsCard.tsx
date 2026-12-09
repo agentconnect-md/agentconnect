@@ -25,6 +25,7 @@ import {
 } from '@/lib/api'
 import { AgentIconView, LoadingState } from '@/components/marks'
 import { Button, Icon } from '@/components/ui'
+import { ConfirmationDialog } from '@/components/console/ConfirmationDialog'
 import {
   configFitsFields,
   configFromValues,
@@ -141,6 +142,14 @@ export function MemoryConnectionsCard({ canManage }: { canManage: boolean }) {
   const [openId, setOpenId] = useState<string | null>(null)
   const [actionId, setActionId] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
+  // A delete can't be undone, so it asks first; rotating applies at once.
+  const [asking, setAsking] = useState<{
+    id: string
+    title: string
+    body: string
+    label: string
+    action: () => Promise<unknown>
+  } | null>(null)
 
   const installationById = useMemo(
     () => new Map(installations.map((installation) => [installation.id, installation])),
@@ -174,8 +183,7 @@ export function MemoryConnectionsCard({ canManage }: { canManage: boolean }) {
     await Promise.all([mutateInstallations(), mutateConnections()])
   }
 
-  const run = async (id: string, confirmText: string, action: () => Promise<unknown>) => {
-    if (!window.confirm(confirmText)) return
+  const run = async (id: string, action: () => Promise<unknown>) => {
     setActionId(id)
     setError(null)
     try {
@@ -239,11 +247,15 @@ export function MemoryConnectionsCard({ canManage }: { canManage: boolean }) {
             open={openId === connection.id}
             onToggle={() => setOpenId((current) => (current === connection.id ? null : connection.id))}
             onEdit={() => setEditing(connection)}
-            onRotate={() =>
-              void run(connection.id, t('rotateConfirm'), () => rotateExternalMemoryConnectionGrant(connection.id))
-            }
+            onRotate={() => void run(connection.id, () => rotateExternalMemoryConnectionGrant(connection.id))}
             onDelete={() =>
-              void run(connection.id, t('deleteConnectionConfirm'), () => deleteExternalMemoryConnection(connection.id))
+              setAsking({
+                id: connection.id,
+                title: t('deleteConnectionTitle'),
+                body: t('deleteConnectionBody'),
+                label: t('delete'),
+                action: () => deleteExternalMemoryConnection(connection.id)
+              })
             }
           />
         ))
@@ -277,9 +289,13 @@ export function MemoryConnectionsCard({ canManage }: { canManage: boolean }) {
                 className="lnk flex-none text-[11.5px] text-(--red-600)"
                 disabled={actionId === installation.id}
                 onClick={() =>
-                  void run(installation.id, t('deleteInstallationConfirm', { pluginId: installation.pluginId }), () =>
-                    deleteMemoryPluginInstallation(installation.id)
-                  )
+                  setAsking({
+                    id: installation.id,
+                    title: t('deleteInstallationTitle', { pluginId: installation.pluginId }),
+                    body: t('cannotUndo'),
+                    label: t('remove'),
+                    action: () => deleteMemoryPluginInstallation(installation.id)
+                  })
                 }
               >
                 {t('remove')}
@@ -292,6 +308,21 @@ export function MemoryConnectionsCard({ canManage }: { canManage: boolean }) {
         <div className="border-t border-(--border-subtle) px-4 py-3 font-sans text-[12px] text-(--status-error)">
           {error}
         </div>
+      )}
+
+      {asking && (
+        <ConfirmationDialog
+          title={asking.title}
+          confirmLabel={asking.label}
+          destructive
+          onConfirm={() => {
+            setAsking(null)
+            void run(asking.id, asking.action)
+          }}
+          onClose={() => setAsking(null)}
+        >
+          {asking.body}
+        </ConfirmationDialog>
       )}
 
       {creating && (

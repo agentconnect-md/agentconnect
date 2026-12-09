@@ -141,6 +141,14 @@ async function pick(name: string, label: string) {
 const dialog = () => document.body.querySelector('[role="dialog"][aria-modal="true"]')
 const button = (label: string) => all('button').find((node) => node.textContent?.trim() === label)
 
+/** The Apply to all confirmation, portalled to the body beside the rules editor, and its buttons. */
+const applyAllDialog = () =>
+  [...document.querySelectorAll<HTMLElement>('[role="dialog"]')].find((d) =>
+    d.textContent?.includes('Existing rules on this bot’s channels will be replaced.')
+  )
+const inApplyAll = (label: string) =>
+  [...(applyAllDialog()?.querySelectorAll('button') ?? [])].find((b) => b.textContent === label)
+
 describe('IntegrationChannelList for an assistant-mode agent', () => {
   it('shows no lock banner, and keeps a room and a Slack DM on one session', async () => {
     await render([room({ trigger: 'mention' }), room({ channelId: 'D1', name: '@alice', kind: 'im', trigger: 'any' })])
@@ -172,8 +180,6 @@ describe('IntegrationChannelList for an assistant-mode agent', () => {
   })
 
   it('applies a decision to every channel, an Off one included', async () => {
-    const confirm = vi.fn(() => true)
-    vi.stubGlobal('confirm', confirm)
     await render([
       room({ trigger: 'mention' }),
       room({ channelId: 'C2', name: 'random' }),
@@ -181,8 +187,9 @@ describe('IntegrationChannelList for an assistant-mode agent', () => {
     ])
     await click(all('button[aria-label="Add decision"]')[0])
     await click(button('Apply to all channels'))
-    expect(confirm).toHaveBeenCalledWith(expect.stringContaining('all 3 channels'))
+    expect(applyAllDialog()?.textContent).toContain('Apply to all 3 channels?')
+    expect(data.setChannelDecision).not.toHaveBeenCalled()
+    await click(inApplyAll('Apply'))
     expect(data.setChannelDecision.mock.calls.map((call) => call[1])).toEqual(['C1', 'C2', 'C3'])
-    vi.unstubAllGlobals()
   })
 })

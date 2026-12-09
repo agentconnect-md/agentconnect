@@ -309,6 +309,8 @@ const button = (scope: ParentNode, label: string) =>
   )
 /** The row's decision and stop buttons, not its links or preview line. */
 const actions = (row: Element) => [...row.querySelectorAll('.dsbtn')].map((b) => b.textContent?.trim())
+/** The confirmation dialog, portalled to the body. */
+const dialog = () => document.querySelector<HTMLElement>('[role="dialog"]')
 
 describe('the Activity view for anyone who can view the agent', () => {
   it('groups tasks and follow-ups with their place, and reads nothing an editor alone sees', async () => {
@@ -531,14 +533,13 @@ describe('follow-ups in Activity', () => {
     const row = taskRow(host, 'sid-follow')
     await click(button(row, 'End'))
     expect(api.stopAssistantSubsession).not.toHaveBeenCalled()
-    expect(row.querySelector('[role="group"]')?.textContent).toContain(
-      'End this follow-up? The agent will stop checking.'
-    )
+    expect(dialog()?.textContent).toContain('End this follow-up?')
+    expect(dialog()?.textContent).toContain('The agent will stop checking.')
     const reads = api.fetchAssistantSubsessions.mock.calls.length
-    await click(button(row.querySelector('[role="group"]')!, 'End follow-up'))
+    await click(button(dialog()!, 'End follow-up'))
     expect(api.stopAssistantSubsession).toHaveBeenCalledWith(AGENT, 'sid-follow')
     expect(row.querySelector('[data-subsession-stop]')?.textContent).toBe('Follow-up ended.')
-    expect(row.querySelector('[role="group"]')).toBeNull()
+    expect(dialog()).toBeNull()
     expect(api.fetchAssistantSubsessions.mock.calls.length).toBeGreaterThan(reads)
   })
 
@@ -553,7 +554,7 @@ describe('follow-ups in Activity', () => {
     expect(actions(unchecked!)).toEqual(['End'])
     expect(actions(other!)).toEqual([])
     await click(button(unchecked!, 'End'))
-    await click(button(unchecked!.querySelector('[role="group"]')!, 'End follow-up'))
+    await click(button(dialog()!, 'End follow-up'))
     expect(api.stopAssistantFollowUp).toHaveBeenCalledWith(AGENT, 'item-9', 'sid-parent')
     expect(api.stopAssistantSubsession).not.toHaveBeenCalled()
     expect(unchecked!.querySelector('[data-subsession-stop]')?.textContent).toBe('Follow-up ended.')
@@ -601,9 +602,10 @@ describe('Waiting for you', () => {
     const draft = host.querySelector('[data-assistant-draft="draft-1"]')!
     await click(button(draft, 'Approve'))
     expect(api.decideAssistantDraft).not.toHaveBeenCalled()
-    const confirm = draft.querySelector('[role="group"]')!
-    expect(confirm.textContent).toContain('Post this to #support now?')
-    expect(actions(draft)).toEqual(['Approve', 'Cancel'])
+    const confirm = dialog()!
+    expect(confirm.textContent).toContain('Post this now?')
+    expect(confirm.textContent).toContain('It’s posted to #support.')
+    expect(button(confirm, 'Cancel')).toBeTruthy()
     await click(button(confirm, 'Approve'))
     expect(api.decideAssistantDraft).toHaveBeenCalledWith(AGENT, 'draft-1', 'approve')
     expect(draft.querySelector('[data-assistant-draft-outcome]')?.textContent).toBe('Posted.')
@@ -615,8 +617,9 @@ describe('Waiting for you', () => {
     const host = await mount(true)
     const row = host.querySelector('[data-assistant-draft="draft-1"]')!
     await click(button(row, 'Discard'))
-    expect(row.querySelector('[role="group"]')?.textContent).toContain('Discard this draft? Nothing is posted.')
-    await click(button(row.querySelector('[role="group"]')!, 'Discard'))
+    expect(dialog()?.textContent).toContain('Discard this draft?')
+    expect(dialog()?.textContent).toContain('Nothing is posted.')
+    await click(button(dialog()!, 'Discard'))
     expect(api.decideAssistantDraft).toHaveBeenCalledWith(AGENT, 'draft-1', 'discard')
     expect(row.textContent).toContain('Discarded. Nothing was posted.')
   })
@@ -625,8 +628,8 @@ describe('Waiting for you', () => {
     const host = await mount(true)
     const draft = host.querySelector('[data-assistant-draft="draft-1"]')!
     await click(button(draft, 'Discard'))
-    await click(button(draft, 'Cancel'))
-    expect(draft.querySelector('[role="group"]')).toBeNull()
+    await click(button(dialog()!, 'Cancel'))
+    expect(dialog()).toBeNull()
     expect(button(draft, 'Approve')).toBeTruthy()
     expect(api.decideAssistantDraft).not.toHaveBeenCalled()
   })
@@ -645,7 +648,7 @@ describe('Waiting for you', () => {
     const host = await mount(true)
     const draft = host.querySelector('[data-assistant-draft="draft-1"]')!
     await click(button(draft, 'Approve'))
-    await click(button(draft.querySelector('[role="group"]')!, 'Approve'))
+    await click(button(dialog()!, 'Approve'))
     expect(draft.querySelector('[data-assistant-draft-outcome]')?.textContent).toBe(text)
   })
 
@@ -658,7 +661,7 @@ describe('Waiting for you', () => {
     const host = await mount(true)
     const draft = host.querySelector('[data-assistant-draft="draft-1"]')!
     await click(button(draft, 'Approve'))
-    await click(button(draft.querySelector('[role="group"]')!, 'Approve'))
+    await click(button(dialog()!, 'Approve'))
     expect(draft.querySelector('[data-assistant-draft-outcome]')?.textContent).toBe(text)
     expect(actions(draft)).toEqual([])
   })
@@ -668,7 +671,7 @@ describe('Waiting for you', () => {
     const host = await mount(true)
     const draft = host.querySelector('[data-assistant-draft="draft-1"]')!
     await click(button(draft, 'Approve'))
-    await click(button(draft.querySelector('[role="group"]')!, 'Approve'))
+    await click(button(dialog()!, 'Approve'))
     expect(draft.querySelector('[role="alert"]')?.textContent).toBe('Couldn’t decide. Try again.')
     expect(button(draft, 'Approve')).toBeTruthy()
 
@@ -676,7 +679,7 @@ describe('Waiting for you', () => {
     mocks.decideFailure = new ApiError('unconfirmed', 503, 'DECISION_UNCONFIRMED')
     const reads = api.fetchAssistantDrafts.mock.calls.length
     await click(button(draft, 'Approve'))
-    await click(button(draft.querySelector('[role="group"]')!, 'Approve'))
+    await click(button(dialog()!, 'Approve'))
     expect(api.fetchAssistantDrafts.mock.calls.length).toBeGreaterThan(reads)
     expect(draft.querySelector('[data-assistant-draft-outcome]')?.textContent).toBe(
       'Couldn’t confirm the decision. It is still waiting for approval.'
@@ -684,7 +687,7 @@ describe('Waiting for you', () => {
     expect(draft.querySelector('[role="alert"]')).toBeNull()
     mocks.decideFailure = null
     await click(button(draft, 'Approve'))
-    await click(button(draft.querySelector('[role="group"]')!, 'Approve'))
+    await click(button(dialog()!, 'Approve'))
     expect(draft.querySelector('[data-assistant-draft-outcome]')?.textContent).toBe('Posted.')
   })
 
@@ -696,7 +699,7 @@ describe('Waiting for you', () => {
     mocks.drafts = []
     mocks.decideFailure = new ApiError('unconfirmed', 503, 'DECISION_UNCONFIRMED')
     const reads = api.fetchAssistantDrafts.mock.calls.length
-    await click(button(draft.querySelector('[role="group"]')!, 'Approve'))
+    await click(button(dialog()!, 'Approve'))
     await act(async () => {})
     expect(api.fetchAssistantDrafts.mock.calls.length).toBeGreaterThan(reads)
     const row = host.querySelector('[data-assistant-draft="draft-1"]')!
@@ -713,14 +716,14 @@ describe('Waiting for you', () => {
     const host = await mount(true)
     const draft = host.querySelector('[data-assistant-draft="draft-1"]')!
     await click(button(draft, 'Approve'))
-    await click(button(draft.querySelector('[role="group"]')!, 'Approve'))
+    await click(button(dialog()!, 'Approve'))
     // An unconfirmed decision on the other draft reads the list again, which no longer holds the first.
     mocks.drafts = [REPLY]
     mocks.decideFailure = new ApiError('unconfirmed', 503, 'DECISION_UNCONFIRMED')
     const reply = host.querySelector('[data-assistant-draft="draft-2"]')!
     const reads = api.fetchAssistantDrafts.mock.calls.length
     await click(button(reply, 'Approve'))
-    await click(button(reply.querySelector('[role="group"]')!, 'Approve'))
+    await click(button(dialog()!, 'Approve'))
     expect(api.fetchAssistantDrafts.mock.calls.length).toBeGreaterThan(reads)
     const row = host.querySelector('[data-assistant-draft="draft-1"]')
     expect(row?.querySelector('[data-assistant-draft-outcome]')?.textContent).toBe('Posted.')
@@ -763,8 +766,9 @@ describe('Waiting for you', () => {
     const host = await mount(true)
     const row = host.querySelector('[data-assistant-draft="proposal-1"]')!
     await click(button(row, 'Approve'))
-    expect(row.querySelector('[role="group"]')?.textContent).toContain('Run this now? It runs as a task in #support.')
-    await click(button(row.querySelector('[role="group"]')!, 'Approve'))
+    expect(dialog()?.textContent).toContain('Run this now?')
+    expect(dialog()?.textContent).toContain('It runs as a task in #support.')
+    await click(button(dialog()!, 'Approve'))
     expect(api.decideAssistantDraft).toHaveBeenCalledWith(AGENT, 'proposal-1', 'approve')
     expect(row.querySelector('[data-assistant-draft-outcome]')?.textContent).toBe(
       'Approved. It runs as a task in #support.'
@@ -778,8 +782,9 @@ describe('Waiting for you', () => {
     const host = await mount(true)
     const row = host.querySelector('[data-assistant-draft="proposal-1"]')!
     await click(button(row, 'Deny'))
-    expect(row.querySelector('[role="group"]')?.textContent).toContain('Deny this proposal? Nothing is run.')
-    await click(button(row.querySelector('[role="group"]')!, 'Deny'))
+    expect(dialog()?.textContent).toContain('Deny this proposal?')
+    expect(dialog()?.textContent).toContain('Nothing is run.')
+    await click(button(dialog()!, 'Deny'))
     expect(api.decideAssistantDraft).toHaveBeenCalledWith(AGENT, 'proposal-1', 'discard')
     expect(row.querySelector('[data-assistant-draft-outcome]')?.textContent).toBe('Denied. Nothing was run.')
   })
@@ -791,13 +796,13 @@ describe('Waiting for you', () => {
     const host = await mount(true)
     const row = host.querySelector('[data-assistant-draft="proposal-1"]')!
     await click(button(row, 'Approve'))
-    await click(button(row.querySelector('[role="group"]')!, 'Approve'))
+    await click(button(dialog()!, 'Approve'))
     expect(row.querySelector('[data-assistant-draft-outcome]')?.textContent).toBe(limit)
     expect(button(row, 'Approve')).toBeTruthy()
     mocks.decideFailure = null
     mocks.outcome = { status: 'executing', failure: null }
     await click(button(row, 'Approve'))
-    await click(button(row.querySelector('[role="group"]')!, 'Approve'))
+    await click(button(dialog()!, 'Approve'))
     expect(row.querySelector('[data-assistant-draft-outcome]')?.textContent).toBe(
       'Approved. It runs as a task in #support.'
     )
@@ -822,10 +827,9 @@ describe('Waiting for you', () => {
     expect(proposed.textContent).not.toContain('Done when')
     expect(proposed.textContent).toContain('First check')
     await click(button(row, 'Approve'))
-    expect(row.querySelector('[role="group"]')?.textContent).toContain(
-      'Take this follow-up in #support? The agent will follow up for you, and nothing else will run.'
-    )
-    await click(button(row.querySelector('[role="group"]')!, 'Approve'))
+    expect(dialog()?.textContent).toContain('Take this follow-up?')
+    expect(dialog()?.textContent).toContain('The agent follows up for you in #support, and nothing else runs.')
+    await click(button(dialog()!, 'Approve'))
     const outcome = row.querySelector('[data-assistant-draft-outcome]')!
     expect(outcome.textContent).toContain('Approved. The follow-up was taken and will report back in #support.')
     expect(outcome.querySelector('a')?.getAttribute('href')).toBe('/example/sessions/sid-support')
@@ -838,7 +842,7 @@ describe('Waiting for you', () => {
     const host = await mount(true)
     const row = host.querySelector('[data-assistant-draft="proposal-2"]')!
     await click(button(row, 'Approve'))
-    await click(button(row.querySelector('[role="group"]')!, 'Approve'))
+    await click(button(dialog()!, 'Approve'))
     const outcome = row.querySelector('[data-assistant-draft-outcome]')!
     expect(outcome.textContent).toBe('Approved. The follow-up was taken and will report back in #support.')
     expect(outcome.querySelector('a')).toBeNull()
@@ -850,7 +854,7 @@ describe('Waiting for you', () => {
     const host = await mount(true)
     const row = host.querySelector('[data-assistant-draft="proposal-2"]')!
     await click(button(row, 'Approve'))
-    await click(button(row.querySelector('[role="group"]')!, 'Approve'))
+    await click(button(dialog()!, 'Approve'))
     expect(row.querySelector('[data-assistant-draft-outcome]')?.textContent).toBe(
       'Couldn’t take the follow-up: its follow-up is gone.'
     )

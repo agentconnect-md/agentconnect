@@ -13,7 +13,13 @@ import {
   type AssistantSubsessionDto,
   type AssistantSubsessionsPageDto
 } from '@/lib/api'
-import { followUpEndKeys, followUpNextKey, followUpOf, taskRunning, taskStopKey } from '@/components/console/follow-up'
+import {
+  EndFollowUpDialog,
+  followUpNextKey,
+  followUpOf,
+  taskRunning,
+  taskStopKey
+} from '@/components/console/follow-up'
 import {
   PlaceMark,
   StopNote,
@@ -24,7 +30,6 @@ import {
   useTaskStops,
   type StopState
 } from '@/components/console/task-list'
-import { ConfirmStrip } from '@/components/console/ConfirmStrip'
 import { FoldToggle, LineGroup, LineRow, foldRows, runningFirst } from '@/components/console/dock/task-lines'
 import { useOrgs } from '@/lib/org-context'
 import Link from 'next/link'
@@ -422,7 +427,7 @@ function SubsessionLine({
       timeTip={timeTip}
       done={finished}
       attrs={{ 'data-subsession-row': row.state, 'data-follow-up': followUp?.status }}
-      {...(stoppable && !confirming
+      {...(stoppable
         ? {
             stop: {
               label: followUp ? t('end') : t('stop'),
@@ -432,14 +437,12 @@ function SubsessionLine({
           }
         : {})}
       note={
-        confirming ? (
-          <ConfirmStrip
-            prompt={tf(followUp ? followUpEndKeys(followUp).prompt : 'endConfirm')}
-            confirm={tf(followUp ? followUpEndKeys(followUp).confirm : 'end')}
-            keep={tf('keep')}
+        confirming && followUp ? (
+          <EndFollowUpDialog
+            followUp={followUp}
             busy={stop === 'busy'}
             onConfirm={() => void onStop(row).then(() => setConfirming(false))}
-            onKeep={() => setConfirming(false)}
+            onClose={() => setConfirming(false)}
           />
         ) : stop && stop !== 'busy' ? (
           <StopNote row={row} stop={stop} />

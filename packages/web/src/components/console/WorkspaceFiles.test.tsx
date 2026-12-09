@@ -875,7 +875,7 @@ it('navigates back to the root from the breadcrumb root label', async () => {
   expect(writeWorkspaceFile).toHaveBeenCalledWith('agent-a', 'top.md', { content: '' })
 })
 
-it('keeps file identity in the breadcrumb and confirms deletion inline', async () => {
+it('keeps file identity in the breadcrumb and confirms deletion in a dialog', async () => {
   workspace.entries = [
     {
       name: 'README.md',
@@ -890,10 +890,13 @@ it('keeps file identity in the breadcrumb and confirms deletion inline', async (
   const previewPane = container?.querySelector('[data-file-browser-pane="preview"]')
   expect(previewPane?.textContent).not.toContain('README.md')
   await clickButton('Delete')
-  expect(container?.querySelector('[role="alert"]')?.textContent).toContain('Delete this file?')
-  expect(container?.querySelector('[role="dialog"]')).toBeNull()
+  const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!
+  expect(dialog.textContent).toContain('Delete this file?')
+  expect(dialog.textContent).toContain('be undone.')
+  expect(deleteWorkspaceFile).not.toHaveBeenCalled()
 
-  await clickButton('Delete file')
+  const confirm = [...dialog.querySelectorAll('button')].find((button) => button.textContent?.trim() === 'Delete')
+  await act(async () => confirm?.click())
   expect(deleteWorkspaceFile).toHaveBeenCalledWith('agent-a', 'README.md', workspace.file.mtime)
 })
 
@@ -919,7 +922,7 @@ it('reopens the mobile preview before confirming deletion from the file list', a
   await clickButton('Delete')
   expect(previewPane?.classList.contains('flex')).toBe(true)
   expect(previewPane?.classList.contains('hidden')).toBe(false)
-  expect(previewPane?.querySelector('[role="alert"]')?.textContent).toContain('Delete this file?')
+  expect(document.querySelector('[role="dialog"]')?.textContent).toContain('Delete this file?')
 })
 
 it('returns mobile Cancel and Escape to the existing file preview', async () => {

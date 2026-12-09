@@ -23,7 +23,7 @@ import { useConsoleData } from '@/lib/data-context'
 import { useOrgs } from '@/lib/org-context'
 import { chatPlatformName, chatRoomSigil } from '@/lib/platform-labels'
 import { consoleKeys } from '@/lib/swr-keys'
-import { ConfirmStrip } from '@/components/console/ConfirmStrip'
+import { ConfirmationDialog } from '@/components/console/ConfirmationDialog'
 import { followUpOf, ProposedFollowUp } from '@/components/console/follow-up'
 import {
   BackgroundTaskRow,
@@ -505,7 +505,7 @@ function DraftRow({
         </PreviewLine>
       }
       actions={
-        canDecide && !confirming ? (
+        canDecide ? (
           <div className="flex gap-2" data-assistant-draft-actions>
             <DecisionButton
               label={proposal ? t('drafts.proposal.deny') : t('drafts.discard')}
@@ -527,31 +527,47 @@ function DraftRow({
             />
           ) : null}
           {canDecide && confirming ? (
-            <ConfirmStrip
-              prompt={
+            <ConfirmationDialog
+              title={
                 proposal
                   ? confirming === 'discard'
-                    ? t('drafts.proposal.denyConfirm')
+                    ? t('drafts.proposal.denyTitle')
                     : proposal.followUp
-                      ? t('drafts.proposal.takeConfirm', { place: target })
-                      : t('drafts.proposal.approveConfirm', { place: target })
+                      ? t('drafts.proposal.takeTitle')
+                      : t('drafts.proposal.approveTitle')
                   : confirming === 'discard'
-                    ? t('drafts.discardConfirm')
-                    : t('drafts.approveConfirm', { target })
+                    ? t('drafts.discardTitle')
+                    : t('drafts.approveTitle')
               }
-              confirm={
+              confirmLabel={
                 confirming !== 'discard'
                   ? t('drafts.approve')
                   : proposal
                     ? t('drafts.proposal.deny')
                     : t('drafts.discard')
               }
-              keep={t('drafts.cancel')}
               busy={busy}
-              tone={confirming === 'discard' ? 'danger' : 'primary'}
+              busyLabel={
+                confirming !== 'discard'
+                  ? t('drafts.approving')
+                  : proposal
+                    ? t('drafts.proposal.denying')
+                    : t('drafts.discarding')
+              }
+              destructive={confirming === 'discard'}
               onConfirm={() => void decide(confirming)}
-              onKeep={() => setConfirming(null)}
-            />
+              onClose={() => setConfirming(null)}
+            >
+              {proposal
+                ? confirming === 'discard'
+                  ? t('drafts.proposal.denyBody')
+                  : proposal.followUp
+                    ? t('drafts.proposal.takeBody', { place: target })
+                    : t('drafts.proposal.approveBody', { place: target })
+                : confirming === 'discard'
+                  ? t('drafts.discardBody')
+                  : t('drafts.approveBody', { target })}
+            </ConfirmationDialog>
           ) : null}
           {failure && canDecide ? (
             <div role="alert" className="mt-1 font-sans text-[12px] text-(--status-error)">

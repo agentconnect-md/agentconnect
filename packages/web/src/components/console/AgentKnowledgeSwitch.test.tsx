@@ -26,7 +26,8 @@ async function render(on: boolean) {
 }
 
 const toggle = () => host.querySelector<HTMLButtonElement>('button[role="switch"]')
-const dialog = () => host.querySelector('[role="dialog"]')
+// The confirmation portals to the body, outside the switch.
+const dialog = () => document.querySelector('[role="dialog"]')
 
 beforeEach(() => {
   ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true

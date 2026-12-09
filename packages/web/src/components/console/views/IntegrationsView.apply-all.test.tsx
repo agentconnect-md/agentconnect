@@ -183,18 +183,26 @@ afterEach(async () => {
   vi.unstubAllGlobals()
 })
 
+/** The Apply to all confirmation, portalled to the body beside the rules editor, and its buttons. */
+const applyAllDialog = () =>
+  [...document.querySelectorAll<HTMLElement>('[role="dialog"]')].find((d) =>
+    d.textContent?.includes('Existing rules on this bot’s channels will be replaced.')
+  )
+const inApplyAll = (label: string) =>
+  [...(applyAllDialog()?.querySelectorAll('button') ?? [])].find((b) => b.textContent === label)
+
 describe('the Bots list Apply to all', () => {
   it.each([
     ['in assistant mode', true],
     ['outside assistant mode', false]
   ])('reaches every channel of an agent %s, Off ones included', async (_, on) => {
     mocks.assistantAgents = new Set(on ? ['a1'] : [])
-    const confirm = vi.fn(() => true)
-    vi.stubGlobal('confirm', confirm)
     await expand()
     await click(addDecisionFor('ops'))
     await click(applyAll())
-    expect(confirm).toHaveBeenCalledWith(expect.stringContaining('all 3 channels'))
+    expect(applyAllDialog()?.textContent).toContain('Apply to all 3 channels?')
+    expect(mocks.setChannelDecision).not.toHaveBeenCalled()
+    await click(inApplyAll('Apply'))
     expect(mocks.setChannelDecision.mock.calls.map((call) => call[1]).sort()).toEqual(['C1', 'C2', 'C3'])
   })
 })

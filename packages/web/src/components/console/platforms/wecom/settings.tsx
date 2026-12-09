@@ -8,7 +8,6 @@ import { NOTES_QUIET_MINUTES } from '@/lib/notes'
 import { MOCK_MODE } from '@/lib/data'
 import { useOrgs } from '@/lib/org-context'
 import { ConfirmationDialog } from '@/components/console/ConfirmationDialog'
-import { ConfirmStrip } from '@/components/console/ConfirmStrip'
 import { Toggle } from '@/components/ui'
 import {
   clearWeComApp,
@@ -353,18 +352,19 @@ function ArchiveForm({
         </div>
       </form>
       {removing && (
-        <ConfirmStrip
-          prompt={t('removePrompt')}
-          confirm={t('remove')}
-          keep={t('keep')}
-          busy={busy}
+        <ConfirmationDialog
+          title={t('removeTitle')}
+          confirmLabel={t('remove')}
+          destructive
           onConfirm={() => {
             setRemoving(false)
             confirmed.current = false
             void run(() => clearWeComArchive(botId), t('removed'))
           }}
-          onKeep={() => setRemoving(false)}
-        />
+          onClose={() => setRemoving(false)}
+        >
+          {t('removeBody')}
+        </ConfirmationDialog>
       )}
       {result && (
         <p
@@ -593,17 +593,18 @@ function AppForm({
         </div>
       </form>
       {removing && (
-        <ConfirmStrip
-          prompt={t('removePrompt')}
-          confirm={t('remove')}
-          keep={t('keep')}
-          busy={busy}
+        <ConfirmationDialog
+          title={t('removeTitle')}
+          confirmLabel={t('remove')}
+          destructive
           onConfirm={() => {
             setRemoving(false)
             void run(() => clearWeComApp(botId), t('removed'))
           }}
-          onKeep={() => setRemoving(false)}
-        />
+          onClose={() => setRemoving(false)}
+        >
+          {t('removeBody')}
+        </ConfirmationDialog>
       )}
       {result && (
         <p

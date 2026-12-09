@@ -256,11 +256,7 @@
       "reported": "Reported",
       "notReported": "Not reported",
       "end": "End follow-up",
-      "endConfirm": "End this follow-up? The agent will stop checking.",
-      "endConfirmComesBack": "End this follow-up? The agent won’t come back to it.",
       "cancelReminder": "Cancel reminder",
-      "cancelReminderConfirm": "Cancel this reminder? Nothing will be posted.",
-      "keep": "Keep",
       "ended": "Follow-up ended.",
       "reminderCancelled": "Reminder cancelled.",
       "alreadyEnded": "This follow-up has already ended.",
@@ -303,7 +299,14 @@
         "firstCheck": "First check {time}",
         "noCheck": "No check until messaged",
         "watches": "Watches {url}"
-      }
+      },
+      "endTitle": "End this follow-up?",
+      "endBody": "The agent will stop checking.",
+      "endBodyComesBack": "The agent won’t come back to it.",
+      "cancelReminderTitle": "Cancel this reminder?",
+      "cancelReminderBody": "Nothing will be posted.",
+      "ending": "Ending…",
+      "cancellingReminder": "Cancelling…"
     },
     "taskList": {
       "groups": {
@@ -455,8 +458,12 @@
       "deleteAccount": "Delete account",
       "deleteAccountHint": "Leaves every organization and permanently deletes your account.",
       "delete": "Delete",
-      "confirmDelete": "Confirm delete",
-      "ownsOrganizations": "You’re the only owner of {orgs}. Delete these organizations or make someone else an owner first."
+      "ownsOrganizations": "You’re the only owner of {orgs}. Delete these organizations or make someone else an owner first.",
+      "confirm": {
+        "title": "Delete your account?",
+        "body": "You’ll leave every organization, and your account can’t be restored."
+      },
+      "deleting": "Deleting…"
     },
     "account": "Account",
     "name": "Name",
@@ -1146,10 +1153,8 @@
         "unresolvedThreads": "Unresolved threads",
         "autoFix": "Auto-fix",
         "merge": "Merge",
-        "confirmMerge": "Confirm merge",
         "mergeWhenReady": "Merge when ready",
         "watching": "Watching",
-        "cancel": "Cancel",
         "askAgain": "Ask again",
         "createPullRequest": "Create pull request",
         "open": "Open",
@@ -1167,7 +1172,6 @@
         "noThreads": "No unresolved review threads.",
         "botTitle": "A GitHub App identity, not a person",
         "outdatedTitle": "The commented lines have changed since this thread was opened",
-        "keepOpen": "Keep the pull request open",
         "branchNoRemote": "Branch {branch} isn’t tracking a remote branch. Push it first to set an upstream before creating a pull request.",
         "branchNoPullRequest": "Branch {branch} tracks {tracking}, and no pull request is linked to this session yet.",
         "sessionNoPullRequest": "No pull request is linked to this session yet.",
@@ -1186,7 +1190,12 @@
         },
         "threadsTruncated": "Showing the first {count} unresolved threads.",
         "lastCheck": "Last check: {error}",
-        "mergeForbidden": "Only people who can send messages in this session can merge its pull request."
+        "mergeForbidden": "Only people who can send messages in this session can merge its pull request.",
+        "mergeConfirm": {
+          "title": "Merge this pull request?",
+          "body": "It’s squash-merged into {base}. This can’t be undone.",
+          "merging": "Merging…"
+        }
       },
       "tasksPanel": {
         "idle": "Nothing running in the background.",
@@ -2177,12 +2186,10 @@
       "action": {
         "leaveLabel": "Leave {noun}",
         "leaveHint": "The bot leaves this {noun} in {platform} and is removed from this list. Add it back to undo.",
-        "leaveConfirm": "Remove the bot from {name}? It will leave the {noun} in {platform} and stop receiving messages there. Add it back to undo.",
         "directListing": "Bots can't be added to or removed from a {noun}. This entry will reappear on the next message.",
         "genericCannotLeave": "The bot remains in the {noun}. Remove it in {platform} instead, or this entry will reappear.",
         "removeLabel": "Remove from this list",
-        "onlyStopsShowing": "Only hides it from this list. {rest}",
-        "removeConfirm": "Remove {name} from this list? {rest}"
+        "onlyStopsShowing": "Only hides it from this list. {rest}"
       },
       "defaultDispatch": {
         "button": "Default dispatch: {agent}",
@@ -2207,8 +2214,7 @@
       "space": {
         "thisServer": "this server",
         "leaveTitle": "Leave {space}: the bot leaves the entire server and all of its {noun}",
-        "leaveAria": "Leave the server {space}",
-        "leaveConfirm": "Leave {space}? A {platform} bot can't leave a single {noun}. It will leave the entire server and remove all its {nounPlural} from this list. Re-invite it to undo."
+        "leaveAria": "Leave the server {space}"
       },
       "directMessages": "Direct messages",
       "codeChannels": "Code channels",
@@ -3040,7 +3046,6 @@
       "loadMore": "Load more",
       "cancel": "Cancel",
       "deleting": "Deleting…",
-      "deleteFile": "Delete file",
       "addFile": "Add file",
       "addFileIn": "Add file in {path}",
       "newFolder": "New folder",
@@ -3348,9 +3353,9 @@
           "live": "Live",
           "liveHint": "Live: the agent's shell loads it when a command needs it. The agent can read this value.",
           "removeLive": "Remove live secret {name}",
-          "removeLiveConfirm": "Remove {name}? Commands the agent runs from now on can't load it. A process that already loaded it, such as a running server, keeps the value until it is restarted.",
-          "removeLiveCancel": "Keep it",
-          "removeLiveAction": "Remove"
+          "removeLiveAction": "Remove",
+          "removeLiveTitle": "Remove {name}?",
+          "removeLiveBody": "Commands the agent runs from now on can’t load it. A process that already loaded it, such as a running server, keeps the value until it is restarted."
         }
       },
       "iconPicker": {
@@ -3899,11 +3904,8 @@
         "history": "History",
         "editMemory": "Edit memory",
         "deleteMemory": "Delete memory",
-        "deleteConfirm": "Delete “{name}”? {override}",
         "thisMemory": "this memory",
         "overrideWarning": "Deleting an override can reveal inherited memory.",
-        "confirmDeletion": "Confirm deletion",
-        "keepMemory": "Keep memory",
         "topicMissing": "This topic no longer exists.",
         "noOverview": "No overview yet. The agent maintains its memory itself as it works.",
         "memoryName": "Memory name",
@@ -4015,7 +4017,10 @@
         "delete": "Delete",
         "memorySaved": "Memory saved.",
         "memoryDeleted": "Memory deleted. Inherited memory may now be visible.",
-        "createUnconfirmed": "No saved memory found. An earlier request may still finish, so check your draft before saving again."
+        "createUnconfirmed": "No saved memory found. An earlier request may still finish, so check your draft before saving again.",
+        "deleteTitle": "Delete “{name}”?",
+        "deleteBody": "This can’t be undone.",
+        "deleting": "Deleting…"
       },
       "assistantMode": {
         "title": "Assistant mode",
@@ -4064,9 +4069,6 @@
           "noApprover": "No one can approve it",
           "approve": "Approve",
           "discard": "Discard",
-          "cancel": "Cancel",
-          "approveConfirm": "Post this to {target} now?",
-          "discardConfirm": "Discard this draft? Nothing is posted.",
           "decideFailed": "Couldn’t decide. Try again.",
           "upgradeDaemon": "Upgrade this agent’s daemon to decide drafts here.",
           "outcome": {
@@ -4087,12 +4089,7 @@
             "details": "Reason and details",
             "item": "For {title}",
             "deny": "Deny",
-            "approveConfirm": "Run this now? It runs as a task in {place}.",
-            "approveConfirmHere": "Run this now? It runs as a task in this conversation.",
-            "denyConfirm": "Deny this proposal? Nothing is run.",
             "dismiss": "Dismiss",
-            "takeConfirm": "Take this follow-up in {place}? The agent will follow up for you, and nothing else will run.",
-            "takeConfirmHere": "Take this follow-up in this conversation? The agent will follow up for you, and nothing else will run.",
             "outcome": {
               "executing": "Approved. It runs as a task in {place}.",
               "executingHere": "Approved. It runs as a task in this conversation.",
@@ -4110,12 +4107,27 @@
               "seeFollowUp": "See it in its conversation’s Tasks"
             },
             "kindTask": "Suggested task",
-            "kindFollowUp": "Suggested follow-up"
+            "kindFollowUp": "Suggested follow-up",
+            "approveTitle": "Run this now?",
+            "approveBody": "It runs as a task in {place}.",
+            "approveBodyHere": "It runs as a task in this conversation.",
+            "takeTitle": "Take this follow-up?",
+            "takeBody": "The agent follows up for you in {place}, and nothing else runs.",
+            "takeBodyHere": "The agent follows up for you in this conversation, and nothing else runs.",
+            "denyTitle": "Deny this proposal?",
+            "denyBody": "Nothing is run.",
+            "denying": "Denying…"
           },
           "kind": "Draft",
           "approves": "{name} approves",
           "inConversationApproves": "Anyone who may continue the conversation approves",
-          "someone": "Someone"
+          "someone": "Someone",
+          "approveTitle": "Post this now?",
+          "approveBody": "It’s posted to {target}.",
+          "discardTitle": "Discard this draft?",
+          "discardBody": "Nothing is posted.",
+          "approving": "Approving…",
+          "discarding": "Discarding…"
         },
         "permissions": {
           "badge": "Permission",
@@ -4334,9 +4346,7 @@
           "unsupported": "{runtime} can't ask for approval before an MCP tool call yet. Tools set to Needs approval or Always ask are refused for this agent."
         },
         "saving": "Saving…",
-        "returnToFull": "Return to Full access",
-        "confirmFull": "Allow every tool of {provider} for this agent again?",
-        "keepRestrictions": "Keep restrictions"
+        "returnToFull": "Return to Full access"
       }
     }
   },
@@ -5282,9 +5292,6 @@
       "connectionActions": "Connection actions",
       "rotateAccessKey": "Rotate access key",
       "deleteConnection": "Delete connection",
-      "rotateConfirm": "Rotate this connection's access key? Agents receive the new key before the old one is retired.",
-      "deleteConnectionConfirm": "Delete this connection? Unbind all agents first. Your backend data won't be deleted.",
-      "deleteInstallationConfirm": "Remove the plugin “{pluginId}”?",
       "attentionNeeded": "Needs attention: <code></code>",
       "endpoint": "Endpoint",
       "command": "Command",
@@ -5361,7 +5368,12 @@
           "fieldNumber": "{label} must be a number.",
           "fieldInteger": "{label} must be a whole number."
         }
-      }
+      },
+      "deleteConnectionTitle": "Delete this connection?",
+      "deleteConnectionBody": "Unbind all agents first. Your backend data won’t be deleted.",
+      "deleteInstallationTitle": "Remove the plugin “{pluginId}”?",
+      "cannotUndo": "This can’t be undone.",
+      "delete": "Delete"
     },
     "movedFromMemory": "Moved from agents' memory",
     "writtenBy": "Written by {name}",
@@ -6003,13 +6015,17 @@
         "urlWarning": "Changing the name changes the organization URL.",
         "deleteOrganization": "Delete organization",
         "removeDaemonsFirst": "Remove its daemons first.",
-        "confirmDelete": "Confirm delete",
         "delete": "Delete",
         "cancel": "Cancel",
         "saving": "Saving…",
         "save": "Save",
         "slugTaken": "That URL name is already taken.",
-        "hasDaemons": "This organization still has daemons. Remove them on the Daemons page first."
+        "hasDaemons": "This organization still has daemons. Remove them on the Daemons page first.",
+        "confirm": {
+          "title": "Delete {name}?",
+          "body": "Everything in this organization is deleted with it. This can’t be undone."
+        },
+        "deleting": "Deleting…"
       }
     },
     "members": {
@@ -6060,8 +6076,6 @@
         "removeOrganization": "Remove from organization",
         "leaveFallback": "Your access to Selected resources will be removed. If any resource is left without members, an organization owner will be added.",
         "removeFallback": "Removes their membership and access to Selected resources. Their sessions remain in history.",
-        "confirmLeave": "Confirm leave",
-        "confirmRemove": "Confirm remove",
         "leave": "Leave",
         "remove": "Remove",
         "changeFailed": "Couldn't complete this change: {error}",
@@ -6103,7 +6117,15 @@
         },
         "them": "them",
         "chatBots": "{count, plural, one {One chat bot bound to {object} will be disconnected.} other {# chat bots bound to {object} will be disconnected.}}",
-        "chatDirectMessages": "{count, plural, one {One direct message opened for {object} will be turned off.} other {# direct messages opened for {object} will be turned off.}}"
+        "chatDirectMessages": "{count, plural, one {One direct message opened for {object} will be turned off.} other {# direct messages opened for {object} will be turned off.}}",
+        "confirm": {
+          "removeTitle": "Remove {name}?",
+          "removeBody": "They’ll need a new invitation to come back.",
+          "leaveTitle": "Leave this organization?",
+          "leaveBody": "You’ll need a new invitation to come back."
+        },
+        "removing": "Removing…",
+        "leaving": "Leaving…"
       }
     },
     "sessionAccess": {
@@ -6401,8 +6423,8 @@
       "cancel": "Cancel",
       "delete": "Delete",
       "deleting": "Deleting…",
-      "deleteTitle": "Delete service account",
-      "deleteBody": "{name} and all of its keys will be deleted."
+      "deleteTitle": "Delete {name}?",
+      "deleteBody": "All of its keys are deleted with it. This can’t be undone."
     },
     "environment": {
       "title": "Variables & secrets",
@@ -6634,7 +6656,6 @@
       "rulesSubtitle": "Decides when <name>{agent}</name> responds in this channel",
       "rulesSubtitleApi": "Decides when <name>{agent}</name> answers a call over this API",
       "applyAll": "Apply to all channels",
-      "applyAllConfirm": "Apply these rules to all {count} channels on this bot? Existing rules will be replaced.",
       "applyAllFailed": "{count, plural, one {1 channel} other {# channels}} couldn't be saved ({names}): {message}",
       "close": "Close",
       "noDecisions": "No decisions yet. Create one to judge messages here.",
@@ -6668,7 +6689,10 @@
         "decisionUnavailable": "Decision unavailable. It was deleted or is no longer shared with you. Choose another.",
         "unsupported": "This deployment or the daemon serving this conversation doesn't support By decision yet. Upgrade and try again.",
         "failed": "Couldn't save. Your changes were kept. {message}"
-      }
+      },
+      "applyAllTitle": "Apply to all {count} channels?",
+      "applyAllBody": "Existing rules on this bot’s channels will be replaced.",
+      "apply": "Apply"
     },
     "try": {
       "title": "Try with an example",
@@ -8040,8 +8064,6 @@
         "tokenRequired": "Enter the access token again for this address.",
         "saved": "Archive server saved.",
         "remove": "Remove",
-        "removePrompt": "Remove the archive server and its access token?",
-        "keep": "Keep",
         "removed": "Archive server removed.",
         "confirm": {
           "title": "Connect the conversation archive?",
@@ -8082,7 +8104,9 @@
             "240": "4 hours",
             "1440": "1 day"
           }
-        }
+        },
+        "removeTitle": "Remove the archive server?",
+        "removeBody": "Its address and access token are removed from this bot."
       },
       "app": {
         "title": "WeCom app",
@@ -8093,8 +8117,6 @@
         "secretRequired": "Enter the app secret again for this enterprise ID.",
         "saved": "WeCom app saved.",
         "remove": "Remove",
-        "removePrompt": "Remove the enterprise ID and app secret from this bot?",
-        "keep": "Keep",
         "removed": "WeCom app removed.",
         "status": {
           "label": "Status",
@@ -8106,7 +8128,9 @@
             "ip_not_allowed": "This daemon’s address is not on the app’s trusted IP list",
             "unreachable": "Could not reach WeCom"
           }
-        }
+        },
+        "removeTitle": "Remove the app credentials?",
+        "removeBody": "The enterprise ID and app secret are removed from this bot."
       },
       "brand": "WeCom",
       "scan": {
@@ -8898,9 +8922,6 @@
       "detailAccess": "Access",
       "detailUpdated": "Updated",
       "restore": "Restore this revision",
-      "restoreConfirm": "Restore revision {number}? Its content becomes the newest revision, after r{latest}; every revision stays in the history.",
-      "restoreAction": "Restore",
-      "restoreCancel": "Cancel",
       "restoreStale": "Revision {number} was published in the meantime. Review it before restoring.",
       "restoreOrgLimit": "Your organization has used all of its artifact storage. Delete artifacts you no longer need, then try again.",
       "restoreForbidden": "Only the owner and editors can restore a revision.",

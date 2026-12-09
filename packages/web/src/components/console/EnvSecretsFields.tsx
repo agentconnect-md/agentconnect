@@ -13,7 +13,8 @@
 
 import { useState, type Dispatch, type SetStateAction } from 'react'
 import { useTranslations } from 'next-intl'
-import { Button, Icon } from '@/components/ui'
+import { Icon } from '@/components/ui'
+import { ConfirmationDialog } from '@/components/console/ConfirmationDialog'
 import { OrganizationRowBadge } from '@/components/console/OrganizationEnvironmentRows'
 
 // Env/secret key rule — mirrors the CP's AgentEnvBody / AgentSecretsPatchBody so a
@@ -328,30 +329,18 @@ export function EnvSecretsFields({
               </div>
             ))}
             {confirmingLive && onRemoveLiveSecret && (
-              <div
-                className={ROW_EDIT}
-                role="alertdialog"
-                aria-label={t('secrets.removeLive', { name: confirmingLive })}
+              <ConfirmationDialog
+                title={t('secrets.removeLiveTitle', { name: confirmingLive })}
+                confirmLabel={t('secrets.removeLiveAction')}
+                destructive
+                onConfirm={() => {
+                  onRemoveLiveSecret(confirmingLive)
+                  setConfirmingLive(null)
+                }}
+                onClose={() => setConfirmingLive(null)}
               >
-                <span className="font-sans text-[12.5px] leading-[1.5] text-(--text-secondary)">
-                  {t('secrets.removeLiveConfirm', { name: confirmingLive })}
-                </span>
-                <div className="flex items-center justify-end gap-2">
-                  <Button variant="secondary" size="sm" onClick={() => setConfirmingLive(null)}>
-                    {t('secrets.removeLiveCancel')}
-                  </Button>
-                  <Button
-                    variant="danger"
-                    size="sm"
-                    onClick={() => {
-                      onRemoveLiveSecret(confirmingLive)
-                      setConfirmingLive(null)
-                    }}
-                  >
-                    {t('secrets.removeLiveAction')}
-                  </Button>
-                </div>
-              </div>
+                {t('secrets.removeLiveBody')}
+              </ConfirmationDialog>
             )}
           </div>
         )}

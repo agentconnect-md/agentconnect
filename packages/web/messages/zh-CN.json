@@ -256,11 +256,7 @@
       "reported": "已汇报",
       "notReported": "未汇报",
       "end": "结束跟进",
-      "endConfirm": "确定结束此跟进？Agent 将停止检查。",
-      "endConfirmComesBack": "确定结束此跟进？Agent 到时不会再回来处理。",
       "cancelReminder": "取消提醒",
-      "cancelReminderConfirm": "确定取消此提醒？到时不会发送任何内容。",
-      "keep": "保留",
       "ended": "跟进已结束。",
       "reminderCancelled": "提醒已取消。",
       "alreadyEnded": "此跟进已结束。",
@@ -303,7 +299,14 @@
         "firstCheck": "首次检查：{time}",
         "noCheck": "收到消息前不检查",
         "watches": "将关注 {url}"
-      }
+      },
+      "endTitle": "结束此跟进？",
+      "endBody": "Agent 将停止检查。",
+      "endBodyComesBack": "Agent 到时不会再回来处理。",
+      "cancelReminderTitle": "取消此提醒？",
+      "cancelReminderBody": "到时不会发送任何内容。",
+      "ending": "结束中…",
+      "cancellingReminder": "取消中…"
     },
     "taskList": {
       "groups": {
@@ -455,8 +458,12 @@
       "deleteAccount": "删除账户",
       "deleteAccountHint": "退出所有组织，并永久删除你的账户。",
       "delete": "删除",
-      "confirmDelete": "确认删除",
-      "ownsOrganizations": "你是 {orgs} 的唯一所有者。请先删除这些组织，或把所有者交给其他成员。"
+      "ownsOrganizations": "你是 {orgs} 的唯一所有者。请先删除这些组织，或把所有者交给其他成员。",
+      "confirm": {
+        "title": "删除你的账户？",
+        "body": "你将退出所有组织，账户无法恢复。"
+      },
+      "deleting": "删除中…"
     },
     "account": "账户",
     "name": "姓名",
@@ -1146,10 +1153,8 @@
         "unresolvedThreads": "未解决的讨论",
         "autoFix": "自动修复",
         "merge": "合并",
-        "confirmMerge": "确认合并",
         "mergeWhenReady": "准备就绪后合并",
         "watching": "正在监控",
-        "cancel": "取消",
         "askAgain": "再次请求",
         "createPullRequest": "创建拉取请求",
         "open": "开放",
@@ -1167,7 +1172,6 @@
         "noThreads": "没有未解决的审查讨论。",
         "botTitle": "这是 GitHub App 身份，不是个人",
         "outdatedTitle": "此讨论创建后，相关代码行已发生变化",
-        "keepOpen": "保持拉取请求处于打开状态",
         "branchNoRemote": "分支 {branch} 没有跟踪远程分支。请先推送此分支并设置上游，然后再创建拉取请求。",
         "branchNoPullRequest": "分支 {branch} 跟踪 {tracking}，但此会话尚未关联拉取请求。",
         "sessionNoPullRequest": "此会话尚未关联拉取请求。",
@@ -1186,7 +1190,12 @@
         },
         "threadsTruncated": "未解决的讨论较多，当前仅显示前 {count} 条。",
         "lastCheck": "上次检查：{error}",
-        "mergeForbidden": "只有能在此会话中发送消息的成员才能合并其拉取请求。"
+        "mergeForbidden": "只有能在此会话中发送消息的成员才能合并其拉取请求。",
+        "mergeConfirm": {
+          "title": "合并此拉取请求？",
+          "body": "它会以 squash 方式合并到 {base}，且无法撤销。",
+          "merging": "合并中…"
+        }
       },
       "tasksPanel": {
         "idle": "后台没有正在运行的工作。",
@@ -2177,12 +2186,10 @@
       "action": {
         "leaveLabel": "离开{noun}",
         "leaveHint": "机器人会离开 {platform} 中的此{noun}，并从列表中移除。重新添加即可恢复。",
-        "leaveConfirm": "确定让机器人离开 {name} 吗？它会退出 {platform} 中的此{noun}，不再接收其中的消息。重新添加即可恢复。",
         "directListing": "无法在{noun}中添加或移除机器人。收到下一条消息后，该条目会重新出现。",
         "genericCannotLeave": "机器人仍会留在{noun}中。如需彻底移出，请在 {platform} 中移除，否则该条目会重新出现。",
         "removeLabel": "从列表中移除",
-        "onlyStopsShowing": "仅从当前列表中隐藏。{rest}",
-        "removeConfirm": "确定要从列表中移除{name}吗？{rest}"
+        "onlyStopsShowing": "仅从当前列表中隐藏。{rest}"
       },
       "defaultDispatch": {
         "button": "默认分发：{agent}",
@@ -2207,8 +2214,7 @@
       "space": {
         "thisServer": "此服务器",
         "leaveTitle": "离开 {space}：机器人将退出整个服务器及其中的所有{noun}",
-        "leaveAria": "离开服务器{space}",
-        "leaveConfirm": "确定要离开 {space} 吗？{platform} 机器人无法只退出单个{noun}，它会自动退出整个服务器，并从列表中移除其中的所有{nounPlural}。重新邀请即可恢复。"
+        "leaveAria": "离开服务器{space}"
       },
       "directMessages": "私信",
       "codeChannels": "Code 频道",
@@ -3040,7 +3046,6 @@
       "loadMore": "加载更多",
       "cancel": "取消",
       "deleting": "删除中…",
-      "deleteFile": "删除文件",
       "addFile": "添加文件",
       "addFileIn": "在 {path} 中添加文件",
       "newFolder": "新建文件夹",
@@ -3348,9 +3353,9 @@
           "live": "实时",
           "liveHint": "实时：命令需要时由 Agent 的 shell 加载，Agent 可以读取这个值。",
           "removeLive": "移除实时密钥 {name}",
-          "removeLiveConfirm": "要移除 {name} 吗？此后 Agent 运行的命令将无法加载它。已经加载过它的进程（例如正在运行的服务）会保留该值，直到重启。",
-          "removeLiveCancel": "保留",
-          "removeLiveAction": "移除"
+          "removeLiveAction": "移除",
+          "removeLiveTitle": "要移除 {name} 吗？",
+          "removeLiveBody": "此后 Agent 运行的命令将无法加载它。已经加载过它的进程（例如正在运行的服务）会保留该值，直到重启。"
         }
       },
       "iconPicker": {
@@ -3899,11 +3904,8 @@
         "history": "历史记录",
         "editMemory": "编辑记忆",
         "deleteMemory": "删除记忆",
-        "deleteConfirm": "确定删除“{name}”吗？{override}",
         "thisMemory": "此记忆",
         "overrideWarning": "删除覆盖项可能会显示继承的记忆。",
-        "confirmDeletion": "确认删除",
-        "keepMemory": "保留记忆",
         "topicMissing": "此主题已不存在。",
         "noOverview": "暂无概览。Agent 会在工作过程中自行维护记忆。",
         "memoryName": "记忆名称",
@@ -4015,7 +4017,10 @@
         "delete": "删除",
         "memorySaved": "记忆已保存。",
         "memoryDeleted": "记忆已删除。继承的记忆现在可能会显示出来。",
-        "createUnconfirmed": "未找到已保存的记忆。之前的请求可能仍在处理中，再次保存前请先检查草稿。"
+        "createUnconfirmed": "未找到已保存的记忆。之前的请求可能仍在处理中，再次保存前请先检查草稿。",
+        "deleteTitle": "确定删除“{name}”吗？",
+        "deleteBody": "此操作无法撤销。",
+        "deleting": "删除中…"
       },
       "assistantMode": {
         "title": "助理模式",
@@ -4064,9 +4069,6 @@
           "noApprover": "无人可审批",
           "approve": "批准",
           "discard": "丢弃",
-          "cancel": "取消",
-          "approveConfirm": "现在发到 {target}？",
-          "discardConfirm": "丢弃这份草稿？不会发送任何内容。",
           "decideFailed": "操作失败，请重试。",
           "upgradeDaemon": "升级此 Agent 的 Daemon 后才能在这里处理草稿。",
           "outcome": {
@@ -4087,12 +4089,7 @@
             "details": "原因和详情",
             "item": "事项：{title}",
             "deny": "拒绝",
-            "approveConfirm": "现在执行？它会作为任务在 {place} 执行。",
-            "approveConfirmHere": "现在执行？它会作为任务在此对话执行。",
-            "denyConfirm": "拒绝这项提议？不会执行任何操作。",
             "dismiss": "关闭",
-            "takeConfirm": "在 {place} 中接下这个跟进？Agent 会为你跟进，不会执行其他操作。",
-            "takeConfirmHere": "在此对话中接下这个跟进？Agent 会为你跟进，不会执行其他操作。",
             "outcome": {
               "executing": "已批准，作为任务在 {place} 执行。",
               "executingHere": "已批准，作为任务在此对话执行。",
@@ -4110,12 +4107,27 @@
               "seeFollowUp": "在所属对话的任务中查看"
             },
             "kindTask": "建议的任务",
-            "kindFollowUp": "建议的跟进"
+            "kindFollowUp": "建议的跟进",
+            "approveTitle": "现在执行？",
+            "approveBody": "它会作为任务在 {place} 执行。",
+            "approveBodyHere": "它会作为任务在此对话执行。",
+            "takeTitle": "接下这个跟进？",
+            "takeBody": "Agent 会在 {place} 中为你跟进，不会执行其他操作。",
+            "takeBodyHere": "Agent 会在此对话中为你跟进，不会执行其他操作。",
+            "denyTitle": "拒绝这项提议？",
+            "denyBody": "不会执行任何操作。",
+            "denying": "拒绝中…"
           },
           "kind": "草稿",
           "approves": "由 {name} 审批",
           "inConversationApproves": "可以继续该对话的人都能审批",
-          "someone": "某人"
+          "someone": "某人",
+          "approveTitle": "现在发布？",
+          "approveBody": "它会发到 {target}。",
+          "discardTitle": "丢弃这份草稿？",
+          "discardBody": "不会发送任何内容。",
+          "approving": "批准中…",
+          "discarding": "丢弃中…"
         },
         "permissions": {
           "badge": "权限",
@@ -4334,9 +4346,7 @@
           "unsupported": "{runtime} 暂不支持在调用 MCP 工具前请求审批。此 Agent 设为“需要审批”或“每次询问”的工具都会被拒绝。"
         },
         "saving": "正在保存…",
-        "returnToFull": "恢复完全访问",
-        "confirmFull": "要重新允许此 Agent 使用 {provider} 的所有工具吗？",
-        "keepRestrictions": "保留限制"
+        "returnToFull": "恢复完全访问"
       }
     }
   },
@@ -5282,9 +5292,6 @@
       "connectionActions": "连接操作",
       "rotateAccessKey": "轮换访问密钥",
       "deleteConnection": "删除连接",
-      "rotateConfirm": "确定要轮换此连接的访问密钥吗？Agent 会在旧密钥停用前收到新密钥。",
-      "deleteConnectionConfirm": "确定要删除此连接吗？请先解除所有 Agent 的绑定，后端数据会保留。",
-      "deleteInstallationConfirm": "确定要移除插件“{pluginId}”吗？",
       "attentionNeeded": "需要处理：<code></code>",
       "endpoint": "端点",
       "command": "命令",
@@ -5361,7 +5368,12 @@
           "fieldNumber": "{label} 必须是数字。",
           "fieldInteger": "{label} 必须是整数。"
         }
-      }
+      },
+      "deleteConnectionTitle": "删除此连接？",
+      "deleteConnectionBody": "请先解除所有 Agent 的绑定，后端数据会保留。",
+      "deleteInstallationTitle": "移除插件“{pluginId}”？",
+      "cannotUndo": "此操作无法撤销。",
+      "delete": "删除"
     },
     "movedFromMemory": "从 Agent 记忆迁入",
     "writtenBy": "写入者：{name}",
@@ -6003,13 +6015,17 @@
         "urlWarning": "更改名称会更改组织 URL。",
         "deleteOrganization": "删除组织",
         "removeDaemonsFirst": "请先移除其 Daemon。",
-        "confirmDelete": "确认删除",
         "delete": "删除",
         "cancel": "取消",
         "saving": "保存中…",
         "save": "保存",
         "slugTaken": "该 URL 名称已被占用。",
-        "hasDaemons": "此组织仍有 Daemon，请先前往 Daemon 页面移除。"
+        "hasDaemons": "此组织仍有 Daemon，请先前往 Daemon 页面移除。",
+        "confirm": {
+          "title": "删除 {name}？",
+          "body": "组织里的所有内容会一并删除，且无法撤销。"
+        },
+        "deleting": "删除中…"
       }
     },
     "members": {
@@ -6060,8 +6076,6 @@
         "removeOrganization": "从组织中移除",
         "leaveFallback": "你在“指定成员”资源中的访问权限将被移除。如果某个资源因此没有剩余成员，系统会自动添加一位组织所有者。",
         "removeFallback": "会移除该成员的组织成员资格，以及其在“指定成员”资源中的访问权限，历史会话仍会保留。",
-        "confirmLeave": "确认离开",
-        "confirmRemove": "确认移除",
         "leave": "离开",
         "remove": "移除",
         "changeFailed": "无法完成此更改：{error}",
@@ -6103,7 +6117,15 @@
         },
         "them": "该成员",
         "chatBots": "{count, plural, other {绑定到{object}的 # 个聊天机器人将被断开。}}",
-        "chatDirectMessages": "{count, plural, other {为{object}开启的 # 个私信将被关闭。}}"
+        "chatDirectMessages": "{count, plural, other {为{object}开启的 # 个私信将被关闭。}}",
+        "confirm": {
+          "removeTitle": "移除 {name}？",
+          "removeBody": "对方需要重新受邀才能回来。",
+          "leaveTitle": "离开此组织？",
+          "leaveBody": "你需要重新受邀才能回来。"
+        },
+        "removing": "移除中…",
+        "leaving": "离开中…"
       }
     },
     "sessionAccess": {
@@ -6401,8 +6423,8 @@
       "cancel": "取消",
       "delete": "删除",
       "deleting": "删除中…",
-      "deleteTitle": "删除服务账号",
-      "deleteBody": "将删除 {name} 及其全部密钥。"
+      "deleteTitle": "删除 {name}？",
+      "deleteBody": "它的全部密钥会一并删除，且无法撤销。"
     },
     "environment": {
       "title": "变量与密钥",
@@ -6634,7 +6656,6 @@
       "rulesSubtitle": "决定 <name>{agent}</name> 何时在此频道回复",
       "rulesSubtitleApi": "决定 <name>{agent}</name> 何时回应通过此 API 的调用",
       "applyAll": "应用到所有频道",
-      "applyAllConfirm": "将这些规则应用到此 Bot 的全部 {count} 个频道？已有规则将被替换。",
       "applyAllFailed": "{count, plural, other {# 个频道}}保存失败（{names}）：{message}",
       "close": "关闭",
       "noDecisions": "还没有决策。新建一个来评估这里的消息。",
@@ -6668,7 +6689,10 @@
         "decisionUnavailable": "决策不可用，它已被删除或不再与你共享。请选择其他决策。",
         "unsupported": "当前部署或服务此会话的 Daemon 暂不支持按决策触发。请升级后重试。",
         "failed": "保存失败，你的更改已保留。{message}"
-      }
+      },
+      "applyAllTitle": "应用到全部 {count} 个频道？",
+      "applyAllBody": "此 Bot 各频道的已有规则将被替换。",
+      "apply": "应用"
     },
     "try": {
       "title": "用示例试运行",
@@ -8040,8 +8064,6 @@
         "tokenRequired": "请为此地址重新输入访问令牌。",
         "saved": "存档服务已保存。",
         "remove": "移除",
-        "removePrompt": "移除存档服务及其访问令牌？",
-        "keep": "保留",
         "removed": "存档服务已移除。",
         "confirm": {
           "title": "连接会话内容存档？",
@@ -8082,7 +8104,9 @@
             "240": "4 小时",
             "1440": "1 天"
           }
-        }
+        },
+        "removeTitle": "移除存档服务？",
+        "removeBody": "它的地址和访问令牌会从此机器人中移除。"
       },
       "app": {
         "title": "企业微信自建应用",
@@ -8093,8 +8117,6 @@
         "secretRequired": "请为此企业ID重新输入自建应用 Secret。",
         "saved": "自建应用已保存。",
         "remove": "移除",
-        "removePrompt": "从此机器人移除企业ID和自建应用 Secret？",
-        "keep": "保留",
         "removed": "自建应用已移除。",
         "status": {
           "label": "状态",
@@ -8106,7 +8128,9 @@
             "ip_not_allowed": "此 Daemon 的地址不在应用的企业可信IP中",
             "unreachable": "无法连接企业微信"
           }
-        }
+        },
+        "removeTitle": "移除自建应用凭据？",
+        "removeBody": "企业ID和自建应用 Secret 会从此机器人中移除。"
       },
       "brand": "企业微信",
       "scan": {
@@ -8898,9 +8922,6 @@
       "detailAccess": "访问权限",
       "detailUpdated": "更新于",
       "restore": "恢复此修订版本",
-      "restoreConfirm": "恢复修订版本 {number}？其内容将作为新的修订版本发布在 r{latest} 之后，所有历史修订版本都会保留。",
-      "restoreAction": "恢复",
-      "restoreCancel": "取消",
       "restoreStale": "刚刚已发布修订版本 {number}，请先查看后再恢复。",
       "restoreOrgLimit": "你的组织已用完工件存储空间。请删除不再需要的工件后重试。",
       "restoreForbidden": "只有所有者和编辑者可以恢复修订版本。",

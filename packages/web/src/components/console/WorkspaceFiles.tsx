@@ -21,6 +21,7 @@ import {
 } from '@/lib/api'
 import { Spinner } from '@/components/marks'
 import { Button, Icon } from '@/components/ui'
+import { ConfirmationDialog } from '@/components/console/ConfirmationDialog'
 import { useIsMobile } from '@/lib/use-is-mobile'
 import { escapeHtml, highlight, linkifyHtml, loadHljs } from '@/lib/highlight'
 import { resolveWorkspaceMarkdownLink } from '@/components/console/workspace-links'
@@ -302,16 +303,6 @@ export function WorkspaceFiles({
       active = false
     }
   }, [agentId, editorTarget, repo])
-
-  useEffect(() => {
-    if (!deleteDraft) return
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape' || deleteDraft.deleting) return
-      setDeleteDraft(null)
-    }
-    window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
-  }, [deleteDraft])
 
   const folderSaving = folderDraft?.saving ?? null
   useEffect(() => {
@@ -802,27 +793,7 @@ export function WorkspaceFiles({
               }
             >
               {workspacePicker}
-              {deleteDraft ? (
-                <>
-                  <Button
-                    variant="secondary"
-                    size="xs"
-                    onClick={() => setDeleteDraft(null)}
-                    disabled={deleteDraft.deleting}
-                  >
-                    {t('cancel')}
-                  </Button>
-                  <Button
-                    variant="danger"
-                    size="xs"
-                    onClick={() => void confirmDelete()}
-                    disabled={deleteDraft.deleting}
-                  >
-                    <Icon name="trash" size={13} />
-                    {deleteDraft.deleting ? t('deleting') : t('deleteFile')}
-                  </Button>
-                </>
-              ) : canEdit ? (
+              {canEdit ? (
                 <>
                   <Button variant="secondary" size="xs" className="flex-none" onClick={() => startCreate()}>
                     <Icon name="file-plus" size={13} />
@@ -959,7 +930,6 @@ export function WorkspaceFiles({
                               }
                             : undefined
                         }
-                        deletePrompt={deleteDraft?.path === viewer.path ? deleteDraft : null}
                       />
                     )
                   : null
@@ -967,6 +937,20 @@ export function WorkspaceFiles({
           />
         )}
       </FileBrowserShell>
+      {deleteDraft ? (
+        <ConfirmationDialog
+          title={t('deleteFilePrompt')}
+          confirmLabel={t('delete')}
+          busy={deleteDraft.deleting}
+          busyLabel={t('deleting')}
+          error={deleteDraft.error}
+          destructive
+          onConfirm={() => void confirmDelete()}
+          onClose={() => setDeleteDraft(null)}
+        >
+          {t('cannotUndo')}
+        </ConfirmationDialog>
+      ) : null}
     </div>
   )
 }
@@ -989,8 +973,7 @@ function FilePreview({
   download,
   onMore,
   resolveLink,
-  onBack,
-  deletePrompt
+  onBack
 }: {
   viewer: Viewer
   /** The Download action, beside the Markdown toggle; null while there is no file to download. */
@@ -998,7 +981,6 @@ function FilePreview({
   onMore: () => void
   resolveLink: (href: string) => MarkdownLinkResolution | undefined
   onBack?: () => void
-  deletePrompt: DeleteDraft | null
 }) {
   const t = useTranslations('Agents.workspaceFiles')
   const isMd = MARKDOWN_FILE_RE.test(viewer.name)
@@ -1070,24 +1052,6 @@ function FilePreview({
           )
         }
       />
-
-      {deletePrompt ? (
-        <div
-          className="flex items-start gap-[10px] border-b border-(--border-subtle) bg-(--status-error-soft) px-4 py-3 font-sans text-[12.5px] font-normal leading-[1.5] text-(--text-secondary)"
-          role="alert"
-        >
-          <Icon
-            name="triangle-exclamation-point"
-            size={15}
-            color="var(--status-error)"
-            className="mt-[2px] flex-none"
-          />
-          <div>
-            <span className="font-semibold text-(--text-primary)">{t('deleteFilePrompt')}</span> {t('cannotUndo')}
-            {deletePrompt.error ? <div className="mt-1 text-(--status-error)">{deletePrompt.error}</div> : null}
-          </div>
-        </div>
-      ) : null}
 
       {viewer.loading && (
         <div className="flex justify-center py-10">
