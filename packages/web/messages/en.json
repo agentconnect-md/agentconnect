@@ -9087,12 +9087,12 @@
     },
     "manage": {
       "places": {
-        "label": "Artifacts",
         "mine": "My artifacts",
         "shared": "Shared with me",
         "org": "Organization",
         "public": "Public links"
       },
+      "place": "Location",
       "agent": "Agent",
       "allAgents": "All agents",
       "type": "Type",

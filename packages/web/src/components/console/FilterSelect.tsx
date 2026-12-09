@@ -49,7 +49,7 @@ export function FilterOpt({
   )
 }
 
-/** A button showing the selection's face and label, and a menu of options (optionally grouped) with a search box. */
+/** A button showing the selection's face and label, and a menu of options (optionally grouped), searchable by default. */
 export function FilterSelect({
   value,
   onChange,
@@ -58,16 +58,20 @@ export function FilterSelect({
   mono,
   placeholder,
   ariaLabel,
-  testId
+  testId,
+  searchable = true
 }: {
   value: string
   onChange: (v: string) => void
   options: FilterOption[]
+  /** A group without a label sits under a divider instead of a header. */
   groups?: FilterGroup[]
   mono?: boolean
-  placeholder: string
+  placeholder?: string
   ariaLabel: string
   testId?: string
+  /** A short list leaves the search box out. */
+  searchable?: boolean
 }) {
   const t = useTranslations('Common.filterMenu')
   const [open, setOpen] = useState(false)
@@ -114,21 +118,27 @@ export function FilterSelect({
       {open && (
         <>
           <div className="fscrim" onClick={() => setOpen(false)} />
-          <div className="fmenu" role="listbox">
-            <input
-              className="fsearch"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder={placeholder}
-              autoFocus
-              aria-label={ariaLabel}
-            />
+          <div className="fmenu" role="listbox" aria-label={searchable ? undefined : ariaLabel}>
+            {searchable && (
+              <input
+                className="fsearch"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder={placeholder}
+                autoFocus
+                aria-label={ariaLabel}
+              />
+            )}
             {shownOptions.map((o) => (
               <FilterOpt key={o.v} option={o} selected={o.v === value} mono={mono} onPick={() => pick(o.v)} />
             ))}
-            {shownGroups.map((g) => (
-              <div key={g.label}>
-                <div className="fhdr">{g.label}</div>
+            {shownGroups.map((g, i) => (
+              <div key={g.label || `group-${i}`}>
+                {g.label ? (
+                  <div className="fhdr">{g.label}</div>
+                ) : (
+                  <div className="my-1 border-t border-(--border-subtle)" />
+                )}
                 {g.options.map((o) => (
                   <FilterOpt key={o.v} option={o} selected={o.v === value} mono={mono} onPick={() => pick(o.v)} />
                 ))}

@@ -1168,13 +1168,16 @@ keeps its composer:
 
 ### 11.5 The Artifacts page
 
-- The Artifacts page is My Drive (§15). Its left side has three places: **My artifacts** (the
-  folder tree I own and my top-level artifacts), **Shared with me** (where I am on the list, or a
-  conversation or group I am in can see it) and **Organization** (general access is the
-  organization and listed, today's organization list).
-- Columns: title, type, producing agent, owner, last update, size, shared or not.
+- The Artifacts page is My Drive (§15). It has no side rail: the first menu of the filter row
+  picks one of three places, **My artifacts** (the folder tree I own and my top-level
+  artifacts), **Shared with me** (where I am on the list, or a conversation or group I am in can
+  see it) and **Organization** (general access is the organization and listed, today's
+  organization list). Organization owners also pick **Public links** there, the publicly
+  shared links they moderate.
+- Columns: title, type, producing agent, owner, last update, size, shared or not. The type
+  shows the type filter's icon, the agent its mark as in the Sessions list, and each person their
+  avatar as in the Share dialog.
 - Filters: by agent and by type, each a searchable menu; they work inside a folder as well.
-  Publicly shared links have their own place, Public links, for organization owners.
 - Row actions: open, revisions, share, move, delete, each for those allowed (§6.1).
 - A link back to the originating session while it exists and is visible.
 

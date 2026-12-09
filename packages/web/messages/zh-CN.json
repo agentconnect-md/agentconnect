@@ -9087,12 +9087,12 @@
     },
     "manage": {
       "places": {
-        "label": "Artifact",
         "mine": "我的 Artifact",
         "shared": "与我共享",
         "org": "组织",
         "public": "公开链接"
       },
+      "place": "位置",
       "agent": "Agent",
       "allAgents": "所有 Agent",
       "type": "类型",

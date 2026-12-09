@@ -198,6 +198,13 @@ async function openMenu(rowSelector: string) {
   return [...document.body.querySelectorAll('[data-anchored-flyout] [data-action]')]
 }
 const actionKeys = (items: Element[]) => items.map((el) => el.getAttribute('data-action'))
+const currentPlace = () => container.querySelector('[data-filter="place"]')?.textContent
+const placeOptions = () =>
+  [...container.querySelectorAll('[data-artifacts-filters] [role="listbox"] [data-option]')].map((el) => [
+    el.getAttribute('data-option'),
+    el.textContent,
+    el.getAttribute('aria-selected')
+  ])
 
 beforeEach(() => {
   for (const fn of Object.values(api)) fn.mockReset()
@@ -262,25 +269,21 @@ describe('ArtifactsView states', () => {
 })
 
 describe('ArtifactsView places (artifacts.md §11.5)', () => {
-  const places = (nav: 'rail' | 'tabs') =>
-    [...container.querySelectorAll(`[data-artifact-places="${nav}"] [data-artifact-place]`)].map((el) => [
-      el.getAttribute('data-artifact-place'),
-      el.textContent,
-      el.getAttribute('aria-current')
-    ])
-
-  it('shows My artifacts, Shared with me and Organization as a rail and as phone tabs, marking the current one', async () => {
+  it('picks My artifacts, Shared with me or Organization from the filter row’s first menu, with no rail', async () => {
     api.listArtifacts.mockResolvedValue(page([row(1)]))
     await renderView('place=shared')
-    const expected = [
-      ['mine', 'My artifacts', null],
-      ['shared', 'Shared with me', 'page'],
-      ['org', 'Organization', null]
-    ]
-    expect(places('rail')).toEqual(expected)
-    expect(places('tabs')).toEqual(expected)
+    expect(container.querySelector('[data-artifact-places]')).toBeNull()
+    expect(currentPlace()).toBe('Shared with me')
+    await click(container.querySelector('[data-filter="place"]'))
+    expect(placeOptions()).toEqual([
+      ['mine', 'My artifacts', 'false'],
+      ['shared', 'Shared with me', 'true'],
+      ['org', 'Organization', 'false']
+    ])
+    // Three places need no search box.
+    expect(container.querySelector('[data-artifacts-filters] [role="listbox"] input')).toBeNull()
     expect(container.querySelector('[data-scope]')).toBeNull()
-    await click(container.querySelector('[data-artifact-places="tabs"] [data-artifact-place="mine"]'))
+    await click(container.querySelector('[data-artifacts-filters] [data-option="mine"]'))
     expect(nav.replace).toHaveBeenLastCalledWith('/acme/artifacts', { scroll: false })
   })
 
@@ -288,8 +291,9 @@ describe('ArtifactsView places (artifacts.md §11.5)', () => {
     env.role = 'owner'
     api.listArtifacts.mockResolvedValue(page([row(1)]))
     await renderView('place=org')
-    expect(places('rail').map(([place]) => place)).toEqual(['mine', 'shared', 'org', 'public'])
-    await click(container.querySelector('[data-artifact-places="rail"] [data-artifact-place="public"]'))
+    await click(container.querySelector('[data-filter="place"]'))
+    expect(placeOptions().map(([place]) => place)).toEqual(['mine', 'shared', 'org', 'public'])
+    await click(container.querySelector('[data-artifacts-filters] [data-option="public"]'))
     expect(nav.replace).toHaveBeenLastCalledWith('/acme/artifacts?tab=public&place=org', { scroll: false })
   })
 })
@@ -317,6 +321,18 @@ describe('ArtifactsView list', () => {
     expect(second!.textContent).toContain('Organization owners')
     expect(second!.textContent).toContain('Not shared')
     expect(first!.querySelector('a')?.getAttribute('href')).toBe(`/acme/artifacts/${id(1)}`)
+    // Agent and owner cells carry a mark before the name, as Sessions and the Share dialog do.
+    expect(first!.querySelector('[data-agent-cell]')?.textContent).toBe('Atlas')
+    expect([...second!.querySelectorAll('[data-person-cell]')].map((el) => el.textContent)).toEqual([
+      'Organization owners'
+    ])
+  })
+
+  it('names an agent no longer in the roster by its recorded name', async () => {
+    const gone = { agentId: '5d2f4e11-0c9a-4b7e-8f31-6a1d2c3b4e5f', name: 'retired-bot' }
+    api.listArtifacts.mockResolvedValue(page([row(1, { latest: { ...row(1).latest, producedBy: gone } })]))
+    await renderView()
+    expect(container.querySelector('[data-artifact-row] [data-agent-cell]')?.textContent).toBe('retired-bot')
   })
 
   it('passes the URL’s place and filters to the list route, and opens on My artifacts', async () => {
@@ -334,7 +350,8 @@ describe('ArtifactsView list', () => {
   it('writes a place or filter change to the URL, keeping the other', async () => {
     api.listArtifacts.mockResolvedValue(page([row(1)]))
     await renderView('type=page')
-    await click(container.querySelector('[data-artifact-places="rail"] [data-artifact-place="org"]'))
+    await click(container.querySelector('[data-filter="place"]'))
+    await click(container.querySelector('[data-artifacts-filters] [data-option="org"]'))
     expect(nav.replace).toHaveBeenLastCalledWith('/acme/artifacts?place=org&type=page', { scroll: false })
     await click(container.querySelector('[data-filter="agent"]'))
     await click(container.querySelector(`[data-artifacts-filters] [data-option="${AGENT}"]`))
@@ -561,7 +578,8 @@ describe('ArtifactsView public links', () => {
   it('hides the public-links tab from anyone but an organization owner', async () => {
     api.listArtifacts.mockResolvedValue(page([row(1)]))
     await renderView('tab=public')
-    expect(container.querySelector('[data-artifact-place="public"]')).toBeNull()
+    await click(container.querySelector('[data-filter="place"]'))
+    expect(placeOptions().map(([place]) => place)).toEqual(['mine', 'shared', 'org'])
     expect(api.listOrgArtifactShares).not.toHaveBeenCalled()
     expect(rowIds()).toEqual([id(1)])
   })
@@ -571,11 +589,9 @@ describe('ArtifactsView public links', () => {
     api.listOrgArtifactShares.mockResolvedValue({ shares: [share(1, false), share(2, true)], nextCursor: null })
     api.revokeArtifactShare.mockResolvedValue(undefined)
     await renderView('tab=public')
-    expect(
-      container
-        .querySelector('[data-artifact-places="rail"] [data-artifact-place="public"]')
-        ?.getAttribute('aria-current')
-    ).toBe('page')
+    // Public links lists links, so the row keeps the place menu and drops the agent and type filters.
+    expect(currentPlace()).toBe('Public links')
+    expect(container.querySelector('[data-filter="agent"]')).toBeNull()
     const [hidden, visible] = [...container.querySelectorAll('[data-public-share]')]
     expect(hidden!.textContent).toContain('Shared 1')
     expect(hidden!.textContent).toContain('Organization owners')
@@ -787,11 +803,7 @@ describe('ArtifactsView folders (artifacts.md §15)', () => {
     api.listArtifacts.mockResolvedValue(page([]))
     await renderView(`folder=${F(5)}`)
     expect(crumbs()).toEqual(['Shared with me', 'Folder 5'])
-    expect(
-      container
-        .querySelector('[data-artifact-places="rail"] [aria-current="page"]')
-        ?.getAttribute('data-artifact-place')
-    ).toBe('shared')
+    expect(currentPlace()).toBe('Shared with me')
     expect(state()).toBe('empty-folder')
     // A viewer cannot add to it.
     expect(container.querySelector('[data-artifact-new-folder]')).toBeNull()
