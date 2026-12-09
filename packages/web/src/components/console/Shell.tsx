@@ -10,6 +10,7 @@
 // only — no top bar, no breadcrumb, no back-link. Mobile keeps its own app bar
 // (`.mtop`), which is where the section/entity title still shows.
 
+import { Dialog } from '@/components/ui/Dialog'
 import { createContext, Fragment, useCallback, useContext, useEffect, useState, type ReactNode } from 'react'
 import { useTranslations } from 'next-intl'
 import { SiModelcontextprotocol } from 'react-icons/si'
@@ -1226,13 +1227,6 @@ function UserMenu({
 // Esc closes this dialog. Kept small — a reference card, not a settings surface.
 function KeyboardShortcutsModal({ onClose }: { onClose: () => void }) {
   const t = useTranslations('Shell')
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose()
-    }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [onClose])
   const rows: { label: string; keys: string[] }[] = [
     { label: t('shortcuts.openSearch'), keys: ['⌘', 'K'] },
     { label: t('shortcuts.moveResults'), keys: ['↑', '↓'] },
@@ -1240,33 +1234,29 @@ function KeyboardShortcutsModal({ onClose }: { onClose: () => void }) {
     { label: t('shortcuts.close'), keys: ['Esc'] }
   ]
   return (
-    <div className="scrim" onClick={onClose}>
-      <div className="modal max-w-[420px]" onClick={(e) => e.stopPropagation()}>
-        <div className="modalhead">
-          <Icon name="command" size={18} color="var(--text-tertiary)" />
-          <span className="font-sans text-[15px] font-semibold leading-normal">{t('shortcuts.title')}</span>
-        </div>
-        <div className="modalbody flex flex-col">
-          {rows.map((r) => (
-            <div
-              key={r.label}
-              className="flex items-center justify-between border-b border-(--border-subtle) py-[9px] last:border-b-0"
-            >
-              <span className="font-sans text-[13px] font-normal leading-normal text-(--text-secondary)">
-                {r.label}
-              </span>
-              <span className="flex items-center gap-[5px]">
-                {r.keys.map((k) => (
-                  <span key={k} className="kbd">
-                    {k}
-                  </span>
-                ))}
-              </span>
-            </div>
-          ))}
-        </div>
+    <Dialog onClose={onClose} dismissOnBackdrop className="max-w-[420px]">
+      <div className="modalhead">
+        <Icon name="command" size={18} color="var(--text-tertiary)" />
+        <span className="font-sans text-[15px] font-semibold leading-normal">{t('shortcuts.title')}</span>
       </div>
-    </div>
+      <div className="modalbody flex flex-col">
+        {rows.map((r) => (
+          <div
+            key={r.label}
+            className="flex items-center justify-between border-b border-(--border-subtle) py-[9px] last:border-b-0"
+          >
+            <span className="font-sans text-[13px] font-normal leading-normal text-(--text-secondary)">{r.label}</span>
+            <span className="flex items-center gap-[5px]">
+              {r.keys.map((k) => (
+                <span key={k} className="kbd">
+                  {k}
+                </span>
+              ))}
+            </span>
+          </div>
+        ))}
+      </div>
+    </Dialog>
   )
 }
 

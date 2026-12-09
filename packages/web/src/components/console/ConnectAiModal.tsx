@@ -9,6 +9,7 @@
 // connector docs (the deploy-overridable HELP_MCP_URL target, passed in by the
 // shell) rather than the design's hard-coded modelcontextprotocol.io URL.
 
+import { Dialog } from '@/components/ui/Dialog'
 import { useEffect, useState, type ReactNode } from 'react'
 import { useTranslations } from 'next-intl'
 import { Icon } from '@/components/ui'
@@ -129,14 +130,6 @@ export default function ConnectAiModal({ onClose, moreUrl }: { onClose: () => vo
   const url = mcpEndpointUrl()
   const cli = `claude mcp add --transport http agentconnect ${url}`
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose()
-    }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [onClose])
-
   const copy = async (target: CopyTarget, value: string) => {
     try {
       await navigator.clipboard.writeText(value)
@@ -148,104 +141,102 @@ export default function ConnectAiModal({ onClose, moreUrl }: { onClose: () => vo
   }
 
   return (
-    <div className="scrim" onClick={onClose}>
-      <div className="modal max-w-[520px]" onClick={(e) => e.stopPropagation()}>
-        <div className="modalhead">
-          <Icon name="plug" size={20} color="var(--text-secondary)" />
-          <span className="font-sans text-[17px] font-semibold tracking-[-0.012em] leading-normal">{t('title')}</span>
-          <button type="button" className="iconbtn ml-auto" aria-label={t('close')} onClick={onClose}>
-            <Icon name="x" size={16} />
-          </button>
-        </div>
+    <Dialog onClose={onClose} dismissOnBackdrop className="max-w-[520px]">
+      <div className="modalhead">
+        <Icon name="plug" size={20} color="var(--text-secondary)" />
+        <span className="font-sans text-[17px] font-semibold tracking-[-0.012em] leading-normal">{t('title')}</span>
+        <button type="button" className="iconbtn ml-auto" aria-label={t('close')} onClick={onClose}>
+          <Icon name="x" size={16} />
+        </button>
+      </div>
 
-        <div className="modalbody flex flex-col">
-          {/* The design sits this beside the title; at this width that wraps the
+      <div className="modalbody flex flex-col">
+        {/* The design sits this beside the title; at this width that wraps the
               header onto two lines, so it leads the body instead. */}
-          <p className="m-0 pb-[14px] font-sans text-[12.5px] font-normal leading-normal text-(--text-tertiary)">
-            {t('tagline')}
-          </p>
+        <p className="m-0 pb-[14px] font-sans text-[12.5px] font-normal leading-normal text-(--text-tertiary)">
+          {t('tagline')}
+        </p>
 
-          <div className="flex flex-col gap-[7px] pb-[18px]">
-            <span className="font-mono text-[11px] font-semibold tracking-[0.08em] uppercase leading-normal text-(--text-tertiary)">
-              {t('serverUrl')}
+        <div className="flex flex-col gap-[7px] pb-[18px]">
+          <span className="font-mono text-[11px] font-semibold tracking-[0.08em] uppercase leading-normal text-(--text-tertiary)">
+            {t('serverUrl')}
+          </span>
+          <div className="flex items-center gap-3 rounded-md border border-(--border-default) bg-(--surface-sunken) py-3 pr-3 pl-[14px]">
+            <span className="mono min-w-0 flex-1 truncate text-[13px] tracking-[-0.01em] text-(--text-primary) desktop:text-[14px]">
+              {url}
             </span>
-            <div className="flex items-center gap-3 rounded-md border border-(--border-default) bg-(--surface-sunken) py-3 pr-3 pl-[14px]">
-              <span className="mono min-w-0 flex-1 truncate text-[13px] tracking-[-0.01em] text-(--text-primary) desktop:text-[14px]">
-                {url}
-              </span>
-              <button
-                type="button"
-                className="iconbtn h-[30px] w-auto gap-[6px] px-[10px] font-sans text-[12px] font-medium leading-normal"
-                onClick={() => void copy('url', url)}
-              >
-                <Icon name={copied === 'url' ? 'check' : 'copy'} size={14} />
-                {copied === 'url' ? t('copied') : t('copy')}
-              </button>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 items-start gap-y-[7px] border-t border-(--border-subtle) py-4 desktop:grid-cols-[128px_1fr] desktop:gap-x-4">
-            <span className="font-sans text-[13px] font-semibold leading-[1.4] text-(--text-primary)">
-              {t('desktopLabel')}
-            </span>
-            <div className="flex flex-col gap-[7px]">
-              <span className="font-sans text-[13.5px] font-normal leading-normal text-(--text-secondary)">
-                {t('desktopInstructions')}
-              </span>
-              <ConnectorFilm url={url} />
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 items-start gap-y-[7px] border-t border-(--border-subtle) py-4 desktop:grid-cols-[128px_1fr] desktop:gap-x-4">
-            <span className="font-sans text-[13px] font-semibold leading-normal text-(--text-primary) desktop:pt-[7px]">
-              {t('codeLabel')}
-            </span>
-            <div className="flex flex-col gap-[7px]">
-              <div className="relative">
-                <div className="codedark pr-11">{cli}</div>
-                <button
-                  type="button"
-                  className="absolute top-2 right-2 flex h-[26px] w-[26px] cursor-pointer items-center justify-center rounded-[5px] border border-white/15 bg-white/5 text-[#c9cfd8] transition-colors hover:bg-white/10"
-                  title={copied === 'cli' ? t('copied') : t('copyCommand')}
-                  aria-label={copied === 'cli' ? t('commandCopied') : t('copyCommand')}
-                  onClick={() => void copy('cli', cli)}
-                >
-                  <Icon name={copied === 'cli' ? 'check' : 'copy'} size={13} />
-                </button>
-              </div>
-              <span className="font-sans text-[12.5px] font-normal leading-normal text-(--text-tertiary)">
-                {t('signInHint')}
-              </span>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-4 border-t border-(--border-subtle) pt-[15px]">
             <button
               type="button"
-              aria-expanded={keyOpen}
-              className="inline-flex cursor-pointer items-center gap-[6px] border-0 bg-transparent p-0 font-sans text-[13px] font-medium leading-normal text-(--text-secondary) transition-colors hover:text-(--text-primary)"
-              onClick={() => setKeyOpen((v) => !v)}
+              className="iconbtn h-[30px] w-auto gap-[6px] px-[10px] font-sans text-[12px] font-medium leading-normal"
+              onClick={() => void copy('url', url)}
             >
-              <Icon
-                name="chevron-right"
-                size={14}
-                strokeWidth={2}
-                className={keyOpen ? 'flex-none rotate-90 transition-transform' : 'flex-none transition-transform'}
-              />
-              {t('apiKeyToggle')}
+              <Icon name={copied === 'url' ? 'check' : 'copy'} size={14} />
+              {copied === 'url' ? t('copied') : t('copy')}
             </button>
-            <a className="lnk ml-auto text-[13px]" href={moreUrl} target="_blank" rel="noopener noreferrer">
-              {t('docs')}
-              <Icon name="arrow-up-right" size={13} />
-            </a>
           </div>
-          {keyOpen ? (
-            <p className="m-0 mt-[10px] ml-5 font-sans text-[12.5px] font-normal leading-[1.6] text-pretty text-(--text-tertiary)">
-              {t('apiKeyHint')}
-            </p>
-          ) : null}
         </div>
+
+        <div className="grid grid-cols-1 items-start gap-y-[7px] border-t border-(--border-subtle) py-4 desktop:grid-cols-[128px_1fr] desktop:gap-x-4">
+          <span className="font-sans text-[13px] font-semibold leading-[1.4] text-(--text-primary)">
+            {t('desktopLabel')}
+          </span>
+          <div className="flex flex-col gap-[7px]">
+            <span className="font-sans text-[13.5px] font-normal leading-normal text-(--text-secondary)">
+              {t('desktopInstructions')}
+            </span>
+            <ConnectorFilm url={url} />
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 items-start gap-y-[7px] border-t border-(--border-subtle) py-4 desktop:grid-cols-[128px_1fr] desktop:gap-x-4">
+          <span className="font-sans text-[13px] font-semibold leading-normal text-(--text-primary) desktop:pt-[7px]">
+            {t('codeLabel')}
+          </span>
+          <div className="flex flex-col gap-[7px]">
+            <div className="relative">
+              <div className="codedark pr-11">{cli}</div>
+              <button
+                type="button"
+                className="absolute top-2 right-2 flex h-[26px] w-[26px] cursor-pointer items-center justify-center rounded-[5px] border border-white/15 bg-white/5 text-[#c9cfd8] transition-colors hover:bg-white/10"
+                title={copied === 'cli' ? t('copied') : t('copyCommand')}
+                aria-label={copied === 'cli' ? t('commandCopied') : t('copyCommand')}
+                onClick={() => void copy('cli', cli)}
+              >
+                <Icon name={copied === 'cli' ? 'check' : 'copy'} size={13} />
+              </button>
+            </div>
+            <span className="font-sans text-[12.5px] font-normal leading-normal text-(--text-tertiary)">
+              {t('signInHint')}
+            </span>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-4 border-t border-(--border-subtle) pt-[15px]">
+          <button
+            type="button"
+            aria-expanded={keyOpen}
+            className="inline-flex cursor-pointer items-center gap-[6px] border-0 bg-transparent p-0 font-sans text-[13px] font-medium leading-normal text-(--text-secondary) transition-colors hover:text-(--text-primary)"
+            onClick={() => setKeyOpen((v) => !v)}
+          >
+            <Icon
+              name="chevron-right"
+              size={14}
+              strokeWidth={2}
+              className={keyOpen ? 'flex-none rotate-90 transition-transform' : 'flex-none transition-transform'}
+            />
+            {t('apiKeyToggle')}
+          </button>
+          <a className="lnk ml-auto text-[13px]" href={moreUrl} target="_blank" rel="noopener noreferrer">
+            {t('docs')}
+            <Icon name="arrow-up-right" size={13} />
+          </a>
+        </div>
+        {keyOpen ? (
+          <p className="m-0 mt-[10px] ml-5 font-sans text-[12.5px] font-normal leading-[1.6] text-pretty text-(--text-tertiary)">
+            {t('apiKeyHint')}
+          </p>
+        ) : null}
       </div>
-    </div>
+    </Dialog>
   )
 }

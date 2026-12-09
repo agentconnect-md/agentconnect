@@ -4,7 +4,8 @@
 // reports a return from the hosted card page. Nothing here names an amount — whether free credit
 // is on offer is the service's `cardPromoAvailable`, and what it added shows on the balance.
 
-import { useEffect, useState, type ReactNode } from 'react'
+import { Dialog } from '@/components/ui/Dialog'
+import { useState, type ReactNode } from 'react'
 import { useTranslations } from 'next-intl'
 import { BillingError, removeBillingCard, type BillingAccount, type BillingCard } from '@/lib/billing-api'
 import { cardBrandName, cardExpiry, cardSavedKind, type CardSetupReturn } from '@/lib/card-setup'
@@ -100,14 +101,6 @@ export function AddCardDialog({
   const [opening, setOpening] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose()
-    }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [onClose])
-
   const submit = async () => {
     if (opening) return
     setOpening(true)
@@ -123,35 +116,33 @@ export function AddCardDialog({
 
   const title = replacing ? t('replaceTitle') : t('title')
   return (
-    <div className="scrim" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="modal max-w-[500px]" role="dialog" aria-modal="true" aria-label={title}>
-        <div className="modalhead">
-          <span className="flex-1 font-sans text-[16px] font-semibold leading-normal">{title}</span>
-          <button className="iconbtn" onClick={onClose} aria-label={t('cancel')}>
-            <Icon name="x" size={16} />
-          </button>
-        </div>
-        <div className="modalbody">
-          <p className="m-0 mb-3.5 font-sans text-[13.5px] font-normal leading-[1.6] text-(--text-secondary)">
-            {replacing ? t(onPlan ? 'replaceBodyPlan' : 'replaceBody') : t(planNeedsCard ? 'bodyPlan' : 'body')}
-          </p>
-          <CardFacts orgName={orgName} promoAvailable={promoAvailable} onPlan={onPlan || planNeedsCard} />
-          {error && (
-            <div className="mt-2.5 font-sans text-[12px] font-normal leading-[1.5] text-(--status-error)">{error}</div>
-          )}
-        </div>
-        <div className="modalfoot">
-          <div className="flex-1" />
-          <Button variant="secondary" onClick={onClose}>
-            {t('cancel')}
-          </Button>
-          <Button disabled={opening} onClick={() => void submit()}>
-            {opening ? t('opening') : replacing ? t('replaceTitle') : t('addCard')}
-            <Icon name="arrow-up-right" size={15} />
-          </Button>
-        </div>
+    <Dialog onClose={onClose} dismissOnBackdrop className="max-w-[500px]" ariaLabel={title}>
+      <div className="modalhead">
+        <span className="flex-1 font-sans text-[16px] font-semibold leading-normal">{title}</span>
+        <button className="iconbtn" onClick={onClose} aria-label={t('cancel')}>
+          <Icon name="x" size={16} />
+        </button>
       </div>
-    </div>
+      <div className="modalbody">
+        <p className="m-0 mb-3.5 font-sans text-[13.5px] font-normal leading-[1.6] text-(--text-secondary)">
+          {replacing ? t(onPlan ? 'replaceBodyPlan' : 'replaceBody') : t(planNeedsCard ? 'bodyPlan' : 'body')}
+        </p>
+        <CardFacts orgName={orgName} promoAvailable={promoAvailable} onPlan={onPlan || planNeedsCard} />
+        {error && (
+          <div className="mt-2.5 font-sans text-[12px] font-normal leading-[1.5] text-(--status-error)">{error}</div>
+        )}
+      </div>
+      <div className="modalfoot">
+        <div className="flex-1" />
+        <Button variant="secondary" onClick={onClose}>
+          {t('cancel')}
+        </Button>
+        <Button disabled={opening} onClick={() => void submit()}>
+          {opening ? t('opening') : replacing ? t('replaceTitle') : t('addCard')}
+          <Icon name="arrow-up-right" size={15} />
+        </Button>
+      </div>
+    </Dialog>
   )
 }
 

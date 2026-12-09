@@ -2,6 +2,7 @@
 
 // The owner's plan actions: the Change plan dialog (choose → review → paying → done) and the catalog step Increase limit opens it on.
 
+import { Dialog } from '@/components/ui/Dialog'
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { useTranslations } from 'next-intl'
 import useSWR from 'swr'
@@ -27,7 +28,6 @@ import {
 import { helpSupportUrl } from '@/lib/help-links'
 import { consoleKeys } from '@/lib/swr-keys'
 import { Button, Icon } from '@/components/ui'
-import { useEscapeLayer } from '@/components/console/Scrim'
 import { CancelPendingButton, planLabel, useUtcDates } from './Plan'
 
 const POLL_INTERVAL_MS = 2_500
@@ -291,9 +291,6 @@ export function ChangePlanDialog({
   const selectedTierCard = useRef<HTMLButtonElement>(null)
   const changed = useRef(onChanged)
   changed.current = onChanged
-
-  // A layer, not a window listener, so Escape closes only the confirmation open on top of this dialog.
-  useEscapeLayer(onClose)
 
   const settle = (c: BillingSubscriptionChange, attempt: number) => {
     setChange(c)
@@ -1140,22 +1137,20 @@ export function ChangePlanDialog({
   }
 
   return (
-    <div className="scrim" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div
-        className={
-          step === 'choose' && !onContract && !blocked
-            ? 'modal max-w-[900px]'
-            : step === 'done'
-              ? 'modal max-w-[420px]'
-              : 'modal max-w-[540px]'
-        }
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby={titleId}
-        data-plan-dialog={step}
-      >
-        {body}
-      </div>
-    </div>
+    <Dialog
+      onClose={onClose}
+      dismissOnBackdrop
+      className={
+        step === 'choose' && !onContract && !blocked
+          ? 'max-w-[900px]'
+          : step === 'done'
+            ? 'max-w-[420px]'
+            : 'max-w-[540px]'
+      }
+      aria-labelledby={titleId}
+      data-plan-dialog={step}
+    >
+      {body}
+    </Dialog>
   )
 }

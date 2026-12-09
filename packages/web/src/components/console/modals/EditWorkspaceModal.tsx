@@ -82,6 +82,7 @@ import {
   type WorkspaceMode
 } from '@/components/console/WorkspaceFormFields'
 import AddAgentRepoModal from '@/components/console/modals/AddAgentRepoModal'
+import { Dialog } from '@/components/ui/Dialog'
 
 /** Stable empty roster: a fresh literal would re-run the picker's lookups. */
 const NO_INSTALLATIONS: GithubInstallationDto[] = []
@@ -243,16 +244,6 @@ export default function EditWorkspaceModal({
   const [saving, setSaving] = useState(false)
   const [err, setErr] = useState<string | null>(null)
   const busyRef = useRef(false)
-
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape' || saving || repositoryEditor !== null) return
-      event.stopPropagation()
-      onClose()
-    }
-    window.addEventListener('keydown', onKey, true)
-    return () => window.removeEventListener('keydown', onKey, true)
-  }, [onClose, repositoryEditor, saving])
 
   useEffect(() => {
     setAuthorizations(authorized)
@@ -784,8 +775,8 @@ export default function EditWorkspaceModal({
   const rowBusy = edits.busy
 
   return (
-    <div className="scrim">
-      <div className="modal">
+    <>
+      <Dialog onClose={onClose} busy={saving}>
         <div className="modalhead">
           <span className="flex h-[30px] w-[30px] flex-none items-center justify-center rounded-[7px] border border-(--border-subtle) bg-(--surface-sunken)">
             <span className="flex h-[17px] w-[17px] items-center justify-center">
@@ -1498,8 +1489,8 @@ export default function EditWorkspaceModal({
             {saving ? t('saving') : destructiveChange ? t('replaceWorkspace') : t('save')}
           </Button>
         </div>
-      </div>
+      </Dialog>
       {githubApp.dialog}
-    </div>
+    </>
   )
 }

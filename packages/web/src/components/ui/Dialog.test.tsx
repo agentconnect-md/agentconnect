@@ -74,6 +74,9 @@ describe('Dialog', () => {
       </Dialog>
     )
     expect(document.activeElement?.tagName).toBe('INPUT')
+    // Stray focus comes back to that child even though nothing inside has been focused since it opened.
+    act(() => opener.focus())
+    expect(document.activeElement?.tagName).toBe('INPUT')
     render(null)
     await act(() => new Promise((resolve) => setTimeout(resolve)))
     expect(document.activeElement).toBe(opener)

@@ -1,5 +1,6 @@
 'use client'
 
+import { Dialog } from '@/components/ui/Dialog'
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import useSWR from 'swr'
 import { useTranslations } from 'next-intl'
@@ -78,14 +79,6 @@ function UnlinkDialog({
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string>()
 
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && !busy) onClose()
-    }
-    window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
-  }, [busy, onClose])
-
   const submit = async () => {
     setBusy(true)
     setError(undefined)
@@ -99,40 +92,38 @@ function UnlinkDialog({
   }
 
   return (
-    <div className="scrim">
-      <div className="modal max-w-[480px]" role="dialog" aria-modal="true" aria-labelledby={titleId}>
-        <div className="modalhead">
-          <span className="flex h-[30px] w-[30px] flex-none items-center justify-center rounded-[7px] bg-(--brand-soft)">
-            <Icon name="link-broken" size={16} color="var(--brand)" />
-          </span>
-          <span id={titleId} className="flex-1 font-sans text-[16px] font-semibold leading-normal">
-            {t('unlinkTitle', { provider: provider.name })}
-          </span>
-          <button type="button" className="iconbtn" aria-label={t('close')} disabled={busy} onClick={onClose}>
-            <Icon name="x" size={16} />
-          </button>
-        </div>
-        <div className="modalbody">
-          <p className="font-sans text-[13.5px] font-normal leading-[1.6] text-(--text-secondary)">
-            {t('unlinkBody', { provider: provider.name })}
-          </p>
-          {error ? (
-            <div className="mt-3 font-sans text-[12px] font-normal leading-[1.5] text-(--status-error)" role="alert">
-              {error}
-            </div>
-          ) : null}
-        </div>
-        <div className="modalfoot">
-          <div className="flex-1" />
-          <Button variant="ghost" disabled={busy} onClick={onClose}>
-            {t('cancel')}
-          </Button>
-          <Button variant="danger" disabled={busy} onClick={() => void submit()}>
-            {busy ? t('unlinking') : t('unlink')}
-          </Button>
-        </div>
+    <Dialog onClose={onClose} busy={busy} className="max-w-[480px]" aria-labelledby={titleId}>
+      <div className="modalhead">
+        <span className="flex h-[30px] w-[30px] flex-none items-center justify-center rounded-[7px] bg-(--brand-soft)">
+          <Icon name="link-broken" size={16} color="var(--brand)" />
+        </span>
+        <span id={titleId} className="flex-1 font-sans text-[16px] font-semibold leading-normal">
+          {t('unlinkTitle', { provider: provider.name })}
+        </span>
+        <button type="button" className="iconbtn" aria-label={t('close')} disabled={busy} onClick={onClose}>
+          <Icon name="x" size={16} />
+        </button>
       </div>
-    </div>
+      <div className="modalbody">
+        <p className="font-sans text-[13.5px] font-normal leading-[1.6] text-(--text-secondary)">
+          {t('unlinkBody', { provider: provider.name })}
+        </p>
+        {error ? (
+          <div className="mt-3 font-sans text-[12px] font-normal leading-[1.5] text-(--status-error)" role="alert">
+            {error}
+          </div>
+        ) : null}
+      </div>
+      <div className="modalfoot">
+        <div className="flex-1" />
+        <Button variant="ghost" disabled={busy} onClick={onClose}>
+          {t('cancel')}
+        </Button>
+        <Button variant="danger" disabled={busy} onClick={() => void submit()}>
+          {busy ? t('unlinking') : t('unlink')}
+        </Button>
+      </div>
+    </Dialog>
   )
 }
 
@@ -162,14 +153,6 @@ function VerifyAccountDialog({
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string>()
 
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && !busy) onClose()
-    }
-    window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
-  }, [busy, onClose])
-
   const submit = async () => {
     setBusy(true)
     setError(undefined)
@@ -194,62 +177,60 @@ function VerifyAccountDialog({
   }
 
   return (
-    <div className="scrim">
-      <div className="modal max-w-[480px]" role="dialog" aria-modal="true" aria-labelledby={titleId}>
-        <div className="modalhead">
-          <span className="flex h-[30px] w-[30px] flex-none items-center justify-center rounded-[7px] bg-(--brand-soft)">
-            <Icon name="shield-check" size={16} color="var(--brand)" />
-          </span>
-          <span id={titleId} className="flex-1 font-sans text-[16px] font-semibold leading-normal">
-            {t('linkTitle', { provider: provider.name })}
-          </span>
-          <button type="button" className="iconbtn" aria-label={t('close')} disabled={busy} onClick={onClose}>
-            <Icon name="x" size={16} />
-          </button>
-        </div>
-        <div className="modalbody">
-          <p className="font-sans text-[13.5px] font-normal leading-[1.6] text-(--text-secondary)">
-            {pending
-              ? t('verifyContinue', { email: email ?? t('yourEmail'), provider: provider.name })
-              : t('verifyAccount', { email: email ?? t('yourEmail') })}
-          </p>
-          {pending ? (
-            // A short code, not prose: centred, spaced and monospaced so the
-            // digits read as a group. `.inp` is the wrong shape here — it spans
-            // the dialog for a handful of characters, and it defines no focus
-            // style, so it falls back to the browser's own ring.
-            <div className="mt-4 flex justify-center">
-              <input
-                aria-label={t('verificationCode')}
-                className="w-[190px] rounded-lg border border-(--border-default) bg-(--surface-card) px-3 py-2.5 text-center indent-[0.32em] font-mono text-[19px] font-medium tracking-[0.32em] text-(--text-primary) outline-none focus:border-(--border-strong) focus:shadow-(--focus-shadow)"
-                value={code}
-                inputMode="numeric"
-                autoComplete="one-time-code"
-                autoFocus
-                onChange={(event) => setCode(event.target.value)}
-                onKeyDown={(event) => {
-                  if (event.key === 'Enter') void submit()
-                }}
-              />
-            </div>
-          ) : null}
-          {error ? (
-            <div className="mt-3 font-sans text-[12px] font-normal leading-[1.5] text-(--status-error)" role="alert">
-              {error}
-            </div>
-          ) : null}
-        </div>
-        <div className="modalfoot">
-          <div className="flex-1" />
-          <Button variant="ghost" disabled={busy} onClick={onClose}>
-            {t('cancel')}
-          </Button>
-          <Button variant="primary" disabled={busy} onClick={() => void submit()}>
-            {busy ? t('working') : pending ? t('continueTo', { provider: provider.name }) : t('sendCode')}
-          </Button>
-        </div>
+    <Dialog onClose={onClose} busy={busy} className="max-w-[480px]" aria-labelledby={titleId}>
+      <div className="modalhead">
+        <span className="flex h-[30px] w-[30px] flex-none items-center justify-center rounded-[7px] bg-(--brand-soft)">
+          <Icon name="shield-check" size={16} color="var(--brand)" />
+        </span>
+        <span id={titleId} className="flex-1 font-sans text-[16px] font-semibold leading-normal">
+          {t('linkTitle', { provider: provider.name })}
+        </span>
+        <button type="button" className="iconbtn" aria-label={t('close')} disabled={busy} onClick={onClose}>
+          <Icon name="x" size={16} />
+        </button>
       </div>
-    </div>
+      <div className="modalbody">
+        <p className="font-sans text-[13.5px] font-normal leading-[1.6] text-(--text-secondary)">
+          {pending
+            ? t('verifyContinue', { email: email ?? t('yourEmail'), provider: provider.name })
+            : t('verifyAccount', { email: email ?? t('yourEmail') })}
+        </p>
+        {pending ? (
+          // A short code, not prose: centred, spaced and monospaced so the
+          // digits read as a group. `.inp` is the wrong shape here — it spans
+          // the dialog for a handful of characters, and it defines no focus
+          // style, so it falls back to the browser's own ring.
+          <div className="mt-4 flex justify-center">
+            <input
+              aria-label={t('verificationCode')}
+              className="w-[190px] rounded-lg border border-(--border-default) bg-(--surface-card) px-3 py-2.5 text-center indent-[0.32em] font-mono text-[19px] font-medium tracking-[0.32em] text-(--text-primary) outline-none focus:border-(--border-strong) focus:shadow-(--focus-shadow)"
+              value={code}
+              inputMode="numeric"
+              autoComplete="one-time-code"
+              autoFocus
+              onChange={(event) => setCode(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter') void submit()
+              }}
+            />
+          </div>
+        ) : null}
+        {error ? (
+          <div className="mt-3 font-sans text-[12px] font-normal leading-[1.5] text-(--status-error)" role="alert">
+            {error}
+          </div>
+        ) : null}
+      </div>
+      <div className="modalfoot">
+        <div className="flex-1" />
+        <Button variant="ghost" disabled={busy} onClick={onClose}>
+          {t('cancel')}
+        </Button>
+        <Button variant="primary" disabled={busy} onClick={() => void submit()}>
+          {busy ? t('working') : pending ? t('continueTo', { provider: provider.name }) : t('sendCode')}
+        </Button>
+      </div>
+    </Dialog>
   )
 }
 
