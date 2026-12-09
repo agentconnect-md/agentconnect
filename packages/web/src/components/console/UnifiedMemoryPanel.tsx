@@ -23,6 +23,7 @@ import {
 import { readCompleteMemoryEntry } from '@/lib/memory-entry-content'
 import { Spinner } from '@/components/marks'
 import { Button, Icon } from '@/components/ui'
+import { ConfirmationDialog } from '@/components/console/ConfirmationDialog'
 import { memoryFileFromHref } from '@/components/console/memory-links'
 import { linkedMemoryRef, memoryEntryError } from '@/components/console/memory-entry-helpers'
 import { useSandboxWake, type SandboxReadState } from '@/components/console/sandbox-wake'
@@ -625,26 +626,19 @@ function Entries({ agentId, channelKey, canEdit, sandboxed = false, overview }: 
           ) : undefined
         }
       />
-      {confirmDelete && document ? (
-        <div className="flex flex-wrap items-center gap-2 border-b border-(--border-subtle) bg-(--surface-sunken) px-4 py-2 font-sans text-[12.5px] font-normal leading-normal text-(--text-primary)">
-          <span className="min-w-0 flex-1">
-            {t('deleteConfirm', {
-              name: document.entry.label || t('thisMemory'),
-              override: channelKey ? t('overrideWarning') : ''
-            })}
-          </span>
-          <Button
-            variant="danger"
-            size="xs"
-            disabled={saving || blocked || !supports('delete')}
-            onClick={() => void mutate(true)}
-          >
-            {t('confirmDeletion')}
-          </Button>
-          <Button variant="secondary" size="xs" disabled={saving} onClick={() => setConfirmDelete(false)}>
-            {t('keepMemory')}
-          </Button>
-        </div>
+      {confirmDelete && document && !blocked ? (
+        <ConfirmationDialog
+          title={t('deleteTitle', { name: document.entry.label || t('thisMemory') })}
+          confirmLabel={t('delete')}
+          busy={saving}
+          busyLabel={t('deleting')}
+          error={error ?? null}
+          destructive
+          onConfirm={() => void mutate(true)}
+          onClose={() => setConfirmDelete(false)}
+        >
+          {channelKey ? t('overrideWarning') : t('deleteBody')}
+        </ConfirmationDialog>
       ) : null}
       {overviewOpen ? (
         overviewBusy || overviewTopicBusy ? (

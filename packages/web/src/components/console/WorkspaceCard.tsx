@@ -434,7 +434,14 @@ function RepositoryAccessMenu({
                     {row.repoFullName}
                   </span>
                 )}
-                {row.stale && <RepositoryGrantSuspendedBadge reason={row.stale.reason} compact />}
+                {row.stale && (
+                  <RepositoryGrantSuspendedBadge
+                    reason={row.stale.reason}
+                    compact
+                    {...(canEdit && { onReauthorize: () => void edits.updateRepository(row, { access: row.access }) })}
+                    disabled={edits.busy}
+                  />
+                )}
                 <RepositoryAccessToggle
                   value={row.access}
                   name={row.repoFullName}

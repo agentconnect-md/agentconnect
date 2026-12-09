@@ -181,6 +181,19 @@ async function press(selector: string) {
 }
 
 const text = () => container?.textContent ?? ''
+/** The merge confirmation, portalled to the body. */
+const confirmDialog = () => document.querySelector<HTMLElement>('[role="dialog"]')
+const dialogButton = (label: string) =>
+  [...(confirmDialog()?.querySelectorAll<HTMLButtonElement>('button') ?? [])].find(
+    (button) => button.textContent?.trim() === label
+  )
+async function pressIn(element: HTMLElement | undefined) {
+  expect(element).toBeTruthy()
+  await act(async () => {
+    element?.click()
+    await Promise.resolve()
+  })
+}
 const last = () => verdicts.at(-1)
 
 beforeEach(() => {
@@ -677,21 +690,20 @@ describe('PullRequestPanel body', () => {
     expect(wire.calls).toHaveLength(1) // no re-read: nothing changed behind the failed write
   })
 
-  it('arms the merge on the first press and disarms on cancel — no mutation until the danger press', async () => {
+  it('asks in a dialog on Merge and sends nothing when it is cancelled', async () => {
     await render()
-    // Unarmed: the primary "Merge" arm button, no danger confirm yet.
     expect(container?.querySelector('[data-pr-merge-arm]')?.textContent).toContain('Merge')
-    expect(container?.querySelector('[data-pr-merge-now]')).toBeNull()
+    expect(confirmDialog()).toBeNull()
 
     await press('[data-pr-merge-arm]')
-    // Armed: the danger confirm replaces the arm button, and nothing was sent yet.
-    expect(container?.querySelector('[data-pr-merge-arm]')).toBeNull()
-    expect(container?.querySelector<HTMLButtonElement>('[data-pr-merge-now]')?.textContent).toContain('Confirm merge')
+    // The dialog asks first, and nothing was sent yet.
+    expect(confirmDialog()?.textContent).toContain('Merge this pull request?')
+    expect(confirmDialog()?.querySelector('[data-pr-merge-confirm]')?.textContent).toContain('squash-merged into')
     expect(wire.mergeNowCalls).toHaveLength(0)
 
-    await press('[data-pr-merge-cancel]')
+    await pressIn(dialogButton('Cancel'))
+    expect(confirmDialog()).toBeNull()
     expect(container?.querySelector('[data-pr-merge-arm]')?.textContent).toContain('Merge')
-    expect(container?.querySelector('[data-pr-merge-now]')).toBeNull()
     expect(wire.mergeNowCalls).toHaveLength(0)
   })
 
@@ -700,37 +712,38 @@ describe('PullRequestPanel body', () => {
     expect(wire.calls).toHaveLength(1)
 
     await press('[data-pr-merge-arm]')
-    expect(wire.mergeNowCalls).toHaveLength(0) // arming is local, nothing sent yet
+    expect(wire.mergeNowCalls).toHaveLength(0) // asking is local, nothing sent yet
 
-    await press('[data-pr-merge-now]')
+    await pressIn(dialogButton('Merge'))
 
     expect(wire.mergeNowCalls).toEqual(['session-1'])
-    // The confirm merges the head that was on screen when Merge was armed.
+    // The confirmation merges the head that was on screen when Merge was pressed.
     expect(wire.mergeNowHeads).toEqual(['sha_SHOWN'])
     expect(wire.calls).toHaveLength(2) // the post-write re-read, riding the CP's own invalidation
+    expect(confirmDialog()).toBeNull()
   })
 
-  it('surfaces a refused merge as data and keeps the armed confirm usable', async () => {
+  it('surfaces a refused merge in the dialog and keeps its confirm usable', async () => {
     // GitHub declining the merge (the CP's 409) is an answer the operator acts on, not a crash.
     wire.mergeNowFailure = new Error('Pull request is not mergeable')
     await render()
 
     await press('[data-pr-merge-arm]')
-    await press('[data-pr-merge-now]')
+    await pressIn(dialogButton('Merge'))
 
-    expect(container?.querySelector('[data-pr-merge-now-error]')?.textContent).toContain('not mergeable')
-    expect(container?.querySelector<HTMLButtonElement>('[data-pr-merge-now]')?.disabled).toBe(false)
+    expect(confirmDialog()?.querySelector('[role="alert"]')?.textContent).toContain('not mergeable')
+    expect(dialogButton('Merge')?.disabled).toBe(false)
     expect(wire.calls).toHaveLength(1) // no re-read: nothing changed behind the failed write
   })
 
-  it('disarms and re-reads when new commits were pushed, so the next Merge arms on the new head', async () => {
+  it('closes the dialog and re-reads when new commits were pushed, so the next Merge asks about the new head', async () => {
     wire.mergeNowFailure = new ApiError('new commits were pushed', 409, 'PULL_REQUEST_HEAD_MOVED')
     await render()
 
     await press('[data-pr-merge-arm]')
-    await press('[data-pr-merge-now]')
+    await pressIn(dialogButton('Merge'))
 
-    expect(container?.querySelector('[data-pr-merge-now]')).toBeNull()
+    expect(confirmDialog()).toBeNull()
     expect(container?.querySelector('[data-pr-merge-arm]')?.textContent).toContain('Merge')
     expect(container?.querySelector('[data-pr-merge-now-error]')?.textContent).toContain('new commits')
     expect(wire.calls.at(-1)).toEqual({ sessionId: 'session-1', refresh: true })

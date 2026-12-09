@@ -24,6 +24,7 @@ import { CODEX_ACP_PERMISSION_PROFILE_CONFIG_ENV } from '../src/acp/codex-permis
 import { runtimeMemoryCapabilities } from '../src/memory/runtime/capabilities.js'
 import { MemoryProviderUnavailableError } from '../src/memory/provider.js'
 import { normalizeSandboxMounts } from '../src/runtimes/read-roots.js'
+import { probePackageCacheDir } from '../src/paths.js'
 import type { RuntimeDef } from '../src/config/config-schema.js'
 import { fifoWriter, killFifoWriters, mkfifo } from './fifo-support.js'
 
@@ -381,8 +382,9 @@ describe('prepareRuntimeLaunch', () => {
   // A probe HOME is disposable, so npx would resolve and link its whole install tree
   // every sweep (~210s for a large harness) unless the host package cache survives.
   // Writable, because npm writes tarballs, its index and the _npx tree there.
-  it('pins the host package cache for a probe launch and carves it back writable', () => {
+  it("pins the daemon's own probe package cache for a probe launch and carves it back writable", () => {
     const { scopeDir, cwd, hostHome } = fixture()
+    const probeCache = probePackageCacheDir(dirname(scopeDir))
     const base = {
       runtimeId: 'dsh-acp',
       runtime: { command: 'npx', args: ['-y', '-p', 'pkg', 'bin'], env: [] } as RuntimeDef,
@@ -395,8 +397,9 @@ describe('prepareRuntimeLaunch', () => {
     }
 
     const probe = prepareRuntimeLaunch({ ...base, hostPackageCache: true })
-    expect(probe.env.npm_config_cache).toBe(join(hostHome, '.npm'))
-    expect(coveredBy(probe.sandbox!.writable, realpathSync(join(hostHome, '.npm')))).toBe(true)
+    // Created before the launch: a fresh daemon has none, and a sandbox carves back only what exists.
+    expect(probe.env.npm_config_cache).toBe(probeCache)
+    expect(coveredBy(probe.sandbox!.writable, realpathSync(probeCache))).toBe(true)
     expect(probe.env.DSH_ACP_CACHE_DIR).toBe(join(hostHome, '.cache', 'dsh-acp'))
     expect(coveredBy(probe.sandbox!.writable, realpathSync(join(hostHome, '.cache', 'dsh-acp')))).toBe(true)
 
@@ -404,7 +407,7 @@ describe('prepareRuntimeLaunch', () => {
     // able to write the install trees other runtimes launch from.
     const agent = prepareRuntimeLaunch(base)
     expect(agent.env.npm_config_cache).toBeUndefined()
-    expect(coveredBy(agent.sandbox!.writable, join(hostHome, '.npm'))).toBe(false)
+    expect(coveredBy(agent.sandbox!.writable, realpathSync(probeCache))).toBe(false)
     expect(agent.env.DSH_ACP_CACHE_DIR).toBeUndefined()
     expect(coveredBy(agent.sandbox!.writable, join(hostHome, '.cache', 'dsh-acp'))).toBe(false)
   })

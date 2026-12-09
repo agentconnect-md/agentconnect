@@ -138,7 +138,7 @@ describe('ExternalMemoryBindingFields capture confirmation', () => {
 
     expect(nativeConfirm).not.toHaveBeenCalled()
     expect(onChange).not.toHaveBeenCalled()
-    const dialog = container.querySelector<HTMLElement>('[role="dialog"]')
+    const dialog = document.querySelector<HTMLElement>('[role="dialog"]')
     expect(dialog?.textContent).toContain('Enable automatic capture')
     expect(dialog?.textContent).toContain('api.mem0.example')
 

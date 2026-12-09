@@ -23,6 +23,7 @@ import {
 } from '@/lib/api'
 import { consoleKeys } from '@/lib/swr-keys'
 import { Dialog } from '@/components/ui/Dialog'
+import { ConfirmationDialog } from '@/components/console/ConfirmationDialog'
 
 const ROLES: ServiceAccountRole[] = ['collaborator', 'viewer']
 const NAME_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/
@@ -150,21 +151,13 @@ function ServiceAccountFormModal({
     void run(() => updateServiceAccount(orgId, editing.userId, patch))
   }
 
-  const title = confirmingDelete ? t('deleteTitle') : editing ? t('editTitle') : t('createTitle')
+  const title = editing ? t('editTitle') : t('createTitle')
 
   return (
     <>
       <div className="modalhead">
-        <span
-          className={`flex h-[30px] w-[30px] flex-none items-center justify-center rounded-[7px] ${
-            confirmingDelete ? 'bg-(--status-error-soft)' : 'bg-(--brand-soft)'
-          }`}
-        >
-          <Icon
-            name={confirmingDelete ? 'trash' : 'bot'}
-            size={16}
-            color={confirmingDelete ? 'var(--status-error)' : 'var(--brand)'}
-          />
+        <span className="flex h-[30px] w-[30px] flex-none items-center justify-center rounded-[7px] bg-(--brand-soft)">
+          <Icon name="bot" size={16} color="var(--brand)" />
         </span>
         <span className="flex-1 font-sans text-[16px] font-semibold leading-normal">{title}</span>
         <button className="iconbtn" onClick={onClose}>
@@ -173,79 +166,69 @@ function ServiceAccountFormModal({
       </div>
 
       <div className="modalbody">
-        {confirmingDelete && editing ? (
-          <p className="m-0 font-sans text-[13.5px] font-normal leading-[1.6] text-(--text-secondary)">
-            {t('deleteBody', { name: editing.displayName })}
-          </p>
-        ) : (
-          <div className="flex flex-col gap-[14px]">
-            <div className="flex flex-col gap-[6px]">
-              <span className="fldlbl">{editing ? t('displayName') : t('name')}</span>
-              <input
-                className="inp placeholder:text-(--text-tertiary)"
-                placeholder={editing ? undefined : t('namePlaceholder')}
-                value={name}
-                maxLength={editing ? 120 : 23}
-                onChange={(e) => setName(e.target.value)}
-              />
-              {editing && <span className="mono text-[11px] text-(--text-tertiary)">{editing.email}</span>}
-              {invalidName && (
-                <span className="font-sans text-[12px] font-normal leading-[1.5] text-(--status-error)">
-                  {t('invalidName')}
-                </span>
-              )}
-            </div>
-            <div className="flex flex-col gap-[6px]">
-              <span className="fldlbl">{t('role')}</span>
-              <FieldSelect
-                ariaLabel={t('role')}
-                value={role}
-                onChange={setRole}
-                options={ROLES.map((r) => ({ value: r, label: tRole(r) }))}
-              />
-            </div>
+        <div className="flex flex-col gap-[14px]">
+          <div className="flex flex-col gap-[6px]">
+            <span className="fldlbl">{editing ? t('displayName') : t('name')}</span>
+            <input
+              className="inp placeholder:text-(--text-tertiary)"
+              placeholder={editing ? undefined : t('namePlaceholder')}
+              value={name}
+              maxLength={editing ? 120 : 23}
+              onChange={(e) => setName(e.target.value)}
+            />
+            {editing && <span className="mono text-[11px] text-(--text-tertiary)">{editing.email}</span>}
+            {invalidName && (
+              <span className="font-sans text-[12px] font-normal leading-[1.5] text-(--status-error)">
+                {t('invalidName')}
+              </span>
+            )}
           </div>
+          <div className="flex flex-col gap-[6px]">
+            <span className="fldlbl">{t('role')}</span>
+            <FieldSelect
+              ariaLabel={t('role')}
+              value={role}
+              onChange={setRole}
+              options={ROLES.map((r) => ({ value: r, label: tRole(r) }))}
+            />
+          </div>
+        </div>
+        {err && !confirmingDelete && (
+          <div className="mt-3 font-sans text-[12px] font-normal leading-[1.5] text-(--status-error)">{err}</div>
         )}
-        {err && <div className="mt-3 font-sans text-[12px] font-normal leading-[1.5] text-(--status-error)">{err}</div>}
       </div>
 
       <div className="modalfoot">
-        {confirmingDelete && editing ? (
-          <>
-            <div className="flex-1" />
-            <Button variant="ghost" onClick={() => setConfirmingDelete(false)}>
-              {t('cancel')}
-            </Button>
-            <Button
-              variant="danger"
-              onClick={() => void run(() => deleteServiceAccount(orgId, editing.userId))}
-              className={busy ? 'pointer-events-none opacity-50' : undefined}
-            >
-              <Icon name="trash" size={15} />
-              {busy ? t('deleting') : t('delete')}
-            </Button>
-          </>
-        ) : (
-          <>
-            {editing && (
-              <Button variant="ghost" className="text-(--status-error)" onClick={() => setConfirmingDelete(true)}>
-                {t('delete')}
-              </Button>
-            )}
-            <div className="flex-1" />
-            <Button variant="ghost" onClick={onClose}>
-              {t('cancel')}
-            </Button>
-            <Button
-              variant="primary"
-              onClick={submit}
-              className={canSubmit ? undefined : 'pointer-events-none opacity-50'}
-            >
-              {editing ? (busy ? t('saving') : t('save')) : busy ? t('creating') : t('create')}
-            </Button>
-          </>
+        {editing && (
+          <Button variant="ghost" className="text-(--status-error)" onClick={() => setConfirmingDelete(true)}>
+            {t('delete')}
+          </Button>
         )}
+        <div className="flex-1" />
+        <Button variant="ghost" onClick={onClose}>
+          {t('cancel')}
+        </Button>
+        <Button variant="primary" onClick={submit} className={canSubmit ? undefined : 'pointer-events-none opacity-50'}>
+          {editing ? (busy ? t('saving') : t('save')) : busy ? t('creating') : t('create')}
+        </Button>
       </div>
+      {confirmingDelete && editing && (
+        <ConfirmationDialog
+          title={t('deleteTitle', { name: editing.displayName })}
+          confirmLabel={t('delete')}
+          busy={busy}
+          busyLabel={t('deleting')}
+          error={err}
+          destructive
+          onConfirm={() => void run(() => deleteServiceAccount(orgId, editing.userId))}
+          onClose={() => {
+            setConfirmingDelete(false)
+            setErr(null)
+          }}
+        >
+          {t('deleteBody')}
+        </ConfirmationDialog>
+      )}
     </>
   )
 }

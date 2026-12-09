@@ -36,7 +36,6 @@ import {
 import { formatRelative } from '@/i18n/format'
 import { Button, Icon } from '@/components/ui'
 import { FieldSelect, type FieldSelectOption } from '@/components/console/FieldSelect'
-import { ConfirmStrip } from '@/components/console/ConfirmStrip'
 
 const EXCERPT_CHARS = 140
 const errText = (e: unknown) => (e instanceof Error ? e.message : String(e))
@@ -87,7 +86,6 @@ export function McpToolPermissionsPanel({
   const [overrides, setOverrides] = useState<Record<string, McpToolDecision>>(policy?.overrides ?? {})
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState<string | null>(null)
-  const [confirmingFull, setConfirmingFull] = useState(false)
 
   const [catalog, setCatalog] = useState<McpToolCatalogDto | null>(null)
   const [catalogErr, setCatalogErr] = useState<string | null>(null)
@@ -144,7 +142,6 @@ export function McpToolPermissionsPanel({
 
   const choosePreset = (next: McpToolPreset) => {
     setPreset(next)
-    setConfirmingFull(false)
     if (next === 'full') {
       setGroups(ALL_ALLOWED)
       setOverrides({})
@@ -169,10 +166,8 @@ export function McpToolPermissionsPanel({
 
   const save = async () => {
     if (!dirty || busy) return
-    if (preset === 'full') {
-      setConfirmingFull(true)
-      return
-    }
+    // Full access can be restricted again, so it applies at once.
+    if (preset === 'full') return returnToFull()
     setBusy(true)
     setErr(null)
     try {
@@ -195,7 +190,6 @@ export function McpToolPermissionsPanel({
     } catch (e) {
       setErr(errText(e))
       setBusy(false)
-      setConfirmingFull(false)
     }
   }
 
@@ -358,23 +352,12 @@ export function McpToolPermissionsPanel({
           )}
         </div>
 
-        {confirmingFull && (
-          <ConfirmStrip
-            prompt={t('confirmFull', { provider: providerName })}
-            confirm={t('returnToFull')}
-            keep={t('keepRestrictions')}
-            busy={busy}
-            tone="primary"
-            onConfirm={() => void returnToFull()}
-            onKeep={() => setConfirmingFull(false)}
-          />
-        )}
         {err && <div className="mt-3 font-sans text-[12px] font-normal leading-[1.5] text-(--status-error)">{err}</div>}
       </div>
 
       <div className="modalfoot flex-wrap">
         {policy && (
-          <Button variant="ghost" disabled={busy || confirmingFull} onClick={() => setConfirmingFull(true)}>
+          <Button variant="ghost" disabled={busy} onClick={() => void returnToFull()}>
             {t('returnToFull')}
           </Button>
         )}
@@ -382,7 +365,7 @@ export function McpToolPermissionsPanel({
         <Button variant="ghost" disabled={busy} onClick={onClose}>
           {tc('cancel')}
         </Button>
-        <Button variant="primary" disabled={!dirty || busy || confirmingFull} onClick={() => void save()}>
+        <Button variant="primary" disabled={!dirty || busy} onClick={() => void save()}>
           {busy ? t('saving') : tc('save')}
         </Button>
       </div>

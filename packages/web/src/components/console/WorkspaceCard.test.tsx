@@ -300,7 +300,7 @@ describe('repository dropdown', () => {
       repo({ stale: { since: '2026-09-20T00:00:00.000Z', reason: 'access_lost' } }),
       repo({ id: 'r2', repoFullName: 'example-org/docs', stale: null })
     ]
-    await render(agent({ mode: 'scratch' }))
+    await render(agent({ mode: 'scratch' }, { canEdit: false }))
     await open()
 
     // The dropdown is narrow, so the marker is an icon that keeps the repository name readable.
@@ -308,6 +308,35 @@ describe('repository dropdown', () => {
     expect(marker?.getAttribute('title')).toBe('The member who authorized it no longer has this repository access')
     expect(within('[data-repository-authorization="r1"]')?.textContent).toContain('example-org/tools')
     expect(within('[data-repository-authorization="r2"]')?.querySelector('[aria-label="Suspended"]')).toBeNull()
+  })
+
+  it('authorizes a suspended repository again at its own tier from its marker', async () => {
+    const suspended = repo({ access: 'write', stale: { since: '2026-09-20T00:00:00.000Z', reason: 'access_lost' } })
+    repos.rows = [suspended]
+    mocks.updateAgentRepo.mockResolvedValue(repo({ access: 'write', stale: null }))
+    await render(agent({ mode: 'scratch' }))
+    await open()
+
+    const marker = within('[data-repository-authorization="r1"]')?.querySelector<HTMLButtonElement>(
+      'button[aria-label="Suspended · Authorize again as you"]'
+    )
+    expect(marker?.title).toBe(
+      'The member who authorized it no longer has this repository access\nAuthorize again as you'
+    )
+    await act(async () => marker?.click())
+
+    expect(mocks.updateAgentRepo).toHaveBeenCalledWith('agent-a', 'r1', { access: 'write' })
+    expect(mocks.mutateRepos).toHaveBeenCalledWith([repo({ access: 'write', stale: null })], { revalidate: false })
+  })
+
+  it('offers no authorizing again for a repository the installation no longer reaches', async () => {
+    repos.rows = [repo({ stale: { since: '2026-09-20T00:00:00.000Z', reason: 'repository_unreachable' } })]
+    await render(agent({ mode: 'scratch' }))
+    await open()
+
+    const row = within('[data-repository-authorization="r1"]')
+    expect(row?.querySelector('[role="img"][aria-label="Suspended"]')).not.toBeNull()
+    expect(row?.querySelector('button[aria-label^="Suspended"]')).toBeNull()
   })
 
   it('raises a repository’s access with an access-only PATCH, and ignores the pressed segment', async () => {

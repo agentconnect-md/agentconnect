@@ -130,6 +130,9 @@ async function expand(): Promise<void> {
 
 const buttonWith = (label: string, scope: ParentNode = document.body) =>
   [...scope.querySelectorAll('button')].find((b) => b.textContent?.trim() === label)
+/** The innermost dialog with this title; a confirmation portals to the body. */
+const confirmation = (title: string) =>
+  [...document.querySelectorAll<HTMLElement>('[role="dialog"]')].filter((d) => d.textContent?.includes(title)).at(-1)
 
 const inputs = () => [...host.querySelectorAll<HTMLInputElement>('input')]
 const addressInput = () => inputs()[0]!
@@ -380,14 +383,14 @@ describe('WeCom conversation archive settings', () => {
     mocks.clearArchive.mockResolvedValue(EMPTY)
     await renderArchive(archive())
     await click(buttonWith('Remove', host))
-    const strip = () => host.querySelector('[role="group"]')
-    expect(strip()?.textContent).toContain('Remove the archive server and its access token?')
-    await click(buttonWith('Keep', strip()!))
-    expect(strip()).toBeNull()
+    const asking = () => confirmation('Remove the archive server?')
+    expect(asking()?.textContent).toContain('Its address and access token are removed from this bot.')
+    await click(buttonWith('Cancel', asking()!))
+    expect(asking()).toBeUndefined()
     expect(mocks.clearArchive).not.toHaveBeenCalled()
 
     await click(buttonWith('Remove', host))
-    await click(buttonWith('Remove', strip()!))
+    await click(buttonWith('Remove', asking()!))
     expect(mocks.clearArchive).toHaveBeenCalledWith('bot-1')
     expect(statusLine()).toBe('Archive server removed.')
     expect(addressInput().value).toBe('')
@@ -533,13 +536,13 @@ describe('WeCom app settings', () => {
   it('removes the credential after the owner confirms', async () => {
     mocks.clearApp.mockResolvedValue({ corpId: null, secretSet: false, status: null })
     await renderApp(app())
-    const strip = () => host.querySelector('[role="group"]')
+    const asking = () => confirmation('Remove the app credentials?')
     await click(buttonWith('Remove', host))
-    expect(strip()?.textContent).toContain('from this bot')
-    await click(buttonWith('Keep', strip()!))
+    expect(asking()?.textContent).toContain('from this bot')
+    await click(buttonWith('Cancel', asking()!))
     expect(mocks.clearApp).not.toHaveBeenCalled()
     await click(buttonWith('Remove', host))
-    await click(buttonWith('Remove', strip()!))
+    await click(buttonWith('Remove', asking()!))
     expect(mocks.clearApp).toHaveBeenCalledWith('bot-1')
     expect(statusLine()).toBe('WeCom app removed.')
     expect(corpInput().value).toBe('')

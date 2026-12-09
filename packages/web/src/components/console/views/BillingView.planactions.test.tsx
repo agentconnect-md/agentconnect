@@ -569,7 +569,8 @@ describe('a pending upgrade', () => {
   const banner = () => q('[data-plan-banner="pending"]')
   const cancelButton = () => banner()?.querySelector<HTMLButtonElement>('[data-plan-pending-cancel]') ?? null
 
-  const confirmDialog = () => banner()?.querySelector('[role="dialog"]') ?? null
+  // Outside a dialog the confirmation portals to the body.
+  const confirmDialog = () => document.querySelector('[role="dialog"]')
 
   it('lets the owner cancel it after confirming in a dialog, and drops the banner on the reread', async () => {
     mocks.subscription.mockResolvedValue(pending('upgrade'))
@@ -637,7 +638,8 @@ describe('a pending upgrade', () => {
     expect(buttonIn(dialog()!, 'Try again')).toBeUndefined()
     mocks.subscription.mockResolvedValue(PRO)
     await click(blocked()!.querySelector('[data-plan-pending-cancel]'))
-    await click(buttonIn(blocked()!.querySelector('[role="dialog"]')!, 'Cancel upgrade'))
+    // Over Change plan the confirmation portals into that dialog's layer.
+    await click(buttonIn(dialog()!.querySelector('[role="dialog"]')!, 'Cancel upgrade'))
     expect(mocks.cancelChange).toHaveBeenCalledWith('org_example', 'chg_1')
     expect(blocked()).toBeNull()
     expect(dialog()!.querySelector('[data-plan-tier]')).not.toBeNull()
@@ -651,7 +653,7 @@ describe('a pending upgrade', () => {
     const escape = () =>
       act(async () => void window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', cancelable: true })))
     await escape()
-    expect(blocked()!.querySelector('[role="dialog"]')).toBeNull()
+    expect(dialog()!.querySelector('[role="dialog"]')).toBeNull()
     await escape()
     expect(dialog()).toBeNull()
     expect(mocks.cancelChange).not.toHaveBeenCalled()
@@ -1167,7 +1169,7 @@ describe('plan trial', () => {
     expect(withdraw.textContent).toBe('Cancel payment')
     mocks.subscription.mockResolvedValue(TRIAL)
     await click(withdraw)
-    const confirm = card().querySelector('[role="dialog"]')!
+    const confirm = document.querySelector('[role="dialog"]')!
     expect(confirm.textContent).toContain('Its invoice is voided and your trial continues as it is.')
     await click(buttonIn(confirm, 'Cancel payment'))
     expect(mocks.cancelChange).toHaveBeenCalledWith('org_example', 'chg_1')
@@ -1187,7 +1189,7 @@ describe('plan trial', () => {
     expect(footButtons()).toEqual(['Close'])
     mocks.subscription.mockResolvedValue(TRIAL)
     await click(blocked.querySelector('[data-plan-pending-cancel]'))
-    await click(buttonIn(blocked.querySelector('[role="dialog"]')!, 'Cancel payment'))
+    await click(buttonIn(dialog()!.querySelector('[role="dialog"]')!, 'Cancel payment'))
     expect(footButtons()).toEqual(['Cancel', 'Pay now'])
   })
 })

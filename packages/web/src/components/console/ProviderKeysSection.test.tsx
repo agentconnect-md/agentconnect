@@ -198,7 +198,7 @@ describe('Provider keys configuration', () => {
     })
     await click('Remove key')
     expect(mocks.deleteProviderKey).not.toHaveBeenCalled()
-    const dialog = element.querySelector('[role="dialog"]')!
+    const dialog = document.querySelector('[role="dialog"]')!
     await act(async () => {
       ;[...dialog.querySelectorAll('button')].find((button) => button.textContent === 'Remove key')!.click()
     })

@@ -514,6 +514,7 @@ separate trust boundaries.
   - `npx` -> `npx -y <package@version> [...args]`; `-y` avoids interactive install independently of the pin.
   - `uvx` -> `uvx <package==version> [...args]`.
   - `binary` -> use `cmd` / `args` / `env` under the current key such as `darwin-aarch64`, `linux-x86_64`, or `windows-x86_64`; skip when absent.
+- **Probe cache:** The probe sweep runs these `npx` launches against an npm cache the daemon owns (`~/.agentconnect/probe-npm-cache`), not the host user's. After each sweep the daemon removes the install trees no current runtime launches, and the tarball cache with them, so a registry refresh does not leave every superseded version on disk.
 - **Limitation:** Binary distributions map only `cmd`, such as `./goose`; they do **not** download `archive`. The user must install it or put it on PATH. Spawn `ENOENT` should produce a friendly message. `RuntimeDef` does not retain archive URLs.
 
 ### 3.4 Field Precedence and Merge

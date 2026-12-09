@@ -205,13 +205,16 @@ async function renderStrip(permissions: boolean) {
 }
 
 const row = (id: string) => host!.querySelector<HTMLElement>(`[data-conversation-proposal="${id}"]`)
-/** Press a proposal row's own button by its label, then its confirm strip's confirm. */
+/** Press a proposal row's own button by its label, then the confirmation dialog's button by its label. */
 const choose = async (id: string, label: 'Approve' | 'Deny') => {
   const choice = [...row(id)!.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent === label)
   await act(async () => choice!.click())
 }
-const confirm = async (id: string) => {
-  await act(async () => row(id)!.querySelector<HTMLButtonElement>('[role="group"] button')!.click())
+/** The confirmation dialog, portalled to the body. */
+const dialog = () => document.querySelector<HTMLElement>('[role="dialog"]')
+const answer = async (label: 'Approve' | 'Deny' | 'Cancel') => {
+  const choice = [...dialog()!.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent === label)
+  await act(async () => choice!.click())
 }
 
 describe('a webchat conversation’s proposals in its pending-requests strip', () => {
@@ -241,13 +244,15 @@ describe('a webchat conversation’s proposals in its pending-requests strip', (
     await renderStrip(false)
     await click('Approve')
     expect(mocks.decideProposal).not.toHaveBeenCalled()
-    expect(host!.textContent).toContain('Run this now? It runs as a task in this conversation.')
-    await click('Cancel')
+    expect(dialog()!.textContent).toContain('Run this now?')
+    expect(dialog()!.textContent).toContain('It runs as a task in this conversation.')
+    await answer('Cancel')
+    expect(dialog()).toBeNull()
     expect(mocks.decideProposal).not.toHaveBeenCalled()
 
     await choose('proposal-1', 'Approve')
     mocks.proposals = []
-    await confirm('proposal-1')
+    await answer('Approve')
     expect(mocks.decideProposal).toHaveBeenCalledWith('example-agent', 'sid-webchat', 'proposal-1', 'approve')
     expect(row('proposal-1')!.textContent).toContain('Approved. It runs as a task in this conversation.')
     expect(buttons()).not.toContain('Approve')
@@ -276,10 +281,9 @@ describe('a webchat conversation’s proposals in its pending-requests strip', (
     expect(shown.textContent).not.toContain('Done when')
     expect(shown.textContent).toContain('No check until messaged')
     await choose('proposal-1', 'Approve')
-    expect(host!.textContent).toContain(
-      'Take this follow-up in this conversation? The agent will follow up for you, and nothing else will run.'
-    )
-    await confirm('proposal-1')
+    expect(dialog()!.textContent).toContain('Take this follow-up?')
+    expect(dialog()!.textContent).toContain('The agent follows up for you in this conversation, and nothing else runs.')
+    await answer('Approve')
     expect(row('proposal-1')!.textContent).toContain(
       'Approved. The follow-up was taken. View it in this conversation’s Tasks.'
     )
@@ -290,14 +294,15 @@ describe('a webchat conversation’s proposals in its pending-requests strip', (
     mocks.decideProposal.mockResolvedValueOnce({ status: 'denied', failure: null })
     await renderStrip(false)
     await choose('proposal-1', 'Deny')
-    expect(row('proposal-1')!.textContent).toContain('Deny this proposal? Nothing is run.')
-    await confirm('proposal-1')
+    expect(dialog()!.textContent).toContain('Deny this proposal?')
+    expect(dialog()!.textContent).toContain('Nothing is run.')
+    await answer('Deny')
     expect(mocks.decideProposal).toHaveBeenLastCalledWith('example-agent', 'sid-webchat', 'proposal-1', 'deny')
     expect(row('proposal-1')!.textContent).toContain('Denied. Nothing was run.')
 
     mocks.decideProposal.mockRejectedValueOnce(new mocks.ApiError('decided', 409, 'DRAFT_ALREADY_DECIDED'))
     await choose('proposal-2', 'Approve')
-    await confirm('proposal-2')
+    await answer('Approve')
     expect(row('proposal-2')!.textContent).toContain('Already decided.')
   })
 
@@ -307,7 +312,7 @@ describe('a webchat conversation’s proposals in its pending-requests strip', (
     mocks.decideProposal.mockRejectedValueOnce(new mocks.ApiError(limit, 409, 'SUBSESSION_LIMIT'))
     await renderStrip(false)
     await choose('proposal-1', 'Approve')
-    await confirm('proposal-1')
+    await answer('Approve')
     expect(row('proposal-1')!.textContent).toContain(limit)
     expect(buttons()).toContain('Approve')
   })

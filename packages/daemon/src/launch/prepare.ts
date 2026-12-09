@@ -37,6 +37,7 @@ import {
 } from '../runtime-defs/claude-runtime.js'
 import { applyCodexPermissionProfile } from '../acp/codex-permission-profiles.js'
 import type { AcpToolSandbox } from '../acp/acp-host.js'
+import { probePackageCacheDir } from '../paths.js'
 
 /** Canonicalize the deepest existing prefix, so a path below a symlink still reads as the kernel sees it. */
 function existingRealpath(path: string): string {
@@ -285,9 +286,7 @@ export function prepareRuntimeLaunch(opts: {
   /** Permit the runtime-native tool sandbox to reach a daemon-owned Unix
    * channel. An enabled outer sandbox remains the surrounding boundary. */
   allowModelToolUnixSockets?: boolean
-  /** Probe launches only: keep npx/uvx on the HOST package cache (see
-   * hostPackageCacheEnv). A probe never runs a model turn; an agent launch must not
-   * get this, so its confined tool use cannot write another runtime's install tree. */
+  /** Probe launches only: keep npx/uvx on a cache that outlives the probe HOME (hostPackageCacheEnv); an agent never gets it, so its tools cannot write another runtime's install tree. */
   hostPackageCache?: boolean
   microsandbox?: {
     mounts: SandboxMount[]
@@ -430,8 +429,11 @@ export function prepareRuntimeLaunch(opts: {
   }
   credentials?.preparePrivateHome(runtimeHome)
   const packageCacheEnv = opts.hostPackageCache
-    ? hostPackageCacheEnv(opts.runtime?.command, stateSourceEnv, opts.runtimeId, opts.runtime)
+    ? hostPackageCacheEnv(opts.runtime?.command, stateSourceEnv, opts.runtimeId, opts.runtime, opts.daemonRoot)
     : {}
+  // A fresh daemon has no probe cache yet, and a sandbox can only carve back a directory that exists.
+  const probeCache = opts.daemonRoot ? probePackageCacheDir(opts.daemonRoot) : undefined
+  if (probeCache && packageCacheEnv.npm_config_cache === probeCache) mkdirSync(probeCache, { recursive: true })
   const env = {
     ...runtimeHomeEnvironment(opts.runtimeId, runtimeHome, opts.explicitEnv, opts.hostEnv),
     ...packageCacheEnv,

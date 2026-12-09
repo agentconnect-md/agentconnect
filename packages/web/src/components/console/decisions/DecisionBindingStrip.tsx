@@ -8,6 +8,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { useTranslations } from 'next-intl'
 import { Button, Icon } from '@/components/ui'
+import { ConfirmationDialog } from '@/components/console/ConfirmationDialog'
 import { useOrgs } from '@/lib/org-context'
 import {
   defaultConditionFor,
@@ -243,6 +244,7 @@ export function DecisionBindingStrip({
   const [helpOpen, setHelpOpen] = useState(false)
   const [tryOpen, setTryOpen] = useState(false)
   const [historyOpen, setHistoryOpen] = useState(false)
+  const [askingApplyAll, setAskingApplyAll] = useState(false)
 
   // A fresh draft with no Decision takes the first one once the list lands; the functional update keeps both mounted copies idempotent.
   const needsPick = draft !== null && draft.decisionId === null && !draft.explicitPick
@@ -645,13 +647,24 @@ export function DecisionBindingStrip({
                     size="sm"
                     className="max-desktop:w-full"
                     disabled={!!invalidText || busy || !decision}
-                    onClick={() => {
-                      if (window.confirm(t('binding.applyAllConfirm', { count: applyAll.count }))) void save(applyToAll)
-                    }}
+                    onClick={() => setAskingApplyAll(true)}
                   >
                     <Icon name="copy-check" size={13} />
                     {t('binding.applyAll')}
                   </Button>
+                  {askingApplyAll && (
+                    <ConfirmationDialog
+                      title={t('binding.applyAllTitle', { count: applyAll.count })}
+                      confirmLabel={t('binding.apply')}
+                      onConfirm={() => {
+                        setAskingApplyAll(false)
+                        void save(applyToAll)
+                      }}
+                      onClose={() => setAskingApplyAll(false)}
+                    >
+                      {t('binding.applyAllBody')}
+                    </ConfirmationDialog>
+                  )}
                 </>
               )}
             </div>

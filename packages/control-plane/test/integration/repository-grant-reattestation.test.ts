@@ -230,6 +230,34 @@ describe('repository grant persistence (re-attestation)', () => {
     expect(await revisionOf(agentId)).toBeGreaterThan(before)
   })
 
+  it('attesting a stale grant at its own tier honors it again under the new attester', async () => {
+    const agentId = await scratchAgent()
+    const id = await grantRow(agentId)
+    const repo = new PgAgentRepoAuthorizationRepo(prisma)
+    await prisma.agentRepoAuthorization.update({ where: { id }, data: { attestedByUserId: null } })
+    await repo.recordAttestation(id, { attestedByUserId: null, access: 'read' }, 'attester_removed', new Date(0))
+    const before = await revisionOf(agentId)
+
+    const attested = await repo.raiseAttested(id, 'read', { userId: DEFAULT_OWNER_ID, at: new Date(0) })
+
+    expect(attested?.restored).toBe(true)
+    expect(attested?.row).toMatchObject({ access: 'read', stale: null, attestedByUserId: DEFAULT_OWNER_ID })
+    expect(await revisionOf(agentId)).toBeGreaterThan(before)
+  })
+
+  it('an honored grant at its own tier keeps its attester', async () => {
+    const agentId = await scratchAgent()
+    const id = await grantRow(agentId)
+    await prisma.agentRepoAuthorization.update({ where: { id }, data: { attestedByUserId: null } })
+
+    const attested = await new PgAgentRepoAuthorizationRepo(prisma).raiseAttested(id, 'read', {
+      userId: DEFAULT_OWNER_ID,
+      at: new Date(0)
+    })
+
+    expect(attested).toMatchObject({ restored: false, row: { access: 'read', stale: null, attestedByUserId: null } })
+  })
+
   it('an attested raise of an honored grant restores nothing and leaves the revision alone', async () => {
     const agentId = await scratchAgent()
     const id = await grantRow(agentId)
@@ -420,6 +448,37 @@ describe('the console and trigger fences on a stale grant', () => {
 
     expect(raised.statusCode).toBe(200)
     expect(raised.json()).toMatchObject({ access: 'write', stale: null })
+    expect(spy.upserts).toHaveLength(1)
+    expect(spy.upserts[0]!.spec.workspace).toMatchObject({
+      additionalRepos: [{ repoFullName: 'acme/tools', repoId: '111' }]
+    })
+  })
+
+  it('sending a stale grant its own tier attests the caller again and re-projects the spec', async () => {
+    await seedInstallation()
+    const agentId = await scratchAgent()
+    const id = await grantRow(agentId)
+    await new PgAgentRepoAuthorizationRepo(prisma).recordAttestation(
+      id,
+      { attestedByUserId: DEFAULT_OWNER_ID, access: 'read' },
+      'access_lost',
+      new Date(0)
+    )
+    const answer = { current: 'lost' as AccessAnswer }
+    const { a, spy } = app(answer)
+    const patch = () =>
+      a.app.inject({ method: 'PATCH', url: `${ORG}/agents/${agentId}/repos/${id}`, payload: { access: 'read' } })
+
+    // A caller without the access leaves it suspended.
+    const refused = await patch()
+    expect(refused.statusCode).toBe(403)
+    expect((await a.deps.repos.agentRepoAuth.get(id))?.stale).not.toBeNull()
+
+    answer.current = 'held'
+    const attested = await patch()
+
+    expect(attested.statusCode).toBe(200)
+    expect(attested.json()).toMatchObject({ access: 'read', stale: null })
     expect(spy.upserts).toHaveLength(1)
     expect(spy.upserts[0]!.spec.workspace).toMatchObject({
       additionalRepos: [{ repoFullName: 'acme/tools', repoId: '111' }]

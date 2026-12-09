@@ -232,12 +232,10 @@ describe('McpToolPermissionsPanel presets and decisions', () => {
     expect(board.textContent).toContain('x'.repeat(200))
   })
 
-  it('returns to Full access after confirming', async () => {
+  // Restrictions can be set again, so returning to Full access applies without a confirmation.
+  it('returns to Full access at once', async () => {
     await render(policy())
     await click(buttonByText('Return to Full access'))
-    expect(api.deleteAgentMcpToolPolicy).not.toHaveBeenCalled()
-    const strip = document.querySelector('[role="group"]')!
-    await click(buttonByText('Return to Full access', strip))
     expect(api.deleteAgentMcpToolPolicy).toHaveBeenCalledWith('a1', 'p1')
     expect(onSaved).toHaveBeenCalled()
     expect(onClose).toHaveBeenCalled()

@@ -217,7 +217,7 @@ describe('rowMenuAction', () => {
     const action = rowMenuAction(row('channel'), 'slack')
     expect(action).toMatchObject({ leave: false, label: 'Remove from this list' })
     expect(action.hint).toContain('remove it in Slack')
-    expect(action.confirm).toContain('the row will come back')
+    expect(action.hint).toContain('the row will come back')
   })
 
   // A Discord bot joins a SERVER, so naming Discord would send the operator hunting for
@@ -263,8 +263,8 @@ describe('rowMenuAction', () => {
   })
 
   // The stored DM label already carries the "@" the glyph column renders.
-  it('names a DM in a confirm without doubling its @', () => {
-    expect(rowMenuAction(row('im', '@Alice'), 'slack').confirm).toContain('Remove Alice from this list?')
+  it('names a DM without doubling its @', () => {
+    expect(rowMenuAction(row('im', '@Alice'), 'slack').name).toBe('Alice')
   })
 })
 

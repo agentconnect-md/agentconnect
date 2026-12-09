@@ -258,7 +258,7 @@ export interface CodeHostProviderModule {
   readonly routing: CodeHostProviderRouting
   /** Its credential reaches only the daemon's credential proxy and the daemon's own Git, never the agent-facing helper (azure-devops-integration.md §6.1). */
   readonly proxyOnly?: boolean
-  /** Raise one additional-repository grant to a stronger tier (§8.3). */
+  /** Raise one additional-repository grant to a stronger tier, or attest a suspended one again at its own (§8.3). */
   upgradeRepoAuthorization(ctx: CodeHostRepoAuthorizationContext): Promise<AgentRepoAuthDtoT | undefined>
 }
 
