@@ -8901,7 +8901,7 @@
       "restoreConfirm": "Restore revision {number}? Its content becomes the newest revision, after r{latest}; every revision stays in the history.",
       "restoreAction": "Restore",
       "restoreCancel": "Cancel",
-      "restoreStale": "Revision {number} was published in the meantime. Look at it before restoring.",
+      "restoreStale": "Revision {number} was published in the meantime. Review it before restoring.",
       "restoreOrgLimit": "Your organization has used all of its artifact storage. Delete artifacts you no longer need, then try again.",
       "restoreForbidden": "Only the owner and editors can restore a revision.",
       "restoreGone": "This revision is no longer available.",
@@ -8949,7 +8949,7 @@
       "agentEditorsHint": "Everyone who can edit this agent",
       "inherited": "From {folder}",
       "changeOnFolder": "This access comes from {folder}. Change it on the folder.",
-      "folderHint": "Everything in this folder, and in the folders in it, gets the access given here.",
+      "folderHint": "Everything in this folder and its subfolders inherits the access set here.",
       "role": {
         "viewer": "Viewer",
         "editor": "Editor"
@@ -9215,7 +9215,7 @@
         "revokeFolderTitle": "Turn off this folder’s public link?",
         "revokeFolderBody": "The public link to “{name}” and everything in it will stop working immediately, and the folder becomes Restricted.",
         "resetFolderBody": "The public link to “{name}” will get a new address. The old address will stop working immediately for everyone who has it.",
-        "foldersEmpty": "No folder is public.",
+        "foldersEmpty": "No public folders.",
         "foldersLoadFailed": "Public folders couldn’t be loaded. Try again later."
       }
     },
@@ -9248,8 +9248,8 @@
         "saving": "Saving…"
       },
       "delete": {
-        "title": "Delete the folder “{name}”?",
-        "body": "This deletes only the folder, at once and for good. Nothing in it is deleted: each artifact and folder in it goes back to its owner’s top level, and loses the access this folder gave it.",
+        "title": "Delete folder “{name}”?",
+        "body": "This immediately and permanently deletes only the folder. Nothing inside is deleted: each artifact and subfolder moves back to its owner’s top level and loses access inherited from this folder.",
         "confirm": "Delete folder",
         "deleting": "Deleting…"
       },
@@ -9285,9 +9285,9 @@
           "item": "You can’t move this. Only its owner or an editor can.",
           "destination": "You can’t move anything into that folder. You need to be its owner or an editor.",
           "gone": "That folder no longer exists, or you can no longer open it.",
-          "cycle": "A folder can’t be moved into itself or a folder inside it.",
+          "cycle": "A folder can’t be moved into itself or one of its subfolders.",
           "tooDeep": "Folders can be nested at most 20 levels deep.",
-          "notes": "Notes can’t be put in folders.",
+          "notes": "Notes can’t be moved into folders.",
           "failed": "Something went wrong. Try again."
         }
       }

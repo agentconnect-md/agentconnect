@@ -233,7 +233,7 @@ export function artifactShareReadRoutes(deps: HttpDeps) {
           tags: [Tag.Artifacts],
           summary: 'Open a shared folder',
           description:
-            'What a folder’s public address shows (artifacts.md §15): the shared folder, or with `folderId` a folder anywhere in it, its path from the shared folder down, the organization’s display name, and one page of what it holds: its folders by name first, then its artifacts newest-updated first, each with its newest ready revision. Everything in the shared folder opens through its address, whatever its own general access, as in Google Drive; never the owner, the list, a session or a conversation. Needs no credentials; the token travels in the body. Pass `nextCursor` back as `cursor` with the same `folderId` for the rest. 404 `ARTIFACT_SHARE_NOT_FOUND` for an unknown token, an artifact’s link, or a folder that is not in the shared one; 410 `ARTIFACT_SHARE_REVOKED` once the address is off or the folder is no longer Anyone with the link, or for an address a reset replaced; 400 for a cursor this route did not issue; 409 `ARTIFACTS_NOT_ENABLED` on a deployment without artifacts. Every response carries `X-Robots-Tag: noindex` and `Cache-Control: no-store`.',
+            'Returns what a folder’s public link shows: the shared folder (or, with `folderId`, a subfolder inside it), its path from the shared folder down, the organization’s display name, and one page of contents — subfolders by name first, then artifacts most recently updated first, each with its newest ready revision. Everything inside the shared folder opens through this link regardless of its own general access, without exposing owners, access lists, sessions, or conversations. Requires no credentials; the token is sent in the request body. Pass `nextCursor` back as `cursor` with the same `folderId` for additional pages. Returns 404 `ARTIFACT_SHARE_NOT_FOUND` for an unknown token, an artifact link, or a folder outside the shared folder; 410 `ARTIFACT_SHARE_REVOKED` once the link is turned off, replaced by a reset, or the folder is no longer Anyone with the link; 400 for an invalid cursor; and 409 `ARTIFACTS_NOT_ENABLED` when artifacts are disabled. Every response carries `X-Robots-Tag: noindex` and `Cache-Control: no-store`.',
           operationId: 'readSharedArtifactFolder',
           body: SharedArtifactFolderBody,
           response: { 200: SharedArtifactFolderDto, 400: ErrorDto, ...READ_ROUTE_RESPONSES }
@@ -324,7 +324,7 @@ export function artifactShareReadRoutes(deps: HttpDeps) {
           tags: [Tag.Artifacts],
           summary: 'Open an artifact in a shared folder',
           description:
-            '`readSharedArtifact` for an artifact anywhere in a folder whose public address the token is (artifacts.md §15): its title, the organization’s display name and its newest ready revision with its manifest, plus the folder it is directly in. Admission and status codes are those of `readSharedArtifactFolder`; 404 `ARTIFACT_SHARE_NOT_FOUND` also for an artifact that is not in the shared folder.',
+            'Returns the shared artifact details (as `readSharedArtifact` does) for an artifact inside a publicly shared folder: its title, the organization’s display name, its newest ready revision and manifest, and the folder directly containing it. Access rules and status codes match `readSharedArtifactFolder`, with 404 `ARTIFACT_SHARE_NOT_FOUND` also returned if the artifact is not inside the shared folder.',
           operationId: 'readSharedFolderArtifact',
           body: SharedFolderArtifactBody,
           response: { 200: SharedFolderArtifactDto, ...READ_ROUTE_RESPONSES }
@@ -368,7 +368,7 @@ export function artifactShareReadRoutes(deps: HttpDeps) {
           tags: [Tag.Artifacts],
           summary: 'Get a signed download for a file in a shared folder',
           description:
-            '`getSharedArtifactFileUrl` for an artifact in a shared folder, by the folder’s token: one file of the artifact’s newest ready revision. With `revision`, the revision the page read, 409 `ARTIFACT_SHARE_REVISION_CHANGED` once a newer one is ready. Admission and status codes are those of `readSharedFolderArtifact`; 404 `ARTIFACT_SHARE_NOT_FOUND` also when the path is not in the manifest.',
+            'Returns a short-lived signed download URL (as `getSharedArtifactFileUrl` does) for one file of the newest ready revision of an artifact inside a shared folder, authorized by the folder’s token. When `revision` is provided, returns 409 `ARTIFACT_SHARE_REVISION_CHANGED` once a newer revision is ready. Access rules and status codes match `readSharedFolderArtifact`, with 404 `ARTIFACT_SHARE_NOT_FOUND` also returned when the path is not in the manifest.',
           operationId: 'getSharedFolderArtifactFileUrl',
           body: SharedFolderArtifactFileBody,
           response: { 200: ArtifactFileUrlDto, ...READ_ROUTE_RESPONSES }
@@ -395,7 +395,7 @@ export function artifactShareReadRoutes(deps: HttpDeps) {
           tags: [Tag.Artifacts],
           summary: 'Get signed downloads for several files in a shared folder',
           description:
-            'The batch form of `getSharedFolderArtifactFileUrl`, signed as `signSharedArtifactFileUrls` signs: 1 to 200 distinct manifest paths in request order. 404 `ARTIFACT_SHARE_NOT_FOUND` for the whole request when any path is not in the manifest, and 400 for an empty, oversized or repeated path list.',
+            'Batch form of `getSharedFolderArtifactFileUrl`, signed like `signSharedArtifactFileUrls`: returns signed URLs for 1 to 200 distinct manifest paths in request order. Returns 404 `ARTIFACT_SHARE_NOT_FOUND` for the entire request if any path is not in the manifest, and 400 for an empty, oversized, or duplicate path list.',
           operationId: 'signSharedFolderArtifactFileUrls',
           body: SharedFolderArtifactFilesBody,
           response: { 200: ArtifactFileUrlListDto, 400: ErrorDto, ...READ_ROUTE_RESPONSES }
@@ -421,7 +421,7 @@ export function artifactShareReadRoutes(deps: HttpDeps) {
           tags: [Tag.Artifacts],
           summary: 'Open a shared artifact',
           description:
-            'What a share link shows: the artifact’s title, the source organization’s display name, the link’s `kind` (always `latest`) and the newest ready revision at the time of the request with its manifest; never the session, the owner or the conversation. The token travels in the body to keep it out of URLs. A `public` link needs no credentials. An `org` link needs a signed-in member of the artifact’s organization: 401 without sign-in, 404 `ARTIFACT_SHARE_MEMBERS_ONLY` for anyone else. 404 `ARTIFACT_SHARE_NOT_FOUND` for an unknown token or a revision that is gone; 410 `ARTIFACT_SHARE_REVOKED` once the link is off, for an address a reset replaced, and for every link fixed to one revision, which are off for good (artifacts.md D45); 409 `ARTIFACTS_NOT_ENABLED` on a deployment without artifacts. Every response carries `X-Robots-Tag: noindex` and `Cache-Control: no-store`.',
+            'Returns what an artifact share link shows: the artifact’s title, the source organization’s display name, the link’s `kind` (always `latest`), and the newest ready revision at the time of the request with its manifest — never the session, owner, or conversation. The token is sent in the request body to keep it out of URLs. A `public` link requires no credentials. An `org` link requires a signed-in member of the artifact’s organization (401 without sign-in; 404 `ARTIFACT_SHARE_MEMBERS_ONLY` for non-members). Returns 404 `ARTIFACT_SHARE_NOT_FOUND` for an unknown token or unavailable revision; 410 `ARTIFACT_SHARE_REVOKED` once the link is turned off, replaced by a reset, or fixed to a single revision (which are permanently disabled); and 409 `ARTIFACTS_NOT_ENABLED` when artifacts are disabled. Every response carries `X-Robots-Tag: noindex` and `Cache-Control: no-store`.',
           operationId: 'readSharedArtifact',
           body: SharedArtifactBody,
           response: { 200: SharedArtifactDto, ...READ_ROUTE_RESPONSES }
