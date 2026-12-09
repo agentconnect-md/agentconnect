@@ -414,7 +414,8 @@ export function artifactRoutes(deps: HttpDeps) {
           setEditorsCanShare: can(ArtifactPermission.SetEditorsCanShare, artifact, viewer),
           delete: can(ArtifactPermission.Delete, artifact, viewer),
           moderateLinks: can(ArtifactPermission.ModerateLink, artifact, viewer),
-          move: can(ArtifactPermission.Move, artifact, viewer)
+          // Notes stay in the Notes folder they are filed into (notes.md D12).
+          move: artifact.notesSource == null && can(ArtifactPermission.Move, artifact, viewer)
         }
       }
     }

@@ -198,12 +198,18 @@ describe('the notes list (notes.md §7.2)', () => {
     }
     expect(artifacts.artifacts.map((a) => a.id)).toContain(ordinary.artifactId)
     expect(artifacts.artifacts.map((a) => a.id)).not.toContain(group.artifactId)
-    // Browsing the Notes folder on the Artifacts page shows them (D12).
+    // The Notes folder sits at an owner's My artifacts top level, and browsing it shows the notes, not movable (D12).
     const folder = await prisma.artifactFolder.findFirstOrThrow({ where: { orgId: DEFAULT_ORG_ID, kind: 'notes' } })
+    const mine = (
+      await owner.inject({ method: 'GET', url: `${ORG}/artifact-folders?place=mine&parentId=root` })
+    ).json() as { folders: Array<{ id: string; name: string }> }
+    expect(mine.folders).toContainEqual(expect.objectContaining({ id: folder.id, name: 'Notes' }))
     const inFolder = (await owner.inject({ method: 'GET', url: `${ORG}/artifacts?folderId=${folder.id}` })).json() as {
-      artifacts: Array<{ id: string }>
+      artifacts: Array<{ id: string; permissions: { move: boolean } }>
     }
-    expect(inFolder.artifacts.map((a) => a.id)).toContain(group.artifactId)
+    const listed = inFolder.artifacts.find((a) => a.id === group.artifactId)
+    expect(listed).toMatchObject({ permissions: { move: false } })
+    expect(inFolder.artifacts.find((a) => a.id === ordinary.artifactId)).toBeUndefined()
 
     // Notes are organization owners' only.
     const dana = await makeUser(`notes-dana-${randomUUID()}`, 'collaborator')
