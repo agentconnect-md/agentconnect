@@ -5656,6 +5656,8 @@ model ArtifactFolder {
   // The conversation Anyone in the conversation refers to; only a folder an agent creates in a channel has one (§15).
   externalProvider  String?
   externalScopeId   String?               @db.Uuid
+  // `notes` for the organization's one folder that notes are filed into (notes.md D12); null for every other folder.
+  kind              String?
   createdAt         DateTime              @default(now()) @db.Timestamptz(3)
   updatedAt         DateTime              @default(now()) @db.Timestamptz(3)
 
@@ -5670,6 +5672,7 @@ model ArtifactFolder {
   @@index([orgId, parentId])
   @@index([orgId, ownerIdentity])
   @@index([orgId, externalProvider, externalScopeId])
+  @@unique([orgId, kind])
   @@map("artifact_folder")
 }
 

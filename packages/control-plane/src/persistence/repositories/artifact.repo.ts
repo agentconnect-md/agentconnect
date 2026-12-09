@@ -606,6 +606,24 @@ async function holdSource(tx: PrismaLike, source: ArtifactRevisionKey): Promise<
   return revision?.state === 'ready'
 }
 
+/** The organization's Notes folder, made at its first notes: top level, restricted, owned by its owners (notes.md D12). */
+async function notesFolderId(tx: PrismaLike, orgId: string): Promise<string> {
+  const id = randomUUID()
+  const made = await tx.$queryRaw<Array<{ id: string }>>`
+    INSERT INTO "artifact_folder" ("id", "orgId", "name", "kind") VALUES (${id}::uuid, ${orgId}, 'Notes', 'notes')
+    ON CONFLICT ("orgId", "kind") DO NOTHING RETURNING "id"`
+  if (made.length > 0) {
+    await tx.$executeRaw`
+      INSERT INTO "artifact_folder_path" ("ancestorId", "descendantId", "depth") VALUES (${id}::uuid, ${id}::uuid, 0)`
+    return id
+  }
+  const found = await tx.artifactFolder.findUniqueOrThrow({
+    where: { orgId_kind: { orgId, kind: 'notes' } },
+    select: { id: true }
+  })
+  return found.id
+}
+
 export class PgArtifactRepo implements ArtifactRepo {
   constructor(private readonly db: PrismaLike) {}
 
@@ -728,7 +746,13 @@ export class PgArtifactRepo implements ArtifactRepo {
         revisionCounter: 1,
         forkedFromArtifactId: artifact.forkedFrom?.artifactId ?? null,
         forkedFromRevision: artifact.forkedFrom?.revision ?? null,
-        ...(artifact.notesSource ? { ...notesWhere(artifact.notesSource), notesKind: artifact.notesSource.kind } : {})
+        ...(artifact.notesSource
+          ? {
+              ...notesWhere(artifact.notesSource),
+              notesKind: artifact.notesSource.kind,
+              folderId: await notesFolderId(tx, artifact.orgId)
+            }
+          : {})
       }
     })
     const retention = await daemonRetention(tx, revision.publishedByDaemonId)

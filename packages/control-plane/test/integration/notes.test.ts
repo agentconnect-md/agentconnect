@@ -89,6 +89,26 @@ describe('the notes publisher (notes.md §5)', () => {
     expect(await prisma.artifact.count({ where: { notesAgentId: agentId } })).toBe(1)
   })
 
+  it('files every new notes into the organization’s one restricted Notes folder, and leaves notes a person moved', async () => {
+    const h = harness()
+    const { agent, agentId } = await agentAndSession()
+    const first = await publish(h, agent, await notesRun(agentId), { manifest: notesDoc() })
+    const folder = await prisma.artifactFolder.findFirstOrThrow({ where: { orgId: DEFAULT_ORG_ID, kind: 'notes' } })
+    expect(folder).toMatchObject({ name: 'Notes', ownerIdentity: null, parentId: null, generalAccess: 'restricted' })
+    expect((await prisma.artifact.findUniqueOrThrow({ where: { id: first.artifactId } })).folderId).toBe(folder.id)
+
+    const other = await publish(h, agent, await notesRun(agentId, source('chat-example-direct', 'direct')), {
+      manifest: notesDoc()
+    })
+    expect((await prisma.artifact.findUniqueOrThrow({ where: { id: other.artifactId } })).folderId).toBe(folder.id)
+    expect(await prisma.artifactFolder.count({ where: { orgId: DEFAULT_ORG_ID } })).toBe(1)
+
+    // A later revision of notes moved out keeps them where the person put them.
+    await prisma.artifact.update({ where: { id: first.artifactId }, data: { folderId: null } })
+    await publish(h, agent, await notesRun(agentId), { manifest: notesDoc('# Two') })
+    expect((await prisma.artifact.findUniqueOrThrow({ where: { id: first.artifactId } })).folderId).toBeNull()
+  })
+
   it('lets a notes run reach only its own notes, and nothing else revise them', async () => {
     const h = harness()
     const { agent, agentId, sessionId } = await agentAndSession()
@@ -178,6 +198,12 @@ describe('the notes list (notes.md §7.2)', () => {
     }
     expect(artifacts.artifacts.map((a) => a.id)).toContain(ordinary.artifactId)
     expect(artifacts.artifacts.map((a) => a.id)).not.toContain(group.artifactId)
+    // Browsing the Notes folder on the Artifacts page shows them (D12).
+    const folder = await prisma.artifactFolder.findFirstOrThrow({ where: { orgId: DEFAULT_ORG_ID, kind: 'notes' } })
+    const inFolder = (await owner.inject({ method: 'GET', url: `${ORG}/artifacts?folderId=${folder.id}` })).json() as {
+      artifacts: Array<{ id: string }>
+    }
+    expect(inFolder.artifacts.map((a) => a.id)).toContain(group.artifactId)
 
     // Notes are organization owners' only.
     const dana = await makeUser(`notes-dana-${randomUUID()}`, 'collaborator')
