@@ -5729,7 +5729,7 @@ export const ArtifactKindDto = z.enum(ARTIFACT_KINDS)
 export const ArtifactListQuery = z.object({
   limit: z.coerce.number().int().min(1).max(ARTIFACT_PAGE_MAX).default(25),
   cursor: z.string().min(1).max(200).optional(),
-  /** A place of the Artifacts page (artifacts.md §11.5): `mine`, `shared` or `org`; absent is everything the caller can view. */
+  /** `mine`, `shared` (the organization tier included) or `org` (artifacts.md §11.5); absent is everything the caller can view. */
   place: z.enum(['mine', 'shared', 'org']).optional(),
   /** For older clients: `mine` is `place=mine`, `org` is everything the caller can view; `place` wins when both are given. */
   scope: z.enum(['mine', 'org']).optional(),
@@ -5844,7 +5844,7 @@ export const ArtifactFolderListQuery = z.object({
   cursor: z.string().min(1).max(1200).optional(),
   /** The folder whose subfolders to list, which the caller must be able to view; `root` is the top level. */
   parentId: z.union([z.literal('root'), z.string().uuid()]).optional(),
-  /** A place of the Artifacts page: `mine`, `shared` or `org`; absent is every folder the caller can view. */
+  /** `mine`, `shared` (the organization tier included) or `org`; absent is every folder the caller can view. */
   place: z.enum(['mine', 'shared', 'org']).optional()
 })
 export const ArtifactFolderPageDto = z.object({

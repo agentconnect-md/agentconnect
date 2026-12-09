@@ -102,12 +102,12 @@ describe('places and filters in the page URL', () => {
   })
 
   it('keeps the place in the URL, and a place alone is no active filter', () => {
-    for (const place of ['shared', 'org'] as const) {
-      const filters = clearedArtifactFilters(place)
-      expect(artifactsPageQuery(filters)).toBe(`place=${place}`)
-      expect(readArtifactFilters(params(`place=${place}`))).toEqual(filters)
-      expect(artifactFiltersActive(filters)).toBe(false)
-    }
+    const filters = clearedArtifactFilters('shared')
+    expect(artifactsPageQuery(filters)).toBe('place=shared')
+    expect(readArtifactFilters(params('place=shared'))).toEqual(filters)
+    expect(artifactFiltersActive(filters)).toBe(false)
+    // Organization is no place of the page: Shared with me holds the organization tier (D47).
+    expect(readArtifactFilters(params('place=org')).place).toBe('mine')
     // An older link's scope reads as My artifacts, and an older default as the same.
     expect(readArtifactFilters(params('scope=mine')).place).toBe('mine')
     expect(readArtifactFilters(params('scope=org')).place).toBe('mine')
@@ -149,8 +149,8 @@ describe('places and filters in the page URL', () => {
       folderId: 'root'
     })
     expect(
-      parseArtifactFilterKey(artifactFilterKey({ place: 'org', folderId: null, agentId: AGENT, type: 'page' }))
-    ).toEqual({ place: 'org', agentId: AGENT, type: 'page' })
+      parseArtifactFilterKey(artifactFilterKey({ place: 'shared', folderId: null, agentId: AGENT, type: 'page' }))
+    ).toEqual({ place: 'shared', agentId: AGENT, type: 'page' })
   })
 
   it('keeps an open folder with its place, and lists everything in it whatever the place', () => {
@@ -167,11 +167,11 @@ describe('places and filters in the page URL', () => {
   it('lists the folders of the open folder, my top level, or a place', () => {
     expect(artifactFolderListFilters({ place: 'mine', folderId: null })).toEqual({ place: 'mine', parentId: 'root' })
     expect(artifactFolderListFilters({ place: 'shared', folderId: null })).toEqual({ place: 'shared' })
-    expect(artifactFolderListFilters({ place: 'org', folderId: FOLDER })).toEqual({ parentId: FOLDER })
+    expect(artifactFolderListFilters({ place: 'shared', folderId: FOLDER })).toEqual({ parentId: FOLDER })
   })
 
   it('reads a folder link without a place from the folder', () => {
-    expect(folderPlace('org', folder('f', { viewerIsOwner: false }))).toBe('org')
+    expect(folderPlace('shared', folder('f', { viewerIsOwner: true }))).toBe('shared')
     expect(folderPlace(null, folder('f', { viewerIsOwner: true }))).toBe('mine')
     expect(folderPlace(null, folder('f', { viewerIsOwner: false }))).toBe('shared')
     expect(folderPlace(null, undefined)).toBe('mine')

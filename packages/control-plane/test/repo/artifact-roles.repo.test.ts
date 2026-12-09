@@ -190,22 +190,26 @@ describe('artifactRoleViewWhere (real Postgres)', () => {
     }
     // Organization holds every organization-tier artifact, whatever its stored listed says (D43).
     const listed = ['aliceListed', 'listedOrganization', 'organization', 'ownerlessOrganization']
-    // The owner: their own and their linked chat identity's, wherever they are shared; the whole-organization entry is shared.
+    // The owner: their own and their linked chat identity's wherever shared; the whole-organization entry and others' organization tier are shared (D47).
     expect(got.alice).toEqual({
       mine: ['aliceListed', 'bobListed', 'conversationS1', 'restrictedAlice', 'restrictedTuple'],
-      shared: ['wholeOrgGroup'],
+      shared: ['listedOrganization', 'organization', 'ownerlessOrganization', 'wholeOrgGroup'],
       org: listed
     })
     // An entry and channel member: named entries, groups and Anyone in the conversation, never a bare link.
     expect(got.bob).toEqual({
       mine: [],
       shared: [
+        'aliceListed',
         'bobListed',
         'channelGroup',
         'conversationS1',
         'editorsA1',
         'linkForBob',
+        'listedOrganization',
+        'organization',
         'ownerlessConversationS1',
+        'ownerlessOrganization',
         'wholeOrgGroup'
       ],
       org: listed
@@ -222,13 +226,13 @@ describe('artifactRoleViewWhere (real Postgres)', () => {
         'organization',
         'wholeOrgGroup'
       ],
-      shared: [],
+      shared: ['aliceListed', 'ownerlessOrganization'],
       org: listed
     })
     // An organization owner holds what has no owner and they can view (D21), and is in every agent's editors.
     expect(got.olga).toEqual({
       mine: ['editorsA1', 'ownerlessOrganization', 'restrictedOwnerless'],
-      shared: ['conversationS2', 'editorsA2', 'wholeOrgGroup'],
+      shared: ['aliceListed', 'conversationS2', 'editorsA2', 'listedOrganization', 'organization', 'wholeOrgGroup'],
       org: listed
     })
     expect(got.stranger).toEqual({ mine: [], shared: [], org: [] })
@@ -465,13 +469,13 @@ describe('folders in SQL (real Postgres)', () => {
         }).toEqual({ viewer: viewerName, place, artifacts: expectedArtifacts, folders: expectedFolders })
       }
     }
-    // Shared with me holds what names alice itself: the folder shared with her, not what is in it (§15).
+    // Shared with me holds what its own access gives alice: the folder shared with her and others' organization-wide ones, not what is in them (§15, D47).
     const alice = viewers.alice!
     const shared = await prisma.artifactFolder.findMany({
       where: { AND: [folderRoleViewWhere(alice), folderPlaceWhere(alice, 'shared')] },
       select: { id: true }
     })
-    expect(shared.map((row) => byId.get(row.id))).toEqual(['sharedWithAlice'])
+    expect(shared.map((row) => byId.get(row.id)).sort()).toEqual(['orgListed', 'orgUnderOwnerless', 'sharedWithAlice'])
   })
 
   it('reads the same folder chain in SQL as the role function, up to the protective cap', async () => {

@@ -144,10 +144,11 @@ artifacts exist.
 | D40 | (2026-12-08) Organization owners keep deleting any member's artifact as moderation, an exception to "only the owner deletes" (§6.3; settles P18)                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | D41 | (2026-12-08) When §7.3's walk reaches no person, the turn fails for artifacts, publishing a new one included, with a reason the agent passes on (settles P19)                                                                                                                                                                                                                                                                                                                                                                                                     |
 | D42 | (2026-12-09) Editors never change who has access: only the owner changes the list and general access and turns links on, and there is no "Editors can change permissions and share" switch. A deliberate departure from Google, decided by the owner after trying the dialog; moving, renaming and Edit with agent stay with editors (§6.1)                                                                                                                                                                                                                       |
-| D43 | (2026-12-09) There is no "Listed on the Artifacts page" switch: whoever has access sees the artifact on the Artifacts page, so an artifact whose general access is the organization is under Organization for every member (§6.2, §11.5)                                                                                                                                                                                                                                                                                                                          |
+| D43 | (2026-12-09) There is no "Listed on the Artifacts page" switch: whoever has access sees the artifact on the Artifacts page, so an artifact whose general access is the organization is under Organization for every member (§6.2, §11.5); **where the page shows it is superseded by D47**                                                                                                                                                                                                                                                                        |
 | D44 | (2026-12-09) General access is exactly one choice with one role, and changing it replaces the last. The organization and the conversation an artifact was made in are General access choices only, never rows on the list, and nothing is added to the list by itself; the list holds people and, from an `editors` session, that agent's editors (§6.1, §6.4, §16.1)                                                                                                                                                                                             |
 | D45 | (2026-12-09) No link stays on one revision: sharing always shows the latest revision. Creating or turning on a revision link is refused, and a migration turned every revision link off, those made before D27 included. Revisions are kept to be viewed and restored, never shared on their own (§8.3); supersedes D5's and D27's revision links, D16's "a revision link stays on its revision" and D12's "every revision with a live link of its own"                                                                                                           |
 | D46 | (2026-12-09) The owner and editors restore an earlier revision: a new latest revision whose content is that revision's, copied inside the bucket like the fork made at the click, with the latest revision as its base (§5.6, §11.4). Viewers still see every kept revision in the revision menu                                                                                                                                                                                                                                                                  |
+| D47 | (2026-12-09) The Artifacts page has two places, My artifacts and Shared with me. Shared with me also holds what the organization tier gives a member and is not theirs, so where something is found does not depend on how it reached the person; their own organization-wide items stay in My artifacts. The list route keeps `place=org` for the organization tier alone, and an ownerless item names the organization (§11.5)                                                                                                                                  |
 
 Also settled, with details in their sections: every file is read through a short-lived
 presigned URL fetched by the console, and nothing in the bucket is publicly readable (§5.2);
@@ -605,12 +606,12 @@ is linked ([session-visibility.md](session-visibility.md) §2).
 
 ### 6.2 General access
 
-| Tier                       | Who can open it                                                                             | Role             | In Google?                    |
-| -------------------------- | ------------------------------------------------------------------------------------------- | ---------------- | ----------------------------- |
-| Restricted                 | Only the owner and the people on the list                                                   | None             | Yes                           |
-| Anyone in the conversation | The people in the conversation it was created in, such as a Slack channel's current members | Viewer or Editor | **No**, added by this product |
-| The organization           | Any member of the organization, who finds it under Organization on the Artifacts page (D43) | Viewer or Editor | Yes ("your organization")     |
-| Anyone with the link       | Anyone, without signing in                                                                  | Viewer or Editor | Yes                           |
+| Tier                       | Who can open it                                                                               | Role             | In Google?                    |
+| -------------------------- | --------------------------------------------------------------------------------------------- | ---------------- | ----------------------------- |
+| Restricted                 | Only the owner and the people on the list                                                     | None             | Yes                           |
+| Anyone in the conversation | The people in the conversation it was created in, such as a Slack channel's current members   | Viewer or Editor | **No**, added by this product |
+| The organization           | Any member of the organization, who finds it under Shared with me on the Artifacts page (D47) | Viewer or Editor | Yes ("your organization")     |
+| Anyone with the link       | Anyone, without signing in                                                                    | Viewer or Editor | Yes                           |
 
 **What Anyone in the conversation means exactly:**
 
@@ -777,9 +778,10 @@ Rules the implementation settled where the sections above leave the detail open 
   chat identity does not count as being on the list.
 - **The Artifacts page's places:** My artifacts is what the person owns (and, for organization
   owners, the ownerless artifacts they stand in for); Shared with me is what reaches them
-  through an entry naming them or a group they are in, or Anyone in the conversation, not
-  through the organization tier or a bare link; Organization is the organization tier, listed.
-  The page opens on My artifacts.
+  through an entry naming them or a group they are in, Anyone in the conversation or the
+  organization tier and is not theirs, never through a bare link (D47). The list route's
+  `place=org` is the organization tier alone, which the page no longer shows as a place. The
+  page opens on My artifacts.
 - **Edit with agent** stays Edit when the producing agent is deleted or unavailable, with no
   agent named, so the person picks one; viewers get Fork.
 - **A folder an agent creates** gets the defaults a new artifact gets in that kind of session
@@ -1169,14 +1171,13 @@ keeps its composer:
 ### 11.5 The Artifacts page
 
 - The Artifacts page is My Drive (§15). It has no side rail: the first menu of the filter row
-  picks one of three places, **My artifacts** (the folder tree I own and my top-level
-  artifacts), **Shared with me** (where I am on the list, or a conversation or group I am in can
-  see it) and **Organization** (general access is the organization and listed, today's
-  organization list). Organization owners also pick **Public links** there, the publicly
-  shared links they moderate.
+  picks one of two places, **My artifacts** (the folder tree I own and my top-level artifacts)
+  and **Shared with me** (what I do not own and am on the list of, a conversation or group I am
+  in can see, or the whole organization can see; D47). Organization owners also pick **Public
+  links** there, the publicly shared links they moderate.
 - Columns: title, type, producing agent, owner, last update, size, shared or not. The type
   shows the type filter's icon, the agent its mark as in the Sessions list, and each person their
-  avatar as in the Share dialog.
+  avatar as in the Share dialog; an ownerless item names the organization, with its icon.
 - Filters: by agent and by type, each a searchable menu; they work inside a folder as well.
 - Row actions: open, revisions, share, move, delete, each for those allowed (§6.1).
 - A link back to the originating session while it exists and is visible.
@@ -1601,6 +1602,8 @@ Compared with the released v2.19.0 and the v2.20.0 release candidates:
   tool no longer offers a revision, and an older daemon or mobile app asking for one gets an error.
   The owner and editors can restore an earlier revision from the viewer instead, as a new latest
   revision.
+- **Since 2026-12-09 (D47):** the Artifacts page's Organization place is gone. What it listed is
+  under Shared with me, except the person's own, which stays in My artifacts.
 
 ## 17. Sources on the Google side
 

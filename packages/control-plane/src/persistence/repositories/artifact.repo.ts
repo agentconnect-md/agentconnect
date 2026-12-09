@@ -414,7 +414,10 @@ function placeCondition(viewer: ArtifactViewer, place: ArtifactPlace): SharedWhe
     }
     case 'shared': {
       const tier = conversationTierWhere(viewer)
-      const through: SharedWhere[] = [{ access: { some: { OR: entriesIncludingWhere(viewer) } } }]
+      const through: SharedWhere[] = [
+        { generalAccess: 'organization' },
+        { access: { some: { OR: entriesIncludingWhere(viewer) } } }
+      ]
       if (tier) through.push(tier)
       // NOT on a nullable column drops its nulls in SQL, so a missing owner is kept explicitly where it is not mine.
       const notOwned: SharedWhere =
