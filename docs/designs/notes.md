@@ -235,7 +235,8 @@ only an owner can set the archive.
 
 ### 7.1 Navigation
 
-A **Notes** entry sits beside Sessions. It is shown where artifacts are available and the
+A **Notes** entry sits directly under Artifacts, since notes are artifacts filed in their own
+folder (D12). It is shown where artifacts are available and the
 viewer can see at least one set of notes, which one row of the notes list answers. An
 organization that never connects an archive never sees the entry. One that has just connected
 one sees it with its first notes: until then the list has nothing to show, and the archive's
