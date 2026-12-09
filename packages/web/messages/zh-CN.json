@@ -954,7 +954,7 @@
       "pullRequest": "PR",
       "openPullRequest": "在 GitHub 中打开拉取请求",
       "tasks": "任务",
-      "artifacts": "Artifact",
+      "artifacts": "工件",
       "tryAgain": "重试",
       "backToSessions": "返回会话列表",
       "conversationNotFound": "未找到对话",
@@ -1296,7 +1296,7 @@
       "organizationSettings": "组织设置",
       "more": "更多",
       "decisions": "决策",
-      "artifacts": "Artifact",
+      "artifacts": "工件",
       "notes": "纪要"
     },
     "brand": "AgentConnect",
@@ -1381,7 +1381,7 @@
       "cancel": "取消",
       "openMenu": "打开菜单",
       "closeMenu": "关闭菜单",
-      "filterArtifacts": "筛选 Artifact"
+      "filterArtifacts": "筛选工件"
     },
     "connectAi": {
       "title": "连接你的 AI",
@@ -8851,14 +8851,13 @@
       "newer": "有更新的修订版本（r{number}）",
       "agedOut": "此修订版本已不再保留",
       "unavailable": "无法打开。它可能已被删除，或你没有访问权限。",
-      "notEnabled": "此部署未启用 Artifact。",
+      "notEnabled": "此部署未启用工件。",
       "open": "打开",
       "download": "下载",
       "downloadFailed": "下载失败，请重试。"
     },
     "viewer": {
       "revision": "修订版本 {number}",
-      "revisionShort": "r{number}",
       "revisions": "修订版本",
       "download": "下载",
       "zipping": "正在打包…",
@@ -8870,11 +8869,11 @@
       "viewLatest": "查看最新版本",
       "updatedTo": "已更新到 r{number}。",
       "dismiss": "关闭",
-      "backToList": "返回 Artifact 列表",
+      "backToList": "返回工件列表",
       "backToConversation": "返回会话",
       "fullScreen": "全屏",
       "approximatePreview": "近似预览。版式、字体和图表可能与原文件不同。",
-      "loadFailed": "无法加载此 Artifact，请稍后重试。",
+      "loadFailed": "无法加载此工件，请稍后重试。",
       "noPreview": "此文件类型无法预览",
       "pdfUnsupported": "此浏览器无法在这里显示 PDF。",
       "previewFailed": "无法预览此文件",
@@ -8885,7 +8884,7 @@
       "siteFallback": "此浏览器无法在这里加载该网站的其余页面，因此仅显示首页。下载后可查看所有页面。",
       "share": "分享",
       "details": "详情",
-      "detailsTitle": "Artifact 详情",
+      "detailsTitle": "工件详情",
       "detailAgent": "Agent",
       "detailAccess": "访问权限",
       "detailUpdated": "更新于",
@@ -8895,28 +8894,28 @@
       "restoreAction": "恢复",
       "restoreCancel": "取消",
       "restoreStale": "修订版本 {number} 在此期间已发布，请先查看后再恢复。",
-      "restoreOrgLimit": "你的组织已用完 Artifact 存储空间。请删除不再需要的 Artifact 后重试。",
+      "restoreOrgLimit": "你的组织已用完工件存储空间。请删除不再需要的工件后重试。",
       "restoreForbidden": "只有所有者和编辑者可以恢复修订版本。",
       "restoreGone": "此修订版本已不可用。",
       "restoreFailed": "无法恢复此修订版本，请重试。"
     },
     "page": {
-      "kind": "ARTIFACT",
-      "unavailableTitle": "Artifact 不可用",
-      "unavailablePre": "Artifact ",
+      "kind": "工件",
+      "unavailableTitle": "工件不可用",
+      "unavailablePre": "工件 ",
       "unavailablePost": " 无法打开。它可能已被删除，或你没有访问权限。",
-      "notEnabledTitle": "未启用 Artifact",
-      "notEnabledBody": "此部署未启用 Artifact，因此无法在这里打开。",
+      "notEnabledTitle": "未启用工件",
+      "notEnabledBody": "此部署未启用工件，因此无法在这里打开。",
       "backHome": "返回首页",
       "search": "搜索",
-      "loadFailed": "无法加载此 Artifact，请稍后重试。"
+      "loadFailed": "无法加载此工件，请稍后重试。"
     },
     "list": {
-      "empty": "还没有 Artifact",
-      "loadFailed": "无法加载 Artifact，请稍后重试。",
+      "empty": "还没有工件",
+      "loadFailed": "无法加载工件，请稍后重试。",
       "more": "显示更多",
       "loadingMore": "正在加载…",
-      "allArtifacts": "所有 Artifact"
+      "allArtifacts": "所有工件"
     },
     "share": {
       "title": "分享“{title}”",
@@ -8931,13 +8930,13 @@
       "you": "{name}（你）",
       "youAlone": "你",
       "orgOwners": "组织所有者",
-      "orgOwnersHint": "此 Artifact 没有所有者，由组织所有者管理。",
+      "orgOwnersHint": "此工件没有所有者，由组织所有者管理。",
       "orgOwnersHintFolder": "此文件夹没有所有者，因此由组织所有者管理。",
       "notLinked": "关联账号后生效",
       "platformUser": "{platform} 用户",
       "organization": "{org} 的所有人",
       "conversation": "{place} 会话的成员",
-      "conversationHint": "创建此 Artifact 的会话",
+      "conversationHint": "创建此工件的会话",
       "agentEditors": "{agent} 的编辑者",
       "deletedAgent": "已删除的 Agent",
       "agentEditorsHint": "所有可以编辑此 Agent 的人",
@@ -8960,7 +8959,7 @@
       },
       "tierHint": {
         "restricted": "只有有权访问的人可以打开。",
-        "conversation": "创建此 Artifact 所在会话的当前成员可以打开。",
+        "conversation": "创建此工件所在会话的当前成员可以打开。",
         "organization": "{org} 的任何成员都可以打开。",
         "link": "任何拥有链接的人都可以打开，无需登录。"
       },
@@ -8975,7 +8974,7 @@
       "done": "完成",
       "confirm": {
         "remove": "{name} 将失去此条目授予的访问权限，除非常规访问权限仍允许其访问。",
-        "removeSelf": "你将失去此条目授予的访问权限，之后可能无法再打开此 Artifact。",
+        "removeSelf": "你将失去此条目授予的访问权限，之后可能无法再打开此工件。",
         "transfer": "将 {name} 设为所有者？此操作立即生效，你将作为编辑者保留在列表中。",
         "transferOther": "将 {name} 设为所有者？此操作立即生效。",
         "lose": {
@@ -8987,7 +8986,7 @@
           "linkToOrganization": "{org} 以外拥有链接的人将失去访问权限。"
         },
         "linkStops": "公开链接将失效。再次选择“任何拥有链接的人”会恢复相同的地址。",
-        "recall": "任何拥有链接的人都可以打开并下载此 Artifact。即使之后更改此设置，已下载的副本也无法收回。",
+        "recall": "任何拥有链接的人都可以打开并下载此工件。即使之后更改此设置，已下载的副本也无法收回。",
         "latest": "拥有此链接的人还会在后续修订版本发布后立即看到新版本。",
         "goPublic": "分享给任何人",
         "narrow": "更改访问权限",
@@ -8998,7 +8997,7 @@
         "latestFolder": "任何拥有链接的人也会在其中内容的新修订发布后立即看到。"
       },
       "errors": {
-        "forbidden": "你在此 Artifact 上的角色不允许此操作。",
+        "forbidden": "你在此工件上的角色不允许此操作。",
         "owner": "此人已是所有者。",
         "notMember": "只能添加 {org} 的成员。",
         "identityShape": "请按 platform:workspace:user 的格式填写聊天用户。",
@@ -9006,8 +9005,8 @@
         "agentEditorsFixed": "无法添加 Agent 的编辑者，只能更改其角色或移除。",
         "transferInvalid": "所有权只能转让给已在列表上的成员。",
         "changed": "所有者已被更改，请重试。",
-        "noConversation": "此 Artifact 不是在会话中创建的。",
-        "gone": "此 Artifact 或链接已不可用。",
+        "noConversation": "此工件不是在会话中创建的。",
+        "gone": "此工件或链接已不可用。",
         "folderGone": "此文件夹已不存在，或你已无法打开它。",
         "failed": "出错了，请重试。"
       },
@@ -9023,16 +9022,16 @@
     },
     "fork": {
       "of": "派生自 <source>{title}</source>",
-      "ofHidden": "派生自你无法打开的 Artifact"
+      "ofHidden": "派生自你无法打开的工件"
     },
     "edit": {
       "edit": "让 Agent 修改",
       "fork": "派生",
-      "prompt": "更新 Artifact `{id}`（最新修订版本 r{revision}）：",
+      "prompt": "更新工件 `{id}`（最新修订版本 r{revision}）：",
       "forkDialog": {
         "title": "派生“{title}”？",
         "older": "旧修订版本无法直接修改，将基于修订版本 {number} 派生一个归你所有、仅你可见的副本。",
-        "no-change": "你无法修改此 Artifact，将基于修订版本 {number} 派生一个归你所有、仅你可见的副本。",
+        "no-change": "你无法修改此工件，将基于修订版本 {number} 派生一个归你所有、仅你可见的副本。",
         "opensWith": "副本将在与 {agent} 的新对话旁打开。",
         "opensBeside": "副本将在对应 Agent 的新对话旁打开。",
         "pick": "选择处理此副本的 Agent",
@@ -9041,30 +9040,30 @@
       },
       "editDialog": {
         "title": "让 Agent 修改“{title}”",
-        "agent-deleted": "创建此 Artifact 的 Agent 已被删除，请选择另一个 Agent 来修改它。",
-        "agent-unavailable": "你无法使用创建此 Artifact 的 Agent，请选择另一个 Agent 来修改它。",
+        "agent-deleted": "创建此工件的 Agent 已被删除，请选择另一个 Agent 来修改它。",
+        "agent-unavailable": "你无法使用创建此工件的 Agent，请选择另一个 Agent 来修改它。",
         "pick": "选择 Agent",
         "noAgents": "当前没有可用于修改它的 Agent。",
         "open": "打开对话"
       },
       "errors": {
-        "agentRequired": "你无法使用此 Artifact 的 Agent，请选择一个 Agent 来处理此副本。",
+        "agentRequired": "你无法使用此工件的 Agent，请选择一个 Agent 来处理此副本。",
         "agentInvalid": "你无法使用此 Agent，请选择其他 Agent。",
-        "changed": "此 Artifact 已更新，请关闭弹窗后重试。",
-        "sourceGone": "副本创建完成前，此 Artifact 或修订版本已被删除。",
+        "changed": "此工件已更新，请关闭弹窗后重试。",
+        "sourceGone": "副本创建完成前，此工件或修订版本已被删除。",
         "notFound": "此修订版本已无法派生。",
-        "orgLimit": "你的组织已用完 Artifact 存储空间。请删除不再需要的 Artifact 后重试。",
-        "copyFailed": "无法复制 Artifact 文件，请重试。",
+        "orgLimit": "你的组织已用完工件存储空间。请删除不再需要的工件后重试。",
+        "copyFailed": "无法复制工件文件，请重试。",
         "failed": "无法创建副本，请重试。"
       }
     },
     "sharePage": {
-      "metadataTitle": "分享的 Artifact",
+      "metadataTitle": "分享的工件",
       "ugcBanner": "由 {organization} 分享。内容由该组织的用户和 Agent 创建，并非本站提供。请勿在其中输入密码或其他敏感信息。",
       "sharedOn": "分享于 {date}",
       "latestRevision": "最新修订版本（r{number}）",
-      "notEnabledTitle": "未启用 Artifact",
-      "notEnabledBody": "此部署未启用 Artifact，因此无法打开此链接。",
+      "notEnabledTitle": "未启用工件",
+      "notEnabledBody": "此部署未启用工件，因此无法打开此链接。",
       "revokedTitle": "此链接已被撤销",
       "revokedBody": "分享者已关闭此链接。请向对方索取新链接。",
       "notFoundTitle": "此链接无效",
@@ -9087,7 +9086,7 @@
     },
     "manage": {
       "places": {
-        "mine": "我的 Artifact",
+        "mine": "我的工件",
         "shared": "与我共享",
         "public": "公开链接"
       },
@@ -9112,8 +9111,8 @@
       },
       "clearFilters": "清除筛选",
       "clearFilter": "移除“{filter}”筛选",
-      "filterTitle": "筛选 Artifact",
-      "showResults": "查看 Artifact",
+      "filterTitle": "筛选工件",
+      "showResults": "查看工件",
       "columns": {
         "title": "标题",
         "type": "类型",
@@ -9136,24 +9135,24 @@
       },
       "empty": {
         "mine": {
-          "title": "你还没有 Artifact",
+          "title": "你还没有工件",
           "description": "Agent 为你发布页面、文档或文件后，会显示在这里。"
         },
         "shared": {
-          "title": "还没有与你共享的 Artifact",
-          "description": "与你、你所在的群组或对话、或整个组织共享的 Artifact 会显示在这里。"
+          "title": "还没有与你共享的工件",
+          "description": "与你、你所在的群组或对话、或整个组织共享的工件会显示在这里。"
         }
       },
       "noMatches": {
-        "title": "没有符合筛选条件的 Artifact",
+        "title": "没有符合筛选条件的工件",
         "description": "清除筛选条件以查看更多。"
       },
-      "loadFailed": "无法加载 Artifact，请稍后重试。",
+      "loadFailed": "无法加载工件，请稍后重试。",
       "retry": "重试",
       "loadMore": "加载更多",
       "loadingMore": "加载中…",
-      "notEnabledTitle": "未启用 Artifact",
-      "notEnabledBody": "此部署未启用 Artifact。",
+      "notEnabledTitle": "未启用工件",
+      "notEnabledBody": "此部署未启用工件。",
       "backHome": "返回首页",
       "close": "关闭",
       "save": "保存",
@@ -9170,12 +9169,12 @@
         "delete": "删除"
       },
       "rename": {
-        "title": "重命名 Artifact",
+        "title": "重命名工件",
         "label": "标题"
       },
       "delete": {
         "title": "删除“{title}”？",
-        "body": "将立即删除此 Artifact、其所有修订版本及所有分享链接，现有链接将全部失效。此操作无法撤销。",
+        "body": "将立即删除此工件、其所有修订版本及所有分享链接，现有链接将全部失效。此操作无法撤销。",
         "confirm": "删除",
         "deleting": "正在删除…"
       },
@@ -9187,22 +9186,22 @@
         "loadFailed": "无法加载修订版本，请稍后重试。"
       },
       "errors": {
-        "forbidden": "只有此 Artifact 的所有者或组织所有者可以执行此操作。",
-        "audienceFixed": "此 Artifact 的可见范围由所属会话决定，无法更改。",
-        "changed": "此 Artifact 刚刚已更新，请重试。",
-        "gone": "此 Artifact 已不存在。",
+        "forbidden": "只有此工件的所有者或组织所有者可以执行此操作。",
+        "audienceFixed": "此工件的可见范围由所属会话决定，无法更改。",
+        "changed": "此工件刚刚已更新，请重试。",
+        "gone": "此工件已不存在。",
         "failed": "出错了，请重试。"
       },
       "public": {
-        "description": "组织内所有有效的公开链接，仅组织所有者可见。无需打开即可撤销或重置链接，或删除对应 Artifact。",
+        "description": "组织内所有有效的公开链接，仅组织所有者可见。无需打开即可撤销或重置链接，或删除对应工件。",
         "columns": {
-          "artifact": "Artifact",
+          "artifact": "工件",
           "revision": "链接",
           "createdBy": "分享者",
           "sharedAt": "分享时间"
         },
         "sharedBy": "{name} 分享 · {date}",
-        "cannotView": "你无法打开此 Artifact",
+        "cannotView": "你无法打开此工件",
         "revoke": "撤销链接",
         "revokeTitle": "撤销此公开链接？",
         "revokeBody": "“{title}”修订版本 {number} 的公开链接将立即对所有人失效。",
@@ -9213,10 +9212,10 @@
         "resetBody": "“{title}”的链接将更换为新地址，旧地址将立即对所有人失效。",
         "resetting": "正在重置…",
         "resetLegacy": "此链接创建于支持重置之前，请改为撤销。",
-        "deleteArtifact": "删除 Artifact",
+        "deleteArtifact": "删除工件",
         "empty": {
           "title": "没有公开链接",
-          "description": "有人为 Artifact 创建公开链接后，会显示在这里。"
+          "description": "有人为工件创建公开链接后，会显示在这里。"
         },
         "loadFailed": "无法加载公开链接，请稍后重试。",
         "forbidden": "只有组织所有者可以查看组织的公开链接。",
@@ -9242,7 +9241,7 @@
       "backTo": "返回{place}",
       "empty": {
         "title": "此文件夹为空",
-        "description": "可用“移动到…”把 Artifact 或文件夹移到这里，或新建文件夹。"
+        "description": "可用“移动到…”把工件或文件夹移到这里，或新建文件夹。"
       },
       "cancel": "取消",
       "nameLabel": "名称",
@@ -9262,7 +9261,7 @@
       },
       "delete": {
         "title": "删除文件夹“{name}”？",
-        "body": "这只会立即并永久删除文件夹本身。其中的内容都不会被删除：里面的每个 Artifact 和文件夹都会回到其所有者的顶层，并失去此文件夹授予的访问权限。",
+        "body": "这只会立即并永久删除文件夹本身。其中的内容都不会被删除：里面的每个工件和文件夹都会回到其所有者的顶层，并失去此文件夹授予的访问权限。",
         "confirm": "删除文件夹",
         "deleting": "正在删除…"
       },
@@ -9276,7 +9275,7 @@
       },
       "move": {
         "title": "移动“{title}”",
-        "topMine": "我的 Artifact（顶层）",
+        "topMine": "我的工件（顶层）",
         "topOwner": "其所有者的顶层",
         "search": "搜索文件夹",
         "destinations": "移动到的位置",
@@ -9313,12 +9312,12 @@
     "incomplete": "此登录链接不完整。请在电脑上显示新二维码后重新扫描。"
   },
   "MobileArtifactHost": {
-    "title": "Artifact",
+    "title": "工件",
     "absentTitle": "请在 AgentConnect 应用中打开",
-    "absentBody": "此页面用于在 AgentConnect 应用内显示 Artifact。请改为从应用或控制台中打开。",
+    "absentBody": "此页面用于在 AgentConnect 应用内显示工件。请改为从应用或控制台中打开。",
     "updateTitle": "请更新应用",
-    "updateBody": "此版本的 AgentConnect 应用无法显示此控制台的 Artifact。请更新应用后重新打开。",
-    "failed": "无法打开此 Artifact。请关闭后重试。"
+    "updateBody": "此版本的 AgentConnect 应用无法显示此控制台的工件。请更新应用后重新打开。",
+    "failed": "无法打开此工件。请关闭后重试。"
   },
   "Notes": {
     "list": {

@@ -8858,7 +8858,6 @@
     },
     "viewer": {
       "revision": "Revision {number}",
-      "revisionShort": "r{number}",
       "revisions": "Revisions",
       "download": "Download",
       "zipping": "Zipping…",
