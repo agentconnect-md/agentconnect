@@ -1148,13 +1148,16 @@ keeps its composer:
 
 - Header: back to the list, title, revision menu, Share, Download, Full screen.
 - More menu: rename, delete, for those allowed.
-- Info line: the producing agent, who has access, the update time.
+- Info line: the producing agent, who can open it, the update time. Who can open it is the
+  general access tier in the Share dialog's words, or a wider one a folder above gives (§6.1
+  rule 9), never the old `audience` field. No live link is named beside it: a live link always
+  follows the tier (§8.3), so naming it again only repeats the tier (2026-12-09).
 - The standalone page is laid out like a session's, as the notes page is (notes.md §7.3): one
   header bar with the title, a fork's source as a chip, the producing agent's card, Open session
   (§11.7), the revision menu, Details, Share and Download, borderless as the session header's.
   Details holds the info line: first, Created in, a link to the session the artifact was created
   in while that session exists and the person can open it (`getArtifact`'s
-  `originSessionVisible`); then who has access, the update time, the live links, and the
+  `originSessionVisible`); then who can open it, as on the info line, the update time, and the
   producing agent when the console does not know it. Where an artifact was made is provenance,
   so it lives here and not among the actions (D48). The body runs edge to edge below the bar,
   with no card. On the phone the app bar carries the title.

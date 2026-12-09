@@ -50,6 +50,7 @@ import {
   inheritedFrom,
   lowersInherited,
   NOTHING_INHERITED,
+  openedBy,
   principalKey,
   principalOf,
   shareRows,
@@ -111,6 +112,37 @@ function useFolderChain(folderId: string | null): ArtifactFolderDto[] {
 }
 const EMPTY_CHAIN: ArtifactFolderDto[] = []
 
+/** A general access tier in the dialog's words; Anyone in the conversation names the conversation's platform. */
+export function useTierLabel(): (
+  tier: ArtifactGeneralAccessTier,
+  conversation: ArtifactSharing['conversation']
+) => string {
+  const t = useTranslations('Artifacts.share')
+  const { activeOrg } = useOrgs()
+  const orgName = activeOrg?.name || activeOrg?.slug || ''
+  return (tier, conversation) => {
+    switch (tier) {
+      case 'restricted':
+        return t('tier.restricted')
+      case 'conversation':
+        return t('tier.conversation', { place: conversation ? providerName(conversation.provider) : '' })
+      case 'organization':
+        return t('tier.organization', { org: orgName })
+      case 'link':
+        return t('tier.link')
+    }
+  }
+}
+
+/** Who can open an artifact in the dialog's words: its general access, or a wider one a folder above gives. */
+export function useAccessLabel(artifact: Pick<ArtifactDto, 'sharing' | 'folder'>): string {
+  const tierLabel = useTierLabel()
+  const chain = useFolderChain(artifact.folder?.id ?? null)
+  const inherited = useMemo(() => (chain.length > 0 ? inheritedFrom(chain).generalAccess : null), [chain])
+  const { tier, conversation } = openedBy(artifact.sharing, inherited)
+  return tierLabel(tier, conversation)
+}
+
 type GeneralAccess = ArtifactSharing['generalAccess']
 /** The three changes a person cannot undo themselves; everything else applies at once (D50). */
 type Confirm =
@@ -148,7 +180,7 @@ function ShareDialogContent({ subject, onClose }: { subject: Subject; onClose: (
   const { sharing, permissions } = item
   const canShare = permissions.share
   const general = sharing.generalAccess
-  const place = sharing.conversation ? providerName(sharing.conversation.provider) : ''
+  const tierLabelOf = useTierLabel()
   const [busy, setBusy] = useState<string | null>(null)
   const [error, setError] = useState<{ where: ErrorPlace; message: string } | null>(null)
   const [confirm, setConfirm] = useState<Confirm | null>(null)
@@ -298,18 +330,8 @@ function ShareDialogContent({ subject, onClose }: { subject: Subject; onClose: (
     { value: 'viewer' as const, label: t('role.viewer') },
     { value: 'editor' as const, label: t('role.editor') }
   ]
-  const tierLabel = (tier: ArtifactGeneralAccessTier, conversation = sharing.conversation): string => {
-    switch (tier) {
-      case 'restricted':
-        return t('tier.restricted')
-      case 'conversation':
-        return t('tier.conversation', { place: conversation ? providerName(conversation.provider) : place })
-      case 'organization':
-        return t('tier.organization', { org: orgName })
-      case 'link':
-        return t('tier.link')
-    }
-  }
+  const tierLabel = (tier: ArtifactGeneralAccessTier, conversation = sharing.conversation): string =>
+    tierLabelOf(tier, conversation)
   const tierHint = (tier: ArtifactGeneralAccessTier): string => {
     switch (tier) {
       case 'restricted':

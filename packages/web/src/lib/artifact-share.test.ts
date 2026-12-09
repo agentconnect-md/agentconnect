@@ -12,6 +12,7 @@ import {
   shareRows,
   liveShares,
   narrowsAccess,
+  openedBy,
   principalKey,
   principalOf,
   shareLink,
@@ -218,6 +219,21 @@ describe('what folders above give an item (rule 9)', () => {
     ).toBe(false)
     expect(generalAccessHeldByFolder({ tier: 'restricted', role: 'viewer' }, org, from)).toBe(false)
     expect(generalAccessHeldByFolder(org, { tier: 'restricted', role: 'viewer' }, null)).toBe(false)
+  })
+
+  it('says who can open an item: its own general access, or a wider tier a folder gives', () => {
+    const from = inheritedFrom([far]).generalAccess
+    expect(openedBy(sharing(), from)).toEqual({ tier: 'organization', conversation: null })
+    expect(openedBy(sharing(), null)).toEqual({ tier: 'restricted', conversation: null })
+    // The item's own tier holds when it is as wide or wider, with its own conversation.
+    const slack = { provider: 'slack', scopeId: 'C1' }
+    const own = sharing({ generalAccess: { tier: 'link', role: 'viewer', listed: false }, conversation: slack })
+    expect(openedBy(own, from)).toEqual({ tier: 'link', conversation: slack })
+    const inConversation = { tier: 'conversation' as const, role: 'editor' as const, folder: { id: 'f', name: 'F' } }
+    expect(openedBy(sharing(), { ...inConversation, conversation: slack })).toEqual({
+      tier: 'conversation',
+      conversation: slack
+    })
   })
 
   it('copies a folder’s public page under Anyone with the link, and its console address otherwise', () => {

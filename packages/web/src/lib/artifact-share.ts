@@ -145,6 +145,16 @@ export function inheritedFrom(chain: readonly Pick<ArtifactFolderDto, 'id' | 'na
 const accessRank = (access: { tier: ArtifactGeneralAccessTier; role: ArtifactGrantRole }) =>
   TIER_RANK[access.tier] * 2 + ROLE_RANK[access.role]
 
+/** Who can open an item: its own general access, or the wider tier a folder above gives (rule 9). */
+export function openedBy(
+  sharing: Pick<ArtifactSharing, 'generalAccess' | 'conversation'>,
+  inherited: InheritedGeneralAccess | null
+): { tier: ArtifactGeneralAccessTier; conversation: ArtifactSharing['conversation'] } {
+  return inherited && TIER_RANK[inherited.tier] > TIER_RANK[sharing.generalAccess.tier]
+    ? { tier: inherited.tier, conversation: inherited.conversation }
+    : { tier: sharing.generalAccess.tier, conversation: sharing.conversation }
+}
+
 /** A row of People with access: an own entry, or one a folder gives at least as much as the entry itself does. */
 export type ShareRow =
   | { kind: 'own'; entry: ArtifactAccessEntry }
