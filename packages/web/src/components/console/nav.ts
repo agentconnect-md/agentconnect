@@ -44,13 +44,14 @@ export const NAV_GROUPS: NavItem[][] = [
     { href: '/home', label: 'Home', icon: 'house' },
     { href: '/agents', label: 'Agents', icon: 'bot' },
     { href: '/sessions', label: 'Sessions', icon: 'messages-square' },
+    // Schedules start sessions, so they sit right under Sessions.
+    { href: '/crons', label: 'Schedules', icon: 'calendar-clock' },
     // What agents published from sessions, so it sits beside them.
     { href: '/artifacts', label: 'Artifacts', icon: 'shapes', capability: 'artifacts' },
     // Notes are artifacts in their own folder, so they sit under Artifacts, once the viewer can see a set (notes.md §7.1).
     { href: '/notes', label: 'Notes', icon: 'notebook-text', capability: 'artifacts', holds: 'notes' },
     // The judgement a channel consults, so it sits with the work rather than with Infra.
     { href: '/decisions', label: 'Decisions', icon: 'split' },
-    { href: '/crons', label: 'Schedules', icon: 'calendar-clock' },
     { href: '/tools', label: 'Tools & Skills', icon: 'blocks' },
     { href: '/integrations', label: 'Integrations', icon: 'plug' },
     { href: '/knowledge', label: 'Knowledge', icon: 'book-open' }
