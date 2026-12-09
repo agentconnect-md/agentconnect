@@ -2642,7 +2642,6 @@ export default function SessionDetailView() {
                 agentId: focusedSessionDetail.agentId
               }
             : {}),
-          nativeMemory: focusedAgent?.memoryProvider === 'native',
           onChanged: ({ visibility, state, sharedWith }) => {
             const mutateFocusedDetail =
               headerFocusSessionId === currentSessionDetail?.id ? mutateSessionDetail : mutateExtraHeaderDetail

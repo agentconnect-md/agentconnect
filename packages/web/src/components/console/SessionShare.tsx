@@ -17,7 +17,6 @@ export function SessionShareDialogFor({
   open,
   sessionId,
   fallbackTitle,
-  nativeMemory = false,
   link,
   onClose
 }: {
@@ -27,8 +26,6 @@ export function SessionShareDialogFor({
   link?: string
   /** The title shown until the session's row is read. */
   fallbackTitle: string
-  /** Its agent keeps native memory, which a visibility change warns about. */
-  nativeMemory?: boolean
   onClose: () => void
 }) {
   const { orgPath } = useOrgs()
@@ -51,7 +48,6 @@ export function SessionShareDialogFor({
         sharedWith: detail.sharedWith,
         ownerUserId: detail.ownerUserId,
         agentId: detail.agentId,
-        nativeMemory,
         onChanged: ({ visibility: next, state, sharedWith }) => {
           void mutate(
             (current) =>
@@ -81,14 +77,12 @@ export function SessionShareDialogFor({
 export function SessionShareButton({
   sessionId,
   title,
-  nativeMemory,
   className,
   iconSize = 15,
   ...attrs
 }: {
   sessionId: string
   title: string
-  nativeMemory?: boolean
   className: string
   iconSize?: number
 } & Record<`data-${string}`, string>) {
@@ -106,13 +100,7 @@ export function SessionShareButton({
       >
         <Icon name="share" size={iconSize} />
       </button>
-      <SessionShareDialogFor
-        open={open}
-        sessionId={sessionId}
-        fallbackTitle={title}
-        {...(nativeMemory !== undefined ? { nativeMemory } : {})}
-        onClose={() => setOpen(false)}
-      />
+      <SessionShareDialogFor open={open} sessionId={sessionId} fallbackTitle={title} onClose={() => setOpen(false)} />
     </>
   )
 }

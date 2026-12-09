@@ -314,7 +314,7 @@ it('restores the list and says why when a save fails', async () => {
   expect(wire.puts.at(-1)).toEqual({ visibility: 'private', sharedWith: ['u-ana', 'sa-build'] })
 })
 
-it('widens general access at once and asks before restricting it, through the visibility flow', async () => {
+it('widens and restricts general access at once, through the visibility flow', async () => {
   draw({ ...owned, visibility: 'private' })
   await openAccess()
   await pickAccess('Everyone')
@@ -324,11 +324,7 @@ it('widens general access at once and asks before restricting it, through the vi
   draw({ ...owned, visibility: 'org' })
   await openAccess()
   await pickAccess('Restricted')
-  expect(wire.puts).toEqual([{ visibility: 'org' }])
-  const confirm = [...document.querySelectorAll<HTMLButtonElement>('button')].find(
-    (b) => b.textContent === 'Make private'
-  )!
-  await act(async () => confirm.click())
+  expect(document.querySelectorAll('[role="dialog"]')).toHaveLength(1)
   expect(wire.puts).toEqual([{ visibility: 'org' }, { visibility: 'private' }])
   expect(dialog()).not.toBeNull()
 })

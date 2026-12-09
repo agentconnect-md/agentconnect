@@ -1,15 +1,12 @@
 // @vitest-environment happy-dom
 
-/**
- * The audience label and confirmation copy are product promises
- * (docs/product-conventions.md). An agent on native runtime memory has no
- * per-session capture gate, so the dialog must NOT tell that user their
- * conversation stops feeding shared memory.
- */
+// Labels and pending copy are product promises: a native-memory agent has no per-session gate (docs/product-conventions.md).
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
+const put = vi.hoisted(() => vi.fn())
+vi.mock(import('@/lib/api'), async (importOriginal) => ({ ...(await importOriginal()), putSessionVisibility: put }))
 vi.mock('@/components/marks', () => ({ Spinner: () => <span data-testid="spinner" /> }))
 vi.mock('@/components/ui', () => ({
   Icon: () => <span data-testid="icon" />,
@@ -30,33 +27,7 @@ afterEach(async () => {
   container = undefined
 })
 
-async function openTightenDialog(nativeMemory: boolean): Promise<string> {
-  container = document.createElement('div')
-  document.body.append(container)
-  root = createRoot(container)
-  await act(async () => {
-    root?.render(
-      <SessionVisibilityControl
-        sessionId="acp-1"
-        visibility="org"
-        canChange
-        nativeMemory={nativeMemory}
-        onChanged={() => {}}
-      />
-    )
-  })
-  const everyone = [...container.querySelectorAll('button')].find((button) => button.textContent === 'Everyone')
-  expect(everyone?.title).toBe('Everyone in your organization can see this session.')
-  expect(container.textContent).not.toContain('Org')
-  await act(async () => everyone?.click())
-  expect(container.textContent).toContain('Only you can see this session.')
-  expect(container.textContent).toContain('Everyone in your organization can see this session.')
-  const privateButton = [...container.querySelectorAll('button')].find((b) => b.textContent?.includes('Private'))
-  await act(async () => privateButton?.click())
-  return document.body.textContent ?? ''
-}
-
-describe('SessionVisibilityControl — tighten confirmation', () => {
+describe('SessionVisibilityControl', () => {
   it('holds the fail-closed audience in place while session access is loading', async () => {
     container = document.createElement('div')
     document.body.append(container)
@@ -138,18 +109,50 @@ describe('SessionVisibilityControl — tighten confirmation', () => {
     expect(escape.defaultPrevented).toBe(true)
   })
 
-  it('promises the memory boundary on an ordinary (gated) agent', async () => {
-    const text = await openTightenDialog(false)
-    expect(text).toContain('stops it from updating shared agent memory')
-    // …and still states the caveat that past distillation is not retracted.
-    expect(text).toContain('already learned')
+  it('makes the session private at once, with no confirmation', async () => {
+    put.mockResolvedValue({ visibility: 'private', state: 'pending', sharedWith: [] })
+    const onChanged = vi.fn()
+    container = document.createElement('div')
+    document.body.append(container)
+    root = createRoot(container)
+    await act(async () => {
+      root?.render(<SessionVisibilityControl sessionId="acp-1" visibility="org" canChange onChanged={onChanged} />)
+    })
+    const everyone = [...container.querySelectorAll('button')].find((button) => button.textContent === 'Everyone')
+    expect(everyone?.title).toBe('Everyone in your organization can see this session.')
+    await act(async () => everyone?.click())
+    expect(container.textContent).toContain('Only you can see this session.')
+    const privateButton = [...container.querySelectorAll('button')].find((b) => b.textContent?.includes('Private'))
+    await act(async () => privateButton?.click())
+    expect(document.querySelector('[role="dialog"]')).toBeNull()
+    expect(put).toHaveBeenCalledWith('acp-1', 'private')
+    expect(onChanged).toHaveBeenCalledWith({ visibility: 'private', state: 'pending', sharedWith: [] })
   })
 
-  it('withholds that promise on a native-memory agent and says why', async () => {
-    const text = await openTightenDialog(true)
-    expect(text).not.toContain('stops it from updating shared agent memory')
-    expect(text).toContain('hides the transcript')
-    expect(text).toContain('no per-session control')
+  it.each([
+    [
+      'promises the memory boundary on an ordinary (gated) agent',
+      false,
+      'Waiting for the daemon to confirm. Memory capture stops once it acknowledges.'
+    ],
+    ['withholds that promise on a native-memory agent', true, 'Waiting for the daemon to confirm the change']
+  ])('%s while the change is pending', async (_, nativeMemory, title) => {
+    container = document.createElement('div')
+    document.body.append(container)
+    root = createRoot(container)
+    await act(async () => {
+      root?.render(
+        <SessionVisibilityControl
+          sessionId="acp-1"
+          visibility="private"
+          state="pending"
+          canChange
+          nativeMemory={nativeMemory}
+          onChanged={() => {}}
+        />
+      )
+    })
+    expect(container.querySelector<HTMLButtonElement>('[aria-haspopup="menu"]')?.title).toBe(title)
   })
 
   it.each([

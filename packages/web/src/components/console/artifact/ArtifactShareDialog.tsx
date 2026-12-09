@@ -6,8 +6,9 @@ import { createPortal } from 'react-dom'
 import useSWR, { useSWRConfig } from 'swr'
 import { useTranslations } from 'next-intl'
 import { isCodeHostProvider } from '@agentconnect.md/protocol/code-host'
-import { Button, Icon } from '@/components/ui'
+import { Icon } from '@/components/ui'
 import { Dialog } from '@/components/ui/Dialog'
+import { ConfirmationDialog } from '@/components/console/ConfirmationDialog'
 import { ShareFooter } from '@/components/console/ShareFooter'
 import { ShareAvatar } from '@/components/console/VisibilityField'
 import {
@@ -48,7 +49,6 @@ import {
   generalAccessTiers,
   inheritedFrom,
   lowersInherited,
-  narrowsAccess,
   NOTHING_INHERITED,
   principalKey,
   principalOf,
@@ -112,10 +112,11 @@ function useFolderChain(folderId: string | null): ArtifactFolderDto[] {
 const EMPTY_CHAIN: ArtifactFolderDto[] = []
 
 type GeneralAccess = ArtifactSharing['generalAccess']
+/** The three changes a person cannot undo themselves; everything else applies at once (D50). */
 type Confirm =
-  | { kind: 'remove'; key: string; principal: ArtifactPrincipal; name: string; self: boolean }
+  | { kind: 'public'; next: GeneralAccess }
   | { kind: 'transfer'; key: string; userId: string; name: string }
-  | { kind: 'access'; next: GeneralAccess }
+  | { kind: 'removeSelf'; key: string }
 type ErrorPlace = 'people' | 'access' | 'settings'
 /** A role a folder gives, which the person tried to lower here (rule 9): `general` or an entry's key, and the folder. */
 type Held = { key: string; folder: string }
@@ -266,7 +267,7 @@ function ShareDialogContent({ subject, onClose }: { subject: Subject; onClose: (
     return true
   }
 
-  /** A tier from the menu: going public and narrowing are confirmed first (§6.4, §8.3). */
+  /** A tier from the menu: only Anyone with the link asks first; narrowing applies at once (D50). */
   const pickTier = (tier: ArtifactGeneralAccessTier) => {
     const next: GeneralAccess = {
       tier,
@@ -277,7 +278,7 @@ function ShareDialogContent({ subject, onClose }: { subject: Subject; onClose: (
     setError(null)
     setHeld(null)
     if (heldByFolder(next)) return
-    if (tier === 'link' || narrowsAccess(general.tier, tier)) setConfirm({ kind: 'access', next })
+    if (tier === 'link') setConfirm({ kind: 'public', next })
     else void applyAccess(next)
   }
   const pickTierRole = (role: ArtifactGrantRole) => {
@@ -329,19 +330,6 @@ function ShareDialogContent({ subject, onClose }: { subject: Subject; onClose: (
         : tier === 'organization'
           ? 'building'
           : 'globe'
-  /** Who loses access when general access narrows from `from` to `to`. */
-  const loseMessage = (from: ArtifactGeneralAccessTier, to: ArtifactGeneralAccessTier): string | null => {
-    if (from === 'conversation' && to === 'restricted') return t('confirm.lose.conversationToRestricted', { place })
-    if (from === 'organization' && to === 'restricted')
-      return t('confirm.lose.organizationToRestricted', { org: orgName })
-    if (from === 'organization' && to === 'conversation')
-      return t('confirm.lose.organizationToConversation', { org: orgName, place })
-    if (from === 'link' && to === 'restricted') return t('confirm.lose.linkToRestricted')
-    if (from === 'link' && to === 'conversation') return t('confirm.lose.linkToConversation', { place })
-    if (from === 'link' && to === 'organization') return t('confirm.lose.linkToOrganization', { org: orgName })
-    return null
-  }
-
   const personName = (person: ArtifactPerson): string => {
     const member = person.userId ? memberById.get(person.userId) : undefined
     if (member) return memberDisplayName(member)
@@ -452,11 +440,11 @@ function ShareDialogContent({ subject, onClose }: { subject: Subject; onClose: (
         key: 'remove',
         label: t('remove'),
         danger: true,
-        onSelect: () => setConfirm({ kind: 'remove', key: entry.key, principal: principalOf(entry), name, self })
+        // Removing someone else applies at once; removing yourself asks first (D50).
+        onSelect: () => (self ? setConfirm({ kind: 'removeSelf', key: entry.key }) : void remove(entry.key))
       }
     ]
     const roleLabel = entry.role === 'editor' ? t('role.editor') : t('role.viewer')
-    const pending = confirm && confirm.kind !== 'access' && confirm.key === entry.key ? confirm : null
     return (
       <PersonRow
         key={entry.key}
@@ -479,28 +467,7 @@ function ShareDialogContent({ subject, onClose }: { subject: Subject; onClose: (
             <span className={ROLE_TEXT}>{roleLabel}</span>
           )
         }
-      >
-        {pending ? (
-          <ConfirmBox
-            kind={pending.kind}
-            confirmLabel={pending.kind === 'remove' ? t('confirm.removeAction') : t('confirm.transferAction')}
-            onCancel={() => setConfirm(null)}
-            onConfirm={() =>
-              pending.kind === 'remove' ? void remove(pending.key) : void transfer(pending.key, pending.userId)
-            }
-          >
-            <p className={`m-0 ${HINT}`}>
-              {pending.kind === 'transfer'
-                ? item.viewerIsOwner
-                  ? t('confirm.transfer', { name: pending.name })
-                  : t('confirm.transferOther', { name: pending.name })
-                : pending.self
-                  ? t('confirm.removeSelf')
-                  : t('confirm.remove', { name: pending.name })}
-            </p>
-          </ConfirmBox>
-        ) : null}
-      </PersonRow>
+      />
     )
   }
 
@@ -545,37 +512,36 @@ function ShareDialogContent({ subject, onClose }: { subject: Subject; onClose: (
   const rows = shareRows(sharing.entries, inherited, ownerKey)
   const fromFolder = inherited.generalAccess
 
-  const accessConfirm =
-    confirm?.kind === 'access'
-      ? (() => {
-          const { next } = confirm
-          const lose = narrowsAccess(general.tier, next.tier) ? loseMessage(general.tier, next.tier) : null
-          const goingPublic = next.tier === 'link'
-          return (
-            <ConfirmBox
-              kind={goingPublic ? 'public' : 'narrow'}
-              confirmLabel={goingPublic ? t('confirm.goPublic') : t('confirm.narrow')}
-              primary={goingPublic}
-              onCancel={() => setConfirm(null)}
-              onConfirm={() => void applyAccess(next)}
-            >
-              {goingPublic ? (
-                <PublicNotice>
-                  <span>{isArtifact ? t('confirm.recall') : t('confirm.recallFolder')}</span>
-                  <span data-artifact-share-latest-notice="">
-                    {isArtifact ? t('confirm.latest') : t('confirm.latestFolder')}
-                  </span>
-                </PublicNotice>
-              ) : (
-                <div className={`flex flex-col gap-1 ${HINT}`}>
-                  {lose ? <p className="m-0">{lose}</p> : null}
-                  {general.tier === 'link' ? <p className="m-0">{t('confirm.linkStops')}</p> : null}
-                </div>
-              )}
-            </ConfirmBox>
-          )
-        })()
-      : null
+  /** What each confirmation says, in one sentence (D50). */
+  const asking = (
+    ask: Confirm
+  ): { title: string; body: string; action: string; destructive?: boolean; onConfirm: () => void } => {
+    switch (ask.kind) {
+      case 'public':
+        return {
+          title: t('confirm.public.title'),
+          body: t('confirm.public.body'),
+          action: t('confirm.public.action'),
+          onConfirm: () => void applyAccess(ask.next)
+        }
+      case 'transfer':
+        return {
+          title: t('confirm.transfer.title', { name: ask.name }),
+          body: item.viewerIsOwner ? t('confirm.transfer.body') : t('confirm.transfer.bodyOther'),
+          action: t('confirm.transfer.action'),
+          onConfirm: () => void transfer(ask.key, ask.userId)
+        }
+      case 'removeSelf':
+        return {
+          title: t('confirm.removeSelf.title'),
+          body: isArtifact ? t('confirm.removeSelf.body') : t('confirm.removeSelf.bodyFolder'),
+          action: t('confirm.removeSelf.action'),
+          destructive: true,
+          onConfirm: () => void remove(ask.key)
+        }
+    }
+  }
+  const asked = confirm ? asking(confirm) : null
 
   const consoleAddress = new URL(
     orgPath(isArtifact ? artifactPath(item.id) : artifactFolderPath(item.id)),
@@ -707,7 +673,6 @@ function ShareDialogContent({ subject, onClose }: { subject: Subject; onClose: (
             </div>
           ) : null}
           {heldNote('general')}
-          {accessConfirm}
           {errorAt('access')}
         </section>
         {list.error ? (
@@ -728,6 +693,18 @@ function ShareDialogContent({ subject, onClose }: { subject: Subject; onClose: (
         onCopyFailed={() => setManualCopy(true)}
         onDone={onClose}
       />
+      {/* Stacked over the dialog: Escape and focus go to it first, then back here. */}
+      {confirm && asked ? (
+        <ConfirmationDialog
+          title={asked.title}
+          confirmLabel={asked.action}
+          destructive={asked.destructive}
+          onConfirm={asked.onConfirm}
+          onClose={() => setConfirm(null)}
+        >
+          <span data-artifact-share-confirm={confirm.kind}>{asked.body}</span>
+        </ConfirmationDialog>
+      ) : null}
     </Dialog>
   )
 }
@@ -775,51 +752,6 @@ function PersonRow({
       </div>
       {children}
     </li>
-  )
-}
-
-function ConfirmBox({
-  kind,
-  confirmLabel,
-  primary = false,
-  onCancel,
-  onConfirm,
-  children
-}: {
-  kind: string
-  confirmLabel: string
-  primary?: boolean
-  onCancel: () => void
-  onConfirm: () => void
-  children: ReactNode
-}) {
-  const t = useTranslations('Artifacts.share')
-  return (
-    <div data-artifact-share-confirm={kind} className="flex flex-col gap-2 rounded-md bg-(--surface-sunken) px-3 py-2">
-      {children}
-      <div className="flex justify-end gap-2">
-        <Button variant="ghost" size="xs" onClick={onCancel}>
-          {t('confirm.cancel')}
-        </Button>
-        <Button variant={primary ? 'primary' : 'danger'} size="xs" onClick={onConfirm}>
-          {confirmLabel}
-        </Button>
-      </div>
-    </div>
-  )
-}
-
-/** The §8.3 notice before something becomes public. */
-function PublicNotice({ children }: { children: ReactNode }) {
-  return (
-    <div
-      role="note"
-      data-artifact-share-recall=""
-      className="flex items-start gap-2 rounded-md border border-(--border-subtle) bg-(--status-paused-soft) px-3 py-2 font-sans text-[12.5px] font-normal leading-normal text-(--text-secondary)"
-    >
-      <Icon name="triangle-exclamation-point" size={14} color="var(--amber-500)" className="mt-[2px] flex-none" />
-      <span className="flex min-w-0 flex-col gap-1">{children}</span>
-    </div>
   )
 }
 

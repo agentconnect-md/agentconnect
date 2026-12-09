@@ -157,6 +157,7 @@ artifacts exist.
 | D47 | (2026-12-09) The Artifacts page has two places, My artifacts and Shared with me. Shared with me also holds what the organization tier gives a member and is not theirs, so where something is found does not depend on how it reached the person; their own organization-wide items stay in My artifacts. The list route keeps `place=org` for the organization tier alone, and an ownerless item names the organization (§11.5)                                                                                                                                  |
 | D48 | (2026-12-09) The owner and editors get one action, New session: it always opens a new web session with the producing agent, or one they pick, its composer filled in, and never reopens a session (amends P12). The session an artifact was created in is provenance and moves to Details; the Artifacts page's row menu drops Revisions and Open session (§11.3, §11.5, §11.7). **The action is amended by D49:** it is Open session and returns to the person's own last session                                                                                |
 | D49 | (2026-12-09) The owner and editors' one action is Open session, with the Sessions entry's icon. It returns the person to their own last session on the artifact: the web conversation of the newest revision they started, a task thread, sub-session or background work climbed to its conversation, while they own it and can continue it. Only with none does it start a new web session as D48's did. People expect to continue where they last worked on an artifact; there is no second action for a new session (amends D48 and P12; §11.7)                |
+| D50 | (2026-12-09) Only the three sharing changes a person cannot undo themselves ask first: making an item Anyone with the link, transferring ownership, and removing yourself. Each asks in one sentence, in the console's standard confirmation dialog stacked over the Share dialog; narrowing general access and removing someone else apply at once. Decided by the owner after reviewing the dialog; replaces the notices §8.3 required before Anyone with the link (§6.4, §8.3)                                                                                 |
 
 Also settled, with details in their sections: every file is read through a short-lived
 presigned URL fetched by the console, and nothing in the bucket is publicly readable (§5.2);
@@ -729,6 +730,11 @@ Share "Q4 sales dashboard"
   revision; the dialog lists no link to one revision (D45).
 - **Transfer ownership:** only to an organization member already on the list; it takes effect at
   once, and the old owner becomes an editor.
+- **What asks first (D50):** only the three changes a person cannot undo themselves, each in one
+  sentence in the console's confirmation dialog stacked over this one: Anyone with the link
+  ("Share with anyone who has the link?"), Transfer ownership ("Make Ben the owner?") and
+  removing yourself ("Remove yourself?"). Narrowing general access and removing someone else
+  apply at once, since the owner can put either back.
 - On an item in a folder, inherited entries are shown greyed out with the folder they come from;
   trying to lower one says "change it on the folder" (rule 9).
 - Someone without access who opens an address sees "No access" and who the owner is. There is no
@@ -983,9 +989,10 @@ it is the only link: no link stays on one revision.
   ready, and only the owner and editors add revisions (§6.1, §7.2), a restore included (D46). The
   publish result and the conversation card say when the artifact, or a folder it is in, is Anyone
   with the link, so the agent and the people in the session can see what became public.
-- Before an artifact becomes Anyone with the link, the dialog says that copies already downloaded
-  cannot be recalled, and that everyone holding the link will see each revision published after
-  it, as soon as it is published.
+- Before an artifact or a folder becomes Anyone with the link, the Share dialog asks once, in one
+  sentence: "Share with anyone who has the link? They won't need to sign in." Since D50
+  (2026-12-09) it no longer adds that downloaded copies cannot be recalled or that holders see
+  each later revision; the tier's own line already says who can open it.
 - Someone viewing a public share may also be signed in to the console, so HTML runs on the
   content domain on the share page too (§5.5).
 - **The token.** A token is random, as before, and is stored encrypted through the CP's secrets
@@ -1208,7 +1215,7 @@ keeps its composer:
 | Viewer body             | Both of the above and the standalone page           | Page (sandboxed frame); Markdown; image; PDF; DOCX and PPTX under their notice; a table, with the source switch for CSV and TSV; source; download-only file; loading; failed to load                                                                                      |
 | Viewer notices          | As above                                            | "Updated to vN"; viewing an older revision with a newer one available, with Restore this revision and its confirmation for the owner and editors; a restore refused because a newer revision got there first; zipping a multi-file download                               |
 | Standalone page         | An agent's link, Full screen, phone, Artifacts page | Desktop and phone; no access; revision aged out so the latest opened; deleted                                                                                                                                                                                             |
-| Share dialog            | The viewer; the Artifacts page; a folder            | The list with its role menus and an unlinked `<im>:<uid>` entry; the four general access tiers and their role; inherited entries greyed out with their folder; transfer ownership; "Editors can change permissions and share"; copying; not allowed to share; the notices |
+| Share dialog            | The viewer; the Artifacts page; a folder            | The list with its role menus and an unlinked `<im>:<uid>` entry; the four general access tiers and their role; inherited entries greyed out with their folder; transfer ownership; copying; not allowed to share; the three one-sentence confirmations on top of it (D50) |
 | Share page              | `public` and `org` links                            | Artifact, "Latest revision", title and download; the user-generated-content banner with the source organization; revoked link, which is also what a revision link answers (D45); an `org` link opened by a non-member                                                     |
 | Artifacts page          | The console's main navigation                       | List and filters; empty; row actions; delete confirmation stating it is final; phone                                                                                                                                                                                      |
 

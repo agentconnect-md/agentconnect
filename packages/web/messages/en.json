@@ -913,11 +913,7 @@
       "accessUnverified": "Couldn’t verify {provider} access, so this session stays hidden.",
       "waiting": "Waiting for the daemon to confirm the change",
       "waitingWithMemory": "Waiting for the daemon to confirm. Memory capture stops once it acknowledges.",
-      "sessionVisibility": "Session visibility",
-      "makePrivateTitle": "Make this session private?",
-      "makePrivate": "Make private",
-      "nativeMemoryWarning": "Making this session private hides the transcript from other members right away. It doesn’t affect agent memory, since this runtime’s built-in memory has no per-session controls. Things the agent learns here may still appear in other sessions.",
-      "managedMemoryWarning": "Making this session private hides the transcript immediately and stops it from updating shared agent memory once the daemon confirms. Anything the agent already learned while it was visible to everyone stays in memory."
+      "sessionVisibility": "Session visibility"
     },
     "detail": {
       "fast": "fast",
@@ -8986,28 +8982,23 @@
       "linkUnavailable": "The public link couldn’t be read. Try again in a moment.",
       "done": "Done",
       "confirm": {
-        "remove": "{name} will lose the access this entry gives, unless general access still includes them.",
-        "removeSelf": "You will lose the access this entry gives you, and may no longer be able to open it.",
-        "transfer": "Make {name} the owner? This takes effect immediately, and you will stay on the list as an editor.",
-        "transferOther": "Make {name} the owner? This takes effect immediately.",
-        "lose": {
-          "conversationToRestricted": "Members of the {place} conversation who aren’t on the list will lose access.",
-          "organizationToRestricted": "Members of {org} who aren’t on the list will lose access.",
-          "organizationToConversation": "Members of {org} who aren’t in the {place} conversation or on the list will lose access.",
-          "linkToRestricted": "Anyone with the link who isn’t on the list will lose access.",
-          "linkToConversation": "Anyone with the link who isn’t in the {place} conversation or on the list will lose access.",
-          "linkToOrganization": "People outside {org} who have the link will lose access."
+        "public": {
+          "title": "Share with anyone who has the link?",
+          "body": "They won’t need to sign in.",
+          "action": "Share"
         },
-        "linkStops": "The public link stops working. Choosing Anyone with the link again brings back the same address.",
-        "recall": "Anyone with the link can open and download this artifact. Copies already downloaded can’t be recalled, even after you change this.",
-        "latest": "Anyone with the link will also see future revisions as soon as they’re published.",
-        "goPublic": "Share with anyone",
-        "narrow": "Change access",
-        "removeAction": "Remove",
-        "transferAction": "Transfer",
-        "cancel": "Cancel",
-        "recallFolder": "Anyone with the link can open and download everything in this folder, including what is put in it later. Copies already downloaded can’t be recalled, even after you change this.",
-        "latestFolder": "Anyone with the link will also see each new revision of what is in it as soon as it’s published."
+        "transfer": {
+          "title": "Make {name} the owner?",
+          "body": "You’ll stay on as an editor.",
+          "bodyOther": "They’ll decide who has access.",
+          "action": "Transfer"
+        },
+        "removeSelf": {
+          "title": "Remove yourself?",
+          "body": "You’ll lose access to this artifact.",
+          "bodyFolder": "You’ll lose access to this folder.",
+          "action": "Remove"
+        }
       },
       "errors": {
         "forbidden": "Your role on this artifact doesn’t allow this.",
