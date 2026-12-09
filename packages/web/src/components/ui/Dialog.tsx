@@ -11,12 +11,14 @@ type DialogState = {
   titleId: string
   busy: boolean
   onClose: () => void
-  setTitled: (titled: boolean) => void
 }
 
 const DialogContext = createContext<DialogState | null>(null)
 
 const OverlayRootContext = createContext<HTMLElement | null>(null)
+
+// Each open dialog's openers, nearest first: a step that replaced another dialog inherits the opener that outlives both.
+const openers = new WeakMap<HTMLElement, HTMLElement[]>()
 
 /** Where a focus-taking overlay portals: the modal layer it sits in, whose focus trap or `inert` backdrop would cut it off from `document.body`. */
 export function useOverlayRoot(): HTMLElement | null {
@@ -52,10 +54,31 @@ export function Dialog({
 }) {
   const titleId = useId()
   const [node, setNode] = useState<HTMLElement | null>(null)
-  const [titled, setTitled] = useState(false)
   // Read during the first render: a child's `autoFocus` takes focus at commit, before FocusScope can record who had it.
-  const [opener] = useState(() => (typeof document === 'undefined' ? null : (document.activeElement as HTMLElement)))
-  const state = useMemo(() => ({ node, titleId, busy, onClose, setTitled }), [node, titleId, busy, onClose])
+  const [opener] = useState(() => {
+    const held = typeof document === 'undefined' ? null : (document.activeElement as HTMLElement | null)
+    const host = held?.closest<HTMLElement>('[role="dialog"]')
+    return held ? [held, ...((host && openers.get(host)) ?? [])] : []
+  })
+  const state = useMemo(() => ({ node, titleId, busy, onClose }), [node, titleId, busy, onClose])
+  const named = Boolean(ariaLabel || rest['aria-labelledby'])
+  useEffect(() => {
+    if (node) openers.set(node, opener)
+  }, [node, opener])
+  // A hand-written `.modalhead` names the dialog too: its title takes the id `aria-labelledby` points at.
+  useEffect(() => {
+    if (!node || named) return
+    const name = () => {
+      if (document.getElementById(titleId)) return
+      const parts = Array.from(node.querySelector('.modalhead')?.children ?? [])
+      const title = parts.find((part) => part.tagName !== 'BUTTON' && part.textContent?.trim())
+      if (title && !title.id) title.id = titleId
+    }
+    name()
+    const observer = new MutationObserver(name)
+    observer.observe(node, { childList: true, subtree: true })
+    return () => observer.disconnect()
+  }, [node, named, titleId])
   // FocusScope pulls stray focus back to the last element it saw focused, and an `autoFocus` child took focus before it was listening.
   useEffect(() => {
     const held = document.activeElement
@@ -79,7 +102,7 @@ export function Dialog({
         }}
         onUnmountAutoFocus={(event) => {
           event.preventDefault()
-          opener?.focus()
+          opener.find((element) => element.isConnected)?.focus()
         }}
       >
         <div
@@ -87,7 +110,7 @@ export function Dialog({
           role="dialog"
           aria-modal="true"
           aria-label={ariaLabel}
-          aria-labelledby={!ariaLabel && titled ? titleId : undefined}
+          aria-labelledby={ariaLabel ? undefined : titleId}
           {...rest}
           className={`modal outline-none ${className ?? ''}`}
         >
@@ -117,12 +140,6 @@ export function DialogHeader({
 }) {
   const t = useTranslations('Common.actions')
   const dialog = useContext(DialogContext)
-  const setTitled = dialog?.setTitled
-  useEffect(() => {
-    setTitled?.(true)
-    return () => setTitled?.(false)
-  }, [setTitled])
-
   return (
     <div className="modalhead">
       {icon && (

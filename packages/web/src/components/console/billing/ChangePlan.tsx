@@ -3,6 +3,7 @@
 // The owner's plan actions: the Change plan dialog (choose → review → paying → done) and the catalog step Increase limit opens it on.
 
 import { Dialog } from '@/components/ui/Dialog'
+import { EscapeLayer } from '@/components/console/Scrim'
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { useTranslations } from 'next-intl'
 import useSWR from 'swr'
@@ -919,6 +920,8 @@ export function ChangePlanDialog({
             : t('review.quoting')
     body = (
       <>
+        {/* Escape here is the Back button, not a close. */}
+        <EscapeLayer onEscape={busy ? undefined : back} />
         <div className="modalhead shrink-0">
           <h2 id={titleId} className="flex-1 text-[17px] leading-normal font-semibold">
             {startTrial
