@@ -1265,10 +1265,10 @@
       "share": "Share",
       "title": "Share “{title}”",
       "close": "Close",
-      "whoCanSee": "Who can see it",
       "placeMembers": "{place} members in {provider}",
       "copyLink": "Copy link",
-      "linkCopied": "Link copied",
+      "copied": "Copied",
+      "done": "Done",
       "copyFailed": "Couldn't copy. Select the link and copy it manually.",
       "addPeople": "Add people",
       "peopleWithAccess": "People with access",
@@ -1276,7 +1276,19 @@
       "you": "{name} (you)",
       "remove": "Remove {name}",
       "generalAccess": "General access",
-      "restricted": "Restricted"
+      "restricted": "Restricted",
+      "accessHint": {
+        "restricted": "Only people with access can open it.",
+        "org": "Any member of your organization can open it.",
+        "private": "Only you can open it.",
+        "editors": "Only people who can edit this agent can open it.",
+        "schedule": "Only people who can see this schedule can open it.",
+        "owners": "Only organization owners can open it.",
+        "repository": "Anyone who can access the repository can open it.",
+        "channel": "Anyone who can access the channel can open it.",
+        "conversation": "Anyone who can access the conversation can open it.",
+        "unverified": "Couldn’t verify {provider} access, so it stays hidden."
+      }
     }
   },
   "Shell": {

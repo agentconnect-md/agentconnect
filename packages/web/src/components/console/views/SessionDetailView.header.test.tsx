@@ -405,7 +405,7 @@ describe('the one-line session header', () => {
   })
 
   it.each(['desktop', 'compact'])(
-    'shares from the %s header with the general access choice and a primary copy action',
+    'shares from the %s header with the general access choice, Copy link and Done',
     async (layout) => {
       wire.detail = { ...detail(true), visibility: 'org', canChangeVisibility: true }
       const matchMedia = window.matchMedia
@@ -424,8 +424,7 @@ describe('the one-line session header', () => {
       const access = dialog.querySelector<HTMLButtonElement>('[data-share-access-trigger]')!
       expect(access.textContent).toBe('Everyone')
       expect(access.getAttribute('aria-haspopup')).toBe('menu')
-      expect(dialog.textContent).toContain('Copy link')
-      expect(dialog.textContent).not.toContain('Done')
+      expect([...dialog.querySelectorAll('.modalfoot button')].map((b) => b.textContent)).toEqual(['Copy link', 'Done'])
       await act(async () => dialog.querySelector<HTMLButtonElement>('[aria-label="Close"]')!.click())
       expect(container!.ownerDocument.querySelector('[data-share-dialog]')).toBeNull()
     }

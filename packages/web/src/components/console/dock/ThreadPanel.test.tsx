@@ -360,8 +360,11 @@ describe('ThreadPanel', () => {
         .click()
     )
     expect(write).toHaveBeenCalledWith('https://console.example.test/acme/sessions/ses_task')
+    expect(dialog.querySelector('.modalfoot button')?.textContent).toBe('Copied')
+    await act(async () =>
+      [...dialog.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent === 'Done')!.click()
+    )
     expect(document.querySelector('[data-share-dialog]')).toBeNull()
-    expect(document.querySelector('[role="status"]')?.textContent).toBe('Link copied')
   })
 
   it('draws the task’s own approval in its thread, at the turn that asked', async () => {

@@ -103,6 +103,7 @@ const owned = {
 const dialog = () => document.querySelector('[data-share-dialog]')!
 const copy = () =>
   [...dialog().querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent === 'Copy link')!
+const footer = () => [...dialog().querySelectorAll<HTMLButtonElement>('.modalfoot button')]
 const field = () => dialog().querySelector<HTMLInputElement>('input[role="combobox"]')
 const suggestions = () =>
   [...dialog().querySelectorAll('[role="listbox"]:not([hidden]) [role="option"]')].map(
@@ -111,6 +112,8 @@ const suggestions = () =>
 const people = () =>
   [...dialog().querySelectorAll('[data-share-person]')].map((r) => r.getAttribute('data-share-person'))
 const accessRow = () => dialog().querySelector('[data-share-access]')
+const accessHint = () => accessRow()?.querySelector('[data-share-access-hint]')?.textContent
+const accessLabel = () => accessRow()?.textContent?.replace(accessHint() ?? '', '')
 const accessTrigger = () => dialog().querySelector<HTMLButtonElement>('[data-share-access-trigger]')
 const accessChoices = () => [...document.querySelectorAll<HTMLButtonElement>('[data-share-access-choice]')]
 const frame = () => act(async () => new Promise((resolve) => requestAnimationFrame(() => resolve(undefined))))
@@ -147,28 +150,39 @@ const hold = () => {
   return release
 }
 
-it('names a Slack-managed audience by its channel without offering a visibility change', () => {
+it('names a Slack-managed audience by its channel as general access, without offering a visibility change', () => {
   draw({ ...base, visibility: 'external', externalProvider: 'slack', externalResolution: 'settled' })
-  expect(dialog().textContent).toContain('#deploys members in Slack')
-  expect(dialog().textContent).toContain('Anyone who can access the channel can see this session.')
+  expect(dialog().textContent).toContain('General access')
+  expect(accessLabel()).toBe('#deploys members in Slack')
+  expect(accessHint()).toBe('Anyone who can access the channel can open it.')
   expect(dialog().querySelector('[aria-haspopup="menu"]')).toBeNull()
   expect(field()).toBeNull()
   expect(dialog().textContent).not.toContain('People with access')
 })
 
-it('keeps a provider-bound session’s single card even when it reads as private', () => {
+it('says who can open a provider-managed session by what its provider holds, or that access is unverified', () => {
+  draw({ ...base, visibility: 'external', externalProvider: 'github', externalResolution: 'settled' })
+  expect(accessHint()).toBe('Anyone who can access the repository can open it.')
+  draw({ ...base, visibility: 'external', externalProvider: 'feishu', externalResolution: 'settled' })
+  expect(accessHint()).toBe('Anyone who can access the conversation can open it.')
+  draw({ ...base, visibility: 'external', externalProvider: 'slack', externalResolution: 'pending' })
+  expect(accessHint()).toBe('Couldn’t verify Slack access, so it stays hidden.')
+})
+
+it('keeps a provider-bound session’s single audience even when it reads as private', () => {
   draw({ ...owned, canChange: false, visibility: 'private', externalProvider: 'slack' })
-  expect(dialog().textContent).toContain('Who can see it')
-  expect(dialog().textContent).toContain('Only you can see this session.')
+  expect(accessLabel()).toBe('Private')
+  expect(accessHint()).toBe('Only you can open it.')
+  expect(accessTrigger()).toBeNull()
   expect(field()).toBeNull()
   expect(people()).toEqual([])
 })
 
 it('names the agent’s editors as the one audience, with no choice even for a session owner', () => {
   draw({ ...owned, visibility: 'editors' })
-  expect(dialog().textContent).toContain('People who can edit this agent')
-  expect(dialog().textContent).toContain('Only people who can edit this agent can see this session.')
-  expect(dialog().querySelector('[role="radio"]')).toBeNull()
+  expect(accessLabel()).toBe('People who can edit this agent')
+  expect(accessHint()).toBe('Only people who can edit this agent can open it.')
+  expect(accessTrigger()).toBeNull()
   expect(field()).toBeNull()
   expect(people()).toEqual([])
   expect(copy()).toBeDefined()
@@ -176,13 +190,14 @@ it('names the agent’s editors as the one audience, with no choice even for a s
 
 it('names a schedule’s audience as the one audience, and organization owners once it has no schedule', () => {
   draw({ ...owned, visibility: 'schedule', scheduleAudience: 'selected' })
-  expect(dialog().textContent).toContain('People who can see this schedule')
-  expect(dialog().querySelector('[role="radio"]')).toBeNull()
+  expect(accessLabel()).toBe('People who can see this schedule')
+  expect(accessHint()).toBe('Only people who can see this schedule can open it.')
+  expect(accessTrigger()).toBeNull()
   expect(field()).toBeNull()
   expect(people()).toEqual([])
   draw({ ...base, visibility: 'schedule', scheduleAudience: 'owners' })
-  expect(dialog().textContent).toContain('Organization owners')
-  expect(dialog().textContent).toContain('Only organization owners can see this session.')
+  expect(accessLabel()).toBe('Organization owners')
+  expect(accessHint()).toBe('Only organization owners can open it.')
 })
 
 it('gives the owner the field, the people with access and the general access, top to bottom', () => {
@@ -197,7 +212,14 @@ it('gives the owner the field, the people with access and the general access, to
   expect(ownerRow.textContent).toContain('Owner')
   expect(ownerRow.querySelector('button')).toBeNull()
   expect(removeButton('Ana')).not.toBeNull()
-  expect(accessRow()?.textContent).toBe('Restricted')
+  // Emails read in the regular text face, as on every Share dialog.
+  const email = [...dialog().querySelectorAll('[data-share-person="u-ana"] span')].find(
+    (s) => s.textContent === 'ana@example.test'
+  )!
+  expect(email.classList.contains('font-sans')).toBe(true)
+  expect(dialog().querySelector('[data-share-person] .mono')).toBeNull()
+  expect(accessLabel()).toBe('Restricted')
+  expect(accessHint()).toBe('Only people with access can open it.')
   expect(accessTrigger()?.getAttribute('aria-haspopup')).toBe('menu')
   expect(accessTrigger()?.getAttribute('aria-expanded')).toBe('false')
   expect(dialog().querySelector('[role="radio"]')).toBeNull()
@@ -236,6 +258,7 @@ it('offers only people who can use the agent, less the owner and those already l
   draw({ ...owned, visibility: 'private' })
   act(() => field()!.focus())
   expect(suggestions()).toEqual(['Oz', 'Build bot'])
+  expect(dialog().querySelector('[role="option"] .mono')).toBeNull()
   type('bu')
   expect(suggestions()).toEqual(['Build bot'])
   // Escape closes the suggestions, not the dialog.
@@ -263,7 +286,8 @@ it('adds a picked member at once with the full list and the current visibility, 
 
 it('keeps the list editable while everyone can see it, and removes with the full list and current visibility', async () => {
   draw({ ...owned, visibility: 'org' })
-  expect(accessRow()?.textContent).toBe('Everyone')
+  expect(accessLabel()).toBe('Everyone')
+  expect(accessHint()).toBe('Any member of your organization can open it.')
   const release = hold()
   await act(async () => removeButton('Ana')!.click())
   expect(wire.puts).toEqual([{ visibility: 'org', sharedWith: [] }])
@@ -301,7 +325,6 @@ it('widens general access at once and asks before restricting it, through the vi
   await openAccess()
   await pickAccess('Restricted')
   expect(wire.puts).toEqual([{ visibility: 'org' }])
-  expect(copy().disabled).toBe(true)
   const confirm = [...document.querySelectorAll<HTMLButtonElement>('button')].find(
     (b) => b.textContent === 'Make private'
   )!
@@ -319,34 +342,30 @@ it('shows anyone but the owner the people and general access read-only', () => {
   expect(removeButton('Ana')).toBeNull()
   expect(accessTrigger()).toBeNull()
   expect(dialog().querySelector('[aria-haspopup="menu"]')).toBeNull()
-  expect(accessRow()?.textContent).toBe('Restricted')
+  expect(accessLabel()).toBe('Restricted')
+  expect(accessHint()).toBe('Only people with access can open it.')
   draw({ ...owned, canChange: false, visibility: 'org' })
-  expect(accessRow()?.textContent).toBe('Everyone')
+  expect(accessLabel()).toBe('Everyone')
+  expect(accessHint()).toBe('Any member of your organization can open it.')
 })
 
-it('closes only after copying succeeds, then shows a transient confirmation outside the dialog', async () => {
+it('puts Copy link left of Done, says Copied on the button for a moment, and closes only on Done', async () => {
   vi.useFakeTimers()
-  let complete!: () => void
-  vi.mocked(navigator.clipboard.writeText).mockReturnValue(
-    new Promise<void>((resolve) => {
-      complete = resolve
-    })
-  )
   draw({ ...base, visibility: 'private' })
-  expect(accessRow()?.textContent).toBe('Restricted')
-  expect(dialog().textContent).not.toContain('Done')
   expect(dialog().querySelector('textarea')).toBeNull()
-  expect(copy().classList.contains('dsbtn-primary')).toBe(true)
+  expect(footer().map((b) => [b.textContent, b.classList.contains('dsbtn-primary')])).toEqual([
+    ['Copy link', false],
+    ['Done', true]
+  ])
+  expect(copy().classList.contains('dsbtn-secondary')).toBe(true)
   await act(async () => copy().click())
-  expect(dialog()).not.toBeNull()
-  expect(copy().disabled).toBe(true)
-  expect(document.querySelector('[role="status"]')).toBeNull()
-  await act(async () => complete())
   expect(navigator.clipboard.writeText).toHaveBeenCalledWith(link)
-  expect(dialog()).toBeNull()
-  expect(document.querySelector('[role="status"]')?.textContent).toBe('Link copied')
-  act(() => vi.advanceTimersByTime(3000))
-  expect(document.querySelector('[role="status"]')).toBeNull()
+  expect(dialog()).not.toBeNull()
+  expect(footer()[0]?.textContent).toBe('Copied')
+  act(() => vi.advanceTimersByTime(2000))
+  expect(footer()[0]?.textContent).toBe('Copy link')
+  act(() => footer()[1]!.click())
+  expect(document.querySelector('[data-share-dialog]')).toBeNull()
   expect(wire.puts).toEqual([] as Put[])
 })
 
@@ -364,12 +383,11 @@ it.each(['denied', 'unavailable'])(
     expect(manual.selectionEnd).toBe(link.length)
     expect(document.activeElement).toBe(manual)
     expect(dialog().querySelector('[role="alert"]')?.textContent).toContain("Couldn't copy")
-    expect(document.querySelector('[role="status"]')).toBeNull()
     expect(copy().disabled).toBe(false)
   }
 )
 
-it('ignores a clipboard result after the user dismisses the dialog', async () => {
+it('lets the dialog close while a copy is still in flight', async () => {
   let complete!: () => void
   vi.mocked(navigator.clipboard.writeText).mockReturnValue(
     new Promise<void>((resolve) => {
@@ -380,8 +398,7 @@ it('ignores a clipboard result after the user dismisses the dialog', async () =>
   await act(async () => copy().click())
   act(() => dialog().querySelector<HTMLButtonElement>('[aria-label="Close"]')!.click())
   await act(async () => complete())
-  expect(dialog()).toBeNull()
-  expect(document.querySelector('[role="status"]')).toBeNull()
+  expect(document.querySelector('[data-share-dialog]')).toBeNull()
 })
 
 it('keeps copying available while a visibility update is pending', async () => {
@@ -391,6 +408,5 @@ it('keeps copying available while a visibility update is pending', async () => {
   expect(accessRow()?.querySelector('[role="img"][aria-label="Loading"]')).not.toBeNull()
   await act(async () => copy().click())
   expect(navigator.clipboard.writeText).toHaveBeenCalledWith(link)
-  expect(dialog()).toBeNull()
-  expect(document.querySelector('[role="status"]')?.textContent).toBe('Link copied')
+  expect(footer()[0]?.textContent).toBe('Copied')
 })
